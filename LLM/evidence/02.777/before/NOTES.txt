@@ -1,0 +1,5 @@
+S0 for #777, 2026-11-28. Binary: target/release/portuale at HEAD d83d88ac (frozen copy /var/tmp/777/bin), fixtures copy of ../pmtest/fixtures, roots by mkroots.sh (copy of 02.823's), probe.sh per root: a10 a10pin outr pull.
+Shape 1 reproduced: a10.fast-txt.out lists N p569core, R p569virt, R p573virt and no line says p569prov (a world atom) stays at 5.42 (a10.fast-txt.err has only the count line).
+Shape 2 reproduced: the same output lists R p569virt-1 (and N p569core-1.0 pulled by its || arm) although p573virt-1's tree pin keeps the provider at 5.42, so p569virt's binding is not stale.
+Oracle for comparison: a10.df-txt.out (Portage-style default solver, backlog 4/20: rR p573virt, provider skipped with a WARNING, no p569virt) and a10.pg-txt.out (NOTE names p573virt).
+No new fixture was needed: root a10 (pmtest _ROOTS_766) carries both shapes.

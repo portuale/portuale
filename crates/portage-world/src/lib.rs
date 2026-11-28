@@ -571,10 +571,59 @@ impl World {
             .collect()
     }
 
+    /// The slots a plan keeps below their newest visible version because a
+    /// consumer the plan rebuilds outside the walk of `@world` needs it so:
+    /// `(slot, chosen, newest, atoms that rule the newest out, those consumers)`.
+    #[must_use]
+    pub fn held_by_rebuilds(&self) -> Vec<HeldByRebuild> {
+        // A requester is a `cat/pkg-ver`; it is seeded when the slot of that
+        // package is a rebuild the walk of `@world` alone did not reach.
+        let seeded = |by: &str| {
+            self.rebuilds.iter().any(|node| {
+                let is_by = node.split_once(':').is_some_and(|(cp, _)| {
+                    by.strip_prefix(cp)
+                        .and_then(|v| v.strip_prefix('-'))
+                        .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+                });
+                is_by && !self.walked.contains(node)
+            })
+        };
+        self.slots
+            .iter()
+            .filter_map(|slot| {
+                let (newest, atoms) = slot.held_back()?;
+                let mut consumers: Vec<String> = atoms
+                    .iter()
+                    .flat_map(|(_, by)| by.iter().filter(|b| seeded(b)).cloned())
+                    .collect();
+                consumers.sort();
+                consumers.dedup();
+                (!consumers.is_empty()).then(|| HeldByRebuild {
+                    slot: slot.node(),
+                    chosen: slot.chosen().map(|c| c.version.clone()).unwrap_or_default(),
+                    newest: newest.to_string(),
+                    atoms: atoms.iter().map(|(a, _)| a.clone()).collect(),
+                    consumers,
+                })
+            })
+            .collect()
+    }
+
     /// Slots no visible version satisfies the requesters of.
     pub fn invalid(&self) -> impl Iterator<Item = &SlotSet> {
         self.slots.iter().filter(|s| s.invalid)
     }
+}
+
+/// A slot held below its newest version by a rebuilt consumer
+/// ([`World::held_by_rebuilds`]).
+#[derive(Debug, PartialEq, Eq)]
+pub struct HeldByRebuild {
+    pub slot: String,
+    pub chosen: String,
+    pub newest: String,
+    pub atoms: Vec<String>,
+    pub consumers: Vec<String>,
 }
 
 /// The seed atoms: `@world` and the sets named in `opts.extra_sets`.
@@ -600,41 +649,67 @@ pub fn analyse(opts: &Options) -> Result<World, String> {
     // What the first walk reaches from the world atoms; later walks are
     // seeded with rebuilds, so their `reached` is wider.
     let mut walked: Option<BTreeSet<String>> = None;
+    let ctx = (&repos[..], &config);
     loop {
-        let mut world = walk(opts, (&repos, &config), &rebuilds)?;
+        let mut world = walk(opts, ctx, &rebuilds)?;
         world.walked = walked.get_or_insert_with(|| world.reached.clone()).clone();
         if !opts.rebuilds {
             world.bootstrap = bootstrap::select(&world, &config);
             return Ok(world);
         }
-        let mut stale = if opts.emptytree {
-            rebuild::StaleBindings {
-                rebuild: rebuild::every_kept(&world, &opts.root),
-                refused: Vec::new(),
+        let mut stale = judge(opts, ctx, &world, &rebuilds);
+        if !stale.rebuild.is_subset(&rebuilds) {
+            rebuilds.extend(stale.rebuild);
+            continue;
+        }
+        // A rebuild seeded by an earlier pass whose binding is no longer
+        // stale is needless unless dropping it moves the plan: try each.
+        let moot: Vec<String> = rebuilds.difference(&stale.rebuild).cloned().collect();
+        for node in moot.into_iter().filter(|_| !opts.emptytree) {
+            let mut trial = rebuilds.clone();
+            trial.remove(&node);
+            let mut again = walk(opts, ctx, &trial)?;
+            again.walked.clone_from(&world.walked);
+            let judged = judge(opts, ctx, &again, &trial);
+            if judged.rebuild.is_subset(&trial) {
+                (rebuilds, world, stale) = (trial, again, judged);
             }
-        } else {
-            let memos = Memos::new(
-                &repos,
-                &opts.root,
-                opts.with_bdeps,
-                rebuilds.clone(),
-                opts.rebuilds,
-            );
-            rebuild::slot_operator(&world, &opts.root, &memos, &config)
-        };
-        if opts.newuse {
-            stale
-                .rebuild
-                .extend(rebuild::changed_use(&world, &opts.root, &config));
         }
-        if stale.rebuild.is_subset(&rebuilds) {
-            world.rebuilds = rebuilds;
-            world.refused = stale.refused;
-            world.bootstrap = bootstrap::select(&world, &config);
-            return Ok(world);
-        }
-        rebuilds.extend(stale.rebuild);
+        world.rebuilds = rebuilds;
+        world.refused = stale.refused;
+        world.bootstrap = bootstrap::select(&world, &config);
+        return Ok(world);
     }
+}
+
+/// The stale bindings (and, with `newuse`, the changed USE) of the kept packages.
+fn judge(
+    opts: &Options,
+    (repos, config): (&[RepoConfig], &Config),
+    world: &World,
+    rebuilds: &BTreeSet<String>,
+) -> rebuild::StaleBindings {
+    let mut stale = if opts.emptytree {
+        rebuild::StaleBindings {
+            rebuild: rebuild::every_kept(world, &opts.root),
+            refused: Vec::new(),
+        }
+    } else {
+        let memos = Memos::new(
+            repos,
+            &opts.root,
+            opts.with_bdeps,
+            rebuilds.clone(),
+            opts.rebuilds,
+        );
+        rebuild::slot_operator(world, &opts.root, &memos, config)
+    };
+    if opts.newuse {
+        stale
+            .rebuild
+            .extend(rebuild::changed_use(world, &opts.root, config));
+    }
+    stale
 }
 
 /// One walk of `@world`, with the `rebuilds` followed as built packages.
@@ -1729,6 +1804,66 @@ mod tests {
         assert!(
             !rows.contains(&"dev-libs/w768prov:0".to_string()),
             "the provider is not moved: {rows:?}"
+        );
+    }
+
+    /// The tree of a seeded consumer pins the provider; a second kept
+    /// consumer, stale only while the provider moves, sits beside it.
+    fn pinned_provider_world() -> World {
+        outside_world(
+            &["dev-libs/w777prov"],
+            &[
+                ("dev-libs/w777prov-1", "0/1", &[]),
+                ("dev-libs/w777prov-2", "0/2", &[]),
+                (
+                    "dev-libs/w777pin-1",
+                    "0",
+                    &[("RDEPEND", "=dev-libs/w777prov-1* dev-libs/w777prov:=")],
+                ),
+                (
+                    "dev-libs/w777mid-1",
+                    "0",
+                    &[("RDEPEND", "dev-libs/w777prov:=")],
+                ),
+            ],
+            &[
+                ("dev-libs/w777prov-1", "0/1"),
+                ("dev-libs/w777pin-1", "0"),
+                ("dev-libs/w777mid-1", "0"),
+            ],
+            &[
+                ("w777pin-1", "RDEPEND", "dev-libs/w777prov:0/1="),
+                ("w777mid-1", "RDEPEND", "dev-libs/w777prov:0/1="),
+            ],
+        )
+    }
+
+    /// Charter property 3 (no needless work): a rebuild seeded while the
+    /// provider was still moving is dropped once the pin of another seeded
+    /// consumer keeps the provider; the pinning consumer stays a rebuild.
+    #[test]
+    fn a_seeded_rebuild_whose_binding_stops_being_stale_is_dropped() {
+        let world = pinned_provider_world();
+        assert_eq!(
+            world.rebuilds.iter().collect::<Vec<_>>(),
+            ["dev-libs/w777pin:0"]
+        );
+    }
+
+    /// Charter property 5 (a hold-back is named): the provider kept below
+    /// its newest version is reported with the atom and the seeded consumer.
+    #[test]
+    fn a_provider_held_by_a_seeded_consumer_is_named() {
+        let held = pinned_provider_world().held_by_rebuilds();
+        assert_eq!(
+            held,
+            [HeldByRebuild {
+                slot: "dev-libs/w777prov:0".into(),
+                chosen: "1".into(),
+                newest: "2".into(),
+                atoms: vec!["=dev-libs/w777prov-1*".into()],
+                consumers: vec!["dev-libs/w777pin-1".into()],
+            }]
         );
     }
 

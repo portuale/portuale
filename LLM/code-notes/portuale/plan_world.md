@@ -135,3 +135,6 @@
   #753): the boot row (reduced USE, temporary, marked) plus the definitive
   rebuild with the declared USE. A `PDEPEND` orders nothing (PMS). One row
   per slot, always, plus the boot row when a cycle bootstraps.
+
+## fn held_line (#777)
+- One stderr line per slot `World::held_by_rebuilds` returns, after the stale-binding line: `plan-world: dev-libs/p569prov:0 stays at 5.42, not 5.44: =dev-libs/p569prov-5.42* required by dev-libs/p573virt-1, which the plan rebuilds`. Charter property 5. Text only; the `--json` document is unchanged. See `LLM/code-notes/portage-world/lib.md`, `## fn held_by_rebuilds`.

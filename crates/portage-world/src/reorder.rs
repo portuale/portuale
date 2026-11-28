@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use portage_profile::Config;
 use portage_repo::{Candidate, RepoConfig};
 
+/// An atom aimed at a slot and who asked for it.
+pub type Asked = (String, Vec<String>);
+
 /// One package slot with its versions in final order.
 pub struct SlotSet {
     pub cp: String,
@@ -13,7 +16,7 @@ pub struct SlotSet {
     /// `(candidate, visible, satisfies every requester)`, final order.
     versions: Vec<(Candidate, bool, bool)>,
     /// Each atom aimed at this slot and who asked for it.
-    pub atoms: Vec<(String, Vec<String>)>,
+    pub atoms: Vec<Asked>,
     /// How many visible versions satisfy every atom.
     satisfying: usize,
     /// No visible version satisfies the requesters, here or in another slot.
@@ -22,6 +25,9 @@ pub struct SlotSet {
     pub unneeded: bool,
     /// The version installed in this slot, if any.
     pub installed: Option<String>,
+    /// The newest visible version when the plan leaves it out, with the
+    /// atoms that rule it out.
+    held: Option<(String, Vec<String>)>,
 }
 
 /// What a plan would do to a slot.
@@ -49,6 +55,15 @@ impl SlotSet {
             .iter()
             .find(|(_, visible, ok)| *visible && *ok)
             .map(|(c, _, _)| c)
+    }
+
+    /// The newest visible version the plan leaves out, and the atoms aimed
+    /// at this slot that it does not meet, each with who asked for it.
+    #[must_use]
+    pub fn held_back(&self) -> Option<(&str, Vec<&Asked>)> {
+        let (newest, blocking) = self.held.as_ref()?;
+        let atoms = self.atoms.iter().filter(|(a, _)| blocking.contains(a));
+        Some((newest, atoms.collect()))
     }
 
     /// What installing [`chosen`](Self::chosen) would change, `None` when the
@@ -138,6 +153,19 @@ pub fn reorder(category: &str, package: &str, atoms: &[&String], ctx: &Ctx<'_>) 
             versions.sort_by(|(a, av, aok), (b, bv, bok)| {
                 bok.cmp(aok).then_with(|| crate::rank(b, *bv, a, *av))
             });
+            let held = versions
+                .iter()
+                .filter(|(_, visible, _)| *visible)
+                .max_by(|a, b| crate::rank(&a.0, a.1, &b.0, b.1))
+                .filter(|(_, _, ok)| !ok)
+                .filter(|_| versions.iter().any(|(_, v, ok)| *v && *ok))
+                .map(|(best, _, _)| {
+                    let blocking = aimed.iter().filter(|a| !matches(a, best));
+                    (
+                        best.version.clone(),
+                        blocking.map(|a| (*a).clone()).collect(),
+                    )
+                });
             let satisfying = versions.iter().filter(|(_, v, ok)| *v && *ok).count();
             let set = SlotSet {
                 cp: format!("{category}/{package}"),
@@ -153,6 +181,7 @@ pub fn reorder(category: &str, package: &str, atoms: &[&String], ctx: &Ctx<'_>) 
                 satisfying,
                 invalid: satisfying == 0 || (ctx.unique && satisfying > 1),
                 unneeded: false,
+                held,
                 installed: ctx
                     .memo
                     .installed_versions

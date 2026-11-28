@@ -109,6 +109,9 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
     if !world.refused.is_empty() {
         eprintln!("{}", refused_line(&world));
     }
+    for held in world.held_by_rebuilds() {
+        eprintln!("{}", held_line(&held));
+    }
     ExitCode::SUCCESS
 }
 
@@ -336,6 +339,19 @@ fn refused_line(world: &World) -> String {
         "plan-world: {} stale slot-operator binding(s) not rebuilt: {}",
         parts.len(),
         parts.join(", ")
+    )
+}
+
+/// The property-5 line for a package kept below its newest version by the
+/// tree dependencies of a consumer the plan rebuilds.
+fn held_line(held: &portage_world::HeldByRebuild) -> String {
+    format!(
+        "plan-world: {} stays at {}, not {}: {} required by {}, which the plan rebuilds",
+        held.slot,
+        held.chosen,
+        held.newest,
+        held.atoms.join(", "),
+        held.consumers.join(", ")
     )
 }
 
