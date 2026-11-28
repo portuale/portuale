@@ -1,0 +1,3 @@
+4518a4519,4520
+> pytests-contract-suite.test_plan_world::test_823_a_consumer_recording_its_tree_pin_holds_the_provider[default] xfail
+> pytests-contract-suite.test_plan_world::test_823_a_consumer_recording_its_tree_pin_holds_the_provider[pubgrub] passed

@@ -76,9 +76,14 @@ fn resolve_with(kind: SolverKind, root: &Path, world: &[&str]) -> GraphResult {
 
 const SOLVERS: [SolverKind; 2] = [SolverKind::Portage, SolverKind::PubGrub];
 
-/// Every holder has a route: the provider moves to 5.44 and the holders come
-/// with it (rebuild, same-version reinstall, upgrade to the version that
-/// accepts 5.44). Nothing is reported as skipped.
+/// Every holder the world reaches has a route: on the default solver the
+/// provider moves to 5.44 and the holders come with it (rebuild, same-version
+/// reinstall, upgrade to the version that accepts 5.44), nothing skipped.
+/// Charter properties 1 and 5 for pubgrub: the root also holds `p573virt-1`
+/// outside the world, which recorded `=p569prov-5.42*` and has no visible
+/// version that accepts 5.44, so the provider stays at 5.42, nothing
+/// co-upgrades and `p573virt-1` is named. The default solver does not protect
+/// that consumer yet.
 #[test]
 fn holders_with_a_route_join_the_upgrade() {
     let world = [
@@ -87,7 +92,11 @@ fn holders_with_a_route_join_the_upgrade() {
         "dev-libs/p698upg",
     ];
     let root = p698_root(&world);
-    for kind in SOLVERS {
+    let held = resolve_with(SolverKind::PubGrub, &root, &world);
+    assert!(merged(&held).is_empty(), "pubgrub: {:?}", merged(&held));
+    assert_eq!(held.held_back_no_route, expected_no_route());
+    {
+        let kind = SolverKind::Portage;
         let result = resolve_with(kind, &root, &world);
         assert_eq!(
             merged(&result),
@@ -128,7 +137,9 @@ fn p713_co_upgraded_holders_name_the_provider_as_parent() {
     }
 }
 
-/// The pubgrub bridge names the provider as the parent of its holders too.
+/// Charter properties 1 and 5: the pubgrub bridge withholds the provider for
+/// the route-less `p573virt-1` outside the world, so no holder joins the plan
+/// with the provider as its parent, and the hold is named.
 #[test]
 fn p718_pubgrub_holders_name_the_provider_as_parent() {
     let world = [
@@ -139,14 +150,15 @@ fn p718_pubgrub_holders_name_the_provider_as_parent() {
     let root = p698_root(&world);
     let result = resolve_with(SolverKind::PubGrub, &root, &world);
     let provider = ("dev-libs".to_string(), "p569prov".to_string());
-    for name in ["p698rebuild", "p698reinst", "p698upg"] {
-        let entry = result
+    assert!(
+        !result
             .entries
             .iter()
-            .find(|e| e.package == name)
-            .unwrap_or_else(|| panic!("{name} is in the plan"));
-        assert_eq!(entry.required_by, std::slice::from_ref(&provider), "{name}");
-    }
+            .any(|e| e.required_by.contains(&provider)),
+        "{:?}",
+        merged(&result)
+    );
+    assert_eq!(result.held_back_no_route, expected_no_route());
 }
 
 /// Charter property 5: a consumer rebuilt only because the provider's sub-slot changed
@@ -232,6 +244,12 @@ fn p727_a_plain_request_leaves_the_provider_where_it_is() {
             "{kind}: plain request"
         );
         let updating = p727_resolve(kind, &root, &["dev-libs/p727top"], true);
+        if kind == SolverKind::PubGrub {
+            // The out-of-world `p573virt-1` cannot follow 5.44 (charter property 1).
+            assert_eq!(merged(&updating), ["dev-libs/p727top-1"], "{kind}");
+            assert_eq!(updating.held_back_no_route, expected_no_route());
+            continue;
+        }
         assert_eq!(
             merged(&updating),
             [
@@ -294,8 +312,9 @@ fn p733_a_kept_installed_package_carries_no_edges_without_deep() {
     }
 }
 
-/// Every merge-bound pubgrub entry, the slot-operator rebuilds of the holders
-/// included, carries the dependency data `--json` reports.
+/// Every merge-bound pubgrub entry carries the dependency data `--json`
+/// reports. The provider stays at 5.42 here (the out-of-world `p573virt-1`
+/// cannot follow it, charter property 1), so the plan is `p727top` alone.
 #[test]
 fn p732_every_merge_bound_pubgrub_entry_carries_its_dep_input() {
     let world = [
@@ -305,10 +324,7 @@ fn p732_every_merge_bound_pubgrub_entry_carries_its_dep_input() {
     ];
     let root = p698_root(&world);
     let result = p727_resolve(SolverKind::PubGrub, &root, &["dev-libs/p727top"], true);
-    assert!(
-        result.entries.len() >= 4,
-        "the update moves the holders too"
-    );
+    assert_eq!(merged(&result), ["dev-libs/p727top-1"]);
     for entry in &result.entries {
         if !matches!(entry.outcome, PretendOutcome::AlreadyInstalled { .. }) {
             assert!(

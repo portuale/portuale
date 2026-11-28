@@ -5396,27 +5396,28 @@ fn resolve_pubgrub_unstale(req: &ResolveRequest, relax: Relax) -> Result<GraphRe
     };
     // A withheld provider is pinned to its installed version in the next round,
     // so the round that found its route-less holder is the one that knows them.
-    let mut no_route: Vec<super::HeldBackNoRoute> = Vec::new();
-    let mut parents: Vec<super::Followers> = Vec::new();
-    let mut rebuilt: Vec<(String, String)> = Vec::new();
+    // Every round's notes, display pairs and request causes, gathered.
+    let mut seen = HolderFix::default();
     // The last round that solved: a later round that asks for more and fails (an arm the
     // engine cannot merge) keeps its plan instead of aborting the run.
     let mut last: Option<(GraphResult, Vec<String>)> = None;
     for _ in 0..STALE_BINARY_MAX_ROUNDS {
-        let (mut result, stale, fix) = match resolve_pubgrub_at(req, &opts) {
+        let (mut result, stale, mut fix) = match resolve_pubgrub_at(req, &opts) {
             Ok(round) => round,
             Err(_) if last.is_some() => {
                 let (mut result, atoms) = last.take().expect("checked");
-                result.held_back_no_route = no_route;
-                name_holder_parents(&mut result, &parents, &rebuilt);
+                result.held_back_no_route = seen.no_route;
+                name_holder_parents(&mut result, &seen.parents, &seen.rebuilt);
                 drop_unrequired_pins(&mut result, &req.atoms, &atoms);
                 return Ok(result);
             }
             Err(e) => return Err(e),
         };
-        no_route.extend(fix.no_route);
-        parents.extend(fix.parents);
-        rebuilt.extend(fix.rebuilt);
+        seen.no_route.extend(std::mem::take(&mut fix.no_route));
+        seen.parents.extend(std::mem::take(&mut fix.parents));
+        seen.rebuilt.extend(std::mem::take(&mut fix.rebuilt));
+        seen.causes.extend(std::mem::take(&mut fix.causes));
+        withdraw_held_requests(&mut seen, &mut fix, &mut opts);
         let fresh_rebuild: Vec<String> = fix
             .rebuild
             .into_iter()
@@ -5428,8 +5429,8 @@ fn resolve_pubgrub_unstale(req: &ResolveRequest, relax: Relax) -> Result<GraphRe
             .filter(|atom| !opts.extra_atoms.contains(atom))
             .collect();
         if stale.is_empty() && fresh_rebuild.is_empty() && fresh_atoms.is_empty() {
-            result.held_back_no_route = no_route;
-            name_holder_parents(&mut result, &parents, &rebuilt);
+            result.held_back_no_route = seen.no_route;
+            name_holder_parents(&mut result, &seen.parents, &seen.rebuilt);
             drop_unrequired_pins(&mut result, &req.atoms, &opts.extra_atoms);
             return Ok(result);
         }
@@ -5439,11 +5440,48 @@ fn resolve_pubgrub_unstale(req: &ResolveRequest, relax: Relax) -> Result<GraphRe
         opts.extra_atoms.extend(fresh_atoms);
     }
     resolve_pubgrub_at(req, &opts).map(|(mut result, _, _)| {
-        result.held_back_no_route = no_route;
-        name_holder_parents(&mut result, &parents, &rebuilt);
+        result.held_back_no_route = seen.no_route;
+        name_holder_parents(&mut result, &seen.parents, &seen.rebuilt);
         drop_unrequired_pins(&mut result, &req.atoms, &opts.extra_atoms);
         result
     })
+}
+
+/// Drop every request made so far for the move of a provider that is now
+/// withheld: the rebuilds and atoms that let its holders follow, the `||`
+/// arms that let a consumer accept it, and their display pairs. The
+/// provider stays where it is, so none of them is needed. A request that
+/// also serves a provider still moving is kept.
+/// `seen` holds every round's notes, pairs and causes; `fix` is this round's
+/// requests, `opts` the requests of the rounds before.
+fn withdraw_held_requests(seen: &mut HolderFix, fix: &mut HolderFix, opts: &mut PoolOpts) {
+    let HolderFix {
+        no_route: held,
+        parents,
+        rebuilt,
+        causes,
+        ..
+    } = seen;
+    let is_held = |p: &(String, String)| {
+        held.iter()
+            .any(|h| (&h.category, &h.package) == (&p.0, &p.1))
+    };
+    let moot = |request: &String| {
+        let mut served = causes.iter().filter(|(r, _)| r == request).peekable();
+        served.peek().is_some() && served.all(|(_, p)| is_held(p))
+    };
+    fix.rebuild.retain(|r| !moot(r));
+    fix.atoms.retain(|a| !moot(a));
+    opts.extra_rebuild.retain(|r| !moot(r));
+    opts.extra_atoms.retain(|a| !moot(a));
+    parents.retain(|(_, p)| !is_held(p));
+    rebuilt.retain(|(provider, _)| {
+        !held.iter().any(|h| {
+            provider
+                .strip_prefix(&format!("{}/{}-", h.category, h.package))
+                .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+        })
+    });
 }
 
 /// The holder pass withholds a provider by also asking for its installed version.
@@ -5764,6 +5802,9 @@ struct HolderFix {
     /// `(provider_cpv, holder_cpv)` of each holder the plan rebuilds because its provider
     /// moves: the display pair the slot-operator pass files for a walked consumer.
     rebuilt: Vec<(String, String)>,
+    /// `(request, provider)`: the provider whose move a `rebuild` or `atoms`
+    /// entry serves, so the request goes when that move is withheld.
+    causes: Vec<(String, (String, String))>,
 }
 
 /// Installed packages whose recorded dependency on a package the plan moves no
@@ -5914,15 +5955,20 @@ fn holder_fix(
             for (((c, p, v), _), route) in broken.iter().zip(routes) {
                 fix.parents.push(((c.clone(), p.clone()), provider.clone()));
                 let target = route.expect("every holder has a route");
-                if target == *v {
-                    fix.rebuild.push(format!("{c}/{p}-{v}"));
+                let request = if target == *v {
                     fix.rebuilt.push((
                         format!("{}/{}-{new_ver}", e.category, e.package),
                         format!("{c}/{p}-{v}"),
                     ));
+                    let cpv = format!("{c}/{p}-{v}");
+                    fix.rebuild.push(cpv.clone());
+                    cpv
                 } else {
-                    fix.atoms.push(format!("={c}/{p}-{target}"));
-                }
+                    let atom = format!("={c}/{p}-{target}");
+                    fix.atoms.push(atom.clone());
+                    atom
+                };
+                fix.causes.push((request, provider.clone()));
             }
         }
     }
@@ -6010,10 +6056,14 @@ fn plan_requires_move(plan: &PlanView<'_>, provider: &(String, String), old_str:
 
 /// What the tree-pin refusals of the solved plan ask of the next solve.
 /// A consumer outside the walk whose own tree ebuild rejects the new
-/// provider either has a `||` arm that accepts it (the arm's packages are asked
+/// provider (whether the refusal came from its tree or from its recorded pin)
+/// either has a `||` arm that accepts it (the arm's packages are asked
 /// for, so the plan merges them and the consumer is rebuilt), or is pinned: the
 /// move is then withheld, as for a holder with no route, unless the plan itself
 /// requires it or the user asked for a version of the provider.
+/// A recorded pin is withheld only when no visible version of the consumer
+/// accepts the new provider, and never asks for an arm: the record would
+/// refuse the rebuild again.
 fn tree_refusal_fix(
     plan: &PlanView<'_>,
     asked: &[String],
@@ -6029,8 +6079,7 @@ fn tree_refusal_fix(
     } = *plan;
     // Per withheld provider: the note under construction.
     let mut withheld: Vec<super::HeldBackNoRoute> = Vec::new();
-    let mut asks: Vec<String> = Vec::new();
-    for r in refusals.iter().filter(|r| r.tree_pin && !r.no_ebuild) {
+    for r in refusals.iter().filter(|r| !r.no_ebuild) {
         let Some(e) = entries.iter().find(|e| {
             super::merge_bound_version(&e.outcome)
                 .is_some_and(|v| r.provider == format!("{}/{}-{v}", e.category, e.package))
@@ -6081,10 +6130,18 @@ fn tree_refusal_fix(
                     .is_ok_and(|vs| !vs.is_empty())
             })
         };
+        if !r.tree_pin && recorded_refusal_is_moot(plan, fix, consumer, &provider, &new) {
+            continue;
+        }
         if let Some(arm) = super::tree_follow_atoms(&texts, &use_flags, &provider, &new)
             .filter(|arm| arm.iter().all(mergeable))
         {
-            asks.extend(arm);
+            // A recorded pin refuses the rebuild whatever the arm: ask for nothing.
+            if r.tree_pin {
+                fix.causes
+                    .extend(arm.iter().map(|a| (a.clone(), provider.clone())));
+                fix.atoms.extend(arm);
+            }
             continue;
         }
         let old_str = old.match_str(&req.root);
@@ -6126,10 +6183,41 @@ fn tree_refusal_fix(
         ));
     }
     fix.no_route.extend(withheld);
-    // An arm of a withheld provider's consumer is moot: the provider stays.
-    if fix.no_route.is_empty() {
-        fix.atoms.extend(asks);
-    }
+}
+
+/// Whether a refusal from the consumer's recorded pin needs no hold here:
+/// the holder pass already holds the provider for this consumer, or some
+/// visible version of the consumer (a rebuild of the installed one
+/// included) accepts the new provider, so the consumer is not stuck.
+fn recorded_refusal_is_moot(
+    plan: &PlanView<'_>,
+    fix: &HolderFix,
+    consumer: &super::InstalledPackage,
+    provider: &(String, String),
+    new: &str,
+) -> bool {
+    let cp = format!("{}/{}", consumer.category, consumer.package);
+    let judged = fix.no_route.iter().any(|h| {
+        (&h.category, &h.package) == (&provider.0, &provider.1)
+            && h.holders
+                .iter()
+                .any(|(c, v, _)| *c == cp && *v == consumer.version)
+    });
+    judged
+        || super::holder_has_route(super::HolderRouteArgs {
+            gate: plan.lazy.gate(),
+            config: &plan.req.config,
+            root: &plan.req.root,
+            holder: &(
+                consumer.category.clone(),
+                consumer.package.clone(),
+                consumer.version.clone(),
+            ),
+            provider,
+            new_provider: &[new.to_string()],
+            with_bdeps: plan.req.with_bdeps,
+        })
+        .is_some()
 }
 
 /// Name the keyword, licence and mask changes the relaxed plan's members need
@@ -10748,10 +10836,11 @@ mod tests {
     }
 
     /// The pubgrub result for `dev-libs/p569prov` on a scratch root holding
-    /// `p569prov-5.42` and the installed `consumer-1`, recorded `:0/5.42=`.
+    /// `p569prov-5.42` and the installed `consumer`, which recorded `rdepend`.
     fn pg773_solve(
         name: &str,
         consumer: &str,
+        rdepend: &str,
     ) -> (portage_util::TempDir, super::super::GraphResult) {
         let dir = portage_util::TempDir::new(name);
         let _ = std::fs::remove_dir_all(&dir);
@@ -10770,7 +10859,7 @@ mod tests {
             );
         };
         mk("p569prov-5.42", "0/5.42\n", "\n");
-        mk(consumer, "0\n", "dev-libs/p569prov:0/5.42=\n");
+        mk(consumer, "0\n", rdepend);
         let mut req = fixture_request(&["dev-libs/p569prov"]);
         req.root = dir.to_path_buf();
         req.solver = super::super::SolverKind::PubGrub;
@@ -10789,7 +10878,11 @@ mod tests {
     /// provider at 5.42 and names the consumer.
     #[test]
     fn pg791_bridge_holds_the_provider_a_pinned_consumer_cannot_follow() {
-        let (dir, result) = pg773_solve("portage-bridge-pg791-a", "p573virt-1");
+        let (dir, result) = pg773_solve(
+            "portage-bridge-pg791-a",
+            "p573virt-1",
+            "dev-libs/p569prov:0/5.42=\n",
+        );
         assert!(
             !result.entries.iter().any(|e| e.package == "p569prov"
                 && matches!(e.outcome, super::super::PretendOutcome::Upgrade { .. })),
@@ -10819,13 +10912,74 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Charter property 1: the installed `p573virt-1` recorded its tree's own
+    /// text, `=dev-libs/p569prov-5.42* dev-libs/p569prov:0/5.42=`, so neither a
+    /// rebuild nor any visible version can follow `p569prov` to 5.44 and nothing
+    /// else requires it. The recorded pin refuses first, and the bridge still
+    /// keeps the provider at 5.42 and names the consumer, as for an unpinned record.
+    #[test]
+    fn pg823_bridge_holds_the_provider_a_recorded_and_tree_pinned_consumer_cannot_follow() {
+        let (dir, result) = pg773_solve(
+            "portage-bridge-pg823-a",
+            "p573virt-1",
+            "=dev-libs/p569prov-5.42* dev-libs/p569prov:0/5.42=\n",
+        );
+        assert!(
+            !result.entries.iter().any(|e| e.package == "p569prov"
+                && matches!(e.outcome, super::super::PretendOutcome::Upgrade { .. })),
+            "{:?}",
+            pg34_plan(&result)
+        );
+        let [held] = &result.held_back_no_route[..] else {
+            panic!("{:?}", result.held_back_no_route);
+        };
+        assert_eq!(
+            held.holders,
+            vec![(
+                "dev-libs/p573virt".to_string(),
+                "1".to_string(),
+                "=dev-libs/p569prov-5.42*".to_string()
+            )]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Guard for the rule above, charter property 3 and the owner's ruling on
+    /// unreached holders with a route: the installed `p698upg-1` recorded the
+    /// same pin, but `p698upg-2` accepts `p569prov-5.44`, so the consumer is not
+    /// stuck. The provider still moves and no hold is named.
+    #[test]
+    fn pg823_bridge_does_not_hold_for_a_recorded_pin_a_newer_version_accepts() {
+        let (dir, result) = pg773_solve(
+            "portage-bridge-pg823-b",
+            "p698upg-1",
+            "=dev-libs/p569prov-5.42* dev-libs/p569prov:0/5.42=\n",
+        );
+        assert!(
+            result.entries.iter().any(|e| e.package == "p569prov"
+                && matches!(e.outcome, super::super::PretendOutcome::Upgrade { .. })),
+            "{:?}",
+            pg34_plan(&result)
+        );
+        assert!(
+            result.held_back_no_route.is_empty(),
+            "{:?}",
+            result.held_back_no_route
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Charter property 1: the tree of `p808virt-1` accepts the new provider
     /// through the `||` arm naming `p808other`, which the plan does not merge
     /// on its own. The bridge asks for that arm, so the plan merges it and
     /// rebuilds the consumer instead of refusing.
     #[test]
     fn pg808_bridge_asks_for_the_arm_that_accepts_the_new_provider() {
-        let (dir, result) = pg773_solve("portage-bridge-pg808-a", "p808virt-1");
+        let (dir, result) = pg773_solve(
+            "portage-bridge-pg808-a",
+            "p808virt-1",
+            "dev-libs/p569prov:0/5.42=\n",
+        );
         let plan = pg34_plan(&result);
         assert!(
             result.entries.iter().any(|e| e.package == "p569prov"
@@ -10850,7 +11004,11 @@ mod tests {
     /// the `(provider, holder)` pair the default solver files, with no deep walk.
     #[test]
     fn pg780_bridge_files_the_display_pair_of_a_holder_rebuild() {
-        let (dir, result) = pg773_solve("portage-bridge-pg780-a", "p808virt-1");
+        let (dir, result) = pg773_solve(
+            "portage-bridge-pg780-a",
+            "p808virt-1",
+            "dev-libs/p569prov:0/5.42=\n",
+        );
         assert_eq!(
             result.abi_rebuilds,
             vec![(
@@ -10869,7 +11027,11 @@ mod tests {
     /// pinned as `p573virt-1`: the provider stays and the consumer is named.
     #[test]
     fn pg809_bridge_treats_an_unmergeable_arm_as_a_pin() {
-        let (dir, result) = pg773_solve("portage-bridge-pg809-a", "p809virt-1");
+        let (dir, result) = pg773_solve(
+            "portage-bridge-pg809-a",
+            "p809virt-1",
+            "dev-libs/p569prov:0/5.42=\n",
+        );
         assert!(
             !result.entries.iter().any(|e| e.package == "p569prov"
                 && matches!(e.outcome, super::super::PretendOutcome::Upgrade { .. })),
@@ -10884,7 +11046,11 @@ mod tests {
     /// versioned pin is still rebuilt and not named.
     #[test]
     fn pg773_bridge_still_rebuilds_when_the_tree_accepts() {
-        let (dir, result) = pg773_solve("portage-bridge-pg773-b", "p698rebuild-1");
+        let (dir, result) = pg773_solve(
+            "portage-bridge-pg773-b",
+            "p698rebuild-1",
+            "dev-libs/p569prov:0/5.42=\n",
+        );
         assert!(
             pg770_reinstalls(&result, "p698rebuild"),
             "{:?}",
