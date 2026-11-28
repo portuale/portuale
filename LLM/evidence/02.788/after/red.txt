@@ -1,0 +1,4 @@
+test plan_world::tests::a_moved_binding_need_is_avoided_by_building_the_provider_first ... FAILED
+test plan_world::tests::an_unmet_build_cycle_keeps_its_order_and_line ... ok
+thread 'plan_world::tests::a_moved_binding_need_is_avoided_by_building_the_provider_first' (3443309) panicked at crates/portuale/src/plan_world.rs:995:9:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 1428 filtered out; finished in 0.31s

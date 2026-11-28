@@ -63,18 +63,26 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
         _ => Order::Alpha,
     };
     // Charter 2a: a build dependency is installed before the package that
-    // needs it. The plan checks its own order for that, and a bootstrap row
-    // (one USE-flag reduction that breaks a real build cycle) is announced.
+    // needs it. The plan checks its own order for that, moves a build
+    // dependency earlier when that is legal, and reports what is still late;
+    // a bootstrap row (one USE-flag reduction that breaks a real build
+    // cycle) is announced.
     let plan = world.build_plan(&order);
     if let Some(line) = bootstrap_line(&world, &plan) {
         eprintln!("{line}");
     }
-    match portage_world::late_build_needs(&world, &plan, &root, &config_root) {
-        Ok(needs) => needs
-            .iter()
-            .for_each(|need| eprintln!("{}", late_need_line(need))),
-        Err(message) => eprintln!("plan-world: build order not checked: {message}"),
-    }
+    let plan = match portage_world::avoid_late_needs(&world, plan, &root, &config_root) {
+        Ok((plan, needs)) => {
+            needs
+                .iter()
+                .for_each(|need| eprintln!("{}", late_need_line(need)));
+            plan
+        }
+        Err(message) => {
+            eprintln!("plan-world: build order not checked: {message}");
+            world.build_plan(&order)
+        }
+    };
     let final_rows = plan.rows;
     if matches.get_flag("json") {
         println!("{}", plan_json(&world, &final_rows, &root));
@@ -962,12 +970,12 @@ mod tests {
         assert_eq!(cycle_lines(&err), Vec::<&str>::new(), "{err}");
     }
 
-    /// A `DEPEND` `:=` on an installed provider the plan replaces with another
-    /// sub-slot later: the installed version "meets" the atom, but the binding
-    /// goes stale, so the order still breaks a build dependency (PMS
-    /// `dependencies.tex:348-350`).
+    /// PMS `dependencies.tex:348-350`: `w772xduser`'s `DEPEND` `:=` must bind
+    /// the provider the plan installs. Building `w772xdprov` first is legal
+    /// (its `BDEPEND` on `w772xduser` is met by the installed `w772xduser-1`),
+    /// so the plan takes that order and reports nothing.
     #[test]
-    fn a_slot_operator_need_on_a_replaced_provider_is_reported() {
+    fn a_moved_binding_need_is_avoided_by_building_the_provider_first() {
         fn tree(root: &Path) {
             add_ebuild(
                 root,
@@ -991,17 +999,35 @@ mod tests {
         let (rc, out, err) =
             run_on_copy_with_stderr(&["--plan-world", "--sort", "depend"], &world, &[], "", tree);
         assert_eq!(rc, 0, "{out}\n{err}");
-        assert_eq!(
-            cycle_lines(&err),
-            [
-                "plan-world: build cycle: dev-libs/w772xduser:0 -> dev-libs/w772xdprov:0 -> dev-libs/w772xduser:0; \
-                 this order builds dev-libs/w772xduser:0 before its build dependency \"dev-libs/w772xdprov:=\", merged later; \
-                 the installed dev-libs/w772xdprov-1 meets it, but this plan replaces it with sub-slot 2, so \
-                 dev-libs/w772xduser:0's binding would go stale \
-                 (disable a USE flag on one of these packages to break the cycle)"
-            ],
-            "{err}"
+        let rows: Vec<&str> = out.lines().filter(|l| l.contains("w772xd")).collect();
+        assert!(
+            rows[0].contains("w772xdprov-2") && rows[1].contains("w772xduser-2"),
+            "{out}"
         );
+        assert_eq!(cycle_lines(&err), Vec::<&str>::new(), "{err}");
+    }
+
+    /// Charter 2a: a build cycle no order satisfies (nothing installed) is
+    /// still reported, and its rows keep the walk's order.
+    #[test]
+    fn an_unmet_build_cycle_keeps_its_order_and_line() {
+        fn tree(root: &Path) {
+            two_way_build_cycle(
+                root,
+                ("w772xbone", "0", "dev-libs/w772xbtwo"),
+                ("w772xbtwo", "0", "dev-libs/w772xbone"),
+            );
+        }
+        let world = ["dev-libs/w772xbone", "dev-libs/w772xbtwo"];
+        let (rc, out, err) =
+            run_on_copy_with_stderr(&["--plan-world", "--sort", "depend"], &world, &[], "", tree);
+        assert_eq!(rc, 0, "{out}\n{err}");
+        let rows: Vec<&str> = out.lines().filter(|l| l.contains("w772xb")).collect();
+        assert!(
+            rows[0].contains("w772xbtwo-2") && rows[1].contains("w772xbone-2"),
+            "{out}"
+        );
+        assert_eq!(cycle_lines(&err).len(), 1, "{err}");
     }
 
     /// Positional need: an atom nothing matches, or one whose earlier row lacks

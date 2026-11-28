@@ -88,7 +88,7 @@ pub(crate) mod testkit {
 }
 
 pub use bootstrap::{Bootstrap, BuildPlan, PlanRow};
-pub use late::{LateNeed, late_build_needs};
+pub use late::{LateNeed, avoid_late_needs, late_build_needs};
 pub use order::{Order, build_time_cycles};
 pub use rebuild::RefusedBinding;
 pub use reorder::{Change, SlotSet};

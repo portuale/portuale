@@ -1,0 +1,63 @@
+.......................................................F....F....        [100%]
+=================================== FAILURES ===================================
+_______________ test_772_a_late_need_without_a_cycle_is_reported _______________
+
+mrg_binary = PosixPath('/var/tmp/788/pt-bin-repair/mrg-symlink0/mrg')
+fixture_env = {'PMTEST_PM': 'portuale-bed', 'PMTEST_NO_BUILD': '1', 'SHELL': '/bin/bash', 'CLAUDE_CODE_SUBAGENT_MODEL': 'sonnet', ...}
+tmp_path = PosixPath('/var/tmp/788/pt-bin-repair/test_772_a_late_need_without_a0')
+
+    def test_772_a_late_need_without_a_cycle_is_reported(mrg_binary, fixture_env, tmp_path):
+        """Shape V3 (`w764d*`): `db -B-> dt`, `dt -R-> du`, `du -B-> db`. `dt` is build-used so its
+        runtime edge is not cuttable and the name-ordered walk puts `du` before `db`; the literal
+        checker fails `du` (BDEPEND `db` merged later) although `dt, db, du` is legal. The order is
+        still the walk's, so the plan says so, truthfully: no build path joins `du` and `db` (the
+        edge `dt -> du` is runtime), hence "no build cycle joins them". Charter 2a (literal) and 5;
+        the wording is the owner's decision Q2/Q3 of 2026-11-16, not Portage's."""
+        rows, err, found = _plan_764(mrg_binary, fixture_env, tmp_path, "dev-libs/w764db")
+>       assert rows == ["w764du", "w764dt", "w764db"], rows
+E       AssertionError: ['w764dt', 'w764db', 'w764du']
+E       assert ['w764dt', 'w764db', 'w764du'] == ['w764du', 'w764dt', 'w764db']
+E         
+E         At index 0 diff: 'w764dt' != 'w764du'
+E         Use -v to get more diff
+
+pytests-contract-suite/test_plan_world.py:621: AssertionError
+___________________ test_772_a_moved_binding_is_still_a_need ___________________
+
+mrg_binary = PosixPath('/var/tmp/788/pt-bin-repair/mrg-symlink0/mrg')
+fixture_env = {'PMTEST_PM': 'portuale-bed', 'PMTEST_NO_BUILD': '1', 'SHELL': '/bin/bash', 'CLAUDE_CODE_SUBAGENT_MODEL': 'sonnet', ...}
+tmp_path = PosixPath('/var/tmp/788/pt-bin-repair/test_772_a_moved_binding_is_st0')
+
+    def test_772_a_moved_binding_is_still_a_need(mrg_binary, fixture_env, tmp_path):
+        """PMS `dependencies.tex:348-350`: the `=` binding of a `DEPEND` dependency is to the installed
+        sub-slot; a plan that replaces the provider with another sub-slot later leaves the binding
+        stale, although an installed version "meets" the atom."""
+        lines, found = _plan_772(mrg_binary, fixture_env, tmp_path, ["dev-libs/w772duser", "dev-libs/w772dprov"],
+                                 {"dev-libs/w772duser-1": "0", "dev-libs/w772dprov-1": "0/1"})
+>       assert lines == [
+            'plan-world: build cycle: dev-libs/w772duser:0 -> dev-libs/w772dprov:0 -> dev-libs/w772duser:0; '
+            'this order builds dev-libs/w772duser:0 before its build dependency "dev-libs/w772dprov:=", merged later; '
+            'the installed dev-libs/w772dprov-1 meets it, but this plan replaces it with sub-slot 2, so '
+            "dev-libs/w772duser:0's binding would go stale "
+            '(disable a USE flag on one of these packages to break the cycle)'], lines
+E       AssertionError: []
+E       assert [] == ['plan-world:...k the cycle)']
+E         
+E         Right contains one more item: "plan-world: build cycle: dev-libs/w772duser:0 -> dev-libs/w772dprov:0 -> dev-libs/w772duser:0; this order builds dev-...t 2, so dev-libs/w772duser:0's binding would go stale (disable a USE flag on one of these packages to break the cycle)"
+E         Use -v to get more diff
+
+pytests-contract-suite/test_plan_world.py:696: AssertionError
+=============================== warnings summary ===============================
+../../../../usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184
+  /usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184: DeprecationWarning: WeakInstMeta has been replaced by snakeoil.klass.memoize.WeaklyCachedMeta, however you should instead just inherit the non-meta snakeoil.klass.memoize.WeaklyCached
+    class combined(*klses):
+
+../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+  /usr/lib/python3.14/site-packages/snakeoil/caching.py:99: DeprecationWarning: WeakInstMeta has been replaced by snakeoil.klass.memoize.WeaklyCachedMeta, however you should instead just inherit the non-meta snakeoil.klass.memoize.WeaklyCached
+    class c(cls):
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED pytests-contract-suite/test_plan_world.py::test_772_a_late_need_without_a_cycle_is_reported
+FAILED pytests-contract-suite/test_plan_world.py::test_772_a_moved_binding_is_still_a_need
+2 failed, 63 passed, 2 warnings in 11.58s

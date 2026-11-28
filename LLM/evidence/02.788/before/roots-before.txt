@@ -1,0 +1,11 @@
+w772a rc 0 ['w772atwo', 'w772aone'] found []
+w772b rc 0 ['w772btwo', 'w772bone'] found [('build-order', 'dev-libs/w772btwo-1')]
+    plan-world: build cycle: dev-libs/w772btwo:0 -> dev-libs/w772bone:0 -> dev-libs/w772btwo:0; this order builds dev-libs/w772btwo:0 before its build dependency "dev-libs/w772bone", merged later (disable a USE flag on one of these packages to break the cycle)
+w772c rc 0 ['w772cuser', 'w772cslot'] found []
+w772d rc 0 ['w772duser', 'w772dprov'] found []
+    plan-world: build cycle: dev-libs/w772duser:0 -> dev-libs/w772dprov:0 -> dev-libs/w772duser:0; this order builds dev-libs/w772duser:0 before its build dependency "dev-libs/w772dprov:=", merged later; the installed dev-libs/w772dprov-1 meets it, but this plan replaces it with sub-slot 2, so dev-libs/w772duser:0's binding would go stale (disable a USE flag on one of these packages to break the cycle)
+w772e rc 0 ['w772euser', 'w772eprov'] found []
+w764a rc 0 ['w764am', 'w764at', 'w764ab', 'w764ax', 'w764au'] found []
+w764c rc 0 ['w764cm', 'w764ct', 'w764cb', 'w764cu'] found []
+w764d rc 0 ['w764du', 'w764dt', 'w764db'] found [('build-order', 'dev-libs/w764du-1')]
+    plan-world: this order builds dev-libs/w764du:0 before its build dependency "dev-libs/w764db", merged later; no build cycle joins them, so the order itself is wrong

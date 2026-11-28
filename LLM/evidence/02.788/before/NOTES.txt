@@ -1,0 +1,5 @@
+3acaf6a0f151a52e9e823c37bfcd5cb66e37d607
+2910348e1e732feeb0b24e5d587a71ef353218c09c33172e14cf86716338bbee  /var/tmp/788/bin-before/portuale
+aac2bcf01cf5755c
+55c313ca08697959
+host captures: tree main 3acaf6a0 (plan 787 not merged), binary bin-before above; bed: pending (coordinator)

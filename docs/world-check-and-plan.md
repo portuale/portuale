@@ -112,9 +112,8 @@ runtime dependency two levels below a build tool can merge after the package
 built with it (a documented limitation, owner ruling 2026-11-15, #764; the
 charter's literal rule allows it); a cycle that no runtime edge may be cut in
 only because of that rule is ordered by the walk, which can put a package
-before a build dependency a legal order would place first (#771, open: the
-fix was measured and moved bed rows, so it did not ship); the plan reports
-that as a late need (below). A
+before a build dependency a legal order would place first (changing the cut
+moved bed rows, so the plan repairs the order afterwards, below). A
 `PDEPEND` orders nothing, as the PMS says (`dependencies.tex`). The plan
 checks its own order (#772): for every build atom whose target is merged
 after the package that needs it, and that nothing installed, nothing
@@ -125,11 +124,16 @@ merged later (disable a USE flag on one of these packages to break the
 cycle)`, the path being real build edges, never a list of the members of a
 strongly connected component; otherwise it is `plan-world: this order builds
 A before its build dependency "B", merged later; no build cycle joins them,
-so the order itself is wrong` (the #771 shape). A cycle whose late edges an
+so the order itself is wrong`. Before printing, the plan tries to remove each
+late need: it moves the need's target, with the rows between that the target
+needs to build, to just before the package that needs it, and keeps the
+move only when it lowers the number of late needs (a plan with a bootstrap
+row is left alone); a need no move removes keeps its line. A cycle whose late edges an
 installed version meets prints nothing, since charter 2a asks only that a
 build dependency be installed before, not that it be earlier in this plan
-(a `DEPEND` `:=` on a provider the plan moves to another sub-slot is still a
-need, PMS `dependencies.tex:348-350`). The charter 2a bootstrap serializes
+(a `DEPEND` `:=` on a provider the plan moves to another sub-slot is a
+need too, PMS `dependencies.tex:348-350`; the plan builds the provider first
+when that is legal). The charter 2a bootstrap serializes
 the one shape a single USE-flag reduction breaks. With a
 reduction the plan carries three rows (the boot row with the reduced USE,
 the middle, the definitive rebuild with the declared USE) and the report
