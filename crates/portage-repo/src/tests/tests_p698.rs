@@ -10,7 +10,7 @@ use super::*;
 
 /// The shared fixture vdb plus the installed holders, all recording the
 /// pins the provider's old sub-slot left in them.
-fn p698_root(world: &[&str]) -> TempDir {
+pub(super) fn p698_root(world: &[&str]) -> TempDir {
     let base = hermetic_root(world);
     let recorded = [
         ("dev-libs/p698rebuild-1", "dev-libs/p569prov:0/5.42="),
@@ -43,8 +43,16 @@ fn p698_root(world: &[&str]) -> TempDir {
     base
 }
 
+/// The same root without the out-of-world `p573virt-1`: every holder the
+/// world reaches has a route, so the co-upgrade is not held back.
+pub(super) fn p698_root_without_virt(world: &[&str]) -> TempDir {
+    let base = p698_root(world);
+    fs::remove_dir_all(base.join("var/db/pkg/dev-libs/p573virt-1")).unwrap();
+    base
+}
+
 /// `(cat/pkg-version)` of every merge-bound entry, sorted.
-fn merged(result: &GraphResult) -> Vec<String> {
+pub(super) fn merged(result: &GraphResult) -> Vec<String> {
     let mut out: Vec<String> = result
         .entries
         .iter()
@@ -76,14 +84,14 @@ fn resolve_with(kind: SolverKind, root: &Path, world: &[&str]) -> GraphResult {
 
 const SOLVERS: [SolverKind; 2] = [SolverKind::Portage, SolverKind::PubGrub];
 
-/// Every holder the world reaches has a route: on the default solver the
+/// Every holder the world reaches has a route: without `p573virt-1` the
 /// provider moves to 5.44 and the holders come with it (rebuild, same-version
 /// reinstall, upgrade to the version that accepts 5.44), nothing skipped.
-/// Charter properties 1 and 5 for pubgrub: the root also holds `p573virt-1`
-/// outside the world, which recorded `=p569prov-5.42*` and has no visible
-/// version that accepts 5.44, so the provider stays at 5.42, nothing
-/// co-upgrades and `p573virt-1` is named. The default solver does not protect
-/// that consumer yet.
+/// With the root's out-of-world `p573virt-1`, which recorded `=p569prov-5.42*`
+/// and has no visible version that accepts 5.44, both solvers keep the
+/// provider at 5.42, nothing co-upgrades and `p573virt-1` is named. Owner rule:
+/// a package that stays installed is never left with an unmet dependency, so
+/// the default half moved to the pubgrub expectation.
 #[test]
 fn holders_with_a_route_join_the_upgrade() {
     let world = [
@@ -95,8 +103,25 @@ fn holders_with_a_route_join_the_upgrade() {
     let held = resolve_with(SolverKind::PubGrub, &root, &world);
     assert!(merged(&held).is_empty(), "pubgrub: {:?}", merged(&held));
     assert_eq!(held.held_back_no_route, expected_no_route());
-    {
-        let kind = SolverKind::Portage;
+    let held = resolve_with(SolverKind::Portage, &root, &world);
+    // The request names the provider, so a reinstall of 5.42 may appear.
+    assert!(
+        !merged(&held).contains(&"dev-libs/p569prov-5.44".to_string()),
+        "default: {:?}",
+        merged(&held)
+    );
+    assert!(
+        held.skipped_updates
+            .iter()
+            .any(|r| r.consumer_cpv.starts_with("dev-libs/p573virt-1") && r.consumer_installed),
+        "the skip block names the route-less consumer: {:?}",
+        held.skipped_updates
+            .iter()
+            .map(|r| (r.consumer_cpv.clone(), r.consumer_installed))
+            .collect::<Vec<_>>()
+    );
+    let root = p698_root_without_virt(&world);
+    for kind in SOLVERS {
         let result = resolve_with(kind, &root, &world);
         assert_eq!(
             merged(&result),
@@ -126,7 +151,8 @@ fn p713_co_upgraded_holders_name_the_provider_as_parent() {
         "dev-libs/p698reinst",
         "dev-libs/p698upg",
     ];
-    let root = p698_root(&world);
+    // Without the route-less `p573virt-1`, which now holds the provider back.
+    let root = p698_root_without_virt(&world);
     let result = resolve_with(SolverKind::Portage, &root, &world);
     let provider = ("dev-libs".to_string(), "p569prov".to_string());
     for name in ["p698rebuild", "p698reinst", "p698upg"] {
@@ -230,6 +256,9 @@ fn p727_resolve(kind: SolverKind, root: &Path, atoms: &[&str], update: bool) -> 
 /// Owner decision 2026-11-12 (smallest plan): a request that names neither the
 /// provider nor `--update` leaves the provider where it is, in every solver; the
 /// co-upgrade applies when the provider is requested or the request updates deeply.
+/// The root holds the route-less `p573virt-1`, so the default solver now keeps
+/// the provider too, even when the request names it (owner rule: a package that
+/// stays installed is never left with an unmet dependency).
 #[test]
 fn p727_a_plain_request_leaves_the_provider_where_it_is() {
     let world = [
@@ -246,25 +275,14 @@ fn p727_a_plain_request_leaves_the_provider_where_it_is() {
             "{kind}: plain request"
         );
         let updating = p727_resolve(kind, &root, &["dev-libs/p727top"], true);
+        // The out-of-world `p573virt-1` cannot follow 5.44 (charter property 1).
+        assert_eq!(merged(&updating), ["dev-libs/p727top-1"], "{kind}");
         if kind == SolverKind::PubGrub {
-            // The out-of-world `p573virt-1` cannot follow 5.44 (charter property 1).
-            assert_eq!(merged(&updating), ["dev-libs/p727top-1"], "{kind}");
             assert_eq!(updating.held_back_no_route, expected_no_route());
-            continue;
+        } else {
+            assert!(!updating.skipped_updates.is_empty(), "{kind}: named");
         }
-        assert_eq!(
-            merged(&updating),
-            [
-                "dev-libs/p569core-1.0",
-                "dev-libs/p569prov-5.44",
-                "dev-libs/p569virt-1",
-                "dev-libs/p698rebuild-1",
-                "dev-libs/p698reinst-1",
-                "dev-libs/p698upg-2",
-                "dev-libs/p727top-1",
-            ],
-            "{kind}: --update --deep"
-        );
+        // Owner rule: naming the provider never lifts the hold either.
         let named = p727_resolve(
             kind,
             &root,
@@ -272,10 +290,26 @@ fn p727_a_plain_request_leaves_the_provider_where_it_is() {
             false,
         );
         assert!(
-            merged(&named).contains(&"dev-libs/p569prov-5.44".to_string()),
-            "{kind}: the provider is requested"
+            !merged(&named).contains(&"dev-libs/p569prov-5.44".to_string()),
+            "{kind}: the provider stays where it is"
         );
     }
+    // Without the route-less consumer the co-upgrade follows the update.
+    let free = p698_root_without_virt(&world);
+    let updating = p727_resolve(SolverKind::Portage, &free, &["dev-libs/p727top"], true);
+    assert_eq!(
+        merged(&updating),
+        [
+            "dev-libs/p569core-1.0",
+            "dev-libs/p569prov-5.44",
+            "dev-libs/p569virt-1",
+            "dev-libs/p698rebuild-1",
+            "dev-libs/p698reinst-1",
+            "dev-libs/p698upg-2",
+            "dev-libs/p727top-1",
+        ],
+        "--update --deep"
+    );
 }
 
 /// Charter property 1: `p727virt-2` accepts only the new provider through an `||` arm

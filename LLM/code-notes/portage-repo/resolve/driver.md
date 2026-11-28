@@ -62,3 +62,6 @@ The backtracking loop: one pass per node, settle or feed back.
 
 ## fn backtracking_resolve / backtrack_search (backlog #602)
 - Split so the wrapper can read `ResolveCtx::slot_conflict_seen` after the search on every return path and copy it into `GraphResult::slot_conflict_backtracking`. The body is unchanged.
+
+## fn resolve_and_co_upgrade (#826)
+- The old body of `backtracking_resolve` moved here unchanged (one walk, the co-upgrade walk, the route-less holder notes). `backtracking_resolve` now calls it once, then once more with the consumer reached when `pin_hold_request` finds an out-of-walk consumer that cannot follow a provider move (see `co_upgrade.md`). The first `ResolveCtx` and the `_vdb_frozen` guard serve both runs' setup; the held run builds its own context from the held request. `resolve_phases.rs` calls the resolver several times per `emerge` (phase 1 has no seeds, so no hold; the seeded rerun and the complete pass hold); the hold is a plan-time decision inside whichever call has seeds.

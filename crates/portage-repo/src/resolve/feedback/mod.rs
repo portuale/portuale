@@ -18,8 +18,9 @@ mod unsatisfied_dead_end;
 pub(crate) use autounmask::*;
 pub(crate) use circular_dead_end::*;
 pub(crate) use co_upgrade::{
-    Followers, HolderRouteArgs, WithheldProvider, co_upgrade_request, holder_has_route,
-    holder_routes, provider_atoms, request_updates, tree_follow_atoms, tree_route_atoms,
+    Followers, HolderRouteArgs, WithheldProvider, co_upgrade_request, hold_is_clean, hold_refusal,
+    holder_has_route, holder_routes, pin_hold_request, provider_atoms, request_updates,
+    tree_follow_atoms, tree_route_atoms,
 };
 pub use co_upgrade::{HolderFollowArgs, holder_follows, provider_atoms_accept};
 pub(crate) use missing_dep::*;

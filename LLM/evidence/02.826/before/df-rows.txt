@@ -1,0 +1,89 @@
+## a10 df-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/826/roots/a10
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/826/roots/a10
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/826/roots/a10
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/826/roots/a10
+[ebuild  rR    ] dev-libs/p573virt-1 to /var/tmp/826/roots/a10
+WARNING: One or more updates/rebuilds have been skipped due to a dependency conflict:
+    =dev-libs/p569prov-5.42* required by (dev-libs/p573virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/826/roots/a10') USE="" ELIBC="glibc"
+## a10pin df-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/826/roots/a10pin
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/826/roots/a10pin
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/826/roots/a10pin
+[ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/826/roots/a10pin
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/826/roots/a10pin
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/826/roots/a10pin
+[ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/826/roots/a10pin
+NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+  dev-libs/p573virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+## pull df-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/826/roots/pull
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/826/roots/pull
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/826/roots/pull
+[ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/826/roots/pull
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/826/roots/pull
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/826/roots/pull
+[ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/826/roots/pull
+[ebuild  N     ] dev-libs/p569pull-2 to /var/tmp/826/roots/pull
+NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+  dev-libs/p573virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+## outpin df-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/826/roots/outpin
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/826/roots/outpin
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/826/roots/outpin
+[ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/826/roots/outpin
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/826/roots/outpin
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/826/roots/outpin
+[ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/826/roots/outpin
+NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+  dev-libs/p698reinst-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+## prov df-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/826/roots/prov
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/826/roots/prov
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/826/roots/prov
+[ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/826/roots/prov
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/826/roots/prov
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/826/roots/prov
+[ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/826/roots/prov
+## r698 df-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/826/roots/r698
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/826/roots/r698
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/826/roots/r698
+[ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/826/roots/r698
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/826/roots/r698
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/826/roots/r698
+[ebuild  rR    ] dev-libs/p698rebuild-1 to /var/tmp/826/roots/r698
+[ebuild  rR    ] dev-libs/p698reinst-1 to /var/tmp/826/roots/r698
+[ebuild     U  ] dev-libs/p698upg-2 [1] to /var/tmp/826/roots/r698
+[ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/826/roots/r698
+## r703 df-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/826/roots/r703
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/826/roots/r703
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/826/roots/r703
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/826/roots/r703
+## w774 df-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/826/roots/w774
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/826/roots/w774
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/826/roots/w774
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/826/roots/w774
+WARNING: One or more updates/rebuilds have been skipped due to a dependency conflict:
+    =dev-libs/p569prov-5.42* required by (dev-libs/p774mask-1:0/0::testrepo, installed in '/var/tmp/826/roots/w774') USE=""
+    dev-libs/p569prov:0/5.42= required by (dev-libs/p774mask-1:0/0::testrepo, installed in '/var/tmp/826/roots/w774') USE=""
+## w775 df-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/826/roots/w775
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/826/roots/w775
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/826/roots/w775
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/826/roots/w775
+[ebuild     U  ] dev-libs/p775pick-2 [1] to /var/tmp/826/roots/w775
+WARNING: One or more updates/rebuilds have been skipped due to a dependency conflict:
+    =dev-libs/p569prov-5.42* required by (dev-libs/p775pick-2:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/826/roots/w775') USE="" ELIBC="glibc"
+## gone df-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/826/roots/gone
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/826/roots/gone
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/826/roots/gone
+[ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/826/roots/gone
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/826/roots/gone
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/826/roots/gone
+[ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/826/roots/gone
+NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+  dev-libs/p766gone-1: its dependency dev-libs/p569prov:0/5.42= was built against a sub-slot dev-libs/p569prov-5.44 does not have, and no visible ebuild of it is left to rebuild it from

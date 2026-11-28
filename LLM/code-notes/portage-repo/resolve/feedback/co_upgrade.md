@@ -43,3 +43,16 @@ Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a 
 
 ## fn holder_follows (#827)
 - `portage-world` asks the same route question as the resolver without a `CategoryGate`: the wrapper builds the quiet category list and calls `holder_has_route`, so the fast plan and both solvers share one rule (#823). Used by `portage_world::rebuild` (`Scan::hold_of`).
+
+## fn pin_hold_request (#826)
+- Plan `LLM/02.826-default-solver-pin-hold.opus.md`, review `LLM/02.826-review.md`. The default solver files recorded-pin refusals (`stale_pin_refusals`) but nothing used them to decide; this reads them after the whole pipeline (walk + `co_upgrade_request`), so a refusal that only appears after the co-upgrade walk is seen too. A consumer qualifies when its pin refuses the provider move, it has no ebuild-based route (`holder_has_route` is `None`), the request wants the provider updated (`request_updates`), and it is not already reached (`slot_op_reachable`).
+- The hold is made by reaching the consumer: its cp joins `config.complete_seed_atoms` only (what a world member is). `atoms` would file an unrequested `R` of the consumer and lose the skip WARNING; `set_args` changes the slot-operator scan's reach (review D5). Nothing else is added: the existing skip block then names `=provider-old* required by (consumer ... installed in ...)`.
+- Owner rules (2026-11-28): the end state of a plan must be consistent, inconsistency only inside one run. So no request atom (versioned or not) disables the hold, and no package the plan installs does either: on root `pull` the walk plans the older `p569pull-1` with the provider kept at 5.42. There is no "plan requires the move" guard (the earlier plan's step 5/6 and the D1 follower exception were dropped with that decision). pubgrub and the fast plan still keep the old exception: backlog #840 and #841; pubgrub's `named` clause is #836.
+- `--backtrack=0` files no refusal at all (the reverse scan does not run), so no hold starts there: #839.
+- `complete_seed_atoms` empty (no world): nobody is protected, no hold, as `co_upgrade_request`.
+
+## fn hold_is_clean (#826)
+- Belt over the held walk: its skipped-update rows must be rows of the first result or rows of a held provider (review D3 compared by category, package, slot and atom). There is deliberately no slot-conflict clause: `emerge =dev-libs/p569prov-5.44` on a held root ends in the slot-conflict abort, which is the hold working (owner Q1).
+
+## fn hold_refusal (#826)
+- When the held walk drops a world or requested package the first walk would newly install (no visible version accepts the kept provider), the plan must not end with the consumer unmet and must not silently drop the package ("masked or don't exist" would mislead). `backtracking_resolve` returns `Error::Detail` with the consumer and the provider named and "Unmerge <consumer>" as the one action; the CLI prints it and exits 1. Only the first pin is named. Fixture: `p826only` (`fixtures/repo/dev-libs/p826only`).

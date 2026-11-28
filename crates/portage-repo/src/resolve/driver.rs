@@ -8,11 +8,32 @@ pub(crate) fn backtracking_resolve(req: &ResolveRequest) -> Result<GraphResult, 
     // A resolve never writes the VDB: validate VDB memos once, not per read.
     let _vdb_frozen = portage_vdb::freeze();
     let ctx = ResolveCtx::new(req)?;
-    let mut result = backtrack_search(&ctx, req)?;
+    let result = resolve_and_co_upgrade(&ctx, req)?;
+    // An installed consumer outside the walk that cannot follow a provider
+    // move keeps it where it is: walk again with the consumer as a root.
+    if let Some(hold) = pin_hold_request(&ctx, req, &result)
+        && let Ok(ctx_held) = ResolveCtx::new(&hold.request)
+        && let Ok(held) = resolve_and_co_upgrade(&ctx_held, &hold.request)
+        && hold_is_clean(&result, &held, &hold.providers)
+    {
+        if let Some(message) = hold_refusal(req, &result, &held, &hold) {
+            return Err(Error::Detail(message));
+        }
+        return Ok(held);
+    }
+    Ok(result)
+}
+
+/// One walk, then the co-upgrade walk when installed holders can follow.
+fn resolve_and_co_upgrade(
+    ctx: &ResolveCtx<'_>,
+    req: &ResolveRequest,
+) -> Result<GraphResult, Error> {
+    let mut result = backtrack_search(ctx, req)?;
     result.slot_conflict_backtracking = ctx.slot_conflict_seen.get();
     // Installed holders that can follow a withheld upgrade join it: one
     // more walk with them as roots, kept only when it withholds less.
-    let (request, mut no_route) = co_upgrade_request(&ctx, req, &result);
+    let (request, mut no_route) = co_upgrade_request(ctx, req, &result);
     if let Some((extra, followers)) = request
         && let Ok(ctx_again) = ResolveCtx::new(&extra)
         && let Ok(mut again) = backtrack_search(&ctx_again, &extra)
