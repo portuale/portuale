@@ -1,0 +1,49 @@
+crates/portage-repo/src/solver_bridge.rs:10551:    /// `p569virt-1`, so the result names it; a request that moves no provider reports none.
+crates/portage-repo/src/solver_bridge.rs:10571:            "p569virt-1",
+crates/portage-repo/src/solver_bridge.rs:10597:                consumer: "dev-libs/p569virt-1".to_string(),
+crates/portage-repo/src/solver_bridge.rs:10616:    /// `p569virt-1` installed with `recorded` as its RDEPEND.
+crates/portage-repo/src/solver_bridge.rs:10635:            "p569virt-1",
+crates/portage-repo/src/solver_bridge.rs:10670:    /// which moves `p569prov` to 5.44; the installed `p569virt-1` the solve
+crates/portage-repo/src/solver_bridge.rs:10677:            pg770_reinstalls(&result, "p569virt"),
+crates/portage-repo/src/solver_bridge.rs:10685:                .any(|(p, c)| p.contains("p569prov-5.44") && c.contains("p569virt-1")),
+crates/portage-repo/src/solver_bridge.rs:10693:    /// `--deep=1` the installed `p569virt-1` is a kept leaf, so only the scan
+crates/portage-repo/src/solver_bridge.rs:10715:        assert!(pg770_reinstalls(&result, "p569virt"), "{plan:?}");
+crates/portage-repo/src/solver_bridge.rs:10730:            !pg770_reinstalls(&result, "p569virt"),
+crates/portage-repo/src/solver_bridge.rs:10743:            pg770_reinstalls(&result, "p569virt"),
+crates/portage-repo/src/resolve/feedback/co_upgrade.rs:461:        // The `p569virt` shape, a version menu plus another package.
+crates/portage-repo/src/tests/tests_p563.rs:16://! `p569virt-1` with a version-menu `||` lacking the new branch, plus a
+crates/portage-repo/src/tests/tests_p563.rs:378:    for (cat, pkg) in [("dev-libs", "p569prov"), ("dev-libs", "p569virt")] {
+crates/portage-repo/src/tests/rebuild_scan.rs:2347:/// `p569virt-1` recording `=dev-libs/p569prov-5.42*`; upgrading the provider
+crates/portage-repo/src/tests/rebuild_scan.rs:2359:            consumer: "dev-libs/p569virt-1".to_string(),
+crates/portage-repo/src/resolve/rev_dep.rs:825:/// report-only. Host-verified both ways: p569virt's
+crates/portage-repo/src/resolve/rev_dep.rs:982:        // installed `p569virt-1`'s baked `p569prov:0/5.42=` still pins
+../pmtest/pytests-contract-suite/test_plan_world.py:173:_VIRT_RES_766 = ("dev-libs/p569virt", "=dev-libs/p569prov-5.42*", _NEW_766)
+../pmtest/pytests-contract-suite/test_plan_world.py:257:_VIRT_766 = "dev-libs/p569virt"
+../pmtest/pytests-contract-suite/test_plan_world.py:258:# Owner decision 2026-11-22: the shared VDB's p569virt-1, stale outside the walk, records
+../pmtest/pytests-contract-suite/test_plan_world.py:272:    # Only the p569virt difference (owner decision 2026-11-22).
+../pmtest/pytests-contract-suite/test_plan_world.py:296:    consumers, except, where `virt` is set, the shared VDB's out-of-walk `p569virt-1`: the fast
+../pmtest/pytests-contract-suite/test_plan_world.py:373:    `p569virt-1`, recorded on `p569prov:0/5.42=` and walked below `p569pull`, is rebuilt, on both
+../pmtest/pytests-contract-suite/test_plan_world.py:384:    assert any(re.match(r"\[ebuild  rR    \] dev-libs/p569virt-1\b", line) for line in rows), rows
+../pmtest/pytests-contract-suite/test_plan_world.py:388:    assert "dev-libs/p569prov-5.44" in block and "dev-libs/p569virt-1" in block, block
+../pmtest/pytests-contract-suite/test_plan_world.py:395:    needs `p569prov-5.44`, so the move is required, not optional. The installed `p569virt-1`
+../pmtest/pytests-contract-suite/test_plan_world.py:398:    back, plan `p569pull-1` and print a false "No visible version of p569virt accepts" note. Expected
+../pmtest/pytests-contract-suite/test_plan_world.py:413:    assert any(r.endswith("p569virt-1") and r.split(" ")[0].endswith("R") for r in rows), rows
+../pmtest/pytests-contract-suite/test_plan_world.py:431:    provider and rebuild the consumer; the fast plan also rebuilds the shared VDB's `p569virt-1`
+../pmtest/pytests-contract-suite/test_plan_world.py:441:    assert fast == (set(), {"dev-libs/p573virt", "dev-libs/p569virt"}), fast
+../pmtest/pytests-contract-suite/test_plan_world.py:510:    installed `p569virt-1` (recorded `:0/5.42=`) is rebuilt. The default solver's rows are the
+../pmtest/pytests-contract-suite/test_plan_world.py:522:    assert rows["dev-libs/p569virt-1"] == "rR", rows
+../pmtest/pytests-contract-suite/test_plan_world.py:523:    assert "causes rebuilds for:\n    (dev-libs/p569virt-1:0/0" in run.stdout, run.stdout
+../pmtest/pytests-contract-suite/test_plan_world.py:529:    `emerge -pv --update --deep=1 @world`: the installed `p569virt-1` is rebuilt for the new
+../pmtest/pytests-contract-suite/test_plan_world.py:531:    default solver's rows are the comparison: `N p569core-1.0` and `rR p569virt-1`. pubgrub
+../pmtest/pytests-contract-suite/test_plan_world.py:542:    assert rows["dev-libs/p569virt-1"] == "rR", rows
+../pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:37311:    the vdb-selected `||` branch. Installed `dev-libs/p569virt-1` records
+../pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:37341:        f"    dev-libs/p569prov:0/5.42= required by (dev-libs/p569virt-1:0/0::testrepo, i
+../pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:37343:        f"    =dev-libs/p569prov-5.42* required by (dev-libs/p569virt-1:0/0::testrepo, in
+../pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:37785:    the installed `p569virt-1`, so the provider upgrade schedules its `:=`
+../pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:37847:        f"    (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '{root}')
+../pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:40596:    unreached `dev-libs/p569virt-1` records `|| ( =dev-libs/p569prov-5.42* =...5.40* =...
+../pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:40610:        "  dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied 
+../pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:40621:            "consumer": "dev-libs/p569virt-1",
+../pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:40633:    "  dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by d
+../pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:40645:    `dev-libs/p569virt-1` records `|| ( =dev-libs/p569prov-5.42* ... )`) printed the NOTE
+../pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:40664:            "consumer": "dev-libs/p569virt-1",

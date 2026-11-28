@@ -1,0 +1,24 @@
+## prov fast-txt
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0:0
+[ebuild  N     ] dev-libs/newpkg-1.0:0
+[ebuild  N     ] dev-libs/p569core-1.0:0
+[ebuild     U  ] dev-libs/p569prov-5.44:0 [5.42]
+[ebuild   R    ] dev-libs/p569virt-1:0
+[ebuild     U  ] dev-libs/upgradepkg-2.0:0 [1.0]
+[ebuild  N     ] dev-libs/withdeps-1.0:0
+## prov df-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/793/roots/prov
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/793/roots/prov
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/793/roots/prov
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/793/roots/prov
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/793/roots/prov
+NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+  dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+## prov pg-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/793/roots/prov
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/793/roots/prov
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/793/roots/prov
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/793/roots/prov
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/793/roots/prov
+NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+  dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44

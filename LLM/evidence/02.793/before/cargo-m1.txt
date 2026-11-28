@@ -1,0 +1,8 @@
+test tests::rebuild_scan::resolve_reports_a_stale_binding_the_plan_cannot_repair ... FAILED
+test tests::tests_consumer_or_view::t2_swap_slotop_matches_portage ... FAILED
+test tests::tests_consumer_pin_conflict::consumer_pin_conflict_waits_for_a_missing_dependency ... FAILED
+test tests::tests_p698::p728_a_rebuilt_package_moves_to_its_best_visible_version ... FAILED
+test tests::tests_p698::holders_with_a_route_join_the_upgrade ... FAILED
+test tests::tests_p698::p727_a_plain_request_leaves_the_provider_where_it_is ... FAILED
+test tests::tests_p698::p730_a_kept_provider_picks_the_virtual_that_accepts_it ... FAILED
+test result: FAILED. 1521 passed; 7 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.13s

@@ -1,0 +1,24 @@
+### emerge --pretend --update  dev-libs/p569prov (ROOT=copy of pmtest/fixtures, bin=bin-m1)
+These are the packages that would be merged, in order:
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 1/20).
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to ROOT
+[ebuild  N     ] dev-libs/p569core-1.0 to ROOT
+[ebuild  rR    ] dev-libs/p569virt-1 to ROOT
+The following packages are causing rebuilds:
+  (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to 'ROOT') causes rebuilds for:
+    (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to 'ROOT')
+### emerge --pretend --update --solver=pubgrub dev-libs/p569prov (ROOT=copy of pmtest/fixtures, bin=bin-m1)
+These are the packages that would be merged, in order:
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 0/20).
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to ROOT
+[ebuild  N     ] dev-libs/p569core-1.0 to ROOT
+[ebuild  rR    ] dev-libs/p569virt-1 to ROOT
+The following packages are causing rebuilds:
+  (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to 'ROOT') causes rebuilds for:
+    (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to 'ROOT')
+### emerge --pretend --update --json dev-libs/p569prov (ROOT=copy of pmtest/fixtures, bin=bin-m1)
+{"entries":[{"category":"dev-libs","package":"p569prov","merge_order":0,"outcome":"upgrade","version":"5.44","from_version":"5.42","interactive":false,"fetch_restrict":false,"fetch_restrict_satisfied":false,"slot":"0","source":"ebuild","provenance":{"mask_entry":null,"unmask_entry":null,"keyword_entry":null},"requested":true,"required_by":[{"category":"dev-libs","package":"p569virt"}],"builds_against_running_root":null,"blockers":[]},{"category":"dev-libs","package":"p569core","merge_order":1,"outcome":"new","version":"1.0","new_slot":false,"interactive":false,"fetch_restrict":false,"fetch_restrict_satisfied":false,"slot":"0","source":"ebuild","provenance":{"mask_entry":null,"unmask_entry":null,"keyword_entry":null},"requested":false,"required_by":[{"category":"dev-libs","package":"p569virt"}],"builds_against_running_root":null,"blockers":[]},{"category":"dev-libs","package":"p569virt","merge_order":2,"outcome":"reinstall","version":"1","changed_use":[],"changed_deps":false,"changed_slot":false,"rebuilt_binary":false,"new_repo":false,"slot_operator_rebuild":true,"interactive":false,"fetch_restrict":false,"fetch_restrict_satisfied":false,"slot":"0","source":"ebuild","provenance":{"mask_entry":null,"unmask_entry":null,"keyword_entry":null},"requested":false,"required_by":[{"category":"dev-libs","package":"p569prov"}],"builds_against_running_root":null,"blockers":[]}],"backtrack":{"restarts":1,"max":20},"slot_conflicts":[],"changed_deps_report":[],"autounmask_keyword_changes":[],"autounmask_use_changes":[],"autounmask_license_changes":[],"autounmask_mask_changes":[],"abi_rebuilds":[{"provider":"dev-libs/p569prov-5.44","consumer":"dev-libs/p569virt-1"}],"aborted":null}
+### emerge --pretend --update --solver=pubgrub --json dev-libs/p569prov (ROOT=copy of pmtest/fixtures, bin=bin-m1)
+{"entries":[{"category":"dev-libs","package":"p569prov","merge_order":0,"outcome":"upgrade","version":"5.44","from_version":"5.42","interactive":false,"fetch_restrict":false,"fetch_restrict_satisfied":false,"slot":"0","source":"ebuild","provenance":{"mask_entry":null,"unmask_entry":null,"keyword_entry":null},"requested":true,"required_by":[{"category":"dev-libs","package":"p569virt"}],"builds_against_running_root":null,"blockers":[]},{"category":"dev-libs","package":"p569core","merge_order":1,"outcome":"new","version":"1.0","new_slot":false,"interactive":false,"fetch_restrict":false,"fetch_restrict_satisfied":false,"slot":"0","source":"ebuild","provenance":{"mask_entry":null,"unmask_entry":null,"keyword_entry":null},"requested":false,"required_by":[{"category":"dev-libs","package":"p569virt"}],"builds_against_running_root":null,"blockers":[]},{"category":"dev-libs","package":"p569virt","merge_order":2,"outcome":"reinstall","version":"1","changed_use":[],"changed_deps":false,"changed_slot":false,"rebuilt_binary":false,"new_repo":false,"slot_operator_rebuild":true,"interactive":false,"fetch_restrict":false,"fetch_restrict_satisfied":false,"slot":"0","source":"ebuild","provenance":{"mask_entry":null,"unmask_entry":null,"keyword_entry":null},"requested":false,"required_by":[],"builds_against_running_root":null,"blockers":[]}],"backtrack":{"restarts":0,"max":20},"slot_conflicts":[],"changed_deps_report":[],"autounmask_keyword_changes":[],"autounmask_use_changes":[],"autounmask_license_changes":[],"autounmask_mask_changes":[],"abi_rebuilds":[{"provider":"dev-libs/p569prov-5.44","consumer":"dev-libs/p569virt-1"}],"aborted":null}
