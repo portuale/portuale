@@ -1,0 +1,12 @@
+update run1 0.95 s
+update run2 0.96 s
+update run3 0.96 s
+emptytree run1 1.78 s
+emptytree run2 1.80 s
+emptytree run3 1.77 s
+Command exited with non-zero status 1
+check run1 0.43 s
+Command exited with non-zero status 1
+check run2 0.42 s
+Command exited with non-zero status 1
+check run3 0.42 s

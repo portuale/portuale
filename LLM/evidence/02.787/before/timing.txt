@@ -1,0 +1,7 @@
+Fast plan wall time, host, 3 runs each, idle machine (seconds, /usr/bin/time; raw in timing-raw.txt, m-timing-raw.txt)
+command                          before (HEAD)        M (option B, + env-gated trace)   ratio
+mrg --plan-world --sort depend   1.25 0.95 0.95       0.95 0.96 0.96                    1.00 (median)
+mrg --plan-world=emptytree       1.76 1.75 1.76       1.78 1.80 1.77                    1.01
+mrg --check-world                0.42 0.43 0.43       0.43 0.42 0.42                    1.00
+bed (l0-health image)  literal checker 1.06 s, strict 1.33 s (before) / 1.03 s (M); plan ~1 s each
+Nothing close to a doubling; option B adds a HashMap lookup per atom per uncached arm ranking (860 rankings on the update plan).

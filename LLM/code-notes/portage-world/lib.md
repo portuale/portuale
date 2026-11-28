@@ -74,6 +74,7 @@ the slot sets the reorder pass ranks.
   `a_parallel_slot_arm_is_judged_against_its_own_slot`; end to end
   `portuale::plan_world::the_fast_plan_takes_the_newest_arm_of_a_disjunctive_dependency`
   and pmtest `test_740_the_plan_takes_the_newest_arm`.
+- Per-slot installed test (#787, owner Q1 (C), 2026-11-28): an atom that names a slot counts as installed only when that main slot has an installed instance (`Memos::installed_slots`); a slotless atom keeps the per-package test. So `|| ( python:3.15 python:3.14 )` with only 3.14 installed ranks `:3.14` `BestVisibleInstalled` over `:3.15` `BestVisibleAvailable` and the fast plan pulls no new slot. Plan and check mode both use it; `rebuild::reduced_recorded_atoms` shares it. The resolver and Portage (`dep_check.py:738-810`, higher-slot arm kept under `--update`) still pull the new slot (#820); a new slot on request is #830. The newest version of the installed slot is still chosen (`chosen()`), pinned by `a_tied_or_group_still_upgrades_the_installed_slot` and pmtest `test_787_the_installed_slot_still_gets_its_newest_visible_version`. Pinning tests: `a_tied_or_group_keeps_the_installed_slot`, pmtest `test_787_a_tied_or_group_keeps_the_installed_slot`. Evidence `LLM/evidence/02.787/`.
 
 ## field World.use_guards
 - Backlog #753: `(slot, slot it depends on)` -> the USE flags guarding that

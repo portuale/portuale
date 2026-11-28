@@ -1,0 +1,2 @@
+  /home/vivo/repo/PORTUALE/wtB/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: tests/test_emerge_pretend_contract.py::test_oracle_slotop_missed_update#0: stdout change
+2371 deselected, 1 xfailed, 3 warnings in 0.94s

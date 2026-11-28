@@ -1,0 +1,32 @@
+diff --git a/crates/portage-world/src/lib.rs b/crates/portage-world/src/lib.rs
+index 3b2645fa..9a0ec1bb 100644
+--- a/crates/portage-world/src/lib.rs
++++ b/crates/portage-world/src/lib.rs
+@@ -342,6 +342,9 @@ impl<'a> Memos<'a> {
+             self.best_visible_in_slot(&a.category, &a.package, a.slot.as_deref(), config)
+                 .is_some_and(|c| self.atom_matches(t, &c, (&a.category, &a.package), config))
+         });
++        if std::env::var_os("PORTUALE_787_TRACE").is_some() {
++            eprintln!("t787rank {:?} best_visible={best_visible} installed={installed}", branch);
++        }
+         match (best_visible, installed) {
+             (true, true) => AltPreference::BestVisibleInstalled,
+             (true, false) => AltPreference::BestVisibleAvailable,
+diff --git a/crates/portuale/src/plan_world.rs b/crates/portuale/src/plan_world.rs
+index 86561d41..4503b800 100644
+--- a/crates/portuale/src/plan_world.rs
++++ b/crates/portuale/src/plan_world.rs
+@@ -47,6 +47,13 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
+             return ExitCode::from(2);
+         }
+     };
++    if std::env::var_os("PORTUALE_787_TRACE").is_some() {
++        for s in world.slots.iter().filter(|s| s.cp == "dev-lang/python") {
++            for (atom, by) in &s.atoms {
++                eprintln!("t787 {}:{} {atom} <- {}", s.cp, s.slot, by.join(" "));
++            }
++        }
++    }
+     let ranks;
+     let order = match sort {
+         "depend" => Order::Depend,

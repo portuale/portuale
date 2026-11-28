@@ -1,0 +1,2 @@
+plan-world: 2180 to install (2180 builds including 0 bootstrap), order depend
+not checked: blockers, REQUIRED_USE, slot conflicts; run 'mrg -pe @world' for the full plan

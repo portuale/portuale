@@ -1,0 +1,738 @@
+
+These are the packages that would be merged, in reverse order:
+
+Calculating dependencies ... done!
+Dependency resolution took 80.98 s (backtrack: 5/20).
+
+[nomerge       ] app-containers/skopeo-1.24.1 
+[nomerge       ]  app-containers/container-libs-0.70.0 
+[ebuild     U  ]   app-containers/crun-1.30.1 [1.29.1-r1]
+[ebuild  rR    ] sci-libs/gdal-3.13.3 
+[ebuild  rR    ] kde-plasma/plasma-nm-6.8.2 
+[ebuild  rR    ] dev-util/ostree-2025.7 
+[ebuild     U  ] sys-fs/f2fs-tools-1.17.0 [1.16.0-r2]
+[ebuild  rR    ] net-vpn/openvpn-2.7.8 
+[ebuild  rR    ] net-misc/dhcp-4.4.3_p1-r6 
+[ebuild  rR    ] net-dns/unbound-1.26.2 
+[ebuild     U  ] dev-python/psycopg-3.3.8 [3.3.6]
+[ebuild     U  ] dev-libs/weston-16.0.2 [16.0.1]
+[ebuild  rR    ] dev-lang/php-8.5.12 
+[ebuild  rR    ] app-office/libreoffice-25.2.7.2-r1 
+[ebuild  rR    ] app-crypt/efitools-1.9.2_p1 
+[ebuild  rR    ] app-containers/lxc-7.0.0-r1 
+[ebuild  rR    ] app-admin/sudo-1.9.17_p2-r1 
+[ebuild     U  ] sys-kernel/installkernel-70-r1 [70]
+[ebuild     U  ] sys-apps/fwupd-2.1.9 [2.1.8]
+[ebuild     U  ] net-vpn/microsoft-azurevpnclient-3.0.0-r1 [3.0.0]
+[ebuild     U  ] net-proxy/squid-7.8 [7.7]
+[ebuild     U  ] kde-plasma/plasma-login-manager-6.8.2-r2 [6.8.2]
+[ebuild     U  ] kde-misc/kdeconnect-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/krfb-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/krdc-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/kmail-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/dolphin-26.08.3 [26.08.2]
+[ebuild  rR    ] dev-util/rustup-1.29.0 
+[ebuild   R    ] dev-util/pkgdev-0.2.19  PYTHON_TARGETS="(-python3_12%)" 
+[ebuild     U  ] dev-util/github-cli-2.103.3 [2.102.0]
+[ebuild  rR    ] dev-lang/rust-1.99.0 
+[ebuild   R    ] dev-debug/bpftrace-0.27.1  LLVM_SLOT="(-18%)" 
+[ebuild  rR    ] dev-db/mariadb-12.3.3-r1 
+[ebuild     U  ] app-shells/pwsh-bin-7.6.5-r1 [7.6.5]
+[ebuild     U  ] app-office/merkuro-26.08.3 [26.08.2]
+[ebuild  NS    ] app-emulation/wine-staging-11.21 [11.20]
+[ebuild     U  ] app-editors/zed-1.27.0 [1.21.0]
+[ebuild     U  ] app-editors/vscode-1.145.0 [1.144.0]
+[ebuild  rR    ] app-crypt/tpm2-tools-5.8 
+[ebuild     U  ] app-containers/docker-29.9.3 [29.9.0]
+[nomerge       ] kde-plasma/plasma-meta-6.8.2 
+[ebuild     U  ]  x11-misc/lightdm-1.33.0 [1.32.0-r5] USE="qt6%*" 
+[ebuild  rR    ] net-libs/nodejs-26.12.1 
+[ebuild     U  ] net-fs/cifs-utils-7.8-r1 [7.8]
+[ebuild     U  ] app-emulation/qemu-11.1.2-r2 [11.1.2-r1]
+[ebuild  rR    ] sys-fs/zfs-2.4.4 
+[nomerge       ] virtual/ssh-0-r2 
+[nomerge       ]  virtual/openssh-0-r2 
+[ebuild     U  ]   net-misc/openssh-10.6_p2 [10.6_p1]
+[nomerge       ] x11-base/xwayland-24.1.14 
+[nomerge       ]  sys-apps/xdg-desktop-portal-1.22.1-r1 [1.20.4-r1]
+[nomerge       ]   media-video/pipewire-1.6.11 [1.6.9-r1]
+[ebuild     U  ]    media-video/wireplumber-0.5.19 [0.5.18-r1]
+[nomerge       ] kde-plasma/plasma-meta-6.8.2 
+[ebuild     U  ]  kde-plasma/plasma-workspace-6.8.2-r1 [6.8.2]
+[ebuild     U  ]   kde-apps/kio-extras-26.08.3 [26.08.2]
+[ebuild     U  ]    net-fs/samba-4.25.1 [4.25.0]
+[ebuild  rR    ] net-misc/freerdp-3.32.2 
+[nomerge       ] kde-plasma/plasma-meta-6.8.2 
+[ebuild     U  ]  kde-plasma/kwin-6.8.2-r2 [6.8.2]
+[nomerge       ] net-misc/freerdp-3.32.2 
+[ebuild     U  ]  media-libs/libsdl3-3.4.20 [3.4.18]
+[ebuild  rR    ] x11-base/xwayland-24.1.14 
+[ebuild     U  ]  sys-apps/xdg-desktop-portal-1.22.1-r1 [1.20.4-r1]
+[ebuild     U  ]   media-video/pipewire-1.6.11 [1.6.9-r1]
+[nomerge       ] kde-apps/kmail-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/kdepim-runtime-26.08.3 [26.08.2]
+[ebuild     U  ]   kde-apps/akonadi-calendar-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/kmail-account-wizard-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/libksieve-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/mailcommon-26.08.3 [26.08.2]
+[ebuild     U  ]   kde-apps/messagelib-26.08.3 [26.08.2]
+[ebuild     U  ]    kde-apps/kmailtransport-26.08.3 [26.08.2]
+[ebuild     U  ]     kde-apps/ksmtp-26.08.3 [26.08.2]
+[ebuild     U  ]   kde-apps/mailimporter-26.08.3 [26.08.2]
+[nomerge       ] dev-lang/php-8.5.12 
+[ebuild   R    ]  dev-db/postgresql-17.11  LLVM_SLOT="(-18%)" 
+[ebuild  rR    ] net-misc/networkmanager-1.58.1-r3 
+[ebuild  r  U  ]  net-dialup/ppp-2.5.5 [2.5.4-r1]
+[ebuild   R    ] dev-db/postgresql-18.6  LLVM_SLOT="(-18%)" 
+[ebuild  rR    ] net-libs/libvncserver-0.9.15-r1 
+[ebuild  rR    ] dev-db/mysql-connector-c-26.10.0 
+[ebuild     U  ] kde-apps/libkgapi-26.08.3 [26.08.2]
+[nomerge       ] kde-apps/kmail-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/pimcommon-26.08.3 [26.08.2]
+[ebuild     U  ]   kde-apps/kimap-26.08.3 [26.08.2]
+[nomerge       ] x11-base/xwayland-24.1.14 
+[ebuild     U  ]  dev-libs/libei-1.6.0-r1 [1.6.0]
+[nomerge       ] kde-apps/kmail-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/kldap-26.08.3 [26.08.2]
+[ebuild  rR    ] dev-vcs/git-2.56.0-r1 
+[nomerge       ] dev-db/mysql-connector-c-26.10.0 
+[ebuild     U  ]  dev-libs/cyrus-sasl-2.1.28-r6 [2.1.28-r5] USE="-ntlm%" 
+[ebuild  rR    ] x11-base/xorg-server-21.1.25 
+[ebuild     U  ] sys-block/parted-3.8 [3.7]
+[nomerge       ] x11-base/xwayland-24.1.14 
+[nomerge       ]  dev-build/meson-format-array-0 
+[nomerge       ]   dev-lang/python-3.14.10_p1 [3.14.10]
+[nomerge       ]    net-wireless/bluez-5.87 
+[nomerge       ]     net-print/cups-2.4.19 
+[ebuild     U  ]      sys-libs/pam-1.7.3 [1.7.2]
+[ebuild  rR    ]       sys-apps/systemd-262.1 
+[ebuild  rR    ]        net-misc/curl-8.23.0-r1 
+[ebuild     U  ]         net-libs/nghttp2-1.71.0 [1.70.0]
+[ebuild  rR    ]        app-crypt/tpm2-tss-4.2.0 
+[ebuild  rR    ]        sys-fs/cryptsetup-2.8.8 
+[ebuild  rR    ] net-nds/openldap-2.6.14 
+[ebuild     U  ]  sys-apps/util-linux-2.42.4 [2.42.3]
+[ebuild  rR    ] dev-util/librnp-0.18.1 
+[ebuild  rR    ] dev-libs/libgit2-1.9.7 
+[ebuild  rR    ] app-admin/keepassxc-2.8.0 
+[ebuild   R    ] dev-util/perf-7.2  LLVM_SLOT="(-18%)" 
+[nomerge       ] dev-lang/php-8.5.12 
+[ebuild     U  ]  dev-libs/uriparser-1.0.3 [1.0.2]
+[ebuild     U  ]   app-text/doxygen-1.18.0-r1 [1.16.1]
+[nomerge       ] net-libs/nodejs-26.12.1 
+[ebuild     U  ]  dev-cpp/simdutf-9.3.3 [9.3.2]
+[ebuild  r  U  ] dev-libs/botan-3.14.1 [3.13.0] PYTHON_TARGETS="-python3_15%" 
+[nomerge       ] sys-apps/systemd-262.1 
+[ebuild   R    ]  dev-util/bpftool-7.8.1-r1  LLVM_SLOT="(-18%)" 
+[nomerge       ] kde-plasma/plasma-meta-6.8.2 
+[nomerge       ]  kde-plasma/kwallet-pam-6.8.2 
+[nomerge       ]   kde-frameworks/kwallet-runtime-6.31.0 
+[nomerge       ]    dev-libs/libgcrypt-1.12.4 
+[nomerge       ]     sys-libs/glibc-2.44-r4 
+[nomerge       ]      sys-apps/locale-gen-3.10 
+[nomerge       ]       dev-lang/perl-5.44.0 
+[nomerge       ]        app-admin/perl-cleaner-2.31-r3 
+[nomerge       ]         sys-apps/portage-3.0.83-r1 
+[nomerge       ]          app-portage/gemato-20.15 
+[nomerge       ]           dev-python/requests-2.34.2 
+[nomerge       ]            dev-python/certifi-3024.7.22 
+[ebuild     U  ]             app-misc/ca-certificates-20260816.3.131.1-r1 [20260816.3.131.1]
+[nomerge       ] x11-base/xwayland-24.1.14 
+[ebuild   R    ]  media-libs/mesa-26.2.6  LLVM_SLOT="(-18%)" 
+[ebuild  NS    ]   dev-lang/python-3.15.2_p1 [3.14.10] LLVM_SLOT="-21%" 
+[ebuild     U  ] dev-python/notebook-7.6.5 [7.6.3]
+[ebuild     U  ]  dev-python/jupyterlab-4.6.6 [4.6.4] USE="-verify-provenance%" 
+[nomerge       ] app-admin/ansible-14.3.1 
+[nomerge       ]  app-admin/ansible-core-2.21.3 
+[ebuild   R    ]   dev-python/httplib2-0.32.1  USE="-verify-provenance%" 
+[nomerge       ] dev-python/fastapi-0.162.0 
+[nomerge       ]  dev-python/starlette-1.10.0 
+[ebuild     U  ]   dev-python/python-multipart-0.0.33 [0.0.32]
+[ebuild     U  ]  dev-python/pydantic-2.14.3 [2.14.1]
+[ebuild     U  ]  dev-python/opentelemetry-api-1.45.2 [1.45.1]
+[nomerge       ] dev-python/ipywidgets-8.1.9 
+[nomerge       ]  dev-python/ipython-genutils-0.2.0-r4 
+[ebuild     U  ]   dev-python/pytest-9.2.0-r1 [9.2.0]
+[nomerge       ] dev-python/matplotlib-3.11.2 
+[ebuild     U  ]  dev-python/pytz-2026.6 [2026.5]
+[nomerge       ] dev-python/poetry-2.5.1 
+[ebuild     U  ]  dev-python/dulwich-1.2.21 [1.2.20]
+[nomerge       ] dev-python/python-lsp-server-1.15.0 
+[nomerge       ]  dev-python/python-lsp-jsonrpc-1.1.2 
+[ebuild     U  ]   dev-python/ujson-6.1.0 [6.0.0]
+[nomerge       ] dev-python/python-lsp-server-1.15.0 
+[nomerge       ]  dev-python/pylint-4.1.3 
+[nomerge       ]   dev-python/isort-9.0.2-r1 
+[ebuild     U  ]    dev-python/mypy-extensions-1.2.0 [1.1.0]
+[ebuild     U  ]  dev-python/rope-1.15.2 [1.15.0]
+[nomerge       ] dev-util/diffoscope-332 
+[ebuild     U  ]  dev-python/pypdf-7.0.0 [6.21.4]
+[nomerge       ] dev-vcs/pre-commit-4.7.0 
+[ebuild     U  ]  dev-python/nodeenv-1.12.0 [1.11.0]
+[nomerge       ] sci-ml/huggingface_hub-2.1.1 
+[ebuild     U  ]  dev-python/typer-0.28.0 [0.27.3]
+[ebuild  rR    ] net-misc/spice-gtk-0.42-r4 
+[ebuild  rR    ] net-analyzer/nmap-7.991 
+[ebuild  rR    ] dev-util/rizin-0.9.1-r1 
+[ebuild   R    ] net-misc/yt-dlp-2026.10.26  PYTHON_TARGETS="-python3_15%" 
+[ebuild     U  ] dev-python/virtualenv-21.15.6 [21.14.13]
+[ebuild  rR    ] net-print/hplip-3.26.6 
+[ebuild     U  ] media-gfx/gimp-3.2.8 [3.2.6]
+[ebuild     U  ] llvm-core/lldb-23.1.5 [23.1.4]
+[ebuild     U  ] dev-python/threadpoolctl-3.8.0 [3.7.0]
+[ebuild     U  ] dev-python/sqlalchemy-2.1.8 [2.1.6] USE="-verify-provenance%" 
+[ebuild     U  ] dev-python/selenium-4.52.0 [4.51.0]
+[ebuild     U  ] dev-python/pip-26.3 [26.2.2]
+[ebuild     U  ] dev-python/pandas-3.1.1 [3.1.0]
+[ebuild     U  ] dev-debug/gdb-18.1-r2 [18.1-r1]
+[ebuild     U  ] app-crypt/yubikey-manager-5.9.2 [5.9.1-r1]
+[nomerge       ] dev-python/ipython-9.18.1 [9.17.1]
+[nomerge       ]  dev-python/qtconsole-5.7.2 
+[ebuild     U  ]   dev-python/qtpy-2.4.3-r4 [2.4.3-r3]
+[nomerge       ] dev-python/nbconvert-7.17.2 
+[nomerge       ]  dev-python/beautifulsoup4-4.15.0 
+[ebuild     U  ]   dev-python/soupsieve-4.0.1 [3.0.4]
+[nomerge       ] dev-python/sphinx-9.2.0 
+[ebuild   R    ]  dev-python/sphinxcontrib-serializinghtml-2.0.0-r1  PYTHON_TARGETS="(-python3_12%)" 
+[ebuild   R    ]  dev-python/sphinxcontrib-qthelp-2.0.0-r1  PYTHON_TARGETS="(-python3_12%)" 
+[ebuild   R    ]  dev-python/sphinxcontrib-jsmath-2.0.0  PYTHON_TARGETS="(-python3_12%)" 
+[ebuild   R    ]  dev-python/sphinxcontrib-htmlhelp-2.1.0-r1  PYTHON_TARGETS="(-python3_12%)" 
+[ebuild   R    ]  dev-python/sphinxcontrib-devhelp-2.0.0-r1  PYTHON_TARGETS="(-python3_12%)" 
+[ebuild   R    ]  dev-python/sphinxcontrib-applehelp-2.0.0-r1  PYTHON_TARGETS="(-python3_12%)" 
+[nomerge       ] sci-misc/jupyterlab-desktop-bin-4.6.3.1 
+[nomerge       ]  dev-python/jupyterlab-4.6.6 [4.6.4] USE="-verify-provenance%" 
+[nomerge       ]   dev-python/jupyterlab-server-2.28.1 
+[nomerge       ]    dev-python/jsonschema-4.26.0 
+[ebuild     U  ]     dev-python/jsonpointer-3.10 [3.6]
+[nomerge       ] sys-apps/fwupd-efi-1.9 [1.8] USE="-verify-sig%" 
+[nomerge       ]  sys-apps/uswid-0.6.0 
+[ebuild     U  ]   dev-python/cbor2-6.2.1 [6.1.4]
+[nomerge       ] dev-util/perf-7.2  LLVM_SLOT="(-18%)" 
+[nomerge       ]  dev-util/bpftool-7.8.1-r1  LLVM_SLOT="(-18%)" 
+[nomerge       ]   llvm-core/clang-22.1.8  PYTHON_SINGLE_TARGET="(-python3_12%)" 
+[nomerge       ]    llvm-runtimes/clang-runtime-22-r1 
+[nomerge       ]     llvm-runtimes/openmp-23.1.5 [23.1.4]
+[nomerge       ]      llvm-core/clang-23.1.5-r1 [23.1.4-r1]
+[nomerge       ]       llvm-runtimes/clang-runtime-23-r2 
+[ebuild     U  ]        llvm-runtimes/compiler-rt-sanitizers-23.1.5 [23.1.4]
+[ebuild  rR    ] app-crypt/swtpm-0.10.2 
+[nomerge       ] dev-python/jupyterlab-4.6.6 [4.6.4] USE="-verify-provenance%" 
+[nomerge       ]  dev-python/jupyter-server-2.21.1 
+[nomerge       ]   dev-python/nbformat-5.11.1 
+[ebuild     U  ]    dev-python/fastjsonschema-2.22.3 [2.22.2]
+[nomerge       ] app-text/doxygen-1.18.0-r1 [1.16.1]
+[nomerge       ]  llvm-core/clang-22.1.8  PYTHON_SINGLE_TARGET="(-python3_12%)" 
+[nomerge       ]   llvm-core/clang-common-23.1.5 [23.1.4]
+[nomerge       ]    llvm-runtimes/clang-runtime-23-r2 
+[ebuild     U  ]     llvm-runtimes/openmp-23.1.5 [23.1.4]
+[nomerge       ] sci-ml/huggingface_hub-2.1.1 
+[nomerge       ]  dev-python/httpx2-2.16.0 
+[ebuild     U  ]   dev-python/anyio-4.16.0 [4.15.1]
+[ebuild     U  ] dev-python/ipython-9.18.1 [9.17.1]
+[nomerge       ] dev-python/jupyterlab-4.6.6 [4.6.4] USE="-verify-provenance%" 
+[nomerge       ]  dev-python/notebook-shim-0.2.4 
+[nomerge       ]   dev-python/jupyter-server-2.21.1 
+[ebuild     U  ]    dev-python/pyzmq-27.3.0 [27.2.0]
+[nomerge       ] dev-debug/bpftrace-0.27.1  LLVM_SLOT="(-18%)" 
+[ebuild   R    ]  dev-util/bcc-0.37.0  LLVM_SLOT="(-18%)" 
+[nomerge       ] dev-python/pandas-3.1.1 [3.1.0]
+[ebuild     U  ]  dev-python/meson-python-0.22.1 [0.21.1]
+[nomerge       ] dev-python/notebook-7.6.5 [7.6.3]
+[nomerge       ]  dev-python/jupyterlab-server-2.28.1 
+[nomerge       ]   dev-python/jupyter-server-2.21.1 
+[nomerge       ]    dev-python/jupyter-client-8.10.0 
+[nomerge       ]     dev-python/pyzmq-27.3.0 [27.2.0]
+[ebuild     U  ]      dev-python/scikit-build-core-1.1.2 [1.0.3]
+[nomerge       ] dev-python/nbconvert-7.17.2 
+[nomerge       ]  dev-python/nbformat-5.11.1 
+[nomerge       ]   dev-python/jsonschema-4.26.0 
+[nomerge       ]    dev-python/rfc3987-1.3.8-r3 
+[ebuild     U  ]     dev-python/regex-2026.11.7 [2026.9.29]
+[nomerge       ] dev-python/typer-0.28.0 [0.27.3]
+[ebuild     U  ]  dev-python/pdm-backend-2.5.0 [2.4.10]
+[nomerge       ] sci-ml/huggingface_hub-2.1.1 
+[ebuild     U  ]  dev-python/click-8.5.1 [8.5.0]
+[nomerge       ] dev-python/virtualenv-21.15.6 [21.14.13]
+[ebuild     U  ]  dev-python/python-discovery-1.9.5 [1.6.4]
+[nomerge       ] net-misc/yt-dlp-2026.10.26  PYTHON_TARGETS="-python3_15%" 
+[ebuild     U  ]  dev-python/pycryptodome-4.3.0 [4.2.0]
+[ebuild     U  ] sys-apps/fwupd-efi-1.9 [1.8] USE="-verify-sig%" 
+[ebuild   R    ] dev-util/pkgcheck-0.10.49  PYTHON_TARGETS="(-python3_12%)" 
+[nomerge       ] app-crypt/yubikey-manager-5.9.2 [5.9.1-r1]
+[ebuild     U  ]  dev-python/pyscard-2.3.2 [2.3.1]
+[nomerge       ] dev-python/selenium-4.52.0 [4.51.0]
+[ebuild     U  ]  dev-python/trio-0.35.0 [0.34.0]
+[nomerge       ] dev-util/pkgdev-0.2.19  PYTHON_TARGETS="(-python3_12%)" 
+[ebuild   R    ]  sys-apps/pkgcore-0.12.48  PYTHON_TARGETS="(-python3_12%)" 
+[nomerge       ] dev-python/jupyterlab-4.6.6 [4.6.4] USE="-verify-provenance%" 
+[nomerge       ]  dev-python/tornado-6.6 
+[ebuild     U  ]   dev-python/twisted-26.10.0 [26.4.0-r1]
+[nomerge       ] dev-python/virtualenv-21.15.6 [21.14.13]
+[ebuild     U  ]  dev-python/filelock-4.2.9 [4.2.4]
+[nomerge       ] dev-python/jupyterlab-4.6.6 [4.6.4] USE="-verify-provenance%" 
+[nomerge       ]  dev-python/jupyter-lsp-2.3.1-r1 
+[nomerge       ]   dev-python/jupyter-server-2.21.1 
+[nomerge       ]    dev-python/jupyter-events-0.12.1 
+[nomerge       ]     dev-python/jsonschema-4.26.0 
+[nomerge       ]      dev-python/isoduration-20.11.0-r1 
+[nomerge       ]       dev-python/arrow-1.4.0 
+[ebuild     U  ]        dev-python/python-dateutil-4.0.0 [3.0.0] PYTHON_TARGETS="-pypy3_12%" 
+[ebuild   R    ]         dev-python/hatch-vcs-0.5.0  PYTHON_TARGETS="-pypy3_12%" 
+[ebuild   R    ]         dev-python/hatch-fancy-pypi-readme-25.1.0  PYTHON_TARGETS="-pypy3_12%" 
+[ebuild     U  ]          dev-python/hatchling-1.33.0 [1.32.4] PYTHON_TARGETS="-pypy3_12%" 
+[ebuild   R    ]           dev-python/editables-0.6  PYTHON_TARGETS="-pypy3_12%" 
+[ebuild  rR    ] dev-python/cryptography-50.0.2 
+[ebuild     U  ]  dev-util/maturin-1.16.0 [1.15.0]
+[nomerge       ] llvm-runtimes/clang-runtime-23-r2 
+[ebuild     U  ]  llvm-runtimes/compiler-rt-23.1.5 [23.1.4]
+[ebuild     U  ] llvm-core/lld-23.1.5 [23.1.4]
+[nomerge       ] llvm-runtimes/compiler-rt-sanitizers-23.1.5 [23.1.4]
+[ebuild     U  ]  llvm-core/clang-23.1.5-r1 [23.1.4-r1]
+[ebuild     U  ]   llvm-core/llvm-23.1.5 [23.1.4]
+[ebuild   R    ]    dev-python/myst-parser-5.1.0  PYTHON_TARGETS="(-python3_12%)" 
+[nomerge       ] dev-python/numpy-2.5.4 
+[nomerge       ]  virtual/lapack-3.10-r1 
+[ebuild     U  ]   sci-libs/blas-lapack-aux-wrapper-6-r1 [6]
+[nomerge       ] dev-util/pkgdev-0.2.19  PYTHON_TARGETS="(-python3_12%)" 
+[ebuild   R    ]  dev-python/snakeoil-0.11.7  PYTHON_TARGETS="(-python3_12%)" 
+[nomerge       ] sci-geosciences/qgis-4.0.3 
+[nomerge       ]  dev-qt/qtpositioning-6.11.3 
+[nomerge       ]   app-misc/geoclue-2.8.1 
+[ebuild     U  ]    x11-libs/libnotify-0.8.9 [0.8.8]
+[nomerge       ] net-misc/yt-dlp-2026.10.26  PYTHON_TARGETS="-python3_15%" 
+[nomerge       ]  dev-python/hatchling-1.33.0 [1.32.4] PYTHON_TARGETS="-pypy3_12%" 
+[ebuild   R    ]   dev-python/pathspec-1.1.1  PYTHON_TARGETS="-pypy3_12%" 
+[nomerge       ] dev-python/psycopg-3.3.8 [3.3.6]
+[ebuild     U  ]  dev-python/cython-3.3.1 [3.3.0]
+[nomerge       ] media-video/wireplumber-0.5.19 [0.5.18-r1]
+[ebuild     U  ]  dev-util/glib-utils-2.88.4 [2.88.3]
+[nomerge       ] dev-util/perf-7.2  LLVM_SLOT="(-18%)" 
+[ebuild   R    ]  llvm-core/clang-22.1.8  PYTHON_SINGLE_TARGET="(-python3_12%)" 
+[nomerge       ] dev-python/virtualenv-21.15.6 [21.14.13]
+[ebuild     U  ]  dev-python/ensurepip-pip-26.3 [26.2.2-r1]
+[ebuild     U  ]  dev-python/platformdirs-4.14.5 [4.13.5]
+[nomerge       ] dev-java/maven-bin-3.10.0-r1 [3.10.0]
+[nomerge       ]  dev-java/java-config-2.3.4 
+[nomerge       ]   sys-apps/portage-3.0.83-r1 
+[nomerge       ]    app-alternatives/gpg-1-r3 
+[nomerge       ]     app-crypt/gnupg-2.5.24-r2 
+[nomerge       ]      app-crypt/pinentry-1.3.3 
+[nomerge       ]       gnome-base/gnome-keyring-50.0 
+[nomerge       ]        app-crypt/gcr-3.41.2-r2 
+[nomerge       ]         x11-libs/gtk+-3.24.52 
+[nomerge       ]          net-print/cups-2.4.19 
+[nomerge       ]           x11-misc/xdg-utils-1.2.1-r11 
+[nomerge       ]            kde-plasma/kde-cli-tools-6.8.2 
+[nomerge       ]             kde-frameworks/kio-6.31.0 
+[nomerge       ]              sys-power/switcheroo-control-3.0 
+[ebuild     U  ]               dev-python/pygobject-3.58.1 [3.58.0]
+[ebuild     U  ]                dev-lang/python-3.14.10_p1 [3.14.10]
+[ebuild  rR    ] dev-db/mariadb-connector-c-3.4.9-r2 
+[nomerge       ] kde-plasma/plasma-meta-6.8.2 
+[ebuild     U  ]  net-print/cups-meta-2-r1 [2] USE="-foomatic-db-ppds%" 
+[ebuild  rR    ]   app-text/mupdf-1.28.2 
+[ebuild  rR    ] app-emulation/spice-0.16.0-r1 
+[nomerge       ] app-crypt/efitools-1.9.2_p1 
+[ebuild     U  ]  app-crypt/sbsigntools-0.9.5_p1 [0.9.5]
+[nomerge       ] dev-util/marksman-2026.02.08 
+[nomerge       ]  virtual/dotnet-sdk-10.0-r1 
+[ebuild     U  ]   dev-dotnet/dotnet-sdk-bin-10.0.113-r1 [10.0.113]
+[ebuild  rR    ]    app-crypt/mit-krb5-1.22.2-r2 
+[nomerge       ] x11-misc/grub2-theme-preview-2.10.0 
+[ebuild     U  ]  sys-fs/mtools-4.0.50 [4.0.49]
+[ebuild  rR    ] net-firewall/fwbuilder-6.0.0_rc1_p20230723-r1 
+[ebuild     U  ] sci-geosciences/gpxsee-16.19 [16.17]
+[ebuild     U  ] net-p2p/qbittorrent-5.3.0-r1 [5.3.0]
+[ebuild     U  ] net-misc/nextcloud-client-35.0.2 [33.0.5]
+[ebuild     U  ] net-misc/kio-zeroconf-26.08.3 [26.08.2]
+[ebuild     U  ] net-im/neochat-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/okular-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/kwalletmanager-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/konsole-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/kompare-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/kfind-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/kdf-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/kdenlive-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/kcalc-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/kate-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/gwenview-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/dragon-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/ark-26.08.3 [26.08.2]
+[nomerge       ] virtual/editor-0-r8 
+[ebuild     U  ]  app-editors/vim-9.2.1302 [9.2.1229]
+[ebuild     U  ] kde-apps/kaccounts-providers-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/kaccounts-integration-26.08.3 [26.08.2]
+[nomerge       ] kde-apps/gwenview-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/thumbnailers-26.08.3 [26.08.2]
+[ebuild     U  ]   media-gfx/kio-ps-thumbnailer-26.08.3 [26.08.2]
+[nomerge       ] kde-apps/kate-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/kate-addons-26.08.3 [26.08.2]
+[nomerge       ] kde-apps/kdenlive-26.08.3 [26.08.2]
+[ebuild     U  ]  media-libs/mlt-7.42.0 [7.40.0] USE="gpl%* -ladspa% -libplacebo% -lv2% -openfx%" 
+[nomerge       ] kde-apps/kmail-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/libktnef-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/kontactinterface-26.08.3 [26.08.2]
+[nomerge       ] kde-plasma/plasma-meta-6.8.2 
+[nomerge       ]  kde-plasma/plasma-browser-integration-6.8.2 
+[nomerge       ]   kde-plasma/plasma-workspace-6.8.2-r1 [6.8.2]
+[ebuild     U  ]    kde-plasma/union-6.8.2-r1 [6.8.2]
+[nomerge       ] dev-libs/uriparser-1.0.3 [1.0.2]
+[ebuild     U  ]  media-gfx/graphviz-16.1.0 [15.1.0]
+[ebuild  rR    ] net-wireless/wpa_supplicant-2.12 
+[ebuild  rR    ] net-libs/libquotient-0.9.6.1 
+[ebuild     U  ] kde-apps/signon-kwallet-extension-26.08.3 [26.08.2]
+[ebuild     U  ] kde-apps/libkomparediff2-26.08.3 [26.08.2]
+[nomerge       ] kde-apps/kate-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/kate-lib-26.08.3 [26.08.2]
+[nomerge       ] kde-apps/kmail-26.08.3 [26.08.2]
+[nomerge       ]  kde-apps/messagelib-26.08.3 [26.08.2]
+[ebuild     U  ]   kde-apps/mimetreeparser-26.08.3 [26.08.2]
+[ebuild     U  ]   kde-apps/akonadi-contacts-26.08.3 [26.08.2]
+[ebuild     U  ]    kde-apps/grantleetheme-26.08.3 [26.08.2]
+[ebuild     U  ]   kde-apps/libgravatar-26.08.3 [26.08.2]
+[nomerge       ] kde-apps/kate-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/kate-common-26.08.3 [26.08.2]
+[nomerge       ] kde-plasma/plasma-meta-6.8.2 
+[nomerge       ]  kde-plasma/powerdevil-6.8.2 
+[nomerge       ]   kde-plasma/plasma-workspace-6.8.2-r1 [6.8.2]
+[ebuild     U  ]    kde-apps/libkexiv2-26.08.3 [26.08.2]
+[nomerge       ] app-office/merkuro-26.08.3 [26.08.2]
+[nomerge       ]  kde-apps/kdepim-runtime-26.08.3 [26.08.2]
+[ebuild     U  ]   kde-apps/kmbox-26.08.3 [26.08.2]
+[ebuild     U  ]   kde-apps/kcalutils-26.08.3 [26.08.2]
+[ebuild     U  ]    kde-apps/kidentitymanagement-26.08.3 [26.08.2]
+[ebuild     U  ]     kde-apps/kpimtextedit-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/akonadi-search-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/libkleo-26.08.3 [26.08.2]
+[ebuild     U  ]  kde-apps/libkdepim-26.08.3 [26.08.2]
+[ebuild     U  ]  dev-libs/kirigami-addons-1.16.1 [1.15.0]
+[ebuild     U  ]  kde-apps/akonadi-mime-26.08.3 [26.08.2]
+[nomerge       ] kde-apps/kmail-26.08.3 [26.08.2]
+[ebuild     U  ]  dev-libs/ktextaddons-2.1.2 [2.0.2]
+[ebuild     U  ]  kde-apps/akonadi-26.08.3 [26.08.2]
+[ebuild  rR    ] app-crypt/qca-2.3.12 
+[ebuild  rR    ] kde-frameworks/karchive-6.31.0 
+[ebuild  rR    ]  dev-qt/qtbase-6.11.3 
+[ebuild  rR    ] media-gfx/rawtherapee-5.13 
+[ebuild     U  ] www-apps/chromedriver-bin-157.0.8103.38 [156.0.8078.47]
+[ebuild     U  ]  www-client/google-chrome-157.0.8103.38 [156.0.8078.47]
+[ebuild  rR    ] net-dns/bind-9.20.30 
+[ebuild  rR    ] net-analyzer/goaccess-1.9.3 
+[ebuild  rR    ] www-servers/nginx-1.31.7-r1 
+[ebuild  rR    ] net-misc/mosh-1.4.0-r2 
+[ebuild  rR    ] dev-libs/libfido2-1.17.0 
+[nomerge       ] net-misc/freerdp-3.32.2 
+[nomerge       ]  media-libs/sdl3-ttf-3.2.2 
+[nomerge       ]   media-libs/libsdl3-3.4.20 [3.4.18]
+[nomerge       ]    dev-util/vulkan-headers-1.4.363.0 [1.4.357.0]
+[nomerge       ]     dev-build/cmake-4.3.5 
+[ebuild     U  ]      app-arch/libarchive-3.8.11 [3.8.10]
+[nomerge       ] app-crypt/yubikey-manager-5.9.2 [5.9.1-r1]
+[ebuild     U  ]  app-crypt/ccid-1.8.4 [1.8.3]
+[ebuild     U  ] net-libs/libwebsockets-5.1.0 [5.0.0-r1]
+[ebuild  rR    ] sys-libs/libnvme-1.16.2 
+[ebuild  rR    ] net-analyzer/tcpdump-4.99.7 
+[nomerge       ] dev-python/matplotlib-3.11.2 
+[ebuild     U  ]  media-libs/raqm-0.11.0 [0.10.5]
+[nomerge       ] kde-plasma/plasma-nm-6.8.2 
+[ebuild     U  ]  kde-frameworks/extra-cmake-modules-6.31.0 [6.30.0]
+[nomerge       ] kde-plasma/plasma-meta-6.8.2 
+[nomerge       ]  kde-plasma/keditfiletype-6.8.2 
+[nomerge       ]   kde-frameworks/kparts-6.31.0 
+[nomerge       ]    kde-frameworks/kio-6.31.0 
+[nomerge       ]     kde-frameworks/knotifications-6.31.0 
+[nomerge       ]      media-libs/libcanberra-0.30-r8 
+[nomerge       ]       media-libs/libpulse-17.0 
+[nomerge       ]        x11-libs/gtk+-3.24.52 
+[ebuild     U  ]         x11-themes/adwaita-icon-theme-50.0-r1 [50.0]
+[ebuild     U  ]          x11-themes/adwaita-icon-theme-legacy-46.2-r1 [46.2]
+[ebuild  rR    ] dev-util/android-tools-36.0.1 
+[ebuild  rR    ] app-text/dvipsk-2026.03.01_p77830 
+[ebuild  r  U  ]  dev-libs/kpathsea-6.4.2_p20260301 [6.4.0_p20240311-r1]
+[ebuild     U  ] www-plugins/chrome-binary-plugins-158.0.8127.18_beta [157.0.8103.6_beta]
+[ebuild     U  ] dev-debug/strace-7.3 [7.2]
+[ebuild     U  ] dev-util/debugedit-5.4 [5.3]
+[ebuild     U  ] sys-apps/iproute2-7.3.0 [7.2.0]
+[ebuild     U  ] sys-apps/fd-10.5.1 [10.5.0]
+[ebuild     U  ] dev-util/ruff-0.17.4 [0.17.3]
+[ebuild     U  ] dev-util/difftastic-0.72.0 [0.71.0]
+[ebuild     U  ] dev-python/uv-0.13.7 [0.13.6]
+[ebuild     U  ] app-misc/asciinema-3.2.1 [3.2.0]
+[ebuild  NS    ]  dev-lang/rust-bin-1.99.0 [1.98.1] LLVM_SLOT="(23%*)" 
+[ebuild     U  ] dev-java/maven-bin-3.10.0-r1 [3.10.0]
+[nomerge       ] app-text/pdftk-3.3.3_p20231025 
+[nomerge       ]  dev-java/bcprov-1.84 
+[nomerge       ]   virtual/jre-27 
+[nomerge       ]    virtual/jdk-27 
+[ebuild     U  ]     dev-java/openjdk-bin-27.0.1.0.2_p1 [27_p35]
+[ebuild     U  ] net-misc/rsync-3.5.2 [3.5.1]
+[nomerge       ] x11-base/xwayland-24.1.14 
+[ebuild     U  ]  dev-libs/wayland-protocols-1.50 [1.49]
+[nomerge       ] sys-power/switcheroo-control-3.0 
+[nomerge       ]  dev-lang/python-3.14.10_p1 [3.14.10]
+[nomerge       ]   app-arch/zstd-1.5.7-r1 
+[ebuild     U  ]    app-arch/lz4-1.11.0 [1.10.0-r1]
+[ebuild  rR    ] dev-libs/capnproto-1.5.0 
+[ebuild     U  ] net-analyzer/httping-4.4.0_p20261025 [2.9-r1] USE="nls%*" 
+[nomerge       ] kde-plasma/plasma-meta-6.8.2 
+[nomerge       ]  kde-plasma/plasma-desktop-6.8.2 
+[nomerge       ]   kde-plasma/plasma-workspace-6.8.2-r1 [6.8.2]
+[nomerge       ]    kde-frameworks/ktexteditor-6.31.0-r1 
+[ebuild     U  ]     app-text/editorconfig-core-c-0.12.11-r1 [0.12.11]
+[ebuild  rR    ] net-libs/libtorrent-rasterbar-2.1.2 
+[ebuild  rR    ] net-libs/libssh2-1.11.1-r2 
+[ebuild  r  U  ] dev-libs/thrift-0.25.0 [0.24.0]
+[ebuild  rR    ] dev-libs/spdlog-1.17.0 
+[ebuild  r  U  ] dev-libs/simdjson-5.1.1 [5.0.7-r1]
+[ebuild  rR    ] app-text/qpdf-12.4.2 
+[nomerge       ] sci-libs/gdal-3.13.3 
+[ebuild     U  ]  sci-libs/geos-3.15.0 [3.14.1]
+[nomerge       ] dev-qt/qtbase-6.11.3 
+[ebuild     U  ]  dev-util/vulkan-headers-1.4.363.0 [1.4.357.0]
+[ebuild  rR    ] net-libs/libssh-0.12.2 
+[ebuild  rR    ] dev-libs/libzip-1.12.1 
+[ebuild  r  U  ] dev-libs/libfmt-12.2.0 [12.1.0]
+[nomerge       ] media-libs/opencv-4.14.0 
+[ebuild     U  ]  app-text/tesseract-5.5.4 [5.5.3]
+[nomerge       ] net-misc/curl-8.23.0-r1 
+[ebuild     U  ]  net-libs/ngtcp2-1.26.0 [1.25.0]
+[nomerge       ] net-libs/libtorrent-rasterbar-2.1.2 
+[ebuild     U  ]  dev-libs/boost-1.91.0-r3 [1.91.0-r2]
+[nomerge       ] net-misc/cadaver-0.26 
+[ebuild     U  ]  net-libs/neon-0.37.1 [0.34.0] USE="-ntlm%" 
+[ebuild  rR    ] dev-db/sqlcipher-4.6.1 
+[ebuild  rR    ] app-crypt/gocryptfs-2.6.1-r1 
+[ebuild  rR    ] sys-apps/rng-tools-6.17-r1 
+[ebuild  rR    ] sys-apps/ipmiutil-3.2.1 
+[ebuild  rR    ] net-misc/socat-1.8.1.3 
+[ebuild  rR    ] net-misc/iperf-3.22 
+[ebuild  rR    ] net-libs/ldns-1.9.2 
+[ebuild     U  ] mail-client/s-nail-14.9.25-r1 [14.9.25]
+[ebuild     U  ] sys-apps/ed-1.22.6 [1.22.5]
+[ebuild  rR    ] app-benchmarks/wrk-4.2.0 
+[ebuild  rR    ] net-misc/wget-1.25.0-r3 
+[nomerge       ] kde-plasma/plasma-meta-6.8.2 
+[nomerge       ]  kde-plasma/plasma-integration-6.8.2 
+[ebuild     U  ]   media-fonts/noto-20261101 [20261001]
+[ebuild  rR    ] www-client/w3m-0.5.6 
+[ebuild  rR    ] dev-perl/Net-SSLeay-1.960.0-r1 
+[ebuild  r  U  ] dev-libs/xmlsec-1.3.13 [1.3.12]
+[ebuild  rR    ] dev-libs/libtpms-0.10.2 
+[ebuild  rR    ] dev-libs/libp11-0.4.21 
+[ebuild  rR    ] app-crypt/rhash-1.4.6-r1 
+[ebuild  rR    ] net-analyzer/net-snmp-5.9.5.2 
+[ebuild  rR    ] dev-libs/libevent-2.1.13 
+[nomerge       ] app-editors/vscode-1.145.0 [1.144.0]
+[ebuild  N     ]  dev-libs/openssl-compat-3.6.5  USE="asm quic -rfc3779 -sctp -test -tls-compression -vanilla -verify-sig -weak-ssl-ciphers" ABI_X86="32 (64) (-x32)" CPU_FLAGS_X86="(sse2)" 
+[ebuild  rR    ] sys-apps/coreutils-9.12 
+[ebuild  r  U  ]  dev-libs/openssl-4.1.0 [3.6.5]
+[nomerge       ] dev-db/mariadb-12.3.3-r1 
+[nomerge       ]  dev-perl/DBD-MariaDB-1.240.0 
+[ebuild     U  ]   dev-perl/DBI-1.655.0 [1.652.0]
+[nomerge       ] net-misc/spice-gtk-0.42-r4 
+[nomerge       ]  dev-perl/Text-CSV-2.60.0 
+[ebuild     U  ]   dev-perl/Text-CSV_XS-1.650.0 [1.620.0]
+[nomerge       ] sys-apps/systemd-262.1 
+[ebuild     U  ]  sys-devel/bpf-toolchain-16.2.0_p1 [16.1.0_p2]
+[nomerge       ] net-dns/bind-9.20.30 
+[ebuild     U  ]  dev-libs/userspace-rcu-0.15.7 [0.15.6]
+[nomerge       ] net-libs/libtorrent-rasterbar-2.1.2 
+[ebuild     U  ]  dev-util/patchelf-0.19.3 [0.19.1] USE="-test%" 
+[nomerge       ] sci-libs/gdal-3.13.3 
+[nomerge       ]  app-text/poppler-26.09.0 
+[ebuild     U  ]   dev-libs/nss-3.133 [3.132]
+[nomerge       ] app-vim/ntp-syntax-20031001-r2 
+[nomerge       ]  app-editors/vim-9.2.1302 [9.2.1229]
+[ebuild     U  ]   app-editors/vim-core-9.2.1302 [9.2.1229]
+[nomerge       ] sys-power/switcheroo-control-3.0 
+[nomerge       ]  dev-libs/libgudev-238-r2 
+[nomerge       ]   dev-libs/gobject-introspection-1.86.0-r1 
+[nomerge       ]    dev-lang/python-3.14.10_p1 [3.14.10]
+[ebuild     U  ]     dev-libs/expat-2.10.0 [2.9.0]
+[nomerge       ] net-misc/wget-1.25.0-r3 
+[nomerge       ]  virtual/zlib-1.3.1-r1 
+[ebuild     U  ]   sys-libs/zlib-1.4 [1.3.2-r1]
+[nomerge       ] kde-plasma/keditfiletype-6.8.2 
+[nomerge       ]  kde-frameworks/kcmutils-6.31.0 
+[nomerge       ]   kde-frameworks/kio-6.31.0 
+[nomerge       ]    kde-frameworks/solid-6.31.0 
+[nomerge       ]     sys-fs/udisks-2.11.2 
+[nomerge       ]      sys-auth/polkit-126-r3 
+[nomerge       ]       sys-auth/pambase-20260730 
+[ebuild     U  ]        sys-libs/libxcrypt-4.5.2-r1 [4.5.2]
+[ebuild     U  ] sys-apps/pv-1.12.7 [1.12.0]
+[ebuild     U  ] sys-apps/ethtool-7.2 [7.0]
+[ebuild     U  ] sys-cluster/kubelogin-1.36.4 [1.36.3]
+[ebuild     U  ] app-containers/docker-cli-29.9.3 [29.9.0]
+[ebuild     U  ] app-arch/unrar-7.3.2 [7.3.1]
+[ebuild     U  ] app-admin/terraform-1.17.1 [1.16.4]
+[ebuild     U  ] sys-devel/patch-2.8.1 [2.8-r1]
+[nomerge       ] llvm-runtimes/clang-runtime-22-r1 
+[ebuild     U  ]  llvm-core/clang-common-23.1.5 [23.1.4]
+[nomerge       ] app-containers/docker-29.9.3 [29.9.0]
+[ebuild     U  ]  app-containers/runc-1.5.2 [1.4.3]
+[nomerge       ] app-text/editorconfig-core-c-0.12.11-r1 [0.12.11]
+[ebuild     U  ]  dev-libs/uthash-2.4.0 [2.3.0-r1]
+[nomerge       ] dev-libs/thrift-0.25.0 [0.24.0]
+[nomerge       ]  dev-libs/boost-1.91.0-r3 [1.91.0-r2]
+[ebuild     U  ]   dev-build/b2-5.6.1 [5.5.3]
+[nomerge       ] x11-base/xwayland-24.1.14 
+[nomerge       ]  dev-libs/libbsd-0.11.8 
+[ebuild     U  ]   app-crypt/libmd-1.3.0 [1.2.0]
+[nomerge       ] net-misc/curl-8.23.0-r1 
+[ebuild     U  ]  net-libs/nghttp3-1.19.0 [1.18.0]
+[nomerge       ] media-gfx/xsane-0.999-r6 
+[nomerge       ]  media-gfx/sane-backends-1.3.1-r2 
+[nomerge       ]   net-dns/avahi-0.9_rc5 
+[nomerge       ]    dev-python/pygobject-3.58.1 [3.58.0]
+[nomerge       ]     dev-libs/gobject-introspection-1.86.0-r1 
+[nomerge       ]      dev-python/setuptools-84.2.1 
+[nomerge       ]       dev-lang/python-3.14.10_p1 [3.14.10]
+[ebuild     U  ]        sys-libs/readline-8.3_p6-r2 [8.3_p6]
+[nomerge       ] net-libs/libquotient-0.9.6.1 
+[nomerge       ]  dev-qt/qtmultimedia-6.11.3 
+[nomerge       ]   media-video/ffmpeg-8.1.3 
+[nomerge       ]    media-libs/libsdl2-2.32.10 
+[nomerge       ]     gui-libs/libdecor-0.2.5 
+[nomerge       ]      x11-libs/gtk+-3.24.52 
+[nomerge       ]       media-libs/mesa-26.2.6  LLVM_SLOT="(-18%)" 
+[nomerge       ]        llvm-core/llvm-22.1.8 
+[ebuild     U  ]         llvm-core/llvm-common-23.1.5 [23.1.4]
+[nomerge       ] x11-base/xwayland-24.1.14 
+[nomerge       ]  x11-libs/libdrm-2.4.134 
+[nomerge       ]   x11-libs/libpciaccess-0.19 
+[ebuild     U  ]    sys-apps/hwdata-0.413 [0.401]
+[nomerge       ] app-emulation/qemu-11.1.2-r2 [11.1.2-r1]
+[nomerge       ]  media-libs/libsdl2-2.32.10 
+[nomerge       ]   media-video/pipewire-1.6.11 [1.6.9-r1]
+[nomerge       ]    net-wireless/bluez-5.87 
+[nomerge       ]     dev-libs/libical-3.0.20-r2 
+[ebuild     U  ]      sys-libs/timezone-data-2026f [2026e]
+
+WARNING: One or more updates/rebuilds have been skipped due to a dependency conflict:
+
+media-video/ffmpeg:0
+
+  (media-video/ffmpeg-9.0.2:0/61.63.63::gentoo, ebuild scheduled for merge) USE="X alsa bzip2 cairo dav1d drm dvd fdk fontconfig gnutls gpl jpegxl lcms libass lzma opengl openh264 opus pulseaudio sdl svg theora truetype v4l vaapi vorbis vpx vulkan webp x264 x265 xml xvid zlib -amf -amr -amrenc (-appkit) -bluray -bs2b -cdio -chromaprint -chromium -codec2 -cuda-clang -doc -flite -frei0r -fribidi -gcrypt -gme -gmp -gsm -iec61883 -ieee1394 -jack -jpeg2k -kvazaar -ladspa -lame -libaom -libaribb24 -libcaca -libilbc -liblc3 -libplacebo -librtmp -libsoxr -lv2 -modplug -nvenc -ocr -openal -opencl -opencolorio -openmpt -openssl -qrcode -qsv -quirc -rabbitmq -rav1e -rist -rubberband -samba -snappy -sndio -sofa -speex -srt -ssh -svt-av1 -twolame -vdpau -verify-sig -vidstab -vmaf -zeromq -zimg -zvbi" ABI_X86="32 (64) (-x32)" conflicts with
+    <media-video/ffmpeg-9:=[abi_x86_32(-),abi_x86_64(-)] required by (media-libs/opencv-4.14.0:0/4.14.0::gentoo, installed) USE="avif contrib contribdnn eigen features2d ffmpeg gif jpeg non-free opengl openmp png qt6 tesseract tiff truetype vaapi vulkan wayland webp -atlas -contribcvv -contribfreetype -contribhdf (-contribovis) -contribsfm -contribxfeatures2d -cuda -cudnn -debug -doc -examples -gdal -gflags -glog -gphoto2 -gstreamer -gtk3 -ieee1394 -jasper -java -jpeg2k -lapack -mkl -opencl -opencvapps -openexr -openni -openni2 -python -quirc -spng -tbb -test -testprograms -v4l -vtk -wechat-qrcode -xine" ABI_X86="32 (64) (-x32)" CPU_FLAGS_X86="avx avx2 f16c fma3 popcnt sse sse2 sse3 sse4_1 sse4_2 ssse3 -avx512_4fmaps -avx512_4vnniw -avx512_bitalg -avx512_vbmi2 -avx512_vnni -avx512_vpopcntdq -avx512bw -avx512cd -avx512dq -avx512er -avx512f -avx512ifma -avx512pf -avx512vbmi -avx512vl" PYTHON_TARGETS="python3_14 -python3_12 -python3_13" VIDEO_CARDS="intel"
+    ^                   ^                               
+    media-video/ffmpeg:0/60.62.62= required by (media-libs/gegl-0.4.72-1:0.4/0.4::gentoo, installed) USE="cairo ffmpeg introspection lcms openmp pdf sdl svg tiff webp -debug -gtk-doc -jpeg2k -openexr -raw -sdl2 -sdl3 -test -umfpack -v4l -vala" ABI_X86="(64)"
+                      ^^^^^^^^^^^^
+    >=media-video/ffmpeg-4.4:0/60.62.62=[abi_x86_32(-),abi_x86_64(-)] required by (media-plugins/gst-plugins-libav-1.26.11-3:1.0/1.0::gentoo, installed) USE="nls -test" ABI_X86="32 (64) (-x32)"
+                            ^^^^^^^^^^^^                             
+    media-video/ffmpeg:0/60.62.62=[abi_x86_32(-),abi_x86_64(-)] required by (media-libs/opencv-4.14.0:0/4.14.0::gentoo, installed) USE="avif contrib contribdnn eigen features2d ffmpeg gif jpeg non-free opengl openmp png qt6 tesseract tiff truetype vaapi vulkan wayland webp -atlas -contribcvv -contribfreetype -contribhdf (-contribovis) -contribsfm -contribxfeatures2d -cuda -cudnn -debug -doc -examples -gdal -gflags -glog -gphoto2 -gstreamer -gtk3 -ieee1394 -jasper -java -jpeg2k -lapack -mkl -opencl -opencvapps -openexr -openni -openni2 -python -quirc -spng -tbb -test -testprograms -v4l -vtk -wechat-qrcode -xine" ABI_X86="32 (64) (-x32)" CPU_FLAGS_X86="avx avx2 f16c fma3 popcnt sse sse2 sse3 sse4_1 sse4_2 ssse3 -avx512_4fmaps -avx512_4vnniw -avx512_bitalg -avx512_vbmi2 -avx512_vnni -avx512_vpopcntdq -avx512bw -avx512cd -avx512dq -avx512er -avx512f -avx512ifma -avx512pf -avx512vbmi -avx512vl" PYTHON_TARGETS="python3_14 -python3_12 -python3_13" VIDEO_CARDS="intel"
+                      ^^^^^^^^^^^^                             
+    media-video/ffmpeg:0/60.62.62= required by (kde-frameworks/kfilemetadata-6.31.0-1:6/6.31::gentoo, installed) USE="exif ffmpeg pdf taglib -debug -epub -mobi -test" ABI_X86="(64)"
+                      ^^^^^^^^^^^^
+    >=media-video/ffmpeg-6.1:0/60.62.62= required by (kde-plasma/kpipewire-6.8.2-1:6/6::gentoo, installed) USE="-debug -test" ABI_X86="(64)"
+                            ^^^^^^^^^^^^
+    media-video/ffmpeg:0/60.62.62= required by (app-mobilephone/scrcpy-5.0.1-1:0/0::gentoo, installed) USE="X wayland" ABI_X86="(64)"
+                      ^^^^^^^^^^^^
+    media-video/ffmpeg:0/60.62.62=[vaapi] required by (dev-qt/qtmultimedia-6.11.3-1:6/6.11.3::gentoo, installed) USE="X alsa custom-cflags dbus ffmpeg opengl pipewire pulseaudio qml v4l vaapi vulkan wayland -eglfs -gstreamer -test" ABI_X86="(64)"
+                      ^^^^^^^^^^^^       
+
+app-misc/mime-types:0
+
+  (app-misc/mime-types-2.1.54:0/0::gentoo, ebuild scheduled for merge) USE="-nginx" ABI_X86="(64)" conflicts with
+    app-misc/mime-types[nginx] required by (www-servers/nginx-1.31.7-r1:0/1.31.7::gentoo, ebuild scheduled for merge) USE="http modules -aio -debug -libatomic -mail (-selinux) -stream -test" ABI_X86="(64)" NGINX_MODULES_HTTP="access auth_basic autoindex browser charset empty_gif fastcgi geo grpc gzip limit_conn limit_req map memcached mirror proxy referer rewrite scgi split_clients ssi ssl upstream_hash upstream_ip_hash upstream_keepalive upstream_least_conn upstream_random upstream_zone userid uwsgi v2 -addition -auth_request -dav -degradation -flv -geoip -gunzip -gzip_static -image_filter -mp4 -perl -random_index -realip -secure_link -slice -stub_status -sub -v3 -xslt" NGINX_MODULES_MAIL="imap pop3 smtp ssl" NGINX_MODULES_STREAM="access geo limit_conn map pass return set split_clients ssl upstream_hash upstream_least_conn upstream_random upstream_zone -geoip -realip -ssl_preread"
+                        ^^^^^ 
+
+
+The following packages are causing rebuilds:
+
+  (dev-libs/openssl-4.1.0:0/4::gentoo, ebuild scheduled for merge) causes rebuilds for:
+    (net-dns/unbound-1.26.2:0/8::gentoo, ebuild scheduled for merge)
+    (app-crypt/mit-krb5-1.22.2-r2:0/0::gentoo, ebuild scheduled for merge)
+    (net-analyzer/nmap-7.991:0/0::gentoo, ebuild scheduled for merge)
+    (sci-libs/gdal-3.13.3:0/39::gentoo, ebuild scheduled for merge)
+    (app-emulation/spice-0.16.0-r1:0/0::gentoo, ebuild scheduled for merge)
+    (net-analyzer/goaccess-1.9.3:0/0::gentoo, ebuild scheduled for merge)
+    (net-analyzer/net-snmp-5.9.5.2:0/40::gentoo, ebuild scheduled for merge)
+    (net-print/hplip-3.26.6:0/0::gentoo, ebuild scheduled for merge)
+    (sys-fs/cryptsetup-2.8.8:0/12::gentoo, ebuild scheduled for merge)
+    (net-misc/freerdp-3.32.2:3/3::gentoo, ebuild scheduled for merge)
+    (x11-base/xwayland-24.1.14:0/0::gentoo, ebuild scheduled for merge)
+    (net-dialup/ppp-2.5.5:0/2.5.5::gentoo, ebuild scheduled for merge)
+    (dev-python/cryptography-50.0.2:0/0::gentoo, ebuild scheduled for merge)
+    (dev-qt/qtbase-6.11.3:6/6.11.3::gentoo, ebuild scheduled for merge)
+    (dev-libs/libzip-1.12.1:0/5::gentoo, ebuild scheduled for merge)
+    (sys-libs/libnvme-1.16.2:0/1::gentoo, ebuild scheduled for merge)
+    (net-libs/libquotient-0.9.6.1:0/0.9.6.1::gentoo, ebuild scheduled for merge)
+    (net-dns/bind-9.20.30:0/0::gentoo, ebuild scheduled for merge)
+    (net-misc/spice-gtk-0.42-r4:0/0::gentoo, ebuild scheduled for merge)
+    (net-firewall/fwbuilder-6.0.0_rc1_p20230723-r1:0/0::gentoo, ebuild scheduled for merge)
+    (sys-apps/rng-tools-6.17-r1:0/0::gentoo, ebuild scheduled for merge)
+    (net-misc/curl-8.23.0-r1:0/0::gentoo, ebuild scheduled for merge)
+    (app-benchmarks/wrk-4.2.0:0/0::gentoo, ebuild scheduled for merge)
+    (kde-frameworks/karchive-6.31.0:6/6.31::gentoo, ebuild scheduled for merge)
+    (dev-libs/capnproto-1.5.0:0/1.5.0::gentoo, ebuild scheduled for merge)
+    (dev-util/rustup-1.29.0:0/0::gentoo, ebuild scheduled for merge)
+    (app-crypt/efitools-1.9.2_p1:0/0::gentoo, ebuild scheduled for merge)
+    (net-libs/libtorrent-rasterbar-2.1.2:0/2.1::gentoo, ebuild scheduled for merge)
+    (dev-db/sqlcipher-4.6.1:0/0::gentoo, ebuild scheduled for merge)
+    (net-libs/libvncserver-0.9.15-r1:0/0::gentoo, ebuild scheduled for merge)
+    (app-crypt/tpm2-tools-5.8:0/0::gentoo, ebuild scheduled for merge)
+    (net-misc/socat-1.8.1.3:0/0::gentoo, ebuild scheduled for merge)
+    (dev-util/ostree-2025.7:0/0::gentoo, ebuild scheduled for merge)
+    (net-misc/dhcp-4.4.3_p1-r6:0/0::gentoo, ebuild scheduled for merge)
+    (dev-libs/libevent-2.1.13:0/2.1-7::gentoo, ebuild scheduled for merge)
+    (dev-lang/php-8.5.12:8.5/8.5::gentoo, ebuild scheduled for merge)
+    (x11-base/xorg-server-21.1.25:0/21.1.25::gentoo, ebuild scheduled for merge)
+    (app-text/mupdf-1.28.2:0/1.28.2::gentoo, ebuild scheduled for merge)
+    (dev-util/rizin-0.9.1-r1:0/0.9.1::gentoo, ebuild scheduled for merge)
+    (dev-libs/libtpms-0.10.2:0/0::gentoo, ebuild scheduled for merge)
+    (dev-db/mysql-connector-c-26.10.0:0/24::gentoo, ebuild scheduled for merge)
+    (net-wireless/wpa_supplicant-2.12:0/0::gentoo, ebuild scheduled for merge)
+    (dev-vcs/git-2.56.0-r1:0/0::gentoo, ebuild scheduled for merge)
+    (dev-lang/rust-1.99.0:1.99.0/1.99.0::gentoo, ebuild scheduled for merge)
+    (www-client/w3m-0.5.6:0/0::gentoo, ebuild scheduled for merge)
+    (app-text/qpdf-12.4.2:0/12.1::gentoo, ebuild scheduled for merge)
+    (app-containers/lxc-7.0.0-r1:0/1.700::gentoo, ebuild scheduled for merge)
+    (sys-apps/coreutils-9.12:0/0::gentoo, ebuild scheduled for merge)
+    (www-servers/nginx-1.31.7-r1:0/1.31.7::gentoo, ebuild scheduled for merge)
+    (dev-libs/thrift-0.25.0:0/0.25.0::gentoo, ebuild scheduled for merge)
+    (sys-apps/ipmiutil-3.2.1:0/0::gentoo, ebuild scheduled for merge)
+    (net-misc/mosh-1.4.0-r2:0/0::gentoo, ebuild scheduled for merge)
+    (net-nds/openldap-2.6.14:0/2.6::gentoo, ebuild scheduled for merge)
+    (net-analyzer/tcpdump-4.99.7:0/0::gentoo, ebuild scheduled for merge)
+    (dev-db/mariadb-connector-c-3.4.9-r2:0/3::gentoo, ebuild scheduled for merge)
+    (sys-fs/zfs-2.4.4:0/7::gentoo, ebuild scheduled for merge)
+    (kde-plasma/plasma-nm-6.8.2:6/6::gentoo, ebuild scheduled for merge)
+    (app-crypt/gocryptfs-2.6.1-r1:0/0::gentoo, ebuild scheduled for merge)
+    (app-admin/sudo-1.9.17_p2-r1:0/0::gentoo, ebuild scheduled for merge)
+    (dev-db/mariadb-12.3.3-r1:12.3/18::gentoo, ebuild scheduled for merge)
+    (app-crypt/tpm2-tss-4.2.0:0/4::gentoo, ebuild scheduled for merge)
+    (net-misc/iperf-3.22:3/3::gentoo, ebuild scheduled for merge)
+    (dev-libs/libp11-0.4.21:0/0::gentoo, ebuild scheduled for merge)
+    (net-libs/libssh-0.12.2:0/4::gentoo, ebuild scheduled for merge)
+    (dev-libs/xmlsec-1.3.13:0/1.3.13::gentoo, ebuild scheduled for merge)
+    (net-libs/libssh2-1.11.1-r2:0/0::gentoo, ebuild scheduled for merge)
+    (net-libs/nodejs-26.12.1:0/26::gentoo, ebuild scheduled for merge)
+    (dev-libs/libgit2-1.9.7:0/1.9::gentoo, ebuild scheduled for merge)
+    (net-misc/wget-1.25.0-r3:0/0::gentoo, ebuild scheduled for merge)
+    (app-crypt/swtpm-0.10.2:0/0::gentoo, ebuild scheduled for merge)
+    (net-libs/ldns-1.9.2:0/3::gentoo, ebuild scheduled for merge)
+    (dev-perl/Net-SSLeay-1.960.0-r1:0/0::gentoo, ebuild scheduled for merge)
+    (net-vpn/openvpn-2.7.8:0/0::gentoo, ebuild scheduled for merge)
+    (sys-apps/systemd-262.1:0/2::gentoo, ebuild scheduled for merge)
+    (app-crypt/rhash-1.4.6-r1:0/1::gentoo, ebuild scheduled for merge)
+    (dev-libs/libfido2-1.17.0:0/1::gentoo, ebuild scheduled for merge)
+    (app-crypt/qca-2.3.12:2/2::gentoo, ebuild scheduled for merge)
+  (dev-libs/botan-3.14.1:3/3.14::gentoo, ebuild scheduled for merge) causes rebuilds for:
+    (dev-util/librnp-0.18.1:0/0.18.0::gentoo, ebuild scheduled for merge)
+    (app-admin/keepassxc-2.8.0:0/0::gentoo, ebuild scheduled for merge)
+  (net-dialup/ppp-2.5.5:0/2.5.5::gentoo, ebuild scheduled for merge) causes rebuilds for:
+    (net-misc/networkmanager-1.58.1-r3:0/0::gentoo, ebuild scheduled for merge)
+  (dev-libs/libfmt-12.2.0:0/12.2.0::gentoo, ebuild scheduled for merge) causes rebuilds for:
+    (dev-libs/spdlog-1.17.0:0/1.17::gentoo, ebuild scheduled for merge)
+    (media-gfx/rawtherapee-5.13:0/0::gentoo, ebuild scheduled for merge)
+    (dev-db/mariadb-12.3.3-r1:12.3/18::gentoo, ebuild scheduled for merge)
+    (dev-util/android-tools-36.0.1:0/0::gentoo, ebuild scheduled for merge)
+  (dev-libs/thrift-0.25.0:0/0.25.0::gentoo, ebuild scheduled for merge) causes rebuilds for:
+    (dev-db/mariadb-12.3.3-r1:12.3/18::gentoo, ebuild scheduled for merge)
+  (dev-libs/xmlsec-1.3.13:0/1.3.13::gentoo, ebuild scheduled for merge) causes rebuilds for:
+    (app-office/libreoffice-25.2.7.2-r1:0/0::gentoo, ebuild scheduled for merge)
+  (dev-libs/simdjson-5.1.1:0/36::gentoo, ebuild scheduled for merge) causes rebuilds for:
+    (net-libs/nodejs-26.12.1:0/26::gentoo, ebuild scheduled for merge)
+  (dev-libs/kpathsea-6.4.2_p20260301:0/6.4.2::gentoo, ebuild scheduled for merge) causes rebuilds for:
+    (app-text/dvipsk-2026.03.01_p77830:0/0::gentoo, ebuild scheduled for merge)
