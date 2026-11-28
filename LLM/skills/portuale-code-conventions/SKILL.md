@@ -60,6 +60,20 @@ needed. Everything else — context, Portage `file:line` citations, backlog
 numbers, history — goes to `LLM/code-notes/<crate>/<path without src/ and .rs>.md`
 under `## <kind> <symbol>`.
 
+**Comments are for human readers** and must be easy to read: plain sentences,
+short, saying what the code does and why. What an LLM needs beyond that goes
+in the code note.
+
+**No backlog number (`#NNN`) in a comment** (runbook-common §6): a comment says
+what the code does and why, never which item asked for it. `LLM/code-notes/` is
+the other half of every short comment: it exists so that you, an LLM that reads
+the code with little context, still find the history, the item numbers, the
+Portage citations and the reasoning. Shortening a comment moves its facts to the
+note; it never deletes them. **There must be no loss of information globally**:
+before a comment loses a number, a citation or a sentence, the same fact is
+already in the note under the same symbol. Read the note (`## <kind> <symbol>`)
+before changing a symbol's behaviour, and extend it when you learn something.
+
 - After adding a notes file: `python3 LLM/tools/code_notes_index.py`.
 - After shortening a comment: `python3 LLM/tools/fact_coverage.py BASE FILE...`
   proves no fact (backticked span, `file:line`, `#NNN`, quoted string, date,

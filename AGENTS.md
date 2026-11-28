@@ -223,6 +223,18 @@ to `LLM/code-notes/<crate>/<path without src/ and .rs>.md` under
 a notes file. `LLM/tools/fact_coverage.py BASE FILE...` proves a comment edit
 lost no fact.
 
+**Comments are for human readers** and must be easy to read: plain sentences,
+short, saying what the code does and why. Everything an LLM needs beyond that
+goes in the code note, not in the comment.
+
+**Never put a backlog number (`#NNN`) in a comment** (runbook-common §6).
+`LLM/code-notes/` is there to fill that gap for you, an LLM reading the code with
+little context: the history, the item numbers, the Portage citations and the
+reasoning live in the note of the same symbol. **No information may be lost
+globally**: when you shorten a comment or drop a number from it, the fact goes
+to the note first (`fact_coverage.py` must report nothing lost), and before you
+change a symbol you read its note.
+
 <!-- graft:start -->
 ## Graft — repo context graph
 
