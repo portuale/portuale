@@ -1,6 +1,13 @@
 # crates/portage-world/src/late.rs
 The check of a fast plan's own order: which build atoms are not met when their row is built.
 
+## fn avoid_late_needs (#788, #771)
+- Charter 2 (an order that is legal when one exists) and 2a (a cycle no order satisfies is still reported). The walk makes the order; this function only repairs the plan the user sees, after `build_plan`, so `depend_order`, `cycle_cut` and the bed's rows are untouched (the #771 attempt that changed `cycle_cut` moved 78 bed rows). A plan with no late need is returned row for row.
+- Rule (owner Q1 (A), Q2 (A), 2026-11-28): for the first untried need, move its target's first row after the needing row, with the rows between that the target reaches over build edges (`order::build_path`), to just before the needing row, keeping their order; accept only when a full `late_build_needs` run finds strictly fewer needs. Strictly fewer is the termination argument and rejects the move that only trades one need for another (the real cycle `w772b*` stays reported). A rejected need is not tried again until a move is accepted.
+- A plan with a boot row is returned as it is: the bootstrap has its own row rules and its pins must not move.
+- Shapes: `w772d*` becomes `dprov, duser` (the installed `duser-1` meets `dprov`'s BDEPEND, the earlier row meets `duser`'s `DEPEND dprov:=`); `w764d*` (V3, #771) becomes `dt, db, du`.
+- Cost: each candidate reruns `late_build_needs`, which reloads repositories and config (#835).
+
 ## fn late_build_needs (#772)
 - Charter 2a (literal): a build dependency is installed before the package that needs it; a runtime one need only be there by the end. For each row and each build atom (a boot row skips the edges `Bootstrap::drops` removes) whose target slot has rows only after the requesting row, the atom is a need unless an earlier row meets it, an installed version meets it and no earlier row replaces that slot, or another `||` arm is met so the reduction drops the atom. A target with a row before the need, an atom no row aims at (unmatched, masked best) and a kept slot are left to the checker and the "not checked" line; the line "merged later" is never printed for an atom nothing merges.
 - Moved binding: PMS `dependencies.tex:348-350` gives `:=` its binding meaning only as a `DEPEND` dependency. An installed provider meets such an atom only while the plan keeps its sub-slot; a plan that replaces it with another one later leaves the consumer's binding stale (`LateNeed::moved_binding`), which the literal checker cannot see. A `BDEPEND`-only `:=` is a plain match.

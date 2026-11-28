@@ -1,0 +1,5 @@
+test plan_world::tests::a_slot_operator_need_on_a_replaced_provider_is_reported ... FAILED
+thread 'plan_world::tests::a_slot_operator_need_on_a_replaced_provider_is_reported' (3291382) panicked at crates/portuale/src/plan_world.rs:1002:9:
+test result: FAILED. 31 passed; 1 failed; 0 ignored; 0 measured; 1397 filtered out; finished in 1.71s
+test result: ok. 80 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.93s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

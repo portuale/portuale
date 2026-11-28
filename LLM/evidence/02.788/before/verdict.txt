@@ -1,0 +1,11 @@
+S0 verdict (2026-11-28; tree main 3acaf6a0; baseline binary bin-before sha256 2910348e..., repair binary = bin-before tree + repair.patch)
+Shapes (roots-before.txt vs roots-repair.txt): only w772d and w764d differ, both exactly as plan 0.2 derived:
+  w772d: w772duser,w772dprov (1 late-need line) -> w772dprov,w772duser (0 lines), literal findings 0 -> 0
+  w764d: w764du,w764dt,w764db (1 line, build-order finding) -> w764dt,w764db,w764du (0 lines, no finding)
+  w772b (control B): unchanged, rows w772btwo,w772bone, same single line, same finding.
+  w772a,c,e and w764a,c unchanged.
+Host: late-need lines 0/0 (update, emptytree) with bin-before; JSON hashes aac2bcf01cf5755c / 55c313ca08697959 equal the 2026-11-22 hashes;
+  the repair binary gives the same two hashes and zero lines. Bed: pending, coordinator runs it after the merge of plan 787.
+pmtest test_plan_world.py vs frozen binaries: before 65 passed; repair 2 failed (test_772_a_late_need_without_a_cycle_is_reported, test_772_a_moved_binding_is_still_a_need), 63 passed.
+Rust: portuale plan_world: exactly a_slot_operator_need_on_a_replaced_provider_is_reported changes; portage-world 80/80 green.
+No literal finding added anywhere. STOP-0 not triggered.

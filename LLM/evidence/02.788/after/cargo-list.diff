@@ -1,0 +1,6 @@
+1064a1065
+> plan_world::tests::a_moved_binding_need_is_avoided_by_building_the_provider_first: test
+1068d1068
+< plan_world::tests::a_slot_operator_need_on_a_replaced_provider_is_reported: test
+1075a1076
+> plan_world::tests::an_unmet_build_cycle_keeps_its_order_and_line: test

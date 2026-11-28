@@ -1,0 +1,8 @@
+4514c4514
+< pytests-contract-suite/test_plan_world.py::test_772_a_late_need_without_a_cycle_is_reported
+---
+> pytests-contract-suite/test_plan_world.py::test_788_the_v3_order_is_repaired
+4519c4519
+< pytests-contract-suite/test_plan_world.py::test_772_a_moved_binding_is_still_a_need
+---
+> pytests-contract-suite/test_plan_world.py::test_788_a_moved_binding_need_is_avoided_by_building_the_provider_first
