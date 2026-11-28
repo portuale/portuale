@@ -1,0 +1,6 @@
+test tests::rebuild_scan::slot_operator_rebuild_scan_does_not_schedule_a_consumer_whose_dependency_forbids_the_new_version ... ok
+test tests::rebuild_scan::stale_pin_recorded_version_menu_still_holds_back ... ok
+test tests::rebuild_scan::stale_pin_recorded_or_with_an_arm_off_the_provider_holds_nothing_back ... FAILED
+thread 'tests::rebuild_scan::stale_pin_recorded_or_with_an_arm_off_the_provider_holds_nothing_back' (2091870) panicked at crates/portage-repo/src/tests/rebuild_scan.rs:2046:5:
+[StalePinRefusal { consumer: "dev-libs/user-1.0", atom: "=dev-libs/prov-5.42*", provider: "dev-libs/prov-5.44", no_ebuild: false, tree_pin: false }]
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 1528 filtered out; finished in 0.01s
