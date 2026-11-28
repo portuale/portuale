@@ -342,16 +342,25 @@ fn refused_line(world: &World) -> String {
     )
 }
 
-/// The property-5 line for a package kept below its newest version by the
-/// tree dependencies of a consumer the plan rebuilds.
+/// The property-5 line for a package kept below its newest version by a
+/// consumer outside the walk: one the plan rebuilds (its tree dependencies)
+/// or one it keeps (its recorded dependencies).
 fn held_line(held: &portage_world::HeldByRebuild) -> String {
+    let by: Vec<String> = [
+        (&held.consumers, "which the plan rebuilds"),
+        (&held.kept, "which the plan keeps"),
+    ]
+    .into_iter()
+    .filter(|(names, _)| !names.is_empty())
+    .map(|(names, why)| format!("{}, {why}", names.join(", ")))
+    .collect();
     format!(
-        "plan-world: {} stays at {}, not {}: {} required by {}, which the plan rebuilds",
+        "plan-world: {} stays at {}, not {}: {} required by {}",
         held.slot,
         held.chosen,
         held.newest,
         held.atoms.join(", "),
-        held.consumers.join(", ")
+        by.join("; ")
     )
 }
 
@@ -466,12 +475,37 @@ fn parse_plan_rows(text: &str) -> HashMap<String, usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_plan_rows;
+    use super::{held_line, parse_plan_rows};
     use crate::check_world::tests::{
         add_ebuild, add_installed, mrg_on_fixtures, run_on_copy, run_on_copy_keeping_tree,
         run_on_copy_with_stderr,
     };
     use std::path::Path;
+
+    /// Charter property 5: the hold-back line says whether the consumer is
+    /// rebuilt or kept, and both can be named together.
+    #[test]
+    fn the_hold_line_names_a_kept_consumer_apart_from_a_rebuilt_one() {
+        let held = portage_world::HeldByRebuild {
+            slot: "dev-libs/p:0".into(),
+            chosen: "1".into(),
+            newest: "2".into(),
+            atoms: vec!["=dev-libs/p-1*".into()],
+            consumers: Vec::new(),
+            kept: vec!["dev-libs/k-1".into()],
+        };
+        assert_eq!(
+            held_line(&held),
+            "plan-world: dev-libs/p:0 stays at 1, not 2: =dev-libs/p-1* required by dev-libs/k-1, which the plan keeps"
+        );
+        let both = portage_world::HeldByRebuild {
+            consumers: vec!["dev-libs/r-1".into()],
+            ..held
+        };
+        assert!(held_line(&both).ends_with(
+            "required by dev-libs/r-1, which the plan rebuilds; dev-libs/k-1, which the plan keeps"
+        ));
+    }
 
     /// The package of every row `--plan-world --sort <sort>` prints on the fixtures.
     fn rows(sort: &str) -> Vec<String> {

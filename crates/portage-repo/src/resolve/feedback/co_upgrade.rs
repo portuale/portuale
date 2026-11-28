@@ -83,6 +83,37 @@ pub(crate) fn holder_has_route(args: HolderRouteArgs<'_>) -> Option<String> {
         .map(|c| c.version.clone())
 }
 
+/// Arguments of [`holder_follows`].
+pub struct HolderFollowArgs<'a> {
+    pub repos: &'a [crate::RepoConfig],
+    pub config_root: &'a Path,
+    pub config: &'a portage_profile::Config,
+    pub root: &'a Path,
+    /// The installed holder `(category, package, version)`.
+    pub holder: &'a (String, String, String),
+    /// The provider `(category, package)` the upgrade moves.
+    pub provider: &'a (String, String),
+    /// The version it moves to, `cat/pkg-ver:slot/sub`.
+    pub new_provider: &'a str,
+    pub with_bdeps: bool,
+}
+
+/// Whether the installed holder has a route to follow the upgrade (see [`holder_has_route`]),
+/// for callers that do not run the resolver.
+pub fn holder_follows(args: HolderFollowArgs<'_>) -> bool {
+    let categories = crate::Categories::load_quiet(args.repos, args.config_root);
+    holder_has_route(HolderRouteArgs {
+        gate: CategoryGate::new(args.repos, &categories, args.config_root),
+        config: args.config,
+        root: args.root,
+        holder: args.holder,
+        provider: args.provider,
+        new_provider: &[args.new_provider.to_string()],
+        with_bdeps: args.with_bdeps,
+    })
+    .is_some()
+}
+
 /// Arguments of [`holder_routes`].
 pub(crate) struct WithheldProvider<'a> {
     pub(crate) gate: CategoryGate<'a>,

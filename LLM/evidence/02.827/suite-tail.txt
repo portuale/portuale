@@ -1,0 +1,36 @@
+/klass/util.py:184
+../../../../../usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184
+  /usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184: DeprecationWarning: WeakInstMeta has been replaced by snakeoil.klass.memoize.WeaklyCachedMeta, however you should instead just inherit the non-meta snakeoil.klass.memoize.WeaklyCached
+    class combined(*klses):
+
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+  /usr/lib/python3.14/site-packages/snakeoil/caching.py:99: DeprecationWarning: WeakInstMeta has been replaced by snakeoil.klass.memoize.WeaklyCachedMeta, however you should instead just inherit the non-meta snakeoil.klass.memoize.WeaklyCached
+    class c(cls):
+
+pytests-contract-suite/test_cast_tools.py::test_record_with_answers_types_the_reply_at_the_prompt
+pytests-contract-suite/test_cast_tools.py::test_record_with_answers_times_out_when_the_prompt_never_comes
+  /usr/lib/python3.14/pty.py:66: DeprecationWarning: This process (pid=764) is multi-threaded, use of forkpty() may lead to deadlocks in the child.
+    pid, fd = os.forkpty()
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[--color=y -pc: coloured advisory block (WARN ` * `, green backtick commands)]
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[--color=y -pc: coloured advisory block (WARN ` * `, green backtick commands)]#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_oracle_slotop_missed_update
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: tests/test_emerge_pretend_contract.py::test_oracle_slotop_missed_update#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_harvested_corpus.py::test_drift_is_detected_for_a_slash_param_id_from_the_suite_dir
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_harvested_corpus.py:138: CorpusDrift: pytests-contract-suite/t.py::test_x[y/n]#0: stdout changed
+    key, message = corpus.check_contract_call(["--pretend", "a/b"], {}, R())
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+rc=0

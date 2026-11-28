@@ -66,11 +66,40 @@ pub struct RefusedBinding {
     pub provider: Option<String>,
 }
 
+/// An installed consumer outside the walk that keeps the plan from moving a
+/// provider: it stays as it is, and its recorded pin counts as a requester.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hold {
+    /// `cat/pkg-ver` of the installed consumer.
+    pub consumer: String,
+    /// The recorded atoms that the plan's choice would break.
+    pub atoms: Vec<String>,
+    /// `(category, package)` of the providers they name.
+    pub providers: Vec<(String, String)>,
+}
+
+/// One refusal, with the hold that would keep the provider where it is
+/// when the consumer has no route to follow the upgrade.
+pub(crate) struct Refusal {
+    binding: RefusedBinding,
+    hold: Option<Box<Hold>>,
+}
+
+impl From<RefusedBinding> for Refusal {
+    fn from(binding: RefusedBinding) -> Self {
+        Refusal {
+            binding,
+            hold: None,
+        }
+    }
+}
+
 /// What [`slot_operator`] reports: the kept consumers a rebuild repairs,
-/// and the stale bindings it does not.
+/// the stale bindings it does not, and the holds it could take instead.
 pub(crate) struct StaleBindings {
     pub(crate) rebuild: BTreeSet<String>,
     pub(crate) refused: Vec<RefusedBinding>,
+    pub(crate) holdable: Vec<Hold>,
 }
 
 /// The recorded `USE` of the installed `key`, `+`/`-` markers stripped.
@@ -210,6 +239,8 @@ struct Scan<'a> {
     installed: HashMap<(String, String, String), String>,
     memos: &'a Memos<'a>,
     config: &'a Config,
+    config_root: &'a std::path::Path,
+    root: &'a std::path::Path,
 }
 
 /// The refusal of `atom` for the kept `installed` consumer.
@@ -347,13 +378,51 @@ impl Scan<'_> {
         hits
     }
 
+    /// The hold for a consumer outside the walk whose recorded pins the plan
+    /// would break, when no visible version of it can follow every provider.
+    fn hold_of(
+        &self,
+        installed: &portage_repo::InstalledPackage,
+        hits: &[HoldBack],
+    ) -> Option<Hold> {
+        let holder = (
+            installed.category.clone(),
+            installed.package.clone(),
+            installed.version.clone(),
+        );
+        let follows = |hit: &HoldBack| {
+            portage_repo::holder_follows(portage_repo::HolderFollowArgs {
+                repos: self.memos.repos,
+                config_root: self.config_root,
+                config: self.config,
+                root: self.root,
+                holder: &holder,
+                provider: &hit.provider,
+                new_provider: &hit.new,
+                with_bdeps: self.memos.with_bdeps,
+            })
+        };
+        if hits.is_empty() || hits.iter().any(follows) {
+            return None;
+        }
+        let mut providers: Vec<(String, String)> =
+            hits.iter().map(|h| h.provider.clone()).collect();
+        providers.sort();
+        providers.dedup();
+        Some(Hold {
+            consumer: format!("{}/{}-{}", holder.0, holder.1, holder.2),
+            atoms: hits.iter().map(|h| h.refusal.atom.clone()).collect(),
+            providers,
+        })
+    }
+
     /// Whether the kept `installed` consumer at `node` is rebuilt (`Ok(true)`),
     /// left alone (`Ok(false)`), or refused with the reason.
     fn judge(
         &self,
         node: &str,
         installed: &portage_repo::InstalledPackage,
-    ) -> Result<bool, RefusedBinding> {
+    ) -> Result<bool, Refusal> {
         let key = EntryKey::new(
             installed.category.clone(),
             format!("{}-{}", installed.package, installed.version),
@@ -423,7 +492,7 @@ impl Scan<'_> {
                 self.config,
             )
         }) else {
-            return Err(refuse(installed, first, None));
+            return Err(refuse(installed, first, None).into());
         };
         // A rebuild re-records the chosen ebuild's live dependencies: when
         // its tree no longer names any stale provider, nothing stale is left.
@@ -451,6 +520,7 @@ impl Scan<'_> {
             } else {
                 None
             };
+            let hold = (!walked).then(|| self.hold_of(installed, &hits)).flatten();
             for hit in hits {
                 let waived = tree.as_ref().is_some_and(|atoms| {
                     let on_provider: Vec<String> = atoms
@@ -466,7 +536,10 @@ impl Scan<'_> {
                     portage_repo::provider_atoms_accept(&on_provider, &hit.new)
                 });
                 if !waived {
-                    return Err(hit.refusal);
+                    return Err(Refusal {
+                        binding: hit.refusal,
+                        hold: hold.map(Box::new),
+                    });
                 }
             }
         }
@@ -486,7 +559,7 @@ impl Scan<'_> {
 /// slot and sub-slot it was built against.
 pub(crate) fn slot_operator(
     world: &World,
-    root: &std::path::Path,
+    (root, config_root): (&std::path::Path, &std::path::Path),
     memos: &Memos,
     config: &Config,
 ) -> StaleBindings {
@@ -504,21 +577,31 @@ pub(crate) fn slot_operator(
         installed,
         memos,
         config,
+        config_root,
+        root,
     };
     let mut rebuild = BTreeSet::new();
     let mut refused: Vec<RefusedBinding> = Vec::new();
+    let mut holdable: Vec<Hold> = Vec::new();
     for (node, installed) in world.kept_of(&all) {
         match scan.judge(&node, &installed) {
             Ok(true) => {
                 rebuild.insert(node);
             }
             Ok(false) => {}
-            Err(refusal) => refused.push(refusal),
+            Err(refusal) => {
+                holdable.extend(refusal.hold.map(|h| *h));
+                refused.push(refusal.binding);
+            }
         }
     }
     refused.sort_by(|a, b| (&a.consumer, &a.atom).cmp(&(&b.consumer, &b.atom)));
     refused.dedup_by(|a, b| a.consumer == b.consumer && a.atom == b.atom);
-    StaleBindings { rebuild, refused }
+    StaleBindings {
+        rebuild,
+        refused,
+        holdable,
+    }
 }
 
 /// `cat/pkg:slot` of every kept installed package that has a version to

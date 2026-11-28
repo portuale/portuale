@@ -1,0 +1,4 @@
+a10pin rc=0
+a10 rc=0
+pull rc=1
+outpin rc=1

@@ -40,3 +40,6 @@ Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a 
 
 ## fn follow_asks_for_the_arm_off_the_provider
 - Backlog numbers removed from the comment (original text): #808: the rejecting arm is skipped, the other package is asked for.
+
+## fn holder_follows (#827)
+- `portage-world` asks the same route question as the resolver without a `CategoryGate`: the wrapper builds the quiet category list and calls `holder_has_route`, so the fast plan and both solvers share one rule (#823). Used by `portage_world::rebuild` (`Scan::hold_of`).

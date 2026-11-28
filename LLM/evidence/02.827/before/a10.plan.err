@@ -1,0 +1,3 @@
+plan-world: 5 to install (5 builds including 0 bootstrap), order depend
+not checked: blockers, REQUIRED_USE, slot conflicts, USE rebuilds; run 'mrg -puDN @world' for the full plan
+plan-world: dev-libs/p569prov:0 stays at 5.42, not 5.44: =dev-libs/p569prov-5.42* required by dev-libs/p573virt-1, which the plan rebuilds

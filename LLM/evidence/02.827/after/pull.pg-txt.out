@@ -1,0 +1,25 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 0/20).
+
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/827/roots/pull
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/827/roots/pull
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/827/roots/pull
+[ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/827/roots/pull
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/827/roots/pull
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/827/roots/pull
+[ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/827/roots/pull
+[ebuild  N     ] dev-libs/p569pull-2 to /var/tmp/827/roots/pull
+
+NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+
+  dev-libs/p573virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+
+  Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+
+The following packages are causing rebuilds:
+
+  (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/827/roots/pull') causes rebuilds for:
+    (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/827/roots/pull')

@@ -90,7 +90,7 @@ pub(crate) mod testkit {
 pub use bootstrap::{Bootstrap, BuildPlan, PlanRow};
 pub use late::{LateNeed, avoid_late_needs, late_build_needs};
 pub use order::{Order, build_time_cycles};
-pub use rebuild::RefusedBinding;
+pub use rebuild::{Hold, RefusedBinding};
 pub use reorder::{Change, SlotSet};
 
 use memo::Memo;
@@ -536,6 +536,11 @@ pub struct World {
     /// The stale slot-operator bindings the plan does not repair
     /// ([`RefusedBinding`]): kept consumers the scan refused, each named once.
     pub refused: Vec<RefusedBinding>,
+    /// The consumers outside the walk that the plan keeps as they are, whose
+    /// recorded pins hold a provider where it is ([`Hold`]).
+    pub holds: Vec<Hold>,
+    /// The holds the last judgement could take ([`analyse`] tries each).
+    pub(crate) holdable: Vec<Hold>,
     /// `cat/pkg:slot` -> the enabled USE flags of the version a plan would
     /// install there, for each reached slot with a change.
     pub planned_use: BTreeMap<String, BTreeSet<String>>,
@@ -572,7 +577,8 @@ impl World {
     }
 
     /// The slots a plan keeps below their newest visible version because a
-    /// consumer the plan rebuilds outside the walk of `@world` needs it so:
+    /// consumer outside the walk of `@world` needs it so, one the plan
+    /// rebuilds or one it keeps ([`Hold`]):
     /// `(slot, chosen, newest, atoms that rule the newest out, those consumers)`.
     #[must_use]
     pub fn held_by_rebuilds(&self) -> Vec<HeldByRebuild> {
@@ -588,22 +594,29 @@ impl World {
                 is_by && !self.walked.contains(node)
             })
         };
+        let kept = |by: &str| self.holds.iter().any(|h| h.consumer == by);
+        let named = |atoms: &[&reorder::Asked], pick: &dyn Fn(&str) -> bool| {
+            let mut found: Vec<String> = atoms
+                .iter()
+                .flat_map(|(_, by)| by.iter().filter(|b| pick(b)).cloned())
+                .collect();
+            found.sort();
+            found.dedup();
+            found
+        };
         self.slots
             .iter()
             .filter_map(|slot| {
                 let (newest, atoms) = slot.held_back()?;
-                let mut consumers: Vec<String> = atoms
-                    .iter()
-                    .flat_map(|(_, by)| by.iter().filter(|b| seeded(b)).cloned())
-                    .collect();
-                consumers.sort();
-                consumers.dedup();
-                (!consumers.is_empty()).then(|| HeldByRebuild {
+                let consumers = named(&atoms, &seeded);
+                let kept = named(&atoms, &kept);
+                (!consumers.is_empty() || !kept.is_empty()).then(|| HeldByRebuild {
                     slot: slot.node(),
                     chosen: slot.chosen().map(|c| c.version.clone()).unwrap_or_default(),
                     newest: newest.to_string(),
                     atoms: atoms.iter().map(|(a, _)| a.clone()).collect(),
                     consumers,
+                    kept,
                 })
             })
             .collect()
@@ -623,7 +636,10 @@ pub struct HeldByRebuild {
     pub chosen: String,
     pub newest: String,
     pub atoms: Vec<String>,
+    /// The consumers the plan rebuilds.
     pub consumers: Vec<String>,
+    /// The consumers the plan keeps as they are ([`Hold`]).
+    pub kept: Vec<String>,
 }
 
 /// The seed atoms: `@world` and the sets named in `opts.extra_sets`.
@@ -643,18 +659,58 @@ pub fn seeds(opts: &Options) -> Result<BTreeSet<String>, String> {
 pub fn analyse(opts: &Options) -> Result<World, String> {
     let repos = portage_repo::find_repos_quiet(&opts.config_root).map_err(|e| e.to_string())?;
     let config = load_config(&opts.config_root, &opts.root, &repos)?;
+    let ctx = (&repos[..], &config);
+    let mut holds: Vec<Hold> = Vec::new();
+    let mut dropped: BTreeSet<String> = BTreeSet::new();
+    let mut world = analyse_with(opts, ctx, &holds)?;
+    // A consumer no version of which can follow the upgrade keeps the provider
+    // where it is, unless something the plan installs needs the new version.
+    while let Some(next) = world
+        .holdable
+        .iter()
+        .find(|h| !dropped.contains(&h.consumer) && !holds.iter().any(|k| k.consumer == h.consumer))
+        .cloned()
+    {
+        let mut trial = holds.clone();
+        trial.push(next.clone());
+        let again = analyse_with(opts, ctx, &trial)?;
+        let impossible = again
+            .slots
+            .iter()
+            .any(|s| s.invalid && next.providers.contains(&split_cp(&s.cp)));
+        if impossible {
+            dropped.insert(next.consumer);
+        } else {
+            (holds, world) = (trial, again);
+        }
+    }
+    world.holds = holds;
+    Ok(world)
+}
+
+/// `(category, package)` of a `cat/pkg`.
+fn split_cp(cp: &str) -> (String, String) {
+    cp.split_once('/')
+        .map_or_else(Default::default, |(c, p)| (c.to_string(), p.to_string()))
+}
+
+/// One analysis with the `holds` seeded as requesters of their pinned atoms.
+fn analyse_with(
+    opts: &Options,
+    ctx: (&[RepoConfig], &Config),
+    holds: &[Hold],
+) -> Result<World, String> {
     // A package that must be built again follows more dependencies, which
     // can need more rebuilds: walk again until the set stops growing.
     let mut rebuilds = BTreeSet::new();
     // What the first walk reaches from the world atoms; later walks are
     // seeded with rebuilds, so their `reached` is wider.
     let mut walked: Option<BTreeSet<String>> = None;
-    let ctx = (&repos[..], &config);
     loop {
-        let mut world = walk(opts, ctx, &rebuilds)?;
+        let mut world = walk(opts, ctx, &rebuilds, holds)?;
         world.walked = walked.get_or_insert_with(|| world.reached.clone()).clone();
         if !opts.rebuilds {
-            world.bootstrap = bootstrap::select(&world, &config);
+            world.bootstrap = bootstrap::select(&world, ctx.1);
             return Ok(world);
         }
         let mut stale = judge(opts, ctx, &world, &rebuilds);
@@ -668,7 +724,7 @@ pub fn analyse(opts: &Options) -> Result<World, String> {
         for node in moot.into_iter().filter(|_| !opts.emptytree) {
             let mut trial = rebuilds.clone();
             trial.remove(&node);
-            let mut again = walk(opts, ctx, &trial)?;
+            let mut again = walk(opts, ctx, &trial, holds)?;
             again.walked.clone_from(&world.walked);
             let judged = judge(opts, ctx, &again, &trial);
             if judged.rebuild.is_subset(&trial) {
@@ -677,7 +733,8 @@ pub fn analyse(opts: &Options) -> Result<World, String> {
         }
         world.rebuilds = rebuilds;
         world.refused = stale.refused;
-        world.bootstrap = bootstrap::select(&world, &config);
+        world.holdable = stale.holdable;
+        world.bootstrap = bootstrap::select(&world, ctx.1);
         return Ok(world);
     }
 }
@@ -693,6 +750,7 @@ fn judge(
         rebuild::StaleBindings {
             rebuild: rebuild::every_kept(world, &opts.root),
             refused: Vec::new(),
+            holdable: Vec::new(),
         }
     } else {
         let memos = Memos::new(
@@ -702,7 +760,7 @@ fn judge(
             rebuilds.clone(),
             opts.rebuilds,
         );
-        rebuild::slot_operator(world, &opts.root, &memos, config)
+        rebuild::slot_operator(world, (&opts.root, &opts.config_root), &memos, config)
     };
     if opts.newuse {
         stale
@@ -717,6 +775,7 @@ fn walk(
     opts: &Options,
     (repos, config): (&[RepoConfig], &Config),
     rebuilds: &BTreeSet<String>,
+    holds: &[Hold],
 ) -> Result<World, String> {
     let memo = Memos::new(
         repos,
@@ -746,6 +805,18 @@ fn walk(
                     .or_default()
                     .insert(node.clone());
                 frontier.push(node.clone());
+            }
+        }
+    }
+    // A held consumer stays as it is: its recorded pins ask for the provider.
+    for hold in holds {
+        for atom in &hold.atoms {
+            requesters
+                .entry(atom.clone())
+                .or_default()
+                .insert(hold.consumer.clone());
+            if !frontier.contains(atom) {
+                frontier.push(atom.clone());
             }
         }
     }
@@ -845,6 +916,8 @@ fn walk(
         walked: BTreeSet::new(),
         rebuilds: BTreeSet::new(),
         refused: Vec::new(),
+        holds: Vec::new(),
+        holdable: Vec::new(),
         planned_use,
         bootstrap: None,
         unreadable,
@@ -1744,6 +1817,85 @@ mod tests {
         );
     }
 
+    /// One consumer outside the walk that records its tree's pin on the
+    /// provider; `extra` adds ebuilds, `world_atoms` what `@world` holds.
+    fn pinned_outside_world(world_atoms: &[&str], tree_dep: &str, extra: &[TestEbuild]) -> World {
+        let user = [("RDEPEND", tree_dep)];
+        let mut ebuilds: Vec<TestEbuild> = vec![
+            ("dev-libs/w827prov-1", "0/1", &[]),
+            ("dev-libs/w827prov-2", "0/2", &[]),
+            ("dev-libs/w827user-1", "0", &user),
+        ];
+        ebuilds.extend_from_slice(extra);
+        outside_world(
+            world_atoms,
+            &ebuilds,
+            &[("dev-libs/w827prov-1", "0/1"), ("dev-libs/w827user-1", "0")],
+            &[(
+                "w827user-1",
+                "RDEPEND",
+                "=dev-libs/w827prov-1* dev-libs/w827prov:0/1=",
+            )],
+        )
+    }
+
+    /// Charter properties 1 and 5: a consumer outside the walk whose tree
+    /// pins the provider, and which no version can follow, keeps the
+    /// provider where it is. No rebuild row, no refusal, and the hold is named.
+    #[test]
+    fn a_pinned_consumer_outside_the_walk_with_no_route_holds_the_provider() {
+        let world = pinned_outside_world(&["dev-libs/w827prov"], "=dev-libs/w827prov-1*", &[]);
+        assert!(world.rebuilds.is_empty(), "{:?}", world.rebuilds);
+        assert!(world.refused.is_empty(), "{:?}", world.refused);
+        let held = world.held_by_rebuilds();
+        assert_eq!(
+            held,
+            [HeldByRebuild {
+                slot: "dev-libs/w827prov:0".into(),
+                chosen: "1".into(),
+                newest: "2".into(),
+                atoms: vec!["=dev-libs/w827prov-1*".into()],
+                consumers: Vec::new(),
+                kept: vec!["dev-libs/w827user-1".into()],
+            }]
+        );
+        let prov = world.slots.iter().find(|s| s.cp == "dev-libs/w827prov");
+        assert_eq!(prov.and_then(|s| s.change()), None);
+    }
+
+    /// Charter property 1: a provider that a package the plan installs needs
+    /// at the new version is not held; the consumer is named as refused.
+    #[test]
+    fn a_provider_the_plan_itself_requires_is_not_held() {
+        let world = pinned_outside_world(
+            &["dev-libs/w827prov", "dev-libs/w827need"],
+            "=dev-libs/w827prov-1*",
+            &[(
+                "dev-libs/w827need-1",
+                "0",
+                &[("RDEPEND", ">=dev-libs/w827prov-2")],
+            )],
+        );
+        assert!(world.holds.is_empty(), "{:?}", world.holds);
+        assert!(world.held_by_rebuilds().is_empty());
+        assert_eq!(world.refused.len(), 1, "{:?}", world.refused);
+        assert_eq!(world.refused[0].consumer, "dev-libs/w827user");
+        let prov = world.slots.iter().find(|s| s.cp == "dev-libs/w827prov");
+        assert_eq!(
+            prov.and_then(|s| s.chosen()).map(|c| c.version.as_str()),
+            Some("2")
+        );
+    }
+
+    /// A consumer whose tree accepts the new provider has a route, so its
+    /// recorded pin holds nothing: the refusal stays as it was.
+    #[test]
+    fn a_consumer_with_a_route_does_not_hold_the_provider() {
+        let world = pinned_outside_world(&["dev-libs/w827prov"], "dev-libs/w827prov", &[]);
+        assert!(world.holds.is_empty(), "{:?}", world.holds);
+        assert_eq!(world.refused.len(), 1, "{:?}", world.refused);
+    }
+
     /// Charter property 1 (PMS `dependencies.tex`, `sec:slot-dep`): a stale
     /// consumer outside the walk that nothing holds is rebuilt, and the
     /// rebuild is a row of the plan, not only a member of `rebuilds`.
@@ -1863,6 +2015,7 @@ mod tests {
                 newest: "2".into(),
                 atoms: vec!["=dev-libs/w777prov-1*".into()],
                 consumers: vec!["dev-libs/w777pin-1".into()],
+                kept: Vec::new(),
             }]
         );
     }

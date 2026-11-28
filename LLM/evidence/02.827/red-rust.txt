@@ -1,0 +1,8 @@
+test tests::a_consumer_with_a_route_does_not_hold_the_provider ... ok
+test tests::a_pinned_consumer_outside_the_walk_with_no_route_holds_the_provider ... FAILED
+test tests::a_provider_the_plan_itself_requires_is_not_held ... ok
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.14s
+test tests::a_consumer_with_a_route_does_not_hold_the_provider ... ok
+test tests::a_pinned_consumer_outside_the_walk_with_no_route_holds_the_provider ... ok
+test tests::a_provider_the_plan_itself_requires_is_not_held ... FAILED
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.14s
