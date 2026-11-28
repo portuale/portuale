@@ -1,0 +1,21 @@
+S0 verdict (2026-11-28, portuale b947e064 = closed #790 commit, binary sha in NOTES.txt; host build, no portuale container; bed/L0 skipped)
+
+Premise HOLDS (a10pin.txt, health.txt, two identical probe runs):
+ - default solver and pubgrub: U p569prov-5.44 + stale-binding NOTE naming p569virt-1 and p573virt-1;
+   health_checker: new runtime-deps failures for p573virt-1 (both atoms) on both solvers; none on a10.
+ - fast plan (mrg --plan-world): U p569prov-5.44, R p569virt-1, plan-world stale NOTE names p573virt; a10 fast holds silently (R p573virt-1).
+
+M1 (before/m1.patch, pubgrub only):
+ - Probes: ONLY a10pin/pg and a10pin/pg-txt moved (before/probes-m1.diff); they now equal a10's pubgrub
+   output (no p569prov row, "cannot follow" NOTE naming p573virt-1). prov, outpin, pull, r698, r703, w774,
+   w775 etc. did not move (CLI probes).
+ - Health on a10pin/pubgrub with M1: no new failing findings (health-m1.txt empty; the p569virt-1 pair
+   disappears too because the provider no longer moves).
+ - BUT cargo test -p portage-repo: 5 tests that pass at baseline FAIL with M1 (cargo-m1.txt vs cargo-base.txt),
+   all tests_p698: holders_with_a_route_join_the_upgrade, p703_route_less_holder_is_recorded_pubgrub
+   (a SECOND HeldBackNoRoute for p569prov: holder p698upg-1, duplicate with holder_fix's), p718_..., p727_...,
+   p732_.... Cause: a recorded-pin holder whose installed version's tree also pins (p698upg-1) but which
+   has a route through a NEWER version (p698upg-2) / co-upgrade; tree_follow_atoms judges only the installed
+   version's tree, so the new withhold branch holds the provider and drops the co-upgrade.
+   => STOP-0 per S0.2: M1 as written needs a narrower condition (e.g. only holders outside the walk AND with
+   no newer visible version accepting the provider; and de-duplicate with holder_fix's HeldBackNoRoute).
