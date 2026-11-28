@@ -498,3 +498,11 @@ when a claim turns out false.
 - **Why it looks wrong**: the code comment says "We don't want to inject deps on ourselves (libc)". The recorded atom is satisfied by the package itself and carries a stale build-host version.
 - **First seen**: Portage 3.0.83, bed L3 on 2026-11-28; not checked against 3.0.82.2.
 - **Portuale**: not copied; `inject_libc_dep` (`crates/portuale/src/ebuild_phases/post_install_meta.rs`) returns early for a libc provider, as the comment intends. The L3 cell allowlists the difference as `l3-glibc-self-libc-dep` in `differential-test-bed/compare/known-divergences.yaml`. Related: Q25.
+
+## Q33. A plain request for the newest puller is planned on the old puller and a skipped binding instead of moving the provider
+
+- **What it does**: with `p589bprov-5.42` and a virtual `p589bvirt-1` installed (`|| ( =p589bprov-5.42* ~p589bcore-1.0 )` plus `p589bprov:=`), and two visible pullers (`p589bpull-1` needs `=p589bprov-5.42*`, `p589bpull-2` needs `=p589bprov-5.44*`), `emerge dev-libs/p589bpull` (no `--update`) backtracks 4/20, plans `N p589bpull-1` and prints a skip WARNING for `p589bprov:0/5.42=`.
+- **Observed 2026-11-28 (Portage 3.0.83)**: pmtest `test_580_t2_built_atom_conflicts_with_the_update`, archived capture `t10b/captures/t2-plain-portage.txt`.
+- **Why it may be improvable (a suggestion, not a confirmed bug)**: the installed virtual can follow the provider through its `||` arm, so a plan with `U p589bprov-5.44`, `N p589bcore-1.0`, `rR p589bvirt-1`, `N p589bpull-2` satisfies everything: newest puller, repaired binding, nothing skipped. Portage ends on an older puller and a warning although a clean plan exists. Worth suggesting to the Portage developers.
+- **Status**: not reported upstream; owner chose to record it as a hint (2026-11-28).
+- **Portuale**: not copied (#833, owner decision "reading A"): the plan moves the provider because the newest requested puller needs it (charter properties 1 and 3).
