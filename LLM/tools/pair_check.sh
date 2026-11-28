@@ -5,8 +5,8 @@
 #   PMTEST_DIR        sibling checkout (default ../pmtest)
 #   BASE              portuale base (default below; on main itself HEAD^1)
 #   PMTEST_BASE       pmtest base, same default
-#   PAIR_INTEGRATION  the branch this project merges into (default: opencode
-#                     if the repo has it, else main)
+#   PAIR_INTEGRATION  the branch this project merges into (default: main;
+#                     set it to `opencode` only to check a branch cut from there)
 #   PAIR_STANDALONE   non-empty reason: waives the same-branch-name check
 #
 # The default base is the point where the branch left the integration branch --
@@ -31,9 +31,9 @@ bad() { echo "pair-check: $1"; fail=1; }
 warn() { echo "pair-check: WARN $1"; }
 
 # The branch this project integrates into: PAIR_INTEGRATION when set, else
-# `opencode` if the repo has it, else `main`. Prints a full ref name.
+# `main`. Prints a full ref name.
 integration_ref() { # repo [branch]
-    name=${PAIR_INTEGRATION:-opencode}
+    name=${PAIR_INTEGRATION:-main}
     # On the integration branch itself its own tip is an empty range: anchor
     # at `main` instead (#762).
     [ "${2:-}" = "$name" ] && name=main
