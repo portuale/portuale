@@ -1,0 +1,23 @@
+test tests::a_tied_or_group_keeps_the_installed_slot ... FAILED
+thread 'tests::a_tied_or_group_keeps_the_installed_slot' (2989565) panicked at crates/portage-world/src/lib.rs:2126:9:
+assertion `left == right` failed
+  left: 1
+ right: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 80 filtered out; finished in 0.14s
+test tests::a_tied_or_group_still_upgrades_the_installed_slot ... FAILED
+test tests::a_tied_or_group_keeps_the_installed_slot ... FAILED
+assertion `left == right` failed
+  left: 1
+ right: 0
+assertion `left == right` failed
+  left: 1
+ right: 0
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 80 filtered out; finished in 0.30s
+E       AssertionError: [{'category': 'dev-libs', 'package': 'innernestedsetpkg', 'version': '1.0', 'slot': '0', ...}, {'category': 'dev-libs'...'version': '2', 'slot': '2', ...}, {'category': 'dev-li
+E       assert not [{'category': 'dev-libs', 'package': 'w787p', 'version': '2', 'slot': '2', ...}]
+E       AssertionError: [('2', '2', 'new')]
+E       assert [('2', '2', 'new')] == [('1', '1.1', 'upgrade')]
+E         
+E         At index 0 diff: ('2', '2', 'new') != ('1', '1.1', 'upgrade')
+E         Use -v to get more diff
+2 failed, 65 deselected, 2 warnings in 0.42s

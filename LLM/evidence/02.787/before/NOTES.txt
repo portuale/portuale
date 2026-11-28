@@ -1,0 +1,5 @@
+3acaf6a0f151a52e9e823c37bfcd5cb66e37d607
+9a6f6757f1e1c3c27b9f28a5f83dbc800d7675d02051e442dc531c3482c5abb7  /var/tmp/787/bin-before/portuale
+build: host cargo build --release (no portuale container used), 1m54s, CARGO_TARGET_DIR=/var/tmp/787-target
+binaries (frozen copies): /var/tmp/787/bin-before (HEAD), bin-trace (HEAD + trace.patch), bin-m (HEAD + trace + M, m.patch)
+resolver/Portage capture: python 3.15 row at host-resolver-uDN.txt:138 and host-portage-uDN.txt:142 (both "[ebuild  NS    ] dev-lang/python-3.15.2_p1 [3.14.10]")

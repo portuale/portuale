@@ -280,7 +280,7 @@ impl<'a> Memos<'a> {
     }
 
     /// How good one `||` branch is: a branch whose packages each have an
-    /// installed instance (any version or slot, not the atom's own) beats
+    /// installed instance (in the slot an atom names, when it names one) beats
     /// one that is merely available; one with an atom no visible ebuild
     /// satisfies is never chosen. In plan mode a branch whose atoms the best
     /// visible candidates match outranks a merely installed one. Used by the
@@ -328,8 +328,14 @@ impl<'a> Memos<'a> {
             return AltPreference::Unsatisfiable;
         }
         let installed = kept.iter().all(|(_, a)| {
-            self.installed
-                .contains(&format!("{}/{}", a.category, a.package))
+            let cp = format!("{}/{}", a.category, a.package);
+            match a.slot.as_deref() {
+                Some(slot) => self
+                    .installed_slots
+                    .get(&cp)
+                    .is_some_and(|slots| slots.contains(slot)),
+                None => self.installed.contains(&cp),
+            }
         });
         if !self.newest_slot {
             return if installed {
@@ -2095,5 +2101,73 @@ mod tests {
             slot_change(&world, "dev-libs/w740prov", "1"),
             Some(Change::New)
         );
+    }
+
+    /// Plan 02.787 (owner answer Q1 (B)): two arms of one `||` group whose
+    /// slots' best visible versions both match tie on the plan-mode rank; the
+    /// arm whose slot is already installed wins, so the plan pulls no new slot.
+    #[test]
+    fn a_tied_or_group_keeps_the_installed_slot() {
+        let tree = fixture_copy();
+        add_ebuild(
+            tree.path(),
+            "dev-libs/w787user-1",
+            "0",
+            "|| ( dev-libs/w787p:2 dev-libs/w787p:1 )",
+        );
+        add_ebuild(tree.path(), "dev-libs/w787p-1", "1", "");
+        add_ebuild(tree.path(), "dev-libs/w787p-2", "2", "");
+        let installed = [("dev-libs/w787p-1", "1"), ("dev-libs/w787user-1", "0")];
+        let world = testkit::analyse_fixture_with(&["dev-libs/w787user"], &installed, |o| {
+            o.config_root = tree.path().to_path_buf();
+            o.rebuilds = true;
+        });
+        // The losing arm requests nothing, the kept arm is requested.
+        let requests = |slot: &str| {
+            world
+                .slots
+                .iter()
+                .find(|s| s.cp == "dev-libs/w787p" && s.slot == slot)
+                .map_or(0, |s| s.atoms.len())
+        };
+        assert_eq!(requests("2"), 0);
+        assert_eq!(requests("1"), 1);
+    }
+
+    /// Plan 02.787, owner requirement: choosing the installed slot's arm does
+    /// not freeze an old version. The newest visible version of the installed
+    /// slot (charter property 3) is still an upgrade, and the other slot stays
+    /// unrequested.
+    #[test]
+    fn a_tied_or_group_still_upgrades_the_installed_slot() {
+        let tree = fixture_copy();
+        add_ebuild(
+            tree.path(),
+            "dev-libs/w787user-1",
+            "0",
+            "|| ( dev-libs/w787p:2 dev-libs/w787p:1 )",
+        );
+        add_ebuild(tree.path(), "dev-libs/w787p-1", "1", "");
+        add_ebuild(tree.path(), "dev-libs/w787p-1.1", "1", "");
+        add_ebuild(tree.path(), "dev-libs/w787p-2", "2", "");
+        let installed = [("dev-libs/w787p-1", "1"), ("dev-libs/w787user-1", "0")];
+        let world = testkit::analyse_fixture_with(&["dev-libs/w787user"], &installed, |o| {
+            o.config_root = tree.path().to_path_buf();
+            o.rebuilds = true;
+        });
+        assert_eq!(
+            chosen_version(&world, "dev-libs/w787p", "1"),
+            Some("1.1".to_string())
+        );
+        assert_eq!(
+            slot_change(&world, "dev-libs/w787p", "1"),
+            Some(Change::Upgrade)
+        );
+        let requested = world
+            .slots
+            .iter()
+            .find(|s| s.cp == "dev-libs/w787p" && s.slot == "2")
+            .map_or(0, |s| s.atoms.len());
+        assert_eq!(requested, 0);
     }
 }
