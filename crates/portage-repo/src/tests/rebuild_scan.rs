@@ -2051,6 +2051,95 @@ fn stale_pin_recorded_or_with_an_arm_off_the_provider_holds_nothing_back() {
     let _ = fs::remove_dir_all(&base);
 }
 
+/// Scan with `tree_pin_refuses` (the pubgrub bridge's setting) for the shape of
+/// `tree_pin_through_an_installed_or_arm_the_plan_replaces`: installed `prov-5.42`
+/// upgraded to 5.44 by the plan, and an installed `user` recording `recorded`
+/// whose tree ebuild reads `tree_rdepend`; `extra` are more graph entries.
+fn tree_or_scan(
+    recorded: &str,
+    tree_rdepend: &str,
+    extra: &[GraphEntry],
+) -> (TempDir, SlotOpRebuildScan) {
+    use md5::Digest as _;
+    let (base, repos) = stale_pin_base("5.42", "0/5.42", recorded);
+    let repo = &repos[0].location;
+    let body = format!(
+        "EAPI=8\nDESCRIPTION=\"stale pin\"\nSLOT=\"0\"\nKEYWORDS=\"amd64\"\nRDEPEND=\"{tree_rdepend}\"\n"
+    );
+    fs::write(repo.join("dev-libs/user/user-1.0.ebuild"), &body).unwrap();
+    let md5 = portage_util::hex_lower(&md5::Md5::digest(body.as_bytes()));
+    fs::write(
+        repo.join("metadata/md5-cache/dev-libs/user-1.0"),
+        format!(
+            "DEFINED_PHASES=-\nDESCRIPTION=stale pin\nEAPI=8\nKEYWORDS=amd64\nRDEPEND={tree_rdepend}\nSLOT=0\n_md5_={md5}\n"
+        ),
+    )
+    .unwrap();
+    let mut entries = vec![GraphEntry {
+        outcome: PretendOutcome::Upgrade {
+            from: "5.42".into(),
+            to: "5.44".into(),
+        },
+        slot: Some("0".into()),
+        sub_slot: Some("5.44".into()),
+        ..graph_entry("dev-libs", "prov", "5.44")
+    }];
+    entries.extend_from_slice(extra);
+    let scan = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
+        update: true,
+        tree_pin_refuses: true,
+        ..scan_args(
+            &base,
+            &entries,
+            &HashSet::from([("dev-libs".to_string(), "prov".to_string())]),
+            crate::test_gate(&repos),
+        )
+    });
+    (base, scan)
+}
+
+/// Charter property 3 (the provider ends at its newest), PMS `sec:slot-dep`; S0
+/// of the `selected_parent_atoms` question: the consumer's tree and record read
+/// `|| ( =prov-5.42* core ) prov:0/5.42=`, `core` is not installed and not in the
+/// plan, and the plan upgrades `prov`. `selected_parent_atoms` still counts the
+/// arm `=prov-5.42*` (only the instance the plan replaces matches it), so the
+/// scan files a tree-pin refusal. This is harmless: a refusal that has an arm
+/// off the provider is turned by `tree_refusal_fix` into a request for the arm's
+/// package, so the plan upgrades `prov`, merges `core` and rebuilds the consumer
+/// (pmtest `test_793_both_solvers_rebuild_the_recorded_or_consumer[pubgrub]`);
+/// the default solver and the fast plan never run with `tree_pin_refuses`. With
+/// the arm's package in the plan, the in-graph arm is chosen and no refusal
+/// remains.
+#[test]
+fn tree_pin_through_an_installed_or_arm_the_plan_replaces() {
+    let recorded = "|| ( =dev-libs/prov-5.42* dev-libs/core ) dev-libs/prov:0/5.42=";
+    let tree = "|| ( =dev-libs/prov-5.42* dev-libs/core ) dev-libs/prov:=";
+    let (base, scan) = tree_or_scan(recorded, tree, &[]);
+    assert!(scan.scheduled.is_empty(), "{:?}", scan.scheduled);
+    assert_eq!(
+        scan.refused,
+        vec![StalePinRefusal {
+            consumer: "dev-libs/user-1.0".to_string(),
+            atom: "=dev-libs/prov-5.42*".to_string(),
+            provider: "dev-libs/prov-5.44".to_string(),
+            no_ebuild: false,
+            tree_pin: true,
+        }]
+    );
+    let _ = fs::remove_dir_all(&base);
+    let core = GraphEntry {
+        outcome: PretendOutcome::New {
+            version: "1.0".into(),
+        },
+        slot: Some("0".into()),
+        sub_slot: Some("0".into()),
+        ..graph_entry("dev-libs", "core", "1.0")
+    };
+    let (base, scan) = tree_or_scan(recorded, tree, &[core]);
+    assert!(scan.refused.is_empty(), "{:?}", scan.refused);
+    let _ = fs::remove_dir_all(&base);
+}
+
 /// A recorded `||` naming only the provider is a version menu: it still
 /// holds the provider back.
 #[test]
