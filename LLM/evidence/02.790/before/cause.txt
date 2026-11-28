@@ -1,0 +1,12 @@
+S0.2 verdict (2026-11-28, portuale 3acaf6a0): rule 8 keeps the rebuild.
+Trace on root a10, default solver (before/trace-a10.txt): the scan files
+p573virt (t790 trigger), the prune_rebuilds restart runs once and the scan
+re-files it (t790 prune, then trigger again), the slot-conflict path never
+fires (no "t790 conflict" line), and slot_operator_eliminate_rebuilds passes
+rules 1-6 for p573virt and keeps it at the equal-text check of rule 8
+(t790 keep rule~8 line=201, the `if !equal { continue; }`; no t790 demote).
+Installed text {dev-libs/p569prov:0/5.42=} against tree text
+{=dev-libs/p569prov-5.42*, dev-libs/p569prov:0/5.42=} differ.
+On a10pin the two texts are equal: no trigger, no rebuild (before/trace-a10pin.txt
+holds only BT-ASSEMBLE lines).
+Trace patch: before/trace.patch (throwaway worktree, removed).

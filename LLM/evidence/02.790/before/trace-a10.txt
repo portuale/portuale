@@ -1,0 +1,10 @@
+t790 trigger replace={("dev-libs", "p573virt")}
+t790 prune
+t790 trigger replace={("dev-libs", "p573virt")}
+t790 keep rule~8 line=201 ("dev-libs", "p573virt")
+BT-ASSEMBLE abi taken=Some(0) scanned=0 extended=0 kept=0 []
+t790 trigger replace={("dev-libs", "p573virt")}
+t790 prune
+t790 trigger replace={("dev-libs", "p573virt")}
+t790 keep rule~8 line=201 ("dev-libs", "p573virt")
+BT-ASSEMBLE abi taken=Some(0) scanned=0 extended=0 kept=0 []

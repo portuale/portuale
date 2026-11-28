@@ -1,0 +1,68 @@
+## a10 fast-txt
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0:0
+[ebuild  N     ] dev-libs/newpkg-1.0:0
+[ebuild  N     ] dev-libs/p569core-1.0:0
+[ebuild   R    ] dev-libs/p569virt-1:0
+[ebuild   R    ] dev-libs/p573virt-1:0
+[ebuild     U  ] dev-libs/upgradepkg-2.0:0 [1.0]
+[ebuild  N     ] dev-libs/withdeps-1.0:0
+## a10 df-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/790/roots/a10
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/790/roots/a10
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/790/roots/a10
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/790/roots/a10
+[ebuild  rR    ] dev-libs/p573virt-1 to /var/tmp/790/roots/a10
+WARNING: One or more updates/rebuilds have been skipped due to a dependency conflict:
+    =dev-libs/p569prov-5.42* required by (dev-libs/p573virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/790/roots/a10') USE="" ELIBC="glibc"
+## a10 pg-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/790/roots/a10
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/790/roots/a10
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/790/roots/a10
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/790/roots/a10
+NOTE: One or more updates were not merged because an installed package cannot follow them:
+  not merged: 5.44 (dev-libs/p573virt-1 needs =dev-libs/p569prov-5.42*)
+pg-closure dev-libs/stalesnapshot shallow
+pg-use dev-libs/stalesnapshot-1.0 source=vdb alpha
+pg-installed dev-libs/stalesnapshot-1.0 slot=0 policy=Favor
+pg-closure dev-libs/stalesnapshot shallow
+pg-use dev-libs/stalesnapshot-1.0 source=vdb alpha
+pg-installed dev-libs/stalesnapshot-1.0 slot=0 policy=Favor
+pg-closure dev-libs/stalesnapshot shallow
+pg-use dev-libs/stalesnapshot-1.0 source=vdb alpha
+pg-installed dev-libs/stalesnapshot-1.0 slot=0 policy=Favor
+pg-closure dev-libs/stalesnapshot shallow
+pg-use dev-libs/stalesnapshot-1.0 source=vdb alpha
+pg-installed dev-libs/stalesnapshot-1.0 slot=0 policy=Favor
+## a10pin fast-txt
+plan-world: 1 stale slot-operator binding(s) not rebuilt: dev-libs/p573virt (=dev-libs/p569prov-5.42* not satisfied by dev-libs/p569prov-5.44)
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0:0
+[ebuild  N     ] dev-libs/newpkg-1.0:0
+[ebuild  N     ] dev-libs/p569core-1.0:0
+[ebuild     U  ] dev-libs/p569prov-5.44:0 [5.42]
+[ebuild   R    ] dev-libs/p569virt-1:0
+[ebuild     U  ] dev-libs/upgradepkg-2.0:0 [1.0]
+[ebuild  N     ] dev-libs/withdeps-1.0:0
+## a10pin df-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/790/roots/a10pin
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/790/roots/a10pin
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/790/roots/a10pin
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/790/roots/a10pin
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/790/roots/a10pin
+NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+  dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+  dev-libs/p573virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+## a10pin pg-txt
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/790/roots/a10pin
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/790/roots/a10pin
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/790/roots/a10pin
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/790/roots/a10pin
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/790/roots/a10pin
+NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+  dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+  dev-libs/p573virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+pg-closure dev-libs/stalesnapshot shallow
+pg-use dev-libs/stalesnapshot-1.0 source=vdb alpha
+pg-installed dev-libs/stalesnapshot-1.0 slot=0 policy=Favor
+pg-closure dev-libs/stalesnapshot shallow
+pg-use dev-libs/stalesnapshot-1.0 source=vdb alpha
+pg-installed dev-libs/stalesnapshot-1.0 slot=0 policy=Favor
