@@ -101,7 +101,9 @@ fn holders_with_a_route_join_the_upgrade() {
         assert_eq!(
             merged(&result),
             [
+                "dev-libs/p569core-1.0",
                 "dev-libs/p569prov-5.44",
+                "dev-libs/p569virt-1",
                 "dev-libs/p698rebuild-1",
                 "dev-libs/p698reinst-1",
                 "dev-libs/p698upg-2",
@@ -253,7 +255,9 @@ fn p727_a_plain_request_leaves_the_provider_where_it_is() {
         assert_eq!(
             merged(&updating),
             [
+                "dev-libs/p569core-1.0",
                 "dev-libs/p569prov-5.44",
+                "dev-libs/p569virt-1",
                 "dev-libs/p698rebuild-1",
                 "dev-libs/p698reinst-1",
                 "dev-libs/p698upg-2",
@@ -363,7 +367,9 @@ fn p728_a_rebuilt_package_moves_to_its_best_visible_version() {
         assert_eq!(
             merged(&result),
             [
+                "dev-libs/p569core-1.0",
                 "dev-libs/p569prov-5.44",
+                "dev-libs/p569virt-1",
                 "dev-libs/p728core-2",
                 "dev-libs/p728virt-2",
             ],

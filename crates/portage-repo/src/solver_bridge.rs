@@ -5417,6 +5417,7 @@ fn resolve_pubgrub_unstale(req: &ResolveRequest, relax: Relax) -> Result<GraphRe
         seen.parents.extend(std::mem::take(&mut fix.parents));
         seen.rebuilt.extend(std::mem::take(&mut fix.rebuilt));
         seen.causes.extend(std::mem::take(&mut fix.causes));
+        seen.withheld.extend(fix.withheld.iter().cloned());
         withdraw_held_requests(&mut seen, &mut fix, &mut opts);
         let fresh_rebuild: Vec<String> = fix
             .rebuild
@@ -5460,11 +5461,14 @@ fn withdraw_held_requests(seen: &mut HolderFix, fix: &mut HolderFix, opts: &mut 
         parents,
         rebuilt,
         causes,
+        withheld,
         ..
     } = seen;
     let is_held = |p: &(String, String)| {
-        held.iter()
-            .any(|h| (&h.category, &h.package) == (&p.0, &p.1))
+        withheld.contains(p)
+            || held
+                .iter()
+                .any(|h| (&h.category, &h.package) == (&p.0, &p.1))
     };
     let moot = |request: &String| {
         let mut served = causes.iter().filter(|(r, _)| r == request).peekable();
@@ -5805,6 +5809,8 @@ struct HolderFix {
     /// `(request, provider)`: the provider whose move a `rebuild` or `atoms`
     /// entry serves, so the request goes when that move is withheld.
     causes: Vec<(String, (String, String))>,
+    /// Providers this round keeps at their installed version, with or without a note.
+    withheld: Vec<(String, String)>,
 }
 
 /// Installed packages whose recorded dependency on a package the plan moves no
@@ -5949,6 +5955,7 @@ fn holder_fix(
             // A holder cannot follow, or nothing asks for or requires the provider's
             // move: the provider stays where it is.
             fix.no_route.extend(note);
+            fix.withheld.push(provider.clone());
             fix.atoms
                 .push(format!("={}/{}-{}", e.category, e.package, old.version));
         } else {
@@ -6140,6 +6147,10 @@ fn tree_refusal_fix(
             if r.tree_pin {
                 fix.causes
                     .extend(arm.iter().map(|a| (a.clone(), provider.clone())));
+                fix.parents.push((
+                    (consumer.category.clone(), consumer.package.clone()),
+                    provider.clone(),
+                ));
                 fix.atoms.extend(arm);
             }
             continue;
@@ -6176,6 +6187,7 @@ fn tree_refusal_fix(
         }
     }
     for h in &mut withheld {
+        fix.withheld.push((h.category.clone(), h.package.clone()));
         h.holders.sort();
         fix.atoms.push(format!(
             "={}/{}-{}",
