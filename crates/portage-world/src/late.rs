@@ -39,13 +39,36 @@ enum Met {
     No,
 }
 
+/// What the checker reads from disk; the same for every candidate plan.
+struct Loaded {
+    config: portage_profile::Config,
+    installed: Arc<Vec<InstalledPackage>>,
+    db: Arc<dyn portage_vdb::InstalledDb>,
+}
+
+impl Loaded {
+    fn load(root: &Path, config_root: &Path) -> Result<Self, String> {
+        #[cfg(test)]
+        LOADS.with(|n| n.set(n.get() + 1));
+        let repos = portage_repo::find_repos_quiet(config_root).map_err(|e| e.to_string())?;
+        Ok(Self {
+            config: load_config(config_root, root, &repos)?,
+            installed: portage_repo::all_installed_packages(root),
+            db: portage_vdb::for_root(root),
+        })
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 struct Facts<'a> {
     world: &'a World,
     plan: &'a BuildPlan<'a>,
     root: &'a Path,
-    config: portage_profile::Config,
-    installed: Arc<Vec<InstalledPackage>>,
-    db: Arc<dyn portage_vdb::InstalledDb>,
+    loaded: &'a Loaded,
     rows_of: BTreeMap<String, Vec<usize>>,
     by_node: BTreeMap<String, &'a SlotSet>,
 }
@@ -66,8 +89,17 @@ pub fn late_build_needs(
     root: &Path,
     config_root: &Path,
 ) -> Result<Vec<LateNeed>, String> {
-    let repos = portage_repo::find_repos_quiet(config_root).map_err(|e| e.to_string())?;
-    let config = load_config(config_root, root, &repos)?;
+    let loaded = Loaded::load(root, config_root)?;
+    Ok(late_needs_in(world, plan, root, &loaded))
+}
+
+/// [`late_build_needs`] with the disk facts already read.
+fn late_needs_in(
+    world: &World,
+    plan: &BuildPlan<'_>,
+    root: &Path,
+    loaded: &Loaded,
+) -> Vec<LateNeed> {
     let mut rows_of: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, row) in plan.rows.iter().enumerate() {
         rows_of.entry(row.slot.node()).or_default().push(i);
@@ -76,9 +108,7 @@ pub fn late_build_needs(
         world,
         plan,
         root,
-        config,
-        installed: portage_repo::all_installed_packages(root),
-        db: portage_vdb::for_root(root),
+        loaded,
         rows_of,
         by_node: world.slots.iter().map(|s| (s.node(), s)).collect(),
     };
@@ -127,7 +157,7 @@ pub fn late_build_needs(
             }
         }
     }
-    Ok(out)
+    out
 }
 
 /// The plan with each late build need moved out of the way when that is
@@ -144,7 +174,8 @@ pub fn avoid_late_needs<'a>(
     root: &Path,
     config_root: &Path,
 ) -> Result<(BuildPlan<'a>, Vec<LateNeed>), String> {
-    let mut needs = late_build_needs(world, &plan, root, config_root)?;
+    let loaded = Loaded::load(root, config_root)?;
+    let mut needs = late_needs_in(world, &plan, root, &loaded);
     if plan.rows.iter().any(|r| r.bootstrap.is_some()) {
         return Ok((plan, needs));
     }
@@ -158,7 +189,7 @@ pub fn avoid_late_needs<'a>(
         let Some(moved) = moved_before(world, &plan, &needs[k]) else {
             continue;
         };
-        let found = late_build_needs(world, &moved, root, config_root)?;
+        let found = late_needs_in(world, &moved, root, &loaded);
         if found.len() < needs.len() {
             plan = moved;
             needs = found;
@@ -218,7 +249,8 @@ impl Facts<'_> {
         }
         let key = EntryKey::new(p.category.clone(), format!("{}-{}", p.package, p.version));
         let read = |field: &str| {
-            self.db
+            self.loaded
+                .db
                 .aux_get(&key, field)
                 .ok()
                 .flatten()
@@ -251,7 +283,7 @@ impl Facts<'_> {
 
     fn use_of(&self, c: &Candidate, category: &str, package: &str) -> HashSet<String> {
         portage_repo::effective_use_flags(EffectiveUseFlagsArgs {
-            config: &self.config,
+            config: &self.loaded.config,
             iuse: &c.iuse,
             keywords: &c.keywords,
             candidate_str: &c.match_str(category, package),
@@ -291,7 +323,7 @@ impl Facts<'_> {
         };
         let binding = in_depend && parsed.slot_operator == Some(SlotOperator::Equals);
         let mut moved = None;
-        for p in self.installed.iter().filter(|p| {
+        for p in self.loaded.installed.iter().filter(|p| {
             p.category == parsed.category
                 && p.package == parsed.package
                 && !self.replaced_before(p, i)
@@ -382,5 +414,26 @@ impl Facts<'_> {
             }
         }
         any_text && all_displaced
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Order, testkit::analyse_fixture_with};
+
+    /// A plan with needs no move can cure reads the repositories and the
+    /// configuration once, however many candidate moves it judges.
+    #[test]
+    fn the_repair_loads_the_disk_facts_once() {
+        let world = analyse_fixture_with(&["dev-libs/w772bone", "dev-libs/w772btwo"], &[], |_| {});
+        let plan = world.build_plan(&Order::Depend);
+        let root = tempfile::tempdir().expect("temporary root");
+        let config_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        LOADS.with(|n| n.set(0));
+        let (_, needs) =
+            avoid_late_needs(&world, plan, root.path(), &config_root).expect("the plan checks");
+        assert!(!needs.is_empty(), "the real cycle stays reported");
+        assert_eq!(LOADS.with(std::cell::Cell::get), 1);
     }
 }

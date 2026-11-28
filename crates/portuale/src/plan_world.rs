@@ -1030,6 +1030,37 @@ mod tests {
         assert_eq!(cycle_lines(&err).len(), 1, "{err}");
     }
 
+    /// Many build cycles no move can cure: every pair keeps its order and
+    /// its one line, and the repair stays fast.
+    #[test]
+    fn many_unmet_build_cycles_each_keep_their_order_and_line() {
+        const PAIRS: usize = 40;
+        fn tree(root: &Path) {
+            for n in 0..PAIRS {
+                two_way_build_cycle(
+                    root,
+                    (&format!("w835xa{n}"), "0", &format!("dev-libs/w835xb{n}")),
+                    (&format!("w835xb{n}"), "0", &format!("dev-libs/w835xa{n}")),
+                );
+            }
+        }
+        let names: Vec<String> = (0..PAIRS)
+            .flat_map(|n| [format!("dev-libs/w835xa{n}"), format!("dev-libs/w835xb{n}")])
+            .collect();
+        let world: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (rc, out, err) =
+            run_on_copy_with_stderr(&["--plan-world", "--sort", "depend"], &world, &[], "", tree);
+        assert_eq!(rc, 0, "{out}\n{err}");
+        assert_eq!(cycle_lines(&err).len(), PAIRS, "{err}");
+        for n in 0..PAIRS {
+            let at = |name: &str| out.lines().position(|l| l.contains(name)).unwrap();
+            assert!(
+                at(&format!("w835xb{n}-2")) < at(&format!("w835xa{n}-2")),
+                "{out}"
+            );
+        }
+    }
+
     /// Positional need: an atom nothing matches, or one whose earlier row lacks
     /// a required `[flag]`, is not "merged later"; the checker and the "not
     /// checked" line own those.
