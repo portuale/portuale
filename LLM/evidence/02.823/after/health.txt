@@ -1,0 +1,8 @@
+## a10 
+## a10 --solver=pubgrub
+## a10pin 
+runtime-deps dev-libs/p569virt-1 || ( =dev-libs/p569prov-5.42* =dev-libs/p569prov-5.40* =dev-libs/p569prov-5.38* ~dev-libs/p569core-1.0 )
+runtime-deps dev-libs/p569virt-1 dev-libs/p569prov:0/5.42=
+runtime-deps dev-libs/p573virt-1 =dev-libs/p569prov-5.42*
+runtime-deps dev-libs/p573virt-1 dev-libs/p569prov:0/5.42=
+## a10pin --solver=pubgrub

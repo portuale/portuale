@@ -13,6 +13,7 @@ Context moved out of the code comments.
 
 ## fn p718_pubgrub_holders_name_the_provider_as_parent
 - Backlog numbers removed from the comment (original text): #718 (a): the pubgrub bridge names the provider as the parent of its holders too.
+- #823 (2026-11-28, owner option (a) after STOP-1 of plan 02.823): `p698_root` also installs `p573virt-1` recording `=dev-libs/p569prov-5.42*` where the world does not name it, an out-of-walk consumer with no route; pubgrub now withholds the provider for it, so this test's pubgrub expectation changed from the co-upgrade plan to "provider at 5.42, `p573virt-1` named, no co-upgrade" (charter properties 1 and 5, not Portage). The default solver half is unchanged until #826.
 
 ## fn p713_slot_operator_rebuilds_name_the_provider_as_parent
 - Backlog numbers removed from the comment (original text): #713, charter property 5: a consumer rebuilt only because the provider's sub-slot changed names that provider as its parent (the walk queues such rebuilds as parentless roots).
@@ -25,6 +26,7 @@ Context moved out of the code comments.
 
 ## fn p727_a_plain_request_leaves_the_provider_where_it_is
 - Backlog numbers removed from the comment (original text): #727, owner decision 2026-11-12 (smallest plan): a request that names neither the provider nor `--update` leaves the provider where it is, in every solver; the co-upgrade applies when the provider is requested or the request updates deeply.
+- #823 (2026-11-28, owner option (a) after STOP-1 of plan 02.823): `p698_root` also installs `p573virt-1` recording `=dev-libs/p569prov-5.42*` where the world does not name it, an out-of-walk consumer with no route; pubgrub now withholds the provider for it, so this test's pubgrub expectation changed from the co-upgrade plan to "provider at 5.42, `p573virt-1` named, no co-upgrade" (charter properties 1 and 5, not Portage). The default solver half is unchanged until #826.
 
 ## fn p730_a_kept_provider_picks_the_virtual_that_accepts_it
 - Backlog numbers removed from the comment (original text): #730, charter property 1: `p727virt-2` accepts only the new provider through an `||` arm whose package has no ebuild (like `virtual/perl-Storable`); with the provider kept at 5.42 every solver plans `-1`, the virtual that accepts it.
@@ -34,6 +36,7 @@ Context moved out of the code comments.
 
 ## fn p732_every_merge_bound_pubgrub_entry_carries_its_dep_input
 - Backlog numbers removed from the comment (original text): #716/#732: every merge-bound pubgrub entry, the slot-operator rebuilds of the holders included, carries the dependency data `--json` reports.
+- #823 (2026-11-28, owner option (a) after STOP-1 of plan 02.823): `p698_root` also installs `p573virt-1` recording `=dev-libs/p569prov-5.42*` where the world does not name it, an out-of-walk consumer with no route; pubgrub now withholds the provider for it, so this test's pubgrub expectation changed from the co-upgrade plan to "provider at 5.42, `p573virt-1` named, no co-upgrade" (charter properties 1 and 5, not Portage). The default solver half is unchanged until #826.
 
 ## fn p728_a_rebuilt_package_moves_to_its_best_visible_version
 - Backlog numbers removed from the comment (original text): #728, charter property 3: a package rebuilt for the provider's new sub-slot moves to its best visible version, in every solver. `p728virt` pins `p728core` with `~`, so both move together and the plan stays consistent.
@@ -52,3 +55,6 @@ Context moved out of the code comments.
 
 ## fn p774_a_masked_only_version_is_not_a_route
 - Backlog numbers removed from the comment (original text): #774, charter properties 1 and 5: the only version of a holder that accepts the new provider (`p774mask-2`) is keyword-masked, so the holder has no route the user can install. The provider stays where it is and the holder is named, in every solver. Source: charter, not Portage.
+
+## fn holders_with_a_route_join_the_upgrade
+- #823 (2026-11-28, owner option (a) after STOP-1 of plan 02.823): `p698_root` also installs `p573virt-1` recording `=dev-libs/p569prov-5.42*` where the world does not name it, an out-of-walk consumer with no route; pubgrub now withholds the provider for it, so this test's pubgrub expectation changed from the co-upgrade plan to "provider at 5.42, `p573virt-1` named, no co-upgrade" (charter properties 1 and 5, not Portage). The default solver half is unchanged until #826.

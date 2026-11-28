@@ -1,0 +1,6 @@
+11,12c11,12
+< a10pin/pg rc=0 stdout=fb08f5bf0785c8a65c55cd9a38efd426d59a521c912391a6a69b15fa7c2fbf1a stderr=babbb2f200f32f2c530e4219ba164f1f694d6152f3b86a3cbda096a79cc9a24b pg_lines=2694
+< a10pin/pg-txt rc=0 stdout=9f1ab05c6cac2374a82f80d8eaf9d083f1e4beffe213fea005be9fa855dbfb8c stderr=babbb2f200f32f2c530e4219ba164f1f694d6152f3b86a3cbda096a79cc9a24b pg_lines=2694
+---
+> a10pin/pg rc=0 stdout=973af1ae2f62d1ecd646aea19a4472f1ec936f8a3a0a8cbd91b4cb633e20dd75 stderr=5d82ced21f61d0aeb768d0b93f0b6f746ebf314d8947cd533dcfdaef42ad73e3 pg_lines=5390
+> a10pin/pg-txt rc=0 stdout=e6ce4506b9f09ce0550a7a7b85e9aa22528a992db67c062b9e9ee09de84b58bc stderr=5d82ced21f61d0aeb768d0b93f0b6f746ebf314d8947cd533dcfdaef42ad73e3 pg_lines=5390

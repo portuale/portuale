@@ -1,0 +1,25 @@
+diff --git a/crates/portage-repo/src/solver_bridge.rs b/crates/portage-repo/src/solver_bridge.rs
+index eb1bb2c3..a75cdecd 100644
+--- a/crates/portage-repo/src/solver_bridge.rs
++++ b/crates/portage-repo/src/solver_bridge.rs
+@@ -6030,7 +6030,7 @@ fn tree_refusal_fix(
+     // Per withheld provider: the note under construction.
+     let mut withheld: Vec<super::HeldBackNoRoute> = Vec::new();
+     let mut asks: Vec<String> = Vec::new();
+-    for r in refusals.iter().filter(|r| r.tree_pin && !r.no_ebuild) {
++    for r in refusals.iter().filter(|r| !r.no_ebuild) {
+         let Some(e) = entries.iter().find(|e| {
+             super::merge_bound_version(&e.outcome)
+                 .is_some_and(|v| r.provider == format!("{}/{}-{v}", e.category, e.package))
+@@ -6084,7 +6084,10 @@ fn tree_refusal_fix(
+         if let Some(arm) = super::tree_follow_atoms(&texts, &use_flags, &provider, &new)
+             .filter(|arm| arm.iter().all(mergeable))
+         {
+-            asks.extend(arm);
++            // A recorded pin refuses the rebuild whatever the arm: ask for nothing.
++            if r.tree_pin {
++                asks.extend(arm);
++            }
+             continue;
+         }
+         let old_str = old.match_str(&req.root);
