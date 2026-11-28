@@ -508,9 +508,17 @@ impl StalePinCtx<'_> {
     }
 
     /// The first recorded non-`:=` atom naming a provider this run moves
-    /// that the final version does not match: a rebuild may not hold a
-    /// package back. A `:=` atom is judged by the sub-slot compare alone.
-    fn held_back(&self, pkg: &InstalledPackage, keyed: &[Vec<String>]) -> Option<StalePinRefusal> {
+    /// that the final version does not match, outside any `||` group that
+    /// another package's arm can meet: a rebuild may not hold a package
+    /// back. A `:=` atom is judged by the sub-slot compare alone.
+    fn held_back(
+        &self,
+        pkg: &InstalledPackage,
+        keyed: &[Vec<String>],
+        texts: &[String],
+        use_flags: &HashSet<String>,
+    ) -> Option<StalePinRefusal> {
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         for tok in keyed.iter().flatten() {
             let Some(atom) = parse_dep_atom(tok, "rebuild_scan_holdback") else {
                 continue;
@@ -524,6 +532,11 @@ impl StalePinCtx<'_> {
             let Some((final_version, final_slot, final_sub)) = self.run_move(&atom_cp) else {
                 continue;
             };
+            // An `||` group with an arm off the provider can be met without it, so
+            // its recorded arm holds nothing back; the tree decides the rebuild.
+            if !tree_route_atoms(&texts, use_flags, &atom_cp).contains(tok) {
+                continue;
+            }
             let final_cand = format!(
                 // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
                 "{}/{}-{final_version}:{final_slot}/{final_sub}",
@@ -716,12 +729,13 @@ fn stale_pin_for_consumer(
     if ctx.walked.contains(cp) && (ctx.with_bdeps || !ctx.usepkg) {
         stale_keys.extend(["DEPEND", "BDEPEND"]);
     }
-    let keyed: Vec<Vec<String>> = stale_keys
+    let texts: Vec<String> = stale_keys
         .iter()
-        .map(|key| {
-            let text = read_vdb_string(root, &pkg.category, &pkg.package, &pkg.version, key);
-            selected_parent_atoms(&text, root, ctx.entries, &use_flags)
-        })
+        .map(|key| read_vdb_string(root, &pkg.category, &pkg.package, &pkg.version, key))
+        .collect();
+    let keyed: Vec<Vec<String>> = texts
+        .iter()
+        .map(|text| selected_parent_atoms(text, root, ctx.entries, &use_flags))
         .collect();
     let edges = ctx.stale_edges(&keyed);
     if edges.is_empty() {
@@ -751,7 +765,7 @@ fn stale_pin_for_consumer(
         });
         return;
     }
-    if let Some(refusal) = ctx.held_back(pkg, &keyed) {
+    if let Some(refusal) = ctx.held_back(pkg, &keyed, &texts, &use_flags) {
         out.refused.push(refusal);
         return;
     }

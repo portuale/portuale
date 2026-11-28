@@ -1,0 +1,25 @@
+## a10pin pg-txt BEFORE
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/823/roots/a10pin
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/823/roots/a10pin
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/823/roots/a10pin
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/823/roots/a10pin
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/823/roots/a10pin
+NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+  dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+  dev-libs/p573virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+## a10pin pg-txt M1
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/823/roots/a10pin
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/823/roots/a10pin
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/823/roots/a10pin
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/823/roots/a10pin
+NOTE: One or more updates were not merged because an installed package cannot follow them:
+  not merged: 5.44 (dev-libs/p573virt-1 needs =dev-libs/p569prov-5.42*)
+  No visible version of dev-libs/p573virt accepts dev-libs/p569prov-5.44.
+## a10 pg-txt (reference)
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/823/roots/a10
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/823/roots/a10
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/823/roots/a10
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/823/roots/a10
+NOTE: One or more updates were not merged because an installed package cannot follow them:
+  not merged: 5.44 (dev-libs/p573virt-1 needs =dev-libs/p569prov-5.42*)
+  No visible version of dev-libs/p573virt accepts dev-libs/p569prov-5.44.

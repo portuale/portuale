@@ -1,0 +1,10 @@
+## cargo test --release -p portage-repo pg823 (product code at HEAD 2841daff, tests added)
+test solver_bridge::tests::pg823_bridge_does_not_hold_for_a_recorded_pin_a_newer_version_accepts ... ok
+test solver_bridge::tests::pg823_bridge_holds_the_provider_a_recorded_and_tree_pinned_consumer_cannot_follow ... FAILED
+thread 'solver_bridge::tests::pg823_bridge_holds_the_provider_a_recorded_and_tree_pinned_consumer_cannot_follow' (2732647) panicked at crates/portage-repo/src/solver_bridge.rs:10835:9:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 1529 filtered out; finished in 0.06s
+## pmtest test_plan_world.py -k '823 or 791 or 773' (product at HEAD)
+E       AssertionError: 
+pytests-contract-suite/test_plan_world.py:491: AssertionError
+FAILED pytests-contract-suite/test_plan_world.py::test_823_a_consumer_recording_its_tree_pin_holds_the_provider[pubgrub]
+1 failed, 4 passed, 61 deselected, 1 xfailed, 2 warnings in 109.87s (0:01:49)

@@ -158,25 +158,32 @@ fn t1_swap_noslotop_merges_the_update_like_portage() {
 }
 
 #[test]
-fn t2_swap_slotop_matches_portage() {
-    // T2. Portage 3.0.83 `emerge -pv dev-libs/p589bpull` (capture `t2-plain-portage.txt`):
-    // 4/20, `N p589bpull-1`, one skip row `dev-libs/p589bprov:0/5.42=` from the
-    // installed virtual. The `||` arm `=5.40*` is chosen and matches nothing installed,
-    // so it forms no parent atom; the built `:=` atom is the only conflict parent.
+fn t2_swap_slotop_follows_through_the_or_arm() {
+    // T2, charter properties 1 and 3. Portage 3.0.83 `emerge -pv dev-libs/p589bpull`
+    // (capture `t2-plain-portage.txt`) prints 4/20, `N p589bpull-1` and a skip row
+    // `dev-libs/p589bprov:0/5.42=` from the installed virtual. portuale no longer matches
+    // that: the virtual's recorded `||` has an arm on `p589bcore`, so it can follow the
+    // provider to 5.44 and holds nothing back. The plan is the newest puller, the provider
+    // at 5.44, `p589bcore`, and the virtual rebuilt, with 1 restart. Not a health
+    // regression: the binding is repaired and nothing is skipped (restarts are an
+    // efficiency counter, not a property).
     let root = hermetic_root(&[]);
     let result = resolve_in(&root, &["dev-libs/p589bpull"]);
-    assert_eq!(result.backtrack_restarts, 4);
+    assert_eq!(result.backtrack_restarts, 1);
     assert_eq!(
         merges(&result),
-        rows(&[("dev-libs/p589bpull", "1")]),
-        "the old puller merges"
+        rows(&[
+            ("dev-libs/p589bprov", "5.44"),
+            ("dev-libs/p589bcore", "1.0"),
+            ("dev-libs/p589bpull", "2")
+        ]),
+        "the newest puller merges, with the provider and the virtual's other arm"
     );
-    let skipped: Vec<&str> = result
-        .skipped_updates
-        .iter()
-        .map(|r| r.atom.as_str())
-        .collect();
-    assert_eq!(skipped, vec!["dev-libs/p589bprov:0/5.42="]);
+    assert!(
+        result.skipped_updates.is_empty(),
+        "{:?}",
+        result.skipped_updates
+    );
 }
 
 #[test]

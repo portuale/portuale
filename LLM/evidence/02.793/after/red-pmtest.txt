@@ -1,0 +1,76 @@
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: assert {'consumers o...bs/p569virt']} == {}
+pytests-contract-suite/test_plan_world.py:305: AssertionError
+E       AssertionError: ({('dev-libs/p569virt', '=dev-libs/p569prov-5.42*', 'dev-libs/p569prov-5.44')}, set())
+pytests-contract-suite/test_plan_world.py:346: AssertionError
+E       AssertionError: ({('dev-libs/p569virt', '=dev-libs/p569prov-5.42*', 'dev-libs/p569prov-5.44')}, set())
+pytests-contract-suite/test_plan_world.py:346: AssertionError
+E       KeyError: 'dev-libs/p569core-1.0'
+pytests-contract-suite/test_plan_world.py:510: KeyError
+E       KeyError: 'dev-libs/p569core-1.0'
+pytests-contract-suite/test_plan_world.py:510: KeyError
+E       AssertionError: [ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/793-scratch/pt/test_761_a_stale_binding_the_p0/root
+pytests-contract-suite/test_emerge_pretend_contract.py:40641: AssertionError
+E       AssertionError: [ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/793-scratch/pt/test_765_both_solvers_name_a_s0/root
+pytests-contract-suite/test_emerge_pretend_contract.py:40677: AssertionError
+E       AssertionError: [ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/793-scratch/pt/test_765_both_solvers_name_a_s1/root
+pytests-contract-suite/test_emerge_pretend_contract.py:40677: AssertionError
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[r698-holder-route-default]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[r698-holder-route-pubgrub]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[prov-consumer-outside-the-walk-default]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[prov-consumer-outside-the-walk-pubgrub]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[bdw-consumer-inside-the-walk-default]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[bdw-consumer-inside-the-walk-pubgrub]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[unred-tree-decides-default]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[unred-tree-decides-pubgrub]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[outr-rebuilt-outside-the-walk-default]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[outr-rebuilt-outside-the-walk-pubgrub]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[bdout-depend-only-outside-default]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[bdout-depend-only-outside-pubgrub]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[outpin-pin-outside-default]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[outpin-pin-outside-pubgrub]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[gone-no-ebuild-default]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[gone-no-ebuild-pubgrub]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[a2-masked-only-consumer-default]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_two_plans_agree_on_the_stale_consumers[a2-masked-only-consumer-pubgrub]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_known_differences_are_pinned_exactly[bdw-usepkg-A4-default]
+FAILED pytests-contract-suite/test_plan_world.py::test_766_the_known_differences_are_pinned_exactly[bdw-usepkg-A4-pubgrub]
+FAILED pytests-contract-suite/test_plan_world.py::test_793_both_solvers_rebuild_the_recorded_or_consumer[default]
+FAILED pytests-contract-suite/test_plan_world.py::test_793_both_solvers_rebuild_the_recorded_or_consumer[pubgrub]
+FAILED pytests-contract-suite/test_emerge_pretend_contract.py::test_761_a_stale_binding_the_plan_cannot_repair_is_named
+FAILED pytests-contract-suite/test_emerge_pretend_contract.py::test_765_both_solvers_name_a_stale_binding_the_plan_cannot_repair[]
+FAILED pytests-contract-suite/test_emerge_pretend_contract.py::test_765_both_solvers_name_a_stale_binding_the_plan_cannot_repair[--solver=pubgrub]
+25 failed, 9 passed, 2405 deselected, 2 warnings in 25.44s

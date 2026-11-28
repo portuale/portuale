@@ -1,0 +1,25 @@
+S0 verdict (plan 02.793). Baseline: portuale b947e064 (branch tip; plan text refers to 219a5653), binary sha in NOTES.txt.
+Built on the host (no `portuale` container exists), via scoperun.sh. M1 = before/m1.patch (compiled first time, no type fixes needed).
+
+0. Premise: HOLDS. prov.txt matches plan 0.1 (NOTE on p569virt-1 on both solvers; fast plan N p569core, U p569prov-5.44, R p569virt-1). probes IDENTICAL on two runs.
+
+1. prov under M1 (prov-m1.txt): default: U p569prov-5.44, N p569core-1.0, rR p569virt-1, no stale NOTE; pubgrub: the same rows, no NOTE.
+   Outcome on both solvers: REPAIRED. Not held, not silent, not other. -> STOP-0 "silent" does NOT occur. Q1 (A) is available.
+   Shared fixture ROOT (shared-{before,m1}.txt, run on a copy of the fixtures, see note): `emerge -pu dev-libs/p569prov`: before = NOTE on p569virt-1 (both solvers, --json stale-bindings has p569virt-1); under M1 = U p569prov-5.44 + N p569core-1.0 + rR p569virt-1, no NOTE, both solvers.
+2. Other roots (m1-moved.txt): 11 roots moved (a2 a5or a8 bdout bdw gone outpin outr prov r698 unred, df and pg identical moves) plus a10 (df: only the "backtrack: 3/20 -> 4/20" counter moved; pg unmoved).
+   Every non-counter changed line names p569virt / p569core, or is the rebuild-reason block ("The following packages are causing rebuilds") or the NOTE header/footer; a5or additionally p698rebuild-1 (now rR, as expected by plan). No other package line changed. => all expected.
+   a10 (tree pins old provider): U p569prov still skipped with the dependency-conflict warning, rows unchanged; the tree decides as intended.
+3. outpin: p698reinst-1 NOTE line and --json stale-bindings entry byte-identical before/after (witness-{before,m1}.txt; line present twice in each, pubgrub and default). p569virt-1 line goes. No STOP-0 (M1 not too wide). Q2 witness works: text is exactly "dev-libs/p698reinst-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44" on both solvers. NOTE: on this root the run also adds N p569core / rR p569virt (p569virt now rebuilt), so a #761/#765 witness on outpin has extra rows next to the NOTE; the NOTE and json entry stay.
+4. Rust (cargo-m1.txt vs cargo-base.txt 1528 ok): 7 tests fail under M1 (portage-repo):
+   - rebuild_scan::resolve_reports_a_stale_binding_the_plan_cannot_repair (p569virt-1 refusal now empty)  [expected]
+   - tests_p698::{p728_a_rebuilt_package_moves_to_its_best_visible_version, holders_with_a_route_join_the_upgrade, p727_a_plain_request_leaves_the_provider_where_it_is, p730_a_kept_provider_picks_the_virtual_that_accepts_it} (plans now also contain p569core-1.0 / p569virt-1 via the shared VDB) [expected, shared-VDB effect]
+   - tests_consumer_or_view::t2_swap_slotop_matches_portage: backtrack_restarts 4 -> 1. NOT p569-related; a p589b consumer with a recorded `||` arm (=5.40*) that M1 now lets through. Pinned as "Portage prints 4/20". NOT in plan 0.4: unexpected wider reach, to be judged (charter: only the counter and skip row at stake?).
+   - tests_consumer_pin_conflict::consumer_pin_conflict_waits_for_a_missing_dependency: restarts 4 vs "Portage prints 3/20". Also outside p569.
+   => M1 reaches `||`-recorded consumers beyond p569virt (p589b, consumer_pin_conflict); S2 must read these two before green.
+5. pmtest (pmtest-base.txt: 60 passed; pmtest-m1.txt: 23 failed, 37 passed): failures only in test_plan_world.py test_766_the_two_plans_agree_on_the_stale_consumers [r698, prov, bdw, unred, outr, bdout, outpin, gone, a2 x default/pubgrub = 18], test_766_the_known_differences_are_pinned_exactly[bdw-usepkg-A4 x2], test_emerge_pretend_contract.py test_761 and test_765 (x2) = 3. Total 23. test_773/781/791/808/809/811/598/768/770/778 and a808/a809 roots PASS under M1. Corpus drift (CASES #761/#765 and others) NOT measured (out of the -k filter; full suite is S1/S3).
+6. L0 bed: SKIPPED (wtB agent may be using the bed; S0 verdict does not need it). `before/l0-*` absent on purpose.
+7. health_checker.py on prov df/pg outputs before and after M1: only `checker-limitation` findings, rc 0, both (health.txt). No new non-limitation finding.
+
+Silent case: not observed. Q1: (A) available. 
+Method note: shared-ROOT runs against pmtest/fixtures itself mutate that directory (global-updates pass writes the VDB); I restored the worktree with `git checkout -- fixtures && git clean -fdq fixtures/` and redid the runs on a copy.
+Throwaway pair needed manual `fixtures` and `3rdparty/*` symlinks (untracked in this setup, the plan assumes tracked): added to the pair only.

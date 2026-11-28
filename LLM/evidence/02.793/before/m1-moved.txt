@@ -1,0 +1,349 @@
+=== a10 df-txt
+5c5
+< Dependency resolution took (backtrack: 3/20).
+---
+> Dependency resolution took (backtrack: 4/20).
+=== a2 df-txt
+5c5
+< Dependency resolution took (backtrack: 0/20).
+---
+> Dependency resolution took (backtrack: 1/20).
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/a2
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/a2
+16d17
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+18a20,24
+> 
+> The following packages are causing rebuilds:
+> 
+>   (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/a2') causes rebuilds for:
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/a2')
+=== a2 pg-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/a2
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/a2
+16d17
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+18a20,24
+> 
+> The following packages are causing rebuilds:
+> 
+>   (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/a2') causes rebuilds for:
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/a2')
+=== a5or df-txt
+5c5
+< Dependency resolution took (backtrack: 0/20).
+---
+> Dependency resolution took (backtrack: 1/20).
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/a5or
+11a13,14
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/a5or
+> [ebuild  rR    ] dev-libs/p698rebuild-1 to /var/tmp/793/roots/a5or
+13c16
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+---
+> The following packages are causing rebuilds:
+15,18c18,20
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+<   dev-libs/p698rebuild-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+---
+>   (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/a5or') causes rebuilds for:
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/a5or')
+>     (dev-libs/p698rebuild-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/a5or')
+=== a5or pg-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/a5or
+11a13,14
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/a5or
+> [ebuild  rR    ] dev-libs/p698rebuild-1 to /var/tmp/793/roots/a5or
+13c16
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+---
+> The following packages are causing rebuilds:
+15,18c18,20
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+<   dev-libs/p698rebuild-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+---
+>   (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/a5or') causes rebuilds for:
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/a5or')
+>     (dev-libs/p698rebuild-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/a5or')
+=== a8 df-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/a8
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/a8
+14,19d15
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+< 
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+< 
+22a19
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/a8')
+=== a8 pg-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/a8
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/a8
+14,19d15
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+< 
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+< 
+22a19
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/a8')
+=== bdout df-txt
+5c5
+< Dependency resolution took (backtrack: 0/20).
+---
+> Dependency resolution took (backtrack: 1/20).
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/bdout
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/bdout
+13c15
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+---
+> The following packages are causing rebuilds:
+15,17c17,18
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+---
+>   (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/bdout') causes rebuilds for:
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/bdout')
+=== bdout pg-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/bdout
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/bdout
+13c15
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+---
+> The following packages are causing rebuilds:
+15,17c17,18
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+---
+>   (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/bdout') causes rebuilds for:
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/bdout')
+=== bdw df-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/bdw
+13,18c14
+< 
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+< 
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+---
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/bdw
+22a19
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/bdw')
+=== bdw pg-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/bdw
+13,18c14
+< 
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+< 
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+---
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/bdw
+22a19
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/bdw')
+=== gone df-txt
+5c5
+< Dependency resolution took (backtrack: 0/20).
+---
+> Dependency resolution took (backtrack: 1/20).
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/gone
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/gone
+15d16
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+18a20,24
+> 
+> The following packages are causing rebuilds:
+> 
+>   (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/gone') causes rebuilds for:
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/gone')
+=== gone pg-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/gone
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/gone
+15d16
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+18a20,24
+> 
+> The following packages are causing rebuilds:
+> 
+>   (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/gone') causes rebuilds for:
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/gone')
+=== outpin df-txt
+5c5
+< Dependency resolution took (backtrack: 0/20).
+---
+> Dependency resolution took (backtrack: 1/20).
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/outpin
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/outpin
+15d16
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+18a20,24
+> 
+> The following packages are causing rebuilds:
+> 
+>   (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/outpin') causes rebuilds for:
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/outpin')
+=== outpin pg-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/outpin
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/outpin
+15d16
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+18a20,24
+> 
+> The following packages are causing rebuilds:
+> 
+>   (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/outpin') causes rebuilds for:
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/outpin')
+=== outr df-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/outr
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/outr
+14,19d15
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+< 
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+< 
+22a19
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/outr')
+=== outr pg-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/outr
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/outr
+14,19d15
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+< 
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+< 
+22a19
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/outr')
+=== prov df-txt
+5c5
+< Dependency resolution took (backtrack: 0/20).
+---
+> Dependency resolution took (backtrack: 1/20).
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/prov
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/prov
+13c15
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+---
+> The following packages are causing rebuilds:
+15,17c17,18
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+---
+>   (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/prov') causes rebuilds for:
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/prov')
+=== prov pg-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/prov
+11a13
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/prov
+13c15
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+---
+> The following packages are causing rebuilds:
+15,17c17,18
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+---
+>   (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/prov') causes rebuilds for:
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/prov')
+=== r698 df-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/r698
+15,20c16
+< 
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+< 
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+---
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/r698
+24a21
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/r698')
+=== r698 pg-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/r698
+15,20c16
+< 
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+< 
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+---
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/r698
+24a21
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/r698')
+=== unred df-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/unred
+13,18c14
+< 
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+< 
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+---
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/unred
+22a19
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/unred')
+=== unred pg-txt
+9a10
+> [ebuild  N     ] dev-libs/p569core-1.0 to /var/tmp/793/roots/unred
+13,18c14
+< 
+< NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+< 
+<   dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+< 
+<   Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+---
+> [ebuild  rR    ] dev-libs/p569virt-1 to /var/tmp/793/roots/unred
+22a19
+>     (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/793/roots/unred')

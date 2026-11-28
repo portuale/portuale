@@ -1,0 +1,6 @@
+test result: FAILED. 1523 passed; 5 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.11s
+test tests::tests_p698::holders_with_a_route_join_the_upgrade ... FAILED
+test tests::tests_p698::p703_route_less_holder_is_recorded_pubgrub ... FAILED
+test tests::tests_p698::p718_pubgrub_holders_name_the_provider_as_parent ... FAILED
+test tests::tests_p698::p727_a_plain_request_leaves_the_provider_where_it_is ... FAILED
+test tests::tests_p698::p732_every_merge_bound_pubgrub_entry_carries_its_dep_input ... FAILED

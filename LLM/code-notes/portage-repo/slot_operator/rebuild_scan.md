@@ -115,3 +115,9 @@ pair on `GraphResult::slot_operator_replaced`.
 
 - `--emptytree`: Portage files no slot-operator rebuild there
   (`depgraph.py:7917-7925`), so the stale-pin arm stays out.
+
+## fn held_back
+- #793: a selected recorded atom that `tree_route_atoms` over the same recorded texts does not return for its provider (it comes from a `||` group with an arm on another package) holds nothing back; the tree decides (`repairable`, then the walked rebuild on the default solver or `tree_refusal_fix` on pubgrub). A plain recorded pin and a version-only menu (`|| ( =p-5.42* =p-5.40* )`) still hold back with the same atom text. The walk runs only for a provider this run moves. `selected_parent_atoms` and `tree_route_atoms` both reduce through `reduced_dep_tree`, so equal atoms are equal strings; no `evaluate_atom_conditionals` is needed.
+- Owner decisions 2026-11-28: Q1 (A) on both solvers, Q3 only `held_back` is touched (not `selected_parent_atoms`, which also feeds `tree_held_back`, veto parents and the ABI probes; residue #832), Q2 the #761/#765 witness is a scratch ROOT with `p698reinst-1` recording the plain pin.
+- Pubgrub needs two bridge changes (see `solver_bridge.rs` `HolderFix::withheld`, `tree_refusal_fix`): a provider kept without a note must also withdraw the arm asks made for its move (else `p569core-1.0` stays in the plan for nothing), and the consumer is filed as parent of its arm ask (else the rebuilt entry has empty `required_by` and the output invariants fail).
+- Portage comparison pins that moved because of this are documented in `t2_swap_slotop_follows_through_the_or_arm` and `consumer_pin_conflict_waits_for_a_missing_dependency` (restart counters, efficiency only).

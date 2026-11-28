@@ -1,0 +1,1 @@
+pytests-contract-suite.test_portuale::test_mrg_remote_unreachable_client_is_exit_1

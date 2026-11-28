@@ -1,0 +1,2 @@
+3acaf6a0f151a52e9e823c37bfcd5cb66e37d607
+ad1ba89e364b7c566e82e1d19876cb5b7bbae81f076ad49795b7c30c450a22f5  /var/tmp/790/bin/portuale

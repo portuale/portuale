@@ -1,0 +1,68 @@
+     Running unittests src/main.rs (/var/tmp/823-target/release/deps/atom_harness-8d0ec08dd587739e)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (/var/tmp/823-target/release/deps/experiment_tree_diagram-76739bd46147b0cd)
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (/var/tmp/823-target/release/deps/harness_common-30f4aaf4777d46f5)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (/var/tmp/823-target/release/deps/mrg_director-2b4ae4d38641a5b2)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+     Running unittests src/lib.rs (/var/tmp/823-target/release/deps/portage_dep-b4470a4fc992649e)
+test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (/var/tmp/823-target/release/deps/portage_fetch-396d07da088b1be9)
+test result: ok. 49 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (/var/tmp/823-target/release/deps/portage_profile-739e9ee44a24d403)
+test result: ok. 135 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (/var/tmp/823-target/release/deps/portage_repo-56659b6b8c436b54)
+test result: ok. 1528 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.41s
+     Running unittests src/lib.rs (/var/tmp/823-target/release/deps/portage_required_use-4f5840c7de9dec23)
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (/var/tmp/823-target/release/deps/portage_use_reduce-987a5292b29484f7)
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (/var/tmp/823-target/release/deps/portage_util-0bace8cfcc0654a5)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+     Running tests/shuffle_seed_freeze.rs (/var/tmp/823-target/release/deps/shuffle_seed_freeze-914ee3bf2611c330)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/temp_dir_keep_scan.rs (/var/tmp/823-target/release/deps/temp_dir_keep_scan-86e033518d74e942)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/lib.rs (/var/tmp/823-target/release/deps/portage_vdb-88c86a48309d1f64)
+test result: ok. 98 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+     Running tests/conformance.rs (/var/tmp/823-target/release/deps/conformance-e9f5d16dc7f2e213)
+test result: ok. 139 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+     Running tests/corpus_round_trip.rs (/var/tmp/823-target/release/deps/corpus_round_trip-6cc5ab5d1b220fc2)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+     Running tests/no_hand_built_vdb_paths.rs (/var/tmp/823-target/release/deps/no_hand_built_vdb_paths-37c5f3689c4bd482)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running unittests src/lib.rs (/var/tmp/823-target/release/deps/portage_versions-dff7f1f8c13894d4)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (/var/tmp/823-target/release/deps/portage_world-baa2bcee42cd1241)
+test result: ok. 80 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.93s
+     Running unittests src/main.rs (/var/tmp/823-target/release/deps/portuale-c4a14118139cb831)
+>>> Running pre-merge checks for dev-libs/schedppfail-1.0
+>>> Running pre-merge checks for dev-libs/schedppseqa-1.0
+>>> Running pre-merge checks for dev-libs/schedppseqb-1.0
+>>> Running pre-merge checks for dev-libs/schedppseqa-1.0
+>>> Running pre-merge checks for dev-libs/schedppseqb-1.0
+>>> Running pre-merge checks for dev-libs/schedppfail-1.0
+>>> Running pre-merge checks for dev-libs/schedppfail-1.0
+>>> Running pre-merge checks for dev-libs/binpkgpretendpkg-1.0
+>>> Running pre-merge checks for dev-libs/packagepkg-1.0
+>>> Running pre-merge checks for dev-libs/binpkgpretendpkg-1.0
+test result: ok. 1426 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 42.43s
+     Running unittests src/main.rs (/var/tmp/823-target/release/deps/required_use_harness-76c4813cc267e482)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (/var/tmp/823-target/release/deps/use_reduce_harness-625eeb50a1e879b7)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (/var/tmp/823-target/release/deps/versions_harness-8b81c64ddcbb04bb)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

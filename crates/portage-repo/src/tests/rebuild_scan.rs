@@ -2011,6 +2011,66 @@ fn slot_operator_rebuild_scan_does_not_schedule_a_consumer_whose_dependency_forb
     let _ = fs::remove_dir_all(&base);
 }
 
+/// The scan of an upgrade `prov` 5.42 -> 5.44 against an installed `user`
+/// that recorded `recorded`.
+fn recorded_scan(recorded: &str) -> (TempDir, SlotOpRebuildScan) {
+    let (base, repos) = stale_pin_base("5.42", "0/5.42", recorded);
+    let upgrade = GraphEntry {
+        outcome: PretendOutcome::Upgrade {
+            from: "5.42".into(),
+            to: "5.44".into(),
+        },
+        slot: Some("0".into()),
+        sub_slot: Some("5.44".into()),
+        ..graph_entry("dev-libs", "prov", "5.44")
+    };
+    let scan = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
+        update: true,
+        ..scan_args(
+            &base,
+            std::slice::from_ref(&upgrade),
+            &HashSet::from([("dev-libs".to_string(), "prov".to_string())]),
+            crate::test_gate(&repos),
+        )
+    });
+    (base, scan)
+}
+
+/// PMS `sec:slot-dep`, charter property 1: a recorded `||` with an arm on
+/// another package can be met without the provider, so it holds nothing back.
+#[test]
+fn stale_pin_recorded_or_with_an_arm_off_the_provider_holds_nothing_back() {
+    let (base, scan) = recorded_scan(
+        "|| ( =dev-libs/prov-5.42* =dev-libs/prov-5.40* =dev-libs/prov-5.38* ~dev-libs/core-1.0 ) dev-libs/prov:0/5.42=",
+    );
+    assert!(scan.refused.is_empty(), "{:?}", scan.refused);
+    assert_eq!(
+        scan.scheduled,
+        BTreeSet::from([("dev-libs".to_string(), "user".to_string())])
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// A recorded `||` naming only the provider is a version menu: it still
+/// holds the provider back.
+#[test]
+fn stale_pin_recorded_version_menu_still_holds_back() {
+    let (base, scan) =
+        recorded_scan("|| ( =dev-libs/prov-5.42* =dev-libs/prov-5.40* ) dev-libs/prov:0/5.42=");
+    assert!(scan.scheduled.is_empty(), "{:?}", scan.scheduled);
+    assert_eq!(
+        scan.refused,
+        vec![StalePinRefusal {
+            consumer: "dev-libs/user-1.0".to_string(),
+            atom: "=dev-libs/prov-5.42*".to_string(),
+            provider: "dev-libs/prov-5.44".to_string(),
+            no_ebuild: false,
+            tree_pin: false,
+        }]
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
 /// The p727 shape: without `--deep`/`--update`, a walked consumer whose
 /// provider the plan leaves alone stays out of the plan.
 #[test]
@@ -2343,20 +2403,35 @@ fn stale_pin_stale_bound_consumer_rebuilds_with_one_entry_per_slot() {
 }
 
 /// Charter property 5: the refusal the scan files reaches the resolver's
-/// result, so the renderer can tell the user. The shared fixtures install
-/// `p569virt-1` recording `=dev-libs/p569prov-5.42*`; upgrading the provider
-/// leaves it stale.
+/// result, so the renderer can tell the user. `p698reinst-1` is installed
+/// recording the plain pin `=dev-libs/p569prov-5.42*`; upgrading the provider
+/// leaves it stale. (The shared fixtures' `p569virt-1` records a `||` with an
+/// arm off the provider, so it is rebuilt instead: PMS `sec:slot-dep`.)
 #[test]
 fn resolve_reports_a_stale_binding_the_plan_cannot_repair() {
     use crate::tests::tests_consumer_pin_conflict::{hermetic_root, request_in};
     let root = hermetic_root(&[]);
+    let entry = root.join("var/db/pkg/dev-libs/p698reinst-1");
+    fs::create_dir_all(&entry).unwrap();
+    for (key, text) in [
+        ("CATEGORY", "dev-libs"),
+        ("EAPI", "8"),
+        ("SLOT", "0"),
+        ("repository", "testrepo"),
+        (
+            "RDEPEND",
+            "=dev-libs/p569prov-5.42* dev-libs/p569prov:0/5.42=",
+        ),
+    ] {
+        fs::write(entry.join(key), format!("{text}\n")).unwrap();
+    }
     let mut req = request_in(&root, &["dev-libs/p569prov"]);
     req.update = true;
     let result = req.resolve().expect("the plan resolves");
     assert_eq!(
         result.stale_pin_refusals,
         vec![StalePinRefusal {
-            consumer: "dev-libs/p569virt-1".to_string(),
+            consumer: "dev-libs/p698reinst-1".to_string(),
             atom: "=dev-libs/p569prov-5.42*".to_string(),
             provider: "dev-libs/p569prov-5.44".to_string(),
             no_ebuild: false,

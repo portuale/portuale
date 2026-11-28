@@ -1,0 +1,38 @@
+### /var/tmp/793/bin emerge --pretend --update  dev-libs/p569prov (ROOT=/var/tmp/793/roots/outpin)
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 0/20).
+
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/793/roots/outpin
+
+NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+
+  dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+  dev-libs/p698reinst-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+
+  Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+rc=0
+### /var/tmp/793/bin emerge --pretend --update --solver=pubgrub dev-libs/p569prov (ROOT=/var/tmp/793/roots/outpin)
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 0/20).
+
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/793/roots/outpin
+
+NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+
+  dev-libs/p569virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+  dev-libs/p698reinst-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+
+  Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+rc=0
+### /var/tmp/793/bin emerge --pretend --update --json dev-libs/p569prov (ROOT=/var/tmp/793/roots/outpin)
+{"entries":[{"category":"dev-libs","package":"p569prov","merge_order":0,"outcome":"upgrade","version":"5.44","from_version":"5.42","interactive":false,"fetch_restrict":false,"fetch_restrict_satisfied":false,"slot":"0","source":"ebuild","provenance":{"mask_entry":null,"unmask_entry":null,"keyword_entry":null},"requested":true,"required_by":[],"builds_against_running_root":null,"blockers":[]}],"backtrack":{"restarts":0,"max":20},"slot_conflicts":[],"changed_deps_report":[],"autounmask_keyword_changes":[],"autounmask_use_changes":[],"autounmask_license_changes":[],"autounmask_mask_changes":[],"abi_rebuilds":[],"stale-bindings":[{"consumer":"dev-libs/p569virt-1","atom":"=dev-libs/p569prov-5.42*","provider":"dev-libs/p569prov-5.44"},{"consumer":"dev-libs/p698reinst-1","atom":"=dev-libs/p569prov-5.42*","provider":"dev-libs/p569prov-5.44"}],"aborted":null}
+rc=0
+### /var/tmp/793/bin emerge --pretend --update --solver=pubgrub --json dev-libs/p569prov (ROOT=/var/tmp/793/roots/outpin)
+{"entries":[{"category":"dev-libs","package":"p569prov","merge_order":0,"outcome":"upgrade","version":"5.44","from_version":"5.42","interactive":false,"fetch_restrict":false,"fetch_restrict_satisfied":false,"slot":"0","source":"ebuild","provenance":{"mask_entry":null,"unmask_entry":null,"keyword_entry":null},"requested":true,"required_by":[],"builds_against_running_root":null,"blockers":[]}],"backtrack":{"restarts":0,"max":20},"slot_conflicts":[],"changed_deps_report":[],"autounmask_keyword_changes":[],"autounmask_use_changes":[],"autounmask_license_changes":[],"autounmask_mask_changes":[],"abi_rebuilds":[],"stale-bindings":[{"consumer":"dev-libs/p569virt-1","atom":"=dev-libs/p569prov-5.42*","provider":"dev-libs/p569prov-5.44"},{"consumer":"dev-libs/p698reinst-1","atom":"=dev-libs/p569prov-5.42*","provider":"dev-libs/p569prov-5.44"}],"aborted":null}
+rc=0
