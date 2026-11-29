@@ -2,7 +2,7 @@
 //! repositories and a small reader of the USE settings (make.globals, the
 //! profile, make.conf, package.use, the environment).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -201,30 +201,67 @@ pub fn tree_matches(arg: &str, cat: &str, pn: &str, pv: &str, slot: &str) -> boo
     a.pn == pn && a.category.as_ref().is_none_or(|c| c == cat) && a.pvr().is_none_or(|v| v == pv)
 }
 
-/// The flags one settings layer sets (`true`) or unsets (`false`).
-#[derive(Default, Debug)]
-struct Layer {
-    /// `-*` was seen: everything before is off.
-    reset: bool,
-    map: HashMap<String, bool>,
+/// The configuration under `root` as Portage reads it: `make.globals`, the
+/// profile chain, `make.conf` (sourced as shell), the environment and the
+/// `package.*` files. A system that cannot be read gives the empty one.
+pub fn profile_config(root: &Path) -> portage_profile::Config {
+    let Ok(repos) = portage_repo::find_repos(root) else {
+        return portage_profile::Config::default();
+    };
+    let Some(main) = repos.iter().find(|r| r.is_main).or(repos.first()) else {
+        return portage_profile::Config::default();
+    };
+    let overlays: Vec<(String, PathBuf)> = repos
+        .iter()
+        .filter(|r| r.name != main.name)
+        .map(|r| (r.name.clone(), r.location.clone()))
+        .collect();
+    let aliases: Vec<(String, PathBuf)> = repos
+        .iter()
+        .flat_map(|r| r.aliases.iter().map(|a| (a.clone(), r.location.clone())))
+        .collect();
+    let masters: HashMap<String, Vec<PathBuf>> = repos
+        .iter()
+        .map(|r| (r.name.clone(), r.masters.clone()))
+        .collect();
+    portage_profile::resolve_config(portage_profile::ResolveConfigArgs {
+        config_root: root,
+        main_repo_location: &main.location,
+        overlay_repos: &overlays,
+        repo_aliases: &aliases,
+        main_repo_name: &main.name,
+        repo_masters: &masters,
+        eroot: root,
+    })
+    .unwrap_or_default()
 }
 
+/// The flags one settings layer sets (`true`) or unsets (`false`).
+#[derive(Default, Debug)]
+struct Layer(HashMap<String, bool>);
+
 impl Layer {
-    fn apply(&mut self, tokens: &[String]) {
-        for t in tokens {
+    fn of<S: AsRef<str>>(values: &[S]) -> Layer {
+        let mut l = Layer::default();
+        for t in values.iter().flat_map(|v| v.as_ref().split_whitespace()) {
             if t == "-*" {
-                self.map.clear();
-                self.reset = true;
+                l.0.clear();
             } else if let Some(f) = t.strip_prefix('-') {
-                self.map.insert(f.to_string(), false);
-            } else if !t.starts_with('$') {
-                self.map.insert(t.to_string(), true);
+                match f.strip_suffix('*') {
+                    Some(stem) => l.0.retain(|k, _| !k.starts_with(stem)),
+                    None => {
+                        l.0.insert(f.to_string(), false);
+                    }
+                }
+            } else {
+                l.0.insert(t.strip_prefix('+').unwrap_or(t).to_string(), true);
             }
         }
+        l
     }
 
     fn get(&self, flag: &str) -> Option<bool> {
-        self.map.get(flag).copied()
+        self.0.get(flag).copied()
     }
 }
 
@@ -234,7 +271,6 @@ pub struct Status {
     pub env: Option<bool>,
     pub conf: Option<bool>,
     pub defaults: Option<bool>,
-    pub globals: Option<bool>,
     pub forced: bool,
     pub masked: bool,
 }
@@ -248,7 +284,7 @@ impl Status {
         if self.forced {
             return true;
         }
-        [self.env, self.conf, self.defaults, self.globals]
+        [self.env, self.conf, self.defaults]
             .into_iter()
             .flatten()
             .next()
@@ -256,8 +292,9 @@ impl Status {
     }
 
     /// `[+  D   ]`: the result, then one column per layer: environment,
-    /// make.conf, profile defaults, make.globals, force, mask. A capital
-    /// letter is "on there", a small one "off there".
+    /// make.conf, profile defaults (make.globals counts as one of them), a
+    /// blank where the originals show their own make.globals, force, mask.
+    /// A capital letter is "on there", a small one "off there".
     pub fn render(&self) -> String {
         let col = |v: Option<bool>, c: char| match v {
             Some(true) => c,
@@ -265,90 +302,51 @@ impl Status {
             None => ' ',
         };
         format!(
-            "[{}{}{}{}{}{}{}]",
+            "[{}{}{}{} {}{}]",
             if self.active() { '+' } else { '-' },
             col(self.env, 'E'),
             col(self.conf, 'C'),
             col(self.defaults, 'D'),
-            col(self.globals, 'G'),
             if self.forced { 'F' } else { ' ' },
             if self.masked { 'm' } else { ' ' },
         )
     }
 }
 
-/// The USE settings of a system.
-#[derive(Default, Debug)]
+/// The USE settings of a system, as the profile crate resolves them.
 pub struct Settings {
+    config: portage_profile::Config,
     env: Layer,
     conf: Layer,
     defaults: Layer,
-    globals: Layer,
-    force: Vec<Rule>,
-    mask: Vec<Rule>,
-    /// `(atom, tokens)` of every `package.use` line.
-    package_use: Vec<(String, Vec<String>)>,
 }
 
 impl Settings {
     /// Reads the settings under `root`. What cannot be read counts as empty.
-    pub fn load(root: &Path, repos: &[(String, PathBuf)]) -> Settings {
-        let mut s = Settings::default();
-        let mut expand = BTreeSet::new();
-        let mut unprefixed = BTreeSet::new();
-        for g in ["usr/share/portage/config/make.globals", "etc/make.globals"] {
-            if let Ok(t) = fs::read_to_string(root.join(g)) {
-                feed(&mut s.globals, &t, &mut expand, &mut unprefixed);
-            }
+    pub fn load(root: &Path) -> Settings {
+        let config = profile_config(root);
+        Settings {
+            env: Layer::of(&config.env_use_tokens),
+            conf: Layer::of(&config.conf_use_tokens),
+            defaults: Layer::of(
+                &config
+                    .profile_use_layers
+                    .iter()
+                    .flat_map(|l| l.make_defaults_use.iter())
+                    .collect::<Vec<_>>(),
+            ),
+            config,
         }
-        let chain = profile_chain(root, repos);
-        for dir in &chain {
-            if let Ok(t) = fs::read_to_string(dir.join("make.defaults")) {
-                feed(&mut s.defaults, &t, &mut expand, &mut unprefixed);
-            }
-            fold_rules(&mut s.force, &dir.join("use.force"), false);
-            fold_rules(&mut s.force, &dir.join("package.use.force"), true);
-            fold_rules(&mut s.mask, &dir.join("use.mask"), false);
-            fold_rules(&mut s.mask, &dir.join("package.use.mask"), true);
-        }
-        for f in files_of(&root.join("etc/portage/make.conf")) {
-            if let Ok(t) = fs::read_to_string(f) {
-                feed(&mut s.conf, &t, &mut expand, &mut unprefixed);
-            }
-        }
-        if let Ok(u) = std::env::var("USE") {
-            let toks: Vec<String> = u.split_whitespace().map(str::to_string).collect();
-            s.env.apply(&toks);
-        }
-        for f in files_of(&root.join("etc/portage/package.use")) {
-            let text = fs::read_to_string(f).unwrap_or_default();
-            for l in text.lines() {
-                let l = l.split('#').next().unwrap_or("");
-                let mut w = l.split_whitespace();
-                if let Some(atom) = w.next() {
-                    s.package_use.push((atom.to_string(), expand_words(w)));
-                }
-            }
-        }
-        s
     }
 
     /// Every flag any layer sets, unsets, forces or masks.
     pub fn known_flags(&self) -> BTreeSet<String> {
-        [&self.env, &self.conf, &self.defaults, &self.globals]
+        [&self.env, &self.conf, &self.defaults]
             .iter()
-            .flat_map(|l| l.map.keys().cloned())
-            .chain(self.force.iter().map(|r| r.flag.clone()))
-            .chain(self.mask.iter().map(|r| r.flag.clone()))
+            .flat_map(|l| l.0.keys().cloned())
+            .chain(self.config.use_force.iter().cloned())
+            .chain(self.config.use_mask.iter().cloned())
             .collect()
-    }
-
-    /// `(forced, masked)` for `flag` in one package.
-    pub fn forced_masked(&self, flag: &str, pkg: PkgRef) -> (bool, bool) {
-        (
-            rules_say(&self.force, flag, Some(pkg)),
-            rules_say(&self.mask, flag, Some(pkg)),
-        )
     }
 
     /// Where `flag` stands in each layer, for the system as a whole.
@@ -357,17 +355,18 @@ impl Settings {
             env: self.env.get(flag),
             conf: self.conf.get(flag),
             defaults: self.defaults.get(flag),
-            globals: self.globals.get(flag),
-            forced: rules_say(&self.force, flag, None),
-            masked: rules_say(&self.mask, flag, None),
+            forced: self.config.use_force.contains(flag),
+            masked: self.config.use_mask.contains(flag),
         }
     }
 
-    /// What the `package.use` lines that match the package say about `flag`.
+    /// What the user's `package.use` lines that match the package say about `flag`.
     pub fn package_use(&self, flag: &str, pkg: PkgRef) -> Option<bool> {
-        let PkgRef { cat, pn, pv, slot } = pkg;
+        let PkgRef {
+            cat, pn, pv, slot, ..
+        } = pkg;
         let mut v = None;
-        for (atom, toks) in &self.package_use {
+        for (atom, toks) in &self.config.package_use_user {
             if !tree_matches(atom, cat, pn, pv, slot) && !cp_matches(atom, cat, pn) {
                 continue;
             }
@@ -382,131 +381,50 @@ impl Settings {
         v
     }
 
-    /// The final setting of `flag` for one package: the ebuild's default,
-    /// then make.globals, the profile, make.conf, package.use and the
-    /// environment, with the profile's force and mask on top.
-    pub fn final_for(&self, flag: &str, default: Option<bool>, pkg: PkgRef) -> bool {
-        let mut on = default == Some(true);
-        for l in [&self.globals, &self.defaults, &self.conf] {
-            if l.reset {
-                on = false;
-            }
-            if let Some(v) = l.get(flag) {
-                on = v;
-            }
-        }
-        if let Some(v) = self.package_use(flag, pkg) {
-            on = v;
-        }
-        if self.env.reset {
-            on = false;
-        }
-        if let Some(v) = self.env.get(flag) {
-            on = v;
-        }
-        if rules_say(&self.mask, flag, Some(pkg)) {
-            return false;
-        }
-        on || rules_say(&self.force, flag, Some(pkg))
+    /// The flags of one package that are on, with the profile's force and
+    /// mask (the `use.stable.*` ones too, by the package's keywords) applied.
+    fn effective(&self, pkg: PkgRef) -> std::rc::Rc<HashSet<String>> {
+        let keywords: Vec<String> = pkg.keywords.split_whitespace().map(String::from).collect();
+        portage_repo::effective_use_flags(portage_repo::EffectiveUseFlagsArgs {
+            config: &self.config,
+            iuse: pkg.iuse,
+            keywords: &keywords,
+            candidate_str: &pkg.candidate(),
+            build_id: None,
+            category: pkg.cat,
+            package: pkg.pn,
+        })
     }
-}
 
-/// The flags of a `package.use` line: plain words, and `NAME: a b` runs
-/// that stand for `name_a name_b`.
-fn expand_words<'a>(words: impl Iterator<Item = &'a str>) -> Vec<String> {
-    let mut prefix: Option<String> = None;
-    let mut out = Vec::new();
-    for w in words {
-        if let Some(n) = w.strip_suffix(':') {
-            prefix = Some(n.to_ascii_lowercase());
-            continue;
-        }
-        let (neg, bare) = match w.strip_prefix('-') {
-            Some(b) => ("-", b),
-            None => ("", w),
-        };
-        out.push(match &prefix {
-            Some(p) => format!("{neg}{p}_{}", bare.to_ascii_lowercase()),
-            None => w.to_string(),
+    /// `(forced, masked)` for `flag` in one package: a flag the profile
+    /// pins is on when forced and off when masked.
+    pub fn forced_masked(&self, flag: &str, pkg: PkgRef) -> (bool, bool) {
+        let keywords: Vec<String> = pkg.keywords.split_whitespace().map(String::from).collect();
+        let pinned = portage_repo::forced_or_masked_flags(portage_repo::ForcedOrMaskedFlagsArgs {
+            iuse: pkg.iuse,
+            keywords: &keywords,
+            candidate_str: &pkg.candidate(),
+            build_id: None,
+            category: pkg.cat,
+            package: pkg.pn,
+            config: &self.config,
         });
+        if !pinned.contains(flag) {
+            return (false, false);
+        }
+        let on = self.effective(pkg).contains(flag);
+        (on, !on)
     }
-    out
+
+    /// The final setting of `flag` for one package.
+    pub fn final_for(&self, flag: &str, pkg: PkgRef) -> bool {
+        self.effective(pkg).contains(flag)
+    }
 }
 
 /// A bare `cat/pn` atom (no operator) matches every version.
 fn cp_matches(atom: &str, cat: &str, pn: &str) -> bool {
     atom.split(':').next() == Some(&format!("{cat}/{pn}")) || atom == format!("{cat}/{pn}")
-}
-
-/// The regular files of `p`: itself, or, for a directory, what it holds
-/// (recursively) in name order, hidden and backup files left out.
-pub fn files_of(p: &Path) -> Vec<PathBuf> {
-    if p.is_file() {
-        return vec![p.to_path_buf()];
-    }
-    let mut names: Vec<PathBuf> = fs::read_dir(p)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|f| {
-            f.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| !n.starts_with('.') && !n.ends_with('~'))
-        })
-        .collect();
-    names.sort();
-    names.iter().flat_map(|f| files_of(f)).collect()
-}
-
-/// The profile directories from the most distant parent to the profile itself.
-fn profile_chain(root: &Path, repos: &[(String, PathBuf)]) -> Vec<PathBuf> {
-    let start = ["etc/portage/make.profile", "etc/make.profile"]
-        .iter()
-        .map(|p| root.join(p))
-        .find_map(|p| fs::canonicalize(p).ok());
-    let mut out = Vec::new();
-    if let Some(s) = start {
-        walk_profile(&s, repos, &mut out, 0);
-    }
-    out
-}
-
-fn walk_profile(dir: &Path, repos: &[(String, PathBuf)], out: &mut Vec<PathBuf>, depth: usize) {
-    if depth > 32 {
-        return;
-    }
-    let parents = fs::read_to_string(dir.join("parent")).unwrap_or_default();
-    for l in parents.lines() {
-        let l = l.trim();
-        if l.is_empty() || l.starts_with('#') {
-            continue;
-        }
-        let target = if l.starts_with('/') {
-            PathBuf::from(l)
-        } else if let Some((repo, rel)) = l.split_once(':') {
-            let loc = repos
-                .iter()
-                .find(|(n, loc)| {
-                    if repo.is_empty() {
-                        dir.starts_with(loc.join("profiles"))
-                    } else {
-                        n == repo
-                    }
-                })
-                .map(|(_, loc)| loc.clone());
-            match loc {
-                Some(loc) => loc.join("profiles").join(rel),
-                None => continue,
-            }
-        } else {
-            dir.join(l)
-        };
-        if let Ok(t) = fs::canonicalize(target) {
-            walk_profile(&t, repos, out, depth + 1);
-        }
-    }
-    out.push(dir.to_path_buf());
 }
 
 /// One package version, as the settings see it.
@@ -516,136 +434,22 @@ pub struct PkgRef<'a> {
     pub pn: &'a str,
     pub pv: &'a str,
     pub slot: &'a str,
+    pub repo: &'a str,
+    /// The `IUSE` and `KEYWORDS` values of its metadata.
+    pub iuse: &'a str,
+    pub keywords: &'a str,
 }
 
-/// One line of a `use.force`-style file: a flag, for every package or only
-/// those the atom names; `set` is false for `-flag`.
-#[derive(Debug)]
-struct Rule {
-    atom: Option<String>,
-    flag: String,
-    set: bool,
-}
-
-/// Whether the rules, the last that applies winning, say `flag` is in force
-/// (or masked) for the package; with no package only atom-less rules count.
-fn rules_say(rules: &[Rule], flag: &str, pkg: Option<PkgRef>) -> bool {
-    let mut v = false;
-    for r in rules.iter().filter(|r| r.flag == flag) {
-        let applies = match (&r.atom, pkg) {
-            (None, _) => true,
-            (Some(a), Some(k)) => {
-                tree_matches(a, k.cat, k.pn, k.pv, k.slot) || cp_matches(a, k.cat, k.pn)
-            }
-            (Some(_), None) => false,
+impl PkgRef<'_> {
+    /// `cat/pn-pv:slot::repo`, what the profile crate matches atoms against.
+    fn candidate(&self) -> String {
+        let slot = if self.slot.contains('/') {
+            self.slot.to_string()
+        } else {
+            format!("{0}/{0}", self.slot)
         };
-        if applies {
-            v = r.set;
-        }
+        format!("{}/{}-{}:{slot}::{}", self.cat, self.pn, self.pv, self.repo)
     }
-    v
-}
-
-/// Reads a `use.force` / `use.mask` style file (or, with `with_atoms`, the
-/// `package.use.*` form `atom flag...`) after the rules already there.
-fn fold_rules(rules: &mut Vec<Rule>, path: &Path, with_atoms: bool) {
-    for f in files_of(path) {
-        for l in fs::read_to_string(f).unwrap_or_default().lines() {
-            let l = l.split('#').next().unwrap_or("");
-            let mut words = l.split_whitespace();
-            let atom = if with_atoms {
-                match words.next() {
-                    Some(a) => Some(a.to_string()),
-                    None => continue,
-                }
-            } else {
-                None
-            };
-            for w in words {
-                let (flag, set) = match w.strip_prefix('-') {
-                    Some(x) => (x, false),
-                    None => (w, true),
-                };
-                rules.push(Rule {
-                    atom: atom.clone(),
-                    flag: flag.to_string(),
-                    set,
-                });
-            }
-        }
-    }
-}
-
-/// Folds the variable assignments of a make.conf-style file into `layer`:
-/// `USE`, and the `USE_EXPAND` variables as `name_value` flags.
-fn feed(
-    layer: &mut Layer,
-    text: &str,
-    expand: &mut BTreeSet<String>,
-    unprefixed: &mut BTreeSet<String>,
-) {
-    for (name, tokens) in assignments(text) {
-        match name.as_str() {
-            "USE" => layer.apply(&tokens),
-            "USE_EXPAND" => expand.extend(tokens.into_iter().filter(|t| !t.starts_with('-'))),
-            "USE_EXPAND_UNPREFIXED" => unprefixed.extend(tokens),
-            n if expand.contains(n) => {
-                let p = n.to_ascii_lowercase();
-                let mut t: Vec<String> = Vec::new();
-                for w in tokens.iter().filter(|w| !w.contains('$')) {
-                    match w.strip_prefix('-') {
-                        // `-*` clears only this variable's flags.
-                        Some("*") => layer.map.retain(|f, _| !f.starts_with(&format!("{p}_"))),
-                        Some(x) => t.push(format!("-{p}_{}", x.to_ascii_lowercase())),
-                        None => t.push(format!("{p}_{}", w.to_ascii_lowercase())),
-                    }
-                }
-                layer.apply(&t);
-            }
-            n if unprefixed.contains(n) => layer.apply(&tokens),
-            _ => {}
-        }
-    }
-}
-
-/// `NAME="a b"` assignments in order, with the words of each value. Quotes
-/// may span lines; shell syntax beyond that is not followed.
-fn assignments(text: &str) -> Vec<(String, Vec<String>)> {
-    let text = text.replace("\\\n", " ");
-    let mut out = Vec::new();
-    let mut rest = text.as_str();
-    while !rest.is_empty() {
-        let (line, tail) = rest.split_once('\n').unwrap_or((rest, ""));
-        let l = line.trim_start();
-        let l = l.strip_prefix("export ").unwrap_or(l).trim_start();
-        let name_len = l
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .unwrap_or(l.len());
-        if name_len > 0 && l[name_len..].starts_with('=') {
-            let value_start = &l[name_len + 1..];
-            // The value may continue on later lines when a quote stays open.
-            let offset = value_start.as_ptr() as usize - text.as_ptr() as usize;
-            let after = &text[offset..];
-            let (value, used) = match after.chars().next() {
-                Some(q @ ('"' | '\'')) => match after[1..].find(q) {
-                    Some(e) => (&after[1..1 + e], e + 2),
-                    None => (&after[1..], after.len()),
-                },
-                _ => {
-                    let e = after.find(char::is_whitespace).unwrap_or(after.len());
-                    (&after[..e], e)
-                }
-            };
-            out.push((
-                l[..name_len].to_string(),
-                value.split_whitespace().map(str::to_string).collect(),
-            ));
-            rest = &after[used..];
-            continue;
-        }
-        rest = tail;
-    }
-    out
 }
 
 #[cfg(test)]
@@ -671,13 +475,12 @@ mod tests {
     }
 
     #[test]
-    fn assignments_follow_quotes_over_lines() {
-        let a = assignments("A=1\nexport USE=\"x\n -y\" # c\nB='q r'\n");
-        assert_eq!(
-            a[1],
-            ("USE".to_string(), vec!["x".to_string(), "-y".to_string()])
-        );
-        assert_eq!(a[2].1, vec!["q".to_string(), "r".to_string()]);
+    fn a_layer_follows_incremental_tokens() {
+        let l = Layer::of(&["a -b +c x_p x_q", "-x_* -a"]);
+        assert_eq!(l.get("a"), Some(false));
+        assert_eq!(l.get("b"), Some(false));
+        assert_eq!(l.get("c"), Some(true));
+        assert_eq!(l.get("x_p"), None);
     }
 
     #[test]

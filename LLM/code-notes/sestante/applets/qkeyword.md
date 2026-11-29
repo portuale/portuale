@@ -2,7 +2,7 @@
 `qkeyword` over the repositories (#858). One action per run, versions walked newest first per package; the first hit settles a package.
 
 ## fn walk
-- `-a` stable or testing on ARCH; `-n` not keyworded there while another arch is; `-i` `~ARCH` while some arch is stable; `-S`/`-T` newest stable/testing (skipping versions the repository `package.mask` hides; `-v` says so); `-t` the newest keyworded version is only `~ARCH`; `-d` the newest version lacks ARCH, others have it, and an older version had it. Logic read from the original's C, rewritten.
+- `-a` stable or testing on ARCH; `-n` not keyworded there while another arch is; `-i` `~ARCH` while some arch is stable; `-S`/`-T` newest stable/testing (skipping versions `package.mask` (repositories, profiles, user) hides; `-v` says so); `-t` the newest keyworded version is only `~ARCH`; `-d` the newest version lacks ARCH, others have it, and an older version had it. Logic read from the original's C, rewritten.
 - Rows are `cat/pf +arch ~arch ... ` with the trailing space the original prints.
 
 ## fn Stats::print

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use super::args::{self, Parsed};
 use super::eixdb::{self, Category, Db, Package, Version};
 use super::eixprofile;
+use super::eixsource as sourced;
 use crate::common::Common;
 use crate::tree::{Ebuild, Tree};
 
@@ -66,7 +67,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         };
         return fail(err, &format!("{bad} {why}"));
     }
-    match update(common, &p, out) {
+    match update(common, &p, out, err) {
         Ok(()) => 0,
         Err(e) => fail(err, &e),
     }
@@ -77,11 +78,16 @@ fn fail(err: &mut dyn Write, msg: &str) -> u8 {
     crate::EXIT_ERROR
 }
 
-fn update(common: &Common, p: &Parsed, out: &mut dyn Write) -> Result<(), String> {
+fn update(
+    common: &Common,
+    p: &Parsed,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), String> {
     let file = p
         .value(&["o", "output"])
         .map_or_else(|| default_file(&common.root), PathBuf::from);
-    let db = build(&common.root)?;
+    let db = build(&common.root, err)?;
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -99,8 +105,9 @@ fn update(common: &Common, p: &Parsed, out: &mut dyn Write) -> Result<(), String
 /// The database for the repositories configured under `root`.
 ///
 /// # Errors
-/// `repos.conf` cannot be read.
-pub fn build(root: &Path) -> Result<Db, String> {
+/// `repos.conf` cannot be read. Warnings about ebuilds that could not be
+/// sourced go to `warn`.
+pub fn build(root: &Path, warn: &mut dyn Write) -> Result<Db, String> {
     let mut repos = portage_repo::find_repos(root).map_err(|e| e.to_string())?;
     // The main repository is overlay 0, as eix numbers them.
     repos.sort_by_key(|r| !r.is_main);
@@ -124,12 +131,10 @@ pub fn build(root: &Path) -> Result<Db, String> {
         ),
         system_atoms(&chain),
     );
-    for e in Tree::open(root)?.ebuilds() {
-        let meta = e.metadata();
-        // Without a cache entry there is nothing to say about the version.
-        if meta.is_empty() {
-            continue;
-        }
+    let ebuilds = Tree::open(root)?.ebuilds();
+    let mut metas: Vec<HashMap<String, String>> = ebuilds.iter().map(Ebuild::metadata).collect();
+    sourced::fill(root, &repos, &ebuilds, &mut metas, warn);
+    for (e, meta) in ebuilds.into_iter().zip(metas) {
         let get = |k: &str| meta.get(k).cloned().unwrap_or_default();
         let version = Version {
             eapi: get("EAPI"),

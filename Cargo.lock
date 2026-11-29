@@ -2072,6 +2072,7 @@ dependencies = [
  "chrono",
  "md-5",
  "portage-dep",
+ "portage-profile",
  "portage-repo",
  "portage-vdb",
  "portage-versions",

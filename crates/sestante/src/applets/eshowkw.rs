@@ -6,7 +6,8 @@ use std::io::Write;
 
 use super::args;
 use super::atom_split::Split;
-use super::treekw::{Keywords, Kw, groups, masked_by, package_masks, table_arches};
+use super::equery::vis::Vis;
+use super::treekw::{Keywords, Kw, groups, table_arches};
 use crate::common::{Common, Output};
 use crate::ctx::ReadDb;
 use crate::json;
@@ -106,7 +107,7 @@ pub(crate) fn query(
     };
     let all = tree.ebuilds();
     let installed = installed(common);
-    let masks = package_masks(&all);
+    let vis = Vis::load(&common.root, &all);
     let mut arches = table_arches(&all, o.prefix);
     let wanted: Vec<String> = arches
         .iter()
@@ -135,7 +136,7 @@ pub(crate) fn query(
                 .cmp(&0)
                 .then_with(|| a.repo.cmp(&b.repo))
         });
-        let rows = rows(&vers, &installed, &masks, o.ignore_slot);
+        let rows = rows(&vers, &installed, &vis, o.ignore_slot);
         if common.output == Output::Json {
             for r in &rows {
                 let kws: Vec<(&str, String)> = arches
@@ -213,7 +214,7 @@ struct Row<'a> {
 fn rows<'a>(
     vers: &[&'a Ebuild],
     installed: &HashSet<String>,
-    masks: &[String],
+    vis: &Vis,
     ignore_slot: bool,
 ) -> Vec<Row<'a>> {
     let mut rows: Vec<Row> = vers
@@ -227,7 +228,7 @@ fn rows<'a>(
                 eapi: m.get("EAPI").cloned().unwrap_or_default(),
                 installed: installed.contains(&format!("{}::{}", e.cpv(), e.repo))
                     || installed.contains(&format!("{}::", e.cpv())),
-                masked: masked_by(masks, e, slot.split('/').next().unwrap_or("0")).is_some(),
+                masked: vis.status(e, &m).mask.is_some(),
                 slot,
                 redundant: false,
             }

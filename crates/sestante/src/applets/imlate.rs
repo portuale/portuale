@@ -9,12 +9,21 @@ use std::time::SystemTime;
 use super::args;
 use super::treekw::{
     Keywords, Kw, arch_list, groups, maintainers, masked_by, package_masks, read_xml, slot_of,
-    system_arch,
 };
 use crate::common::Common;
 use crate::tree::{Ebuild, Tree};
 
-const USAGE: &str = "usage: imlate [-m ARCH] [-t ARCH] [--mtime DAYS] [-s] [-k] [-M MAINTAINER] [-C CATEGORIES] [-f FILE] [package]...  : find packages that are late on an architecture";
+const USAGE: &str = "usage: imlate [-m ARCH] [-t ARCH] [--mtime DAYS] [-s] [-k] [-M MAINTAINER] [-C CATEGORIES] [-f FILE] [package]...  : find packages that are late on an architecture
+  -f, --file FILE        write the result into FILE [stdout]
+  -m, --main ARCH        set the main architecture [amd64]
+  -t, --target ARCH      set the target architecture [x86]
+  --mtime DAYS           minimum age of the ebuild in days [30]
+  -s, --stable           show only stable candidates
+  -k, --keyword          show only keyword candidates (-s and -k together is the default)
+  -M, --maintainer M     show only packages of that maintainer
+  -C, --category, --categories CATS  only these categories (comma separated)
+  --version              show the version
+  -h, --help             show this help";
 const KNOWN: &[&str] = &[
     "h",
     "help",
@@ -34,6 +43,7 @@ const KNOWN: &[&str] = &[
     "C",
     "category",
     "categories",
+    "version",
 ];
 
 fn fail(err: &mut dyn Write, msg: &str) -> u8 {
@@ -70,19 +80,15 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
+    if p.has(&["version"]) {
+        let _ = writeln!(out, "imlate (sestante)");
+        return 0;
+    }
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(err, &format!("{bad} is not an option of imlate"));
     }
-    let Some(main) = p
-        .value(&["m", "main"])
-        .map(str::to_string)
-        .or_else(|| system_arch(&common.root))
-    else {
-        return fail(err, "no main architecture: give -m ARCH or set a profile");
-    };
-    let target = p
-        .value(&["t", "target"])
-        .map_or_else(|| format!("~{main}"), str::to_string);
+    let main = p.value(&["m", "main"]).unwrap_or("amd64").to_string();
+    let target = p.value(&["t", "target"]).unwrap_or("x86").to_string();
     let mtime: i64 = match p.value(&["mtime"]).map(str::parse) {
         Some(Ok(n)) => n,
         Some(Err(_)) => return fail(err, "--mtime needs a number of days"),
@@ -106,7 +112,12 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     }
     let cats: Vec<String> = p
         .value(&["C", "category", "categories"])
-        .map(|c| c.split(',').map(|x| x.trim().to_string()).collect())
+        .map(|c| {
+            c.split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect()
+        })
         .unwrap_or_default();
     for c in &cats {
         if !all.iter().any(|e| &e.category == c) {

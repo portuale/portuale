@@ -651,3 +651,19 @@ under `LLM/code-notes/sestante/applets/`. Visibility is computed from the profil
 `package.accept_keywords/mask/unmask` without the portuale resolver; `epkginfo -S`, `eix -x -v -f -p`,
 `euse -E/-D` and the tool writers (`ekeyword`, `ebump`) are not done. The behaviour comes from
 the PMS and the md5-cache and eix database formats; the comparison is a hint only.
+
+## sestante #858 follow-up: eix sources ebuilds, real profile chain, imlate, enalyze (2026-11-29)
+
+`sestante eix-update` no longer skips ebuilds that have no md5-cache entry: it sources them
+through `portuale emerge --regen` on a scratch copy (the repository's own cache is never
+written) and, run with `--root /` on this host's tree (19510 packages), `eix --xml` over its
+database equals the one over the real `eix-update` database except `dev-build/bazel-3.7.2-r1`,
+whose eclass dies under EAPI 7 and is listed empty with a warning. `equery uses`, `euse`,
+`eshowkw`, `qkeyword` and `equery which` now read the profile chain, `make.conf` and the user's
+`package.*` files through the `portage-profile` crate (about 570 lines of hand-written parsers
+removed), which adds `use.stable.*` masks and the user's `package.mask` (`sestante eshowkw
+sys-devel/gcc` shows `[M]` because `/etc/portage/package.mask` masks `sys-devel/gcc:15`).
+`sestante imlate -m amd64 -t x86 --mtime 30` follows the manpage (defaults, `--version`,
+comma-separated `-C`, `-M`, `-f`). `sestante enalyze analyze keywords` and `rebuild keywords -p`
+equal gentoolkit's `enalyze` byte for byte; `enalyze` is read only, `rebuild` without `-p` is
+refused. Behaviour comes from the file formats and the owner's manpage; the comparison is a hint.

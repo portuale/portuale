@@ -59,7 +59,7 @@ pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -
         forced: p.has(&["f", "forced-masked"]),
         no_l10n: p.has(&["i", "ignore-l10n"]),
     };
-    let settings = Settings::load(&eq.common.root, &ctx.rs);
+    let settings = Settings::load(&eq.common.root);
     let descs = global_descs(&ctx.rs);
     let mut rc = 0;
     let mut legend = false;
@@ -158,7 +158,7 @@ fn show(
     let arch = arches(md.get("KEYWORDS").map_or("", String::as_str));
     let installed = installed_use(ctx, e, &slot)?;
     let mut rows: Vec<(String, bool, bool, Option<char>, String)> = Vec::new();
-    for (flag, default) in iuse_flags(md.get("IUSE").map_or("", String::as_str)) {
+    for (flag, _) in iuse_flags(md.get("IUSE").map_or("", String::as_str)) {
         if ctx.no_l10n && flag.starts_with("l10n_") {
             continue;
         }
@@ -167,12 +167,15 @@ fn show(
             pn: &e.pn,
             pv: &e.pv,
             slot: &slot,
+            repo: &e.repo,
+            iuse: md.get("IUSE").map_or("", String::as_str),
+            keywords: md.get("KEYWORDS").map_or("", String::as_str),
         };
         let (forced, masked) = st.forced_masked(&flag, pkg);
         if !ctx.forced && (forced || masked || arch.contains(&flag)) {
             continue;
         }
-        let on = st.final_for(&flag, default, pkg);
+        let on = st.final_for(&flag, pkg);
         let was = installed.as_ref().is_some_and(|u| u.contains(&flag));
         let restricted = if masked {
             Some('M')

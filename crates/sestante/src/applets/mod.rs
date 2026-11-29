@@ -7,8 +7,10 @@ mod eix;
 mod eix_update;
 pub(crate) mod eixdb;
 mod eixprofile;
+mod eixsource;
 mod eixview;
 pub(crate) mod emergelog;
+mod enalyze;
 mod epkginfo;
 mod equery;
 mod eshowkw;
@@ -54,6 +56,10 @@ impl Applet {
 }
 
 static APPLETS: &[Applet] = &[
+    Applet {
+        name: "enalyze",
+        run: enalyze::run,
+    },
     Applet {
         name: "eix-update",
         run: eix_update::run,

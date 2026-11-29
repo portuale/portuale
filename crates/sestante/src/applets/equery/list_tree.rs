@@ -148,7 +148,7 @@ pub(super) fn list(
             row_with(eq, &e.pkg, &cols, tpl, out)?;
             if reason
                 && eq.common.output == Output::Text
-                && let Some(m) = status.as_ref().and_then(|s| s.mask)
+                && let Some(m) = status.as_ref().and_then(|s| s.mask.as_ref())
             {
                 writeln!(out, " * Masked by 'package.mask'").map_err(|e| e.to_string())?;
                 writeln!(out, " * {}:", m.file.display()).map_err(|e| e.to_string())?;

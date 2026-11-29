@@ -5,7 +5,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use regex::Regex;
 
@@ -258,62 +258,11 @@ pub fn names(arg: &str, e: &Ebuild, meta: &HashMap<String, String>) -> bool {
     a.pn == e.pn && a.category.as_ref().is_none_or(|c| *c == e.category)
 }
 
-/// The architecture the system is for: `ARCH` of `make.conf`, or of the
-/// profile `make.profile` points to (parents first). `None` when unknown.
+/// The architecture the system is for: `ARCH` as the profile chain and
+/// `make.conf` leave it. `None` when unknown.
 pub fn system_arch(root: &Path) -> Option<String> {
-    let conf = root.join("etc/portage");
-    let mut arch = None;
-    let mut profiles = Vec::new();
-    if let Ok(p) = fs::canonicalize(conf.join("make.profile")) {
-        profile_chain(&p, &mut profiles);
-    }
-    let mut files: Vec<PathBuf> = profiles.iter().map(|d| d.join("make.defaults")).collect();
-    match fs::read_dir(conf.join("make.conf")) {
-        Ok(rd) => {
-            let mut v: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-            v.sort();
-            files.extend(v);
-        }
-        Err(_) => files.push(conf.join("make.conf")),
-    }
-    for f in files {
-        if let Some(a) = arch_of(&f) {
-            arch = Some(a);
-        }
-    }
-    arch
-}
-
-/// The profile directories under `dir`, parents first, `dir` last.
-fn profile_chain(dir: &Path, seen: &mut Vec<PathBuf>) {
-    if seen.iter().any(|d| d == dir) {
-        return;
-    }
-    let text = fs::read_to_string(dir.join("parent")).unwrap_or_default();
-    for l in text.lines() {
-        let l = l.split('#').next().unwrap_or("").trim();
-        // `repo:path` parents need the repository list; the arch profile is
-        // reached through plain relative ones.
-        if l.is_empty() || l.contains(':') {
-            continue;
-        }
-        if let Ok(p) = fs::canonicalize(dir.join(l)) {
-            profile_chain(&p, seen);
-        }
-    }
-    seen.push(dir.to_path_buf());
-}
-
-/// The last `ARCH="..."` of one file.
-fn arch_of(file: &Path) -> Option<String> {
-    let text = fs::read_to_string(file).ok()?;
-    let mut found = None;
-    for l in text.lines() {
-        if let Some(v) = l.trim().strip_prefix("ARCH=") {
-            found = Some(v.trim().trim_matches(['"', '\'']).to_string());
-        }
-    }
-    found.filter(|a| !a.is_empty())
+    let mut config = super::useflags::profile_config(root);
+    config.other_vars.remove("ARCH").filter(|a| !a.is_empty())
 }
 
 /// The text of the package's `metadata.xml`, when there is one.

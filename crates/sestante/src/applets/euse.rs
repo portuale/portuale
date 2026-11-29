@@ -129,7 +129,7 @@ impl World {
         World {
             descs: global_descs(&rs),
             locals: local_descs(&rs, &cps),
-            settings: Settings::load(&c.root, &rs),
+            settings: Settings::load(&c.root),
             tree,
         }
     }
@@ -293,6 +293,9 @@ fn local_block(
                     pn,
                     pv: &e.pv,
                     slot: &slot,
+                    repo: &e.repo,
+                    iuse: md.get("IUSE").map_or("", String::as_str),
+                    keywords: md.get("KEYWORDS").map_or("", String::as_str),
                 };
                 let pu = w.settings.package_use(flag, pkg);
                 rows.push((e.pv.clone(), e.repo.clone(), slot, default, pu));

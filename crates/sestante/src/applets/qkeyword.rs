@@ -4,11 +4,9 @@ use std::io::Write;
 
 use super::args::{self, Parsed};
 use super::atom_split::Split;
+use super::equery::vis::Vis;
 use super::format::expand;
-use super::treekw::{
-    Keywords, Kw, arch_list, groups, maintainers, masked_by, package_masks, read_xml, slot_of,
-    system_arch,
-};
+use super::treekw::{Keywords, Kw, arch_list, groups, maintainers, read_xml, slot_of, system_arch};
 use crate::common::{Common, Output};
 use crate::json;
 use crate::tree::{Ebuild, Tree};
@@ -79,7 +77,7 @@ struct Ctx<'a> {
     output: Output,
     fmt: &'a str,
     verbose: bool,
-    masks: Vec<String>,
+    vis: Vis,
 }
 
 /// Runs `qkeyword`; 0 when something was printed, 1 when nothing was.
@@ -153,7 +151,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         output: common.output,
         fmt,
         verbose: p.has(&["v", "verbose"]),
-        masks: package_masks(&all),
+        vis: Vis::load(&common.root, &all),
     };
     let mut hits = 0;
     let mut stats = Stats::new(archs.len());
@@ -238,9 +236,13 @@ fn walk(action: char, vers: &[Ver], c: &Ctx) -> Result<Vec<String>, String> {
                 if matches!(action, 'S' | 'T') {
                     let meta = v.e.metadata();
                     let slot = slot_of(&meta);
-                    if let Some(m) = masked_by(&c.masks, v.e, &slot) {
+                    if let Some(m) = c.vis.status(v.e, &meta).mask {
                         if c.verbose {
-                            lines.push(format!("masked by {m}: {}", format_atom(c, v.e, &slot)?));
+                            lines.push(format!(
+                                "masked by {}: {}",
+                                m.atom,
+                                format_atom(c, v.e, &slot)?
+                            ));
                         }
                         continue;
                     }

@@ -9,4 +9,4 @@ The keyword table of gentoolkit's `eshowkw`, shared with `equery keywords` (#858
 - The "unused" column is `#` when newer versions (same slot unless `-S`, not masked, with keywords) cover every non-`-` keyword; a stable `arch` of the newer covers `~arch` of the older, not the reverse.
 - Deliberate difference: the original joins the per-slot answers slot by slot and so can put a mark on the wrong row when slots interleave; sestante marks the right row.
 - Not implemented: `-A`, `-T`, `-B` (layout variants), `-C`/`-O` accepted and ignored (no colour; all repositories are always shown). A package with no version prints `No such package "x"` and exits 1.
-- Masks come from the repositories' `package.mask` only.
+- Masks come from `equery::vis::Vis`: package.mask of the repositories, the profile chain and the user, less package.unmask.

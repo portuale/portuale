@@ -1,12 +1,13 @@
 # crates/sestante/src/applets/useflags.rs
 
+## fn profile_config
+One `Config` per run from `portage_profile::resolve_config` (main repository = `is_main`, else the first one; an unreadable system gives `Config::default()`). It reads the embedded make.globals, the `make.profile` chain, make.conf sourced as shell (`${VAR}`, `source`, directory), `$USE`/`$ACCEPT_KEYWORDS`, `package.use*`, `use.force/mask` with their `.stable.` and `package.` forms, USE_EXPAND (also `NAME: a b` in `package.use`). Only `etc/portage/make.profile` and `etc/portage/make.conf` are looked at, not the legacy `etc/make.*` paths the old reader tried.
+
 ## fn Settings::load
-Reads USE settings without `portage-profile` (sestante does not depend on it): make.globals, the
-make.profile chain (`parent` files, `repo:path` parents), make.defaults, use.force/use.mask and the
-`package.use.force/mask` files, make.conf (file or directory), package.use, `$USE`. USE_EXPAND
-variables become `name_value` flags, also in `package.use` (`NAME: a b`). Deliberate limits:
-make.conf is not sourced as shell (`source` lines and `${VAR}` are ignored), `use.stable.*` files
-and per-keyword masks are not read, USE_EXPAND_IMPLICIT is not applied.
+The `euse` columns come from the config's layers: environment = `env_use_tokens`, make.conf = `conf_use_tokens` (USE_EXPAND values already prefixed), profile defaults = every level's `make_defaults_use`. The crate folds make.globals' `USE` into the profile level and the embedded copy sets none, so the `G` column of the originals is always blank. Force/mask in the system-wide view are the flat `use_force`/`use_mask` sets (`use.stable.*` depend on a package and are not in it).
+
+## fn Settings::final_for
+The per-package answer is `portage_repo::effective_use_flags` over the ebuild's `IUSE` and `KEYWORDS`, so `+flag` defaults, the `USE_ORDER` layers, per-package `package.use` of every level and the stable/keyword-dependent `use.stable.*` and `package.use.stable.*` masks all count. `forced_masked` uses `forced_or_masked_flags` (public, a union of both) and tells the two apart by the result: a pinned flag that is on is forced, off is masked.
 
 ## fn Status::render
 The column string of gentoolkit's `euse`: result, then environment, make.conf, profile defaults,

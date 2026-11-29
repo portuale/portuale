@@ -284,14 +284,57 @@ fn use_expand_flags_are_grouped() {
     );
 }
 
+/// Whether a `portuale` binary can be found the way `eix-update` looks for it.
+fn have_portuale() -> bool {
+    if std::env::var_os("PORTUALE").is_some() {
+        return true;
+    }
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors()
+        .skip(1)
+        .take(2)
+        .any(|d| d.join("portuale").is_file())
+}
+
 #[test]
-fn ebuilds_without_a_cache_entry_are_left_out() {
+fn ebuilds_without_a_cache_entry_are_sourced() {
+    if !have_portuale() {
+        eprintln!("skipped: no portuale binary to source ebuilds with");
+        return;
+    }
     let (root, loc) = tree("eix-nocache");
     fs::create_dir_all(loc.join("app-misc/nocache")).unwrap();
-    fs::write(loc.join("app-misc/nocache/nocache-1.ebuild"), "EAPI=8\n").unwrap();
+    fs::write(
+        loc.join("app-misc/nocache/nocache-1.ebuild"),
+        "EAPI=8\nDESCRIPTION=\"Sourced, not cached\"\nSLOT=\"0\"\nKEYWORDS=\"amd64\"\n",
+    )
+    .unwrap();
     update(&root);
-    let (rc, _, _) = on(&root, &["eix", "-c", "nocache"]);
-    assert_eq!(rc, 1);
+    let (rc, out, _) = on(&root, &["eix", "-c", "nocache"]);
+    assert_eq!(rc, 0);
+    assert_eq!(out, "[N] app-misc/nocache (1): Sourced, not cached\n");
+    // The repository itself is left as it was.
+    assert!(!loc.join("metadata/md5-cache/app-misc/nocache-1").exists());
+}
+
+#[test]
+fn an_ebuild_that_cannot_be_sourced_is_listed_with_a_warning() {
+    if !have_portuale() {
+        eprintln!("skipped: no portuale binary to source ebuilds with");
+        return;
+    }
+    let (root, loc) = tree("eix-nosource");
+    fs::create_dir_all(loc.join("app-misc/broken")).unwrap();
+    fs::write(
+        loc.join("app-misc/broken/broken-1.ebuild"),
+        "EAPI=8\ndie broken\n",
+    )
+    .unwrap();
+    let (rc, _, err) = on(&root, &["eix-update", "-q"]);
+    assert_eq!(rc, 0);
+    assert!(err.contains("could not be sourced"), "{err}");
+    let (rc, _, _) = on(&root, &["eix", "-c", "broken"]);
+    assert_eq!(rc, 0);
 }
 
 #[test]
