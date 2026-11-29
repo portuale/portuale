@@ -154,6 +154,9 @@ The resolved configuration (`Config`): every USE layer, visibility list, and fin
 ## field pkgdir
 - Read by `portage-repo`'s `list_binary_candidates` when `--usepkg`/`--usepkgonly` is given.
 
+## field logdir
+- `PORTAGE_LOGDIR`, else the old `PORT_LOGDIR`, from the folded scalars (make.conf and the environment); empty when neither is set. Read by `sestante emaint logs`; Portage's `make.globals` sets neither.
+
 ## field binrepos
 - Portage "Convert PORTAGE_BINHOST entries into implicit binrepos.conf ones" (`name_fallback = md5(uri)`, incrementing priority). Read by `list_remote_binary_candidates` (see `BinRepo::packages_dir`).
 

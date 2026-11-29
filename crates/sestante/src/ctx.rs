@@ -48,6 +48,14 @@ impl ReadDb {
         Ok(v)
     }
 
+    /// Entries a merge left half done, sorted.
+    ///
+    /// # Errors
+    /// The database cannot be read.
+    pub fn pending_entries(&self) -> Result<Vec<EntryKey>, String> {
+        self.db.pending_entries().map_err(|e| e.to_string())
+    }
+
     /// One metadata field of `key`; `""` when the field is empty or missing.
     ///
     /// # Errors

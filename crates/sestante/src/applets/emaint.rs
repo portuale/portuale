@@ -1,7 +1,11 @@
 //! `emaint`: check the package manager's own state files and, with `--fix`,
-//! repair them. This slice does `world`, `cleanresume` and `cleanconfmem`.
+//! repair them. Done: `world`, `cleanresume`, `cleanconfmem`, `logs`, `merges`
+//! and `binhost`.
 
+mod binhost;
 mod jsonval;
+mod logs;
+mod merges;
 
 use std::collections::HashSet;
 use std::fs;
@@ -16,12 +20,23 @@ use crate::ctx::ReadDb;
 use crate::json;
 use crate::tree::Tree;
 
-const USAGE: &str = "usage: emaint [-c|--check] [-f|--fix] world|cleanresume|cleanconfmem";
-const KNOWN: &[&str] = &["c", "check", "f", "fix", "h", "help"];
-/// Commands of the original that are not done yet.
-const LATER: &[&str] = &[
-    "logs", "merges", "binhost", "movebin", "moveinst", "sync", "all",
+const USAGE: &str = "usage: emaint [-c|--check] [-f|--fix] [-t DAYS] \
+     world|cleanresume|cleanconfmem|logs|merges|binhost";
+/// `-t DAYS` is the original's `--time`; `--clean-logs-older-than` is its long form here.
+const DAYS: &[&str] = &["t", "time", "clean-logs-older-than"];
+const KNOWN: &[&str] = &[
+    "c",
+    "check",
+    "f",
+    "fix",
+    "h",
+    "help",
+    "t",
+    "time",
+    "clean-logs-older-than",
 ];
+/// Commands of the original that are not done yet.
+const LATER: &[&str] = &["movebin", "moveinst", "sync", "all"];
 const WORLD: &str = "var/lib/portage/world";
 const MTIMEDB: &str = "var/cache/edb/mtimedb";
 const CONFIG_MEMORY: &str = "var/lib/portage/config";
@@ -62,7 +77,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(err, "emaint: {msg}");
         crate::EXIT_ERROR
     };
-    let p = match args::parse(argv, &[]) {
+    let p = match args::parse(argv, DAYS) {
         Ok(p) => p,
         Err(e) => return fail(err, &e),
     };
@@ -80,12 +95,20 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         return fail(err, &format!("a command is needed\n{USAGE}"));
     }
     let fix = p.has(&["f", "fix"]);
+    let days = match p.value(DAYS).map(str::parse::<u64>) {
+        None => logs::DEFAULT_DAYS,
+        Some(Ok(d)) => d,
+        Some(Err(_)) => return fail(err, "the number of days must be a whole number"),
+    };
     let mut rc = 0;
     for cmd in &p.pos {
         let result = match cmd.as_str() {
             "world" => world(common, fix),
             "cleanresume" => cleanresume(common, fix),
             "cleanconfmem" => cleanconfmem(common, fix),
+            "logs" => logs::logs(common, fix, days),
+            "merges" => merges::merges(common, fix),
+            "binhost" => binhost::binhost(common, fix),
             c if LATER.contains(&c) => return fail(err, &format!("{c}: not implemented yet")),
             c => return fail(err, &format!("{c} is not a command of emaint\n{USAGE}")),
         };

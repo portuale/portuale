@@ -1,4 +1,4 @@
-//! `emaint` world, cleanresume and cleanconfmem on hand-built state files.
+//! `emaint` on hand-built state files, log directories, VDB trees and binary package directories.
 
 mod support;
 
@@ -197,9 +197,7 @@ fn missing_state_files_are_nothing_to_do() {
 #[test]
 fn other_commands_and_bad_usage_exit_2() {
     let root = support::scratch("em-usage");
-    for cmd in [
-        "logs", "merges", "binhost", "movebin", "moveinst", "sync", "all",
-    ] {
+    for cmd in ["movebin", "moveinst", "sync", "all"] {
         let (rc, _, err) = support::on(&root, &["emaint", cmd]);
         assert_eq!(rc, 2);
         assert!(err.contains("not implemented yet"), "{err}");
@@ -207,4 +205,226 @@ fn other_commands_and_bad_usage_exit_2() {
     assert_eq!(support::on(&root, &["emaint"]).0, 2);
     assert_eq!(support::on(&root, &["emaint", "nope"]).0, 2);
     assert_eq!(support::on(&root, &["emaint", "-c", "-f", "world"]).0, 2);
+}
+
+/// Sets the modification time of `path` to `days` days ago.
+fn age(path: &Path, days: u64) {
+    let t = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400 + 3600);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+fn logs_root(name: &str) -> PathBuf {
+    let root = support::scratch(name);
+    for (f, days) in [
+        ("var/log/portage/old.log", 30),
+        ("var/log/portage/new.log", 1),
+        ("var/log/portage/elog/old-elog.log", 30),
+        ("var/log/portage/summary.log", 30),
+    ] {
+        w(&root, f, "x");
+        age(&root.join(f), days);
+    }
+    root
+}
+
+#[test]
+fn logs_check_reports_and_writes_nothing() {
+    let root = logs_root("em-logs-check");
+    let before = snapshot(&root);
+    let (rc, out, _) = support::on(&root, &["emaint", "logs"]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(
+        out.contains("old.log") && out.contains("old-elog.log"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("new.log") && !out.contains("summary.log"),
+        "{out}"
+    );
+    assert_eq!(snapshot(&root), before);
+    let mtimes = |r: &Path| {
+        fs::metadata(r.join("var/log/portage/old.log"))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    assert!(mtimes(&root) < std::time::SystemTime::now() - std::time::Duration::from_secs(86_400));
+}
+
+#[test]
+fn logs_fix_removes_old_files_only_and_honours_days() {
+    let root = logs_root("em-logs-fix");
+    let (rc, out, _) = support::on(&root, &["emaint", "--fix", "-t", "0", "logs"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(!root.join("var/log/portage/new.log").exists());
+    assert!(root.join("var/log/portage/summary.log").exists());
+    assert!(root.join("var/log/portage/elog").is_dir());
+    let root = logs_root("em-logs-fix7");
+    let (rc, _, _) = support::on(&root, &["emaint", "-f", "--time=60", "logs"]);
+    assert_eq!(rc, 0);
+    assert!(root.join("var/log/portage/old.log").exists());
+    let (rc, _, _) = support::on(&root, &["emaint", "-f", "logs"]);
+    assert_eq!(rc, 0);
+    assert!(!root.join("var/log/portage/old.log").exists());
+    assert!(!root.join("var/log/portage/elog/old-elog.log").exists());
+    assert!(root.join("var/log/portage/new.log").exists());
+    assert!(root.join("var/log/portage/summary.log").exists());
+    assert_eq!(support::on(&root, &["emaint", "-t", "x", "logs"]).0, 2);
+}
+
+#[test]
+fn logs_never_follow_symlinks_out_of_the_log_dir() {
+    let root = logs_root("em-logs-escape");
+    let outside = support::scratch("em-logs-outside");
+    w(&outside, "precious", "keep");
+    age(&outside.join("precious"), 99);
+    w(&outside, "dir/inner", "keep");
+    age(&outside.join("dir/inner"), 99);
+    let log = root.join("var/log/portage");
+    std::os::unix::fs::symlink(outside.join("precious"), log.join("link-file")).unwrap();
+    std::os::unix::fs::symlink(outside.join("dir"), log.join("link-dir")).unwrap();
+    let (rc, out, _) = support::on(&root, &["emaint", "--fix", "-t", "0", "logs"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(!out.contains("link-"), "{out}");
+    assert_eq!(
+        fs::read_to_string(outside.join("precious")).unwrap(),
+        "keep"
+    );
+    assert_eq!(
+        fs::read_to_string(outside.join("dir/inner")).unwrap(),
+        "keep"
+    );
+    assert!(fs::symlink_metadata(log.join("link-file")).is_ok());
+    assert!(fs::symlink_metadata(log.join("link-dir")).is_ok());
+}
+
+#[test]
+fn logs_use_portage_logdir_from_make_conf() {
+    let root = support::scratch("em-logs-conf");
+    support::repo(&root, "gentoo");
+    w(
+        &root,
+        "etc/portage/make.conf",
+        "PORTAGE_LOGDIR=\"/srv/logs\"\n",
+    );
+    w(&root, "srv/logs/a.log", "x");
+    age(&root.join("srv/logs/a.log"), 30);
+    w(&root, "var/log/portage/b.log", "x");
+    age(&root.join("var/log/portage/b.log"), 30);
+    let (rc, out, _) = support::on(&root, &["emaint", "logs"]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(
+        out.contains("srv/logs/a.log") && !out.contains("b.log"),
+        "{out}"
+    );
+    let (rc, out, _) = support::on(&support::scratch("em-logs-none"), &["emaint", "logs"]);
+    assert_eq!((rc, out.as_str()), (0, ""));
+}
+
+fn merges_root(name: &str) -> PathBuf {
+    let root = support::scratch(name);
+    support::entry(&root, "app-misc", "inst-1.0", "0", "", &[]);
+    support::entry(&root, "app-misc", "-MERGING-half-2.0", "0", "", &[]);
+    w(&root, "var/db/pkg/sys-apps/-MERGING-lone-1/CONTENTS", "");
+    root
+}
+
+#[test]
+fn merges_check_reports_and_writes_nothing() {
+    let root = merges_root("em-merges-check");
+    let before = snapshot(&root);
+    let (rc, out, _) = support::on(&root, &["emaint", "merges"]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(
+        out.contains("app-misc/half-2.0") && out.contains("sys-apps/lone-1"),
+        "{out}"
+    );
+    assert!(!out.contains("inst-1.0"), "{out}");
+    assert_eq!(snapshot(&root), before);
+}
+
+#[test]
+fn merges_fix_removes_only_pending_entries() {
+    let root = merges_root("em-merges-fix");
+    let (rc, out, _) = support::on(&root, &["emaint", "--fix", "--json", "merges"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("\"status\":\"removed\""), "{out}");
+    let vdb = root.join("var/db/pkg");
+    assert!(vdb.join("app-misc/inst-1.0/SLOT").is_file());
+    assert!(!vdb.join("app-misc/-MERGING-half-2.0").exists());
+    assert!(!vdb.join("sys-apps/-MERGING-lone-1").exists());
+    assert_eq!(support::on(&root, &["emaint", "merges"]).0, 0);
+}
+
+fn binpkg(root: &Path, cpv: &str) {
+    let (cat, pf) = cpv.split_once('/').unwrap();
+    let seg = portage_binpkg::xpak_segment(&[
+        ("CATEGORY", cat.as_bytes()),
+        ("PF", pf.as_bytes()),
+        ("SLOT", b"0"),
+        ("EAPI", b"8"),
+    ]);
+    let path = root
+        .join("var/cache/binpkgs")
+        .join(cat)
+        .join(format!("{pf}.tbz2"));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, portage_binpkg::join_tbz2(b"BZh-pretend", &seg)).unwrap();
+}
+
+#[test]
+fn binhost_check_reports_and_writes_nothing() {
+    let root = support::scratch("em-binhost-check");
+    binpkg(&root, "app-misc/one-1");
+    let before = snapshot(&root);
+    let (rc, out, _) = support::on(&root, &["emaint", "binhost"]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(
+        out.contains("Packages: ") || out.contains("the index is missing"),
+        "{out}"
+    );
+    assert_eq!(snapshot(&root), before);
+    assert!(!root.join("var/cache/binpkgs/Packages").exists());
+}
+
+#[test]
+fn binhost_fix_writes_the_index_and_then_is_clean() {
+    let root = support::scratch("em-binhost-fix");
+    binpkg(&root, "app-misc/one-1");
+    binpkg(&root, "app-misc/two-2");
+    let (rc, out, _) = support::on(&root, &["emaint", "--fix", "binhost"]);
+    assert_eq!(rc, 0, "{out}");
+    let idx = r(&root, "var/cache/binpkgs/Packages");
+    assert!(
+        idx.contains("PACKAGES: 2\n") && idx.contains("VERSION: 0\n"),
+        "{idx}"
+    );
+    assert!(
+        idx.contains("CPV: app-misc/one-1\n") && idx.contains("CPV: app-misc/two-2\n"),
+        "{idx}"
+    );
+    assert!(!root.join("var/cache/binpkgs/Packages.emaint-tmp").exists());
+    assert_eq!(
+        support::on(&root, &["emaint", "binhost"]),
+        (0, String::new(), String::new())
+    );
+    // A new package makes the index stale; removing one does too.
+    binpkg(&root, "app-misc/three-3");
+    assert_eq!(support::on(&root, &["emaint", "binhost"]).0, 1);
+    assert_eq!(support::on(&root, &["emaint", "-f", "binhost"]).0, 0);
+    assert!(r(&root, "var/cache/binpkgs/Packages").contains("PACKAGES: 3\n"));
+    fs::remove_file(root.join("var/cache/binpkgs/app-misc/one-1.tbz2")).unwrap();
+    assert_eq!(support::on(&root, &["emaint", "binhost"]).0, 1);
+    assert_eq!(support::on(&root, &["emaint", "-f", "binhost"]).0, 0);
+    assert!(!r(&root, "var/cache/binpkgs/Packages").contains("one-1"));
+    // No packages and no index is nothing to do.
+    assert_eq!(
+        support::on(&support::scratch("em-binhost-none"), &["emaint", "binhost"]).0,
+        0
+    );
 }

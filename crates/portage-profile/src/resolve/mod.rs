@@ -195,6 +195,12 @@ pub fn resolve_config(args: ResolveConfigArgs<'_>) -> Result<Config, Error> {
         .cloned()
         .unwrap_or_else(|| "/var/cache/binpkgs".to_string());
 
+    config.logdir = scalars
+        .get("PORTAGE_LOGDIR")
+        .or_else(|| scalars.get("PORT_LOGDIR"))
+        .cloned()
+        .unwrap_or_default();
+
     // The local user-patch sets for the `--binpkg-respect-user-patches`
     // comparison: `None` when there is no patches
     // directory, exactly like Portage's lazy `_user_patches`.

@@ -576,6 +576,7 @@ fn build_gnu_sparse_image(stage: &Path) -> Vec<u8> {
 mod digest;
 mod extract;
 mod gpg;
+mod index_write;
 mod inner;
 mod local_index;
 mod manifest;
