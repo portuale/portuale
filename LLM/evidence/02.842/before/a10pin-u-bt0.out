@@ -1,0 +1,10 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 0/0).
+
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/842/roots/a10pin
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/842/roots/a10pin
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/842/roots/a10pin
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/842/roots/a10pin

@@ -1,0 +1,8 @@
+a10pin-u-bt0 rc=0 rc=0
+a10pin-u rc=0 rc=0
+a10pin-uD-bt0 rc=0 rc=0
+a10pin-uD rc=0 rc=0
+pull-u-bt0 rc=1 rc=0
+pull-u rc=0 rc=0
+pull-uD-bt0 rc=1 rc=0
+pull-uD rc=0 rc=0

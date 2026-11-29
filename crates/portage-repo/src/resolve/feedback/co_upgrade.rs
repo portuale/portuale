@@ -340,9 +340,7 @@ pub(crate) fn pin_hold_request(
         };
         let provider = (entry.category.clone(), entry.package.clone());
         let consumer_cp = (consumer.category.clone(), consumer.package.clone());
-        if !request_updates(&req.atoms, req.update, &req.deep, &provider)
-            || ctx.slot_op_reachable.contains(&consumer_cp)
-        {
+        if ctx.slot_op_reachable.contains(&consumer_cp) {
             continue;
         }
         let slot = entry.slot.as_deref().unwrap_or("0");

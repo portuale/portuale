@@ -1,0 +1,38 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 0/0).
+
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/842/roots/pull
+[ebuild     U  ] dev-libs/p569prov-5.44 [5.42] to /var/tmp/842/roots/pull
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/842/roots/pull
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/842/roots/pull
+[ebuild  N     ] dev-libs/p569pull-2 to /var/tmp/842/roots/pull
+
+!!! Multiple package instances within a single package slot have been pulled
+!!! into the dependency graph, resulting in a slot conflict:
+
+dev-libs/p569prov:0
+
+  (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge) USE="" ELIBC="glibc" pulled in by
+    =dev-libs/p569prov-5.44* required by (dev-libs/p569pull-2:0/0::testrepo, ebuild scheduled for merge) USE="" ELIBC="glibc"
+    ^                  ^^^^^                                                                                                  
+
+  (dev-libs/p569prov-5.42:0/5.42::testrepo, installed in '/var/tmp/842/roots/pull') USE="" pulled in by
+    =dev-libs/p569prov-5.42* required by (dev-libs/p569virt-1:0/0::testrepo, installed in '/var/tmp/842/roots/pull') USE=""
+    ^                  ^^^^^                                                                                                
+    dev-libs/p569prov:0/5.42= required by (dev-libs/p569virt-1:0/0::testrepo, installed in '/var/tmp/842/roots/pull') USE=""
+                     ^^^^^^^^                                                                                                
+
+
+It may be possible to solve this problem by using package.mask to
+prevent one of those packages from being selected. However, it is also
+possible that conflicting dependencies exist such that they are
+impossible to satisfy simultaneously.  If such a conflict exists in
+the dependencies of two different packages, then those packages can
+not be installed simultaneously.
+
+For more information, see MASKED PACKAGES section in the emerge man
+page or refer to the Gentoo Handbook.
+

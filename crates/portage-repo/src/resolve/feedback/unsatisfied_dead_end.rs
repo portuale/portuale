@@ -24,41 +24,19 @@ pub(crate) fn step_unsatisfied_dead_end(
     // merge-order edges are real. Last in the chain; budget-free and ever-growing
     // (bounded by installed cp count), so the search terminates.
     //
-    // `--backtrack=0` turns the trigger off (`allow_backtracking = max_retries > 0`):
-    // with no search there is no restart to apply the set on. `--nodeps` matches.
+    // `--backtrack=0` turns the rebuild trigger off: with no search there is no restart to
+    // apply the set on. The scan still runs there, only to file the pin refusals.
     //
     // `abi_rebuilds` is always recorded (empty when off) so `assemble_result` knows the
     // scan ran; only the `get_best_run` re-pass (never here) leaves it `None`.
-    if has_nvc
-        || ctx.backtrack_max == 0
-        || ctx.ignore_built_slot_operator_deps
-        || !ctx.rebuild_if_new_slot
-    {
+    if has_nvc || ctx.ignore_built_slot_operator_deps || !ctx.rebuild_if_new_slot {
+        pass.abi_rebuilds = Some(Vec::new());
+    } else if ctx.backtrack_max == 0 {
+        // No restart to apply a rebuild on, but the refusals still feed the pin hold.
+        pass.stale_pin_refusals = rebuild_scan(pass, ctx, grown, config).refused;
         pass.abi_rebuilds = Some(Vec::new());
     } else {
-        // Raw request atoms behind `top_level_cps` (explicit slot/version atoms pin nothing).
-        let top_atoms: HashSet<String> = ctx.top_level.iter().map(|s| (*s).to_string()).collect();
-        let scan_scope = ctx.scan_reachable(&pass.entries);
-        let scan = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
-            effective: Some(ctx.effective_deps()),
-            root: ctx.root,
-            entries: &pass.entries,
-            reachable: &ctx.slot_op_reachable,
-            scope: Some(&scan_scope),
-            walked_installed: &installed_walked_cps(&pass.installed_walked),
-            already: &grown.slot_operator_replace_installed,
-            undone: &grown.slot_operator_undone,
-            with_bdeps: ctx.with_bdeps,
-            update: ctx.update,
-            top_level_cps: &ctx.top_level_cps,
-            top_level_atoms: &top_atoms,
-            excluded: ctx.excluded,
-            config,
-            gate: ctx.gate(),
-            empty: ctx.empty,
-            usepkg: ctx.usepkg,
-            tree_pin_refuses: false,
-        });
+        let scan = rebuild_scan(pass, ctx, grown, config);
         // The update probe's forcing half, for a child the walk left installed.
         let mut scheduled = scan.scheduled;
         let abi_rebuilds = scan.abi_rebuilds;
@@ -174,4 +152,36 @@ pub(crate) fn step_unsatisfied_dead_end(
         }
     }
     ControlFlow::Continue(has_nvc)
+}
+
+/// The slot-operator rebuild scan over the settled pass.
+fn rebuild_scan(
+    pass: &PassResult,
+    ctx: &ResolveCtx<'_>,
+    grown: &BacktrackParams,
+    config: &Config,
+) -> SlotOpRebuildScan {
+    // Raw request atoms behind `top_level_cps` (explicit slot/version atoms pin nothing).
+    let top_atoms: HashSet<String> = ctx.top_level.iter().map(|s| (*s).to_string()).collect();
+    let scan_scope = ctx.scan_reachable(&pass.entries);
+    slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
+        effective: Some(ctx.effective_deps()),
+        root: ctx.root,
+        entries: &pass.entries,
+        reachable: &ctx.slot_op_reachable,
+        scope: Some(&scan_scope),
+        walked_installed: &installed_walked_cps(&pass.installed_walked),
+        already: &grown.slot_operator_replace_installed,
+        undone: &grown.slot_operator_undone,
+        with_bdeps: ctx.with_bdeps,
+        update: ctx.update,
+        top_level_cps: &ctx.top_level_cps,
+        top_level_atoms: &top_atoms,
+        excluded: ctx.excluded,
+        config,
+        gate: ctx.gate(),
+        empty: ctx.empty,
+        usepkg: ctx.usepkg,
+        tree_pin_refuses: false,
+    })
 }

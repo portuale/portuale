@@ -211,6 +211,52 @@ fn p826_a_named_upgrade_does_not_move_the_provider() {
     assert!(!plan.contains(&PROVIDER_NEW.to_string()), "{plan:?}");
 }
 
+/// The hold is a health guard, so it runs without `--deep`: a plain `--update`
+/// of the world package whose newest version needs the provider move still
+/// keeps the provider and plans the older version.
+#[test]
+fn p842_a_plain_update_holds_the_provider_a_plan_package_needs() {
+    let world = ["dev-libs/p569pull"];
+    let root = root_with_virt(&world);
+    let mut req = world_request(&root, &world);
+    req.deep = Deep::NotRequested;
+    let plan = merged(&resolve(&req));
+    assert!(
+        plan.contains(&"dev-libs/p569pull-1".to_string()),
+        "{plan:?}"
+    );
+    assert!(!plan.contains(&PROVIDER_NEW.to_string()), "{plan:?}");
+}
+
+/// The hold also runs with `--backtrack=0`: the scan that files the pin
+/// refusals does not depend on the backtrack budget.
+#[test]
+fn p839_backtrack_zero_holds_the_provider() {
+    let world = ["dev-libs/p569prov"];
+    let root = root_with_virt(&world);
+    let mut req = world_request(&root, &world);
+    req.backtrack_max = 0;
+    let result = resolve(&req);
+    assert!(
+        !merged(&result).contains(&PROVIDER_NEW.to_string()),
+        "{:?}",
+        merged(&result)
+    );
+    assert!(
+        result
+            .skipped_updates
+            .iter()
+            .all(|r| r.consumer_cpv.starts_with("dev-libs/p573virt-1"))
+    );
+    // A package that needs the move cannot take its older version without a
+    // search, so the plan is the slot-conflict report, never a quiet upgrade.
+    let world = ["dev-libs/p569pull"];
+    let root = root_with_virt(&world);
+    let mut req = world_request(&root, &world);
+    req.backtrack_max = 0;
+    assert!(!resolve(&req).slot_conflicts.is_empty());
+}
+
 /// The same `-uD @world` request on `--solver=pubgrub`.
 fn pubgrub_request(root: &Path, world: &[&str]) -> ResolveRequest {
     let mut req = world_request(root, world);

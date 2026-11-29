@@ -1,0 +1,28 @@
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running unittests src/lib.rs (target/release/deps/portage_repo-85806134b82c2f23)
+
+running 2 tests
+test tests::tests_p826::p839_backtrack_zero_holds_the_provider ... FAILED
+test tests::tests_p826::p842_a_plain_update_holds_the_provider_a_plan_package_needs ... FAILED
+
+failures:
+
+---- tests::tests_p826::p839_backtrack_zero_holds_the_provider stdout ----
+
+thread 'tests::tests_p826::p839_backtrack_zero_holds_the_provider' (216924) panicked at crates/portage-repo/src/tests/tests_p826.rs:240:5:
+["dev-libs/p569prov-5.44"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- tests::tests_p826::p842_a_plain_update_holds_the_provider_a_plan_package_needs stdout ----
+
+thread 'tests::tests_p826::p842_a_plain_update_holds_the_provider_a_plan_package_needs' (216925) panicked at crates/portage-repo/src/tests/tests_p826.rs:224:5:
+["dev-libs/p569core-1.0", "dev-libs/p569prov-5.44", "dev-libs/p569pull-2", "dev-libs/p569virt-1", "dev-libs/p698rebuild-1"]
+
+
+failures:
+    tests::tests_p826::p839_backtrack_zero_holds_the_provider
+    tests::tests_p826::p842_a_plain_update_holds_the_provider_a_plan_package_needs
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 1545 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p portage-repo --lib`
