@@ -1,0 +1,15 @@
+test tests::a_package_with_no_version_that_accepts_the_hold_is_refused ... FAILED
+test tests::a_package_that_needs_the_new_provider_moves_to_the_older_version ... FAILED
+thread 'tests::a_package_with_no_version_that_accepts_the_hold_is_refused' (1935121) panicked at crates/portage-world/src/lib.rs:1926:9:
+assertion `left == right` failed
+  left: []
+ right: [HoldRefusal { dropped: "dev-libs/w827need", consumer: "dev-libs/w827user-1", provider: "dev-libs/w827prov" }]
+thread 'tests::a_package_that_needs_the_new_provider_moves_to_the_older_version' (1935120) panicked at crates/portage-world/src/lib.rs:1902:9:
+assertion `left == right` failed: []
+  left: 0
+ right: 1
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.14s
+test tests::tests_p826::p837_a_held_result_names_the_consumer_that_holds_the_provider ... FAILED
+  left: []
+ right: [("dev-libs/p573virt-1", "dev-libs/p569prov")]
+pmtest before the hint code: FAILED test_837_a_held_provider_says_the_one_thing_the_user_can_do[default], [pubgrub], test_837_the_fast_plan_hold_line_is_followed_by_the_action (3 failed, 2 passed)

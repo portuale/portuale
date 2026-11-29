@@ -952,6 +952,7 @@ fn graph_result_from_order(
         skipped_missing_dep_full: Vec::new(),
         held_back_use: Vec::new(),
         held_back_no_route: Vec::new(),
+        pin_holds: Vec::new(),
         stale_pin_refusals,
         orphan_blockers,
         changed_deps_report: Vec::new(),

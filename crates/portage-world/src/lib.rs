@@ -122,6 +122,9 @@ pub(crate) struct Memos<'a> {
     /// `cat/pkg:slot` of installed packages a plan builds again: they follow
     /// every dependency, as a built package does.
     rebuilds: BTreeSet<String>,
+    /// `cat/pkg-ver` the walk may not pick: a package moved to an older
+    /// version so a held provider can stay ([`analyse`]).
+    banned: BTreeSet<String>,
     /// Follow `DEPEND`/`BDEPEND`/`IDEPEND` of an installed, unchanged
     /// package too (`--with-bdeps`); Portage does not by default.
     with_bdeps: bool,
@@ -166,6 +169,7 @@ impl<'a> Memos<'a> {
             installed_slots,
             installed_versions,
             rebuilds,
+            banned: BTreeSet::new(),
             newest_slot,
             with_bdeps,
             visible: Memo::new(),
@@ -174,6 +178,12 @@ impl<'a> Memos<'a> {
             branch_preference: Memo::new(),
             deps: Memo::new(),
         }
+    }
+
+    /// The same memos, refusing the versions in `banned`.
+    fn with_banned(mut self, banned: BTreeSet<String>) -> Self {
+        self.banned = banned;
+        self
     }
 
     pub(crate) fn visible(
@@ -185,7 +195,10 @@ impl<'a> Memos<'a> {
     ) -> bool {
         self.visible
             .get_or_compute(c.match_str(category, package), || {
-                portage_repo::is_visible(c, category, package, config)
+                !self
+                    .banned
+                    .contains(&format!("{category}/{package}-{}", c.version))
+                    && portage_repo::is_visible(c, category, package, config)
             })
     }
 
@@ -541,6 +554,9 @@ pub struct World {
     pub holds: Vec<Hold>,
     /// The holds the last judgement could take ([`analyse`] tries each).
     pub(crate) holdable: Vec<Hold>,
+    /// The holds no plan can keep: a package the plan must install has no
+    /// version that accepts the held provider ([`HoldRefusal`]).
+    pub hold_refusals: Vec<HoldRefusal>,
     /// `cat/pkg:slot` -> the enabled USE flags of the version a plan would
     /// install there, for each reached slot with a change.
     pub planned_use: BTreeMap<String, BTreeSet<String>>,
@@ -628,6 +644,17 @@ impl World {
     }
 }
 
+/// A held provider that a package the plan must install cannot live with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoldRefusal {
+    /// `cat/pkg` that has no version accepting the held provider.
+    pub dropped: String,
+    /// `cat/pkg-ver` of the installed consumer that holds the provider.
+    pub consumer: String,
+    /// `cat/pkg` of the held provider.
+    pub provider: String,
+}
+
 /// A slot held below its newest version by a rebuilt consumer
 /// ([`World::held_by_rebuilds`]).
 #[derive(Debug, PartialEq, Eq)]
@@ -660,32 +687,116 @@ pub fn analyse(opts: &Options) -> Result<World, String> {
     let repos = portage_repo::find_repos_quiet(&opts.config_root).map_err(|e| e.to_string())?;
     let config = load_config(&opts.config_root, &opts.root, &repos)?;
     let ctx = (&repos[..], &config);
-    let mut holds: Vec<Hold> = Vec::new();
-    let mut dropped: BTreeSet<String> = BTreeSet::new();
-    let mut world = analyse_with(opts, ctx, &holds)?;
+    let mut pins = Pins::default();
+    let mut refusals: Vec<HoldRefusal> = Vec::new();
+    let mut world = analyse_with(opts, ctx, &pins)?;
     // A consumer no version of which can follow the upgrade keeps the provider
-    // where it is, unless something the plan installs needs the new version.
+    // where it is. A package the plan installs that needs the new provider
+    // moves to an older version, or the plan is refused.
     while let Some(next) = world
         .holdable
         .iter()
-        .find(|h| !dropped.contains(&h.consumer) && !holds.iter().any(|k| k.consumer == h.consumer))
+        .find(|h| !pins.holds.iter().any(|k| k.consumer == h.consumer))
         .cloned()
     {
-        let mut trial = holds.clone();
-        trial.push(next.clone());
-        let again = analyse_with(opts, ctx, &trial)?;
-        let impossible = again
-            .slots
-            .iter()
-            .any(|s| s.invalid && next.providers.contains(&split_cp(&s.cp)));
-        if impossible {
-            dropped.insert(next.consumer);
-        } else {
-            (holds, world) = (trial, again);
+        pins.holds.push(next.clone());
+        world = analyse_with(opts, ctx, &pins)?;
+        while let Some(conflict) = hold_conflict(&world, &next, &pins) {
+            let refusal = |dropped: String| HoldRefusal {
+                dropped,
+                consumer: next.consumer.clone(),
+                provider: conflict.provider.clone(),
+            };
+            if conflict.movers.is_empty() {
+                refusals.push(refusal(conflict.asked.join(", ")));
+                break;
+            }
+            pins.banned.extend(conflict.movers.iter().cloned());
+            world = analyse_with(opts, ctx, &pins)?;
+            let gone = conflict.movers.iter().find(|m| !has_version(&world, m));
+            if let Some(gone) = gone {
+                let cp = portage_repo::split_cpv(gone).map(|(c, p, _)| format!("{c}/{p}"));
+                refusals.push(refusal(cp.unwrap_or_else(|| gone.clone())));
+                break;
+            }
+        }
+        if !refusals.is_empty() {
+            break;
         }
     }
-    world.holds = holds;
+    world.holds = pins.holds;
+    world.hold_refusals = refusals;
     Ok(world)
+}
+
+/// What the walk is told besides `@world`: the held consumers and the
+/// versions it may not pick.
+#[derive(Default)]
+struct Pins {
+    holds: Vec<Hold>,
+    banned: BTreeSet<String>,
+}
+
+/// A held provider that ends `invalid`: the atoms its installed version does
+/// not meet, and who asked for them.
+struct HoldConflict {
+    /// `cat/pkg` of the provider.
+    provider: String,
+    /// The atoms the held version does not meet.
+    asked: Vec<String>,
+    /// `cat/pkg-ver` of the packages the plan installs that asked for them
+    /// and can still move to an older version.
+    movers: BTreeSet<String>,
+}
+
+/// The conflict `hold` leaves in `world`, if a provider it names ends
+/// `invalid`.
+fn hold_conflict(world: &World, hold: &Hold, pins: &Pins) -> Option<HoldConflict> {
+    let slot = world
+        .slots
+        .iter()
+        .find(|s| s.invalid && hold.providers.contains(&split_cp(&s.cp)))?;
+    let have = slot.installed.as_deref().unwrap_or_default();
+    let held = format!("{}-{have}:{}", slot.cp, slot.slot);
+    let mut asked = Vec::new();
+    let mut movers = BTreeSet::new();
+    for (atom, by) in &slot.atoms {
+        let base = portage_dep::without_use(atom);
+        let base = base.split("::").next().unwrap_or(base);
+        if portage_dep::match_from_list(base, &[held.as_str()]).is_some_and(|m| !m.is_empty()) {
+            continue;
+        }
+        asked.push(atom.clone());
+        movers.extend(
+            by.iter()
+                .filter(|b| b.as_str() != "@world" && !b.contains(':'))
+                .filter(|b| !pins.holds.iter().any(|h| &h.consumer == *b))
+                .filter(|b| !pins.banned.contains(*b))
+                .cloned(),
+        );
+        // A world atom that names the new provider cannot be moved.
+        if by.iter().any(|b| b == "@world") {
+            movers.clear();
+            break;
+        }
+    }
+    Some(HoldConflict {
+        provider: slot.cp.clone(),
+        asked,
+        movers,
+    })
+}
+
+/// Whether `world` still installs some version of the package of `cpv`.
+fn has_version(world: &World, cpv: &str) -> bool {
+    let Some((category, package, _)) = portage_repo::split_cpv(cpv) else {
+        return false;
+    };
+    let cp = format!("{category}/{package}");
+    world
+        .slots
+        .iter()
+        .any(|s| s.cp == cp && s.chosen().is_some())
 }
 
 /// `(category, package)` of a `cat/pkg`.
@@ -698,7 +809,7 @@ fn split_cp(cp: &str) -> (String, String) {
 fn analyse_with(
     opts: &Options,
     ctx: (&[RepoConfig], &Config),
-    holds: &[Hold],
+    pins: &Pins,
 ) -> Result<World, String> {
     // A package that must be built again follows more dependencies, which
     // can need more rebuilds: walk again until the set stops growing.
@@ -707,13 +818,13 @@ fn analyse_with(
     // seeded with rebuilds, so their `reached` is wider.
     let mut walked: Option<BTreeSet<String>> = None;
     loop {
-        let mut world = walk(opts, ctx, &rebuilds, holds)?;
+        let mut world = walk(opts, ctx, &rebuilds, pins)?;
         world.walked = walked.get_or_insert_with(|| world.reached.clone()).clone();
         if !opts.rebuilds {
             world.bootstrap = bootstrap::select(&world, ctx.1);
             return Ok(world);
         }
-        let mut stale = judge(opts, ctx, &world, &rebuilds);
+        let mut stale = judge(opts, ctx, &world, &rebuilds, pins);
         if !stale.rebuild.is_subset(&rebuilds) {
             rebuilds.extend(stale.rebuild);
             continue;
@@ -724,9 +835,9 @@ fn analyse_with(
         for node in moot.into_iter().filter(|_| !opts.emptytree) {
             let mut trial = rebuilds.clone();
             trial.remove(&node);
-            let mut again = walk(opts, ctx, &trial, holds)?;
+            let mut again = walk(opts, ctx, &trial, pins)?;
             again.walked.clone_from(&world.walked);
-            let judged = judge(opts, ctx, &again, &trial);
+            let judged = judge(opts, ctx, &again, &trial, pins);
             if judged.rebuild.is_subset(&trial) {
                 (rebuilds, world, stale) = (trial, again, judged);
             }
@@ -745,6 +856,7 @@ fn judge(
     (repos, config): (&[RepoConfig], &Config),
     world: &World,
     rebuilds: &BTreeSet<String>,
+    pins: &Pins,
 ) -> rebuild::StaleBindings {
     let mut stale = if opts.emptytree {
         rebuild::StaleBindings {
@@ -759,7 +871,8 @@ fn judge(
             opts.with_bdeps,
             rebuilds.clone(),
             opts.rebuilds,
-        );
+        )
+        .with_banned(pins.banned.clone());
         rebuild::slot_operator(world, (&opts.root, &opts.config_root), &memos, config)
     };
     if opts.newuse {
@@ -775,7 +888,7 @@ fn walk(
     opts: &Options,
     (repos, config): (&[RepoConfig], &Config),
     rebuilds: &BTreeSet<String>,
-    holds: &[Hold],
+    pins: &Pins,
 ) -> Result<World, String> {
     let memo = Memos::new(
         repos,
@@ -783,7 +896,8 @@ fn walk(
         opts.with_bdeps,
         rebuilds.clone(),
         opts.rebuilds,
-    );
+    )
+    .with_banned(pins.banned.clone());
     let seeds = world_atoms(opts, repos, config)?;
 
     // atom -> who asked for it.
@@ -809,7 +923,7 @@ fn walk(
         }
     }
     // A held consumer stays as it is: its recorded pins ask for the provider.
-    for hold in holds {
+    for hold in &pins.holds {
         for atom in &hold.atoms {
             requesters
                 .entry(atom.clone())
@@ -918,6 +1032,7 @@ fn walk(
         refused: Vec::new(),
         holds: Vec::new(),
         holdable: Vec::new(),
+        hold_refusals: Vec::new(),
         planned_use,
         bootstrap: None,
         unreadable,
@@ -1863,10 +1978,42 @@ mod tests {
         assert_eq!(prov.and_then(|s| s.change()), None);
     }
 
-    /// Charter property 1: a provider that a package the plan installs needs
-    /// at the new version is not held; the consumer is named as refused.
+    /// Charter property 1 and the owner rule of 2026-11-28 (the end state of a
+    /// plan is consistent): a package the plan installs that needs the new
+    /// provider moves to the older version that accepts the held one.
     #[test]
-    fn a_provider_the_plan_itself_requires_is_not_held() {
+    fn a_package_that_needs_the_new_provider_moves_to_the_older_version() {
+        let world = pinned_outside_world(
+            &["dev-libs/w827prov", "dev-libs/w827need"],
+            "=dev-libs/w827prov-1*",
+            &[
+                (
+                    "dev-libs/w827need-1",
+                    "0",
+                    &[("RDEPEND", "=dev-libs/w827prov-1*")],
+                ),
+                (
+                    "dev-libs/w827need-2",
+                    "0",
+                    &[("RDEPEND", ">=dev-libs/w827prov-2")],
+                ),
+            ],
+        );
+        assert_eq!(world.holds.len(), 1, "{:?}", world.holds);
+        assert!(world.hold_refusals.is_empty(), "{:?}", world.hold_refusals);
+        assert!(world.refused.is_empty(), "{:?}", world.refused);
+        let chosen = |cp: &str| {
+            let slot = world.slots.iter().find(|s| s.cp == cp);
+            slot.and_then(|s| s.chosen()).map(|c| c.version.clone())
+        };
+        assert_eq!(chosen("dev-libs/w827prov").as_deref(), Some("1"));
+        assert_eq!(chosen("dev-libs/w827need").as_deref(), Some("1"));
+    }
+
+    /// The same, when no version of the package accepts the held provider:
+    /// the plan refuses and names the package, the consumer and the provider.
+    #[test]
+    fn a_package_with_no_version_that_accepts_the_hold_is_refused() {
         let world = pinned_outside_world(
             &["dev-libs/w827prov", "dev-libs/w827need"],
             "=dev-libs/w827prov-1*",
@@ -1876,14 +2023,13 @@ mod tests {
                 &[("RDEPEND", ">=dev-libs/w827prov-2")],
             )],
         );
-        assert!(world.holds.is_empty(), "{:?}", world.holds);
-        assert!(world.held_by_rebuilds().is_empty());
-        assert_eq!(world.refused.len(), 1, "{:?}", world.refused);
-        assert_eq!(world.refused[0].consumer, "dev-libs/w827user");
-        let prov = world.slots.iter().find(|s| s.cp == "dev-libs/w827prov");
         assert_eq!(
-            prov.and_then(|s| s.chosen()).map(|c| c.version.as_str()),
-            Some("2")
+            world.hold_refusals,
+            [HoldRefusal {
+                dropped: "dev-libs/w827need".into(),
+                consumer: "dev-libs/w827user-1".into(),
+                provider: "dev-libs/w827prov".into(),
+            }]
         );
     }
 

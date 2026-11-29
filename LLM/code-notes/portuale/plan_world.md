@@ -141,3 +141,7 @@
 
 ## fn held_line (#777, #827)
 - One line per slot kept below its newest version by a consumer outside the walk. A consumer the plan rebuilds reads "which the plan rebuilds" (#777, root `a10`); one it keeps as installed reads "which the plan keeps" (#827, root `a10pin`: a recorded pin and no route, so no rebuild row and no stale-binding line). Both clauses can join with `; `.
+
+## fn run (#841, #837)
+- A `World::hold_refusals` entry (a package the plan must install has no version that lives with a held provider) prints `portage_repo::hold_message` on stderr and exits 1 before any row, like the default solver's refusal; the message already ends with the unmerge action.
+- `unmerge_line` (#837): after `held_line`, one line `plan-world: to let dev-libs/p569prov:0 move: emerge --unmerge dev-libs/p573virt` for the consumers the plan keeps (`HeldByRebuild::kept`); none when the plan rebuilds every holder (root `a10`), because unmerging is not the way out there. Text only; `--json` is unchanged.

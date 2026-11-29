@@ -281,6 +281,10 @@ pub struct GraphResult {
     /// Updates withheld because an installed holder has no route to follow them
     /// (see [`HeldBackNoRoute`]); a note the renderer prints, rc untouched.
     pub held_back_no_route: Vec<HeldBackNoRoute>,
+    /// `(consumer cat/pkg-ver, provider cat/pkg)` for each provider the plan
+    /// keeps where it is for an installed consumer that cannot follow; the
+    /// skip block adds the one action the user has (unmerge the consumer).
+    pub pin_holds: Vec<(String, String)>,
     /// Stale slot-operator bindings the plan leaves unrepaired (see
     /// [`StalePinRefusal`]); a note the renderer prints, rc untouched.
     pub stale_pin_refusals: Vec<StalePinRefusal>,

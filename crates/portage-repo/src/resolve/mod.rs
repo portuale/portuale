@@ -66,7 +66,7 @@ pub(crate) use driver::*;
 pub(crate) use enqueue::*;
 pub use entry::*;
 pub(crate) use feedback::*;
-pub use feedback::{HolderFollowArgs, holder_follows, provider_atoms_accept};
+pub use feedback::{HolderFollowArgs, hold_message, holder_follows, provider_atoms_accept};
 pub use graph_lookup::*;
 pub(crate) use greedy_slots::*;
 pub(crate) use held_back_use::*;

@@ -1,0 +1,3 @@
+plan-world: 9 to install (9 builds including 0 bootstrap), order depend
+not checked: blockers, REQUIRED_USE, slot conflicts, USE rebuilds; run 'mrg -puDN @world' for the full plan
+plan-world: 1 stale slot-operator binding(s) not rebuilt: dev-libs/p573virt (=dev-libs/p569prov-5.42* not satisfied by dev-libs/p569prov-5.44)

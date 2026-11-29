@@ -19,6 +19,8 @@ pub(crate) fn backtracking_resolve(req: &ResolveRequest) -> Result<GraphResult, 
         if let Some(message) = hold_refusal(req, &result, &held, &hold) {
             return Err(Error::Detail(message));
         }
+        let mut held = held;
+        held.pin_holds = hold.pins;
         return Ok(held);
     }
     Ok(result)

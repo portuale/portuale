@@ -1,0 +1,4 @@
+pull rc=1
+a10pin rc=0
+mixpull rc=1
+a826only rc=1

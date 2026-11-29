@@ -1,0 +1,26 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 6/20).
+
+[ebuild  N     ] dev-libs/newpkg-1.0 to /var/tmp/841/roots/mixpull
+[ebuild     U  ] dev-libs/upgradepkg-2.0 [1.0] to /var/tmp/841/roots/mixpull
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0 to /var/tmp/841/roots/mixpull
+[ebuild  N     ] dev-libs/withdeps-1.0 to /var/tmp/841/roots/mixpull
+[ebuild  N     ] dev-libs/p569pull-1 to /var/tmp/841/roots/mixpull
+WARNING: One or more updates/rebuilds have been skipped due to a dependency conflict:
+
+dev-libs/p569prov:0 for /var/tmp/841/roots/mixpull/
+
+  (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/841/roots/mixpull') USE="" ELIBC="glibc" conflicts with
+    dev-libs/p569prov:0/5.42= required by (dev-libs/p698reinst-1:0/0::testrepo, installed in '/var/tmp/841/roots/mixpull') USE=""
+                     ^^^^^^^^
+    dev-libs/p569prov:0/5.42= required by (dev-libs/p569virt-1:0/0::testrepo, installed in '/var/tmp/841/roots/mixpull') USE=""
+                     ^^^^^^^^
+
+
+!!! The following update(s) have been skipped due to unsatisfied dependencies
+!!! triggered by backtracking:
+
+dev-libs/p569pull:0 for /var/tmp/841/roots/mixpull/

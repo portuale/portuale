@@ -47,6 +47,17 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // A package the plan must install has no version that lives with a held
+    // provider: refuse, as the resolver does, and print no rows.
+    if !world.hold_refusals.is_empty() {
+        for r in &world.hold_refusals {
+            eprintln!(
+                "{}",
+                portage_repo::hold_message(&r.dropped, &r.consumer, &r.provider)
+            );
+        }
+        return ExitCode::from(1);
+    }
     let ranks;
     let order = match sort {
         "depend" => Order::Depend,
@@ -111,6 +122,9 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
     }
     for held in world.held_by_rebuilds() {
         eprintln!("{}", held_line(&held));
+        if let Some(line) = unmerge_line(&held) {
+            eprintln!("{line}");
+        }
     }
     ExitCode::SUCCESS
 }
@@ -362,6 +376,24 @@ fn held_line(held: &portage_world::HeldByRebuild) -> String {
         held.atoms.join(", "),
         by.join("; ")
     )
+}
+
+/// The line naming the one action that lets a held provider move: unmerge the
+/// consumers the plan keeps. `None` when the plan rebuilds every holder.
+fn unmerge_line(held: &portage_world::HeldByRebuild) -> Option<String> {
+    let names: Vec<String> = held
+        .kept
+        .iter()
+        .filter_map(|c| portage_repo::split_cpv(c))
+        .map(|(cat, pkg, _)| format!("{cat}/{pkg}"))
+        .collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "plan-world: to let {} move: emerge --unmerge {}",
+            held.slot,
+            names.join(" ")
+        )
+    })
 }
 
 /// `[ebuild  N     ] cat/pkg-ver:slot`, with the installed version of an

@@ -1,0 +1,3 @@
+!!! Cannot install dev-libs/p826only without leaving dev-libs/p573virt-1 unsatisfied: it needs the installed
+!!! dev-libs/p569prov and no visible version of dev-libs/p826only works with it.
+!!! Unmerge dev-libs/p573virt-1 to allow the move, or drop dev-libs/p826only from the request.

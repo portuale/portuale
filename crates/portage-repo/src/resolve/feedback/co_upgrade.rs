@@ -308,7 +308,7 @@ pub(crate) struct PinHold {
     pub(crate) request: ResolveRequest,
     pub(crate) providers: Vec<(String, String)>,
     /// `(consumer cpv, provider cp)` per held pin, for the refusal message.
-    pins: Vec<(String, String)>,
+    pub(crate) pins: Vec<(String, String)>,
 }
 
 /// The request that keeps a provider where it is for an installed consumer
@@ -387,7 +387,7 @@ pub(crate) fn pin_hold_request(
 
 /// The refusal text for a package no version of which can be installed
 /// while `consumer` keeps `provider`; names both and the one action.
-pub(crate) fn hold_message(dropped: &str, consumer: &str, provider: &str) -> String {
+pub fn hold_message(dropped: &str, consumer: &str, provider: &str) -> String {
     format!(
         "!!! Cannot install {dropped} without leaving {consumer} unsatisfied: it needs the installed\n\
          !!! {provider} and no visible version of {dropped} works with it.\n\

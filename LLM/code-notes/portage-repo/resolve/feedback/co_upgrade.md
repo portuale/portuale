@@ -59,3 +59,9 @@ Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a 
 
 ## fn hold_message (#840)
 - The refusal text of `hold_refusal`, split out so `--solver=pubgrub` (`hold_failure` in `solver_bridge.rs`) prints the same words for the same situation: consumer and provider named, one action (unmerge the consumer), dropped package or request listed.
+
+## fn hold_message (#841)
+- Now `pub` and re-exported from `portage_repo`: `mrg --plan-world` (`portage-world` hold refusal) prints the same text, so the three paths (default solver, pubgrub, fast plan) share one wording.
+
+## fn pin_holds (#837)
+- `GraphResult::pin_holds` is `(consumer cpv, provider cat/pkg)` per held pin, copied from `PinHold::pins` in `backtracking_resolve` when the held walk replaces the first one. `show_skipped_updates` reads it to add `To let it move: emerge --unmerge <consumer cat/pkg>` to the provider's group in the skip WARNING; a provider the skip block shows for any other reason has no entry, so every other output is unchanged (probe `LLM/evidence/02.826/probe.sh` over every root, `LLM/evidence/02.841/`). Pubgrub fills no `pin_holds`: its NOTE (`held_back_no_route`) carries the same hint line.

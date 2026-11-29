@@ -1,0 +1,5 @@
+02.841 (#841 fast plan holds the provider, #837 one hint line). Roots from LLM/evidence/02.826/mkroots.sh + 02.840/mkroots2.sh (a826only, a826mix).
+before/ : binary at 63a764b5 (pull/a10pin/mixpull/a826only, fast + df + pg + health). before/pull.health.txt: p573virt-1 unmet on the fast plan.
+after/   : the same with this change. pull/mixpull: N p569pull-1, no p569prov row, rc 0, health clean. a826only: rc 1, hold_message, no rows.
+before/probes-all.txt vs after/probes-all.txt: probe.sh over every root; changed hashes only on held roots (a10 a10pin a809 a826mix a826only mix mixpull pull upgw): hint line added (df/pg), fast-plan rows moved (pull, mixpull, a826only, a826mix, mix).
+red-rust.txt: the two portage-world tests before the change. Red for pmtest tests = before/*.fast-txt.out (U p569prov-5.44 + unmet p573virt-1); no stash was allowed.

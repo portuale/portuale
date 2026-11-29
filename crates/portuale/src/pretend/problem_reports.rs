@@ -226,6 +226,12 @@ pub(crate) fn show_held_back_use(quiet: bool, debug: bool, result: &GraphResult,
     }
 }
 
+/// The one action that lets a held provider move: unmerge the packages
+/// that cannot follow it.
+fn unmerge_hint(packages: &[&str]) -> String {
+    format!("emerge --unmerge {}", packages.join(" "))
+}
+
 /// Updates left alone because installed packages cannot follow them: the
 /// holders with no visible version that accepts the new provider. A note; the
 /// exit code stays 0, and `--quiet` hides it like the USE note above.
@@ -255,6 +261,9 @@ pub(crate) fn show_held_back_no_route(quiet: bool, debug: bool, result: &GraphRe
                 h.category, h.package, h.skipped_version
             );
         }
+        let mut holders: Vec<&str> = h.holders.iter().map(|(n, _, _)| n.as_str()).collect();
+        holders.dedup();
+        println!("  To let it move: {}", unmerge_hint(&holders));
     }
 }
 
@@ -467,6 +476,19 @@ pub(crate) fn show_skipped_updates(
                         &header.skipped_use,
                     )
                 );
+            }
+            let provider = format!("{}/{}", header.category, header.package);
+            let holders: Vec<String> = result
+                .pin_holds
+                .iter()
+                .filter(|(_, p)| *p == provider)
+                .filter_map(|(consumer, _)| portage_repo::split_cpv(consumer))
+                .map(|(c, p, _)| format!("{c}/{p}"))
+                .collect();
+            if !holders.is_empty() {
+                let holders: Vec<&str> = holders.iter().map(String::as_str).collect();
+                println!();
+                println!("  To let it move: {}", unmerge_hint(&holders));
             }
         }
         println!();

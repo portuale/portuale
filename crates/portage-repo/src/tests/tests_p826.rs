@@ -87,6 +87,24 @@ fn p826_default_solver_holds_the_provider_for_an_out_of_walk_recorded_pin() {
     );
 }
 
+/// The held result names the consumer and the provider, so the skip block can
+/// say what the user can do (unmerge the consumer); an unheld plan names none.
+#[test]
+fn p837_a_held_result_names_the_consumer_that_holds_the_provider() {
+    let world = ["dev-libs/p569prov"];
+    let root = root_with_virt(&world);
+    let result = resolve(&world_request(&root, &world));
+    assert_eq!(
+        result.pin_holds,
+        [(
+            "dev-libs/p573virt-1".to_string(),
+            "dev-libs/p569prov".to_string()
+        )]
+    );
+    let free = p698_root_without_virt(&world);
+    assert!(resolve(&world_request(&free, &world)).pin_holds.is_empty());
+}
+
 /// Owner rule (end state consistent): the world package whose newest version
 /// needs the new provider moves to the older version that accepts 5.42, the
 /// provider stays, and nothing is left unmet.
