@@ -439,3 +439,219 @@ fn the_new_applets_agree_on_every_backend() {
     let (rc, _, err) = sestante(&["qwhich", "--vdb", &s, "-I", "sed"]);
     assert_eq!(rc, 2, "{err}");
 }
+
+/// `with_files` plus dependency strings, ebuilds and true digests.
+fn with_deps(name: &str) -> PathBuf {
+    let root = with_files(name);
+    let (cat, pf) = ("sys-apps", "sed-4.10-r1");
+    extra(
+        &root,
+        cat,
+        pf,
+        "RDEPEND",
+        "virtual/libintl nls? ( sys-apps/attr ) || ( sys-libs/glibc sys-libs/musl )\n",
+    );
+    extra(
+        &root,
+        cat,
+        pf,
+        "DEPEND",
+        "sys-apps/attr >=sys-libs/glibc-2.43\n",
+    );
+    extra(
+        &root,
+        cat,
+        pf,
+        "sed-4.10-r1.ebuild",
+        "# header\nEAPI=8\ninherit flag-o-matic\n  # indented comment inherit\nDESCRIPTION=\"inherit\"\n",
+    );
+    extra(
+        &root,
+        "app-text",
+        "flpsed-0.7.3",
+        "RDEPEND",
+        "sys-apps/sed\n",
+    );
+    extra(
+        &root,
+        cat,
+        pf,
+        "CONTENTS",
+        "dir /bin\nobj /bin/sed 781e5e245d69b566979b86e28d23f2c7 1\nsym /bin/gsed -> sed 1\n",
+    );
+    root
+}
+
+#[test]
+fn qdepends_shows_forward_and_reverse_dependencies() {
+    let root = with_deps("qdepends");
+    let (rc, out, _) = on(&root, &["qdepends", "sys-apps/sed"]);
+    assert_eq!(rc, 0);
+    assert_eq!(
+        out,
+        "sys-apps/sed-4.10-r1: sys-apps/attr >=sys-libs/glibc-2.43 virtual/libintl sys-libs/glibc sys-libs/musl\n"
+    );
+    assert_eq!(
+        on(&root, &["qdepends", "-d", "-F", "%[CATEGORY]%[PN]", "sed"]).1,
+        "sys-apps/sed: sys-apps/attr >=sys-libs/glibc-2.43\n"
+    );
+    assert_eq!(
+        on(&root, &["qdepends", "-Qrqq", "sed"]).1,
+        "app-text/flpsed-0.7.3\n"
+    );
+    assert_eq!(
+        on(&root, &["qdepends", "-Qrq", "sed"]).1,
+        "app-text/flpsed-0.7.3: sys-apps/sed\n"
+    );
+    assert_eq!(on(&root, &["qdepends", "-Q", "attr"]).1.lines().count(), 1);
+    let (rc, out, err) = on(&root, &["qdepends", "nosuch/pkg"]);
+    assert_eq!((rc, out.as_str()), (1, ""));
+    assert!(err.contains("no matches"), "{err}");
+    let (_, v, _) = on(&root, &["qdepends", "-r", "-v", "sed"]);
+    assert_eq!(
+        v,
+        "sys-apps/sed-4.10-r1:\nRDEPEND=\"\n    virtual/libintl\n    nls? (\n        sys-apps/attr\n    )\n    || (\n        sys-libs/glibc\n        sys-libs/musl\n    )\n\"\n"
+    );
+    assert_eq!(
+        on(&root, &["qdepends", "-S", "a/b || ( c/d )"]).1,
+        "DEPEND=\"\n    a/b\n    || (\n        c/d\n    )\n\"\n"
+    );
+    assert_eq!(on(&root, &["qdepends", "-S", "a/b )"]).0, 1);
+    assert_eq!(on(&root, &["qdepends", "-t", "sed"]).0, 2);
+    let (_, j, _) = on(&root, &["qdepends", "--json", "-r", "flpsed"]);
+    assert_eq!(
+        j,
+        "{\"cpv\":\"app-text/flpsed-0.7.3\",\"deps\":{\"RDEPEND\":[\"sys-apps/sed\"]}}\n"
+    );
+}
+
+#[test]
+fn qgrep_searches_the_installed_ebuilds() {
+    let root = with_deps("qgrep");
+    let p = "sys-apps/sed/sed-4.10-r1.ebuild";
+    assert_eq!(
+        on(&root, &["qgrep", "-J", "inherit"]).1,
+        format!(
+            "{p}:inherit flag-o-matic\n{p}:  # indented comment inherit\n{p}:DESCRIPTION=\"inherit\"\n"
+        )
+    );
+    assert_eq!(
+        on(&root, &["qgrep", "-J", "-s", "-vv", "inherit", "sed"]).1,
+        format!("{p}:3:inherit flag-o-matic\n{p}:5:DESCRIPTION=\"inherit\"\n")
+    );
+    assert_eq!(
+        on(&root, &["qgrep", "-J", "-S", "DESC", "-c", "inherit"]).1,
+        format!("{p}:2\n")
+    );
+    assert_eq!(
+        on(&root, &["qgrep", "-J", "-N", "-l", "-x", "^EAPI=[0-9]$"]).1,
+        "sys-apps/sed-4.10-r1\n"
+    );
+    assert_eq!(on(&root, &["qgrep", "-J", "-L", "EAPI"]).1, "");
+    assert_eq!(
+        on(&root, &["qgrep", "-J", "-i", "-q", "EAPI=8"]).1,
+        "EAPI=8\n"
+    );
+    assert_eq!(
+        on(&root, &["qgrep", "-J", "-A1", "-q", "-x", "^EAPI"]).1,
+        "EAPI=8\ninherit flag-o-matic\n"
+    );
+    assert_eq!(on(&root, &["qgrep", "-J", "zzz"]).0, 1);
+    assert_eq!(on(&root, &["qgrep", "-J", "-A", "300", "x"]).0, 2);
+    assert_eq!(on(&root, &["qgrep", "x"]).0, 2);
+    assert_eq!(on(&root, &["qgrep", "-J", "-E", "x"]).0, 2);
+}
+
+#[test]
+fn qcheck_reports_missing_changed_and_good_files() {
+    let root = with_deps("qcheck");
+    let sed = root.join("bin/sed");
+    let (rc, out, _) = on(&root, &["qcheck", "-T", "sys-apps/sed"]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (
+            0,
+            "Checking sys-apps/sed ...\n  * 3 out of 3 files are good\n"
+        )
+    );
+    // Mtime 1 is not what the file has.
+    let (rc, out, _) = on(&root, &["qcheck", "sys-apps/sed"]);
+    assert_eq!(rc, 1);
+    assert!(
+        out.contains(" MTIME: /bin/sed\n") && out.contains("1 out of 3"),
+        "{out}"
+    );
+    fs::write(&sed, "changed").unwrap();
+    let (rc, out, _) = on(&root, &["qcheck", "-T", "-v", "sys-apps/sed"]);
+    assert_eq!(rc, 1);
+    assert!(
+        out.contains("MD5-DIGEST: /bin/sed (recorded '781e5e245d69b566979b86e28d23f2c7' != actual"),
+        "{out}"
+    );
+    assert_eq!(on(&root, &["qcheck", "-T", "-H", "sys-apps/sed"]).0, 0);
+    fs::remove_file(root.join("bin/gsed")).unwrap();
+    let (_, out, _) = on(&root, &["qcheck", "-T", "-H", "sys-apps/sed"]);
+    assert!(out.contains(" AFK: /bin/gsed\n"), "{out}");
+    assert_eq!(
+        on(&root, &["qcheck", "-T", "-H", "-A", "sys-apps/sed"]).0,
+        0
+    );
+    assert_eq!(
+        on(&root, &["qcheck", "-T", "-B", "sys-apps/sed"]).1,
+        "sys-apps/sed\n"
+    );
+    let (_, out, _) = on(
+        &root,
+        &["qcheck", "-T", "-H", "-s", "^/bin/g", "-vv", "sys-apps/sed"],
+    );
+    assert!(
+        out.contains(" SKIP /bin/gsed: matches regex\n") && out.contains("(1 file was ignored)"),
+        "{out}"
+    );
+    assert_eq!(on(&root, &["qcheck", "nosuch"]).0, 0);
+    assert_eq!(on(&root, &["qcheck", "-u", "sed"]).0, 2);
+    let (_, j, _) = on(&root, &["qcheck", "--json", "-T", "-H", "-A", "sed"]);
+    assert_eq!(
+        j,
+        "{\"cpv\":\"sys-apps/sed-4.10-r1\",\"good\":3,\"total\":3,\"problems\":[]}\n"
+    );
+}
+
+#[test]
+fn the_s2_applets_agree_on_every_backend() {
+    let root = with_deps("backends-s2");
+    let files = FilesDb::new(&root);
+    let sqlite = root.join("vdb.sqlite");
+    let redb = root.join("vdb.redb");
+    portage_vdb::copy_all(
+        &files,
+        &portage_vdb::SqliteDb::open(&sqlite).unwrap(),
+        false,
+    )
+    .unwrap();
+    portage_vdb::copy_all(&files, &portage_vdb::RedbDb::open(&redb).unwrap(), false).unwrap();
+    let (s, r) = (
+        format!("sqlite:{}", sqlite.display()),
+        format!("redb:{}", redb.display()),
+    );
+    for args in [
+        vec!["qdepends", "-r", "sed"],
+        vec!["qdepends", "-Qr", "sed"],
+        vec!["qgrep", "-J", "inherit"],
+        vec!["qcheck", "-T", "-H"],
+    ] {
+        let want = on(&root, &args);
+        assert!(want.0 <= 1 && !want.1.is_empty(), "{args:?}: {want:?}");
+        for spec in [&s, &r] {
+            let mut full = vec![
+                args[0],
+                "--root",
+                root.to_str().unwrap(),
+                "--vdb",
+                spec.as_str(),
+            ];
+            full.extend(&args[1..]);
+            assert_eq!(sestante(&full), want, "{spec} {args:?}");
+        }
+    }
+}

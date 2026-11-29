@@ -11,6 +11,8 @@ fn value(name: &str, s: &Split, brace: bool) -> Result<Option<String>, String> {
         None => s.pn.clone(),
     };
     Ok(match name {
+        // The bracket form is for building `cat/name`: it carries the slash.
+        "CATEGORY" | "CAT" if !brace => s.category.as_ref().map(|c| format!("{c}/")),
         "CATEGORY" | "CAT" => s.category.clone(),
         "PN" => Some(s.pn.clone()),
         "PV" => s.pv.clone(),
@@ -98,6 +100,15 @@ mod tests {
             fmt("%{PVR}|%{PF}|%{P}", "a/b-1.2-r3"),
             "1.2-r3|b-1.2-r3|b-1.2"
         );
+    }
+
+    #[test]
+    fn a_bracket_category_ends_in_a_slash_and_a_brace_one_does_not() {
+        let s = Split::parse("sys-apps/sed-4.10-r1").unwrap();
+        assert_eq!(expand("%[CATEGORY]%[PN]", &s).unwrap(), "sys-apps/sed");
+        assert_eq!(expand("%{CATEGORY}|%{PN}", &s).unwrap(), "sys-apps|sed");
+        let bare = Split::parse("sed").unwrap();
+        assert_eq!(expand("%[CATEGORY]%[PN]", &bare).unwrap(), "sed");
     }
 
     #[test]

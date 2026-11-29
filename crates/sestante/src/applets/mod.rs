@@ -2,10 +2,14 @@
 
 mod args;
 mod atom_split;
+mod deps;
 mod format;
 mod pkgmatch;
 mod qatom;
+mod qcheck;
+mod qdepends;
 mod qfile;
+mod qgrep;
 mod qlist;
 mod qsize;
 mod quse;
@@ -38,8 +42,20 @@ static APPLETS: &[Applet] = &[
         run: qatom::run,
     },
     Applet {
+        name: "qcheck",
+        run: qcheck::run,
+    },
+    Applet {
+        name: "qdepends",
+        run: qdepends::run,
+    },
+    Applet {
         name: "qfile",
         run: qfile::run,
+    },
+    Applet {
+        name: "qgrep",
+        run: qgrep::run,
     },
     Applet {
         name: "qlist",

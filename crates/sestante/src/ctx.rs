@@ -74,6 +74,14 @@ impl ReadDb {
         self.db.entry_path(key)
     }
 
+    /// The file `name` of `key`'s entry; `None` when the entry has no such file.
+    ///
+    /// # Errors
+    /// The database cannot be read.
+    pub fn file(&self, key: &EntryKey, name: &str) -> Result<Option<Vec<u8>>, String> {
+        self.db.read_file(key, name).map_err(|e| e.to_string())
+    }
+
     /// The `CONTENTS` text of `key`, empty when the entry has none.
     ///
     /// # Errors

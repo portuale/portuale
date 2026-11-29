@@ -581,3 +581,18 @@ the first package to see the inode owns it, and sestante visits packages in sort
 while the original follows directory order (`plasma-login-manager` vs `lightdm`). That
 difference is deliberate: sorted order makes the output repeatable. Comparison with
 portage-utils is a hint only; the behaviour comes from the VDB format.
+
+## sestante S2: qdepends, qgrep -J, qcheck (2026-11-29)
+
+`sestante qdepends -Qrqq sed` lists the installed packages whose runtime
+dependencies name `sed`; `sestante qcheck sys-apps/sed` re-reads the files the
+package recorded and prints `* 29 out of 29 files are good`; `sestante qgrep -J -c die
+sys-apps/sed` counts matching lines in the installed ebuild. All three read the
+installed-package database (any backend) and never write to it. Run against the
+host's own packages, `qdepends`, `qgrep` and `qcheck` agree with portage-utils
+on every sample tried, and `qcheck` over all installed packages has the same
+result. Deliberate differences: dependency atoms keep the order they were written in
+(the original prints a set order and rewrites a stored `(-)` USE default to `(+)`),
+`qgrep` exits 0 whenever it printed something, and `qcheck -u` is refused because
+sestante does not modify the system. The behaviour comes from the VDB format;
+the comparison is a hint only.

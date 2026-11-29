@@ -571,8 +571,13 @@
 - [crates/required-use-harness/src/main.rs](required-use-harness/main.md) — Neutral CLI test-harness binary for REQUIRED_USE checking.
 
 ## sestante
+- [crates/sestante/src/applets/deps.rs](sestante/applets/deps.md) — Dependency-string helpers for `qdepends` (#857, S2).
+- [crates/sestante/src/applets/format.rs](sestante/applets/format.md) — The `-F` format strings (#857).
 - [crates/sestante/src/applets/qatom.rs](sestante/applets/qatom.md) — `qatom` (#857, S0): splits atoms, needs no database.
+- [crates/sestante/src/applets/qcheck.rs](sestante/applets/qcheck.md) — `qcheck` (#857, S2): every `CONTENTS` line against the file system under `--root`.
+- [crates/sestante/src/applets/qdepends.rs](sestante/applets/qdepends.md) — `qdepends` on the installed-package database (#857, S2). Dependency strings come from the VDB files `DEPEND`, `RDEPEND`, `PDEPEND`, `BDEPEND`, `IDEPEND`, parsed by `deps.rs`.
 - [crates/sestante/src/applets/qfile.rs](sestante/applets/qfile.md) — `qfile` (#857, S1): the owner of a file, read from `CONTENTS`.
+- [crates/sestante/src/applets/qgrep.rs](sestante/applets/qgrep.md) — `qgrep -J` (#857, S2): grep the `<pf>.ebuild` stored in each installed entry.
 - [crates/sestante/src/applets/qlist.rs](sestante/applets/qlist.md) — `qlist`, the first applet that reads the installed-package database (#857, plan `LLM/09.857-sestante-multicall.opus.md`, S0).
 - [crates/sestante/src/applets/qsize.rs](sestante/applets/qsize.md) — `qsize` (#857, S1): file counts and size of installed packages, measured on disk.
 - [crates/sestante/src/applets/quse.rs](sestante/applets/quse.md) — `quse -I` (#857, S1): installed packages whose `IUSE` has a flag.

@@ -2069,10 +2069,12 @@ dependencies = [
 name = "sestante"
 version = "300.83.0"
 dependencies = [
+ "md-5",
  "portage-dep",
  "portage-vdb",
  "portage-versions",
  "regex",
+ "sha1",
 ]
 
 [[package]]
