@@ -599,6 +599,7 @@
 - [crates/sestante/src/applets/eshowkw.rs](sestante/applets/eshowkw.md) — The keyword table of gentoolkit's `eshowkw`, shared with `equery keywords` (#858). Compared with the host on 14 packages and option sets (`-a`, `-P`, `-S`): byte identical.
 - [crates/sestante/src/applets/euse.rs](sestante/applets/euse.md) — 
 - [crates/sestante/src/applets/format.rs](sestante/applets/format.md) — The `-F` format strings (#857).
+- [crates/sestante/src/applets/gemato/mod.rs](sestante/applets/gemato.md) — `gemato` read side (#859), after `docs/gemato.md` (GLEP 74). Files: `mod.rs` (commands, `hash`, `openpgp-verify*`), `verify.rs` (tree check), `manifest.rs` (parser), `sig.rs` (system `gpg`).
 - [crates/sestante/src/applets/genlop.rs](sestante/applets/genlop.md) — 
 - [crates/sestante/src/applets/imlate.rs](sestante/applets/imlate.md) — gentoolkit's `imlate` (#858). The host's copy crashes without a Portage settings object, so the behaviour comes from the source only; no host comparison was possible.
 - [crates/sestante/src/applets/qatom.rs](sestante/applets/qatom.md) — `qatom` (#857, S0): splits atoms, needs no database.

@@ -16,6 +16,7 @@ mod equery;
 mod eshowkw;
 mod euse;
 mod format;
+mod gemato;
 mod genlop;
 mod imlate;
 pub(crate) mod pkgmatch;
@@ -61,6 +62,10 @@ impl Applet {
 }
 
 static APPLETS: &[Applet] = &[
+    Applet {
+        name: "gemato",
+        run: gemato::run,
+    },
     Applet {
         name: "qtegrity",
         run: qtegrity::run,

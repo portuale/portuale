@@ -1,0 +1,273 @@
+//! OpenPGP checks through the system `gpg` program.
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// What a finished child process left behind.
+pub struct Done {
+    pub ok: bool,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Runs `program`, feeds it `stdin` and waits. `home` becomes `GNUPGHOME`.
+///
+/// # Errors
+/// The program cannot be started.
+pub fn run(
+    program: &str,
+    args: &[&str],
+    home: Option<&Path>,
+    stdin: &[u8],
+) -> Result<Done, String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(h) = home {
+        cmd.env("GNUPGHOME", h);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("cannot run {program}: {e}"))?;
+    let mut pipe = child.stdin.take().ok_or("no stdin pipe")?;
+    let data = stdin.to_vec();
+    let feeder = std::thread::spawn(move || {
+        let _ = pipe.write_all(&data);
+    });
+    let o = child.wait_with_output().map_err(|e| e.to_string())?;
+    let _ = feeder.join();
+    Ok(Done {
+        ok: o.status.success(),
+        stdout: o.stdout,
+        stderr: o.stderr,
+    })
+}
+
+/// The answer of one signature check.
+pub struct Verdict {
+    pub good: bool,
+    pub detail: String,
+}
+
+/// One signature as `gpg` reported it.
+struct Sig {
+    kind: String,
+    key: String,
+    fpr: Option<String>,
+    trusted: Option<bool>,
+}
+
+/// A `gpg` to check with: the user's own keyring, or a throwaway one that
+/// holds only the keys of a file.
+pub struct Env {
+    program: String,
+    home: Option<PathBuf>,
+}
+
+impl Env {
+    /// Looks for `gpg` (the `GNUPG` variable names another program) and,
+    /// with `keyfile`, builds a temporary keyring that trusts its keys.
+    ///
+    /// # Errors
+    /// No `gpg`, or the keys cannot be imported.
+    pub fn new(keyfile: Option<&Path>) -> Result<Env, String> {
+        let program = std::env::var("GNUPG").unwrap_or_else(|_| "gpg".into());
+        if run(&program, &["--version"], None, &[]).is_err() {
+            return Err(format!(
+                "{program} was not found: install gnupg, or skip the signature check"
+            ));
+        }
+        let Some(keyfile) = keyfile else {
+            return Ok(Env {
+                program,
+                home: None,
+            });
+        };
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let home = std::env::temp_dir().join(format!("gemato-{}-{nanos}", std::process::id()));
+        fs::create_dir(&home).map_err(|e| format!("{}: {e}", home.display()))?;
+        let _ = fs::set_permissions(&home, fs::Permissions::from_mode(0o700));
+        let env = Env {
+            program,
+            home: Some(home),
+        };
+        let keys = fs::read(keyfile).map_err(|e| format!("{}: {e}", keyfile.display()))?;
+        let imp = env.gpg(&["--batch", "--import"], &keys)?;
+        if !imp.ok {
+            return Err(format!(
+                "cannot import the keys: {}",
+                String::from_utf8_lossy(&imp.stderr).trim()
+            ));
+        }
+        let list = env.gpg(
+            &["--batch", "--with-colons", "--fingerprint", "--list-keys"],
+            &[],
+        )?;
+        let trust = primary_fingerprints(&String::from_utf8_lossy(&list.stdout));
+        env.gpg(&["--batch", "--import-ownertrust"], trust.as_bytes())?;
+        Ok(env)
+    }
+
+    fn gpg(&self, args: &[&str], stdin: &[u8]) -> Result<Done, String> {
+        run(&self.program, args, self.home.as_deref(), stdin)
+    }
+
+    /// Checks the signatures of `args` (what follows `--verify`) with
+    /// `stdin` as input. Every signature must be good and trusted.
+    ///
+    /// # Errors
+    /// `gpg` cannot be run.
+    pub fn check(&self, args: &[&str], stdin: &[u8]) -> Result<Verdict, String> {
+        let mut a = vec![
+            "--batch",
+            "--auto-check-trustdb",
+            "--status-fd",
+            "1",
+            "--verify",
+        ];
+        a.extend(args);
+        let d = self.gpg(&a, stdin)?;
+        let sigs = parse_status(&String::from_utf8_lossy(&d.stdout));
+        if sigs.is_empty() {
+            let why = String::from_utf8_lossy(&d.stderr);
+            return Ok(Verdict {
+                good: false,
+                detail: format!("no signature found: {}", why.trim().replace('\n', "; ")),
+            });
+        }
+        let good = sigs.iter().all(is_good);
+        let detail: Vec<String> = sigs.iter().map(describe).collect();
+        Ok(Verdict {
+            good,
+            detail: detail.join("; "),
+        })
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        if let Some(h) = &self.home {
+            let _ = run("gpgconf", &["--kill", "gpg-agent"], Some(h), &[]);
+            let _ = fs::remove_dir_all(h);
+        }
+    }
+}
+
+/// An ownertrust file (`FINGERPRINT:6:`) for the primary keys of a
+/// `--with-colons` listing.
+fn primary_fingerprints(listing: &str) -> String {
+    let mut out = String::new();
+    let mut want = false;
+    for line in listing.lines() {
+        let f: Vec<&str> = line.split(':').collect();
+        match f[0] {
+            "pub" => want = true,
+            "fpr" if want => {
+                if let Some(fp) = f.get(9) {
+                    out.push_str(&format!("{fp}:6:\n"));
+                }
+                want = false;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Reads the `[GNUPG:]` status lines into signatures.
+fn parse_status(text: &str) -> Vec<Sig> {
+    let mut sigs: Vec<Sig> = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("[GNUPG:] ") else {
+            continue;
+        };
+        let mut w = rest.split_whitespace();
+        let kw = w.next().unwrap_or("");
+        match kw {
+            "GOODSIG" | "EXPSIG" | "EXPKEYSIG" | "REVKEYSIG" | "BADSIG" | "ERRSIG" => {
+                sigs.push(Sig {
+                    kind: kw.into(),
+                    key: w.next().unwrap_or("").into(),
+                    fpr: None,
+                    trusted: None,
+                });
+            }
+            "NO_PUBKEY" => match sigs.last_mut() {
+                Some(s) if s.kind == "ERRSIG" => s.kind = "NO_PUBKEY".into(),
+                _ => sigs.push(Sig {
+                    kind: kw.into(),
+                    key: w.next().unwrap_or("").into(),
+                    fpr: None,
+                    trusted: None,
+                }),
+            },
+            "VALIDSIG" => {
+                if let Some(s) = sigs.last_mut() {
+                    s.fpr = w.next().map(str::to_string);
+                }
+            }
+            "TRUST_ULTIMATE" | "TRUST_FULLY" => {
+                if let Some(s) = sigs.last_mut() {
+                    s.trusted = Some(true);
+                }
+            }
+            "TRUST_UNDEFINED" | "TRUST_NEVER" | "TRUST_MARGINAL" => {
+                if let Some(s) = sigs.last_mut() {
+                    s.trusted = Some(false);
+                }
+            }
+            _ => {}
+        }
+    }
+    sigs
+}
+
+fn is_good(s: &Sig) -> bool {
+    s.kind == "GOODSIG" && s.trusted == Some(true)
+}
+
+fn describe(s: &Sig) -> String {
+    let who = s.fpr.as_deref().unwrap_or(&s.key);
+    match (s.kind.as_str(), s.trusted) {
+        ("GOODSIG", Some(true)) => format!("good signature by {who}"),
+        ("GOODSIG", _) => format!("untrusted key {who}"),
+        ("EXPSIG" | "EXPKEYSIG", _) => format!("expired key {who}"),
+        ("REVKEYSIG", _) => format!("revoked key {who}"),
+        ("BADSIG", _) => format!("bad signature by {who}"),
+        ("NO_PUBKEY", _) => format!("unknown public key {who}"),
+        _ => format!("signature error for {who}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_lines_give_good_and_untrusted() {
+        let good =
+            "[GNUPG:] GOODSIG AB CD\n[GNUPG:] VALIDSIG FPR1 x\n[GNUPG:] TRUST_ULTIMATE 0 pgp\n";
+        let s = parse_status(good);
+        assert!(is_good(&s[0]));
+        assert_eq!(describe(&s[0]), "good signature by FPR1");
+        let weak = "[GNUPG:] GOODSIG AB CD\n[GNUPG:] TRUST_UNDEFINED 0 pgp\n";
+        assert!(!is_good(&parse_status(weak)[0]));
+        let nokey = "[GNUPG:] ERRSIG AB 1 8 00 1 9\n[GNUPG:] NO_PUBKEY AB\n";
+        let s = parse_status(nokey);
+        assert_eq!(s.len(), 1);
+        assert_eq!(describe(&s[0]), "unknown public key AB");
+    }
+
+    #[test]
+    fn ownertrust_takes_primary_fingerprints_only() {
+        let l = "pub:u:::::::::\nfpr:::::::::AAAA:\nsub:u:::::::::\nfpr:::::::::BBBB:\n";
+        assert_eq!(primary_fingerprints(l), "AAAA:6:\n");
+    }
+}
