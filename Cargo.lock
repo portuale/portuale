@@ -2066,6 +2066,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sestante"
+version = "300.83.0"
+dependencies = [
+ "portage-dep",
+ "portage-vdb",
+ "portage-versions",
+]
+
+[[package]]
 name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

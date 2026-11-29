@@ -1,0 +1,23 @@
+[package]
+name = "sestante"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Companion applets for portuale: qatom, qlist and the other small Gentoo tools in one multicall binary"
+
+[[bin]]
+name = "sestante"
+path = "src/main.rs"
+
+[dependencies]
+portage-vdb = { path = "../portage-vdb" }
+portage-dep = { path = "../portage-dep" }
+portage-versions = { path = "../portage-versions" }
+
+[features]
+default = ["vdb-sqlite", "vdb-redb"]
+vdb-sqlite = ["portage-vdb/vdb-sqlite"]
+vdb-redb = ["portage-vdb/vdb-redb"]
+
+[lints]
+workspace = true

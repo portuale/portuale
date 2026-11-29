@@ -11,8 +11,10 @@ start without a full context load. Source of truth for detail:
 notes under
 `.claude/projects/-home-vivo-repo-PORTUALE-portuale/memory/`.
 
-Rules that apply to every task: take expected output from real Portage
-(container bed, host `emerge`, or an upstream resolver test), pin it in
+Rules that apply to every task: take expected behaviour from the charter
+(`docs/charter.md`), the PMS, the EAPIs and the Devmanual; Portage's output
+(container bed, host `emerge`, or an upstream resolver test) is a hint, not
+the oracle. Pin it in
 `pytests-contract-suite/test_emerge_pretend_contract.py` /
 `test_portuale.py`, keep `test_output_invariants.py` green, and run the
 full verification pass (`AGENTS.md` step 8). The suite and the container

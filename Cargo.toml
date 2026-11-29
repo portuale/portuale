@@ -18,6 +18,7 @@ members = [
     "crates/use-reduce-harness",
     "crates/required-use-harness",
     "crates/portuale",
+    "crates/sestante",
     "crates/experiment-tree-diagram",
 ]
 # A bare `cargo build` / `cargo test` leaves the experiment out; build it
@@ -40,6 +41,7 @@ default-members = [
     "crates/use-reduce-harness",
     "crates/required-use-harness",
     "crates/portuale",
+    "crates/sestante",
 ]
 # Vendored upstream checkouts carry their own Cargo.toml files; they are
 # not workspace members.
