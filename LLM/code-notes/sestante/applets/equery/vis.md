@@ -3,7 +3,7 @@
 ## fn Vis::load
 - Visibility from `portage_profile::resolve_config` (through `useflags::profile_config`): `ARCH` is the config's scalar, `ACCEPT_KEYWORDS` its incremental set (make.conf sourced as shell, `${ARCH}`, env), `package.accept_keywords` its per-package lines (a bare atom already means `~arch`, a `-tok` takes a keyword away), and the masks are `package.mask`/`package.unmask` as the crate stacks them: repository files (`atom::repo` limits an entry to that repository), every profile level, the user profile and `/etc/portage/package.mask`.
 - Without a profile the architecture is the machine's (`std::env::consts::ARCH`) and the accepted set is that architecture.
-- The keyword rule in `Vis::accepts` is the Portage rule (`**`, `*`, `~*`, profile `package.keywords` amending the ebuild's keywords). The copy exists because `portage_repo::keywords_accepted` is `pub(crate)` and `is_visible` needs a whole `Candidate` and also checks licences; `equery which` shows only the mask and keyword half.
+- The keyword rule in `Vis::accepts` is the Portage rule (`**`, `*`, `~*`, profile `package.keywords` amending the ebuild's keywords). `Vis::accepts` calls `portage_repo::keywords_accepted` and `effective_keywords` (made public for this); `is_visible` is not used because it needs a whole `Candidate` and also checks licences, and `equery which` shows only the mask and keyword half. The candidate string is `cat/pf:slot/sub::repo`, so `package.accept_keywords` atoms with a slot or repository match.
 - The mask comment comes from `masking_file_comment`, looked up only for the entry that matched (reading it for every entry would read the whole tree's `package.mask` each run).
 - Not looked at: `package.license`, `ACCEPT_LICENSE`, `package.env`, `REQUIRED_USE`.
 

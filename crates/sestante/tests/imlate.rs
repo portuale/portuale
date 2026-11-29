@@ -189,3 +189,19 @@ fn packages_on_the_command_line_narrow_the_search() {
         ["cat-a/old 1 2", "cat-a/~nokw 1"].map(String::from)
     );
 }
+
+#[test]
+fn masked_versions_are_left_out_by_the_repository_and_the_user() {
+    let r = tree("imlate-masks");
+    let loc = r.join("var/db/repos/gentoo");
+    fs::write(loc.join("profiles/package.mask"), "=cat-a/old-2\n").unwrap();
+    let (_, out, _) = on(&r, &["imlate"]);
+    assert_eq!(
+        rows(&out),
+        ["cat-a/slotted:3 3", "cat-a/~nokw 1"].map(String::from)
+    );
+    fs::create_dir_all(r.join("etc/portage")).unwrap();
+    fs::write(r.join("etc/portage/package.mask"), "cat-a/nokw\n").unwrap();
+    let (_, out, _) = on(&r, &["imlate"]);
+    assert_eq!(rows(&out), ["cat-a/slotted:3 3"].map(String::from));
+}

@@ -12,6 +12,3 @@ Shared pieces of the tree applets about keywords (#858): `qkeyword`, `eshowkw`, 
 
 ## fn names
 - Plain `cat/pn` or `pn` is an exact match (not a substring, unlike the installed-package applets); operators and `*` globs follow the PMS through `portage_dep`.
-
-## fn masked_by
-- Only the repositories' `profiles/package.mask` (`package_masks`); kept for `imlate`. `eshowkw` and `qkeyword` use `equery::vis::Vis`, which also reads the profile chain and the user's `package.mask`/`package.unmask` (see the note of `vis.rs`).

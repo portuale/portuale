@@ -271,6 +271,7 @@ pub struct Status {
     pub env: Option<bool>,
     pub conf: Option<bool>,
     pub defaults: Option<bool>,
+    pub globals: Option<bool>,
     pub forced: bool,
     pub masked: bool,
 }
@@ -284,7 +285,7 @@ impl Status {
         if self.forced {
             return true;
         }
-        [self.env, self.conf, self.defaults]
+        [self.env, self.conf, self.defaults, self.globals]
             .into_iter()
             .flatten()
             .next()
@@ -292,8 +293,7 @@ impl Status {
     }
 
     /// `[+  D   ]`: the result, then one column per layer: environment,
-    /// make.conf, profile defaults (make.globals counts as one of them), a
-    /// blank where the originals show their own make.globals, force, mask.
+    /// make.conf, profile defaults, make.globals, force, mask.
     /// A capital letter is "on there", a small one "off there".
     pub fn render(&self) -> String {
         let col = |v: Option<bool>, c: char| match v {
@@ -302,11 +302,12 @@ impl Status {
             None => ' ',
         };
         format!(
-            "[{}{}{}{} {}{}]",
+            "[{}{}{}{}{}{}{}]",
             if self.active() { '+' } else { '-' },
             col(self.env, 'E'),
             col(self.conf, 'C'),
             col(self.defaults, 'D'),
+            col(self.globals, 'G'),
             if self.forced { 'F' } else { ' ' },
             if self.masked { 'm' } else { ' ' },
         )
@@ -319,13 +320,27 @@ pub struct Settings {
     env: Layer,
     conf: Layer,
     defaults: Layer,
+    globals: Layer,
 }
 
 impl Settings {
     /// Reads the settings under `root`. What cannot be read counts as empty.
     pub fn load(root: &Path) -> Settings {
-        let config = profile_config(root);
+        Settings::from_config(profile_config(root))
+    }
+
+    /// The settings of an already resolved configuration.
+    fn from_config(config: portage_profile::Config) -> Settings {
+        // `use_tokens` holds make.globals' `USE` first, then each profile
+        // level's `make.defaults`; what the levels do not own is make.globals'.
+        let levels: usize = config
+            .profile_use_layers
+            .iter()
+            .map(|l| l.make_defaults_use.len())
+            .sum();
+        let globals = &config.use_tokens[..config.use_tokens.len().saturating_sub(levels)];
         Settings {
+            globals: Layer::of(globals),
             env: Layer::of(&config.env_use_tokens),
             conf: Layer::of(&config.conf_use_tokens),
             defaults: Layer::of(
@@ -341,7 +356,7 @@ impl Settings {
 
     /// Every flag any layer sets, unsets, forces or masks.
     pub fn known_flags(&self) -> BTreeSet<String> {
-        [&self.env, &self.conf, &self.defaults]
+        [&self.env, &self.conf, &self.defaults, &self.globals]
             .iter()
             .flat_map(|l| l.0.keys().cloned())
             .chain(self.config.use_force.iter().cloned())
@@ -355,6 +370,7 @@ impl Settings {
             env: self.env.get(flag),
             conf: self.conf.get(flag),
             defaults: self.defaults.get(flag),
+            globals: self.globals.get(flag),
             forced: self.config.use_force.contains(flag),
             masked: self.config.use_mask.contains(flag),
         }
@@ -490,6 +506,11 @@ mod tests {
             ..Status::default()
         };
         assert_eq!(s.render(), "[+  D   ]");
+        let g = Status {
+            globals: Some(true),
+            ..Status::default()
+        };
+        assert_eq!(g.render(), "[+   G  ]");
         let m = Status {
             masked: true,
             ..Status::default()
@@ -508,5 +529,22 @@ mod tests {
             "2",
             "0"
         ));
+    }
+
+    #[test]
+    fn make_globals_use_fills_the_g_column() {
+        let config = portage_profile::Config {
+            use_tokens: vec!["g_on -g_off d_on".into(), "-g_on".into()],
+            profile_use_layers: vec![portage_profile::ProfileUseLayer {
+                make_defaults_use: vec!["-g_on".into()],
+                package_use: vec![],
+            }],
+            ..Default::default()
+        };
+        let s = Settings::from_config(config);
+        assert_eq!(s.status("g_off").render(), "[-   g  ]");
+        assert_eq!(s.status("g_on").globals, Some(true));
+        assert_eq!(s.status("g_on").defaults, Some(false));
+        assert!(s.known_flags().contains("g_off"));
     }
 }

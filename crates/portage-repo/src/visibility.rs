@@ -818,15 +818,15 @@ pub(crate) fn use_masked_only(
     !portage_dep::use_deps_satisfied_union(use_deps, &iuse, &[&config.iuse_effective], &use_flags)
 }
 
-pub(crate) struct KeywordsAcceptedArgs<'a> {
-    pub(crate) keywords: &'a [String],
-    pub(crate) candidate_str: &'a str,
+pub struct KeywordsAcceptedArgs<'a> {
+    pub keywords: &'a [String],
+    pub candidate_str: &'a str,
     /// The binary `BUILD_ID` (see [`EffectiveUseFlagsArgs::build_id`).
-    pub(crate) build_id: Option<&'a str>,
-    pub(crate) category: &'a str,
-    pub(crate) package: &'a str,
-    pub(crate) accept_keywords: &'a HashSet<String>,
-    pub(crate) package_accept_keywords: &'a [(String, Vec<String>)],
+    pub build_id: Option<&'a str>,
+    pub category: &'a str,
+    pub package: &'a str,
+    pub accept_keywords: &'a HashSet<String>,
+    pub package_accept_keywords: &'a [(String, Vec<String>)],
 }
 
 /// A candidate's effective `KEYWORDS`: its own tokens minus `-*`, then
@@ -837,7 +837,7 @@ pub(crate) struct KeywordsAcceptedArgs<'a> {
 /// Portage: KeywordsManager.getKeywords (stack_lists, incremental). The
 /// match carries no build-id: Portage builds a build-less `_pkg_str`
 /// there, so an `=`+build-id line matches nothing (the rule).
-pub(crate) fn effective_keywords(
+pub fn effective_keywords(
     config: &portage_profile::Config,
     candidate_str: &str,
     category: &str,
@@ -886,7 +886,7 @@ pub(crate) fn effective_keywords(
 /// each candidate keyword is checked for a direct match first, `-`
 /// tokens never match and don't count toward either class.
 /// Portage: KeywordsManager.getMissingKeywords/_getEgroups
-pub(crate) fn keywords_accepted(args: KeywordsAcceptedArgs<'_>) -> bool {
+pub fn keywords_accepted(args: KeywordsAcceptedArgs<'_>) -> bool {
     let KeywordsAcceptedArgs {
         keywords,
         candidate_str,

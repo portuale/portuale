@@ -7,9 +7,8 @@ use std::io::Write;
 use std::time::SystemTime;
 
 use super::args;
-use super::treekw::{
-    Keywords, Kw, arch_list, groups, maintainers, masked_by, package_masks, read_xml, slot_of,
-};
+use super::treekw::{Keywords, Kw, arch_list, groups, maintainers, read_xml, slot_of};
+use crate::applets::equery::vis::Vis;
 use crate::common::Common;
 use crate::tree::{Ebuild, Tree};
 
@@ -125,12 +124,12 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
     }
     let maint = p.value(&["M", "maintainer"]);
-    let masks = package_masks(&all);
+    let vis = Vis::load(&common.root, &all);
     let sel = Sel {
         main: &main,
         target: &target,
         mtime,
-        masks: &masks,
+        vis: &vis,
     };
     let (mut found, mut n_stable, mut n_keyword): (Found, usize, usize) = (Found::new(), 0, 0);
     for g in groups(&all) {
@@ -191,7 +190,7 @@ struct Sel<'a> {
     main: &'a str,
     target: &'a str,
     mtime: i64,
-    masks: &'a [String],
+    vis: &'a Vis,
 }
 
 struct Late {
@@ -227,7 +226,7 @@ fn late(g: &[&Ebuild], s: &Sel) -> Vec<Late> {
                 slot_of(&m),
             )
         })
-        .filter(|(e, _, slot)| masked_by(s.masks, e, slot).is_none())
+        .filter(|(e, _, _)| s.vis.status(e, &e.metadata()).mask.is_none())
         .collect();
     // The best version of each slot the target arch can see.
     let mut best: BTreeMap<&str, &(&Ebuild, Keywords, String)> = BTreeMap::new();

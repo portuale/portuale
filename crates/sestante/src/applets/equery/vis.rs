@@ -2,7 +2,6 @@
 //! can be installed: keywords against `ACCEPT_KEYWORDS`, and `package.mask`.
 //! Also the matching of a command-line name against the ebuilds of the tree.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
@@ -84,7 +83,16 @@ impl Vis {
         let slot = get("SLOT");
         let cand = format!("{}:{}", e.cpv(), if slot.is_empty() { "0" } else { slot });
         let kw = self.kw(get("KEYWORDS"));
-        let accepted = self.accepts(&cand, get("KEYWORDS"));
+        let full = match slot.contains('/') {
+            true => format!("{}:{slot}::{}", e.cpv(), e.repo),
+            false => format!(
+                "{0}:{1}/{1}::{2}",
+                e.cpv(),
+                if slot.is_empty() { "0" } else { slot },
+                e.repo
+            ),
+        };
+        let accepted = self.accepts(&full, &e.category, &e.pn, get("KEYWORDS"));
         let applies = |m: &&String| scoped_to(m, e) && atom_matches(m, &cand);
         let mask = self
             .config
@@ -96,54 +104,21 @@ impl Vis {
         Status { kw, accepted, mask }
     }
 
-    /// Whether the keywords are accepted: Portage's rule, over `ACCEPT_KEYWORDS`
-    /// with the matching `package.accept_keywords` lines folded in, and over
-    /// the keywords as the profiles' `package.keywords` amend them.
-    fn accepts(&self, cand: &str, keywords: &str) -> bool {
+    /// Whether the keywords are accepted: `portage_repo`'s rule, over
+    /// `ACCEPT_KEYWORDS`, the matching `package.accept_keywords` lines and the
+    /// keywords as the profiles' `package.keywords` amend them.
+    fn accepts(&self, cand: &str, category: &str, package: &str, keywords: &str) -> bool {
         let c = &self.config;
-        let mut accepted: HashSet<String> = c.accept_keywords.clone();
-        let mut lines: Vec<&(String, Vec<String>)> = c
-            .package_accept_keywords
-            .iter()
-            .filter(|(a, _)| a == "*/*" || atom_matches(a, cand))
-            .collect();
-        lines.sort_by_key(|(a, _)| portage_dep::atom_specificity(a));
-        for (_, words) in lines {
-            portage_profile::apply_incremental_iter(words, &mut accepted);
-        }
-        if accepted.contains("**") {
-            return true;
-        }
-        let mut own: Vec<String> = keywords
-            .split_whitespace()
-            .filter(|k| *k != "-*")
-            .map(String::from)
-            .collect();
-        for (a, words) in &c.package_keywords_profile {
-            if atom_matches(a, cand) {
-                for w in words {
-                    if w == "-*" {
-                        own.clear();
-                    } else if let Some(rm) = w.strip_prefix('-') {
-                        own.retain(|k| k != rm);
-                    } else if !own.contains(w) {
-                        own.push(w.clone());
-                    }
-                }
-            }
-        }
-        let (mut stable, mut testing) = (false, false);
-        for k in own.iter().filter(|k| !k.starts_with('-')) {
-            if accepted.contains(k.as_str()) {
-                return true;
-            }
-            if k.starts_with('~') {
-                testing = true;
-            } else {
-                stable = true;
-            }
-        }
-        (testing && accepted.contains("~*")) || (stable && accepted.contains("*"))
+        let own: Vec<String> = keywords.split_whitespace().map(String::from).collect();
+        portage_repo::keywords_accepted(portage_repo::KeywordsAcceptedArgs {
+            keywords: &portage_repo::effective_keywords(c, cand, category, package, &own),
+            candidate_str: cand,
+            build_id: None,
+            category,
+            package,
+            accept_keywords: &c.accept_keywords,
+            package_accept_keywords: &c.package_accept_keywords,
+        })
     }
 
     /// The mask entry `atom` with the file it comes from and the comment above it.
@@ -303,17 +278,28 @@ mod tests {
     #[test]
     fn keywords_are_accepted_by_the_global_and_the_package_lines() {
         let v = vis(&["amd64"], &[("a/b", &["~amd64"]), ("c/d", &["**"])]);
-        assert!(v.accepts("x/y-1:0", "amd64"));
-        assert!(!v.accepts("x/y-1:0", "~amd64"));
-        assert!(v.accepts("a/b-1:0", "~amd64"));
-        assert!(v.accepts("c/d-1:0", "-*"));
-        assert!(!v.accepts("x/y-1:0", "~arm"));
+        assert!(v.accepts("x/y-1:0::r", "x", "y", "amd64"));
+        assert!(!v.accepts("x/y-1:0::r", "x", "y", "~amd64"));
+        assert!(v.accepts("a/b-1:0::r", "a", "b", "~amd64"));
+        assert!(v.accepts("c/d-1:0::r", "c", "d", "-*"));
+        assert!(!v.accepts("x/y-1:0::r", "x", "y", "~arm"));
+    }
+
+    #[test]
+    fn profile_keywords_and_wildcards_amend_the_rule() {
+        let mut v = vis(&["~*"], &[]);
+        assert!(v.accepts("x/y-1:0/0::r", "x", "y", "~riscv"));
+        assert!(!v.accepts("x/y-1:0/0::r", "x", "y", "riscv"));
+        v.config.package_keywords_profile = vec![("x/y".into(), vec!["~riscv".into()])];
+        v.config.accept_keywords = ["~riscv".to_string()].into();
+        assert!(v.accepts("x/y-1:0/0::r", "x", "y", "-*"));
+        assert!(!v.accepts("a/b-1:0/0::r", "a", "b", "-*"));
     }
 
     #[test]
     fn a_package_line_can_take_a_keyword_away() {
         let v = vis(&["amd64", "~amd64"], &[("a/b", &["-~amd64"])]);
-        assert!(v.accepts("x/y-1:0", "~amd64"));
-        assert!(!v.accepts("a/b-1:0", "~amd64"));
+        assert!(v.accepts("x/y-1:0::r", "x", "y", "~amd64"));
+        assert!(!v.accepts("a/b-1:0::r", "a", "b", "~amd64"));
     }
 }

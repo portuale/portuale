@@ -12,3 +12,4 @@ original exits 0). Deliberate differences from gentoolkit's euse:
 - `-I -l` lists local flags of installed packages only, as the original.
 Local version rows: `[A P B]` = result, package.use, ebuild IUSE default; a version whose IUSE does
 not have the flag prints no brackets.
+Column `G` is make.globals' `USE` (see the note of `Settings::load` in `useflags.rs`).

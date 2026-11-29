@@ -203,36 +203,6 @@ pub fn groups(ebuilds: &[Ebuild]) -> Vec<Vec<&Ebuild>> {
     m.into_values().collect()
 }
 
-/// The atoms of every `profiles/package.mask` of the repositories.
-pub fn package_masks(ebuilds: &[Ebuild]) -> Vec<String> {
-    let mut v = Vec::new();
-    for loc in locations(ebuilds) {
-        let m = loc.join("profiles/package.mask");
-        let mut files = vec![m.clone()];
-        if let Ok(rd) = fs::read_dir(&m) {
-            files = rd.flatten().map(|e| e.path()).collect();
-            files.sort();
-        }
-        for f in files {
-            for l in fs::read_to_string(f).unwrap_or_default().lines() {
-                let l = l.split('#').next().unwrap_or("").trim();
-                if !l.is_empty() {
-                    v.push(l.to_string());
-                }
-            }
-        }
-    }
-    v
-}
-
-/// Whether one of `masks` matches the ebuild.
-pub fn masked_by<'a>(masks: &'a [String], e: &Ebuild, slot: &str) -> Option<&'a String> {
-    let cand = format!("{}:{slot}", e.cpv());
-    masks
-        .iter()
-        .find(|m| portage_dep::match_from_list(m, &[cand.as_str()]).is_some_and(|r| !r.is_empty()))
-}
-
 /// Whether `arg` names the ebuild `e`: `cat/name`, a bare name, a versioned
 /// atom with an operator, or a `*` glob. `meta` is the ebuild's metadata.
 pub fn names(arg: &str, e: &Ebuild, meta: &HashMap<String, String>) -> bool {
