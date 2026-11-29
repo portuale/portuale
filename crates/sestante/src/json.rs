@@ -24,6 +24,11 @@ pub fn opt(s: Option<&str>) -> String {
     s.map_or_else(|| "null".to_string(), string)
 }
 
+/// An array of already encoded values.
+pub fn array(items: &[String]) -> String {
+    format!("[{}]", items.join(","))
+}
+
 /// An object from `(key, already encoded value)` pairs, in order.
 pub fn object(fields: &[(&str, String)]) -> String {
     let body: Vec<String> = fields

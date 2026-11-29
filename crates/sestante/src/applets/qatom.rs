@@ -4,6 +4,7 @@ use std::io::Write;
 
 use super::args;
 use super::atom_split::Split;
+use super::format::expand;
 use crate::common::{Common, Output};
 use crate::json;
 
@@ -81,96 +82,13 @@ fn as_json(s: &Split) -> String {
     ])
 }
 
-/// The value of one placeholder; `None` when the atom has no such part.
-fn value(name: &str, s: &Split, brace: bool) -> Result<Option<String>, String> {
-    let nonempty = |x: &str| (!x.is_empty()).then(|| x.to_string());
-    let name_ver = |sep: Option<String>| match sep {
-        Some(v) => format!("{}-{v}", s.pn),
-        None => s.pn.clone(),
-    };
-    Ok(match name {
-        "CATEGORY" => s.category.clone(),
-        "PN" => Some(s.pn.clone()),
-        "PV" => s.pv.clone(),
-        // PMS: PR is `r0` when the version has no revision; `%[PR]` shows only a written one.
-        "PR" if brace => {
-            s.pv.as_ref()
-                .map(|_| s.pr.clone().unwrap_or_else(|| "r0".into()))
-        }
-        "PR" => s.pr.clone(),
-        "PVR" => s.pvr(),
-        "PF" => Some(name_ver(s.pvr())),
-        "P" => Some(name_ver(s.pv.clone())),
-        "SLOT" => s.slot.clone(),
-        "SUBSLOT" => s.subslot.clone(),
-        "REPO" => s.repo.clone(),
-        "pfx" => nonempty(&s.pfx),
-        "sfx" => nonempty(&s.sfx),
-        other => return Err(format!("unknown format variable {other:?}")),
-    })
-}
-
-/// `%{X}` is replaced by the part, or `<unset>`; `%[X]` by the part, or nothing.
-fn expand(format: &str, s: &Split) -> Result<String, String> {
-    let mut o = String::new();
-    let mut rest = format;
-    while let Some(i) = rest.find('%') {
-        o.push_str(&rest[..i]);
-        let tail = &rest[i + 1..];
-        let (close, unset, brace) = match tail.chars().next() {
-            Some('{') => ('}', "<unset>", true),
-            Some('[') => (']', "", false),
-            _ => {
-                o.push('%');
-                rest = tail;
-                continue;
-            }
-        };
-        let Some(end) = tail.find(close) else {
-            return Err(format!("unterminated placeholder in {format:?}"));
-        };
-        o.push_str(&value(&tail[1..end], s, brace)?.unwrap_or_else(|| unset.to_string()));
-        rest = &tail[end + 1..];
-    }
-    o.push_str(rest);
-    Ok(o)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn fmt(f: &str, atom: &str) -> String {
-        expand(f, &Split::parse(atom).unwrap()).unwrap()
-    }
-
     #[test]
-    fn default_format_matches_the_documented_columns() {
-        assert_eq!(
-            fmt(DEFAULT_FORMAT, "sys-apps/portage-3.0.83-r1"),
-            "sys-apps portage 3.0.83 r1   "
-        );
-        assert_eq!(
-            fmt(DEFAULT_FORMAT, ">=dev-lang/python-3.12.1:3.12"),
-            "dev-lang python 3.12.1  3.12 >= "
-        );
-        assert_eq!(
-            fmt(DEFAULT_FORMAT, "app-shells/bash"),
-            "app-shells bash <unset>    "
-        );
-    }
-
-    #[test]
-    fn braces_print_unset_and_brackets_print_nothing() {
-        assert_eq!(fmt("%{PR}|%[PR]|%{SLOT}|%[SLOT]", "a/b-1"), "r0||<unset>|");
-        assert_eq!(
-            fmt("%{PVR}|%{PF}|%{P}", "a/b-1.2-r3"),
-            "1.2-r3|b-1.2-r3|b-1.2"
-        );
-    }
-
-    #[test]
-    fn unknown_variable_is_an_error() {
-        assert!(expand("%{NOPE}", &Split::parse("a/b").unwrap()).is_err());
+    fn json_marks_unset_parts_with_null() {
+        let s = Split::parse(">=a/b-1:2").unwrap();
+        assert!(as_json(&s).contains("\"pr\":null"));
     }
 }

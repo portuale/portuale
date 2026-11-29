@@ -60,6 +60,20 @@ impl ReadDb {
             .unwrap_or_default())
     }
 
+    /// Every `(path, package)` pair where a package's `CONTENTS` records one
+    /// of `paths`.
+    ///
+    /// # Errors
+    /// The database cannot be read.
+    pub fn owners(&self, paths: &[&[u8]]) -> Result<Vec<(Vec<u8>, EntryKey)>, String> {
+        self.db.owners(paths).map_err(|e| e.to_string())
+    }
+
+    /// The directory of `key` in a `files` database, `None` on the others.
+    pub fn entry_dir(&self, key: &EntryKey) -> Option<std::path::PathBuf> {
+        self.db.entry_path(key)
+    }
+
     /// The `CONTENTS` text of `key`, empty when the entry has none.
     ///
     /// # Errors

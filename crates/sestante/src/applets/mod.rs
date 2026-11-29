@@ -2,8 +2,14 @@
 
 mod args;
 mod atom_split;
+mod format;
+mod pkgmatch;
 mod qatom;
+mod qfile;
 mod qlist;
+mod qsize;
+mod quse;
+mod qwhich;
 
 use crate::common::Common;
 
@@ -32,8 +38,24 @@ static APPLETS: &[Applet] = &[
         run: qatom::run,
     },
     Applet {
+        name: "qfile",
+        run: qfile::run,
+    },
+    Applet {
         name: "qlist",
         run: qlist::run,
+    },
+    Applet {
+        name: "qsize",
+        run: qsize::run,
+    },
+    Applet {
+        name: "quse",
+        run: quse::run,
+    },
+    Applet {
+        name: "qwhich",
+        run: qwhich::run,
     },
 ];
 

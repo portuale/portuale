@@ -569,3 +569,15 @@ not consulted for this shape.
 2026-11-29, the open-backlog sweep (#826, #844–#856): the end state of a plan is consistent on all three planners, and the L0 bed shows it. A blocker that would unmerge a package installed consumers still need now either refuses (the consumer survives `--depclean`) or unmerges the removable consumers in the same run (`removal_orphans.rs`, `blockers.rs`), on the default solver, `--solver=pubgrub` and `mrg --plan-world`; an `||` arm that unmerges nothing wins over one that does; refusals are one grouped message; blockers recorded by installed packages are read by every planner. Reproduce: in pmtest `python3 -m pytest pytests-contract-suite/test_plan_world.py -k "844 or 845 or 848 or 849 or 850 or 852 or 856" -q`, and in portuale `cargo test --release -p portage-repo p844 p851 p854 p855 p856`. Bed: `sh LLM/tools/scope/scoperun.sh l0 /var/tmp/l0.log differential-test-bed/run/l0-resolver.sh` from pmtest, plus `L0_PORTUALE_OPTS=--solver=pubgrub` — 120 probes, 0 portuale violations on both, 0 unexplained. The per-pin table of #844 is in `helpers/844-pins.md`. Oracle: charter properties 1, 2 and 5; owner rules of 2026-11-28/29.
 
 2026-11-29, #857 S0 — `sestante`, the companion multicall binary, answers `qatom` and `qlist` from any of the three VDB backends (live-verified). `cargo build --release -p sestante`, then `target/release/sestante qlist -e sys-apps/sed` and `qlist -e sys-apps/sed` (portage-utils) print the same files, as do the `-d`, `-o`, `-s`, `--showdebug` and `sys-libs/glibc` variants, and `qatom` agrees on five atoms in the default format and with `-p`. The `-I` family differs only in order: sestante sorts by `(category, pf)` in bytes, the original follows directory order. The same query over `files`, `sqlite:PATH` and `redb:PATH` (`--vdb`) is identical (`crates/sestante/tests/applets.rs`, `every_backend_gives_the_same_answers`), `--json` gives one object per line, and a read never creates or changes a database. Not covered yet: `--host` and the other applets (sestante is tested in this repository, not in pmtest, by owner decision) (plan `LLM/09.857-sestante-multicall.opus.md`).
+
+## sestante S1: qfile, qsize, quse -I, qwhich -I (2026-11-29)
+
+`sestante qfile /bin/sed`, `sestante qsize app-text/libmwaw`, `sestante quse -Iev readline` and
+`sestante qwhich -I sed` read the installed-package database (any backend) without
+writing to it. Run against the host's own installed packages, the output of `qfile`,
+`quse -I` and `qwhich -I` equals portage-utils' line for line; `qsize` over every
+installed package equals it too, except where a hard link is shared between two packages:
+the first package to see the inode owns it, and sestante visits packages in sorted order
+while the original follows directory order (`plasma-login-manager` vs `lightdm`). That
+difference is deliberate: sorted order makes the output repeatable. Comparison with
+portage-utils is a hint only; the behaviour comes from the VDB format.

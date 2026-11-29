@@ -572,7 +572,11 @@
 
 ## sestante
 - [crates/sestante/src/applets/qatom.rs](sestante/applets/qatom.md) — `qatom` (#857, S0): splits atoms, needs no database.
+- [crates/sestante/src/applets/qfile.rs](sestante/applets/qfile.md) — `qfile` (#857, S1): the owner of a file, read from `CONTENTS`.
 - [crates/sestante/src/applets/qlist.rs](sestante/applets/qlist.md) — `qlist`, the first applet that reads the installed-package database (#857, plan `LLM/09.857-sestante-multicall.opus.md`, S0).
+- [crates/sestante/src/applets/qsize.rs](sestante/applets/qsize.md) — `qsize` (#857, S1): file counts and size of installed packages, measured on disk.
+- [crates/sestante/src/applets/quse.rs](sestante/applets/quse.md) — `quse -I` (#857, S1): installed packages whose `IUSE` has a flag.
+- [crates/sestante/src/applets/qwhich.rs](sestante/applets/qwhich.md) — `qwhich -I` (#857, S1): the path of an installed entry.
 - [crates/sestante/src/ctx.rs](sestante/ctx.md) — The read-only database handle every applet gets (#857, S0).
 
 ## use-reduce-harness

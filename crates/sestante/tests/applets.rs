@@ -49,6 +49,39 @@ fn vdb(name: &str) -> PathBuf {
     root
 }
 
+/// Writes one more file into an installed entry.
+fn extra(root: &Path, cat: &str, pf: &str, name: &str, text: &str) {
+    fs::write(root.join("var/db/pkg").join(cat).join(pf).join(name), text).unwrap();
+}
+
+/// The `vdb()` packages plus the files `sed` installed, really on disk:
+/// `/bin/sed` (10 bytes), a hard link `/bin/sed2` to it and the symlink
+/// `/bin/gsed` -> `sed`.
+fn with_files(name: &str) -> PathBuf {
+    let root = vdb(name);
+    fs::create_dir_all(root.join("bin")).unwrap();
+    fs::write(root.join("bin/sed"), "0123456789").unwrap();
+    fs::hard_link(root.join("bin/sed"), root.join("bin/sed2")).unwrap();
+    std::os::unix::fs::symlink("sed", root.join("bin/gsed")).unwrap();
+    extra(
+        &root,
+        "sys-apps",
+        "sed-4.10-r1",
+        "CONTENTS",
+        "dir /bin\nobj /bin/sed d41d8cd98f00b204e9800998ecf8427e 1\nobj /bin/sed2 d41d8cd98f00b204e9800998ecf8427e 1\n\
+         sym /bin/gsed -> sed 1\ndir /usr/share/man\n",
+    );
+    extra(
+        &root,
+        "sys-apps",
+        "sed-4.10-r1",
+        "IUSE",
+        "+nls acl -static\n",
+    );
+    extra(&root, "app-text", "flpsed-0.7.3", "IUSE", "nls\n");
+    root
+}
+
 fn sestante(args: &[&str]) -> (u8, String, String) {
     let argv: Vec<OsString> = std::iter::once("sestante")
         .chain(args.iter().copied())
@@ -230,4 +263,179 @@ fn the_database_is_not_changed_by_a_read() {
     let before = db.generation().unwrap();
     on(&root, &["qlist", "sed"]);
     assert_eq!(db.generation().unwrap(), before);
+}
+
+#[test]
+fn qfile_finds_owners_by_path_and_by_name() {
+    let root = with_files("qfile");
+    assert_eq!(
+        on(&root, &["qfile", "/bin/sed"]).1,
+        "sys-apps/sed: /bin/sed\n"
+    );
+    assert_eq!(
+        on(&root, &["qfile", "-v", "/bin/gsed"]).1,
+        "sys-apps/sed-4.10-r1: /bin/gsed -> sed\n"
+    );
+    assert_eq!(
+        on(&root, &["qfile", "-S", "/bin/sed"]).1,
+        "sys-apps/sed:0: /bin/sed\n"
+    );
+    assert_eq!(on(&root, &["qfile", "-q", "/bin/sed"]).1, "sys-apps/sed\n");
+    assert_eq!(
+        on(
+            &root,
+            &["qfile", "-F", "%{CATEGORY}|%{PN}|%{SLOT}", "/bin/sed"]
+        )
+        .1,
+        "sys-apps|sed|0: /bin/sed\n"
+    );
+    // A bare name matches that file name anywhere; directories only with -d.
+    assert_eq!(on(&root, &["qfile", "sed"]).1, "sys-apps/sed: /bin/sed\n");
+    assert_eq!(on(&root, &["qfile", "man"]).0, 1);
+    assert_eq!(
+        on(&root, &["qfile", "-d", "man"]).1,
+        "sys-apps/sed: /usr/share/man\n"
+    );
+    // A directory is owned too, by path.
+    assert_eq!(
+        on(&root, &["qfile", "/usr/share/man"]).1,
+        "sys-apps/sed: /usr/share/man\n"
+    );
+    assert_eq!(on(&root, &["qfile", "/nonexistent"]).0, 1);
+    assert_eq!(
+        on(&root, &["qfile", "-o", "/bin/sed"]).2,
+        "qfile: -o is not implemented yet\n"
+    );
+    assert_eq!(
+        on(&root, &["qfile", "--json", "/bin/gsed"]).1,
+        "{\"cpv\":\"sys-apps/sed-4.10-r1\",\"slot\":\"0\",\"type\":\"sym\",\"path\":\"/bin/gsed\",\"target\":\"sed\"}\n"
+    );
+}
+
+#[test]
+fn qfile_follows_a_symlinked_directory_in_the_argument() {
+    let root = with_files("qfile-link");
+    std::os::unix::fs::symlink("bin", root.join("sbin")).unwrap();
+    assert_eq!(
+        on(&root, &["qfile", "/sbin/sed"]).1,
+        "sys-apps/sed: /bin/sed\n"
+    );
+}
+
+#[test]
+fn qsize_counts_hard_links_once_and_reports_units() {
+    let root = with_files("qsize");
+    let (rc, out, _) = on(&root, &["qsize", "sys-apps/sed"]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (0, "sys-apps/sed: 3 files (2 unique), 2 non-files, 13\n")
+    );
+    assert_eq!(
+        on(&root, &["qsize", "-b", "sed"]).1,
+        "sys-apps/sed: 3 files (2 unique), 2 non-files, 13 bytes\n"
+    );
+    assert_eq!(
+        on(&root, &["qsize", "-Sb", "sed"]).1,
+        "Totals: 3 files (2 unique), 2 non-files, 13 bytes\n"
+    );
+    assert_eq!(
+        on(&root, &["qsize", "-e", "sed"]).0,
+        2,
+        "-e is not a qsize option"
+    );
+    // -i leaves the matching names out and counts them.
+    let (_, out, _) = on(&root, &["qsize", "-i", "sed2", "sed"]);
+    assert_eq!(
+        out,
+        "sys-apps/sed: 2 files, 2 non-files, 1 names-ignored, 13
+"
+    );
+    assert_eq!(on(&root, &["qsize", "nosuch"]).0, 1);
+}
+
+#[test]
+fn quse_lists_installed_packages_that_have_a_flag() {
+    let root = with_files("quse");
+    assert_eq!(
+        on(&root, &["quse", "-I", "-e", "nls"]).1,
+        "app-text/flpsed: nls\nsys-apps/sed: +nls acl -static\n"
+    );
+    assert_eq!(
+        on(&root, &["quse", "-I", "-e", "-p", "sys-apps/sed", "nls"]).1,
+        "sys-apps/sed: +nls acl -static\n"
+    );
+    assert_eq!(
+        on(&root, &["quse", "-I", "-evR", "static"]).1,
+        "sys-apps/sed-4.10-r1::gentoo: +nls acl -static\n"
+    );
+    assert_eq!(
+        on(&root, &["quse", "-I", "stat"]).1,
+        "sys-apps/sed: +nls acl -static\n"
+    );
+    assert_eq!(on(&root, &["quse", "-I", "-e", "stat"]).0, 1);
+    assert_eq!(
+        on(&root, &["quse", "nls"]).0,
+        2,
+        "tree search is not implemented yet"
+    );
+}
+
+#[test]
+fn qwhich_prints_where_the_installed_entry_is() {
+    let root = with_files("qwhich");
+    let dir = root.join("var/db/pkg/sys-apps/sed-4.10-r1");
+    assert_eq!(
+        on(&root, &["qwhich", "-I", "sed"]).1,
+        format!("{}/sed-4.10-r1.ebuild\n", dir.display())
+    );
+    assert_eq!(
+        on(&root, &["qwhich", "-Id", "sys-apps/sed"]).1,
+        format!("{}\n", dir.display())
+    );
+    assert_eq!(on(&root, &["qwhich", "-Ip", "sed"]).1, "sys-apps/sed\n");
+    assert_eq!(on(&root, &["qwhich", "-I", "nosuch"]).0, 1);
+    assert_eq!(
+        on(&root, &["qwhich", "sed"]).0,
+        2,
+        "tree lookup is not implemented yet"
+    );
+}
+
+#[cfg(all(feature = "vdb-sqlite", feature = "vdb-redb"))]
+#[test]
+fn the_new_applets_agree_on_every_backend() {
+    let root = with_files("backends-s1");
+    let files = FilesDb::new(&root);
+    let sqlite = root.join("vdb.sqlite");
+    let redb = root.join("vdb.redb");
+    portage_vdb::copy_all(
+        &files,
+        &portage_vdb::SqliteDb::open(&sqlite).unwrap(),
+        false,
+    )
+    .unwrap();
+    portage_vdb::copy_all(&files, &portage_vdb::RedbDb::open(&redb).unwrap(), false).unwrap();
+    let (s, r) = (
+        format!("sqlite:{}", sqlite.display()),
+        format!("redb:{}", redb.display()),
+    );
+    for args in [
+        vec!["qfile", "/bin/sed"],
+        vec!["qfile", "sed"],
+        vec!["qsize", "-s"],
+        vec!["quse", "-I", "nls"],
+    ] {
+        let want = on(&root, &args);
+        assert_eq!(want.0, 0, "{args:?}: {}", want.2);
+        for spec in [&s, &r] {
+            let mut a = vec![args[0], "--vdb", spec.as_str()];
+            a.extend(&args[1..]);
+            let mut full = vec![a[0], "--root", root.to_str().unwrap()];
+            full.extend(&a[1..]);
+            assert_eq!(sestante(&full), want, "{spec} {args:?}");
+        }
+    }
+    // A database has no directories to point at.
+    let (rc, _, err) = sestante(&["qwhich", "--vdb", &s, "-I", "sed"]);
+    assert_eq!(rc, 2, "{err}");
 }
