@@ -572,26 +572,45 @@
 
 ## sestante
 - [crates/sestante/src/applets/deps.rs](sestante/applets/deps.md) — Dependency-string helpers for `qdepends` (#857, S2).
+- [crates/sestante/src/applets/eix.rs](sestante/applets/eix.md) — `eix`: searches the index written by `eix-update` (or by the real `eix-update`: both are read).
+- [crates/sestante/src/applets/eix_update.rs](sestante/applets/eix_update.md) — `eix-update`: writes the eix index from the repositories' md5-cache.
+- [crates/sestante/src/applets/eixdb.rs](sestante/applets/eixdb.md) — Reader and writer of the eix index file, format version 39 (eix 0.36.9), written from `doc/eix-db.txt` of the eix tarball and checked against real files.
+- [crates/sestante/src/applets/eixprofile.rs](sestante/applets/eixprofile.md) — The small amount of profile and mask-file reading the eix applets need.
+- [crates/sestante/src/applets/eixview.rs](sestante/applets/eixview.md) — How `eix` writes a package. Every rule here was found by comparing with the real `eix -n` over the whole tree of this host with an empty configuration (`PORTAGE_CONFIGROOT` and `ROOT` pointing to a root with only a profile symlink and `repos.conf`): `eix`, `eix -c`, `eix -l` agree except for the `{gpkg}` tag (binary packages are not looked at), and with a copy of the host's installed database also `-I`, `-I -c`, `-I -l`.
+- [crates/sestante/src/applets/epkginfo.rs](sestante/applets/epkginfo.md) — `epkginfo` is gentoolkit's `equery meta` (#858). Compared with the host on four packages and every option: identical except the points below.
 - [crates/sestante/src/applets/equery/belongs.rs](sestante/applets/equery/belongs.md) — 
 - [crates/sestante/src/applets/equery/check.rs](sestante/applets/equery/check.md) — 
 - [crates/sestante/src/applets/equery/depends.rs](sestante/applets/equery/depends.md) — 
+- [crates/sestante/src/applets/equery/depgraph.rs](sestante/applets/equery/depgraph.md) — 
 - [crates/sestante/src/applets/equery/files.rs](sestante/applets/equery/files.md) — 
 - [crates/sestante/src/applets/equery/has.rs](sestante/applets/equery/has.md) — 
 - [crates/sestante/src/applets/equery/hasuse.rs](sestante/applets/equery/hasuse.md) — 
+- [crates/sestante/src/applets/equery/keywords.rs](sestante/applets/equery/keywords.md) — `equery keywords` runs the `eshowkw` table (`eshowkw::run_as`), as gentoolkit does; see `applets/eshowkw.md`. The options are eshowkw's.
 - [crates/sestante/src/applets/equery/list.rs](sestante/applets/equery/list.md) — 
+- [crates/sestante/src/applets/equery/meta.rs](sestante/applets/equery/meta.md) — 
 - [crates/sestante/src/applets/equery/size.rs](sestante/applets/equery/size.md) — 
+- [crates/sestante/src/applets/equery/uses.rs](sestante/applets/equery/uses.md) — 
+- [crates/sestante/src/applets/equery/vis.rs](sestante/applets/equery/vis.md) — 
+- [crates/sestante/src/applets/equery/which.rs](sestante/applets/equery/which.md) — 
+- [crates/sestante/src/applets/eshowkw.rs](sestante/applets/eshowkw.md) — The keyword table of gentoolkit's `eshowkw`, shared with `equery keywords` (#858). Compared with the host on 14 packages and option sets (`-a`, `-P`, `-S`): byte identical.
+- [crates/sestante/src/applets/euse.rs](sestante/applets/euse.md) — 
 - [crates/sestante/src/applets/format.rs](sestante/applets/format.md) — The `-F` format strings (#857).
 - [crates/sestante/src/applets/genlop.rs](sestante/applets/genlop.md) — 
+- [crates/sestante/src/applets/imlate.rs](sestante/applets/imlate.md) — gentoolkit's `imlate` (#858). The host's copy crashes without a Portage settings object, so the behaviour comes from the source only; no host comparison was possible.
 - [crates/sestante/src/applets/qatom.rs](sestante/applets/qatom.md) — `qatom` (#857, S0): splits atoms, needs no database.
 - [crates/sestante/src/applets/qcheck.rs](sestante/applets/qcheck.md) — `qcheck` (#857, S2): every `CONTENTS` line against the file system under `--root`.
 - [crates/sestante/src/applets/qdepends.rs](sestante/applets/qdepends.md) — `qdepends` on the installed-package database (#857, S2). Dependency strings come from the VDB files `DEPEND`, `RDEPEND`, `PDEPEND`, `BDEPEND`, `IDEPEND`, parsed by `deps.rs`.
 - [crates/sestante/src/applets/qfile.rs](sestante/applets/qfile.md) — `qfile` (#857, S1): the owner of a file, read from `CONTENTS`.
 - [crates/sestante/src/applets/qgrep.rs](sestante/applets/qgrep.md) — `qgrep -J` (#857, S2): grep the `<pf>.ebuild` stored in each installed entry.
+- [crates/sestante/src/applets/qkeyword.rs](sestante/applets/qkeyword.md) — `qkeyword` over the repositories (#858). One action per run, versions walked newest first per package; the first hit settles a package.
 - [crates/sestante/src/applets/qlist.rs](sestante/applets/qlist.md) — `qlist`, the first applet that reads the installed-package database (#857, plan `LLM/09.857-sestante-multicall.opus.md`, S0).
 - [crates/sestante/src/applets/qlop.rs](sestante/applets/qlop.md) — `qlop` over `emerge.log` (#857, slice S4). Parsing is in `emergelog.rs`. Output checked against the host's portage-utils `qlop` on a 300k-line log: byte-identical for `-l -t -tv -tH -tM -te -tq -a -av -c -cH -p -pv -E -Ev -q -E -u -U -s -d ...` (2026-11-29).
+- [crates/sestante/src/applets/qsearch.rs](sestante/applets/qsearch.md) — `qsearch` over the repositories (#858). The newest version of each package (per repository) is the one shown, its `DESCRIPTION` or, with `-H`, its `HOMEPAGE`.
 - [crates/sestante/src/applets/qsize.rs](sestante/applets/qsize.md) — `qsize` (#857, S1): file counts and size of installed packages, measured on disk.
 - [crates/sestante/src/applets/quse.rs](sestante/applets/quse.md) — `quse -I` (#857, S1): installed packages whose `IUSE` has a flag.
 - [crates/sestante/src/applets/qwhich.rs](sestante/applets/qwhich.md) — `qwhich -I` (#857, S1): the path of an installed entry.
+- [crates/sestante/src/applets/treekw.rs](sestante/applets/treekw.md) — Shared pieces of the tree applets about keywords (#858): `qkeyword`, `eshowkw`, `equery keywords`, `imlate`, `epkginfo`.
+- [crates/sestante/src/applets/useflags.rs](sestante/applets/useflags.md) — 
 - [crates/sestante/src/ctx.rs](sestante/ctx.md) — The read-only database handle every applet gets (#857, S0).
 - [crates/sestante/src/host.rs](sestante/host.md) — 
 

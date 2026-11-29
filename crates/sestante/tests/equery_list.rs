@@ -111,13 +111,11 @@ fn list_template_and_json() {
 }
 
 #[test]
-fn list_refuses_what_needs_the_tree() {
+fn list_refuses_binpkg_check() {
     let r = vdb("eq-list-later");
-    for o in ["-p", "-o", "-m", "-I", "-b"] {
-        let (rc, _, err) = on(&r, &["equery", "list", o, "sed"]);
-        assert_eq!(rc, 2, "{o}");
-        assert!(err.contains("not implemented yet"), "{o}: {err}");
-    }
+    let (rc, _, err) = on(&r, &["equery", "list", "-b", "sed"]);
+    assert_eq!(rc, 2);
+    assert!(err.contains("not implemented yet"), "{err}");
     let (rc, _, err) = on(&r, &["equery", "list", "-z", "sed"]);
     assert_eq!(rc, 2);
     assert!(err.contains("not an option"));

@@ -2,7 +2,7 @@
 
 ## fn run
 - Installed packages only, read from the VDB. Row: `[I--] [  ] cpv:slot` (the slot is the raw `SLOT`, sub-slot included, as the original shows it); quiet form: `cpv`. The location is always `I--` and the mask column always two spaces: without the tree nothing else can be known.
-- Refused with exit 2 ("needs the repository tree and is not implemented yet"): `-p -o -m -I -b`. `@sets` are refused too (they need the profile).
+- Refused with exit 2 ("needs the repository tree and is not implemented yet"): `-b`. `@sets` are refused too (they need the profile).
 - Accepted: `-d` (cps with more than one installed version, so two slots of one cp count), `-f` regex, `-F`, `-e -i --all --installed` (ignored). A bare name is exact (`query::select`).
 - Query stops at the first query without a match (exit 1, error on stderr), like the original.
 
@@ -16,3 +16,11 @@
 - The heading of an atom query names the atom as written (the original prints a name/category split).
 - The error line is written after the heading, in stream order; the original's stderr line comes first only because of buffering.
 - A blank line between queries only in the verbose form.
+
+## fn list_tree::list (`-p -o -I -m`)
+- The answer is the installed packages (unless `-I`) plus the tree's: `-p` adds the main repository's ebuilds, `-o` the other repositories'. Rows merge by cpv; the location is `I`, `P` (in the main repository), `O` (in another one) as found, for installed packages too. The mask column and `$keywords` come from `vis.rs`; an installed package without an ebuild shows `??`. `-m` prints the `package.mask` file and comment under a hard-masked row. `-I` alone is refused (nothing to search). `-d` ignores the tree options.
+- The main repository is `main-repo` of `repos.conf`, else `gentoo`.
+
+## Intentional differences from gentoolkit 0.8.2 (tree options)
+- `-o` marks `P` as well when the same cpv is also in the main repository; the original shows only `O` and lists such a package twice.
+- Without the tree options the location stays `I--`: the tree is not read.

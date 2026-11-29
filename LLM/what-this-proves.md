@@ -634,3 +634,20 @@ the command locally: the remote answer and the status 1 of a no-match query arri
 When the host cannot be reached the exit status is 255 with `cannot reach host BOX`, and
 nothing is answered locally, because that would describe the wrong machine. The remote
 `sestante` must be on its `PATH`.
+
+## sestante #858: the repository tree and the eix database (2026-11-29)
+
+The tools that read the repository tree (md5-cache metadata through `repos.conf`) now exist:
+`sestante qsearch`, `qkeyword`, `eshowkw`, `imlate`, `epkginfo`, `euse -i/-I/-a`,
+`equery which|meta|depgraph|uses|keywords` and the tree side of `equery list -p -o -m`.
+`sestante eix-update -o /tmp/p.eix` writes an eix database (format 39, from the file
+`doc/eix-db.txt.in` of eix 0.36.9) and `sestante eix -n -c PATTERN` reads it; the host's own
+`eix --xml` over our database equals, line for line, the output over the database the real
+`eix-update` writes for the same tree (`crates/sestante/tests/eix.rs`). Against the host's tools
+on real packages, `eshowkw`, `epkginfo`, `qsearch`, `equery uses|which|meta|list -p` are byte
+identical on about 80 option combinations; deliberate differences (sorted output, exit 1 on no
+match, `id (type)` remote ids, user `package.*` files not read by `eix`) are in the code notes
+under `LLM/code-notes/sestante/applets/`. Visibility is computed from the profile chain and
+`package.accept_keywords/mask/unmask` without the portuale resolver; `epkginfo -S`, `eix -x -v -f -p`,
+`euse -E/-D` and the tool writers (`ekeyword`, `ebump`) are not done. The behaviour comes from
+the PMS and the md5-cache and eix database formats; the comparison is a hint only.

@@ -9,6 +9,7 @@ pub mod common;
 pub mod ctx;
 mod host;
 mod json;
+pub mod tree;
 
 use std::ffi::OsString;
 use std::path::Path;

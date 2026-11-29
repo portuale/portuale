@@ -4,12 +4,19 @@
 mod belongs;
 mod check;
 mod depends;
+mod depgraph;
 mod files;
 mod has;
 mod hasuse;
+mod keywords;
 mod list;
+mod list_tree;
+mod meta;
 pub mod query;
 mod size;
+mod uses;
+pub(crate) mod vis;
+mod which;
 
 use std::io::{IsTerminal, Write};
 
@@ -29,19 +36,20 @@ static MODULES: &[(&str, &str, Run)] = &[
     ("belongs", "b", belongs::run),
     ("check", "k", check::run),
     ("depends", "d", depends::run),
+    ("depgraph", "g", depgraph::run),
     ("files", "f", files::run),
     ("has", "a", has::run),
     ("hasuse", "h", hasuse::run),
+    ("keywords", "y", keywords::run),
     ("list", "l", list::run),
+    ("meta", "m", meta::run),
     ("size", "s", size::run),
-];
-/// Modules of the original that need the repository tree or the profile.
-const LATER: &[&str] = &[
-    "depgraph", "g", "keywords", "y", "meta", "m", "uses", "u", "which", "w",
+    ("uses", "u", uses::run),
+    ("which", "w", which::run),
 ];
 
 const USAGE: &str = "usage: equery [-q] [-N] [-C] [-V] <module> [options] <query>...\n\
-modules: belongs(b) check(k) depends(d) files(f) has(a) hasuse(h) list(l) size(s)";
+modules: belongs(b) check(k) depends(d) depgraph(g) files(f) has(a) hasuse(h) keywords(y) list(l) meta(m) size(s) uses(u) which(w)";
 
 /// Runs `equery`. Exit 0 ok, 1 an error or nothing found, 2 usage.
 pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
@@ -73,12 +81,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     if let Some((_, _, f)) = MODULES.iter().find(|(n, a, _)| n == name || a == name) {
         return f(&eq, &argv[i + 1..], out, err);
     }
-    let why = if LATER.contains(&name.as_str()) {
-        "needs the repository tree and is not implemented yet"
-    } else {
-        "is not a module of equery"
-    };
-    let _ = writeln!(err, "equery: {name} {why}");
+    let _ = writeln!(err, "equery: {name} is not a module of equery");
     crate::EXIT_ERROR
 }
 

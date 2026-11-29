@@ -1,23 +1,36 @@
 //! The applet table. One module per applet; adding one is one line here.
 
 mod args;
-mod atom_split;
+pub(crate) mod atom_split;
 mod deps;
+mod eix;
+mod eix_update;
+pub(crate) mod eixdb;
+mod eixprofile;
+mod eixview;
 pub(crate) mod emergelog;
+mod epkginfo;
 mod equery;
+mod eshowkw;
+mod euse;
 mod format;
 mod genlop;
+mod imlate;
 pub(crate) mod pkgmatch;
 mod qatom;
 mod qcheck;
 mod qdepends;
 mod qfile;
 mod qgrep;
+mod qkeyword;
 mod qlist;
 mod qlop;
+mod qsearch;
 mod qsize;
 mod quse;
 mod qwhich;
+pub(crate) mod treekw;
+mod useflags;
 
 use crate::common::Common;
 
@@ -41,6 +54,38 @@ impl Applet {
 }
 
 static APPLETS: &[Applet] = &[
+    Applet {
+        name: "eix-update",
+        run: eix_update::run,
+    },
+    Applet {
+        name: "eix",
+        run: eix::run,
+    },
+    Applet {
+        name: "euse",
+        run: euse::run,
+    },
+    Applet {
+        name: "epkginfo",
+        run: epkginfo::run,
+    },
+    Applet {
+        name: "imlate",
+        run: imlate::run,
+    },
+    Applet {
+        name: "eshowkw",
+        run: eshowkw::run,
+    },
+    Applet {
+        name: "qkeyword",
+        run: qkeyword::run,
+    },
+    Applet {
+        name: "qsearch",
+        run: qsearch::run,
+    },
     Applet {
         name: "equery",
         run: equery::run,

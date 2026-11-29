@@ -25,10 +25,6 @@ const KNOWN: &[&str] = &[
     "include-installed",
     "installed",
     "all",
-];
-const LATER: &[&str] = &[
-    "b",
-    "binpkgs-missing",
     "m",
     "mask-reason",
     "I",
@@ -38,11 +34,33 @@ const LATER: &[&str] = &[
     "p",
     "portage-tree",
 ];
+const LATER: &[&str] = &["b", "binpkgs-missing"];
 
 /// The location column of a package that is installed; the tree is never read.
 const LOCATION: &str = "I--";
 /// The mask column: nothing is known about a mask without the tree.
 const MASK: &str = "  ";
+
+/// The columns of a row that come from the tree rather than the installed database.
+pub(super) struct Cols {
+    pub location: String,
+    pub mask: String,
+    pub keywords: String,
+    /// The repository the package comes from.
+    pub repo: String,
+}
+
+impl Cols {
+    /// What an installed package shows when the tree is not read.
+    pub(super) fn installed() -> Cols {
+        Cols {
+            location: LOCATION.to_string(),
+            mask: MASK.to_string(),
+            keywords: String::new(),
+            repo: String::new(),
+        }
+    }
+}
 
 /// Prints `msg` as an error of `module` and gives the exit code.
 pub(super) fn fail(err: &mut dyn Write, module: &str, msg: &str) -> u8 {
@@ -103,13 +121,14 @@ pub(super) fn heading(eq: &Eq, out: &mut dyn Write, what: &str) {
 
 /// Fills a template: `$name` and `${name}` are replaced by what the installed
 /// database knows, `$$` is a dollar, a name that is not known stays as written.
-pub(super) fn expand(tpl: &str, pkg: &Pkg, repo: &str) -> String {
+pub(super) fn expand(tpl: &str, pkg: &Pkg, repo: &str, cols: &Cols) -> String {
     let (version, revision) = split_revision(&pkg.pv);
     let name = |n: &str| -> Option<String> {
         Some(match n {
-            "location" => LOCATION.to_string(),
-            "mask" => MASK.to_string(),
-            "mask2" | "keywords" => String::new(),
+            "location" => cols.location.clone(),
+            "mask" => cols.mask.clone(),
+            "mask2" => String::new(),
+            "keywords" => cols.keywords.clone(),
             "cpv" => pkg.cpv(),
             "cp" => pkg.name(false),
             "category" => pkg.key.category.clone(),
@@ -185,26 +204,50 @@ pub(super) fn row(
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let repo = db.field(&pkg.key, "repository")?;
+    let cols = Cols {
+        repo,
+        ..Cols::installed()
+    };
+    row_with(eq, pkg, &cols, tpl, out)
+}
+
+/// Prints one package whose columns are already known.
+///
+/// # Errors
+/// The output cannot be written.
+pub(super) fn row_with(
+    eq: &Eq,
+    pkg: &Pkg,
+    cols: &Cols,
+    tpl: Option<&str>,
+    out: &mut dyn Write,
+) -> Result<(), String> {
     let line = if eq.common.output == Output::Json {
         json::object(&[
-            ("location", json::string(LOCATION)),
-            ("mask", json::string(MASK)),
+            ("location", json::string(&cols.location)),
+            ("mask", json::string(&cols.mask)),
             ("cpv", json::string(&pkg.cpv())),
             ("slot", json::string(&pkg.slot)),
-            ("repo", json::string(&repo)),
+            ("repo", json::string(&cols.repo)),
         ])
     } else if let Some(t) = tpl {
-        expand(t, pkg, &repo)
+        expand(t, pkg, &cols.repo, cols)
     } else if eq.quiet {
         pkg.cpv()
     } else {
-        format!("[{LOCATION}] [{MASK}] {}:{}", pkg.cpv(), pkg.slot)
+        format!(
+            "[{}] [{}] {}:{}",
+            cols.location,
+            cols.mask,
+            pkg.cpv(),
+            pkg.slot
+        )
     };
     writeln!(out, "{line}").map_err(|e| e.to_string())
 }
 
 /// The heading text a query gets: a glob with a category names the category.
-fn query_title(q: &str) -> String {
+pub(super) fn query_title(q: &str) -> String {
     match q.split_once('/') {
         Some((cat, name)) if q.contains('*') && !q.starts_with(['<', '>', '=', '~', '!']) => {
             format!("{name} in {cat}")
@@ -256,6 +299,20 @@ fn list(
 ) -> Result<u8, String> {
     let dups = p.has(&["d", "duplicates"]);
     let tpl = template(p);
+    if !dups
+        && p.has(&[
+            "p",
+            "portage-tree",
+            "o",
+            "overlay-tree",
+            "I",
+            "exclude-installed",
+            "m",
+            "mask-reason",
+        ])
+    {
+        return super::list_tree::list(eq, db, p, out, err);
+    }
     for (i, q) in p.pos.iter().enumerate() {
         if i > 0 && !eq.quiet {
             writeln!(out).map_err(|e| e.to_string())?;
@@ -303,10 +360,13 @@ mod tests {
     fn template_fills_known_names_and_keeps_the_rest() {
         let t = "$location|$mask|$cp|${name}x|$revision|$fullversion|$slot|$repo|$zz|$$|$";
         assert_eq!(
-            expand(t, &pkg(), "gentoo"),
+            expand(t, &pkg(), "gentoo", &Cols::installed()),
             "I--|  |sys-apps/sed|sedx|r1|4.10-r1|0/1|gentoo|$zz|$|$"
         );
-        assert_eq!(expand("$nameX $keywords.", &pkg(), "g"), "$nameX .");
+        assert_eq!(
+            expand("$nameX $keywords.", &pkg(), "g", &Cols::installed()),
+            "$nameX ."
+        );
     }
 
     #[test]
