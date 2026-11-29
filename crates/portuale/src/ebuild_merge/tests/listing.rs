@@ -129,7 +129,7 @@ fn merge_tree_prints_the_direct_path_listing_on_a_small_tree() {
         config_protect_mask: "/etc/env.d",
         noconfmem: false,
         cfgfiledict: &mut cfgfiledict,
-        xattrs: &XattrPolicy::from_options(&MergeOptions::default()),
+        xattrs: &MergeOptions::default().xattr_policy(),
         listing: &mut listing,
     })
     .expect("merge_tree succeeds");

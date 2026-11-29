@@ -218,7 +218,7 @@ pub fn merge_binpkg(
         &image,
         &build_info,
         &options.gpg_verify,
-        &XattrPolicy::from_options(options),
+        &options.xattr_policy(),
     )?;
 
     // `Binpkg` logs `>>> Extracting info`, the setup phase's `Package:`
@@ -449,7 +449,7 @@ pub fn merge_binpkg(
         config_protect_mask: &options.config_protect_mask,
         noconfmem: options.noconfmem,
         cfgfiledict: &mut cfgfiledict,
-        xattrs: &XattrPolicy::from_options(options),
+        xattrs: &options.xattr_policy(),
         listing: &mut listing,
     })?;
     // Pre-replace-loop preserve-libs, identical to `merge_after_install`.

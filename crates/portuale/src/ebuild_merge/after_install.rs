@@ -209,7 +209,7 @@ pub(crate) fn merge_after_install(
         config_protect_mask: &options.config_protect_mask,
         noconfmem: options.noconfmem,
         cfgfiledict: &mut cfgfiledict,
-        xattrs: &XattrPolicy::from_options(options),
+        xattrs: &options.xattr_policy(),
         listing: &mut listing,
     })?;
     // Pre-replace-loop preserve-libs: the replaced instance's

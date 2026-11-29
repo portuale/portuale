@@ -20,6 +20,7 @@ The workspace root is `Cargo.toml`. All crates live under `crates/`.
 - `portage-fetch`: `SRC_URI` fetching (Manifest digests, mirrors).
 - `portage-util`: filesystem helpers shared by the other crates.
 - `portage-vdb`: the installed-package database and its backends.
+- `portage-binpkg`: binary packages (xpak, gpkg): metadata, digests, signatures, extraction, the `$PKGDIR` scan.
 - `mrg-director`: the trait contracts (solver, package database, repository
   cache, binpkg fetch, merge engine, binpkg index, news, scheduler policy)
   that the `mrg` front end is written against, so each part can be swapped.

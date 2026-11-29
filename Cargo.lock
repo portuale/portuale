@@ -1576,6 +1576,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "portage-binpkg"
+version = "300.83.0"
+dependencies = [
+ "blake2",
+ "libc",
+ "md-5",
+ "portage-dep",
+ "portage-fetch",
+ "portage-repo",
+ "portage-util",
+ "ripemd",
+ "ruzstd",
+ "sha1",
+ "sha2",
+ "sha3",
+ "tar",
+ "whirlpool",
+]
+
+[[package]]
 name = "portage-dep"
 version = "300.83.0"
 dependencies = [
@@ -1695,6 +1715,7 @@ dependencies = [
  "libc",
  "md-5",
  "mrg-director",
+ "portage-binpkg",
  "portage-dep",
  "portage-fetch",
  "portage-profile",
@@ -1706,15 +1727,11 @@ dependencies = [
  "portage-versions",
  "portage-world",
  "regex",
- "ripemd",
- "ruzstd",
  "sha1",
  "sha2",
- "sha3",
  "tar",
  "tempfile",
  "tokio",
- "whirlpool",
 ]
 
 [[package]]

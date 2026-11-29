@@ -1,0 +1,37 @@
+[package]
+name = "portage-binpkg"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+# Binary packages (xpak `.tbz2`, gpkg `.gpkg.tar`): reading metadata,
+# verifying digests and signatures, extracting, and the `$PKGDIR` scan.
+# Split out of `portuale` so a read-only tool (`sestante`) can use it too.
+# Every compression and digest crate is pure Rust, so the musl-static story
+# is untouched.
+[dependencies]
+portage-util = { path = "../portage-util" }
+portage-dep = { path = "../portage-dep" }
+portage-repo = { path = "../portage-repo" }
+portage-fetch = { path = "../portage-fetch" }
+# The gpkg `metadata.tar.zst` member is decompressed in process (the `zstd`
+# binary is only the fallback for streams this cannot read).
+ruzstd = "0.9"
+# The `Packages` index digests (`MD5`, `SHA1`, `SHA256`, `SHA512`, `BLAKE2B`,
+# `SHA3_256`, `SHA3_512`, `RMD160`, `WHIRLPOOL`).
+md-5 = "0.11"
+sha1 = "0.11"
+sha2 = "0.11"
+blake2 = "0.11"
+sha3 = "0.12"
+ripemd = "0.2"
+whirlpool = "0.11"
+# Every gpkg member is judged from its own header before anything touches
+# the filesystem; `default-features = false` drops the `xattr` feature.
+tar = { version = "0.4", default-features = false }
+
+[dev-dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true

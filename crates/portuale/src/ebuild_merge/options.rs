@@ -251,21 +251,13 @@ impl MergeOptions {
     }
 }
 
-/// A merged file's extended attributes: same-device rename keeps every
-/// xattr; cross-device copy carries them only under `FEATURES=xattr`,
-/// minus `PORTAGE_XATTR_EXCLUDE`.
-/// Portage: lib/portage/util/movefile.py, movefile
-#[derive(Debug, Clone, Default)]
-pub(crate) struct XattrPolicy {
-    /// Whether `FEATURES` carries `xattr`.
-    pub enabled: bool,
-    /// `PORTAGE_XATTR_EXCLUDE` patterns.
-    pub exclude: String,
-}
+pub use portage_binpkg::XattrPolicy;
 
-impl XattrPolicy {
-    /// From the merge's resolved `FEATURES` and `PORTAGE_XATTR_EXCLUDE`.
-    pub(crate) fn from_options(options: &MergeOptions) -> Self {
+impl MergeOptions {
+    /// The xattr policy from the merge's resolved `FEATURES` and
+    /// `PORTAGE_XATTR_EXCLUDE`.
+    pub(crate) fn xattr_policy(&self) -> XattrPolicy {
+        let options = self;
         let features = if options.features.is_empty() {
             std::env::var("FEATURES").unwrap_or_default()
         } else {
@@ -277,7 +269,7 @@ impl XattrPolicy {
             .and_then(|c| c.other_vars.get("PORTAGE_XATTR_EXCLUDE").cloned())
             .or_else(|| std::env::var("PORTAGE_XATTR_EXCLUDE").ok())
             .unwrap_or_default();
-        Self {
+        XattrPolicy {
             enabled: features.split_whitespace().any(|t| t == "xattr"),
             exclude,
         }

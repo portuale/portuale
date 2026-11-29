@@ -15,6 +15,25 @@
 ## mrg-director
 - [crates/mrg-director/src/lib.rs](mrg-director/lib.md) — The `mrg` director component contracts: traits, their filesystem-backed implementations, and the `Director` wiring struct.
 
+## portage-binpkg
+- [crates/portage-binpkg/src/digest.rs](portage-binpkg/digest.md) — Digest checks of a `$PKGDIR` binpkg against the index, and checksum-failure renames.
+- [crates/portage-binpkg/src/extract.rs](portage-binpkg/extract.md) — Extracting a binary package's image and metadata at merge time.
+- [crates/portage-binpkg/src/gpg.rs](portage-binpkg/gpg.md) — GPG binpkg signature policy and verification via the system `gpg`.
+- [crates/portage-binpkg/src/inner.rs](portage-binpkg/inner.md) — The gpkg inner `metadata.tar`: limits and members.
+- [crates/portage-binpkg/src/lib.rs](portage-binpkg/lib.md) — The `$PKGDIR` directory-scan fallback: per-format binpkg readers and shared helpers.
+- [crates/portage-binpkg/src/local_index.rs](portage-binpkg/local_index.md) — The local `$PKGDIR` scan: per-file entries with index fast-path, stale vouching, and orphan re-injection.
+- [crates/portage-binpkg/src/manifest.rs](portage-binpkg/manifest.md) — Verifying a gpkg `Manifest` at merge time.
+- [crates/portage-binpkg/src/metadata.rs](portage-binpkg/metadata.md) — Reading gpkg and xpak metadata for the `$PKGDIR` scan.
+- [crates/portage-binpkg/src/outer.rs](portage-binpkg/outer.md) — The gpkg outer-tar reader: member enumeration and single-member streaming.
+- [crates/portage-binpkg/src/tests/digest.rs](portage-binpkg/tests/digest.md) — Binpkg digest-verification tests: structure guards, xattr restore, index checks.
+- [crates/portage-binpkg/src/tests/extract.rs](portage-binpkg/tests/extract.md) — Binpkg extraction tests: xpak verbatim writes, gpkg image/metadata handling.
+- [crates/portage-binpkg/src/tests/inner.rs](portage-binpkg/tests/inner.md) — Inner-tar reader tests: links, types, names, duplicates.
+- [crates/portage-binpkg/src/tests/local_index.rs](portage-binpkg/tests/local_index.md) — Local `$PKGDIR` scan tests: fast path, stale vouch, reindex, orphans.
+- [crates/portage-binpkg/src/tests/manifest.rs](portage-binpkg/tests/manifest.md) — Manifest verification tests: digests, membership, signatures.
+- [crates/portage-binpkg/src/tests/metadata.rs](portage-binpkg/tests/metadata.md) — Metadata reader tests: gpkg scalars, xpak index, error classes.
+- [crates/portage-binpkg/src/tests/mod.rs](portage-binpkg/tests/mod.md) — Shared binpkg test helpers: XPAK/gpgk builders, GPG keyring, inner-tar craft.
+- [crates/portage-binpkg/src/tests/outer.rs](portage-binpkg/tests/outer.md) — Outer-member type-check tests: one crafted container per hostile member.
+
 ## portage-dep
 - [crates/portage-dep/src/eapi.rs](portage-dep/eapi.md) — Rust port of Portage's EAPI attribute table. Context moved out of the code comments (#341 S1); the code keeps only the short why.
 - [crates/portage-dep/src/lib.rs](portage-dep/lib.md) — Rust port of a deliberately narrowed subset of Portage's `portage.dep` (`Atom`, `match_from_list`, USE-dep evaluation, `extract_affecting_use`).
@@ -330,23 +349,6 @@
 - [crates/portage-world/src/rebuild.rs](portage-world/rebuild.md) — Installed packages a plan keeps but must build again: slot-operator and USE
 
 ## portuale
-- [crates/portuale/src/binpkg/digest.rs](portuale/binpkg/digest.md) — Digest checks of a `$PKGDIR` binpkg against the index, and checksum-failure renames.
-- [crates/portuale/src/binpkg/extract.rs](portuale/binpkg/extract.md) — Extracting a binary package's image and metadata at merge time.
-- [crates/portuale/src/binpkg/gpg.rs](portuale/binpkg/gpg.md) — GPG binpkg signature policy and verification via the system `gpg`.
-- [crates/portuale/src/binpkg/inner.rs](portuale/binpkg/inner.md) — The gpkg inner `metadata.tar`: limits and members.
-- [crates/portuale/src/binpkg/local_index.rs](portuale/binpkg/local_index.md) — The local `$PKGDIR` scan: per-file entries with index fast-path, stale vouching, and orphan re-injection.
-- [crates/portuale/src/binpkg/manifest.rs](portuale/binpkg/manifest.md) — Verifying a gpkg `Manifest` at merge time.
-- [crates/portuale/src/binpkg/metadata.rs](portuale/binpkg/metadata.md) — Reading gpkg and xpak metadata for the `$PKGDIR` scan.
-- [crates/portuale/src/binpkg/mod.rs](portuale/binpkg/mod.md) — The `$PKGDIR` directory-scan fallback: per-format binpkg readers and shared helpers.
-- [crates/portuale/src/binpkg/outer.rs](portuale/binpkg/outer.md) — The gpkg outer-tar reader: member enumeration and single-member streaming.
-- [crates/portuale/src/binpkg/tests/digest.rs](portuale/binpkg/tests/digest.md) — Binpkg digest-verification tests: structure guards, xattr restore, index checks.
-- [crates/portuale/src/binpkg/tests/extract.rs](portuale/binpkg/tests/extract.md) — Binpkg extraction tests: xpak verbatim writes, gpkg image/metadata handling.
-- [crates/portuale/src/binpkg/tests/inner.rs](portuale/binpkg/tests/inner.md) — Inner-tar reader tests: links, types, names, duplicates.
-- [crates/portuale/src/binpkg/tests/local_index.rs](portuale/binpkg/tests/local_index.md) — Local `$PKGDIR` scan tests: fast path, stale vouch, reindex, orphans.
-- [crates/portuale/src/binpkg/tests/manifest.rs](portuale/binpkg/tests/manifest.md) — Manifest verification tests: digests, membership, signatures.
-- [crates/portuale/src/binpkg/tests/metadata.rs](portuale/binpkg/tests/metadata.md) — Metadata reader tests: gpkg scalars, xpak index, error classes.
-- [crates/portuale/src/binpkg/tests/mod.rs](portuale/binpkg/tests/mod.md) — Shared binpkg test helpers: XPAK/gpgk builders, GPG keyring, inner-tar craft.
-- [crates/portuale/src/binpkg/tests/outer.rs](portuale/binpkg/tests/outer.md) — Outer-member type-check tests: one crafted container per hostile member.
 - [crates/portuale/build.rs](portuale/build.md) — Context moved out of the code comments.
 - [crates/portuale/src/color.rs](portuale/color.md) — ANSI colour for `emerge --pretend` output.
 - [crates/portuale/src/difflib.rs](portuale/difflib.md) — Minimal `difflib.SequenceMatcher` port for `emerge --search` fuzzy matching.

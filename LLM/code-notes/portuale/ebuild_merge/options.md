@@ -35,12 +35,8 @@ Env-var-sourced merge options for `run_merge` plus the `movefile` xattr policy.
 ## impl MergeOptions::apply_config_protect
 - Backlog #333. Portage `dblink._get_protect_obj` (vartree.py:2063-2072) and quickpkg's `include_config` filter (vartree.py:2340-2350) read `settings["CONFIG_PROTECT"]`: the incremental fold of env.d, `make.globals`, the profile chain, `make.conf` and the calling env (config.py:2735-2736), which `Config::resolved_incremental` already computes (`emerge --info` prints it byte-identical to Portage). `from_env` read only the process env, so a merge started without the login shell's exported `CONFIG_PROTECT` protected `/etc` alone.
 
-## struct XattrPolicy
-- #329. Portage renames the image file into place when both sides share a device (movefile.py:326-330), so every xattr survives whatever `FEATURES` says. Across devices it copies, then `_copyxattr`s (movefile.py:351-358) only under `FEATURES=xattr`, skipping `PORTAGE_XATTR_EXCLUDE` patterns. `_needs_move` (vartree.py:6376-6379) also compares xattrs (`_cmpxattr`) under `FEATURES=xattr`.
-- What Portage `movefile()` does with a merged file's extended attributes. portuale always copies (see [`replace_file_atomic`]), so it reproduces both outcomes explicitly.
-- `enabled`: `"xattr" in settings.features`. `exclude`: `settings.get("PORTAGE_XATTR_EXCLUDE", "")`.
-
-## impl XattrPolicy::from_options
+## impl MergeOptions::xattr_policy
+- Builds the `XattrPolicy` (a type of `portage-binpkg`, re-exported from `ebuild_merge`; an inherent `impl` on a foreign type is not allowed, hence a `MergeOptions` method).
 - Uses the merge's resolved `FEATURES` when the options carry a non-empty list, else the raw `$FEATURES` (as everywhere else in this module). Uses the resolved config's `PORTAGE_XATTR_EXCLUDE` (`make.globals` sets it), else the process env's.
 
 ## MergeOptions.direct (#403)

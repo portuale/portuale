@@ -6,7 +6,7 @@
 // surface by name even where a flag is not implemented. `portuale --help`
 // lists the applets.
 
-mod binpkg;
+use portage_binpkg as binpkg;
 mod check_world;
 mod color;
 mod difflib;
