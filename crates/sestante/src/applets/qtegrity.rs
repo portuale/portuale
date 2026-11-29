@@ -1,5 +1,5 @@
 //! `qtegrity`: compare the digests the kernel's IMA measured with a store of
-//! known-good digests. Only the check is done; adding to the store is refused.
+//! known-good digests, or record one executable in the user's own store (`-a`).
 
 use std::collections::HashMap;
 use std::fs;
@@ -59,8 +59,14 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(err, &format!("{bad} is not an option of qtegrity"));
     }
+    if let Some(file) = p.value(&["a", "add"]) {
+        return match add(common, file, out) {
+            Ok(()) => 0,
+            Err(e) => fail(err, &e),
+        };
+    }
     if p.has(&["a", "add"]) {
-        return fail(err, "writes files: not implemented yet");
+        return fail(err, "-a needs the file to record");
     }
     let path = common.root.join(MEASUREMENTS);
     let text = match fs::read_to_string(&path) {
@@ -86,6 +92,48 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(out, "{}", render(&f, common.output == Output::Json));
     }
     u8::from(bad)
+}
+
+/// `-a FILE`: records the SHA-256 of the executable `FILE` in the user's
+/// store, replacing an earlier line for the same path. Nothing else is
+/// written; the store is replaced in one step.
+fn add(common: &Common, file: &str, out: &mut dyn Write) -> Result<(), String> {
+    let store = common.root.join(STORES[0]);
+    let src = common.root.join(file.trim_start_matches('/'));
+    let meta = fs::metadata(&src).map_err(|e| format!("Couldn't access file '{file}': {e}"))?;
+    if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+        return Err(format!("File '{file}' is not an executable file"));
+    }
+    let bytes = fs::read(&src).map_err(|e| format!("{file}: {e}"))?;
+    let digest = portage_binpkg::bytes_hex_digest(&bytes, "SHA256").ok_or("no SHA-256")?;
+    let _ = writeln!(out, "Adding {file} to /{}", STORES[0]);
+    let old = match fs::read_to_string(&store) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", store.display())),
+    };
+    let mut text = String::new();
+    for line in old.lines() {
+        if line.split_once(" file:").is_some_and(|(_, p)| p == file) {
+            let _ = writeln!(
+                out,
+                "Executable already recorded, replacing digest with {digest}"
+            );
+        } else {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    text.push_str(&format!("sha256:{digest} file:{file}\n"));
+    if let Some(dir) = store.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let tmp = store.with_extension("new");
+    fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    fs::rename(&tmp, &store).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("{}: {e}", store.display())
+    })
 }
 
 /// Known-good digests by `(algorithm, path)`; the user's store wins.

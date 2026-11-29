@@ -138,7 +138,38 @@ fn no_ima_and_add_are_errors() {
     let (rc, _, err) = support::on(&root, &["qtegrity"]);
     assert_eq!(rc, 2);
     assert!(err.contains("cannot read"), "{err}");
-    let (rc, _, err) = support::on(&root, &["qtegrity", "-a", "/usr/bin/ok"]);
+    let (rc, _, err) = support::on(&root, &["qtegrity", "-a", "/etc/data"]);
     assert_eq!(rc, 2);
-    assert!(err.contains("writes files: not implemented yet"), "{err}");
+    assert!(err.contains("not an executable"), "{err}");
+    assert!(!root.join("var/db/QTEGRITY_custom").exists());
+    let (rc, _, err) = support::on(&root, &["qtegrity", "-a", "/usr/bin/gone"]);
+    assert_eq!(rc, 2);
+    assert!(err.contains("Couldn't access"), "{err}");
+}
+
+const SHA_X: &str = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881";
+
+#[test]
+fn add_records_and_replaces_one_line() {
+    let root = setup("qt-add");
+    let (rc, out, _) = support::on(&root, &["qtegrity", "-a", "/usr/bin/ok"]);
+    assert_eq!(rc, 0);
+    assert!(out.starts_with("Adding /usr/bin/ok to "), "{out}");
+    let store = root.join("var/db/QTEGRITY_custom");
+    assert_eq!(
+        fs::read_to_string(&store).unwrap(),
+        format!("sha256:{SHA_X} file:/usr/bin/ok\n")
+    );
+    // Another file is appended; recording the first again replaces its line.
+    fs::write(root.join("usr/bin/ok"), "y").unwrap();
+    support::on(&root, &["qtegrity", "-a", "/usr/bin/bad"]);
+    let (_, out, _) = support::on(&root, &["qtegrity", "-a", "/usr/bin/ok"]);
+    assert!(out.contains("already recorded"), "{out}");
+    let t = fs::read_to_string(&store).unwrap();
+    let lines: Vec<_> = t.lines().collect();
+    assert_eq!(lines.len(), 2, "{t}");
+    assert!(lines[0].ends_with("file:/usr/bin/bad") && lines[0].contains(SHA_X));
+    assert!(lines[1].ends_with("file:/usr/bin/ok") && !lines[1].contains(SHA_X));
+    // The system store was never created.
+    assert!(!root.join("var/db/QTEGRITY").exists());
 }

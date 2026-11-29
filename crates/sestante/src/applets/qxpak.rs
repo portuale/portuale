@@ -1,6 +1,6 @@
 //! `qxpak`: list and extract the members of an xpak archive (a `.tbz2`
-//! tail or a bare `.xpak`) or of a gpkg's metadata. Writing an archive
-//! (`-c`) is refused.
+//! tail or a bare `.xpak`) or of a gpkg's metadata, or create a bare xpak
+//! from files (`-c`).
 
 use std::fs;
 use std::io::Write;
@@ -11,14 +11,14 @@ use crate::common::{Common, Output};
 use crate::json;
 
 const USAGE: &str =
-    "usage: qxpak [-l | -x [-d DIR] [-O]] <archive> [member...]  : read xpak archives";
+    "usage: qxpak [-l | -x [-d DIR] [-O] | -c] <archive> [member... | file...]  : xpak archives";
 const KNOWN: &[&str] = &[
     "l", "list", "x", "extract", "d", "dir", "O", "stdout", "c", "create", "v", "verbose", "q",
     "quiet", "C", "nocolor", "color", "h", "help",
 ];
 
 /// Runs `qxpak`; 0 when it worked, 1 when a named member is missing,
-/// 2 for usage, I/O errors and the refused `-c`.
+/// 2 for usage and I/O errors.
 pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let fail = |err: &mut dyn Write, msg: &str| {
         let _ = writeln!(err, "qxpak: {msg}");
@@ -36,7 +36,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         return fail(err, &format!("{bad} is not an option of qxpak"));
     }
     if p.has(&["c", "create"]) {
-        return fail(err, "-c writes files: not implemented yet");
+        return create(&p, out, err);
     }
     let extract = p.has(&["x", "extract"]);
     if !extract && !p.has(&["l", "list"]) || p.pos.is_empty() {
@@ -146,4 +146,72 @@ fn read_members(path: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
             xpak_err.message()
         )),
     }
+}
+
+/// `qxpak -c OUT PATH...`: packs the named files, and the plain files of the
+/// named directories, into the bare xpak `OUT`. A member is named after its
+/// file. Only `OUT` is written.
+fn create(p: &args::Parsed, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let fail = |err: &mut dyn Write, msg: &str| {
+        let _ = writeln!(err, "qxpak: {msg}");
+        crate::EXIT_ERROR
+    };
+    if p.pos.len() < 2 {
+        return fail(err, "Create usage: <xpak output> <files/dirs to pack>");
+    }
+    let base = p.value(&["d", "dir"]).map(Path::new);
+    let verbose = p.has(&["v", "verbose"]);
+    let mut members: Vec<(String, Vec<u8>)> = Vec::new();
+    for arg in &p.pos[1..] {
+        let path = base.map_or_else(|| Path::new(arg).to_path_buf(), |b| b.join(arg));
+        let Ok(meta) = fs::metadata(&path) else {
+            let _ = writeln!(err, "qxpak: {arg}: cannot read, skipped");
+            continue;
+        };
+        let mut files = Vec::new();
+        if meta.is_dir() {
+            let Ok(rd) = fs::read_dir(&path) else {
+                let _ = writeln!(err, "qxpak: {arg}: cannot read, skipped");
+                continue;
+            };
+            let mut names: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+            names.sort();
+            files.extend(names);
+        } else if meta.is_file() {
+            files.push(path);
+        } else {
+            let _ = writeln!(err, "qxpak: Skipping non file/directory '{arg}'");
+        }
+        for f in files {
+            let name = f.file_name().map(|n| n.to_string_lossy().into_owned());
+            let Some(name) = name.filter(|n| !n.starts_with('.')) else {
+                continue;
+            };
+            if !fs::metadata(&f).is_ok_and(|m| m.is_file()) {
+                continue;
+            }
+            match fs::read(&f) {
+                Ok(data) => members.push((name, data)),
+                Err(e) => {
+                    let _ = writeln!(err, "qxpak: {}: {e}, skipped", f.display());
+                }
+            }
+        }
+    }
+    let target = Path::new(&p.pos[0]);
+    if fs::symlink_metadata(target).is_ok_and(|m| m.file_type().is_symlink()) {
+        return fail(
+            err,
+            &format!("{}: refusing to write through a symlink", target.display()),
+        );
+    }
+    if let Err(e) = fs::write(target, portage_binpkg::xpak_segment(&members)) {
+        return fail(err, &format!("{}: {e}", target.display()));
+    }
+    if verbose {
+        for (n, d) in &members {
+            let _ = writeln!(out, "{n}: {} bytes", d.len());
+        }
+    }
+    0
 }

@@ -1,9 +1,11 @@
 # crates/sestante/src/applets/qpkg.rs
 
 ## fn run
-Read side of portage-utils `qpkg` only. Forms that delete (`-c`, `-E` without
-`-p`) or build packages (`qpkg atom` without `-p`) exit 2 with "removes files:"
-or "writes files: not implemented yet"; owner allows writing tools later.
+Read side of portage-utils `qpkg` only. `-c` and `-E` without `-p` now delete: only the file each listed package was found as, only a plain file or
+symlink below the packages directory (a PATH leaving it is an error), and the `Packages` index is not
+rewritten (the original does not either). `-p` prints "that would be freed" and removes nothing; `--json` rows of -c/-E
+gain `removed`. Building packages (`qpkg atom` without `-p`) exits 2 "writes files: not implemented yet": it
+needs a quickpkg-style tarball from the installed files, which stays out.
 - `-c -p`: binpkgs whose `cat/pf` is not installed; `-E -p`: not in any
   repository; same ` [ N KiB ] cat/pf` rows and total line as the original.
 - `-p atom`: ` - cat/pf:` for each installed match, as the original.

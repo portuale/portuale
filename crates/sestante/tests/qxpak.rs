@@ -131,11 +131,8 @@ fn refuses_to_write_through_a_symlink() {
 }
 
 #[test]
-fn create_is_refused_and_bad_input_fails() {
+fn bad_input_fails() {
     let d = scratch("qxpak-refuse");
-    let (rc, _, e) = run(&d, &["qxpak", "-c", "x.xpak", "a"]);
-    assert_eq!(rc, 2);
-    assert!(e.contains("writes files: not implemented yet"), "{e}");
     let f = put(&d, "junk", b"this is not a package at all");
     let (rc, _, e) = run(&d, &["qxpak", "-l", &f]);
     assert_eq!(rc, 2);
@@ -192,4 +189,54 @@ fn gpkg_metadata_is_read_as_an_extension() {
     assert_eq!((rc, e.as_str()), (0, ""));
     assert_eq!(o, "SLOT: 2 bytes\nEAPI: 2 bytes\n");
     assert_eq!(run(&d, &["qxpak", "-xO", &f, "EAPI"]).1, "8\n");
+}
+
+#[test]
+fn create_round_trips_and_writes_only_the_output() {
+    let d = scratch("qxpak-create");
+    let src = d.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("SLOT"), "0\n").unwrap();
+    fs::write(src.join("EAPI"), "8\n").unwrap();
+    fs::write(src.join(".hidden"), "no").unwrap();
+    let extra = put(&d, "CATEGORY", b"app-misc\n");
+    let out = d.join("pkg.xpak");
+    let (rc, _, e) = run(
+        &d,
+        &[
+            "qxpak",
+            "-c",
+            out.to_str().unwrap(),
+            src.to_str().unwrap(),
+            &extra,
+        ],
+    );
+    assert_eq!((rc, e.as_str()), (0, ""));
+    let (rc, o, _) = run(&d, &["qxpak", "-l", out.to_str().unwrap()]);
+    assert_eq!((rc, o.as_str()), (0, "EAPI\nSLOT\nCATEGORY\n"));
+    let (_, o, _) = run(&d, &["qxpak", "-xO", out.to_str().unwrap(), "SLOT"]);
+    assert_eq!(o, "0\n");
+    // Inputs are untouched and nothing else appeared.
+    assert_eq!(fs::read(src.join("SLOT")).unwrap(), b"0\n");
+    let mut names: Vec<_> = fs::read_dir(&d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["CATEGORY", "pkg.xpak", "src"]);
+}
+
+#[test]
+fn create_needs_inputs_and_skips_missing_ones() {
+    let d = scratch("qxpak-create-bad");
+    let out = d.join("o.xpak");
+    assert_eq!(run(&d, &["qxpak", "-c", out.to_str().unwrap()]).0, 2);
+    assert!(!out.exists());
+    let (rc, _, e) = run(
+        &d,
+        &["qxpak", "-c", out.to_str().unwrap(), "/nonexistent-q"],
+    );
+    assert_eq!(rc, 0);
+    assert!(e.contains("cannot read"), "{e}");
+    assert_eq!(run(&d, &["qxpak", "-l", out.to_str().unwrap()]).1, "");
 }

@@ -17,6 +17,7 @@ mod local_index;
 mod manifest;
 mod metadata;
 mod outer;
+mod xpak_write;
 
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,7 @@ pub use local_index::*;
 pub use manifest::*;
 pub use metadata::*;
 pub use outer::*;
+pub use xpak_write::*;
 
 /// A merged file's extended attributes: same-device rename keeps every
 /// xattr; cross-device copy carries them only under `FEATURES=xattr`,

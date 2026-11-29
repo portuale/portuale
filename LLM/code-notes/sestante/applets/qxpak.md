@@ -6,7 +6,7 @@ to stdout), optional member names select. `-v` prints sizes, `-q` silences the
 "Could not locate" warning. `--json` prints one object per member.
 
 Deliberate differences from the original:
-- `-c` (create) is refused with exit 2, "writes files: not implemented yet".
+- `-c OUT PATH...` creates a bare xpak: a file is one member named after it, a directory contributes its plain non-hidden files in name order (the original uses locale order); an unreadable path is skipped with a warning; `-d DIR` is the base for the inputs, as in the original. Only OUT is written (overwritten if present; a symlink OUT is refused). The segment comes from `portage_binpkg::xpak_segment`, shared with portuale's own xpak writer. The original has no join or append form here; joining a tarball is `qtbz2 -j`.
 - gpkg input (`.gpkg.tar`, its `metadata.tar` members) is read too; the
   original reads xpak only. This is an extension.
 - `-vv` offsets are not printed (the library does not expose them).

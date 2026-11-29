@@ -1,7 +1,7 @@
 //! `qpkg`: the binary packages in `$PKGDIR`, and which of them nothing needs.
 //!
-//! Only the reading side is here. Building packages (`qpkg atom`) and
-//! deleting them (`-c`, `-E` without `-p`) write files, so they are refused.
+//! Listing, and deleting the packages nothing needs (`-c`, `-E`; `-p` only
+//! shows them). Building packages (`qpkg atom`) writes files and is refused.
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -23,7 +23,6 @@ const KNOWN: &[&str] = &[
     "c", "clean", "E", "eclean", "l", "list", "p", "pretend", "P", "pkgdir", "v", "verbose", "q",
     "quiet", "C", "nocolor", "color", "h", "help",
 ];
-const REFUSED: &str = "removes files: not implemented yet";
 const WRITES: &str = "writes files: not implemented yet";
 
 /// One binary package of `$PKGDIR`.
@@ -59,9 +58,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     let eclean = p.has(&["E", "eclean"]);
     let pretend = p.has(&["p", "pretend"]);
     let list = p.has(&["l", "list"]);
-    if (clean || eclean) && !pretend {
-        return fail(err, REFUSED);
-    }
     if !clean && !eclean && !list && !p.pos.is_empty() && !pretend {
         return fail(err, WRITES);
     }
@@ -69,7 +65,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(err, "{USAGE}");
         return crate::EXIT_ERROR;
     }
-    match go(common, &p, (clean, eclean), out) {
+    match go(common, &p, (clean, eclean, pretend), out) {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(e) => fail(err, &e),
@@ -84,7 +80,7 @@ fn fail(err: &mut dyn Write, msg: &str) -> u8 {
 fn go(
     common: &Common,
     p: &Parsed,
-    (clean, eclean): (bool, bool),
+    (clean, eclean, pretend): (bool, bool, bool),
     out: &mut dyn Write,
 ) -> Result<bool, String> {
     let db = ReadDb::open(common)?;
@@ -126,13 +122,18 @@ fn go(
     let mut total = 0;
     for b in &bins {
         total += b.bytes;
+        let removed = (clean || eclean) && !pretend && remove(&dir, b)?;
         let text = if json_out {
-            json::object(&[
+            let mut f = vec![
                 ("cpv", json::string(&b.cpv())),
                 ("slot", json::string(&b.slot)),
                 ("path", json::opt(b.path.as_deref().and_then(Path::to_str))),
                 ("bytes", b.bytes.to_string()),
-            ])
+            ];
+            if clean || eclean {
+                f.push(("removed", removed.to_string()));
+            }
+            json::object(&f)
         } else if clean || eclean {
             let (n, unit) = human(b.bytes);
             format!(" [ {n:>3} {unit} ] {}", b.cpv())
@@ -143,13 +144,38 @@ fn go(
     }
     if (clean || eclean) && !json_out {
         let (n, unit) = human(total);
+        let would = if pretend { "that would be " } else { "" };
         writeln!(
             out,
-            " * Total space that would be freed in packages directory: {n} {unit}"
+            " * Total space {would}freed in packages directory: {n} {unit}"
         )
         .map_err(io)?;
     }
     Ok(!bins.is_empty() || clean || eclean)
+}
+
+/// Deletes the one file `b` was found as, when it is a plain file below
+/// `dir`. The `Packages` index and everything else stay as they are.
+fn remove(dir: &Path, b: &Bin) -> Result<bool, String> {
+    let Some(path) = &b.path else {
+        return Ok(false);
+    };
+    let inside = path.strip_prefix(dir).is_ok_and(|rel| {
+        rel.components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    });
+    if !inside {
+        return Err(format!(
+            "{}: outside the packages directory, not removed",
+            path.display()
+        ));
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() || m.file_type().is_symlink() => std::fs::remove_file(path)
+            .map(|()| true)
+            .map_err(|e| format!("{}: {e}", path.display())),
+        _ => Ok(false),
+    }
 }
 
 /// A binary package as the installed-package matcher wants it.

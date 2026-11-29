@@ -1,5 +1,5 @@
-//! `qtbz2`: split a `.tbz2` into its `tar.bz2` and its xpak. Joining
-//! (`-j`) writes a package and is refused.
+//! `qtbz2`: split a `.tbz2` into its `tar.bz2` and its xpak. or join
+//! a `tar.bz2` and an xpak into a `.tbz2` (`-j`).
 
 use std::fs;
 use std::io::Write;
@@ -14,9 +14,8 @@ const KNOWN: &[&str] = &[
     "d", "dir", "j", "join", "s", "split", "t", "tarbz2", "x", "xpak", "O", "stdout", "v",
     "verbose", "q", "quiet", "C", "nocolor", "color", "h", "help",
 ];
-const REFUSED: &str = "writes files: not implemented yet";
 
-/// Runs `qtbz2`; 0 when split, 2 for usage, bad input, I/O errors and `-j`.
+/// Runs `qtbz2`; 0 when split, 2 for usage, bad input and I/O errors.
 pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let fail = |err: &mut dyn Write, msg: &str| {
         let _ = writeln!(err, "qtbz2: {msg}");
@@ -34,7 +33,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         return fail(err, &format!("{bad} is not an option of qtbz2"));
     }
     if p.has(&["j", "join"]) || p.pos.first().is_some_and(|f| f.contains(".tar.bz2")) {
-        return fail(err, &format!("join {REFUSED}"));
+        return join(common, &p, out, err);
     }
     let Some(input) = p.pos.first() else {
         let _ = writeln!(err, "{USAGE}");
@@ -142,4 +141,90 @@ fn split(path: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
         return Err("invalid tar size: 0".to_string());
     }
     Ok((bytes[..tlen].to_vec(), bytes[tlen..tlen + xlen].to_vec()))
+}
+
+/// `qtbz2 -j TAR.BZ2 [XPAK [TBZ2]]`: writes `TBZ2` (default: the tarball's
+/// name with `.tbz2`) from the two inputs. The inputs and the output are
+/// taken below `-d DIR` when it is given. Only `TBZ2` is written.
+fn join(common: &Common, p: &args::Parsed, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let fail = |err: &mut dyn Write, msg: &str| {
+        let _ = writeln!(err, "qtbz2: {msg}");
+        crate::EXIT_ERROR
+    };
+    let Some(tar_name) = p.pos.first() else {
+        return fail(
+            err,
+            "Join usage: <input tar.bz2> <input xpak> [<output tbz2>]",
+        );
+    };
+    let dir = p.value(&["d", "dir"]).map(Path::new);
+    if let Some(d) = dir
+        && !d.is_dir()
+    {
+        return fail(err, &format!("{}: not a directory", d.display()));
+    }
+    let at = |n: &str| dir.unwrap_or(Path::new(".")).join(n);
+    let base = Path::new(tar_name)
+        .file_name()
+        .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+    let stem = base.strip_suffix(".tar.bz2").unwrap_or(&base);
+    if stem.is_empty() {
+        return fail(err, &format!("{tar_name}: cannot derive output names"));
+    }
+    let xpak_name = p
+        .pos
+        .get(1)
+        .cloned()
+        .unwrap_or_else(|| format!("{stem}.xpak"));
+    let tbz2_name = p
+        .pos
+        .get(2)
+        .cloned()
+        .unwrap_or_else(|| format!("{stem}.tbz2"));
+    let (tar_path, xpak_path, target) = (at(tar_name), at(&xpak_name), at(&tbz2_name));
+    if target == tar_path || target == xpak_path {
+        return fail(err, "the output would overwrite an input");
+    }
+    let read = |path: &Path, err: &mut dyn Write| {
+        fs::read(path)
+            .map_err(|e| {
+                let _ = writeln!(err, "qtbz2: {}: {e}", path.display());
+            })
+            .ok()
+    };
+    let (Some(tar), Some(xpak)) = (read(&tar_path, err), read(&xpak_path, err)) else {
+        return crate::EXIT_ERROR;
+    };
+    if !xpak.starts_with(b"XPAKPACK") {
+        let _ = writeln!(err, "qtbz2: {xpak_name}: does not appear to be a .xpak");
+    }
+    let joined = portage_binpkg::join_tbz2(&tar, &xpak);
+    if fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
+        return fail(
+            err,
+            &format!("{}: refusing to write through a symlink", target.display()),
+        );
+    }
+    if let Err(e) = fs::write(&target, &joined) {
+        return fail(err, &format!("{}: {e}", target.display()));
+    }
+    if common.output == Output::Json {
+        let _ = writeln!(
+            out,
+            "{}",
+            json::object(&[
+                ("part", json::string("tbz2")),
+                ("path", json::string(&target.display().to_string())),
+                ("bytes", joined.len().to_string()),
+            ])
+        );
+    } else if p.has(&["v", "verbose"]) {
+        let _ = writeln!(
+            out,
+            "output tbz2: {} ({} bytes)",
+            target.display(),
+            joined.len()
+        );
+    }
+    0
 }

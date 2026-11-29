@@ -169,23 +169,7 @@ fn xpak(root: &Path) -> Result<Vec<u8>, String> {
 
 /// Portage `xpak_mem`.
 pub(crate) fn xpak_mem(members: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
-    let mut index = Vec::new();
-    let mut data = Vec::new();
-    for (name, value) in members {
-        index.extend_from_slice(&encodeint(name.len()));
-        index.extend_from_slice(name);
-        index.extend_from_slice(&encodeint(data.len()));
-        index.extend_from_slice(&encodeint(value.len()));
-        data.extend_from_slice(value);
-    }
-    let mut out = Vec::with_capacity(index.len() + data.len() + 24);
-    out.extend_from_slice(b"XPAKPACK");
-    out.extend_from_slice(&encodeint(index.len()));
-    out.extend_from_slice(&encodeint(data.len()));
-    out.extend_from_slice(&index);
-    out.extend_from_slice(&data);
-    out.extend_from_slice(b"XPAKSTOP");
-    out
+    portage_binpkg::xpak_segment(members)
 }
 
 /// Portage `tbz2.scan()`'s `xpaksize`: `infosize + 8` when the last 16

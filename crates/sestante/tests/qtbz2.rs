@@ -70,11 +70,11 @@ fn json_reports_each_part() {
 }
 
 #[test]
-fn join_is_refused_and_bad_input_fails() {
+fn bad_input_fails() {
     let d = scratch("qtbz2-refuse");
-    let (rc, _, e) = on(&d, &["qtbz2", "-j", "a.tar.bz2", "a.xpak"]);
+    let (rc, _, _) = on(&d, &["qtbz2", "-j", "a.tar.bz2", "a.xpak"]);
     assert_eq!(rc, 2);
-    assert!(e.contains("writes files: not implemented yet"), "{e}");
+    assert!(!d.join("a.tbz2").exists());
     assert_eq!(on(&d, &["qtbz2", "a.tar.bz2"]).0, 2);
     let junk = d.join("junk.tbz2");
     fs::write(&junk, "not a tbz2 at all").unwrap();
@@ -83,4 +83,59 @@ fn join_is_refused_and_bad_input_fails() {
     assert!(e.contains("Invalid tbz2"), "{e}");
     assert_eq!(on(&d, &["qtbz2"]).0, 2);
     assert_eq!(on(&d, &["qtbz2", "plain.txt"]).0, 2);
+}
+
+#[test]
+fn join_then_split_round_trips() {
+    let d = scratch("qtbz2-join");
+    let dd = d.to_str().unwrap();
+    fs::write(d.join("pkg-1.tar.bz2"), TAR).unwrap();
+    fs::write(d.join("pkg-1.xpak"), XPAK).unwrap();
+    let (rc, _, e) = on(&d, &["qtbz2", "-j", "-d", dd, "pkg-1.tar.bz2"]);
+    assert_eq!((rc, e.as_str()), (0, ""));
+    let mut expect = TAR.to_vec();
+    expect.extend(XPAK);
+    expect.extend((XPAK.len() as u32).to_be_bytes());
+    expect.extend(b"STOP");
+    assert_eq!(fs::read(d.join("pkg-1.tbz2")).unwrap(), expect);
+    // Splitting it again gives the inputs back.
+    let o = d.join("o");
+    fs::create_dir(&o).unwrap();
+    let (rc, _, _) = on(
+        &d,
+        &[
+            "qtbz2",
+            "-d",
+            o.to_str().unwrap(),
+            d.join("pkg-1.tbz2").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(rc, 0);
+    assert_eq!(fs::read(o.join("pkg-1.tar.bz2")).unwrap(), TAR);
+    assert_eq!(fs::read(o.join("pkg-1.xpak")).unwrap(), XPAK);
+}
+
+#[test]
+fn join_names_and_refusals() {
+    let d = scratch("qtbz2-join2");
+    let dd = d.to_str().unwrap();
+    fs::write(d.join("a.tar.bz2"), TAR).unwrap();
+    fs::write(d.join("x.xpak"), XPAK).unwrap();
+    // Explicit names; the autodetected `.tar.bz2` form needs no -j.
+    let (rc, _, _) = on(&d, &["qtbz2", "-d", dd, "a.tar.bz2", "x.xpak", "out.tbz2"]);
+    assert_eq!(rc, 0);
+    assert!(d.join("out.tbz2").exists());
+    // A missing xpak writes nothing.
+    assert_eq!(on(&d, &["qtbz2", "-j", "-d", dd, "a.tar.bz2"]).0, 2);
+    assert!(!d.join("a.tbz2").exists());
+    // The output may not be an input.
+    assert_eq!(
+        on(
+            &d,
+            &["qtbz2", "-j", "-d", dd, "a.tar.bz2", "x.xpak", "x.xpak"]
+        )
+        .0,
+        2
+    );
+    assert_eq!(fs::read(d.join("x.xpak")).unwrap(), XPAK);
 }
