@@ -1,0 +1,9 @@
+# crates/sestante/src/applets/equery/hasuse.rs
+
+## fn run
+- A package hits when its `IUSE` has the exact flag, after stripping the `+`/`-` default marker. Rows come from `list::row`; exit 1 when no flag matched any package.
+- `-I -o -p` (and their long forms) need the tree: refused, exit 2. The original ignores the long `--exclude-installed` because of a typo in its parser; here it is simply refused.
+- Heading keeps the original's trailing space: ` * Searching for USE flag nls ... `.
+
+## Intentional differences from gentoolkit 0.8.2
+- Location and mask columns as in `list.md`; several flags are separated by a blank line only in the verbose form.

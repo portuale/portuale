@@ -1,0 +1,165 @@
+//! `equery files` and `equery belongs` over a hand-written VDB.
+
+mod support;
+
+use std::path::Path;
+
+use support::{entry, on, scratch};
+
+const SED: &str = "dir /bin\ndir /run\ndir /usr\ndir /usr/share\ndir /usr/share/man\nobj /bin/gsed d41d8cd98f00b204e9800998ecf8427e 1700000000\n\
+sym /bin/sed -> gsed 1700000001\ndir /usr/share/man/man1\n\
+obj /usr/share/man/man1/sed.1.bz2 aaaa 1700000002\ndir /usr/share/doc\ndir /usr/share/doc/sed-4\n\
+obj /usr/share/doc/sed-4/README 0000 1700000003\nfif /run/f\n";
+
+fn root(name: &str) -> std::path::PathBuf {
+    let r = scratch(name);
+    entry(&r, "sys-apps", "sed-4.10-r1", "0", SED, &[]);
+    entry(
+        &r,
+        "app-portage",
+        "elt-patches-1",
+        "0",
+        "dir /usr/share/elt-patches\nobj /usr/share/elt-patches/sed 1111 1700000000\n",
+        &[],
+    );
+    r
+}
+
+fn run(r: &Path, args: &[&str]) -> (u8, String, String) {
+    let mut v = vec!["equery", "-N"];
+    v.extend(args);
+    on(r, &v)
+}
+
+#[test]
+fn plain_listing_is_sorted_with_targets_and_headers() {
+    let r = root("eqf-plain");
+    let (rc, out, _) = run(&r, &["files", "sed"]);
+    assert_eq!(rc, 0);
+    let l: Vec<&str> = out.lines().collect();
+    assert_eq!(l[0], " * Searching for sed ...");
+    assert_eq!(l[1], " * Contents of sys-apps/sed-4.10-r1:");
+    assert_eq!(l[2], "/bin");
+    assert_eq!(l[4], "/bin/sed -> gsed");
+    assert!(l.contains(&"/run/f"));
+}
+
+#[test]
+fn quiet_has_no_headers_and_no_targets() {
+    let r = root("eqf-quiet");
+    let (_, out, _) = on(&r, &["equery", "-q", "files", "sed"]);
+    assert!(out.starts_with("/bin\n/bin/gsed\n/bin/sed\n"), "{out}");
+}
+
+#[test]
+fn md5_time_and_type_columns() {
+    let r = root("eqf-mst");
+    let (_, out, _) = run(&r, &["files", "-mst", "sed"]);
+    assert!(out.contains(" dir /bin    \n"), "{out}");
+    assert!(
+        out.contains("file /bin/gsed  2023-11-14 22:13:20  d41d8cd98f00b204e9800998ecf8427e\n")
+    );
+    assert!(out.contains(" sym /bin/sed -> gsed  2023-11-14 22:13:21  \n"));
+}
+
+#[test]
+fn tree_nests_directories() {
+    let r = root("eqf-tree");
+    let (_, out, _) = run(&r, &["files", "--tree", "sed"]);
+    assert!(
+        out.contains("\n /bin\n   + gsed\n   + sed -> gsed\n /run\n"),
+        "{out}"
+    );
+    assert!(out.contains("\n /usr\n"));
+    assert!(
+        out.contains("\n         > /man1\n            + sed.1.bz2\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn filters_pick_kinds_and_places() {
+    let r = root("eqf-filter");
+    let (_, out, _) = run(&r, &["files", "-f", "sym,fifo", "sed"]);
+    assert_eq!(
+        out.lines().skip(2).collect::<Vec<_>>(),
+        ["/bin/sed -> gsed", "/run/f"]
+    );
+    let (_, out, _) = run(&r, &["files", "-f", "man,doc", "sed"]);
+    assert_eq!(
+        out.lines().skip(2).collect::<Vec<_>>(),
+        [
+            "/usr/share/doc/sed-4/README",
+            "/usr/share/man/man1/sed.1.bz2"
+        ]
+    );
+    let (_, out, _) = run(&r, &["files", "-f", "path", "sed"]);
+    assert_eq!(
+        out.lines().skip(2).collect::<Vec<_>>(),
+        [
+            "/bin",
+            "/run",
+            "/usr/share/doc/sed-4",
+            "/usr/share/man/man1"
+        ]
+    );
+}
+
+#[test]
+fn bad_rule_conf_and_missing_package() {
+    let r = root("eqf-errors");
+    let (rc, _, err) = run(&r, &["files", "-f", "bogus", "sed"]);
+    assert_eq!(rc, 2);
+    assert!(err.contains("invalid filter rule 'bogus'"), "{err}");
+    assert_eq!(run(&r, &["files", "-f", "conf", "sed"]).0, 2);
+    let (rc, _, err) = run(&r, &["files", "nosuch"]);
+    assert_eq!(rc, 1);
+    assert!(err.contains("no installed package matches 'nosuch'"));
+    assert_eq!(run(&r, &["files"]).0, 2);
+}
+
+#[test]
+fn json_rows() {
+    let r = root("eqf-json");
+    let (_, out, _) = on(&r, &["equery", "--json", "files", "-f", "sym", "sed"]);
+    assert_eq!(
+        out.trim(),
+        r#"{"cpv":"sys-apps/sed-4.10-r1","type":"sym","path":"/bin/sed","target":"gsed","md5":null,"mtime":1700000001}"#
+    );
+}
+
+#[test]
+fn belongs_by_path_suffix_name_and_regex() {
+    let r = root("eqb");
+    let (rc, out, _) = run(&r, &["belongs", "/bin/sed"]);
+    assert_eq!(rc, 0);
+    assert_eq!(
+        out,
+        " * Searching for /bin/sed ...\nsys-apps/sed-4.10-r1 (/bin/sed -> gsed)\n"
+    );
+    let (_, out, _) = run(&r, &["belongs", "-n", "sed"]);
+    assert_eq!(
+        out.lines().skip(1).collect::<Vec<_>>(),
+        [
+            "app-portage/elt-patches (/usr/share/elt-patches/sed)",
+            "sys-apps/sed (/bin/sed -> gsed)"
+        ]
+    );
+    let (_, out, _) = on(&r, &["equery", "-q", "belongs", "-f", "man1/.*bz2$"]);
+    assert_eq!(out, "sys-apps/sed-4.10-r1\n");
+    let (_, out, _) = on(&r, &["equery", "-q", "belongs", "-e", "-f", "/bin/"]);
+    assert_eq!(out.lines().count(), 1);
+    assert_eq!(run(&r, &["belongs", "/nope"]).0, 1);
+    assert_eq!(run(&r, &["belongs"]).0, 2);
+    assert_eq!(run(&r, &["belongs", "-f", "a("]).0, 2);
+}
+
+#[test]
+fn belongs_json() {
+    let r = root("eqb-json");
+    let (_, out, _) = on(&r, &["equery", "--json", "belongs", "/bin/gsed"]);
+    assert_eq!(
+        out.trim(),
+        r#"{"cpv":"sys-apps/sed-4.10-r1","type":"obj","path":"/bin/gsed","target":null}"#
+    );
+}

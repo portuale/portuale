@@ -3,8 +3,9 @@
 mod args;
 mod atom_split;
 mod deps;
+mod equery;
 mod format;
-mod pkgmatch;
+pub(crate) mod pkgmatch;
 mod qatom;
 mod qcheck;
 mod qdepends;
@@ -37,6 +38,10 @@ impl Applet {
 }
 
 static APPLETS: &[Applet] = &[
+    Applet {
+        name: "equery",
+        run: equery::run,
+    },
     Applet {
         name: "qatom",
         run: qatom::run,

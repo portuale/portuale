@@ -596,3 +596,19 @@ result. Deliberate differences: dependency atoms keep the order they were writte
 `qgrep` exits 0 whenever it printed something, and `qcheck -u` is refused because
 sestante does not modify the system. The behaviour comes from the VDB format;
 the comparison is a hint only.
+
+## sestante S3: equery on the installed-package database (2026-11-29)
+
+`sestante equery -N list sed`, `equery belongs /bin/sed`, `equery -N files sys-apps/sed`,
+`equery -N size sed`, `equery check sed`, `equery -N depends sed`, `equery -N hasuse nls`
+and `equery -N has USE nls` answer from the installed-package database (any backend)
+without writing to it. As in gentoolkit, output that is not a terminal is the bare
+quiet form and `-N` forces the headed one. Against the host's gentoolkit on real
+packages, `files`, `belongs`, `size` and `check` are byte-identical (except the
+header's trailing space), and `list`, `hasuse` and `has` differ only in the location
+and mask columns, which need the tree (`[I--] [  ]` here). Deliberate differences, listed in the code
+notes: no-match exits 1 (the original sometimes 0 or 3), `depends` reads only the
+installed copy's dependency strings (the original prefers the tree), `belongs -f` is
+searched anywhere in the path, and the tree-only options and modules (`-p -o -m`,
+`uses`, `which`, `meta`, `keywords`, `depgraph`) say "not implemented yet" with exit 2.
+The behaviour comes from the VDB format; the comparison is a hint only.

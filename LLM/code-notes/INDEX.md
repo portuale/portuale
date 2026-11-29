@@ -572,6 +572,14 @@
 
 ## sestante
 - [crates/sestante/src/applets/deps.rs](sestante/applets/deps.md) — Dependency-string helpers for `qdepends` (#857, S2).
+- [crates/sestante/src/applets/equery/belongs.rs](sestante/applets/equery/belongs.md) — 
+- [crates/sestante/src/applets/equery/check.rs](sestante/applets/equery/check.md) — 
+- [crates/sestante/src/applets/equery/depends.rs](sestante/applets/equery/depends.md) — 
+- [crates/sestante/src/applets/equery/files.rs](sestante/applets/equery/files.md) — 
+- [crates/sestante/src/applets/equery/has.rs](sestante/applets/equery/has.md) — 
+- [crates/sestante/src/applets/equery/hasuse.rs](sestante/applets/equery/hasuse.md) — 
+- [crates/sestante/src/applets/equery/list.rs](sestante/applets/equery/list.md) — 
+- [crates/sestante/src/applets/equery/size.rs](sestante/applets/equery/size.md) — 
 - [crates/sestante/src/applets/format.rs](sestante/applets/format.md) — The `-F` format strings (#857).
 - [crates/sestante/src/applets/qatom.rs](sestante/applets/qatom.md) — `qatom` (#857, S0): splits atoms, needs no database.
 - [crates/sestante/src/applets/qcheck.rs](sestante/applets/qcheck.md) — `qcheck` (#857, S2): every `CONTENTS` line against the file system under `--root`.

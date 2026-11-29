@@ -221,14 +221,14 @@ fn check_line(line: &ContentsLine, root: &Path, p: &Parsed) -> Option<Problem> {
     None
 }
 
-enum Digest3 {
+pub(crate) enum Digest3 {
     Value(String),
     Unknown,
     Unreadable(String),
 }
 
 /// The hex digest of `path`: MD5 for 32 recorded characters, SHA-1 for 40.
-fn digest(path: &Path, recorded_len: usize) -> Digest3 {
+pub(crate) fn digest(path: &Path, recorded_len: usize) -> Digest3 {
     let mut file = match fs::File::open(path) {
         Ok(f) => f,
         Err(e) => return Digest3::Unreadable(e.to_string()),
