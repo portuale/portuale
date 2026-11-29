@@ -126,9 +126,69 @@ fn p844_a_kept_consumer_with_no_older_owner_is_refused_naming_the_action() {
             };
             assert!(hint.contains("dev-libs/p573virt-1"), "{hint}");
             assert!(
-                hint.contains("emerge --unmerge dev-libs/p573virt"),
+                hint.contains(
+                    "Unmerge dev-libs/p573virt-1 to allow the move, or drop dev-libs/p844blk from the request."
+                ),
                 "{hint}"
             );
         }
     }
+}
+
+fn pkg(name: &str, version: &str) -> InstalledPackage {
+    InstalledPackage {
+        category: "dev-libs".into(),
+        package: name.into(),
+        version: version.into(),
+        slot: "0".into(),
+    }
+}
+
+/// A removable consumer is unmerged just before the removal of what it needs
+/// (charter property 1: the end state of a plan is consistent).
+#[test]
+fn removal_order_puts_a_consumer_before_its_provider() {
+    let orphan = |consumer: InstalledPackage, provider: &str| Orphan {
+        consumer,
+        provider: provider.into(),
+        anchors: Vec::new(),
+    };
+    let order = removal_order(
+        vec![pkg("other", "1"), pkg("prov", "5.42")],
+        &[
+            orphan(pkg("virt", "1"), "dev-libs/prov-5.42"),
+            orphan(pkg("top", "1"), "dev-libs/virt-1"),
+        ],
+    );
+    let names: Vec<String> = order.iter().map(InstalledPackage::cpv).collect();
+    assert_eq!(
+        names,
+        [
+            "dev-libs/other-1",
+            "dev-libs/top-1",
+            "dev-libs/virt-1",
+            "dev-libs/prov-5.42"
+        ]
+    );
+}
+
+/// Charter property 5: a refusal that leaves a consumer unmet has one form,
+/// whether a held provider or a blocker causes it: it names what cannot be
+/// installed, the consumer, the provider and the action.
+#[test]
+fn the_blocker_refusal_has_the_form_of_the_hold_message() {
+    let hold = hold_message("dev-libs/b", "dev-libs/c-1", "dev-libs/p-1");
+    let blocker = blocker_refusal("dev-libs/b-2", "dev-libs/c-1", "dev-libs/p-1");
+    assert_eq!(
+        hold,
+        "!!! Cannot install dev-libs/b without leaving dev-libs/c-1 unsatisfied: it needs the installed\n\
+         !!! dev-libs/p-1 and no visible version of dev-libs/b works with it.\n\
+         !!! Unmerge dev-libs/c-1 to allow the move, or drop dev-libs/b from the request."
+    );
+    assert_eq!(
+        blocker,
+        "!!! Cannot install dev-libs/b-2 without leaving dev-libs/c-1 unsatisfied: it needs the installed\n\
+         !!! dev-libs/p-1 and dev-libs/b-2 blocks it, which a depclean would keep.\n\
+         !!! Unmerge dev-libs/c-1 to allow the move, or drop dev-libs/b from the request."
+    );
 }

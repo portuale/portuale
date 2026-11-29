@@ -1,24 +1,48 @@
 //! Installed packages that a plan's blocker removals leave unmet.
 
+use crate::resolve::feedback::co_upgrade::refusal_text;
 use crate::resolve::feedback::*;
 use std::collections::HashSet;
 
 /// An installed package that loses a runtime dependency to a removal in the plan.
-pub(crate) struct Orphan {
-    pub(crate) consumer: InstalledPackage,
+pub struct Orphan {
+    pub consumer: InstalledPackage,
     /// `cat/pkg-ver` of the removed package it needs.
-    pub(crate) provider: String,
+    pub provider: String,
     /// The blocker owners that ordered the removal, as `(category, package)`.
-    pub(crate) anchors: Vec<(String, String)>,
+    pub anchors: Vec<(String, String)>,
 }
 
 /// The orphans of a plan, split by what a `--depclean` would do with them.
 #[derive(Default)]
-pub(crate) struct RemovalOrphans {
+pub struct RemovalOrphans {
     /// A depclean removes these anyway; the plan may unmerge them in the same run.
-    pub(crate) removable: Vec<Orphan>,
+    pub removable: Vec<Orphan>,
     /// A depclean keeps these: the plan must not leave them unmet.
-    pub(crate) kept: Vec<Orphan>,
+    pub kept: Vec<Orphan>,
+}
+
+/// What [`plan_removal_orphans`] reads: a plan given as facts, not as resolver rows.
+pub struct PlanRemovals<'a> {
+    pub root: &'a Path,
+    pub config: &'a portage_profile::Config,
+    /// The world atoms: the roots a depclean keeps packages for.
+    pub seeds: &'a [String],
+    /// The versions the plan merges, as `cat/pkg-ver:slot/sub`.
+    pub merged: &'a [String],
+    /// `(category, package)` of every package the plan merges.
+    pub walked: &'a HashSet<(String, String)>,
+    /// The installed packages the plan removes, each with the blocker owners
+    /// that ordered it, as `(category, package)`.
+    pub removed: Vec<(InstalledPackage, Vec<(String, String)>)>,
+}
+
+/// The orphans of a plan given as facts ([`removal_orphans`] for a plan that is
+/// not a list of resolver rows).
+#[must_use]
+pub fn plan_removal_orphans(plan: PlanRemovals<'_>) -> RemovalOrphans {
+    let installed = all_installed_packages(plan.root);
+    orphans_core(plan, &installed)
 }
 
 /// What [`removal_orphans`] reads.
@@ -75,28 +99,18 @@ pub(crate) fn removal_orphans(args: RemovalOrphansArgs<'_>) -> RemovalOrphans {
 fn orphans_of_removals(
     args: RemovalOrphansArgs<'_>,
     installed: &[InstalledPackage],
-    mut removed: Vec<(InstalledPackage, Vec<(String, String)>)>,
+    removed: Vec<(InstalledPackage, Vec<(String, String)>)>,
 ) -> RemovalOrphans {
-    // The vdb is read in directory order; the plan must not depend on it.
-    let mut installed = installed.to_vec();
-    installed.sort_by_key(InstalledPackage::cpv);
-    let RemovalOrphansArgs {
-        root,
-        config,
-        seeds,
-        entries,
-    } = args;
-    if removed.is_empty() {
-        return RemovalOrphans::default();
-    }
     // A package the plan merges has its dependencies resolved by the walk; one it
     // only keeps is judged by what is left of its providers.
-    let walked: HashSet<(&str, &str)> = entries
+    let walked: HashSet<(String, String)> = args
+        .entries
         .iter()
         .filter(|e| merge_bound_version(&e.outcome).is_some())
-        .map(|e| (e.category.as_str(), e.package.as_str()))
+        .map(|e| (e.category.clone(), e.package.clone()))
         .collect();
-    let merged: Vec<String> = entries
+    let merged: Vec<String> = args
+        .entries
         .iter()
         .filter_map(|e| {
             let version = merge_bound_version(&e.outcome)?;
@@ -107,6 +121,35 @@ fn orphans_of_removals(
             Some(format!("{cat}/{pkg}-{version}:{slot}/{sub}"))
         })
         .collect();
+    orphans_core(
+        PlanRemovals {
+            root: args.root,
+            config: args.config,
+            seeds: args.seeds,
+            merged: &merged,
+            walked: &walked,
+            removed,
+        },
+        installed,
+    )
+}
+
+/// The chain of orphans of `plan.removed` over `installed`.
+fn orphans_core(plan: PlanRemovals<'_>, installed: &[InstalledPackage]) -> RemovalOrphans {
+    // The vdb is read in directory order; the plan must not depend on it.
+    let mut installed = installed.to_vec();
+    installed.sort_by_key(InstalledPackage::cpv);
+    let PlanRemovals {
+        root,
+        config,
+        seeds,
+        merged,
+        walked,
+        mut removed,
+    } = plan;
+    if removed.is_empty() {
+        return RemovalOrphans::default();
+    }
     let remaining =
         |provider: &InstalledPackage, removed: &[(InstalledPackage, _)]| -> Vec<String> {
             let mut out: Vec<String> = installed
@@ -131,7 +174,7 @@ fn orphans_of_removals(
         for consumer in installed.iter() {
             if seen.contains(&consumer.cpv())
                 || removed.iter().any(|(r, _)| r.cpv() == consumer.cpv())
-                || walked.contains(&(consumer.category.as_str(), consumer.package.as_str()))
+                || walked.contains(&(consumer.category.clone(), consumer.package.clone()))
             {
                 continue;
             }
@@ -258,13 +301,39 @@ pub(crate) fn older_owner_request(
 
 /// Whether the plan made with the owners masked can replace the refused one:
 /// nothing refused, no unresolved blocker, and every package it asked for is
-/// still merged.
-pub(crate) fn older_owner_plan_ok(older: &GraphResult, refused: &GraphResult) -> bool {
+/// still merged. A blocker owner nobody asked for by name (it came through a
+/// dependency or a `||`) may be gone: another version or arm took its place.
+pub(crate) fn older_owner_plan_ok(
+    older: &GraphResult,
+    refused: &GraphResult,
+    req: &ResolveRequest,
+) -> bool {
     let merged = |r: &GraphResult, cat: &str, pkg: &str| {
         r.entries.iter().any(|e| {
             (e.category.as_str(), e.package.as_str()) == (cat, pkg)
                 && merge_bound_version(&e.outcome).is_some()
         })
+    };
+    let named = |cat: &str, pkg: &str| {
+        req.atoms
+            .iter()
+            .chain(&req.config.complete_seed_atoms)
+            .filter_map(|a| parse_dep_atom(a, "removal_orphans"))
+            .any(|a| (a.category.as_str(), a.package.as_str()) == (cat, pkg))
+    };
+    let owner = |cat: &str, pkg: &str| {
+        refused
+            .entries
+            .iter()
+            .filter(|e| e.blockers.iter().any(|b| b.unsolvable))
+            .map(|e| (e.category.as_str(), e.package.as_str()))
+            .chain(
+                refused
+                    .orphan_blockers
+                    .iter()
+                    .map(|o| (o.owner_category.as_str(), o.owner_package.as_str())),
+            )
+            .any(|o| o == (cat, pkg))
     };
     older.blocked_orphan_hints.is_empty()
         && older.orphan_blockers.is_empty()
@@ -276,7 +345,10 @@ pub(crate) fn older_owner_plan_ok(older: &GraphResult, refused: &GraphResult) ->
             .entries
             .iter()
             .filter(|e| merge_bound_version(&e.outcome).is_some())
-            .all(|e| merged(older, &e.category, &e.package))
+            .all(|e| {
+                merged(older, &e.category, &e.package)
+                    || (owner(&e.category, &e.package) && !named(&e.category, &e.package))
+            })
 }
 
 /// The cpvs a `--depclean` of the installed set keeps. When a dependency string
@@ -329,16 +401,42 @@ fn kept_message(entries: &[GraphEntry], orphan: &Orphan) -> String {
                 .map_or_else(|| format!("{cat}/{pkg}"), |v| format!("{cat}/{pkg}-{v}"))
         })
         .unwrap_or_default();
-    let consumer = &orphan.consumer;
-    format!(
-        "!!! Cannot install {blocker}: it blocks {provider}, which the installed\n\
-         !!! {cpv} needs, and a depclean would keep {cpv}.\n\
-         !!! Run: emerge --unmerge {cat}/{pkg}",
-        provider = orphan.provider,
-        cpv = consumer.cpv(),
-        cat = consumer.category,
-        pkg = consumer.package,
+    blocker_refusal(&blocker, &orphan.consumer.cpv(), &orphan.provider)
+}
+
+/// The refusal text for a blocker owner whose removal of `provider` leaves the
+/// installed `consumer` unmet while a depclean would keep it.
+#[must_use]
+pub fn blocker_refusal(blocker: &str, consumer: &str, provider: &str) -> String {
+    let cp = split_cpv(blocker).map_or_else(
+        || blocker.to_string(),
+        |(cat, pkg, _)| format!("{cat}/{pkg}"),
+    );
+    refusal_text(
+        blocker,
+        &cp,
+        consumer,
+        provider,
+        &format!("{blocker} blocks it, which a depclean would keep"),
     )
+}
+
+/// The removals of a plan in unmerge order: each removable orphan just before
+/// the removal of what it needs, so a consumer goes before its provider.
+#[must_use]
+pub fn removal_order(
+    removals: Vec<InstalledPackage>,
+    removable: &[Orphan],
+) -> Vec<InstalledPackage> {
+    let mut out = removals;
+    for orphan in removable {
+        let at = out.iter().position(|r| r.cpv() == orphan.provider);
+        match at {
+            Some(i) => out.insert(i, orphan.consumer.clone()),
+            None => out.push(orphan.consumer.clone()),
+        }
+    }
+    out
 }
 
 /// Adds an `Uninstall` row for each removable orphan, just before the row that

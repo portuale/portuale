@@ -33,3 +33,15 @@ Installed packages that a plan's blocker removals leave unmet (backlog #844).
 
 ## fn older_owner_plan_ok
 - The plan with the owners masked replaces the refused one only when it has no kept orphan, no unresolved blocker, and still merges every package the refused plan merged (a dropped world package is not an answer).
+
+## struct PlanRemovals, fn plan_removal_orphans, fn orphans_core (#845)
+- The orphan chain no longer needs resolver rows: `plan_removal_orphans` takes the plan as facts (the merged `cat/pkg-ver:slot/sub` list, the `(category, package)` set the walk resolved, the removals with their owners) so `mrg --plan-world` (`portage-world/src/blockers.rs`) asks the same question as the two solvers. `orphans_of_removals` derives the facts from `GraphEntry` rows and calls `orphans_core`; behaviour of the solvers is unchanged (the whole suite is the proof). `Orphan` and `RemovalOrphans` became `pub` for that.
+
+## fn removal_order (#845)
+- The unmerge order the fast plan prints: each removable orphan just before the removal of what it needs. Same rule as `insert_orphan_removals`, over plain `InstalledPackage` values instead of resolver rows. Test `removal_order_puts_a_consumer_before_its_provider` (mutation: inserting after the provider fails it).
+
+## fn blocker_refusal (#847)
+- Owner rule 2026-11-29, charter property 5: one form for every refusal that leaves a consumer unmet. The blocker text is `refusal_text` (the frame `hold_message` uses: what cannot be installed, the consumer, the provider and why, then "Unmerge <consumer> to allow the move, or drop <cat/pkg> from the request"). Before: `Cannot install B: it blocks P, which the installed C needs ... Run: emerge --unmerge cat/pkg`; the pins that moved are the `test_844_*` stderr pins and `p844_a_kept_consumer_with_no_older_owner_is_refused_naming_the_action`. Used by `kept_message` (both solvers) and by the fast plan.
+
+## fn older_owner_plan_ok (#848)
+- A blocker owner that nobody named (it came through a `||` arm or a dependency, not through `req.atoms` or the world seeds) may be absent from the older plan: another arm or version took its place. Before, every package the refused plan merged had to be merged again, so a `||` whose first arm owns the blocker was refused although the second arm was fine (root `or848`, fixtures `p848*`, `LLM/evidence/02.845/`). A named owner must still be merged (a dropped world package is not an answer).

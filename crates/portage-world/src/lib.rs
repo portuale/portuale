@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
+mod blockers;
 mod bootstrap;
 mod late;
 mod memo;
@@ -87,6 +88,7 @@ pub(crate) mod testkit {
     }
 }
 
+pub use blockers::{BlockerPlan, analyse_with_blockers};
 pub use bootstrap::{Bootstrap, BuildPlan, PlanRow};
 pub use late::{LateNeed, avoid_late_needs, late_build_needs};
 pub use order::{Order, build_time_cycles};
@@ -707,10 +709,18 @@ pub fn seeds(opts: &Options) -> Result<BTreeSet<String>, String> {
 /// # Errors
 /// The repositories or the configuration cannot be read.
 pub fn analyse(opts: &Options) -> Result<World, String> {
+    analyse_banned(opts, &BTreeSet::new())
+}
+
+/// [`analyse`] that never picks the `cat/pkg-ver` versions in `banned`.
+fn analyse_banned(opts: &Options, banned: &BTreeSet<String>) -> Result<World, String> {
     let repos = portage_repo::find_repos_quiet(&opts.config_root).map_err(|e| e.to_string())?;
     let config = load_config(&opts.config_root, &opts.root, &repos)?;
     let ctx = (&repos[..], &config);
-    let mut pins = Pins::default();
+    let mut pins = Pins {
+        banned: banned.clone(),
+        ..Pins::default()
+    };
     let mut refusals: Vec<HoldRefusal> = Vec::new();
     let mut world = analyse_with(opts, ctx, &pins)?;
     // A consumer no version of which can follow the upgrade keeps the provider

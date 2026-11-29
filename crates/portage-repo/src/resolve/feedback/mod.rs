@@ -27,6 +27,9 @@ pub use co_upgrade::{HolderFollowArgs, hold_message, holder_follows, provider_at
 pub(crate) use missing_dep::*;
 pub(crate) use no_leaf_restart::*;
 pub(crate) use rebuild_if_restart::*;
+pub use removal_orphans::{
+    Orphan, PlanRemovals, RemovalOrphans, blocker_refusal, plan_removal_orphans, removal_order,
+};
 pub(crate) use removal_orphans::{
     RemovalOrphansArgs, blocked_orphan_hints, insert_orphan_removals, older_owner_plan_ok,
     older_owner_request, orphans_refusal, removal_orphans,

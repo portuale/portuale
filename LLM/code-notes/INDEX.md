@@ -322,6 +322,7 @@
 - [crates/portage-versions/src/lib.rs](portage-versions/lib.md) — Port of Portage's `lib/portage/versions.py` version comparison (`ververify`, `vercmp`).
 
 ## portage-world
+- [crates/portage-world/src/blockers.rs](portage-world/blockers.md) — The blocker rule of the fast plan: what a plan's rows unmerge and what that leaves unmet (backlog #845).
 - [crates/portage-world/src/bootstrap.rs](portage-world/bootstrap.md) — The charter 2a bootstrap of the fast plan: choice and row placement.
 - [crates/portage-world/src/late.rs](portage-world/late.md) — The check of a fast plan's own order: which build atoms are not met when their row is built.
 - [crates/portage-world/src/lib.rs](portage-world/lib.md) — First-pass walk of `@world`: per-slot best ebuilds, dependency atoms, and

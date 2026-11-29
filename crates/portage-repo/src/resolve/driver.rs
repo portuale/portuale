@@ -10,7 +10,7 @@ pub(crate) fn backtracking_resolve(req: &ResolveRequest) -> Result<GraphResult, 
     // version may not block, and then the plan needs no refusal.
     if let Some(older) = older_owner_request(req, &result)
         && let Ok(plan) = backtracking_resolve(&older)
-        && older_owner_plan_ok(&plan, &result)
+        && older_owner_plan_ok(&plan, &result, req)
     {
         return Ok(plan);
     }

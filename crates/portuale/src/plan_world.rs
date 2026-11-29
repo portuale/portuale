@@ -4,7 +4,10 @@
 //! slot whose best visible version is not the installed one, and an `R` row for
 //! a kept package whose recorded `:slot/sub-slot=` dependency the plan breaks or
 //! that is already stale. A stale binding the plan cannot repair is named on
-//! stderr instead of gaining a row. It sees no blockers and no `REQUIRED_USE`;
+//! stderr instead of gaining a row. A blocker of a planned row unmerges the
+//! installed package it matches, with the consumers a depclean would remove
+//! anyway (`[uninstall]` rows), or moves the owner to an older version, or
+//! refuses the plan. It sees no `REQUIRED_USE`;
 //! `--sort resolver` shows the resolver's own order for the same rows. `--sort
 //! depend` puts a package after what it needs (PMS 8.1); a cycle with no
 //! cuttable edge is reported, except the charter 2a bootstrap: one row per slot
@@ -12,6 +15,7 @@
 
 use crate::pretend::json::json_string as q;
 use clap::ArgMatches;
+use portage_repo::InstalledPackage;
 use portage_use_reduce::BootstrapUse;
 use portage_world::{Change, Order, PlanRow, SlotSet, World};
 use std::collections::{BTreeSet, HashMap};
@@ -40,13 +44,21 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
         .get_one::<String>("sort")
         .map_or("alpha", String::as_str);
     let (root, config_root) = (opts.root.clone(), opts.config_root.clone());
-    let world = match portage_world::analyse(&opts) {
-        Ok(w) => w,
+    let blocked = match portage_world::analyse_with_blockers(&opts) {
+        Ok(plan) => plan,
         Err(message) => {
             eprintln!("plan-world: {message}");
             return ExitCode::from(2);
         }
     };
+    // A blocker whose removal leaves an installed package unmet that a depclean
+    // keeps, with no older owner to take: refuse, and print no rows.
+    if let Some(message) = &blocked.refusal {
+        eprintln!("{message}");
+        return ExitCode::from(1);
+    }
+    let removals = blocked.removals;
+    let world = blocked.world;
     // A package the plan must install has no version that lives with a held
     // provider: refuse, as the resolver does, and print no rows.
     if !world.hold_refusals.is_empty() {
@@ -96,10 +108,13 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
     };
     let final_rows = plan.rows;
     if matches.get_flag("json") {
-        println!("{}", plan_json(&world, &final_rows, &root));
+        println!("{}", plan_json(&world, &final_rows, &removals, &root));
     } else {
         for row in &final_rows {
             println!("{}", text_row(&world, row));
+        }
+        for gone in &removals {
+            println!("{}", uninstall_row(gone));
         }
     }
     let mut slots: BTreeSet<String> = BTreeSet::new();
@@ -213,7 +228,7 @@ fn not_checked(mode: Mode, newuse: bool) -> String {
         ""
     };
     format!(
-        "not checked: blockers, REQUIRED_USE, slot conflicts{use_rebuilds}; run '{}' for the full plan",
+        "not checked: blockers of installed packages, REQUIRED_USE, slot conflicts{use_rebuilds}; run '{}' for the full plan",
         mode.full_plan()
     )
 }
@@ -222,15 +237,33 @@ fn not_checked(mode: Mode, newuse: bool) -> String {
 /// health checker reads: the rows as `entries` in order, and every
 /// installed package they do not replace as `kept` (the checker reads their
 /// dependencies from the VDB).
-fn plan_json(world: &World, rows: &[PlanRow<'_>], root: &Path) -> String {
-    let entries: Vec<String> = rows
+fn plan_json(
+    world: &World,
+    rows: &[PlanRow<'_>],
+    removals: &[InstalledPackage],
+    root: &Path,
+) -> String {
+    let mut entries: Vec<String> = rows
         .iter()
         .enumerate()
         .filter_map(|(order, row)| entry_json(world, row.slot, order, row.bootstrap.as_ref()))
         .collect();
+    let first = entries.len();
+    entries.extend(removals.iter().enumerate().map(|(i, gone)| {
+        format!(
+            "{{\"category\":{},\"package\":{},\"version\":{},\"slot\":{},\"outcome\":\"uninstall\",\"merge_order\":{},\"source\":\"ebuild\"}}",
+            q(&gone.category),
+            q(&gone.package),
+            q(&gone.version),
+            q(main_slot(&gone.slot)),
+            first + i
+        )
+    }));
+    let gone_cpvs: BTreeSet<String> = removals.iter().map(InstalledPackage::cpv).collect();
     let kept: Vec<String> = world
         .kept_installed(root)
         .iter()
+        .filter(|(_, p)| !gone_cpvs.contains(&p.cpv()))
         .map(|(_, p)| {
             format!(
                 "{{\"category\":{},\"package\":{},\"version\":{},\"slot\":{}}}",
@@ -269,6 +302,23 @@ fn plan_json(world: &World, rows: &[PlanRow<'_>], root: &Path) -> String {
         kept.join(","),
         stale
     )
+}
+
+/// `[uninstall     ] cat/pkg-ver:slot`: an installed package the plan unmerges.
+fn uninstall_row(gone: &InstalledPackage) -> String {
+    format!(
+        // match-str-ok: a display row (cat/pkg-ver:slot), not a match string
+        "[uninstall     ] {}/{}-{}:{}",
+        gone.category,
+        gone.package,
+        gone.version,
+        main_slot(&gone.slot)
+    )
+}
+
+/// The main slot of a `SLOT/SUBSLOT` string.
+fn main_slot(slot: &str) -> &str {
+    slot.split('/').next().unwrap_or_default()
 }
 
 /// One `entries` object of [`plan_json`]; `None` for a slot with no chosen
@@ -1862,6 +1912,168 @@ mod tests {
         assert!(!kept.contains("\"package\":\"systempkg\""), "{out}");
     }
 
+    /// The tree of the blocker tests: `w845blk-2` blocks `w845prov` below 5,
+    /// the installed `w845prov-4` is needed by the installed `w845virt-1`.
+    fn blocker_tree(root: &Path, older_owner: bool) {
+        add_ebuild(root, "dev-libs/w845prov-4", "0", &[]);
+        add_ebuild(root, "dev-libs/w845prov-5", "0", &[]);
+        add_ebuild(
+            root,
+            "dev-libs/w845blk-2",
+            "0",
+            &[("RDEPEND", "!<dev-libs/w845prov-5")],
+        );
+        if older_owner {
+            add_ebuild(root, "dev-libs/w845blk-1", "0", &[]);
+        }
+        add_installed(root, "dev-libs/w845prov-4", "0", &[]);
+        add_installed(
+            root,
+            "dev-libs/w845virt-1",
+            "0",
+            &[("RDEPEND", "=dev-libs/w845prov-4*")],
+        );
+    }
+
+    /// Owner rule 2026-11-29 (charter property 1): the consumers a depclean
+    /// would remove anyway are unmerged in the same plan, before the package
+    /// they need, and the plan's JSON no longer keeps them.
+    #[test]
+    fn a_blocker_unmerges_the_consumers_a_depclean_would_remove() {
+        let (rc, out, err) = run_on_copy_with_stderr(
+            &["--plan-world", "--sort", "depend"],
+            &["dev-libs/w845blk"],
+            &[],
+            "",
+            |root| blocker_tree(root, false),
+        );
+        assert_eq!(rc, 0, "{out}\n{err}");
+        let rows: Vec<&str> = out.lines().filter(|l| l.contains("w845")).collect();
+        assert_eq!(
+            rows,
+            [
+                "[ebuild  N     ] dev-libs/w845blk-2:0",
+                "[uninstall     ] dev-libs/w845virt-1:0",
+                "[uninstall     ] dev-libs/w845prov-4:0",
+            ],
+            "{out}"
+        );
+        let (_, json, _) = run_on_copy_with_stderr(
+            &["--plan-world", "--json"],
+            &["dev-libs/w845blk"],
+            &[],
+            "",
+            |root| blocker_tree(root, false),
+        );
+        assert!(json.contains("\"outcome\":\"uninstall\""), "{json}");
+        let kept = json.split("\"kept\":").nth(1).unwrap_or_default();
+        assert!(
+            !kept.contains("w845virt") && !kept.contains("w845prov"),
+            "{json}"
+        );
+    }
+
+    /// A consumer a depclean keeps (it is in the world) is never unmerged:
+    /// the blocker owner moves to its older version.
+    #[test]
+    fn a_blocker_that_would_break_a_kept_consumer_moves_the_owner_back() {
+        let (rc, out, err) = run_on_copy_with_stderr(
+            &["--plan-world"],
+            &["dev-libs/w845blk", "dev-libs/w845virt"],
+            &[],
+            "",
+            |root| blocker_tree(root, true),
+        );
+        assert_eq!(rc, 0, "{out}\n{err}");
+        assert!(
+            out.contains("[ebuild  N     ] dev-libs/w845blk-1:0"),
+            "{out}"
+        );
+        assert!(!out.contains("uninstall"), "{out}");
+    }
+
+    /// The owner is the first arm of a `||` and a depclean keeps the consumer:
+    /// the second arm takes its place (charter property 1).
+    #[test]
+    fn a_blocker_owner_in_an_or_group_gives_way_to_the_other_arm() {
+        let (rc, out, err) = run_on_copy_with_stderr(
+            &["--plan-world"],
+            &["dev-libs/w845top", "dev-libs/w845virt"],
+            &[],
+            "",
+            |root| {
+                blocker_tree(root, false);
+                add_ebuild(root, "dev-libs/w845alt-1", "0", &[]);
+                add_ebuild(
+                    root,
+                    "dev-libs/w845top-1",
+                    "0",
+                    &[("RDEPEND", "|| ( dev-libs/w845blk dev-libs/w845alt )")],
+                );
+            },
+        );
+        assert_eq!(rc, 0, "{out}\n{err}");
+        assert!(out.contains("dev-libs/w845alt-1:0"), "{out}");
+        assert!(
+            !out.contains("w845blk") && !out.contains("uninstall"),
+            "{out}"
+        );
+    }
+
+    /// With no older owner the plan is refused: nothing is printed, the reason
+    /// names the owner, the provider, the consumer and the one action.
+    #[test]
+    fn a_blocker_with_no_older_owner_refuses_the_plan() {
+        let (rc, out, err) = run_on_copy_with_stderr(
+            &["--plan-world"],
+            &["dev-libs/w845blk", "dev-libs/w845virt"],
+            &[],
+            "",
+            |root| blocker_tree(root, false),
+        );
+        assert_eq!(rc, 1, "{out}\n{err}");
+        assert!(out.is_empty(), "{out}");
+        assert!(err.contains("dev-libs/w845blk-2"), "{err}");
+        assert!(err.contains("dev-libs/w845prov-4"), "{err}");
+        assert!(
+            err.contains("Unmerge dev-libs/w845virt-1 to allow the move"),
+            "{err}"
+        );
+    }
+
+    /// A blocker that matches a package the same plan installs cannot be
+    /// resolved by an unmerge: the plan is refused and names the owner.
+    #[test]
+    fn a_blocker_that_matches_a_planned_row_refuses_the_plan() {
+        let (rc, out, err) = run_on_copy_with_stderr(
+            &["--plan-world"],
+            &["dev-libs/w845blk", "dev-libs/w845prov"],
+            &[],
+            "",
+            |root| blocker_tree(root, false),
+        );
+        // prov-5 is planned and the blocker is `!<5`: no clash, plan goes on.
+        assert_eq!(rc, 0, "{out}\n{err}");
+        let (rc, out, err) = run_on_copy_with_stderr(
+            &["--plan-world"],
+            &["dev-libs/w845clash", "dev-libs/w845prov"],
+            &[],
+            "",
+            |root| {
+                blocker_tree(root, false);
+                add_ebuild(
+                    root,
+                    "dev-libs/w845clash-1",
+                    "0",
+                    &[("RDEPEND", "!>=dev-libs/w845prov-5")],
+                );
+            },
+        );
+        assert_eq!(rc, 1, "{out}\n{err}");
+        assert!(err.contains("Cannot install dev-libs/w845clash-1"), "{err}");
+        assert!(err.contains("Drop dev-libs/w845clash"), "{err}");
+    }
+
     /// Charter property 5: the summary is two lines on stderr, the second
     /// says what the plan did not look at, and stdout stays rows only.
     #[test]
@@ -1873,13 +2085,16 @@ mod tests {
         assert_eq!(
             err,
             "plan-world: 4 to install (4 builds including 0 bootstrap), order depend\n\
-             not checked: blockers, REQUIRED_USE, slot conflicts, USE rebuilds; \
+             not checked: blockers of installed packages, REQUIRED_USE, slot conflicts, USE rebuilds; \
              run 'mrg -puDN @world' for the full plan\n"
         );
         let (_, _, err) = run(&["--plan-world", "--future-options=plan-world-newuse"]);
         assert!(err.contains("slot conflicts; run 'mrg -puDN"), "{err}");
         let (_, _, err) = run(&["--plan-world=emptytree"]);
-        assert!(err.contains("order alpha\nnot checked: blockers"), "{err}");
+        assert!(
+            err.contains("order alpha\nnot checked: blockers of installed packages"),
+            "{err}"
+        );
         assert!(
             err.ends_with("run 'mrg -pe @world' for the full plan\n"),
             "{err}"

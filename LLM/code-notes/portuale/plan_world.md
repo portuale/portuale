@@ -145,3 +145,6 @@
 ## fn run (#841, #837)
 - A `World::hold_refusals` entry (a package the plan must install has no version that lives with a held provider) prints `portage_repo::hold_message` on stderr and exits 1 before any row, like the default solver's refusal; the message already ends with the unmerge action.
 - `unmerge_line` (#837): after `held_line`, one line `plan-world: to let dev-libs/p569prov:0 move: emerge --unmerge dev-libs/p573virt` for the consumers the plan keeps (`HeldByRebuild::kept`); none when the plan rebuilds every holder (root `a10`), because unmerging is not the way out there. Text only; `--json` is unchanged.
+
+## fn run, plan_json, uninstall_row (#845)
+- `run` calls `portage_world::analyse_with_blockers`: a refusal is printed on stderr and the exit code is 1 with no rows; the removals come out as `[uninstall     ] cat/pkg-ver:slot` lines after the builds, and as `uninstall` entries (`merge_order` after the last build) in `--json`, whose `kept` no longer lists them (`gone_cpvs`), so the health checker sees the end state. The "not checked" line says "blockers of installed packages": the blockers of the planned rows are checked now (root `blk`: three uninstall rows; `blkw`: older owner; `b44w`: refused). Tests: `a_blocker_*` here, `test_845_*`, `test_849_*` in pmtest `test_plan_world.py`.

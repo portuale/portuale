@@ -1937,7 +1937,7 @@ fn strip_self_from_entry(
 }
 
 /// Drops the `||` arms no package can satisfy: an arm naming a cp with no
-/// ebuild in any repo (outside the closure) and no installed instance. The
+/// visible version (none in the closure, or all masked) and no installed instance. The
 /// pubgrub crate drops a dependency on an unknown package, so such an arm
 /// would count as satisfied with empty dependencies. A group with no
 /// satisfiable arm is kept whole, so the miss is still reported.
@@ -1947,10 +1947,13 @@ fn without_absent_alternatives(
     classes: &[Vec<portage_solver::DepEntry>; 5],
 ) -> [Vec<portage_solver::DepEntry>; 5] {
     let absent = |cp: &str| {
-        !lazy.closure.contains(cp)
-            && !installed
-                .iter()
-                .any(|inst| format!("{}/{}", inst.category, inst.package) == cp)
+        !installed
+            .iter()
+            .any(|inst| format!("{}/{}", inst.category, inst.package) == cp)
+            && (!lazy.closure.contains(cp)
+                || lazy
+                    .load_versions(cp)
+                    .is_ok_and(|versions| versions.is_empty()))
     };
     std::array::from_fn(|i| strip_absent_from_entries(&absent, &classes[i]))
 }
@@ -5397,7 +5400,7 @@ fn resolve_pubgrub_unstale(req: &ResolveRequest, relax: Relax) -> Result<GraphRe
     // version may not block, and then the plan needs no refusal.
     if let Some(older) = super::older_owner_request(req, &result)
         && let Ok(plan) = resolve_pubgrub_unstale(&older, relax)
-        && super::older_owner_plan_ok(&plan, &result)
+        && super::older_owner_plan_ok(&plan, &result, req)
     {
         return Ok(plan);
     }

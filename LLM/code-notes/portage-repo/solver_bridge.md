@@ -435,3 +435,6 @@ The `--autounmask-use` flip that plans a rebuild (config USE misses the atom) ap
 
 ## fn resolve_pubgrub_unstale (#844)
 - Now the wrapper: rounds, then `settle_removal_orphans`, then the older-owner retry (`older_owner_request`) with the same masking as the default solver, so both solvers give the same plan on roots `blk`, `b44`, `blkw`, `b44w`, `blkb`, `b44b`.
+
+## fn without_absent_alternatives (#848)
+- An arm is also absent when every version of its cp is invisible (masked, for example by the older-owner retry) and nothing installed satisfies it. Before, only a cp outside the closure counted: a fully masked arm stayed, the pubgrub crate dropped the dependency on a package with no versions as satisfied, and `p848top` was planned with neither arm (root `or848`, health: `RDEPEND not matched`). Reproduced without #844 by masking the first arm in `package.mask`. Mutation: restoring the closure-only test fails `test_848_*[or-second-arm-replaces-the-owner]`.

@@ -1,0 +1,13 @@
+
+ * Error: The above package list contains packages which cannot be
+ * installed at the same time on the same system.
+
+For more information about Blocked Packages, please refer to the following
+section of the Gentoo Linux x86 Handbook (architecture is irrelevant):
+
+https://wiki.gentoo.org/wiki/Handbook:X86/Working/Portage#Blocked_packages
+
+!!! Cannot install dev-libs/p848own-2: it blocks dev-libs/p569prov-5.42, which the installed
+!!! dev-libs/p573virt-1 needs, and a depclean would keep dev-libs/p573virt-1.
+!!! Run: emerge --unmerge dev-libs/p573virt
+

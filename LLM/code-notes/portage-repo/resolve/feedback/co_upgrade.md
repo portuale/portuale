@@ -79,3 +79,6 @@ Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a 
 
 ## fn pin_hold_request (#844)
 - Supersedes the "NOT fixed here" paragraph of #838 about blocker removals: the prototype that only refused is replaced by `removal_orphans` (owner decision 2026-11-29 (A)): a consumer a depclean removes is unmerged in the same run, one it keeps refuses after the older owner version is tried. The ~40 pinned tests that moved are re-pinned in pmtest (docstrings cite the owner rule). See `removal_orphans.md`.
+
+## fn refusal_text (#847)
+- The one frame of a refusal that leaves an installed consumer unmet; `hold_message` calls it with "no visible version of X works with it" (output unchanged byte for byte) and `blocker_refusal` (`removal_orphans.rs`) with "B blocks it, which a depclean would keep".

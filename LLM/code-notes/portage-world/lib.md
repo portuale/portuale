@@ -160,3 +160,6 @@ the slot sets the reorder pass ranks.
 
 ## fn Memos::with_pins, best_visible_in_slot (#843)
 - `with_pins` replaces `with_banned`: besides the banned versions it records, per held provider, the atoms of the consumers that hold it. `best_visible_in_slot` skips a candidate of a held provider that does not meet them, so the `||` preference (`branch_preference_uncached`) is judged against the held version: on root `pull` the walked `p569virt-1` offers `=p569prov-5.42* ... ~p569core-1.0` and was resolved to the `p569core` arm because the best provider was 5.44, which the hold had already ruled out; the plan listed `N p569core-1.0` for nothing. The default solver never listed it. Unit test `a_branch_is_chosen_against_the_held_provider` (mutation: the held check disabled lists `w843alt`).
+
+## fn analyse_banned (#845)
+- `analyse` is `analyse_banned` with no ban. The ban list seeds `Pins::banned`, the set the hold retry already used, so a blocker owner's exact version is simply not visible to the walk (`Memos::visible`). Used only by `blockers.rs`.
