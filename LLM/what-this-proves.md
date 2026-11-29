@@ -683,3 +683,11 @@ scan); `qmanifest` checks size and every digest of the Manifest tree (`app-arch/
 create and join forms, `qpkg` deletion, `qmanifest -s/-g` and `qtegrity -a` answer "not
 implemented yet" (exit 2). Gaps: `Manifest.gz`, PGP signature checks, `gemato`. The
 behaviour comes from the xpak/gpkg/Manifest2 formats; the comparison is a hint only.
+
+2026-11-29, sestante `gemato` (read side of #859): `sestante gemato verify DIR` checks a
+Manifest tree (nested Manifests verified before they are read, stray and missing files,
+`IGNORE`, size and hash mismatches, a signed top Manifest through the system `gpg`);
+`gemato hash FILE` prints the digests. Proof: `cargo test --release -p sestante --test gemato`
+(10 tests over hand-made trees, one with a real `gpg` signature). `create`, `update` and
+`gpg-wrap` answer "not implemented yet" (exit 2). Behaviour comes from GLEP 74 and
+`docs/gemato.md`; the host gemato was not compared.
