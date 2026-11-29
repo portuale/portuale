@@ -1,0 +1,9 @@
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0:0
+[ebuild  N     ] dev-libs/newpkg-1.0:0
+[ebuild  N     ] dev-libs/p848own-2:0
+[ebuild  N     ] dev-libs/p848dep-1:0
+[ebuild     U  ] dev-libs/upgradepkg-2.0:0 [1.0]
+[ebuild  N     ] dev-libs/withdeps-1.0:0
+[uninstall     ] dev-libs/p569virt-1:0
+[uninstall     ] dev-libs/p573virt-1:0
+[uninstall     ] dev-libs/p569prov-5.42:0

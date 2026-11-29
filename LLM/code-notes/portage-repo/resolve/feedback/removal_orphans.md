@@ -18,18 +18,18 @@ Installed packages that a plan's blocker removals leave unmet (backlog #844).
 ## fn depclean_kept
 - When a dependency string cannot be read the closure is unknown: every installed package counts as kept (refuse rather than remove).
 
-## fn blocked_orphan_hints
-- The unresolved-block case: the blocker closure already vetoed the uninstall (the plan prints `[blocks B]`, rc 1), so there is no `Uninstall` row. The unsolvable conflicts' installed targets are treated as the removals, and each kept orphan becomes one message naming the consumer and `emerge --unmerge <cat/pkg>`. Stored in `GraphResult::blocked_orphan_hints`, printed by `failure_gates` after the Portage-style Error block (stderr only; stdout is unchanged).
+## fn blocked_orphans (was blocked_orphan_hints)
+- #852: returns the kept consumers' cpvs and prints nothing; the block rows refuse the plan already. The unresolved-block case: the blocker closure already vetoed the uninstall (the plan prints `[blocks B]`, rc 1), so there is no `Uninstall` row. The unsolvable conflicts' installed targets are treated as the removals, and each kept orphan's cpv is stored in `GraphResult::blocked_orphans`.
 
 ## fn orphans_refusal
-- First kept orphan as an `Error::Detail` / pubgrub `Err` text: names the blocker owner, the provider, the consumer and the one action.
+- Every kept orphan as one `Error::Detail` / pubgrub `Err` text (#852): `blocker_refusal` groups them by blocker owner and provider, so a provider is named once, each consumer is listed, and there is one action line. Before, only the first kept orphan was named.
 
 ## fn insert_orphan_removals
 - Rows are inserted just before the row that removes what the consumer needs, in discovery order, so a chain unmerges consumer-first. `uninstall_entry` builds the row with the owners' `required_by`.
 
 ## fn older_owner_request
 - Owner decision 2026-11-29: before refusing, try the blocker owner's next older version. The request is cloned with `=cat/pkg-ver` of each unsolvable owner added to `config.package_mask`; the visibility digest `is_visible_base` is frozen at config resolve time, so it is recomputed (without it the mask is silently ignored by the memoised `is_visible`). Masks already present are not added again, which ends the recursion (a missing guard overflowed the stack on `blkw`).
-- Only when `blocked_orphan_hints` is non-empty, so no other blocker plan changes.
+- Only when `blocked_orphans` is non-empty, so no other blocker plan changes.
 
 ## fn older_owner_plan_ok
 - The plan with the owners masked replaces the refused one only when it has no kept orphan, no unresolved blocker, and still merges every package the refused plan merged (a dropped world package is not an answer).
@@ -45,3 +45,12 @@ Installed packages that a plan's blocker removals leave unmet (backlog #844).
 
 ## fn older_owner_plan_ok (#848)
 - A blocker owner that nobody named (it came through a `||` arm or a dependency, not through `req.atoms` or the world seeds) may be absent from the older plan: another arm or version took its place. Before, every package the refused plan merged had to be merged again, so a `||` whose first arm owns the blocker was refused although the second arm was fine (root `or848`, fixtures `p848*`, `LLM/evidence/02.845/`). A named owner must still be merged (a dropped world package is not an answer).
+
+## fn blocker_refusal (#852)
+- Takes `(blocker, consumer, provider)` triples and returns one text per `(blocker, provider)` pair, consumers listed (several: one per line under "these installed packages", "Unmerge all of them"; one: the old wording byte for byte). Used by `orphans_refusal` (both solvers) and by the fast plan (`blockers.rs`), so the three paths say the same thing. Pins moved: `the_blocker_refusal_has_the_form_of_the_hold_message` (signature), pmtest `test_844_a_kept_consumer_with_no_older_owner_is_refused_naming_the_action` (the solvers print no extra message), new `test_852_*`. Evidence `LLM/evidence/02.851/` (root `m852`, bed probe `sys-apps/systemd-utils`: no `Cannot install` lines on either solver).
+
+## fn alternative_owner_request, alternative_owner_plan_ok, removal_owners, masking_request, named_in (#851)
+- Owner decision 2026-11-29 (A), charter property 3 (no needless work): in an `||` group, an arm whose choice forces uninstall rows (the blocker rule above) loses against an arm that forces none, even if it comes later. `removal_owners` records the owners behind the removable orphans; `alternative_owner_request` masks them (never one the request names) and `alternative_owner_plan_ok` accepts the new plan only when it has no `removal_owners` itself, is `older_owner_plan_ok`, and merges none of the masked owners (so a plain-dependency owner keeps its newest version and its consumers are unmerged, root `dpr848`; `or848` is unchanged: it is the kept-consumer older-owner path). `masking_request` is the mask-and-refreeze part of `older_owner_request`, now shared. The fast plan does the same in `avoidable_owner` (`portage-world/src/blockers.rs`), the same decision over `World` instead of `GraphResult`. Roots `or848r` (`p848alt`, no uninstall on default, pubgrub and fast), `dpr848` unchanged. Pin moved: pmtest `test_848_*` param `or848r`. Unit tests `p851_an_or_arm_that_unmerges_nothing_wins_over_one_that_does`, `an_or_arm_that_unmerges_nothing_wins_over_one_that_does`.
+
+## fn installed_blockers, kept_by_depclean (#850)
+- `installed_blockers`: the `!` atoms an installed package records in `RDEPEND`/`PDEPEND`/`IDEPEND` with its recorded USE applied (Portage `_validate_blockers` reads `Package._runtime_keys` for installed packages and ignores their `DEPEND` blockers). `kept_by_depclean`: which of the given installed packages the depclean closure keeps. Both are for the fast plan (`blockers.rs`); the solvers still do not read installed packages' blockers into pubgrub (residue #854).

@@ -1,0 +1,11 @@
+#853 bisect, one-atom bed probe (kde-apps/kdecore-meta, L0_PORTUALE_OPTS=--solver=pubgrub, frozen binary profile)
+p853a  HEAD a8f2770c            UNEXPLAINED 3 (rc 1, USE change gcr gtk, 260 pkgs)
+p853b  HEAD, default solver     UNEXPLAINED 0
+p853c  c0ad2f23^                UNEXPLAINED 0
+p853d  3c3d408d                 UNEXPLAINED 0
+p853e  8459a602                 UNEXPLAINED 0
+p853f  0e178a91                 UNEXPLAINED 0
+p853h  HEAD + eprintln: only app-admin/chipass of virtual/secret-service newly "absent"
+p853i  HEAD without the #849 all-masked rule in without_absent_alternatives: UNEXPLAINED 0
+p853j  HEAD + or_member_view strips absent arms: UNEXPLAINED 0  (the fix)
+Culprit da45a8d1 (#849): versions_for strips all-masked arms, or_member_view did not.

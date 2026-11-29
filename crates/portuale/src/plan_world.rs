@@ -228,7 +228,7 @@ fn not_checked(mode: Mode, newuse: bool) -> String {
         ""
     };
     format!(
-        "not checked: blockers of installed packages, REQUIRED_USE, slot conflicts{use_rebuilds}; run '{}' for the full plan",
+        "not checked: REQUIRED_USE, slot conflicts{use_rebuilds}; run '{}' for the full plan",
         mode.full_plan()
     )
 }
@@ -2020,6 +2020,115 @@ mod tests {
         );
     }
 
+    /// The owner is the first arm of a `||` and the consumer is one a depclean
+    /// removes: the second arm, which unmerges nothing, wins (charter property 3,
+    /// owner decision 2026-11-29). An owner reached by a plain dependency keeps
+    /// its newest version and the consumers go.
+    #[test]
+    fn an_or_arm_that_unmerges_nothing_wins_over_one_that_does() {
+        let (rc, out, err) =
+            run_on_copy_with_stderr(&["--plan-world"], &["dev-libs/w845top"], &[], "", |root| {
+                blocker_tree(root, false);
+                add_ebuild(root, "dev-libs/w845alt-1", "0", &[]);
+                add_ebuild(
+                    root,
+                    "dev-libs/w845top-1",
+                    "0",
+                    &[("RDEPEND", "|| ( dev-libs/w845blk dev-libs/w845alt )")],
+                );
+            });
+        assert_eq!(rc, 0, "{out}\n{err}");
+        assert!(out.contains("dev-libs/w845alt-1:0"), "{out}");
+        assert!(
+            !out.contains("w845blk") && !out.contains("uninstall"),
+            "{out}"
+        );
+        let (rc, out, err) =
+            run_on_copy_with_stderr(&["--plan-world"], &["dev-libs/w845dep"], &[], "", |root| {
+                blocker_tree(root, true);
+                add_ebuild(
+                    root,
+                    "dev-libs/w845dep-1",
+                    "0",
+                    &[("RDEPEND", "dev-libs/w845blk")],
+                );
+            });
+        assert_eq!(rc, 0, "{out}\n{err}");
+        assert!(out.contains("dev-libs/w845blk-2:0"), "{out}");
+        assert!(
+            out.contains("[uninstall     ] dev-libs/w845virt-1:0"),
+            "{out}"
+        );
+    }
+
+    /// The tree of the installed-blocker tests: the installed `w850inst-1`
+    /// records `!>=dev-libs/w850tgt-2`; the world wants the upgrade of `w850tgt`.
+    fn held_tree(root: &Path, older: bool) {
+        add_ebuild(root, "dev-libs/w850tgt-2", "0", &[]);
+        if older {
+            add_ebuild(root, "dev-libs/w850tgt-1", "0", &[]);
+            add_installed(root, "dev-libs/w850tgt-1", "0", &[]);
+        }
+        add_installed(
+            root,
+            "dev-libs/w850inst-1",
+            "0",
+            &[("RDEPEND", "!>=dev-libs/w850tgt-2")],
+        );
+    }
+
+    /// A blocker an installed package records against a planned row (charter
+    /// property 1, owner rule 2026-11-29): the holder goes with the plan when a
+    /// depclean would remove it, else the row moves to its older version, and
+    /// with none left the plan is refused naming the holder and the action.
+    #[test]
+    fn a_blocker_recorded_by_an_installed_package_is_checked_against_the_rows() {
+        let (rc, out, err) =
+            run_on_copy_with_stderr(&["--plan-world"], &["dev-libs/w850tgt"], &[], "", |root| {
+                held_tree(root, true)
+            });
+        assert_eq!(rc, 0, "{out}\n{err}");
+        assert!(
+            out.contains("[ebuild     U  ] dev-libs/w850tgt-2:0 [1]"),
+            "{out}"
+        );
+        assert!(
+            out.contains("[uninstall     ] dev-libs/w850inst-1:0"),
+            "{out}"
+        );
+        let (rc, out, err) = run_on_copy_with_stderr(
+            &["--plan-world"],
+            &["dev-libs/w850tgt", "dev-libs/w850inst"],
+            &[],
+            "",
+            |root| held_tree(root, true),
+        );
+        assert_eq!(rc, 0, "{out}\n{err}");
+        assert!(
+            !out.contains("w850tgt-2") && !out.contains("uninstall"),
+            "{out}"
+        );
+        let (rc, out, err) = run_on_copy_with_stderr(
+            &["--plan-world"],
+            &["dev-libs/w850tgt", "dev-libs/w850inst"],
+            &[],
+            "",
+            |root| held_tree(root, false),
+        );
+        assert_eq!(rc, 1, "{out}\n{err}");
+        assert!(out.is_empty(), "{out}");
+        assert!(
+            err.contains(
+                "Cannot install dev-libs/w850tgt-2: the installed dev-libs/w850inst-1 blocks it"
+            ),
+            "{err}"
+        );
+        assert!(
+            err.contains("Unmerge dev-libs/w850inst-1 to allow the move"),
+            "{err}"
+        );
+    }
+
     /// With no older owner the plan is refused: nothing is printed, the reason
     /// names the owner, the provider, the consumer and the one action.
     #[test]
@@ -2085,14 +2194,14 @@ mod tests {
         assert_eq!(
             err,
             "plan-world: 4 to install (4 builds including 0 bootstrap), order depend\n\
-             not checked: blockers of installed packages, REQUIRED_USE, slot conflicts, USE rebuilds; \
+             not checked: REQUIRED_USE, slot conflicts, USE rebuilds; \
              run 'mrg -puDN @world' for the full plan\n"
         );
         let (_, _, err) = run(&["--plan-world", "--future-options=plan-world-newuse"]);
         assert!(err.contains("slot conflicts; run 'mrg -puDN"), "{err}");
         let (_, _, err) = run(&["--plan-world=emptytree"]);
         assert!(
-            err.contains("order alpha\nnot checked: blockers of installed packages"),
+            err.contains("order alpha\nnot checked: REQUIRED_USE"),
             "{err}"
         );
         assert!(

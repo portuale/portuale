@@ -451,26 +451,36 @@ pub fn hold_message(dropped: &str, consumer: &str, provider: &str) -> String {
     refusal_text(
         dropped,
         dropped,
-        consumer,
+        &[consumer],
         provider,
         &format!("no visible version of {dropped} works with it"),
     )
 }
 
-/// The one form of every refusal that leaves an installed `consumer` unmet:
-/// what cannot be installed, the consumer, the provider it needs, why, and the
-/// action. `request` is what to drop from the request.
+/// The one form of every refusal that leaves installed `consumers` unmet: what
+/// cannot be installed, the consumers, the provider they need, why, and the
+/// action. `request` is what to drop from the request. Several consumers are
+/// listed once, one per line, and share the provider and the action line.
 pub(crate) fn refusal_text(
     subject: &str,
     request: &str,
-    consumer: &str,
+    consumers: &[&str],
     provider: &str,
     why: &str,
 ) -> String {
+    if let [consumer] = consumers {
+        return format!(
+            "!!! Cannot install {subject} without leaving {consumer} unsatisfied: it needs the installed\n\
+             !!! {provider} and {why}.\n\
+             !!! Unmerge {consumer} to allow the move, or drop {request} from the request."
+        );
+    }
+    let list: String = consumers.iter().map(|c| format!("!!!   {c}\n")).collect();
     format!(
-        "!!! Cannot install {subject} without leaving {consumer} unsatisfied: it needs the installed\n\
-         !!! {provider} and {why}.\n\
-         !!! Unmerge {consumer} to allow the move, or drop {request} from the request."
+        "!!! Cannot install {subject} without leaving these installed packages unsatisfied:\n\
+         {list}\
+         !!! They need the installed {provider} and {why}.\n\
+         !!! Unmerge all of them to allow the move, or drop {request} from the request."
     )
 }
 

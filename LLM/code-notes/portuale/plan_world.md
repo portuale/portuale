@@ -148,3 +148,6 @@
 
 ## fn run, plan_json, uninstall_row (#845)
 - `run` calls `portage_world::analyse_with_blockers`: a refusal is printed on stderr and the exit code is 1 with no rows; the removals come out as `[uninstall     ] cat/pkg-ver:slot` lines after the builds, and as `uninstall` entries (`merge_order` after the last build) in `--json`, whose `kept` no longer lists them (`gone_cpvs`), so the health checker sees the end state. The "not checked" line says "blockers of installed packages": the blockers of the planned rows are checked now (root `blk`: three uninstall rows; `blkw`: older owner; `b44w`: refused). Tests: `a_blocker_*` here, `test_845_*`, `test_849_*` in pmtest `test_plan_world.py`.
+
+## fn not_checked (#850)
+- The "not checked" line no longer names "blockers of installed packages": the fast plan reads the blockers recorded by installed packages and checks them against the rows (`portage-world/src/blockers.rs`). It still says REQUIRED_USE, slot conflicts and (for `update` without `--newuse`) USE rebuilds. Pins moved: pmtest `test_plan_world.py` header lines (two), unit `plan_world.rs` header test (one), `docs/world-check-and-plan.md`.

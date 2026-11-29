@@ -14,6 +14,14 @@ pub(crate) fn backtracking_resolve(req: &ResolveRequest) -> Result<GraphResult, 
     {
         return Ok(plan);
     }
+    // A plan that unmerges consumers because of a blocker owner: an arm that
+    // unmerges nothing is the smaller plan.
+    if let Some(alt) = alternative_owner_request(req, &result)
+        && let Ok(plan) = backtracking_resolve(&alt)
+        && alternative_owner_plan_ok(&plan, &result, req)
+    {
+        return Ok(plan);
+    }
     Ok(result)
 }
 
@@ -72,7 +80,8 @@ fn settle_removal_orphans(
         return Err(Error::Detail(message));
     }
     insert_orphan_removals(ctx.root, &mut result.entries, &orphans.removable);
-    result.blocked_orphan_hints = blocked_orphan_hints(
+    result.removal_owners = removal_owners(&result.entries, &orphans);
+    result.blocked_orphans = blocked_orphans(
         ctx.root,
         ctx.config,
         &seeds,

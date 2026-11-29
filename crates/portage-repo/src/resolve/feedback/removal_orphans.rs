@@ -202,11 +202,10 @@ fn orphans_core(plan: PlanRemovals<'_>, installed: &[InstalledPackage]) -> Remov
     found
 }
 
-/// The installed packages a blocker the plan could not resolve would leave
-/// unmet if it were resolved by unmerging, and that a `--depclean` keeps: one
-/// message each with the single action that lets the plan go on. `seeds` are the
-/// world atoms.
-pub(crate) fn blocked_orphan_hints(
+/// The installed packages (`cat/pkg-ver`) a blocker the plan could not resolve
+/// would leave unmet if it were resolved by unmerging, and that a `--depclean`
+/// keeps. `seeds` are the world atoms.
+pub(crate) fn blocked_orphans(
     root: &Path,
     config: &portage_profile::Config,
     seeds: &[String],
@@ -253,24 +252,20 @@ pub(crate) fn blocked_orphan_hints(
         &installed,
         removed,
     );
-    orphans
-        .kept
-        .iter()
-        .map(|o| kept_message(entries, o))
-        .collect()
+    orphans.kept.iter().map(|o| o.consumer.cpv()).collect()
 }
 
 /// The request that asks for the plan again with every blocker owner version of
 /// `result` masked, so the walk tries the next older version. `None` unless the
-/// plan is refused for a kept orphan (`blocked_orphan_hints`) and names an owner.
+/// plan is refused for a kept orphan (`blocked_orphans`) and names an owner.
 pub(crate) fn older_owner_request(
     req: &ResolveRequest,
     result: &GraphResult,
 ) -> Option<ResolveRequest> {
-    if result.blocked_orphan_hints.is_empty() {
+    if result.blocked_orphans.is_empty() {
         return None;
     }
-    let mut masks: Vec<String> = result
+    let masks: Vec<String> = result
         .entries
         .iter()
         .filter(|e| e.blockers.iter().any(|b| b.unsolvable))
@@ -285,6 +280,12 @@ pub(crate) fn older_owner_request(
             )
         }))
         .collect();
+    masking_request(req, masks)
+}
+
+/// `req` with the exact versions `masks` (`=cat/pkg-ver`) masked; `None` when
+/// every one is masked already, which ends the retry.
+fn masking_request(req: &ResolveRequest, mut masks: Vec<String>) -> Option<ResolveRequest> {
     masks.sort();
     masks.dedup();
     masks.retain(|m| !req.config.package_mask.contains(m));
@@ -297,6 +298,74 @@ pub(crate) fn older_owner_request(
     older.config.is_visible_base =
         Some(portage_profile::is_visible_base_fingerprint(&older.config));
     Some(older)
+}
+
+/// The blocker owners (`cat/pkg-ver`) whose blocks make the plan unmerge the
+/// removable orphans: the plan the walk made is consistent, but an `||` arm or
+/// an owner that unmerges nothing would be a smaller one.
+pub(crate) fn removal_owners(entries: &[GraphEntry], orphans: &RemovalOrphans) -> Vec<String> {
+    let mut owners: Vec<String> = orphans
+        .removable
+        .iter()
+        .flat_map(|o| o.anchors.iter())
+        .filter_map(|(cat, pkg)| {
+            let version = entries
+                .iter()
+                .filter(|e| (&e.category, &e.package) == (cat, pkg))
+                .find_map(|e| merge_bound_version(&e.outcome))?;
+            Some(format!("{cat}/{pkg}-{version}"))
+        })
+        .collect();
+    owners.sort();
+    owners.dedup();
+    owners
+}
+
+/// The request that asks for the plan again with the owners of `result`'s
+/// removals masked, so an `||` arm that unmerges nothing can win over an arm
+/// that does, even when it comes later (owner decision 2026-11-29, charter
+/// property 3). An owner the request names is left alone. `None` when `result`
+/// has no such owner.
+pub(crate) fn alternative_owner_request(
+    req: &ResolveRequest,
+    result: &GraphResult,
+) -> Option<ResolveRequest> {
+    let named = |cat: &str, pkg: &str| named_in(req, cat, pkg);
+    let masks = result
+        .removal_owners
+        .iter()
+        .filter(|o| split_cpv(o).is_some_and(|(c, p, _)| !named(&c, &p)))
+        .map(|o| format!("={o}"))
+        .collect();
+    masking_request(req, masks)
+}
+
+/// Whether the request names `cat/pkg` (a command-line atom or a world atom).
+fn named_in(req: &ResolveRequest, cat: &str, pkg: &str) -> bool {
+    req.atoms
+        .iter()
+        .chain(&req.config.complete_seed_atoms)
+        .filter_map(|a| parse_dep_atom(a, "removal_orphans"))
+        .any(|a| (a.category.as_str(), a.package.as_str()) == (cat, pkg))
+}
+
+/// Whether the plan made with the owners masked replaces `first`: it unmerges
+/// no consumer, [`older_owner_plan_ok`] holds, and no masked owner is merged at
+/// all (an older version of the same owner is a different question: the walk
+/// keeps the newest version, and unmerges what it blocks).
+pub(crate) fn alternative_owner_plan_ok(
+    alt: &GraphResult,
+    first: &GraphResult,
+    req: &ResolveRequest,
+) -> bool {
+    let owner_merged = first.removal_owners.iter().any(|o| {
+        split_cpv(o).is_some_and(|(c, p, _)| {
+            alt.entries.iter().any(|e| {
+                (&e.category, &e.package) == (&c, &p) && merge_bound_version(&e.outcome).is_some()
+            })
+        })
+    });
+    alt.removal_owners.is_empty() && !owner_merged && older_owner_plan_ok(alt, first, req)
 }
 
 /// Whether the plan made with the owners masked can replace the refused one:
@@ -314,13 +383,7 @@ pub(crate) fn older_owner_plan_ok(
                 && merge_bound_version(&e.outcome).is_some()
         })
     };
-    let named = |cat: &str, pkg: &str| {
-        req.atoms
-            .iter()
-            .chain(&req.config.complete_seed_atoms)
-            .filter_map(|a| parse_dep_atom(a, "removal_orphans"))
-            .any(|a| (a.category.as_str(), a.package.as_str()) == (cat, pkg))
-    };
+    let named = |cat: &str, pkg: &str| named_in(req, cat, pkg);
     let owner = |cat: &str, pkg: &str| {
         refused
             .entries
@@ -334,8 +397,11 @@ pub(crate) fn older_owner_plan_ok(
                     .map(|o| (o.owner_category.as_str(), o.owner_package.as_str())),
             )
             .any(|o| o == (cat, pkg))
+            || refused.removal_owners.iter().any(|o| {
+                split_cpv(o).is_some_and(|(c, p, _)| (c.as_str(), p.as_str()) == (cat, pkg))
+            })
     };
-    older.blocked_orphan_hints.is_empty()
+    older.blocked_orphans.is_empty()
         && older.orphan_blockers.is_empty()
         && older
             .entries
@@ -349,6 +415,46 @@ pub(crate) fn older_owner_plan_ok(
                 merged(older, &e.category, &e.package)
                     || (owner(&e.category, &e.package) && !named(&e.category, &e.package))
             })
+}
+
+/// The blockers an installed package records in its runtime dependencies
+/// (`RDEPEND`, `PDEPEND`, `IDEPEND`), as `!`-prefixed atoms with the recorded
+/// USE applied. Its build-time blockers do not count once it is installed.
+// Portage: depgraph.py, _validate_blockers (`Package._runtime_keys`)
+#[must_use]
+pub fn installed_blockers(root: &Path, pkg: &InstalledPackage) -> Vec<String> {
+    let (texts, use_flags) = recorded_runtime(root, pkg);
+    texts
+        .iter()
+        .filter_map(|text| {
+            let tokens: Vec<String> = text.split_whitespace().map(String::from).collect();
+            portage_use_reduce::use_reduce_flat(
+                &tokens,
+                &use_flags,
+                portage_use_reduce::MatchMode::Normal,
+            )
+            .ok()
+        })
+        .flatten()
+        .filter(|tok| tok.starts_with('!'))
+        .collect()
+}
+
+/// The installed packages among `packages` that a `--depclean` keeps: the plan
+/// cannot unmerge them. `seeds` are the world atoms.
+#[must_use]
+pub fn kept_by_depclean(
+    root: &Path,
+    config: &portage_profile::Config,
+    seeds: &[String],
+    packages: &[InstalledPackage],
+) -> Vec<InstalledPackage> {
+    let keeps = depclean_kept(root, config, seeds);
+    packages
+        .iter()
+        .filter(|p| keeps.contains(&p.cpv()))
+        .cloned()
+        .collect()
 }
 
 /// The cpvs a `--depclean` of the installed set keeps. When a dependency string
@@ -383,42 +489,65 @@ fn depclean_kept(
         .collect()
 }
 
-/// The refusal text when a depclean would keep an orphan: it names the consumer
-/// and the one action that lets the plan go on. `None` when no orphan is kept.
+/// The refusal text when a depclean would keep orphans: one message naming
+/// every consumer and the one action that lets the plan go on. `None` when no
+/// orphan is kept.
 pub(crate) fn orphans_refusal(entries: &[GraphEntry], orphans: &RemovalOrphans) -> Option<String> {
-    orphans.kept.first().map(|o| kept_message(entries, o))
-}
-
-fn kept_message(entries: &[GraphEntry], orphan: &Orphan) -> String {
-    let blocker = orphan
-        .anchors
-        .first()
-        .map(|(cat, pkg)| {
-            entries
-                .iter()
-                .find(|e| (&e.category, &e.package) == (cat, pkg))
-                .and_then(|e| merge_bound_version(&e.outcome))
-                .map_or_else(|| format!("{cat}/{pkg}"), |v| format!("{cat}/{pkg}-{v}"))
+    let kept: Vec<(String, String, String)> = orphans
+        .kept
+        .iter()
+        .map(|o| {
+            let blocker = o
+                .anchors
+                .first()
+                .map(|(cat, pkg)| {
+                    entries
+                        .iter()
+                        .find(|e| (&e.category, &e.package) == (cat, pkg))
+                        .and_then(|e| merge_bound_version(&e.outcome))
+                        .map_or_else(|| format!("{cat}/{pkg}"), |v| format!("{cat}/{pkg}-{v}"))
+                })
+                .unwrap_or_default();
+            (blocker, o.consumer.cpv(), o.provider.clone())
         })
-        .unwrap_or_default();
-    blocker_refusal(&blocker, &orphan.consumer.cpv(), &orphan.provider)
+        .collect();
+    blocker_refusal(&kept)
 }
 
-/// The refusal text for a blocker owner whose removal of `provider` leaves the
-/// installed `consumer` unmet while a depclean would keep it.
+/// The refusal text for blocker owners whose removal of a provider leaves
+/// installed consumers unmet while a depclean would keep them. `kept` holds
+/// `(blocker cat/pkg-ver, consumer cat/pkg-ver, provider cat/pkg-ver)`; the
+/// consumers of one blocker and provider share one message, a message per
+/// pair. `None` when `kept` is empty.
 #[must_use]
-pub fn blocker_refusal(blocker: &str, consumer: &str, provider: &str) -> String {
-    let cp = split_cpv(blocker).map_or_else(
-        || blocker.to_string(),
-        |(cat, pkg, _)| format!("{cat}/{pkg}"),
-    );
-    refusal_text(
-        blocker,
-        &cp,
-        consumer,
-        provider,
-        &format!("{blocker} blocks it, which a depclean would keep"),
-    )
+pub fn blocker_refusal(kept: &[(String, String, String)]) -> Option<String> {
+    let mut groups: Vec<(&str, &str, Vec<&str>)> = Vec::new();
+    for (blocker, consumer, provider) in kept {
+        match groups
+            .iter_mut()
+            .find(|(b, p, _)| (*b, *p) == (blocker.as_str(), provider.as_str()))
+        {
+            Some((_, _, consumers)) => consumers.push(consumer),
+            None => groups.push((blocker, provider, vec![consumer])),
+        }
+    }
+    let texts: Vec<String> = groups
+        .iter()
+        .map(|(blocker, provider, consumers)| {
+            let cp = split_cpv(blocker).map_or_else(
+                || (*blocker).to_string(),
+                |(cat, pkg, _)| format!("{cat}/{pkg}"),
+            );
+            refusal_text(
+                blocker,
+                &cp,
+                consumers,
+                provider,
+                &format!("{blocker} blocks it, which a depclean would keep"),
+            )
+        })
+        .collect();
+    (!texts.is_empty()).then(|| texts.join("\n"))
 }
 
 /// The removals of a plan in unmerge order: each removable orphan just before

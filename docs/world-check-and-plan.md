@@ -20,7 +20,7 @@ numbers are different and the shape is the same.
 It answers one question: does every package slot that `@world` reaches have a
 visible ebuild that satisfies every atom aimed at it?
 
-It does not check blockers, `REQUIRED_USE`, slot conflicts or backtracking.
+It does not check `REQUIRED_USE`, slot conflicts or backtracking.
 A clean report is not a promise that `emerge` succeeds.
 
 Exit codes:
@@ -103,8 +103,11 @@ and against its own rows. A blocker that would unmerge an installed package
 other installed packages still need either unmerges them too (when a
 `--depclean` would remove them anyway; the rows are `[uninstall     ]` lines
 after the builds), moves the blocker owner to its next older version, or
-refuses the plan (exit 1, the reason on stderr). It does not check the
-blockers of installed packages, `REQUIRED_USE` or slot conflicts, so it can
+refuses the plan (exit 1, the reason on stderr). A blocker that an installed package records against a planned row
+unmerges that package (with the consumers a `--depclean` would remove) when
+a `--depclean` would remove it, and otherwise moves the row to its next older
+version, or refuses the plan. It does not check
+`REQUIRED_USE` or slot conflicts, so it can
 list more or fewer rows than the resolver. A slot with no visible version has no
 row. A downgrade is shown as `D` and is not refused.
 
@@ -201,7 +204,7 @@ $ mrg --plan-world --sort depend
 [ebuild     U  ] dev-libs/upgradepkg-2.0:0 [1.0]
 [ebuild  N     ] dev-libs/withdeps-1.0:0
 plan-world: 4 to install (4 builds including 0 bootstrap), order depend
-not checked: blockers of installed packages, REQUIRED_USE, slot conflicts, USE rebuilds; run 'mrg -puDN @world' for the full plan
+not checked: REQUIRED_USE, slot conflicts, USE rebuilds; run 'mrg -puDN @world' for the full plan
 ```
 
 The `, USE rebuilds` part is there while `plan-world-newuse` is off. In
@@ -219,7 +222,7 @@ $ mrg --plan-world=emptytree --sort depend
 [ebuild     U  ] dev-libs/upgradepkg-2.0:0 [1.0]
 [ebuild  N     ] dev-libs/withdeps-1.0:0
 plan-world: 8 to install (8 builds including 0 bootstrap), order depend
-not checked: blockers of installed packages, REQUIRED_USE, slot conflicts; run 'mrg -pe @world' for the full plan
+not checked: REQUIRED_USE, slot conflicts; run 'mrg -pe @world' for the full plan
 ```
 
 If some ebuild could not be read, the first line ends with `, N not read`.

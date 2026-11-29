@@ -285,9 +285,14 @@ pub struct GraphResult {
     /// keeps where it is for an installed consumer that cannot follow; the
     /// skip block adds the one action the user has (unmerge the consumer).
     pub pin_holds: Vec<(String, String)>,
-    /// For each installed package a depclean keeps that an unresolved blocker
-    /// would leave unmet: the message naming it and the action to take.
-    pub blocked_orphan_hints: Vec<String>,
+    /// The installed packages (`cat/pkg-ver`) a depclean keeps that an unresolved
+    /// blocker would leave unmet. The plan is refused by the block rows already;
+    /// this only tells the older-owner retry that the block matters.
+    pub blocked_orphans: Vec<String>,
+    /// `cat/pkg-ver` of the blocker owners whose blocks make the plan unmerge
+    /// installed consumers a depclean would remove: another arm or owner that
+    /// forces no unmerge is preferred.
+    pub removal_owners: Vec<String>,
     /// Stale slot-operator bindings the plan leaves unrepaired (see
     /// [`StalePinRefusal`]); a note the renderer prints, rc untouched.
     pub stale_pin_refusals: Vec<StalePinRefusal>,

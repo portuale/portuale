@@ -953,7 +953,8 @@ fn graph_result_from_order(
         held_back_use: Vec::new(),
         held_back_no_route: Vec::new(),
         pin_holds: Vec::new(),
-        blocked_orphan_hints: Vec::new(),
+        blocked_orphans: Vec::new(),
+        removal_owners: Vec::new(),
         stale_pin_refusals,
         orphan_blockers,
         changed_deps_report: Vec::new(),
@@ -3523,7 +3524,11 @@ fn or_member_view(
     // What the engine converts: the G3 self-cycle strip, then the current
     // `||` overrides (the shared traversal, so group indices line up with
     // the facts `versions_for` hands the engine).
-    let stripped = without_self_alternatives(cp, &slot, installed, &classes);
+    let stripped = without_absent_alternatives(
+        lazy,
+        installed,
+        &without_self_alternatives(cp, &slot, installed, &classes),
+    );
     Some((
         apply_or_overrides_to_classes(&stripped, &cpv, overrides),
         use_set,
@@ -5404,6 +5409,12 @@ fn resolve_pubgrub_unstale(req: &ResolveRequest, relax: Relax) -> Result<GraphRe
     {
         return Ok(plan);
     }
+    if let Some(alt) = super::alternative_owner_request(req, &result)
+        && let Ok(plan) = resolve_pubgrub_unstale(&alt, relax)
+        && super::alternative_owner_plan_ok(&plan, &result, req)
+    {
+        return Ok(plan);
+    }
     Ok(result)
 }
 
@@ -5429,7 +5440,8 @@ fn settle_removal_orphans(req: &ResolveRequest, result: &mut GraphResult) -> Res
         return Err(message);
     }
     super::insert_orphan_removals(&req.root, &mut result.entries, &orphans.removable);
-    result.blocked_orphan_hints = super::blocked_orphan_hints(
+    result.removal_owners = super::removal_owners(&result.entries, &orphans);
+    result.blocked_orphans = super::blocked_orphans(
         &req.root,
         &req.config,
         &seeds,
@@ -9927,6 +9939,32 @@ mod tests {
             "the vdb classes carry no USE gate: {rdepend:?}"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `or_member_view` shows the `||` group the engine solves: the arm
+    /// whose only version is masked is gone, as in `versions_for`.
+    #[test]
+    fn or_member_view_drops_the_all_masked_arm() {
+        let req = fixture_request(&["dev-libs/p853top"]);
+        let repos =
+            super::super::find_repos(&req.config_root).expect("fixture repos.conf must resolve");
+        let (seeds, shallow) = super::closure_seeds(&req).expect("seeds parse");
+        let lazy = lazy_closure(&req, repos, &seeds, &shallow);
+        let installed = super::super::all_installed_packages(&req.root);
+        let kept = s6_kept(&[], &[], false);
+        let (classes, _) = super::or_member_view(
+            &lazy,
+            &kept,
+            &installed,
+            "dev-libs/p853top",
+            "1",
+            &super::OrChoiceOverrides::new(),
+        )
+        .expect("a not-installed member has a view");
+        let [portage_solver::DepEntry::AnyOf(arms)] = classes[1].as_slice() else {
+            panic!("one || group expected: {:?}", classes[1]);
+        };
+        assert_eq!(arms.len(), 1, "only the visible arm stays: {arms:?}");
     }
 
     /// `or_member_view` answers a rebuild member's USE from the config,

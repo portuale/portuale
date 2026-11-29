@@ -1,0 +1,86 @@
+>>> building portuale-bed (profile release, registry version a8f2770c-dirty)
+!!! repo drift: /.gentoo/repos differs from differential-test-bed/repo-pins.txt (run scripts/repo-pins.sh --check)
+>>> PM under test: portuale-bed a8f2770c-dirty (profile release)  (stamped in /home/vivo/repo/PORTUALE/pmtest/differential-test-bed/logs/l0-20261129T111559Z/pm.json)
+>>> running L0 probes in localhost/test-portuale:latest  (out: /home/vivo/repo/PORTUALE/pmtest/differential-test-bed/logs/l0-20261129T111559Z)
+fingerprint:
+  date_utc	2026-11-29T11:16:00Z
+  portuale_bin	emerge: command-line interface to the Portuale package manager
+  repo_gentoo	61107b97655122283c748b42a0d8991cf9594719
+  repo_buildovl	864517263aa09d5785230aa3edc97b63547b460c
+  repo_porttest	36c95d729d62b8b6662225b8e9e60674f8ceb985
+  profile	default/linux/amd64/23.0/systemd
+  python	Python 3.14.6
+  fs	overlayfs
+portage already 3.0.83-r1
+seeded @world:
+  app-misc/tmux
+  app-portage/eix
+  app-portage/gentoolkit
+  dev-libs/blake3
+vdb snapshot: 320 installed package(s)
+running probes from /TEST/atomlists/tmp-853.txt
+  [atom] kde-apps/kdecore-meta  (Portage rc=0  ptl rc=0)
+dep-classes: 1963 (child, owner) edge(s)
+  [multi] emptytree-system  (Portage rc=0  ptl rc=0)
+  [multi] deep-update-world  (Portage rc=0  ptl rc=0)
+  [multi] depclean  (Portage rc=0  ptl rc=0)
+done: 1 atoms + 3 multi-graph runs -> /TEST/logs/l0-20261129T111559Z
+>>> comparing
+# L0 resolver-parity report
+
+## environment
+  date_utc	2026-11-29T11:16:00Z
+  portuale_bin	emerge: command-line interface to the Portuale package manager
+  repo_gentoo	61107b97655122283c748b42a0d8991cf9594719
+  repo_buildovl	864517263aa09d5785230aa3edc97b63547b460c
+  repo_porttest	36c95d729d62b8b6662225b8e9e60674f8ceb985
+  profile	default/linux/amd64/23.0/systemd
+  python	Python 3.14.6
+  fs	overlayfs
+  Portage 3.0.83 (python 3.14.6-final-0, default/linux/amd64/23.0/systemd, gcc-15, glibc-2.43-r2, 6.18.65-serv x86_64)
+
+## run options
+  solver           : pubgrub
+  usepkg           : false
+
+## summary
+  probes           : 4
+  clean            : 1
+  parity_rate      : 0.250
+  explained        : 7
+  UNEXPLAINED      : 0
+
+## explained (allowlisted) findings
+
+### kde-apps_kdecore-meta
+  [skipped-updates] (l0-perl-co-upgrade-698-consequences) skipped-update block present for real, absent for portuale: dev-lang/perl:0
+  [order] (l0-order-only-health-clean-558) merge order diverges at #9: real media-gfx/qrencode-4.1.1-r1:0/4 vs portuale sys-libs/libutempter
+  [error] (l0-pubgrub-698-skipped-block-messages) real-only message: !!! The following update(s) have been skipped due to unsatisfied dependencies
+  [error] (l0-pubgrub-698-skipped-block-messages) real-only message: !!! triggered by backtracking:
+
+### MULTI_emptytree-system
+  [order] (l0-order-only-health-clean-558) merge order diverges at #140: real virtual/perl-Test-Harness vs portuale virtual/perl-CPAN
+
+### MULTI_deep-update-world
+  [flags] (l0-pubgrub-705-perl-r-column) dev-lang/perl: real flags [r U] vs portuale [U]
+  [order] (l0-order-only-health-clean-558) merge order diverges at #9: real sys-libs/timezone-data vs portuale app-arch/unzip
+
+## allowlist entries that matched nothing (candidates for removal)
+  gedit-nautilus-cluster-a-rewalk-abort
+  gnome-shell-cluster-a-abort
+  l0-perl-co-upgrade-698
+  l0-perl-co-upgrade-698-po4a
+  l0-pubgrub-736-virtual-not-merged
+  l0-perl-skip-parent-list-658
+  l0-autounmask-masked-block-558
+  l0-autounmask-truncated-558
+  perl-cluster-hash-order-601
+  l0-perl-co-upgrade-698-file-temp-use
+  l0-pubgrub-order-only-health-clean-726
+  l0-pubgrub-726-rebuild-r-column
+  l0-perl-r-column-819
+
+
+wrote /home/vivo/repo/PORTUALE/pmtest/differential-test-bed/logs/l0-20261129T111559Z/l0-report.txt and /home/vivo/repo/PORTUALE/pmtest/differential-test-bed/logs/l0-20261129T111559Z/l0-report.json
+invariants: 4 probes, 0 portuale violation(s), 0 control violation(s) on Portage output
+>>> report: /home/vivo/repo/PORTUALE/pmtest/differential-test-bed/logs/l0-20261129T111559Z/l0-report.txt   (rc=0)

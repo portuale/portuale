@@ -80,7 +80,7 @@ fn p844_a_consumer_a_depclean_removes_is_unmerged_before_its_provider() {
             let (virt, prov) = (at("dev-libs/p573virt-1"), at("dev-libs/p569prov-5.42"));
             assert!(virt.is_some() && prov.is_some(), "{solver:?} {rows:?}");
             assert!(virt < prov, "{solver:?} {rows:?}");
-            assert!(result.blocked_orphan_hints.is_empty(), "{solver:?}");
+            assert!(result.blocked_orphans.is_empty(), "{solver:?}");
         }
     }
 }
@@ -99,7 +99,7 @@ fn p844_a_kept_consumer_makes_the_plan_take_the_owners_older_version() {
             "{solver:?}"
         );
         assert!(uninstalls(&result).is_empty(), "{solver:?}");
-        assert!(result.blocked_orphan_hints.is_empty(), "{solver:?}");
+        assert!(result.blocked_orphans.is_empty(), "{solver:?}");
     }
 }
 
@@ -121,18 +121,52 @@ fn p844_a_kept_consumer_with_no_older_owner_is_refused_naming_the_action() {
         for solver in SOLVERS {
             let result = resolve(&root, world, solver);
             assert!(uninstalls(&result).is_empty(), "{solver:?} {world:?}");
-            let [hint] = &result.blocked_orphan_hints[..] else {
-                panic!("{solver:?} {world:?}: {:?}", result.blocked_orphan_hints);
-            };
-            assert!(hint.contains("dev-libs/p573virt-1"), "{hint}");
-            assert!(
-                hint.contains(
-                    "Unmerge dev-libs/p573virt-1 to allow the move, or drop dev-libs/p844blk from the request."
-                ),
-                "{hint}"
+            // The block rows refuse the plan; no extra message names the consumer.
+            assert_eq!(
+                result.blocked_orphans,
+                ["dev-libs/p573virt-1"],
+                "{solver:?} {world:?}"
             );
         }
     }
+}
+
+/// Roots `or848r` and `dpr848`: the consumer is outside the world. When the
+/// first `||` arm owns the blocker the second arm, which unmerges nothing,
+/// wins (charter property 3, owner decision 2026-11-29); an owner reached by a
+/// plain dependency keeps its newest version and the consumers are unmerged.
+#[test]
+fn p851_an_or_arm_that_unmerges_nothing_wins_over_one_that_does() {
+    for solver in SOLVERS {
+        let world = ["dev-libs/p848top"];
+        let root = hermetic_root(&world);
+        record(&root, "dev-libs/p573virt-1", PIN, "");
+        let result = resolve(&root, &world, solver);
+        let merged = merged(&result);
+        assert!(
+            merged.contains(&"dev-libs/p848alt-1".to_string()),
+            "{solver:?} {merged:?}"
+        );
+        assert!(
+            !merged.contains(&"dev-libs/p848blk-1".to_string()),
+            "{solver:?} {merged:?}"
+        );
+        assert!(uninstalls(&result).is_empty(), "{solver:?}");
+
+        let world = ["dev-libs/p848dep"];
+        let root = hermetic_root(&world);
+        record(&root, "dev-libs/p573virt-1", PIN, "");
+        let result = resolve(&root, &world, solver);
+        assert!(
+            merged_has(&result, "dev-libs/p848own-2"),
+            "{solver:?} the newest owner stays"
+        );
+        assert!(!uninstalls(&result).is_empty(), "{solver:?}");
+    }
+}
+
+fn merged_has(result: &GraphResult, cpv: &str) -> bool {
+    merged(result).iter().any(|m| m == cpv)
 }
 
 fn pkg(name: &str, version: &str) -> InstalledPackage {
@@ -178,7 +212,12 @@ fn removal_order_puts_a_consumer_before_its_provider() {
 #[test]
 fn the_blocker_refusal_has_the_form_of_the_hold_message() {
     let hold = hold_message("dev-libs/b", "dev-libs/c-1", "dev-libs/p-1");
-    let blocker = blocker_refusal("dev-libs/b-2", "dev-libs/c-1", "dev-libs/p-1");
+    let blocker = blocker_refusal(&[(
+        "dev-libs/b-2".into(),
+        "dev-libs/c-1".into(),
+        "dev-libs/p-1".into(),
+    )])
+    .expect("one kept consumer");
     assert_eq!(
         hold,
         "!!! Cannot install dev-libs/b without leaving dev-libs/c-1 unsatisfied: it needs the installed\n\
@@ -191,4 +230,23 @@ fn the_blocker_refusal_has_the_form_of_the_hold_message() {
          !!! dev-libs/p-1 and dev-libs/b-2 blocks it, which a depclean would keep.\n\
          !!! Unmerge dev-libs/c-1 to allow the move, or drop dev-libs/b from the request."
     );
+}
+
+/// Charter property 5: consumers that one blocker leaves unmet are named in
+/// one message: the provider once, one action line.
+#[test]
+fn the_blocker_refusal_lists_every_consumer_in_one_message() {
+    let kept = |c: &str| ("dev-libs/b-2".into(), c.into(), "dev-libs/p-1".into());
+    let text = blocker_refusal(&[kept("dev-libs/c-1"), kept("dev-libs/d-1")]).expect("two kept");
+    assert_eq!(
+        text,
+        "!!! Cannot install dev-libs/b-2 without leaving these installed packages unsatisfied:\n\
+         !!!   dev-libs/c-1\n\
+         !!!   dev-libs/d-1\n\
+         !!! They need the installed dev-libs/p-1 and dev-libs/b-2 blocks it, which a depclean would keep.\n\
+         !!! Unmerge all of them to allow the move, or drop dev-libs/b from the request."
+    );
+    assert_eq!(text.matches("dev-libs/p-1").count(), 1);
+    assert_eq!(text.matches("Unmerge").count(), 1);
+    assert!(blocker_refusal(&[]).is_none());
 }

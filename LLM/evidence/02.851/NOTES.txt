@@ -1,0 +1,5 @@
+02.851: #853 (pubgrub regression), #851 (|| arm that unmerges nothing wins), #852 (one refusal message), #850 (fast plan: installed blockers).
+run.sh OUT "RESOLVER ARGS" ROOT... as 02.844; frozen fixtures /var/tmp/s851/fx, roots mkroots.sh (02.845 roots) + mkroots852.sh (m852, i850, i850r), fixtures mkfixtures850.sh (p850tgt-1/-2).
+before/ = HEAD a8f2770c (or848r, or848); after/ = this change (or848r df/pg/fast plan p848alt, no uninstall; or848 unchanged; b44w, b44b, m852 refusals);
+before850/ after850/ = i850, i850r. 853-bisect.txt = the one-atom bed probe bisect; bed-systemd-utils-*.txt = bed probe sys-apps/systemd-utils after the change (no "Cannot install" line).
+Open: i850r on pubgrub keeps p850inst-1 beside p850tgt-2 (a new blocker failure in health_checker.py --vdb); the fast plan keeps p850tgt-1 on i850 where both solvers refuse.

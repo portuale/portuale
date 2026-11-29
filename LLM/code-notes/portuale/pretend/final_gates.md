@@ -31,4 +31,4 @@ The last gates before execution: ABI rebuilds, changed-deps report, buildpkgonly
 - Portage warns at handler construction, ahead of the rows the merge list just printed; `json` warns for itself inside the block.
 
 ## fn failure_gates (#844)
-- After the Portage-style blocker Error block it prints `GraphResult::blocked_orphan_hints` (stderr), each naming the installed consumer a depclean keeps and the one action `emerge --unmerge <consumer>`. stdout and rc are untouched.
+- After the Portage-style blocker Error block it prints nothing more (#852): the block rows already refuse the plan. `GraphResult::blocked_orphans` used to be printed here, one message per kept consumer (stderr), and repeated the block once per consumer. stdout and rc are untouched.

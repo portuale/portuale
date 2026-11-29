@@ -154,5 +154,8 @@ The resolver's result and how a run aborts.
 ## field ignored_user_patch_binaries
 - Binaries the `--binpkg-respect-user-patches` filter dropped for cps that merge (ebuild or binary): the success-path ignored-binaries block (#509). Empty unless a binary pool was consulted. Portage: `depgraph.py`, `_show_ignored_binaries_user_patches`.
 
-## field blocked_orphan_hints (#844)
-- One message per installed package a `--depclean` keeps that an unresolved blocker would leave unmet (names the consumer and `emerge --unmerge`). Filled by `settle_removal_orphans` in both solvers; printed by `failure_gates` on stderr. Empty for every plan without an unsolvable block.
+## field blocked_orphans (#844, #852)
+- The `cat/pkg-ver` of each installed package a `--depclean` keeps that an unresolved blocker would leave unmet. Filled by `settle_removal_orphans` in both solvers; it only tells the older-owner retry that the block matters. Until #852 the field held one message per package (`blocked_orphan_hints`) that `failure_gates` printed after the Portage-style block error; the block rows already refuse the plan, so the messages repeated it (ten times for `emerge -p sys-apps/systemd-utils`) and are no longer printed. Empty for every plan without an unsolvable block.
+
+## field removal_owners (#851)
+- The `cat/pkg-ver` of the blocker owners whose blocks make the plan unmerge removable orphans (the `Uninstall` rows `insert_orphan_removals` adds). `alternative_owner_request` masks them so an `||` arm that unmerges nothing can win. Empty when nothing is unmerged because of a blocker owner. Filled by `settle_removal_orphans` in both solvers.

@@ -1,0 +1,5 @@
+!!! Cannot install dev-libs/p844blk-1 without leaving these installed packages unsatisfied:
+!!!   dev-libs/p573virt-1
+!!!   dev-libs/p852c-1
+!!! They need the installed dev-libs/p569prov-5.42 and dev-libs/p844blk-1 blocks it, which a depclean would keep.
+!!! Unmerge all of them to allow the move, or drop dev-libs/p844blk from the request.

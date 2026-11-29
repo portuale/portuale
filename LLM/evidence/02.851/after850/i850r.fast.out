@@ -1,0 +1,6 @@
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0:0
+[ebuild  N     ] dev-libs/newpkg-1.0:0
+[ebuild     U  ] dev-libs/p850tgt-2:0 [1]
+[ebuild     U  ] dev-libs/upgradepkg-2.0:0 [1.0]
+[ebuild  N     ] dev-libs/withdeps-1.0:0
+[uninstall     ] dev-libs/p850inst-1:0
