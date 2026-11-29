@@ -1,0 +1,32 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 0/20).
+
+[ebuild  N     ] dev-libs/newpkg-1.0::testrepo to /var/tmp/840/roots/mix 0 KiB
+[ebuild     U  ] dev-libs/upgradepkg-2.0::testrepo [1.0::testrepo] to /var/tmp/840/roots/mix 0 KiB
+[ebuild     U  ] dev-libs/p569prov-5.44:0/5.44::testrepo [5.42:0/5.42::testrepo] to /var/tmp/840/roots/mix 0 KiB
+[ebuild  N     ] dev-libs/p569core-1.0::testrepo to /var/tmp/840/roots/mix 0 KiB
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0::testrepo to /var/tmp/840/roots/mix 0 KiB
+[ebuild  N     ] dev-libs/withdeps-1.0::testrepo to /var/tmp/840/roots/mix 0 KiB
+[ebuild  rR    ] dev-libs/p698rebuild-1::testrepo to /var/tmp/840/roots/mix 0 KiB
+[ebuild  rR    ] dev-libs/p698reinst-1::testrepo to /var/tmp/840/roots/mix 0 KiB
+[ebuild     U  ] dev-libs/p698upg-2::testrepo [1::testrepo] to /var/tmp/840/roots/mix 0 KiB
+[ebuild  rR    ] dev-libs/p569virt-1::testrepo to /var/tmp/840/roots/mix 0 KiB
+
+Total: 10 packages (3 upgrades, 4 new, 3 reinstalls), Size of downloads: 0 KiB
+
+NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:
+
+  dev-libs/p573virt-1: its dependency =dev-libs/p569prov-5.42* is not satisfied by dev-libs/p569prov-5.44
+
+  Rebuild them once a visible version accepts the new provider, or unmerge them if they are unused.
+
+The following packages are causing rebuilds:
+
+  (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/840/roots/mix') causes rebuilds for:
+    (dev-libs/p569virt-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/840/roots/mix')
+    (dev-libs/p698rebuild-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/840/roots/mix')
+    (dev-libs/p698reinst-1:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/840/roots/mix')
+    (dev-libs/p698upg-2:0/0::testrepo, ebuild scheduled for merge to '/var/tmp/840/roots/mix')

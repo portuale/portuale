@@ -1,0 +1,7 @@
+test tests::tests_p826::p840_pubgrub_a_package_the_plan_installs_takes_the_older_version ... FAILED
+test tests::tests_p826::p836_pubgrub_a_versioned_request_never_lifts_the_hold ... FAILED
+test tests::tests_p826::p840_pubgrub_no_consistent_version_refuses_with_a_message ... FAILED
+thread 'tests::tests_p826::p840_pubgrub_a_package_the_plan_installs_takes_the_older_version' (2732719) panicked at crates/portage-repo/src/tests/tests_p826.rs:235:5:
+thread 'tests::tests_p826::p836_pubgrub_a_versioned_request_never_lifts_the_hold' (2732718) panicked at crates/portage-repo/src/tests/tests_p826.rs:273:23:
+thread 'tests::tests_p826::p840_pubgrub_no_consistent_version_refuses_with_a_message' (2732720) panicked at crates/portage-repo/src/tests/tests_p826.rs:250:10:
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 1542 filtered out; finished in 1.82s

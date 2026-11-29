@@ -56,3 +56,6 @@ Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a 
 
 ## fn hold_refusal (#826)
 - When the held walk drops a world or requested package the first walk would newly install (no visible version accepts the kept provider), the plan must not end with the consumer unmet and must not silently drop the package ("masked or don't exist" would mislead). `backtracking_resolve` returns `Error::Detail` with the consumer and the provider named and "Unmerge <consumer>" as the one action; the CLI prints it and exits 1. Only the first pin is named. Fixture: `p826only` (`fixtures/repo/dev-libs/p826only`).
+
+## fn hold_message (#840)
+- The refusal text of `hold_refusal`, split out so `--solver=pubgrub` (`hold_failure` in `solver_bridge.rs`) prints the same words for the same situation: consumer and provider named, one action (unmerge the consumer), dropped package or request listed.

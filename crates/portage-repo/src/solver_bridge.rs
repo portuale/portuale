@@ -5404,6 +5404,12 @@ fn resolve_pubgrub_unstale(req: &ResolveRequest, relax: Relax) -> Result<GraphRe
     for _ in 0..STALE_BINARY_MAX_ROUNDS {
         let (mut result, stale, mut fix) = match resolve_pubgrub_at(req, &opts) {
             Ok(round) => round,
+            Err(e) if last.is_some() && !seen.no_route.is_empty() => {
+                // A hold is in force and the plan cannot honour it: refuse, never
+                // fall back to the plan that leaves a consumer unmet.
+                let (result, _) = last.take().expect("checked");
+                return Err(hold_failure(req, &result, &seen.no_route).unwrap_or(e));
+            }
             Err(_) if last.is_some() => {
                 let (mut result, atoms) = last.take().expect("checked");
                 result.held_back_no_route = seen.no_route;
@@ -5445,6 +5451,62 @@ fn resolve_pubgrub_unstale(req: &ResolveRequest, relax: Relax) -> Result<GraphRe
         name_holder_parents(&mut result, &seen.parents, &seen.rebuilt);
         drop_unrequired_pins(&mut result, &req.atoms, &opts.extra_atoms);
         result
+    })
+}
+
+/// The refusal for a held provider the plan cannot keep: the world or requested
+/// packages the held-free plan would newly merge have no version that works
+/// with the consumer that holds it. `None` when the plan names no such package.
+fn hold_failure(
+    req: &ResolveRequest,
+    plan: &GraphResult,
+    held: &[super::HeldBackNoRoute],
+) -> Option<String> {
+    let wanted = |cat: &str, pkg: &str| {
+        req.atoms
+            .iter()
+            .chain(&req.config.complete_seed_atoms)
+            .filter_map(|a| portage_solver::Dep::parse(a).ok())
+            .any(|d| d.cpn.to_string() == format!("{cat}/{pkg}"))
+    };
+    let h = held.first()?;
+    // The packages the plan merges only to pull the provider along.
+    let parents: Vec<&(String, String)> = plan
+        .entries
+        .iter()
+        .filter(|e| (&e.category, &e.package) == (&h.category, &h.package))
+        .flat_map(|e| &e.required_by)
+        .collect();
+    let dropped: Vec<String> = plan
+        .entries
+        .iter()
+        .filter(|e| {
+            matches!(e.outcome, PretendOutcome::New { .. })
+                && wanted(&e.category, &e.package)
+                && parents.contains(&&(e.category.clone(), e.package.clone()))
+        })
+        .map(|e| format!("{}/{}", e.category, e.package))
+        .collect();
+    let (cp, version, _) = h.holders.first()?;
+    // Else the user's own atom for the provider is what cannot be met.
+    let dropped = if dropped.is_empty() {
+        req.atoms
+            .iter()
+            .filter(|a| {
+                portage_solver::Dep::parse(a)
+                    .is_ok_and(|d| d.cpn.to_string() == format!("{}/{}", h.category, h.package))
+            })
+            .cloned()
+            .collect()
+    } else {
+        dropped
+    };
+    (!dropped.is_empty()).then(|| {
+        super::hold_message(
+            &dropped.join(", "),
+            &format!("{cp}-{version}"),
+            &format!("{}/{}", h.category, h.package),
+        )
     })
 }
 
@@ -5787,7 +5849,7 @@ fn resolve_pubgrub_at(
         entries: &result.entries,
         keys: dep_keys(req),
     };
-    tree_refusal_fix(&plan, asked, &result.stale_pin_refusals, &mut fix);
+    tree_refusal_fix(&plan, &result.stale_pin_refusals, &mut fix);
     if matches!(req.deep, Deep::Bounded(_)) {
         solve_scanned_rebuilds(&result.entries, &result.abi_rebuilds, &mut fix);
     }
@@ -6000,8 +6062,13 @@ fn solve_scanned_rebuilds(
         } = &e.outcome
         {
             let cpv = format!("{}/{}-{version}", e.category, e.package);
-            fix.rebuilt
-                .extend(abi_rebuilds.iter().filter(|(_, c)| *c == cpv).cloned());
+            for pair in abi_rebuilds.iter().filter(|(_, c)| *c == cpv) {
+                fix.rebuilt.push(pair.clone());
+                // The rebuild serves the provider's move: it goes when that move is held.
+                if let Some((category, package, _)) = super::split_cpv(&pair.0) {
+                    fix.causes.push((cpv.clone(), (category, package)));
+                }
+            }
             fix.rebuild.push(cpv);
         }
     }
@@ -6027,7 +6094,7 @@ struct PlanView<'a> {
 }
 
 /// Whether a package the plan merges has a tree dependency on `provider` that
-/// rejects its installed version `old_str`: the move is then not optional.
+/// rejects its installed version `old_str`.
 fn plan_requires_move(plan: &PlanView<'_>, provider: &(String, String), old_str: &str) -> bool {
     let PlanView {
         req,
@@ -6066,17 +6133,12 @@ fn plan_requires_move(plan: &PlanView<'_>, provider: &(String, String), old_str:
 /// provider (whether the refusal came from its tree or from its recorded pin)
 /// either has a `||` arm that accepts it (the arm's packages are asked
 /// for, so the plan merges them and the consumer is rebuilt), or is pinned: the
-/// move is then withheld, as for a holder with no route, unless the plan itself
-/// requires it or the user asked for a version of the provider.
+/// move is then withheld, as for a holder with no route. Nothing lifts the hold:
+/// not a planned package that needs the move, not a request for a version.
 /// A recorded pin is withheld only when no visible version of the consumer
 /// accepts the new provider, and never asks for an arm: the record would
 /// refuse the rebuild again.
-fn tree_refusal_fix(
-    plan: &PlanView<'_>,
-    asked: &[String],
-    refusals: &[super::StalePinRefusal],
-    fix: &mut HolderFix,
-) {
+fn tree_refusal_fix(plan: &PlanView<'_>, refusals: &[super::StalePinRefusal], fix: &mut HolderFix) {
     let PlanView {
         req,
         lazy,
@@ -6153,17 +6215,6 @@ fn tree_refusal_fix(
                 ));
                 fix.atoms.extend(arm);
             }
-            continue;
-        }
-        let old_str = old.match_str(&req.root);
-        let named = super::provider_atoms(
-            &asked.iter().map(String::as_str).collect::<Vec<_>>(),
-            &HashSet::new(),
-            &provider,
-        );
-        if plan_requires_move(plan, &provider, &old_str)
-            || (!named.is_empty() && !super::provider_atoms_accept(&named, &old_str))
-        {
             continue;
         }
         let holder = (

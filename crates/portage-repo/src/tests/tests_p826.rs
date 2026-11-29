@@ -210,3 +210,69 @@ fn p826_a_named_upgrade_does_not_move_the_provider() {
     );
     assert!(!plan.contains(&PROVIDER_NEW.to_string()), "{plan:?}");
 }
+
+/// The same `-uD @world` request on `--solver=pubgrub`.
+fn pubgrub_request(root: &Path, world: &[&str]) -> ResolveRequest {
+    let mut req = world_request(root, world);
+    req.solver = SolverKind::PubGrub;
+    req.rebuild_if_new_slot = true;
+    req
+}
+
+fn resolve_pubgrub(req: &ResolveRequest) -> Result<GraphResult, Error> {
+    active_resolver_for(SolverKind::PubGrub).resolve(req)
+}
+
+/// Owner rule of 2026-11-28 (the end state is consistent) supersedes the old
+/// exception "a package the plan merges requires the move": pubgrub plans the
+/// older `p569pull-1` and keeps the provider, as the default solver does.
+#[test]
+fn p840_pubgrub_a_package_the_plan_installs_takes_the_older_version() {
+    let world = ["dev-libs/p569pull"];
+    let root = root_with_virt(&world);
+    let result = resolve_pubgrub(&pubgrub_request(&root, &world)).expect("resolves");
+    let plan = merged(&result);
+    assert!(
+        plan.contains(&"dev-libs/p569pull-1".to_string()),
+        "{plan:?}"
+    );
+    assert!(!plan.contains(&PROVIDER_NEW.to_string()), "{plan:?}");
+    assert!(
+        !plan.contains(&"dev-libs/p569pull-2".to_string()),
+        "{plan:?}"
+    );
+}
+
+/// Same rule: no version of the world package accepts the kept provider, so
+/// pubgrub refuses and names consumer, provider and package.
+#[test]
+fn p840_pubgrub_no_consistent_version_refuses_with_a_message() {
+    let world = ["dev-libs/p826only"];
+    let root = root_with_virt(&world);
+    let err = resolve_pubgrub(&pubgrub_request(&root, &world))
+        .expect_err("the plan would leave p573virt-1 unmet");
+    let text = err.to_string();
+    assert!(text.contains("dev-libs/p573virt-1"), "{text}");
+    assert!(text.contains("dev-libs/p569prov"), "{text}");
+    assert!(text.contains("dev-libs/p826only"), "{text}");
+}
+
+/// Owner rule Q1: no request atom, versioned or not, lifts the hold; pubgrub
+/// refuses `=p569prov-5.44` and names the consumer instead of upgrading.
+#[test]
+fn p836_pubgrub_a_versioned_request_never_lifts_the_hold() {
+    let world = ["dev-libs/p569prov"];
+    let root = root_with_virt(&world);
+    let mut req = pubgrub_request(&root, &world);
+    req.atoms.push("=dev-libs/p569prov-5.44".to_string());
+    // The engine refuses; the default walk's slot-conflict report may stand in for
+    // its text. Either way nothing upgrades the provider and leaves the consumer unmet.
+    match resolve_pubgrub(&req) {
+        Err(e) => {
+            let text = e.to_string();
+            assert!(text.contains("dev-libs/p573virt-1"), "{text}");
+            assert!(text.contains("=dev-libs/p569prov-5.44"), "{text}");
+        }
+        Ok(result) => assert!(!result.slot_conflicts.is_empty(), "{:?}", merged(&result)),
+    }
+}

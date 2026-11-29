@@ -387,6 +387,16 @@ pub(crate) fn pin_hold_request(
     })
 }
 
+/// The refusal text for a package no version of which can be installed
+/// while `consumer` keeps `provider`; names both and the one action.
+pub(crate) fn hold_message(dropped: &str, consumer: &str, provider: &str) -> String {
+    format!(
+        "!!! Cannot install {dropped} without leaving {consumer} unsatisfied: it needs the installed\n\
+         !!! {provider} and no visible version of {dropped} works with it.\n\
+         !!! Unmerge {consumer} to allow the move, or drop {dropped} from the request."
+    )
+}
+
 /// The refusal text when the held walk had to drop a package the user wants
 /// installed (a world or requested package the first walk would newly merge)
 /// because no visible version of it accepts the provider staying put. `None`
@@ -422,14 +432,7 @@ pub(crate) fn hold_refusal(
         return None;
     }
     let (consumer, provider) = hold.pins.first()?;
-    Some(format!(
-        "!!! Cannot install {} without leaving {consumer} unsatisfied: it needs the installed\n\
-         !!! {provider} and no visible version of {} works with it.\n\
-         !!! Unmerge {consumer} to allow the move, or drop {} from the request.",
-        dropped.join(", "),
-        dropped.join(", "),
-        dropped.join(", "),
-    ))
+    Some(hold_message(&dropped.join(", "), consumer, provider))
 }
 
 /// Whether the held walk may replace the first one: it holds back nothing the
