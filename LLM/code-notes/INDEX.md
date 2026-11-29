@@ -593,6 +593,7 @@
 - [crates/sestante/src/applets/quse.rs](sestante/applets/quse.md) — `quse -I` (#857, S1): installed packages whose `IUSE` has a flag.
 - [crates/sestante/src/applets/qwhich.rs](sestante/applets/qwhich.md) — `qwhich -I` (#857, S1): the path of an installed entry.
 - [crates/sestante/src/ctx.rs](sestante/ctx.md) — The read-only database handle every applet gets (#857, S0).
+- [crates/sestante/src/host.rs](sestante/host.md) — 
 
 ## use-reduce-harness
 - [crates/use-reduce-harness/src/main.rs](use-reduce-harness/main.md) — Neutral CLI test-harness binary for `use_reduce(flat=True)`.

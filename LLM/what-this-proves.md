@@ -625,3 +625,12 @@ exits 2, `qlop -d` does not skip lines whose time goes backwards, `genlop` pairs
 merge with its own end and shows real days instead of days modulo 7. `qlop -r` and
 `genlop -c -i -p -q` (running processes, the tree, the network) say "not implemented
 yet". The behaviour comes from the emerge.log format; the comparison is a hint only.
+
+## sestante S5: --host (2026-11-29)
+
+`sestante qlist --host=BOX -I` runs `sestante qlist -I` on BOX over `ssh` and prints what comes
+back, with the remote exit status (`tests/host.rs` runs it through a stub `ssh` that executes
+the command locally: the remote answer and the status 1 of a no-match query arrive unchanged).
+When the host cannot be reached the exit status is 255 with `cannot reach host BOX`, and
+nothing is answered locally, because that would describe the wrong machine. The remote
+`sestante` must be on its `PATH`.

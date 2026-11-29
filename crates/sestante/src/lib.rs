@@ -7,6 +7,7 @@
 mod applets;
 pub mod common;
 pub mod ctx;
+mod host;
 mod json;
 
 use std::ffi::OsString;
@@ -55,6 +56,10 @@ pub fn run_with(
         );
         return EXIT_ERROR;
     };
+    let (host, args) = host::strip(&args);
+    if let Some(host) = host {
+        return host::run(&host, &name, &args, out, err);
+    }
     let (common, rest) = match common::split(&args) {
         Ok(v) => v,
         Err(e) => {
@@ -62,9 +67,5 @@ pub fn run_with(
             return EXIT_ERROR;
         }
     };
-    if common.host.is_some() {
-        let _ = writeln!(err, "{name}: --host is not implemented yet");
-        return EXIT_ERROR;
-    }
     applet.run(&common, &rest, out, err)
 }
