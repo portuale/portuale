@@ -9,6 +9,7 @@ pub(crate) mod eixdb;
 mod eixprofile;
 mod eixsource;
 mod eixview;
+mod emaint;
 pub(crate) mod emergelog;
 mod enalyze;
 mod epkginfo;
@@ -62,6 +63,10 @@ impl Applet {
 }
 
 static APPLETS: &[Applet] = &[
+    Applet {
+        name: "emaint",
+        run: emaint::run,
+    },
     Applet {
         name: "gemato",
         run: gemato::run,
