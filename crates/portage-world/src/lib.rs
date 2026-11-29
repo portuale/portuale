@@ -125,6 +125,9 @@ pub(crate) struct Memos<'a> {
     /// `cat/pkg-ver` the walk may not pick: a package moved to an older
     /// version so a held provider can stay ([`analyse`]).
     banned: BTreeSet<String>,
+    /// `cat/pkg` of a held provider -> the recorded atoms its best visible
+    /// candidate must meet, so a `||` branch is chosen against the held version.
+    held: HashMap<(String, String), Vec<String>>,
     /// Follow `DEPEND`/`BDEPEND`/`IDEPEND` of an installed, unchanged
     /// package too (`--with-bdeps`); Portage does not by default.
     with_bdeps: bool,
@@ -170,6 +173,7 @@ impl<'a> Memos<'a> {
             installed_versions,
             rebuilds,
             banned: BTreeSet::new(),
+            held: HashMap::new(),
             newest_slot,
             with_bdeps,
             visible: Memo::new(),
@@ -180,9 +184,20 @@ impl<'a> Memos<'a> {
         }
     }
 
-    /// The same memos, refusing the versions in `banned`.
-    fn with_banned(mut self, banned: BTreeSet<String>) -> Self {
-        self.banned = banned;
+    /// The same memos, refusing the banned versions and judging held providers
+    /// by the atoms of the consumers that hold them.
+    fn with_pins(mut self, pins: &Pins) -> Self {
+        self.banned.clone_from(&pins.banned);
+        for hold in &pins.holds {
+            for atom in &hold.atoms {
+                if let Some(a) = portage_repo::parse_dep_atom(atom, "portage-world") {
+                    self.held
+                        .entry((a.category, a.package))
+                        .or_default()
+                        .push(atom.clone());
+                }
+            }
+        }
         self
     }
 
@@ -316,9 +331,17 @@ impl<'a> Memos<'a> {
         config: &Config,
     ) -> Option<Candidate> {
         let all = portage_repo::list_candidates(self.repos, category, package).ok()?;
+        let held = self.held.get(&(category.to_string(), package.to_string()));
         let mut best: Option<&Candidate> = None;
         for c in all.iter() {
             if slot.is_some_and(|s| s != c.slot) || !self.visible(c, category, package, config) {
+                continue;
+            }
+            if held.is_some_and(|atoms| {
+                atoms
+                    .iter()
+                    .any(|a| !self.atom_matches(a, c, (category, package), config))
+            }) {
                 continue;
             }
             if best.is_none_or(|b| rank(c, true, b, true) == Ordering::Greater) {
@@ -872,7 +895,7 @@ fn judge(
             rebuilds.clone(),
             opts.rebuilds,
         )
-        .with_banned(pins.banned.clone());
+        .with_pins(pins);
         rebuild::slot_operator(world, (&opts.root, &opts.config_root), &memos, config)
     };
     if opts.newuse {
@@ -897,7 +920,7 @@ fn walk(
         rebuilds.clone(),
         opts.rebuilds,
     )
-    .with_banned(pins.banned.clone());
+    .with_pins(pins);
     let seeds = world_atoms(opts, repos, config)?;
 
     // atom -> who asked for it.
@@ -2008,6 +2031,60 @@ mod tests {
         };
         assert_eq!(chosen("dev-libs/w827prov").as_deref(), Some("1"));
         assert_eq!(chosen("dev-libs/w827need").as_deref(), Some("1"));
+    }
+
+    /// Charter property 3 (no needless work): a `||` group that offers the held
+    /// provider or another package is met by the held provider, so the other
+    /// package is not planned. Before, the arm was chosen against the newest
+    /// provider, which the hold had already ruled out.
+    #[test]
+    fn a_branch_is_chosen_against_the_held_provider() {
+        let virt = [(
+            "RDEPEND",
+            "|| ( =dev-libs/w827prov-1* dev-libs/w843alt ) dev-libs/w827prov:=",
+        )];
+        let world = outside_world(
+            &["dev-libs/w827prov", "dev-libs/w827need"],
+            &[
+                ("dev-libs/w827prov-1", "0/1", &[]),
+                ("dev-libs/w827prov-2", "0/2", &[]),
+                (
+                    "dev-libs/w827user-1",
+                    "0",
+                    &[("RDEPEND", "=dev-libs/w827prov-1*")],
+                ),
+                ("dev-libs/w843alt-1", "0", &[]),
+                ("dev-libs/w843virt-1", "0", &virt),
+                (
+                    "dev-libs/w827need-1",
+                    "0",
+                    &[("RDEPEND", "=dev-libs/w827prov-1* dev-libs/w843virt")],
+                ),
+                (
+                    "dev-libs/w827need-2",
+                    "0",
+                    &[("RDEPEND", "=dev-libs/w827prov-2* dev-libs/w843virt")],
+                ),
+            ],
+            &[("dev-libs/w827prov-1", "0/1"), ("dev-libs/w827user-1", "0")],
+            &[(
+                "w827user-1",
+                "RDEPEND",
+                "=dev-libs/w827prov-1* dev-libs/w827prov:0/1=",
+            )],
+        );
+        assert_eq!(world.holds.len(), 1, "{:?}", world.holds);
+        let chosen = |cp: &str| {
+            let slot = world.slots.iter().find(|s| s.cp == cp);
+            slot.and_then(|s| s.chosen()).map(|c| c.version.clone())
+        };
+        assert_eq!(chosen("dev-libs/w827need").as_deref(), Some("1"));
+        assert_eq!(
+            chosen("dev-libs/w843alt"),
+            None,
+            "{:?}",
+            world.slots.iter().map(|s| &s.cp).collect::<Vec<_>>()
+        );
     }
 
     /// The same, when no version of the package accepts the held provider:

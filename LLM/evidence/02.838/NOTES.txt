@@ -1,0 +1,10 @@
+02.838 (#838 shapes the hold's required-move test left open, #843 fast plan chooses the || arm against the held provider).
+Fixtures (pmtest/fixtures/repo/dev-libs): p838blk (-2 has !<p569prov-5.44), p838old (!>=p569prov-5.44), p838use (-2: flag? ( =p569prov-5.44* ), +flag),
+p838b (second provider 0/1 and 0/2), p838dual (tree pins =p569prov-5.42* and =p838b-1*). mkroots.sh builds the scratch roots (same builders as 02.826).
+run.sh OUT "RESOLVER ARGS" ROOT... : per root the fast plan, the default solver and pubgrub (text and --json -v) plus health_checker.py --vdb on each json; nf.py lists the findings
+that are new and not on a plan portuale itself refuses (hc.refusal). before/ = binary at HEAD b46f40b2, after/ = this change. uDN = --update --deep --newuse, u = --update --newuse.
+Per shape: (a) blk: WRONG PLAN on default + pubgrub (they unmerge p569prov-5.42, 4 unmet findings), and the fast plan lists p838blk-2 against the kept 5.42 (it says "not checked: blockers"). A prototype refusing such removals fixed both solvers (blk refused rc 1, at -u and -uD) but moved ~40 pinned contract tests + 5 unit tests that pin the Portage `b` behaviour: reverted, owner decision (STOP). The after/ captures are of the final tree, so blk is still wrong there.
+(a') old: both solvers refuse (rc 1) before and after; oldc: held and clean. (b) use: already right on all three. (c) dual/dualb: default solver moved both providers (4 unmet) -> held;
+duala already right. (d) a10, a10w, a10pw, a10d: already right. (e) depth 0 on pull: plan right; skip WARNING lists p569virt-1 rows as Portage's form does (residue).
+#843: pull and dual fast plans no longer list N p569core-1.0.
+Probes of 02.841 (frozen /var/tmp/841, probe.sh) against after/probes-all.txt: only pull/fast, pull/fast-txt, mixpull/fast, mixpull/fast-txt changed (the p569core row).

@@ -1,0 +1,24 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 1/20).
+
+[ebuild  N     ] dev-libs/newpkg-1.0::testrepo to /var/tmp/838/roots/a10pin 0 KiB
+[ebuild     U  ] dev-libs/upgradepkg-2.0::testrepo [1.0::testrepo] to /var/tmp/838/roots/a10pin 0 KiB
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0::testrepo to /var/tmp/838/roots/a10pin 0 KiB
+[ebuild  N     ] dev-libs/withdeps-1.0::testrepo to /var/tmp/838/roots/a10pin 0 KiB
+
+Total: 4 packages (1 upgrade, 3 new), Size of downloads: 0 KiB
+WARNING: One or more updates/rebuilds have been skipped due to a dependency conflict:
+
+dev-libs/p569prov:0 for /var/tmp/838/roots/a10pin/
+
+  (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/838/roots/a10pin') USE="" ELIBC="glibc" conflicts with
+    =dev-libs/p569prov-5.42* required by (dev-libs/p573virt-1:0/0::testrepo, installed in '/var/tmp/838/roots/a10pin') USE=""
+    ^                  ^^^^^
+    dev-libs/p569prov:0/5.42= required by (dev-libs/p573virt-1:0/0::testrepo, installed in '/var/tmp/838/roots/a10pin') USE=""
+                     ^^^^^^^^
+
+  To let it move: emerge --unmerge dev-libs/p573virt
+

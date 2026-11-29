@@ -1,0 +1,33 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 2/20).
+
+[ebuild  N     ] dev-libs/newpkg-1.0::testrepo to /var/tmp/838/roots/pull 0 KiB
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0::testrepo to /var/tmp/838/roots/pull 0 KiB
+[ebuild  N     ] dev-libs/withdeps-1.0::testrepo to /var/tmp/838/roots/pull 0 KiB
+[ebuild  N     ] dev-libs/p569pull-1::testrepo to /var/tmp/838/roots/pull 0 KiB
+
+Total: 4 packages (4 new), Size of downloads: 0 KiB
+WARNING: One or more updates/rebuilds have been skipped due to a dependency conflict:
+
+dev-libs/p569prov:0 for /var/tmp/838/roots/pull/
+
+  (dev-libs/p569prov-5.44:0/5.44::testrepo, ebuild scheduled for merge to '/var/tmp/838/roots/pull') USE="" ELIBC="glibc" conflicts with
+    dev-libs/p569prov:0/5.42= required by (dev-libs/p569virt-1:0/0::testrepo, installed in '/var/tmp/838/roots/pull') USE=""
+                     ^^^^^^^^
+    dev-libs/p569prov:0/5.42= required by (dev-libs/p573virt-1:0/0::testrepo, installed in '/var/tmp/838/roots/pull') USE=""
+                     ^^^^^^^^
+    =dev-libs/p569prov-5.42* required by (dev-libs/p569virt-1:0/0::testrepo, installed in '/var/tmp/838/roots/pull') USE=""
+    ^                  ^^^^^
+    =dev-libs/p569prov-5.42* required by (dev-libs/p573virt-1:0/0::testrepo, installed in '/var/tmp/838/roots/pull') USE=""
+    ^                  ^^^^^
+
+  To let it move: emerge --unmerge dev-libs/p573virt
+
+
+!!! The following update(s) have been skipped due to unsatisfied dependencies
+!!! triggered by backtracking:
+
+dev-libs/p569pull:0 for /var/tmp/838/roots/pull/

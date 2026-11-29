@@ -1,0 +1,28 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 0/20).
+
+[ebuild  N     ] dev-libs/newpkg-1.0::testrepo to /var/tmp/838/roots/dualb 0 KiB
+[ebuild     U  ] dev-libs/upgradepkg-2.0::testrepo [1.0::testrepo] to /var/tmp/838/roots/dualb 0 KiB
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0::testrepo to /var/tmp/838/roots/dualb 0 KiB
+[ebuild  N     ] dev-libs/withdeps-1.0::testrepo to /var/tmp/838/roots/dualb 0 KiB
+
+Total: 4 packages (1 upgrade, 3 new), Size of downloads: 0 KiB
+
+NOTE: One or more updates were not merged because an installed package cannot follow them:
+
+dev-libs/p569prov:0 for /var/tmp/838/roots/dualb/
+
+  installed: 5.42
+  not merged: 5.44 (dev-libs/p838dual-1 needs =dev-libs/p569prov-5.42*)
+  No visible version of dev-libs/p838dual accepts dev-libs/p569prov-5.44.
+  To let it move: emerge --unmerge dev-libs/p838dual
+
+dev-libs/p838b:0 for /var/tmp/838/roots/dualb/
+
+  installed: 1
+  not merged: 2 (dev-libs/p838dual-1 needs =dev-libs/p838b-1*)
+  No visible version of dev-libs/p838dual accepts dev-libs/p838b-2.
+  To let it move: emerge --unmerge dev-libs/p838dual

@@ -369,20 +369,77 @@ pub(crate) fn pin_hold_request(
         if routed {
             continue;
         }
-        let seed = format!("{}/{}", consumer_cp.0, consumer_cp.1);
-        if !request.config.complete_seed_atoms.contains(&seed) {
-            request.config.complete_seed_atoms.push(seed);
-        }
+        seed_consumer(&mut request, &consumer_cp);
         pins.push((r.consumer.clone(), format!("{}/{}", provider.0, provider.1)));
         providers.push(provider);
+        // The scan files one refusal per consumer: every other move its record pins is held too.
+        for (other, other_cpv) in pinned_moves(ctx, result, consumer) {
+            pins.push((other_cpv, format!("{}/{}", other.0, other.1)));
+            providers.push(other);
+        }
     }
     providers.sort();
     providers.dedup();
+    pins.sort();
+    pins.dedup();
     (!providers.is_empty()).then_some(PinHold {
         request,
         providers,
         pins,
     })
+}
+
+/// Makes the consumer a root of the complete graph, as a world member is.
+fn seed_consumer(request: &mut ResolveRequest, consumer_cp: &(String, String)) {
+    let seed = format!("{}/{}", consumer_cp.0, consumer_cp.1);
+    if !request.config.complete_seed_atoms.contains(&seed) {
+        request.config.complete_seed_atoms.push(seed);
+    }
+}
+
+/// The recorded runtime dependency texts of an installed package and its USE.
+fn recorded_runtime(root: &Path, pkg: &InstalledPackage) -> (Vec<String>, HashSet<String>) {
+    let texts = ["RDEPEND", "PDEPEND", "IDEPEND"]
+        .iter()
+        .map(|key| read_vdb_string(root, &pkg.category, &pkg.package, &pkg.version, key))
+        .collect();
+    let use_flags = read_vdb_flag_set(root, &pkg.category, &pkg.package, &pkg.version, "USE");
+    (texts, use_flags)
+}
+
+/// The other providers the plan moves whose new version the consumer's record
+/// rejects, each with the consumer's cpv.
+fn pinned_moves(
+    ctx: &ResolveCtx<'_>,
+    result: &GraphResult,
+    consumer: &InstalledPackage,
+) -> Vec<((String, String), String)> {
+    let (texts, use_flags) = recorded_runtime(ctx.root, consumer);
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let mut out = Vec::new();
+    for e in &result.entries {
+        let Some(version) = merge_bound_version(&e.outcome) else {
+            continue;
+        };
+        let provider = (e.category.clone(), e.package.clone());
+        let slot = e.slot.as_deref().unwrap_or("0");
+        let new = format!(
+            // match-str-ok: merge-list entry (Option slot/sub-slot), not a Candidate
+            "{}/{}-{version}:{slot}/{}",
+            e.category,
+            e.package,
+            e.sub_slot.as_deref().unwrap_or(slot)
+        );
+        // A binding alone is mended by a rebuild; only a versioned pin holds a move back.
+        let pinned = tree_route_atoms(&texts, &use_flags, &provider)
+            .iter()
+            .filter(|a| parse_dep_atom(a, "co_upgrade").is_some_and(|p| p.version.is_some()))
+            .any(|a| !provider_atoms_accept(std::slice::from_ref(a), &new));
+        if pinned {
+            out.push((provider, consumer.cpv()));
+        }
+    }
+    out
 }
 
 /// The refusal text for a package no version of which can be installed

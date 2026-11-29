@@ -1,0 +1,41 @@
+a10.df.health  NEW FAILURES: 0
+a10.fast.health  NEW FAILURES: 0
+a10.pg.health  NEW FAILURES: 0
+a10pin.df.health  NEW FAILURES: 0
+a10pin.fast.health  NEW FAILURES: 0
+a10pin.pg.health  NEW FAILURES: 0
+blk.df.health  NEW FAILURES: 4
+   dev-libs/p569virt-1 || ( =dev-libs/p569prov-5.42* =dev-libs/p569prov-5.40* =dev-libs/p569prov-5.38* ~dev-libs/p569core-1.0 ) runtime-deps RDEPEND not matched by any package in the final set
+   dev-libs/p569virt-1 dev-libs/p569prov:0/5.42= runtime-deps RDEPEND not matched by any package in the final set
+   dev-libs/p573virt-1 =dev-libs/p569prov-5.42* runtime-deps RDEPEND not matched by any package in the final set
+   dev-libs/p573virt-1 dev-libs/p569prov:0/5.42= runtime-deps RDEPEND not matched by any package in the final set
+blk.fast.health  NEW FAILURES: 1
+   dev-libs/p838blk-2 !<dev-libs/p569prov-5.44 blocker blocks dev-libs/p569prov-5.42, which stays installed
+blk.pg.health  NEW FAILURES: 4
+   dev-libs/p569virt-1 || ( =dev-libs/p569prov-5.42* =dev-libs/p569prov-5.40* =dev-libs/p569prov-5.38* ~dev-libs/p569core-1.0 ) runtime-deps RDEPEND not matched by any package in the final set
+   dev-libs/p569virt-1 dev-libs/p569prov:0/5.42= runtime-deps RDEPEND not matched by any package in the final set
+   dev-libs/p573virt-1 =dev-libs/p569prov-5.42* runtime-deps RDEPEND not matched by any package in the final set
+   dev-libs/p573virt-1 dev-libs/p569prov:0/5.42= runtime-deps RDEPEND not matched by any package in the final set
+dual.df.health  NEW FAILURES: 4
+   dev-libs/p838dual-1 =dev-libs/p569prov-5.42* runtime-deps RDEPEND not matched by any package in the final set
+   dev-libs/p838dual-1 dev-libs/p569prov:0/5.42= runtime-deps RDEPEND not matched by any package in the final set
+   dev-libs/p838dual-1 =dev-libs/p838b-1* runtime-deps RDEPEND not matched by any package in the final set
+   dev-libs/p838dual-1 dev-libs/p838b:0/1= runtime-deps RDEPEND not matched by any package in the final set
+dual.fast.health  NEW FAILURES: 0
+dual.pg.health  NEW FAILURES: 0
+duala.df.health  NEW FAILURES: 0
+duala.fast.health  NEW FAILURES: 0
+duala.pg.health  NEW FAILURES: 0
+dualb.df.health  NEW FAILURES: 4
+   dev-libs/p838dual-1 =dev-libs/p569prov-5.42* runtime-deps RDEPEND not matched by any package in the final set
+   dev-libs/p838dual-1 dev-libs/p569prov:0/5.42= runtime-deps RDEPEND not matched by any package in the final set
+   dev-libs/p838dual-1 =dev-libs/p838b-1* runtime-deps RDEPEND not matched by any package in the final set
+   dev-libs/p838dual-1 dev-libs/p838b:0/1= runtime-deps RDEPEND not matched by any package in the final set
+dualb.fast.health  NEW FAILURES: 0
+dualb.pg.health  NEW FAILURES: 0
+pull.df.health  NEW FAILURES: 0
+pull.fast.health  NEW FAILURES: 0
+pull.pg.health  NEW FAILURES: 0
+use.df.health  NEW FAILURES: 0
+use.fast.health  NEW FAILURES: 0
+use.pg.health  NEW FAILURES: 0
