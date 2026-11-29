@@ -1,0 +1,12 @@
+# crates/sestante/src/applets/qmanifest.rs
+`qmanifest` check side (#859). Reads Manifest2 files (GLEP 74): types MANIFEST, DATA, EBUILD, MISC, AUX (a file in `files/`), IGNORE, DIST, TIMESTAMP.
+
+## fn run
+- Exit 0 clean, 1 findings, 2 usage/I/O/unimplemented. `-g/--generate`, `-s/--signas`, `-p/--passphrase` exit 2 "writes files: not implemented yet".
+- Deliberate differences from portage-utils 0.97.1: `-c/--check` accepted (check is the only mode); `-d` keeps its original meaning (arguments are directories, read only), it is not refused; `--distdir DIR` is new and checks DIST entries against files present there (a missing distfile is not an error); no `layout.conf` requirement (the original answers "verification must be done on a full tree" for a thin tree; here a tree with no top Manifest has each `cat/pkg/Manifest` checked on its own); every hash `bytes_hex_digest` knows is checked (MD5, SHA1, RMD160, SHA256/512, SHA3, BLAKE2B/S, WHIRLPOOL), the original reports WHIRLPOOL and anything else as unsupported; no "missing hash" check against `manifest-hashes`; no timing in the summary line.
+- Signature: a PGP-signed Manifest is read through its cleartext and the digests are checked; stderr says "signature check not implemented yet". portage-binpkg's clear-sign verify is crate-private.
+- `Manifest.gz` / `Manifest.files.gz` need a gzip reader sestante does not depend on: reported as a finding "compressed Manifest: not implemented yet", exit 2.
+
+## fn check_manifest
+- The "file not listed in Manifest" check runs only for a Manifest that has a non-DIST entry (thick). It walks the directory, skipping dot names, the directory's own Manifest and the directories of nested MANIFEST entries (their own Manifest covers them). IGNORE covers a file or a whole directory.
+- Entry paths that are absolute or contain `..` are refused.

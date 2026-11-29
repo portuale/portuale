@@ -27,10 +27,15 @@ mod qgrep;
 mod qkeyword;
 mod qlist;
 mod qlop;
+mod qmanifest;
+mod qpkg;
 mod qsearch;
 mod qsize;
+mod qtbz2;
+mod qtegrity;
 mod quse;
 mod qwhich;
+mod qxpak;
 pub(crate) mod treekw;
 mod useflags;
 
@@ -56,6 +61,26 @@ impl Applet {
 }
 
 static APPLETS: &[Applet] = &[
+    Applet {
+        name: "qtegrity",
+        run: qtegrity::run,
+    },
+    Applet {
+        name: "qmanifest",
+        run: qmanifest::run,
+    },
+    Applet {
+        name: "qtbz2",
+        run: qtbz2::run,
+    },
+    Applet {
+        name: "qxpak",
+        run: qxpak::run,
+    },
+    Applet {
+        name: "qpkg",
+        run: qpkg::run,
+    },
     Applet {
         name: "enalyze",
         run: enalyze::run,

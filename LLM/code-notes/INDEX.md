@@ -609,10 +609,15 @@
 - [crates/sestante/src/applets/qkeyword.rs](sestante/applets/qkeyword.md) — `qkeyword` over the repositories (#858). One action per run, versions walked newest first per package; the first hit settles a package.
 - [crates/sestante/src/applets/qlist.rs](sestante/applets/qlist.md) — `qlist`, the first applet that reads the installed-package database (#857, plan `LLM/09.857-sestante-multicall.opus.md`, S0).
 - [crates/sestante/src/applets/qlop.rs](sestante/applets/qlop.md) — `qlop` over `emerge.log` (#857, slice S4). Parsing is in `emergelog.rs`. Output checked against the host's portage-utils `qlop` on a 300k-line log: byte-identical for `-l -t -tv -tH -tM -te -tq -a -av -c -cH -p -pv -E -Ev -q -E -u -U -s -d ...` (2026-11-29).
+- [crates/sestante/src/applets/qmanifest.rs](sestante/applets/qmanifest.md) — `qmanifest` check side (#859). Reads Manifest2 files (GLEP 74): types MANIFEST, DATA, EBUILD, MISC, AUX (a file in `files/`), IGNORE, DIST, TIMESTAMP.
+- [crates/sestante/src/applets/qpkg.rs](sestante/applets/qpkg.md) — 
 - [crates/sestante/src/applets/qsearch.rs](sestante/applets/qsearch.md) — `qsearch` over the repositories (#858). The newest version of each package (per repository) is the one shown, its `DESCRIPTION` or, with `-H`, its `HOMEPAGE`.
 - [crates/sestante/src/applets/qsize.rs](sestante/applets/qsize.md) — `qsize` (#857, S1): file counts and size of installed packages, measured on disk.
+- [crates/sestante/src/applets/qtbz2.rs](sestante/applets/qtbz2.md) — 
+- [crates/sestante/src/applets/qtegrity.rs](sestante/applets/qtegrity.md) — `qtegrity` check side (#859). The original is about the kernel's IMA, not the VDB: it reads `/sys/kernel/security/ima/ascii_runtime_measurements` (lines `10 <template hash> ima-ng <algo>:<digest> <path>`) and compares each recorded digest of an executable with a store of known-good digests, `/var/db/QTEGRITY_custom` first, then `/var/db/QTEGRITY` (lines `algo:digest file:/path`, the form `-a` writes).
 - [crates/sestante/src/applets/quse.rs](sestante/applets/quse.md) — `quse -I` (#857, S1): installed packages whose `IUSE` has a flag.
 - [crates/sestante/src/applets/qwhich.rs](sestante/applets/qwhich.md) — `qwhich -I` (#857, S1): the path of an installed entry.
+- [crates/sestante/src/applets/qxpak.rs](sestante/applets/qxpak.md) — 
 - [crates/sestante/src/applets/treekw.rs](sestante/applets/treekw.md) — Shared pieces of the tree applets about keywords (#858): `qkeyword`, `eshowkw`, `equery keywords`, `imlate`, `epkginfo`.
 - [crates/sestante/src/applets/useflags.rs](sestante/applets/useflags.md) — 
 - [crates/sestante/src/ctx.rs](sestante/ctx.md) — The read-only database handle every applet gets (#857, S0).

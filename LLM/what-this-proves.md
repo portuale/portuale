@@ -667,3 +667,19 @@ sys-devel/gcc` shows `[M]` because `/etc/portage/package.mask` masks `sys-devel/
 comma-separated `-C`, `-M`, `-f`). `sestante enalyze analyze keywords` and `rebuild keywords -p`
 equal gentoolkit's `enalyze` byte for byte; `enalyze` is read only, `rebuild` without `-p` is
 refused. Behaviour comes from the file formats and the owner's manpage; the comparison is a hint.
+
+## sestante #859: binary packages and Manifests, read side (2026-11-29)
+
+The binary-package code moved out of the `portuale` binary into the library crate
+`crates/portage-binpkg`, so `sestante` reuses it instead of copying it (the whole workspace
+tests and the pmtest suite stay green). On top of it: `sestante qxpak -l PKG.xpak` and
+`qtbz2 -s PKG.tbz2` list and extract xpak/tbz2 files and, as an extension, a gpkg's metadata
+(on a `.xpak` and `.tbz2` built with the host tools, `-l`, `-lv`, `-xv`, `-xO`, `-s`, `-t` equal
+portage-utils 0.97.1 byte for byte); `qpkg -c -p` and `-E -p` list the binpkgs in `$PKGDIR`
+that are not installed or have no ebuild (gpkg through the `Packages` index or a directory
+scan); `qmanifest` checks size and every digest of the Manifest tree (`app-arch/7zip` with
+`--distdir`: 8 files, 0 failures; the 61 thin Manifests of `app-shells`: 0 failures);
+`qtegrity` compares IMA measurements with the known-good store. Nothing here writes: the
+create and join forms, `qpkg` deletion, `qmanifest -s/-g` and `qtegrity -a` answer "not
+implemented yet" (exit 2). Gaps: `Manifest.gz`, PGP signature checks, `gemato`. The
+behaviour comes from the xpak/gpkg/Manifest2 formats; the comparison is a hint only.

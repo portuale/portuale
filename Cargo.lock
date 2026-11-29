@@ -2088,6 +2088,7 @@ version = "300.83.0"
 dependencies = [
  "chrono",
  "md-5",
+ "portage-binpkg",
  "portage-dep",
  "portage-profile",
  "portage-repo",
