@@ -195,12 +195,26 @@ fn missing_state_files_are_nothing_to_do() {
 }
 
 #[test]
+fn all_runs_the_implemented_commands() {
+    // Check mode: finds the stale world line, writes nothing.
+    let root = world_root("em-all");
+    let before = snapshot(&root);
+    let (rc, out, _) = support::on(&root, &["emaint", "all"]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(out.contains("world: stale"), "{out}");
+    assert_eq!(snapshot(&root), before);
+    // Fix mode repairs it and the next check is clean.
+    assert_eq!(support::on(&root, &["emaint", "-f", "all"]).0, 0);
+    assert_eq!(support::on(&root, &["emaint", "all"]).0, 0);
+}
+
+#[test]
 fn other_commands_and_bad_usage_exit_2() {
     let root = support::scratch("em-usage");
-    for cmd in ["movebin", "moveinst", "sync", "all"] {
+    for cmd in ["movebin", "moveinst", "sync"] {
         let (rc, _, err) = support::on(&root, &["emaint", cmd]);
         assert_eq!(rc, 2);
-        assert!(err.contains("not implemented yet"), "{err}");
+        assert!(err.contains("not done by sestante"), "{err}");
     }
     assert_eq!(support::on(&root, &["emaint"]).0, 2);
     assert_eq!(support::on(&root, &["emaint", "nope"]).0, 2);

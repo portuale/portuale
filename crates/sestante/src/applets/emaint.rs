@@ -35,8 +35,18 @@ const KNOWN: &[&str] = &[
     "time",
     "clean-logs-older-than",
 ];
-/// Commands of the original that are not done yet.
-const LATER: &[&str] = &["movebin", "moveinst", "sync", "all"];
+/// Commands of the original that sestante does not do: package moves are
+/// applied by portuale itself on every run, and syncing is portuale's own.
+const LATER: &[&str] = &["movebin", "moveinst", "sync"];
+/// What `all` runs, in order.
+const ALL: &[&str] = &[
+    "binhost",
+    "cleanconfmem",
+    "cleanresume",
+    "logs",
+    "merges",
+    "world",
+];
 const WORLD: &str = "var/lib/portage/world";
 const MTIMEDB: &str = "var/cache/edb/mtimedb";
 const CONFIG_MEMORY: &str = "var/lib/portage/config";
@@ -101,7 +111,19 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         Some(Err(_)) => return fail(err, "the number of days must be a whole number"),
     };
     let mut rc = 0;
-    for cmd in &p.pos {
+    let cmds: Vec<&String> = p.pos.iter().collect();
+    let all: Vec<String> = ALL.iter().map(|c| c.to_string()).collect();
+    let cmds: Vec<&String> = cmds
+        .into_iter()
+        .flat_map(|c| {
+            if c == "all" {
+                all.iter().collect()
+            } else {
+                vec![c]
+            }
+        })
+        .collect();
+    for cmd in cmds {
         let result = match cmd.as_str() {
             "world" => world(common, fix),
             "cleanresume" => cleanresume(common, fix),
@@ -109,7 +131,14 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             "logs" => logs::logs(common, fix, days),
             "merges" => merges::merges(common, fix),
             "binhost" => binhost::binhost(common, fix),
-            c if LATER.contains(&c) => return fail(err, &format!("{c}: not implemented yet")),
+            c if LATER.contains(&c) => {
+                return fail(
+                    err,
+                    &format!(
+                        "{c}: not done by sestante (portuale applies package moves and syncs itself)"
+                    ),
+                );
+            }
             c => return fail(err, &format!("{c} is not a command of emaint\n{USAGE}")),
         };
         match result {
