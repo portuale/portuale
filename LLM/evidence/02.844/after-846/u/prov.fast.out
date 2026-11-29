@@ -1,0 +1,7 @@
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0:0
+[ebuild  N     ] dev-libs/newpkg-1.0:0
+[ebuild  N     ] dev-libs/p569core-1.0:0
+[ebuild     U  ] dev-libs/p569prov-5.44:0 [5.42]
+[ebuild   R    ] dev-libs/p569virt-1:0
+[ebuild     U  ] dev-libs/upgradepkg-2.0:0 [1.0]
+[ebuild  N     ] dev-libs/withdeps-1.0:0

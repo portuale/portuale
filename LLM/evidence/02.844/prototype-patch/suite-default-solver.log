@@ -1,0 +1,867 @@
+mount         total     free    use threshold
+/tmp          62.9G    62.6G    99% ok
+/var/tmp      48.0G    47.7G    99% ok
+
+inodes (sanity floor 200000; the run-size guard is --require-inodes):
+mount           total       free    use threshold
+/tmp          1048576    1001620    95% ok
+/var/tmp   10737418240 10737358172    99% ok
+bringing up nodes...
+bringing up nodes...
+
+...............................................X........................ [  1%]
+........................................................................ [  2%]
+........................................................................ [  4%]
+........................................................................ [  5%]
+........................................................................ [  7%]
+........................................................................ [  8%]
+........................................................................ [  9%]
+........................................................................ [ 11%]
+........................................................................ [ 12%]
+........................................................................ [ 14%]
+........................................................................ [ 15%]
+........................................................................ [ 16%]
+........................................................................ [ 18%]
+........................................................................ [ 19%]
+........................................................................ [ 21%]
+........................................................................ [ 22%]
+........................................................................ [ 23%]
+........................................................................ [ 25%]
+........................................................................ [ 26%]
+........................................................................ [ 28%]
+..................................................s..................... [ 29%]
+........................................................................ [ 30%]
+........................................................................ [ 32%]
+........................................................................ [ 33%]
+........................................................................ [ 35%]
+........................................................................ [ 36%]
+........................................................................ [ 37%]
+........................................................................ [ 39%]
+........................................................................ [ 40%]
+........................................................................ [ 42%]
+........................................................................ [ 43%]
+........................................................................ [ 44%]
+........................................................................ [ 46%]
+........................................................................ [ 47%]
+........................................................................ [ 49%]
+........................................................................ [ 50%]
+........................................................................ [ 51%]
+........................................................................ [ 53%]
+...................................................................F.... [ 54%]
+..........................................F............................. [ 56%]
+...............F........................F............................... [ 57%]
+........................................................................ [ 58%]
+........................................................................ [ 60%]
+....................................F.............................F..... [ 61%]
+........................................................................ [ 63%]
+..........................................................F............. [ 64%]
+......x................................................................. [ 65%]
+........................................................................ [ 67%]
+.......................................................F................ [ 68%]
+.................................x...................................... [ 70%]
+........................................................................ [ 71%]
+........................................................................ [ 72%]
+........................................................................ [ 74%]
+........................................................................ [ 75%]
+........................................................................ [ 77%]
+........................................................................ [ 78%]
+........................................................................ [ 79%]
+........................................................................ [ 81%]
+........................................................................ [ 82%]
+........................................................................ [ 84%]
+.........................................................s.............. [ 85%]
+........................................................................ [ 86%]
+........................................................................ [ 88%]
+........................................................................ [ 89%]
+........................................................................ [ 91%]
+........................................................................ [ 92%]
+........................................................................ [ 93%]
+........................................................................ [ 95%]
+........................................................................ [ 96%]
+........................................................................ [ 98%]
+....................................................................F... [ 99%]
+.........F...............                                                [100%]
+=================================== FAILURES ===================================
+_________ test_blocker_lines_print_after_every_package_line_not_inline _________
+[gw4] linux -- Python 3.14.10 /var/tmp/pxvenv/bin/python
+
+emerge_binary = PosixPath('/var/tmp/pytest-parallel/popen-gw4/emerge-symlink0/emerge')
+fixture_env = {'SHELL': '/bin/bash', 'COREPACK_ENABLE_AUTO_PIN': '0', 'CLAUDE_CODE_SUBAGENT_MODEL': 'sonnet', 'COLORTERM': 'truecolor', ...}
+
+    def test_blocker_lines_print_after_every_package_line_not_inline(
+        emerge_binary, fixture_env
+    ):
+        """dev-libs/blockerorderpkg RDEPENDs "!!dev-libs/samepkg" *and*
+        dev-libs/newpkg, so its blocker's owner (blockerorderpkg itself) is
+        the first graph entry while a non-blocker dep follows it. The
+        **unsatisfied** group still prints after every package line (Portage
+        Display.print_blockers) -- but a **satisfied** `b` line is inline
+        (T7): #72 B4 pins it right after the `[uninstall     ]` row Portage
+        appends when the uninstall task is selected, exactly B0 u3
+        (`newpkg`, `blockerorderpkg`, `[uninstall] samepkg`, `[blocks b]`).
+        Portage 3.0.82.2 oracle (container, 2026-09-16/17): samepkg is
+        unwalked -> satisfied `b` + uninstall row, rc 0."""
+        result = _run([str(emerge_binary)], ["--pretend", "dev-libs/blockerorderpkg"], fixture_env)
+        assert result.returncode == 0
+>       assert result.stdout.splitlines() == [
+            f'[ebuild  N     ] dev-libs/newpkg-1.0 to {fixture_env["ROOT"]}',
+            f'[ebuild  N     ] dev-libs/blockerorderpkg-1.0 to {fixture_env["ROOT"]}',
+            f'[uninstall     ] dev-libs/samepkg-1.0 to {fixture_env["ROOT"]}',
+            '[blocks b      ] dev-libs/samepkg ("dev-libs/samepkg" is hard blocking dev-libs/blockerorderpkg-1.0)',
+        ]
+E       AssertionError: assert ['[ebuild  N ...ixtures', ...] == ['[ebuild  N ...rderpkg-1.0)']
+E         
+E         At index 2 diff: '[uninstall     ] dev-libs/changeddepspkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures' != '[uninstall     ] dev-libs/samepkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures'
+E         Left contains 5 more items, first extra item: '[uninstall     ] dev-libs/libcnoisepkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures'
+E         Use -v to get more diff
+
+pytests-contract-suite/test_emerge_pretend_contract.py:15921: AssertionError
+_________________ test_blocker_line_is_coloured_under_color_y __________________
+[gw4] linux -- Python 3.14.10 /var/tmp/pxvenv/bin/python
+
+emerge_binary = PosixPath('/var/tmp/pytest-parallel/popen-gw4/emerge-symlink0/emerge')
+fixture_env = {'SHELL': '/bin/bash', 'COREPACK_ENABLE_AUTO_PIN': '0', 'CLAUDE_CODE_SUBAGENT_MODEL': 'sonnet', 'COLORTERM': 'truecolor', ...}
+
+    def test_blocker_line_is_coloured_under_color_y(emerge_binary, fixture_env):
+        """Portage _blockers wraps `blocks`, the letter, the resolved atom, and
+        the parenthetical in colorize(PKG_BLOCKER, ...) -- style "red"
+        (\\x1b[31;01m) for the unresolved `B`, "teal" (\\x1b[36m) for the
+        satisfied `b` (Portage PKG_BLOCKER_SATISFIED; #68 S2/S3). `-v` widens
+        the bracket by the mask column's own space (Portage
+        empty_space_in_brackets)."""
+        result = _run(
+            [str(emerge_binary)], ["--pretend", "--color=y", "-v", "dev-libs/blockerpkg"], fixture_env
+        )
+        assert result.returncode == 0
+        T = "\x1b[36m"
+        Z = "\x1b[39;49;00m"
+        R = "\x1b[31;01m"
+        # #72 B4: the uninstall row's `uninstall` word and cpv are red
+        # (PKG_UNINSTALL, Portage output.py:285-286; B0 u5c), the satisfied `b`
+        # line stays teal right after it.
+>       assert result.stdout.splitlines()[1] == (
+            f"[{R}uninstall{Z}     ] {R}dev-libs/samepkg-1.0::__unknown__{Z} \x1b[32mto {fixture_env['ROOT']}{Z}"
+        )
+E       AssertionError: assert '[\x1b[31;01m...x1b[39;49;00m' == '[\x1b[31;01m...x1b[39;49;00m'
+E         
+E         Skipping 43 identical leading characters in diff, use -v to show
+E         - mdev-libs/samepkg-1.0::__unknown__[39;49;00m [32mto /home/vivo/repo/PORTUALE/pmtest/fixtures[39;49;00m
+E         ?            ---         ^^^^^^ ----
+E         + mdev-libs/changeddepspkg-1.0::testrepo[39;49;00m [32mto /home/vivo/repo/PORTUALE/pmtest/fixtures[39;49;00m
+E         ?           ++++++++++          ^^^^^^^
+
+pytests-contract-suite/test_emerge_pretend_contract.py:15946: AssertionError
+____________ test_oracle_b4_uninstall_row_counters_and_quiet_shape _____________
+[gw4] linux -- Python 3.14.10 /var/tmp/pxvenv/bin/python
+
+emerge_binary = PosixPath('/var/tmp/pytest-parallel/popen-gw4/emerge-symlink0/emerge')
+fixture_env = {'SHELL': '/bin/bash', 'COREPACK_ENABLE_AUTO_PIN': '0', 'CLAUDE_CODE_SUBAGENT_MODEL': 'sonnet', 'COLORTERM': 'truecolor', ...}
+
+    def test_oracle_b4_uninstall_row_counters_and_quiet_shape(emerge_binary, fixture_env):
+        """Backlog #72 B4, B0 u2/u5b: the `-pv` row set is the B0 u2 capture --
+        `[uninstall     ] dev-libs/samepkg-1.0::__unknown__ ` (the removed
+        instance's vdb repo decoration, Portage `_append_repository`), the
+        `uninstall` detail right after `new` in `Total:` and outside
+        `total_installs`, and `Conflict: 1 block (all satisfied)`. Under `-q`
+        the bracket loses one pad space (`[uninstall    ]`, Portage
+        `empty_space_in_brackets()` at verbosity 1).
+    
+        Container oracle, Portage 3.0.82.2 (`differential-test-bed/findings/l0.md` "#68/#72 B0",
+        u2/u5b).
+        """
+        result = _run([str(emerge_binary)], ["--pretend", "-v", "dev-libs/blockerpkg"], fixture_env)
+        assert result.returncode == 0
+>       assert result.stdout.splitlines() == [
+            f'[ebuild  N     ] dev-libs/blockerpkg-1.0::testrepo to {fixture_env["ROOT"]}',
+            f'[uninstall     ] dev-libs/samepkg-1.0::__unknown__ to {fixture_env["ROOT"]}',
+            '[blocks b      ] dev-libs/samepkg ("dev-libs/samepkg" is hard blocking dev-libs/blockerpkg-1.0)',
+            "",
+            "Total: 1 package (1 new, 1 uninstall), Size of downloads: 0 KiB",
+            "Conflict: 1 block (all satisfied)",
+        ], result.stdout
+E       AssertionError: [ebuild  N     ] dev-libs/blockerpkg-1.0::testrepo to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ] dev-libs/changeddepspkg-1.0::testrepo to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ] dev-libs/changedslotpkg-1.0::testrepo to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ] dev-libs/libcnoisepkg-1.0::testrepo to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ] dev-libs/movedkeydepspkg-1.0::testrepo to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ] dev-libs/multilinevdb-1.0::testrepo to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ] dev-libs/samepkg-1.0::__unknown__ to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [blocks b      ] dev-libs/samepkg ("dev-libs/samepkg" is hard blocking dev-libs/blockerpkg-1.0)
+E         
+E         Total: 1 package (1 new, 6 uninstalls), Size of downloads: 0 KiB
+E         Conflict: 1 block (all satisfied)
+E         
+E       assert ['[ebuild  N ...ixtures', ...] == ['[ebuild  N ...l satisfied)']
+E         
+E         At index 1 diff: '[uninstall     ] dev-libs/changeddepspkg-1.0::testrepo to /home/vivo/repo/PORTUALE/pmtest/fixtures' != '[uninstall     ] dev-libs/samepkg-1.0::__unknown__ to /home/vivo/repo/PORTUALE/pmtest/fixtures'
+E         Left contains 5 more items, first extra item: '[uninstall     ] dev-libs/samepkg-1.0::__unknown__ to /home/vivo/repo/PORTUALE/pmtest/fixtures'
+E         Use -v to get more diff
+
+pytests-contract-suite/test_emerge_pretend_contract.py:15969: AssertionError
+_______ test_oracle_b4_satisfied_blocker_prints_after_the_uninstall_row ________
+[gw4] linux -- Python 3.14.10 /var/tmp/pxvenv/bin/python
+
+emerge_binary = PosixPath('/var/tmp/pytest-parallel/popen-gw4/emerge-symlink0/emerge')
+fixture_env = {'SHELL': '/bin/bash', 'COREPACK_ENABLE_AUTO_PIN': '0', 'CLAUDE_CODE_SUBAGENT_MODEL': 'sonnet', 'COLORTERM': 'truecolor', ...}
+
+    def test_oracle_b4_satisfied_blocker_prints_after_the_uninstall_row(
+        emerge_binary, fixture_env
+    ):
+        """Backlog #72 B4, B0 u6: with a satisfied block and an unsatisfied one
+        in the same run, the satisfied `b` line prints **inline right after
+        its uninstall row** (Portage `_serialize_tasks` appends the solved
+        blocker when it selects the uninstall node,
+        `depgraph.py:10351-10358`), while the unresolved `B` stays in the
+        trailing group after every package and satisfied line; rc 1 with the
+        Error block on stderr.
+    
+        Container oracle, Portage 3.0.82.2 (`differential-test-bed/findings/l0.md` "#68/#72 B0",
+        u6) for the `b`-inline / `B`-tail / rc-1 properties. The ebuild order
+        follows Portage's uninstall-scheduling dance (#142 S2 F4b, proven
+        against Portage's own graph dumps and scheduling source: the blocker
+        owner waits on its unscheduled removal, so `blockerpkg` schedules
+        after the independent `blockerpartnerpkg`/`weakblockerparent` pair
+        instead of first); the pre-#142 pin had the stale portuale order
+        here. A `blockerpkg graphblockerparent` fixture-oracle bed cell
+        re-verifies the full bytes at Phase 9 close-out.
+        """
+        result = _run(
+            [str(emerge_binary)],
+            ["--pretend", "dev-libs/blockerpkg", "dev-libs/graphblockerparent"],
+            fixture_env,
+        )
+        assert result.returncode == 1
+>       assert strip_pretend_preamble(result.stdout).splitlines() == [
+            f'[ebuild  N     ] dev-libs/blockerpartnerpkg-1.0 to {fixture_env["ROOT"]}',
+            f'[ebuild  N     ] dev-libs/weakblockerpkg-1.0 to {fixture_env["ROOT"]}',
+            f'[ebuild  N     ] dev-libs/graphblockerparent-1.0 to {fixture_env["ROOT"]}',
+            f'[ebuild  N     ] dev-libs/blockerpkg-1.0 to {fixture_env["ROOT"]}',
+            f'[uninstall     ] dev-libs/samepkg-1.0 to {fixture_env["ROOT"]}',
+            '[blocks b      ] dev-libs/samepkg ("dev-libs/samepkg" is hard blocking dev-libs/blockerpkg-1.0)',
+            '[blocks B      ] dev-libs/blockerpartnerpkg ("dev-libs/blockerpartnerpkg" is soft '
+            "blocking dev-libs/weakblockerpkg-1.0)",
+        ], result.stdout
+E       AssertionError: 
+E         These are the packages that would be merged, in order:
+E         
+E         Calculating dependencies ... done!
+E         Dependency resolution took (backtrack: 0/20).
+E         
+E         [ebuild  N     ] dev-libs/blockerpartnerpkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [ebuild  N     ] dev-libs/weakblockerpkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [ebuild  N     ] dev-libs/graphblockerparent-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [ebuild  N     ] dev-libs/blockerpkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ] dev-libs/changeddepspkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ] dev-libs/changedslotpkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ] dev-libs/libcnoisepkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ] dev-libs/movedkeydepspkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ] dev-libs/multilinevdb-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ] dev-libs/samepkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [blocks b      ] dev-libs/samepkg ("dev-libs/samepkg" is hard blocking dev-libs/blockerpkg-1.0)
+E         [blocks B      ] dev-libs/blockerpartnerpkg ("dev-libs/blockerpartnerpkg" is soft blocking dev-libs/weakblockerpkg-1.0)
+E         
+E       assert ['[ebuild  N ...ixtures', ...] == ['[ebuild  N ...kg-1.0)', ...]
+E         
+E         At index 4 diff: '[uninstall     ] dev-libs/changeddepspkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures' != '[uninstall     ] dev-libs/samepkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures'
+E         Left contains 5 more items, first extra item: '[uninstall     ] dev-libs/movedkeydepspkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures'
+E         Use -v to get more diff
+
+pytests-contract-suite/test_emerge_pretend_contract.py:16016: AssertionError
+_______________ test_strong_blocker_matches_an_installed_package _______________
+[gw3] linux -- Python 3.14.10 /var/tmp/pxvenv/bin/python
+
+emerge_binary = PosixPath('/var/tmp/pytest-parallel/popen-gw3/emerge-symlink0/emerge')
+fixture_env = {'SHELL': '/bin/bash', 'COREPACK_ENABLE_AUTO_PIN': '0', 'CLAUDE_CODE_SUBAGENT_MODEL': 'sonnet', 'COLORTERM': 'truecolor', ...}
+
+    def test_strong_blocker_matches_an_installed_package(emerge_binary, fixture_env):
+        """dev-libs/blockerpkg's RDEPEND is "!!dev-libs/samepkg", and
+        dev-libs/samepkg-1.0 is already installed per the fixture vdb.
+        Portage ResolverOutput._blockers (output.py:75-123): a fixed-width
+        `[blocks <letter>]` bracket, the `!`-stripped (Portage dep_expand'd)
+        atom, then `("<atom>" is hard blocking <parent cpv>)` -- `hard` for a
+        `!!` blocker (Portage blocker.atom.blocker.overlap.forbid).
+    
+        Portage 3.0.82.2 oracle (container, 2026-09-16): other installed
+        fixtures (changeddepspkg, movedkeydepspkg, ...) RDEPEND on
+        dev-libs/samepkg, but a plain `emerge -p dev-libs/blockerpkg` does not
+        walk them into the graph, so Portage uninstall-orders samepkg and
+        reports the block **satisfied**: the teal lowercase `b`, rc 0. (#68
+        S3 replaced the old vdb reverse scan, under which this was `B`/rc 1.)
+        Portage also prints an `[uninstall] dev-libs/samepkg-1.0` merge-list row
+        that portuale does not yet model -- backlog #72."""
+        result = _run([str(emerge_binary)], ["--pretend", "dev-libs/blockerpkg"], fixture_env)
+        assert result.returncode == 0
+        # plain --pretend (verbosity 2) shows no Total:/Conflict: line. #72 B4
+        # adds Portage's `[uninstall     ]` row between the owner and the blocker
+        # line (B0 u1; Portage's own row also carries `to <root>` for a non-"/"
+        # ROOT, the pre-existing portuale-wide divergence).
+>       assert result.stdout.splitlines() == [
+            f'[ebuild  N     ] dev-libs/blockerpkg-1.0 to {fixture_env["ROOT"]}',
+            f'[uninstall     ] dev-libs/samepkg-1.0 to {fixture_env["ROOT"]}',
+            '[blocks b      ] dev-libs/samepkg ("dev-libs/samepkg" is hard blocking dev-libs/blockerpkg-1.0)',
+        ]
+E       AssertionError: assert ['[ebuild  N ...ixtures', ...] == ['[ebuild  N ...ckerpkg-1.0)']
+E         
+E         At index 1 diff: '[uninstall     ] dev-libs/changeddepspkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures' != '[uninstall     ] dev-libs/samepkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures'
+E         Left contains 5 more items, first extra item: '[uninstall     ] dev-libs/libcnoisepkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures'
+E         Use -v to get more diff
+
+pytests-contract-suite/test_emerge_pretend_contract.py:14937: AssertionError
+_____ test_oracle_b2c_uninstall_resolved_block_sees_the_complete_mode_sets _____
+[gw0] linux -- Python 3.14.10 /var/tmp/pxvenv/bin/python
+
+emerge_binary = PosixPath('/var/tmp/pytest-parallel/popen-gw0/emerge-symlink0/emerge')
+fixture_env = {'SHELL': '/bin/bash', 'COREPACK_ENABLE_AUTO_PIN': '0', 'CLAUDE_CODE_SUBAGENT_MODEL': 'sonnet', 'COLORTERM': 'truecolor', ...}
+tmp_path = PosixPath('/var/tmp/pytest-parallel/popen-gw0/test_oracle_b2c_uninstall_reso0')
+
+    def test_oracle_b2c_uninstall_resolved_block_sees_the_complete_mode_sets(
+        emerge_binary, fixture_env, tmp_path
+    ):
+        """Backlog #68/#72 B2c, B0 u4: when a block resolves by an uninstall,
+        Portage re-runs `_serialize_tasks` in complete mode
+        (`depgraph.py:10365-10383`), which walks `@selected ∪ @profile ∪
+        @system`. Installed `bconsumer` (world) depends on installed
+        `blocked-1.0`, so the retry makes it a digraph node with parents and
+        `--oneshot dev-libs/bparent` prints `[blocks B]` + `Conflict: 1 block
+        (1 unsatisfied)` and exits 1. With the consumer *not* in world (the
+        #68 S0 cell d control: no retry parent) the block stays satisfied --
+        `b`, rc 0.
+    
+        Container oracle, Portage 3.0.82.2 (`differential-test-bed/findings/l0.md` "#68/#72 B0"
+        u4 and "#68 S0" cell d).
+        """
+        root = _b1_root(
+            tmp_path,
+            ["dev-libs/bconsumer"],
+            [
+                ("dev-libs", "blocked", "1.0", "0", {"IUSE": "flip", "USE": "flip"}),
+                ("dev-libs", "bconsumer", "1.0", "0", {"RDEPEND": "dev-libs/blocked"}),
+            ],
+        )
+        result = _run(
+            [str(emerge_binary)],
+            ["--pretend", "-v", "--oneshot", "dev-libs/bparent"],
+            _b1_env(fixture_env, root),
+        )
+        assert result.returncode == 1
+        assert strip_zero_size_suffix(strip_pretend_preamble(result.stdout)).splitlines() == [
+            f'[ebuild  N     ] dev-libs/bparent-1.0::testrepo to {root}',
+            '[blocks B      ] <dev-libs/blocked-2.0 ("<dev-libs/blocked-2.0" is soft '
+            "blocking dev-libs/bparent-1.0)",
+            "",
+            "Total: 1 package (1 new), Size of downloads: 0 KiB",
+            "Conflict: 1 block (1 unsatisfied)",
+        ], result.stdout
+        assert "installed at the same time" in result.stderr
+    
+        # Control (#68 cell d): the consumer is installed but unreachable from
+        # any required set, so the retry finds no parent.
+        control_tmp = tmp_path / "control"
+        control_tmp.mkdir()
+        control_root = _b1_root(
+            control_tmp,
+            [],
+            [
+                (
+                    "dev-libs",
+                    "blocked",
+                    "1.0",
+                    "0",
+                    {"IUSE": "flip", "USE": "flip"},
+                ),
+                (
+                    "dev-libs",
+                    "bconsumer",
+                    "1.0",
+                    "0",
+                    {"RDEPEND": "dev-libs/blocked"},
+                ),
+            ],
+        )
+        control = _run(
+            [str(emerge_binary)],
+            ["--pretend", "-v", "--oneshot", "dev-libs/bparent"],
+            _b1_env(
+                fixture_env,
+                control_root,
+            ),
+        )
+        assert control.returncode == 0
+>       assert control.stdout.splitlines() == [
+            f'[ebuild  N     ] dev-libs/bparent-1.0::testrepo to {control_root}',
+            f'[uninstall     ] dev-libs/blocked-1.0::testrepo to {control_root} USE="flip" ',
+            '[blocks b      ] <dev-libs/blocked-2.0 ("<dev-libs/blocked-2.0" is soft '
+            "blocking dev-libs/bparent-1.0)",
+            "",
+            "Total: 1 package (1 new, 1 uninstall), Size of downloads: 0 KiB",
+            "Conflict: 1 block (all satisfied)",
+        ], control.stdout
+E       AssertionError: [ebuild  N     ] dev-libs/bparent-1.0::testrepo to /var/tmp/pytest-parallel/popen-gw0/test_oracle_b2c_uninstall_reso0/control/b1root
+E         [uninstall     ] dev-libs/bconsumer-1.0::testrepo to /var/tmp/pytest-parallel/popen-gw0/test_oracle_b2c_uninstall_reso0/control/b1root
+E         [uninstall     ] dev-libs/blocked-1.0::testrepo to /var/tmp/pytest-parallel/popen-gw0/test_oracle_b2c_uninstall_reso0/control/b1root USE="flip" 
+E         [blocks b      ] <dev-libs/blocked-2.0 ("<dev-libs/blocked-2.0" is soft blocking dev-libs/bparent-1.0)
+E         
+E         Total: 1 package (1 new, 2 uninstalls), Size of downloads: 0 KiB
+E         Conflict: 1 block (all satisfied)
+E         
+E       assert ['[ebuild  N ...: 0 KiB', ...] == ['[ebuild  N ...l satisfied)']
+E         
+E         At index 1 diff: '[uninstall     ] dev-libs/bconsumer-1.0::testrepo to /var/tmp/pytest-parallel/popen-gw0/test_oracle_b2c_uninstall_reso0/control/b1root' != '[uninstall     ] dev-libs/blocked-1.0::testrepo to /var/tmp/pytest-parallel/popen-gw0/test_oracle_b2c_uninstall_reso0/control/b1root USE="flip" '
+E         Left contains one more item: 'Conflict: 1 block (all satisfied)'
+E         Use -v to get more diff
+
+pytests-contract-suite/test_emerge_pretend_contract.py:28818: AssertionError
+_________________________ test_pv_totals_summary_line __________________________
+[gw4] linux -- Python 3.14.10 /var/tmp/pxvenv/bin/python
+
+emerge_binary = PosixPath('/var/tmp/pytest-parallel/popen-gw4/emerge-symlink0/emerge')
+fixture_env = {'SHELL': '/bin/bash', 'COREPACK_ENABLE_AUTO_PIN': '0', 'CLAUDE_CODE_SUBAGENT_MODEL': 'sonnet', 'COLORTERM': 'truecolor', ...}
+
+    def test_pv_totals_summary_line(emerge_binary, fixture_env):
+        """Portage output.py::display: `if self.conf.verbosity == 3:
+        self.print_verbose(...)` -> `writemsg_stdout(f"\\n{self.counters}\\n")`
+        -- the trailing `Total: N packages (...)` line, only under `-v`,
+        including `, Size of downloads: N KiB` (Portage `_calc_size` /
+        `localized_size`, KiB-only, no locale grouping) and the `Fetch
+        Restriction: N package[s][ (M unsatisfied)]` line, and the
+        `Conflict:` line's `(N unsatisfied)`/`(all satisfied)` suffix (#68
+        S2/S3 classified it from `BlockerConflict::unsolvable`)."""
+        # Plain `-p` (no -v): no Total line at all.
+        plain = _run([str(emerge_binary)], ["--pretend", "dev-libs/newpkg"], fixture_env)
+        assert "Total:" not in plain.stdout
+    
+        def totals(args):
+            r = _run([str(emerge_binary)], ["--pretend", "-v", *args], fixture_env)
+            assert r.returncode == 0
+            return r.stdout.splitlines()[-1]
+    
+        assert totals(["dev-libs/newpkg"]) == "Total: 1 package (1 new), Size of downloads: 0 KiB"
+        assert totals(["--update", "dev-libs/upgradepkg"]) == "Total: 1 package (1 upgrade), Size of downloads: 0 KiB"
+        assert totals(["dev-libs/newslotpkg:1"]) == "Total: 1 package (1 in new slot), Size of downloads: 0 KiB"
+        assert totals(["dev-libs/interactivemergepkg"]) == "Total: 1 package (1 new, 1 interactive), Size of downloads: 0 KiB"
+        assert totals(["--usepkg", "dev-libs/binaryonlypkg"]) == "Total: 1 package (1 new, 1 binary), Size of downloads: 0 KiB"
+        assert totals(["dev-libs/multislotparent"]) == "Total: 3 packages (3 new), Size of downloads: 0 KiB"
+    
+        # Nothing to install -> Total: 0 packages, Size of downloads: 0 KiB, no parenthetical.
+        installed = _run(
+            [str(emerge_binary)], ["--pretend", "-v", "-n", "dev-libs/samepkg"], fixture_env
+        )
+        assert installed.stdout.splitlines()[-1] == "Total: 0 packages, Size of downloads: 0 KiB"
+    
+        # A satisfied blocker (samepkg is installed but nothing walked pulls
+        # it in; Portage uninstalls it) adds the `1 uninstall` detail (#72 B4,
+        # Portage `counters.uninst`, not part of `total_installs`) and a
+        # trailing `Conflict: N block (all satisfied)` line -- Portage 3.0.82.2
+        # oracle, 2026-09-16/17 (B0 u2).
+        blk = _run([str(emerge_binary)], ["--pretend", "-v", "dev-libs/blockerpkg"], fixture_env)
+        assert blk.returncode == 0
+>       assert blk.stdout.splitlines()[-2:] == [
+            "Total: 1 package (1 new, 1 uninstall), Size of downloads: 0 KiB",
+            "Conflict: 1 block (all satisfied)",
+        ]
+E       AssertionError: assert ['Total: 1 pa...l satisfied)'] == ['Total: 1 pa...l satisfied)']
+E         
+E         At index 0 diff: 'Total: 1 package (1 new, 6 uninstalls), Size of downloads: 0 KiB' != 'Total: 1 package (1 new, 1 uninstall), Size of downloads: 0 KiB'
+E         Use -v to get more diff
+
+pytests-contract-suite/test_emerge_pretend_contract.py:17686: AssertionError
+________ test_oracle_87_rdepend_disjunctive_wait_is_default_bed_covered ________
+[gw5] linux -- Python 3.14.10 /var/tmp/pxvenv/bin/python
+
+emerge_binary = PosixPath('/var/tmp/pytest-parallel/popen-gw5/emerge-symlink0/emerge')
+fixture_env = {'SHELL': '/bin/bash', 'COREPACK_ENABLE_AUTO_PIN': '0', 'CLAUDE_CODE_SUBAGENT_MODEL': 'sonnet', 'COLORTERM': 'truecolor', ...}
+
+    def test_oracle_87_rdepend_disjunctive_wait_is_default_bed_covered(
+        emerge_binary, fixture_env
+    ):
+        """Backlog #87 S2 / #76 B0 q3: the RDEPEND control of the q1
+        disjunctive-wait shape.
+    
+        `rdisjtarget-2.0`'s `RDEPEND="|| ( ~dev-libs/rdisjowner-1.1
+        dev-libs/absent )"` collapses to the owner-merge branch like q1's
+        BDEPEND group, and `rdisjowner-1.1`'s own
+        `RDEPEND="!<dev-libs/rdisjtarget-2.0"` soft-blocks the installed
+        `rdisjtarget-1.0` -- Portage appends the solved blocker after the
+        replacement with `Conflict: 1 block (all satisfied)`, rc 0 (host
+        oracle, Portage 3.0.82.2, 2026-09-18: byte-identical to portuale's
+        output below). Unlike q1's BDEPEND, the RDEPEND group resolves
+        against the target root, so the shape survives the default bed's
+        `ROOT=$FX` split -- its permanent bed cell lives in the default
+        `differential-test-bed/atomlists/l0-fixture-oracle.txt`, and this pin
+        (not the host list) is its contract coverage.
+        """
+        result = _run(
+            [str(emerge_binary)],
+            ["--pretend", "=dev-libs/rdisjtarget-2.0"],
+            fixture_env,
+        )
+        assert result.returncode == 0
+        assert result.stdout.splitlines() == [
+            f'[ebuild     U  ] dev-libs/rdisjowner-1.1 [1.0] to {fixture_env["ROOT"]}',
+            f'[ebuild     U  ] dev-libs/rdisjtarget-2.0 [1.0] to {fixture_env["ROOT"]}',
+            '[blocks b      ] <dev-libs/rdisjtarget-2.0 ("<dev-libs/rdisjtarget-2.0" is '
+            "soft blocking dev-libs/rdisjowner-1.1)",
+        ], result.stdout
+    
+        result = _run(
+            [str(emerge_binary)],
+            ["--pretend", "-v", "=dev-libs/rdisjtarget-2.0"],
+            fixture_env,
+        )
+        assert result.returncode == 0
+        assert result.stdout.splitlines() == [
+            f'[ebuild     U  ] dev-libs/rdisjowner-1.1::testrepo [1.0::testrepo] to {fixture_env["ROOT"]}',
+            f'[ebuild     U  ] dev-libs/rdisjtarget-2.0::testrepo [1.0::testrepo] to {fixture_env["ROOT"]}',
+            '[blocks b      ] <dev-libs/rdisjtarget-2.0 ("<dev-libs/rdisjtarget-2.0" is '
+            "soft blocking dev-libs/rdisjowner-1.1)",
+            "",
+            "Total: 2 packages (2 upgrades), Size of downloads: 0 KiB",
+            "Conflict: 1 block (all satisfied)",
+        ], result.stdout
+        """Backlog #75 C0/C1/C3: the two deterministic tree-mode blocker
+        layouts.
+    
+        Portage `_tree_display` (`output_helpers.py:341-407`) rewrites the
+        blocker edges before laying the tree out: a satisfied row resolved
+        by a removal becomes `Package -> Blocker -> Uninstall` (`:377-390`),
+        with the display list walked from the reversed retlist. u1 (merging
+        owner) and n5 (#77's absent-owner nomerge arm) are the two shapes
+        whose flat merge order already coincides with Portage's, so their tree
+        bytes are deterministic; the container captures are
+        `differential-test-bed/findings/l0.md` "#75 C0" (u1/n5), and portuale omits Portage's
+        `to <root>/` suffix on a non-"/" ROOT like every other fixture pin.
+    
+        Not pinned here, by C2's stop (`#75 C2`, backlog #81): p2b's
+        tree-only satisfied row (the tree-mode serializer schedules an
+        uninstall flat mode never reaches -- `scheduled_uninstalls` as
+        serializer state), and the tree-mode sibling order of u6 /
+        multislotparent (`dev-libs/multislotparent`'s own test records the
+        ordering residue next to its pin). The
+        `--tree --unordered-display` DFS is pinned by
+        `test_tree_unordered_display_preserves_discovery_order`.
+        """
+        result = _run(
+            [str(emerge_binary)],
+            ["--pretend", "--tree", "dev-libs/blockerpkg"],
+            fixture_env,
+        )
+        assert result.returncode == 0
+>       assert result.stdout.splitlines() == [
+            f'[nomerge       ] dev-libs/blockerpkg-1.0 to {fixture_env["ROOT"]}',
+            '[blocks b      ]  dev-libs/samepkg ("dev-libs/samepkg" is hard '
+            "blocking dev-libs/blockerpkg-1.0)",
+            f'[uninstall     ]   dev-libs/samepkg-1.0 to {fixture_env["ROOT"]}',
+            f'[ebuild  N     ] dev-libs/blockerpkg-1.0 to {fixture_env["ROOT"]}',
+        ], result.stdout
+E       AssertionError: [nomerge       ] dev-libs/blockerpkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [blocks b      ]  dev-libs/samepkg ("dev-libs/samepkg" is hard blocking dev-libs/blockerpkg-1.0)
+E         [uninstall     ]   dev-libs/samepkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ]  dev-libs/multilinevdb-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ]  dev-libs/movedkeydepspkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ]  dev-libs/libcnoisepkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ]  dev-libs/changedslotpkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [uninstall     ]  dev-libs/changeddepspkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         [ebuild  N     ] dev-libs/blockerpkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         
+E       assert ['[nomerge   ...ixtures', ...] == ['[nomerge   ...est/fixtures']
+E         
+E         At index 3 diff: '[uninstall     ]  dev-libs/multilinevdb-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures' != '[ebuild  N     ] dev-libs/blockerpkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures'
+E         Left contains 5 more items, first extra item: '[uninstall     ]  dev-libs/movedkeydepspkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures'
+E         Use -v to get more diff
+
+pytests-contract-suite/test_emerge_pretend_contract.py:28529: AssertionError
+___________ test_output_is_identical_under_shuffled_directory_order ____________
+[gw0] linux -- Python 3.14.10 /var/tmp/pxvenv/bin/python
+
+emerge_binary = PosixPath('/var/tmp/pytest-parallel/popen-gw0/emerge-symlink0/emerge')
+fixture_env = {'SHELL': '/bin/bash', 'COREPACK_ENABLE_AUTO_PIN': '0', 'CLAUDE_CODE_SUBAGENT_MODEL': 'sonnet', 'COLORTERM': 'truecolor', ...}
+
+    def test_output_is_identical_under_shuffled_directory_order(emerge_binary, fixture_env):
+        """§9's shuffle half (backlog #51): `PORTUALE_SHUFFLE_DIRS` makes every
+        production directory read return a seeded, deliberately shuffled order
+        (`portage-util`'s `read_dir_entries`). Output must not depend on it."""
+    
+        seeds = ("1", "17", "4242")
+    
+        def one(item):
+            args, rc = item
+            runs = [
+                _run(emerge_binary, args, {**fixture_env, "PORTUALE_SHUFFLE_DIRS": seed})
+                for seed in seeds
+            ]
+            problem = _same_and_sane(runs, rc)
+            return " ".join(args), None if problem is None else [
+                "output differs between PORTUALE_SHUFFLE_DIRS seeds " + ", ".join(seeds)
+                if problem == "differs" else problem]
+    
+        with ThreadPoolExecutor(WORKERS) as pool:
+            results = list(pool.map(one, _determinism_args()))
+        lines = [label for label, problems in results if problems]
+>       assert not lines, "readdir-order-dependent output for:\n" + "\n".join(lines)
+E       AssertionError: readdir-order-dependent output for:
+E         --pretend --json dev-libs/blockerpkg
+E         --pretend dev-libs/blockerpkg
+E         --pretend -v dev-libs/blockerpkg
+E         --pretend dev-libs/blockerorderpkg
+E         --pretend --color=y dev-libs/blockerpkg
+E         --pretend --color=y -v dev-libs/blockerorderpkg
+E         --pretend --tree dev-libs/blockerorderpkg
+E         --pretend --json dev-libs/blockerorderpkg
+E         --pretend --tree dev-libs/blockerpkg
+E       assert not ['--pretend --json dev-libs/blockerpkg', '--pretend dev-libs/blockerpkg', '--pretend -v dev-libs/blockerpkg', '--prete...bs/blockerorderpkg', '--pretend --color=y dev-libs/blockerpkg', '--pretend --color=y -v dev-libs/blockerorderpkg', ...]
+
+pytests-contract-suite/test_output_invariants.py:176: AssertionError
+_________________ test_solver_backends_report_matched_blockers _________________
+[gw0] linux -- Python 3.14.10 /var/tmp/pxvenv/bin/python
+
+emerge_binary = PosixPath('/var/tmp/pytest-parallel/popen-gw0/emerge-symlink0/emerge')
+fixture_env = {'SHELL': '/bin/bash', 'COREPACK_ENABLE_AUTO_PIN': '0', 'CLAUDE_CODE_SUBAGENT_MODEL': 'sonnet', 'COLORTERM': 'truecolor', ...}
+
+    def test_solver_backends_report_matched_blockers(emerge_binary, fixture_env):
+        """H.15c (blockers): blocker atoms met in a solved bridge plan are
+        matched by the shared walk-path `resolve_blockers` and rendered
+        byte-identically to the walk. A weak merge-vs-merge block (`B`, rc 1
+        since #68 S2) and a strong block against installed `samepkg` that no
+        walked node pulls in (`b`, rc 0 since #68 S3; Portage 3.0.82.2 oracle
+        2026-09-16)."""
+        portage_graph = subprocess.run(
+            [str(emerge_binary), "--pretend", "--solver=portage", "dev-libs/graphblockerparent"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=fixture_env,
+        )
+        pubgrub_graph = subprocess.run(
+            [str(emerge_binary), "--pretend", "--solver=pubgrub", "dev-libs/graphblockerparent"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=fixture_env,
+        )
+        assert portage_graph.returncode == 1
+        assert pubgrub_graph.returncode == 1
+        assert pubgrub_graph.stdout == portage_graph.stdout
+        assert (
+            '[blocks B      ] dev-libs/blockerpartnerpkg ("dev-libs/blockerpartnerpkg"'
+            " is soft blocking dev-libs/weakblockerpkg-1.0)" in pubgrub_graph.stdout
+        )
+    
+        for solver in ("portage", "pubgrub"):
+            result = subprocess.run(
+                [str(emerge_binary), "--pretend", f"--solver={solver}", "dev-libs/blockerpkg"],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=fixture_env,
+            )
+            # Satisfied (no walked graph node pulls samepkg in, so Portage
+            # uninstalls it): the walk and the engine print the satisfied
+            # `b` line and exit 0 -- #68 S2/S3, Portage 3.0.82.2 oracle.
+            assert result.returncode == 0, solver
+            assert (
+                '[blocks b      ] dev-libs/samepkg ("dev-libs/samepkg"'
+                " is hard blocking dev-libs/blockerpkg-1.0)" in result.stdout
+            ), solver
+            assert "installed at the same time" not in result.stderr, solver
+        portage_err = subprocess.run(
+            [str(emerge_binary), "--pretend", "--solver=portage", "dev-libs/blockerpkg"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=fixture_env,
+        )
+        result = subprocess.run(
+            [str(emerge_binary), "--pretend", "--solver=pubgrub", "dev-libs/blockerpkg"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=fixture_env,
+        )
+>       assert result.stdout == portage_err.stdout
+E       AssertionError: assert '\nThese are ...kerpkg-1.0)\n' == '\nThese are ...kerpkg-1.0)\n'
+E         
+E         Skipping 240 identical leading characters in diff, use -v to show
+E         -  dev-libs/changeddepspkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         ?           ^^ ^^ -----
+E         +  dev-libs/samepkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures
+E         ?           ^ ^
+E         - [uninstall     ] dev-libs/changedslotpkg-1.0 to /home/vivo/repo/PORTUALE/pmtest/fixtures...
+E         
+E         ...Full output truncated, use '-vv' to show
+
+pytests-contract-suite/test_portuale.py:418: AssertionError
+=============================== warnings summary ===============================
+../../../../../usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184
+../../../../../usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184
+../../../../../usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184
+../../../../../usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184
+../../../../../usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184
+../../../../../usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184
+../../../../../usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184
+../../../../../usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184
+../../../../../usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184
+  /usr/lib/python3.14/site-packages/snakeoil/klass/util.py:184: DeprecationWarning: WeakInstMeta has been replaced by snakeoil.klass.memoize.WeaklyCachedMeta, however you should instead just inherit the non-meta snakeoil.klass.memoize.WeaklyCached
+    class combined(*klses):
+
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+../../../../../usr/lib/python3.14/site-packages/snakeoil/caching.py:99
+  /usr/lib/python3.14/site-packages/snakeoil/caching.py:99: DeprecationWarning: WeakInstMeta has been replaced by snakeoil.klass.memoize.WeaklyCachedMeta, however you should instead just inherit the non-meta snakeoil.klass.memoize.WeaklyCached
+    class c(cls):
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[--json: blocker match (satisfied -> rc 0, Portage `b`)]
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[--json: blocker match (satisfied -> rc 0, Portage `b`)]#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_cast_tools.py::test_record_with_answers_types_the_reply_at_the_prompt
+pytests-contract-suite/test_cast_tools.py::test_record_with_answers_times_out_when_the_prompt_never_comes
+  /usr/lib/python3.14/pty.py:66: DeprecationWarning: This process (pid=1237808) is multi-threaded, use of forkpty() may lead to deadlocks in the child.
+    pid, fd = os.forkpty()
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: strong (!!) blocker vs an installed package no walk pulls in is satisfied (rc 0, Portage `b`)]
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: strong (!!) blocker vs an installed package no walk pulls in is satisfied (rc 0, Portage `b`)]#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: -v widens the [blocks b ] bracket by the mask column]
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: -v widens the [blocks b ] bracket by the mask column]#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: line prints after every package line, not inline]
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: line prints after every package line, not inline]#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: --color=y colours the [blocks b ] line (PKG_BLOCKER_SATISFIED teal)]
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: --color=y colours the [blocks b ] line (PKG_BLOCKER_SATISFIED teal)]#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: --color=y -v coloured + widened]
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: --color=y -v coloured + widened]#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: --tree still ends with the deferred [blocks b ] line]
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: --tree still ends with the deferred [blocks b ] line]#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: --json blocker payload is unchanged by the line reformat]
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: --json blocker payload is unchanged by the line reformat]#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: --tree hangs a merging owner's removal chain under the blocker (#75 C0 u1)]
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[blocker: --tree hangs a merging owner's removal chain under the blocker (#75 C0 u1)]#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_blocker_lines_print_after_every_package_line_not_inline
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: tests/test_emerge_pretend_contract.py::test_blocker_lines_print_after_every_package_line_not_inline#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_blocker_line_is_coloured_under_color_y
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: tests/test_emerge_pretend_contract.py::test_blocker_line_is_coloured_under_color_y#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_strong_blocker_matches_an_installed_package
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: tests/test_emerge_pretend_contract.py::test_strong_blocker_matches_an_installed_package#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_oracle_slotop_missed_update
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: tests/test_emerge_pretend_contract.py::test_oracle_slotop_missed_update#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[--color=y -pc: coloured advisory block (WARN ` * `, green backtick commands)]
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_emerge_pretend_contract.py:3452: CorpusDrift: pytests-contract-suite/test_emerge_pretend_contract.py::test_pretend_case_exit_code[--color=y -pc: coloured advisory block (WARN ` * `, green backtick commands)]#0: stdout changed
+    result.corpus_key, result.corpus_drift = corpus.check_contract_call(args, env, result)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --emptytree dev-libs/blockerorderpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --emptytree dev-libs/blockerpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --json dev-libs/blockerorderpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --json dev-libs/blockerpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --quiet dev-libs/blockerorderpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --quiet dev-libs/blockerpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --tree dev-libs/blockerorderpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --tree dev-libs/blockerpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --update --deep --newuse dev-libs/blockerorderpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --update --deep --newuse dev-libs/blockerpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --update --deep dev-libs/blockerorderpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --update --deep dev-libs/blockerpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --update dev-libs/blockerorderpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --update dev-libs/blockerpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --verbose dev-libs/blockerorderpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend --verbose dev-libs/blockerpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend dev-libs/blockerorderpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_expanded_corpus_replays
+  /usr/lib/python3.14/site-packages/_pytest/python.py:187: CorpusDrift: expanded: --pretend dev-libs/blockerpkg: stdout changed
+    result = testfunction(**testargs)
+
+pytests-contract-suite/test_harvested_corpus.py::test_drift_is_detected_for_a_slash_param_id_from_the_suite_dir
+  /home/vivo/repo/PORTUALE/pmtest/pytests-contract-suite/test_harvested_corpus.py:138: CorpusDrift: pytests-contract-suite/t.py::test_x[y/n]#0: stdout changed
+    key, message = corpus.check_contract_call(["--pretend", "a/b"], {}, R())
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED pytests-contract-suite/test_emerge_pretend_contract.py::test_blocker_lines_print_after_every_package_line_not_inline
+FAILED pytests-contract-suite/test_emerge_pretend_contract.py::test_blocker_line_is_coloured_under_color_y
+FAILED pytests-contract-suite/test_emerge_pretend_contract.py::test_oracle_b4_uninstall_row_counters_and_quiet_shape
+FAILED pytests-contract-suite/test_emerge_pretend_contract.py::test_oracle_b4_satisfied_blocker_prints_after_the_uninstall_row
+FAILED pytests-contract-suite/test_emerge_pretend_contract.py::test_strong_blocker_matches_an_installed_package
+FAILED pytests-contract-suite/test_emerge_pretend_contract.py::test_oracle_b2c_uninstall_resolved_block_sees_the_complete_mode_sets
+FAILED pytests-contract-suite/test_emerge_pretend_contract.py::test_pv_totals_summary_line
+FAILED pytests-contract-suite/test_emerge_pretend_contract.py::test_oracle_87_rdepend_disjunctive_wait_is_default_bed_covered
+FAILED pytests-contract-suite/test_output_invariants.py::test_output_is_identical_under_shuffled_directory_order
+FAILED pytests-contract-suite/test_portuale.py::test_solver_backends_report_matched_blockers
+rc=1

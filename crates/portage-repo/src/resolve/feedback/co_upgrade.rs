@@ -591,6 +591,43 @@ pub(crate) fn tree_route_atoms(
     out
 }
 
+/// Drops, from the skip rows, an installed consumer's atom that sits in a `||`
+/// menu with an arm off the provider: such a menu holds nothing back (the tree
+/// decides, as in [`tree_route_atoms`]), so naming it only lengthens the message.
+/// A provider keeps at least one row.
+pub(crate) fn drop_menu_rows(root: &Path, rows: &mut Vec<SkippedUpdate>) {
+    let installed = all_installed_packages(root);
+    let in_menu = |row: &SkippedUpdate| -> bool {
+        if !row.consumer_installed {
+            return false;
+        }
+        let head = row
+            .consumer_cpv
+            .split_once(':')
+            .map_or(row.consumer_cpv.as_str(), |(h, _)| h);
+        let Some(consumer) = installed.iter().find(|i| i.cpv() == head) else {
+            return false;
+        };
+        let provider = (row.category.clone(), row.package.clone());
+        let (texts, use_flags) = recorded_runtime(root, consumer);
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        provider_atoms(&texts, &use_flags, &provider).contains(&row.atom)
+            && !tree_route_atoms(&texts, &use_flags, &provider).contains(&row.atom)
+    };
+    let menu: Vec<bool> = rows.iter().map(in_menu).collect();
+    let other_row = |row: &SkippedUpdate, rows: &[SkippedUpdate]| {
+        rows.iter().zip(&menu).any(|(o, m)| {
+            !m && (&o.category, &o.package, &o.slot) == (&row.category, &row.package, &row.slot)
+        })
+    };
+    let all = rows.clone();
+    let mut index = 0;
+    rows.retain(|row| {
+        index += 1;
+        !(menu[index - 1] && other_row(row, &all))
+    });
+}
+
 /// What the consumer's tree needs for the provider to be `new`
 /// (`cat/pkg-ver:slot/sub::repo`): `None` when an atom outside any `||` group, or
 /// a group whose arms all name the provider, rejects it; otherwise the atoms to

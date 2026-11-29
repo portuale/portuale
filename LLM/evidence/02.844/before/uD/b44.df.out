@@ -1,0 +1,16 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 0/20).
+
+[ebuild  N     ] dev-libs/newpkg-1.0::testrepo to /var/tmp/844/roots/b44 0 KiB
+[ebuild     U  ] dev-libs/upgradepkg-2.0::testrepo [1.0::testrepo] to /var/tmp/844/roots/b44 0 KiB
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0::testrepo to /var/tmp/844/roots/b44 0 KiB
+[ebuild  N     ] dev-libs/withdeps-1.0::testrepo to /var/tmp/844/roots/b44 0 KiB
+[ebuild  N     ] dev-libs/p844blk-1::testrepo to /var/tmp/844/roots/b44 0 KiB
+[uninstall     ] dev-libs/p569prov-5.42:0/5.42::testrepo to /var/tmp/844/roots/b44
+[blocks b      ] <dev-libs/p569prov-5.44 ("<dev-libs/p569prov-5.44" is soft blocking dev-libs/p844blk-1)
+
+Total: 5 packages (1 upgrade, 4 new, 1 uninstall), Size of downloads: 0 KiB
+Conflict: 1 block (all satisfied)

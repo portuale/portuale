@@ -21,9 +21,22 @@ pub(crate) fn backtracking_resolve(req: &ResolveRequest) -> Result<GraphResult, 
         }
         let mut held = held;
         held.pin_holds = hold.pins;
+        if shallow_update(req) {
+            drop_menu_rows(ctx.root, &mut held.skipped_updates);
+        }
         return Ok(held);
     }
+    let mut result = result;
+    if shallow_update(req) {
+        drop_menu_rows(ctx.root, &mut result.skipped_updates);
+    }
     Ok(result)
+}
+
+/// A plain `--update`, without `--deep`: the installed consumers are not walked,
+/// so their `||` menus are read from the vdb and not from the walk's pick.
+fn shallow_update(req: &ResolveRequest) -> bool {
+    req.update && req.deep == Deep::NotRequested
 }
 
 /// One walk, then the co-upgrade walk when installed holders can follow.

@@ -1,0 +1,194 @@
+//! Installed packages that a plan's blocker removals leave unmet.
+
+use crate::resolve::feedback::*;
+use std::collections::HashSet;
+
+/// An installed package that loses a runtime dependency to a removal in the plan.
+pub(crate) struct Orphan {
+    pub(crate) consumer: InstalledPackage,
+    /// `cat/pkg-ver` of the removed package it needs.
+    pub(crate) provider: String,
+    /// The blocker owners that ordered the removal, as `(category, package)`.
+    pub(crate) anchors: Vec<(String, String)>,
+}
+
+/// The orphans of a plan, split by what a `--depclean` would do with them.
+#[derive(Default)]
+pub(crate) struct RemovalOrphans {
+    /// A depclean removes these anyway; the plan may unmerge them in the same run.
+    pub(crate) removable: Vec<Orphan>,
+    /// A depclean keeps these: the plan must not leave them unmet.
+    pub(crate) kept: Vec<Orphan>,
+}
+
+/// What [`removal_orphans`] reads.
+pub(crate) struct RemovalOrphansArgs<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) config: &'a portage_profile::Config,
+    /// The world atoms: the roots a depclean keeps packages for.
+    pub(crate) seeds: &'a [String],
+    pub(crate) entries: &'a [GraphEntry],
+}
+
+/// Whether `atoms` (the atoms one consumer records on a cp) are met by `remaining`
+/// (`cat/pkg-ver:slot/sub` candidates). A `:slot/sub=` binding counts without its
+/// sub-slot: a rebuild mends that, a missing package it does not.
+fn met(atoms: &[String], remaining: &[String]) -> bool {
+    let ok = |atom: &String| {
+        let bound = crate::depclean::strip_slot_operator_one(atom);
+        let bare = portage_dep::without_use(&bound);
+        remaining.iter().any(|c| {
+            portage_dep::match_from_list(bare, &[c.as_str()]).is_some_and(|m| !m.is_empty())
+        })
+    };
+    let (versioned, plain): (Vec<&String>, Vec<&String>) = atoms
+        .iter()
+        .partition(|a| parse_dep_atom(a, "removal_orphans").is_some_and(|p| p.version.is_some()));
+    plain.iter().all(|a| ok(a)) && (versioned.is_empty() || versioned.iter().any(|a| ok(a)))
+}
+
+/// The installed packages outside the walk whose recorded runtime dependencies no
+/// remaining instance meets once the plan's `Uninstall` rows are gone, following
+/// the chain (a removed consumer may orphan its own consumers). Each is `kept`
+/// when a `--depclean` on the installed set keeps it (it is in the closure of the
+/// world, system and profile sets), else `removable`.
+pub(crate) fn removal_orphans(args: RemovalOrphansArgs<'_>) -> RemovalOrphans {
+    let RemovalOrphansArgs {
+        root,
+        config,
+        seeds,
+        entries,
+    } = args;
+    let installed = all_installed_packages(root);
+    let mut removed: Vec<(InstalledPackage, Vec<(String, String)>)> = entries
+        .iter()
+        .filter_map(|e| match &e.outcome {
+            PretendOutcome::Uninstall { version } => installed
+                .iter()
+                .find(|i| (&i.category, &i.package, &i.version) == (&e.category, &e.package, version))
+                .map(|i| (i.clone(), e.required_by.clone())),
+            _ => None,
+        })
+        .collect();
+    if removed.is_empty() {
+        return RemovalOrphans::default();
+    }
+    // A package the plan walks has its dependencies resolved by the walk.
+    let walked: HashSet<(&str, &str)> = entries
+        .iter()
+        .filter(|e| !matches!(e.outcome, PretendOutcome::Uninstall { .. }))
+        .map(|e| (e.category.as_str(), e.package.as_str()))
+        .collect();
+    let merged: Vec<String> = entries
+        .iter()
+        .filter_map(|e| {
+            let version = merge_bound_version(&e.outcome)?;
+            let slot = e.slot.as_deref().unwrap_or("0");
+            let sub = e.sub_slot.as_deref().unwrap_or(slot);
+            // match-str-ok: merge-list entry (Option slot/sub-slot), not a Candidate
+            Some(format!("{}/{}-{version}:{slot}/{sub}", e.category, e.package))
+        })
+        .collect();
+    let remaining = |provider: &InstalledPackage, removed: &[(InstalledPackage, _)]| -> Vec<String> {
+        let mut out: Vec<String> = installed
+            .iter()
+            .filter(|i| (&i.category, &i.package) == (&provider.category, &provider.package))
+            .filter(|i| !removed.iter().any(|(r, _)| r.cpv() == i.cpv()))
+            .map(|i| i.match_str(root))
+            .collect();
+        let prefix = format!("{}/{}-", provider.category, provider.package);
+        out.extend(merged.iter().filter(|m| m.starts_with(&prefix)).cloned());
+        out
+    };
+    let mut found = RemovalOrphans::default();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut depclean_keeps: Option<HashSet<String>> = None;
+    let mut next = 0;
+    while next < removed.len() {
+        let (provider, anchors) = removed[next].clone();
+        next += 1;
+        let cp = (provider.category.clone(), provider.package.clone());
+        let left = remaining(&provider, &removed);
+        for consumer in installed.iter() {
+            if seen.contains(&consumer.cpv())
+                || removed.iter().any(|(r, _)| r.cpv() == consumer.cpv())
+                || walked.contains(&(consumer.category.as_str(), consumer.package.as_str()))
+            {
+                continue;
+            }
+            let (texts, use_flags) = recorded_runtime(root, consumer);
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            let wanted = tree_route_atoms(&texts, &use_flags, &cp);
+            if wanted.is_empty() || met(&wanted, &left) {
+                continue;
+            }
+            seen.insert(consumer.cpv());
+            let keeps = depclean_keeps.get_or_insert_with(|| {
+                depclean_kept(root, config, seeds)
+            });
+            let orphan = Orphan {
+                consumer: consumer.clone(),
+                provider: provider.cpv(),
+                anchors: anchors.clone(),
+            };
+            if keeps.contains(&consumer.cpv()) {
+                found.kept.push(orphan);
+            } else {
+                removed.push((consumer.clone(), anchors.clone()));
+                found.removable.push(orphan);
+            }
+        }
+    }
+    found
+}
+
+/// The cpvs a `--depclean` of the installed set keeps. When a dependency string
+/// cannot be read the closure is unknown, so every installed package counts as kept.
+fn depclean_kept(root: &Path, config: &portage_profile::Config, seeds: &[String]) -> HashSet<String> {
+    let world: Vec<(String, String)> = seeds
+        .iter()
+        .map(|a| (a.clone(), "@selected".to_string()))
+        .collect();
+    let result = depclean_cleanlist(DepcleanCleanlistArgs {
+        root,
+        world_seeds: &world,
+        system_atoms: &config.system_packages,
+        profile_atoms: &config.profile_packages,
+        args: &[],
+        deselect: true,
+        lib_protected_providers: &[],
+        package_provided: &config.package_provided,
+    });
+    let all = all_installed_packages(root);
+    if !result.unreadable.is_empty() {
+        return all.iter().map(InstalledPackage::cpv).collect();
+    }
+    let removable: HashSet<String> = result.cleanlist.iter().map(InstalledPackage::cpv).collect();
+    all.iter()
+        .map(InstalledPackage::cpv)
+        .filter(|cpv| !removable.contains(cpv))
+        .collect()
+}
+
+/// Adds an `Uninstall` row for each removable orphan, just before the row that
+/// removes what it needs, so a consumer is unmerged before its provider.
+pub(crate) fn insert_orphan_removals(root: &Path, entries: &mut Vec<GraphEntry>, removable: &[Orphan]) {
+    for orphan in removable {
+        let c = &orphan.consumer;
+        let row = uninstall_entry(
+            root,
+            c.category.clone(),
+            c.package.clone(),
+            c.version.clone(),
+            orphan.anchors.clone(),
+        );
+        let at = entries.iter().position(|e| {
+            matches!(&e.outcome, PretendOutcome::Uninstall { version }
+                if format!("{}/{}-{version}", e.category, e.package) == orphan.provider)
+        });
+        match at {
+            Some(i) => entries.insert(i, row),
+            None => entries.push(row),
+        }
+    }
+}

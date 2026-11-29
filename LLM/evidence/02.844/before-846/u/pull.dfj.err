@@ -1,0 +1,27 @@
+DBG846 ("dev-libs", "p569virt", "1") not walked complete=true
+DBG846c enter atom==dev-libs/p569prov-5.38* demoted=true report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c enter atom==dev-libs/p569prov-5.40* demoted=true report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c enter atom==dev-libs/p569prov-5.42* demoted=false report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c pin atom==dev-libs/p569prov-5.42* report_only=false
+DBG846c enter atom=dev-libs/p569prov:0/5.42= demoted=false report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c pin atom=dev-libs/p569prov:0/5.42= report_only=false
+DBG846c enter atom=dev-libs/p569prov:= demoted=false report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c enter atom=~dev-libs/p569core-1.0 demoted=true report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846 ("dev-libs", "p569virt", "1") not walked complete=true
+DBG846c enter atom==dev-libs/p569prov-5.38* demoted=true report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c enter atom==dev-libs/p569prov-5.40* demoted=true report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c enter atom==dev-libs/p569prov-5.42* demoted=false report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c pin atom==dev-libs/p569prov-5.42* report_only=false
+DBG846c enter atom=dev-libs/p569prov:0/5.42= demoted=false report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c pin atom=dev-libs/p569prov:0/5.42= report_only=false
+DBG846c enter atom=dev-libs/p569prov:= demoted=false report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c enter atom=~dev-libs/p569core-1.0 demoted=true report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846 ("dev-libs", "p569virt", "1") not walked complete=true
+DBG846c enter atom==dev-libs/p569prov-5.38* demoted=true report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c enter atom==dev-libs/p569prov-5.40* demoted=true report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c enter atom==dev-libs/p569prov-5.42* demoted=false report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c pin atom==dev-libs/p569prov-5.42* report_only=false
+DBG846c enter atom=dev-libs/p569prov:0/5.42= demoted=false report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c pin atom=dev-libs/p569prov:0/5.42= report_only=false
+DBG846c enter atom=dev-libs/p569prov:= demoted=false report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]
+DBG846c enter atom=~dev-libs/p569core-1.0 demoted=true report_only=false or_selected=false post_merge=true upgrading=[(("dev-libs", "p569prov"), "0")]

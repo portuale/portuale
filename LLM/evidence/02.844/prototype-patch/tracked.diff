@@ -1,0 +1,97 @@
+diff --git a/crates/portage-repo/src/resolve/driver.rs b/crates/portage-repo/src/resolve/driver.rs
+index 258d3b77..665078b8 100644
+--- a/crates/portage-repo/src/resolve/driver.rs
++++ b/crates/portage-repo/src/resolve/driver.rs
+@@ -21,8 +21,50 @@ pub(crate) fn backtracking_resolve(req: &ResolveRequest) -> Result<GraphResult,
+         }
+         let mut held = held;
+         held.pin_holds = hold.pins;
+-        return Ok(held);
++        return settle_removal_orphans(&ctx_held, held);
+     }
++    settle_removal_orphans(&ctx, result)
++}
++
++/// The end of a plan must be consistent: an installed package that a blocker
++/// removal leaves without a runtime dependency is either one a `--depclean`
++/// would remove anyway (the plan unmerges it too, before the package it needed)
++/// or one it keeps (the plan is refused).
++fn settle_removal_orphans(ctx: &ResolveCtx<'_>, mut result: GraphResult) -> Result<GraphResult, Error> {
++    let mut seeds = ctx.config.complete_seed_atoms.clone();
++    seeds.extend(ctx.config.blocker_retry_seed_atoms.iter().cloned());
++    seeds.sort();
++    seeds.dedup();
++    // Without a world nobody is protected, as in `co_upgrade_request`.
++    if seeds.is_empty() {
++        return Ok(result);
++    }
++    let orphans = removal_orphans(RemovalOrphansArgs {
++        root: ctx.root,
++        config: ctx.config,
++        seeds: &seeds,
++        entries: &result.entries,
++    });
++    if let Some(orphan) = orphans.kept.first() {
++        let blocker = orphan
++            .anchors
++            .first()
++            .map(|(cat, pkg)| {
++                result
++                    .entries
++                    .iter()
++                    .find(|e| (&e.category, &e.package) == (cat, pkg))
++                    .and_then(|e| merge_bound_version(&e.outcome))
++                    .map_or_else(|| format!("{cat}/{pkg}"), |v| format!("{cat}/{pkg}-{v}"))
++            })
++            .unwrap_or_default();
++        return Err(Error::Detail(hold_message(
++            &blocker,
++            &orphan.consumer.cpv(),
++            &orphan.provider,
++        )));
++    }
++    insert_orphan_removals(ctx.root, &mut result.entries, &orphans.removable);
+     Ok(result)
+ }
+ 
+diff --git a/crates/portage-repo/src/resolve/feedback/co_upgrade.rs b/crates/portage-repo/src/resolve/feedback/co_upgrade.rs
+index 0fe93359..b07b925c 100644
+--- a/crates/portage-repo/src/resolve/feedback/co_upgrade.rs
++++ b/crates/portage-repo/src/resolve/feedback/co_upgrade.rs
+@@ -398,7 +398,7 @@ fn seed_consumer(request: &mut ResolveRequest, consumer_cp: &(String, String)) {
+ }
+ 
+ /// The recorded runtime dependency texts of an installed package and its USE.
+-fn recorded_runtime(root: &Path, pkg: &InstalledPackage) -> (Vec<String>, HashSet<String>) {
++pub(crate) fn recorded_runtime(root: &Path, pkg: &InstalledPackage) -> (Vec<String>, HashSet<String>) {
+     let texts = ["RDEPEND", "PDEPEND", "IDEPEND"]
+         .iter()
+         .map(|key| read_vdb_string(root, &pkg.category, &pkg.package, &pkg.version, key))
+diff --git a/crates/portage-repo/src/resolve/feedback/mod.rs b/crates/portage-repo/src/resolve/feedback/mod.rs
+index ce60c316..efd767ed 100644
+--- a/crates/portage-repo/src/resolve/feedback/mod.rs
++++ b/crates/portage-repo/src/resolve/feedback/mod.rs
+@@ -9,6 +9,7 @@ mod co_upgrade;
+ mod missing_dep;
+ mod no_leaf_restart;
+ mod rebuild_if_restart;
++mod removal_orphans;
+ mod reverse_dep_pins;
+ mod slot_conflict_abi;
+ pub(super) mod slot_conflict_backtrack;
+@@ -19,13 +20,14 @@ pub(crate) use autounmask::*;
+ pub(crate) use circular_dead_end::*;
+ pub(crate) use co_upgrade::{
+     Followers, HolderRouteArgs, WithheldProvider, co_upgrade_request, hold_is_clean, hold_refusal,
+-    holder_has_route, holder_routes, pin_hold_request, provider_atoms, request_updates,
++    holder_has_route, holder_routes, pin_hold_request, provider_atoms, recorded_runtime, request_updates,
+     tree_follow_atoms, tree_route_atoms,
+ };
+ pub use co_upgrade::{HolderFollowArgs, hold_message, holder_follows, provider_atoms_accept};
+ pub(crate) use missing_dep::*;
+ pub(crate) use no_leaf_restart::*;
+ pub(crate) use rebuild_if_restart::*;
++pub(crate) use removal_orphans::*;
+ pub(crate) use reverse_dep_pins::*;
+ pub(crate) use slot_conflict_abi::*;
+ pub(crate) use slot_conflict_backtrack::*;
