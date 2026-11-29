@@ -1,0 +1,2 @@
+!!! Cannot install dev-libs/p855only-1: the installed dev-libs/p855hold-1 blocks it, and a depclean would keep dev-libs/p855hold-1.
+!!! Unmerge dev-libs/p855hold-1 to allow the move, or drop dev-libs/p855only from the request.

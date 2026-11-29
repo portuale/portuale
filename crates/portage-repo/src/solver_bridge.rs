@@ -1510,14 +1510,34 @@ fn file_bridge_blocker_conflicts(
         system: req.config.system_packages.clone(),
         with_bdeps: req.with_bdeps,
     };
+    let mut pending: Vec<super::PendingBlocker> = pending_blockers.to_vec();
+    if kept.is_some() {
+        // The blockers an installed package outside the solve records count too.
+        super::collect_unwalked_installed_blockers(super::CollectUnwalkedInstalledBlockersArgs {
+            root: &req.root,
+            config: &req.config,
+            dynamic_deps: req.dynamic_deps,
+            ignore_built_slot_operator_deps: req.ignore_built_slot_operator_deps,
+            disj_constraints: &HashMap::new(),
+            root_deps_running_root: req.root_deps_running_root.as_deref(),
+            entries,
+            pending_blockers: &mut pending,
+            installed_meta_memo: &mut HashMap::new(),
+            gate: super::CategoryGate::new(&repo.repos, &repo.categories, &repo.config_root),
+        });
+    }
     let mut conflicts = super::resolve_blockers_with_seeds(super::ResolveBlockersWithSeedsArgs {
         root: &req.root,
-        pending: pending_blockers,
+        pending: &pending,
         entries,
         blocker_retry_closure: &blocker_retry_closure,
         // Never runs under `--buildpkgonly`, so the gate is inert here.
         buildpkgonly: false,
-        set_seed_atoms: &[],
+        set_seed_atoms: if kept.is_some() {
+            &req.config.blocker_retry_seed_atoms
+        } else {
+            &[]
+        },
         roots: kept.is_some().then_some(&roots),
     });
     if kept.is_some() {

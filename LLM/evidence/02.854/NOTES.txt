@@ -1,0 +1,4 @@
+02.854: #854 (pubgrub reads blockers recorded by installed packages), #855 (solvers try the row's older version when a kept installed holder blocks it), #856 (a planned row that blocks an installed package a depclean keeps: fast plan checks it; solvers retry the owner's older version).
+before/ = i850, i850r at HEAD f7c049c5 (copied from 02.851/after850). after/ = this change, roots i850 i850r k856 k856r h855 k856n, SUMMARY.txt per planner.
+mkfixtures856.sh writes p856kept-1, p856own-1/-2, p855only-1, p856solo-1 into pmtest fixtures; mkroots.sh builds the roots; run.sh/summ.sh as 02.851 (frozen fixtures /var/tmp/s854/fx).
+Before (k856): fast plan and pubgrub unmerged the world's p856kept beside p856own-2, the default solver refused. Before (i850): solvers refused with [blocks B], fast plan kept p850tgt-1.

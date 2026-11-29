@@ -9,6 +9,7 @@ use std::ops::ControlFlow;
 /// collected during the BFS and resolved in one post-pass once the whole
 /// graph's New/Upgrade set is known, so a match never depends on discovery
 /// order.
+#[derive(Clone)]
 pub(crate) struct PendingBlocker {
     pub(crate) atom_str: String,
     pub(crate) strong: bool,

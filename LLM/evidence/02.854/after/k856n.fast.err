@@ -1,0 +1,2 @@
+!!! Cannot install dev-libs/p856solo-1: it blocks the installed dev-libs/p856kept-1, and a depclean would keep dev-libs/p856kept-1.
+!!! Unmerge dev-libs/p856kept-1 to allow the move, or drop dev-libs/p856solo from the request.

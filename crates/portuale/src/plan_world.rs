@@ -2129,6 +2129,60 @@ mod tests {
         );
     }
 
+    /// A planned row blocks an installed package (charter property 1, owner rule
+    /// 2026-11-29): it goes with the plan when a depclean would remove it; when
+    /// the world keeps it the row moves to its older version, and with none left
+    /// the plan is refused naming the row, the package and the action.
+    #[test]
+    fn a_row_that_blocks_a_package_the_world_keeps_moves_back_or_is_refused() {
+        let tree = |root: &Path, older: bool| {
+            add_ebuild(root, "dev-libs/w856kept-1", "0", &[]);
+            add_installed(root, "dev-libs/w856kept-1", "0", &[]);
+            add_ebuild(
+                root,
+                "dev-libs/w856own-2",
+                "0",
+                &[("RDEPEND", "!dev-libs/w856kept")],
+            );
+            if older {
+                add_ebuild(root, "dev-libs/w856own-1", "0", &[]);
+                add_installed(root, "dev-libs/w856own-1", "0", &[]);
+            }
+        };
+        let both = ["dev-libs/w856own", "dev-libs/w856kept"];
+        let (rc, out, err) =
+            run_on_copy_with_stderr(&["--plan-world"], &["dev-libs/w856own"], &[], "", |root| {
+                tree(root, true)
+            });
+        assert_eq!(rc, 0, "{out}\n{err}");
+        assert!(out.contains("dev-libs/w856own-2:0"), "{out}");
+        assert!(
+            out.contains("[uninstall     ] dev-libs/w856kept-1:0"),
+            "{out}"
+        );
+        let (rc, out, err) =
+            run_on_copy_with_stderr(&["--plan-world"], &both, &[], "", |root| tree(root, true));
+        assert_eq!(rc, 0, "{out}\n{err}");
+        assert!(
+            !out.contains("w856own-2") && !out.contains("uninstall"),
+            "{out}"
+        );
+        let (rc, out, err) =
+            run_on_copy_with_stderr(&["--plan-world"], &both, &[], "", |root| tree(root, false));
+        assert_eq!(rc, 1, "{out}\n{err}");
+        assert!(out.is_empty(), "{out}");
+        assert!(
+            err.contains(
+                "Cannot install dev-libs/w856own-2: it blocks the installed dev-libs/w856kept-1"
+            ),
+            "{err}"
+        );
+        assert!(
+            err.contains("Unmerge dev-libs/w856kept-1 to allow the move"),
+            "{err}"
+        );
+    }
+
     /// With no older owner the plan is refused: nothing is printed, the reason
     /// names the owner, the provider, the consumer and the one action.
     #[test]

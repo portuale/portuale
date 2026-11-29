@@ -53,6 +53,18 @@ fn held_message(row: &str, holder: &str) -> String {
     )
 }
 
+/// The refusal text for a planned row that blocks an installed package a
+/// depclean would keep.
+fn kept_target_message(row: &str, target: &str) -> String {
+    let cp = portage_repo::split_cpv(row)
+        .map(|(c, p, _)| format!("{c}/{p}"))
+        .unwrap_or_default();
+    format!(
+        "!!! Cannot install {row}: it blocks the installed {target}, and a depclean would keep {target}.\n\
+         !!! Unmerge {target} to allow the move, or drop {cp} from the request."
+    )
+}
+
 /// The refusal text for a blocker that matches a package the plan installs.
 fn clash_message(clash: &Clash) -> String {
     let cp = portage_repo::split_cpv(&clash.owner)
@@ -159,6 +171,28 @@ pub fn analyse_with_blockers(opts: &Options) -> Result<BlockerPlan, String> {
             continue;
         }
         let Some(kept) = orphans.kept.first() else {
+            // What is left to keep the target is the world, @system or @profile itself.
+            let targets_only: Vec<InstalledPackage> = blocked
+                .iter()
+                .filter(|b| !b.held)
+                .map(|b| b.target.clone())
+                .collect();
+            if let Some(kept) =
+                portage_repo::kept_by_depclean(&opts.root, &config, &seeds, &targets_only).first()
+                && let Some(row) = blocked
+                    .iter()
+                    .find(|b| !b.held && b.target.cpv() == kept.cpv())
+                    .map(|b| b.owner.clone())
+            {
+                if moves_on(opts, &mut banned, &row, &seeds, &world)? {
+                    continue;
+                }
+                return Ok(BlockerPlan {
+                    world,
+                    removals: Vec::new(),
+                    refusal: Some(kept_target_message(&row, &kept.cpv())),
+                });
+            }
             let removals = portage_repo::removal_order(
                 targets.into_iter().map(|(t, _)| t).collect(),
                 &orphans.removable,

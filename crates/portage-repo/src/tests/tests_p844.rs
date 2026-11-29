@@ -33,6 +33,7 @@ fn resolve(root: &Path, world: &[&str], solver: SolverKind) -> GraphResult {
     req.deep = Deep::Unlimited;
     req.set_args = world.iter().map(|w| (*w).to_string()).collect();
     req.config.complete_seed_atoms = world.iter().map(|w| (*w).to_string()).collect();
+    req.config.blocker_retry_seed_atoms = req.config.complete_seed_atoms.clone();
     if solver == SolverKind::PubGrub {
         req.solver = solver;
         req.rebuild_if_new_slot = true;
@@ -162,6 +163,95 @@ fn p851_an_or_arm_that_unmerges_nothing_wins_over_one_that_does() {
             "{solver:?} the newest owner stays"
         );
         assert!(!uninstalls(&result).is_empty(), "{solver:?}");
+    }
+}
+
+/// Whether the plan is refused by a block it cannot resolve.
+fn refused(result: &GraphResult) -> bool {
+    result
+        .entries
+        .iter()
+        .any(|e| e.blockers.iter().any(|b| b.unsolvable))
+        || !result.orphan_blockers.is_empty()
+}
+
+/// Roots `i850r` and `i850`: the installed `p850inst-1` records `!>=p850tgt-2` and
+/// the world upgrades `p850tgt`. When a depclean removes the holder both solvers
+/// unmerge it in the plan; when the world keeps it the row moves to the older
+/// version, which is the installed one (charter property 1).
+#[test]
+fn p854_an_installed_blocker_unmerges_the_holder_or_moves_the_row_back() {
+    for solver in SOLVERS {
+        for (world, holder_goes) in [
+            (&["dev-libs/p850tgt"][..], true),
+            (&["dev-libs/p850tgt", "dev-libs/p850inst"][..], false),
+        ] {
+            let root = hermetic_root(world);
+            record(&root, "dev-libs/p850tgt-1", "", "");
+            record(&root, "dev-libs/p850inst-1", "!>=dev-libs/p850tgt-2", "");
+            let result = resolve(&root, world, solver);
+            assert!(!refused(&result), "{solver:?} {world:?}");
+            assert_eq!(
+                uninstalls(&result),
+                if holder_goes {
+                    vec!["dev-libs/p850inst-1".to_string()]
+                } else {
+                    Vec::new()
+                },
+                "{solver:?} {world:?}"
+            );
+            assert_eq!(
+                merged_has(&result, "dev-libs/p850tgt-2"),
+                holder_goes,
+                "{solver:?} {world:?}"
+            );
+        }
+    }
+}
+
+/// Root `h855`: the world keeps an installed holder that blocks every version of
+/// a world package, so no older version helps and the plan is refused.
+#[test]
+fn p855_a_row_with_no_older_version_stays_refused_when_a_kept_holder_blocks_it() {
+    let world = ["dev-libs/p855only", "dev-libs/p855hold"];
+    let root = hermetic_root(&world);
+    record(&root, "dev-libs/p855hold-1", "!dev-libs/p855only", "");
+    for solver in SOLVERS {
+        let result = resolve(&root, &world, solver);
+        assert!(refused(&result), "{solver:?}");
+    }
+}
+
+/// Roots `k856`, `k856r` and `k856n`: the world's `p856own-2` blocks `p856kept`.
+/// When the world keeps `p856kept` the owner stays at its installed older
+/// version; when a depclean removes it the plan unmerges it; an owner with one
+/// version only is refused.
+#[test]
+fn p856_a_row_that_blocks_a_package_the_world_keeps_moves_back_or_is_refused() {
+    for solver in SOLVERS {
+        let world = ["dev-libs/p856own", "dev-libs/p856kept"];
+        let root = hermetic_root(&world);
+        record(&root, "dev-libs/p856own-1", "", "");
+        record(&root, "dev-libs/p856kept-1", "", "");
+        let result = resolve(&root, &world, solver);
+        assert!(
+            !refused(&result) && uninstalls(&result).is_empty(),
+            "{solver:?}"
+        );
+        assert!(!merged_has(&result, "dev-libs/p856own-2"), "{solver:?}");
+
+        let world = ["dev-libs/p856own"];
+        let root = hermetic_root(&world);
+        record(&root, "dev-libs/p856own-1", "", "");
+        record(&root, "dev-libs/p856kept-1", "", "");
+        let result = resolve(&root, &world, solver);
+        assert_eq!(uninstalls(&result), ["dev-libs/p856kept-1"], "{solver:?}");
+        assert!(merged_has(&result, "dev-libs/p856own-2"), "{solver:?}");
+
+        let world = ["dev-libs/p856solo", "dev-libs/p856kept"];
+        let root = hermetic_root(&world);
+        record(&root, "dev-libs/p856kept-1", "", "");
+        assert!(refused(&resolve(&root, &world, solver)), "{solver:?}");
     }
 }
 

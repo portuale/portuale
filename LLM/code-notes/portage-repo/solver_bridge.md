@@ -439,3 +439,7 @@ The `--autounmask-use` flip that plans a rebuild (config USE misses the atom) ap
 
 ## fn without_absent_alternatives (#848)
 - An arm is also absent when every version of its cp is invisible (masked, for example by the older-owner retry) and nothing installed satisfies it. Before, only a cp outside the closure counted: a fully masked arm stayed, the pubgrub crate dropped the dependency on a package with no versions as satisfied, and `p848top` was planned with neither arm (root `or848`, health: `RDEPEND not matched`). Reproduced without #844 by masking the first arm in `package.mask`. Mutation: restoring the closure-only test fails `test_848_*[or-second-arm-replaces-the-owner]`.
+
+## fn file_bridge_blocker_conflicts (#854, #856)
+- #854: the pubgrub path now runs the default solver's `collect_unwalked_installed_blockers` before resolving the blockers, so an installed package outside the solve that records a blocker on a planned row is seen (root `i850r`: `p850tgt-2` was planned beside the installed `p850inst-1`; now `p850inst-1` is unmerged, a new `health_checker.py --vdb` failure gone). Gated on `kept.is_some()` like the closure.
+- #856: `set_seed_atoms` is the request's `blocker_retry_seed_atoms` (was empty), as in the default solver, so a world package an owner would unmerge is an unresolved block here too (root `k856`: pubgrub unmerged the world's `p856kept`).

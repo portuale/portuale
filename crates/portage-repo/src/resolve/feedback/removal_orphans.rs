@@ -255,14 +255,92 @@ pub(crate) fn blocked_orphans(
     orphans.kept.iter().map(|o| o.consumer.cpv()).collect()
 }
 
-/// The request that asks for the plan again with every blocker owner version of
-/// `result` masked, so the walk tries the next older version. `None` unless the
-/// plan is refused for a kept orphan (`blocked_orphans`) and names an owner.
+/// The planned rows (`(category, package, version)`) that an unresolved blocker
+/// of an installed package matches: the package stays installed, so the row is
+/// the one that has to give way.
+fn held_rows(result: &GraphResult) -> Vec<(String, String, String)> {
+    let installed_owner = |cat: &str, pkg: &str| {
+        !result.entries.iter().any(|e| {
+            (e.category.as_str(), e.package.as_str()) == (cat, pkg)
+                && merge_bound_version(&e.outcome).is_some()
+        })
+    };
+    let owned = result
+        .entries
+        .iter()
+        .flat_map(|e| {
+            e.blockers
+                .iter()
+                .map(move |b| (e.category.as_str(), e.package.as_str(), b))
+        })
+        .chain(result.orphan_blockers.iter().map(|o| {
+            (
+                o.owner_category.as_str(),
+                o.owner_package.as_str(),
+                &o.conflict,
+            )
+        }));
+    let mut rows: Vec<(String, String, String)> = owned
+        .filter(|(cat, pkg, b)| {
+            b.unsolvable
+                && installed_owner(cat, pkg)
+                && (*cat, *pkg) != (b.matched_category.as_str(), b.matched_package.as_str())
+        })
+        .filter(|(_, _, b)| {
+            result.entries.iter().any(|e| {
+                (&e.category, &e.package) == (&b.matched_category, &b.matched_package)
+                    && merge_bound_version(&e.outcome).is_some_and(|v| *v == b.matched_version)
+            })
+        })
+        .map(|(_, _, b)| {
+            (
+                b.matched_category.clone(),
+                b.matched_package.clone(),
+                b.matched_version.clone(),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows.dedup();
+    rows
+}
+
+/// The request that asks for the plan again with the versions that cause the
+/// refusal masked, so the walk tries the next older one: every blocker owner
+/// version of `result`, and every planned row an installed package blocks.
+/// `None` unless the plan is refused for a kept orphan (`blocked_orphans`) or
+/// an unresolved blocker, and names a version to mask.
 pub(crate) fn older_owner_request(
     req: &ResolveRequest,
     result: &GraphResult,
 ) -> Option<ResolveRequest> {
-    if result.blocked_orphans.is_empty() {
+    // A block between two rows of the plan has no older version to try.
+    let planned = |b: &BlockerConflict| {
+        result.entries.iter().any(|e| {
+            (&e.category, &e.package) == (&b.matched_category, &b.matched_package)
+                && merge_bound_version(&e.outcome).is_some_and(|v| *v == b.matched_version)
+        })
+    };
+    // Another slot of the owner's own package is not a version to fall back to.
+    let own = |owner: (&str, &str), b: &BlockerConflict| {
+        owner == (b.matched_category.as_str(), b.matched_package.as_str())
+    };
+    let unresolved = result
+        .entries
+        .iter()
+        .flat_map(|e| {
+            e.blockers
+                .iter()
+                .map(move |b| ((e.category.as_str(), e.package.as_str()), b))
+        })
+        .chain(result.orphan_blockers.iter().map(|o| {
+            (
+                (o.owner_category.as_str(), o.owner_package.as_str()),
+                &o.conflict,
+            )
+        }))
+        .any(|(owner, b)| b.unsolvable && !planned(b) && !own(owner, b));
+    if result.blocked_orphans.is_empty() && !unresolved && held_rows(result).is_empty() {
         return None;
     }
     let masks: Vec<String> = result
@@ -279,6 +357,11 @@ pub(crate) fn older_owner_request(
                 o.owner_category, o.owner_package, o.owner_version
             )
         }))
+        .chain(
+            held_rows(result)
+                .into_iter()
+                .map(|(c, p, v)| format!("={c}/{p}-{v}")),
+        )
         .collect();
     masking_request(req, masks)
 }
@@ -384,6 +467,7 @@ pub(crate) fn older_owner_plan_ok(
         })
     };
     let named = |cat: &str, pkg: &str| named_in(req, cat, pkg);
+    let held = held_rows(refused);
     let owner = |cat: &str, pkg: &str| {
         refused
             .entries
@@ -400,6 +484,28 @@ pub(crate) fn older_owner_plan_ok(
             || refused.removal_owners.iter().any(|o| {
                 split_cpv(o).is_some_and(|(c, p, _)| (c.as_str(), p.as_str()) == (cat, pkg))
             })
+            || held
+                .iter()
+                .any(|h| (h.0.as_str(), h.1.as_str()) == (cat, pkg))
+    };
+    // Another slot of the owner's own package is not a version to fall back to.
+    let blocks_itself = |cat: &str, pkg: &str| {
+        refused
+            .entries
+            .iter()
+            .filter(|e| (e.category.as_str(), e.package.as_str()) == (cat, pkg))
+            .flat_map(|e| e.blockers.iter())
+            .any(|b| {
+                b.unsolvable
+                    && (b.matched_category.as_str(), b.matched_package.as_str()) == (cat, pkg)
+            })
+    };
+    // A package that stays at its installed version is not a dropped one.
+    let installed = all_installed_packages(&req.root);
+    let stays = |cat: &str, pkg: &str| {
+        installed
+            .iter()
+            .any(|i| (i.category.as_str(), i.package.as_str()) == (cat, pkg))
     };
     older.blocked_orphans.is_empty()
         && older.orphan_blockers.is_empty()
@@ -413,7 +519,10 @@ pub(crate) fn older_owner_plan_ok(
             .filter(|e| merge_bound_version(&e.outcome).is_some())
             .all(|e| {
                 merged(older, &e.category, &e.package)
-                    || (owner(&e.category, &e.package) && !named(&e.category, &e.package))
+                    || (owner(&e.category, &e.package)
+                        && (!named(&e.category, &e.package)
+                            || (stays(&e.category, &e.package)
+                                && !blocks_itself(&e.category, &e.package))))
             })
 }
 

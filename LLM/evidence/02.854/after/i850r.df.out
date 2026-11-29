@@ -1,0 +1,16 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 0/20).
+
+[ebuild  N     ] dev-libs/newpkg-1.0::testrepo to /var/tmp/s854/roots/i850r 0 KiB
+[ebuild     U  ] dev-libs/upgradepkg-2.0::testrepo [1.0::testrepo] to /var/tmp/s854/roots/i850r 0 KiB
+[ebuild     U  ] dev-libs/p850tgt-2::testrepo [1::testrepo] to /var/tmp/s854/roots/i850r 0 KiB
+[ebuild  N     ] dev-libs/innernestedsetpkg-1.0::testrepo to /var/tmp/s854/roots/i850r 0 KiB
+[ebuild  N     ] dev-libs/withdeps-1.0::testrepo to /var/tmp/s854/roots/i850r 0 KiB
+[uninstall     ] dev-libs/p850inst-1::testrepo to /var/tmp/s854/roots/i850r
+[blocks b      ] >=dev-libs/p850tgt-2 (">=dev-libs/p850tgt-2" is soft blocking dev-libs/p850inst-1)
+
+Total: 5 packages (2 upgrades, 3 new, 1 uninstall), Size of downloads: 0 KiB
+Conflict: 1 block (all satisfied)
