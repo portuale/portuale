@@ -612,3 +612,16 @@ installed copy's dependency strings (the original prefers the tree), `belongs -f
 searched anywhere in the path, and the tree-only options and modules (`-p -o -m`,
 `uses`, `which`, `meta`, `keywords`, `depgraph`) say "not implemented yet" with exit 2.
 The behaviour comes from the VDB format; the comparison is a hint only.
+
+## sestante S4: qlop and genlop on emerge.log (2026-11-29)
+
+`sestante qlop -l`, `sestante qlop -tH gcc`, `sestante qlop -cv` and `sestante genlop -l`,
+`genlop -t gcc` read `/var/log/emerge.log` (or `-f FILE`, or `<root>/var/log/emerge.log`
+with `--root`) through one shared parser and never write. Run over the host's real
+299 000-line log, `qlop` equals portage-utils 0.97.1 byte for byte on about 40 option
+combinations (merge, unmerge, sync, `-a`, `-c`, `-p`, `-E`, `-d`, `-F`), and `genlop` equals
+genlop 0.30.12 on about 25. Deliberate differences are in the code notes: a missing log
+exits 2, `qlop -d` does not skip lines whose time goes backwards, `genlop` pairs each
+merge with its own end and shows real days instead of days modulo 7. `qlop -r` and
+`genlop -c -i -p -q` (running processes, the tree, the network) say "not implemented
+yet". The behaviour comes from the emerge.log format; the comparison is a hint only.

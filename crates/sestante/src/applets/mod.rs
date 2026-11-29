@@ -3,8 +3,10 @@
 mod args;
 mod atom_split;
 mod deps;
+pub(crate) mod emergelog;
 mod equery;
 mod format;
+mod genlop;
 pub(crate) mod pkgmatch;
 mod qatom;
 mod qcheck;
@@ -12,6 +14,7 @@ mod qdepends;
 mod qfile;
 mod qgrep;
 mod qlist;
+mod qlop;
 mod qsize;
 mod quse;
 mod qwhich;
@@ -43,6 +46,10 @@ static APPLETS: &[Applet] = &[
         run: equery::run,
     },
     Applet {
+        name: "genlop",
+        run: genlop::run,
+    },
+    Applet {
         name: "qatom",
         run: qatom::run,
     },
@@ -65,6 +72,10 @@ static APPLETS: &[Applet] = &[
     Applet {
         name: "qlist",
         run: qlist::run,
+    },
+    Applet {
+        name: "qlop",
+        run: qlop::run,
     },
     Applet {
         name: "qsize",

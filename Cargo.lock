@@ -2069,6 +2069,7 @@ dependencies = [
 name = "sestante"
 version = "300.83.0"
 dependencies = [
+ "chrono",
  "md-5",
  "portage-dep",
  "portage-vdb",
