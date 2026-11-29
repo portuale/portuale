@@ -372,7 +372,7 @@ fn check_bytes(bytes: &[u8], e: &Entry) -> Vec<String> {
 
 /// A Manifest's text; gzip is read in process, the other formats go
 /// through the system tool.
-fn decompress(name: &str, raw: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn decompress(name: &str, raw: &[u8]) -> Result<Vec<u8>, String> {
     let (prog, args): (&str, &[&str]) = match name.rsplit_once('.') {
         Some((_, "gz")) => {
             return crate::gzip::decode(raw).map_err(|e| format!("cannot decompress gzip: {e}"));

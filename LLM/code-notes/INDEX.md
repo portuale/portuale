@@ -33,6 +33,7 @@
 - [crates/portage-binpkg/src/tests/metadata.rs](portage-binpkg/tests/metadata.md) — Metadata reader tests: gpkg scalars, xpak index, error classes.
 - [crates/portage-binpkg/src/tests/mod.rs](portage-binpkg/tests/mod.md) — Shared binpkg test helpers: XPAK/gpgk builders, GPG keyring, inner-tar craft.
 - [crates/portage-binpkg/src/tests/outer.rs](portage-binpkg/tests/outer.md) — Outer-member type-check tests: one crafted container per hostile member.
+- [crates/portage-binpkg/src/xpak_write.rs](portage-binpkg/xpak_write.md) — 
 
 ## portage-dep
 - [crates/portage-dep/src/eapi.rs](portage-dep/eapi.md) — Rust port of Portage's EAPI attribute table. Context moved out of the code comments (#341 S1); the code keeps only the short why.

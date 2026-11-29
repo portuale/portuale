@@ -2,7 +2,7 @@
 `gemato` read side (#859), after `docs/gemato.md` (GLEP 74). Files: `mod.rs` (commands, `hash`, `openpgp-verify*`), `verify.rs` (tree check), `manifest.rs` (parser), `sig.rs` (system `gpg`).
 
 ## fn run
-- Exit 0 ok, 1 a check failed (also "top-level Manifest not found"), 2 usage, I/O, no `gpg` for a signed Manifest, or a writing command. `create`, `update`, `gpg-wrap` exit 2 "is not implemented yet (it writes)".
+- Exit 0 ok, 1 a check failed (also "top-level Manifest not found"), 2 usage, I/O, no `gpg` for a signed Manifest, or a writing command. `gpg-wrap` exits 2 "is not implemented"; `create` and `update` are in `create.rs` and `write.rs`.
 - Deliberate differences: `-k` is "keep going" and `-K FILE` the key file, as in `docs/gemato.md` (the task text said `-k KEYRING`); without `-k` all checks still run but only the first failure is printed; `-j`, `-R`, `-W`, `--keyserver`, `--proxy`, `--timeout`, `--debug` are accepted and ignored (no refresh, no WKD: the `-K` keyring is imported as is and given ultimate trust); a signed top Manifest with no `gpg` is exit 2, never a silent pass (`-P` skips the check).
 
 ## fn hash
@@ -20,3 +20,10 @@
 
 ## fn decompress (verify.rs)
 - `.gz` Manifests are decoded in process by `crate::gzip::decode` (flate2); `.bz2`, `.xz` and `.lzma` still go through the system tool.
+
+## fn create::run (create.rs)
+- One engine for `gemato create`, `gemato update` and `qmanifest -g`. The tree is planned in memory, children first (a parent lists the final bytes of nested Manifests), the top Manifest last; files are written only when the whole plan worked, each as a dot temp file in its own directory plus a rename. A failed signature or a syntax error in an existing Manifest (update) writes nothing.
+- Which directories get a Manifest: the profile rules of `docs/gemato.md`; on `update` also every directory that already holds a `Manifest*` file. A directory reached through a link that leaves the tree never gets one, so nothing outside the named tree is written. Dot names and `IGNORE` paths are skipped, links are followed, a loop is an error.
+- Layout of a Manifest: `TIMESTAMP` (top, with `-t` or when one existed), `IGNORE` lines, `MANIFEST` entries, file entries sorted by path, `DIST` entries; hash names sorted. `old-ebuild` writes `EBUILD`/`MISC`/`AUX` in package directories and never compresses there. Only gzip is written (`-C gz`); a Manifest that changes format has the old file removed.
+- `create` takes only `DIST` lines from an existing Manifest; `update` also keeps its `IGNORE` lines and, with `-i`, reuses an entry when the file is not newer than the top `TIMESTAMP` and its size and hash names match. Unchanged Manifests are not rewritten unless `-f`; a top Manifest with a `TIMESTAMP` always is.
+- `update` must name the top-level directory (a path below a Manifest is refused: its parents would go stale). `-s [-k KEY]` signs with the system `gpg`; `update` without `-s` on a signed tree warns that the signature is gone. Not done: `-C` other than gz, key refresh, `gpg-wrap`.

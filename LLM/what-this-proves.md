@@ -691,3 +691,7 @@ Manifest tree (nested Manifests verified before they are read, stray and missing
 (10 tests over hand-made trees, one with a real `gpg` signature). `create`, `update` and
 `gpg-wrap` answer "not implemented yet" (exit 2). Behaviour comes from GLEP 74 and
 `docs/gemato.md`; the host gemato was not compared.
+
+### sestante writers for Manifests, binary packages and the integrity list (2026-11-29)
+
+`sestante gemato create DIR` plans a whole Manifest tree in memory, writes it only if the plan succeeded (temp file plus rename, children before the top Manifest), and `sestante gemato verify -k DIR` then accepts it. Try: `sestante gemato create -p ebuild /tmp/t && sestante gemato verify -k /tmp/t; echo $?` gives 0. `qmanifest -g`, `qxpak -c`, `qtbz2 -j`, `qpkg -c`/`-E` and `qtegrity -a` write only the files they name. `quickpkg`, `qmerge` and `gemato gpg-wrap` stay refused.

@@ -1,5 +1,5 @@
-//! `qmanifest`: check the Manifest files of a repository. Only the check is
-//! done; writing or signing a Manifest is refused.
+//! `qmanifest`: check the Manifest files of a repository, or with `-g`
+//! generate them (and sign the top one with `-s`).
 
 use std::collections::HashSet;
 use std::fs;
@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use portage_binpkg::bytes_hex_digest;
 
 use super::args::{self, Parsed};
+use super::gemato::create;
 use crate::common::{Common, Output};
 use crate::json;
 
-const USAGE: &str =
-    "usage: qmanifest [-c] [-d|-o] [--distdir DIR] [-q] [repo|dir]...  : check Manifest files";
+const USAGE: &str = "usage: qmanifest [-c] [-d|-o] [--distdir DIR] [-q] [repo|dir]...  : check Manifest files\n       qmanifest -g [-s KEY] [-d|-o] repo|dir...  : generate Manifest files";
 const KNOWN: &[&str] = &[
     "c",
     "check",
@@ -38,8 +38,6 @@ const KNOWN: &[&str] = &[
     "p",
     "passphrase",
 ];
-/// Options of the original that write a Manifest.
-const WRITES: &[&str] = &["g", "generate", "s", "signas", "p", "passphrase"];
 
 /// One problem found.
 struct Finding {
@@ -80,8 +78,17 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(err, &format!("{bad} is not an option of qmanifest"));
     }
-    if p.has(WRITES) {
-        return fail(err, "writes files: not implemented yet");
+    if p.has(&["p", "passphrase"]) {
+        return fail(
+            err,
+            "-p is not supported: sign with a key that gpg-agent can unlock",
+        );
+    }
+    if p.has(&["g", "generate"]) {
+        return generate(common, &p, out, err);
+    }
+    if p.has(&["s", "signas"]) {
+        return fail(err, "-s signs the Manifest that -g generates: give -g too");
     }
     let targets = match targets(common, &p) {
         Ok(t) => t,
@@ -119,6 +126,67 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             }
         }
         worst = worst.max(rc);
+    }
+    worst
+}
+
+/// `qmanifest -g`: writes a full-tree Manifest (the `ebuild` layout of
+/// `gemato create`) in each named repository or directory, keeping the
+/// `DIST` lines of Manifests that are already there. The tree must be named.
+fn generate(common: &Common, p: &Parsed, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    if p.pos.is_empty() {
+        return fail(err, "-g needs the repository or directory to write");
+    }
+    let targets = match targets(common, p) {
+        Ok(t) => t,
+        Err(e) => return fail(err, &e),
+    };
+    let sign = p
+        .has(&["s", "signas"])
+        .then(|| p.value(&["s", "signas"]).map(str::to_string));
+    let mut worst = 0u8;
+    for (label, dir) in targets {
+        let hashes = create::layout_hashes(&dir);
+        if let Err(e) = create::check_hashes(&hashes, sign.is_some()) {
+            return fail(err, &format!("{label}: {e}"));
+        }
+        let cfg = create::Config {
+            profile: create::Profile::Ebuild,
+            hashes,
+            compress_at: Some(128),
+            timestamp: true,
+            force: false,
+            incremental: false,
+            update: false,
+            one_fs: false,
+            sign: sign.clone(),
+        };
+        match create::run(&dir, &cfg) {
+            Ok(s) => {
+                if common.output == Output::Json {
+                    let _ = writeln!(
+                        out,
+                        "{}",
+                        json::object(&[
+                            ("target", json::string(&label)),
+                            ("manifests_written", s.written.len().to_string()),
+                            ("files_hashed", s.hashed.to_string()),
+                        ])
+                    );
+                } else if !p.has(&["q", "quiet"]) {
+                    let _ = writeln!(
+                        out,
+                        "generated {label}: {} Manifests, {} files hashed",
+                        s.written.len(),
+                        s.hashed
+                    );
+                }
+            }
+            Err(e) => {
+                let _ = writeln!(err, "qmanifest: {label}: {e}");
+                worst = crate::EXIT_ERROR;
+            }
+        }
     }
     worst
 }

@@ -1,0 +1,620 @@
+//! Writing a Manifest tree: `gemato create` and `update`, `qmanifest -g`.
+//!
+//! The whole tree is planned in memory first (children before parents, so a
+//! parent can list the final bytes of its nested Manifests); the files are
+//! written only when every step worked, each through a temporary file in its
+//! own directory and a rename.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use portage_binpkg::bytes_hex_digest;
+
+use super::manifest::{self, Entry, Kind};
+use super::{sig, verify};
+
+/// Hashes used when nothing names any.
+pub const DEFAULT_HASHES: [&str; 2] = ["BLAKE2B", "SHA512"];
+const MANIFEST_NAMES: [&str; 5] = [
+    "Manifest",
+    "Manifest.gz",
+    "Manifest.bz2",
+    "Manifest.xz",
+    "Manifest.lzma",
+];
+
+/// What a tree looks like and which directories get a Manifest.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Profile {
+    Default,
+    Ebuild,
+    OldEbuild,
+}
+
+impl Profile {
+    /// # Errors
+    /// The name is not a profile.
+    pub fn parse(s: &str) -> Result<Profile, String> {
+        match s {
+            "default" => Ok(Profile::Default),
+            "ebuild" => Ok(Profile::Ebuild),
+            "old-ebuild" => Ok(Profile::OldEbuild),
+            _ => Err(format!("unknown profile {s} (default, ebuild, old-ebuild)")),
+        }
+    }
+}
+
+/// How to write.
+pub struct Config {
+    pub profile: Profile,
+    /// Sorted, upper case, all computable.
+    pub hashes: Vec<String>,
+    /// Compress a Manifest of at least this many bytes (never the top one).
+    pub compress_at: Option<u64>,
+    pub timestamp: bool,
+    pub force: bool,
+    pub incremental: bool,
+    /// Bring an existing tree up to date instead of starting a new one.
+    pub update: bool,
+    pub one_fs: bool,
+    /// Sign the top-level Manifest; the inner value is the key.
+    pub sign: Option<Option<String>>,
+}
+
+/// What a run did.
+#[derive(Default)]
+pub struct Summary {
+    /// Manifests written, relative to the top directory.
+    pub written: Vec<String>,
+    pub unchanged: usize,
+    pub hashed: usize,
+    pub reused: usize,
+    pub warnings: Vec<String>,
+}
+
+/// Checks hash names.
+///
+/// # Errors
+/// An unknown name, or an insecure one when `secure` is set.
+pub fn check_hashes(names: &[String], secure: bool) -> Result<(), String> {
+    for n in names {
+        if bytes_hex_digest(b"", n).is_none() {
+            return Err(format!("unsupported hash {n}"));
+        }
+        if secure && matches!(n.as_str(), "MD5" | "SHA1") {
+            return Err(format!(
+                "{n} is not a secure hash (needed for a signed Manifest)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The hashes named by `manifest-hashes` in `metadata/layout.conf`.
+pub fn layout_hashes(repo: &Path) -> Vec<String> {
+    let text = fs::read_to_string(repo.join("metadata/layout.conf")).unwrap_or_default();
+    let mut v: Vec<String> = text
+        .lines()
+        .find_map(|l| {
+            let (k, val) = l.split_once('=')?;
+            (k.trim() == "manifest-hashes").then(|| val.to_string())
+        })
+        .map(|val| {
+            val.split_whitespace()
+                .map(str::to_uppercase)
+                .filter(|n| bytes_hex_digest(b"", n).is_some())
+                .collect()
+        })
+        .unwrap_or_default();
+    if v.is_empty() {
+        v = DEFAULT_HASHES.map(String::from).to_vec();
+    }
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// A Manifest that was read from disk.
+struct Old {
+    text: String,
+    parsed: manifest::Parsed,
+    /// Every `Manifest*` file found in the directory.
+    files: Vec<PathBuf>,
+}
+
+/// One Manifest being planned.
+struct Coll {
+    rel: String,
+    top: bool,
+    /// A package directory (it holds an `.ebuild`).
+    pkg: bool,
+    /// The top Manifest already had a `TIMESTAMP`.
+    had_ts: bool,
+    ignores: Vec<String>,
+    dist: Vec<Entry>,
+    old_entries: BTreeMap<String, Entry>,
+    old_files: Vec<PathBuf>,
+    /// Files this Manifest covers, relative to the top directory.
+    files: Vec<String>,
+    children: Vec<Child>,
+}
+
+/// A finished nested Manifest, as its parent lists it.
+struct Child {
+    path: String,
+    size: u64,
+    hashes: Vec<(String, String)>,
+}
+
+struct Pending {
+    path: PathBuf,
+    bytes: Vec<u8>,
+    remove: Vec<PathBuf>,
+}
+
+struct Plan<'a> {
+    top: PathBuf,
+    cfg: &'a Config,
+    dev: u64,
+    old_ts: Option<i64>,
+    ignores: Vec<String>,
+    stack: Vec<PathBuf>,
+    writes: Vec<Pending>,
+    sum: Summary,
+}
+
+fn join(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.to_string()
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+fn covered(ignores: &[String], rel: &str) -> bool {
+    ignores.iter().any(|i| {
+        rel == i
+            || rel
+                .strip_prefix(i.as_str())
+                .is_some_and(|r| r.starts_with('/'))
+    })
+}
+
+/// The `TIMESTAMP` of a Manifest text, as seconds since the epoch.
+fn timestamp_of(text: &str) -> Option<i64> {
+    let v = text.lines().find_map(|l| l.strip_prefix("TIMESTAMP "))?;
+    chrono::NaiveDateTime::parse_from_str(v.trim(), "%Y-%m-%dT%H:%M:%SZ")
+        .ok()
+        .map(|d| d.and_utc().timestamp())
+}
+
+/// Non-hidden entries of a directory, sorted: name and whether a directory.
+fn listing(dir: &Path) -> Vec<(String, bool)> {
+    let mut v: Vec<(String, bool)> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with('.') {
+                return None;
+            }
+            let md = fs::metadata(e.path()).ok()?;
+            Some((n, md.is_dir()))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// Writes a Manifest tree under `top_dir`.
+///
+/// # Errors
+/// A syntax error in an existing Manifest, an unreadable file, a failed
+/// signature or a failed write. Nothing is written when planning fails.
+pub fn run(top_dir: &Path, cfg: &Config) -> Result<Summary, String> {
+    let top = fs::canonicalize(top_dir).map_err(|e| format!("{}: {e}", top_dir.display()))?;
+    let md = fs::metadata(&top).map_err(|e| e.to_string())?;
+    if !md.is_dir() {
+        return Err("not a directory".into());
+    }
+    let mut plan = Plan {
+        top,
+        cfg,
+        dev: md.dev(),
+        old_ts: None,
+        ignores: Vec::new(),
+        stack: Vec::new(),
+        writes: Vec::new(),
+        sum: Summary::default(),
+    };
+    let old_top = plan.read_old(&plan.top.clone())?;
+    if cfg.update && old_top.is_none() {
+        return Err("no top-level Manifest here: use create".into());
+    }
+    if cfg.update {
+        plan.old_ts = old_top.as_ref().and_then(|o| timestamp_of(&o.text));
+    }
+    if cfg.incremental && plan.old_ts.is_none() {
+        return Err("-i needs a TIMESTAMP in the top-level Manifest".into());
+    }
+    if cfg.update && old_top.as_ref().is_some_and(|o| o.parsed.signed) && cfg.sign.is_none() {
+        plan.sum.warnings.push(
+            "the top-level Manifest was signed and is written unsigned; use -s to sign it".into(),
+        );
+    }
+    let mut top_coll = plan.new_coll("", true)?;
+    plan.visit("", &mut top_coll)?;
+    plan.finish(top_coll)?;
+    for w in &plan.writes {
+        write_atomic(&w.path, &w.bytes)?;
+        for r in &w.remove {
+            fs::remove_file(r).map_err(|e| format!("{}: {e}", r.display()))?;
+        }
+    }
+    Ok(plan.sum)
+}
+
+/// Writes through a temporary file in the same directory and a rename.
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let dir = path.parent().ok_or("no parent directory")?;
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let tmp = dir.join(format!(".{name}.tmp{}", std::process::id()));
+    let result = fs::write(&tmp, bytes)
+        .and_then(|()| fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644)))
+        .and_then(|()| fs::rename(&tmp, path));
+    if let Err(e) = result {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", path.display()));
+    }
+    Ok(())
+}
+
+/// A clear-signed copy of `text`, made by the system `gpg`.
+fn clearsign(text: &[u8], key: Option<&str>) -> Result<Vec<u8>, String> {
+    let program = std::env::var("GNUPG").unwrap_or_else(|_| "gpg".into());
+    let mut args = vec!["--batch", "--yes", "--clearsign"];
+    if let Some(k) = key {
+        args.extend(["--local-user", k]);
+    }
+    let d = sig::run(&program, &args, None, text)?;
+    if d.ok {
+        Ok(d.stdout)
+    } else {
+        Err(format!(
+            "signing failed: {}",
+            String::from_utf8_lossy(&d.stderr).trim()
+        ))
+    }
+}
+
+impl Plan<'_> {
+    fn abs(&self, rel: &str) -> PathBuf {
+        if rel.is_empty() {
+            self.top.clone()
+        } else {
+            self.top.join(rel)
+        }
+    }
+
+    /// Reads the Manifest of a directory, if it has one.
+    fn read_old(&mut self, dir: &Path) -> Result<Option<Old>, String> {
+        let files: Vec<PathBuf> = MANIFEST_NAMES
+            .iter()
+            .map(|n| dir.join(n))
+            .filter(|p| p.is_file())
+            .collect();
+        let Some(first) = files.first() else {
+            return Ok(None);
+        };
+        let name = first
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let raw = fs::read(first).map_err(|e| format!("{}: {e}", first.display()))?;
+        let bytes =
+            verify::decompress(&name, &raw).map_err(|e| format!("{}: {e}", first.display()))?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let parsed = manifest::parse(&text);
+        if let Some(e) = parsed.errors.first() {
+            let msg = format!("{}: syntax error: {e}", first.display());
+            if self.cfg.update {
+                return Err(msg);
+            }
+            self.sum.warnings.push(msg);
+        }
+        Ok(Some(Old {
+            text,
+            parsed,
+            files,
+        }))
+    }
+
+    /// The `IGNORE` lines a new Manifest of this directory starts with.
+    fn default_ignores(&self, rel: &str) -> Vec<String> {
+        if self.cfg.profile == Profile::Default {
+            return Vec::new();
+        }
+        let list: &[&str] = match rel {
+            "" => &["distfiles", "local", "lost+found", "packages"],
+            "metadata" => &[
+                "timestamp",
+                "timestamp.chk",
+                "timestamp.commit",
+                "timestamp.x",
+            ],
+            "metadata/dtd" | "metadata/glsa" | "metadata/news" | "metadata/xml-schema" => {
+                &["timestamp.chk", "timestamp.commit"]
+            }
+            _ => &[],
+        };
+        list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    fn new_coll(&mut self, rel: &str, top: bool) -> Result<Coll, String> {
+        let abs = self.abs(rel);
+        let old = self.read_old(&abs)?;
+        let pkg = listing(&abs)
+            .iter()
+            .any(|(n, d)| !d && n.ends_with(".ebuild"));
+        let mut c = Coll {
+            rel: rel.to_string(),
+            top,
+            pkg,
+            had_ts: false,
+            ignores: Vec::new(),
+            dist: Vec::new(),
+            old_entries: BTreeMap::new(),
+            old_files: Vec::new(),
+            files: Vec::new(),
+            children: Vec::new(),
+        };
+        c.ignores = self.default_ignores(rel);
+        if let Some(o) = old {
+            c.old_files = o.files;
+            c.dist = o
+                .parsed
+                .entries
+                .iter()
+                .filter(|e| e.kind == Kind::Dist)
+                .cloned()
+                .collect();
+            if self.cfg.update {
+                c.ignores = o
+                    .parsed
+                    .entries
+                    .iter()
+                    .filter(|e| e.kind == Kind::Ignore)
+                    .map(|e| e.path.clone())
+                    .collect();
+                c.had_ts = top && timestamp_of(&o.text).is_some();
+                c.old_entries = o
+                    .parsed
+                    .entries
+                    .into_iter()
+                    .filter(|e| e.kind == Kind::Data)
+                    .map(|e| (e.path.clone(), e))
+                    .collect();
+            }
+        }
+        for i in &c.ignores {
+            self.ignores.push(join(rel, i.trim_end_matches('/')));
+        }
+        Ok(c)
+    }
+
+    /// Whether `rel` gets a Manifest of its own.
+    fn wants_manifest(&self, rel: &str) -> bool {
+        let abs = self.abs(rel);
+        // A directory reached through a link that leads out of the tree is
+        // never written to.
+        if !fs::canonicalize(&abs).is_ok_and(|c| c.starts_with(&self.top)) {
+            return false;
+        }
+        if self.cfg.update && MANIFEST_NAMES.iter().any(|n| abs.join(n).is_file()) {
+            return true;
+        }
+        if self.cfg.profile == Profile::Default {
+            return false;
+        }
+        let l = listing(&abs);
+        if l.iter()
+            .any(|(n, d)| !d && (n == "metadata.xml" || n.ends_with(".ebuild")))
+        {
+            return true;
+        }
+        let parts: Vec<&str> = rel.split('/').collect();
+        match parts.as_slice() {
+            [n] => {
+                matches!(*n, "eclass" | "licenses" | "metadata" | "profiles")
+                    || l.iter().any(|(_, d)| *d)
+            }
+            ["metadata", sub] => {
+                matches!(*sub, "dtd" | "glsa" | "md5-cache" | "news" | "xml-schema")
+            }
+            ["metadata", "md5-cache", _] => true,
+            _ => false,
+        }
+    }
+
+    /// Collects the files below `dir_rel` into `coll`; a directory that
+    /// wants its own Manifest is planned and finished on the way.
+    fn visit(&mut self, dir_rel: &str, coll: &mut Coll) -> Result<(), String> {
+        let abs = self.abs(dir_rel);
+        let canon = fs::canonicalize(&abs).map_err(|e| format!("{dir_rel}: {e}"))?;
+        if self.stack.contains(&canon) {
+            return Err(format!("{dir_rel}: symlink loop"));
+        }
+        self.stack.push(canon);
+        for (n, is_dir) in listing(&abs) {
+            let rel = join(dir_rel, &n);
+            if covered(&self.ignores, &rel) {
+                continue;
+            }
+            if is_dir {
+                let md = fs::metadata(abs.join(&n)).map_err(|e| format!("{rel}: {e}"))?;
+                if self.cfg.one_fs && md.dev() != self.dev {
+                    return Err(format!("{rel}: crosses a filesystem boundary"));
+                }
+                if self.wants_manifest(&rel) {
+                    let mut c = self.new_coll(&rel, false)?;
+                    self.visit(&rel, &mut c)?;
+                    let child = self.finish(c)?;
+                    coll.children.push(child);
+                } else {
+                    self.visit(&rel, coll)?;
+                }
+            } else if !(dir_rel == coll.rel && MANIFEST_NAMES.contains(&n.as_str())) {
+                coll.files.push(rel);
+            }
+        }
+        self.stack.pop();
+        Ok(())
+    }
+
+    /// Size and hashes of a covered file, reused from the old Manifest when
+    /// `-i` says the file has not changed since its `TIMESTAMP`.
+    fn hash_file(
+        &mut self,
+        full: &str,
+        local: &str,
+        coll: &Coll,
+    ) -> Result<(u64, Vec<(String, String)>), String> {
+        let abs = self.top.join(full);
+        let md = fs::metadata(&abs).map_err(|e| format!("{full}: {e}"))?;
+        if let (true, Some(ts), Some(e)) = (
+            self.cfg.incremental,
+            self.old_ts,
+            coll.old_entries.get(local),
+        ) {
+            let mut names: Vec<String> = e.hashes.iter().map(|(n, _)| n.to_uppercase()).collect();
+            names.sort();
+            if md.mtime() <= ts && e.size == md.len() && names == self.cfg.hashes {
+                self.sum.reused += 1;
+                return Ok((e.size, e.hashes.clone()));
+            }
+        }
+        let bytes = fs::read(&abs).map_err(|e| format!("{full}: {e}"))?;
+        self.sum.hashed += 1;
+        Ok((bytes.len() as u64, self.digests(&bytes)))
+    }
+
+    fn digests(&self, bytes: &[u8]) -> Vec<(String, String)> {
+        self.cfg
+            .hashes
+            .iter()
+            .map(|n| (n.clone(), bytes_hex_digest(bytes, n).unwrap_or_default()))
+            .collect()
+    }
+
+    /// Builds the Manifest text of `coll` and queues the file for writing.
+    fn finish(&mut self, coll: Coll) -> Result<Child, String> {
+        let old_style = self.cfg.profile == Profile::OldEbuild && coll.pkg;
+        let prefix = if coll.rel.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", coll.rel)
+        };
+        let local_of = |full: &str| full.strip_prefix(&prefix).unwrap_or(full).to_string();
+        let mut text = String::new();
+        if coll.top && (self.cfg.timestamp || coll.had_ts) {
+            text += &format!(
+                "TIMESTAMP {}\n",
+                chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ")
+            );
+        }
+        let mut ignores = coll.ignores.clone();
+        ignores.sort();
+        ignores.dedup();
+        for i in &ignores {
+            text += &format!("IGNORE {}\n", manifest::escape(i));
+        }
+        let mut lines: Vec<(String, String)> = Vec::new();
+        for c in &coll.children {
+            let local = local_of(&c.path);
+            lines.push((
+                local.clone(),
+                entry_line("MANIFEST", &local, c.size, &c.hashes),
+            ));
+        }
+        let mut data: Vec<(String, String)> = Vec::new();
+        for full in &coll.files {
+            let local = local_of(full);
+            let (size, hashes) = self.hash_file(full, &local, &coll)?;
+            let (tag, shown) = if old_style && !local.contains('/') && local.ends_with(".ebuild") {
+                ("EBUILD", local.clone())
+            } else if old_style && local == "metadata.xml" {
+                ("MISC", local.clone())
+            } else if let (true, Some(r)) = (old_style, local.strip_prefix("files/")) {
+                ("AUX", r.to_string())
+            } else {
+                ("DATA", local.clone())
+            };
+            data.push((local.clone(), entry_line(tag, &shown, size, &hashes)));
+        }
+        lines.sort();
+        data.sort();
+        let mut dist: Vec<(String, String)> = coll
+            .dist
+            .iter()
+            .map(|e| {
+                let mut h = e.hashes.clone();
+                h.sort();
+                (e.path.clone(), entry_line("DIST", &e.path, e.size, &h))
+            })
+            .collect();
+        dist.sort();
+        for (_, l) in lines.iter().chain(&data).chain(&dist) {
+            text += l;
+            text.push('\n');
+        }
+        let gz =
+            !coll.top && !old_style && self.cfg.compress_at.is_some_and(|n| text.len() as u64 >= n);
+        let name = if gz { "Manifest.gz" } else { "Manifest" };
+        let bytes = if gz {
+            crate::gzip::encode(text.as_bytes()).map_err(|e| e.to_string())?
+        } else if let (true, Some(key)) = (coll.top, &self.cfg.sign) {
+            clearsign(text.as_bytes(), key.as_deref())?
+        } else {
+            text.into_bytes()
+        };
+        let rel_path = join(&coll.rel, name);
+        let path = self.top.join(&rel_path);
+        let remove: Vec<PathBuf> = coll
+            .old_files
+            .iter()
+            .filter(|p| **p != path)
+            .cloned()
+            .collect();
+        let same = fs::read(&path).is_ok_and(|b| b == bytes);
+        if same && remove.is_empty() && !self.cfg.force {
+            self.sum.unchanged += 1;
+        } else {
+            self.sum.written.push(rel_path.clone());
+            self.writes.push(Pending {
+                path,
+                bytes: bytes.clone(),
+                remove,
+            });
+        }
+        Ok(Child {
+            path: rel_path,
+            size: bytes.len() as u64,
+            hashes: self.digests(&bytes),
+        })
+    }
+}
+
+/// `TAG path size HASH value ...`
+fn entry_line(tag: &str, path: &str, size: u64, hashes: &[(String, String)]) -> String {
+    let mut s = format!("{tag} {} {size}", manifest::escape(path));
+    for (n, h) in hashes {
+        s += &format!(" {n} {h}");
+    }
+    s
+}

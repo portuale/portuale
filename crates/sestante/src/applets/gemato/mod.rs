@@ -1,9 +1,11 @@
 //! `gemato`: verify a full-tree Manifest, hash files, check OpenPGP
-//! signatures. The commands that write Manifests are refused.
+//! signatures, create and update Manifest trees. `gpg-wrap` is refused.
 
+pub(super) mod create;
 mod manifest;
 mod sig;
 mod verify;
+mod write;
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -19,7 +21,8 @@ commands: verify [-s] [-k] [-K KEYS] [-P] [-x] [--require-secure-hashes] [PATH..
 hash [-H HASHES] [FILE...]\n          \
 openpgp-verify [-K KEYS] [FILE...]\n          \
 openpgp-verify-detached [-K KEYS] SIG DATA\n\
-create, update and gpg-wrap write and are not implemented yet";
+create|update [-p PROFILE] [-H HASHES] [-s [-k KEY]] [-S] [-c N] [-f] [-t] [-i] [-x] [PATH...]\n\
+gpg-wrap is not implemented";
 
 fn fail(err: &mut dyn Write, msg: &str) -> u8 {
     let _ = writeln!(err, "gemato: {msg}");
@@ -38,15 +41,37 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             let _ = writeln!(out, "{USAGE}");
             0
         }
-        "create" | "update" | "gpg-wrap" => {
-            fail(err, &format!("{cmd} is not implemented yet (it writes)"))
-        }
+        "create" => write::run(common, false, rest, out, err),
+        "update" => write::run(common, true, rest, out, err),
+        "gpg-wrap" => fail(err, "gpg-wrap is not implemented"),
         "verify" => verify::run(common, rest, out, err),
         "hash" => hash(common, rest, out, err),
         "openpgp-verify" => openpgp(common, rest, false, out, err),
         "openpgp-verify-detached" => openpgp(common, rest, true, out, err),
         other => fail(err, &format!("unknown command {other}")),
     }
+}
+
+/// Hash names from a list separated by blanks or commas: upper case,
+/// sorted, each one computable.
+///
+/// # Errors
+/// A name that cannot be computed, or an empty list.
+fn hash_names(spec: &str) -> Result<Vec<String>, String> {
+    let mut names: Vec<String> = spec
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|s| !s.is_empty())
+        .map(str::to_uppercase)
+        .collect();
+    names.sort();
+    names.dedup();
+    if let Some(bad) = names.iter().find(|n| bytes_hex_digest(b"", n).is_none()) {
+        return Err(format!("unsupported hash {bad}"));
+    }
+    if names.is_empty() {
+        return Err("no hash named".into());
+    }
+    Ok(names)
 }
 
 /// `gemato hash`: a Manifest line per file.
@@ -63,16 +88,10 @@ fn hash(common: &Common, rest: &[String], out: &mut dyn Write, err: &mut dyn Wri
         return 0;
     }
     let spec = p.value(&["H", "h", "hashes"]).unwrap_or("BLAKE2B SHA512");
-    let mut names: Vec<String> = spec
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
-        .map(str::to_uppercase)
-        .collect();
-    names.sort();
-    names.dedup();
-    if let Some(bad) = names.iter().find(|n| bytes_hex_digest(b"", n).is_none()) {
-        return fail(err, &format!("unsupported hash {bad}"));
-    }
+    let names = match hash_names(spec) {
+        Ok(n) => n,
+        Err(e) => return fail(err, &e),
+    };
     if p.pos.is_empty() {
         return fail(err, "hash needs at least one FILE (- for standard input)");
     }

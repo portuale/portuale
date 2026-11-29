@@ -159,22 +159,6 @@ fn signed_manifest_with_a_fake_signature_is_not_a_pass() {
 }
 
 #[test]
-fn writing_options_are_refused() {
-    let root = support::scratch("qm-refuse");
-    thick(&root);
-    for o in ["-g", "--generate", "-s"] {
-        let args: Vec<&str> = if o == "-s" {
-            vec!["qmanifest", o, "key"]
-        } else {
-            vec!["qmanifest", o]
-        };
-        let (rc, _, err) = support::on(&root, &args);
-        assert_eq!(rc, 2);
-        assert!(err.contains("writes files: not implemented yet"), "{err}");
-    }
-}
-
-#[test]
 fn json_and_directory_argument() {
     let root = support::scratch("qm-json");
     let repo = thick(&root);
@@ -282,4 +266,54 @@ fn signed_manifest_is_verified() {
     let (rc, _, err) = support::on(&root, &["qmanifest", repo.to_str().unwrap()]);
     assert_eq!(rc, 2, "{err}");
     assert!(err.contains("signature not checked"), "{err}");
+}
+
+#[test]
+fn generate_writes_a_tree_that_checks_and_keeps_dist() {
+    let root = support::scratch("qm-gen");
+    let repo = thick(&root);
+    put(&repo, "eclass/a.eclass", "# a\n");
+    put(
+        &repo,
+        "metadata/layout.conf",
+        "manifest-hashes = BLAKE2B SHA512\n",
+    );
+    let outside = root.join("elsewhere");
+    put(&outside, "f", "x");
+    let (rc, out, err) = support::on(&root, &["qmanifest", "-g", "gentoo"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.contains("generated gentoo"), "{out}");
+    let top = fs::read_to_string(repo.join("Manifest")).unwrap();
+    assert!(
+        top.contains("TIMESTAMP ") && top.contains("IGNORE distfiles"),
+        "{top}"
+    );
+    let pkg = repo.join("app/foo/Manifest.gz");
+    let mut text = Vec::new();
+    std::io::Read::read_to_end(
+        &mut flate2::read::MultiGzDecoder::new(&fs::read(pkg).unwrap()[..]),
+        &mut text,
+    )
+    .unwrap();
+    assert!(String::from_utf8(text).unwrap().contains("DIST foo.tgz "));
+    let (rc, out, _) = support::on(&root, &["qmanifest", "gentoo"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(!outside.join("Manifest").exists());
+}
+
+#[test]
+fn generate_needs_a_named_tree_and_refuses_the_rest() {
+    let root = support::scratch("qm-gen-bad");
+    thick(&root);
+    for a in [
+        vec!["-g"],
+        vec!["-g", "-p", "gentoo"],
+        vec!["-s", "key", "gentoo"],
+    ] {
+        let mut v = vec!["qmanifest"];
+        v.extend(a);
+        let (rc, _, err) = support::on(&root, &v);
+        assert_eq!(rc, 2, "{err}");
+    }
+    assert!(!root.join("var/db/repos/gentoo/Manifest").exists());
 }
