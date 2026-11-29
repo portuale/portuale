@@ -953,6 +953,7 @@ fn graph_result_from_order(
         held_back_use: Vec::new(),
         held_back_no_route: Vec::new(),
         pin_holds: Vec::new(),
+        blocked_orphan_hints: Vec::new(),
         stale_pin_refusals,
         orphan_blockers,
         changed_deps_report: Vec::new(),
@@ -5390,6 +5391,53 @@ const STALE_BINARY_MAX_ROUNDS: usize = 8;
 /// again, until nothing is stale.
 // Portage: depgraph.py, _slot_change_backtrack (slot_operator_mask_built)
 fn resolve_pubgrub_unstale(req: &ResolveRequest, relax: Relax) -> Result<GraphResult, String> {
+    let mut result = resolve_pubgrub_rounds(req, relax)?;
+    settle_removal_orphans(req, &mut result)?;
+    // A blocker that a kept installed package forbids: its owner's next older
+    // version may not block, and then the plan needs no refusal.
+    if let Some(older) = super::older_owner_request(req, &result)
+        && let Ok(plan) = resolve_pubgrub_unstale(&older, relax)
+        && super::older_owner_plan_ok(&plan, &result)
+    {
+        return Ok(plan);
+    }
+    Ok(result)
+}
+
+/// The end of a plan must be consistent: an installed package that a blocker
+/// removal leaves without a runtime dependency is unmerged in the same run when
+/// a `--depclean` would remove it, else the plan is refused.
+fn settle_removal_orphans(req: &ResolveRequest, result: &mut GraphResult) -> Result<(), String> {
+    let mut seeds = req.config.complete_seed_atoms.clone();
+    seeds.extend(req.config.blocker_retry_seed_atoms.iter().cloned());
+    seeds.sort();
+    seeds.dedup();
+    // Without a world nobody is protected.
+    if seeds.is_empty() {
+        return Ok(());
+    }
+    let orphans = super::removal_orphans(super::RemovalOrphansArgs {
+        root: &req.root,
+        config: &req.config,
+        seeds: &seeds,
+        entries: &result.entries,
+    });
+    if let Some(message) = super::orphans_refusal(&result.entries, &orphans) {
+        return Err(message);
+    }
+    super::insert_orphan_removals(&req.root, &mut result.entries, &orphans.removable);
+    result.blocked_orphan_hints = super::blocked_orphan_hints(
+        &req.root,
+        &req.config,
+        &seeds,
+        &result.entries,
+        &result.orphan_blockers,
+    );
+    Ok(())
+}
+
+/// The solve rounds of [`resolve_pubgrub_unstale`].
+fn resolve_pubgrub_rounds(req: &ResolveRequest, relax: Relax) -> Result<GraphResult, String> {
     let mut opts = PoolOpts {
         relax,
         masked_binaries: HashSet::new(),

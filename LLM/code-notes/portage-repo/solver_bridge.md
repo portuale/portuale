@@ -429,3 +429,9 @@ The `--autounmask-use` flip that plans a rebuild (config USE misses the atom) ap
 
 ## fn solve_scanned_rebuilds (#840)
 - A scan rebuild now carries its provider as a cause (taken from the `(provider, consumer)` pair), so `withdraw_held_requests` drops it when the provider's move is held. Without it, root `pull` under `--update --deep=1` kept a bare `R p569virt-1` for a provider that no longer moved (pmtest `test_811_*`).
+
+## fn settle_removal_orphans (#844)
+- The pubgrub half of the end-state rule, same `removal_orphans` as the default solver. It runs on the final result of `resolve_pubgrub_rounds` (not inside a round: a later round that fails would return the earlier plan and skip it), hooked after the solve and the blocker filing (`file_bridge_blocker_conflicts`). Err on a kept orphan; `PubGrubResolver` then falls back to the walk, which refuses with the same text.
+
+## fn resolve_pubgrub_unstale (#844)
+- Now the wrapper: rounds, then `settle_removal_orphans`, then the older-owner retry (`older_owner_request`) with the same masking as the default solver, so both solvers give the same plan on roots `blk`, `b44`, `blkw`, `b44w`, `blkb`, `b44b`.

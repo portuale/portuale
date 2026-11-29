@@ -65,3 +65,9 @@ The backtracking loop: one pass per node, settle or feed back.
 
 ## fn resolve_and_co_upgrade (#826)
 - The old body of `backtracking_resolve` moved here unchanged (one walk, the co-upgrade walk, the route-less holder notes). `backtracking_resolve` now calls it once, then once more with the consumer reached when `pin_hold_request` finds an out-of-walk consumer that cannot follow a provider move (see `co_upgrade.md`). The first `ResolveCtx` and the `_vdb_frozen` guard serve both runs' setup; the held run builds its own context from the held request. `resolve_phases.rs` calls the resolver several times per `emerge` (phase 1 has no seeds, so no hold; the seeded rerun and the complete pass hold); the hold is a plan-time decision inside whichever call has seeds.
+
+## fn backtracking_resolve (#844)
+- Owner decision 2026-11-29: after the walk, `older_owner_request` / `older_owner_plan_ok` try the blocker owner's older version when a kept installed consumer forbids the removal the blocker needs (`resolve_once` is the former body). Recursion ends because each request only adds masks that are new.
+
+## fn settle_removal_orphans (#844)
+- Last step of `resolve_once`, for the plain and the held result. Seeds are the complete-graph and blocker-retry seeds (the world); with none nobody is protected, as in `co_upgrade_request`. Removable orphans become `Uninstall` rows; a kept one makes the result carry `blocked_orphan_hints` (the unresolved-block case) or fails with the refusal text. See `feedback/removal_orphans.md`.

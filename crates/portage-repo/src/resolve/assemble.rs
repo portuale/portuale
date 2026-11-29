@@ -380,6 +380,7 @@ pub(crate) fn assemble_result(
         held_back_use,
         held_back_no_route: Vec::new(),
         pin_holds: Vec::new(),
+        blocked_orphan_hints: Vec::new(),
         stale_pin_refusals,
         installed_masked,
         orphan_blockers: pass.orphan_blockers,

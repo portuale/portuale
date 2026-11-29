@@ -29,3 +29,6 @@ The last gates before execution: ABI rebuilds, changed-deps report, buildpkgonly
 
 ## fn final_gates circular warning (#517 (d))
 - Portage warns at handler construction, ahead of the rows the merge list just printed; `json` warns for itself inside the block.
+
+## fn failure_gates (#844)
+- After the Portage-style blocker Error block it prints `GraphResult::blocked_orphan_hints` (stderr), each naming the installed consumer a depclean keeps and the one action `emerge --unmerge <consumer>`. stdout and rc are untouched.

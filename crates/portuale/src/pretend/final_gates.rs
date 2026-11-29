@@ -432,6 +432,12 @@ pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
         );
         eprintln!("section of the Gentoo Linux x86 Handbook (architecture is irrelevant):\n");
         eprintln!("https://wiki.gentoo.org/wiki/Handbook:X86/Working/Portage#Blocked_packages\n");
+        for hint in &result.blocked_orphan_hints {
+            eprintln!("{hint}");
+        }
+        if !result.blocked_orphan_hints.is_empty() {
+            eprintln!();
+        }
         pretend_end_news_notice(pretend, repos, root, config, color);
         return Some(ExitCode::from(1));
     }

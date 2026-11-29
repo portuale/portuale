@@ -153,3 +153,6 @@ The resolver's result and how a run aborts.
 
 ## field ignored_user_patch_binaries
 - Binaries the `--binpkg-respect-user-patches` filter dropped for cps that merge (ebuild or binary): the success-path ignored-binaries block (#509). Empty unless a binary pool was consulted. Portage: `depgraph.py`, `_show_ignored_binaries_user_patches`.
+
+## field blocked_orphan_hints (#844)
+- One message per installed package a `--depclean` keeps that an unresolved blocker would leave unmet (names the consumer and `emerge --unmerge`). Filled by `settle_removal_orphans` in both solvers; printed by `failure_gates` on stderr. Empty for every plan without an unsolvable block.

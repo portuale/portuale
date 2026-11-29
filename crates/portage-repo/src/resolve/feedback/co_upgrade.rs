@@ -398,7 +398,10 @@ fn seed_consumer(request: &mut ResolveRequest, consumer_cp: &(String, String)) {
 }
 
 /// The recorded runtime dependency texts of an installed package and its USE.
-fn recorded_runtime(root: &Path, pkg: &InstalledPackage) -> (Vec<String>, HashSet<String>) {
+pub(crate) fn recorded_runtime(
+    root: &Path,
+    pkg: &InstalledPackage,
+) -> (Vec<String>, HashSet<String>) {
     let texts = ["RDEPEND", "PDEPEND", "IDEPEND"]
         .iter()
         .map(|key| read_vdb_string(root, &pkg.category, &pkg.package, &pkg.version, key))

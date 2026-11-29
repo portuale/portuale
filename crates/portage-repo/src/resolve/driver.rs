@@ -5,6 +5,19 @@ use crate::*;
 use portage_profile::Config;
 
 pub(crate) fn backtracking_resolve(req: &ResolveRequest) -> Result<GraphResult, Error> {
+    let result = resolve_once(req)?;
+    // A blocker that a kept installed package forbids: its owner's next older
+    // version may not block, and then the plan needs no refusal.
+    if let Some(older) = older_owner_request(req, &result)
+        && let Ok(plan) = backtracking_resolve(&older)
+        && older_owner_plan_ok(&plan, &result)
+    {
+        return Ok(plan);
+    }
+    Ok(result)
+}
+
+fn resolve_once(req: &ResolveRequest) -> Result<GraphResult, Error> {
     // A resolve never writes the VDB: validate VDB memos once, not per read.
     let _vdb_frozen = portage_vdb::freeze();
     let ctx = ResolveCtx::new(req)?;
@@ -24,12 +37,48 @@ pub(crate) fn backtracking_resolve(req: &ResolveRequest) -> Result<GraphResult, 
         if shallow_update(req) {
             drop_menu_rows(ctx.root, &mut held.skipped_updates);
         }
-        return Ok(held);
+        return settle_removal_orphans(&ctx_held, held);
     }
     let mut result = result;
     if shallow_update(req) {
         drop_menu_rows(ctx.root, &mut result.skipped_updates);
     }
+    settle_removal_orphans(&ctx, result)
+}
+
+/// The end of a plan must be consistent: an installed package that a blocker
+/// removal leaves without a runtime dependency is either one a `--depclean`
+/// would remove anyway (the plan unmerges it too, before the package it needed)
+/// or one it keeps (the plan is refused).
+fn settle_removal_orphans(
+    ctx: &ResolveCtx<'_>,
+    mut result: GraphResult,
+) -> Result<GraphResult, Error> {
+    let mut seeds = ctx.config.complete_seed_atoms.clone();
+    seeds.extend(ctx.config.blocker_retry_seed_atoms.iter().cloned());
+    seeds.sort();
+    seeds.dedup();
+    // Without a world nobody is protected, as in `co_upgrade_request`.
+    if seeds.is_empty() {
+        return Ok(result);
+    }
+    let orphans = removal_orphans(RemovalOrphansArgs {
+        root: ctx.root,
+        config: ctx.config,
+        seeds: &seeds,
+        entries: &result.entries,
+    });
+    if let Some(message) = orphans_refusal(&result.entries, &orphans) {
+        return Err(Error::Detail(message));
+    }
+    insert_orphan_removals(ctx.root, &mut result.entries, &orphans.removable);
+    result.blocked_orphan_hints = blocked_orphan_hints(
+        ctx.root,
+        ctx.config,
+        &seeds,
+        &result.entries,
+        &result.orphan_blockers,
+    );
     Ok(result)
 }
 

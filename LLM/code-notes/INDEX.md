@@ -131,6 +131,7 @@
 - [crates/portage-repo/src/resolve/feedback/mod.rs](portage-repo/resolve/feedback/mod.md) — Feedback hub: one pass's problems packaged into the next pass's backtrack input.
 - [crates/portage-repo/src/resolve/feedback/no_leaf_restart.rs](portage-repo/resolve/feedback/no_leaf_restart.md) — General no-leaf restart arm for multi-node hard cycles the merge-order walk strands on.
 - [crates/portage-repo/src/resolve/feedback/rebuild_if_restart.rs](portage-repo/resolve/feedback/rebuild_if_restart.md) — The `--rebuild-if-*` restart: an installed parent's build-time dep merged this run.
+- [crates/portage-repo/src/resolve/feedback/removal_orphans.rs](portage-repo/resolve/feedback/removal_orphans.md) — Installed packages that a plan's blocker removals leave unmet (backlog #844).
 - [crates/portage-repo/src/resolve/feedback/reverse_dep_pins.rs](portage-repo/resolve/feedback/reverse_dep_pins.md) — Reverse-dependency pins: an upgrade breaking an installed consumer's recorded dep is pinned or dropped.
 - [crates/portage-repo/src/resolve/feedback/slot_conflict_abi.rs](portage-repo/resolve/feedback/slot_conflict_abi.md) — ABI backtrack arm: rebuild a built parent whose soname/`:=` conflict atom the update probe resolves.
 - [crates/portage-repo/src/resolve/feedback/slot_conflict_backtrack.rs](portage-repo/resolve/feedback/slot_conflict_backtrack.md) — Mask-feedback arm for the first conflicting slot's ranked choices.
@@ -268,6 +269,7 @@
 - [crates/portage-repo/src/tests/tests_p652b.rs](portage-repo/tests/tests_p652b.md) — #652 leg A (N-form consumer path) + leg B (H-form upgrade hold): RED pins.
 - [crates/portage-repo/src/tests/tests_p656.rs](portage-repo/tests/tests_p656.md) — Context moved out of the code comments.
 - [crates/portage-repo/src/tests/tests_p698.rs](portage-repo/tests/tests_p698.md) — Context moved out of the code comments.
+- [crates/portage-repo/src/tests/tests_p844.rs](portage-repo/tests/tests_p844.md) — Unit tests for the end-state rule of blocker removals (backlog #844).
 - [crates/portage-repo/src/tests/tests_unwalked_consumer.rs](portage-repo/tests/tests_unwalked_consumer.md) — Complete mode and the installed consumers the walk never recursed into (#603).
 - [crates/portage-repo/src/tests/unsat_probe.rs](portage-repo/tests/unsat_probe.md) — Dead-end pass seeding a replacement parent for an unsatisfiable built `:=` dep.
 - [crates/portage-repo/src/tests/updates.rs](portage-repo/tests/updates.md) — Update-command parsing and dep-string rewrite tests.
