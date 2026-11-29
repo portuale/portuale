@@ -17,3 +17,6 @@
 ## fn Env::new (sig.rs)
 - Runs `gpg --batch --auto-check-trustdb --status-fd 1 --verify` and reads the status lines; all signatures must be `GOODSIG` with `TRUST_FULLY` or `TRUST_ULTIMATE`. `GNUPG` names another program. With `-K` the keys go into a temporary `GNUPGHOME` (mode 0700, agent killed and directory removed on drop).
 - Not done: key refresh, WKD, the `-C`/`-c` writing options.
+
+## fn decompress (verify.rs)
+- `.gz` Manifests are decoded in process by `crate::gzip::decode` (flate2); `.bz2`, `.xz` and `.lzma` still go through the system tool.

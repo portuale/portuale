@@ -2087,6 +2087,7 @@ name = "sestante"
 version = "300.83.0"
 dependencies = [
  "chrono",
+ "flate2",
  "md-5",
  "portage-binpkg",
  "portage-dep",

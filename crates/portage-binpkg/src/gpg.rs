@@ -250,3 +250,11 @@ pub(crate) fn verify_clearsigned_manifest(
     run_gpg_verify(&argv, signed_manifest)
         .map_err(|e| format!("{}: Manifest {e}", gpkg_path.display()))
 }
+
+/// Verifies clear-signed text with the configured keyring and returns the
+/// signed cleartext. The error starts with `spawning` when gpg could not
+/// be run at all.
+pub fn verify_clearsigned_text(signed: &[u8], gpg: &GpgVerify) -> Result<Vec<u8>, String> {
+    let argv = gpg_verify_argv(&gpg.base_command, &gpg.gpg_home, "--output - -");
+    run_gpg_verify(&argv, signed)
+}

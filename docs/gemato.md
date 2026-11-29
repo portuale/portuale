@@ -218,5 +218,5 @@ signature work stops with "install gpg".
 | Piece | Where |
 |---|---|
 | Digests of Manifest entries, GPG clear-sign check for binpkgs | `crates/portage-binpkg` (`digest.rs`, `gpg.rs`) |
-| `qmanifest` (read side: tree check, no signatures yet) | `crates/sestante/src/applets/qmanifest.rs` |
+| `qmanifest` (read side: tree check and signature of the top Manifest) | `crates/sestante/src/applets/qmanifest.rs` |
 | Specification | [`glep/glep-0074.rst`](glep/glep-0074.rst) |

@@ -54,10 +54,8 @@ struct Run {
     manifests: usize,
     files: usize,
     findings: Vec<Finding>,
-    /// A `.gz` Manifest was met and not read.
-    unsupported: bool,
-    /// A Manifest carried a PGP signature that was not checked.
-    signed: bool,
+    /// The first PGP-signed Manifest met, as it was read.
+    signed: Option<(String, Vec<u8>)>,
 }
 
 /// One parsed Manifest line.
@@ -103,20 +101,55 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             return crate::EXIT_ERROR;
         }
         report(&run, &label, json_out, quiet, out);
-        if run.signed {
-            let _ = writeln!(
-                err,
-                "qmanifest: {label}: signature check not implemented yet; digests only"
-            );
+        let mut rc = u8::from(!run.findings.is_empty());
+        if let Some((name, signed)) = &run.signed {
+            match check_signature(signed) {
+                Ok(()) => {}
+                Err(SigError::Bad(m)) => {
+                    let _ = writeln!(err, "qmanifest: {label}: {name}: bad signature: {m}");
+                    rc = rc.max(1);
+                }
+                Err(SigError::Unavailable(m)) => {
+                    let _ = writeln!(
+                        err,
+                        "qmanifest: {label}: {name}: signature not checked: {m}"
+                    );
+                    rc = crate::EXIT_ERROR;
+                }
+            }
         }
-        let rc = if run.unsupported {
-            crate::EXIT_ERROR
-        } else {
-            u8::from(!run.findings.is_empty())
-        };
         worst = worst.max(rc);
     }
     worst
+}
+
+/// Why a signature did not check out.
+enum SigError {
+    /// gpg ran and refused the signature.
+    Bad(String),
+    /// The check could not be made: no gpg or no keyring.
+    Unavailable(String),
+}
+
+/// Verifies a clear-signed Manifest with the binpkg keyring settings
+/// (`BINPKG_GPG_VERIFY_*`, default `/etc/portage/gnupg`).
+fn check_signature(signed: &[u8]) -> Result<(), SigError> {
+    let gpg = portage_binpkg::GpgVerify::from_env();
+    if !Path::new(&gpg.gpg_home).is_dir() {
+        return Err(SigError::Unavailable(format!(
+            "no keyring at {}",
+            gpg.gpg_home
+        )));
+    }
+    portage_binpkg::verify_clearsigned_text(signed, &gpg)
+        .map(|_| ())
+        .map_err(|e| {
+            if e.starts_with("spawning") {
+                SigError::Unavailable(e)
+            } else {
+                SigError::Bad(e.lines().next().unwrap_or("").to_string())
+            }
+        })
 }
 
 fn fail(err: &mut dyn Write, msg: &str) -> u8 {
@@ -210,17 +243,17 @@ fn join(dir_rel: &str, name: &str) -> String {
 fn check_manifest(base: &Path, dir_rel: &str, name: &str, distdir: Option<&Path>, run: &mut Run) {
     let label = join(dir_rel, name);
     let dir = base.join(dir_rel);
-    if name.ends_with(".gz") {
-        run.unsupported = true;
-        run.findings.push(Finding {
-            manifest: label,
-            path: None,
-            message: "compressed Manifest: not implemented yet".into(),
+    let read = fs::read(dir.join(name))
+        .map_err(|e| e.to_string())
+        .and_then(|b| {
+            if name.ends_with(".gz") {
+                crate::gzip::decode(&b).map_err(|e| format!("bad gzip data: {e}"))
+            } else {
+                Ok(b)
+            }
         });
-        return;
-    }
-    let text = match fs::read(dir.join(name)) {
-        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+    let text = match read {
+        Ok(b) => b,
         Err(e) => {
             run.findings.push(Finding {
                 manifest: label,
@@ -231,8 +264,10 @@ fn check_manifest(base: &Path, dir_rel: &str, name: &str, distdir: Option<&Path>
         }
     };
     run.manifests += 1;
-    let (entries, bad, signed) = parse(&text);
-    run.signed |= signed;
+    let (entries, bad, signed) = parse(&String::from_utf8_lossy(&text));
+    if signed && run.signed.is_none() {
+        run.signed = Some((label.clone(), text));
+    }
     for line in bad {
         run.findings.push(Finding {
             manifest: label.clone(),

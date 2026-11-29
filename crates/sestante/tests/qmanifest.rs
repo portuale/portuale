@@ -143,7 +143,7 @@ fn thin_tree_without_top_manifest_checks_each_package() {
 }
 
 #[test]
-fn signed_manifest_digests_are_checked_and_signature_noted() {
+fn signed_manifest_with_a_fake_signature_is_not_a_pass() {
     let root = support::scratch("qm-signed");
     let repo = support::repo(&root, "gentoo");
     put(&repo, "f", "data");
@@ -153,12 +153,13 @@ fn signed_manifest_digests_are_checked_and_signature_noted() {
     );
     put(&repo, "Manifest", &m);
     let (rc, out, err) = support::on(&root, &["qmanifest", "-q"]);
-    assert_eq!(rc, 0, "{out}");
-    assert!(err.contains("signature check not implemented yet"), "{err}");
+    // Either the keyring is missing (2) or gpg refuses the junk signature (1).
+    assert_ne!(rc, 0, "{out}");
+    assert!(err.contains("signature"), "{err}");
 }
 
 #[test]
-fn writing_options_and_gz_are_refused() {
+fn writing_options_are_refused() {
     let root = support::scratch("qm-refuse");
     thick(&root);
     for o in ["-g", "--generate", "-s"] {
@@ -171,15 +172,6 @@ fn writing_options_and_gz_are_refused() {
         assert_eq!(rc, 2);
         assert!(err.contains("writes files: not implemented yet"), "{err}");
     }
-    let gz = support::scratch("qm-gz");
-    let repo = support::repo(&gz, "gentoo");
-    put(&repo, "Manifest.gz", "x");
-    let (rc, out, _) = support::on(&gz, &["qmanifest"]);
-    assert_eq!(rc, 2, "{out}");
-    assert!(
-        out.contains("compressed Manifest: not implemented yet"),
-        "{out}"
-    );
 }
 
 #[test]
@@ -206,4 +198,88 @@ fn json_and_directory_argument() {
         out.starts_with(&format!("verifying {}...", repo.display())),
         "{out}"
     );
+}
+
+#[test]
+fn gzip_top_manifest_is_read() {
+    use std::io::Write;
+    let root = support::scratch("qm-gzip");
+    let repo = thick(&root);
+    let plain = fs::read(repo.join("app/foo/Manifest")).unwrap();
+    fs::remove_file(repo.join("app/foo/Manifest")).unwrap();
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    enc.write_all(&plain).unwrap();
+    let pkg = repo.join("app/foo");
+    fs::write(pkg.join("Manifest.gz"), enc.finish().unwrap()).unwrap();
+    let (rc, out, err) = support::on(&root, &["qmanifest", "-d", pkg.to_str().unwrap()]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.contains("checked 1 Manifests, 3 files"), "{out}");
+    // A Manifest.gz that is not gzip is an error finding, not a pass.
+    fs::write(pkg.join("Manifest.gz"), "plain").unwrap();
+    let (rc, out, _) = support::on(&root, &["qmanifest", "-d", pkg.to_str().unwrap()]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(out.contains("bad gzip data"), "{out}");
+}
+
+#[test]
+fn signed_manifest_is_verified() {
+    use std::process::Command;
+    if Command::new("gpg").arg("--version").output().is_err() {
+        return;
+    }
+    let root = support::scratch("qm-verified");
+    let repo = thick(&root);
+    let home = support::scratch("qm-verified-home");
+    fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let g = |args: &[&str]| {
+        Command::new("gpg")
+            .env("GNUPGHOME", &home)
+            .args([
+                "--batch",
+                "--yes",
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase",
+                "",
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    if !g(&[
+        "--quick-generate-key",
+        "qm@example.org",
+        "ed25519",
+        "sign",
+        "1d",
+    ])
+    .status
+    .success()
+    {
+        return;
+    }
+    // Verification runs with --no-auto-check-trustdb, so build the trust database now.
+    g(&["--check-trustdb"]);
+    let m = repo.join("app/foo/Manifest");
+    let signed = g(&["--clearsign", "--output", "-", m.to_str().unwrap()]);
+    assert!(signed.status.success());
+    fs::write(&m, &signed.stdout).unwrap();
+    // The check reads the keyring from the binpkg settings; only this test sets them.
+    unsafe { std::env::set_var("BINPKG_GPG_VERIFY_GPG_HOME", &home) };
+    let (rc, out, err) = support::on(&root, &["qmanifest", repo.to_str().unwrap()]);
+    assert_eq!(rc, 0, "{out}{err}");
+    // A line the digests do not care about still breaks the signature.
+    let bad = String::from_utf8(signed.stdout.clone())
+        .unwrap()
+        .replace("\nEBUILD ", "\nTIMESTAMP 2020-01-01T00:00:00Z\nEBUILD ");
+    fs::write(&m, bad).unwrap();
+    let (rc, _, err) = support::on(&root, &["qmanifest", repo.to_str().unwrap()]);
+    assert_eq!(rc, 1, "{err}");
+    assert!(err.contains("bad signature"), "{err}");
+    // No keyring at all is reported and exits 2, never passes.
+    unsafe { std::env::set_var("BINPKG_GPG_VERIFY_GPG_HOME", root.join("none")) };
+    fs::write(&m, &signed.stdout).unwrap();
+    let (rc, _, err) = support::on(&root, &["qmanifest", repo.to_str().unwrap()]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("signature not checked"), "{err}");
 }

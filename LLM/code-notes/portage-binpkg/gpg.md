@@ -34,3 +34,6 @@ GPG binpkg signature policy and verification via the system `gpg`.
 
 ## fn verify_clearsigned_manifest
 - Ports Portage's `_verify_binpkg` Manifest branch (`gpkg.py:1714-1731`).
+
+## fn verify_clearsigned_text
+- Public entry for callers outside the crate (sestante's `qmanifest`): the same `run_gpg_verify` as the binpkg Manifest check, without the gpkg path in the error. An error starting with `spawning` means gpg could not be run; any other error is gpg's verdict.

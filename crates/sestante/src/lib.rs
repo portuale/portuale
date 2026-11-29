@@ -7,6 +7,7 @@
 mod applets;
 pub mod common;
 pub mod ctx;
+mod gzip;
 mod host;
 mod json;
 pub mod tree;
