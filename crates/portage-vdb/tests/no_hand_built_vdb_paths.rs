@@ -146,6 +146,16 @@ fn get_allowlist() -> Vec<(&'static str, &'static str)> {
             "format!(\"{}/var/db/pkg\", ctx.root",
             "remote client default VDB path config",
         ),
+        // emaint repairs the plain world and config-memory files themselves, so it
+        // names them directly (it must work even when the database cannot open).
+        (
+            "const WORLD: &str = \"var/lib/portage/world\"",
+            "emaint repairs the plain files directly",
+        ),
+        (
+            "const CONFIG_MEMORY: &str = \"var/lib/portage/config\"",
+            "emaint repairs the plain files directly",
+        ),
         // Functions that take VDB paths as arguments (not hand-constructing them)
         (
             "delete_vdb_dir(root",

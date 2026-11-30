@@ -1,0 +1,298 @@
+//! The config-protect engine shared by `etc-update` and `dispatch-conf`:
+//! finds the `._cfgNNNN_<name>` files a merge left beside protected files,
+//! groups them by target, and replaces or removes them safely.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
+
+use crate::common::Common;
+
+/// Directories scanned when neither the command line nor `CONFIG_PROTECT` names any.
+const DEFAULT_PROTECT: &str = "/etc";
+
+/// One protected file with the updates waiting for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Pending {
+    /// The file the updates are for (it may not exist yet).
+    pub target: PathBuf,
+    /// The updates, oldest first: `(number, path of the ._cfg file)`.
+    pub versions: Vec<(u32, PathBuf)>,
+    /// The target is under `CONFIG_PROTECT_MASK`.
+    pub masked: bool,
+}
+
+/// What was found and what was left alone.
+#[derive(Debug, Default)]
+pub(super) struct Scan {
+    pub pending: Vec<Pending>,
+    /// Updates that are not handled, with the reason.
+    pub skipped: Vec<(PathBuf, &'static str)>,
+}
+
+/// The directories to scan, as paths below the root: `paths` if any, else
+/// `$CONFIG_PROTECT`, else `/etc`.
+pub(super) fn protect_dirs(paths: &[String]) -> Vec<String> {
+    if !paths.is_empty() {
+        return paths.to_vec();
+    }
+    let env = std::env::var("CONFIG_PROTECT").unwrap_or_default();
+    let dirs: Vec<String> = env.split_whitespace().map(str::to_string).collect();
+    if dirs.is_empty() {
+        vec![DEFAULT_PROTECT.to_string()]
+    } else {
+        dirs
+    }
+}
+
+/// The mask directories: `extra` and `$CONFIG_PROTECT_MASK`.
+pub(super) fn mask_dirs(extra: &[String]) -> Vec<String> {
+    let env = std::env::var("CONFIG_PROTECT_MASK").unwrap_or_default();
+    extra
+        .iter()
+        .cloned()
+        .chain(env.split_whitespace().map(str::to_string))
+        .collect()
+}
+
+/// Splits `._cfgNNNN_name` into the number and the name.
+fn parse_cfg_name(name: &str) -> Option<(u32, &str)> {
+    let rest = name.strip_prefix("._cfg")?;
+    let (num, target) = rest.split_once('_')?;
+    if num.len() != 4 || !num.bytes().all(|b| b.is_ascii_digit()) || target.is_empty() {
+        return None;
+    }
+    Some((num.parse().ok()?, target))
+}
+
+/// Finds the pending updates below `dirs` (paths below the root) and tells
+/// which are masked by `masks`. A symlinked directory is never entered, and
+/// a scan directory that leaves the root is ignored.
+///
+/// # Errors
+/// The root cannot be resolved.
+pub(super) fn scan(common: &Common, dirs: &[String], masks: &[String]) -> Result<Scan, String> {
+    let root =
+        fs::canonicalize(&common.root).map_err(|e| format!("{}: {e}", common.root.display()))?;
+    let masks: Vec<PathBuf> = masks.iter().map(|m| below(&root, m)).collect();
+    let mut found: BTreeMap<PathBuf, Pending> = BTreeMap::new();
+    let mut skipped = Vec::new();
+    for d in dirs {
+        let top = below(&root, d);
+        let Ok(real) = fs::canonicalize(&top) else {
+            continue;
+        };
+        if !real.starts_with(&root) || !real.is_dir() {
+            continue;
+        }
+        walk(&real, &masks, &mut found, &mut skipped);
+    }
+    skipped.sort();
+    skipped.dedup();
+    let mut pending: Vec<Pending> = found.into_values().collect();
+    for p in &mut pending {
+        p.versions.sort();
+        p.versions.dedup();
+    }
+    Ok(Scan { pending, skipped })
+}
+
+/// `path` (absolute or not) placed below `root`, without any `..` escape.
+fn below(root: &Path, path: &str) -> PathBuf {
+    let mut out = root.to_path_buf();
+    for c in Path::new(path).components() {
+        match c {
+            Component::Normal(n) => out.push(n),
+            Component::ParentDir if out != root => {
+                out.pop();
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn walk(
+    dir: &Path,
+    masks: &[PathBuf],
+    found: &mut BTreeMap<PathBuf, Pending>,
+    skipped: &mut Vec<(PathBuf, &'static str)>,
+) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for e in entries {
+        let path = e.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            walk(&path, masks, found, skipped);
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some((num, target_name)) = parse_cfg_name(&name) else {
+            continue;
+        };
+        if !meta.is_file() {
+            skipped.push((path, "update is not a regular file"));
+            continue;
+        }
+        let target = dir.join(target_name);
+        match fs::symlink_metadata(&target) {
+            Ok(t) if t.file_type().is_symlink() => {
+                skipped.push((path, "target is a symbolic link"));
+                continue;
+            }
+            Ok(t) if !t.is_file() => {
+                skipped.push((path, "target is not a regular file"));
+                continue;
+            }
+            _ => {}
+        }
+        let masked = masks.iter().any(|m| dir.starts_with(m));
+        found
+            .entry(target.clone())
+            .or_insert_with(|| Pending {
+                target,
+                versions: Vec::new(),
+                masked,
+            })
+            .versions
+            .push((num, path));
+    }
+}
+
+/// True when `new` and `old` differ only in blank lines, comment lines and
+/// the amount of white space.
+pub(super) fn trivially_same(new: &[u8], old: &[u8]) -> bool {
+    if new == old {
+        return true;
+    }
+    let (Ok(new), Ok(old)) = (std::str::from_utf8(new), std::str::from_utf8(old)) else {
+        return false;
+    };
+    significant(new) == significant(old)
+}
+
+/// The lines that matter: white space collapsed, blank and comment lines dropped.
+fn significant(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect()
+}
+
+/// Writes `bytes` to `dest` through a temporary file in the same directory
+/// and one rename. The new file takes `mode` and, if given, `owner`
+/// (uid, gid); a failed ownership change is ignored (not root).
+///
+/// # Errors
+/// Any I/O error; the temporary file is removed first.
+pub(super) fn write_atomic(
+    dest: &Path,
+    bytes: &[u8],
+    mode: u32,
+    owner: Option<(u32, u32)>,
+) -> Result<(), String> {
+    let mut name = dest.file_name().unwrap_or_default().to_os_string();
+    name.push(".sestante-tmp");
+    let tmp = dest.with_file_name(name);
+    let _ = fs::remove_file(&tmp);
+    let done = (|| -> std::io::Result<()> {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        if let Some((u, g)) = owner {
+            let _ = std::os::unix::fs::chown(&tmp, Some(u), Some(g));
+        }
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(mode & 0o7777))?;
+        fs::rename(&tmp, dest)
+    })();
+    done.map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("{}: {e}", dest.display())
+    })
+}
+
+/// Makes `new_cfg` the content of `target`: the target's mode and owner are
+/// kept (the update's when the target is new), then the update is removed.
+///
+/// # Errors
+/// The target turned into something else than a regular file or a missing
+/// one, or an I/O error.
+pub(super) fn install(new_cfg: &Path, target: &Path) -> Result<(), String> {
+    let bytes = fs::read(new_cfg).map_err(|e| format!("{}: {e}", new_cfg.display()))?;
+    let (mode, owner) = match fs::symlink_metadata(target) {
+        Ok(m) if m.is_file() => (m.mode(), Some((m.uid(), m.gid()))),
+        Ok(_) => return Err(format!("{}: not a regular file", target.display())),
+        Err(_) => {
+            let m = fs::metadata(new_cfg).map_err(|e| format!("{}: {e}", new_cfg.display()))?;
+            (m.mode(), Some((m.uid(), m.gid())))
+        }
+    };
+    write_atomic(target, &bytes, mode, owner)?;
+    discard(new_cfg)
+}
+
+/// Removes one update file; only a `._cfgNNNN_` name is ever removed.
+///
+/// # Errors
+/// The name is not an update name, or the unlink failed.
+pub(super) fn discard(cfg: &Path) -> Result<(), String> {
+    let ok = cfg
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| parse_cfg_name(n).is_some());
+    if !ok {
+        return Err(format!("{}: not an update file", cfg.display()));
+    }
+    fs::remove_file(cfg).map_err(|e| format!("{}: {e}", cfg.display()))
+}
+
+/// `path` as shown to the user: below the root, with a leading slash.
+pub(super) fn shown(common: &Common, path: &Path) -> String {
+    let root = fs::canonicalize(&common.root).unwrap_or_else(|_| common.root.clone());
+    match path.strip_prefix(&root) {
+        Ok(r) => format!("/{}", r.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_parsed_strictly() {
+        assert_eq!(parse_cfg_name("._cfg0003_fstab"), Some((3, "fstab")));
+        assert_eq!(parse_cfg_name("._cfg0003_a_b"), Some((3, "a_b")));
+        assert_eq!(parse_cfg_name("._cfg003_fstab"), None);
+        assert_eq!(parse_cfg_name("._cfgabcd_fstab"), None);
+        assert_eq!(parse_cfg_name("._cfg0003_"), None);
+        assert_eq!(parse_cfg_name("fstab"), None);
+    }
+
+    #[test]
+    fn trivial_means_only_comments_and_space() {
+        assert!(trivially_same(b"a  b\n# x\n\nc\n", b"a b\nc\n# y\n"));
+        assert!(!trivially_same(b"a b\n", b"a c\n"));
+        assert!(!trivially_same(b"\xff", b"\xfe"));
+    }
+
+    #[test]
+    fn below_drops_escapes() {
+        assert_eq!(
+            below(Path::new("/r"), "/etc/../../x"),
+            PathBuf::from("/r/x")
+        );
+    }
+}

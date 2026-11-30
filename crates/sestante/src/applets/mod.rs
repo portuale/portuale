@@ -16,7 +16,9 @@ mod elog;
 mod elogv;
 mod emaint;
 pub(crate) mod emergelog;
+mod emirrordist;
 mod enalyze;
+mod env_update;
 mod epkginfo;
 mod equery;
 mod eread;
@@ -27,6 +29,7 @@ mod format;
 mod gemato;
 mod genlop;
 mod imlate;
+mod mirrorselect;
 pub(crate) mod pkgmatch;
 mod qatom;
 mod qcheck;
@@ -104,8 +107,20 @@ static APPLETS: &[Applet] = &[
         run: revdep_rebuild::run,
     },
     Applet {
+        name: "env-update",
+        run: env_update::run,
+    },
+    Applet {
+        name: "mirrorselect",
+        run: mirrorselect::run,
+    },
+    Applet {
         name: "emaint",
         run: emaint::run,
+    },
+    Applet {
+        name: "emirrordist",
+        run: emirrordist::run,
     },
     Applet {
         name: "gemato",

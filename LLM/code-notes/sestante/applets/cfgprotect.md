@@ -1,0 +1,18 @@
+# crates/sestante/src/applets/cfgprotect.rs
+The config-protect engine shared by `etc-update` and `dispatch-conf` (plan 09.861 slice A). Behaviour read from the original `etc-update` script and Portage's `dispatch-conf`; no code copied.
+
+## fn protect_dirs / mask_dirs
+Scan directories: command-line paths, else `$CONFIG_PROTECT`, else `/etc`; all taken below `--root`. Masks: `--protect-mask=DIR` (repeatable; exists so tests need no process environment) plus `$CONFIG_PROTECT_MASK`. make.conf is not read. A protect entry that is a file (not a directory) scans nothing.
+
+## fn scan
+Finds `._cfgNNNN_<name>` (exactly four digits, non-empty name) below each directory. Walk: `symlink_metadata`, a symlinked directory is never entered; a scan directory whose canonical path leaves the canonical root, or that is not a directory, is ignored. An update that is not a regular file, or whose target is a symlink or a non-regular file, is skipped and reported on stderr (never touched). Updates are grouped by target and sorted by number. `masked` is true when the target's directory is below a mask directory.
+
+## fn trivially_same
+New and old are equal after collapsing white space and dropping blank and `#` comment lines (same idea as the original's `diff -Bbua` filter and Portage's whitespace/comment rule). Non-UTF-8 content is trivial only when byte-identical.
+
+## fn write_atomic / install / discard
+Step 8 review, every write site of the engine:
+1. `write_atomic`: `<dest>.sestante-tmp` created with `create_new` (O_EXCL, so a pre-planted symlink fails), mode 0600, content, `sync_all`, best-effort `chown`, `set_permissions`, one `rename` over `dest`; the temp is removed on any failure. Used for the target (in the target's own directory) and for archive files.
+2. `install`: reads the update, keeps the target's mode and owner (the update's when the target is new), refuses a target that became a non-regular file, writes with `write_atomic`, then `discard`s the update. Rename replaces a symlink rather than following it, but a target symlink is already skipped by `scan`.
+3. `discard`: `remove_file` of a path whose file name parses as `._cfgNNNN_name`; any other name is an error. Unlink never follows.
+Nothing else writes. No ebuild_merge/emerge_build/unmerge code is touched, so no glibc+bash gate. Not covered: a race between the scan and the write (a target swapped for a symlink in between): the rename still replaces the link, not what it points to, so nothing outside the directory is written; the VDB is not locked or read.

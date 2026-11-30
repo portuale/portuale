@@ -695,3 +695,7 @@ Manifest tree (nested Manifests verified before they are read, stray and missing
 ### sestante writers for Manifests, binary packages and the integrity list (2026-11-29)
 
 `sestante gemato create DIR` plans a whole Manifest tree in memory, writes it only if the plan succeeded (temp file plus rename, children before the top Manifest), and `sestante gemato verify -k DIR` then accepts it. Try: `sestante gemato create -p ebuild /tmp/t && sestante gemato verify -k /tmp/t; echo $?` gives 0. `qmanifest -g`, `qxpak -c`, `qtbz2 -j`, `qpkg -c`/`-E` and `qtegrity -a` write only the files they name. `quickpkg`, `qmerge` and `gemato gpg-wrap` stay refused.
+
+### sestante configuration, cleaning and mirror tools (2026-11-30)
+
+`etc-update`, `dispatch-conf`, `env-update`, `eclean`, `eclean-dist`, `eclean-pkg`, `eread`, `elogv`, `revdep-rebuild` (report only), `mirrorselect` and `emirrordist` are applets. Each writing one lists by default and writes zero bytes, or needs an explicit flag, and refuses a path that leaves `--root` through a symlink. Try: `sestante --root=/tmp/r env-update --check; echo $?` prints `would write <path>` and exits 1 when `etc/profile.env` is stale, and a second run after `sestante --root=/tmp/r env-update -n` exits 0 with no output. `eselect` and `ebuild` are not sestante material (owner decision); `catalyst` and `crossdev` are not done.

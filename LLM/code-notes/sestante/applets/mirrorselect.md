@@ -1,0 +1,16 @@
+# crates/sestante/src/applets/mirrorselect.rs
+`mirrorselect`: ranks distfile mirrors and prints `GENTOO_MIRRORS="url url"`. Owner decision 2026-11-30: in scope, low priority; only the legacy `/etc/make.*` files are out of scope, `/etc/portage/make.conf` is not; writes only with an explicit flag. The GPL original (mirrorselect 2.7.0) was read for behaviour only, nothing is copied.
+
+## fn run
+- The mirror list is a local file given with `-m` (our addition): a `mirrors3a.xml`-style file or a plain list of URLs. Without `-m` it is a usage error (exit 2): sestante downloads nothing but the probes. `-i` (interactive) and `-r` (rsync) are refused with exit 2: nothing here prompts and syncing is out of scope.
+- Options: `-s N` (default 1), `-b BYTES` block size for `-D` (default 32 KiB), `-t SECONDS` (default 1, fractions allowed), `-D` deep, `-H` http/https only, `-F` ftp only (both: either), `-c` country and `-R` region (case-insensitive; country matches `countryname` first, else `country`), `-o` (print, the default), `-w` write, `-q`. Exit 0 a mirror was chosen, 1 none answered (nothing printed or written), 2 usage or I/O.
+- Ranking: TCP connect time to host:port in parallel threads (64 at a time). `-D` fetches the first block over plain HTTP by hand (`GET` of the URL's path with a `Range` header, HTTP/1.0, status 200 or 206 and at least one body byte) and ranks by the total time. `https` and `ftp` mirrors are only connect-timed even with `-D` (no TLS dependency). Mirrors that fail are dropped. Sort is by milliseconds then URL, so equal timings give a stable order. The URL path is fetched as given: a directory URL gives whatever the server returns for it, so `-D` is a speed test of the server, not of a file.
+- `--json`: one object per chosen mirror, `url` and `ms`; the assignment line is not printed in that mode, but `-w` still writes it. Stderr gets one summary line unless `-q`.
+
+## fn write_make_conf
+Step-8 review of the write sites (AGENTS.md rule 8):
+- Site 1, `replace_file` of `<root>/etc/portage/make.conf` (temp file `make.conf.mirrorselect-tmp` created with `create_new`, so a planted file or link is never followed; permissions copied from the old file; one rename; the temp file is removed on failure). Only reached with `-w`; print mode never writes (tested).
+- Site 2, `create_dir_all` of `<root>/etc/portage` when absent, only with `-w`.
+- `make.conf` as a directory is refused. A symlink is resolved with `canonicalize` and refused when the target is outside the canonical root; one inside the root is written at its target (the link stays a link). `replace_assignment` replaces the last `GENTOO_MIRRORS=` assignment (optional `export `, a quoted value may span lines), keeps every other line and comment, and appends the line when absent. Earlier assignments are left alone.
+- Not in the merge path, no VDB lock, no glibc+bash gate. Not covered: a concurrent editor of `make.conf` between read and rename loses one of the two edits; a `make.conf` that sets the value through `source` or a dynamic expression is not seen, the line is appended and Portage's last-wins rule decides.
+- Out of scope: `/etc/make.conf` and `/etc/make.globals` (legacy, owner decision).
