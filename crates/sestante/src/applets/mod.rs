@@ -2,19 +2,26 @@
 
 mod args;
 pub(crate) mod atom_split;
+mod cfgprotect;
 mod deps;
+mod dispatch_conf;
+mod eclean;
 mod eix;
 mod eix_update;
 pub(crate) mod eixdb;
 mod eixprofile;
 mod eixsource;
 mod eixview;
+mod elog;
+mod elogv;
 mod emaint;
 pub(crate) mod emergelog;
 mod enalyze;
 mod epkginfo;
 mod equery;
+mod eread;
 mod eshowkw;
+mod etc_update;
 mod euse;
 mod format;
 mod gemato;
@@ -38,6 +45,7 @@ mod qtegrity;
 mod quse;
 mod qwhich;
 mod qxpak;
+mod revdep_rebuild;
 pub(crate) mod treekw;
 mod useflags;
 
@@ -63,6 +71,38 @@ impl Applet {
 }
 
 static APPLETS: &[Applet] = &[
+    Applet {
+        name: "etc-update",
+        run: etc_update::run,
+    },
+    Applet {
+        name: "dispatch-conf",
+        run: dispatch_conf::run,
+    },
+    Applet {
+        name: "eclean",
+        run: eclean::run,
+    },
+    Applet {
+        name: "eclean-dist",
+        run: eclean::run_dist,
+    },
+    Applet {
+        name: "eclean-pkg",
+        run: eclean::run_pkg,
+    },
+    Applet {
+        name: "eread",
+        run: eread::run,
+    },
+    Applet {
+        name: "elogv",
+        run: elogv::run,
+    },
+    Applet {
+        name: "revdep-rebuild",
+        run: revdep_rebuild::run,
+    },
     Applet {
         name: "emaint",
         run: emaint::run,
