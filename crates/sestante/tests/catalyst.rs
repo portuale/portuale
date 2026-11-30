@@ -355,7 +355,7 @@ fn missing_seed_snapshot_and_options_are_warnings() {
     assert_eq!(rc, 0, "{out}");
     assert!(
         out.contains(
-            "warning: seed /var/tmp/catalyst/builds/default/stage2-amd64-20261130.* not found"
+            "warning: seed /var/tmp/catalyst/builds/default/stage2-amd64-20261130: File Not Found"
         ),
         "{out}"
     );

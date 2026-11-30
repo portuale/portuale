@@ -39,6 +39,71 @@ fn extension(mode: &str) -> Option<&'static str> {
     })
 }
 
+/// `(chroot, autoresume directory, lock file)` of a stage build, as host
+/// paths without `--root`.
+///
+/// # Errors
+/// `subarch`, `rel_type` or `version_stamp` is missing.
+pub fn chroot_paths(spec: &Spec, conf: &Conf) -> Result<(String, String, String), String> {
+    let store = conf.get("storedir").unwrap_or_default();
+    let (Some(target), Some(subarch), Some(rel), Some(stamp)) = (
+        spec.text("target"),
+        spec.text("subarch"),
+        spec.text("rel_type"),
+        spec.text("version_stamp"),
+    ) else {
+        return Err("target, subarch, rel_type and version_stamp are needed".into());
+    };
+    let name = format!("{target}-{subarch}-{stamp}");
+    Ok((
+        format!("{store}/tmp/{rel}/{name}"),
+        format!("{store}/tmp/{rel}/.autoresume-{name}"),
+        format!("{store}/tmp/{rel}/{name}.lock"),
+    ))
+}
+
+/// catalyst's `file_check`: the seed `path` itself, or the one file named
+/// `path.*` (ignoring `.CONTENTS`, `.CONTENTS.gz`, `.DIGESTS`, `.sha256`).
+///
+/// # Errors
+/// More than one candidate (ambiguous) or none (`File Not Found`).
+pub fn find_seed(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    if path.is_file() {
+        return Ok(path.to_path_buf());
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut found: Vec<std::path::PathBuf> = path
+        .parent()
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let f = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            f.strip_prefix(&name).is_some_and(|r| r.starts_with('.'))
+                && !["CONTENTS", "CONTENTS.gz", "DIGESTS", "sha256"]
+                    .iter()
+                    .any(|s| f.ends_with(&format!(".{s}")))
+        })
+        .collect();
+    found.sort();
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => Err(format!("File Not Found: {}", path.display())),
+        _ => Err(format!(
+            "Ambiguous Filename: {}; name the extension as well",
+            path.display()
+        )),
+    }
+}
+
 /// The directories and files a run of the spec uses; `Err` holds what stops
 /// the plan.
 pub fn plan(spec: &Spec, conf: &Conf, versioned_flag: bool) -> Result<Vec<Item>, Vec<Item>> {
@@ -96,12 +161,10 @@ pub fn plan(spec: &Spec, conf: &Conf, versioned_flag: bool) -> Result<Vec<Item>,
     if let Some(file) = snapshot_file {
         items.push(step("snapshot", file));
     }
-    items.push(step("chroot", format!("{store}/tmp/{rel}/{name}")));
-    items.push(step("lock", format!("{store}/tmp/{rel}/{name}.lock")));
-    items.push(step(
-        "autoresume",
-        format!("{store}/tmp/{rel}/.autoresume-{name}"),
-    ));
+    let (chroot, autoresume, lock) = chroot_paths(spec, conf).map_err(|e| problem(&e))?;
+    items.push(step("chroot", chroot));
+    items.push(step("lock", lock));
+    items.push(step("autoresume", autoresume));
     items.push(step(
         "packages",
         spec.text("pkgcache_path")

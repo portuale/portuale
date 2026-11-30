@@ -11,13 +11,14 @@ use super::args;
 use super::catalyst_conf::{self as conf, Conf};
 use super::catalyst_keys as keys;
 use super::catalyst_plan as plan;
+use super::catalyst_prepare as prepare;
 use super::catalyst_snapshot as snapshot;
 use super::catalyst_spec::{self as spec, Spec};
 use crate::common::{Common, Output};
 use crate::json;
 
 const USAGE: &str = "usage: catalyst [-f SPEC] [--check] [--show-config] [--plan] \
-     [--explain TARGET] [-s TREEISH [--repo-uri URI]] [-c CONF]... [--versioned-cachedir] [-V]";
+     [--explain TARGET] [-s TREEISH [--repo-uri URI]] [--prepare [--no-root-check]] [-c CONF]... [--versioned-cachedir] [-V]";
 const WITH_VALUE: &[&str] = &[
     "f",
     "file",
@@ -71,6 +72,8 @@ const KNOWN: &[&str] = &[
     "plan",
     "explain",
     "repo-uri",
+    "prepare",
+    "no-root-check",
 ];
 const CONF: &str = "etc/catalyst/catalyst.conf";
 /// Suffixes of the per-kernel keys, `boot/kernel/<name>/<suffix>`.
@@ -146,17 +149,22 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     let want_plan = p.has(&["plan"]);
     let explain = p.value(&["explain"]);
     let snapshot_of = p.value(&["s", "snapshot"]);
+    let want_prepare = p.has(&["prepare"]);
     let check = p.has(&["check"])
         || (spec_path.is_some()
             && !show
             && !want_plan
+            && !want_prepare
             && explain.is_none()
             && snapshot_of.is_none());
     if spec_path.is_none() && !show && explain.is_none() && snapshot_of.is_none() {
         return fail(err, &format!("a spec file (-f) is needed\n{USAGE}"));
     }
-    if (check || want_plan) && spec_path.is_none() {
-        return fail(err, &format!("--check and --plan need -f SPEC\n{USAGE}"));
+    if (check || want_plan || want_prepare) && spec_path.is_none() {
+        return fail(
+            err,
+            &format!("--check, --plan and --prepare need -f SPEC\n{USAGE}"),
+        );
     }
     let json_out = common.output == Output::Json;
     let mut bad = false;
@@ -303,6 +311,32 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             });
         }
         check_spec(&spec, &cfg, &common.root, path, &mut problems);
+        if want_prepare {
+            emit(&problems, out);
+            if problems.iter().any(|i| i.kind == "error") {
+                return 1;
+            }
+            let mut said = Vec::new();
+            let opts = prepare::Opts {
+                cfg: &cfg,
+                spec: &spec,
+                root: &common.root,
+                no_root_check: p.has(&["no-root-check"]),
+            };
+            let done = prepare::prepare(&opts, &mut |step, msg| {
+                said.push(Item {
+                    kind: "step",
+                    line: 0,
+                    key: step.to_string(),
+                    msg,
+                });
+            });
+            emit(&said, out);
+            if let Err(e) = done {
+                let _ = writeln!(err, "catalyst: {e}");
+                return 1;
+            }
+        }
         if check {
             emit(&problems, out);
         }
@@ -474,24 +508,10 @@ fn check_spec(spec: &Spec, cfg: &Conf, root: &Path, file: &str, problems: &mut V
 fn seed_and_snapshot(spec: &Spec, cfg: &Conf, root: &Path, add: &mut dyn FnMut(String)) {
     let under = |p: &str| root.join(p.trim_start_matches('/'));
     let store = cfg.get("storedir").unwrap_or_default();
-    if let Some(src) = spec.text("source_subpath") {
-        let seed = under(&format!("{store}/builds/{src}"));
-        let name = seed.file_name().map(|n| n.to_string_lossy().into_owned());
-        let found = name.is_some_and(|n| {
-            seed.parent()
-                .and_then(|d| fs::read_dir(d).ok())
-                .is_some_and(|rd| {
-                    rd.flatten().any(|e| {
-                        let f = e.file_name().to_string_lossy().into_owned();
-                        f.strip_prefix(&n).is_some_and(|r| r.starts_with('.'))
-                    })
-                })
-        });
-        if !found {
-            add(format!(
-                "seed {store}/builds/{src}.* not found; catalyst stops with File Not Found"
-            ));
-        }
+    if let Some(src) = spec.text("source_subpath")
+        && let Err(e) = plan::find_seed(&under(&format!("{store}/builds/{src}")))
+    {
+        add(format!("seed {store}/builds/{src}: {e}; catalyst stops"));
     }
     if let Some(t) = spec.text("snapshot_treeish") {
         let repo = cfg.get("repo_name").unwrap_or("gentoo");
