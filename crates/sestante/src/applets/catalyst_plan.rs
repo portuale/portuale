@@ -104,6 +104,40 @@ pub fn find_seed(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
     }
 }
 
+/// `(package cache, kernel cache)` directories of a stage build: the spec's
+/// `pkgcache_path` and `kerncache_path`, else `<storedir>/packages/<cache>` and
+/// `<storedir>/kerncache/<cache>`, where `<cache>` carries the version stamp only
+/// with `--versioned-cachedir` or the `versioned_cache` option.
+///
+/// # Errors
+/// `target`, `subarch`, `rel_type` or `version_stamp` is missing.
+pub fn cache_paths(
+    spec: &Spec,
+    conf: &Conf,
+    versioned_flag: bool,
+) -> Result<(String, String), String> {
+    let store = conf.get("storedir").unwrap_or_default();
+    let (Some(target), Some(subarch), Some(rel), Some(stamp)) = (
+        spec.text("target"),
+        spec.text("subarch"),
+        spec.text("rel_type"),
+        spec.text("version_stamp"),
+    ) else {
+        return Err("target, subarch, rel_type and version_stamp are needed".into());
+    };
+    let cache = if versioned_flag || conf.has_option("versioned_cache") {
+        format!("{rel}/{target}-{subarch}-{stamp}")
+    } else {
+        format!("{rel}/{target}-{subarch}")
+    };
+    Ok((
+        spec.text("pkgcache_path")
+            .unwrap_or_else(|| format!("{store}/packages/{cache}")),
+        spec.text("kerncache_path")
+            .unwrap_or_else(|| format!("{store}/kerncache/{cache}")),
+    ))
+}
+
 /// The directories and files a run of the spec uses; `Err` holds what stops
 /// the plan.
 pub fn plan(spec: &Spec, conf: &Conf, versioned_flag: bool) -> Result<Vec<Item>, Vec<Item>> {
@@ -146,12 +180,7 @@ pub fn plan(spec: &Spec, conf: &Conf, versioned_flag: bool) -> Result<Vec<Item>,
         ));
     };
     let name = format!("{target}-{subarch}-{stamp}");
-    let plain = format!("{rel}/{target}-{subarch}");
-    let cache = if versioned_flag || conf.has_option("versioned_cache") {
-        format!("{rel}/{name}")
-    } else {
-        plain
-    };
+    let (packages, kerncache) = cache_paths(spec, conf, versioned_flag).map_err(|e| problem(&e))?;
     if let Some(src) = spec.text("source_subpath") {
         items.push(step(
             "seed",
@@ -165,16 +194,8 @@ pub fn plan(spec: &Spec, conf: &Conf, versioned_flag: bool) -> Result<Vec<Item>,
     items.push(step("chroot", chroot));
     items.push(step("lock", lock));
     items.push(step("autoresume", autoresume));
-    items.push(step(
-        "packages",
-        spec.text("pkgcache_path")
-            .unwrap_or_else(|| format!("{store}/packages/{cache}")),
-    ));
-    items.push(step(
-        "kerncache",
-        spec.text("kerncache_path")
-            .unwrap_or_else(|| format!("{store}/kerncache/{cache}")),
-    ));
+    items.push(step("packages", packages));
+    items.push(step("kerncache", kerncache));
     let mode = spec
         .text("compression_mode")
         .unwrap_or_else(|| c("compression_mode").to_string());

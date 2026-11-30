@@ -1,0 +1,7 @@
+[amd64.amd64]
+COMMON_FLAGS = "-O2 -pipe"
+CHOST = "x86_64-pc-linux-gnu"
+HOSTUSE = [ "mmx", "sse",]
+[amd64.amd64.HOSTUSEEXPAND]
+CPU_FLAGS_X86 = [ "mmx", "sse",]
+VIDEO_CARDS = [ "fbdev",]

@@ -4,98 +4,11 @@
 
 mod support;
 
+use support::{SPEC, STORE, root, seed, snapshot, spec};
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-const SPEC: &str = "subarch: amd64\ntarget: stage1\nversion_stamp: 1\nrel_type: default\n\
-profile: default/linux/amd64/23.0\nsnapshot_treeish: abc123\nsource_subpath: default/stage3-amd64-1\n";
-const STORE: &str = "var/tmp/catalyst";
-
-fn sh(dir: &Path, prog: &str, args: &[&str]) {
-    let o = Command::new(prog)
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap_or_else(|e| panic!("{prog} is needed by this test: {e}"));
-    assert!(
-        o.status.success(),
-        "{prog} {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-}
-
-/// A root holding the seed, the snapshot (repository name `gentoo`), arch
-/// tables, a distdir and a portage config directory to copy.
-fn root(name: &str, options: &str) -> PathBuf {
-    let r = support::scratch(name);
-    for d in [
-        "etc/catalyst/portage/package.use",
-        "usr/share/catalyst/arch",
-        "var/cache/distfiles",
-        &format!("{STORE}/builds/default"),
-        &format!("{STORE}/snapshots"),
-    ] {
-        fs::create_dir_all(r.join(d)).unwrap();
-    }
-    fs::write(
-        r.join("usr/share/catalyst/arch/amd64.toml"),
-        "[amd64.amd64]\nA = \"b\"\n",
-    )
-    .unwrap();
-    fs::write(r.join("etc/catalyst/portage/make.conf"), "CFLAGS=\"-O2\"\n").unwrap();
-    fs::write(r.join("etc/catalyst/portage/package.use/x"), "a/b foo\n").unwrap();
-    fs::write(
-        r.join("etc/catalyst/catalyst.conf"),
-        format!("options = [{options}]\n"),
-    )
-    .unwrap();
-    seed(&r, "one");
-    snapshot(&r, "gentoo");
-    r
-}
-
-/// The seed: a small stage (no `tmp`, so the one made by `--prepare` shows) and a `marker` file.
-fn seed(r: &Path, marker: &str) {
-    let s = r.join("seed-src");
-    let _ = fs::remove_dir_all(&s);
-    for d in ["etc/portage", "usr/bin", "var/db/repos"] {
-        fs::create_dir_all(s.join(d)).unwrap();
-    }
-    fs::write(s.join("etc/portage/make.conf"), "OLD=1\n").unwrap();
-    fs::write(s.join("usr/bin/marker"), marker).unwrap();
-    let out = r.join(format!("{STORE}/builds/default/stage3-amd64-1.tar.xz"));
-    sh(&s, "tar", &["-cJf", out.to_str().unwrap(), "."]);
-}
-
-/// A SquashFS snapshot whose `profiles/repo_name` is `name`.
-fn snapshot(r: &Path, name: &str) {
-    let d = r.join("snap-src");
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(d.join("profiles")).unwrap();
-    fs::write(d.join("profiles/repo_name"), format!("{name}\n")).unwrap();
-    let out = r.join(format!("{STORE}/snapshots/gentoo-abc123.sqfs"));
-    let _ = fs::remove_file(&out);
-    let tar = Command::new("tar")
-        .args(["-cf", "-", "profiles"])
-        .current_dir(&d)
-        .output()
-        .unwrap();
-    let mut c = Command::new("tar2sqfs")
-        .args([out.to_str().unwrap(), "-q", "-f"])
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .expect("tar2sqfs is needed by this test");
-    std::io::Write::write_all(&mut c.stdin.take().unwrap(), &tar.stdout).unwrap();
-    assert!(c.wait().unwrap().success());
-}
-
-fn spec(r: &Path, text: &str) -> String {
-    let p = r.join("t.spec");
-    fs::write(&p, text).unwrap();
-    p.to_str().unwrap().to_string()
-}
 
 fn prep(r: &Path, f: &str) -> (u8, String, String) {
     support::on(r, &["catalyst", "-f", f, "--prepare", "--no-root-check"])

@@ -1,0 +1,10 @@
+target: stage1
+subarch: amd64
+rel_type: default
+profile: default/linux/amd64/23.0
+snapshot_treeish: abc123
+source_subpath: default/stage3-amd64-1
+version_stamp: 1
+cflags: -O1 -g
+chost: spec-linux
+common_flags: -Os

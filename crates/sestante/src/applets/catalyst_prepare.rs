@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 use sha1::{Digest, Sha1};
 
 use super::catalyst_conf::Conf;
-use super::catalyst_plan::{chroot_paths, find_seed};
+use super::catalyst_plan::{cache_paths, chroot_paths, find_seed};
 use super::catalyst_spec::Spec;
 
 /// `confdefaults` of catalyst: not settable in `catalyst.conf`.
@@ -34,6 +34,8 @@ pub struct Opts<'a> {
     pub root: &'a Path,
     /// Run although the process is not root (owners and xattrs are lost).
     pub no_root_check: bool,
+    /// `--versioned-cachedir`: the caches carry the version stamp.
+    pub versioned_cachedir: bool,
 }
 
 fn under(root: &Path, p: &str) -> PathBuf {
@@ -132,6 +134,29 @@ fn repo_name(path: &Path) -> Result<String, String> {
     } else {
         Ok(name)
     }
+}
+
+/// `(name, source)` of the repositories of a build, the snapshot first: its SquashFS
+/// file and the directories of `repos`, as host paths without `--root`.
+///
+/// # Errors
+/// A missing key, or a repository with no name.
+pub fn repo_list(cfg: &Conf, spec: &Spec, root: &Path) -> Result<Vec<(String, String)>, String> {
+    let store = cfg.get("storedir").unwrap_or_default();
+    let repo = cfg.get("repo_name").unwrap_or("gentoo");
+    let treeish = spec
+        .text("snapshot_treeish")
+        .ok_or("snapshot_treeish is needed")?;
+    let snapshot = format!("{store}/snapshots/{repo}-{treeish}.sqfs");
+    let mut out = vec![(repo_name(&under(root, &snapshot))?, snapshot)];
+    for r in spec
+        .entry("repos")
+        .map(|e| e.tokens.clone())
+        .unwrap_or_default()
+    {
+        out.push((repo_name(&under(root, &r))?, r));
+    }
+    Ok(out)
 }
 
 /// Runs the four steps; `say` gets `(step, message)`.
@@ -241,15 +266,10 @@ pub fn prepare(o: &Opts, say: &mut dyn FnMut(&str, String)) -> Result<(), String
         fs::create_dir_all(chroot.join("tmp")).map_err(|e| e.to_string())?;
         set_mode(&chroot, 0o755)?;
         set_mode(&chroot.join("tmp"), 0o1777)?;
-        for (option, key, dir) in [
-            ("pkgcache", "pkgcache_path", "packages"),
-            ("kerncache", "kerncache_path", "kerncache"),
-        ] {
+        let (packages, kerncache) = cache_paths(spec, cfg, o.versioned_cachedir)?;
+        for (option, dir) in [("pkgcache", packages), ("kerncache", kerncache)] {
             if opt(option) {
-                let path = spec.text(key).map_or_else(
-                    || under(o.root, &format!("{store}/{dir}")),
-                    |p| under(o.root, &p),
-                );
+                let path = under(o.root, &dir);
                 fs::create_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             }
         }
@@ -311,14 +331,11 @@ pub fn prepare(o: &Opts, say: &mut dyn FnMut(&str, String)) -> Result<(), String
 
     // process_repos: the snapshot first, then `repos`. Only the snapshot has a default
     // location, `/var/db/repos/gentoo` (`confdefaults`); it needs no file when it sits there.
-    let mut repos: Vec<(String, bool)> = vec![(repo_name(&snapshot)?, true)];
-    for r in spec
-        .entry("repos")
-        .map(|e| e.tokens.clone())
-        .unwrap_or_default()
-    {
-        repos.push((repo_name(&under(o.root, &r))?, false));
-    }
+    let repos: Vec<(String, bool)> = repo_list(cfg, spec, o.root)?
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, _))| (name, i == 0))
+        .collect();
     for (name, has_default) in repos {
         let location = format!("{basedir}/{name}");
         if has_default && location == "/var/db/repos/gentoo" {

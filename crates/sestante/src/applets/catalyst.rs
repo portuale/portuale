@@ -12,13 +12,14 @@ use super::catalyst_conf::{self as conf, Conf};
 use super::catalyst_keys as keys;
 use super::catalyst_plan as plan;
 use super::catalyst_prepare as prepare;
+use super::catalyst_setup as setup;
 use super::catalyst_snapshot as snapshot;
 use super::catalyst_spec::{self as spec, Spec};
 use crate::common::{Common, Output};
 use crate::json;
 
 const USAGE: &str = "usage: catalyst [-f SPEC] [--check] [--show-config] [--plan] \
-     [--explain TARGET] [-s TREEISH [--repo-uri URI]] [--prepare [--no-root-check]] [-c CONF]... [--versioned-cachedir] [-V]";
+     [--explain TARGET] [-s TREEISH [--repo-uri URI]] [--prepare [--no-root-check]] [--setup] [-c CONF]... [--versioned-cachedir] [-V]";
 const WITH_VALUE: &[&str] = &[
     "f",
     "file",
@@ -73,6 +74,7 @@ const KNOWN: &[&str] = &[
     "explain",
     "repo-uri",
     "prepare",
+    "setup",
     "no-root-check",
 ];
 const CONF: &str = "etc/catalyst/catalyst.conf";
@@ -149,7 +151,8 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     let want_plan = p.has(&["plan"]);
     let explain = p.value(&["explain"]);
     let snapshot_of = p.value(&["s", "snapshot"]);
-    let want_prepare = p.has(&["prepare"]);
+    let want_setup = p.has(&["setup"]);
+    let want_prepare = p.has(&["prepare"]) || want_setup;
     let check = p.has(&["check"])
         || (spec_path.is_some()
             && !show
@@ -312,29 +315,50 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
         check_spec(&spec, &cfg, &common.root, path, &mut problems);
         if want_prepare {
-            emit(&problems, out);
+            // Inside the namespace the outer run has already reported and prepared.
+            let inner = want_setup && std::env::var_os(setup::NS_ENV).is_some();
+            if !inner {
+                emit(&problems, out);
+            }
             if problems.iter().any(|i| i.kind == "error") {
                 return 1;
             }
+            let versioned = p.has(&["versioned-cachedir"]) && !p.has(&["unversioned-cachedir"]);
             let mut said = Vec::new();
-            let opts = prepare::Opts {
-                cfg: &cfg,
-                spec: &spec,
-                root: &common.root,
-                no_root_check: p.has(&["no-root-check"]),
-            };
-            let done = prepare::prepare(&opts, &mut |step, msg| {
+            let mut note = |step: &str, msg: String| {
                 said.push(Item {
                     kind: "step",
                     line: 0,
                     key: step.to_string(),
                     msg,
                 });
-            });
+            };
+            let done = if inner {
+                let opts = setup::Opts {
+                    cfg: &cfg,
+                    spec: &spec,
+                    root: &common.root,
+                    versioned_cachedir: versioned,
+                };
+                prepare::repo_list(&cfg, &spec, &common.root)
+                    .and_then(|repos| setup::setup(&opts, &repos, &mut note))
+            } else {
+                let opts = prepare::Opts {
+                    cfg: &cfg,
+                    spec: &spec,
+                    root: &common.root,
+                    no_root_check: p.has(&["no-root-check"]),
+                    versioned_cachedir: versioned,
+                };
+                prepare::prepare(&opts, &mut note)
+            };
             emit(&said, out);
             if let Err(e) = done {
                 let _ = writeln!(err, "catalyst: {e}");
                 return 1;
+            }
+            if want_setup && !inner {
+                return run_in_namespace(&common.root, argv, out, err);
             }
         }
         if check {
@@ -563,4 +587,33 @@ fn subarch_known(cfg: &Conf, root: &Path, sub: &str, add: &mut dyn FnMut(&'stati
         }
     }
     add("error", format!("Unknown host machine type {sub}"));
+}
+
+/// Runs this applet again under `unshare --mount`, so that its mounts live in a
+/// mount namespace of their own and vanish when it ends. `unshare` makes the
+/// propagation private; the child checks that itself before it mounts.
+fn run_in_namespace(root: &Path, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let Ok(exe) = std::env::current_exe() else {
+        let _ = writeln!(err, "catalyst: cannot find my own executable");
+        return 1;
+    };
+    let child = std::process::Command::new("unshare")
+        .args(["--mount", "--propagation", "private", "--"])
+        .arg(exe)
+        .arg("catalyst")
+        .arg(format!("--root={}", root.display()))
+        .args(argv)
+        .env(setup::NS_ENV, "1")
+        .output();
+    match child {
+        Ok(o) => {
+            let _ = out.write_all(&o.stdout);
+            let _ = err.write_all(&o.stderr);
+            u8::from(!o.status.success())
+        }
+        Err(e) => {
+            let _ = writeln!(err, "catalyst: cannot run unshare: {e}");
+            1
+        }
+    }
 }

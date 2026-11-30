@@ -1,0 +1,3 @@
+options = ["bindist", "autoresume"]
+target_distdir = "/dist"
+target_pkgdir = "/pkg"
