@@ -324,8 +324,7 @@ fn build_actions_and_usage_errors_exit_2() {
     let r = root("cat-usage");
     let f = spec(&r, GOOD);
     for a in [
-        &["-s", "now"][..],
-        &["-p"],
+        &["-p"][..],
         &["-P"],
         &["-a"],
         &["-T"],

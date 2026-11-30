@@ -1,6 +1,7 @@
-//! `catalyst`, read-only subset, following catalyst 4.2.0: check a spec file,
-//! show `catalyst.conf`, print the paths a run would use and the steps it
-//! would take. Nothing is built, purged or written.
+//! `catalyst`, following catalyst 4.2.0: check a spec file, show
+//! `catalyst.conf`, print the paths a run would use and the steps it would
+//! take, and with `-s TREEISH` make a repository snapshot. Nothing else is
+//! built, purged or written.
 
 use std::fs;
 use std::io::Write;
@@ -10,12 +11,13 @@ use super::args;
 use super::catalyst_conf::{self as conf, Conf};
 use super::catalyst_keys as keys;
 use super::catalyst_plan as plan;
+use super::catalyst_snapshot as snapshot;
 use super::catalyst_spec::{self as spec, Spec};
 use crate::common::{Common, Output};
 use crate::json;
 
 const USAGE: &str = "usage: catalyst [-f SPEC] [--check] [--show-config] [--plan] \
-     [--explain TARGET] [-c CONF]... [--versioned-cachedir] [-V]";
+     [--explain TARGET] [-s TREEISH [--repo-uri URI]] [-c CONF]... [--versioned-cachedir] [-V]";
 const WITH_VALUE: &[&str] = &[
     "f",
     "file",
@@ -27,6 +29,7 @@ const WITH_VALUE: &[&str] = &[
     "log-level",
     "log-file",
     "explain",
+    "repo-uri",
 ];
 const KNOWN: &[&str] = &[
     "f",
@@ -67,6 +70,7 @@ const KNOWN: &[&str] = &[
     "show-config",
     "plan",
     "explain",
+    "repo-uri",
 ];
 const CONF: &str = "etc/catalyst/catalyst.conf";
 /// Suffixes of the per-kernel keys, `boot/kernel/<name>/<suffix>`.
@@ -120,8 +124,10 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         return 0;
     }
     for (names, what) in [
-        (&["s", "snapshot"][..], "building a snapshot"),
-        (&["a", "clear-autoresume"], "clearing the autoresume state"),
+        (
+            &["a", "clear-autoresume"][..],
+            "clearing the autoresume state",
+        ),
         (&["p", "purge"], "purging"),
         (&["P", "purgeonly"], "purging"),
         (&["T", "purgetmponly"], "purging"),
@@ -139,9 +145,14 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     let show = p.has(&["show-config"]);
     let want_plan = p.has(&["plan"]);
     let explain = p.value(&["explain"]);
-    let check =
-        p.has(&["check"]) || (spec_path.is_some() && !show && !want_plan && explain.is_none());
-    if spec_path.is_none() && !show && explain.is_none() {
+    let snapshot_of = p.value(&["s", "snapshot"]);
+    let check = p.has(&["check"])
+        || (spec_path.is_some()
+            && !show
+            && !want_plan
+            && explain.is_none()
+            && snapshot_of.is_none());
+    if spec_path.is_none() && !show && explain.is_none() && snapshot_of.is_none() {
         return fail(err, &format!("a spec file (-f) is needed\n{USAGE}"));
     }
     if (check || want_plan) && spec_path.is_none() {
@@ -237,6 +248,41 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         });
     }
     let cfg = conf::build(&layers);
+    if let Some(treeish) = snapshot_of {
+        emit(&conf_problems, out);
+        if conf_problems.iter().any(|i| i.kind == "error") {
+            return 1;
+        }
+        let uri = p.value(&["repo-uri"]).unwrap_or(snapshot::DEFAULT_REPO_URI);
+        let mut said = Vec::new();
+        let made = snapshot::make(&cfg, &common.root, treeish, uri, &mut |m| {
+            said.push(Item {
+                kind: "step",
+                line: 0,
+                key: "snapshot".into(),
+                msg: m.to_string(),
+            });
+        });
+        emit(&said, out);
+        match made {
+            Ok(file) => emit(
+                &[Item {
+                    kind: "step",
+                    line: 0,
+                    key: "wrote".into(),
+                    msg: file.display().to_string(),
+                }],
+                out,
+            ),
+            Err(e) => {
+                let _ = writeln!(err, "catalyst: {e}");
+                return 1;
+            }
+        }
+        if !show && spec_path.is_none() {
+            return 0;
+        }
+    }
     if show {
         emit(&conf_problems, out);
         emit(&config_items(&cfg, &paths), out);

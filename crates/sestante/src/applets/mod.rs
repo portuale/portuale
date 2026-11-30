@@ -6,6 +6,7 @@ mod catalyst;
 mod catalyst_conf;
 mod catalyst_keys;
 mod catalyst_plan;
+mod catalyst_snapshot;
 mod catalyst_spec;
 mod cfgprotect;
 mod crossdev;

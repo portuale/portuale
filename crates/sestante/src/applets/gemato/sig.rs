@@ -115,6 +115,11 @@ impl Env {
         Ok(env)
     }
 
+    /// The temporary `GNUPGHOME`, when the keys came from a file.
+    pub fn home(&self) -> Option<&Path> {
+        self.home.as_deref()
+    }
+
     fn gpg(&self, args: &[&str], stdin: &[u8]) -> Result<Done, String> {
         run(&self.program, args, self.home.as_deref(), stdin)
     }

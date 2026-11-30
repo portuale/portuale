@@ -3,7 +3,7 @@
 
 pub(super) mod create;
 mod manifest;
-mod sig;
+pub(in crate::applets) mod sig;
 mod verify;
 mod write;
 
