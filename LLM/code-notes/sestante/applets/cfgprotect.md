@@ -10,6 +10,9 @@ Finds `._cfgNNNN_<name>` (exactly four digits, non-empty name) below each direct
 ## fn trivially_same
 New and old are equal after collapsing white space and dropping blank and `#` comment lines (same idea as the original's `diff -Bbua` filter and Portage's whitespace/comment rule). Non-UTF-8 content is trivial only when byte-identical.
 
+## fn install_keep
+Split out of `install` for `dispatch-conf` (review fix): the write half without the `discard`, so a merged (`._mrgNNNN_`) source can be installed through the engine instead of a local copy. Same mode/owner/`write_atomic` behaviour; `install` is `install_keep` plus `discard`, unchanged for `etc-update`.
+
 ## fn write_atomic / install / discard
 Step 8 review, every write site of the engine:
 1. `write_atomic`: `<dest>.sestante-tmp` created with `create_new` (O_EXCL, so a pre-planted symlink fails), mode 0600, content, `sync_all`, best-effort `chown`, `set_permissions`, one `rename` over `dest`; the temp is removed on any failure. Used for the target (in the target's own directory) and for archive files.

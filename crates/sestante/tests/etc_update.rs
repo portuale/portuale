@@ -275,7 +275,7 @@ fn dispatch_config_file_is_read() {
     w(
         &root,
         "etc/dispatch-conf.conf",
-        "archive-dir=/var/arch\nreplace-unmodified=yes\nauto-merge=no\nuse-rcs=yes\n",
+        "archive-dir=/var/arch\nreplace-unmodified=yes\nauto-merge=no\nuse-rcs=no\n",
     );
     // first a run that records the old file as .dist
     w(&root, "var/arch/etc/real.dist", "old\n");
@@ -393,13 +393,359 @@ fn dispatch_ask_eof_leaves_all_pending() {
 }
 
 #[test]
-fn dispatch_ask_merge_and_edit_are_not_implemented() {
-    let root = itree("dc-ask-me");
-    let (_, out, _) = answers(&root, "mez");
-    assert!(out.contains("merge is not implemented"), "{out}");
-    assert!(out.contains("edit is not implemented"), "{out}");
-    assert_eq!(r(&root, "etc/a"), "old\n");
-    assert!(!root.join("etc/._cfg0000_a").exists());
+fn dispatch_use_rcs_is_refused() {
+    // Behaviour source: dispatch-conf.conf use-rcs (the original shells
+    // out to rcs/ci/co; this port keeps a plain archive, so use-rcs=yes is
+    // a hard error).
+    let root = dtree("dc-rcs");
+    w(&root, "etc/dispatch-conf.conf", "use-rcs=yes\n");
+    let before = snapshot(&root);
+    let (rc, _, err) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("rcs is not supported"), "{err}");
+    assert_eq!(snapshot(&root), before);
+}
+
+/// A CVS keyword change with comment merging off, so only the
+/// `replace-cvs` rule can apply (the comment lines would also match the
+/// whitespace rule).
+fn ctree(name: &str, conf: &str) -> PathBuf {
+    let root = support::scratch(name);
+    w(&root, "etc/pkg", "a=1\n# $Header: foo $\n# $Id: foo $\n");
+    w(
+        &root,
+        "etc/._cfg0000_pkg",
+        "a=1\n# $Header: bar $\n# $Id: bar $\n",
+    );
+    w(&root, "etc/dispatch-conf.conf", conf);
+    root
+}
+
+#[test]
+fn dispatch_auto_merges_cvs_keyword_changes() {
+    // Behaviour source: dispatch-conf.conf "replace-cvs ... yes" (the
+    // default); auto-merge=no isolates the CVS rule from the whitespace one.
+    let root = ctree("dc-cvs", "auto-merge=no\n");
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/pkg"), "a=1\n# $Header: bar $\n# $Id: bar $\n");
+    assert!(!root.join("etc/._cfg0000_pkg").exists());
+    assert!(out.contains("merged: /etc/pkg"), "{out}");
+}
+
+#[test]
+fn dispatch_auto_keeps_cvs_changes_when_refused() {
+    // Behaviour source: dispatch-conf.conf, replace-cvs=no.
+    let root = ctree("dc-nocvs", "auto-merge=no\nreplace-cvs=no\n");
+    let before = snapshot(&root);
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(snapshot(&root), before);
+    assert!(out.contains("pending: /etc/pkg"), "{out}");
+}
+
+/// An update identical to the archived .dist with a modified current file.
+fn ptree(name: &str, conf: &str) -> PathBuf {
+    let root = support::scratch(name);
+    w(&root, "etc/real", "old\n");
+    w(&root, "etc/._cfg0000_real", "new\n");
+    w(&root, "etc/config-archive/etc/real.dist", "new\n");
+    w(&root, "etc/dispatch-conf.conf", conf);
+    root
+}
+
+#[test]
+fn dispatch_auto_ignores_previously_merged() {
+    // Behaviour source: dispatch-conf.conf "ignore-previously-merged": the
+    // update matches the archived .dist, so it is dropped even though the
+    // current file differs.
+    let root = ptree("dc-prev", "ignore-previously-merged=yes\n");
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/real"), "old\n");
+    assert!(!root.join("etc/._cfg0000_real").exists());
+    assert!(out.contains("removed: /etc/real"), "{out}");
+}
+
+#[test]
+fn dispatch_auto_keeps_previously_merged_by_default() {
+    // Behaviour source: dispatch-conf.conf, ignore-previously-merged=no.
+    let root = ptree("dc-prev-off", "");
+    let before = snapshot(&root);
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(snapshot(&root), before);
+    assert!(out.contains("pending: /etc/real"), "{out}");
+}
+
+#[test]
+fn dispatch_auto_writes_log_file() {
+    // Behaviour source: dispatch-conf.conf "log-file" (the original logs
+    // the diff of each replacement; here it is the shown diff, not diff -Nu).
+    let root = support::scratch("dc-log");
+    w(&root, "etc/real", "old\n");
+    w(&root, "etc/._cfg0000_real", "new\n");
+    w(&root, "etc/config-archive/etc/real.dist", "old\n");
+    w(
+        &root,
+        "etc/dispatch-conf.conf",
+        "replace-unmodified=yes\nlog-file=/var/log/dc.log\n",
+    );
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/real"), "new\n");
+    let log = r(&root, "var/log/dc.log");
+    assert!(log.contains("--- /etc/real"), "{log}");
+    assert!(log.contains("-old") && log.contains("+new"), "{log}");
+}
+
+#[test]
+fn dispatch_auto_refuses_log_symlink_escape() {
+    // Behaviour source: dispatch-conf.conf "log-file" (the log must stay
+    // below --root; an append-open would follow a symlinked final component
+    // outside it, so the path is refused before the target moves).
+    let root = support::scratch("dc-loglink");
+    let outside = support::scratch("dc-loglink-outside");
+    w(&root, "etc/real", "a=1\n");
+    w(&root, "etc/._cfg0000_real", "a=1\n# note\n");
+    w(&outside, "marker", "untouched\n");
+    fs::create_dir_all(root.join("var/log")).unwrap();
+    symlink(outside.join("marker"), root.join("var/log/dc.log")).unwrap();
+    w(
+        &root,
+        "etc/dispatch-conf.conf",
+        "log-file=/var/log/dc.log\n",
+    );
+    let (rc, _, err) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("log file leaves the root"), "{err}");
+    assert_eq!(r(&root, "etc/real"), "a=1\n");
+    assert!(root.join("etc/._cfg0000_real").exists());
+    assert_eq!(r(&outside, "marker"), "untouched\n");
+}
+
+#[test]
+fn dispatch_auto_log_file_is_private() {
+    // Behaviour source: dispatch-conf.conf "log-file" (created mode 0600,
+    // like the original's umask 077 session log).
+    let root = support::scratch("dc-logmode");
+    w(&root, "etc/real", "a=1\n");
+    w(&root, "etc/._cfg0000_real", "a=1\n# note\n");
+    w(
+        &root,
+        "etc/dispatch-conf.conf",
+        "log-file=/var/log/dc.log\n",
+    );
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(
+        fs::metadata(root.join("var/log/dc.log"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+}
+
+/// A frozen target beside a normal one.
+fn ftree(name: &str) -> PathBuf {
+    let root = support::scratch(name);
+    w(&root, "etc/pinned", "old\n");
+    w(&root, "etc/._cfg0000_pinned", "new\n");
+    w(&root, "etc/normal", "old\n");
+    w(&root, "etc/._cfg0000_normal", "new\n");
+    w(
+        &root,
+        "etc/dispatch-conf.conf",
+        "frozen-files=/etc/pinned\n",
+    );
+    root
+}
+
+#[test]
+fn dispatch_auto_zaps_frozen() {
+    // Behaviour source: dispatch-conf.conf "frozen-files" (automatically
+    // zapped and reported, never asked).
+    let root = ftree("dc-frozen");
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/pinned"), "old\n");
+    assert!(!root.join("etc/._cfg0000_pinned").exists());
+    assert!(out.contains("removed: /etc/pinned"), "{out}");
+    assert!(out.contains("pending: /etc/normal"), "{out}");
+    assert!(out.contains("automatically zapped"), "{out}");
+    assert!(out.contains("'/etc/pinned'"), "{out}");
+    assert!(!root.join("etc/config-archive").exists());
+}
+
+#[test]
+fn dispatch_ask_frozen_needs_no_answer() {
+    // Behaviour source: dispatch-conf.conf "frozen-files" (the frozen target
+    // is zapped without a prompt, so the one answer goes to the other file).
+    let root = ftree("dc-frozen-ask");
+    let (rc, out, _) = answers(&root, "u");
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/pinned"), "old\n");
+    assert!(!root.join("etc/._cfg0000_pinned").exists());
+    assert_eq!(r(&root, "etc/normal"), "new\n");
+    assert!(out.contains("automatically zapped"), "{out}");
+}
+
+/// A merge stub writing fixed content (its first argument is the output):
+/// the merged file differs from both inputs, so each step is visible.
+fn mtree(name: &str, extra_conf: &str) -> PathBuf {
+    let root = support::scratch(name);
+    w(&root, "etc/f", "old\n");
+    w(&root, "etc/._cfg0000_f", "new\n");
+    let stub = root.join("bin/merge.sh");
+    fs::create_dir_all(stub.parent().unwrap()).unwrap();
+    fs::write(&stub, "#!/bin/sh\nprintf 'merged\\n' > \"$1\"\n").unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    w(
+        &root,
+        "etc/dispatch-conf.conf",
+        &format!(
+            "merge=\"'{}' '%s' '%s' '%s'\"\n{extra_conf}",
+            stub.display()
+        ),
+    );
+    root
+}
+
+#[test]
+fn dispatch_ask_merge_then_use_merged() {
+    // Behaviour source: dispatch-conf "m merge" + "u use-new" (u installs
+    // the merged file and drops the update; .dist keeps the distributed
+    // update, like the original's file_archive of newconf).
+    let root = mtree("dc-ask-mu", "");
+    let (rc, out, _) = answers(&root, "mu");
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/f"), "merged\n");
+    assert!(!root.join("etc/._cfg0000_f").exists());
+    assert!(!root.join("etc/._mrg0000_f").exists());
+    assert_eq!(r(&root, "etc/config-archive/etc/f"), "old\n");
+    assert_eq!(r(&root, "etc/config-archive/etc/f.dist"), "new\n");
+    assert!(out.contains("merged: /etc/f"), "{out}");
+}
+
+#[test]
+fn dispatch_auto_keeps_user_merge() {
+    // Behaviour source: dispatch-conf.conf "replace-unmodified" with .dist
+    // holding what the package shipped. After m-then-u the target is the
+    // user merge; when the same version is re-emerged, --auto must leave it
+    // pending instead of silently overwriting the merge.
+    let root = mtree("dc-merge-keep", "replace-unmodified=yes\n");
+    let (rc, _, _) = answers(&root, "mu");
+    assert_eq!(rc, 0);
+    assert_eq!(r(&root, "etc/f"), "merged\n");
+    w(&root, "etc/._cfg0001_f", "new\n");
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/f"), "merged\n");
+    assert!(root.join("etc/._cfg0001_f").exists());
+    assert!(out.contains("pending: /etc/f"), "{out}");
+}
+
+#[test]
+fn dispatch_ask_merge_toggle_look_use() {
+    // Behaviour source: dispatch-conf "l look-merge" (the update against
+    // the merged one, once) and "t toggle-merge" (the u then installs the
+    // update, and the unused merged file is dropped).
+    let root = mtree("dc-ask-mltu", "");
+    let (rc, out, _) = answers(&root, "mltu");
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("-new"), "{out}");
+    assert!(out.contains("+merged"), "{out}");
+    assert_eq!(r(&root, "etc/f"), "new\n");
+    assert!(!root.join("etc/._cfg0000_f").exists());
+    assert!(!root.join("etc/._mrg0000_f").exists());
+    assert_eq!(r(&root, "etc/config-archive/etc/f.dist"), "new\n");
+}
+
+#[test]
+fn dispatch_ask_merge_keeps_update_mode() {
+    // Behaviour source: dispatch-conf "m merge" (the merged file takes the
+    // update's mode and owner, like the original's chmod/chown).
+    let root = mtree("dc-ask-mmode", "");
+    fs::set_permissions(
+        root.join("etc/._cfg0000_f"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let (rc, _, _) = answers(&root, "mq");
+    assert_eq!(rc, 0);
+    assert_eq!(r(&root, "etc/._mrg0000_f"), "merged\n");
+    assert_eq!(
+        fs::metadata(root.join("etc/._mrg0000_f"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn dispatch_ask_merge_failure_asks_again() {
+    // Behaviour source: dispatch-conf "Failure running 'merge' command".
+    let root = support::scratch("dc-ask-mfail");
+    w(&root, "etc/f", "old\n");
+    w(&root, "etc/._cfg0000_f", "new\n");
+    w(
+        &root,
+        "etc/dispatch-conf.conf",
+        "merge=\"exit 2 '%s' '%s' '%s'\"\n",
+    );
+    let (rc, out, _) = answers(&root, "mz");
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("Failure running 'merge' command"), "{out}");
+    assert_eq!(r(&root, "etc/f"), "old\n");
+    assert!(!root.join("etc/._cfg0000_f").exists());
+}
+
+#[test]
+fn dispatch_ask_look_without_merge() {
+    // Behaviour source: dispatch-conf "l look-merge" with no merged file.
+    let root = support::scratch("dc-ask-l");
+    w(&root, "etc/f", "old\n");
+    w(&root, "etc/._cfg0000_f", "new\n");
+    let (rc, out, _) = answers(&root, "lu");
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("there is no merged file yet"), "{out}");
+    assert_eq!(r(&root, "etc/f"), "new\n");
+}
+
+#[test]
+fn dispatch_ask_edit_then_use() {
+    // Behaviour source: dispatch-conf "e edit-new" ($EDITOR runs on the
+    // update, then the prompt asks again over the edited content).
+    let root = support::scratch("dc-ask-e");
+    w(&root, "etc/f", "old\n");
+    w(&root, "etc/._cfg0000_f", "new\n");
+    let editor = root.join("bin/edit.sh");
+    fs::create_dir_all(editor.parent().unwrap()).unwrap();
+    fs::write(&editor, "#!/bin/sh\nprintf 'edited\\n' >> \"$1\"\n").unwrap();
+    fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
+    unsafe { std::env::set_var("EDITOR", &editor) };
+    let (rc, out, _) = answers(&root, "eu");
+    unsafe { std::env::remove_var("EDITOR") };
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/f"), "new\nedited\n");
+    assert_eq!(r(&root, "etc/config-archive/etc/f.dist"), "new\nedited\n");
+    assert!(out.contains("[e]dit"), "{out}");
+}
+
+#[test]
+fn dispatch_ask_help_names_merge_toggle_look_edit() {
+    // Behaviour source: dispatch-conf "h help" (the answered prompt).
+    let root = itree("dc-ask-h");
+    let (_, out, _) = answers(&root, "huz");
+    assert!(out.contains("[m]erge"), "{out}");
+    assert!(out.contains("[t]oggle"), "{out}");
+    assert!(out.contains("[l]ook-merge"), "{out}");
+    assert!(out.contains("[e]dit"), "{out}");
+    assert!(out.contains("merge the current and new files"), "{out}");
 }
 
 #[test]
