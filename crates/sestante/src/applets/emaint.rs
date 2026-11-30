@@ -36,7 +36,8 @@ const KNOWN: &[&str] = &[
     "clean-logs-older-than",
 ];
 /// Commands of the original that sestante does not do: package moves are
-/// applied by portuale itself on every run, and syncing is portuale's own.
+/// applied by portuale itself on every run, and syncing is out of scope for
+/// portuale, so for sestante too.
 const LATER: &[&str] = &["movebin", "moveinst", "sync"];
 /// What `all` runs, in order.
 const ALL: &[&str] = &[
@@ -135,7 +136,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
                 return fail(
                     err,
                     &format!(
-                        "{c}: not done by sestante (portuale applies package moves and syncs itself)"
+                        "{c}: not done by sestante (portuale applies package moves itself; syncing is out of scope)"
                     ),
                 );
             }
