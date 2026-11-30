@@ -1,10 +1,12 @@
 //! `dispatch-conf`: unattended handling of the updates a merge left beside
 //! protected files, with an archive of the replaced versions. The original
-//! is interactive; here the default only lists and `--auto` applies the
-//! rules of `dispatch-conf.conf` without asking.
+//! is interactive; here a terminal gets the same walk through the updates
+//! (diff, then use new / zap / skip / quit), `--auto` applies the rules of
+//! `dispatch-conf.conf` without asking, and `--list` or a non-terminal only
+//! lists.
 
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -15,8 +17,27 @@ use crate::json;
 
 const USAGE: &str = "usage: dispatch-conf [--list] [--auto] [--protect-mask=DIR] \
      [-h|--help] [--version] [config dirs]";
-const KNOWN: &[&str] = &["h", "help", "version", "list", "auto", "protect-mask"];
-const WITH_VALUE: &[&str] = &["protect-mask"];
+const KNOWN: &[&str] = &[
+    "h",
+    "help",
+    "version",
+    "list",
+    "auto",
+    "protect-mask",
+    "answers",
+];
+const WITH_VALUE: &[&str] = &["protect-mask", "answers"];
+const HELP: &str = "\
+Without --auto or --list, on a terminal, each pending update is shown as a
+diff and you choose:
+  u  use the new file (the current one is archived)
+  z  zap the new file (the update is deleted, the current file stays)
+  s  skip (also n): leave the update pending
+  q  quit; everything not handled stays pending
+  m  merge (not implemented)
+  e  edit (not implemented)
+  h  this help
+Without a terminal nothing is written: --auto or a terminal is needed.";
 const CONF: &str = "etc/dispatch-conf.conf";
 const DEFAULT_ARCHIVE: &str = "etc/config-archive";
 
@@ -69,7 +90,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         Err(e) => return fail(err, &e),
     };
     if p.has(&["h", "help"]) {
-        let _ = writeln!(out, "{USAGE}");
+        let _ = writeln!(out, "{USAGE}\n{HELP}");
         return 0;
     }
     if p.has(&["version"]) {
@@ -109,10 +130,43 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         );
     }
     let cfg = settings(common);
+    // `--answers` is the test hook: it stands in for the terminal and its
+    // letters (one per answer) are the keyboard.
+    let canned = p.value(&["answers"]).map(str::to_string);
+    let interactive = !auto
+        && !p.has(&["list"])
+        && (canned.is_some()
+            || (std::io::stdin().is_terminal() && std::io::stdout().is_terminal()));
+    if !auto && !p.has(&["list"]) && !interactive && !scan.pending.is_empty() {
+        let _ = writeln!(
+            err,
+            "dispatch-conf: not a terminal, nothing was changed; use --auto or run it on a terminal"
+        );
+    }
+    let mut keys: Option<Box<dyn BufRead>> = match (&canned, interactive) {
+        (Some(a), _) => Some(Box::new(std::io::Cursor::new(
+            a.chars().map(|c| format!("{c}\n")).collect::<String>(),
+        ))),
+        (None, true) => Some(Box::new(std::io::BufReader::new(std::io::stdin()))),
+        (None, false) => None,
+    };
+    let mut quit = false;
     let as_json = common.output == Output::Json;
     let mut rc = if scan.pending.is_empty() { 1 } else { 0 };
     for pend in &scan.pending {
-        let (status, left) = if auto {
+        let (status, left) = if let (Some(k), false) = (keys.as_mut(), quit) {
+            match ask_target(common, &cfg, pend, k.as_mut(), out) {
+                Ok((st, left, q)) => {
+                    quit = q;
+                    (st, left)
+                }
+                Err(e) => {
+                    let _ = writeln!(err, "dispatch-conf: {e}");
+                    rc = crate::EXIT_ERROR;
+                    continue;
+                }
+            }
+        } else if auto {
             match process(common, &cfg, pend) {
                 Ok(r) => r,
                 Err(e) => {
@@ -172,24 +226,145 @@ fn process(
         if !same && !replace {
             return Ok(("pending", total - i));
         }
-        if let Some(c) = &current {
-            let mode = fs::metadata(&pend.target)
-                .map(|m| m.mode())
-                .unwrap_or(0o644);
-            archive_write(common, &archive, c, mode)?;
-        }
-        if same {
-            cfgprotect::discard(update)?;
-        } else {
-            cfgprotect::install(update, &pend.target)?;
+        replace_one(common, cfg, pend, update)?;
+        if !same {
             status = "merged";
         }
+    }
+    Ok((status, 0))
+}
+
+/// Archives the current file, then installs the update (or just drops it
+/// when it equals the target) and archives it as the `.dist` copy.
+fn replace_one(
+    common: &Common,
+    cfg: &Settings,
+    pend: &Pending,
+    update: &Path,
+) -> Result<(), String> {
+    let new = fs::read(update).map_err(|e| format!("{}: {e}", update.display()))?;
+    let current = fs::read(&pend.target).ok();
+    let same = current.as_deref() == Some(new.as_slice());
+    let archive = archive_path(common, cfg, &pend.target);
+    if let Some(c) = &current {
         let mode = fs::metadata(&pend.target)
             .map(|m| m.mode())
             .unwrap_or(0o644);
-        archive_write(common, &dist_path(&archive), &new, mode)?;
+        archive_write(common, &archive, c, mode)?;
     }
-    Ok((status, 0))
+    if same {
+        cfgprotect::discard(update)?;
+    } else {
+        cfgprotect::install(update, &pend.target)?;
+    }
+    let mode = fs::metadata(&pend.target)
+        .map(|m| m.mode())
+        .unwrap_or(0o644);
+    archive_write(common, &dist_path(&archive), &new, mode)
+}
+
+/// Walks the updates of one target, asking for each. Returns the status to
+/// show, how many of the newest updates still wait, and whether the user quit
+/// (or the answers ran out).
+fn ask_target(
+    common: &Common,
+    cfg: &Settings,
+    pend: &Pending,
+    keys: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> Result<(&'static str, usize, bool), String> {
+    let mut status = "removed";
+    let total = pend.versions.len();
+    let shown = cfgprotect::shown(common, &pend.target);
+    for (i, (_, update)) in pend.versions.iter().enumerate() {
+        let new = fs::read(update).map_err(|e| format!("{}: {e}", update.display()))?;
+        let current = fs::read(&pend.target).ok();
+        let same = current.as_deref() == Some(new.as_slice());
+        if !same {
+            let _ = writeln!(
+                out,
+                "--- {shown}\n+++ {}",
+                cfgprotect::shown(common, update)
+            );
+            let _ = write!(
+                out,
+                "{}",
+                line_diff(
+                    &String::from_utf8_lossy(current.as_deref().unwrap_or(&[])),
+                    &String::from_utf8_lossy(&new)
+                )
+            );
+            loop {
+                let _ = write!(out, "[u]se new, [z]ap new, [s]kip, [q]uit, [h]elp: ");
+                let _ = out.flush();
+                let mut line = String::new();
+                if keys.read_line(&mut line).unwrap_or(0) == 0 {
+                    let _ = writeln!(out);
+                    return Ok(("pending", total - i, true));
+                }
+                match line.trim().to_ascii_lowercase().as_str() {
+                    "u" => {
+                        replace_one(common, cfg, pend, update)?;
+                        status = "merged";
+                        break;
+                    }
+                    "z" => {
+                        cfgprotect::discard(update)?;
+                        break;
+                    }
+                    "s" | "n" => return Ok(("pending", total - i, false)),
+                    "q" => return Ok(("pending", total - i, true)),
+                    "m" => {
+                        let _ = writeln!(out, "merge is not implemented");
+                    }
+                    "e" => {
+                        let _ = writeln!(out, "edit is not implemented");
+                    }
+                    _ => {
+                        let _ = writeln!(out, "{HELP}");
+                    }
+                }
+            }
+        } else {
+            replace_one(common, cfg, pend, update)?;
+        }
+    }
+    Ok((status, 0, false))
+}
+
+/// A simple unified-style line diff (no context trimming). Files too large
+/// for the quadratic comparison are reported instead of shown.
+fn line_diff(old: &str, new: &str) -> String {
+    let a: Vec<&str> = old.lines().collect();
+    let b: Vec<&str> = new.lines().collect();
+    if a.len() * b.len() > 16_000_000 {
+        return "(files too large to show a diff)\n".to_string();
+    }
+    let mut t = vec![vec![0u32; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            t[i][j] = if a[i] == b[j] {
+                t[i + 1][j + 1] + 1
+            } else {
+                t[i + 1][j].max(t[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j, mut out) = (0, 0, String::new());
+    while i < a.len() || j < b.len() {
+        if i < a.len() && j < b.len() && a[i] == b[j] {
+            out.push_str(&format!(" {}\n", a[i]));
+            i += 1;
+            j += 1;
+        } else if j < b.len() && (i == a.len() || t[i][j + 1] >= t[i + 1][j]) {
+            out.push_str(&format!("+{}\n", b[j]));
+            j += 1;
+        } else {
+            out.push_str(&format!("-{}\n", a[i]));
+            i += 1;
+        }
+    }
+    out
 }
 
 /// Where the previous version of `target` is kept.

@@ -699,3 +699,7 @@ Manifest tree (nested Manifests verified before they are read, stray and missing
 ### sestante configuration, cleaning and mirror tools (2026-11-30)
 
 `etc-update`, `dispatch-conf`, `env-update`, `eclean`, `eclean-dist`, `eclean-pkg`, `eread`, `elogv`, `revdep-rebuild` (report only), `mirrorselect` and `emirrordist` are applets. Each writing one lists by default and writes zero bytes, or needs an explicit flag, and refuses a path that leaves `--root` through a symlink. Try: `sestante --root=/tmp/r env-update --check; echo $?` prints `would write <path>` and exits 1 when `etc/profile.env` is stale, and a second run after `sestante --root=/tmp/r env-update -n` exits 0 with no output. `eselect` and `ebuild` are not sestante material (owner decision); `catalyst` and `crossdev` are not done.
+
+### sestante dispatch-conf menu, catalyst and crossdev (2026-11-30)
+
+`dispatch-conf` on a terminal shows a diff per pending update and asks use-new, zap, skip or quit; off a terminal it only lists. `catalyst -f SPEC` checks a stage spec and `catalyst --plan -f SPEC` prints the artefact paths without creating anything; `crossdev -t aarch64-unknown-linux-gnu --show-target-cfg` prints the derived ARCH, category and package atoms, and `--init-overlay` is the only way it writes. Both were written from memory of the originals, with no source to compare, so every guess is marked UNSURE in their code notes. Running a catalyst target or a crossdev build is not done.

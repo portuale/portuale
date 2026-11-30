@@ -316,3 +316,98 @@ fn dispatch_refuses_bad_use() {
     assert_eq!(rc, 0);
     assert!(out.starts_with("dispatch-conf (sestante)"));
 }
+
+/// Three real changes, handled in the order a, b, c.
+fn itree(name: &str) -> PathBuf {
+    let root = support::scratch(name);
+    for f in ["a", "b", "c"] {
+        w(&root, &format!("etc/{f}"), "old\n");
+        w(&root, &format!("etc/._cfg0000_{f}"), "new\n");
+    }
+    root
+}
+
+fn answers(root: &Path, letters: &str) -> (u8, String, String) {
+    on(root, &["dispatch-conf", &format!("--answers={letters}")])
+}
+
+#[test]
+fn dispatch_ask_use_new_replaces_and_archives() {
+    let root = itree("dc-ask-u");
+    let (rc, out, _) = answers(&root, "uuu");
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("-old") && out.contains("+new"), "{out}");
+    for f in ["a", "b", "c"] {
+        assert_eq!(r(&root, &format!("etc/{f}")), "new\n");
+        assert_eq!(r(&root, &format!("etc/config-archive/etc/{f}")), "old\n");
+        assert_eq!(
+            r(&root, &format!("etc/config-archive/etc/{f}.dist")),
+            "new\n"
+        );
+        assert!(!root.join(format!("etc/._cfg0000_{f}")).exists());
+    }
+}
+
+#[test]
+fn dispatch_ask_zap_removes_update_and_keeps_target() {
+    let root = itree("dc-ask-z");
+    let (rc, out, _) = answers(&root, "zzz");
+    assert_eq!(rc, 0, "{out}");
+    for f in ["a", "b", "c"] {
+        assert_eq!(r(&root, &format!("etc/{f}")), "old\n");
+        assert!(!root.join(format!("etc/._cfg0000_{f}")).exists());
+    }
+    assert!(!root.join("etc/config-archive").exists());
+}
+
+#[test]
+fn dispatch_ask_skip_leaves_everything() {
+    let root = itree("dc-ask-s");
+    let before = snapshot(&root);
+    let (rc, out, _) = answers(&root, "sns");
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(snapshot(&root), before);
+    assert!(out.contains("pending: /etc/a"), "{out}");
+}
+
+#[test]
+fn dispatch_ask_quit_stops_before_later_files() {
+    let root = itree("dc-ask-q");
+    let (rc, out, _) = answers(&root, "uqu");
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/a"), "new\n");
+    assert_eq!(r(&root, "etc/b"), "old\n");
+    assert_eq!(r(&root, "etc/c"), "old\n");
+    assert!(root.join("etc/._cfg0000_b").exists());
+    assert!(root.join("etc/._cfg0000_c").exists());
+    assert!(out.contains("pending: /etc/c"), "{out}");
+}
+
+#[test]
+fn dispatch_ask_eof_leaves_all_pending() {
+    let root = itree("dc-ask-eof");
+    let before = snapshot(&root);
+    let (rc, _, _) = answers(&root, "");
+    assert_eq!(rc, 0);
+    assert_eq!(snapshot(&root), before);
+}
+
+#[test]
+fn dispatch_ask_merge_and_edit_are_not_implemented() {
+    let root = itree("dc-ask-me");
+    let (_, out, _) = answers(&root, "mez");
+    assert!(out.contains("merge is not implemented"), "{out}");
+    assert!(out.contains("edit is not implemented"), "{out}");
+    assert_eq!(r(&root, "etc/a"), "old\n");
+    assert!(!root.join("etc/._cfg0000_a").exists());
+}
+
+#[test]
+fn dispatch_without_terminal_writes_nothing_and_hints() {
+    let root = itree("dc-noterm");
+    let before = snapshot(&root);
+    let (rc, out, err) = on(&root, &["dispatch-conf"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(err.contains("--auto"), "{err}");
+    assert_eq!(snapshot(&root), before);
+}

@@ -2,7 +2,9 @@
 
 mod args;
 pub(crate) mod atom_split;
+mod catalyst;
 mod cfgprotect;
+mod crossdev;
 mod deps;
 mod dispatch_conf;
 mod eclean;
@@ -109,6 +111,14 @@ static APPLETS: &[Applet] = &[
     Applet {
         name: "env-update",
         run: env_update::run,
+    },
+    Applet {
+        name: "catalyst",
+        run: catalyst::run,
+    },
+    Applet {
+        name: "crossdev",
+        run: crossdev::run,
     },
     Applet {
         name: "mirrorselect",

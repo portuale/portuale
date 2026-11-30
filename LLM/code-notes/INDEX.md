@@ -575,9 +575,11 @@
 - [crates/required-use-harness/src/main.rs](required-use-harness/main.md) — Neutral CLI test-harness binary for REQUIRED_USE checking.
 
 ## sestante
+- [crates/sestante/src/applets/catalyst.rs](sestante/applets/catalyst.md) — `catalyst`, read-only subset. Owner decision 2026-11-30: in scope, low priority; a spec-checking subset before any build driving. catalyst is not installed here and its source was not available: everything below is from memory of its CLI and spec format, own implementation. Every point marked UNSURE is a guess to verify against a real catalyst.
 - [crates/sestante/src/applets/cfgprotect.rs](sestante/applets/cfgprotect.md) — The config-protect engine shared by `etc-update` and `dispatch-conf` (plan 09.861 slice A). Behaviour read from the original `etc-update` script and Portage's `dispatch-conf`; no code copied.
+- [crates/sestante/src/applets/crossdev.rs](sestante/applets/crossdev.md) — `crossdev`: validates a target tuple and plans a cross toolchain. Owner decision 2026-11-30: in scope, low priority, start with target validation and overlay set-up planning (dry run). crossdev is not installed on this host and its source was not available: everything below is written from memory of its command line and is our own implementation. Points marked UNSURE are guesses to check against the real tool.
 - [crates/sestante/src/applets/deps.rs](sestante/applets/deps.md) — Dependency-string helpers for `qdepends` (#857, S2).
-- [crates/sestante/src/applets/dispatch_conf.rs](sestante/applets/dispatch_conf.md) — `dispatch-conf`, non-interactive only (plan 09.861 slice A). Engine in `cfgprotect.rs`.
+- [crates/sestante/src/applets/dispatch_conf.rs](sestante/applets/dispatch_conf.md) — `dispatch-conf`: `--auto`, `--list` and the interactive walk (plan 09.861 slice A, interactive per owner decision). Engine in `cfgprotect.rs`.
 - [crates/sestante/src/applets/eclean.rs](sestante/applets/eclean.md) — 
 - [crates/sestante/src/applets/eix.rs](sestante/applets/eix.md) — `eix`: searches the index written by `eix-update` (or by the real `eix-update`: both are read).
 - [crates/sestante/src/applets/eix_update.rs](sestante/applets/eix_update.md) — `eix-update`: writes the eix index from the repositories' md5-cache.
