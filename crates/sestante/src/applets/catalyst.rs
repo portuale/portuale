@@ -1,25 +1,39 @@
-//! `catalyst`, read-only subset: check a stage spec file, show `catalyst.conf`
-//! and print the directories and files a build of the spec would use.
-//! Nothing is built, purged or written.
+//! `catalyst`, read-only subset, following catalyst 4.2.0: check a spec file,
+//! show `catalyst.conf`, print the paths a run would use and the steps it
+//! would take. Nothing is built, purged or written.
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::args;
+use super::catalyst_conf::{self as conf, Conf};
+use super::catalyst_keys as keys;
+use super::catalyst_plan as plan;
+use super::catalyst_spec::{self as spec, Spec};
 use crate::common::{Common, Output};
 use crate::json;
 
 const USAGE: &str = "usage: catalyst [-f SPEC] [--check] [--show-config] [--plan] \
-     [-c CONF] [-C key=value]... [-d] [-v] [-V]";
-const WITH_VALUE: &[&str] = &["f", "file", "c", "config", "C", "cli", "s", "snapshot"];
+     [--explain TARGET] [-c CONF]... [--versioned-cachedir] [-V]";
+const WITH_VALUE: &[&str] = &[
+    "f",
+    "file",
+    "c",
+    "configs",
+    "config",
+    "s",
+    "snapshot",
+    "log-level",
+    "log-file",
+    "explain",
+];
 const KNOWN: &[&str] = &[
     "f",
     "file",
     "c",
+    "configs",
     "config",
-    "C",
-    "cli",
     "s",
     "snapshot",
     "a",
@@ -28,10 +42,23 @@ const KNOWN: &[&str] = &[
     "purge",
     "P",
     "purgeonly",
+    "T",
+    "purgetmponly",
+    "F",
+    "fetchonly",
+    "enter-chroot",
+    "versioned-cachedir",
+    "unversioned-cachedir",
     "d",
     "debug",
     "v",
     "verbose",
+    "log-level",
+    "log-file",
+    "color",
+    "nocolor",
+    "trace",
+    "profile",
     "V",
     "version",
     "h",
@@ -39,73 +66,32 @@ const KNOWN: &[&str] = &[
     "check",
     "show-config",
     "plan",
+    "explain",
 ];
 const CONF: &str = "etc/catalyst/catalyst.conf";
-/// Targets this applet knows. Only the first five have their own rules.
-const TARGETS: &[&str] = &[
-    "stage1",
-    "stage2",
-    "stage3",
-    "stage4",
-    "snapshot",
-    "livecd-stage1",
-    "livecd-stage2",
-    "embedded",
-    "netboot",
-    "netboot2",
-    "tinderbox",
+/// Suffixes of the per-kernel keys, `boot/kernel/<name>/<suffix>`.
+const KERNEL_SUFFIXES: &[&str] = &[
+    "aliases",
+    "config",
+    "console",
+    "distkernel",
+    "dracut_args",
+    "extraversion",
+    "gk_action",
+    "gk_kernargs",
+    "initramfs_overlay",
+    "packages",
+    "softlevel",
+    "sources",
+    "use",
 ];
-const STAGE_KEYS: &[&str] = &[
-    "version",
-    "target",
-    "subarch",
-    "rel_type",
-    "profile",
-    "snapshot",
-    "source_subpath",
-];
-const SNAPSHOT_KEYS: &[&str] = &["version", "target"];
-/// `(key, default used by the plan)`; the first three must be set.
-const CONF_KEYS: &[(&str, &str, bool)] = &[
-    ("storedir", "/var/tmp/catalyst", true),
-    ("sharedir", "/usr/share/catalyst", true),
-    ("distdir", "/var/cache/distfiles", true),
-    ("options", "", false),
-    ("jobs", "", false),
-    ("load-average", "", false),
-    ("envscript", "", false),
-    ("digests", "", false),
-    ("contents", "", false),
-    ("hash_function", "", false),
-    ("compression_mode", "", false),
-    ("snapshot_cache", "", false),
-    ("repo_basedir", "", false),
-];
-/// Spec keys whose values are local paths.
-const PATH_KEYS: &[&str] = &["portage_confdir", "portage_overlay", "files", "fsscript"];
 
 /// One finding or plan step, printed as a text line or a JSON object.
-struct Item {
-    kind: &'static str,
-    line: usize,
-    key: String,
-    msg: String,
-}
-
-/// The parsed spec: `(key, value lines, line number)`; a `[section]` list
-/// is stored under its name with one value line per item.
-struct Spec {
-    entries: Vec<(String, Vec<String>, usize)>,
-}
-
-impl Spec {
-    fn get(&self, key: &str) -> Option<String> {
-        self.entries
-            .iter()
-            .rev()
-            .find(|(k, ..)| k == key)
-            .map(|(_, v, _)| v.join(" "))
-    }
+pub(super) struct Item {
+    pub kind: &'static str,
+    pub line: usize,
+    pub key: String,
+    pub msg: String,
 }
 
 /// Runs `catalyst`; 0 clean, 1 a problem found in the spec or the config, 2
@@ -129,7 +115,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     if p.has(&["V", "version"]) {
         let _ = writeln!(
             out,
-            "catalyst (sestante): read-only subset, builds are not done"
+            "catalyst (sestante): read-only subset after catalyst 4.2.0, builds are not done"
         );
         return 0;
     }
@@ -138,22 +124,27 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         (&["a", "clear-autoresume"], "clearing the autoresume state"),
         (&["p", "purge"], "purging"),
         (&["P", "purgeonly"], "purging"),
+        (&["T", "purgetmponly"], "purging"),
+        (&["F", "fetchonly"], "fetching"),
+        (&["enter-chroot"], "entering the chroot"),
     ] {
         if p.has(names) {
             return fail(
                 err,
-                &format!("{what} is not done: this applet only checks, shows and plans"),
+                &format!("{what} is not done: this applet only checks, shows, plans and explains"),
             );
         }
     }
     let spec_path = p.value(&["f", "file"]);
     let show = p.has(&["show-config"]);
-    let plan = p.has(&["plan"]);
-    let check = p.has(&["check"]) || (spec_path.is_some() && !show && !plan);
-    if spec_path.is_none() && !show {
+    let want_plan = p.has(&["plan"]);
+    let explain = p.value(&["explain"]);
+    let check =
+        p.has(&["check"]) || (spec_path.is_some() && !show && !want_plan && explain.is_none());
+    if spec_path.is_none() && !show && explain.is_none() {
         return fail(err, &format!("a spec file (-f) is needed\n{USAGE}"));
     }
-    if (check || plan) && spec_path.is_none() {
+    if (check || want_plan) && spec_path.is_none() {
         return fail(err, &format!("--check and --plan need -f SPEC\n{USAGE}"));
     }
     let json_out = common.output == Output::Json;
@@ -182,40 +173,96 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
     };
 
-    let conf_path = p
-        .value(&["c", "config"])
-        .map_or_else(|| common.root.join(CONF), PathBuf::from);
-    if show {
-        match fs::read_to_string(&conf_path) {
-            Ok(text) => emit(&config_items(&text, &conf_path), out),
-            Err(e) => return fail(err, &format!("{}: {e}", conf_path.display())),
+    if let Some(target) = explain {
+        match plan::explain(target) {
+            Some(items) => emit(&items, out),
+            None => {
+                return fail(
+                    err,
+                    &format!(
+                        "unknown target {target:?}; known: {}",
+                        known_targets().join(" ")
+                    ),
+                );
+            }
         }
+    }
+
+    // The configuration layers: every `-c`, else the default file if there is one.
+    let explicit: Vec<&str> = p
+        .opts
+        .iter()
+        .filter(|(n, _)| n == "c" || n == "configs" || n == "config")
+        .filter_map(|(_, v)| v.as_deref())
+        .collect();
+    let paths: Vec<PathBuf> = if explicit.is_empty() {
+        vec![common.root.join(CONF)]
+    } else {
+        explicit.iter().map(PathBuf::from).collect()
+    };
+    let mut layers = Vec::new();
+    let mut conf_problems = Vec::new();
+    for path in &paths {
+        match fs::read_to_string(path) {
+            Ok(text) => match conf::read(&text) {
+                Ok(l) => layers.push(l),
+                Err(list) => {
+                    for (line, msg) in list {
+                        conf_problems.push(Item {
+                            kind: "error",
+                            line,
+                            key: path.display().to_string(),
+                            msg,
+                        });
+                    }
+                }
+            },
+            Err(e) if !explicit.is_empty() || show => {
+                return fail(err, &format!("{}: {e}", path.display()));
+            }
+            Err(_) => {}
+        }
+    }
+    if !layers.is_empty() && !layers.iter().any(|l| l.iter().any(|(k, _)| k == "options")) {
+        conf_problems.push(Item {
+            kind: "warning",
+            line: 0,
+            key: paths
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+            msg: "no `options` list: catalyst 4.2.0 stops with an AttributeError without one"
+                .into(),
+        });
+    }
+    let cfg = conf::build(&layers);
+    if show {
+        emit(&conf_problems, out);
+        emit(&config_items(&cfg, &paths), out);
     }
     if let Some(path) = spec_path {
         let text = match fs::read_to_string(path) {
             Ok(t) => t,
             Err(e) => return fail(err, &format!("{path}: {e}")),
         };
-        let mut problems = Vec::new();
-        let mut spec = parse_spec(&text, path, &mut problems);
-        for (n, v) in p.opts.iter().filter(|(n, _)| n == "C" || n == "cli") {
-            let _ = n;
-            let v = v.as_deref().unwrap_or_default();
-            match v.split_once('=') {
-                Some((k, val)) => {
-                    spec.entries
-                        .push((k.trim().to_string(), vec![val.trim().to_string()], 0))
-                }
-                None => return fail(err, &format!("-C {v}: expected key=value")),
-            }
+        let (spec, found) = spec::parse(&text);
+        let mut problems: Vec<Item> = conf_problems;
+        for (is_err, line, msg) in found {
+            problems.push(Item {
+                kind: if is_err { "error" } else { "warning" },
+                line,
+                key: path.to_string(),
+                msg,
+            });
         }
-        check_spec(&spec, &common.root, path, &mut problems);
+        check_spec(&spec, &cfg, &common.root, path, &mut problems);
         if check {
             emit(&problems, out);
         }
-        if plan {
-            let conf = fs::read_to_string(&conf_path).unwrap_or_default();
-            match plan_items(&spec, &conf) {
+        if want_plan {
+            let versioned = p.has(&["versioned-cachedir"]) && !p.has(&["unversioned-cachedir"]);
+            match plan::plan(&spec, &cfg, versioned) {
                 Ok(items) => emit(&items, out),
                 Err(missing) => {
                     emit(&missing, out);
@@ -227,94 +274,75 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     u8::from(bad)
 }
 
-/// Reads the spec. Syntax errors go to `problems` with their line number.
-fn parse_spec(text: &str, file: &str, problems: &mut Vec<Item>) -> Spec {
-    let mut spec = Spec {
-        entries: Vec::new(),
-    };
-    let mut item = |kind, line, msg: String| {
-        problems.push(Item {
-            kind,
-            line,
-            key: file.to_string(),
-            msg,
-        });
-    };
-    // Index of the entry a continuation line extends; `None` outside one.
-    let mut open: Option<usize> = None;
-    let mut in_section = false;
-    for (i, raw) in text.lines().enumerate() {
-        let n = i + 1;
-        let t = raw.trim();
-        if t.is_empty() || t.starts_with('#') {
-            continue;
-        }
-        let cont = raw.starts_with([' ', '\t']);
-        if t.starts_with('[') && t.ends_with(']') {
-            let name = t[1..t.len() - 1].trim();
-            if name == "end" || name.starts_with('/') {
-                in_section = false;
-                open = None;
-            } else if name.is_empty() {
-                item("error", n, "empty section name".to_string());
-            } else {
-                in_section = true;
-                spec.entries.push((name.to_string(), Vec::new(), n));
-                open = Some(spec.entries.len() - 1);
-            }
-        } else if in_section || (cont && open.is_some()) {
-            if let Some(o) = open {
-                spec.entries[o].1.push(t.to_string());
-            }
-        } else if cont {
-            item(
-                "error",
-                n,
-                "an indented line with no key before it".to_string(),
-            );
-        } else if let Some((k, v)) = t.split_once(':') {
-            let k = k.trim();
-            if k.is_empty()
-                || !k
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "_/.-".contains(c))
-            {
-                item("error", n, format!("{k:?} is not a valid key"));
-                open = None;
-                continue;
-            }
-            if spec.entries.iter().any(|(e, ..)| e == k) {
-                item(
-                    "warning",
-                    n,
-                    format!("key {k} is set again, the last value wins"),
-                );
-            }
-            let v = v.trim();
-            let lines = if v.is_empty() {
-                Vec::new()
-            } else {
-                vec![v.to_string()]
-            };
-            spec.entries.push((k.to_string(), lines, n));
-            open = Some(spec.entries.len() - 1);
-        } else {
-            item("error", n, format!("expected `key: value`, got {t:?}"));
-            open = None;
-        }
-    }
-    spec
+fn known_targets() -> Vec<&'static str> {
+    let mut t = plan::targets_with_sequences();
+    t.push("snapshot");
+    t
 }
 
-/// Target and key rules, then the local paths the spec names.
-fn check_spec(spec: &Spec, root: &Path, file: &str, problems: &mut Vec<Item>) {
+/// Every key of `catalyst.conf` with its effective value.
+fn config_items(cfg: &Conf, paths: &[PathBuf]) -> Vec<Item> {
+    let file = paths
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    conf::KEYS
+        .iter()
+        .map(|(k, _)| {
+            let msg = match cfg.values.iter().find(|(n, ..)| n == k) {
+                Some((_, v, true)) => format!("{k} = {v}"),
+                Some((_, v, false)) => format!("{k} = {v} (default)"),
+                None => format!("{k} is not set"),
+            };
+            Item {
+                kind: "config",
+                line: 0,
+                key: file.clone(),
+                msg,
+            }
+        })
+        .collect()
+}
+
+/// The keys a spec of `target` may hold, with the dynamic per-kernel and
+/// per-netboot-package ones.
+fn allowed_keys(spec: &Spec, target: &str) -> (Vec<String>, Vec<String>) {
+    let (own_req, own_valid) = keys::TARGETS
+        .iter()
+        .find(|(t, ..)| *t == target)
+        .map_or((&[][..], &[][..]), |(_, r, v)| (*r, *v));
+    let mut required: Vec<String> = own_req.iter().map(|s| (*s).to_string()).collect();
+    let mut valid: Vec<String> = own_valid.iter().map(|s| (*s).to_string()).collect();
+    if target != "snapshot" {
+        required.extend(keys::BASE_REQUIRED.iter().map(|s| (*s).to_string()));
+        valid.extend(keys::BASE_VALID.iter().map(|s| (*s).to_string()));
+    }
+    let names = |key: &str| -> Vec<String> {
+        spec.entry(key)
+            .map(|e| e.tokens.clone())
+            .unwrap_or_default()
+    };
+    for k in names("boot/kernel") {
+        valid.extend(
+            KERNEL_SUFFIXES
+                .iter()
+                .map(|s| format!("boot/kernel/{k}/{s}")),
+        );
+    }
+    for k in names("netboot/packages") {
+        valid.push(format!("netboot/packages/{k}/files"));
+    }
+    valid.extend(required.iter().cloned());
+    (required, valid)
+}
+
+/// The rules of catalyst's own `addl_arg_parse`, the subarch lookup and the
+/// two paths it checks at start-up.
+fn check_spec(spec: &Spec, cfg: &Conf, root: &Path, file: &str, problems: &mut Vec<Item>) {
+    let line_of = |key: &str| spec.entry(key).map_or(0, |e| e.line);
     let mut add = |kind, key: &str, msg: String| {
-        let line = spec
-            .entries
-            .iter()
-            .rev()
-            .find(|(k, ..)| k == key)
-            .map_or(0, |e| e.2);
+        let line = line_of(key);
         problems.push(Item {
             kind,
             line,
@@ -326,176 +354,147 @@ fn check_spec(spec: &Spec, root: &Path, file: &str, problems: &mut Vec<Item>) {
             msg,
         });
     };
-    let Some(target) = spec.get("target") else {
-        add("error", "target", "the key target is missing".to_string());
+    let Some(target) = spec.text("target") else {
+        add(
+            "error",
+            "target",
+            "Required value \"target\" not specified.".into(),
+        );
         return;
     };
-    if !TARGETS.contains(&target.as_str()) {
-        add("error", "target", format!("unknown target {target:?}"));
+    if !known_targets().contains(&target.as_str()) {
+        add(
+            "error",
+            "target",
+            format!("Target {target:?} not available."),
+        );
         return;
     }
-    let need = if target == "snapshot" {
-        SNAPSHOT_KEYS
-    } else {
-        STAGE_KEYS
-    };
-    for k in need {
-        if spec.get(k).is_none_or(|v| v.trim().is_empty()) {
-            add("error", k, format!("the key {k} is missing for {target}"));
+    let (required, valid) = allowed_keys(spec, &target);
+    for e in &spec.entries {
+        if !valid.contains(&e.key) {
+            add(
+                "error",
+                &e.key,
+                format!("Argument \"{}\" not recognized.", e.key),
+            );
         }
     }
-    for (k, vals, _) in &spec.entries {
-        let is_path =
-            PATH_KEYS.contains(&k.as_str()) || k.ends_with("/fsscript") || k.ends_with("/files");
-        if !is_path {
-            continue;
+    for k in &required {
+        if spec.entry(k).is_none() {
+            add(
+                "error",
+                k,
+                format!("Required argument \"{k}\" not specified."),
+            );
         }
-        for item in vals.iter().flat_map(|v| v.split_whitespace()) {
-            if let Some(rel) = item.strip_prefix('/') {
-                if !root.join(rel).exists() {
-                    add(
-                        "error",
-                        k,
-                        format!("{item} does not exist under {}", root.display()),
-                    );
-                }
-            } else {
+    }
+    if target == "snapshot" {
+        return;
+    }
+    if let Some(sub) = spec.text("subarch") {
+        subarch_known(cfg, root, &sub, &mut |kind, msg| add(kind, "subarch", msg));
+    }
+    seed_and_snapshot(spec, cfg, root, &mut |msg| {
+        add("warning", "source_subpath", msg)
+    });
+    let mut path_check = |what: &str, key: &str, value: &str| {
+        if let Some(rel) = value.strip_prefix('/') {
+            if !root.join(rel).exists() {
                 add(
-                    "warning",
-                    k,
-                    format!("{item} is a relative path, not checked"),
+                    "error",
+                    key,
+                    format!("{what} {value} does not exist under {}", root.display()),
                 );
             }
+        } else {
+            add(
+                "warning",
+                key,
+                format!("{what} {value} is a relative path, not checked"),
+            );
         }
+    };
+    if let Some(v) = spec.text("portage_confdir") {
+        path_check("portage_confdir", "portage_confdir", &v);
+    }
+    if let Some(d) = cfg.get("distdir") {
+        path_check("distdir", "distdir", d);
     }
 }
 
-/// The wanted keys of `catalyst.conf`, each with its value or "missing".
-fn config_items(text: &str, path: &Path) -> Vec<Item> {
-    let file = path.display().to_string();
-    let mut items = Vec::new();
-    let mut seen: Vec<(String, String)> = Vec::new();
-    for (i, raw) in text.lines().enumerate() {
-        let t = raw.trim();
-        if t.is_empty() || t.starts_with('#') {
-            continue;
-        }
-        match t.split_once('=') {
-            Some((k, v)) => seen.push((k.trim().to_string(), unquote(v.trim()).to_string())),
-            None => items.push(Item {
-                kind: "error",
-                line: i + 1,
-                key: file.clone(),
-                msg: format!("expected `key = value`, got {t:?}"),
-            }),
-        }
-    }
-    for (k, _, required) in CONF_KEYS {
-        let v = seen.iter().rev().find(|(n, _)| n == k);
-        let (kind, msg) = match (v, required) {
-            (Some((_, v)), _) => ("config", format!("{k} = {v}")),
-            (None, true) => ("error", format!("{k} is not set")),
-            (None, false) => ("config", format!("{k} is not set")),
-        };
-        items.push(Item {
-            kind,
-            line: 0,
-            key: file.clone(),
-            msg,
+/// catalyst stops at start-up when the seed or the snapshot file is missing;
+/// here that is a warning, because it depends on the host and not on the spec.
+fn seed_and_snapshot(spec: &Spec, cfg: &Conf, root: &Path, add: &mut dyn FnMut(String)) {
+    let under = |p: &str| root.join(p.trim_start_matches('/'));
+    let store = cfg.get("storedir").unwrap_or_default();
+    if let Some(src) = spec.text("source_subpath") {
+        let seed = under(&format!("{store}/builds/{src}"));
+        let name = seed.file_name().map(|n| n.to_string_lossy().into_owned());
+        let found = name.is_some_and(|n| {
+            seed.parent()
+                .and_then(|d| fs::read_dir(d).ok())
+                .is_some_and(|rd| {
+                    rd.flatten().any(|e| {
+                        let f = e.file_name().to_string_lossy().into_owned();
+                        f.strip_prefix(&n).is_some_and(|r| r.starts_with('.'))
+                    })
+                })
         });
-    }
-    items
-}
-
-fn unquote(v: &str) -> &str {
-    for q in ['"', '\''] {
-        if let Some(inner) = v.strip_prefix(q).and_then(|r| r.strip_suffix(q)) {
-            return inner;
+        if !found {
+            add(format!(
+                "seed {store}/builds/{src}.* not found; catalyst stops with File Not Found"
+            ));
         }
     }
-    v
+    if let Some(t) = spec.text("snapshot_treeish") {
+        let repo = cfg.get("repo_name").unwrap_or("gentoo");
+        let file = format!("{store}/snapshots/{repo}-{t}.sqfs");
+        if !under(&file).is_file() {
+            add(format!(
+                "snapshot {file} not found; make it first with `catalyst -s {t}`"
+            ));
+        }
+    }
 }
 
-/// The directories and files a build of the spec would use. `Err` carries
-/// the findings when a key the names are made of is missing.
-fn plan_items(spec: &Spec, conf: &str) -> Result<Vec<Item>, Vec<Item>> {
-    let conf_val = |k: &str| {
-        conf.lines()
-            .filter_map(|l| l.split_once('='))
-            .rev()
-            .find(|(n, _)| n.trim() == k)
-            .map(|(_, v)| unquote(v.trim()).to_string())
+/// Looks the subarch up in `<sharedir>/arch/*.toml` as catalyst does: a
+/// table `<arch>` of a file named `<arch…>.toml` that holds a table `<subarch>`.
+fn subarch_known(cfg: &Conf, root: &Path, sub: &str, add: &mut dyn FnMut(&'static str, String)) {
+    let share = cfg.get("sharedir").unwrap_or("/usr/share/catalyst");
+    let dir = root.join(share.trim_start_matches('/')).join("arch");
+    let Ok(rd) = fs::read_dir(&dir) else {
+        add(
+            "warning",
+            format!(
+                "no arch definitions in {}: subarch {sub} is not checked",
+                dir.display()
+            ),
+        );
+        return;
     };
-    let store = conf_val("storedir").unwrap_or_else(|| CONF_KEYS[0].1.to_string());
-    let get = |k: &str| spec.get(k).filter(|v| !v.trim().is_empty());
-    let (Some(target), Some(version)) = (get("target"), get("version")) else {
-        return Err(vec![Item {
-            kind: "error",
-            line: 0,
-            key: "plan".into(),
-            msg: "target and version are needed to plan".into(),
-        }]);
-    };
-    let step = |what: &str, path: String| Item {
-        kind: "step",
-        line: 0,
-        key: what.to_string(),
-        msg: path,
-    };
-    let mut items = Vec::new();
-    if target == "snapshot" {
-        items.push(step(
-            "artefact",
-            format!("{store}/snapshots/gentoo-{version}.tar.xz"),
-        ));
-        return Ok(items);
+    let mut files: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+        .collect();
+    files.sort();
+    for f in files {
+        let Some(stem) = f.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Ok(text) = fs::read_to_string(&f) else {
+            continue;
+        };
+        let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else {
+            continue;
+        };
+        if doc
+            .iter()
+            .any(|(k, v)| k.starts_with(stem) && v.as_table().is_some_and(|t| t.contains_key(sub)))
+        {
+            return;
+        }
     }
-    let (Some(subarch), Some(rel)) = (get("subarch"), get("rel_type")) else {
-        return Err(vec![Item {
-            kind: "error",
-            line: 0,
-            key: "plan".into(),
-            msg: "subarch and rel_type are needed to plan".into(),
-        }]);
-    };
-    let name = format!("{target}-{subarch}-{version}");
-    if let Some(src) = get("source_subpath") {
-        items.push(step(
-            "seed",
-            format!("{store}/builds/{src}.tar.xz (compression suffix may differ)"),
-        ));
-    }
-    if let Some(snap) = get("snapshot") {
-        items.push(step(
-            "snapshot",
-            format!("{store}/snapshots/gentoo-{snap}.tar.xz"),
-        ));
-    }
-    items.push(step("chroot", format!("{store}/tmp/{rel}/{name}")));
-    items.push(step(
-        "autoresume",
-        format!("{store}/tmp/{rel}/.autoresume-{name}"),
-    ));
-    items.push(step("packages", format!("{store}/packages/{rel}/{name}")));
-    items.push(step("kerncache", format!("{store}/kerncache/{rel}/{name}")));
-    let base = format!("{store}/builds/{rel}/{name}.tar.xz");
-    items.push(step("artefact", base.clone()));
-    items.push(step("artefact", format!("{base}.DIGESTS")));
-    items.push(step("artefact", format!("{base}.CONTENTS.gz")));
-    Ok(items)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn continuation_and_errors_have_line_numbers() {
-        let mut p = Vec::new();
-        let s = parse_spec("a: 1\n  2\n# c\nbogus\n\tx y\nb: 3\nb: 4\n", "f", &mut p);
-        assert_eq!(s.get("a").as_deref(), Some("1 2"));
-        assert_eq!(s.get("b").as_deref(), Some("4"));
-        let lines: Vec<(&str, usize)> = p.iter().map(|i| (i.kind, i.line)).collect();
-        assert_eq!(lines, [("error", 4), ("error", 5), ("warning", 7)]);
-    }
+    add("error", format!("Unknown host machine type {sub}"));
 }
