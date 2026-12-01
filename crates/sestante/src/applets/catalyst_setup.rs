@@ -72,7 +72,7 @@ pub struct Mount {
     pub kind: Kind,
 }
 
-fn under(root: &Path, p: &str) -> PathBuf {
+pub fn under(root: &Path, p: &str) -> PathBuf {
     root.join(p.trim_start_matches('/'))
 }
 
@@ -526,11 +526,12 @@ pub fn settings(
     Ok(s)
 }
 
-/// The text of the chroot's `make.conf` (`write_make_conf(setup=True)`).
+/// The text of the chroot's `make.conf`: `write_make_conf(setup=True)` when `setup`,
+/// else the clean one of `--finish` (no `catalyst_use` unless `sticky-config`).
 ///
 /// # Errors
 /// A flag is set but `COMMON_FLAGS` is not (catalyst fails there too).
-pub fn make_conf(o: &Opts, s: &BTreeMap<String, Val>) -> Result<String, String> {
+pub fn make_conf(o: &Opts, s: &BTreeMap<String, Val>, setup: bool) -> Result<String, String> {
     let mut t = String::from(
         "# These settings were set by the catalyst build script that automatically\n\
          # built this stage.\n\
@@ -591,9 +592,12 @@ pub fn make_conf(o: &Opts, s: &BTreeMap<String, Val>) -> Result<String, String> 
     if o.cfg.has_option("bindist") {
         t.push_str("\n# NOTE: This stage was built with the bindist USE flag enabled\n");
     }
-    let mut use_vars: Vec<String> = spec_list("catalyst_use");
-    if o.cfg.has_option("bindist") {
-        use_vars.push("bindist".into());
+    let mut use_vars: Vec<String> = Vec::new();
+    if setup || o.cfg.has_option("sticky-config") {
+        use_vars.extend(spec_list("catalyst_use"));
+        if o.cfg.has_option("bindist") {
+            use_vars.push("bindist".into());
+        }
     }
     use_vars.extend(list("HOSTUSE"));
     use_vars.extend(spec_list("use"));
@@ -708,7 +712,7 @@ pub fn chroot_setup(
         fs::rename(&hosts, format!("{}.catalyst", hosts.display())).map_err(|e| e.to_string())?;
         copy(Path::new("/etc/hosts"), &hosts)?;
     }
-    write(&make_conf_path, &make_conf(o, &s)?)?;
+    write(&make_conf_path, &make_conf(o, &s, true)?)?;
     say(
         "chroot_setup",
         format!("wrote {}", make_conf_path.display()),
@@ -865,7 +869,7 @@ mod tests {
             versioned_cachedir: false,
         };
         let seed = read_makeconf("CFLAGS=\"-O3\"\nCBUILD=\"x\"\nLDFLAGS=\"-Wl,-O1\"\n");
-        let text = make_conf(&o, &settings(&o, &seed).unwrap()).unwrap();
+        let text = make_conf(&o, &settings(&o, &seed).unwrap(), true).unwrap();
         assert!(
             text.contains(
                 "COMMON_FLAGS=\"-O2 -pipe\"\nCFLAGS=\"-O3\"\nCXXFLAGS=\"${COMMON_FLAGS}\"\n"
@@ -899,7 +903,7 @@ mod tests {
             versioned_cachedir: false,
         };
         let seed = read_makeconf("CFLAGS=\"-O3\"\nCHOST=\"seed\"\n");
-        let text = make_conf(&o, &settings(&o, &seed).unwrap()).unwrap();
+        let text = make_conf(&o, &settings(&o, &seed).unwrap(), true).unwrap();
         assert!(
             text.contains("CFLAGS=\"-O1 -g\"\n") && text.contains("CHOST=\"z-linux\""),
             "{text}"
@@ -984,7 +988,7 @@ mod tests {
             let seed = read_makeconf(&read("seed.make.conf").unwrap_or_default());
             let s = settings(&o, &seed).unwrap();
             if let Some(want) = read("expected.make.conf") {
-                assert_eq!(make_conf(&o, &s).unwrap(), want, "{name}: make.conf");
+                assert_eq!(make_conf(&o, &s, true).unwrap(), want, "{name}: make.conf");
             }
             if let Some(want) = read("expected.binrepos.conf") {
                 assert_eq!(binrepos_conf(&o).unwrap(), want, "{name}: binrepos.conf");

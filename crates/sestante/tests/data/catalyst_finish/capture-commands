@@ -1,0 +1,9 @@
+lbzip2	tar --xattrs --xattrs-include=security.capability --xattrs-include=user.pax.flags -I lbzip2 -cf /T/name.tar.bz2 -C /B .
+bzip2	tar --xattrs --xattrs-include=security.capability --xattrs-include=user.pax.flags -cpjf /T/name.tar.bz2 -C /B .
+xz	tar --xattrs --xattrs-include=security.capability --xattrs-include=user.pax.flags -cpJf /T/name.tar.xz -C /B .
+pixz	tar --xattrs --xattrs-include=security.capability --xattrs-include=user.pax.flags -I 'pixz -t' -cpf /T/name.tar.xz -C /B .
+gzip	tar --xattrs --xattrs-include=security.capability --xattrs-include=user.pax.flags -cpzf /T/name.tar.gz -C /B .
+lzip	tar --xattrs --xattrs-include=security.capability --xattrs-include=user.pax.flags -I lzip -cf /T/name.tar.lzip -C /B .
+lzma	tar --xattrs --xattrs-include=security.capability --xattrs-include=user.pax.flags -I lzma -cf /T/name.tar.lzma -C /B .
+lzop	tar --xattrs --xattrs-include=security.capability --xattrs-include=user.pax.flags -I lzop -cf /T/name.tar.lzop -C /B .
+tar	tar --xattrs --xattrs-include=security.capability --xattrs-include=user.pax.flags -cpf /T/name.tar -C /B .

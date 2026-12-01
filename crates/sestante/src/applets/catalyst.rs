@@ -5,10 +5,12 @@
 
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use super::args;
 use super::catalyst_conf::{self as conf, Conf};
+use super::catalyst_finish as finish;
 use super::catalyst_keys as keys;
 use super::catalyst_plan as plan;
 use super::catalyst_prepare as prepare;
@@ -19,7 +21,7 @@ use crate::common::{Common, Output};
 use crate::json;
 
 const USAGE: &str = "usage: catalyst [-f SPEC] [--check] [--show-config] [--plan] \
-     [--explain TARGET] [-s TREEISH [--repo-uri URI]] [--prepare [--no-root-check]] [--setup] [-c CONF]... [--versioned-cachedir] [-V]";
+     [--explain TARGET] [-s TREEISH [--repo-uri URI]] [--prepare [--no-root-check]] [--setup] [--finish [--no-root-check]] [-c CONF]... [--versioned-cachedir] [-V]";
 const WITH_VALUE: &[&str] = &[
     "f",
     "file",
@@ -75,6 +77,7 @@ const KNOWN: &[&str] = &[
     "repo-uri",
     "prepare",
     "setup",
+    "finish",
     "no-root-check",
 ];
 const CONF: &str = "etc/catalyst/catalyst.conf";
@@ -153,20 +156,28 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     let snapshot_of = p.value(&["s", "snapshot"]);
     let want_setup = p.has(&["setup"]);
     let want_prepare = p.has(&["prepare"]) || want_setup;
+    let want_finish = p.has(&["finish"]);
+    if want_finish && want_prepare {
+        return fail(
+            err,
+            "--finish is a step of its own: not with --prepare or --setup",
+        );
+    }
     let check = p.has(&["check"])
         || (spec_path.is_some()
             && !show
             && !want_plan
             && !want_prepare
+            && !want_finish
             && explain.is_none()
             && snapshot_of.is_none());
     if spec_path.is_none() && !show && explain.is_none() && snapshot_of.is_none() {
         return fail(err, &format!("a spec file (-f) is needed\n{USAGE}"));
     }
-    if (check || want_plan || want_prepare) && spec_path.is_none() {
+    if (check || want_plan || want_prepare || want_finish) && spec_path.is_none() {
         return fail(
             err,
-            &format!("--check, --plan and --prepare need -f SPEC\n{USAGE}"),
+            &format!("--check, --plan, --prepare and --finish need -f SPEC\n{USAGE}"),
         );
     }
     let json_out = common.output == Output::Json;
@@ -359,6 +370,45 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             }
             if want_setup && !inner {
                 return run_in_namespace(&common.root, argv, out, err);
+            }
+        }
+        if want_finish {
+            emit(&problems, out);
+            if problems.iter().any(|i| i.kind == "error") {
+                return 1;
+            }
+            let lenient = p.has(&["no-root-check"]);
+            if !lenient && fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(1) != 0 {
+                let _ = writeln!(
+                    err,
+                    "catalyst: finishing a stage needs root, so that the tarball keeps its owners; \
+                     --no-root-check allows a trial run whose result is not a usable stage"
+                );
+                return 1;
+            }
+            let mut said = Vec::new();
+            let mut note = |step: &str, msg: String| {
+                said.push(Item {
+                    kind: "step",
+                    line: 0,
+                    key: step.to_string(),
+                    msg,
+                });
+            };
+            let opts = setup::Opts {
+                cfg: &cfg,
+                spec: &spec,
+                root: &common.root,
+                versioned_cachedir: false,
+            };
+            let done = prepare::repo_list(&cfg, &spec, &common.root).and_then(|repos| {
+                let names: Vec<String> = repos.into_iter().map(|(n, _)| n).collect();
+                finish::finish(&opts, &names, lenient, &mut note)
+            });
+            emit(&said, out);
+            if let Err(e) = done {
+                let _ = writeln!(err, "catalyst: {e}");
+                return 1;
             }
         }
         if check {

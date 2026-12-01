@@ -1,0 +1,17 @@
+bin/
+bin/sh.catalyst=orig
+bin/sh=shell
+etc/
+etc/fstab=keep
+etc/hosts=old
+etc/portage/
+etc/portage/make.conf=<expected.make.conf>
+etc/portage/package.use/
+etc/portage/package.use/other=2
+etc/portage/repos.conf/
+etc/sandbox.d/
+tmp/
+var/
+var/db/
+var/db/repos/
+var/tmp/

@@ -25,7 +25,7 @@ fn problem(msg: &str) -> Vec<Item> {
 
 /// The file extension `compression_mode` gives the stage tarball
 /// (`DeComp/definitions.py`).
-fn extension(mode: &str) -> Option<&'static str> {
+pub fn extension(mode: &str) -> Option<&'static str> {
     Some(match mode {
         "lbzip2" | "bzip2" => "tar.bz2",
         "xz" | "pixz" => "tar.xz",

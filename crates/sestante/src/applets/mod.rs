@@ -4,6 +4,7 @@ mod args;
 pub(crate) mod atom_split;
 mod catalyst;
 mod catalyst_conf;
+mod catalyst_finish;
 mod catalyst_keys;
 mod catalyst_plan;
 mod catalyst_prepare;
