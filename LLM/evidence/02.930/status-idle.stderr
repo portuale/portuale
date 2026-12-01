@@ -1,0 +1,1 @@
+Nothing to report. Note that emerge only publishes status when it is started with FEATURES="observability"; see make.conf(5).
