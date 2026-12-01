@@ -66,6 +66,8 @@ pub(crate) fn dispatch_standalone_actions(
         deselect_n,
         prune,
         nodeps,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
         ..
     } = opts;
     // `--resume` replays the saved `mtimedb["resume"]` mergelist. No atoms.
@@ -133,6 +135,8 @@ pub(crate) fn dispatch_standalone_actions(
         deselect_n,
         prune,
         nodeps,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
     })
 }
 
@@ -174,6 +178,8 @@ pub(crate) struct DispatchQueriesArgs<'a> {
     pub(crate) deselect_n: bool,
     pub(crate) prune: bool,
     pub(crate) nodeps: bool,
+    pub(crate) dynamic_deps: bool,
+    pub(crate) ignore_built_slot_operator_deps: bool,
 }
 
 /// The query actions: config, search, news and info, then the cleaning and removal actions.
@@ -214,6 +220,8 @@ pub(crate) fn dispatch_queries(args: DispatchQueriesArgs<'_>) -> Option<ExitCode
         deselect_n,
         prune,
         nodeps,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
     } = args;
     if config_action {
         return Some(run_config_action(RunConfigActionArgs {
@@ -320,6 +328,8 @@ pub(crate) fn dispatch_queries(args: DispatchQueriesArgs<'_>) -> Option<ExitCode
         deselect_n,
         prune,
         nodeps,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
     })
 }
 
@@ -346,6 +356,8 @@ pub(crate) struct DispatchMaintenanceArgs<'a> {
     pub(crate) deselect_n: bool,
     pub(crate) prune: bool,
     pub(crate) nodeps: bool,
+    pub(crate) dynamic_deps: bool,
+    pub(crate) ignore_built_slot_operator_deps: bool,
 }
 
 /// The cleaning actions: clean and rage-clean, then the removal actions.
@@ -372,6 +384,8 @@ pub(crate) fn dispatch_maintenance(args: DispatchMaintenanceArgs<'_>) -> Option<
         deselect_n,
         prune,
         nodeps,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
     } = args;
     if clean_action {
         return Some(run_clean_pretend(RunCleanPretendArgs {
@@ -435,6 +449,8 @@ pub(crate) fn dispatch_maintenance(args: DispatchMaintenanceArgs<'_>) -> Option<
         deselect_n,
         prune,
         nodeps,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
     })
 }
 
@@ -459,6 +475,8 @@ pub(crate) struct DispatchRemovalArgs<'a> {
     pub(crate) deselect_n: bool,
     pub(crate) prune: bool,
     pub(crate) nodeps: bool,
+    pub(crate) dynamic_deps: bool,
+    pub(crate) ignore_built_slot_operator_deps: bool,
 }
 
 /// The removal actions: unmerge, depclean and prune.
@@ -483,7 +501,13 @@ pub(crate) fn dispatch_removal(args: DispatchRemovalArgs<'_>) -> Option<ExitCode
         deselect_n,
         prune,
         nodeps,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
     } = args;
+    // `--nodeps` forces `--dynamic-deps` off: no dep walk to apply it to.
+    // Portage: _emerge/create_depgraph_params.py; resolve_plan.rs does the
+    // same for the merge path.
+    let dynamic_deps = dynamic_deps && !nodeps;
     if unmerge {
         // `pretend` last: without it, `run_unmerge_pretend` really
         // removes the selected packages after the display.
@@ -513,6 +537,8 @@ pub(crate) fn dispatch_removal(args: DispatchRemovalArgs<'_>) -> Option<ExitCode
             config_root,
             config,
             repos,
+            dynamic_deps,
+            ignore_built_slot_operator_deps,
             verbose,
             lib_check,
             deselect: !deselect_n,
@@ -550,6 +576,8 @@ pub(crate) fn dispatch_removal(args: DispatchRemovalArgs<'_>) -> Option<ExitCode
             config_root,
             config,
             repos,
+            dynamic_deps,
+            ignore_built_slot_operator_deps,
             verbose,
             lib_check,
             pretend,

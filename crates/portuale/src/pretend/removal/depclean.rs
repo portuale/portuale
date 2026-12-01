@@ -306,6 +306,11 @@ pub(crate) struct RunDepcleanPretendArgs<'a> {
     pub(crate) config: &'a portage_profile::Config,
     /// The `repos.conf` repos, for the post-removal GLEP 42 count notice.
     pub(crate) repos: &'a [portage_repo::RepoConfig],
+    /// `--dynamic-deps` (default y): installed `*DEPEND` reads through the
+    /// live ebuild overlay (Portage `FakeVartree._apply_dynamic_deps`).
+    pub(crate) dynamic_deps: bool,
+    /// `--ignore-built-slot-operator-deps`: the live string stands alone.
+    pub(crate) ignore_built_slot_operator_deps: bool,
     pub(crate) verbose: bool,
     pub(crate) lib_check: bool,
     /// `--depclean <atoms> --deselect=n` keeps the `world` set as a
@@ -340,6 +345,8 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         config_root,
         config,
         repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
         verbose,
         lib_check,
         deselect,
@@ -470,6 +477,9 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
 
     let result = portage_repo::depclean_cleanlist(portage_repo::DepcleanCleanlistArgs {
         root,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
         world_seeds: &world_seeds,
         system_atoms: &config.system_packages,
         profile_atoms: &config.profile_packages,
@@ -505,6 +515,9 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         apply_depclean_lib_check(root, result, lib_check_phase, color, |providers| {
             portage_repo::depclean_cleanlist(portage_repo::DepcleanCleanlistArgs {
                 root,
+                repos,
+                dynamic_deps,
+                ignore_built_slot_operator_deps,
                 world_seeds: &world_seeds,
                 system_atoms: &config.system_packages,
                 profile_atoms: &config.profile_packages,
