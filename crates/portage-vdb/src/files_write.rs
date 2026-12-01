@@ -370,6 +370,44 @@ impl Drop for VdbLock {
     }
 }
 
+/// Sets `name` in the consolidated `metadata` snapshot at `path`, in place:
+/// whitespace-normalised like [`FilesTxn::seal_entry`], fields kept sorted,
+/// the `#dir_mtime=` stamp kept last. No snapshot, nothing to do.
+// Portage: lib/portage/dbapi/vartree.py, aux_update
+fn update_snapshot_field(path: &Path, name: &str, data: &[u8]) -> Result<()> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Ok(());
+    };
+    let mut fields: Vec<(String, String)> = Vec::new();
+    let mut stamp = None;
+    for line in raw.lines() {
+        if line.starts_with("#dir_mtime=") {
+            stamp = Some(line);
+        } else if line.starts_with('#') {
+            // `#format=`: written again below.
+        } else if let Some((k, v)) = line.split_once('=')
+            && k != name
+        {
+            fields.push((k.to_string(), v.to_string()));
+        }
+    }
+    let value = String::from_utf8_lossy(data);
+    fields.push((
+        name.to_string(),
+        value.split_whitespace().collect::<Vec<_>>().join(" "),
+    ));
+    fields.sort();
+    let mut body = format!("#format={METADATA_FILE_FORMAT_VERSION}\n");
+    for (k, v) in &fields {
+        body.push_str(&format!("{k}={v}\n"));
+    }
+    if let Some(stamp) = stamp {
+        body.push_str(stamp);
+        body.push('\n');
+    }
+    fs::write(path, body).map_err(|e| Error::io(path, e))
+}
+
 /// Portage's `write_atomic`: follow symlinks, write a temporary file in
 /// the same directory, copy the mode of the file it replaces, then
 /// `rename` over the target.
@@ -592,15 +630,17 @@ impl WriteTxn for FilesTxn<'_> {
 
     /// A plain `std::fs::write` of `<entry>/<name>` (truncate in place, no
     /// temporary file, no rename), so the entry directory's mtime and the
-    /// `metadata` stamp are untouched.
+    /// `metadata` stamp are untouched. A `metadata` field is also rewritten
+    /// inside the snapshot, which stays valid and must not go stale.
     fn replace_file(&mut self, key: &EntryKey, name: &str, data: &[u8]) -> Result<()> {
-        let path = self
-            .db
-            .vdb_path()
-            .join(&key.category)
-            .join(&key.pf)
-            .join(name);
-        fs::write(&path, data).map_err(|e| Error::io(path, e))
+        let dir = self.db.vdb_path().join(&key.category).join(&key.pf);
+        let path = dir.join(name);
+        fs::write(&path, data).map_err(|e| Error::io(path, e))?;
+        if crate::in_metadata_file(name) {
+            update_snapshot_field(&dir.join("metadata"), name, data)?;
+            crate::files::forget_aux(self.db.vdb_path(), key);
+        }
+        Ok(())
     }
 
     /// The caller sorts and de-duplicates. `create_dir_all` of
@@ -1167,6 +1207,38 @@ mod tests {
         assert_eq!(fs::metadata(dir.join("CONTENTS")).unwrap().ino(), ino);
         let d = fs::metadata(&dir).unwrap();
         assert_eq!((d.mtime(), d.mtime_nsec()), mtime);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A dependency rewritten in place also reaches the valid `metadata`
+    /// snapshot, so `aux_get` (the reader `depclean` uses) sees the new
+    /// atom and not the one from before a package move.
+    #[test]
+    fn replace_file_keeps_the_valid_snapshot_current() {
+        let root = scratch("replace-snapshot");
+        let key = EntryKey::new("gui-terms", "a-1");
+        let db = FilesDb::new(&root);
+        let mut txn = db.begin_write().unwrap();
+        let dir = root.join("var/db/pkg/gui-terms/a-1");
+        // Seal the entry as a merge would: the snapshot and its stamp.
+        txn.begin_entry(&key).unwrap();
+        txn.put_entry_file(&key, "RDEPEND", b"x11-terms/b\n")
+            .unwrap();
+        txn.seal_entry(&key).unwrap();
+        txn.finish_entry(&key).unwrap();
+        assert_eq!(
+            db.aux_get(&key, "RDEPEND").unwrap().as_deref(),
+            Some("x11-terms/b")
+        );
+        let mtime = fs::metadata(&dir).unwrap().modified().unwrap();
+        txn.replace_file(&key, "RDEPEND", b"gui-terms/b\n").unwrap();
+        assert_eq!(fs::metadata(&dir).unwrap().modified().unwrap(), mtime);
+        let fresh = FilesDb::new(&root);
+        assert_eq!(
+            fresh.aux_get(&key, "RDEPEND").unwrap().as_deref(),
+            Some("gui-terms/b")
+        );
+        assert_eq!(fresh.aux_get(&key, "EAPI").unwrap().as_deref(), Some(""));
         let _ = fs::remove_dir_all(&root);
     }
 

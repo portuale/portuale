@@ -118,6 +118,12 @@ fn aux_write() -> std::sync::RwLockWriteGuard<'static, AuxCache> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Drops the memo of one entry, after a field was rewritten in place (the
+/// dir mtime did not move, so nothing else would invalidate it).
+pub(crate) fn forget_aux(vdb: &Path, key: &EntryKey) {
+    aux_write().remove(&(vdb.to_path_buf(), key.category.clone(), key.pf.clone()));
+}
+
 /// `field` out of a validated memo entry (resolved lazily when absent),
 /// the entry stamped with `epoch`.
 fn aux_from_cached(

@@ -64,6 +64,15 @@
 
 ## fn replace_file
 - Moved from `remove_from_contents`' two `std::fs::write` calls.
+- 2026-11-30 fs-test run (`/Portuale/2026-11-30T18:00:06-00:00`): after the
+  `move x11-terms/ghostty gui-terms/ghostty` global update, `update_ents`
+  rewrote `RDEPEND` in place but the sealed `metadata` snapshot kept the old
+  atom, still valid because the dir mtime did not move. `aux_get` served it and
+  `emerge --depclean` halted on `~x11-terms/ghostty-terminfo` (rc=1; Portage
+  removed 5 packages). Portage's `vardbapi.aux_update` rebuilds the snapshot
+  (`_consolidate_to_metadata_file`) and bumps the mtime. Here a `metadata` field
+  is patched in the snapshot (`update_snapshot_field`, stamp kept last) and the
+  process-wide aux memo of the entry is dropped (`forget_aux`).
 
 ## fn set_world / set_world_sets
 - Moved from `pretend` (`update_world_file`, `deselect_from_world`, `run_deselect`). An empty list writes an empty file.

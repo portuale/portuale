@@ -327,7 +327,8 @@ pub trait WriteTxn {
     fn delete_entry(&mut self, key: &EntryKey) -> Result<()>;
 
     /// Rewrite one file of a live entry (`files`: in place, so the entry
-    /// mtime and the `metadata` stamp stay valid).
+    /// mtime and the `metadata` stamp stay valid; a `metadata` field is
+    /// patched in the snapshot too).
     fn replace_file(&mut self, key: &EntryKey, name: &str, data: &[u8]) -> Result<()>;
 
     /// Replace the `world` store, atoms one per line; an empty list writes

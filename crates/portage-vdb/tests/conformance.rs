@@ -2142,25 +2142,41 @@ mod files_only {
         }
     }
 
-    /// The `aux_get` memo is validated by the entry directory's
-    /// mtime only, so an in-place `replace_file` of a field file is not
-    /// seen until the directory changes (Portage's own property; its
-    /// `aux_update` bumps the mtime for that reason). Pinned so a change
-    /// is deliberate.
+    /// The `aux_get` memo is validated by the entry directory's mtime only,
+    /// so a field file changed behind the database's back is not seen until
+    /// the directory changes (Portage's own property; its `aux_update`
+    /// bumps the mtime for that reason). `replace_file` is the database's
+    /// own write and keeps the memo and the snapshot current. Pinned so a
+    /// change is deliberate.
     #[test]
-    fn an_in_place_field_rewrite_is_served_stale_until_the_dir_mtime_moves() {
+    fn a_field_rewritten_behind_the_database_is_served_stale_until_the_dir_mtime_moves() {
         let ctx = files_ctx("fstale");
         let a = key("dev-libs", "a-1");
         put(&ctx, &a, &[("SLOT", b"0\n")], false);
         assert_eq!(aux(&ctx, &a, "SLOT").as_deref(), Some("0"));
         let dir = ctx.root.join("var/db/pkg/dev-libs/a-1");
         let before = fs::metadata(&dir).unwrap().modified().unwrap();
-        let mut txn = ctx.db.begin_write().unwrap();
-        txn.replace_file(&a, "SLOT", b"3\n").unwrap();
+        fs::write(dir.join("SLOT"), b"3\n").unwrap();
         assert_eq!(fs::metadata(&dir).unwrap().modified().unwrap(), before);
         assert_eq!(aux(&ctx, &a, "SLOT").as_deref(), Some("0"));
         let later = before + Duration::from_secs(5);
         fs::File::open(&dir).unwrap().set_modified(later).unwrap();
+        assert_eq!(aux(&ctx, &a, "SLOT").as_deref(), Some("3"));
+    }
+
+    /// `replace_file` keeps the entry mtime, and a read after it sees the
+    /// new value even from a sealed entry's snapshot.
+    #[test]
+    fn replace_file_is_seen_at_once_with_the_dir_mtime_unchanged() {
+        let ctx = files_ctx("freplace-seen");
+        let a = key("dev-libs", "a-1");
+        put(&ctx, &a, &[("SLOT", b"0\n")], true);
+        assert_eq!(aux(&ctx, &a, "SLOT").as_deref(), Some("0"));
+        let dir = ctx.root.join("var/db/pkg/dev-libs/a-1");
+        let before = fs::metadata(&dir).unwrap().modified().unwrap();
+        let mut txn = ctx.db.begin_write().unwrap();
+        txn.replace_file(&a, "SLOT", b"3\n").unwrap();
+        assert_eq!(fs::metadata(&dir).unwrap().modified().unwrap(), before);
         assert_eq!(aux(&ctx, &a, "SLOT").as_deref(), Some("3"));
     }
 
@@ -2270,7 +2286,16 @@ mod files_only {
         );
         let dir = vdb(&ctx).join(&k.category).join(&k.pf);
         let mut txn = ctx.db.begin_write().unwrap();
-        txn.replace_file(k, "SLOT", b"9\n").unwrap();
+        // Behind the snapshot's back, so the two disagree.
+        fs::write(
+            ctx.root
+                .join("var/db/pkg")
+                .join(&k.category)
+                .join(&k.pf)
+                .join("SLOT"),
+            b"9\n",
+        )
+        .unwrap();
         txn.commit().unwrap();
         set_times(&dir.join("CONTENTS"), T_A);
         fs::set_permissions(dir.join("CONTENTS"), fs::Permissions::from_mode(0o600)).unwrap();
