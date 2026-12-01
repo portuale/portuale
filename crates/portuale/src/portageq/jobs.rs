@@ -5,6 +5,9 @@
 //! `<EPREFIX>/run/portage`. This is the reader; the schema is Portage's
 //! schema 1, so either program's snapshots are readable.
 
+#[path = "cgroup.rs"]
+mod cgroup;
+
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
