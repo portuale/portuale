@@ -81,4 +81,7 @@ repos.conf discovery and per-repository configuration.
 - Since #564 this reads the same merged sections as discovery (`repo_usepkg_atoms_impl`: absolute global file + `PORTAGE_REPOSITORIES`, matching Portage's single loader); unit tests inject both.
 
 ## fn repo_tree_chain
-- Backlog #862 S4. The trees an eclass or a license is looked up in: the repo's direct masters in declaration order, then the repo. Non-transitive on purpose (Portage `repository/config.py:1266-1296`; owner-decided, PMS `tree-layout.tex:250-264` has no inheritance). Used by `portageq available_eclasses / eclass_path / license_path`; the md5 validator keeps its own copy of the chain.
+- Backlog #862 S4. The trees an eclass or a license is looked up in: the repo's direct masters in declaration order, then the repo. Non-transitive on purpose (Portage `repository/config.py:1266-1296`; owner-decided, PMS `tree-layout.tex:250-264` has no inheritance). Used by `portageq available_eclasses / eclass_path / license_path`; since #927 S1 also by the md5 validator via `repo_tree_chain_from_parts`, which is the single chain implementation (`repo_tree_chain` delegates to it).
+
+## fn repo_tree_chain_from_parts
+- Backlog #927 S1. The parts-based form of the chain (`masters` slice then the repo location) so callers without a `RepoConfig` (the md5 validator's `masters: &[PathBuf]` + `repo_location: &Path`) share the exact order instead of copying it. Non-transitive by construction: only the given direct masters appear, never their masters. Pinned at both ends by `repo_tree_chain_is_masters_then_repo_not_transitive` (order) and `md5_chain_uses_the_shared_order` (validator shadowing).

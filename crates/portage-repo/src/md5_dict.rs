@@ -212,11 +212,7 @@ pub fn entry_is_valid(
     if !parts.len().is_multiple_of(width) {
         return false;
     }
-    let porttrees: Vec<&Path> = masters
-        .iter()
-        .map(PathBuf::as_path)
-        .chain(std::iter::once(repo_location))
-        .collect();
+    let porttrees = crate::repo_tree_chain_from_parts(masters, repo_location);
     for pair in parts.chunks(width) {
         // Only the checksum is compared; a triple's path element is ignored.
         let (name, want_md5) = if store_eclass_paths {
@@ -516,6 +512,81 @@ mod tests {
             pf: "pkg-1.0",
             store_eclass_paths: false
         }));
+    }
+
+    #[test]
+    fn md5_chain_uses_the_shared_order() {
+        // Masters-then-repo with the repo winning, pinned against the
+        // shared chain (Portage eclass_locations: direct masters only).
+        let dir = Layout::new();
+        let master1 = dir.path().join("m1");
+        let master2 = dir.path().join("m2");
+        let grand = dir.path().join("gm");
+        let repo = dir.path().join("repo");
+        for d in [&master1, &master2, &grand, &repo] {
+            std::fs::create_dir_all(d.join("eclass")).unwrap();
+        }
+        let ebuild = dir.path().join("pkg.ebuild");
+        std::fs::write(&ebuild, "EAPI=8\n").unwrap();
+        let ebuild_md5 = md5_hex(b"EAPI=8\n");
+        let (m1_md5, m2_md5, gm_md5, repo_md5) = (
+            md5_hex(b"# m1\n"),
+            md5_hex(b"# m2\n"),
+            md5_hex(b"# gm\n"),
+            md5_hex(b"# repo\n"),
+        );
+        std::fs::write(master1.join("eclass/myclass.eclass"), "# m1\n").unwrap();
+        std::fs::write(master2.join("eclass/myclass.eclass"), "# m2\n").unwrap();
+        std::fs::write(grand.join("eclass/myclass.eclass"), "# gm\n").unwrap();
+        std::fs::write(repo.join("eclass/myclass.eclass"), "# repo\n").unwrap();
+        let masters = vec![master1.clone(), master2.clone()];
+        assert_eq!(
+            crate::repo_tree_chain_from_parts(&masters, &repo),
+            vec![master1.as_path(), master2.as_path(), repo.as_path()]
+        );
+        let entry =
+            |want: &str| format!("EAPI=8\n_eclasses_=myclass\t{want}\n_md5_={ebuild_md5}\n");
+        // The repo shadows both masters.
+        assert!(entry_is_valid(
+            &entry(&repo_md5),
+            &ebuild,
+            &repo,
+            &masters,
+            false
+        ));
+        assert!(!entry_is_valid(
+            &entry(&m1_md5),
+            &ebuild,
+            &repo,
+            &masters,
+            false
+        ));
+        // Without the repo's own copy the later master shadows the earlier.
+        std::fs::remove_file(repo.join("eclass/myclass.eclass")).unwrap();
+        assert!(entry_is_valid(
+            &entry(&m2_md5),
+            &ebuild,
+            &repo,
+            &masters,
+            false
+        ));
+        assert!(!entry_is_valid(
+            &entry(&m1_md5),
+            &ebuild,
+            &repo,
+            &masters,
+            false
+        ));
+        // Non-transitive: a grandmaster holding the file is never consulted.
+        std::fs::remove_file(master1.join("eclass/myclass.eclass")).unwrap();
+        std::fs::remove_file(master2.join("eclass/myclass.eclass")).unwrap();
+        assert!(!entry_is_valid(
+            &entry(&gm_md5),
+            &ebuild,
+            &repo,
+            &masters,
+            false
+        ));
     }
 
     #[test]

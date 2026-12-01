@@ -50,16 +50,28 @@ pub struct RepoConfig {
     pub module_specific_options: Vec<(String, String)>,
 }
 
+/// The trees an eclass or a license is looked up in: the direct masters
+/// in declaration order, then the repo itself (the repo wins). Not
+/// transitive: the masters of a master are not followed, so a
+/// grandmaster is never consulted unless listed as a direct master.
+/// Portage: repository/config.py, eclass_locations
+pub fn repo_tree_chain_from_parts<'a>(
+    masters: &'a [PathBuf],
+    repo_location: &'a Path,
+) -> Vec<&'a Path> {
+    masters
+        .iter()
+        .map(PathBuf::as_path)
+        .chain(std::iter::once(repo_location))
+        .collect()
+}
+
 /// The trees an eclass or a license is looked up in: the repo's direct
 /// masters in declaration order, then the repo itself (the repo wins).
 /// Not transitive: the masters of a master are not followed.
 /// Portage: repository/config.py, eclass_locations
 pub fn repo_tree_chain(repo: &RepoConfig) -> Vec<&Path> {
-    repo.masters
-        .iter()
-        .map(PathBuf::as_path)
-        .chain(std::iter::once(repo.location.as_path()))
-        .collect()
+    repo_tree_chain_from_parts(&repo.masters, &repo.location)
 }
 
 /// Whether `path`'s owning uid is `root` (0) or the `portage` user --

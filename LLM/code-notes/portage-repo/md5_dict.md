@@ -30,6 +30,7 @@ The `md5-dict` aux-cache validator shared by `--regen` and the depend-phase fall
 
 ## fn entry_is_valid
 - Shared by `--regen` (the repo's pregen `metadata/md5-cache`, pairs), the depcachedir rung (`ebuild_phases::depend_phase_metadata`, triples) and `repo_aux_metadata`'s read-path validation.
+- Backlog #927 S1: the `_eclasses_` lookup chain is the shared `repo_tree_chain_from_parts` (masters then the repo, repo wins via `.rev()`); the former inline copy is deleted so exactly one chain implementation remains. Non-transitivity rides on the caller: `masters` is the repo's direct masters only (`RepoConfig.masters`), so a grandmaster is never consulted. Pinned by `md5_chain_uses_the_shared_order`.
 
 ## fn eclass_md5
 - Portage's hot path: the resolver's per-candidate validation reads the same eclass many times.
