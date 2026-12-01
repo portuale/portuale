@@ -1,0 +1,12 @@
+6'a. EBUILD_DEFAULT_OPTS='--skip-manifest' ebuild --ignore-default-opts <noAUX> setup: rc=1, strict failure returns (var dropped)
+--- stdout:
+Appending /tmp/opencode/wave0-e/s0/v-noAUX to PORTDIR_OVERLAY...
+ * s-evidence-1.0.tar.gz BLAKE2B SHA512 size ;-) ...                     [ ok ]
+ * checking ebuild checksums ;-) ...                                     [ ok ]
+ * checking miscfile checksums ;-) ...                                   [ ok ]
+--- stderr:
+!!! A file is not listed in the Manifest: '/tmp/opencode/wave0-e/s0/v-noAUX/cat-pkg/s-evidence/files/p.patch'
+
+6'b. EBUILD_DEFAULT_OPTS='--ignore-default-opts --skip-manifest' (flag INSIDE var): rc=0, skip applied (no self-suppression; decision uses first parse of raw argv only)
+--- stdout:
+Appending /tmp/opencode/wave0-e/s0/v-noAUX to PORTDIR_OVERLAY...

@@ -1,0 +1,41 @@
+case STALE-DIST: distfile bytes changed, size kept at 17
+cmd: FEATURES=digest (merged over default host FEATURES incl. strict,assume-digests) ebuild <ebuild> setup
+rc=1
+--- stdout:
+Appending /tmp/opencode/wave0-e/s0/c-staledist to PORTDIR_OVERLAY...
+>>> Creating Manifest for /tmp/opencode/wave0-e/s0/c-staledist/cat-pkg/s-evidence
+Refetching... File renamed to '/tmp/opencode/wave0-e/s0/distfiles-staledist/s-evidence-1.0.tar.gz._checksum_failure_.i14dpkn3'
+
+>>> Downloading 'http://distfiles.gentoo.org/distfiles/layout.conf'
+--2026-12-01 23:08:22--  http://distfiles.gentoo.org/distfiles/layout.conf
+Resolving distfiles.gentoo.org... 79.127.211.89, 79.127.216.203, 195.181.175.40, ...
+Connecting to distfiles.gentoo.org|79.127.211.89|:80... connected.
+HTTP request sent, awaiting response... 200 OK
+Length: 38 [text/plain]
+Saving to: ‘/tmp/opencode/wave0-e/s0/distfiles-staledist/.layout.conf.distfiles.gentoo.org.__download__’
+
+     0K                                                       100% 13.8M=0s
+
+2026-12-01 23:08:22 (13.8 MB/s) - ‘/tmp/opencode/wave0-e/s0/distfiles-staledist/.layout.conf.distfiles.gentoo.org.__download__’ saved [38/38]
+
+>>> Downloading 'http://distfiles.gentoo.org/distfiles/ad/s-evidence-1.0.tar.gz'
+--2026-12-01 23:08:22--  http://distfiles.gentoo.org/distfiles/ad/s-evidence-1.0.tar.gz
+Resolving distfiles.gentoo.org... 79.127.211.90, 89.222.125.5, 79.127.216.204, ...
+Connecting to distfiles.gentoo.org|79.127.211.90|:80... connected.
+HTTP request sent, awaiting response... 404 Not Found
+2026-12-01 23:08:22 ERROR 404: Not Found.
+
+>>> Downloading 'http://example.com/dist/s-evidence-1.0.tar.gz'
+--2026-12-01 23:08:23--  http://example.com/dist/s-evidence-1.0.tar.gz
+Resolving example.com... 104.20.23.154, 172.66.147.243, 2606:4700:10::6814:179a, ...
+Connecting to example.com|104.20.23.154|:80... connected.
+HTTP request sent, awaiting response... 404 Not Found
+2026-12-01 23:08:23 ERROR 404: Not Found.
+
+--- stderr:
+!!! Previously fetched file: '/tmp/opencode/wave0-e/s0/distfiles-staledist/s-evidence-1.0.tar.gz'
+!!! Reason: Failed on BLAKE2B verification
+!!! Got:      3757d053bd6bee0728b4efb49f91e7b3ff8ebcf16813cc8de74217d136cc327b6324576dabbe918a031bb527b20bbdb18508971bc837341d3e5beae5a9f3f2b5
+!!! Expected: 642c6d97848215053321862344f6e0013818fb46e6646be983569153b87057391c8e4fabf5f7f436aef829d031d6b17509f86162d5bcf751dd401324679278f4
+!!! Couldn't download 's-evidence-1.0.tar.gz'. Aborting.
+--- Manifest: byte-identical after (md5sum -c OK)

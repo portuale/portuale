@@ -1,0 +1,4 @@
+cmd: egencache --repo repo944 --update-manifests --sign-manifests=y --gpg-dir <scratch> --gpg-key E77CC7F14E85877C0BA313198DA3FA6BF449B727 --config-root <scratch-cfgroot> --jobs 1
+rc=0
+--- stdout:
+--- stderr:

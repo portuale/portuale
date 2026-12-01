@@ -1,0 +1,4 @@
+2'. EBUILD_DEFAULT_OPTS='--skip-manifest' ebuild <strict-failing noAUX tree> setup: rc=0 (digestcheck skipped; compare 02.947 strict-noAUX rc=1)
+--- stdout:
+Appending /tmp/opencode/wave0-e/s0/v-noAUX to PORTDIR_OVERLAY...
+--- stderr: (empty)

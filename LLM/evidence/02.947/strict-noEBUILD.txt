@@ -1,0 +1,4 @@
+=== variant noEBUILD (strict) ===
+rc=1
+Appending /tmp/opencode/wave0-e/s0/v-noEBUILD to PORTDIR_OVERLAY...
+ * Missing digest for '/tmp/opencode/wave0-e/s0/v-noEBUILD/cat-pkg/s-evidence/s-evidence-1.0.ebuild'

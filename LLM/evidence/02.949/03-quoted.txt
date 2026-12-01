@@ -1,0 +1,3 @@
+3'. EBUILD_DEFAULT_OPTS='"--skip-manifest"' (quoted): rc=0, same output (quotes stripped by shlex)
+--- stdout:
+Appending /tmp/opencode/wave0-e/s0/v-noAUX to PORTDIR_OVERLAY...

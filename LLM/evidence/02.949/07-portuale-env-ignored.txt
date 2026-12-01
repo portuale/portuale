@@ -1,0 +1,10 @@
+P1. EBUILD_DEFAULT_OPTS='--version' portuale ebuild (no args): rc=2
+--- stderr:
+ebuild: missing required args
+(NOT 'Portage 3.0.83': env ignored)
+
+P2. portuale digest with/without EBUILD_DEFAULT_OPTS='--skip-manifest': byte-identical stdout+stderr, rc 0 (env ignored)
+
+P3. EBUILD_DEFAULT_OPTS='--bogus-opt-xyz' portuale ebuild <ebuild> digest: rc=0, digest proceeds (env ignored; host refuses rc 1)
+--- stdout:
+>>> Creating Manifest for /tmp/opencode/wave0-e/s0/repo949/cat-pkg/s-evidence
