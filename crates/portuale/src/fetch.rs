@@ -62,6 +62,8 @@ pub struct FetchOptions {
     /// The resolved `USE` (`PORTAGE_USE`) that `SRC_URI` `flag?` groups reduce
     /// against; empty when none was threaded through.
     pub use_flags: std::collections::HashSet<String>,
+    /// Fetch every file `SRC_URI` names whatever the USE set (`ebuild fetchall`).
+    pub all_uri: bool,
     /// Clock time for the `.mirror-cache.json` day-long freshness check;
     /// `None` reads the system clock. Tests pin it.
     pub mirror_cache_now: Option<f64>,
@@ -91,6 +93,7 @@ impl Default for FetchOptions {
             restrict_primaryuri: false,
             force_mirror: false,
             use_flags: std::collections::HashSet::new(),
+            all_uri: false,
             mirror_cache_now: None,
             checksum_failure_max_tries: 5,
             fetch_commands: None,
@@ -461,7 +464,7 @@ pub fn fetch_src_uri(
 ) -> Result<Vec<String>, String> {
     let manifest = parse_manifest(&pkg_dir.join("Manifest"))?;
     let entries = flatten_src_uri(src_uri, |negated, flag| {
-        options.use_flags.contains(flag) != negated
+        options.all_uri || options.use_flags.contains(flag) != negated
     })
     .map_err(|e| format!("{}: {e}", pkg_dir.display()))?;
 

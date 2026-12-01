@@ -11,6 +11,8 @@ mod check_world;
 mod color;
 mod difflib;
 mod ebuild;
+mod ebuild_cli;
+mod ebuild_direct;
 mod ebuild_merge;
 mod ebuild_options;
 mod ebuild_package;

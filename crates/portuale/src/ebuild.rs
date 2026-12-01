@@ -1,25 +1,19 @@
-// `ebuild <file> <command> [command...]`: CLI-surface recognition
-// plus real execution for the phase chain (`pretend`/`setup`/`unpack`/
-// `prepare`/`configure`/`compile`/`test`/`install`), `merge`/`qmerge`/
-// `unmerge`/`package`/`config`/`info`/`prerm`/`postrm`. Every other
-// Portage command is recognized but still a dry-run stub (`instprep`
-// runs inside every `merge`/`qmerge`; only the standalone command is
-// stubbed).
+// `ebuild <file> <command> [command...]`: every Portage command is
+// either run for real or refused by name (`rpm`, `depend`, `cleanrm`,
+// `--version`); nothing is a silent stub. The whole list is validated
+// first (`ebuild_cli`), so a refused command stops the others too.
 //
 // Exit codes mirror Portage's `ebuild`: 2 for missing args, 1 for
 // everything else invalid.
 //
-// Known deviation: `bin/ebuild` uses `parse_known_args`, which swallows
-// an unrecognized flag into the positional leftovers (surfacing later
-// as a confusing error); portuale rejects it immediately instead.
-//
 // `-h`/`--help` wins unconditionally, like argparse's own check during
 // parsing. The help text is a portuale-specific summary, not a port of
-// the argparse usage block; `--version` is deliberately not implemented.
+// the argparse usage block.
 // Portage: bin/ebuild, doebuild.py
 
+use crate::ebuild_cli::{self, Cli, Route};
+use crate::ebuild_direct;
 use crate::ebuild_merge;
-use crate::ebuild_options::{self, Kind};
 use crate::ebuild_package;
 use crate::ebuild_package::PackageOptions;
 use crate::ebuild_phases;
@@ -45,30 +39,31 @@ fn print_help() {
     println!("   ebuild <ebuild file> <command> [command ...]");
     println!("   ebuild --help");
     println!();
-    println!("Commands run for real: the actionmap phase chain (unpack, prepare,");
-    println!("configure, compile, test, install), the standalone phases (pretend,");
-    println!("setup, ...), and merge / qmerge / unmerge / package / config / info /");
-    println!("prerm / postrm. Any other Portage command (clean, digest, manifest, ...)");
-    println!("is recognized and accepted but not yet implemented -- a no-op dry run.");
+    println!("Commands: the phase chain (pretend, setup, unpack, prepare, configure,");
+    println!("compile, test, install), instprep, the standalone phases (config, info,");
+    println!("prerm, postrm, preinst, postinst), merge / qmerge / unmerge / package,");
+    println!("clean, help, nofetch, fetch and fetchall. digest / manifest are not");
+    println!("implemented yet and say so. rpm, depend and cleanrm are refused with a");
+    println!("message that says what to use instead; --version is refused too.");
     println!();
     println!("Options:");
-    println!("   --force              regenerate digests (with the digest/manifest commands)");
+    println!("   --force              replace existing Manifest entries (digest/manifest only)");
     println!("   --color y|n          enable or disable color output");
     println!(
         "   --debug              show debug output (as Portage: sets PORTAGE_DEBUG, so bin/ebuild.sh runs set -x)"
     );
     println!("   --ignore-default-opts  do not use the EBUILD_DEFAULT_OPTS environment variable");
-    println!("   --skip-manifest      skip all manifest checks");
+    println!(
+        "   --skip-manifest      do not verify distfile digests (fetch, fetchall and the phases that fetch)"
+    );
     println!(
         "   --shell bash|brush   real shell backend for phase/hook execution (default: bash; portuale extension)"
     );
     println!("   -h, --help           show this message and exit");
     println!();
     println!(
-        "Every other Portage ebuild option is recognized by name (see bin/ebuild) but \
-         not yet implemented -- using one reports which option it is, instead of a \
-         generic error. --shell is a portuale extension, not a Portage bin/ebuild \
-         option."
+        "Every other Portage ebuild option is recognized by name (see bin/ebuild). \
+         --shell is a portuale extension, not a Portage bin/ebuild option."
     );
     println!("See README.md and ebuild(1) for the full picture.");
 }
@@ -78,91 +73,17 @@ pub fn run(args: &[String]) -> ExitCode {
         print_help();
         return ExitCode::SUCCESS;
     }
-
-    let mut ebuild_file: Option<&str> = None;
-    let mut commands: Vec<&str> = Vec::new();
-    // `--debug` sets `PORTAGE_DEBUG`, so `bin/ebuild.sh` runs `set -x`.
-    // Every other boolean option is still a pure no-op.
-    let mut debug = false;
-    // `--shell bash|brush` (default `bash`): the shell backend for
-    // phase/hook execution. A portuale-only flag, checked here rather
-    // than through the options table (which transcribes `bin/ebuild`).
-    let mut shell = ebuild_phases::ShellBackend::default();
-
-    let mut i = 0;
-    while i < args.len() {
-        let arg = args[i].as_str();
-        if arg == "--shell" || arg.starts_with("--shell=") {
-            let value = if let Some(v) = arg.strip_prefix("--shell=") {
-                v
-            } else if i + 1 < args.len() {
-                i += 1;
-                args[i].as_str()
-            } else {
-                eprintln!("ebuild: option '--shell' requires a value");
-                return ExitCode::from(2);
-            };
-            shell = match value {
-                "brush" => ebuild_phases::ShellBackend::Brush,
-                "bash" => ebuild_phases::ShellBackend::Bash,
-                other => {
-                    eprintln!("ebuild: --shell: {other:?} is not \"bash\" or \"brush\"");
-                    return ExitCode::from(1);
-                }
-            };
-        } else if arg.starts_with('-') {
-            match ebuild_options::lookup_option(arg) {
-                Some(Kind::Value) => {
-                    // `--opt=value` is inline; `--opt value` needs the
-                    // next token skipped.
-                    if !arg.contains('=') && i + 1 < args.len() {
-                        i += 1;
-                    }
-                }
-                Some(Kind::Boolean) => {
-                    if arg == "--debug" {
-                        debug = true;
-                    }
-                }
-                None => {
-                    eprintln!("ebuild: unrecognized option {arg:?}");
-                    return ExitCode::from(1);
-                }
-            }
-        } else if ebuild_file.is_none() {
-            if !arg.ends_with(".ebuild") {
-                eprintln!("ebuild: {arg:?}: does not end with \".ebuild\"");
-                return ExitCode::from(1);
-            }
-            ebuild_file = Some(arg);
-        } else {
-            commands.push(arg);
+    let cli = match ebuild_cli::parse_cli(args) {
+        Ok(cli) => cli,
+        Err((text, code)) => {
+            eprintln!("{text}");
+            return ExitCode::from(code);
         }
-        i += 1;
-    }
-
-    let Some(ebuild_file) = ebuild_file else {
-        eprintln!("ebuild: missing required args");
-        return ExitCode::from(2);
     };
-    if commands.is_empty() {
-        eprintln!("ebuild: missing required args");
-        return ExitCode::from(2);
-    }
+    let commands: Vec<&str> = cli.commands.iter().map(String::as_str).collect();
 
-    for cmd in &commands {
-        if !ebuild_options::is_valid_command(cmd) {
-            eprintln!("ebuild: {cmd:?} is not one of the valid ebuild commands");
-            return ExitCode::from(1);
-        }
-    }
-
-    // Portage `bin/ebuild`: `test` in argv forces the test phase for the
-    // whole invocation (`EBUILD_FORCE_TEST=1`, `features.add("test")`,
-    // `Forcing test.` on stderr) — before any per-command refusal or
-    // gate, so even a refused `test` still prints it. The marker travels
-    // to the phase env through `build_env` (whitelisted there); the
-    // resolved `FEATURES` gain the token in `phase_env_vars`.
+    // `test` in argv forces the test phase for the whole invocation,
+    // before any gate, so even a refused `test` prints the notice.
     // Portage: bin/ebuild:296-302
     let force_test = commands.contains(&"test");
     if force_test {
@@ -176,48 +97,22 @@ pub fn run(args: &[String]) -> ExitCode {
     };
 
     // An ebuild whose EAPI Portage itself does not know refuses before
-    // anything else runs — including the dry-run stubs: `doebuild_environment`
-    // raises `UnsupportedAPIException` before any phase dispatch, and
-    // `clean` is no exception. `unmerge` (and the other never-implemented
-    // stubs) stay ungated: unmerging an installed package with a corrupt
-    // EAPI must keep working, and there is no oracle for the rest.
-    // Portage: doebuild.py:565-572, exception.py:228-230
-    if let Some(refusal) = unsupported_eapi_refusal(ebuild_file, &commands) {
+    // anything runs, for every command that builds the environment.
+    // `unmerge` stays ungated: a package with a corrupt EAPI must still
+    // be removable.
+    // Portage: doebuild.py:599-602, exception.py:228-230
+    if let Some(refusal) = unsupported_eapi_refusal(&cli.ebuild_file, &commands) {
         eprintln!("{refusal}");
         return ExitCode::from(1);
     }
-
-    // Real execution only when EVERY requested command is implemented
-    // for real: no partial-real-execution ambiguity for mixed lists
-    // (e.g. `compile clean`). A purely dry-run request keeps the stub.
-    if commands.iter().all(|cmd| {
-        ebuild_phases::is_phase_command(cmd)
-            || ebuild_phases::is_standalone_phase_command(cmd)
-            || ebuild_merge::is_merge_command(cmd)
-            || ebuild_merge::is_qmerge_command(cmd)
-            || ebuild_unmerge::is_unmerge_command(cmd)
-            || ebuild_package::is_package_command(cmd)
-    }) {
-        return run_real_commands(&commands, ebuild_file, shell, debug, &force_test_env);
-    }
-
-    println!(
-        "ebuild: dry run -- one or more of these commands is recognized but not \
-         yet implemented in portuale"
-    );
-    println!("ebuild file: {ebuild_file:?}");
-    println!("commands: {commands:?}");
-    ExitCode::SUCCESS
+    run_real_commands(&cli, &force_test_env)
 }
 
-/// Run the requested commands for real when every one of them is implemented.
-pub(crate) fn run_real_commands(
-    commands: &[&str],
-    ebuild_file: &str,
-    shell: ShellBackend,
-    debug: bool,
-    force_test_env: &[(String, String)],
-) -> ExitCode {
+/// Runs the requested commands in order, stopping at the first failure.
+pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) -> ExitCode {
+    let commands: Vec<&str> = cli.commands.iter().map(String::as_str).collect();
+    let commands = commands.as_slice();
+    let (ebuild_file, shell, debug) = (cli.ebuild_file.as_str(), cli.shell, cli.debug);
     let root = portage_repo::root_from_env();
     let config_root = portage_repo::config_root_from_env();
     // One resolved `Config` per invocation: the tmpdir/distdir
@@ -248,12 +143,12 @@ pub(crate) fn run_real_commands(
     };
     // Per-package `PORTAGE_TMPDIR`: re-derive from the matched
     // `package.env` value when the calling environment is silent.
-    // Skipped for `depend`/`clean`, which Portage exempts too.
+    // Skipped when no command needs a build directory, like Portage.
     // A missing matched directory fails with Portage's message.
     // Portage: doebuild.py, _check_temp_dir
-    let portage_tmpdir = if commands
+    let portage_tmpdir = if !commands
         .iter()
-        .any(|cmd| *cmd == "depend" || *cmd == "clean")
+        .any(|cmd| ebuild_cli::command_needs_builddir(cmd))
     {
         portage_tmpdir_base
     } else {
@@ -350,31 +245,34 @@ pub(crate) fn run_real_commands(
     }
 
     // Portage `doebuild()` validates the metadata (including the
-    // REQUIRED_USE gate under `eapi_has_required_use`) for every
-    // porttree command but `digest`/`help`/`manifest` — once per
-    // invocation, before any phase runs. `clean` stays exempt here
-    // (still a dry-run stub, unreachable in this branch); merge and
-    // unmerge internals never re-gate (the resolver owns the merge
-    // path, teardown is never gated).
+    // REQUIRED_USE gate) once per invocation, before any phase runs, for
+    // every command but the exempt ones (`gate_applies`). Merge and
+    // unmerge internals never re-gate (the resolver owns the merge path,
+    // teardown is never gated).
     // Portage: doebuild.py, _validate_deps
-    match ebuild_phases::compute_environment(ebuild_path, &portage_tmpdir) {
-        Ok(gate_env) => {
-            match ebuild_phases::required_use_refusal(&gate_env, &merge_options.config_root, &root)
-            {
-                Ok(Some(refusal)) => {
-                    eprint!("{refusal}");
-                    return ExitCode::from(1);
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    eprintln!("ebuild: {e}");
-                    return ExitCode::from(1);
+    if commands.iter().any(|c| ebuild_cli::gate_applies(c)) {
+        match ebuild_phases::compute_environment(ebuild_path, &portage_tmpdir) {
+            Ok(gate_env) => {
+                match ebuild_phases::required_use_refusal(
+                    &gate_env,
+                    &merge_options.config_root,
+                    &root,
+                ) {
+                    Ok(Some(refusal)) => {
+                        eprint!("{refusal}");
+                        return ExitCode::from(1);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        eprintln!("ebuild: {e}");
+                        return ExitCode::from(1);
+                    }
                 }
             }
-        }
-        Err(e) => {
-            eprintln!("ebuild: {e}");
-            return ExitCode::from(1);
+            Err(e) => {
+                eprintln!("ebuild: {e}");
+                return ExitCode::from(1);
+            }
         }
     }
 
@@ -402,16 +300,30 @@ pub(crate) fn run_real_commands(
             eprintln!(">>> {line}");
         }
     }
+    let direct = ebuild_direct::DirectCtx {
+        ebuild_path,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        distdir: &distdir,
+        config_root: &merge_options.config_root,
+        shell,
+        debug,
+        build_env: &direct_build_env,
+        features: &merge_options.features,
+    };
     for &cmd in commands {
-        let result = if ebuild_merge::is_merge_command(cmd) {
-            ebuild_merge::run_merge(ebuild_path, &root, &portage_tmpdir, &merge_options, None)
-        } else if ebuild_merge::is_qmerge_command(cmd) {
-            ebuild_merge::run_qmerge(ebuild_path, &root, &portage_tmpdir, &merge_options)
-                .map(|outcome| outcome.status)
-        } else if ebuild_unmerge::is_unmerge_command(cmd) {
-            ebuild_unmerge::run_unmerge(ebuild_path, &root, &portage_tmpdir, &unmerge_options)
-        } else if ebuild_package::is_package_command(cmd) {
-            ebuild_package::run_package(ebuild_package::RunPackageArgs {
+        let result = match ebuild_cli::route(cmd) {
+            Route::Merge => {
+                ebuild_merge::run_merge(ebuild_path, &root, &portage_tmpdir, &merge_options, None)
+            }
+            Route::Qmerge => {
+                ebuild_merge::run_qmerge(ebuild_path, &root, &portage_tmpdir, &merge_options)
+                    .map(|outcome| outcome.status)
+            }
+            Route::Unmerge => {
+                ebuild_unmerge::run_unmerge(ebuild_path, &root, &portage_tmpdir, &unmerge_options)
+            }
+            Route::Package => ebuild_package::run_package(ebuild_package::RunPackageArgs {
                 ebuild_path,
                 root: &root,
                 portage_tmpdir: &portage_tmpdir,
@@ -422,21 +334,21 @@ pub(crate) fn run_real_commands(
                 // skip is scheduler-path only.
                 skip_noop_src_phases: false,
                 skip_pretend: false,
-            })
-        } else if ebuild_phases::is_standalone_phase_command(cmd) {
-            ebuild_phases::run_single_phase(ebuild_phases::RunSinglePhaseArgs {
-                ebuild_path,
-                phase: cmd,
-                root: &root,
-                portage_tmpdir: &portage_tmpdir,
-                debug,
-                config_root: &merge_options.config_root,
-                shell,
-                build_env: &direct_build_env,
-                log_file: ebuild_phases::PhaseLog::Foreground,
-            })
-        } else {
-            ebuild_phases::run_commands(ebuild_phases::RunCommandsArgs {
+            }),
+            Route::Standalone => {
+                ebuild_phases::run_single_phase(ebuild_phases::RunSinglePhaseArgs {
+                    ebuild_path,
+                    phase: cmd,
+                    root: &root,
+                    portage_tmpdir: &portage_tmpdir,
+                    debug,
+                    config_root: &merge_options.config_root,
+                    shell,
+                    build_env: &direct_build_env,
+                    log_file: ebuild_phases::PhaseLog::Foreground,
+                })
+            }
+            Route::Phase => ebuild_phases::run_commands(ebuild_phases::RunCommandsArgs {
                 ebuild_path,
                 commands: &[cmd],
                 root: &root,
@@ -452,7 +364,17 @@ pub(crate) fn run_real_commands(
                 // only.
                 skip_noop_src_phases: false,
                 skip_pretend: false,
-            })
+            }),
+            Route::Clean => ebuild_direct::run_clean(&direct),
+            Route::Help => ebuild_direct::run_help(&direct),
+            Route::Nofetch => ebuild_direct::run_nofetch(&direct),
+            Route::Instprep => ebuild_direct::run_instprep(&direct),
+            Route::Fetch => ebuild_direct::run_fetch(&direct, false),
+            Route::Fetchall => ebuild_direct::run_fetch(&direct, true),
+            Route::Refused(text) => Err(text.to_string()),
+            Route::Digest => Err(format!(
+                "{cmd} is not implemented yet (the Manifest writer is still to do)"
+            )),
         };
         match result {
             Ok(0) => {}
@@ -752,21 +674,15 @@ fn unsupported_eapi_message(cpv: &str, eapi: &str) -> String {
 }
 
 /// The `ebuild <file> <commands>` refusal for an unsupported head EAPI:
-/// `Some` with the exact Portage text when any requested command is one
-/// Portage would run through `doebuild_environment` (the real phase chain,
-/// the standalone phases, `merge`/`qmerge`/`package`, and `clean`, which
-/// Portage refuses too) and the file's head EAPI is non-empty and
-/// unsupported. `None` otherwise — unreadable files, supported EAPIs,
-/// `unmerge` and the other dry-run stubs keep their existing behaviour.
+/// `Some` with the exact Portage text when any requested command goes
+/// through `doebuild_environment` (`eapi_gate_applies`) and the file's head
+/// EAPI is non-empty and unsupported. `None` otherwise (unreadable file,
+/// supported EAPI, `unmerge`).
 fn unsupported_eapi_refusal(ebuild_file: &str, commands: &[&str]) -> Option<String> {
-    if !commands.iter().any(|cmd| {
-        ebuild_phases::is_phase_command(cmd)
-            || ebuild_phases::is_standalone_phase_command(cmd)
-            || ebuild_merge::is_merge_command(cmd)
-            || ebuild_merge::is_qmerge_command(cmd)
-            || ebuild_package::is_package_command(cmd)
-            || *cmd == "clean"
-    }) {
+    if !commands
+        .iter()
+        .any(|cmd| ebuild_cli::eapi_gate_applies(cmd))
+    {
         return None;
     }
     let text = std::fs::read_to_string(ebuild_file).ok()?;
@@ -784,99 +700,6 @@ fn unsupported_eapi_refusal(ebuild_file: &str, commands: &[&str]) -> Option<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn args(strs: &[&str]) -> Vec<String> {
-        strs.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn accepts_a_real_command_and_still_prints_the_stub_marker() {
-        // "clean" is a Portage command portuale still only dry-runs.
-        let code = run(&args(&["foo-1.0.ebuild", "clean"]));
-        assert_eq!(code, ExitCode::SUCCESS);
-    }
-
-    #[test]
-    fn accepts_multiple_real_commands() {
-        let code = run(&args(&["foo-1.0.ebuild", "clean", "compile", "install"]));
-        assert_eq!(code, ExitCode::SUCCESS);
-    }
-
-    #[test]
-    fn accepts_a_real_boolean_option() {
-        let code = run(&args(&["--force", "foo-1.0.ebuild", "clean"]));
-        assert_eq!(code, ExitCode::SUCCESS);
-    }
-
-    #[test]
-    fn accepts_a_real_value_option_without_misreading_its_value() {
-        let code = run(&args(&["--color", "y", "foo-1.0.ebuild", "clean"]));
-        assert_eq!(code, ExitCode::SUCCESS);
-    }
-
-    #[test]
-    fn accepts_the_inline_equals_form_of_a_value_option() {
-        let code = run(&args(&["--color=y", "foo-1.0.ebuild", "clean"]));
-        assert_eq!(code, ExitCode::SUCCESS);
-    }
-
-    #[test]
-    fn accepts_shell_bash_and_shell_brush() {
-        // "clean" is dry-run-only, so this only exercises `--shell`'s
-        // own CLI parsing.
-        let code = run(&args(&["--shell", "brush", "foo-1.0.ebuild", "clean"]));
-        assert_eq!(code, ExitCode::SUCCESS);
-        let code = run(&args(&["--shell", "bash", "foo-1.0.ebuild", "clean"]));
-        assert_eq!(code, ExitCode::SUCCESS);
-    }
-
-    #[test]
-    fn accepts_the_inline_equals_form_of_shell() {
-        let code = run(&args(&["--shell=bash", "foo-1.0.ebuild", "clean"]));
-        assert_eq!(code, ExitCode::SUCCESS);
-    }
-
-    #[test]
-    fn rejects_an_invalid_shell_value() {
-        let code = run(&args(&["--shell", "zsh", "foo-1.0.ebuild", "clean"]));
-        assert_eq!(code, ExitCode::from(1));
-    }
-
-    #[test]
-    fn rejects_a_missing_shell_value() {
-        let code = run(&args(&["--shell"]));
-        assert_eq!(code, ExitCode::from(2));
-    }
-
-    #[test]
-    fn rejects_an_unrecognized_option() {
-        let code = run(&args(&["--not-a-real-option", "foo-1.0.ebuild", "clean"]));
-        assert_eq!(code, ExitCode::from(1));
-    }
-
-    #[test]
-    fn rejects_a_filename_not_ending_in_dot_ebuild() {
-        let code = run(&args(&["foo-1.0.tar.gz", "merge"]));
-        assert_eq!(code, ExitCode::from(1));
-    }
-
-    #[test]
-    fn rejects_an_unrecognized_command() {
-        let code = run(&args(&["foo-1.0.ebuild", "not-a-real-phase"]));
-        assert_eq!(code, ExitCode::from(1));
-    }
-
-    #[test]
-    fn rejects_a_missing_ebuild_file() {
-        let code = run(&args(&[]));
-        assert_eq!(code, ExitCode::from(2));
-    }
-
-    #[test]
-    fn rejects_a_missing_command() {
-        let code = run(&args(&["foo-1.0.ebuild"]));
-        assert_eq!(code, ExitCode::from(2));
-    }
 
     #[test]
     fn unsupported_eapi_message_matches_portage_byte_for_byte() {
@@ -896,24 +719,33 @@ mod tests {
         );
     }
 
-    #[test]
-    fn help_is_implemented_and_exits_success_with_no_other_args() {
-        let code = run(&args(&["--help"]));
-        assert_eq!(code, ExitCode::SUCCESS);
+    fn args(strs: &[&str]) -> Vec<String> {
+        strs.iter().map(|s| s.to_string()).collect()
     }
 
     #[test]
-    fn short_help_alias_is_implemented() {
-        let code = run(&args(&["-h"]));
-        assert_eq!(code, ExitCode::SUCCESS);
+    fn help_is_implemented_and_exits_success_with_no_other_args() {
+        assert_eq!(run(&args(&["--help"])), ExitCode::SUCCESS);
+        assert_eq!(run(&args(&["-h"])), ExitCode::SUCCESS);
     }
 
     #[test]
     fn help_wins_unconditionally_regardless_of_position_or_other_args() {
-        // Help is checked before anything else is parsed at all.
-        let code = run(&args(&["foo-1.0.ebuild", "merge", "--help"]));
-        assert_eq!(code, ExitCode::SUCCESS);
-        let code = run(&args(&["--not-a-real-option", "--help"]));
-        assert_eq!(code, ExitCode::SUCCESS);
+        assert_eq!(
+            run(&args(&["foo-1.0.ebuild", "merge", "--help"])),
+            ExitCode::SUCCESS
+        );
+        assert_eq!(
+            run(&args(&["--not-a-real-option", "--help"])),
+            ExitCode::SUCCESS
+        );
+    }
+
+    #[test]
+    fn a_refused_command_exits_one_and_runs_nothing() {
+        assert_eq!(
+            run(&args(&["foo-1.0.ebuild", "compile", "rpm"])),
+            ExitCode::from(1)
+        );
     }
 }

@@ -1,0 +1,2 @@
+Portage captures taken: digest/manifest on thick and thin (premise of plan D1 holds: thick = AUX/DIST/EBUILD/MISC, thin = DIST only, hash names sorted, entries sorted by type then name). `--version` prints "Portage 3.0.83". `ebuild <f> clean` with scratch config needs the ebuild in a registered repo.
+Not captured in this pass: help text, nofetch, fetchall, cleanrm, depend TypeError, rpm, config exclusivity (known from bin/ebuild source), same-size-file digest, --skip-manifest digest.

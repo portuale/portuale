@@ -1,0 +1,60 @@
+== help
+ebuild: dry run -- one or more of these commands is recognized but not yet implemented in portuale
+ebuild file: "fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild"
+commands: ["help"]
+rc=0
+== clean
+ebuild: dry run -- one or more of these commands is recognized but not yet implemented in portuale
+ebuild file: "fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild"
+commands: ["clean"]
+rc=0
+== cleanrm
+ebuild: dry run -- one or more of these commands is recognized but not yet implemented in portuale
+ebuild file: "fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild"
+commands: ["cleanrm"]
+rc=0
+== depend
+ebuild: dry run -- one or more of these commands is recognized but not yet implemented in portuale
+ebuild file: "fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild"
+commands: ["depend"]
+rc=0
+== fetch
+ebuild: dry run -- one or more of these commands is recognized but not yet implemented in portuale
+ebuild file: "fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild"
+commands: ["fetch"]
+rc=0
+== fetchall
+ebuild: dry run -- one or more of these commands is recognized but not yet implemented in portuale
+ebuild file: "fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild"
+commands: ["fetchall"]
+rc=0
+== digest
+ebuild: dry run -- one or more of these commands is recognized but not yet implemented in portuale
+ebuild file: "fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild"
+commands: ["digest"]
+rc=0
+== manifest
+ebuild: dry run -- one or more of these commands is recognized but not yet implemented in portuale
+ebuild file: "fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild"
+commands: ["manifest"]
+rc=0
+== instprep
+ebuild: dry run -- one or more of these commands is recognized but not yet implemented in portuale
+ebuild file: "fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild"
+commands: ["instprep"]
+rc=0
+== rpm
+ebuild: dry run -- one or more of these commands is recognized but not yet implemented in portuale
+ebuild file: "fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild"
+commands: ["rpm"]
+rc=0
+== nofetch
+ebuild: dry run -- one or more of these commands is recognized but not yet implemented in portuale
+ebuild file: "fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild"
+commands: ["nofetch"]
+rc=0
+== compile clean
+ebuild: dry run -- one or more of these commands is recognized but not yet implemented in portuale
+ebuild file: "fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild"
+commands: ["compile", "clean"]
+rc=0

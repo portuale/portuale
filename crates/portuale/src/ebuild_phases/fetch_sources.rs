@@ -231,6 +231,7 @@ pub(crate) fn fetch_options_for(args: FetchOptionsForArgs<'_>) -> FetchOptions {
         // Same env-var shortcut as `distlocks` (defaults off).
         force_mirror: features.split_whitespace().any(|tok| tok == "force-mirror"),
         use_flags: use_flags.split_whitespace().map(String::from).collect(),
+        all_uri: false,
         fetch_commands: fetch_config.as_ref().map(fetch::fetch_commands_from_config),
         portage_ssh_opts: fetch_config
             .as_ref()
@@ -387,6 +388,20 @@ pub(crate) fn remove_nofetch_scratch(env: &Environment) {
 pub(crate) async fn fetch_sources(
     args: FetchSourcesArgs<'_>,
 ) -> Result<(Vec<String>, Vec<String>), String> {
+    fetch_sources_inner(args, false).await
+}
+
+/// Like [`fetch_sources`] for every `SRC_URI` file whatever USE (`ebuild fetchall`).
+pub(crate) async fn fetch_all_sources(
+    args: FetchSourcesArgs<'_>,
+) -> Result<(Vec<String>, Vec<String>), String> {
+    fetch_sources_inner(args, true).await
+}
+
+async fn fetch_sources_inner(
+    args: FetchSourcesArgs<'_>,
+    all_uri: bool,
+) -> Result<(Vec<String>, Vec<String>), String> {
     let FetchSourcesArgs {
         env,
         root,
@@ -420,7 +435,7 @@ pub(crate) async fn fetch_sources(
         .unwrap_or(false);
     let aa = distfile_names(env, &src_uri, |_, _| true)?;
     // The fetch commands come from the same resolved settings the phases use.
-    let fetch_options = fetch_options_for(FetchOptionsForArgs {
+    let mut fetch_options = fetch_options_for(FetchOptionsForArgs {
         env,
         root,
         distdir,
@@ -431,6 +446,7 @@ pub(crate) async fn fetch_sources(
         restrict_fetch,
         restrict_primaryuri,
     });
+    fetch_options.all_uri = all_uri;
     let a = fetch::fetch_src_uri(&env.pkg_dir, &src_uri, &fetch_options);
     let a = match a {
         Ok(a) => a,

@@ -7,8 +7,7 @@
 //!
 //! Scope: the chained phases `pretend`..`install` actually run, plus standalone
 //! `config`/`info`/`prerm`/`postrm`/`preinst`/`postinst`; `merge`/`qmerge`/
-//! `unmerge`/`package` live in their own modules; every other `ebuild`
-//! command is still a dry-run stub.
+//! `unmerge`/`package` live in their own modules.
 //! Build isolation (`sandbox`/`usersandbox`, `network-`/`ipc-`/`mount-`/`pid-sandbox`)
 //! applies to the six `src_*` phases and forces the `Bash` backend there.
 //! Backend: a genuine `bash` subprocess by default, embedded brush via `--shell brush`.
@@ -139,7 +138,6 @@ fn phase_prerequisites(mydo: &str) -> Vec<&'static str> {
 }
 
 /// Whether `command` runs through `run_commands` (the chained phases);
-/// `ebuild.rs` falls back to its dry-run stub for anything else.
 pub fn is_phase_command(command: &str) -> bool {
     phase_prerequisites(command).last() == Some(&command)
 }
