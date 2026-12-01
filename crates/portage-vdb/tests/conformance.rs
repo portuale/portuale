@@ -2285,7 +2285,7 @@ mod files_only {
             metadata,
         );
         let dir = vdb(&ctx).join(&k.category).join(&k.pf);
-        let mut txn = ctx.db.begin_write().unwrap();
+        let txn = ctx.db.begin_write().unwrap();
         // Behind the snapshot's back, so the two disagree.
         fs::write(
             ctx.root

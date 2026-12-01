@@ -1852,6 +1852,7 @@ dependencies = [
  "portage-util",
  "sha1",
  "sha2",
+ "tempfile",
 ]
 
 [[package]]
@@ -1881,6 +1882,7 @@ dependencies = [
  "portage-util",
  "portage-vdb",
  "portage-versions",
+ "tempfile",
 ]
 
 [[package]]

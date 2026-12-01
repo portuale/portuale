@@ -44,6 +44,7 @@
 ## portage-fetch
 - [crates/portage-fetch/src/layout.rs](portage-fetch/layout.md) — Portage's distfiles mirror layouts: the path math and `layout.conf` parsing.
 - [crates/portage-fetch/src/lib.rs](portage-fetch/lib.md) — Portage SRC_URI flattening, Manifest digest parsing, and content-digest verification.
+- [crates/portage-fetch/src/manifest_write.rs](portage-fetch/manifest_write.md) — Shared Manifest writer (#863 S5): hashing, line format, sorted render, atomic write.
 - [crates/portage-fetch/src/mirror_cache.rs](portage-fetch/mirror_cache.md) — Portage's `${DISTDIR}/.mirror-cache.json` round-trip plus the URL helpers `async_mirror_url` builds on.
 
 ## portage-profile
@@ -332,6 +333,7 @@
 - [crates/portage-vdb/src/redb_db/write.rs](portage-vdb/redb_db/write.md) — `RedbDb`'s write side: `RedbTxn` and the derived multimaps.
 - [crates/portage-vdb/src/registry.rs](portage-vdb/registry.md) — The process-wide backend registry: root path to `InstalledDb` backend.
 - [crates/portage-vdb/src/scratch.rs](portage-vdb/scratch.md) — Scratch copies of an entry for code that needs a filesystem path.
+- [crates/portage-vdb/src/spelling.rs](portage-vdb/spelling.md) — Path spellings.
 - [crates/portage-vdb/src/sqlite.rs](portage-vdb/sqlite.md) — The SQLite backend: schema, open, reads, and the `data_version`-validated cache.
 - [crates/portage-vdb/src/sqlite/write.rs](portage-vdb/sqlite/write.md) — `SqliteDb`'s write side: `SqliteTxn` and the derived tables.
 - [crates/portage-vdb/tests/conformance.rs](portage-vdb/tests/conformance.md) — Backend conformance suite for `portage-vdb`: every backend answers the same reads.
@@ -355,6 +357,9 @@
 - [crates/portuale/src/color.rs](portuale/color.md) — ANSI colour for `emerge --pretend` output.
 - [crates/portuale/src/difflib.rs](portuale/difflib.md) — Minimal `difflib.SequenceMatcher` port for `emerge --search` fuzzy matching.
 - [crates/portuale/src/ebuild.rs](portuale/ebuild.md) — The `ebuild <file> <command>` CLI: option/command recognition plus real execution.
+- [crates/portuale/src/ebuild_cli.rs](portuale/ebuild_cli.md) — The pure part of `ebuild`: parsing, `Route`, and the refusals made before any command runs (#863 S1).
+- [crates/portuale/src/ebuild_digest.rs](portuale/ebuild_digest.md) — `ebuild digest` / `manifest` (#863 S5-S6).
+- [crates/portuale/src/ebuild_direct.rs](portuale/ebuild_direct.md) — The `ebuild` commands that are not phases of the build chain (#863 S2-S4).
 - [crates/portuale/src/ebuild_merge/after_install.rs](portuale/ebuild_merge/after_install.md) — The post-install merge driver and same-slot unmerge.
 - [crates/portuale/src/ebuild_merge/collisions.rs](portuale/ebuild_merge/collisions.md) — Blockers against installed packages and file collisions.
 - [crates/portuale/src/ebuild_merge/from_binpkg.rs](portuale/ebuild_merge/from_binpkg.md) — Merging a binary package.
@@ -466,7 +471,12 @@
 - [crates/portuale/src/needed_elf.rs](portuale/needed_elf.md) — `NEEDED.ELF.2` parsing and linkage-map computation for preserve-libs decisions.
 - [crates/portuale/src/plan_world.rs](portuale/plan_world.md) — `mrg --plan-world[=update|emptytree] [--sort alpha|depend|resolver]`: what
 - [crates/portuale/src/portage_lock.rs](portuale/portage_lock.md) — Advisory file lock in the shape of Portage's `lockfile` primitive.
-- [crates/portuale/src/portageq.rs](portuale/portageq.md) — Native `has_version` / `best_version` over the installed-package database.
+- [crates/portuale/src/portageq.rs](portuale/portageq.md) — The commands of Portage's `bin/portageq` over the installed-package database, the repository config and the resolved config stack.
+- [crates/portuale/src/portageq/config.rs](portuale/portageq/config.md) — Config queries.
+- [crates/portuale/src/portageq/installed.rs](portuale/portageq/installed.md) — Installed-database commands.
+- [crates/portuale/src/portageq/jobs.rs](portuale/portageq/jobs.md) — `portageq jobs`, the reader of observability snapshots.
+- [crates/portuale/src/portageq/repos.rs](portuale/portageq/repos.md) — Repository, eclass and license commands.
+- [crates/portuale/src/portageq/visible.rs](portuale/portageq/visible.md) — Visibility queries.
 - [crates/portuale/src/preserved_libs.rs](portuale/preserved_libs.md) — Advisory "run `emerge @preserved-rebuild`" notice printed after a vdb-changing run.
 - [crates/portuale/src/pretend/args.rs](portuale/pretend/args.md) — Parsing `emerge` arguments into `EmergeOpts`.
 - [crates/portuale/src/pretend/atoms.rs](portuale/pretend/atoms.md) — Expanding command-line tokens to atoms (`dep_expand`), plus the unmerge path-arg handling.

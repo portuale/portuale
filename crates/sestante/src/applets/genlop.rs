@@ -1014,7 +1014,10 @@ fn show_info(info: &Info, out: &mut dyn Write) {
 /// The installed `head-*` ebuilds under `<root>/var/db/pkg`, oldest first.
 /// Returns whether any was shown.
 fn show_installed(head: &str, ops: &[Op], common: &Common, o: &Opts, out: &mut dyn Write) -> bool {
-    let vdb = common.root.join("var/db/pkg");
+    use portage_vdb::InstalledDb;
+    let vdb = portage_vdb::FilesDb::new(&common.root)
+        .vdb_dir()
+        .unwrap_or_default();
     let Ok(cats) = std::fs::read_dir(&vdb) else {
         return false;
     };

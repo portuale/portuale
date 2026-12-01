@@ -129,10 +129,9 @@ pub(super) fn colormap(_args: &[String]) -> u8 {
 /// on a database-backed root.
 pub(super) fn vdb_path(_args: &[String]) -> u8 {
     let eroot = portage_repo::root_from_env();
-    println!(
-        "{}/var/db/pkg",
-        eroot.display().to_string().trim_end_matches('/')
-    );
+    use portage_vdb::InstalledDb;
+    let dir = portage_vdb::FilesDb::new(&eroot).vdb_dir();
+    println!("{}", dir.unwrap_or_default().display());
     0
 }
 

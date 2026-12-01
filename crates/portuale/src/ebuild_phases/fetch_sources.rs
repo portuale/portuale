@@ -232,6 +232,7 @@ pub(crate) fn fetch_options_for(args: FetchOptionsForArgs<'_>) -> FetchOptions {
         force_mirror: features.split_whitespace().any(|tok| tok == "force-mirror"),
         use_flags: use_flags.split_whitespace().map(String::from).collect(),
         all_uri: false,
+        verify_digests: true,
         fetch_commands: fetch_config.as_ref().map(fetch::fetch_commands_from_config),
         portage_ssh_opts: fetch_config
             .as_ref()
@@ -388,19 +389,36 @@ pub(crate) fn remove_nofetch_scratch(env: &Environment) {
 pub(crate) async fn fetch_sources(
     args: FetchSourcesArgs<'_>,
 ) -> Result<(Vec<String>, Vec<String>), String> {
-    fetch_sources_inner(args, false).await
+    fetch_sources_inner(args, FetchMode::default()).await
 }
 
-/// Like [`fetch_sources`] for every `SRC_URI` file whatever USE (`ebuild fetchall`).
-pub(crate) async fn fetch_all_sources(
+/// How a fetch differs from the default: every file, or no digest check.
+#[derive(Clone, Copy)]
+pub(crate) struct FetchMode {
+    pub(crate) all_uri: bool,
+    pub(crate) verify: bool,
+}
+
+impl Default for FetchMode {
+    fn default() -> Self {
+        Self {
+            all_uri: false,
+            verify: true,
+        }
+    }
+}
+
+/// [`fetch_sources`] with a [`FetchMode`] (`ebuild fetchall`, `--skip-manifest`).
+pub(crate) async fn fetch_sources_with(
     args: FetchSourcesArgs<'_>,
+    mode: FetchMode,
 ) -> Result<(Vec<String>, Vec<String>), String> {
-    fetch_sources_inner(args, true).await
+    fetch_sources_inner(args, mode).await
 }
 
 async fn fetch_sources_inner(
     args: FetchSourcesArgs<'_>,
-    all_uri: bool,
+    mode: FetchMode,
 ) -> Result<(Vec<String>, Vec<String>), String> {
     let FetchSourcesArgs {
         env,
@@ -446,7 +464,8 @@ async fn fetch_sources_inner(
         restrict_fetch,
         restrict_primaryuri,
     });
-    fetch_options.all_uri = all_uri;
+    fetch_options.all_uri = mode.all_uri;
+    fetch_options.verify_digests = mode.verify;
     let a = fetch::fetch_src_uri(&env.pkg_dir, &src_uri, &fetch_options);
     let a = match a {
         Ok(a) => a,

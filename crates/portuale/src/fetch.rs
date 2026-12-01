@@ -64,6 +64,10 @@ pub struct FetchOptions {
     pub use_flags: std::collections::HashSet<String>,
     /// Fetch every file `SRC_URI` names whatever the USE set (`ebuild fetchall`).
     pub all_uri: bool,
+    /// Check downloads against the `Manifest` (default). Off for
+    /// `--skip-manifest`: a file is taken as it arrives and a file with no
+    /// entry is no error.
+    pub verify_digests: bool,
     /// Clock time for the `.mirror-cache.json` day-long freshness check;
     /// `None` reads the system clock. Tests pin it.
     pub mirror_cache_now: Option<f64>,
@@ -94,6 +98,7 @@ impl Default for FetchOptions {
             force_mirror: false,
             use_flags: std::collections::HashSet::new(),
             all_uri: false,
+            verify_digests: true,
             mirror_cache_now: None,
             checksum_failure_max_tries: 5,
             fetch_commands: None,
@@ -475,6 +480,15 @@ pub fn fetch_src_uri(
     std::fs::create_dir_all(&options.distdir)
         .map_err(|e| format!("{}: {e}", options.distdir.display()))?;
 
+    if !options.verify_digests {
+        let wanted = entries
+            .iter()
+            .map(|e| e.filename.clone())
+            .filter(|name| !is_nonempty_file(&options.distdir.join(name)))
+            .collect();
+        return fetch_unverified(pkg_dir, src_uri, &wanted, options);
+    }
+
     // `mirror://` resolution: the ebuild repo's `thirdpartymirrors` (empty
     // outside any repo checkout), `${config_root}/etc/portage/mirrors` as
     // `custommirrors` (same file format), plus the `GENTOO_MIRRORS` fallback.
@@ -694,6 +708,106 @@ pub fn fetch_src_uri(
         }
         print_verified_line(&entry.filename, digests);
         filenames.push(entry.filename.clone());
+    }
+    Ok(filenames)
+}
+
+fn is_nonempty_file(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
+/// Downloads the files named in `wanted` (all `SRC_URI` files whatever USE)
+/// without any digest check, trying the candidates in order. For `digest`,
+/// which creates the Manifest entry from the download, and `--skip-manifest`.
+/// Returns every filename of `src_uri`.
+// Portage: fetch.py, EBUILD_SKIP_MANIFEST (1037-1049)
+pub fn fetch_unverified(
+    pkg_dir: &Path,
+    src_uri: &str,
+    wanted: &std::collections::HashSet<String>,
+    options: &FetchOptions,
+) -> Result<Vec<String>, String> {
+    let entries =
+        flatten_src_uri(src_uri, |_, _| true).map_err(|e| format!("{}: {e}", pkg_dir.display()))?;
+    std::fs::create_dir_all(&options.distdir)
+        .map_err(|e| format!("{}: {e}", options.distdir.display()))?;
+    let repo_root = crate::ebuild_phases::repo_root_for(pkg_dir);
+    let thirdpartymirrors = repo_root
+        .map(|root| parse_thirdpartymirrors(&root.join("profiles/thirdpartymirrors")))
+        .transpose()?
+        .unwrap_or_default();
+    let custommirrors = parse_thirdpartymirrors(&options.config_root.join("etc/portage/mirrors"))
+        .unwrap_or_default();
+    let no_digests = std::collections::HashMap::new();
+    let cache_path =
+        distdir_writable(&options.distdir).then(|| options.distdir.join(".mirror-cache.json"));
+    let now = options.mirror_cache_now.unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64())
+    });
+    let mut filenames = Vec::new();
+    for (_, group) in group_by_filename(&entries) {
+        let name = group[0].filename.clone();
+        filenames.push(name.clone());
+        if !wanted.contains(&name) {
+            continue;
+        }
+        let dest = options.distdir.join(&name);
+        let mut errors = Vec::new();
+        let had_file = is_nonempty_file(&dest);
+        let fsmirrors = fsmirrors(&custommirrors, &options.gentoo_mirrors);
+        let mut fetched = copy_from_fsmirrors(&fsmirrors, &name, &no_digests, options, &dest)?
+            && is_nonempty_file(&dest);
+        let candidates = if fetched {
+            Vec::new()
+        } else {
+            assemble_candidates(&group, &custommirrors, &thirdpartymirrors, options)
+        };
+        for candidate in candidates {
+            let uri = match candidate {
+                Candidate::Uri(uri) => uri,
+                Candidate::Mirror(root) => mirror_url(MirrorUrlArgs {
+                    mirror: &root,
+                    filename: &name,
+                    digests: &no_digests,
+                    distdir: &options.distdir,
+                    cache_path: cache_path.as_deref(),
+                    now,
+                }),
+            };
+            println!(">>> Downloading '{uri}'");
+            let resume = std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0);
+            let attempt = (WgetFetcher).fetch(&FetchRequest {
+                filename: &name,
+                uri: &uri,
+                dest: &dest,
+                resume,
+                commands: options.fetch_commands.as_ref(),
+                vars: portage_fetch::FetchCommandVars {
+                    digests: None,
+                    portage_ssh_opts: options.portage_ssh_opts.as_deref(),
+                },
+            });
+            match attempt {
+                Ok(()) if is_nonempty_file(&dest) => {
+                    fetched = true;
+                    break;
+                }
+                Ok(()) => errors.push(format!("{uri}: empty download")),
+                Err(e) => errors.push(e),
+            }
+        }
+        if !fetched {
+            // A file that was already there is the user's: leave it.
+            if !had_file {
+                let _ = std::fs::remove_file(&dest);
+            }
+            return Err(format!(
+                "{name}: every candidate failed:\n{}",
+                errors.join("\n")
+            ));
+        }
     }
     Ok(filenames)
 }

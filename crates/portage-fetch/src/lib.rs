@@ -17,6 +17,7 @@
 // `DIST` lines only.
 
 pub mod layout;
+pub mod manifest_write;
 pub mod mirror_cache;
 
 use std::collections::HashMap;

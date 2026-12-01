@@ -163,8 +163,8 @@ pub fn installed_matches(root: &Path, atom_str: &str) -> Option<Vec<String>> {
     let mut cpvs: Vec<(String, String, String)> = Vec::new();
     for (category, package) in &cps {
         for r in installed_refs(root, category, package) {
-            // match-str-ok: installed (vdb) tuples, not a Candidate
             let match_str = format!(
+                // match-str-ok: installed (vdb) tuples, not a Candidate
                 "{category}/{package}-{}:{}/{}::{}",
                 r.version, r.slot, r.sub_slot, r.repo
             );

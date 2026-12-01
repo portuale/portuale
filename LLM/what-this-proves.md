@@ -758,3 +758,57 @@ Owner 2026-11-30 lifted the "never writes" rule for `euse`, and the editing form
 ## sestante q* completion (879, partial)
 
 Ten read-only slices closed the portage-utils 0.97.1 gaps: `qlist -U`/`-c`/`-m`/`-F`, `qatom -c`/`-s`/`-l`, `qdepends -R`, `qgrep` tree and eclasses, `quse` tree/`-a`/`-L`/`-D`/`-F`, `qwhich -t`/`-b`, `qcheck -P`/`-p`, `qfile -o`/`-x`, `qsize -F`, `qmanifest -p` — each differential-probed against the host original where one exists. Try: `sestante qlist --root=/ -IU sys-apps/sed` prints `sys-apps/sed acl nls xattr`; `sestante qatom -c '>=sys-apps/sed-4' sys-apps/sed-4.9` prints `>=sys-apps/sed-4 == sys-apps/sed-4.9`; `sestante qfile --root=/ -o /bin/sed /no/such/file` prints `/no/such/file` and exits 1. `qpkg`/`qmerge` are plan-only (`LLM/09.879-sestante-qstar.opus.md`); residues #915–#922 (`qmerge` owner-gated, `qlop -r`, `format.rs` edge, `qlist -k`/`-t`).
+
+## `portuale ebuild` has no dry run any more (#863 S1-S4, partial, 2026-12-01)
+
+Before, one command in a list that was not real turned the whole call into
+`ebuild: dry run -- ...` with exit 0 and nothing run: `ebuild x.ebuild compile clean`
+did nothing. Now the whole list is checked first and every command is run or refused by
+name. Live check on the fixture repo (the plan 02.863 premise table, S0, is
+`LLM/evidence/02.863/s0-stubs.txt`):
+
+```
+PORTAGE_TMPDIR=$(mktemp -d) portuale ebuild fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild unpack clean   # rc 0, tmpdir empty after
+portuale ebuild fixtures/repo/dev-libs/phasepkg/phasepkg-1.0.ebuild compile rpm   # rc 1, runs nothing:
+# ebuild: rpm is not supported by portuale (no rpmbuild integration); use "package" for a binary package
+DISTDIR=$(mktemp -d) GENTOO_MIRRORS=$PWD/fixtures/distfiles portuale ebuild fixtures/repo/dev-libs/p863fetch/p863fetch-1.0.ebuild fetchall   # both distfiles
+```
+
+`clean`, `help`, `nofetch`, standalone `instprep`, `fetch` and `fetchall` are real;
+`rpm`, `depend`, `cleanrm` and `--version` are refused by name. `digest`/`manifest` and
+`--skip-manifest` for `fetch` are not done yet (they answer "not implemented yet", rc 1,
+never rc 0).
+
+## `portuale ebuild digest` writes the Manifest Portage accepts (#863 S5-S6, 2026-12-01)
+
+`digest` and `manifest` are one command. It fetches what has no usable `DIST` entry (no
+digest check: the Manifest is made from what arrives), keeps complete existing entries
+unless `--force` names this ebuild, and writes the Manifest in Portage's byte format
+(hash names sorted, entries sorted by type then name, no write when nothing changed).
+A thin repo (`thin-manifests = true`) gets `DIST` lines only; any other repo also gets
+`EBUILD`, `MISC` and `AUX` lines. The pinned bytes are what host Portage 3.0.83 wrote for
+the same package (`pmtest/fixtures/digest-expected/`), and host Portage `ebuild ... fetch`
+reads both files without a digest complaint. Try, with a scratch copy of the fixture package
+in a repo whose `metadata/layout.conf` says `thin-manifests = true`:
+
+```
+GENTOO_MIRRORS=$PWD/fixtures/distfiles DISTDIR=$(mktemp -d) portuale ebuild <copy>/dev-libs/p863digest/p863digest-1.0.ebuild digest
+# >>> Creating Manifest for <copy>/dev-libs/p863digest   (Manifest: two DIST lines)
+```
+
+`ebuild --skip-manifest <file> fetch` fetches without verifying digests and says so on
+stderr; combined with `digest`/`manifest` it is refused.
+
+### `portuale portageq`: all 34 commands but the `jobs` writer (backlog #862, slices S0-S7)
+
+`portuale portageq <command>` now answers every user-facing command of Portage's `bin/portageq`: the two old ones plus `mass_best_version`, `match`, `metadata`, `contents`, `owners`, `list_preserved_libs`, `expand_virtual`, `best_visible`, `mass_best_visible`, `all_best_visible`, `get_repos`, `get_repo_path`, `master_repositories`, `repositories_configuration`, the eclass and license lookups, `envvar`, `is_protected`, `filter_protected`, the single-value queries, `colormap`, the deprecated aliases and `jobs` (the reader; `mrg` does not publish snapshots yet). Each answers from the reader the rest of portuale uses, so a sqlite or redb root works where Portage's Python `portageq` cannot see it. Live, on the fixture root (`cd fixtures; export PORTAGE_CONFIGROOT=$PWD ROOT=$PWD`):
+
+```
+$ portuale portageq get_repo_path $PWD testrepo overlay     # one path per name
+$ PKGDIR=/x portuale portageq envvar -v PKGDIR              # PKGDIR=/x  (the environment wins)
+$ portuale portageq expand_virtual $PWD virtual/libc        # sys-libs/glibc  (the satisfied || branch)
+$ portuale portageq best_visible $PWD installed dev-libs/omaskedinstalled   # empty line, rc 1 (package.mask)
+$ portuale portageq jobs --json                             # [] (hint on stderr: FEATURES lacks observability)
+```
+
+The expected values come from the PMS (repository names, `eclass/` and `licenses/` layout) and from owner decisions; Portage's `bin/portageq` was the hint for argument shapes and exit codes. Tests: `crates/portuale/src/portageq/command_tests.rs`, built on scratch roots, not the shared fixtures.

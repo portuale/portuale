@@ -12,6 +12,7 @@ mod color;
 mod difflib;
 mod ebuild;
 mod ebuild_cli;
+mod ebuild_digest;
 mod ebuild_direct;
 mod ebuild_merge;
 mod ebuild_options;
@@ -111,7 +112,7 @@ fn print_applets() {
         "   vdb      convert or verify the installed-package database between backends (files, sqlite)"
     );
     println!(
-        "   portageq has_version / best_version over the installed-package database (the only portageq commands)"
+        "   portageq Portage's portageq queries (has_version, best_version, repos, match, envvar, ...)"
     );
     println!();
     println!("Run `portuale <applet> --help` for that applet's own options.");

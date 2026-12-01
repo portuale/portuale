@@ -12,6 +12,7 @@
 // Portage: bin/ebuild, doebuild.py
 
 use crate::ebuild_cli::{self, Cli, Route};
+use crate::ebuild_digest;
 use crate::ebuild_direct;
 use crate::ebuild_merge;
 use crate::ebuild_package;
@@ -42,9 +43,10 @@ fn print_help() {
     println!("Commands: the phase chain (pretend, setup, unpack, prepare, configure,");
     println!("compile, test, install), instprep, the standalone phases (config, info,");
     println!("prerm, postrm, preinst, postinst), merge / qmerge / unmerge / package,");
-    println!("clean, help, nofetch, fetch and fetchall. digest / manifest are not");
-    println!("implemented yet and say so. rpm, depend and cleanrm are refused with a");
-    println!("message that says what to use instead; --version is refused too.");
+    println!("clean, help, nofetch, fetch, fetchall, and digest / manifest (the same");
+    println!("command: fetch what has no Manifest entry and write the Manifest).");
+    println!("rpm, depend and cleanrm are refused with a message that says what to use");
+    println!("instead; --version is refused too.");
     println!();
     println!("Options:");
     println!("   --force              replace existing Manifest entries (digest/manifest only)");
@@ -369,12 +371,10 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
             Route::Help => ebuild_direct::run_help(&direct),
             Route::Nofetch => ebuild_direct::run_nofetch(&direct),
             Route::Instprep => ebuild_direct::run_instprep(&direct),
-            Route::Fetch => ebuild_direct::run_fetch(&direct, false),
-            Route::Fetchall => ebuild_direct::run_fetch(&direct, true),
+            Route::Fetch => ebuild_direct::run_fetch(&direct, false, cli.skip_manifest),
+            Route::Fetchall => ebuild_direct::run_fetch(&direct, true, cli.skip_manifest),
             Route::Refused(text) => Err(text.to_string()),
-            Route::Digest => Err(format!(
-                "{cmd} is not implemented yet (the Manifest writer is still to do)"
-            )),
+            Route::Digest => ebuild_digest::run_digest(&direct, cli.force),
         };
         match result {
             Ok(0) => {}

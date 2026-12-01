@@ -135,7 +135,11 @@ pub(crate) fn run_instprep(ctx: &DirectCtx<'_>) -> Result<i32, String> {
 
 /// `fetch` (the USE set) and `fetchall` (every `SRC_URI` file).
 // Portage: doebuild.py:1377-1410
-pub(crate) fn run_fetch(ctx: &DirectCtx<'_>, all_uri: bool) -> Result<i32, String> {
+pub(crate) fn run_fetch(
+    ctx: &DirectCtx<'_>,
+    all_uri: bool,
+    skip_manifest: bool,
+) -> Result<i32, String> {
     let env = ebuild_phases::compute_environment(ctx.ebuild_path, ctx.portage_tmpdir)?;
     let args = ebuild_phases::FetchSourcesArgs {
         env: &env,
@@ -149,11 +153,14 @@ pub(crate) fn run_fetch(ctx: &DirectCtx<'_>, all_uri: bool) -> Result<i32, Strin
     };
     let restrict_fetch = ebuild_phases::package_restricts_fetch(&env);
     let runtime = ebuild_phases::shared_runtime()?;
-    let fetched = if all_uri {
-        runtime.block_on(ebuild_phases::fetch_all_sources(args))
-    } else {
-        runtime.block_on(ebuild_phases::fetch_sources(args))
+    if skip_manifest {
+        eprintln!("!!! --skip-manifest: distfile digests are not verified");
+    }
+    let mode = ebuild_phases::FetchMode {
+        all_uri,
+        verify: !skip_manifest,
     };
+    let fetched = runtime.block_on(ebuild_phases::fetch_sources_with(args, mode));
     ebuild_phases::remove_nofetch_scratch(&env);
     let Err(e) = fetched else {
         return Ok(0);

@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[cfg(test)]
+#[path = "portageq/tests/mod.rs"]
 mod command_tests;
 mod config;
 mod installed;
