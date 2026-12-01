@@ -4,7 +4,8 @@ use crate::*;
 
 /// Portage `emerge --depclean`'s removal list (`_calc_depclean` +
 /// `create_cleanlist`): every installed package NOT reachable, over the
-/// installed dependency graph (vdb `RDEPEND`/`PDEPEND`/`DEPEND`/`BDEPEND`,
+/// installed dependency graph (the live-overlay `*DEPEND` when
+/// `--dynamic-deps` holds, else vdb `RDEPEND`/`PDEPEND`/`DEPEND`/`BDEPEND`,
 /// flattened against vdb `USE`; a `||` group adds its first installed arm
 /// only), from the required
 /// roots. Roots, `args`-mode and lib-check details: see `DepcleanCleanlistArgs`.
@@ -131,6 +132,59 @@ fn parse_dep_level(tokens: &[String], pos: &mut usize, out: &mut AnyOfSplit) -> 
 /// `_parent_atoms` of the depclean walk: child key -> `(parent cpv or set label, atom)`.
 type ParentAtoms = HashMap<(String, String, String), Vec<(String, String)>>;
 
+/// The live ebuild view per installed `(category, package, version)`: `None`
+/// when the version is gone from the vdb-recorded repo.
+type LiveView = HashMap<(String, String, String), Option<std::sync::Arc<HashMap<String, String>>>>;
+
+/// The installed-metadata view the depclean walks read one package through:
+/// the live ebuild overlay (`InstalledMetaLayer::Effective`) when
+/// `dynamic_deps` holds, else the vdb snapshot (`Raw`). One cache serves the
+/// whole pass — Portage applies the overlay once per instance and keeps it
+/// (`FakeVartree.dynamic_deps_applied`).
+struct DepMetaCache<'a> {
+    root: &'a Path,
+    repos: &'a [RepoConfig],
+    dynamic_deps: bool,
+    ignore_built_slot_operator_deps: bool,
+    live: LiveView,
+    memo: HashMap<(String, String, String, String), String>,
+}
+
+impl<'a> DepMetaCache<'a> {
+    fn dep_string(&mut self, category: &str, package: &str, version: &str, key: &str) -> String {
+        let live = self
+            .live
+            .entry((
+                category.to_string(),
+                package.to_string(),
+                version.to_string(),
+            ))
+            .or_insert_with(|| {
+                crate::resolve::live_metadata_for_installed(
+                    self.repos, self.root, category, package, version,
+                )
+            })
+            .clone();
+        let layer = if self.dynamic_deps {
+            crate::resolve::InstalledMetaLayer::Effective
+        } else {
+            crate::resolve::InstalledMetaLayer::Raw
+        };
+        crate::resolve::installed_dep_string(crate::resolve::InstalledDepStringArgs {
+            root: self.root,
+            dynamic_deps: self.dynamic_deps,
+            ignore_built_slot_operator_deps: self.ignore_built_slot_operator_deps,
+            category,
+            package,
+            version,
+            live: live.as_deref(),
+            key,
+            layer,
+            memo: &mut self.memo,
+        })
+    }
+}
+
 /// One `--depclean` cycle notice: `pkg` is kept only because the packages in
 /// `members` require each other (`members` holds `pkg` and at least one more).
 #[derive(Debug, Clone)]
@@ -152,6 +206,9 @@ pub struct CycleSuggestion {
 /// keeps one), adding extra ordering edges -- the conservative direction.
 pub(crate) fn topological_removal_order(
     root: &Path,
+    repos: &[RepoConfig],
+    dynamic_deps: bool,
+    ignore_built_slot_operator_deps: bool,
     cleanlist: Vec<InstalledPackage>,
 ) -> (bool, Vec<InstalledPackage>) {
     let n = cleanlist.len();
@@ -163,10 +220,18 @@ pub(crate) fn topological_removal_order(
     // before `j`); `edge_prio[(i, j)]` = the highest priority seen for it.
     let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut edge_prio: HashMap<(usize, usize), i32> = HashMap::new();
+    let mut meta = DepMetaCache {
+        root,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        live: HashMap::new(),
+        memo: HashMap::new(),
+    };
     for (i, p) in cleanlist.iter().enumerate() {
         let use_flags = read_vdb_flag_set(root, &p.category, &p.package, &p.version, "USE");
         for dep_key in ["DEPEND", "RDEPEND", "BDEPEND", "PDEPEND", "IDEPEND"] {
-            let depstr = read_vdb_string(root, &p.category, &p.package, &p.version, dep_key);
+            let depstr = meta.dep_string(&p.category, &p.package, &p.version, dep_key);
             if depstr.trim().is_empty() {
                 continue;
             }
@@ -334,13 +399,31 @@ pub(crate) fn pprovided_matches(atom_str: &str, package_provided: &[String]) -> 
 /// never flagged (`strip_libc_deps` treats implicit libc deps as noise); the
 /// "show the unevaluated atom" readability case is not reproduced.
 /// Portage: actions, `find_libc_deps`
+/// Arguments of [`unresolved_runtime_deps`].
+pub(crate) struct UnresolvedRuntimeDepsArgs<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) repos: &'a [RepoConfig],
+    pub(crate) dynamic_deps: bool,
+    pub(crate) ignore_built_slot_operator_deps: bool,
+    pub(crate) kept: &'a [&'a InstalledPackage],
+    pub(crate) installed: &'a [InstalledPackage],
+    pub(crate) libc_cps: &'a HashSet<(String, String)>,
+    pub(crate) package_provided: &'a [String],
+}
+
 pub(crate) fn unresolved_runtime_deps(
-    root: &Path,
-    kept: &[&InstalledPackage],
-    installed: &[InstalledPackage],
-    libc_cps: &HashSet<(String, String)>,
-    package_provided: &[String],
+    args: UnresolvedRuntimeDepsArgs<'_>,
 ) -> Vec<(String, String)> {
+    let UnresolvedRuntimeDepsArgs {
+        root,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        kept,
+        installed,
+        libc_cps,
+        package_provided,
+    } = args;
     // Sub-slot included: Portage `_match_slot` checks it whenever the atom
     // specifies one -- a built `foo:2/3=` dep needs slot 2 sub-slot 3.
     let candidate_strs: Vec<String> = installed.iter().map(|p| p.match_str(root)).collect();
@@ -358,11 +441,19 @@ pub(crate) fn unresolved_runtime_deps(
     };
 
     let mut out: Vec<(String, String)> = Vec::new();
+    let mut meta = DepMetaCache {
+        root,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        live: HashMap::new(),
+        memo: HashMap::new(),
+    };
     for pkg in kept {
         let use_flags = read_vdb_flag_set(root, &pkg.category, &pkg.package, &pkg.version, "USE");
         let parent_cpv = pkg.cpv();
         for dep_key in ["RDEPEND", "PDEPEND", "IDEPEND"] {
-            let depstr = read_vdb_string(root, &pkg.category, &pkg.package, &pkg.version, dep_key);
+            let depstr = meta.dep_string(&pkg.category, &pkg.package, &pkg.version, dep_key);
             if depstr.trim().is_empty() {
                 continue;
             }
@@ -421,6 +512,18 @@ pub(crate) fn unresolved_runtime_deps(
 /// Arguments of [`depclean_cleanlist`].
 pub struct DepcleanCleanlistArgs<'a> {
     pub root: &'a Path,
+    /// The `repos.conf` repos, for the dynamic-deps overlay: an installed
+    /// package's `*DEPEND` is read through the live ebuild from the
+    /// vdb-recorded repo when it still carries the version (Portage
+    /// `FakeVartree._apply_dynamic_deps`, bug #368725 — a no-revbump
+    /// `RDEPEND` change is visible to depclean without a reinstall).
+    pub repos: &'a [RepoConfig],
+    /// `--dynamic-deps` (default y): walk the live overlay above. With
+    /// `--nodeps` the walk is off and the vdb snapshot stands.
+    pub dynamic_deps: bool,
+    /// `--ignore-built-slot-operator-deps`: the live string stands alone,
+    /// without the vdb's own built `:=` atoms appended.
+    pub ignore_built_slot_operator_deps: bool,
     /// `(atom, set_label)` -- the `@world` closure's seeds and which set token
     /// Portage `show_parents` would name as their parent (`@selected` for a
     /// `world` line, `@<name>` for a nested `world_sets` set). Display only.
@@ -446,6 +549,9 @@ pub struct DepcleanCleanlistArgs<'a> {
 pub fn depclean_cleanlist(args: DepcleanCleanlistArgs<'_>) -> DepcleanResult {
     let DepcleanCleanlistArgs {
         root,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
         world_seeds,
         system_atoms,
         profile_atoms,
@@ -554,11 +660,19 @@ pub fn depclean_cleanlist(args: DepcleanCleanlistArgs<'_>) -> DepcleanResult {
     // A `||` group keeps its first arm that installed packages satisfy, as
     // Portage's `dep_zapdeps` does for the installed tree; later arms are not
     // required by it.
+    let mut meta = DepMetaCache {
+        root,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        live: HashMap::new(),
+        memo: HashMap::new(),
+    };
     while let Some(p) = queue.pop() {
         let use_flags = read_vdb_flag_set(root, &p.category, &p.package, &p.version, "USE");
         let parent_cpv = p.cpv();
         for dep_key in ["RDEPEND", "PDEPEND", "DEPEND", "BDEPEND", "IDEPEND"] {
-            let depstr = read_vdb_string(root, &p.category, &p.package, &p.version, dep_key);
+            let depstr = meta.dep_string(&p.category, &p.package, &p.version, dep_key);
             if depstr.trim().is_empty() {
                 continue;
             }
@@ -651,16 +765,25 @@ pub fn depclean_cleanlist(args: DepcleanCleanlistArgs<'_>) -> DepcleanResult {
         .iter()
         .filter(|p| reachable.contains(&key(p)))
         .collect();
-    let unresolved = unresolved_runtime_deps(
+    let unresolved = unresolved_runtime_deps(UnresolvedRuntimeDepsArgs {
         root,
-        &all_kept,
-        &installed,
-        &libc_provider_cps(root),
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        kept: &all_kept,
+        installed: &installed,
+        libc_cps: &libc_provider_cps(root),
         package_provided,
-    );
+    });
 
     let required_count = reachable.len();
-    let (ordered, cleanlist) = topological_removal_order(root, cleanlist);
+    let (ordered, cleanlist) = topological_removal_order(
+        root,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        cleanlist,
+    );
     DepcleanResult {
         cleanlist,
         required_count,
@@ -761,15 +884,30 @@ fn cycle_suggestions(
 /// **Deliberately out**: `--prune --nodeps`, the `--deselect` world-file
 /// rewrite, and slot-operator rebuild edges.
 /// Portage: actions, unmerge `_unmerge_display` prune branch
-pub fn prune_cleanlist(
-    root: &Path,
-    args: &[String],
+/// Arguments of [`prune_cleanlist`].
+pub struct PruneCleanlistArgs<'a> {
+    pub root: &'a Path,
+    pub repos: &'a [RepoConfig],
+    pub dynamic_deps: bool,
+    pub ignore_built_slot_operator_deps: bool,
+    pub args: &'a [String],
     // `--depclean-lib-check` feedback and `package.provided`: see
     // `depclean_cleanlist`'s params. `--prune` has no atom-seeded roots, so
     // `package.provided` only reaches the walk and `unresolved_deps()`.
-    lib_protected_providers: &[InstalledPackage],
-    package_provided: &[String],
-) -> DepcleanResult {
+    pub lib_protected_providers: &'a [InstalledPackage],
+    pub package_provided: &'a [String],
+}
+
+pub fn prune_cleanlist(args: PruneCleanlistArgs<'_>) -> DepcleanResult {
+    let PruneCleanlistArgs {
+        root,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        args,
+        lib_protected_providers,
+        package_provided,
+    } = args;
     let installed = all_installed_packages(root);
     let key = |p: &InstalledPackage| (p.category.clone(), p.package.clone(), p.version.clone());
 
@@ -854,11 +992,21 @@ pub fn prune_cleanlist(
             queue.push(p.clone());
         }
     }
+    // Prune's walk keeps every branch like the ordering pass, not the
+    // `||`-narrowed depclean walk; the overlay view is the same.
+    let mut meta = DepMetaCache {
+        root,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        live: HashMap::new(),
+        memo: HashMap::new(),
+    };
     while let Some(p) = queue.pop() {
         let use_flags = read_vdb_flag_set(root, &p.category, &p.package, &p.version, "USE");
         let parent_cpv = p.cpv();
         for dep_key in ["RDEPEND", "PDEPEND", "DEPEND", "BDEPEND", "IDEPEND"] {
-            let depstr = read_vdb_string(root, &p.category, &p.package, &p.version, dep_key);
+            let depstr = meta.dep_string(&p.category, &p.package, &p.version, dep_key);
             if depstr.trim().is_empty() {
                 continue;
             }
@@ -922,16 +1070,25 @@ pub fn prune_cleanlist(
         .iter()
         .filter(|p| reachable.contains(&key(p)))
         .collect();
-    let unresolved = unresolved_runtime_deps(
+    let unresolved = unresolved_runtime_deps(UnresolvedRuntimeDepsArgs {
         root,
-        &all_kept,
-        &installed,
-        &libc_provider_cps(root),
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        kept: &all_kept,
+        installed: &installed,
+        libc_cps: &libc_provider_cps(root),
         package_provided,
-    );
+    });
 
     let required_count = reachable.len();
-    let (ordered, cleanlist) = topological_removal_order(root, cleanlist);
+    let (ordered, cleanlist) = topological_removal_order(
+        root,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        cleanlist,
+    );
     DepcleanResult {
         cleanlist,
         required_count,
