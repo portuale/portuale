@@ -1,0 +1,179 @@
+//! The visibility queries: `best_visible`, `mass_best_visible` and
+//! `all_best_visible`.
+//!
+//! "Visible" is the resolver's own `is_visible`: not masked, keywords and
+//! licenses accepted.
+
+use std::path::Path;
+
+use portage_profile::Config;
+use portage_repo::{Candidate, RepoConfig};
+
+const TYPES: [&str; 3] = ["ebuild", "binary", "installed"];
+
+struct Ctx {
+    repos: Vec<RepoConfig>,
+    config: Config,
+    root: std::path::PathBuf,
+    config_root: std::path::PathBuf,
+}
+
+impl Ctx {
+    fn load(eroot: &str) -> Result<Self, u8> {
+        let config_root = portage_repo::config_root_from_env();
+        let root = Path::new(eroot).to_path_buf();
+        let repos = portage_repo::find_repos_quiet(&config_root).map_err(|e| {
+            eprintln!("portageq: {e}");
+            1u8
+        })?;
+        let config =
+            crate::pretend::resolve_config_for_root(&config_root, &repos, &root).map_err(|e| {
+                eprintln!("portageq: {e}");
+                1u8
+            })?;
+        Ok(Self {
+            repos,
+            config,
+            root,
+            config_root,
+        })
+    }
+
+    /// The best visible `cat/pkg-version` for `atom`, `Ok(None)` when
+    /// nothing is visible, `Err` for an invalid atom.
+    fn best(&self, pkgtype: &str, atom: &str) -> Result<Option<String>, ()> {
+        let parsed = portage_dep::parse_atom(atom).ok_or(())?;
+        let (cat, pn) = (&parsed.category, &parsed.package);
+        if pkgtype == "installed" {
+            return Ok(self.best_installed(atom));
+        }
+        let candidates: Vec<Candidate> = if pkgtype == "binary" {
+            let index = portage_repo::build_local_binpkg_index(&self.config);
+            portage_repo::list_binary_candidates(&index, cat, pn)
+        } else {
+            portage_repo::list_candidates(&self.repos, cat, pn)
+                .map(|c| c.to_vec())
+                .unwrap_or_default()
+        };
+        let visible: Vec<&Candidate> = candidates
+            .iter()
+            .filter(|c| portage_repo::is_visible(c, cat, pn, &self.config))
+            .collect();
+        let strs: Vec<String> = visible.iter().map(|c| c.match_str(cat, pn)).collect();
+        let refs: Vec<&str> = strs.iter().map(String::as_str).collect();
+        let matched = portage_dep::match_from_list(atom, &refs).ok_or(())?;
+        let best = visible
+            .iter()
+            .zip(&refs)
+            .filter(|(_, s)| matched.contains(s))
+            .map(|(c, _)| *c)
+            .max_by(|a, b| {
+                portage_versions::vercmp(&a.version, &b.version)
+                    .unwrap_or(0)
+                    .cmp(&0)
+                    .then(a.repo_priority.cmp(&b.repo_priority))
+            });
+        Ok(best.map(|c| format!("{cat}/{pn}-{}", c.version)))
+    }
+
+    /// An installed package is skipped when `package.mask` masks it
+    /// (and `package.unmask` does not undo that).
+    fn best_installed(&self, atom: &str) -> Option<String> {
+        let matches = portage_repo::installed_matches(&self.root, atom)?;
+        let hit = |entries: &[String], cpv: &str| {
+            entries
+                .iter()
+                .any(|m| portage_dep::match_from_list(m, &[cpv]).is_some_and(|l| !l.is_empty()))
+        };
+        matches.into_iter().rev().find(|cpv| {
+            !hit(&self.config.package_mask, cpv) || hit(&self.config.package_unmask, cpv)
+        })
+    }
+}
+
+/// Print the best visible match, or an empty line; the exit code.
+fn print_best(ctx: &Ctx, pkgtype: &str, atom: &str) -> u8 {
+    match ctx.best(pkgtype, atom) {
+        Ok(Some(cpv)) => {
+            println!("{cpv}");
+            0
+        }
+        Ok(None) => {
+            println!();
+            1
+        }
+        Err(()) => {
+            eprintln!("ERROR: Invalid atom: '{atom}'");
+            2
+        }
+    }
+}
+
+pub(super) fn best_visible(args: &[String]) -> u8 {
+    if args.len() < 2 {
+        eprintln!("ERROR: insufficient parameters!");
+        return 2;
+    }
+    let (pkgtype, atom) = if args.len() > 2 {
+        (args[1].as_str(), args[2].as_str())
+    } else {
+        ("ebuild", args[1].as_str())
+    };
+    if !TYPES.contains(&pkgtype) {
+        eprintln!("Unrecognized package type: '{pkgtype}'");
+        return 2;
+    }
+    if pkgtype == "installed"
+        && let Err(code) = super::installed::open_for_query(&args[0])
+    {
+        return code;
+    }
+    match Ctx::load(&args[0]) {
+        Ok(ctx) => print_best(&ctx, pkgtype, atom),
+        Err(code) => code,
+    }
+}
+
+pub(super) fn mass_best_visible(args: &[String]) -> u8 {
+    if args.len() < 2 {
+        println!("ERROR: insufficient parameters!");
+        return 2;
+    }
+    let (pkgtype, packs) = if TYPES.contains(&args[1].as_str()) {
+        (args[1].as_str(), &args[2..])
+    } else {
+        ("ebuild", &args[1..])
+    };
+    if pkgtype == "installed"
+        && let Err(code) = super::installed::open_for_query(&args[0])
+    {
+        return code;
+    }
+    let ctx = match Ctx::load(&args[0]) {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
+    for pack in packs {
+        print!("{pack}:");
+        print_best(&ctx, pkgtype, pack);
+    }
+    0
+}
+
+pub(super) fn all_best_visible(args: &[String]) -> u8 {
+    let Some(eroot) = args.first() else {
+        eprintln!("ERROR: insufficient parameters!");
+        return 2;
+    };
+    let ctx = match Ctx::load(eroot) {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
+    let categories = portage_repo::repo_categories(&ctx.repos, &ctx.config_root);
+    for cp in portage_repo::all_cp(&ctx.repos, &categories) {
+        if let Ok(Some(best)) = ctx.best("ebuild", &cp) {
+            println!("{best}");
+        }
+    }
+    0
+}

@@ -44,7 +44,7 @@ pub struct InfoReport {
 /// `portage.util.normalize_path`: `normpath`, except a leading `//`
 /// collapses to `/` (the `root + z` join reaches here as
 /// `"//usr/share/info"`).
-fn normalize_path(mypath: &str) -> String {
+pub(crate) fn normalize_path(mypath: &str) -> String {
     let absolute = mypath.starts_with('/');
     let mut parts: Vec<&str> = Vec::new();
     for comp in mypath.split('/') {

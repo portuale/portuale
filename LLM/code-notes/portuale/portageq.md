@@ -1,5 +1,5 @@
 # crates/portuale/src/portageq.rs
-Native `has_version` / `best_version` over the installed-package database.
+The commands of Portage's `bin/portageq` over the installed-package database, the repository config and the resolved config stack.
 
 ## module
 - Feature feat#157, backlog #305 S6.2. Portage's `bin/portageq` is a Python program that reads `var/db/pkg` directly, so on a database-backed ROOT it cannot see the installed packages; this applet answers the same two questions from the database behind `portage_vdb`.
@@ -8,12 +8,18 @@ Native `has_version` / `best_version` over the installed-package database.
 - Backend wiring: `PORTUALE_VDB_ROOT` (also exported by `mrg`) names the ROOT the database belongs to; the database is registered only for that root (`has_version -b` asks about BROOT `/` while ROOT is a chroot, and that other root keeps the files layout). Without `PORTUALE_VDB_ROOT` the database is used for whatever <eroot> is given (a hand-set environment names the backend explicitly).
 - redb (S6.3, owner question Q5): Portage's `ebuild-ipc` pattern (`vdb_ipc.rs`). When the backend is redb, the <eroot> is the database's root and `PORTUALE_VDB_IPC` is set, every installed-package lookup goes to the parent: the match (`best_installed_match`) and `dep_expand`'s category lookup. Everything else -- rules 1-10, the strict parse, the EAPI QA notice, USE-conditional evaluation, the implicit IUSE from the config, the output and exit codes -- stays here, in one place for every backend. A pipe that cannot be reached, or an `err` reply, is exit 4 (never 1: that would read as "not installed"). The parent answers from its last committed state: during `pkg_preinst` the old instance, until the new one is published. Files and sqlite never use the pipe (they open the database directly, read-only); redb without the variable keeps S5.4's behaviour: read directly when nobody holds the file, exit 4 naming the missing variable when somebody does.
 
+## const COMMANDS
+- Backlog #862 S0. The 34 user-facing commands are the module-level `def`s of `bin/portageq` taking `argv` or `_argv`, minus `usage` and `main` (`portageq:1276-1293` builds the list by introspection; the accidental ones, `signal_interrupt`, `debug_signal`, `uses_configroot`, `pquery`, are not copied). `uses_eroot` rows check that the first argument is a directory when one follows the command (`portageq:1468-1475`); `envvar`, `jobs`, `vdb_path`, `gentoo_mirrors`, `portdir`, `portdir_overlay`, `config_protect`, `config_protect_mask`, `pkgdir`, `distdir`, `colormap` take no `<eroot>`.
+- `uses_configroot` (`portageq:1495-1502`): the six repo commands `get_repos`, `master_repositories`, `master_repos`, `get_repo_path`, `repositories_configuration`, `repos_config` read the repos.conf of their `<eroot>` argument, not `PORTAGE_CONFIGROOT`. `available_eclasses`, `eclass_path`, `license_path` do not.
+- `--version` prints `portuale <version> (portageq-compatible)`, not Portage's text (owner question, safe default taken). An unknown name is `unknown command: <name> (see --help)`, rc 1; `pquery` (what Portage runs for a non-command) is not written.
+- Tests in `portageq/command_tests.rs` build scratch roots (`scratch`, `mini_tree`) instead of editing the shared fixtures: a CONTENTS or a preserved-libs registry in the shared root would change every `--pretend` notice. No pmtest half.
+
 ## const EX_INTERNAL
 - `phase-helpers.sh` reports it as `unexpected portageq exit code`.
 
 ## fn run_query
 - Rule 1 (insufficient parameters), rule 3 (strictness), rule 4 (strict invalid atom), rule 5 (QA notice), rule 2 (USE-conditional evaluation), rule 6 (`dep_expand` fall-through), rule 7 (matcher), rule 8 (`has_version` exit), rule 9 (`best_version` output) -- see the evidence doc.
-- The <eroot>-is-a-directory check is Portage's `uses_eroot` (portageq:1469-1475).
+- The <eroot>-is-a-directory check moved to `check_eroot`, run from the dispatch table (Portage's `uses_eroot`, portageq:1469-1475).
 
 ## fn setup_backend
 - Backlog #318: follows make.conf's `PORTUALE_VDB_BACKEND` / `PORTUALE_VDB_PATH`, as the applets do, so every tool reads the database `emerge` writes; phases never pay for config resolution when a value is exported.

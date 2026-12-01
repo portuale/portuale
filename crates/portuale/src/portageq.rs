@@ -1,6 +1,6 @@
-//! `portuale portageq`: native `has_version` / `best_version` over the
-//! installed-package database. Every other portageq command is refused by
-//! name.
+//! `portuale portageq`: the commands of Portage's `bin/portageq`, answered
+//! from the readers the rest of portuale uses (the installed-package
+//! database, the repository config, the resolved make.conf stack).
 //!
 //! Matching reuses the resolver's own installed-package matcher
 //! (`portage_repo::best_installed_match`); there is no second matcher here.
@@ -18,9 +18,115 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[cfg(test)]
+mod command_tests;
+mod config;
+mod installed;
+mod jobs;
+mod repos;
+mod visible;
+
 use portage_vdb::BackendKind;
 
-const USAGE: &str = "usage: portuale portageq {has_version|best_version} <eroot> <atom>";
+/// Every command, one per line, in the order `--help` prints them.
+const COMMAND_NAMES: &str = "has_version best_version mass_best_version jobs metadata contents \
+owners is_protected filter_protected best_visible mass_best_visible all_best_visible match \
+expand_virtual vdb_path gentoo_mirrors repositories_configuration repos_config portdir \
+config_protect config_protect_mask portdir_overlay pkgdir distdir colormap envvar get_repos \
+master_repositories master_repos get_repo_path available_eclasses eclass_path license_path \
+list_preserved_libs";
+
+/// One portageq command. `uses_eroot` commands take the root as their
+/// first argument and refuse one that is not a directory.
+struct Row {
+    name: &'static str,
+    uses_eroot: bool,
+    handler: Option<fn(&[String]) -> u8>,
+}
+
+const fn row(name: &'static str, uses_eroot: bool, handler: Option<fn(&[String]) -> u8>) -> Row {
+    Row {
+        name,
+        uses_eroot,
+        handler,
+    }
+}
+
+/// The dispatch table. A `None` handler is a command not written yet.
+const COMMANDS: &[Row] = &[
+    row("has_version", true, Some(|a| run_query(Cmd::HasVersion, a))),
+    row(
+        "best_version",
+        true,
+        Some(|a| run_query(Cmd::BestVersion, a)),
+    ),
+    row(
+        "mass_best_version",
+        true,
+        Some(installed::mass_best_version),
+    ),
+    row("jobs", false, Some(jobs::jobs)),
+    row("metadata", true, Some(installed::metadata)),
+    row("contents", true, Some(installed::contents)),
+    row("owners", true, Some(installed::owners)),
+    row("is_protected", true, Some(config::is_protected)),
+    row("filter_protected", true, Some(config::filter_protected)),
+    row("best_visible", true, Some(visible::best_visible)),
+    row("mass_best_visible", true, Some(visible::mass_best_visible)),
+    row("all_best_visible", true, Some(visible::all_best_visible)),
+    row("match", true, Some(installed::match_cmd)),
+    row("expand_virtual", true, Some(installed::expand_virtual)),
+    row("vdb_path", false, Some(config::vdb_path)),
+    row("gentoo_mirrors", false, Some(config::gentoo_mirrors)),
+    row(
+        "repositories_configuration",
+        true,
+        Some(repos::repositories_configuration),
+    ),
+    row(
+        "repos_config",
+        true,
+        Some(repos::repositories_configuration),
+    ),
+    row("portdir", false, Some(repos::portdir)),
+    row("config_protect", false, Some(config::config_protect)),
+    row(
+        "config_protect_mask",
+        false,
+        Some(config::config_protect_mask),
+    ),
+    row("portdir_overlay", false, Some(repos::portdir_overlay)),
+    row("pkgdir", false, Some(config::pkgdir)),
+    row("distdir", false, Some(config::distdir)),
+    row("colormap", false, Some(config::colormap)),
+    row("envvar", false, Some(config::envvar)),
+    row("get_repos", true, Some(repos::get_repos)),
+    row(
+        "master_repositories",
+        true,
+        Some(repos::master_repositories),
+    ),
+    row("master_repos", true, Some(repos::master_repositories)),
+    row("get_repo_path", true, Some(repos::get_repo_path)),
+    row("available_eclasses", true, Some(repos::available_eclasses)),
+    row("eclass_path", true, Some(repos::eclass_path)),
+    row("license_path", true, Some(repos::license_path)),
+    row(
+        "list_preserved_libs",
+        true,
+        Some(installed::list_preserved_libs),
+    ),
+];
+
+fn usage() -> String {
+    format!(
+        "usage: portuale portageq <command> [<eroot>] [<argument>...]\n\ncommands: {}",
+        COMMAND_NAMES
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    )
+}
 
 /// Exit code for "the helper itself failed" (cannot open the database,
 /// ambiguous bare name). `phase-helpers.sh` treats anything but 0/1 from
@@ -46,32 +152,53 @@ impl Cmd {
 
 pub fn run(args: &[String]) -> ExitCode {
     let Some(first) = args.first().map(String::as_str) else {
-        eprintln!("{USAGE}");
+        eprintln!("{}", usage());
         return ExitCode::from(EX_USAGE);
     };
-    let cmd = match first {
-        "has_version" => Cmd::HasVersion,
-        "best_version" => Cmd::BestVersion,
+    match first {
         "-h" | "--help" => {
-            println!("{USAGE}");
+            println!("{}", usage());
             return ExitCode::SUCCESS;
         }
-        other => {
-            eprintln!("not implemented by portuale portageq: {other}");
-            return ExitCode::from(1);
+        "--version" => {
+            println!(
+                "portuale {} (portageq-compatible)",
+                env!("CARGO_PKG_VERSION")
+            );
+            return ExitCode::SUCCESS;
         }
+        _ => {}
+    }
+    let Some(row) = COMMANDS.iter().find(|r| r.name == first) else {
+        eprintln!("unknown command: {first} (see --help)");
+        return ExitCode::from(1);
     };
-    ExitCode::from(run_query(cmd, &args[1..]))
+    let rest = &args[1..];
+    if row.uses_eroot
+        && let Some(code) = check_eroot(rest)
+    {
+        return ExitCode::from(code);
+    }
+    let Some(handler) = row.handler else {
+        eprintln!("not implemented by portuale portageq: {first}");
+        return ExitCode::from(1);
+    };
+    ExitCode::from(handler(rest))
+}
+
+/// Portage's `uses_eroot` check: when an argument follows the command,
+/// it must name a directory.
+fn check_eroot(rest: &[String]) -> Option<u8> {
+    let eroot = rest.first()?;
+    if Path::new(eroot).is_dir() {
+        return None;
+    }
+    eprintln!("Not a directory: '{eroot}'");
+    eprintln!("Run portageq with --help for info");
+    Some(EX_USAGE)
 }
 
 fn run_query(cmd: Cmd, rest: &[String]) -> u8 {
-    if let Some(eroot) = rest.first()
-        && !Path::new(eroot).is_dir()
-    {
-        eprintln!("Not a directory: '{eroot}'");
-        eprintln!("Run portageq with --help for info");
-        return EX_USAGE;
-    }
     // Rule 1.
     if rest.len() < 2 {
         println!("ERROR: insufficient parameters!");
@@ -502,23 +629,23 @@ mod tests {
     use super::*;
     use std::process::{Command, Output};
 
-    fn fixtures() -> PathBuf {
+    pub(super) fn fixtures() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
     }
 
-    fn binary() -> PathBuf {
+    pub(super) fn binary() -> PathBuf {
         crate::self_exe::built_portuale_bin()
     }
 
     /// One sqlite conversion of the fixture VDB (`copy_all`), owned by
     /// the calling test: the guard outlives the spawned `portageq`.
-    struct SqliteSeed {
+    pub(super) struct SqliteSeed {
         _guard: portage_util::TempDir,
         path: PathBuf,
     }
 
     #[cfg(feature = "vdb-sqlite")]
-    fn sqlite_seed() -> SqliteSeed {
+    pub(super) fn sqlite_seed() -> SqliteSeed {
         let guard = portage_util::TempDir::new("portageq_sqlite");
         let path = guard.join("vdb.sqlite");
         let src = portage_vdb::FilesDb::new(&fixtures());
@@ -531,13 +658,13 @@ mod tests {
     }
 
     #[derive(Clone, Copy)]
-    enum Backend<'a> {
+    pub(super) enum Backend<'a> {
         Files,
         #[cfg(feature = "vdb-sqlite")]
         Sqlite(&'a Path),
     }
 
-    fn portageq(backend: Backend<'_>, args: &[&str], env: &[(&str, &str)]) -> Output {
+    pub(super) fn portageq(backend: Backend<'_>, args: &[&str], env: &[(&str, &str)]) -> Output {
         let fx = fixtures();
         let mut c = Command::new(binary());
         c.arg("portageq")
@@ -562,9 +689,9 @@ mod tests {
     }
 
     /// `(rc, stdout, stderr)`.
-    type Res = (i32, String, String);
+    pub(super) type Res = (i32, String, String);
 
-    fn res(o: &Output) -> Res {
+    pub(super) fn res(o: &Output) -> Res {
         (
             o.status.code().unwrap(),
             String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -574,7 +701,7 @@ mod tests {
 
     /// Run `<cmd> <fixtures> <atom>` on the files tree and, with the sqlite
     /// feature, on the sqlite conversion; the two must be identical.
-    fn q(cmd: &str, atom: &str, env: &[(&str, &str)]) -> Res {
+    pub(super) fn q(cmd: &str, atom: &str, env: &[(&str, &str)]) -> Res {
         let fx = fixtures();
         let fx = fx.to_str().unwrap();
         let files = res(&portageq(Backend::Files, &[cmd, fx, atom], env));
@@ -864,10 +991,10 @@ mod tests {
     /// `Not a directory` usage error (exit 64).
     #[test]
     fn unknown_command_and_bad_eroot() {
-        let (rc, out, err) = res(&portageq(Backend::Files, &["envvar", "/", "ROOT"], &[]));
+        let (rc, out, err) = res(&portageq(Backend::Files, &["nosuchcommand", "/"], &[]));
         assert_eq!(rc, 1);
         assert_eq!(out, "");
-        assert_eq!(err, "not implemented by portuale portageq: envvar\n");
+        assert_eq!(err, "unknown command: nosuchcommand (see --help)\n");
         let (rc, out, err) = res(&portageq(
             Backend::Files,
             &["has_version", "/no/such/dir", "dev-libs/keeper"],
@@ -1001,6 +1128,65 @@ mod tests {
         drop(held);
         assert_eq!(ask("dev-libs/keeper"), files);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// The 34 user-facing commands of Portage's `bin/portageq` (its `def`
+    /// names, minus `usage` and `main`).
+    const THE_34: &str = "has_version best_version mass_best_version jobs metadata contents \
+        owners is_protected filter_protected best_visible mass_best_visible all_best_visible \
+        match expand_virtual vdb_path gentoo_mirrors repositories_configuration repos_config \
+        portdir config_protect config_protect_mask portdir_overlay pkgdir distdir colormap \
+        envvar get_repos master_repositories master_repos get_repo_path available_eclasses \
+        eclass_path license_path list_preserved_libs";
+
+    /// Source: Portage `bin/portageq` (its commands are the module-level
+    /// `def`s taking `argv` or `_argv`). Every name must be dispatched.
+    #[test]
+    fn every_portageq_command_is_dispatched() {
+        let names: Vec<&str> = THE_34.split_whitespace().collect();
+        assert_eq!(names.len(), 34);
+        let table: Vec<&str> = COMMANDS.iter().map(|r| r.name).collect();
+        assert_eq!(table, names, "the dispatch table is the 34 names, in order");
+        for r in COMMANDS {
+            assert!(r.handler.is_some(), "{} is not written yet", r.name);
+        }
+        // Side check against the checkout, when present.
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../3rdparty/portage/bin/portageq");
+        let Ok(text) = std::fs::read_to_string(&src) else {
+            eprintln!("note: {} missing, side check skipped", src.display());
+            return;
+        };
+        let mut defs: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("    def "))
+            .filter_map(|l| {
+                let (name, rest) = l.split_once('(')?;
+                (rest.starts_with("argv):") || rest.starts_with("_argv):")).then_some(name)
+            })
+            .filter(|n| !matches!(*n, "usage" | "main"))
+            .collect();
+        let mut want = names.clone();
+        defs.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(defs, want, "Portage's command set moved");
+    }
+
+    /// Source: Portage `main` (`-h/--help` prints usage, exit 0).
+    #[test]
+    fn usage_lists_every_command() {
+        let (rc, out, _) = res(&portageq(Backend::Files, &["--help"], &[]));
+        assert_eq!(rc, 0);
+        for n in THE_34.split_whitespace() {
+            assert!(out.split_whitespace().any(|w| w == n), "{n} missing: {out}");
+        }
+    }
+
+    /// Portage's `uses_eroot` is not set on `envvar`: its first argument
+    /// is a variable name, not a directory.
+    #[test]
+    fn envvar_does_not_check_its_first_argument_as_a_directory() {
+        let (_, _, err) = res(&portageq(Backend::Files, &["envvar", "PKGDIR"], &[]));
+        assert!(!err.contains("Not a directory"), "{err}");
     }
 
     #[test]

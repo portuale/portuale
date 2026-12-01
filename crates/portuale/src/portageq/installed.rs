@@ -1,0 +1,432 @@
+//! The installed-package queries: `match`, `mass_best_version`,
+//! `expand_virtual`, `metadata`, `contents`, `owners` and
+//! `list_preserved_libs`.
+//!
+//! They read the installed database through `portage_vdb`, so files,
+//! sqlite and redb roots answer alike. Under a running `mrg` a redb
+//! database is held by the parent and these commands exit 4.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::Path;
+
+use portage_vdb::EntryKey;
+
+use super::{EX_INTERNAL, Lookup};
+
+/// Open the installed database of `eroot`: registers a sqlite or redb file
+/// when the environment names one. Exit code 4 when it cannot be read,
+/// including a redb file held by `mrg`.
+pub(super) fn open_for_query(eroot: &str) -> Result<(), u8> {
+    match super::setup_backend(Path::new(eroot)) {
+        Ok(Lookup::Local) => Ok(()),
+        Ok(Lookup::Parent(_)) => {
+            eprintln!(
+                "portageq: the redb database is held open by another process (the mrg that \
+                 started this command); this query cannot be answered while it runs"
+            );
+            Err(EX_INTERNAL)
+        }
+        Err(e) => {
+            eprintln!("portageq: {e}");
+            Err(EX_INTERNAL)
+        }
+    }
+}
+
+fn wrong_count(want: usize, got: usize) -> u8 {
+    println!("ERROR: expected {want} parameters, got {got}!");
+    2
+}
+
+pub(super) fn match_cmd(args: &[String]) -> u8 {
+    if args.len() != 2 {
+        return wrong_count(2, args.len());
+    }
+    if let Err(code) = open_for_query(&args[0]) {
+        return code;
+    }
+    let atom = if args[1].is_empty() { "*/*" } else { &args[1] };
+    match portage_repo::installed_matches(Path::new(&args[0]), atom) {
+        Some(list) => {
+            for cpv in list {
+                println!("{cpv}");
+            }
+            0
+        }
+        None => {
+            eprintln!("ERROR: Invalid atom: '{atom}'");
+            2
+        }
+    }
+}
+
+pub(super) fn mass_best_version(args: &[String]) -> u8 {
+    if args.len() < 2 {
+        println!("ERROR: insufficient parameters!");
+        return 2;
+    }
+    if let Err(code) = open_for_query(&args[0]) {
+        return code;
+    }
+    for pack in &args[1..] {
+        let best = portage_repo::installed_matches(Path::new(&args[0]), pack)
+            .and_then(|l| l.into_iter().last())
+            .unwrap_or_default();
+        println!("{pack}:{best}");
+    }
+    0
+}
+
+/// One element of a dependency string.
+enum Dep {
+    Atom(String),
+    AnyOf(Vec<Dep>),
+    All(Vec<Dep>),
+}
+
+/// Parse reduced dependency tokens: atoms, `( ... )` and `|| ( ... )`.
+fn parse_deps(tokens: &[String], pos: &mut usize) -> Vec<Dep> {
+    let mut out = Vec::new();
+    while let Some(t) = tokens.get(*pos) {
+        *pos += 1;
+        match t.as_str() {
+            ")" => break,
+            "(" => out.push(Dep::All(parse_deps(tokens, pos))),
+            "||" => {
+                *pos += 1; // the "("
+                out.push(Dep::AnyOf(parse_deps(tokens, pos)));
+            }
+            atom => out.push(Dep::Atom(atom.to_string())),
+        }
+    }
+    out
+}
+
+/// Whether every non-blocker atom of `d` has an installed match.
+fn satisfied(root: &Path, d: &Dep) -> bool {
+    match d {
+        Dep::Atom(a) => {
+            a.starts_with('!')
+                || portage_repo::installed_matches(root, a).is_some_and(|l| !l.is_empty())
+        }
+        Dep::All(v) => v.iter().all(|d| satisfied(root, d)),
+        Dep::AnyOf(v) => v.iter().any(|d| satisfied(root, d)),
+    }
+}
+
+/// Collect the atoms `deps` selects: all of a group, and of a `||` the
+/// first satisfied branch (else the first).
+fn pick(root: &Path, deps: &[Dep], out: &mut Vec<String>) {
+    for d in deps {
+        match d {
+            Dep::Atom(a) => out.push(a.clone()),
+            Dep::All(v) => pick(root, v, out),
+            Dep::AnyOf(v) => {
+                let branch = v.iter().find(|b| satisfied(root, b)).or_else(|| v.first());
+                if let Some(b) = branch {
+                    pick(root, std::slice::from_ref(b), out);
+                }
+            }
+        }
+    }
+}
+
+/// Expand one virtual atom through its installed `RDEPEND`, recursively.
+/// An unsatisfied or non-virtual atom is yielded as is.
+fn expand(root: &Path, atom: &str, seen: &mut HashSet<String>, out: &mut BTreeSet<String>) {
+    let parsed = portage_dep::parse_atom(atom);
+    let is_virtual = parsed
+        .as_ref()
+        .is_some_and(|a| a.category == "virtual" && a.blocker == portage_dep::Blocker::None);
+    if !is_virtual {
+        out.insert(atom.to_string());
+        return;
+    }
+    let Some(cpv) = portage_repo::installed_matches(root, atom).and_then(|l| l.into_iter().last())
+    else {
+        out.insert(atom.to_string());
+        return;
+    };
+    if !cpv.starts_with("virtual/") {
+        out.insert(atom.to_string());
+        return;
+    }
+    if !seen.insert(cpv.clone()) {
+        return;
+    }
+    let db = portage_vdb::for_root(root);
+    let (category, pf) = cpv.split_once('/').unwrap_or_default();
+    let key = EntryKey::new(category, pf);
+    let aux = |f: &str| db.aux_get(&key, f).ok().flatten().unwrap_or_default();
+    let (rdepend, use_str) = (aux("RDEPEND"), aux("USE"));
+    let uses: HashSet<String> = use_str.split_whitespace().map(String::from).collect();
+    let tokens: Vec<String> = rdepend.split_whitespace().map(String::from).collect();
+    let Ok(reduced) = portage_use_reduce::use_reduce_structured(
+        &tokens,
+        &uses,
+        portage_use_reduce::MatchMode::Normal,
+    ) else {
+        out.insert(atom.to_string());
+        return;
+    };
+    let mut atoms = Vec::new();
+    pick(root, &parse_deps(&reduced, &mut 0), &mut atoms);
+    for a in atoms {
+        expand(root, &a, seen, out);
+    }
+}
+
+pub(super) fn expand_virtual(args: &[String]) -> u8 {
+    if args.len() != 2 {
+        eprintln!("ERROR: expected 2 parameters, got {}!", args.len());
+        return 2;
+    }
+    if portage_dep::parse_atom(&args[1]).is_none() {
+        eprintln!("ERROR: Invalid atom: '{}'", args[1]);
+        return 2;
+    }
+    if let Err(code) = open_for_query(&args[0]) {
+        return code;
+    }
+    let mut out = BTreeSet::new();
+    expand(Path::new(&args[0]), &args[1], &mut HashSet::new(), &mut out);
+    for a in out.into_iter().filter(|a| !a.starts_with('!')) {
+        println!("{a}");
+    }
+    0
+}
+
+/// `cat/pf` of a `metadata`/`contents` spec: the `::repo` and `:slot`
+/// suffixes removed.
+fn strip_suffixes(spec: &str) -> &str {
+    spec.split(':').next().unwrap_or(spec)
+}
+
+pub(super) fn metadata(args: &[String]) -> u8 {
+    if args.len() < 4 {
+        eprintln!("ERROR: insufficient parameters!");
+        return 2;
+    }
+    let (eroot, pkgtype, spec) = (&args[0], args[1].as_str(), strip_suffixes(&args[2]));
+    let keys = &args[3..];
+    let not_found = || {
+        eprintln!("Package not found: '{spec}'");
+        1
+    };
+    let Some((category, pf)) = spec.split_once('/') else {
+        return not_found();
+    };
+    let Some((pn, version)) = portage_repo::split_pf(pf) else {
+        return not_found();
+    };
+    let values: Option<Vec<String>> = match pkgtype {
+        "installed" => {
+            if let Err(code) = open_for_query(eroot) {
+                return code;
+            }
+            let db = portage_vdb::for_root(Path::new(eroot));
+            let key = EntryKey::new(category, pf);
+            if db.has_entry(&key).unwrap_or(false) {
+                Some(
+                    keys.iter()
+                        .map(|k| db.aux_get(&key, k).ok().flatten().unwrap_or_default())
+                        .collect(),
+                )
+            } else {
+                None
+            }
+        }
+        "ebuild" => {
+            let config_root = portage_repo::config_root_from_env();
+            let Ok(repos) = portage_repo::find_repos_quiet(&config_root) else {
+                return not_found();
+            };
+            portage_repo::list_candidates(&repos, category, &pn)
+                .ok()
+                .and_then(|c| {
+                    c.iter().find(|c| c.version == version).and_then(|c| {
+                        portage_repo::repo_aux_metadata(&c.repo_location, category, pf).ok()
+                    })
+                })
+                .map(|m| {
+                    keys.iter()
+                        .map(|k| m.get(k).cloned().unwrap_or_default())
+                        .collect()
+                })
+        }
+        "binary" => {
+            let config_root = portage_repo::config_root_from_env();
+            let root = portage_repo::root_from_env();
+            let Ok(config) = crate::pretend::load_config_quiet(&config_root, &root) else {
+                return not_found();
+            };
+            let index = portage_repo::build_local_binpkg_index(&config);
+            portage_repo::read_binary_metadata_instance(&index, category, &pn, &version, None).map(
+                |m| {
+                    keys.iter()
+                        .map(|k| m.get(k).cloned().unwrap_or_default())
+                        .collect()
+                },
+            )
+        }
+        other => {
+            eprintln!("Unrecognized package type: '{other}'");
+            return 1;
+        }
+    };
+    match values {
+        Some(vs) => {
+            for v in vs {
+                println!("{v}");
+            }
+            0
+        }
+        None => not_found(),
+    }
+}
+
+/// The eroot without a trailing slash, to prefix install-relative paths.
+fn eroot_prefix(eroot: &str) -> &str {
+    eroot.trim_end_matches('/')
+}
+
+pub(super) fn contents(args: &[String]) -> u8 {
+    if args.len() != 2 {
+        return wrong_count(2, args.len());
+    }
+    if let Err(code) = open_for_query(&args[0]) {
+        return code;
+    }
+    let spec = &args[1];
+    let key = spec.split_once('/').map(|(c, pf)| EntryKey::new(c, pf));
+    let db = portage_vdb::for_root(Path::new(&args[0]));
+    let text = key
+        .as_ref()
+        .and_then(|k| db.read_file(k, "CONTENTS").ok().flatten());
+    let Some(bytes) = text.filter(|_| key.is_some_and(|k| db.has_entry(&k).unwrap_or(false)))
+    else {
+        eprintln!("Package not found: '{spec}'");
+        return 1;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let prefix = eroot_prefix(&args[0]);
+    let mut files: Vec<String> = portage_vdb::paths(&text)
+        .map(|(_, p)| format!("{prefix}{p}"))
+        .collect();
+    files.sort();
+    for f in files {
+        println!("{f}");
+    }
+    0
+}
+
+pub(super) fn owners(args: &[String]) -> u8 {
+    if args.len() < 2 {
+        eprintln!("ERROR: insufficient parameters!");
+        return 2;
+    }
+    let eroot = &args[0];
+    let prefix = eroot_prefix(eroot);
+    let cwd = std::env::current_dir().ok();
+    // (install-relative path, as given) for absolute queries; names apart.
+    let mut abs: Vec<String> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for arg in &args[1..] {
+        let mut f = crate::info_files::normalize_path(arg);
+        let is_basename = !f.contains('/');
+        if !is_basename && !f.starts_with('/') {
+            let Some(cwd) = &cwd else {
+                eprintln!("ERROR: cwd does not exist!");
+                return 2;
+            };
+            f = crate::info_files::normalize_path(&format!("{}/{f}", cwd.display()));
+        }
+        if !is_basename && !f.starts_with(eroot.as_str()) {
+            eprintln!("ERROR: file paths must begin with <eroot>!");
+            return 2;
+        }
+        if is_basename {
+            names.push(f);
+        } else {
+            abs.push(f);
+        }
+    }
+    if let Err(code) = open_for_query(eroot) {
+        return code;
+    }
+    let db = portage_vdb::for_root(Path::new(eroot));
+    // package -> claimed absolute paths
+    let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut orphan_abs: BTreeSet<String> = abs.iter().cloned().collect();
+    let mut orphan_names: BTreeSet<String> = names.iter().cloned().collect();
+    for f in &abs {
+        let rel = f.strip_prefix(prefix).unwrap_or(f);
+        let spelled = portage_vdb::spellings(rel, Path::new(eroot));
+        let wanted: Vec<&[u8]> = spelled.iter().map(|s| s.as_bytes()).collect();
+        for (path, key) in db.owners(&wanted).unwrap_or_default() {
+            let full = format!("{prefix}{}", String::from_utf8_lossy(&path));
+            found
+                .entry(format!("{}/{}", key.category, key.pf))
+                .or_default()
+                .insert(full);
+            orphan_abs.remove(f);
+        }
+    }
+    if !names.is_empty() {
+        for (key, bytes) in db.read_file_all("CONTENTS").unwrap_or_default() {
+            let Some(bytes) = bytes else { continue };
+            let text = String::from_utf8_lossy(&bytes);
+            for (_, path) in portage_vdb::paths(&text) {
+                let base = path.rsplit('/').next().unwrap_or(path);
+                if names.iter().any(|n| n == base) {
+                    found
+                        .entry(format!("{}/{}", key.category, key.pf))
+                        .or_default()
+                        .insert(format!("{prefix}{path}"));
+                    orphan_names.remove(base);
+                }
+            }
+        }
+    }
+    for (cpv, files) in &found {
+        println!("{cpv}");
+        for f in files {
+            println!("\t{f}");
+        }
+    }
+    if !orphan_abs.is_empty() || !orphan_names.is_empty() {
+        let mut orphans: Vec<&String> = orphan_abs.iter().chain(orphan_names.iter()).collect();
+        orphans.sort();
+        eprintln!("None of the installed packages claim these files:");
+        for o in orphans {
+            eprintln!("\t{o}");
+        }
+    }
+    u8::from(found.is_empty())
+}
+
+pub(super) fn list_preserved_libs(args: &[String]) -> u8 {
+    if args.len() != 1 {
+        println!("ERROR: wrong number of arguments");
+        return 2;
+    }
+    if let Err(code) = open_for_query(&args[0]) {
+        return code;
+    }
+    let libs = portage_vdb::for_root(Path::new(&args[0]))
+        .preserved_libs()
+        .unwrap_or_default();
+    let mut entries: Vec<_> = libs.entries.values().collect();
+    entries.sort_by(|a, b| a.cpv.cmp(&b.cpv));
+    let mut any = false;
+    for entry in entries {
+        any |= !entry.paths.is_empty();
+        let mut line = entry.cpv.clone();
+        for p in &entry.paths {
+            line.push(' ');
+            line.push_str(p);
+        }
+        println!("{line}");
+    }
+    u8::from(!any)
+}

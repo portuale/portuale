@@ -42,3 +42,6 @@ Whether an atom is installed or already in the graph: the `||`-preference predic
 
 ## gate threading (#571)
 - `cp_has_tree_or_binary_candidate`, `visible_tree_matches` and `downgrade_probe` take the gate (binary half unchanged).
+
+## fn installed_matches
+- Backlog #862 S2. Every installed `cat/pkg-version` matching an atom, extended atoms (`*/*`, `cat/*`) included, sorted by package then version; used by `portageq match`, `mass_best_version`, `expand_virtual`. It does not share the body of `best_installed_match` (which also evaluates `[use]` deps and returns the best only); `[use]` deps are ignored here. Portage `vartree.py` `vardb.match()`.

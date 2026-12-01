@@ -146,6 +146,44 @@ pub fn best_installed_match(
         .max_by(|a, b| vercmp_ordering(a, b))
 }
 
+/// Every installed `cat/pkg-version` matching `atom_str`, sorted by package
+/// then version. Extended atoms (`*/*`, `cat/*`) are accepted; `[use]`
+/// deps are not evaluated. `None` when the atom does not parse.
+/// Portage: vartree.py, vardb.match().
+pub fn installed_matches(root: &Path, atom_str: &str) -> Option<Vec<String>> {
+    let db = portage_vdb::for_root(root);
+    let mut cps: std::collections::BTreeSet<(String, String)> = std::collections::BTreeSet::new();
+    for category in db.categories().unwrap_or_default() {
+        for pf in db.category_entries(&category).unwrap_or_default() {
+            if let Some((pn, _)) = split_pf(&pf) {
+                cps.insert((category.clone(), pn));
+            }
+        }
+    }
+    let mut cpvs: Vec<(String, String, String)> = Vec::new();
+    for (category, package) in &cps {
+        for r in installed_refs(root, category, package) {
+            // match-str-ok: installed (vdb) tuples, not a Candidate
+            let match_str = format!(
+                "{category}/{package}-{}:{}/{}::{}",
+                r.version, r.slot, r.sub_slot, r.repo
+            );
+            cpvs.push((format!("{category}/{package}"), r.version, match_str));
+        }
+    }
+    let refs: Vec<&str> = cpvs.iter().map(|(_, _, m)| m.as_str()).collect();
+    let matched: std::collections::HashSet<&str> = portage_dep::match_from_list(atom_str, &refs)?
+        .into_iter()
+        .collect();
+    let mut out: Vec<(String, String)> = cpvs
+        .iter()
+        .filter(|(_, _, m)| matched.contains(m.as_str()))
+        .map(|(cp, v, _)| (cp.clone(), v.clone()))
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| vercmp_ordering(&a.1, &b.1)));
+    Some(out.into_iter().map(|(cp, v)| format!("{cp}-{v}")).collect())
+}
+
 /// Whether the *slot* of the best USE-ignoring candidate for `atom_str` is itself
 /// installed. Distinct from `atom_cp_installed`: a package installed in some *other*
 /// slot while the needed slot is not still counts as not-installed-in-slot. A

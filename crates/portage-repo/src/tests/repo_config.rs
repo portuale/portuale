@@ -456,3 +456,30 @@ fn bad_sections_warn_once_in_file_order() {
         ]
     );
 }
+
+#[test]
+fn repo_tree_chain_is_masters_then_repo_not_transitive() {
+    // PMS tree-layout: eclass/ and licenses/ have no inheritance; the chain
+    // "masters then the repo" is owner-decided (Portage config.py,
+    // eclass_locations: the direct masters only).
+    let root = masters_test_root("tree-chain");
+    std::fs::create_dir_all(root.join("etc/portage")).unwrap();
+    std::fs::write(
+        root.join("etc/portage/repos.conf"),
+        "[DEFAULT]\nmain-repo = a\n\n[a]\nlocation = a\n\n\
+         [b]\nlocation = b\nmasters = a\n\n[c]\nlocation = c\nmasters = b\n",
+    )
+    .unwrap();
+    make_repo_dirs(&root, &["a", "b", "c"]);
+    let repos = hermetic_find_repos(&root).expect("repos.conf resolves");
+    let of = |n: &str| repos.iter().find(|r| r.name == n).unwrap();
+    let names = |r: &RepoConfig| {
+        repo_tree_chain(r)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(of("a")), ["a"]);
+    assert_eq!(names(of("b")), ["a", "b"]);
+    assert_eq!(names(of("c")), ["b", "c"]);
+}

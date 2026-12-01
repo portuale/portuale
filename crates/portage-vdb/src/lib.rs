@@ -36,6 +36,7 @@ mod loaded;
 mod redb_db;
 mod registry;
 mod scratch;
+mod spelling;
 #[cfg(feature = "vdb-sqlite")]
 mod sqlite;
 #[cfg(all(test, any(feature = "vdb-sqlite", feature = "vdb-redb")))]
@@ -52,6 +53,7 @@ pub use frozen::{FrozenScope, freeze};
 pub use redb_db::{RedbDb, SCHEMA_VERSION as REDB_SCHEMA_VERSION};
 pub use registry::{for_root, register, reset};
 pub use scratch::{absorb_file, materialize_entry, materialize_files};
+pub use spelling::spellings;
 #[cfg(feature = "vdb-sqlite")]
 pub use sqlite::{SCHEMA_VERSION, SqliteDb};
 pub use types::*;
