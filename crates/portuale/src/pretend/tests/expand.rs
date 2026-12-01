@@ -22,6 +22,7 @@ fn p571_repos() -> (TempDir, Vec<portage_repo::RepoConfig>) {
         sync_uri: None,
         volatile: false,
         module_specific_options: Vec::new(),
+        eclass_overrides: Vec::new(),
     };
     let cfg = TempDir::new("portuale-571-expand");
     let _ = std::fs::remove_dir_all(&cfg);

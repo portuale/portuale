@@ -429,6 +429,7 @@ fn repo_pkgs_166(dir: &Path, pkgs: &[(&str, &str, &str, &str, &str, &str)]) -> V
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }]
 }
 

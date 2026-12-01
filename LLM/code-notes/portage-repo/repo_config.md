@@ -81,7 +81,17 @@ repos.conf discovery and per-repository configuration.
 - Since #564 this reads the same merged sections as discovery (`repo_usepkg_atoms_impl`: absolute global file + `PORTAGE_REPOSITORIES`, matching Portage's single loader); unit tests inject both.
 
 ## fn repo_tree_chain
-- Backlog #862 S4. The trees an eclass or a license is looked up in: the repo's direct masters in declaration order, then the repo. Non-transitive on purpose (Portage `repository/config.py:1266-1296`; owner-decided, PMS `tree-layout.tex:250-264` has no inheritance). Used by `portageq available_eclasses / eclass_path / license_path`; since #927 S1 also by the md5 validator via `repo_tree_chain_from_parts`, which is the single chain implementation (`repo_tree_chain` delegates to it).
+- Backlog #862 S4. The trees an eclass or a license is looked up in: the repo's direct masters in declaration order, then the repo. Non-transitive on purpose (Portage `repository/config.py:1266-1296`; owner-decided, PMS `tree-layout.tex:250-264` has no inheritance). Used directly by `portageq license_path` and the md5 validator, and by the eclass commands via `repo_eclass_chain` (which appends `eclass-overrides`); since #927 S1 also by the md5 validator via `repo_tree_chain_from_parts`, which is the single chain implementation (`repo_tree_chain` delegates to it).
+
+## fn repo_eclass_chain
+- Backlog #928 S1. The eclass lookup chain: [`repo_tree_chain`](#fn-repo_tree_chain) plus this repo's `eclass-overrides` locations appended in declaration order, so an override wins over the repo's own copy. Used by `portageq available_eclasses` / `eclass_path` only; licenses (`license_path`) and the md5 validator stay on `repo_tree_chain` (S0 leg 3: Portage's `license_path` and Manifest lookup never consult overrides). Portage `repository/config.py:1265-1300` (`eclass_locations`); the S0 capture is `LLM/evidence/02.928/before.txt`. Portage appends the repo itself only when absent from its masters (self-master edge); duplicates never change a union or a last-wins lookup, so this delegates to the shared `#927` function instead of copying the order. Pinned by `eclass_path_prefers_the_override` + `available_eclasses_includes_override`.
+- Alias order: the queried alias resolves to its repo in `portageq`'s `find_repo` before the chain is selected, so an alias query gets that repo's overrides (same rule as the masters chain). Override names themselves resolve against resolved repo names only, like masters; unknown names drop silently.
+
+## fn parse_eclass_overrides
+- Backlog #928 S1. Splits a `repos.conf` `eclass-overrides` value on whitespace (Portage `RepoConfig`, `.split()`), per repo at load time; absent key means none. Pinned by `eclass_overrides_parsed_per_repo`.
+
+## fn RepoConfig::eclass_overrides
+- Backlog #928 S1. Accessor for the resolved `eclass-overrides` locations (declaration order). The parse-once model: resolution happens in `find_repos_impl_with` against the same `location_by_name` snapshot as `masters`.
 
 ## fn repo_tree_chain_from_parts
 - Backlog #927 S1. The parts-based form of the chain (`masters` slice then the repo location) so callers without a `RepoConfig` (the md5 validator's `masters: &[PathBuf]` + `repo_location: &Path`) share the exact order instead of copying it. Non-transitive by construction: only the given direct masters appear, never their masters. Pinned at both ends by `repo_tree_chain_is_masters_then_repo_not_transitive` (order) and `md5_chain_uses_the_shared_order` (validator shadowing).

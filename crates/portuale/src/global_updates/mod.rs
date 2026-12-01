@@ -872,6 +872,7 @@ mod tests {
             sync_uri: None,
             volatile: false,
             module_specific_options: Vec::new(),
+            eclass_overrides: Vec::new(),
         }]
     }
 

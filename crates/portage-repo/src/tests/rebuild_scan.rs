@@ -335,6 +335,7 @@ fn slot_operator_rebuild_scan_schedules_consumers_of_a_slot_moving_provider() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     // `massb-2.0` merged into the fresh slot 2; the consumer is walked
     // (AlreadyInstalled) but `reachable` is empty -- the empty-world
@@ -467,6 +468,7 @@ fn slot_operator_rebuild_scan_schedules_consumers_of_a_slot_moving_provider() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     // The vdb half lives on `base` (installed `massb-1` + `massc-1`);
     // only the tree is downgrade-only here.
@@ -567,6 +569,7 @@ fn slot_operator_rebuild_scan_pin_gate_cuts_probe() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let fresh = GraphEntry {
         slot: Some("2".into()),
@@ -684,6 +687,7 @@ fn slot_operator_update_probe_refusal_vetoes_both_arms() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let fresh = GraphEntry {
         slot: Some("2".into()),
@@ -827,6 +831,7 @@ fn slot_operator_new_slot_arm_probes_bound_slot_mismatched_entries() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     // `massm-3.0` upgrades the slot-1 instance; the consumer is bound
     // to slot 0 -- a bound-slot mismatch on an `Upgrade` entry, with
@@ -934,6 +939,7 @@ fn slot_operator_new_slot_arm_needs_a_replacement_atom_that_accepts_the_new_slot
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let upgrade = GraphEntry {
         outcome: PretendOutcome::Upgrade {
@@ -1267,6 +1273,7 @@ fn slot_operator_rebuild_scan_newslot_arm_fires_without_a_scheduled_provider() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     // No provider entry at all (Portage's pass 0 schedules none either):
     // the consumer sits in the graph as walked/AlreadyInstalled.
@@ -1750,6 +1757,7 @@ fn slot_operator_rebuild_scan_pairs_a_consumer_upgrading_in_the_same_run() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let provider = GraphEntry {
         outcome: PretendOutcome::Upgrade {
@@ -1867,6 +1875,7 @@ pub(super) fn stale_pin_base(
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     (base, repos)
 }
@@ -2308,6 +2317,7 @@ fn stale_pin_two_base() -> (TempDir, Vec<RepoConfig>) {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     (base, repos)
 }

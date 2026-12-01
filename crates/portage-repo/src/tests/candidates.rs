@@ -65,6 +65,7 @@ fn list_candidates_keeps_unsupported_eapi_ebuilds_as_masked() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let candidates = list_candidates(&repos, "app-misc", "eapi99pkg").expect("list");
     let c = candidates
@@ -106,6 +107,7 @@ fn unreadable_ebuilds_lists_only_what_list_candidates_loses() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     assert_eq!(
         unreadable_ebuilds(&repos, "app-misc", "pkg"),

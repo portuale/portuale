@@ -42,6 +42,7 @@ fn live_metadata_for_installed_prefers_the_recorded_repo() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     };
     let repos = vec![repo_config("lowrepo", -1000), repo_config("highrepo", 10)];
 

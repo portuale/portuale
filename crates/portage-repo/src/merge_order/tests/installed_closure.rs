@@ -237,6 +237,7 @@ fn libc_inj_repo(tag: &str) -> (TempDir, Vec<RepoConfig>) {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     (base, repos)
 }

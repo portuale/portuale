@@ -140,6 +140,7 @@ fn minimize_children_collapses_like_portage() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let key = ("dev-libs".to_string(), "minlib".to_string());
     let installed = PretendOutcome::AlreadyInstalled {
@@ -278,6 +279,7 @@ fn minimize_children_matches_use_deps_against_candidate_use() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let key = ("dev-libs".to_string(), "minlib2".to_string());
     let up = |to: &str| PretendOutcome::Upgrade {

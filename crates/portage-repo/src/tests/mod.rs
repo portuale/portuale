@@ -1481,6 +1481,7 @@ fn abi_probe_harness(with_consumer: bool) -> (TempDir, Vec<RepoConfig>) {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     (base, repos)
 }
@@ -2017,6 +2018,7 @@ fn blocker_161_repo_config(repo: PathBuf) -> RepoConfig {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }
 }
 
@@ -2886,6 +2888,7 @@ mod tests_164 {
             sync_uri: None,
             volatile: false,
             module_specific_options: vec![],
+            eclass_overrides: Vec::new(),
         }]
     }
 

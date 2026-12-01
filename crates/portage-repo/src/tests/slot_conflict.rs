@@ -422,6 +422,7 @@ fn merge_same_slot_conflicts_refiles_a_built_puller_under_the_installed_sub_slot
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let inst = |version: &str, sub: &str, installed: bool| SlotConflictInstance {
         version: version.to_string(),
@@ -549,6 +550,7 @@ fn slot_conflict_abi_step_files_the_installed_provider_and_consumer() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let config = test_config();
     let opts = CtxOpts161 {

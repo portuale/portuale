@@ -234,6 +234,76 @@ fn eclass_path_prefers_the_repo_over_its_master() {
     );
 }
 
+/// Like `tree_scratch`, but `child` carries `eclass-overrides = repo`
+/// (plus the `childalias` alias): `repo` is not in `child`'s master chain,
+/// so its eclasses are reachable only through the override.
+fn override_scratch() -> portage_util::TempDir {
+    scratch(&[
+        (
+            "etc/portage/repos.conf",
+            "[DEFAULT]\nmain-repo = repo\n\n[repo]\nlocation = repo\n\n\
+             [overlay]\nlocation = overlay\npriority = 10\n\n\
+             [child]\nlocation = child\npriority = 20\nmasters = overlay\n\
+             eclass-overrides = repo\naliases = childalias\n",
+        ),
+        ("repo/profiles/repo_name", "repo\n"),
+        ("overlay/profiles/repo_name", "overlay\n"),
+        ("child/profiles/repo_name", "child\n"),
+        ("repo/eclass/base.eclass", "# base\n"),
+        ("repo/eclass/shared.eclass", "# repo copy\n"),
+        ("overlay/eclass/ovl.eclass", "# ovl\n"),
+        ("overlay/eclass/shared.eclass", "# overlay copy\n"),
+        ("repo/licenses/lic-a", "a\n"),
+        ("overlay/licenses/lic-a", "a2\n"),
+    ])
+}
+
+/// `eclass_path` honours `eclass-overrides`: with the override on `child`,
+/// `shared` resolves to the override's copy, not the master's. An alias
+/// resolves to the repo before its overrides apply; licenses never
+/// consult overrides, so the master's own copy still wins there.
+/// Grounding: the S0 capture of Portage 3.0.83
+/// (`LLM/evidence/02.928/before.txt`, legs 2-3).
+#[test]
+fn eclass_path_prefers_the_override() {
+    let s = override_scratch();
+    let e = tree_env(&s);
+    let env: Vec<(&str, &str)> = e.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let root = s.to_str().unwrap().to_string();
+    let ask = |args: &[&str]| {
+        let mut full = vec![args[0], root.as_str()];
+        full.extend(&args[1..]);
+        run(&full, &env)
+    };
+    let (rc, out, _) = ask(&["eclass_path", "child", "shared"]);
+    assert_eq!(rc, 0);
+    assert_eq!(out, format!("{root}/repo/eclass/shared.eclass\n"));
+    let (rc, out, _) = ask(&["eclass_path", "childalias", "shared"]);
+    assert_eq!(rc, 0);
+    assert_eq!(out, format!("{root}/repo/eclass/shared.eclass\n"));
+    let (rc, out, _) = ask(&["license_path", "child", "lic-a"]);
+    assert_eq!(rc, 0);
+    assert_eq!(out, format!("{root}/overlay/licenses/lic-a\n"));
+}
+
+/// `available_eclasses` is the union over the override chain: `base` lives
+/// only in `repo`, outside `child`'s master chain, so it appears only
+/// through the override. Grounding: S0 legs 1-2 (the set itself is
+/// order-free).
+#[test]
+fn available_eclasses_includes_override() {
+    let s = override_scratch();
+    let e = tree_env(&s);
+    let env: Vec<(&str, &str)> = e.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let root = s.to_str().unwrap().to_string();
+    let mut full = vec!["available_eclasses", root.as_str(), "child"];
+    let (rc, out, _) = run(&full, &env);
+    assert_eq!((rc, out.as_str()), (0, "base ovl shared\n"));
+    full[2] = "childalias";
+    let (rc, out, _) = run(&full, &env);
+    assert_eq!((rc, out.as_str()), (0, "base ovl shared\n"));
+}
+
 #[test]
 fn eclass_path_missing_prints_empty_line_rc_1_and_keeps_going() {
     let ((rc, out, _), root) = ask_tree(&["eclass_path", "overlay", "nope", "base"]);

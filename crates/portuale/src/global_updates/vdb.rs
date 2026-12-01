@@ -467,6 +467,7 @@ mod tests {
             sync_uri: None,
             volatile: false,
             module_specific_options: Vec::new(),
+            eclass_overrides: Vec::new(),
         }];
         let map = repo_update_map(&repos);
         let report = apply_vdb_moves(VdbMovesArgs {
@@ -545,6 +546,7 @@ mod tests {
             sync_uri: None,
             volatile: false,
             module_specific_options: Vec::new(),
+            eclass_overrides: Vec::new(),
         }];
         let map = repo_update_map(&repos);
         apply_vdb_moves(VdbMovesArgs {
@@ -651,6 +653,7 @@ mod tests {
             sync_uri: None,
             volatile: false,
             module_specific_options: Vec::new(),
+            eclass_overrides: Vec::new(),
         }];
         let map = vec![(
             "gutest".to_string(),

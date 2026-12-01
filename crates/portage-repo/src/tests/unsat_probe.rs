@@ -58,6 +58,7 @@ fn slot_operator_unsatisfied_probe_seeds_a_replacement_parent() {
             sync_uri: None,
             volatile: false,
             module_specific_options: vec![],
+            eclass_overrides: Vec::new(),
         }];
         (base, repos)
     }
