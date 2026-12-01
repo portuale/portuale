@@ -11,10 +11,9 @@
 // for how a mirror root becomes a file URL.
 //
 // Manifest2 `DIST` lines (`lib/portage/manifest.py`), verified via the
-// standard BLAKE2b-512 and SHA-512 algorithms. Known v1 scope cuts (see
+// ten hash algorithms Portage accepts. Known v1 scope cuts (see
 // notes): deterministic (unshuffled) `mirror://` candidates, no
-// `custommirrors["local"]` fast path, only `BLAKE2B`/`SHA512` verified,
-// `DIST` lines only.
+// `custommirrors["local"]` fast path, `DIST` lines only.
 
 pub mod layout;
 pub mod manifest_write;
@@ -27,8 +26,9 @@ use std::path::Path;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DistfileDigests {
     pub size: u64,
-    /// Hash algorithm name (`"BLAKE2B"`/`"SHA512"`, Portage Manifest2
-    /// casing) -> lowercase hex digest, as the `Manifest` records it.
+    /// Hash algorithm name (one of [`MANIFEST_HASH_NAMES`], Portage
+    /// Manifest2 casing) -> lowercase hex digest, as the `Manifest`
+    /// records it.
     pub hashes: HashMap<String, String>,
 }
 
@@ -831,16 +831,117 @@ pub fn download_via_wget_quiet_with(
     })
 }
 
+/// Every hash name Portage accepts in a `Manifest`
+/// (`LLM/evidence/02.941`): the ten `hashfunc_map` keys of
+/// `lib/portage/checksum.py` (plus the `size` pseudo-entry, kept in
+/// [`DistfileDigests::size`], never requested by name).
+pub const MANIFEST_HASH_NAMES: [&str; 10] = [
+    "BLAKE2B",
+    "BLAKE2S",
+    "MD5",
+    "RMD160",
+    "SHA1",
+    "SHA256",
+    "SHA3_256",
+    "SHA3_512",
+    "SHA512",
+    "WHIRLPOOL",
+];
+
+/// The canonical (uppercase) table entry for `name`, or `None` when
+/// Portage would not compute it. Input is uppercased first, so a
+/// lowercase entry still matches.
+pub fn canonical_manifest_hash(name: &str) -> Option<&'static str> {
+    let upper = name.to_ascii_uppercase();
+    MANIFEST_HASH_NAMES
+        .iter()
+        .find(|known| **known == upper)
+        .copied()
+}
+
+/// One streaming hasher per [`MANIFEST_HASH_NAMES`] entry, so one pass
+/// over the bytes feeds every requested hash at once.
+pub(crate) enum ManifestHasher {
+    Blake2b(blake2::Blake2b512),
+    Blake2s(blake2::Blake2s256),
+    Md5(md5::Md5),
+    Rmd160(ripemd::Ripemd160),
+    Sha1(sha1::Sha1),
+    Sha256(sha2::Sha256),
+    Sha3_256(sha3::Sha3_256),
+    Sha3_512(sha3::Sha3_512),
+    Sha512(sha2::Sha512),
+    Whirlpool(whirlpool::Whirlpool),
+}
+
+impl ManifestHasher {
+    /// The hasher for a canonical name (`None` outside the table).
+    pub(crate) fn new(canonical: &str) -> Option<Self> {
+        // `blake2`/`sha2`/`md5`/`ripemd`/`sha3`/`whirlpool` re-export the
+        // same `digest::Digest` trait -- one import covers every
+        // constructor below.
+        use blake2::Digest as _;
+        Some(match canonical {
+            "BLAKE2B" => Self::Blake2b(blake2::Blake2b512::new()),
+            "BLAKE2S" => Self::Blake2s(blake2::Blake2s256::new()),
+            "MD5" => Self::Md5(md5::Md5::new()),
+            "RMD160" => Self::Rmd160(ripemd::Ripemd160::new()),
+            "SHA1" => Self::Sha1(sha1::Sha1::new()),
+            "SHA256" => Self::Sha256(sha2::Sha256::new()),
+            "SHA3_256" => Self::Sha3_256(sha3::Sha3_256::new()),
+            "SHA3_512" => Self::Sha3_512(sha3::Sha3_512::new()),
+            "SHA512" => Self::Sha512(sha2::Sha512::new()),
+            "WHIRLPOOL" => Self::Whirlpool(whirlpool::Whirlpool::new()),
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn update(&mut self, bytes: &[u8]) {
+        use blake2::Digest as _;
+        match self {
+            Self::Blake2b(h) => h.update(bytes),
+            Self::Blake2s(h) => h.update(bytes),
+            Self::Md5(h) => h.update(bytes),
+            Self::Rmd160(h) => h.update(bytes),
+            Self::Sha1(h) => h.update(bytes),
+            Self::Sha256(h) => h.update(bytes),
+            Self::Sha3_256(h) => h.update(bytes),
+            Self::Sha3_512(h) => h.update(bytes),
+            Self::Sha512(h) => h.update(bytes),
+            Self::Whirlpool(h) => h.update(bytes),
+        }
+    }
+
+    pub(crate) fn finalize(self) -> String {
+        use blake2::Digest as _;
+        match self {
+            Self::Blake2b(h) => to_hex(&h.finalize()),
+            Self::Blake2s(h) => to_hex(&h.finalize()),
+            Self::Md5(h) => to_hex(&h.finalize()),
+            Self::Rmd160(h) => to_hex(&h.finalize()),
+            Self::Sha1(h) => to_hex(&h.finalize()),
+            Self::Sha256(h) => to_hex(&h.finalize()),
+            Self::Sha3_256(h) => to_hex(&h.finalize()),
+            Self::Sha3_512(h) => to_hex(&h.finalize()),
+            Self::Sha512(h) => to_hex(&h.finalize()),
+            Self::Whirlpool(h) => to_hex(&h.finalize()),
+        }
+    }
+}
+
+/// Hex digest of `bytes` under a canonical table name.
+pub(crate) fn digest_hex(canonical: &str, bytes: &[u8]) -> Option<String> {
+    let mut hasher = ManifestHasher::new(canonical)?;
+    hasher.update(bytes);
+    Some(hasher.finalize())
+}
+
 /// Portage digest verification: file size first (Portage `_check_distfile`'s
-/// cheap pre-check before hashing) plus every `BLAKE2B`/`SHA512` entry
-/// `digests` carries (see notes for why only those two). Any other hash
+/// cheap pre-check before hashing) plus every entry `digests` carries
+/// that names a [`MANIFEST_HASH_NAMES`] hash (see notes). Any other hash
 /// name is silently skipped. An empty `digests.hashes` still passes once
 /// the size matches (Portage's "size alone is still something" tolerance).
 pub fn verify_digests(path: &Path, digests: &DistfileDigests) -> Result<(), Error> {
-    // `blake2`/`sha2` re-export the same `digest::Digest` trait under
-    // their own names -- one import covers both hashers below.
-    use blake2::Digest as _;
-
     let bytes = std::fs::read(path).map_err(|e| Error::Io {
         path: path.display().to_string(),
         source: e,
@@ -853,10 +954,11 @@ pub fn verify_digests(path: &Path, digests: &DistfileDigests) -> Result<(), Erro
         });
     }
     for (algo, expected) in &digests.hashes {
-        let actual = match algo.as_str() {
-            "BLAKE2B" => to_hex(&blake2::Blake2b512::digest(&bytes)),
-            "SHA512" => to_hex(&sha2::Sha512::digest(&bytes)),
-            _ => continue,
+        let Some(canonical) = canonical_manifest_hash(algo) else {
+            continue;
+        };
+        let Some(actual) = digest_hex(canonical, &bytes) else {
+            continue;
         };
         if !actual.eq_ignore_ascii_case(expected) {
             return Err(Error::HashMismatch {
@@ -871,7 +973,7 @@ pub fn verify_digests(path: &Path, digests: &DistfileDigests) -> Result<(), Erro
 }
 
 /// The streaming sibling of [`verify_digests`]: the same size-first check
-/// and the same BLAKE2B/SHA512 set, but the bytes come from a reader --
+/// and the same ten-hash set, but the bytes come from a reader --
 /// the gpkg outer-container member stream, so a large member is neither
 /// buffered nor copied to scratch. `name` labels the member in errors.
 pub fn verify_digests_reader<R: std::io::Read>(
@@ -879,12 +981,16 @@ pub fn verify_digests_reader<R: std::io::Read>(
     mut reader: R,
     digests: &DistfileDigests,
 ) -> Result<(), Error> {
-    // `blake2`/`sha2` re-export the same `digest::Digest` trait; see
-    // `verify_digests`.
-    use blake2::Digest as _;
-
-    let mut blake2b = blake2::Blake2b512::new();
-    let mut sha512 = sha2::Sha512::new();
+    let mut wanted: Vec<(String, String, ManifestHasher)> = Vec::new();
+    for (algo, expected) in &digests.hashes {
+        let Some(canonical) = canonical_manifest_hash(algo) else {
+            continue;
+        };
+        let Some(hasher) = ManifestHasher::new(canonical) else {
+            continue;
+        };
+        wanted.push((algo.clone(), expected.clone(), hasher));
+    }
     let mut buffer = [0u8; 64 * 1024];
     let mut size: u64 = 0;
     loop {
@@ -896,8 +1002,9 @@ pub fn verify_digests_reader<R: std::io::Read>(
             break;
         }
         size += n as u64;
-        blake2b.update(&buffer[..n]);
-        sha512.update(&buffer[..n]);
+        for (_, _, hasher) in &mut wanted {
+            hasher.update(&buffer[..n]);
+        }
     }
     if size != digests.size {
         return Err(Error::SizeMismatch {
@@ -906,19 +1013,13 @@ pub fn verify_digests_reader<R: std::io::Read>(
             got: size as usize,
         });
     }
-    let blake2b_hex = to_hex(&blake2b.finalize());
-    let sha512_hex = to_hex(&sha512.finalize());
-    for (algo, expected) in &digests.hashes {
-        let actual = match algo.as_str() {
-            "BLAKE2B" => blake2b_hex.clone(),
-            "SHA512" => sha512_hex.clone(),
-            _ => continue,
-        };
-        if !actual.eq_ignore_ascii_case(expected) {
+    for (algo, expected, hasher) in wanted {
+        let actual = hasher.finalize();
+        if !actual.eq_ignore_ascii_case(&expected) {
             return Err(Error::HashMismatch {
                 path: name.to_string(),
-                algo: algo.to_string(),
-                expected: expected.to_string(),
+                algo,
+                expected,
                 actual,
             });
         }
@@ -1566,9 +1667,89 @@ mod tests {
         let path = dir.join("hello.txt");
         fs::write(&path, b"hello world").unwrap();
         let mut hashes = HashMap::new();
-        hashes.insert("MD5".to_string(), "not-even-hex".to_string());
+        hashes.insert("FOO256".to_string(), "not-even-hex".to_string());
         let digests = DistfileDigests { size: 11, hashes };
         assert!(verify_digests(&path, &digests).is_ok());
+    }
+
+    /// Every [`MANIFEST_HASH_NAMES`] entry verifies on both the file and
+    /// the streaming paths, and a wrong newly-supported hash fails naming
+    /// it. Literals are the `printf 'hello'` outputs of `md5sum`/`sha1sum`/
+    /// `sha256sum`/`sha512sum`/`b2sum`, `python3 -c hashlib` (BLAKE2S,
+    /// RMD160, SHA3_256, SHA3_512 -- matching `portage.checksum`), and
+    /// Portage's own `perform_checksum` (WHIRLPOOL, which host `hashlib`
+    /// lacks; `LLM/evidence/02.941`).
+    #[test]
+    fn verify_digests_checks_every_manifest_hash_name() {
+        let all: &[(&str, &str)] = &[
+            (
+                "BLAKE2B",
+                "e4cfa39a3d37be31c59609e807970799caa68a19bfaa15135f165085e01d41a65ba1e1b146aeb6bd0092b49eac214c103ccfa3a365954bbbe52f74a2b3620c94",
+            ),
+            (
+                "BLAKE2S",
+                "19213bacc58dee6dbde3ceb9a47cbb330b3d86f8cca8997eb00be456f140ca25",
+            ),
+            ("MD5", "5d41402abc4b2a76b9719d911017c592"),
+            ("RMD160", "108f07b8382412612c048d07d13f814118445acd"),
+            ("SHA1", "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"),
+            (
+                "SHA256",
+                "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+            ),
+            (
+                "SHA3_256",
+                "3338be694f50c5f338814986cdf0686453a888b84f424d792af4b9202398f392",
+            ),
+            (
+                "SHA3_512",
+                "75d527c368f2efe848ecf6b073a36767800805e9eef2b1857d5f984f036eb6df891d75f72d9b154518c1cd58835286d1da9a38deba3de98b5a53e5ed78a84976",
+            ),
+            (
+                "SHA512",
+                "9b71d224bd62f3785d96d46ad3ea3d73319bfbc2890caadae2dff72519673ca72323c3d99ba5c11d7c7acc6e14b8c5da0c4663475c2e5c3adef46f73bcdec043",
+            ),
+            (
+                "WHIRLPOOL",
+                "0a25f55d7308eca6b9567a7ed3bd1b46327f0f1ffdc804dd8bb5af40e88d78b88df0d002a89e2fdbd5876c523f1b67bc44e9f87047598e7548298ea1c81cfd73",
+            ),
+        ];
+        assert_eq!(all.len(), MANIFEST_HASH_NAMES.len());
+        let dir = tempdir();
+        let path = dir.join("hello.txt");
+        fs::write(&path, b"hello").unwrap();
+        let hashes: HashMap<String, String> = all
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let digests = DistfileDigests { size: 5, hashes };
+        assert!(verify_digests(&path, &digests).is_ok());
+        assert!(verify_digests_reader("member", &b"hello"[..], &digests).is_ok());
+        // Lowercase names still verify (canonicalized, not refused).
+        let lower = DistfileDigests {
+            size: 5,
+            hashes: HashMap::from([("sha256".to_string(), all[5].1.to_string())]),
+        };
+        assert!(verify_digests(&path, &lower).is_ok());
+        assert!(verify_digests_reader("member", &b"hello"[..], &lower).is_ok());
+        // A wrong newly-supported hash fails, naming it.
+        for (algo, hex_len) in [("RMD160", 40), ("SHA256", 64), ("WHIRLPOOL", 128)] {
+            let wrong = DistfileDigests {
+                size: 5,
+                hashes: HashMap::from([(algo.to_string(), "0".repeat(hex_len))]),
+            };
+            let err = verify_digests(&path, &wrong).unwrap_err();
+            assert!(
+                err.to_string().contains(&format!("{algo} mismatch")),
+                "{err}"
+            );
+            let err = verify_digests_reader("member", &b"hello"[..], &wrong).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains(&format!("member: {algo} mismatch")),
+                "{err}"
+            );
+        }
     }
 
     #[test]

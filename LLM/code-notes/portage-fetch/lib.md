@@ -12,7 +12,10 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 - `mirror://` scope cuts: resolution consults the ebuild's own repo's `profiles/thirdpartymirrors` (via `ebuild_phases::repo_root_for` at the call site in `portuale/src/fetch.rs`) and admin-configured `custommirrors` (`${PORTAGE_CONFIGROOT}/etc/portage/mirrors`, plain-file form only; Portage's `grabdict(..., recursive=1)` directory form `/etc/portage/mirrors/` as drop-in files isn't reproduced, the same narrowing `profiles/thirdpartymirrors` itself already has). Portage's `custommirrors["local"]` filesystem-path/local-network fast-path lookup (`fetch.py:1017-1029`, the `fsmirrors`/`local_mirrors` split) isn't reproduced either; a `mirror://local/...` token still resolves normally through `resolve_mirror_candidates` (Portage's own `if mirrorname in custommirrors:` check doesn't treat `"local"` specially), and the fetch loop (`portuale/src/fetch.rs`) handles the local meaning. Portage `random.shuffle`s the `thirdpartymirrors` half of the candidate list (load-balancing); not replicated: portuale's "pinned, reproducible" test philosophy rules out non-determinism, and shuffling only affects which mirror is tried first, not correctness (every candidate is digest-verified after fetching regardless).
 - Mirror roots become file URLs through the mirror's own `layout.conf` (Portage's `async_mirror_url`): `layout` (the `flat`/`filename-hash`/`content-hash` path math) and `mirror_cache` (`.mirror-cache.json`, URL quoting) here, the download and caching in `portuale/src/fetch.rs::mirror_url`. Flat is NOT a safe default: `distfiles.gentoo.org` publishes only `0=filename-hash BLAKE2B 8` and 404s the flat path (checked 2026-09-14).
 - Fetch ordering is `assemble_candidates`' shape (`portuale/src/fetch.rs`, Portage `fetch.py:1099-1192`): one list per distfile however many SRC_URI entries name it -- local mirrors, public `GENTOO_MIRRORS`, inline `mirror://` expansions, then the literals last-listed first plus the third-party expansions (appended, or prepended under `RESTRICT=primaryuri`), each location attempted once (Portage's `tried_locations`); pinned against Portage's `fetch(..., listonly=1)` output. Still cut: Portage shuffles the `thirdpartymirrors` half (load-balancing; portuale stays deterministic).
-- Only `BLAKE2B`/`SHA512` verified (Portage's `MANIFEST2_HASH_DEFAULTS` exactly); any other hash name in a Manifest entry is silently ignored. Same "standard hash, not reimplemented from scratch" reasoning `ebuild_merge.rs`'s MD5 CONTENTS digest established for `obj` entries.
+- All ten [`MANIFEST_HASH_NAMES`](#const-manifest_hash_names) hashes
+  verify; any other hash name in a Manifest entry is silently ignored.
+  Same "standard hash, not reimplemented from scratch" reasoning
+  `ebuild_merge.rs`'s MD5 CONTENTS digest established for `obj` entries.
 - No AUX/MISC/EBUILD Manifest line support: portuale never needs to verify anything else a Manifest records.
 - A missing `Manifest` (or missing `thirdpartymirrors`) file is an empty map, not an error: the same "nothing recorded yet" tolerance `portage_repo::list_candidates` gives a missing repo directory.
 
@@ -53,6 +56,17 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 ## struct PlannedFetch
 - Portage `fetch.py:1652-1716` through `:1830`: select `FETCHCOMMAND` (or its protocol variant) and `RESUMECOMMAND` (both are selected and checked, regardless of which one this attempt runs), warn about a command without `${FILE}`, substitute `${URI}`/`${FILE}`/`${DIGESTS}`/`${DISTDIR}`/`${PORTAGE_SSH_OPTS}`, and spawn the subprocess (never an in-process HTTP client).
 - A failed fresh fetch removes whatever partial file it left behind; a failed resume keeps it for the next candidate -- the split `portuale::fetch::fetch_src_uri`'s candidate loop relies on.
+
+## const MANIFEST_HASH_NAMES
+- The exact 10-name table S0 recorded for Portage 3.0.83
+  (`LLM/evidence/02.941`, #941 S1): `hashfunc_map`/`get_valid_checksum_keys`
+  (`checksum.py:158-181`) -- MD5 SHA1 SHA256 SHA512 always, plus RMD160
+  WHIRLPOOL BLAKE2B BLAKE2S SHA3_256 SHA3_512 when hashlib provides them.
+  One table shared by hash (`manifest_write::hash_file`), verify
+  (`verify_digests`) and the streaming reader (`verify_digests_reader`).
+- `canonical_manifest_hash` uppercases first, so lowercase input matches
+  and output keys stay uppercase-canonical; `ManifestHasher` holds one
+  streaming hasher per name so a single pass feeds every requested hash.
 
 ## fn verify_digests_reader
 - The bytes come from a reader -- the gpkg outer-container member stream (`#58` S5), so a large member is neither buffered in memory nor copied to a scratch file. `name` labels the member in the error messages (the `path` field the file variant fills with the on-disk path).

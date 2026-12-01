@@ -35,20 +35,29 @@ impl EntryType {
     }
 }
 
-/// Hashes `path` with each name in `hashes` (`BLAKE2B`, `SHA512`); any
-/// other name is an error naming it.
+/// Hashes `path` with each name in `hashes` (any of
+/// [`crate::MANIFEST_HASH_NAMES`], case-insensitive); any other name
+/// warns on stderr and is dropped, never refused.
+// Portage: manifest.py:147-170, repository/config.py:1631-1650
 pub fn hash_file(path: &Path, hashes: &[String]) -> Result<DistfileDigests, String> {
-    use blake2::Digest as _;
+    let mut wanted: Vec<(String, crate::ManifestHasher)> = Vec::new();
     for name in hashes {
-        if !matches!(name.as_str(), "BLAKE2B" | "SHA512") {
-            return Err(format!(
-                "unsupported Manifest hash {name:?}: portuale computes only BLAKE2B and SHA512"
-            ));
+        match crate::canonical_manifest_hash(name) {
+            Some(canonical) => {
+                if wanted.iter().any(|(have, _)| have == canonical) {
+                    continue;
+                }
+                // Only table names reach here, so the hasher always exists.
+                if let Some(hasher) = crate::ManifestHasher::new(canonical) {
+                    wanted.push((canonical.to_string(), hasher));
+                }
+            }
+            // Portage intersects the request with its valid keys instead
+            // of refusing it, so `digest` stays rc 0 on unknown names.
+            None => eprintln!("!!! warning: unsupported Manifest hash {name:?}; skipping it"),
         }
     }
     let mut file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut blake2b = blake2::Blake2b512::new();
-    let mut sha512 = sha2::Sha512::new();
     let mut size = 0u64;
     let mut buffer = [0u8; 64 * 1024];
     loop {
@@ -59,17 +68,13 @@ pub fn hash_file(path: &Path, hashes: &[String]) -> Result<DistfileDigests, Stri
             break;
         }
         size += n as u64;
-        blake2b.update(&buffer[..n]);
-        sha512.update(&buffer[..n]);
+        for (_, hasher) in &mut wanted {
+            hasher.update(&buffer[..n]);
+        }
     }
-    let (blake2b, sha512) = (blake2b.finalize(), sha512.finalize());
     let mut out = std::collections::HashMap::new();
-    for name in hashes {
-        let hex = match name.as_str() {
-            "BLAKE2B" => crate::to_hex(&blake2b),
-            _ => crate::to_hex(&sha512),
-        };
-        out.insert(name.clone(), hex);
+    for (canonical, hasher) in wanted {
+        out.insert(canonical, hasher.finalize());
     }
     Ok(DistfileDigests { size, hashes: out })
 }
@@ -206,31 +211,86 @@ mod tests {
         assert_eq!(ManifestEntries::default().render(), "");
     }
 
-    /// `printf 'hello' | b2sum` / `sha512sum`.
+    /// `printf 'hello' | b2sum` / `sha512sum` (the old two), plus
+    /// `md5sum`/`sha1sum`/`sha256sum`, `python3 -c hashlib`
+    /// (BLAKE2S, RMD160, SHA3_256, SHA3_512 -- identical to Portage's
+    /// `perform_checksum`), and Portage's own `perform_checksum`
+    /// (WHIRLPOOL, which host `hashlib` lacks; `LLM/evidence/02.941`).
     #[test]
     fn hash_file_matches_known_digests() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("f");
         std::fs::write(&file, "hello").unwrap();
-        let got = hash_file(&file, &["BLAKE2B".into(), "SHA512".into()]).unwrap();
+        let got = hash_file(
+            &file,
+            &crate::MANIFEST_HASH_NAMES
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
         assert_eq!(got.size, 5);
-        assert_eq!(
-            got.hashes["BLAKE2B"],
-            "e4cfa39a3d37be31c59609e807970799caa68a19bfaa15135f165085e01d41a65ba1e1b146aeb6bd0092b49eac214c103ccfa3a365954bbbe52f74a2b3620c94"
-        );
-        assert_eq!(
-            got.hashes["SHA512"],
-            "9b71d224bd62f3785d96d46ad3ea3d73319bfbc2890caadae2dff72519673ca72323c3d99ba5c11d7c7acc6e14b8c5da0c4663475c2e5c3adef46f73bcdec043"
-        );
+        let case: &[(&str, &str)] = &[
+            (
+                "BLAKE2B",
+                "e4cfa39a3d37be31c59609e807970799caa68a19bfaa15135f165085e01d41a65ba1e1b146aeb6bd0092b49eac214c103ccfa3a365954bbbe52f74a2b3620c94",
+            ),
+            (
+                "BLAKE2S",
+                "19213bacc58dee6dbde3ceb9a47cbb330b3d86f8cca8997eb00be456f140ca25",
+            ),
+            ("MD5", "5d41402abc4b2a76b9719d911017c592"),
+            ("RMD160", "108f07b8382412612c048d07d13f814118445acd"),
+            ("SHA1", "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"),
+            (
+                "SHA256",
+                "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+            ),
+            (
+                "SHA3_256",
+                "3338be694f50c5f338814986cdf0686453a888b84f424d792af4b9202398f392",
+            ),
+            (
+                "SHA3_512",
+                "75d527c368f2efe848ecf6b073a36767800805e9eef2b1857d5f984f036eb6df891d75f72d9b154518c1cd58835286d1da9a38deba3de98b5a53e5ed78a84976",
+            ),
+            (
+                "SHA512",
+                "9b71d224bd62f3785d96d46ad3ea3d73319bfbc2890caadae2dff72519673ca72323c3d99ba5c11d7c7acc6e14b8c5da0c4663475c2e5c3adef46f73bcdec043",
+            ),
+            (
+                "WHIRLPOOL",
+                "0a25f55d7308eca6b9567a7ed3bd1b46327f0f1ffdc804dd8bb5af40e88d78b88df0d002a89e2fdbd5876c523f1b67bc44e9f87047598e7548298ea1c81cfd73",
+            ),
+        ];
+        assert_eq!(got.hashes.len(), crate::MANIFEST_HASH_NAMES.len());
+        for (name, hex) in case {
+            assert_eq!(&got.hashes[*name], hex, "{name}");
+        }
     }
 
+    /// Portage drops a `manifest-hashes` name outside its valid keys with
+    /// a warning, never a refusal (`LLM/evidence/02.941`: the `FOO256`
+    /// run wrote the remaining hashes, rc 0).
     #[test]
-    fn unsupported_hash_name_is_an_error_naming_it() {
+    fn unsupported_hash_name_is_warned_and_dropped_never_refused() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("f");
-        std::fs::write(&file, "x").unwrap();
-        let err = hash_file(&file, &["WHIRLPOOL".into()]).unwrap_err();
-        assert!(err.contains("WHIRLPOOL"), "{err}");
+        std::fs::write(&file, "hello").unwrap();
+        let got = hash_file(&file, &["BLAKE2B".into(), "FOO256".into()]).unwrap();
+        assert_eq!(got.size, 5);
+        assert!(got.hashes.contains_key("BLAKE2B"));
+        assert!(!got.hashes.contains_key("FOO256"));
+        // Only unknown names: size with no hashes, still `Ok`.
+        let got = hash_file(&file, &["FOO256".into()]).unwrap();
+        assert_eq!(got.size, 5);
+        assert!(got.hashes.is_empty());
+        // Lowercase input is canonicalized to the uppercase key.
+        let got = hash_file(&file, &["sha256".into()]).unwrap();
+        assert_eq!(
+            got.hashes["SHA256"],
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        );
     }
 
     #[test]
