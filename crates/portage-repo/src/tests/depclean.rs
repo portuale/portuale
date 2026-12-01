@@ -41,6 +41,9 @@ fn depclean_cleanlist_keeps_the_required_closure_and_lists_the_rest() {
 
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &[("dev-libs/dcworld".to_string(), "@selected".to_string())],
         system_atoms: &["dev-libs/systempkg".to_string()],
         profile_atoms: &[],
@@ -63,6 +66,9 @@ fn depclean_cleanlist_keeps_the_required_closure_and_lists_the_rest() {
     // `args` mode narrows to the named package; its private dep stays protected.
     let narrowed = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &[("dev-libs/dcworld".to_string(), "@selected".to_string())],
         system_atoms: &["dev-libs/systempkg".to_string()],
         profile_atoms: &[],
@@ -82,6 +88,9 @@ fn depclean_cleanlist_keeps_the_required_closure_and_lists_the_rest() {
     // Still needed by dcdep: nothing listed.
     let needed = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &[("dev-libs/dcworld".to_string(), "@selected".to_string())],
         system_atoms: &["dev-libs/systempkg".to_string()],
         profile_atoms: &[],
@@ -101,6 +110,9 @@ fn depclean_cleanlist_keeps_the_required_closure_and_lists_the_rest() {
     };
     let lib_kept = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &[("dev-libs/dcworld".to_string(), "@selected".to_string())],
         system_atoms: &["dev-libs/systempkg".to_string()],
         profile_atoms: &[],
@@ -145,6 +157,9 @@ fn depclean_flags_a_kept_packages_unsatisfiable_runtime_dep() {
 
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &[("dev-libs/uw".to_string(), "@selected".to_string())],
         system_atoms: &[],
         profile_atoms: &[],
@@ -178,6 +193,9 @@ fn depclean_cleanlist_deselect_false_keeps_a_world_member_named_as_an_arg() {
     // Deselect drops the world seed in args mode: dw becomes unreachable.
     let removed = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: world,
         system_atoms: &[],
         profile_atoms: &[],
@@ -198,6 +216,9 @@ fn depclean_cleanlist_deselect_false_keeps_a_world_member_named_as_an_arg() {
     // `--deselect=n` keeps the seed: @selected still reaches dw.
     let kept = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: world,
         system_atoms: &[],
         profile_atoms: &[],
@@ -230,6 +251,9 @@ fn depclean_cleanlist_records_reverse_dep_parents_for_kept_packages() {
 
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &[("dev-libs/rw".to_string(), "@selected".to_string())],
         system_atoms: &[],
         profile_atoms: &[],
@@ -300,6 +324,9 @@ fn depclean_cleanlist_package_provided_intercepts_both_a_world_root_and_a_depend
 
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: world,
         system_atoms: &[],
         profile_atoms: &[],
@@ -320,6 +347,9 @@ fn depclean_cleanlist_package_provided_intercepts_both_a_world_root_and_a_depend
     // Without `package_provided` both stay protected: nothing to clean.
     let baseline = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: world,
         system_atoms: &[],
         profile_atoms: &[],
@@ -354,6 +384,9 @@ fn depclean_unresolved_halt_does_not_fire_for_a_dep_satisfied_only_by_package_pr
 
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: world,
         system_atoms: &[],
         profile_atoms: &[],
@@ -367,6 +400,9 @@ fn depclean_unresolved_halt_does_not_fire_for_a_dep_satisfied_only_by_package_pr
     // Without `package_provided` the same setup halts.
     let baseline = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: world,
         system_atoms: &[],
         profile_atoms: &[],
@@ -406,6 +442,9 @@ fn depclean_cleanlist_a_use_conditional_dep_that_is_off_does_not_keep_its_target
     install("dchidden", "", "");
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &[("dev-libs/dcw".to_string(), "@selected".to_string())],
         system_atoms: &[],
         profile_atoms: &[],
@@ -440,6 +479,9 @@ fn depclean_cleanlist_is_returned_in_topological_removal_order() {
 
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &[],
         system_atoms: &[],
         profile_atoms: &[],
@@ -471,6 +513,9 @@ fn depclean_cleanlist_is_returned_in_topological_removal_order() {
     }
     let flat = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root2,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &[],
         system_atoms: &[],
         profile_atoms: &[],
@@ -510,6 +555,9 @@ fn topological_removal_order_breaks_a_cycle_by_priority_and_pops_one() {
 
     let (ordered, out) = topological_removal_order(
         &root,
+        &[],
+        false,
+        false,
         vec![
             InstalledPackage {
                 category: "dev-libs".into(),
@@ -537,6 +585,9 @@ fn topological_removal_order_breaks_a_cycle_by_priority_and_pops_one() {
     mk_at(&root2, "yy", "RDEPEND", "dev-libs/zz");
     let (_o, out2) = topological_removal_order(
         &root2,
+        &[],
+        false,
+        false,
         vec![
             InstalledPackage {
                 category: "dev-libs".into(),
@@ -586,7 +637,15 @@ fn prune_cleanlist_removes_superseded_versions_only() {
     install("keeper", "1.0", "=dev-libs/mm-2.0");
     install("single", "1.0", "");
 
-    let result = prune_cleanlist(&root, &[], &[], &[]);
+    let result = prune_cleanlist(PruneCleanlistArgs {
+        root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
+        args: &[],
+        lib_protected_providers: &[],
+        package_provided: &[],
+    });
     assert!(result.ordered);
     let clean: Vec<String> = result.cleanlist.iter().map(|p| p.cpv()).collect();
     // mm-2.0 kept, the rest pruned in topological order.
@@ -651,7 +710,15 @@ fn prune_cleanlist_removes_superseded_versions_only() {
     );
 
     // Named package: only its old versions are candidates.
-    let narrowed = prune_cleanlist(&root, &["dev-libs/mm".to_string()], &[], &[]);
+    let narrowed = prune_cleanlist(PruneCleanlistArgs {
+        root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
+        args: &["dev-libs/mm".to_string()],
+        lib_protected_providers: &[],
+        package_provided: &[],
+    });
     assert_eq!(
         narrowed
             .cleanlist
@@ -669,7 +736,19 @@ fn prune_cleanlist_removes_superseded_versions_only() {
         std::fs::write(d.join("CATEGORY"), "dev-libs\n").unwrap();
         std::fs::write(d.join("SLOT"), "0\n").unwrap();
     }
-    assert!(prune_cleanlist(&root2, &[], &[], &[]).cleanlist.is_empty());
+    assert!(
+        prune_cleanlist(PruneCleanlistArgs {
+            root: &root2,
+            repos: &[],
+            dynamic_deps: false,
+            ignore_built_slot_operator_deps: false,
+            args: &[],
+            lib_protected_providers: &[],
+            package_provided: &[]
+        })
+        .cleanlist
+        .is_empty()
+    );
 
     std::fs::remove_dir_all(&root).ok();
     std::fs::remove_dir_all(&root2).ok();
@@ -722,6 +801,9 @@ fn depclean_cycle_notice_names_the_pair_when_only_the_cycle_keeps_it() {
     let run = |args: &[String]| {
         depclean_cleanlist(DepcleanCleanlistArgs {
             root: &root,
+            repos: &[],
+            dynamic_deps: false,
+            ignore_built_slot_operator_deps: false,
             world_seeds: &world,
             system_atoms: &[],
             profile_atoms: &[],
@@ -772,6 +854,9 @@ fn depclean_cycle_notice_is_silenced_by_a_parent_outside_the_cycle() {
     let world = [("dev-libs/dccycw".to_string(), "@selected".to_string())];
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &world,
         system_atoms: &[],
         profile_atoms: &[],
@@ -799,6 +884,9 @@ fn depclean_cycle_notice_lists_every_member_of_a_three_cycle() {
     let world = [("dev-libs/dccycw".to_string(), "@selected".to_string())];
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &world,
         system_atoms: &[],
         profile_atoms: &[],
@@ -826,6 +914,9 @@ fn depclean_cycle_notice_ignores_a_package_that_only_requires_itself() {
     let root = install_dev_libs_root("depclean-cycle-self-508", &[("dccyca", "dev-libs/dccyca")]);
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &[],
         system_atoms: &[],
         profile_atoms: &[],
@@ -884,6 +975,9 @@ fn depclean_cleanlist_keeps_sub_slot_dependencies_and_idepend_targets() {
     install("sorphan", "0/3", "", "");
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &[("dev-libs/sworld".to_string(), "@selected".to_string())],
         system_atoms: &[],
         profile_atoms: &[],
@@ -922,6 +1016,9 @@ fn depclean_cleanlist_keeps_what_only_the_profile_set_reaches() {
     let run = |profile_atoms: &[String]| {
         let result = depclean_cleanlist(DepcleanCleanlistArgs {
             root: &root,
+            repos: &[],
+            dynamic_deps: false,
+            ignore_built_slot_operator_deps: false,
             world_seeds: &[("dev-libs/worldpkg".to_string(), "@selected".to_string())],
             system_atoms: &[],
             profile_atoms,
@@ -970,6 +1067,9 @@ fn depclean_cleanlist_reports_a_package_whose_dependencies_cannot_be_read() {
     install("kept", "");
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &[("dev-libs/worldpkg".to_string(), "@selected".to_string())],
         system_atoms: &[],
         profile_atoms: &[],
@@ -1002,6 +1102,9 @@ fn dc_cleanlist(root: &std::path::Path, world: &[&str]) -> Vec<String> {
         .collect();
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
         world_seeds: &seeds,
         system_atoms: &[],
         profile_atoms: &[],
@@ -1135,5 +1238,120 @@ fn depclean_cleanlist_an_unslotted_atom_does_not_keep_the_older_slot_when_only_t
     install_dc_slot(&root, "dcc", "1", "0", "dev-libs/dca:2");
     let clean = dc_cleanlist(&root, &["dev-libs/dcb", "dev-libs/dcc"]);
     assert_eq!(clean, vec!["dev-libs/dca-1".to_string()]);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// A no-revbump `RDEPEND` addition is visible to depclean: the installed
+/// `RDEPEND` snapshot (vdb) lacks `dev-libs/dcdep2`, but the live ebuild from
+/// the vdb-recorded repo names it. With `--dynamic-deps` the overlay keeps
+/// `dcdep2` and records the parent edge; without it the snapshot stands and
+/// `dcdep2` is listed for removal. Portage: `FakeVartree._apply_dynamic_deps`
+/// (bug #368725); the `2026-12-01` `fs-test.sh` run showed the real shape as
+/// `dev-python/meson-python-0.22.1` gaining `app-alternatives/ninja` without a
+/// revbump (`c12386dd3`), which Portage's `--depclean -pv` lists as a parent
+/// while a vdb read does not.
+#[test]
+fn depclean_cleanlist_dynamic_deps_sees_a_no_revbump_rdepend_addition() {
+    use md5::Digest as _;
+    use std::fmt::Write as _;
+    let root = masters_test_root("depclean-dynamic-deps");
+    let install = |name: &str, rdepend: &str, extra: &[(&str, &[u8])]| {
+        let d = root.join("var/db/pkg/dev-libs").join(format!("{name}-1.0"));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("CATEGORY"), "dev-libs\n").unwrap();
+        std::fs::write(d.join("SLOT"), "0\n").unwrap();
+        std::fs::write(d.join("EAPI"), "8\n").unwrap();
+        if !rdepend.is_empty() {
+            std::fs::write(d.join("RDEPEND"), format!("{rdepend}\n")).unwrap();
+        }
+        for (file, bytes) in extra {
+            std::fs::write(d.join(file), bytes).unwrap();
+        }
+    };
+    install("dcworld", "dev-libs/dccon", &[]);
+    // Stale snapshot: the `dcdep2` arm was added to the ebuild later.
+    install(
+        "dccon",
+        "dev-libs/dcdep",
+        &[("repository", b"testrepo\n"), ("USE", b"\n")],
+    );
+    install("dcdep", "", &[]);
+    install("dcdep2", "", &[]);
+    // Live ebuild from the vdb-recorded repo, with the added arm.
+    let live_rdepend = "dev-libs/dcdep dev-libs/dcdep2";
+    let repo = root.join("testrepo");
+    let ebuild_dir = repo.join("dev-libs").join("dccon");
+    std::fs::create_dir_all(&ebuild_dir).unwrap();
+    let body = format!(
+        "EAPI=8\nDESCRIPTION=\"dynamic-deps fixture\"\nSLOT=\"0\"\nKEYWORDS=\"amd64\"\nRDEPEND=\"{live_rdepend}\"\n"
+    );
+    std::fs::write(ebuild_dir.join("dccon-1.0.ebuild"), &body).unwrap();
+    let md5 = portage_util::hex_lower(&md5::Md5::digest(body.as_bytes()));
+    let mut entry = "DEFINED_PHASES=-\nDESCRIPTION=dynamic-deps fixture\nEAPI=8\n".to_string();
+    writeln!(entry, "RDEPEND={live_rdepend}").unwrap();
+    writeln!(entry, "KEYWORDS=amd64\nSLOT=0\n_md5_={md5}").unwrap();
+    let cachedir = repo.join("metadata/md5-cache/dev-libs");
+    std::fs::create_dir_all(&cachedir).unwrap();
+    std::fs::write(cachedir.join("dccon-1.0"), entry).unwrap();
+    let repos = vec![RepoConfig {
+        name: "testrepo".to_string(),
+        location: repo,
+        priority: 0,
+        is_main: true,
+        masters: vec![],
+        profile_formats: vec![],
+        cache_formats: vec![],
+        aliases: vec![],
+        sync_type: None,
+        sync_uri: None,
+        volatile: false,
+        module_specific_options: vec![],
+    }];
+    let run = |dynamic_deps: bool| {
+        depclean_cleanlist(DepcleanCleanlistArgs {
+            root: &root,
+            repos: &repos,
+            dynamic_deps,
+            ignore_built_slot_operator_deps: false,
+            world_seeds: &[("dev-libs/dcworld".to_string(), "@selected".to_string())],
+            system_atoms: &[],
+            profile_atoms: &[],
+            args: &[],
+            deselect: true,
+            lib_protected_providers: &[],
+            package_provided: &[],
+        })
+    };
+    // The snapshot stands: `dcdep2` looks orphaned.
+    let stale = run(false);
+    assert!(
+        stale
+            .cleanlist
+            .iter()
+            .any(|p| p.cpv() == "dev-libs/dcdep2-1.0"),
+        "{:?}",
+        stale.cleanlist.iter().map(|p| p.cpv()).collect::<Vec<_>>()
+    );
+    // The overlay keeps it and names the live parent, as Portage does.
+    let live = run(true);
+    assert!(
+        !live
+            .cleanlist
+            .iter()
+            .any(|p| p.cpv() == "dev-libs/dcdep2-1.0"),
+        "{:?}",
+        live.cleanlist.iter().map(|p| p.cpv()).collect::<Vec<_>>()
+    );
+    let (_, lines) = live
+        .kept_parents
+        .iter()
+        .find(|(p, _)| p.cpv() == "dev-libs/dcdep2-1.0")
+        .expect("dcdep2 is kept, so `show_parents` names who keeps it");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l == "dev-libs/dccon-1.0 requires dev-libs/dcdep2"),
+        "{lines:?}"
+    );
     std::fs::remove_dir_all(&root).ok();
 }
