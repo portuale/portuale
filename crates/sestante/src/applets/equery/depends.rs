@@ -12,7 +12,9 @@ use crate::ctx::ReadDb;
 use crate::json;
 
 const USAGE: &str = "usage: equery depends [-D] [--depth=N] [-F TEMPLATE] <query>...  : list the installed packages that depend on a query";
-const KNOWN: &[&str] = &["D", "indirect", "depth", "F", "format", "h", "help"];
+const KNOWN: &[&str] = &[
+    "D", "indirect", "depth", "F", "format", "h", "help", "d", "direct",
+];
 const LATER: &[&str] = &["a", "all-packages"];
 /// The dependency fields, in the order their atoms are listed.
 const FIELDS: [&str; 5] = ["DEPEND", "RDEPEND", "PDEPEND", "BDEPEND", "IDEPEND"];

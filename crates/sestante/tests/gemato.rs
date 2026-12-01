@@ -137,6 +137,41 @@ fn missing_file_and_bad_hash() {
     assert!(out.contains("\"failures\":2"), "{out}");
 }
 
+/// GLEP 74 (`docs/glep/glep-0074.rst`, "The sub-Manifest can also be signed
+/// using OpenPGP armored cleartext format ... the signature verification can
+/// be omitted since it already is covered by the signed top-level Manifest")
+/// and gemato 20.15, probed: `gemato verify` accepts a clear-signed nested
+/// Manifest. Only the top Manifest's signature is ever checked, so no key is
+/// needed here: the signature block is not verified.
+#[test]
+fn signed_nested_manifest_is_accepted() {
+    let t = support::scratch("gm-nested-signed");
+    put(&t, "app/foo/foo-1.ebuild", "EAPI=8\n");
+    let nested = format!(
+        "-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\nDATA foo/foo-1.ebuild {}\n\
+         -----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n",
+        sums("EAPI=8\n")
+    );
+    put(&t, "app/Manifest", &nested);
+    let top = format!("MANIFEST app/Manifest {}\n", sums(&nested));
+    put(&t, "Manifest", &top);
+    let (rc, out, err) = verify(&t, &["-P"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.contains("2 files checked"), "{out}");
+}
+
+/// GLEP 74, "Algorithm for finding parent Manifests": an `IGNORE` entry that
+/// covers the starting path stops the climb, so a path inside an ignored
+/// directory has no top-level Manifest (gemato 20.15 prints "Top-level
+/// Manifest not found" and exits 1, probed).
+#[test]
+fn ignored_subtree_has_no_top_level_manifest() {
+    let t = tree("gm-ignored-subtree");
+    let (rc, out, err) = verify(&t.join("distfiles"), &[]);
+    assert_eq!(rc, 1, "{out}{err}");
+    assert!(out.contains("top-level Manifest not found"), "{out}");
+}
+
 #[test]
 fn nested_manifest_tampering_is_caught_before_it_is_trusted() {
     let t = tree("gm-nested");
@@ -144,6 +179,27 @@ fn nested_manifest_tampering_is_caught_before_it_is_trusted() {
     let (rc, out, _) = verify(&t, &["-k"]);
     assert_eq!(rc, 1);
     assert!(out.contains("app/Manifest: size mismatch"), "{out}");
+}
+
+/// GLEP 74, "Modern Manifest tags": `TIMESTAMP` "must be a valid
+/// second-precision RFC 3339 format combined date and time in UTC timezone",
+/// i.e. `%Y-%m-%dT%H:%M:%SZ`. gemato 20.15 rejects anything else
+/// (`manifest.py`, `ManifestEntryTIMESTAMP.from_list`), probed: a Manifest
+/// with `TIMESTAMP not-a-time` fails with exit 1. Such a Manifest must never
+/// be reported as verified.
+#[test]
+fn a_bad_timestamp_is_a_syntax_error() {
+    let t = support::scratch("gm-bad-timestamp");
+    put(&t, "a", "abc\n");
+    put(
+        &t,
+        "Manifest",
+        &format!("TIMESTAMP not-a-time\nDATA a {}\n", sums("abc\n")),
+    );
+    let (rc, out, err) = verify(&t, &["-P"]);
+    assert_eq!(rc, 1, "{out}{err}");
+    assert!(out.contains("syntax error"), "{out}");
+    assert!(out.contains("TIMESTAMP"), "{out}");
 }
 
 #[test]
@@ -286,7 +342,12 @@ fn write_cmd(cmd: &str, t: &Path, extra: &[&str]) -> (u8, String, String) {
 }
 
 fn qm_check(t: &Path) -> (u8, String) {
-    let root = support::scratch("gm-qm-root");
+    // One root per tree: tests run in parallel and `scratch` removes it.
+    let name = t
+        .parent()
+        .and_then(|p| p.file_name())
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let root = support::scratch(&format!("gm-qm-root-{name}"));
     support::repo(&root, "x");
     let (rc, out, _) = support::on(&root, &["qmanifest", "-d", "-q", path_str(t)]);
     (rc, out)

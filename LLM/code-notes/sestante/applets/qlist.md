@@ -13,4 +13,15 @@
 ## fn run (#857)
 - Order: entries are sorted by `(category, pf)` in byte order, deterministic and the same on every backend. The original follows directory order (`dev-libs/cJSON` lands elsewhere); the sets are equal for `-I`, `-Iv`, `-ISR`.
 - Exit 0 something listed, 1 nothing matched or no arguments (as the original), 2 a usage or I/O error (the original uses 1 for an unknown option; deliberate difference, plan §2).
-- Not yet: `-k -t -U -c -m -F -D`; each prints "is not implemented yet" and exits 2.
+- `-R` and `-U` imply `-I` (host probes, `man qlist`); `-F` and `-c` without `-I` still list files. `-m` without `-t` changes nothing (host: 2181 = 2181).
+- Not yet: `-k -t -D`; each prints "is not implemented yet" and exits 2.
+
+## Gap table, slice #879 qlist (2026-12-01)
+Source: portage-utils 0.97.1 (`qlist --help`, `man qlist`, host probes against the real VDB). Only `-k -t -U -c -m -F` were assigned; `-D` is not a gap (0.97.1 has no `-D`) and stays in `LATER` for #882 to decide.
+
+- `-U/--umap`: done. Implies `-I`; appends `USE ∩ IUSE` sorted by flag name (`+/-` prefixes in `IUSE` stripped first), missing files mean no flags. With `-v` the disabled flags are listed too, `-`-prefixed. Still appended after a `-F` format. Byte-identical with the host on the real VDB.
+- `-c/--columns`: done, `-I` mode only. Line is `CAT PN[-PVR] ` then one trailing-space column per option (`SLOT`, `SUBSLOT`, `REPO`); `-SS` repeats the slot when there is no `/`; `-U` appends ` flags` with a leading space and no trailing one. File listing ignores `-c`.
+- `-m/--masks`: done as accepted-and-no-op. It only filters profile-masked matches, which needs `-t`; with `-I` the host filters nothing.
+- `-F/--format`: done, `-I` mode only. `%{CATEGORY|PN|PV|PR|PVR|PF|P|SLOT|SUBSLOT|REPO}` expand (`PR` defaults to `r0`, `PVR` to `PV`, `SUBSLOT` to `SLOT` without a `/`); `%{USE}` is `<unset>`; anything else is `<BAD:name>`; an empty `%{}` expands to the category (mirrored upstream quirk). `-F` overrides `-v -S -R -c` but not `-U`. A `%` before any other character is dropped; a trailing `%` or an unclosed `%{` is kept literally — upstream reads past the string end there (`ab%` prints `abb`, `%{PN` prints `N`), deliberately not copied.
+- `-k/--binpkgs`, `-t/--tree`: residue. `-k` needs the binpkg database (`PKGDIR`), `-t` the ebuild tree plus profile masks for `-m`; neither source is wired to this applet and both exceed a read-only VDB slice. Still "not implemented yet", exit 2.
+- Deliberately unchanged: the `USAGE` line still lists the old flags only (no test pins it; mentions stay out to avoid churn), and `-v` with a file listing still does not add `-> target` arrows to symlinks (pre-existing gap outside this slice).

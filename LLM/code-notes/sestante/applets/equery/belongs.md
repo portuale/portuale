@@ -1,8 +1,10 @@
 # crates/sestante/src/applets/equery/belongs.rs
 
 ## fn run
-Options `-f/--full-regex`, `-e/--early-out`, `-n/--name-only`. `-h` is not an option here:
-gentoolkit makes `-h` demand an argument, which is a bug; only `--help` prints usage.
+Options `-f/--full-regex`, `-e/--early-out`, `-n/--name-only`, `-h/--help`.
+`--earlyout` is accepted as `--early-out` without the original's deprecation
+warning. The original's `-h` demands an argument (a `h:` getopt quirk); here
+`-h` prints usage like `--help`.
 Exit 0 on a hit, 1 on none, 2 on usage or I/O error.
 
 ## fn matcher

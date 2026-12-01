@@ -1,8 +1,10 @@
-//! `euse`: describe USE flags and show where they are set. The forms that
-//! edit `make.conf` or `package.use` are refused: this tool never writes.
+//! `euse`: describe USE flags and show where they are set, and edit the
+//! `USE` setting in `make.conf` or the per-package settings in `package.use`.
 
 use std::collections::BTreeSet;
+use std::fs;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use super::args;
 use super::useflags::{LocalDesc, PkgRef, Settings, global_descs, iuse_flags, local_descs, repos};
@@ -11,7 +13,7 @@ use crate::ctx::ReadDb;
 use crate::json;
 use crate::tree::Tree;
 
-const USAGE: &str = "usage: euse [-g|-l] -i|-I|-a [flag...]  : describe USE flags (-i), with the installed packages that use them (-I), or show the active ones (-a)";
+const USAGE: &str = "usage: euse [-g|-l] -i|-I|-a [flag...]  : describe USE flags (-i), with the installed packages that use them (-I), or show the active ones (-a)\n       euse -E|-D|-R|-P [-p package] [--pretend] flag...  : enable, disable or prune flags in make.conf, or for one package in package.use";
 const KNOWN: &[&str] = &[
     "h",
     "help",
@@ -38,15 +40,13 @@ const KNOWN: &[&str] = &[
     "prune",
     "p",
     "package",
-];
-const WRITING: &[&str] = &[
-    "E", "enable", "D", "disable", "R", "remove", "P", "prune", "p", "package",
+    "pretend",
 ];
 const STARS: &str = "************************************************************";
 
-/// Runs `euse`; 0 when something was shown, 1 when nothing matched.
+/// Runs `euse`; 0 when something was shown or written, 1 when nothing matched.
 pub fn run(c: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    let p = match args::parse(argv, &[]) {
+    let p = match args::parse(argv, &["p", "package"]) {
         Ok(p) => p,
         Err(e) => return fail(err, &e),
     };
@@ -58,23 +58,58 @@ pub fn run(c: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write
         let _ = writeln!(out, "euse (sestante)");
         return 0;
     }
-    if p.has(WRITING) {
-        return fail(
-            err,
-            "this tool does not edit make.conf or package.use; edit them by hand",
-        );
-    }
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(err, &format!("{bad} is not an option of euse"));
     }
-    // The last mode given wins.
-    let mode = p.opts.iter().rev().find_map(|(n, _)| match n.as_str() {
-        "i" | "info" => Some('i'),
-        "I" | "info-installed" => Some('I'),
-        "a" | "active" => Some('a'),
-        _ => None,
-    });
-    let Some(mode) = mode else {
+    // The last mode given wins; `-p` alone also edits (it adds the flags).
+    let mut show: Option<char> = None;
+    let mut action: Option<Action> = None;
+    let mut editing = false;
+    let mut package: Option<String> = None;
+    for (n, v) in &p.opts {
+        match n.as_str() {
+            "i" | "info" => {
+                show = Some('i');
+                editing = false;
+            }
+            "I" | "info-installed" => {
+                show = Some('I');
+                editing = false;
+            }
+            "a" | "active" => {
+                show = Some('a');
+                editing = false;
+            }
+            "E" | "enable" => {
+                action = Some(Action::Add);
+                editing = true;
+            }
+            "D" | "disable" => {
+                action = Some(Action::Remove);
+                editing = true;
+            }
+            "R" | "remove" | "P" | "prune" => {
+                action = Some(Action::Prune);
+                editing = true;
+            }
+            "p" | "package" => {
+                package = v.clone();
+                editing = true;
+            }
+            _ => {}
+        }
+    }
+    if editing {
+        return edit(
+            c,
+            &p,
+            package.as_deref(),
+            action.unwrap_or(Action::Add),
+            out,
+            err,
+        );
+    }
+    let Some(mode) = show else {
         return fail(err, "give -i, -I or -a");
     };
     let (global, local) = match (p.has(&["g", "global"]), p.has(&["l", "local"])) {
@@ -111,6 +146,804 @@ pub fn run(c: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write
 fn fail(err: &mut dyn Write, msg: &str) -> u8 {
     let _ = writeln!(err, "euse: {msg}");
     crate::EXIT_ERROR
+}
+
+fn warn(err: &mut dyn Write, msg: &str) {
+    let _ = writeln!(err, "euse: {msg}");
+}
+
+/// What an editing form does: enable, disable, or prune the flags.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Action {
+    Add,
+    Remove,
+    Prune,
+}
+
+impl Action {
+    fn verb(self) -> &'static str {
+        match self {
+            Action::Add => "enable",
+            Action::Remove => "disable",
+            Action::Prune => "prune",
+        }
+    }
+}
+
+/// The `-E`/`-D`/`-R`/`-P` forms, with or without `-p package`.
+#[allow(clippy::too_many_arguments)]
+fn edit(
+    c: &Common,
+    p: &args::Parsed,
+    package: Option<&str>,
+    action: Action,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let pretend = p.has(&["pretend"]);
+    let json = c.output == Output::Json;
+    if p.pos.is_empty() && !matches!(action, Action::Prune) {
+        // The original asks whether to change every known flag; this tool
+        // never prompts, so bare `-E`/`-D` is an error instead.
+        return fail(err, "give the flags to change; this tool never prompts");
+    }
+    let world = World::load(c);
+    let r = match package {
+        Some(pkg) => edit_package(c, &world, pkg, action, &p.pos, pretend, json, out, err),
+        None => edit_global(c, &world, action, &p.pos, pretend, json, out, err),
+    };
+    match r {
+        Ok(()) => 0,
+        Err(e) => fail(err, &e),
+    }
+}
+
+/// Whether `flag` is described anywhere (global or local descriptions).
+fn known_flag(world: &World, flag: &str) -> bool {
+    world.descs.contains_key(flag) || world.locals.iter().any(|l| l.flag == *flag)
+}
+
+/// `tokens` without any mention of `flag`, in either sign.
+fn drop_flag(tokens: &mut Vec<String>, flag: &str) {
+    let neg = format!("-{flag}");
+    tokens.retain(|t| *t != flag && *t != neg);
+}
+
+/// The `make.conf` files to read and write: the file itself, or every file
+/// of the directory, in lexical order (the order the original sources them).
+fn make_conf_files(base: &Path) -> Result<Vec<PathBuf>, String> {
+    if base.is_dir() {
+        let mut files: Vec<PathBuf> = fs::read_dir(base)
+            .map_err(|e| format!("{}: {e}", base.display()))?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
+        files.sort();
+        Ok(files)
+    } else {
+        Ok(vec![base.to_path_buf()])
+    }
+}
+
+/// The `USE` tokens of the `make.conf` files, in file order.
+fn read_use_tokens(files: &[PathBuf]) -> Result<Vec<String>, String> {
+    let mut tokens = Vec::new();
+    for f in files {
+        let text = fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
+        tokens.extend(use_tokens_in(&text));
+    }
+    Ok(tokens)
+}
+
+/// Every `USE` assignment of `text`, as byte spans (a quoted value may run
+/// over several lines). The span covers the assignment only, not the
+/// `export ` prefix, the trailing comment, or the end of line.
+fn use_spans(text: &str) -> Vec<(usize, usize, String)> {
+    let mut spans = Vec::new();
+    let mut off = 0;
+    for line in text.split_inclusive('\n') {
+        let t = line.trim_start();
+        let rest = match t.strip_prefix("export ") {
+            Some(r) => r.trim_start(),
+            None => t,
+        };
+        let Some(value) = rest.strip_prefix("USE=") else {
+            off += line.len();
+            continue;
+        };
+        // The span starts at the line, so replacing it also replaces the
+        // `export ` prefix (re-emitted from `prefix`); the value starts after.
+        let start = off;
+        let vstart = off + (line.len() - rest.len()) + "USE=".len();
+        let end = match value.chars().next() {
+            Some(q @ ('"' | '\'')) => match text[vstart + 1..].find(q) {
+                Some(k) => vstart + 1 + k + 1,
+                // Unterminated: the original keeps reading to the end.
+                None => text.len(),
+            },
+            // Unquoted: to the end of the line; comments are cut later.
+            _ => vstart + value.trim_end_matches(['\n', '\r']).len(),
+        };
+        let prefix: String = line[..line.len() - rest.len()].to_string();
+        spans.push((start, end.min(text.len()), prefix));
+        off += line.len();
+    }
+    spans
+}
+
+/// The `USE` tokens of one `make.conf` text: continuations joined, comments
+/// cut, every assignment in order.
+fn use_tokens_in(text: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    for (start, end, prefix) in use_spans(text) {
+        let vstart = start + prefix.len() + "USE=".len();
+        let mut body = text[vstart..end].to_string();
+        // A shell `\<newline>` is one logical line.
+        body = body.replace("\\\r\n", "").replace("\\\n", "");
+        let body = body.trim();
+        let inner = match body.chars().next() {
+            Some(q @ ('"' | '\'')) => {
+                let rest = &body[q.len_utf8()..];
+                match rest.find(q) {
+                    Some(k) => &rest[..k],
+                    None => rest,
+                }
+            }
+            _ => cut_comment(body),
+        };
+        tokens.extend(inner.split_whitespace().map(str::to_string));
+    }
+    tokens
+}
+
+/// `text` up to the first `#` that starts a comment (at the start or after
+/// white space; a `#` inside a word is kept).
+fn cut_comment(text: &str) -> &str {
+    let mut cut = text.len();
+    for (i, _) in text.match_indices('#') {
+        if i == 0 || text[..i].ends_with(char::is_whitespace) {
+            cut = i;
+            break;
+        }
+    }
+    text[..cut].trim_end()
+}
+
+/// `USE="..."`, wrapped past 70 columns the way the original wraps it: the
+/// run-on lines end in ` \` and the next line starts indented.
+fn render_use(tokens: &[String]) -> String {
+    let mut out = String::from("USE=\"");
+    let mut col = "USE=\"".len();
+    for (i, t) in tokens.iter().enumerate() {
+        if i > 0 {
+            if col + 1 + t.len() + 1 > 70 {
+                out.push_str(" \\\n     ");
+                col = 5;
+            } else {
+                out.push(' ');
+                col += 1;
+            }
+        }
+        out.push_str(t);
+        col += t.len();
+    }
+    out.push('"');
+    out
+}
+
+/// `text` with every `USE` assignment replaced by `line` (each keeps its own
+/// `export ` prefix), or `line` appended when there is none.
+fn replace_use_blocks(text: &str, line: &str) -> String {
+    let spans = use_spans(text);
+    if spans.is_empty() {
+        let mut out = text.to_string();
+        if !text.is_empty() && !text.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(line);
+        out.push('\n');
+        return out;
+    }
+    let mut out = String::new();
+    let mut prev = 0;
+    for (start, end, prefix) in spans {
+        out.push_str(&text[prev..start]);
+        out.push_str(&prefix);
+        out.push_str(line);
+        prev = end;
+        // Skip to the end of the line the span ends on.
+        if let Some(nl) = text[prev..].find('\n') {
+            prev += nl + 1;
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+    }
+    out.push_str(&text[prev..]);
+    out
+}
+
+/// Where `path` will be written, refusing anything that resolves outside
+/// `root`: an existing file is written where it really is (so an in-root
+/// link stays a link), a missing one below its nearest existing ancestor,
+/// so `create_dir_all` cannot follow a link out of the root. Every ancestor
+/// that exists must canonicalize inside the root: a dangling link is refused
+/// too, before anything is created.
+// Portage: the shape of `mirrorselect.rs` `resolve_inside`, hardened so a
+// dangling intermediate link cannot smuggle `create_dir_all` outside.
+fn resolve_inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let base = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let mut cur = path;
+    loop {
+        match fs::symlink_metadata(cur) {
+            Ok(_) => {
+                let real = fs::canonicalize(cur).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        format!("{}: a dangling link, refusing to write", cur.display())
+                    } else {
+                        format!("{}: {e}", cur.display())
+                    }
+                })?;
+                if !real.starts_with(&base) {
+                    return Err(format!(
+                        "{}: a link that leaves the root ({}), refusing to write",
+                        cur.display(),
+                        real.display()
+                    ));
+                }
+                if cur == path {
+                    return Ok(real);
+                }
+                return Ok(path.to_path_buf());
+            }
+            Err(_) => match cur.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => cur = parent,
+                _ => {
+                    return Err(format!(
+                        "{}: cannot resolve inside the root, refusing to write",
+                        path.display()
+                    ));
+                }
+            },
+        }
+    }
+}
+
+/// Replaces `path` with `text`: a new temporary file next to it with the same
+/// permissions, then one rename, so a reader sees the old or the new file.
+/// `path` is resolved inside `root` first; missing parents are created below
+/// the checked ancestor only.
+fn atomic_write(root: &Path, path: &Path, text: &str) -> Result<(), String> {
+    let target = resolve_inside(root, path)?;
+    if let Some(dir) = target.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(".euse-tmp");
+    let tmp = target.with_file_name(name);
+    let _ = fs::remove_file(&tmp);
+    let done = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .and_then(|()| match fs::metadata(&target) {
+            Ok(m) => fs::set_permissions(&tmp, m.permissions()),
+            Err(_) => Ok(()),
+        })
+        .and_then(|()| fs::rename(&tmp, &target));
+    done.map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("{}: {e}", target.display())
+    })
+}
+
+/// One edited flag, for `--json`: `{"action": "enable", "flag": "nls",
+/// "file": "...", "package": null, "pretend": "false"}`.
+fn edit_json(
+    action: Action,
+    flag: &str,
+    file: &str,
+    package: Option<&str>,
+    pretend: bool,
+) -> String {
+    json::object(&[
+        ("action", json::string(action.verb())),
+        ("flag", json::string(flag)),
+        ("file", json::string(file)),
+        ("package", package.map_or("null".to_string(), json::string)),
+        ("pretend", pretend.to_string()),
+    ])
+}
+
+/// The global `-E`/`-D`/`-R`/`-P` forms: they rewrite the `USE` setting of
+/// `make.conf` (the file) or of the last file under `make.conf/` that sets
+/// `USE` (a new `euse` file when none does).
+#[allow(clippy::too_many_arguments)]
+fn edit_global(
+    c: &Common,
+    world: &World,
+    action: Action,
+    flags: &[String],
+    pretend: bool,
+    json: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), String> {
+    let base = c.root.join("etc/portage/make.conf");
+    if fs::symlink_metadata(&base).is_err() {
+        return Err(format!("{}: make.conf does not exist", base.display()));
+    }
+    let is_dir = base.is_dir();
+    let files = make_conf_files(&base)?;
+    let mut work = read_use_tokens(&files)?;
+    let mut plan: Vec<String> = Vec::new();
+    for flag in flags {
+        match action {
+            Action::Add | Action::Remove => {
+                if !known_flag(world, flag) {
+                    return Err(format!(
+                        "USE flag {flag:?} is not defined in use.desc and should not be added"
+                    ));
+                }
+                if world.settings.status(flag).masked {
+                    return Err(format!(
+                        "USE flag {flag:?} is masked and should not be added"
+                    ));
+                }
+            }
+            Action::Prune => {}
+        }
+        let signed = match action {
+            Action::Add => flag.clone(),
+            Action::Remove => format!("-{flag}"),
+            Action::Prune => String::new(),
+        };
+        match action {
+            Action::Add if work.contains(flag) || work.contains(&format!("+{flag}")) => {
+                warn(
+                    err,
+                    &format!("USE flag {flag:?} is already enabled globally"),
+                );
+            }
+            Action::Remove if work.contains(&signed) => {
+                warn(
+                    err,
+                    &format!("USE flag {flag:?} is already disabled globally"),
+                );
+            }
+            Action::Prune if !work.iter().any(|t| *t == *flag || *t == format!("-{flag}")) => {
+                warn(err, &format!("USE flag {flag:?} is not set globally"));
+            }
+            Action::Prune => {
+                drop_flag(&mut work, flag);
+                plan.push(flag.clone());
+            }
+            _ => {
+                drop_flag(&mut work, flag);
+                work.push(signed.clone());
+                plan.push(flag.clone());
+            }
+        }
+    }
+    if plan.is_empty() {
+        return Ok(());
+    }
+    if is_dir {
+        warn(
+            err,
+            "note: make.conf/ directory is not read by the profile reader yet, see backlog #903",
+        );
+    }
+    // Pruning a directory must scrub every file: a merged rewrite of one
+    // file cannot unset a flag an earlier file still sets.
+    if is_dir && matches!(action, Action::Prune) {
+        return prune_dir(c, &files, &plan, pretend, json, out, err);
+    }
+    let line = render_use(&work);
+    let target = if !is_dir {
+        base.clone()
+    } else {
+        files
+            .iter()
+            .rev()
+            .find(|f| {
+                fs::read_to_string(f)
+                    .map(|t| !use_spans(&t).is_empty())
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .unwrap_or_else(|| base.join("euse"))
+    };
+    let target_display = target.display().to_string();
+    if json {
+        for flag in &plan {
+            let _ = writeln!(
+                out,
+                "{}",
+                edit_json(action, flag, &target_display, None, pretend)
+            );
+        }
+    } else if pretend {
+        let _ = writeln!(out, "would write {target_display}: {line}");
+    }
+    if pretend {
+        return Ok(());
+    }
+    if !json {
+        for flag in &plan {
+            match action {
+                Action::Add => warn(err, &format!("Adding flag {flag:?} to make.conf")),
+                Action::Remove => warn(err, &format!("Removing flag {flag:?} from make.conf")),
+                Action::Prune => warn(err, &format!("Removing flag {flag:?} from make.conf")),
+            }
+        }
+    }
+    // Portage: config.py `getconfig` over `_recursive_file_list`
+    // (make.conf file-or-dir), sourced as shell.
+    let old = if target.exists() {
+        fs::read_to_string(&target).map_err(|e| format!("{}: {e}", target.display()))?
+    } else {
+        String::new()
+    };
+    let new = replace_use_blocks(&old, &line);
+    atomic_write(&c.root, &target, &new)?;
+    if !json {
+        let _ = writeln!(out, "{target_display} was modified");
+    }
+    Ok(())
+}
+
+/// Prunes the planned flags from every file of a `make.conf/` directory:
+/// each file that mentions one is rewritten with those tokens dropped.
+#[allow(clippy::too_many_arguments)]
+fn prune_dir(
+    c: &Common,
+    files: &[PathBuf],
+    plan: &[String],
+    pretend: bool,
+    json: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), String> {
+    for file in files {
+        let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let mut tokens = use_tokens_in(&text);
+        let before = tokens.clone();
+        for flag in plan {
+            drop_flag(&mut tokens, flag);
+        }
+        if tokens == before {
+            continue;
+        }
+        // Only the flags this file really sets are reported for it.
+        let present: Vec<&String> = plan
+            .iter()
+            .filter(|flag| {
+                before
+                    .iter()
+                    .any(|t| t == *flag || *t == format!("-{}", flag))
+            })
+            .collect();
+        let display = file.display().to_string();
+        let line = render_use(&tokens);
+        if json {
+            for flag in &present {
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    edit_json(Action::Prune, flag, &display, None, pretend)
+                );
+            }
+        } else if pretend {
+            let _ = writeln!(out, "would write {display}: {line}");
+        }
+        if pretend {
+            continue;
+        }
+        if !json {
+            for flag in &present {
+                warn(err, &format!("Removing flag {flag:?} from make.conf"));
+            }
+        }
+        let new = replace_use_blocks(&text, &line);
+        atomic_write(&c.root, file, &new)?;
+        if !json {
+            let _ = writeln!(out, "{display} was modified");
+        }
+    }
+    Ok(())
+}
+
+/// Whether the first whitespace-separated token of a `package.use` line
+/// addresses `pkg` (`cat/pn`, optionally with an operator, version or slot):
+/// like `split_package`, a `-` suffix only counts when a version follows it,
+/// so `app-misc/foo-bar` is another package, not a version of `app-misc/foo`.
+fn atom_covers_pkg(token: &str, pkg: &str) -> bool {
+    let t = token.trim_start_matches(['=', '<', '>', '~']);
+    let t = t.split(':').next().unwrap_or(t);
+    if t == pkg {
+        return true;
+    }
+    t.strip_prefix(&format!("{pkg}-"))
+        .is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()))
+}
+
+/// The `-E`/`-D`/`-R`/`-P -p package` forms: they edit `package.use` (the
+/// file) or the `pn` file under `package.use/`, creating it when needed.
+#[allow(clippy::too_many_arguments)]
+fn edit_package(
+    c: &Common,
+    world: &World,
+    package: &str,
+    action: Action,
+    flags: &[String],
+    pretend: bool,
+    json: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), String> {
+    let (pkg, has_version, leading_op) = split_package(package)?;
+    if !world.tree.ebuilds().iter().any(|e| e.cp() == pkg) {
+        return Err(format!("Package {package:?} does not exist"));
+    }
+    if has_version && !leading_op {
+        return Err("Invalid package atom. Did you forget the leading '='?".to_string());
+    }
+    if !has_version && leading_op {
+        return Err("Invalid package atom. Did you forget the version?".to_string());
+    }
+    let pu = c.root.join("etc/portage/package.use");
+    let is_dir = pu.is_dir();
+    let pn = pkg.rsplit('/').next().unwrap_or(pkg.as_str());
+    for flag in flags {
+        if !known_flag(world, flag) {
+            warn(err, &format!("USE flag {flag:?} does not exist"));
+            continue;
+        }
+        if !world.tree.ebuilds().iter().any(|e| {
+            e.cp() == pkg
+                && iuse_flags(e.metadata().get("IUSE").map_or("", String::as_str))
+                    .iter()
+                    .any(|(f, _)| f == flag)
+        }) {
+            warn(err, &format!("USE flag {flag:?} is not used by {package}"));
+        }
+        let active = world
+            .settings
+            .package_flag(flag, &pkg)
+            .unwrap_or_else(|| world.settings.status(flag).active());
+        let signed = match action {
+            Action::Add => {
+                if active {
+                    warn(
+                        err,
+                        &format!("USE flag {flag:?} is already enabled for {package}"),
+                    );
+                }
+                flag.clone()
+            }
+            Action::Remove => {
+                if !active {
+                    warn(
+                        err,
+                        &format!("USE flag {flag:?} is already disabled for {package}"),
+                    );
+                }
+                format!("-{flag}")
+            }
+            Action::Prune => {
+                if active {
+                    flag.clone()
+                } else {
+                    format!("-{flag}")
+                }
+            }
+        };
+        if json {
+            let target_display = package_target(&pu, is_dir, pn).display().to_string();
+            let _ = writeln!(
+                out,
+                "{}",
+                edit_json(action, flag, &target_display, Some(package), pretend)
+            );
+            if pretend {
+                continue;
+            }
+        } else if pretend {
+            let _ = writeln!(out, "would set {package}[{signed}] in package.use");
+            continue;
+        }
+        // Portage: util/__init__.py `grabdict` over the package.use
+        // file or every file of the directory.
+        if is_dir {
+            edit_package_file(
+                c,
+                &package_target(&pu, true, pn),
+                package,
+                &pkg,
+                flag,
+                &signed,
+                action,
+                json,
+                out,
+                err,
+            )?;
+        } else {
+            edit_package_file(c, &pu, package, &pkg, flag, &signed, action, json, out, err)?;
+        }
+        if is_dir {
+            clean_package_use(&c.root, &pu);
+        }
+    }
+    Ok(())
+}
+
+/// The `package.use` file one edit writes: the `pn` file for a directory.
+fn package_target(pu: &Path, is_dir: bool, pn: &str) -> PathBuf {
+    if is_dir {
+        pu.join(pn)
+    } else {
+        pu.to_path_buf()
+    }
+}
+
+/// Splits `-p` atoms like `=cat/pn-1.2` into the `cat/pn` package, whether a
+/// version was given, and whether an operator leads it.
+fn split_package(package: &str) -> Result<(String, bool, bool), String> {
+    let t = package.trim_start_matches(['=', '<', '>', '~']);
+    let leading_op = t.len() != package.len();
+    let t = t.split(':').next().unwrap_or(t);
+    let (cat, rest) = t
+        .split_once('/')
+        .ok_or_else(|| format!("Package {package:?} does not exist"))?;
+    if cat.is_empty() {
+        return Err(format!("Package {package:?} does not exist"));
+    }
+    // The version starts at the first `-` followed by a digit.
+    let mut pn = rest;
+    let mut has_version = false;
+    for (i, _) in rest.match_indices('-') {
+        if rest[i + 1..].starts_with(|ch: char| ch.is_ascii_digit()) {
+            pn = &rest[..i];
+            has_version = true;
+            break;
+        }
+    }
+    if pn.is_empty() {
+        return Err(format!("Package {package:?} does not exist"));
+    }
+    Ok((format!("{cat}/{pn}"), has_version, leading_op))
+}
+
+/// Adds (`-E`/`-D`) or scrubs (`-R`/`-P`) one flag in one `package.use`
+/// file, keeping comments and blank lines. `package` is the atom as given,
+/// `pkg` the bare `cat/pn`, `signed` the flag with the wanted sign.
+#[allow(clippy::too_many_arguments)]
+fn edit_package_file(
+    c: &Common,
+    target: &Path,
+    package: &str,
+    pkg: &str,
+    flag: &str,
+    signed: &str,
+    action: Action,
+    json: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), String> {
+    let old = match fs::read_to_string(target) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", target.display())),
+    };
+    let neg = format!("-{flag}");
+    let mut lines: Vec<String> = Vec::new();
+    let mut matched = false;
+    for line in old.lines() {
+        let (code, comment) = split_comment(line);
+        let mut toks: Vec<String> = code.split_whitespace().map(str::to_string).collect();
+        if toks.is_empty() {
+            lines.push(line.to_string());
+            continue;
+        }
+        let hit = if matches!(action, Action::Prune) {
+            atom_covers_pkg(&toks[0], pkg) && toks[1..].iter().any(|t| *t == flag || *t == neg)
+        } else {
+            toks[0] == package
+        };
+        if !hit {
+            lines.push(line.to_string());
+            continue;
+        }
+        matched = true;
+        toks.retain(|t| *t != flag && *t != neg);
+        if matches!(action, Action::Prune) {
+            if toks.len() <= 1 {
+                continue;
+            }
+        } else {
+            toks.push(signed.to_string());
+        }
+        let mut rebuilt = toks.join(" ");
+        if !comment.is_empty() {
+            rebuilt.push_str("  ");
+            rebuilt.push_str(comment);
+        }
+        lines.push(rebuilt);
+    }
+    if !matched {
+        if matches!(action, Action::Prune) {
+            warn(
+                err,
+                &format!("{flag:?} is not defined for package {package:?}"),
+            );
+            return Ok(());
+        }
+        lines.push(format!("{package} {signed}"));
+    }
+    let mut new = lines.join("\n");
+    if !new.is_empty() {
+        new.push('\n');
+    }
+    let fresh = old.is_empty() && !target.exists();
+    atomic_write(&c.root, target, &new)?;
+    if json {
+        return Ok(());
+    }
+    if fresh {
+        let _ = writeln!(
+            out,
+            "Adding {package:?}[{signed}] use flag to new file {:?}",
+            target.display().to_string()
+        );
+    } else if matches!(action, Action::Prune) {
+        let _ = writeln!(
+            out,
+            "Removing {package:?}[{signed}] use flag in {:?}",
+            target.display().to_string()
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "Adding {package:?}[{signed}] use flag in {:?}",
+            target.display().to_string()
+        );
+    }
+    Ok(())
+}
+
+/// Splits a `package.use` line into the code and the `#` comment (kept whole).
+fn split_comment(line: &str) -> (&str, &str) {
+    match line.find('#') {
+        Some(i) => (line[..i].trim_end(), line[i..].trim_end()),
+        None => (line, ""),
+    }
+}
+
+/// Removes the emptied files of a `package.use` directory: any file left with
+/// only blank lines goes, through `resolve_inside`, so a link that escapes
+/// the root is left alone.
+fn clean_package_use(root: &Path, dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        let empty = fs::read_to_string(&p)
+            .map(|t| t.trim().is_empty())
+            .unwrap_or(false);
+        if !empty {
+            continue;
+        }
+        if resolve_inside(root, &p).is_err() {
+            continue;
+        }
+        let _ = fs::remove_file(&p);
+    }
 }
 
 /// Everything the forms read.
@@ -437,6 +1270,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn use_tokens_skip_comments_and_join_lines() {
+        let text = "# c\nUSE=\"ssl -nls\" # trailing\nexport USE='a \\\n b'\nUSE=plain # x\n";
+        assert_eq!(use_tokens_in(text), vec!["ssl", "-nls", "a", "b", "plain"]);
+    }
+
+    #[test]
+    fn use_blocks_are_all_replaced_or_appended() {
+        let line = "USE=\"x\"";
+        assert_eq!(replace_use_blocks("", line), "USE=\"x\"\n");
+        assert_eq!(replace_use_blocks("A=1", line), "A=1\nUSE=\"x\"\n");
+        assert_eq!(
+            replace_use_blocks("A=1\nUSE=\"old # c\"\n# end\n", line),
+            "A=1\nUSE=\"x\"\n# end\n"
+        );
+        // Every block goes (the merged value is already complete).
+        assert_eq!(
+            replace_use_blocks("USE=\"a\"\nUSE=\"b\"\n", line),
+            "USE=\"x\"\nUSE=\"x\"\n"
+        );
+        // Multiline values and `export ` survive as lines.
+        assert_eq!(
+            replace_use_blocks("export USE=\"a\nb\"\n", line),
+            "export USE=\"x\"\n"
+        );
+    }
+
+    #[test]
+    fn use_renders_wrap_past_70_columns() {
+        let toks: Vec<String> = vec!["a".repeat(60), "bbbbb".into(), "c".into()];
+        let line = render_use(&toks);
+        assert!(line.contains(" \\\n     "), "{line}");
+        // ... and the wrapped value reads back identically.
+        assert_eq!(use_tokens_in(&format!("{line}\n")), toks);
+    }
+
+    #[test]
+    fn package_atoms_cover_their_versions() {
+        assert!(atom_covers_pkg("app-misc/foo", "app-misc/foo"));
+        assert!(atom_covers_pkg("=app-misc/foo-1.2", "app-misc/foo"));
+        assert!(atom_covers_pkg(">=app-misc/foo-1:0", "app-misc/foo"));
+        assert!(!atom_covers_pkg("app-misc/foobar", "app-misc/foo"));
+        // `foo-bar` is another package, not a version of `foo` (#874 I3).
+        assert!(!atom_covers_pkg("app-misc/foo-bar", "app-misc/foo"));
+        assert!(!atom_covers_pkg(">=app-misc/foo-bar-1", "app-misc/foo"));
+        assert!(!atom_covers_pkg("other/foo", "app-misc/foo"));
+    }
+
+    #[test]
+    fn package_atoms_split() {
+        assert_eq!(
+            split_package("app-misc/foo"),
+            Ok(("app-misc/foo".into(), false, false))
+        );
+        assert_eq!(
+            split_package("=app-misc/foo-1.2"),
+            Ok(("app-misc/foo".into(), true, true))
+        );
+        assert!(split_package("foo").is_err());
+    }
+
+    #[test]
     fn local_state_starts_from_the_global_setting() {
         assert_eq!(local_state(true, None, None), ('+', ' ', ' '));
         assert_eq!(local_state(true, None, Some(false)), ('-', ' ', 'b'));
@@ -453,5 +1347,66 @@ mod tests {
     fn wanted_empty_means_all() {
         assert!(wanted_flag(&[], "x"));
         assert!(!wanted_flag(&["y".to_string()], "x"));
+    }
+
+    /// A scratch root unique to this test (the `tests/` helper is not linked
+    /// into unit tests).
+    fn tmp_root(name: &str) -> std::path::PathBuf {
+        let base =
+            std::env::temp_dir().join(format!("sestante-euse-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    #[test]
+    fn resolve_runs_before_any_mkdir() {
+        // `etc` links outside with the leaf directory missing: resolving must
+        // fail before `create_dir_all` follows the link and creates it.
+        let base = tmp_root("i1-order");
+        let root = base.join("root");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("etc")).unwrap();
+        let target = root.join("etc/portage/make.conf");
+        assert!(atomic_write(&root, &target, "USE=\"nls\"\n").is_err());
+        assert!(
+            !outside.join("portage").exists(),
+            "create_dir_all must run after resolve_inside"
+        );
+    }
+
+    #[test]
+    fn resolve_refuses_a_parent_link_outside() {
+        let base = tmp_root("i1-parent");
+        let root = base.join("root");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let portage = root.join("etc/portage");
+        std::fs::create_dir_all(&portage).unwrap();
+        std::os::unix::fs::symlink(&outside, portage.join("mc-link")).unwrap();
+        let target = portage.join("mc-link/euse");
+        assert!(atomic_write(&root, &target, "USE=\"nls\"\n").is_err());
+        assert!(!outside.join("euse").exists());
+        assert!(!outside.join("euse.euse-tmp").exists());
+    }
+
+    #[test]
+    fn resolve_writes_through_an_in_root_link() {
+        let base = tmp_root("i2-link");
+        let root = base.join("root");
+        let portage = root.join("etc/portage");
+        std::fs::create_dir_all(&portage).unwrap();
+        let real = portage.join("make.conf.real");
+        std::fs::write(&real, "USE=\"ssl\"\n").unwrap();
+        std::os::unix::fs::symlink(&real, portage.join("make.conf")).unwrap();
+        let target = portage.join("make.conf");
+        atomic_write(&root, &target, "USE=\"ssl nls\"\n").unwrap();
+        assert!(
+            std::fs::symlink_metadata(&target).unwrap().is_symlink(),
+            "the link must stay a link"
+        );
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "USE=\"ssl nls\"\n");
     }
 }

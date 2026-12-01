@@ -16,7 +16,16 @@ use crate::ctx::ReadDb;
 use crate::json;
 
 const USAGE: &str = "usage: equery size [-b] [-f] <query>...  : print the total size of the files of installed packages";
-const KNOWN: &[&str] = &["b", "bytes", "f", "full-regex", "h", "help"];
+const KNOWN: &[&str] = &[
+    "b",
+    "bytes",
+    "f",
+    "full-regex",
+    "e",
+    "exact-name",
+    "h",
+    "help",
+];
 
 /// What one package adds up to.
 struct Size {
@@ -43,6 +52,14 @@ pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -
     if p.pos.is_empty() {
         let _ = writeln!(err, "{USAGE}");
         return crate::EXIT_ERROR;
+    }
+    // Portage: gentoolkit 0.8.2, equery/size.py, parse_module_options warns
+    // that exact matching is now the default, then continues as normal.
+    if p.has(&["e", "exact-name"]) {
+        let _ = writeln!(
+            err,
+            "equery size: -e, --exact-name is now default; use globbing to simulate the old behavior"
+        );
     }
     let db = match ReadDb::open(eq.common) {
         Ok(d) => d,

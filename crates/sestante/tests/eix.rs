@@ -377,6 +377,37 @@ fn unsupported_things_say_so_and_exit_two() {
     );
 }
 
+/// Colour needs a terminal unless forced: precedence probed on host eix 0.36.9
+/// (GPL-2, behaviour only: `-F` colours piped output, `-n` after `-F` turns it
+/// off again, `--color=always` overrides `-n`, `--color=never` overrides `-F`,
+/// force wins over `NO_COLOR`). The off-a-terminal default itself is pinned by
+/// the `colour_matrix` unit test in `eix.rs` (`is_tty=false` case): this
+/// integration test only pins the forced cases, because `colour_on` reads the
+/// real stdout TTY state and an unforced assertion would depend on how the
+/// harness was invoked. `NO_COLOR` wiring (`var_os` in `search`) is pinned the
+/// same unit way, since setting process environment in a parallel test would
+/// be racy.
+#[test]
+fn colour_stays_off_a_terminal_unless_forced() {
+    let (root, _) = tree("eix-colour");
+    update(&root);
+    let (_, out, _) = on(&root, &["eix", "-c", "-e", "foo", "--force-color"]);
+    assert!(out.contains("\x1b[1m[N]\x1b[0m"), "{out:?}");
+    let (_, out, _) = on(&root, &["eix", "-e", "foo", "-F"]);
+    assert!(out.contains("\x1b[1m*\x1b[0m"), "{out:?}");
+    let (_, out, _) = on(&root, &["eix", "-c", "-e", "foo", "-F", "-n"]);
+    assert!(!out.contains('\x1b'), "{out:?}");
+    let (_, out, _) = on(&root, &["eix", "-c", "-e", "foo", "--color=always"]);
+    assert!(out.contains("\x1b[1m"), "{out:?}");
+    let (_, out, _) = on(&root, &["eix", "-c", "-e", "foo", "--color=never", "-F"]);
+    assert!(!out.contains('\x1b'), "{out:?}");
+    let (_, out, _) = on(&root, &["eix", "--json", "-e", "foo", "-F"]);
+    assert!(!out.contains('\x1b'), "{out:?}");
+    let (rc, _, err) = on(&root, &["eix", "-c", "--color", "bogus", "foo"]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("--color"), "{err}");
+}
+
 /// The real `eix`, when installed, reads our file and agrees on the packages.
 #[test]
 fn the_real_eix_reads_what_eix_update_wrote() {

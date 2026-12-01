@@ -698,7 +698,7 @@ Manifest tree (nested Manifests verified before they are read, stray and missing
 
 ### sestante configuration, cleaning and mirror tools (2026-11-30)
 
-`etc-update`, `dispatch-conf`, `env-update`, `eclean`, `eclean-dist`, `eclean-pkg`, `eread`, `elogv`, `revdep-rebuild` (report only), `mirrorselect` and `emirrordist` are applets. Each writing one lists by default and writes zero bytes, or needs an explicit flag, and refuses a path that leaves `--root` through a symlink. Try: `sestante --root=/tmp/r env-update --check; echo $?` prints `would write <path>` and exits 1 when `etc/profile.env` is stale, and a second run after `sestante --root=/tmp/r env-update -n` exits 0 with no output. `eselect` and `ebuild` are not sestante material (owner decision); `catalyst` and `crossdev` are not done.
+`etc-update`, `dispatch-conf`, `env-update`, `eclean-dist`, `eclean-pkg` (the `eclean` dispatcher was removed in #866), `eread`, `elogv`, `revdep-rebuild` (report only), `mirrorselect` and `emirrordist` are applets. Each writing one lists by default and writes zero bytes, or needs an explicit flag, and refuses a path that leaves `--root` through a symlink. Try: `sestante --root=/tmp/r env-update --check; echo $?` prints `would write <path>` and exits 1 when `etc/profile.env` is stale, and a second run after `sestante --root=/tmp/r env-update -n` exits 0 with no output. `eselect` and `ebuild` are not sestante material (owner decision); `catalyst` and `crossdev` are not done.
 
 ### sestante dispatch-conf menu, catalyst and crossdev (2026-11-30)
 
@@ -707,3 +707,51 @@ Manifest tree (nested Manifests verified before they are read, stray and missing
 ## sestante dispatch-conf (865)
 
 `dispatch-conf` now reads every `dispatch-conf.conf` key, merges and edits interactively, and keeps the `.dist` archive honest. A comment-only update is auto-merged, archived and logged: with `etc/app.conf` holding `a=1`, `etc/._cfg0000_app.conf` holding `a=1` plus `# tuned`, and `log-file=/var/log/dc.log` in the conf, `sestante dispatch-conf --root /tmp/dcproof --auto /etc` prints `merged: /etc/app.conf: ` and exits 0; the target gains the comment line, `var/log/dc.log` (created mode 0600) holds the `---`/`+++` diff, and `etc/config-archive/etc/app.conf.dist` holds the distributed update. A `use-rcs=yes` conf exits 2 without touching anything, a log path escaping `--root` (even through a symlinked final component) exits 2, and after an interactive `m`+`u` merge a later `--auto` with `replace-unmodified=yes` leaves the user merge pending instead of overwriting it.
+
+## sestante eclean dispatcher removed (866)
+
+`sestante eclean` is no longer an applet: only `eclean-dist` and `eclean-pkg` remain, sharing one engine. Try: `sestante eclean; echo $?` prints `sestante: unknown applet "eclean"` and exits 2, while `sestante eclean-dist -p --root /tmp/r; echo $?` still lists what it would delete and exits 0. Nothing else changed: distfiles candidates stay top-level regular files of `DISTDIR`, packages candidates stay the files the `PKGDIR` index names, and `-p` still writes nothing.
+
+## sestante eix colour (867)
+
+`sestante eix` colours its leading status mark when the output is a terminal, or always with `-F`/`--force-color`/`--color=always`, and never with `-n`/`--nocolor`/`--color=never`, with `NO_COLOR`, `--json`, `--format` or `--only-names`; a bad `--color` value exits 2 by sestante decision (host eix 0.36.9 accepts it). The last of `-F`/`-n` wins and `--color` overrides both, all probed on host eix 0.36.9. Try: `sestante eix -e foo -F --root /tmp/r | cat -v` shows `^[[1m` around the mark even piped, and the same with `-F -n` shows none. The missing-options plan is `LLM/09.867-sestante-eix.opus.md` (Status proposed, slices S1–S8 from host `eix --help` and `man eix`; the five `restrict-*`/`properties-*` options belong to S5).
+
+## sestante elogv viewer (868)
+
+On a terminal `sestante elogv` opens a viewer: search box on top (`/`), a table of `Category | Package | Type | Date` with per-column sort keys (`a p c t`, `r` reverses), the selected log below (Space pages), and a status line with the position, the shown/total counts and the number of elog files. Packages in `var/lib/portage/world` print bold, others normal; the list starts newest-first, nothing is ever written (a restart resets sort, search and selection), and new files appear on the 500 ms refresh keeping the selection. Piped, `--json` or `-f` output is the old listing line per file. Try: `sestante elogv --root /tmp/r | head -2` lists `cpv  date  INFO=n ...` lines and exits 0, while the same on a terminal opens the table. Type is the highest class present (`ERROR > WARN > LOG > QA > INFO`, per upstream elogv 0.8.4; `summary.log` excluded), checked deterministically through ratatui's `TestBackend`.
+
+## sestante emaint sync (869)
+
+`sestante emaint sync` syncs the repositories named in `<root>/etc/portage/repos.conf` with git, rsync or webrsync child processes and stamps `<root>/var/cache/sestante/last-sync`. It writes at once — there is no `--check` and no dry run, said so in `--help` — honouring `sync-git-verify-commit-signature` and `sync-openpgp-key-path`, and every repository path is confined below `--root` (`..` and symlink escapes exit 2 before any child runs; the system tempdir holds only the throwaway `GNUPGHOME`). Try: with a `repos.conf` pointing `sync-type = git` at a local bare repo, `sestante emaint sync --root /tmp/r` prints `sync: synced: gentoo: git <uri>` and exits 0, and a second run after an upstream commit fast-forwards it. Portuale's own `--sync` non-goal is unchanged.
+
+## sestante emirrordist S2 (870, partial)
+
+`-j` is now real parallelism: the Manifest check phase runs on N threads and the rows are sorted afterwards, so output never depends on the thread count. `--load-average` is a validated float that drops the check to one thread when `/proc/loadavg` is over it, `--tries` a validated integer honoured by the fetch flow, and `--distfiles-local` exempts its names with a writable-directory check. Try: `sestante emirrordist --root=/ --distfiles /var/cache/distfiles --dry-run -j4 --repo gentoo` prints `6429 ok, 62424 missing, 0 bad, 744 unused` and exits 1. Fetching, the deletion/recycle databases, the cpv-annotated logs and the content-hash layout stay owner-gated (residues #904–#908); the dry run never writes.
+
+## sestante enalyze verification (871)
+
+`enalyze` was checked against gentoolkit 0.8.2 on the live host (~2100 installed packages) and pinned by fixture tests: `analyze keywords` and `rebuild keywords -p` are byte-identical, counts, state markers, the IUSE `+`/`-` default semantics and `--json` agree, and the original's `rebuild use` crash (it sets `.slot` on an immutable atom) is implemented from the source logic instead. Try: `sestante enalyze --root=/ analyze keywords` prints the `Keyword  System  #pkgs` table with `amd64 ... default  1105`. The refusals (`pkguse`, `unmask`, `-p`, bare `rebuild`) are confirmed decisions, not gaps — no residue was filed.
+
+## sestante equery low-risk slices (872, partial)
+
+Six read-only slices landed: `belongs -h`/`--earlyout`, `depends -d`/`--direct` (silent no-op like the original), `files -e`/`--exact-name`, `has`/`hasuse -i`/`--installed` (compat no-op), `size -e` (warns and continues), `meta -S`/`--stablereq`. Try: `sestante equery --root=/ belongs -n /bin/sed` prints `sys-apps/sed`, and `sestante equery --root=/ meta -S sys-apps/sed` prints the stabilisation line. Everything tree-dependent (reverse-deps over all versions, tree search, binpkg-missing, `files -f conf`, eshowkw flags, `equery -h <module>`) is residues #909–#914.
+
+## sestante etc-update real gaps (873)
+
+Every option, conf key and menu item was compared with the host original; two real gaps were filled and the rest confirmed deliberately missing under the never-prompts contract. `-v` now dumps the effective settings (root, scan, protect-mask union, mode, pending count) to stderr, and hidden directories are pruned from the walk like the original's `-name '.*' -type d -prune`. Try: `sestante etc-update --root=/tmp/r -v` prints `etc-update: root=/tmp/r`, `scan=...`, `protect-mask=...`, `mode=list`, `pending=0`. No prompt, no write without an explicit automode: unchanged.
+
+## sestante euse editing (874)
+
+Owner 2026-11-30 lifted the "never writes" rule for `euse`, and the editing forms landed: `-E`/`-D`/`-R`/`-P` on `USE=` in `make.conf` (file or directory shape) and `-p` on `package.use` (file or directory shape), atomic tmp-file plus rename, `--root`-confined with symlink escapes refused, `--pretend` dry run and `--json` per-flag report. Try: `sestante euse --root=/ -E acl --pretend` prints `would write /etc/portage/make.conf: USE="acl"` and exits 0 while the file is untouched. The profile reader does not read the `make.conf/` directory shape yet (residue #903, warns on stderr).
+
+## sestante genlop -c -i -p (876)
+
+`genlop` now answers the three missing queries from the log plus VDB under `--root`: `-c` joins sandbox processes in `<root>/proc` to unfinished merge starts (elapsed time, ETA from the trimmed newest-ten mean), `-i` prints totals, the average and the installed ebuilds with USE/CFLAGS, `-p` predicts pending merges from piped `emerge -p` lines, and `-q` parses as a no-op. Try: `sestante genlop --root=/ -i sys-apps/sed` prints `Total builds: 16`, `Global build time: 17 minutes and 43 seconds`, `Average merge time: 1 minute and 6 seconds`. Deterministic except the real-time elapsed clock, which the tests pin by shape only.
+
+## sestante mirrorselect -r (878)
+
+`-r` ranks rsync mirrors by TCP-connect probe (64-way parallel, ms then URL for a stable order) and prints the fastest as `sync-uri = rsync://...`; `-o` writes that line into `<root>/etc/portage/repos.conf/gentoo.conf`, explicit flag only. No `SYNC=` in `make.conf` (deprecated: `-r -w` is exit 2). Try: with a local listener on 18999, `sestante mirrorselect -r -m /tmp/mirrors.txt` prints `mirrorselect: 1 of 2 mirrors chosen` and `sync-uri = rsync://127.0.0.1:18999/gentoo`. Review #878 extended the `resolve_inside` confinement check to the nearest existing ancestor, so a `repos.conf` linked out of the root exits 2 before anything is created (pinned end to end).
+
+## sestante q* completion (879, partial)
+
+Ten read-only slices closed the portage-utils 0.97.1 gaps: `qlist -U`/`-c`/`-m`/`-F`, `qatom -c`/`-s`/`-l`, `qdepends -R`, `qgrep` tree and eclasses, `quse` tree/`-a`/`-L`/`-D`/`-F`, `qwhich -t`/`-b`, `qcheck -P`/`-p`, `qfile -o`/`-x`, `qsize -F`, `qmanifest -p` — each differential-probed against the host original where one exists. Try: `sestante qlist --root=/ -IU sys-apps/sed` prints `sys-apps/sed acl nls xattr`; `sestante qatom -c '>=sys-apps/sed-4' sys-apps/sed-4.9` prints `>=sys-apps/sed-4 == sys-apps/sed-4.9`; `sestante qfile --root=/ -o /bin/sed /no/such/file` prints `/no/such/file` and exits 1. `qpkg`/`qmerge` are plan-only (`LLM/09.879-sestante-qstar.opus.md`); residues #915–#922 (`qmerge` owner-gated, `qlop -r`, `format.rs` edge, `qlist -k`/`-t`).

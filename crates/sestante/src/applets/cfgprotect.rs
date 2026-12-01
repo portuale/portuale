@@ -131,6 +131,13 @@ fn walk(
             continue;
         };
         if meta.is_dir() {
+            // The original prunes hidden directories (`-name '.*' -type d
+            // -prune`), so version-control metadata is not entered during
+            // the recursion.
+            // Portage: /usr/sbin/etc-update scan(), bin/dispatch-conf grind()
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
             walk(&path, masks, found, skipped);
             continue;
         }

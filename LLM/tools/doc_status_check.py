@@ -36,7 +36,7 @@ LLM = os.path.join(ROOT, "LLM")
 
 FIRST_ENFORCED = 493
 
-ITEM = re.compile(r"^(\d+)\. \*\*(DONE|OPEN|WITHDRAWN|CLOSED|SPLIT)?")
+ITEM = re.compile(r"^(\d+)\. \*\*(DONE|OPEN|PARTIAL|WITHDRAWN|CLOSED|SPLIT)?")
 MALFORMED = re.compile(r"^(\d+)\. \d+\.")
 TIER = re.compile(r"^## Tier (\d+)")
 PLAN_NAME = re.compile(r"^(\d+)\.(\d+)-")

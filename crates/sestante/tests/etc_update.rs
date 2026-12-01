@@ -179,6 +179,25 @@ fn mask_is_merged_and_scan_paths_limit_the_scan() {
     let (rc, out, _) = on(&root, &["etc-update"]);
     assert_eq!(rc, 0);
     assert!(!out.contains("masked"));
+    // $CONFIG_PROTECT_MASK is merged with --protect-mask: the settings dump
+    // shows the mask the scan actually uses, and the scan honours it.
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_sestante"))
+        .arg("etc-update")
+        .arg("--root")
+        .arg(&root)
+        .arg("-v")
+        .arg("/etc")
+        .env("CONFIG_PROTECT_MASK", "/etc/conf.d")
+        .env_remove("CONFIG_PROTECT")
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let (eout, eerr) = (
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr),
+    );
+    assert!(eerr.contains("protect-mask=/etc/conf.d"), "{eerr}");
+    assert!(eout.contains("masked: /etc/conf.d/net"), "{eout}");
     let (_, out, _) = on(&root, &["etc-update", "--protect-mask=/etc/conf.d"]);
     assert!(out.contains("masked: /etc/conf.d/net"), "{out}");
     let (rc, out, _) = on(&root, &["etc-update", "/etc/conf.d"]);
@@ -755,5 +774,70 @@ fn dispatch_without_terminal_writes_nothing_and_hints() {
     let (rc, out, err) = on(&root, &["dispatch-conf"]);
     assert_eq!(rc, 0, "{out}");
     assert!(err.contains("--auto"), "{err}");
+    assert_eq!(snapshot(&root), before);
+}
+
+/// --verbose prints the effective settings without changing anything.
+/// Behaviour source: host /usr/sbin/etc-update (sys-apps/portage-3.0.83-r1),
+/// `-v|--verbose: Show settings and such along the way` (the `if ${VERBOSE}`
+/// loop over the portage/cfg vars, stdout there; here stderr so stdout and
+/// --json stay parseable). PMS: not relevant (no ebuild behaviour).
+#[test]
+fn verbose_reports_settings_and_changes_nothing() {
+    let root = tree("eu-verbose");
+    let before = snapshot(&root);
+    let (rc_plain, out_plain, _) = on(&root, &["etc-update"]);
+    assert_eq!(rc_plain, 0, "{out_plain}");
+    assert!(out_plain.contains("pending:"), "{out_plain}");
+    let (rc, out, err) = on(&root, &["etc-update", "-v"]);
+    assert_eq!(rc, rc_plain);
+    assert_eq!(out, out_plain);
+    assert!(err.contains("root="), "{err}");
+    assert!(err.contains("scan="), "{err}");
+    assert!(err.contains("protect-mask="), "{err}");
+    assert!(err.contains("mode=list"), "{err}");
+    assert!(err.contains("pending=3"), "{err}");
+    // --json keeps stdout pure JSON lines: the settings dump goes to stderr.
+    let (rc, out, err) = on(&root, &["etc-update", "--json", "-v"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(err.contains("mode=list"), "{err}");
+    assert!(err.contains("pending=3"), "{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 3, "{out}");
+    assert!(
+        lines
+            .iter()
+            .all(|l| l.starts_with("{\"status\":\"pending\"") && l.ends_with('}')),
+        "{out}"
+    );
+    assert_eq!(snapshot(&root), before);
+    let (rc, _, err) = on(&root, &["etc-update", "--verbose", "--automode", "-7"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(err.contains("mode=discard"), "{err}");
+    assert!(!root.join("etc/._cfg0000_fstab").exists());
+}
+
+/// Hidden directories are not entered during the recursion, like the
+/// original's `find ... -name '.*' -type d -prune`; a hidden directory named
+/// as a scan path is still scanned (the prune is not applied to the start).
+/// Behaviour source: host /usr/sbin/etc-update (sys-apps/portage-3.0.83-r1),
+/// `scan()` find_opts. PMS: not relevant (no ebuild behaviour).
+#[test]
+fn hidden_dirs_are_not_entered() {
+    let root = support::scratch("eu-hidden");
+    w(&root, "etc/.git/._cfg0000_config", "new\n");
+    w(&root, "etc/.git/config", "old\n");
+    let before = snapshot(&root);
+    let (rc, out, _) = on(&root, &["etc-update"]);
+    assert_eq!((rc, out.as_str()), (1, ""));
+    // dispatch-conf shares cfgprotect::scan, so it prunes the same way.
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--list"]);
+    assert_eq!((rc, out.as_str()), (1, ""));
+    // An explicitly named hidden directory is scanned.
+    let (rc, out, _) = on(&root, &["etc-update", "/etc/.git"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("pending: /etc/.git/config"), "{out}");
+    let (rc, _, _) = on(&root, &["etc-update", "--automode", "-3"]);
+    assert_eq!(rc, 1);
     assert_eq!(snapshot(&root), before);
 }

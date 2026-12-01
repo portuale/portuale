@@ -119,6 +119,33 @@ fn meta_shows_maintainers_keywords_and_flags() {
 }
 
 #[test]
+fn meta_stablereq_lists_ccs_for_unstable_keywords() {
+    // Behaviour source: gentoolkit 0.8.2, equery/meta.py:98-116 (stablereq:
+    // each unstable ~arch keyword maps through STABLEREQ_arches to a cc
+    // address) and :296-299 (the "fullversion:slot: ccs" line).
+    let (r, g) = world("eqt-stablereq");
+    ebuild(
+        &g,
+        "app-misc",
+        "foo-1",
+        &[("KEYWORDS", "~amd64 ~x86"), ("SLOT", "0")],
+    );
+    ebuild(
+        &g,
+        "app-misc",
+        "foo-2",
+        &[("KEYWORDS", "~arm amd64"), ("SLOT", "0")],
+    );
+    write(&g.join("app-misc/foo/metadata.xml"), "<pkgmetadata/>\n");
+    let (rc, out, _) = on(&r, &["equery", "-N", "meta", "-S", "foo"]);
+    assert_eq!(rc, 0);
+    assert_eq!(
+        out,
+        " * app-misc/foo [gentoo]\n1:0: amd64@gentoo.org,x86@gentoo.org\n2:0: arm@gentoo.org\n"
+    );
+}
+
+#[test]
 fn depgraph_walks_the_tree_depth_first() {
     let (r, g) = world("eqt-depgraph");
     let m = |kw: &'static str, rd: &'static str| -> Vec<(&'static str, &'static str)> {

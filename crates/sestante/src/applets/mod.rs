@@ -85,10 +85,6 @@ static APPLETS: &[Applet] = &[
         run: dispatch_conf::run,
     },
     Applet {
-        name: "eclean",
-        run: eclean::run,
-    },
-    Applet {
         name: "eclean-dist",
         run: eclean::run_dist,
     },

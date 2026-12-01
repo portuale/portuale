@@ -13,11 +13,14 @@ names), then a summary line. `--json`: one object per row plus `{"status":"summa
 - Exit codes: 0 consistent (unused files alone do not matter), 1 a dry run found missing or bad files, 2 usage,
   I/O, unsupported layout, or a real run that would have to fetch. A real run with missing or bad files stops
   before it removes anything and writes only the success and failure logs.
-- Accepted and ignored: `--jobs/-j`, `--fetch-log-dir`, `--distfiles-db`, `--distfiles-local`,
-  `--restrict-mirror-exemptions`, `--ignore-use`, `--verify-existing-digest` (verification is always done),
-  `--mirror`, `--changed-log`, `--scheduled-deletion-log`, `--deletion-db`, `--deletion-delay`, `--temp-dir`,
-  `--recycle-db`, `--recycle-deletion-delay`, `--load-average`, `--tries`. Everything that needs a fetch or a
-  database of delayed deletions is not done.
+- Accepted and ignored: `--fetch-log-dir` and `--temp-dir` (validated as writable directories; only the
+  fetch flow uses them), `--distfiles-db`, `--restrict-mirror-exemptions`, `--ignore-use`,
+  `--verify-existing-digest` (verification is always done), `--mirror`, `--changed-log`,
+  `--scheduled-deletion-log`, `--deletion-db`, `--recycle-db`. Everything that needs a fetch or a
+  database of delayed deletions is not done. `--jobs`, `--load-average` and `--tries` are validated
+  and described under S2; `--distfiles-local` is honoured there.
+- `--deletion-delay` / `--recycle-deletion-delay` are accepted and not validated at all (the original
+  requires an int and pairs each with its db): they belong to S3's deletion database (plan 09.870 §4).
 - `--whitelist-from FILE`: names (one per line, `#` comments) never reported unused and never deleted.
 - The distfiles directory is taken literally as given (not joined to `--root`); the repository is read under `--root`.
 - Layout: `layout.conf` in DIR (or `--layout-conf FILE`, which must exist). `[structure]` entries ordered by key:
@@ -28,6 +31,60 @@ names), then a summary line. `--json`: one object per row plus `{"status":"summa
   listed unused because its name is wanted.
 - Logs (`--success-log`, `--failure-log`, `--deletion-log`): sorted names, one per line, written only when given
   and never in a dry run (a note goes to stderr).
+
+## fetch S2 (2026-11-30, plan 09.870; read-only options honoured, #870)
+
+`-j/--jobs` is real: the Manifest check phase runs on that many threads
+(`check_all`; default one thread, `-j N` is opt-in), and the rows are sorted
+afterwards so output never depends on the thread count. The default is a
+decided difference from `nproc`: a check reads each whole distfile into
+memory, so N threads would peak at N files. It matches Portage's own default
+(`AsyncScheduler.py:15-17` leaves `max_jobs` at 1 when `--jobs` is absent).
+A count below one is refused with exit 2 although argparse's `type=int`
+accepts it and `TaskScheduler(max_jobs=0)` would then schedule nothing: a
+silent no-op check is worse than a usage error (decided difference).
+Portage 3.0.83 runs fetch then delete under
+`TaskScheduler(max_jobs=jobs)` (`_emirrordist/MirrorDistTask.py:33-38`);
+parallel fetching is plan §4 S5, still owner-gated. `--load-average` is a
+validated float (garbage exits 2 like argparse's `type=float`;
+`main.py:53-58`) that drops the check phase to one thread when
+`/proc/loadavg` is over it (the scheduler load gate itself is S5). Decided
+differences: `nan`/`inf` are refused though argparse's `float` accepts them;
+the gate is strict `>` where `PollScheduler._can_add_job` blocks on `>=`
+(`PollScheduler.py:188-189`); and it is sampled once before the check, not
+re-checked every `_loadavg_latency` as `AsyncScheduler.py:84-95` does.
+`--tries` is a validated integer, exit 2 on garbage like argparse's
+`type=int` (`main.py:60-64`), with no effect until S5. `--temp-dir`,
+`--fetch-log-dir` and `--distfiles-local` must be writable directories when
+given (`main.py:330-337`, `:366-377`, `:404-413`); only the fetch flow uses
+the first two (S5). Decided difference: the test is `is_dir` plus the mode's
+write bits (`Permissions::readonly`), not `os.access(W_OK|X_OK)` on the
+normalised absolute path (`main.py:331-337`), so a 0555 directory is refused
+even for root and ACLs are not consulted.
+`--distfiles-local` must be a writable directory and exempts the names it
+holds from unused/deleted, mirroring
+`DeletionIterator.py:73-79`; the copy-from-local fast path
+(`FetchTask.py:217-222`) waits for S5. `--distfiles-db` stays
+accepted-and-ignored: it is a Python `shelve`/dbm cpv map
+(`Config.py:71-74,92-120`) with no Rust reader in the tree, so the format
+decision is S3's (see the plan §6.2).
+
+## residue (2026-11-30, #870 — owner-gated, plan 09.870 §4 S3/S5/S6)
+
+Real fetching (fs mirrors, `mirror://` expansion in random order, plain
+SRC_URI, the emirrordist-specific `wget -t 1` line at
+`_emirrordist/FetchTask.py:28`, temp file in `--temp-dir`/distfiles,
+atomic rename, layout hardlinks, per-file `--fetch-log-dir` transcripts),
+the deletion/recycle/distfiles/content shelve databases with their delays
+and expiry, `--scheduled-deletion-log`, the content-hash layout,
+`--mirror`/`--version`/env-defaults/table-parity options (S1), and the
+cpv-tab log format with `-v` levels and summary counters (S4) are all in
+the plan with their original file:line citations and the exact network and
+off-distfiles write sites (§3) for the owner's review. `portage-fetch`
+already owns the reusable halves: `flatten_src_uri`,
+`resolve_mirror_candidates`, `download_with_commands{,_quiet}`,
+`verify_digests{,_reader}`, and `layout.rs::MirrorLayout::get_path`.
+Proposed backlog numbers 892–897 (re-scan before filing, never reuse).
 
 ## fn plain_inside
 Step 8 review of every write and delete site. Sites: `remove` (unlink), `recycle` (rename, or copy-then-unlink

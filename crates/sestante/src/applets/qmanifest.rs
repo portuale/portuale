@@ -4,7 +4,10 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
+use std::io::{BufRead, IsTerminal};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use portage_binpkg::bytes_hex_digest;
 
@@ -13,7 +16,7 @@ use super::gemato::create;
 use crate::common::{Common, Output};
 use crate::json;
 
-const USAGE: &str = "usage: qmanifest [-c] [-d|-o] [--distdir DIR] [-q] [repo|dir]...  : check Manifest files\n       qmanifest -g [-s KEY] [-d|-o] repo|dir...  : generate Manifest files";
+const USAGE: &str = "usage: qmanifest [-c] [-d|-o] [--distdir DIR] [-q] [repo|dir]...  : check Manifest files\n       qmanifest -g [-s KEY] [-p] [-d|-o] repo|dir...  : generate Manifest files";
 const KNOWN: &[&str] = &[
     "c",
     "check",
@@ -78,12 +81,8 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(err, &format!("{bad} is not an option of qmanifest"));
     }
-    if p.has(&["p", "passphrase"]) {
-        return fail(
-            err,
-            "-p is not supported: sign with a key that gpg-agent can unlock",
-        );
-    }
+    // `-p` needs no handling here: checking ignores it, and `generate`
+    // reads it only when a key is signed.
     if p.has(&["g", "generate"]) {
         return generate(common, &p, out, err);
     }
@@ -144,12 +143,26 @@ fn generate(common: &Common, p: &Parsed, out: &mut dyn Write, err: &mut dyn Writ
     let sign = p
         .has(&["s", "signas"])
         .then(|| p.value(&["s", "signas"]).map(str::to_string));
+    // `-p` reads the signing passphrase from stdin, like the original;
+    // without `-s` there is nothing to hand it to, so stdin stays alone.
+    let passphrase = (sign.is_some() && p.has(&["p", "passphrase"]))
+        .then(|| read_passphrase(sign.as_ref().and_then(|o| o.as_deref())));
+    if passphrase.as_deref() == Some("") {
+        let _ = writeln!(
+            err,
+            "qmanifest: no GPG password given, gpg might ask for it again"
+        );
+    }
     let mut worst = 0u8;
     for (label, dir) in targets {
         let hashes = create::layout_hashes(&dir);
         if let Err(e) = create::check_hashes(&hashes, sign.is_some()) {
             return fail(err, &format!("{label}: {e}"));
         }
+        // With a passphrase the tree is written unsigned and the top
+        // Manifest is signed below, where `gpg` gets the passphrase;
+        // `create::run` has no channel for it.
+        let unsigned = matches!(&passphrase, Some(pw) if !pw.is_empty());
         let cfg = create::Config {
             profile: create::Profile::Ebuild,
             hashes,
@@ -159,10 +172,18 @@ fn generate(common: &Common, p: &Parsed, out: &mut dyn Write, err: &mut dyn Writ
             incremental: false,
             update: false,
             one_fs: false,
-            sign: sign.clone(),
+            sign: if unsigned { None } else { sign.clone() },
         };
         match create::run(&dir, &cfg) {
             Ok(s) => {
+                if unsigned {
+                    let key = sign.as_ref().and_then(|o| o.as_deref());
+                    if let Err(e) = sign_top(&dir, key, passphrase.as_deref().unwrap_or("")) {
+                        let _ = writeln!(err, "qmanifest: {label}: {e}");
+                        worst = crate::EXIT_ERROR;
+                        continue;
+                    }
+                }
                 if common.output == Output::Json {
                     let _ = writeln!(
                         out,
@@ -189,6 +210,98 @@ fn generate(common: &Common, p: &Parsed, out: &mut dyn Write, err: &mut dyn Writ
         }
     }
     worst
+}
+
+/// The `-p` passphrase: the first stdin line without its newline. The
+/// original prompts (`Password for GPG-key <key>:`) only when both
+/// streams are terminals; on a pipe it reads silently for scripted use.
+// The original reads stdin only when a key is signed and warns when it
+// gets nothing (host-oracle probes; see the code note).
+fn read_passphrase(key: Option<&str>) -> String {
+    if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        print!("Password for GPG-key {}: ", key.unwrap_or(""));
+        let _ = std::io::stdout().flush();
+    }
+    let mut line = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut line);
+    if line.ends_with('\n') {
+        line.pop();
+    }
+    if line.ends_with('\r') {
+        line.pop();
+    }
+    line
+}
+
+/// Clear-signs the top-level `Manifest` of an unsigned `create::run`,
+/// handing `gpg` the `-p` passphrase. The passphrase rides a `0600` file
+/// (`--passphrase-file`) because `gpg`'s stdin already carries the text.
+fn sign_top(dir: &Path, key: Option<&str>, passphrase: &str) -> Result<(), String> {
+    let path = dir.join("Manifest");
+    let text = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let signed = clearsign_with(&text, key, passphrase)?;
+    fs::write(&path, signed).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// A clear-signed copy of `text`, made by the system `gpg` with
+/// `--pinentry-mode loopback` and the passphrase on a `0600` file that
+/// is removed afterwards, whether signing works or not.
+fn clearsign_with(text: &[u8], key: Option<&str>, passphrase: &str) -> Result<Vec<u8>, String> {
+    let program = std::env::var("GNUPG").unwrap_or_else(|_| "gpg".into());
+    let tmp = std::env::temp_dir().join(format!(
+        ".qmanifest-passphrase-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos())
+    ));
+    fs::write(&tmp, format!("{passphrase}\n"))
+        .and_then(|()| fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)))
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let file = tmp.to_string_lossy().into_owned();
+    let mut args = vec![
+        "--batch",
+        "--yes",
+        "--pinentry-mode",
+        "loopback",
+        "--passphrase-file",
+        &file,
+        "--clearsign",
+    ];
+    if let Some(k) = key {
+        args.extend(["--local-user", k]);
+    }
+    let done = run_gpg(&program, &args, text);
+    let _ = fs::remove_file(&tmp);
+    let (ok, stdout, stderr) = done?;
+    if ok {
+        Ok(stdout)
+    } else {
+        Err(format!(
+            "signing failed: {}",
+            String::from_utf8_lossy(&stderr).trim()
+        ))
+    }
+}
+
+/// Runs `gpg`, feeds it `text` on stdin and waits, like `gemato::sig::run`
+/// (a private module, so `-p` signing keeps its own copy).
+fn run_gpg(program: &str, args: &[&str], text: &[u8]) -> Result<(bool, Vec<u8>, Vec<u8>), String> {
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run {program}: {e}"))?;
+    let mut pipe = child.stdin.take().ok_or("no stdin pipe")?;
+    let data = text.to_vec();
+    let feeder = std::thread::spawn(move || {
+        let _ = pipe.write_all(&data);
+    });
+    let o = child.wait_with_output().map_err(|e| e.to_string())?;
+    let _ = feeder.join();
+    Ok((o.status.success(), o.stdout, o.stderr))
 }
 
 /// Why a signature did not check out.

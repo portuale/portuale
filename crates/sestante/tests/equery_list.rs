@@ -181,3 +181,20 @@ fn has_package_prints_the_value_and_checks_arguments() {
     assert!(err.contains("--package"));
     assert_eq!(on(&r, &["equery", "has", "-o", "USE", "nls"]).0, 2);
 }
+
+#[test]
+fn has_and_hasuse_accept_the_legacy_installed_flag() {
+    // Behaviour source: gentoolkit 0.8.2, equery/has.py:148 and
+    // hasuse.py:133-135: -i/--installed stay in the opts but do nothing.
+    let r = vdb("eq-legacy-installed");
+    let (rc, out, _) = on(&r, &["equery", "-q", "has", "-i", "LICENSE", "GPL-3+"]);
+    assert_eq!((rc, out.as_str()), (0, "sys-apps/sed-4.10-r1\n"));
+    let (rc, out, _) = on(
+        &r,
+        &["equery", "-q", "has", "--installed", "LICENSE", "GPL-3+"],
+    );
+    assert_eq!((rc, out.as_str()), (0, "sys-apps/sed-4.10-r1\n"));
+    let (rc, out, _) = on(&r, &["equery", "-N", "hasuse", "--installed", "nls"]);
+    assert_eq!(rc, 0);
+    assert!(out.contains("sys-apps/sed-4.10-r1"), "{out}");
+}

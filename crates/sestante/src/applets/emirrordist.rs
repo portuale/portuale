@@ -31,6 +31,7 @@ const WITH_VALUE: &[&str] = &[
     "scheduled-deletion-log",
     "j",
     "jobs",
+    "l",
     "fetch-log-dir",
     "distfiles-db",
     "distfiles-local",
@@ -131,6 +132,41 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     }
     let dry = p.has(&["dry-run"]);
     let delete = p.has(&["delete"]);
+    // Only `jobs` changes behaviour (the check phase runs on that many
+    // threads); `tries` belongs to the fetch loop, which is not done, and is
+    // only validated. A count below one is a usage error here, though the
+    // original's `type=int` accepts it and the scheduler then runs nothing:
+    // a run that checks no file would exit 0 and look like success.
+    let jobs = match p.value(&["j", "jobs"]) {
+        // One thread unless `-j` asks for more: a check reads a whole
+        // distfile into memory, so the default peaks at one file.
+        None => 1,
+        Some(s) => match s.parse::<usize>() {
+            Ok(n) if n >= 1 => n,
+            _ => return fail(err, &format!("--jobs {s:?} is not a positive integer")),
+        },
+    };
+    if let Some(s) = p.value(&["tries"])
+        && s.parse::<i64>().is_err()
+    {
+        return fail(err, &format!("--tries {s:?} is not an integer"));
+    }
+    let load_average = match p.value(&["l", "load-average"]) {
+        None => None,
+        Some(s) => match s.parse::<f64>() {
+            Ok(f) if f.is_finite() => Some(f),
+            _ => return fail(err, &format!("--load-average {s:?} is not a number")),
+        },
+    };
+    // These three are only used by the fetch and delete flows, but a
+    // directory that could not be written is refused up front.
+    for opt in ["temp-dir", "fetch-log-dir", "distfiles-local"] {
+        if let Some(s) = p.value(&[opt])
+            && !writable_dir(s)
+        {
+            return fail(err, &format!("--{opt} '{s}' is not a writable directory"));
+        }
+    }
     let layouts = match load_layouts(&dir, p.value(&["layout-conf"])) {
         Ok(l) => l,
         Err(e) => return fail(err, &e),
@@ -147,13 +183,16 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
 
     let mut rows = Vec::new();
     let mut ok_names = Vec::new();
-    for (name, dist) in &dists {
-        match check(&dir, &layouts, name, dist) {
+    // The check phase runs on `jobs` threads; rows are sorted below, so the
+    // output never depends on the thread count.
+    let threads = if over_load(load_average) { 1 } else { jobs };
+    for (name, dist) in check_all(&dir, &layouts, &dists, threads) {
+        match dist {
             Check::Ok => ok_names.push(name.clone()),
             Check::Missing => rows.push(Row {
                 status: "missing",
                 name: name.clone(),
-                path: rel(&dir, &layouts[0].path(&dir, name)),
+                path: rel(&dir, &layouts[0].path(&dir, &name)),
                 detail: String::new(),
             }),
             Check::Bad(path, why) => rows.push(Row {
@@ -169,7 +208,13 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         rows.iter().filter(|r| r.status == "missing").count(),
         rows.iter().filter(|r| r.status == "bad").count(),
     );
-    let unused = unused_files(&dir, &layouts, &dists, &whitelist);
+    let unused = unused_files(
+        &dir,
+        &layouts,
+        &dists,
+        &whitelist,
+        p.value(&["distfiles-local"]).map(Path::new),
+    );
 
     // A real run that has something to fetch stops before it touches anything.
     let need_fetch = !failed.is_empty() && !dry;
@@ -401,6 +446,30 @@ fn safe_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\0'])
 }
 
+/// Whether the one-minute load at the start of `loadavg` is over `limit`.
+fn over_limit(loadavg: &str, limit: f64) -> bool {
+    loadavg
+        .split_whitespace()
+        .next()
+        .and_then(|l| l.parse::<f64>().ok())
+        .is_some_and(|l| l > limit)
+}
+
+/// Whether the one-minute load in `/proc/loadavg` is over `limit`; unreadable
+/// means no.
+fn over_load(limit: Option<f64>) -> bool {
+    let Some(limit) = limit else {
+        return false;
+    };
+    fs::read_to_string("/proc/loadavg").is_ok_and(|t| over_limit(&t, limit))
+}
+
+/// Whether `path` is a directory we may write to.
+fn writable_dir(path: &str) -> bool {
+    let p = Path::new(path);
+    p.is_dir() && fs::metadata(p).is_ok_and(|m| !m.permissions().readonly())
+}
+
 enum Check {
     Ok,
     Missing,
@@ -435,14 +504,49 @@ fn check(dir: &Path, layouts: &[Layout], name: &str, dist: &Dist) -> Check {
     Check::Ok
 }
 
+/// Checks every named distfile, on `jobs` threads when that helps; the
+/// result keeps input (name-sorted) order, so callers stay deterministic.
+fn check_all(
+    dir: &Path,
+    layouts: &[Layout],
+    dists: &BTreeMap<String, Dist>,
+    jobs: usize,
+) -> Vec<(String, Check)> {
+    let names: Vec<&String> = dists.keys().collect();
+    if jobs <= 1 || names.len() < 2 {
+        return names
+            .into_iter()
+            .map(|n| (n.clone(), check(dir, layouts, n, &dists[n.as_str()])))
+            .collect();
+    }
+    let chunk = names.len().div_ceil(jobs);
+    std::thread::scope(|s| {
+        names
+            .chunks(chunk)
+            .map(|c| {
+                s.spawn(|| {
+                    c.iter()
+                        .map(|n| ((*n).clone(), check(dir, layouts, n, &dists[n.as_str()])))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect()
+    })
+}
+
 /// The regular files in `dir` (by every layout) that no Manifest names and
-/// the whitelist does not keep, as `(name, path)` sorted by name. Links,
-/// directories and hidden files are never listed.
+/// neither the whitelist nor `local` (the `--distfiles-local` directory,
+/// whose files the original spares from deletion) keeps, as `(name, path)`
+/// sorted by name. Links, directories and hidden files are never listed.
 fn unused_files(
     dir: &Path,
     layouts: &[Layout],
     dists: &BTreeMap<String, Dist>,
     whitelist: &HashSet<String>,
+    local: Option<&Path>,
 ) -> Vec<(String, PathBuf)> {
     let mut found = BTreeSet::new();
     for layout in layouts {
@@ -458,7 +562,8 @@ fn unused_files(
                     || name.ends_with(".portage_lockfile")
                     || (h == dir && name == "layout.conf")
                     || dists.contains_key(&name)
-                    || whitelist.contains(&name);
+                    || whitelist.contains(&name)
+                    || local.is_some_and(|l| l.join(&name).exists());
                 if plain && !skip {
                     found.insert((name, e.path()));
                 }
@@ -650,6 +755,13 @@ mod tests {
             p,
             PathBuf::from(format!("/d/{}/{}/f.tar", &h[0..1], &h[1..2]))
         );
+    }
+
+    #[test]
+    fn load_limit_is_strictly_over() {
+        assert!(over_limit("12.5 1.0 0.5 1/100 4242\n", 10.0));
+        assert!(!over_limit("10.0 1.0 0.5 1/100 4242\n", 10.0));
+        assert!(!over_limit("not-a-load 1.0 0.5\n", 10.0));
     }
 
     #[test]

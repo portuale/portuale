@@ -8,16 +8,19 @@ use portage_vdb::contents::{self, ContentsLine};
 use regex::Regex;
 
 use super::args::{self, Parsed};
+use super::atom_split::Split;
+use super::format::expand;
 use super::pkgmatch::{Pkg, matches};
 use crate::common::{Common, Output};
 use crate::ctx::ReadDb;
 use crate::json;
 
-const USAGE: &str =
-    "usage: qsize [-f] [-s] [-S] [-m|-k|-b] [-i REGEXP] [-v] [pkgname]...  : calculate size usage";
+const USAGE: &str = "usage: qsize [-f] [-s] [-S] [-m|-k|-b] [-i REGEXP] [-F FORMAT] [-v] [pkgname]...  : calculate size usage";
 const KNOWN: &[&str] = &[
     "f",
     "filesystem",
+    "F",
+    "format",
     "s",
     "sum",
     "S",
@@ -40,7 +43,6 @@ const KNOWN: &[&str] = &[
     "h",
     "help",
 ];
-const LATER: &[&str] = &["F", "format"];
 
 /// What one package, or the whole run, adds up to.
 #[derive(Default, Clone, Copy)]
@@ -74,13 +76,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         return 0;
     }
     if let Some(bad) = p.unknown(KNOWN) {
-        let name = bad.trim_start_matches('-');
-        let why = if LATER.contains(&name) {
-            "is not implemented yet"
-        } else {
-            "is not an option of qsize"
-        };
-        return fail(err, &format!("{bad} {why}"));
+        return fail(err, &format!("{bad} is not an option of qsize"));
     }
     let ignore = match p.value(&["i", "ignore"]).map(Regex::new).transpose() {
         Ok(r) => r,
@@ -130,7 +126,13 @@ fn report(
             writeln!(
                 out,
                 "{}",
-                line(&pkg.name(verbose), &pkg.cpv(), t, p, common.output)
+                line(
+                    &name(db, &pkg, p, verbose)?,
+                    &pkg.cpv(),
+                    t,
+                    p,
+                    common.output
+                )
             )
             .map_err(|e| e.to_string())?;
         }
@@ -182,6 +184,28 @@ fn measure(db: &ReadDb, pkg: &Pkg, scan: &mut Scan) -> Result<Total, String> {
         }
     }
     Ok(t)
+}
+
+/// The name one per-package line starts with: with `-F` the format expanded
+/// over the full atom (`category/pf:slot::repo`), otherwise `category/name`
+/// or `category/pf` with `-v` (`-F` wins over `-v`).
+///
+/// # Errors
+/// The database cannot be read, or the format has no closing bracket or
+/// names no field `format::expand` knows.
+fn name(db: &ReadDb, pkg: &Pkg, p: &Parsed, verbose: bool) -> Result<String, String> {
+    // Portage: qsize.c, `qsize_cb` prints `atom_format(fmt, full_atom)`;
+    // the summary line below never uses the format.
+    if let Some(f) = p.value(&["F", "format"]) {
+        let repo = db.field(&pkg.key, "repository")?;
+        let atom = if repo.is_empty() {
+            format!("{}:{}", pkg.cpv(), pkg.slot)
+        } else {
+            format!("{}:{}::{repo}", pkg.cpv(), pkg.slot)
+        };
+        return expand(f, &Split::parse(&atom)?);
+    }
+    Ok(pkg.name(verbose))
 }
 
 fn line(name: &str, cpv: &str, t: Total, p: &Parsed, output: Output) -> String {

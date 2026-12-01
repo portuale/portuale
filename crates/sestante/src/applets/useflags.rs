@@ -376,6 +376,32 @@ impl Settings {
         }
     }
 
+    /// What the user's `package.use` lines that address the `cat/pn` package
+    /// (any version or slot form) say about `flag`, for the editing forms.
+    pub fn package_flag(&self, flag: &str, pkg: &str) -> Option<bool> {
+        let mut v = None;
+        for (atom, toks) in &self.config.package_use_user {
+            let t = atom.trim_start_matches(['=', '<', '>', '~']);
+            let t = t.split(':').next().unwrap_or(t);
+            // Like `atom_covers_pkg` in `euse.rs`: a `-` suffix only counts
+            // when a version follows it, so `foo-bar` never matches `foo`.
+            let covers = t == pkg
+                || t.strip_prefix(&format!("{pkg}-"))
+                    .is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()));
+            if !covers {
+                continue;
+            }
+            for t in toks {
+                if t == flag {
+                    v = Some(true);
+                } else if t.strip_prefix('-') == Some(flag) {
+                    v = Some(false);
+                }
+            }
+        }
+        v
+    }
+
     /// What the user's `package.use` lines that match the package say about `flag`.
     pub fn package_use(&self, flag: &str, pkg: PkgRef) -> Option<bool> {
         let PkgRef {
@@ -546,5 +572,16 @@ mod tests {
         assert_eq!(s.status("g_on").globals, Some(true));
         assert_eq!(s.status("g_on").defaults, Some(false));
         assert!(s.known_flags().contains("g_off"));
+    }
+
+    #[test]
+    fn package_flag_ignores_longer_package_names() {
+        let config = portage_profile::Config {
+            package_use_user: vec![("app-misc/foo-bar".into(), vec!["nls".into()])],
+            ..Default::default()
+        };
+        let s = Settings::from_config(config);
+        assert_eq!(s.package_flag("nls", "app-misc/foo"), None);
+        assert_eq!(s.package_flag("nls", "app-misc/foo-bar"), Some(true));
     }
 }

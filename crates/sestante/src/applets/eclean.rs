@@ -1,4 +1,4 @@
-//! `eclean`, `eclean-dist` and `eclean-pkg`: delete the distfiles and binary
+//! `eclean-dist` and `eclean-pkg`: delete the distfiles and binary
 //! packages that nothing installed or in the tree needs.
 //!
 //! Without `-p` the files are deleted; there is no prompt. `-p` writes
@@ -20,8 +20,7 @@ use crate::ctx::ReadDb;
 use crate::json;
 use crate::tree::Tree;
 
-const USAGE: &str = "usage: eclean distfiles|packages [-p] [-d] [-n] [-t TIME] [-s SIZE] [-f] \
-     [-e FILE] [-q]  (also eclean-dist, eclean-pkg)";
+const USAGE: &str = "usage: eclean-dist [-p] [-d] [-n] [-t TIME] [-s SIZE] [-f] [-e FILE] [-q]\n       eclean-pkg [-p] [-d] [-n] [-t TIME] [-e FILE] [-q]";
 const COMMON_KNOWN: &[&str] = &[
     "p",
     "pretend",
@@ -80,37 +79,20 @@ struct Victim {
     bytes: u64,
 }
 
-/// `eclean distfiles|packages`.
-pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    let Some((action, rest)) = argv.split_first().filter(|(a, _)| !a.starts_with('-')) else {
-        // No action given: only `--help` is answered.
-        return go(None, common, argv, out, err);
-    };
-    let mode = match action.as_str() {
-        "distfiles" | "dist" => Mode::Distfiles,
-        "packages" | "pkg" => Mode::Packages,
-        other => {
-            let _ = writeln!(err, "eclean: {other} is not an action\n{USAGE}");
-            return crate::EXIT_ERROR;
-        }
-    };
-    go(Some(mode), common, rest, out, err)
-}
-
 /// `eclean-dist`.
 pub fn run_dist(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    go(Some(Mode::Distfiles), common, argv, out, err)
+    go(Mode::Distfiles, common, argv, out, err)
 }
 
 /// `eclean-pkg`.
 pub fn run_pkg(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    go(Some(Mode::Packages), common, argv, out, err)
+    go(Mode::Packages, common, argv, out, err)
 }
 
 /// Runs one mode; 0 when done (even when nothing needed cleaning), 2 on a
 /// usage error, a missing directory or a file that could not be removed.
 fn go(
-    mode: Option<Mode>,
+    mode: Mode,
     common: &Common,
     argv: &[String],
     out: &mut dyn Write,
@@ -128,9 +110,6 @@ fn go(
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
-    let Some(mode) = mode else {
-        return fail(err, &format!("an action is needed\n{USAGE}"));
-    };
     let extra = if mode == Mode::Distfiles {
         DIST_KNOWN
     } else {

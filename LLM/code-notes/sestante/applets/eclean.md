@@ -1,8 +1,10 @@
 # crates/sestante/src/applets/eclean.rs
 
-## fn run
-`eclean distfiles|packages`, plus the separate applets `eclean-dist` (`run_dist`) and `eclean-pkg` (`run_pkg`),
-all one engine in `go`. Behaviour follows gentoolkit's `eclean` (read for behaviour only): without `-p` it deletes,
+## fn run_dist, fn run_pkg (the `eclean` dispatcher was removed in #866)
+The separate applets `eclean-dist` (`run_dist`) and `eclean-pkg` (`run_pkg`) share
+one engine in `go`, which takes a `Mode` instead of the old `Option<Mode>`:
+there is no dispatcher and no action-less path. Behaviour follows gentoolkit's
+`eclean` (read for behaviour only): without `-p` it deletes,
 there is never a prompt; `-i` is refused with exit 2 for distfiles (in `eclean-pkg` `-i` is the original's
 `--ignore-failure`, a missing PKGDIR then is exit 0). Exit codes: 0 done (nothing to clean included), 2 usage
 error, missing directory, or a file that could not be removed. `-p` writes nothing (tests compare a byte
@@ -36,3 +38,11 @@ removes the temporary. `Packages.gz` is left as is, like `emaint binhost`.
 - DISTDIR comes from the config (`distdir_from_config`) below `--root`, not from the environment.
 - Output is ` [ N KiB ] name` rows and a total line like `qpkg -c`; no colour, `-C` is accepted and ignored.
 - `-D` is accepted as a synonym of `-d` (the brief named it); the original knows `-d/--deep`.
+
+## fn run removed (#866)
+The `eclean distfiles|packages` dispatcher is gone: the applet table holds only
+`eclean-dist` (`run_dist`) and `eclean-pkg` (`run_pkg`), and `go` takes a `Mode`
+instead of an `Option<Mode>`, so every run answers for one of the two kept
+applets (`--help` included). The usage text now names the two kept applets.
+`eclean` answers the front-end's `unknown applet` error with exit 2, pinned
+by a test.

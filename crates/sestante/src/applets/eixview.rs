@@ -1,9 +1,19 @@
 //! How `eix` writes a package: version tags, flag lists and the version lines.
-//! No colour is ever written.
+//! Colour is only the leading status mark in bold, and only when the caller
+//! says the output wants it; `--json`, `--format` and `--only-names` stay plain.
 
 use std::collections::BTreeMap;
 
 use super::eixdb::{Package, Version};
+
+/// Wraps `s` in bold when `colour` is on, else returns it unchanged.
+pub(crate) fn paint(colour: bool, s: &str) -> String {
+    if colour {
+        format!("\x1b[1m{s}\x1b[0m")
+    } else {
+        s.to_string()
+    }
+}
 
 /// What the host system looks like to the tags: the architecture and the
 /// `USE_EXPAND` variables.

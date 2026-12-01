@@ -1,21 +1,23 @@
-//! `genlop`: the merge, unmerge and sync history from `emerge.log`.
+//! `genlop`: the merge, unmerge and sync history from `emerge.log`,
+//! plus the running merge (`-c`), per-package info (`-i`) and pending-merge
+//! prediction (`-p`).
 
-use std::io::Write;
+use std::io::{IsTerminal, Read, Write};
 
 use chrono::{DateTime, Duration, Local, Months, NaiveDate, NaiveTime, TimeZone, Utc};
 use regex::{Regex, RegexBuilder, escape};
 
-use super::args;
+use super::args::{self, Parsed};
 use super::emergelog::{self, Kind, Op};
 use crate::common::{Common, Output};
 use crate::json;
 
-const USAGE: &str = "usage: genlop [-e] [-f LOGFILE]... [-g] [-l] [-r] [-s|-S] [-t] [-u] [-n] [--date DATE [--date DATE]] [category/package]...";
+const USAGE: &str = "usage: genlop [-c] [-e] [-f LOGFILE]... [-g] [-i] [-l] [-p] [-q] [-r] [-s|-S] [-t] [-u] [-n] [--date DATE [--date DATE]] [category/package]...";
 const KNOWN: &[&str] = &[
-    "h", "?", "help", "t", "time", "u", "unmerge", "n", "nocolor", "l", "list", "s", "search", "S",
-    "g", "gmt", "e", "r", "rsync", "f", "v", "version",
+    "c", "current", "h", "?", "help", "t", "time", "u", "unmerge", "n", "nocolor", "l", "list",
+    "s", "search", "S", "g", "gmt", "e", "r", "rsync", "f", "v", "version", "i", "info", "p",
+    "pretend", "q",
 ];
-const LATER: &[&str] = &["c", "current", "i", "info", "p", "pretend", "q"];
 const VERSION: &str = "genlop (sestante), behaviour of genlop 0.30.12";
 /// `(from, to)` in epoch seconds.
 type Range = (i64, i64);
@@ -55,6 +57,10 @@ struct Opts {
     search: bool,
     sensitive: bool,
     json: bool,
+    info: bool,
+    /// Whether the history rows are shown: with `-i` they stay hidden
+    /// unless the history is asked for too, as in the original.
+    rows: bool,
     range: Option<Range>,
 }
 
@@ -75,14 +81,10 @@ fn run_inner(
         return Err(Stop::Done);
     }
     if let Some(bad) = p.unknown(KNOWN) {
-        let name = bad.trim_start_matches('-');
-        let why = if LATER.contains(&name) {
-            "is not implemented yet"
-        } else {
-            "is not an option of genlop"
-        };
-        return Err(Stop::Fail(format!("{bad} {why}")));
+        return Err(Stop::Fail(format!("{bad} is not an option of genlop")));
     }
+    // `-q` is obsolete: parsed above, ignored.
+    let info = p.has(&["i", "info"]);
     let o = Opts {
         gmt: p.has(&["g", "gmt"]),
         list: p.has(&["l", "list"]),
@@ -91,12 +93,11 @@ fn run_inner(
         search: p.has(&["s", "search"]),
         sensitive: p.has(&["S"]),
         json: common.output == Output::Json,
+        info,
+        rows: !info || p.has(&["t", "time"]) || p.has(&["l", "list"]) || p.has(&["e"]),
         range,
     };
     let rsync = p.has(&["r", "rsync"]);
-    if p.pos.is_empty() && !o.list && !o.unmerge && !rsync {
-        return Err(Stop::Fail(USAGE.to_string()));
-    }
     let files: Vec<&str> = p
         .opts
         .iter()
@@ -106,6 +107,16 @@ fn run_inner(
     let texts = read_logs(common, &files, &mut *out, &o)?;
     if rsync {
         return Ok(show_syncs(&texts, &o, out));
+    }
+    // Like the original, `-p` wins over `-c`, and both win over the listing.
+    if p.has(&["p", "pretend"]) {
+        return Ok(show_pretend(&texts, &p, &o, out, err));
+    }
+    if p.has(&["c", "current"]) {
+        return Ok(show_current(common, &texts, &o, out, err));
+    }
+    if p.pos.is_empty() && !o.list && !o.unmerge {
+        return Err(Stop::Fail(USAGE.to_string()));
     }
     let mut ops = Vec::new();
     for t in &texts {
@@ -121,6 +132,19 @@ fn run_inner(
             let m = vec![Matcher::new(arg, &o)?];
             if show_pass(&items, &m, Some(arg), &o, out) {
                 shown = true;
+                if o.info {
+                    show_info(
+                        &Info {
+                            arg,
+                            m: &m,
+                            items: &items,
+                            ops: &ops,
+                            common,
+                            o: &o,
+                        },
+                        out,
+                    );
+                }
             } else {
                 let _ = writeln!(err, "!!! Error: no merge found for '{arg}'");
             }
@@ -257,7 +281,8 @@ fn matches(ms: &[Matcher], e: &Event) -> bool {
 }
 
 /// Shows the events that match; `arg` is the package argument of a name
-/// search and gives the header. Returns whether anything was shown.
+/// search and gives the header. With `rows` off only the header is shown,
+/// for `-i` without the history options. Returns whether anything matched.
 fn show_pass(
     items: &[Event],
     ms: &[Matcher],
@@ -269,12 +294,12 @@ fn show_pass(
     // `-u` alone lists unmerges only; `-l` adds the merges.
     let want_merge = !o.unmerge || o.list || !listing;
     let want_unmerge = o.unmerge && listing;
-    let mut shown = false;
+    let mut matched = false;
     for e in items {
         if (e.merge && !want_merge) || (!e.merge && !want_unmerge) || !matches(ms, e) {
             continue;
         }
-        if !shown && !o.json {
+        if !matched && !o.json {
             let head = match arg {
                 Some(a) if !o.search && !a.ends_with('/') => {
                     ms[0].merge_head(&e.op.name).unwrap_or(a).to_string()
@@ -284,10 +309,12 @@ fn show_pass(
             };
             let _ = write!(out, " * {head}\n\n");
         }
-        shown = true;
-        write_event(e, o, out);
+        matched = true;
+        if o.rows {
+            write_event(e, o, out);
+        }
     }
-    shown
+    matched
 }
 
 fn header(o: &Opts) -> &'static str {
@@ -394,8 +421,8 @@ fn iso(ts: i64, gmt: bool) -> String {
     }
 }
 
-/// `1 day, 2 hours, 3 minutes and 4 seconds.`
-fn span(secs: i64) -> String {
+/// `1 day, 2 hours, 3 minutes and 4 seconds`, without the full stop.
+fn words(secs: i64) -> String {
     let parts = [
         (secs / 86400, "day"),
         (secs / 3600 % 24, "hour"),
@@ -415,8 +442,24 @@ fn span(secs: i64) -> String {
         seen = true;
         s.push_str(&format!("{n} {unit}{}", if *n > 1 { "s" } else { "" }));
     }
+    s
+}
+
+/// `words` with the full stop, for the merge-time line.
+fn span(secs: i64) -> String {
+    let mut s = words(secs);
     s.push('.');
     s
+}
+
+/// A live duration the way genlop words it: under a minute is
+/// `less than a minute`, not a second count.
+fn live_words(secs: i64) -> String {
+    if secs > 0 && secs < 60 {
+        "less than a minute".to_string()
+    } else {
+        words(secs)
+    }
 }
 
 /// Takes every `--date` and the words that form its date off `argv`.
@@ -577,6 +620,525 @@ fn ago(n: i64, unit: &str, now: DateTime<Local>) -> Option<i64> {
     }
 }
 
+/// Whether the merge `op` is of `pn`, in `cat` when given.
+fn same_pkg(op: &Op, cat: Option<&str>, pn: &str) -> bool {
+    let Some((ocat, opf)) = op.name.split_once('/') else {
+        return false;
+    };
+    if cat.is_some_and(|c| c != ocat) {
+        return false;
+    }
+    op_pn(opf) == pn
+}
+
+/// The package name of `category/pf`, cut at the first `-digit`.
+fn op_pn(pf: &str) -> &str {
+    ver_split(pf).map_or(pf, |(pn, _)| pn)
+}
+
+/// Splits `name-version` at the first `-digit`, like the name matcher.
+fn ver_split(s: &str) -> Option<(&str, &str)> {
+    s.match_indices('-')
+        .map(|(i, _)| i)
+        .find(|&i| i > 0 && s[i + 1..].starts_with(|c: char| c.is_ascii_digit()))
+        .map(|i| (&s[..i], &s[i + 1..]))
+}
+
+/// `(cat, pn)` from a `-p` argument; the version, when given, is dropped so
+/// the whole history of the package counts.
+fn split_target(arg: &str) -> (Option<String>, String) {
+    match arg.split_once('/') {
+        Some((cat, rest)) => match ver_split(rest) {
+            Some((pn, _)) => (Some(cat.to_string()), pn.to_string()),
+            None => (Some(cat.to_string()), rest.to_string()),
+        },
+        None => match ver_split(arg) {
+            Some((pn, _)) => (None, pn.to_string()),
+            None => (None, arg.to_string()),
+        },
+    }
+}
+
+/// `(cat, pn)` from one piped `emerge -p` line, e.g. `[ebuild  N    ] a/b-1`.
+fn pretend_line(line: &str) -> Option<(Option<String>, String)> {
+    let rest = line.strip_prefix('[')?;
+    if !rest.starts_with('e') {
+        return None;
+    }
+    let (_, after) = line.split_once(']')?;
+    let (cat, pf) = after.split_whitespace().next()?.split_once('/')?;
+    ver_split(pf).map(|(pn, _)| (Some(cat.to_string()), pn.to_string()))
+}
+
+/// The pending packages: the arguments, or the piped `emerge -p` lines on
+/// standard input when there are none. Standard input is only read when it is
+/// not a terminal, so this never blocks on a question.
+fn stdin_targets(out: &mut dyn Write) -> Vec<(Option<String>, String)> {
+    if std::io::stdin().is_terminal() {
+        return Vec::new();
+    }
+    let mut buf = String::new();
+    if std::io::stdin().read_to_string(&mut buf).is_err() {
+        return Vec::new();
+    }
+    let mut targets = Vec::new();
+    for line in buf.lines() {
+        if let Some(t) = pretend_line(line) {
+            let _ = writeln!(out, "{line}");
+            targets.push(t);
+        }
+    }
+    targets
+}
+
+/// `-p`: the time a merge of each pending package is expected to take, one
+/// history average per package. Reads the piped `emerge -p` output like the
+/// original, or plain package arguments so tests stay in-process.
+fn show_pretend(
+    texts: &[String],
+    p: &Parsed,
+    o: &Opts,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> bool {
+    let mut ops = Vec::new();
+    for t in texts {
+        ops.extend(emergelog::parse(t).ops);
+    }
+    let targets: Vec<(Option<String>, String)> = if p.pos.is_empty() {
+        stdin_targets(out)
+    } else {
+        p.pos.iter().map(|a| split_target(a)).collect()
+    };
+    if !o.json {
+        let _ = writeln!(
+            out,
+            "These are the pretended packages: (this may take a while; wait...)\n"
+        );
+    }
+    if targets.is_empty() {
+        let _ = writeln!(err, "\n!!! Error: no pretended packages found.");
+        return false;
+    }
+    let mut total = 0.0;
+    let (mut last_ok, mut last_name) = (false, String::new());
+    for (cat, pn) in &targets {
+        let name = cat
+            .as_deref()
+            .map_or_else(|| pn.clone(), |c| format!("{c}/{pn}"));
+        let (mut tm, mut n) = (0i64, 0i64);
+        for op in &ops {
+            if op.kind != Kind::Merge || op.end.is_none() || !same_pkg(op, cat.as_deref(), pn) {
+                continue;
+            }
+            tm += op.elapsed().unwrap_or(0);
+            n += 1;
+        }
+        if n == 0 {
+            let _ = write!(
+                err,
+                "\n!!! Error: couldn't get previous merge of {name}; skipping..."
+            );
+            last_ok = false;
+        } else {
+            let avg = tm as f64 / n as f64;
+            total += avg;
+            if o.json {
+                let f = [
+                    ("event", json::string("prediction")),
+                    ("name", json::string(&name)),
+                    ("prediction", (avg as i64).to_string()),
+                ];
+                let _ = writeln!(out, "{}", json::object(&f));
+            }
+            last_ok = true;
+        }
+        last_name = name;
+    }
+    // Like the original, only the last package decides between the estimate
+    // and the error.
+    if !last_ok {
+        let _ = writeln!(
+            err,
+            "\n!!! Error: {last_name} never merged; estimated time unknown."
+        );
+        return false;
+    }
+    let secs = total as i64;
+    if o.json {
+        let f = [
+            ("event", json::string("pretend_total")),
+            ("prediction", secs.to_string()),
+        ];
+        let _ = writeln!(out, "{}", json::object(&f));
+    } else {
+        let _ = writeln!(out, "\n\nEstimated update time: {}.", live_words(secs));
+    }
+    true
+}
+
+/// The sandbox processes under `<root>/proc`, oldest pid first: what the
+/// original finds with `ps` looking for `sandbox`. The `cmdline` files are
+/// NUL-separated; the package is the `[category/name-version]` token.
+fn sandbox_targets(root: &std::path::Path) -> Vec<(String, String)> {
+    let proc = root.join("proc");
+    let Ok(dirs) = std::fs::read_dir(&proc) else {
+        return Vec::new();
+    };
+    let mut pids: Vec<u64> = dirs
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().to_string_lossy().parse().ok())
+        .collect();
+    pids.sort_unstable();
+    let mut targets = Vec::new();
+    for pid in pids {
+        let Ok(cmd) = std::fs::read(proc.join(pid.to_string()).join("cmdline")) else {
+            continue;
+        };
+        let cmd = String::from_utf8_lossy(&cmd).replace('\0', " ");
+        if cmd.contains("sandbox")
+            && let Some(t) = sandbox_pkg(&cmd)
+        {
+            targets.push(t);
+        }
+    }
+    targets
+}
+
+/// The first `[category/name-version]` token of a sandbox command line.
+fn sandbox_pkg(cmd: &str) -> Option<(String, String)> {
+    let mut rest = cmd;
+    while let Some(l) = rest.find('[') {
+        rest = &rest[l + 1..];
+        let Some(r) = rest.find(']') else { break };
+        if let Some((cat, pf)) = rest[..r].split_once('/')
+            && let Some((pn, _)) = ver_split(pf)
+        {
+            return Some((cat.to_string(), pn.to_string()));
+        }
+        rest = &rest[r + 1..];
+    }
+    None
+}
+
+/// The `(X of Y)` counter of a merge start, or `?` when it does not parse.
+fn counter(counter: &str) -> (String, String) {
+    counter
+        .strip_prefix('(')
+        .and_then(|c| c.strip_suffix(')'))
+        .and_then(|c| c.split_once(" of "))
+        .map_or_else(
+            || ("?".to_string(), "?".to_string()),
+            |(x, y)| (x.to_string(), y.to_string()),
+        )
+}
+
+/// The mean of the newest ten durations, dropping the best and worst of ten.
+// Portage: genlop, `current` (last-ten bias, min/max trim).
+fn trimmed_mean(hist: &[i64]) -> Option<f64> {
+    if hist.is_empty() {
+        return None;
+    }
+    let mut hs: Vec<i64> = hist.iter().rev().take(10).copied().collect();
+    hs.sort_unstable();
+    if hs.len() == 10 {
+        hs = hs[1..9].to_vec();
+    }
+    Some(hs.iter().sum::<i64>() as f64 / hs.len() as f64)
+}
+
+/// `-c`: the merges running now, from the sandbox processes under
+/// `<root>/proc` and their starts in the log. The elapsed time needs the
+/// clock; the history average it is weighed against comes from the log.
+fn show_current(
+    common: &Common,
+    texts: &[String],
+    o: &Opts,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> bool {
+    let targets = sandbox_targets(&common.root);
+    if targets.is_empty() {
+        let _ = writeln!(
+            err,
+            "!!! Error: no working merge found.\n(the -c option only works if there is an ongoing compilation, see manpage)"
+        );
+        return false;
+    }
+    let mut ops = Vec::new();
+    for t in texts {
+        ops.extend(emergelog::parse(t).ops);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let mut shown = false;
+    for (cat, pn) in targets {
+        let (mut running, mut hist) = (None, Vec::new());
+        for op in &ops {
+            if op.kind != Kind::Merge || !same_pkg(op, Some(&cat), &pn) {
+                continue;
+            }
+            if op.end.is_some() {
+                hist.push(op.elapsed().unwrap_or(0));
+            } else {
+                running = Some(op);
+            }
+        }
+        let Some(run) = running else {
+            let _ = writeln!(err, "!!! Error: no merge found for '{cat}/{pn}'");
+            continue;
+        };
+        let (x, y) = counter(&run.counter);
+        let avg = trimmed_mean(&hist);
+        let elapsed = now - run.start;
+        if o.json {
+            let f = [
+                ("event", json::string("current")),
+                ("package", json::string(&run.name)),
+                ("position", num_or_str(&x)),
+                ("of", num_or_str(&y)),
+                ("elapsed", elapsed.to_string()),
+                (
+                    "prediction",
+                    avg.map_or_else(|| "null".to_string(), |a| (a as i64).to_string()),
+                ),
+            ];
+            let _ = writeln!(out, "{}", json::object(&f));
+        } else {
+            let _ = write!(out, "\n Currently merging {x} out of {y}\n");
+            let _ = write!(out, "\n * {}\n\n", run.name);
+            let _ = writeln!(out, "       current merge time: {}.", live_words(elapsed));
+            match avg {
+                None => {
+                    let _ = writeln!(out, "       ETA: unknown.");
+                }
+                Some(a) if elapsed as f64 >= a => {
+                    let _ = writeln!(out, "       ETA: any time now.");
+                }
+                Some(a) => {
+                    let _ = writeln!(
+                        out,
+                        "       ETA: {}.",
+                        live_words((a - elapsed as f64) as i64)
+                    );
+                }
+            }
+        }
+        shown = true;
+    }
+    shown
+}
+
+/// A counter for JSON: a number when it parses, a string otherwise.
+fn num_or_str(s: &str) -> String {
+    s.parse::<u64>()
+        .map_or_else(|_| json::string(s), |_| s.to_string())
+}
+
+/// Everything `-i` needs for one package argument.
+struct Info<'a> {
+    arg: &'a str,
+    m: &'a [Matcher],
+    items: &'a [Event<'a>],
+    ops: &'a [Op],
+    common: &'a Common,
+    o: &'a Opts,
+}
+
+/// `-i`: the totals and average over the log history, then the installed
+/// ebuilds: install date, USE with the unused flags negated, and the flag
+/// files the build used.
+fn show_info(info: &Info, out: &mut dyn Write) {
+    let merges: Vec<&Event> = info
+        .items
+        .iter()
+        .filter(|e| e.merge && matches(info.m, e))
+        .collect();
+    if merges.is_empty() {
+        return;
+    }
+    // The original reports the last start line's package; the last merge
+    // here is the same thing once the rows are hidden.
+    let head = merges
+        .last()
+        .and_then(|e| info.m[0].merge_head(&e.op.name))
+        .unwrap_or(info.arg)
+        .to_string();
+    let (mut tm, mut bad) = (0i64, 0i64);
+    for e in &merges {
+        match e.op.elapsed() {
+            Some(s) if s > 0 => tm += s,
+            _ => bad += 1,
+        }
+    }
+    let n = merges.len() as i64;
+    let good = n - bad;
+    let o = info.o;
+    if o.json {
+        let avg = if good > 0 && n > 1 {
+            (tm / good).to_string()
+        } else {
+            "null".to_string()
+        };
+        let f = [
+            ("event", json::string("info")),
+            ("package", json::string(&head)),
+            ("builds", n.to_string()),
+            ("total", tm.to_string()),
+            ("average", avg),
+        ];
+        let _ = writeln!(out, "{}", json::object(&f));
+    } else {
+        if good == 0 {
+            let _ = write!(out, "\nTotal merge time unknown.\n\n");
+        } else {
+            let _ = write!(out, "\n   Total builds: {n}\n");
+            let _ = write!(out, "   Global build time: {}.", words(tm));
+            if bad > 0 {
+                let _ = write!(out, " Global build time of {good} merges.");
+            }
+            let _ = writeln!(out);
+            if n > 1 {
+                let _ = writeln!(out, "   Average merge time: {}.", words(tm / good));
+            }
+        }
+        let _ = writeln!(out, "\n   Info about currently installed ebuild:");
+    }
+    if !show_installed(&head, info.ops, info.common, o, out) && !o.json {
+        let _ = writeln!(out, "   none installed.");
+    }
+}
+
+/// The installed `head-*` ebuilds under `<root>/var/db/pkg`, oldest first.
+/// Returns whether any was shown.
+fn show_installed(head: &str, ops: &[Op], common: &Common, o: &Opts, out: &mut dyn Write) -> bool {
+    let vdb = common.root.join("var/db/pkg");
+    let Ok(cats) = std::fs::read_dir(&vdb) else {
+        return false;
+    };
+    let mut cats: Vec<String> = cats
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|c| head.starts_with(c.as_str()))
+        .collect();
+    cats.sort();
+    let mut shown = false;
+    for cat in cats {
+        let dir = vdb.join(&cat);
+        let Ok(pfs) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut pfs: Vec<String> = pfs
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        pfs.sort();
+        for pf in pfs {
+            let full = format!("{cat}/{pf}");
+            let prefix = format!("{head}-");
+            if !full.starts_with(&prefix)
+                || !full[prefix.len()..].starts_with(|c: char| c.is_ascii_digit())
+            {
+                continue;
+            }
+            shown = true;
+            let at = ops
+                .iter()
+                .rfind(|op| op.kind == Kind::Merge && op.name == full && op.end.is_some())
+                .map(|op| op.end.unwrap_or(op.start));
+            let (used, unused, cflags, cxxflags, ldflags) = installed_flags(&dir.join(&pf), &pf);
+            if o.json {
+                let f = [
+                    ("event", json::string("installed")),
+                    ("package", json::string(&full)),
+                    (
+                        "installed",
+                        at.map_or_else(|| "null".to_string(), |t| t.to_string()),
+                    ),
+                    (
+                        "time",
+                        at.map_or_else(|| "null".to_string(), |t| json::string(&iso(t, o.gmt))),
+                    ),
+                    (
+                        "use",
+                        json::array(&used.iter().map(|u| json::string(u)).collect::<Vec<_>>()),
+                    ),
+                    (
+                        "unused_use",
+                        json::array(&unused.iter().map(|u| json::string(u)).collect::<Vec<_>>()),
+                    ),
+                    ("cflags", json::string(&cflags)),
+                    ("cxxflags", json::string(&cxxflags)),
+                    ("ldflags", json::string(&ldflags)),
+                ];
+                let _ = writeln!(out, "{}", json::object(&f));
+                continue;
+            }
+            let _ = writeln!(out, "\n   * {full}");
+            match at {
+                Some(t) => {
+                    let _ = writeln!(out, "   Install date: {}", stamp(t, o.gmt));
+                }
+                None => {
+                    let _ = writeln!(out, "   Install date: unknown");
+                }
+            }
+            let _ = write!(out, "   USE=\"{}", used.join(" "));
+            for u in &unused {
+                let _ = write!(out, " -{u}");
+            }
+            let _ = writeln!(out, "\"");
+            let _ = writeln!(
+                out,
+                "   CFLAGS=\"{cflags}\"   CXXFLAGS=\"{cxxflags}\"   LDFLAGS=\"{ldflags}\""
+            );
+        }
+    }
+    shown
+}
+
+/// The USE split and flag files of one installed package: the IUSE flags from
+/// its ebuild against the enabled ones from USE, then CFLAGS/CXXFLAGS/LDFLAGS.
+fn installed_flags(
+    dir: &std::path::Path,
+    pf: &str,
+) -> (Vec<String>, Vec<String>, String, String, String) {
+    let ebuild = std::fs::read_to_string(dir.join(format!("{pf}.ebuild"))).unwrap_or_default();
+    let mut potential: Vec<&str> = Vec::new();
+    for line in ebuild.lines() {
+        if let Some(rest) = line.strip_prefix("IUSE=\"")
+            && let Some(rest) = rest.strip_suffix('"')
+        {
+            let rest = rest.strip_prefix("${IUSE} ").unwrap_or(rest);
+            potential = rest.split_whitespace().collect();
+        }
+    }
+    let use_text = std::fs::read_to_string(dir.join("USE")).unwrap_or_default();
+    let enabled: Vec<&str> = use_text.split_whitespace().collect();
+    let (mut used, mut unused) = (Vec::new(), Vec::new());
+    for u in potential {
+        if enabled.contains(&u) {
+            used.push(u.to_string());
+        } else {
+            unused.push(u.to_string());
+        }
+    }
+    let flag = |name: &str| {
+        std::fs::read_to_string(dir.join(name))
+            .map(|t| t.lines().collect::<Vec<_>>().join(""))
+            .unwrap_or_default()
+    };
+    (
+        used,
+        unused,
+        flag("CFLAGS"),
+        flag("CXXFLAGS"),
+        flag("LDFLAGS"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -638,6 +1200,8 @@ mod tests {
             search,
             sensitive: false,
             json: false,
+            info: false,
+            rows: true,
             range: None,
         };
         let m = Matcher::new("sed", &o(false)).unwrap();

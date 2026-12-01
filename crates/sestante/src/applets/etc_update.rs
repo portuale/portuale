@@ -10,8 +10,8 @@ use super::cfgprotect::{self, Pending};
 use crate::common::{Common, Output};
 use crate::json;
 
-const USAGE: &str = "usage: etc-update [-p|--preen] [-q|--quiet] [--automode -3|-5|-7] \
-     [--protect-mask=DIR] [-h|--help] [-V|--version] [paths to scan]";
+const USAGE: &str = "usage: etc-update [-p|--preen] [-q|--quiet] [-v|--verbose] \
+     [--automode -3|-5|-7] [--protect-mask=DIR] [-h|--help] [-V|--version] [paths to scan]";
 const KNOWN: &[&str] = &[
     "p",
     "preen",
@@ -89,10 +89,35 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         .filter_map(|(_, v)| v.clone())
         .collect();
     let dirs = cfgprotect::protect_dirs(&p.pos);
-    let scan = match cfgprotect::scan(common, &dirs, &cfgprotect::mask_dirs(&masks)) {
+    let masks_effective = cfgprotect::mask_dirs(&masks);
+    let verbose = p.has(&["v", "verbose"]);
+    // Portage: /usr/sbin/etc-update, the `if ${VERBOSE}` settings dump.
+    // Here stderr, so stdout and `--json` stay parseable; printed before the
+    // scan so a scan failure still shows the settings.
+    if verbose {
+        let mode_name = match mode {
+            Mode::List => "list",
+            Mode::Preen => "preen",
+            Mode::Merge => "merge",
+            Mode::Discard => "discard",
+        };
+        let root = fs::canonicalize(&common.root).unwrap_or_else(|_| common.root.clone());
+        let _ = writeln!(err, "etc-update: root={}", root.display());
+        let _ = writeln!(err, "etc-update: scan={}", dirs.join(" "));
+        let _ = writeln!(
+            err,
+            "etc-update: protect-mask={}",
+            masks_effective.join(" ")
+        );
+        let _ = writeln!(err, "etc-update: mode={mode_name}");
+    }
+    let scan = match cfgprotect::scan(common, &dirs, &masks_effective) {
         Ok(s) => s,
         Err(e) => return fail(err, &e),
     };
+    if verbose {
+        let _ = writeln!(err, "etc-update: pending={}", scan.pending.len());
+    }
     let json = common.output == Output::Json;
     for (path, why) in &scan.skipped {
         let _ = writeln!(

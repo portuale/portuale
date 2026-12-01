@@ -17,4 +17,12 @@ Without slots (all slot names `0`): one line, sub-slots as `(0/6)` after the ver
 Newest unmasked stable version, else newest unmasked `~` version, else none (compact shows `--`). Same as eix with `ACCEPT_KEYWORDS=<arch>` and no user config.
 
 ## Deliberate differences
-User configuration is never read: no `package.accept_keywords` (`(~)`), `package.mask` (`[m]`), `package.license`, no `{gpkg}`/`{xpak}` binary marks, no `-t`, `-T`, no sets. Colour is never written (`-n` and `NO_COLOR` are the only mode). The date is written `%H:%M:%S %d/%m/%Y`, the form the host's Italian locale gives, whatever the locale.
+User configuration is never read: no `package.accept_keywords` (`(~)`), `package.mask` (`[m]`), `package.license`, no `{gpkg}`/`{xpak}` binary marks, no `-t`, `-T`, no sets. The date is written `%H:%M:%S %d/%m/%Y`, the form the host's Italian locale gives, whatever the locale.
+
+## fn paint (#867)
+Colour is only the leading status mark in bold (`\x1b[1m...\x1b[0m`), and only
+when `eix.rs` `colour_on` says so; `--json`, `--format` and `--only-names`
+stay plain. There is no house eix colour scheme to follow (host eix 0.36.9
+paints through its `eixrc` scheme, far beyond a first slice), so the mark-only
+bold is the deliberate difference until plan 09.867 S7 decides the `--format`
+colour blocks.

@@ -8,7 +8,7 @@ use crate::applets::pkgmatch::Pkg;
 use crate::ctx::ReadDb;
 
 const USAGE: &str = "usage: equery has [--package ATOM] [-F TEMPLATE] <ENV_VAR> [<word>...]  : list installed packages whose ENV_VAR has the word";
-const KNOWN: &[&str] = &["h", "help", "F", "format", "package"];
+const KNOWN: &[&str] = &["h", "help", "F", "format", "package", "i", "installed"];
 const LATER: &[&str] = &[
     "I",
     "exclude-installed",

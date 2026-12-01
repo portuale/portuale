@@ -1,9 +1,14 @@
 //! `qmanifest` on hand-built Manifests; the digests are computed here.
+//!
+//! `-p` grounding: portage-utils 0.97.1, `man qmanifest` (`GENERATING A
+//! SIGNED TREE`) plus probes of the host `qmanifest` binary.
 
 mod support;
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use portage_binpkg::bytes_hex_digest;
 
@@ -186,7 +191,6 @@ fn json_and_directory_argument() {
 
 #[test]
 fn gzip_top_manifest_is_read() {
-    use std::io::Write;
     let root = support::scratch("qm-gzip");
     let repo = thick(&root);
     let plain = fs::read(repo.join("app/foo/Manifest")).unwrap();
@@ -305,15 +309,158 @@ fn generate_writes_a_tree_that_checks_and_keeps_dist() {
 fn generate_needs_a_named_tree_and_refuses_the_rest() {
     let root = support::scratch("qm-gen-bad");
     thick(&root);
-    for a in [
-        vec!["-g"],
-        vec!["-g", "-p", "gentoo"],
-        vec!["-s", "key", "gentoo"],
-    ] {
+    // `-g -p` without `-s` is no longer here: it is accepted and writes an
+    // unsigned tree (see generate_with_p_but_no_key_writes_an_unsigned_tree).
+    for a in [vec!["-g"], vec!["-s", "key", "gentoo"]] {
         let mut v = vec!["qmanifest"];
         v.extend(a);
         let (rc, _, err) = support::on(&root, &v);
         assert_eq!(rc, 2, "{err}");
     }
     assert!(!root.join("var/db/repos/gentoo/Manifest").exists());
+}
+
+/// `-p` while checking is accepted and changes nothing: the original reads
+/// the passphrase only when it signs (`man qmanifest`, GENERATING A SIGNED
+/// TREE), and host probes show `-p` leaves check output identical.
+#[test]
+fn passphrase_flag_is_accepted_and_ignored_when_checking() {
+    let root = support::scratch("qm-pass-check");
+    thick(&root);
+    let (rc, out, _) = support::on(&root, &["qmanifest", "-p"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(
+        out.contains("checked 1 Manifests, 3 files, 0 failures"),
+        "{out}"
+    );
+    let (rc, out, _) = support::on(&root, &["qmanifest", "--passphrase", "-q"]);
+    assert_eq!(rc, 0, "{out}");
+}
+
+/// `-g -p` without `-s` is accepted and writes an unsigned tree: the host
+/// original proceeds to generation with no password complaint (it warns
+/// only when a key is actually signed), so stdin stays unread here.
+#[test]
+fn generate_with_p_but_no_key_writes_an_unsigned_tree() {
+    let root = support::scratch("qm-pass-nokey");
+    let repo = thick(&root);
+    let (rc, out, err) = support::on(&root, &["qmanifest", "-g", "-p", "gentoo"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(!err.contains("no GPG password"), "{err}");
+    assert!(
+        !fs::read_to_string(repo.join("Manifest"))
+            .unwrap()
+            .starts_with("-----BEGIN PGP SIGNED MESSAGE-----")
+    );
+}
+
+/// A scratch `GNUPGHOME` holding one signing key for `id`, or `None`
+/// without `gpg` or when key generation fails; `passphrase` may be empty.
+fn keyring(name: &str, id: &str, passphrase: &str) -> Option<std::path::PathBuf> {
+    if Command::new("gpg").arg("--version").output().is_err() {
+        return None;
+    }
+    let home = support::scratch(name);
+    fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let made = Command::new("gpg")
+        .env("GNUPGHOME", &home)
+        .args([
+            "--batch",
+            "--yes",
+            "--pinentry-mode",
+            "loopback",
+            "--passphrase",
+            passphrase,
+            "--quick-generate-key",
+            id,
+            "ed25519",
+            "sign",
+            "1d",
+        ])
+        .output()
+        .unwrap();
+    made.status.success().then_some(home)
+}
+
+/// The arguments that run the `qmanifest -g -s <id> -p` generation of the
+/// `gentoo` repository under `root` as a subprocess (stdin must be a pipe,
+/// which the in-process runner cannot provide).
+fn sign_args<'a>(root: &'a Path, id: &'a str) -> Vec<&'a str> {
+    vec![
+        "qmanifest",
+        "--root",
+        root.to_str().unwrap(),
+        "-g",
+        "-s",
+        id,
+        "-p",
+        "gentoo",
+    ]
+}
+
+/// `-g -s KEY -p` reads the passphrase from stdin and hands it to `gpg`:
+/// the top Manifest comes out clear-signed. (`man qmanifest`, GENERATING
+/// A SIGNED TREE: "qmanifest attempts to read the passphrase from stdin
+/// and then pass that passphrase onto gpg"; verified end to end against
+/// the host `qmanifest`.)
+#[test]
+fn generate_signs_with_the_passphrase_from_stdin() {
+    let Some(home) = keyring("qm-p-home", "qm-p@example.org", "qmtestpw") else {
+        return;
+    };
+    let root = support::scratch("qm-p-sign");
+    let repo = thick(&root);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sestante"))
+        .env("GNUPGHOME", &home)
+        .args(sign_args(&root, "qm-p@example.org"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"qmtestpw\n")
+        .unwrap();
+    let o = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    assert!(!err.contains("no GPG password"), "{err}");
+    assert!(
+        fs::read_to_string(repo.join("Manifest"))
+            .unwrap()
+            .starts_with("-----BEGIN PGP SIGNED MESSAGE-----")
+    );
+}
+
+/// An empty stdin with `-p` warns on stderr and lets `gpg` ask again: with
+/// a key that needs no unlocking (here: an empty passphrase) the tree
+/// still signs. (Host oracle: `-p` with stdin at EOF prints `qmanifest:
+/// no GPG password given, gpg might ask for it again` on stderr, rc 0.)
+#[test]
+fn empty_passphrase_warns_and_signs_without_it() {
+    let Some(home) = keyring("qm-p-empty-home", "qm-e@example.org", "") else {
+        return;
+    };
+    let root = support::scratch("qm-p-empty");
+    let repo = thick(&root);
+    let o = Command::new(env!("CARGO_BIN_EXE_sestante"))
+        .env("GNUPGHOME", &home)
+        .args(sign_args(&root, "qm-e@example.org"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr),
+    );
+    assert!(o.status.success(), "{out}{err}");
+    assert!(err.contains("no GPG password given"), "{err}");
+    assert!(
+        fs::read_to_string(repo.join("Manifest"))
+            .unwrap()
+            .starts_with("-----BEGIN PGP SIGNED MESSAGE-----")
+    );
 }

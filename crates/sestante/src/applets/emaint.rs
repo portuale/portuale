@@ -1,11 +1,13 @@
 //! `emaint`: check the package manager's own state files and, with `--fix`,
-//! repair them. Done: `world`, `cleanresume`, `cleanconfmem`, `logs`, `merges`
-//! and `binhost`.
+//! repair them. Done: `world`, `cleanresume`, `cleanconfmem`, `logs`, `merges`,
+//! `binhost` and `sync`. `sync` is the one command without a check mode: it
+//! writes at once, as Portage's does.
 
 mod binhost;
 mod jsonval;
 mod logs;
 mod merges;
+mod sync;
 
 use std::collections::HashSet;
 use std::fs;
@@ -21,9 +23,16 @@ use crate::json;
 use crate::tree::Tree;
 
 const USAGE: &str = "usage: emaint [-c|--check] [-f|--fix] [-t DAYS] \
-     world|cleanresume|cleanconfmem|logs|merges|binhost";
+     world|cleanresume|cleanconfmem|logs|merges|binhost\n       \
+     emaint sync [-a|--auto] [-A|--allrepos] [-r|--repo NAME]...\n\
+     sync writes at once: it has no --check and no dry run.\n\
+     the other commands only report unless --fix is given";
 /// `-t DAYS` is the original's `--time`; `--clean-logs-older-than` is its long form here.
 const DAYS: &[&str] = &["t", "time", "clean-logs-older-than"];
+/// `-r NAME` is sync's repository selector and may be repeated.
+const REPO: &[&str] = &["r", "repo"];
+/// The flags that take a value.
+const WITH_VALUE: &[&str] = &["t", "time", "clean-logs-older-than", "r", "repo"];
 const KNOWN: &[&str] = &[
     "c",
     "check",
@@ -34,11 +43,20 @@ const KNOWN: &[&str] = &[
     "t",
     "time",
     "clean-logs-older-than",
+    "r",
+    "repo",
+    "A",
+    "allrepos",
+    "a",
+    "auto",
 ];
-/// Commands of the original that sestante does not do: package moves are
-/// applied by portuale itself on every run, and syncing is out of scope for
-/// portuale, so for sestante too.
-const LATER: &[&str] = &["movebin", "moveinst", "sync"];
+/// Commands of the original that sestante does not do: portuale applies
+/// package moves itself on every run, so a second renaming pass here would be
+/// a second thing to keep merge-safe. `sync` was listed here as out of scope
+/// until the owner lifted that for this applet; it runs a transport itself
+/// now, and portuale still has no `--sync`.
+const LATER: &[&str] = &["movebin", "moveinst"];
+
 /// What `all` runs, in order.
 const ALL: &[&str] = &[
     "binhost",
@@ -88,7 +106,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(err, "emaint: {msg}");
         crate::EXIT_ERROR
     };
-    let p = match args::parse(argv, DAYS) {
+    let p = match args::parse(argv, WITH_VALUE) {
         Ok(p) => p,
         Err(e) => return fail(err, &e),
     };
@@ -106,6 +124,25 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         return fail(err, &format!("a command is needed\n{USAGE}"));
     }
     let fix = p.has(&["f", "fix"]);
+    let wants_sync = p.pos.iter().any(|c| c == "sync");
+    if wants_sync && (fix || p.has(&["c", "check"])) {
+        return fail(
+            err,
+            "--check and --fix do not apply to sync: it writes at once, unlike the other commands",
+        );
+    }
+    if !wants_sync && p.has(&["r", "repo", "A", "allrepos", "a", "auto"]) {
+        return fail(
+            err,
+            "-r/--repo, -A/--allrepos and -a/--auto are options of sync only",
+        );
+    }
+    if p.count(REPO) > 0 && p.has(&["A", "allrepos", "a", "auto"]) {
+        return fail(err, "--repo cannot be used with --allrepos or --auto");
+    }
+    if p.has(&["A", "allrepos"]) && p.has(&["a", "auto"]) {
+        return fail(err, "--allrepos and --auto cannot be used together");
+    }
     let days = match p.value(DAYS).map(str::parse::<u64>) {
         None => logs::DEFAULT_DAYS,
         Some(Ok(d)) => d,
@@ -125,6 +162,10 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         })
         .collect();
     for cmd in cmds {
+        if cmd == "sync" {
+            rc = rc.max(sync::run(common, &p, out, err));
+            continue;
+        }
         let result = match cmd.as_str() {
             "world" => world(common, fix),
             "cleanresume" => cleanresume(common, fix),
@@ -135,9 +176,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             c if LATER.contains(&c) => {
                 return fail(
                     err,
-                    &format!(
-                        "{c}: not done by sestante (portuale applies package moves itself; syncing is out of scope)"
-                    ),
+                    &format!("{c}: not done by sestante (portuale applies package moves itself)"),
                 );
             }
             c => return fail(err, &format!("{c} is not a command of emaint\n{USAGE}")),
