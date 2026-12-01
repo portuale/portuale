@@ -31,6 +31,8 @@ const KNOWN: &[&str] = &[
     "format",
     "S",
     "pretty",
+    "R",
+    "resolve",
     "v",
     "verbose",
     "q",
@@ -41,7 +43,7 @@ const KNOWN: &[&str] = &[
     "h",
     "help",
 ];
-const LATER: &[&str] = &["t", "tree", "U", "use", "R", "resolve"];
+const LATER: &[&str] = &["t", "tree", "U", "use"];
 const TYPES: [(&str, &str, &str); 5] = [
     ("d", "depend", "DEPEND"),
     ("r", "rdepend", "RDEPEND"),
@@ -132,11 +134,102 @@ fn selected(p: &Parsed) -> Vec<(&'static str, &'static str)> {
     names.into_iter().map(|f| (f, f)).collect()
 }
 
+/// The installed packages one `-R` resolution can name: each candidate
+/// with its repository, in database order.
+struct Pool {
+    pkgs: Vec<Pkg>,
+    candidates: Vec<String>,
+    repos: Vec<String>,
+}
+
+impl Pool {
+    /// Every installed package as a match candidate (`cat/pf:slot`).
+    ///
+    /// # Errors
+    /// The database cannot be read.
+    fn of(db: &ReadDb) -> Result<Pool, String> {
+        let pkgs = Pkg::all(db)?;
+        let mut candidates = Vec::with_capacity(pkgs.len());
+        let mut repos = Vec::with_capacity(pkgs.len());
+        for pkg in &pkgs {
+            candidates.push(format!(
+                "{}/{pf}:{slot}",
+                pkg.key.category,
+                pf = pkg.key.pf,
+                slot = pkg.slot
+            ));
+            repos.push(db.field(&pkg.key, "repository")?);
+        }
+        Ok(Pool {
+            pkgs,
+            candidates,
+            repos,
+        })
+    }
+
+    /// The latest installed package `atom` matches, or `None`.
+    fn latest(&self, atom: &str) -> Option<usize> {
+        let refs: Vec<&str> = self.candidates.iter().map(String::as_str).collect();
+        let hits = portage_dep::match_from_list(atom, &refs)?;
+        if hits.is_empty() {
+            return None;
+        }
+        let mut best: Option<usize> = None;
+        for h in hits {
+            let i = self.candidates.iter().position(|c| c.as_str() == h)?;
+            let newer = best.is_none_or(|b| {
+                portage_versions::vercmp(&self.pkgs[i].pv, &self.pkgs[b].pv).is_none_or(|c| c > 0)
+            });
+            if newer {
+                best = Some(i);
+            }
+        }
+        best
+    }
+
+    /// The installed version of `atom`, kept verbatim when nothing
+    /// installed matches. A stored slot prints as `cpv:slot::repo`.
+    // Portage: qdepends.c, dep_resolve_tree.
+    fn resolve(&self, atom: &str) -> String {
+        let core = atom.trim_start_matches('!');
+        let Some(i) = self.latest(core) else {
+            return atom.to_string();
+        };
+        let pkg = &self.pkgs[i];
+        let slotted = portage_dep::parse_atom(core).is_some_and(|a| a.slot.is_some());
+        if !slotted {
+            return pkg.cpv();
+        }
+        let repo = self.repos[i].as_str();
+        if repo.is_empty() {
+            format!("{}:{}", pkg.cpv(), pkg.slot)
+        } else {
+            format!("{}:{}::{repo}", pkg.cpv(), pkg.slot)
+        }
+    }
+}
+
+/// The dependency tree with every atom resolved.
+fn resolve_nodes(pool: &Pool, nodes: &[Node]) -> Vec<Node> {
+    nodes
+        .iter()
+        .map(|n| match n {
+            Node::Atom(a) => Node::Atom(pool.resolve(a)),
+            Node::Group(k, c) => Node::Group(k.clone(), resolve_nodes(pool, c)),
+        })
+        .collect()
+}
+
 fn search(db: &ReadDb, p: &Parsed, output: Output, out: &mut dyn Write) -> Result<bool, String> {
     let types = selected(p);
     let reverse = p.has(&["Q", "query"]);
     let verbose = p.has(&["v", "verbose"]);
     let quiet = p.count(&["q", "quiet"]);
+    let pool = if p.has(&["R", "resolve"]) {
+        Some(Pool::of(db)?)
+    } else {
+        None
+    };
     let mut found = false;
     for pkg in Pkg::all(db)? {
         if !reverse && !p.pos.iter().any(|a| matches(a, &pkg, true)) {
@@ -166,12 +259,33 @@ fn search(db: &ReadDb, p: &Parsed, output: Output, out: &mut dyn Write) -> Resul
             continue;
         }
         found = true;
+        // Resolution only changes how matches print, never which
+        // packages match: hits above name the query against the VDB text.
+        if let Some(pool) = &pool {
+            for (_, t) in &mut trees {
+                *t = resolve_nodes(pool, t);
+            }
+        }
         let label = label(p, &pkg)?;
-        let shown: Vec<&String> = if reverse && quiet > 0 {
-            hits.clone()
+        let mut shown: Vec<String> = if reverse && quiet > 0 {
+            hits.iter()
+                .map(|a| match &pool {
+                    Some(pool) => pool.resolve(a),
+                    None => (*a).clone(),
+                })
+                .collect()
         } else {
-            atoms.iter().collect()
+            Vec::new()
         };
+        if !(reverse && quiet > 0) {
+            for (_, t) in &trees {
+                for a in deps::atoms(t) {
+                    if !shown.contains(&a) {
+                        shown.push(a);
+                    }
+                }
+            }
+        }
         if output == Output::Json {
             let kinds: Vec<(&str, String)> = trees
                 .iter()

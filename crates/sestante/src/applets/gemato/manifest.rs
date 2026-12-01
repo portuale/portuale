@@ -107,11 +107,14 @@ fn parse_line(line: &str) -> Result<Option<Entry>, String> {
     }
     match tag {
         "TIMESTAMP" => {
-            return if t.len() == 2 {
-                Ok(None)
-            } else {
-                Err("TIMESTAMP needs one value".into())
-            };
+            if t.len() != 2 {
+                return Err("TIMESTAMP needs one value".into());
+            }
+            // GLEP 74: a second-precision RFC 3339 UTC time.
+            if chrono::NaiveDateTime::parse_from_str(t[1], "%Y-%m-%dT%H:%M:%SZ").is_err() {
+                return Err("TIMESTAMP is not a valid %Y-%m-%dT%H:%M:%SZ time".into());
+            }
+            return Ok(None);
         }
         "IGNORE" => {
             if t.len() != 2 {
@@ -231,6 +234,7 @@ mod tests {
             "DATA a 1 SHA512",
             "DATA a\\q 1",
             "DATA /a 1",
+            "TIMESTAMP not-a-time",
         ] {
             assert_eq!(parse(bad).errors.len(), 1, "{bad}");
         }

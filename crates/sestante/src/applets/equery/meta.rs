@@ -9,7 +9,7 @@ use super::vis::{Vis, select};
 use crate::common::Output;
 use crate::tree::{Ebuild, Tree};
 
-const USAGE: &str = "usage: equery meta [-d] [-k] [-l] [-m] [-r] [-u] [-U] [-x] <query>...  : show metadata of a package";
+const USAGE: &str = "usage: equery meta [-d] [-k] [-l] [-m] [-r] [-S] [-u] [-U] [-x] <query>...  : show metadata of a package";
 const KNOWN: &[&str] = &[
     "h",
     "help",
@@ -24,6 +24,8 @@ const KNOWN: &[&str] = &[
     "maintainer",
     "r",
     "reverse",
+    "S",
+    "stablereq",
     "u",
     "useflags",
     "U",
@@ -31,20 +33,16 @@ const KNOWN: &[&str] = &[
     "x",
     "xml",
 ];
-/// Options of the original that are not written.
-const LATER: &[&str] = &["S", "stablereq"];
 
 /// What is printed for a field that is empty.
 const NONE: &str = "None specified";
 
 /// Runs `equery meta`.
 pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    let mut known = KNOWN.to_vec();
-    known.extend(LATER);
     let spec = Spec {
         module: "meta",
         with_value: &[],
-        known: &known,
+        known: KNOWN,
         later: &[],
         usage: USAGE,
     };
@@ -52,9 +50,6 @@ pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -
         Ok(p) => p,
         Err(rc) => return rc,
     };
-    if p.has(LATER) {
-        return fail(err, "meta", "-S needs bug data and is not implemented yet");
-    }
     if p.pos.is_empty() {
         let _ = writeln!(err, "{USAGE}");
         return crate::EXIT_ERROR;
@@ -128,7 +123,15 @@ fn show(
     let want_desc = flag(&["d", "description"]);
     let want_use = flag(&["u", "useflags"]);
     let want_xml = flag(&["x", "xml"]);
-    let picked = want_maint || want_up || want_kw || want_lic || want_desc || want_use || want_xml;
+    let want_stab = flag(&["S", "stablereq"]);
+    let picked = want_maint
+        || want_up
+        || want_kw
+        || want_lic
+        || want_desc
+        || want_use
+        || want_xml
+        || want_stab;
     if !eq.quiet {
         let _ = writeln!(out, " * {} [{}]", best.cp(), best.repo);
     }
@@ -219,6 +222,48 @@ fn show(
     if want_xml {
         let _ = write!(out, "{xml}");
     }
+    if want_stab {
+        for e in versions {
+            let slot = e.metadata().remove("SLOT").unwrap_or_default();
+            let ccs = stablereq_ccs(e);
+            let _ = writeln!(out, "{}:{slot}: {}", e.pv, ccs.join(","));
+        }
+    }
+}
+
+/// The stable arches and the address a `STABLEREQ` bug for them is copied to.
+// Portage: gentoolkit 0.8.2, equery/meta.py, STABLEREQ_arches.
+const STABLE_CC: &[(&str, &str)] = &[
+    ("alpha", "alpha@gentoo.org"),
+    ("amd64", "amd64@gentoo.org"),
+    ("arm", "arm@gentoo.org"),
+    ("hppa", "hppa@gentoo.org"),
+    ("ia64", "ia64@gentoo.org"),
+    ("m68k", "m68k@gentoo.org"),
+    ("ppc64", "ppc64@gentoo.org"),
+    ("ppc", "ppc@gentoo.org"),
+    ("s390", "s390@gentoo.org"),
+    ("sh", "sh@gentoo.org"),
+    ("sparc", "sparc@gentoo.org"),
+    ("x86", "x86@gentoo.org"),
+];
+
+/// The sorted cc addresses of one version: its unstable `~arch` keywords
+/// that name a stable arch.
+// Portage: gentoolkit 0.8.2, equery/meta.py, stablereq.
+fn stablereq_ccs(e: &Ebuild) -> Vec<String> {
+    let mut ccs: Vec<String> = e
+        .metadata()
+        .get("KEYWORDS")
+        .map_or("", String::as_str)
+        .split_whitespace()
+        .filter_map(|w| w.strip_prefix('~'))
+        .filter_map(|a| STABLE_CC.iter().find(|(arch, _)| *arch == a))
+        .map(|(_, mail)| mail.to_string())
+        .collect();
+    ccs.sort();
+    ccs.dedup();
+    ccs
 }
 
 /// The keywords of each version, minus the ones a newer version of the same

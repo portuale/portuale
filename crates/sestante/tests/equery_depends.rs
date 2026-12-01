@@ -111,6 +111,21 @@ fn quiet_template_and_exit_codes() {
     assert_eq!(run(&r, &["depends"]).0, 2);
 }
 
+#[test]
+fn depends_direct_flag_is_accepted() {
+    // Behaviour source: gentoolkit 0.8.2, equery/depends.py:191-195 versus
+    // :168-187: -d/--direct stay in the opts but change nothing (direct is
+    // already the default).
+    let r = deps_root("eqd-direct-flag");
+    let (rc, out, _) = run(&r, &["depends", "-d", "sed"]);
+    let (_, want, _) = run(&r, &["depends", "sed"]);
+    assert_eq!(rc, 0);
+    assert_eq!(out, want);
+    let (rc, out, _) = run(&r, &["depends", "--direct", "sed"]);
+    assert_eq!(rc, 0);
+    assert_eq!(out, want);
+}
+
 fn files_root(name: &str) -> std::path::PathBuf {
     let r = scratch(name);
     put(&r, "/usr/bin/tool", "abc", 1_700_000_000);

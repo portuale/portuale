@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
 use chrono::{Local, TimeZone};
@@ -22,6 +22,9 @@ const USAGE: &str = "usage: eix [options] [PATTERN]...  : search the eix databas
 const KNOWN: &[&str] = &[
     "n",
     "nocolor",
+    "F",
+    "force-color",
+    "color",
     "q",
     "quiet",
     "c",
@@ -91,9 +94,6 @@ const LATER: &[&str] = &[
     "a",
     "o",
     "!",
-    "F",
-    "force-color",
-    "color",
     "xml",
     "proto",
     "0",
@@ -154,7 +154,7 @@ const LATER: &[&str] = &[
     "in-overlay",
     "only-in-overlay",
 ];
-const WITH_VALUE: &[&str] = &["cache-file", "format"];
+const WITH_VALUE: &[&str] = &["cache-file", "format", "color"];
 
 /// What kind of text the pattern is.
 #[derive(Clone, Copy, PartialEq)]
@@ -217,6 +217,36 @@ fn fail(err: &mut dyn Write, msg: &str) -> u8 {
     crate::EXIT_ERROR
 }
 
+/// Whether text output is colourised. `--color=always` and `-F` force colour
+/// on (even piped, even with `NO_COLOR`); `--color=never` and `-n` force it
+/// off; otherwise colour needs a terminal without `NO_COLOR`. Between `-F`
+/// and `-n` the last one wins; `--color` overrides both. Precedence probed on
+/// host eix 0.36.9 (GPL-2, behaviour only); a bad `--color` value is exit 2
+/// by sestante decision (the host accepts it) — see the `eix.md` note.
+fn colour_on(p: &Parsed, no_color: bool, is_tty: bool) -> Result<bool, String> {
+    if let Some(mode) = p.value(&["color"]) {
+        return match mode {
+            "always" => Ok(true),
+            "never" => Ok(false),
+            "auto" => Ok(is_tty && !no_color),
+            other => Err(format!("--color {other:?}: want always, never or auto")),
+        };
+    }
+    let mut on: Option<bool> = None;
+    for (name, _) in &p.opts {
+        match name.as_str() {
+            "F" | "force-color" => on = Some(true),
+            "n" | "nocolor" => on = Some(false),
+            _ => {}
+        }
+    }
+    Ok(match on {
+        Some(true) => true,
+        Some(false) => false,
+        None => is_tty && !no_color,
+    })
+}
+
 /// A compiled test for one pattern.
 struct Matcher {
     kind: Kind,
@@ -277,6 +307,11 @@ fn search(
     let tests = tests(argv)?;
     let only_installed = p.has(&["I", "installed"]);
     let quiet = p.has(&["q", "quiet"]);
+    let colour = colour_on(
+        p,
+        std::env::var_os("NO_COLOR").is_some(),
+        std::io::stdout().is_terminal(),
+    )?;
     let mut count = 0usize;
     let mut text = Vec::new();
     for cat in &db.categories {
@@ -299,7 +334,7 @@ fn search(
                     setting: &setting,
                     masks: &masks,
                 };
-                show(&view, p, common.output, &mut text)?;
+                show(&view, p, common.output, colour, &mut text)?;
             }
         }
     }
@@ -599,7 +634,13 @@ fn date(t: Option<i64>, fmt: &str) -> Option<String> {
 }
 
 /// Writes one package in the form the options ask for.
-fn show(v: &View, p: &Parsed, output: Output, out: &mut Vec<u8>) -> Result<(), String> {
+fn show(
+    v: &View,
+    p: &Parsed,
+    output: Output,
+    colour: bool,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
     let mut text = String::new();
     if output == Output::Json {
         text = package_json(v);
@@ -608,9 +649,9 @@ fn show(v: &View, p: &Parsed, output: Output, out: &mut Vec<u8>) -> Result<(), S
     } else if let Some(f) = p.value(&["format"]) {
         text = format_text(f, v)?;
     } else if p.has(&["c", "compact"]) && !p.has(&["N", "normal"]) {
-        text = compact(v);
+        text = compact(v, colour);
     } else {
-        normal(v, p, &mut text);
+        normal(v, p, colour, &mut text);
     }
     out.extend(text.as_bytes());
     Ok(())
@@ -632,7 +673,7 @@ fn mark(v: &View, compact: bool) -> &'static str {
     }
 }
 
-fn compact(v: &View) -> String {
+fn compact(v: &View, colour: bool) -> String {
     let s = v.setting;
     let all: Vec<&Version> = v.pkg.versions.iter().collect();
     let inner = if v.inst.is_empty() {
@@ -669,7 +710,7 @@ fn compact(v: &View) -> String {
             if list.is_empty() {
                 return format!(
                     "{} {} ({} -> ??): {}\n",
-                    mark(v, true),
+                    eixview::paint(colour, mark(v, true)),
                     v.cp(),
                     have.join(" "),
                     v.pkg.description
@@ -689,18 +730,22 @@ fn compact(v: &View) -> String {
     };
     format!(
         "{} {} ({inner}): {}\n",
-        mark(v, true),
+        eixview::paint(colour, mark(v, true)),
         v.cp(),
         v.pkg.description
     )
 }
 
-fn normal(v: &View, p: &Parsed, text: &mut String) {
+fn normal(v: &View, p: &Parsed, colour: bool, text: &mut String) {
     let s = v.setting;
     const TITLE: usize = 21;
     let line =
         |label: &str, value: &str| format!("     {:<w$}{value}\n", format!("{label}:"), w = TITLE);
-    text.push_str(&format!("{} {}\n", mark(v, false), v.cp()));
+    text.push_str(&format!(
+        "{} {}\n",
+        eixview::paint(colour, mark(v, false)),
+        v.cp()
+    ));
     let avail = if p.has(&["l", "versionlines"]) {
         eixview::version_lines(v.pkg, s, &|ver| v.reasons(ver))
     } else {
@@ -819,4 +864,40 @@ fn package_json(v: &View) -> String {
         ("installed", json::array(&installed)),
     ]);
     format!("{line}\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(args: &[&str]) -> Parsed {
+        args::parse(
+            &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            WITH_VALUE,
+        )
+        .unwrap()
+    }
+
+    /// The colour matrix: forced on wins over a pipe and over `NO_COLOR`,
+    /// forced off wins, otherwise a terminal without `NO_COLOR` is needed.
+    /// Flag behaviour probed on host eix 0.36.9 (GPL-2, behaviour only).
+    #[test]
+    fn colour_matrix() {
+        assert!(!colour_on(&parsed(&[]), false, false).unwrap());
+        assert!(colour_on(&parsed(&[]), false, true).unwrap());
+        assert!(!colour_on(&parsed(&[]), true, true).unwrap());
+        assert!(colour_on(&parsed(&["-F"]), false, false).unwrap());
+        assert!(colour_on(&parsed(&["-F"]), true, false).unwrap());
+        assert!(!colour_on(&parsed(&["-n"]), false, true).unwrap());
+        assert!(!colour_on(&parsed(&["-F", "-n"]), false, false).unwrap());
+        assert!(colour_on(&parsed(&["-n", "-F"]), false, false).unwrap());
+        assert!(colour_on(&parsed(&["--color=always"]), true, false).unwrap());
+        assert!(!colour_on(&parsed(&["--color=never"]), false, true).unwrap());
+        assert!(colour_on(&parsed(&["--color=auto"]), false, true).unwrap());
+        assert!(!colour_on(&parsed(&["--color=auto"]), false, false).unwrap());
+        assert!(colour_on(&parsed(&["--color", "always"]), true, false).unwrap());
+        assert!(colour_on(&parsed(&["--color=always", "-n"]), false, false).unwrap());
+        assert!(!colour_on(&parsed(&["-F", "--color=never"]), false, false).unwrap());
+        assert!(colour_on(&parsed(&["--color=bogus"]), false, false).is_err());
+    }
 }

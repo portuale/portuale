@@ -1,5 +1,7 @@
 //! `mirrorselect`: rank distfile mirrors by speed and print (or, with `-w`,
-//! store) the best as `GENTOO_MIRRORS`. The mirror list comes from a local
+//! store) the best as `GENTOO_MIRRORS`. With `-r` it ranks rsync mirrors
+//! instead and prints (or, with `-o`, stores in `repos.conf/gentoo.conf`)
+//! the fastest as `sync-uri`. The mirror list comes from a local
 //! file (`-m`); nothing is fetched from the network except the probes.
 
 use std::fs;
@@ -13,7 +15,7 @@ use crate::common::{Common, Output};
 use crate::json;
 
 const USAGE: &str = "usage: mirrorselect -m FILE [-s N] [-b BYTES] [-t SECONDS] [-D] [-H|-F] \
-     [-c COUNTRY] [-R REGION] [-o] [-w] [-q]";
+     [-c COUNTRY] [-R REGION] [-o] [-w] [-q] [-r]";
 const WITH_VALUE: &[&str] = &[
     "s",
     "servers",
@@ -61,6 +63,7 @@ const KNOWN: &[&str] = &[
     "rsync",
 ];
 const MAKE_CONF: &str = "etc/portage/make.conf";
+const GENTOO_CONF: &str = "etc/portage/repos.conf/gentoo.conf";
 const THREADS_AT_ONCE: usize = 64;
 
 /// A mirror from the list.
@@ -78,7 +81,7 @@ struct Timed {
 }
 
 /// Runs `mirrorselect`; 0 when a mirror was chosen, 1 when none answered, 2
-/// for a usage error, an unsupported mode or a file that cannot be written.
+/// for a usage error or a file that cannot be written.
 pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let fail = |err: &mut dyn Write, msg: &str| {
         let _ = writeln!(err, "mirrorselect: {msg}");
@@ -101,9 +104,13 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             "interactive selection is not done: nothing here prompts",
         );
     }
-    if p.has(&["r", "rsync"]) {
-        return fail(err, "rsync mirrors are not done: syncing is out of scope");
+    if p.has(&["r", "rsync"]) && p.has(&["w", "write"]) {
+        return fail(
+            err,
+            "with -r the choice is written with -o (repos.conf/gentoo.conf), not -w",
+        );
     }
+    let rsync = p.has(&["r", "rsync"]);
     let Some(list_path) = p.value(&["m", "mirror-list"]) else {
         return fail(
             err,
@@ -129,6 +136,10 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     };
     let mut mirrors = parse_list(&text);
     filter(&mut mirrors, &p);
+    if rsync {
+        // Only an rsync mirror can serve a repository sync.
+        mirrors.retain(|m| split_url(&m.url).is_some_and(|u| u.scheme == "rsync"));
+    }
     let deep = p.has(&["D", "deep"]);
     let mut timed = measure(&mirrors, timeout, deep.then_some(blocksize));
     // Equal times fall back to the url so the choice does not depend on the thread order.
@@ -145,7 +156,11 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     if timed.is_empty() {
         return 1;
     }
-    let line = assignment(&timed);
+    let line = if rsync {
+        format!("sync-uri = {}", timed[0].url)
+    } else {
+        assignment(&timed)
+    };
     if common.output == Output::Json {
         for t in &timed {
             let _ = writeln!(
@@ -157,7 +172,13 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     } else {
         let _ = writeln!(out, "{line}");
     }
-    if p.has(&["w", "write"])
+    if rsync {
+        if p.has(&["o", "output"])
+            && let Err(e) = write_gentoo_conf(&common.root, &line)
+        {
+            return fail(err, &e);
+        }
+    } else if p.has(&["w", "write"])
         && let Err(e) = write_make_conf(&common.root, &line)
     {
         return fail(err, &e);
@@ -418,21 +439,152 @@ fn write_make_conf(root: &Path, line: &str) -> Result<(), String> {
     replace_file(&target, &new)
 }
 
-/// Where `path` really is, refusing a link that ends outside `root`.
-fn resolve_inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
-    if fs::symlink_metadata(path).is_err() {
-        return Ok(path.to_path_buf());
+/// Sets `sync-uri` in `<root>/etc/portage/repos.conf/gentoo.conf`: the line
+/// inside the `[gentoo]` section is replaced, other lines and sections stay
+/// as they are, and a missing section or line is appended. A symlink that
+/// leaves the root is refused.
+fn write_gentoo_conf(root: &Path, line: &str) -> Result<(), String> {
+    let path = root.join(GENTOO_CONF);
+    let target = resolve_inside(root, &path)?;
+    if target.is_dir() {
+        return Err(format!("{}: is a directory", path.display()));
     }
-    let real = fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let old = match fs::read_to_string(&target) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", target.display())),
+    };
+    let new = replace_sync_uri(&old, line);
+    if let Some(dir) = target.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    replace_file(&target, &new)
+}
+
+/// `text` with the `sync-uri` line of its last `[gentoo]` section replaced
+/// by `line`: before the next section header when one follows, at the end of
+/// the file otherwise. Without a `[gentoo]` section the section and the line
+/// are appended. Other sections, keys and comments stay as they are.
+fn replace_sync_uri(text: &str, line: &str) -> String {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    // (header, sync-uri line, end) of every `[gentoo]` section.
+    let mut sections: Vec<(usize, Option<usize>, usize)> = Vec::new();
+    let mut cur: Option<(usize, Option<usize>)> = None;
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim();
+        if is_section(t) {
+            if let Some((h, k)) = cur.take() {
+                sections.push((h, k, i));
+            }
+            if t.eq_ignore_ascii_case("[gentoo]") {
+                cur = Some((i, None));
+            }
+        } else if let Some((_, k)) = cur.as_mut()
+            && k.is_none()
+            && is_sync_uri_key(t)
+        {
+            *k = Some(i);
+        }
+    }
+    if let Some((h, k)) = cur {
+        sections.push((h, k, lines.len()));
+    }
+    match sections.last() {
+        Some(&(_, Some(k), _)) => replace_at(&lines, k, line),
+        Some(&(_, None, end)) => insert_at(&lines, end, line),
+        None => {
+            let mut out = text.to_string();
+            if !text.is_empty() && !text.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str("[gentoo]\n");
+            out.push_str(line);
+            out.push('\n');
+            out
+        }
+    }
+}
+
+/// Whether the trimmed line opens an INI section (`[name]`, nothing after).
+fn is_section(t: &str) -> bool {
+    t.starts_with('[') && t.find(']').is_some_and(|i| t[i + 1..].trim().is_empty())
+}
+
+/// Whether the trimmed line sets `sync-uri` (any spacing around `=`).
+fn is_sync_uri_key(t: &str) -> bool {
+    match t.split_once('=') {
+        Some((k, _)) => k.trim().eq_ignore_ascii_case("sync-uri"),
+        None => false,
+    }
+}
+
+/// `lines` with line `at` replaced by `line`.
+fn replace_at(lines: &[&str], at: usize, line: &str) -> String {
+    let mut out = String::new();
+    for (i, l) in lines.iter().enumerate() {
+        if i == at {
+            out.push_str(line);
+            out.push('\n');
+        } else {
+            out.push_str(l);
+        }
+    }
+    out
+}
+
+/// `lines` with `line` inserted before line `at` (or at the end).
+fn insert_at(lines: &[&str], at: usize, line: &str) -> String {
+    let mut out = String::new();
+    // The inserted line always starts on its own line, even when the line
+    // before it has no trailing newline.
+    let push_line = |out: &mut String| {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(line);
+        out.push('\n');
+    };
+    for (i, l) in lines.iter().enumerate() {
+        if i == at {
+            push_line(&mut out);
+        }
+        out.push_str(l);
+    }
+    if at >= lines.len() {
+        push_line(&mut out);
+    }
+    out
+}
+
+/// Where `path` will be written, refusing anything that resolves outside
+/// `root`: the file when it exists, and otherwise its nearest existing parent
+/// directory, so `create_dir_all` cannot follow a link out of the root.
+fn resolve_inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
     let base = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
-    if real.starts_with(&base) {
+    let mut existing = path;
+    let real = loop {
+        match fs::canonicalize(existing) {
+            Ok(real) => break real,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match existing.parent() {
+                Some(parent) => existing = parent,
+                None => return Ok(path.to_path_buf()),
+            },
+            Err(e) => return Err(format!("{}: {e}", existing.display())),
+        }
+    };
+    if !real.starts_with(&base) {
+        return Err(format!(
+            "{}: a link that leaves the root ({}), refusing to write",
+            existing.display(),
+            real.display()
+        ));
+    }
+    // An existing file is written where it really is, so an in-root link stays
+    // a link; a missing one is created at `path` below the checked ancestor.
+    if existing == path {
         Ok(real)
     } else {
-        Err(format!(
-            "{}: a link that leaves the root ({}), refusing to write",
-            path.display(),
-            real.display()
-        ))
+        Ok(path.to_path_buf())
     }
 }
 
@@ -521,6 +673,47 @@ mod tests {
         );
         let plain = parse_list("# c\nhttp://x:8080/a\nhttp://x:8080/a\nbogus\n");
         assert_eq!(plain.len(), 1);
+    }
+
+    #[test]
+    fn sync_uri_is_replaced_or_added() {
+        let l = "sync-uri = rsync://n/gentoo/";
+        assert_eq!(replace_sync_uri("", l), format!("[gentoo]\n{l}\n"));
+        assert_eq!(
+            replace_sync_uri("[gentoo]\nsync-type = rsync\n", l),
+            format!("[gentoo]\nsync-type = rsync\n{l}\n")
+        );
+        assert_eq!(
+            replace_sync_uri("[gentoo]\nsync-uri = rsync://old/\n# kept\n", l),
+            format!("[gentoo]\n{l}\n# kept\n")
+        );
+        // Other sections stay, and the line goes before the next header.
+        assert_eq!(
+            replace_sync_uri("[gentoo]\n[other]\nsync-uri = rsync://x/\n", l),
+            format!("[gentoo]\n{l}\n[other]\nsync-uri = rsync://x/\n")
+        );
+    }
+
+    #[test]
+    fn sync_uri_without_final_newline_or_with_a_commented_key() {
+        let l = "sync-uri = rsync://n/gentoo/";
+        // A header with no newline after it still gets the line on its own.
+        assert_eq!(replace_sync_uri("[gentoo]", l), format!("[gentoo]\n{l}\n"));
+        // Nothing to replace: the line goes after the last section line.
+        assert_eq!(
+            replace_sync_uri("[gentoo]\nsync-type = rsync", l),
+            format!("[gentoo]\nsync-type = rsync\n{l}\n")
+        );
+        // A commented key is not a key, so the line is added and kept.
+        assert_eq!(
+            replace_sync_uri("[gentoo]\n# sync-uri = rsync://x/\n", l),
+            format!("[gentoo]\n# sync-uri = rsync://x/\n{l}\n")
+        );
+        // Header and key match regardless of case; the header keeps its case.
+        assert_eq!(
+            replace_sync_uri("[Gentoo]\nSYNC-URI = rsync://old/\n", l),
+            format!("[Gentoo]\n{l}\n")
+        );
     }
 
     #[test]

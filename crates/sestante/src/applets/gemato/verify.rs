@@ -139,16 +139,11 @@ fn verify_one(path: &str, o: &Opts, out: &mut dyn Write) -> Result<u8, String> {
         }
         d = dir.parent().map(Path::to_path_buf);
     }
-    if cands.is_empty() {
-        let f = [Finding {
-            path: String::new(),
-            what: "top-level Manifest not found".into(),
-        }];
-        report(&f, path, 0, o, out);
-        return Ok(1);
-    }
-    let mut top = cands[0].clone();
-    for c in cands.iter().rev() {
+    // Nearest first: an `IGNORE` that covers the start path stops the climb,
+    // and the highest Manifest below it is the answer (GLEP 74, "Algorithm
+    // for finding parent Manifests").
+    let mut top = None;
+    for c in &cands {
         let text = fs::read_to_string(c.join("Manifest")).unwrap_or_default();
         let ig: Vec<String> = manifest::parse(&text)
             .entries
@@ -156,11 +151,19 @@ fn verify_one(path: &str, o: &Opts, out: &mut dyn Write) -> Result<u8, String> {
             .filter(|e| e.kind == Kind::Ignore)
             .map(|e| e.path)
             .collect();
-        if !covered(&ig, &rel_of(&start, c)) || *c == cands[0] {
-            top = c.clone();
+        if covered(&ig, &rel_of(&start, c)) {
             break;
         }
+        top = Some(c.clone());
     }
+    let Some(top) = top else {
+        let f = [Finding {
+            path: String::new(),
+            what: "top-level Manifest not found".into(),
+        }];
+        report(&f, path, 0, o, out);
+        return Ok(1);
+    };
     let raw = fs::read(top.join("Manifest")).map_err(|e| e.to_string())?;
     let parsed = manifest::parse(&String::from_utf8_lossy(&raw));
     let mut t = Tree {
@@ -243,9 +246,6 @@ impl Tree {
         let parsed = manifest::parse(&String::from_utf8_lossy(&text));
         for m in &parsed.errors {
             self.add(&rel, &format!("syntax error: {m}"));
-        }
-        if parsed.signed && expect.is_some() {
-            self.add(&rel, "a nested Manifest must not be signed");
         }
         let mut nested = Vec::new();
         for e in parsed.entries {

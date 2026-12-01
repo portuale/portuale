@@ -8,13 +8,12 @@ use portage_vdb::contents::{self, ContentsLine};
 use super::args::{self, Parsed};
 use super::atom_split::Split;
 use super::format::expand;
-use super::pkgmatch::Pkg;
+use super::pkgmatch::{self, Pkg};
 use crate::common::{Common, Output};
 use crate::ctx::ReadDb;
 use crate::json;
 
-const USAGE: &str =
-    "usage: qfile [-S] [-d] [-v] [-q] [-F FORMAT] <filename>...  : list all pkgs owning files";
+const USAGE: &str = "usage: qfile [-S] [-d] [-v] [-q] [-F FORMAT] [-o] [-x ATOM] <filename>...  : list all pkgs owning files";
 const KNOWN: &[&str] = &[
     "F",
     "format",
@@ -26,6 +25,10 @@ const KNOWN: &[&str] = &[
     "dir",
     "P",
     "skip-plibreg",
+    "o",
+    "orphans",
+    "x",
+    "exclude",
     "v",
     "verbose",
     "q",
@@ -36,9 +39,9 @@ const KNOWN: &[&str] = &[
     "h",
     "help",
 ];
-const LATER: &[&str] = &["o", "orphans", "x", "exclude"];
 
-/// Runs `qfile`; 0 when some argument has an owner, 1 when none has.
+/// Runs `qfile`; 0 when some argument has an owner, 1 when none has (with
+/// `-o` the other way: 1 when some argument has none).
 pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let p = match args::parse(argv, &["F", "format", "x", "exclude"]) {
         Ok(p) => p,
@@ -49,13 +52,16 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         return 0;
     }
     if let Some(bad) = p.unknown(KNOWN) {
-        let name = bad.trim_start_matches('-');
-        let why = if LATER.contains(&name) {
-            "is not implemented yet"
-        } else {
-            "is not an option of qfile"
-        };
-        return fail(err, &format!("{bad} {why}"));
+        return fail(err, &format!("{bad} is not an option of qfile"));
+    }
+    // Portage: qfile.c, qfile_main: --exclude is read once, at option time.
+    if p.count(&["x", "exclude"]) > 1 {
+        return fail(err, "--exclude can only be used once.");
+    }
+    if let Some(atom) = p.value(&["x", "exclude"])
+        && Split::parse(atom).is_err()
+    {
+        return fail(err, &format!("invalid atom {atom}"));
     }
     if p.pos.is_empty() {
         let _ = writeln!(err, "{USAGE}");
@@ -85,6 +91,11 @@ struct Hit {
     target: Option<String>,
 }
 
+/// Finds the owners of each argument and writes them, or, with `--orphans`,
+/// only the arguments nothing owns.
+///
+/// Returns whether the run succeeded: some argument has an owner, or, with
+/// `--orphans`, none is an orphan.
 fn find(
     db: &ReadDb,
     p: &Parsed,
@@ -93,36 +104,70 @@ fn find(
     out: &mut dyn Write,
 ) -> Result<bool, String> {
     let with_dirs = p.has(&["d", "dir"]);
+    let orphans = p.has(&["o", "orphans"]);
+    let quiet = p.has(&["q", "quiet"]);
+    let exclude = p.value(&["x", "exclude"]);
     let all = if p.pos.iter().any(|a| !a.contains('/')) {
         Some(Pkg::all(db)?)
     } else {
         None
     };
     let mut found = false;
+    let mut stray = false;
     for arg in &p.pos {
-        let hits = if arg.contains('/') {
-            by_path(db, &normalise(arg), root)?
+        // "." and ".." name a directory rather than a file of that name.
+        // Portage: qfile.c, prepare_qfile_args records no basename for them.
+        let is_path = arg.contains('/') || arg == "." || arg == "..";
+        let hits = if is_path {
+            by_path(db, &normalise(arg, root), root, exclude)?
         } else {
-            by_name(db, all.as_deref().unwrap_or(&[]), arg, with_dirs)?
+            by_name(db, all.as_deref().unwrap_or(&[]), arg, with_dirs, exclude)?
         };
-        for h in hits {
-            found = true;
-            write_hit(db, &h, p, output, out)?;
+        if orphans {
+            // Portage: qfile.c, qfile_main prints the argument as typed and
+            // never a hit when --orphans is on.
+            if hits.is_empty() {
+                stray = true;
+                write_orphan(arg, quiet, output, out)?;
+            }
+        } else {
+            for h in hits {
+                found = true;
+                write_hit(db, &h, p, output, out)?;
+            }
         }
     }
-    Ok(found)
+    Ok(if orphans { !stray } else { found })
 }
 
-/// The absolute path `arg` names, resolved against the current directory,
-/// with `.` and `..` folded. Symlinks are not followed: `CONTENTS` records
-/// the path the package installed.
-fn normalise(arg: &str) -> String {
+/// Writes one `--orphans` line: the argument as given, or, in JSON, the
+/// path and that it has no owner.
+fn write_orphan(arg: &str, quiet: bool, output: Output, out: &mut dyn Write) -> Result<(), String> {
+    if output == Output::Json {
+        let line = json::object(&[("path", json::string(arg)), ("orphan", "true".to_string())]);
+        return writeln!(out, "{line}").map_err(|e| e.to_string());
+    }
+    if !quiet {
+        writeln!(out, "{arg}").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// The install-relative path `arg` names, resolved against the current
+/// directory inside the installation and folded. Symlinks are not followed:
+/// `CONTENTS` records the path the package installed.
+///
+/// Portage: qfile.c, `prepare_qfile_args` builds `$PWD` + `arg` and drops the
+/// `$ROOT` prefix, so a relative argument is never resolved under the real
+/// root.
+fn normalise(arg: &str, root: &Path) -> String {
     let abs = if arg.starts_with('/') {
         PathBuf::from(arg)
     } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("/"))
-            .join(arg)
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+        let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let inside = cwd.strip_prefix(&real_root).unwrap_or(&cwd);
+        inside.join(arg)
     };
     let mut parts: Vec<String> = Vec::new();
     for c in abs.components() {
@@ -162,7 +207,12 @@ fn spellings(path: &str, root: &Path) -> Vec<String> {
     v
 }
 
-fn by_path(db: &ReadDb, path: &str, root: &Path) -> Result<Vec<Hit>, String> {
+fn by_path(
+    db: &ReadDb,
+    path: &str,
+    root: &Path,
+    exclude: Option<&str>,
+) -> Result<Vec<Hit>, String> {
     let mut hits = Vec::new();
     let spelled = spellings(path, root);
     let wanted: Vec<&[u8]> = spelled.iter().map(|s| s.as_bytes()).collect();
@@ -176,6 +226,9 @@ fn by_path(db: &ReadDb, path: &str, root: &Path) -> Result<Vec<Hit>, String> {
         let Some(pkg) = Pkg::load(db, key)? else {
             continue;
         };
+        if is_excluded(exclude, &pkg) {
+            continue;
+        }
         let text = db.contents(&pkg.key)?;
         let line = text
             .lines()
@@ -192,9 +245,18 @@ fn by_path(db: &ReadDb, path: &str, root: &Path) -> Result<Vec<Hit>, String> {
     Ok(hits)
 }
 
-fn by_name(db: &ReadDb, pkgs: &[Pkg], name: &str, with_dirs: bool) -> Result<Vec<Hit>, String> {
+fn by_name(
+    db: &ReadDb,
+    pkgs: &[Pkg],
+    name: &str,
+    with_dirs: bool,
+    exclude: Option<&str>,
+) -> Result<Vec<Hit>, String> {
     let mut hits = Vec::new();
     for pkg in pkgs {
+        if is_excluded(exclude, pkg) {
+            continue;
+        }
         let text = db.contents(&pkg.key)?;
         for line in text.lines().filter_map(contents::parse_line) {
             let is_dir = matches!(line, ContentsLine::Dir { .. });
@@ -211,6 +273,11 @@ fn by_name(db: &ReadDb, pkgs: &[Pkg], name: &str, with_dirs: bool) -> Result<Vec
         }
     }
     Ok(hits)
+}
+
+/// Whether `--exclude` names `pkg`; a `:slot` narrows the atom to one slot.
+fn is_excluded(exclude: Option<&str>, pkg: &Pkg) -> bool {
+    exclude.is_some_and(|atom| pkgmatch::matches(atom, pkg, true))
 }
 
 fn describe(line: Option<ContentsLine<'_>>) -> (&'static str, Option<String>) {
@@ -278,8 +345,21 @@ mod tests {
 
     #[test]
     fn paths_are_folded_without_following_symlinks() {
-        assert_eq!(normalise("/usr/./lib/../bin/sed"), "/usr/bin/sed");
-        assert_eq!(normalise("/bin//sed"), "/bin/sed");
-        assert_eq!(normalise("/.."), "/");
+        let root = Path::new("/");
+        assert_eq!(normalise("/usr/./lib/../bin/sed", root), "/usr/bin/sed");
+        assert_eq!(normalise("/bin//sed", root), "/bin/sed");
+        assert_eq!(normalise("/..", root), "/");
+    }
+
+    #[test]
+    fn a_relative_path_is_taken_inside_the_root() {
+        // The test process runs outside any scratch root, so the whole
+        // current directory is the install-relative one.
+        let here = std::env::current_dir().unwrap();
+        let want = format!("{}/bin/sed", here.to_string_lossy().trim_end_matches('/'));
+        assert_eq!(
+            normalise("bin/sed", Path::new("/nonexistent-for-this-test")),
+            want
+        );
     }
 }

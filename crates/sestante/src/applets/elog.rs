@@ -8,10 +8,10 @@ use crate::common::Common;
 
 const DEFAULT_LOGDIR: &str = "var/log/portage";
 /// The message classes an elog file can hold.
-pub(super) const CLASSES: [&str; 5] = ["INFO", "WARN", "ERROR", "LOG", "QA"];
+pub(crate) const CLASSES: [&str; 5] = ["INFO", "WARN", "ERROR", "LOG", "QA"];
 
 /// One elog file.
-pub(super) struct Elog {
+pub(crate) struct Elog {
     pub path: PathBuf,
     /// `category/pf`, empty for `summary.log`.
     pub cpv: String,
@@ -55,7 +55,7 @@ impl Elog {
 }
 
 /// `<PORTAGE_LOGDIR>/elog` below `--root`.
-pub(super) fn elog_dir(common: &Common) -> PathBuf {
+pub(crate) fn elog_dir(common: &Common) -> PathBuf {
     let cfg = super::useflags::profile_config(&common.root);
     let dir = if cfg.logdir.is_empty() {
         DEFAULT_LOGDIR
@@ -79,7 +79,7 @@ fn split_name(name: &str) -> Option<(&str, &str, &str)> {
 ///
 /// # Errors
 /// The directory exists but cannot be read.
-pub(super) fn list(common: &Common) -> Result<Vec<Elog>, String> {
+pub(crate) fn list(common: &Common) -> Result<Vec<Elog>, String> {
     let dir = elog_dir(common);
     let mut found = Vec::new();
     let mut summary = None;
@@ -134,7 +134,7 @@ pub(super) fn list(common: &Common) -> Result<Vec<Elog>, String> {
 
 /// How many `CLASS: phase` header lines of each class the text has, in
 /// the order of [`CLASSES`].
-pub(super) fn class_counts(text: &str) -> [usize; 5] {
+pub(crate) fn class_counts(text: &str) -> [usize; 5] {
     let mut n = [0; 5];
     for line in text.lines() {
         if let Some((class, phase)) = line.split_once(": ")

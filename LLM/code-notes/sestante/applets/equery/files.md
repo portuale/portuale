@@ -1,7 +1,7 @@
 # crates/sestante/src/applets/equery/files.rs
 
 ## fn run
-Reads only `CONTENTS` of the installed package. Options: `-m`, `-s`, `-t`, `--tree`, `-f RULES`.
+Reads only `CONTENTS` of the installed package. Options: `-m`, `-s`, `-t`, `--tree`, `-f RULES`, `-e/--exact-name` (accepted and ignored: exact matching is already the default, as in the original).
 Rules `dir obj sym dev path doc man info fifo cmd` work; `-f conf` answers "not implemented yet"
 (exit 2) because it needs `CONFIG_PROTECT` from make.conf and the profile.
 Exit 1 when a query matches no package (the run stops there); gentoolkit also exits 1.

@@ -163,3 +163,42 @@ fn belongs_json() {
         r#"{"cpv":"sys-apps/sed-4.10-r1","type":"obj","path":"/bin/gsed","target":null}"#
     );
 }
+
+#[test]
+fn belongs_short_help_and_deprecated_earlyout() {
+    // Behaviour source: gentoolkit 0.8.2, equery/belongs.py:77-90 (options)
+    // and :120-121 (short/long opts: --earlyout is accepted like --early-out).
+    let r = root("eqb-opts");
+    let (rc, out, _) = run(&r, &["belongs", "-h"]);
+    assert_eq!(rc, 0);
+    assert!(out.starts_with("usage: equery belongs"), "{out}");
+    let (rc, early, _) = on(&r, &["equery", "-q", "belongs", "--earlyout", "sed"]);
+    assert_eq!(rc, 0);
+    let (_, plain, _) = on(&r, &["equery", "-q", "belongs", "sed"]);
+    assert_eq!(early.lines().count(), 1, "{early}");
+    assert!(plain.lines().count() > 1, "{plain}");
+}
+
+#[test]
+fn files_exact_name_flag_is_accepted() {
+    // Behaviour source: gentoolkit 0.8.2, equery/files.py:287-293: -e,
+    // --exact-name is a legacy no-op the parser still accepts.
+    let r = root("eqf-exact");
+    let (rc, out, _) = run(&r, &["files", "-e", "sed"]);
+    let (_, want, _) = run(&r, &["files", "sed"]);
+    assert_eq!(rc, 0);
+    assert_eq!(out, want);
+}
+
+#[test]
+fn size_exact_name_warns_and_continues() {
+    // Behaviour source: gentoolkit 0.8.2, equery/size.py:149-153: -e,
+    // --exact-name warns that exact matching is the default, then continues.
+    let r = root("eqs-exact");
+    let (rc, _, err) = run(&r, &["size", "-e", "sed"]);
+    assert_eq!(rc, 0);
+    assert!(err.contains("exact-name"), "{err}");
+    let (rc, _, err) = run(&r, &["size", "--exact-name", "nosuch"]);
+    assert_eq!(rc, 1);
+    assert!(err.contains("exact-name"), "{err}");
+}

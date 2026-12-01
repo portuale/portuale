@@ -14,6 +14,13 @@
 - Secure hashes are required when the top Manifest is signed, or with `--require-secure-hashes`; `--no-require-secure-hashes` turns it off. Every listed hash is checked in any case.
 - Findings are sorted by path; `--json` is one object per finding then one summary object.
 
+## fn parse (manifest.rs)
+- Reads Manifest text, plain or clear-signed; the signature bytes are not checked here (that is `sig::Env`). States: plain, OpenPGP header, body, signature, after. Unsigned data before or after a signed block is a syntax error; in the body the cleartext escaping `- ` is undone.
+- Tags: `TIMESTAMP`, `IGNORE`, `DATA`, `MANIFEST`, `DIST`, and the legacy `EBUILD`/`MISC`/`AUX` (the last gets `files/` prepended). A `DATA`/`MISC`/`EBUILD`/`AUX` entry is `Kind::Data`, `MANIFEST` is `Kind::Manifest`, `DIST` is `Kind::Dist` and is never matched against the tree.
+- Paths are unescaped (`\xNN`, `\uNNNN`, `\UNNNNNNNN`; any other backslash is an error) and rejected when empty, absolute or containing `..`. Unknown tags, a bad size, a hash name without a value and a duplicate entry are errors. An entry with no checksum is accepted (size-only check): gemato does the same, GLEP 74 says "one or more checksums", so the strictness is an open decision (#902).
+- `TIMESTAMP` must be `%Y-%m-%dT%H:%M:%SZ` (GLEP 74 "Modern Manifest tags"); gemato enforces it and sestante did not until the S0 review, which reported a malformed Manifest verified (#875). The writer emits exactly that (`create.rs`, `finish`).
+- `DIST` takes any path here, including one with `/`; gemato rejects a directory path as a syntax error (#902).
+
 ## fn Env::new (sig.rs)
 - Runs `gpg --batch --auto-check-trustdb --status-fd 1 --verify` and reads the status lines; all signatures must be `GOODSIG` with `TRUST_FULLY` or `TRUST_ULTIMATE`. `GNUPG` names another program. With `-K` the keys go into a temporary `GNUPGHOME` (mode 0700, agent killed and directory removed on drop).
 - Not done: key refresh, WKD, the `-C`/`-c` writing options.

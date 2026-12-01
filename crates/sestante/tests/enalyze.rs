@@ -146,6 +146,92 @@ fn analyze_packages_lists_flags_per_package() {
     );
 }
 
+/// IUSE from the installed record is used when the tree has no such ebuild.
+/// Source: gentoolkit 0.8.2 `flag.get_iuse` (returns `[]` when the porttree
+/// `aux_get` fails, so the default `analyse_cpv` path sees zero flags for a
+/// package whose version left the tree); PMS, `IUSE` (a bare flag takes the
+/// system default). The port deliberately falls back to the installed `IUSE`
+/// instead of reporting no flags; `app-a/four-4` pins that decision.
+#[test]
+fn iuse_fallback_uses_installed_record_when_tree_lacks_the_version() {
+    let r = system("enalyze-fallback");
+    entry(
+        &r,
+        "app-a",
+        "four-4",
+        "0",
+        "",
+        &[("USE", "z amd64"), ("IUSE", "z"), ("KEYWORDS", "amd64")],
+    );
+    let (_, out, _) = on(&r, &["enalyze", "analyze", "packages"]);
+    assert!(out.contains("\napp-a/four-4 z\n"), "{out}");
+    let (_, out, _) = on(&r, &["enalyze", "analyze", "use"]);
+    assert!(
+        out.contains("+z .................................. .......     1\n"),
+        "{out}"
+    );
+}
+
+/// A leading `-` in IUSE switches the flag off even when the system enables it.
+/// Source: PMS, `IUSE` (a `-flag` default is disabled); gentoolkit 0.8.2
+/// `FlagAnalyzer._analyse` (`defaults.difference(iuse_defaults["-"])`).
+/// The profile below enables `e` system-wide, yet `-e` in IUSE keeps it off
+/// by default: installed with `e` differs (rebuild emits `e`), without is unset.
+#[test]
+fn iuse_minus_default_beats_system_use() {
+    let r = scratch("enalyze-minus");
+    let loc = repo(&r, "gentoo");
+    fs::write(loc.join("profiles/arch.list"), "amd64\nx86\n").unwrap();
+    let prof = loc.join("profiles/base");
+    fs::create_dir_all(&prof).unwrap();
+    fs::write(
+        prof.join("make.defaults"),
+        "ARCH=\"amd64\"\nUSE=\"a b e\"\nACCEPT_KEYWORDS=\"amd64\"\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&prof, r.join("etc/portage/make.profile")).unwrap();
+    let meta = |iuse: &'static str| {
+        [
+            ("IUSE", iuse),
+            ("KEYWORDS", "amd64"),
+            ("SLOT", "0"),
+            ("EAPI", "8"),
+        ]
+    };
+    ebuild(&loc, "app-a", "min-1", &meta("a -e"));
+    ebuild(&loc, "app-a", "minoff-2", &meta("a -e"));
+    entry(
+        &r,
+        "app-a",
+        "min-1",
+        "0",
+        "",
+        &[
+            ("USE", "a b e amd64"),
+            ("IUSE", "a -e"),
+            ("KEYWORDS", "amd64"),
+        ],
+    );
+    entry(
+        &r,
+        "app-a",
+        "minoff-2",
+        "0",
+        "",
+        &[
+            ("USE", "a b amd64"),
+            ("IUSE", "a -e"),
+            ("KEYWORDS", "amd64"),
+        ],
+    );
+    let (_, out, _) = on(&r, &["enalyze", "rebuild", "use", "-p"]);
+    assert!(out.contains("\n  app-a/min e\n"), "{out}");
+    assert!(!out.contains("minoff"), "{out}");
+    let (_, out, _) = on(&r, &["enalyze", "analyze", "packages", "-u"]);
+    assert!(out.contains("\napp-a/min-1 a, e\n"), "{out}");
+    assert!(out.contains("\napp-a/minoff-2 a, -e\n"), "{out}");
+}
+
 #[test]
 fn rebuild_pretend_shows_what_differs_from_the_defaults() {
     let r = system("enalyze-rebuild");
@@ -187,6 +273,177 @@ fn json_lists_rows() {
     let (_, out, _) = on(&r, &["enalyze", "--json", "analyze", "keywords"]);
     assert!(
         out.lines().count() == 2 && out.contains(r#""state":"testing""#),
+        "{out}"
+    );
+}
+
+/// Packages whose recorded USE lacks the system ARCH are listed in the
+/// mismatch block but still reported under their keyword.
+/// Source: gentoolkit 0.8.2 `KeywordAnalyser._parse` (the `arch not in used`
+/// sanity check appends to `mismatched`) and `Analyse.analyse_keywords`
+/// (the `_____` block format).
+#[test]
+fn keywords_mismatch_block_lists_arch_changed_packages() {
+    let r = system("enalyze-mismatch");
+    entry(
+        &r,
+        "app-x",
+        "odd-1",
+        "0",
+        "",
+        &[("USE", "x"), ("IUSE", "x"), ("KEYWORDS", "amd64")],
+    );
+    let (_, out, _) = on(&r, &["enalyze", "analyze", "keywords"]);
+    assert!(
+        out.contains("different recorded ARCH than the current system ARCH\n"),
+        "{out}"
+    );
+    assert!(out.contains("\t app-x/odd-1\n"), "{out}");
+    assert!(
+        out.contains(" amd64 ............... default     3\n"),
+        "{out}"
+    );
+}
+
+/// A package with no usable keyword is reported under `-ARCH`.
+/// Source: gentoolkit 0.8.2 `KeywordAnalyser.determine_keyword` (empty match
+/// falls to `_missing`, which returns `"-" + arch`).
+#[test]
+fn keywords_missing_arch_shows_minus_row() {
+    let r = system("enalyze-missing-kw");
+    entry(
+        &r,
+        "app-x",
+        "neg-1",
+        "0",
+        "",
+        &[("USE", "amd64"), ("IUSE", ""), ("KEYWORDS", "")],
+    );
+    let (_, out, _) = on(&r, &["enalyze", "analyze", "keywords"]);
+    assert!(
+        out.contains("-amd64 ............... .......     1\n"),
+        "{out}"
+    );
+}
+
+/// Rebuild keywords emits the testing keyword and `**` for masked ones, and
+/// skips keywords already accepted by the system.
+/// Source: gentoolkit 0.8.2 `rebuild.cpv_all_diff_keywords` (a `~` keyword
+/// not in `ACCEPT_KEYWORDS` is emitted, a `-` one becomes `**`).
+#[test]
+fn rebuild_keywords_lists_testing_and_masked_entries() {
+    let r = scratch("enalyze-rebuild-kw");
+    let loc = repo(&r, "gentoo");
+    fs::write(loc.join("profiles/arch.list"), "amd64\nx86\n").unwrap();
+    let prof = loc.join("profiles/base");
+    fs::create_dir_all(&prof).unwrap();
+    fs::write(
+        prof.join("make.defaults"),
+        "ARCH=\"amd64\"\nUSE=\"a\"\nACCEPT_KEYWORDS=\"amd64\"\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&prof, r.join("etc/portage/make.profile")).unwrap();
+    let meta = |kw: &'static str| {
+        [
+            ("IUSE", "a"),
+            ("KEYWORDS", kw),
+            ("SLOT", "0"),
+            ("EAPI", "8"),
+        ]
+    };
+    ebuild(&loc, "app-a", "t-1", &meta("~amd64"));
+    ebuild(&loc, "app-a", "s-1", &meta("amd64"));
+    ebuild(&loc, "app-b", "m-1", &meta(""));
+    entry(
+        &r,
+        "app-a",
+        "t-1",
+        "0",
+        "",
+        &[("USE", "a amd64"), ("IUSE", "a"), ("KEYWORDS", "~amd64")],
+    );
+    entry(
+        &r,
+        "app-a",
+        "s-1",
+        "0",
+        "",
+        &[("USE", "a amd64"), ("IUSE", "a"), ("KEYWORDS", "amd64")],
+    );
+    entry(
+        &r,
+        "app-b",
+        "m-1",
+        "0",
+        "",
+        &[("USE", "a amd64"), ("IUSE", "a"), ("KEYWORDS", "")],
+    );
+    let (rc, out, _) = on(&r, &["enalyze", "rebuild", "keywords", "-p"]);
+    assert_eq!(rc, 0);
+    assert!(out.contains("\napp-a/t ~amd64\n"), "{out}");
+    assert!(out.contains("\napp-b/m **\n"), "{out}");
+    assert!(!out.contains("app-a/s"), "{out}");
+    assert!(
+        out.contains("Total number of entries in report = 2\n"),
+        "{out}"
+    );
+    let (_, out, _) = on(&r, &["enalyze", "--json", "rebuild", "keywords", "-p"]);
+    assert!(
+        out.contains(r#"{"package":"app-a/t","keyword":"~amd64"}"#),
+        "{out}"
+    );
+    assert!(
+        out.contains(r#"{"package":"app-b/m","keyword":"**"}"#),
+        "{out}"
+    );
+}
+
+/// When several installed versions share a package name, rebuild atoms carry
+/// the slot even without `-s`.
+/// Source: gentoolkit 0.8.2 `output.RebuildPrinter._format_atoms`
+/// (slot atoms when `slot or count > 1`).
+#[test]
+fn rebuild_use_slots_when_several_versions_share_a_name() {
+    let r = system("enalyze-multislot");
+    let loc = r.join("var/db/repos/gentoo");
+    let meta = [
+        ("IUSE", "a +b c d"),
+        ("KEYWORDS", "amd64"),
+        ("SLOT", "0"),
+        ("EAPI", "8"),
+    ];
+    ebuild(&loc, "app-a", "one-2", &meta);
+    entry(
+        &r,
+        "app-a",
+        "one-2",
+        "0",
+        "",
+        &[
+            ("USE", "a c amd64"),
+            ("IUSE", "a +b c d"),
+            ("KEYWORDS", "amd64"),
+        ],
+    );
+    let (_, out, _) = on(&r, &["enalyze", "rebuild", "use", "-p"]);
+    assert_eq!(out.matches("app-a/one:0 -b c").count(), 2, "{out}");
+}
+
+/// `analyze packages --json` lists one object per installed package.
+/// Source: sestante `--json` convention (one JSON object per line, headers
+/// and totals omitted); no gentoolkit counterpart.
+#[test]
+fn json_packages_lists_enabled_disabled_unset() {
+    let r = system("enalyze-json-pkgs");
+    let (_, out, _) = on(&r, &["enalyze", "--json", "analyze", "packages", "-u"]);
+    assert!(
+        out.contains(
+            r#"{"package":"app-a/one-1","enabled":["a","c"],"disabled":["b"],"unset":["d"]}"#
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains(r#"{"package":"virtual/v-1","enabled":[],"disabled":[],"unset":[]}"#),
         "{out}"
     );
 }

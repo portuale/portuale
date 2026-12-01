@@ -23,8 +23,10 @@ const KNOWN: &[&str] = &[
     "full-regex",
     "e",
     "early-out",
+    "earlyout",
     "n",
     "name-only",
+    "h",
     "help",
 ];
 
@@ -34,7 +36,7 @@ pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -
         Ok(p) => p,
         Err(e) => return fail(err, &e),
     };
-    if p.has(&["help"]) {
+    if p.has(&["h", "help"]) {
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
@@ -168,7 +170,10 @@ fn search(eq: &Eq, db: &ReadDb, p: &Parsed, out: &mut dyn Write) -> Result<bool,
     } else {
         Style::Verbose
     };
-    let (name_only, early) = (p.has(&["n", "name-only"]), p.has(&["e", "early-out"]));
+    let (name_only, early) = (
+        p.has(&["n", "name-only"]),
+        p.has(&["e", "early-out", "earlyout"]),
+    );
     let mut found = false;
     for pkg in candidates(db, &m)? {
         let text = db.contents(&pkg.key)?;

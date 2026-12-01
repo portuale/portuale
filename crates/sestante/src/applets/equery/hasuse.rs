@@ -7,7 +7,7 @@ use super::{Eq, query};
 use crate::ctx::ReadDb;
 
 const USAGE: &str = "usage: equery hasuse [-F TEMPLATE] <USE-flag>...  : list installed packages that have a USE flag";
-const KNOWN: &[&str] = &["h", "help", "F", "format"];
+const KNOWN: &[&str] = &["h", "help", "F", "format", "i", "installed"];
 const LATER: &[&str] = &[
     "I",
     "exclude-installed",

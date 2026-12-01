@@ -1,4 +1,4 @@
-//! `eclean`, `eclean-dist` and `eclean-pkg` on hand-built distfile and binary package directories.
+//! `eclean-dist` and `eclean-pkg` on hand-built distfile and binary package directories.
 
 mod support;
 
@@ -82,11 +82,13 @@ fn dist_root(name: &str) -> PathBuf {
     root
 }
 
+/// Pretend lists the stray files and deletes nothing: behaviour from gentoolkit's
+/// `eclean`, where `-p` only reports (read for behaviour only).
 #[test]
 fn pretend_reports_and_writes_nothing() {
     let root = dist_root("ec-pretend");
     let before = snapshot(&root);
-    let (rc, out, err) = support::on(&root, &["eclean", "distfiles", "-p"]);
+    let (rc, out, err) = support::on(&root, &["eclean-dist", "-p"]);
     assert_eq!(rc, 0, "{err}");
     assert!(
         out.contains("stray-1.tar.gz") && out.contains("other.zip"),
@@ -100,6 +102,8 @@ fn pretend_reports_and_writes_nothing() {
     assert_eq!(snapshot(&root), before);
 }
 
+/// The default run deletes only what nothing keeps: behaviour from gentoolkit's
+/// `eclean`, where the kept set is the installed packages' files plus the tree's.
 #[test]
 fn default_deletes_only_what_nothing_keeps() {
     let root = dist_root("ec-delete");
@@ -116,14 +120,16 @@ fn default_deletes_only_what_nothing_keeps() {
     assert_eq!(support::on(&root, &["eclean-dist"]).0, 0);
 }
 
+/// `-d` also drops the tree's files unless `-n`/`-f` protect them: behaviour from
+/// gentoolkit's `eclean --deep` (read for behaviour only).
 #[test]
 fn deep_keeps_only_installed_unless_protected() {
     let root = dist_root("ec-deep");
-    let (rc, _, _) = support::on(&root, &["eclean", "distfiles", "-d", "-p"]);
+    let (rc, _, _) = support::on(&root, &["eclean-dist", "-d", "-p"]);
     assert_eq!(rc, 0);
-    let (_, out, _) = support::on(&root, &["eclean", "distfiles", "-d", "-p"]);
+    let (_, out, _) = support::on(&root, &["eclean-dist", "-d", "-p"]);
     assert!(out.contains("renamed.tar.gz"), "{out}");
-    let (_, out, _) = support::on(&root, &["eclean", "distfiles", "-d", "-f", "-p"]);
+    let (_, out, _) = support::on(&root, &["eclean-dist", "-d", "-f", "-p"]);
     assert!(
         !out.contains("renamed.tar.gz") && out.contains("stray"),
         "{out}"
@@ -135,6 +141,8 @@ fn deep_keeps_only_installed_unless_protected() {
     );
 }
 
+/// `-t`/`-s`/`-e` keep young, big or excluded files: behaviour from gentoolkit's
+/// `eclean` options (read for behaviour only).
 #[test]
 fn time_size_and_exclude_limits() {
     let root = dist_root("ec-limits");
@@ -162,6 +170,8 @@ fn time_size_and_exclude_limits() {
     assert_eq!(rc, 2, "{err}");
 }
 
+/// Links and directories are never followed or removed: from the charter's
+/// installation-health rule that cleaning must not escape its directory.
 #[test]
 fn symlinks_and_directories_are_never_followed_or_removed() {
     let root = dist_root("ec-escape");
@@ -188,21 +198,35 @@ fn symlinks_and_directories_are_never_followed_or_removed() {
     assert!(!d.join("stray-1.tar.gz").exists());
 }
 
+/// Refused forms exit 2 and write nothing: `-i` because sestante never prompts,
+/// unknown options and stray arguments from the applet's own usage contract.
 #[test]
 fn interactive_and_unknown_forms_are_refused() {
     let root = dist_root("ec-refuse");
     let before = snapshot(&root);
     for args in [
         &["eclean-dist", "-i"][..],
-        &["eclean", "distfiles", "--interactive"],
-        &["eclean", "bogus"],
-        &["eclean"],
+        &["eclean-dist", "--interactive"][..],
         &["eclean-pkg", "--changed-deps"],
         &["eclean-dist", "extra"],
     ] {
         assert_eq!(support::on(&root, args).0, 2, "{args:?}");
     }
     assert_eq!(snapshot(&root), before);
+}
+
+/// `eclean` is no longer an applet: the multicall front-end answers
+/// "unknown applet" with exit 2. Behaviour from the front-end contract in
+/// `crates/sestante/src/lib.rs`, which exits 2 for a name the table lacks.
+#[test]
+fn eclean_is_no_longer_an_applet() {
+    let root = support::scratch("ec-unknown");
+    let (rc, _, err) = support::on(&root, &["eclean"]);
+    assert_eq!(rc, 2);
+    assert!(
+        err.starts_with("sestante: unknown applet \"eclean\""),
+        "{err}"
+    );
 }
 
 fn binpkg(root: &Path, cpv: &str) {
@@ -234,6 +258,8 @@ fn pkg_root(name: &str) -> PathBuf {
     root
 }
 
+/// Binary packages list the same way: kept are the installed cpvs (and, unless
+/// `-d`, the tree's), from gentoolkit's `eclean-pkg` (read for behaviour only).
 #[test]
 fn packages_pretend_writes_nothing() {
     let root = pkg_root("ec-pkg-pretend");
@@ -247,11 +273,14 @@ fn packages_pretend_writes_nothing() {
         "{out}"
     );
     assert_eq!(snapshot(&root), before);
-    let (_, out, _) = support::on(&root, &["eclean", "packages", "-p", "-d"]);
+    let (_, out, _) = support::on(&root, &["eclean-pkg", "-p", "-d"]);
     assert!(out.contains("intree-2"), "{out}");
     assert_eq!(snapshot(&root), before);
 }
 
+/// Deleting binary packages rewrites the `Packages` index through a temporary
+/// file plus rename: from the binpkg index format and `emaint binhost`'s
+/// index handling, which leaves `Packages.gz` alone.
 #[test]
 fn packages_delete_and_rewrite_the_index() {
     let root = pkg_root("ec-pkg-delete");
@@ -264,7 +293,7 @@ fn packages_delete_and_rewrite_the_index() {
         root.join(PKG).join("app-misc/inst-0.9.tbz2").exists(),
         "too new for -t"
     );
-    let (rc, _, err) = support::on(&root, &["eclean", "packages", "-d"]);
+    let (rc, _, err) = support::on(&root, &["eclean-pkg", "-d"]);
     assert_eq!(rc, 0, "{err}");
     assert!(root.join(PKG).join("app-misc/inst-1.tbz2").exists());
     assert!(!root.join(PKG).join("app-misc/intree-2.tbz2").exists());
@@ -278,6 +307,8 @@ fn packages_delete_and_rewrite_the_index() {
     assert_eq!(support::on(&root, &["emaint", "binhost"]).0, 0);
 }
 
+/// A symlinked category directory cannot lead deletion outside: from the
+/// charter's installation-health rule that cleaning stays inside its directory.
 #[test]
 fn package_directory_symlinks_do_not_escape() {
     let root = pkg_root("ec-pkg-escape");
@@ -297,6 +328,8 @@ fn package_directory_symlinks_do_not_escape() {
     assert!(fs::symlink_metadata(root.join(PKG).join("app-misc/link-1.tbz2")).is_ok());
 }
 
+/// A missing directory is exit 2 (`-i` on `eclean-pkg` tolerates it, as the
+/// original's `--ignore-failure` does): behaviour from gentoolkit's `eclean`.
 #[test]
 fn missing_directories() {
     let root = support::scratch("ec-missing");

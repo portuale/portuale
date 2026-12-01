@@ -17,3 +17,14 @@ Installed versions come from `ReadDb` (`USE`, `IUSE`, `BUILD_TIME`, `RESTRICT`, 
 
 ## Deliberate differences
 See `eixview.md`. Also: multiple installed versions share one line in the normal form (as the original) and one per line with `-l`; `--format` knows only `<category> <name> <description> <homepage> <licenses>` and `\n \t`.
+
+## Colour (#867)
+`colour_on`: `--color=always`/`-F` force colour on (even piped, even with
+`NO_COLOR`); `--color=never`/`-n` force it off; otherwise colour needs a
+terminal without `NO_COLOR`. Between `-F` and `-n` the last one wins;
+`--color` (always/never/auto) overrides both. Precedence rules (not the
+bad-value exit) probed on host eix 0.36.9 (GPL-2, behaviour only); a bad
+`--color` value is exit 2 by sestante decision — the host accepts it and
+colours. Only the leading
+status mark is painted (see `eixview.md` `paint`); the full missing-options
+plan is `LLM/09.867-sestante-eix.opus.md`.

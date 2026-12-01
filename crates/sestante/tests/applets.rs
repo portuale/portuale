@@ -302,9 +302,10 @@ fn qfile_finds_owners_by_path_and_by_name() {
         "sys-apps/sed: /usr/share/man\n"
     );
     assert_eq!(on(&root, &["qfile", "/nonexistent"]).0, 1);
+    // -o: nothing to report for a file that has an owner.
     assert_eq!(
-        on(&root, &["qfile", "-o", "/bin/sed"]).2,
-        "qfile: -o is not implemented yet\n"
+        on(&root, &["qfile", "-o", "/bin/sed"]),
+        (0, String::new(), String::new())
     );
     assert_eq!(
         on(&root, &["qfile", "--json", "/bin/gsed"]).1,

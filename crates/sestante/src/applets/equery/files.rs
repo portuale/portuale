@@ -25,6 +25,8 @@ const KNOWN: &[&str] = &[
     "tree",
     "f",
     "filter",
+    "e",
+    "exact-name",
     "h",
     "help",
 ];

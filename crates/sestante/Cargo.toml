@@ -22,6 +22,8 @@ md-5 = "0.11"
 sha1 = "0.11"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 toml_edit = "0.25"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+crossterm = "0.29"
 
 [features]
 default = ["vdb-sqlite", "vdb-redb"]

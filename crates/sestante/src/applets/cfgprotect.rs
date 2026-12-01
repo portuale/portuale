@@ -131,6 +131,13 @@ fn walk(
             continue;
         };
         if meta.is_dir() {
+            // The original prunes hidden directories (`-name '.*' -type d
+            // -prune`), so version-control metadata is not entered during
+            // the recursion.
+            // Portage: /usr/sbin/etc-update scan(), bin/dispatch-conf grind()
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
             walk(&path, masks, found, skipped);
             continue;
         }
@@ -223,13 +230,15 @@ pub(super) fn write_atomic(
     })
 }
 
-/// Makes `new_cfg` the content of `target`: the target's mode and owner are
-/// kept (the update's when the target is new), then the update is removed.
+/// Makes `new_cfg` the content of `target` without removing `new_cfg`: the
+/// target's mode and owner are kept (the update's when the target is new).
+/// `install` is this plus `discard`; `dispatch-conf` uses this directly
+/// when the source is a merged file, which `discard` refuses.
 ///
 /// # Errors
 /// The target turned into something else than a regular file or a missing
 /// one, or an I/O error.
-pub(super) fn install(new_cfg: &Path, target: &Path) -> Result<(), String> {
+pub(super) fn install_keep(new_cfg: &Path, target: &Path) -> Result<(), String> {
     let bytes = fs::read(new_cfg).map_err(|e| format!("{}: {e}", new_cfg.display()))?;
     let (mode, owner) = match fs::symlink_metadata(target) {
         Ok(m) if m.is_file() => (m.mode(), Some((m.uid(), m.gid()))),
@@ -239,7 +248,17 @@ pub(super) fn install(new_cfg: &Path, target: &Path) -> Result<(), String> {
             (m.mode(), Some((m.uid(), m.gid())))
         }
     };
-    write_atomic(target, &bytes, mode, owner)?;
+    write_atomic(target, &bytes, mode, owner)
+}
+
+/// Makes `new_cfg` the content of `target`: the target's mode and owner are
+/// kept (the update's when the target is new), then the update is removed.
+///
+/// # Errors
+/// The target turned into something else than a regular file or a missing
+/// one, or an I/O error.
+pub(super) fn install(new_cfg: &Path, target: &Path) -> Result<(), String> {
+    install_keep(new_cfg, target)?;
     discard(new_cfg)
 }
 

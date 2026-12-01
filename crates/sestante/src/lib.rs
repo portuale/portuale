@@ -7,6 +7,8 @@
 mod applets;
 pub mod common;
 pub mod ctx;
+#[doc(hidden)]
+pub mod elog_viewer;
 mod gzip;
 mod host;
 mod json;
