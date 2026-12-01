@@ -1,0 +1,64 @@
+# 02.923 S0 — Portage `pquery` argv/output on a scratch repo copy
+
+Oracle: host Portage 3.0.83, `3rdparty/portage/bin/portageq` (same tree as
+`MAIN/3rdparty/portage`; `portageq --version` -> `Portage 3.0.83`, rc 0).
+All runs: CWD=/tmp/opencode/wave0/rootQ (scratch `cp -r` of the fixture
+tree), `env -i PATH=/usr/bin:/bin:/usr/local/bin
+PORTAGE_CONFIGROOT=/tmp/opencode/wave0/rootQ ROOT=/tmp/opencode/wave0/rootQ
+PORTAGE_REPOSITORIES="$(cat .../etc/portage/repos.conf/repos.conf)"
+portageq <args>`. Scratch-only change: an added
+`repo/dev-libs/p863digest/metadata.xml` with one `<maintainer type="person">`
+(alice@example.com) plus `<herd>testherd</herd>`; and a temporary empty
+`<pkgmetadata/>` for `dev-libs/abk0a` (removed after the run) for the
+positive `--orphaned` leg.
+
+Relevant source (not output): `bin/portageq` lines 1089-1270 (`def pquery`),
+1295-1344 (`add_pquery_arguments`), 1454-1464 (bare-first-word dispatch:
+`cmd == None -> pquery`; a leading literal `pquery` word is stripped).
+Options: `--maintainer-email` (append, comma-separated regex list),
+`--no-regex`, `--orphaned`, `--repo`, `--no-filters`, `-n/--no-version`.
+There is NO herd option; `MaintainerEmailMatcher` matches `metadata_xml`
+`<maintainer>` emails only, `match_orphaned` = `not maintainers()`.
+
+## Legs (stdout shown; stderr on every leg is only scratch-env noise:
+## `!!! Repository ... is missing masters attribute ...` xN plus
+## `!!! Unable to parse profile: '/etc/portage/make.profile'` host-profile
+## fallback — the scratch make.profile symlink does not resolve under
+## PORTAGE_CONFIGROOT; visibility filtering still applied)
+
+1. `$ portageq pquery --maintainer-email 'alice@example.com'` -> rc 0
+   dev-libs/p863digest-1.0
+   dev-libs/p863digest-2.0
+
+2. `$ portageq pquery --maintainer-email 'nobody@example.com'` -> rc 0,
+   stdout 0 bytes (no output at all, not even an empty line).
+
+3. `$ portageq pquery testherd` -> rc 0, stdout 0 bytes. A bare herd name is
+   NOT a herd-membership search: it becomes a package-name atom (`*/testherd`)
+   and matches nothing.
+
+4. `$ portageq pquery --orphaned 'dev-libs/abk0a'` (temporary empty
+   `<pkgmetadata/>` present) -> rc 0
+   dev-libs/abk0a-1
+   dev-libs/abk0a-2
+   dev-libs/abk0a-3
+   NB: with NO metadata.xml file at all, the same leg prints 0 bytes (the
+   `OSError -> match = False` path): missing file != orphaned.
+
+5. `$ portageq pquery --orphaned 'dev-libs/p863digest'` -> rc 0, 0 bytes
+   (has a maintainer, so not orphaned).
+
+6. `$ portageq pquery -n --maintainer-email 'alice@example.com'` -> rc 0
+   dev-libs/p863digest
+   (`-n/--no-version` collapses to one line per cp.)
+
+7. `$ portageq 'dev-libs/p863digest*'` (bare-first-word form, no `pquery`
+   word) -> rc 0
+   dev-libs/p863digest-1.0
+   dev-libs/p863digest-2.0
+
+8. `$ portageq pquery '!!!'` -> rc 2, stdout 0 bytes,
+   stderr: `ERROR: Invalid atom: '!!!'`
+
+9. `$ portageq pquery --no-filters --maintainer-email 'alice@example.com'`
+   -> rc 0, same two CPV lines as leg 1.

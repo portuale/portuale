@@ -1,0 +1,44 @@
+[DEFAULT]
+main-repo = testrepo
+
+[testrepo]
+location = /tmp/opencode/wave0/rootQ/repo
+priority = -1000
+
+[gentoo]
+location = /var/db/repos/gentoo
+priority = 0
+sync-type = rsync
+sync-uri = rsync://rsync.gentoo.org/gentoo-portage
+
+[overlay]
+location = /tmp/opencode/wave0/rootQ/overlay
+masters = testrepo
+priority = 10
+
+[independentoverlay]
+location = /tmp/opencode/wave0/rootQ/independentoverlay
+masters = overlay
+priority = 20
+
+[layoutrenamed]
+location = /tmp/opencode/wave0/rootQ/layoutmasteroverlay
+masters = overlay
+priority = 30
+aliases = layoutmasteroverlay
+
+[repnamefromfile]
+location = /tmp/opencode/wave0/rootQ/repnamerepo
+masters = testrepo
+priority = 40
+aliases = repnamesection
+
+[p571main]
+location = /tmp/opencode/wave0/rootQ/repo-p571
+priority = 50
+
+[p571overlay]
+location = /tmp/opencode/wave0/rootQ/overlay-p571
+masters = p571main
+priority = 60
+

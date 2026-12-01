@@ -1,0 +1,48 @@
+# 02.928 S0 — Portage eclass-overrides on a scratch two-repo tree
+
+Oracle: host Portage 3.0.83. Scratch: /tmp/opencode/wave0/e928 (built by
+hand, nothing from the fixture tree):
+  cfg/etc/portage/repos.conf/repos.conf — [DEFAULT] main-repo = mainrepo;
+    [mainrepo] location = .../main; [child] location = .../child,
+    masters = mainrepo, plus (second run) `eclass-overrides = mainrepo`.
+  main/metadata/layout.conf (`thin-manifests = true`),
+  child/metadata/layout.conf (`masters = mainrepo`, `thin-manifests = true`).
+  main/eclass/p928shared.eclass (`# main copy ...`),
+  child/eclass/p928shared.eclass (`# child copy ...`),
+  child/eclass/p928childonly.eclass, main/licenses + child/licenses p928lic.
+All runs: CWD=$S, `env -i PATH=/usr/bin:/bin:/usr/local/bin
+PORTAGE_CONFIGROOT=$S/cfg ROOT=$S/cfg PORTAGE_REPOSITORIES="$(cat
+.../repos.conf)" portageq <args> $S/cfg ...`, rc as noted. stderr on every
+leg is only the host-profile fallback noise (`!!! Unable to parse profile:
+'/etc/portage/make.profile'` — the scratch cfg has no make.profile);
+stdout is unaffected.
+
+Relevant source: `lib/portage/repository/config.py:1265-1300`
+(eclass_locations = masters + repo-if-absent, then eclass-overrides
+appended); `bin/portageq` `available_eclasses` (union, sorted),
+`eclass_path` (eclass_db location), `license_path` (:1010-, uses
+`list(repo.masters) + [repo]` — NO override chain).
+
+## Leg 1 — baseline, no eclass-overrides
+$ portageq available_eclasses $S/cfg child  ->  rc 0
+p928childonly p928shared
+$ portageq eclass_path $S/cfg child p928shared p928childonly  ->  rc 0
+/tmp/opencode/wave0/e928/child/eclass/p928shared.eclass
+/tmp/opencode/wave0/e928/child/eclass/p928childonly.eclass
+(own copy wins over the master's.)
+
+## Leg 2 — with `eclass-overrides = mainrepo` on [child]
+$ portageq available_eclasses $S/cfg child  ->  rc 0
+p928childonly p928shared
+(unchanged: available set is the union regardless.)
+$ portageq eclass_path $S/cfg child p928shared p928childonly  ->  rc 0
+/tmp/opencode/wave0/e928/main/eclass/p928shared.eclass
+/tmp/opencode/wave0/e928/child/eclass/p928childonly.eclass
+THE OVERRIDE WINS: p928shared flips from the child's copy to mainrepo's.
+
+## Leg 3 — license lookup is override-free (STOP-condition check)
+$ portageq license_path $S/cfg child p928lic  ->  rc 0
+/tmp/opencode/wave0/e928/child/licenses/p928lic
+Override active, yet the child's own license wins: license lookup uses
+masters+repo only. No widening needed — S1's "md5 validator keeps ignoring
+it / eclass-only" scope stands.

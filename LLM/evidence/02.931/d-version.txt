@@ -1,0 +1,12 @@
+# 02.931 S0 arm (d) — --version texts (owner decided the portuale string)
+
+## Host (contrast, recorded per plan)
+$ portageq --version  ->  rc 0
+Portage 3.0.83
+
+## Portuale (the decided string, already in the binary at MAIN 0d95c4af)
+$ portuale portageq --version  ->  rc 0
+portuale 300.83.0 (portageq-compatible)
+(`crates/portuale/src/portageq.rs`, the `"--version"` row prints
+`portuale {} (portageq-compatible)` with `CARGO_PKG_VERSION`.)
+No S1 code needed beyond the existing pin test `version_prints_the_decided_text`.

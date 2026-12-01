@@ -1,0 +1,12 @@
+# 02.923 S0 decision (from before.txt, Portage 3.0.83)
+
+- Output columns: package lines, NOT maintainer/herd lines — one `cpv`
+  (`cat/pkg-ver`, no `.ebuild` suffix) per line, oldest first, ascending;
+  `-n/--no-version` collapses to one `cat/pkg` line per cp.
+- Miss behaviour: print nothing (0 stdout bytes) and exit 0. Contrast
+  `best_visible`, which prints an empty line + rc 1 on miss.
+- Invalid atom: `ERROR: Invalid atom: '<arg>'` on stderr, rc 2.
+- No herd search exists in Portage's pquery (no option; a positional herd
+  name is a package-name atom). A `pquery <herd>` finding-a-herd test would
+  have no Portage grounding — needs an owner call (S2 as written assumes it).
+- Bare-first-word form confirmed: `portageq <atom...>` dispatches to pquery.
