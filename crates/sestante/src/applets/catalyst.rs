@@ -14,6 +14,7 @@ use super::catalyst_finish as finish;
 use super::catalyst_keys as keys;
 use super::catalyst_plan as plan;
 use super::catalyst_prepare as prepare;
+use super::catalyst_run as run_step;
 use super::catalyst_setup as setup;
 use super::catalyst_snapshot as snapshot;
 use super::catalyst_spec::{self as spec, Spec};
@@ -21,7 +22,7 @@ use crate::common::{Common, Output};
 use crate::json;
 
 const USAGE: &str = "usage: catalyst [-f SPEC] [--check] [--show-config] [--plan] \
-     [--explain TARGET] [-s TREEISH [--repo-uri URI]] [--prepare [--no-root-check]] [--setup] [--finish [--no-root-check]] [-c CONF]... [--versioned-cachedir] [-V]";
+     [--explain TARGET] [-s TREEISH [--repo-uri URI]] [--prepare [--no-root-check]] [--setup] [--run [--builder-dir DIR]] [--finish [--no-root-check]] [-c CONF]... [--versioned-cachedir] [-V]";
 const WITH_VALUE: &[&str] = &[
     "f",
     "file",
@@ -34,6 +35,7 @@ const WITH_VALUE: &[&str] = &[
     "log-file",
     "explain",
     "repo-uri",
+    "builder-dir",
 ];
 const KNOWN: &[&str] = &[
     "f",
@@ -77,6 +79,8 @@ const KNOWN: &[&str] = &[
     "repo-uri",
     "prepare",
     "setup",
+    "run",
+    "builder-dir",
     "finish",
     "no-root-check",
 ];
@@ -154,13 +158,14 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     let want_plan = p.has(&["plan"]);
     let explain = p.value(&["explain"]);
     let snapshot_of = p.value(&["s", "snapshot"]);
-    let want_setup = p.has(&["setup"]);
+    let want_run = p.has(&["run"]);
+    let want_setup = p.has(&["setup"]) || want_run;
     let want_prepare = p.has(&["prepare"]) || want_setup;
     let want_finish = p.has(&["finish"]);
     if want_finish && want_prepare {
         return fail(
             err,
-            "--finish is a step of its own: not with --prepare or --setup",
+            "--finish is a step of its own: not with --prepare, --setup or --run",
         );
     }
     let check = p.has(&["check"])
@@ -351,8 +356,13 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
                     root: &common.root,
                     versioned_cachedir: versioned,
                 };
-                prepare::repo_list(&cfg, &spec, &common.root)
-                    .and_then(|repos| setup::setup(&opts, &repos, &mut note))
+                prepare::repo_list(&cfg, &spec, &common.root).and_then(|repos| {
+                    setup::setup(&opts, &repos, &mut note)?;
+                    if want_run {
+                        build_stage(&opts, p.value(&["builder-dir"]), &mut note)?;
+                    }
+                    Ok(())
+                })
             } else {
                 let opts = prepare::Opts {
                     cfg: &cfg,
@@ -666,4 +676,32 @@ fn run_in_namespace(root: &Path, argv: &[String], out: &mut dyn Write, err: &mut
             1
         }
     }
+}
+
+/// `--run`, inside the namespace after `--setup`: the builder goes into the
+/// chroot, then `run_local` and `preclean`.
+fn build_stage(
+    o: &setup::Opts,
+    builder_dir: Option<&str>,
+    note: &mut dyn FnMut(&str, String),
+) -> Result<(), String> {
+    let (chroot_s, resume_s, _) = plan::chroot_paths(o.spec, o.cfg)?;
+    let chroot = setup::under(o.root, &chroot_s);
+    let resume = setup::under(o.root, &resume_s);
+    let dir = match builder_dir {
+        Some(d) => PathBuf::from(d),
+        None => std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(Path::to_path_buf))
+            .ok_or("cannot find the directory of the builder: give --builder-dir")?,
+    };
+    run_step::install_builder(&chroot, &dir)?;
+    note("builder", format!("installed from {}", dir.display()));
+    let mut exec = |c: &run_step::Call| run_step::exec_in_chroot(&chroot, c);
+    let built = run_step::run_local(o, &chroot, &resume, &mut exec, note)
+        .and_then(|()| run_step::preclean(o, &chroot, &resume, &mut exec, note));
+    if built.is_err() {
+        run_step::remove_builder(&chroot);
+    }
+    built
 }

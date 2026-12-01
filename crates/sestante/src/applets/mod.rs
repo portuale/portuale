@@ -8,6 +8,7 @@ mod catalyst_finish;
 mod catalyst_keys;
 mod catalyst_plan;
 mod catalyst_prepare;
+mod catalyst_run;
 mod catalyst_setup;
 mod catalyst_snapshot;
 mod catalyst_spec;
