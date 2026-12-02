@@ -1,17 +1,24 @@
 //! `portuale portageq`: the commands of Portage's `bin/portageq`, answered
 //! from the readers the rest of portuale uses (the installed-package
-//! database, the repository config, the resolved make.conf stack).
+//! database, the repository config, the resolved make.conf stack). Every
+//! command name of `bin/portageq` is dispatched; `pquery` is not.
 //!
 //! Matching reuses the resolver's own installed-package matcher
 //! (`portage_repo::best_installed_match`); there is no second matcher here.
 //! Backend: `PORTUALE_VDB_BACKEND` + `PORTUALE_VDB_PATH` (exported by `mrg`
 //! to its children) select a database, `PORTUALE_VDB_ROOT` names the ROOT it
-//! belongs to. On redb, held read-write by a running `mrg`, lookups go to the
-//! parent over the socket in `PORTUALE_VDB_IPC`.
+//! belongs to. On redb, held read-write by a running `mrg`, `has_version`
+//! and `best_version` go to the parent over the socket in `PORTUALE_VDB_IPC`.
 //!
-//! Behaviour contract: `LLM/evidence/305-s6-portageq.md` ("Rules the native
-//! implementation must follow", rules 1-10). Where the captures table and
-//! the rules disagree, the rules win.
+//! The commands live in `installed` (installed database), `visible`
+//! (visibility), `repos` (repositories, eclasses, licenses), `config`
+//! (resolved configuration) and `jobs` (observability snapshots, read by
+//! `jobs` and written by `monitor` while a merge runs).
+//!
+//! Exit codes and strictness rules of `has_version` / `best_version`:
+//! `LLM/evidence/305-s6-portageq.md` ("Rules the native implementation must
+//! follow", rules 1-10). Where the captures table and the rules disagree,
+//! the rules win.
 // Portage: bin/portageq; dbapi/dep_expand.py, dep_expand; eapi.py, _get_eapi_attrs
 
 use std::collections::HashSet;

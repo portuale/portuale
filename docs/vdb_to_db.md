@@ -32,7 +32,8 @@ Around the interface:
   any other, byte for byte;
 - a **read-only FUSE filesystem** shows any backend as `/var/db/pkg`;
 - a **native `portageq` helper** answers `has_version` /
-  `best_version` in ebuild phases from the selected backend;
+  `best_version` in ebuild phases (and every other `portageq` command)
+  from the selected backend;
 - the **neighbouring state stores** live in the same backend, so on the
   database backends one merge is one transaction.
 
@@ -466,6 +467,8 @@ can be queried and swept.
 
 The vendored `bin/portageq-wrapper` becomes a shim that runs
 `portuale portageq {has_version|best_version} <eroot> <atom>`.
+
+The applet now answers every command of Portage's `bin/portageq` (the 34 names; `pquery` is not written), each from the same readers, so a database-backed ROOT works for all of them. Only `has_version` and `best_version` go through the IPC below.
 
 ```mermaid
 sequenceDiagram
