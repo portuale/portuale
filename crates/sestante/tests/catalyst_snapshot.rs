@@ -169,6 +169,7 @@ fn stable_clones_then_fetches_and_checks_the_signature() {
     // A throwaway key; its public part is the keyring the snapshot checks with.
     let home = root.join("gnupg");
     fs::create_dir_all(&home).unwrap();
+    let _agent = support::GpgAgent::of(&home);
     fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     run(
         &root,

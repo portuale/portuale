@@ -13,6 +13,29 @@ pub fn scratch(name: &str) -> PathBuf {
     d
 }
 
+/// Stops the `gpg-agent` (and `dirmngr`, `keyboxd`) that `gpg` leaves running
+/// for a scratch `GNUPGHOME`, when dropped, so an early return or a failed
+/// assertion does not leak the daemon.
+pub struct GpgAgent(PathBuf);
+
+impl GpgAgent {
+    pub fn of(home: &Path) -> GpgAgent {
+        GpgAgent(home.to_path_buf())
+    }
+}
+
+impl Drop for GpgAgent {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("gpgconf")
+            .arg("--homedir")
+            .arg(&self.0)
+            .args(["--kill", "all"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
 /// One installed package under `root/var/db/pkg`; `extra` are more metadata files.
 pub fn entry(root: &Path, cat: &str, pf: &str, slot: &str, contents: &str, extra: &[(&str, &str)]) {
     let d = root.join("var/db/pkg").join(cat).join(pf);

@@ -218,6 +218,7 @@ fn signed_manifest_is_verified() {
     let root = support::scratch("qm-verified");
     let repo = thick(&root);
     let home = support::scratch("qm-verified-home");
+    let _agent = support::GpgAgent::of(&home);
     fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     let g = |args: &[&str]| {
         Command::new("gpg")
@@ -408,6 +409,7 @@ fn generate_signs_with_the_passphrase_from_stdin() {
     let Some(home) = keyring("qm-p-home", "qm-p@example.org", "qmtestpw") else {
         return;
     };
+    let _agent = support::GpgAgent::of(&home);
     let root = support::scratch("qm-p-sign");
     let repo = thick(&root);
     let mut child = Command::new(env!("CARGO_BIN_EXE_sestante"))
@@ -444,6 +446,7 @@ fn empty_passphrase_warns_and_signs_without_it() {
     let Some(home) = keyring("qm-p-empty-home", "qm-e@example.org", "") else {
         return;
     };
+    let _agent = support::GpgAgent::of(&home);
     let root = support::scratch("qm-p-empty");
     let repo = thick(&root);
     let o = Command::new(env!("CARGO_BIN_EXE_sestante"))

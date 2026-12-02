@@ -260,6 +260,7 @@ fn signed_manifest_with_an_isolated_keyring() {
     }
     let t = tree("gm-signed");
     let home = support::scratch("gm-signed-home");
+    let _agent = support::GpgAgent::of(&home);
     let g = |args: &[&str]| {
         Command::new("gpg")
             .env("GNUPGHOME", &home)
@@ -624,6 +625,7 @@ fn create_signs_the_top_manifest_with_the_named_key() {
     }
     let t = repo_tree("gm-sign");
     let home = support::scratch("gm-sign-home");
+    let _agent = support::GpgAgent::of(&home);
     let g = |args: &[&str]| {
         Command::new("gpg")
             .env("GNUPGHOME", &home)
@@ -682,8 +684,4 @@ fn create_signs_the_top_manifest_with_the_named_key() {
             .unwrap()
             .contains("PGP")
     );
-    let _ = Command::new("gpgconf")
-        .env("GNUPGHOME", &home)
-        .args(["--kill", "gpg-agent"])
-        .output();
 }
