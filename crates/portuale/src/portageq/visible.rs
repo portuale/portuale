@@ -76,8 +76,11 @@ impl Ctx {
         Ok(best.map(|c| format!("{cat}/{pn}-{}", c.version)))
     }
 
-    /// An installed package is skipped when `package.mask` masks it
-    /// (and `package.unmask` does not undo that).
+    /// An installed package is skipped when `package.mask` masks it (and
+    /// `package.unmask` does not undo that), or when its recorded `LICENSE`
+    /// is not accepted. Portage's installed visibility keeps the mask and
+    /// license reasons and skips KEYWORDS/PROPERTIES/RESTRICT.
+    // Portage: Package.py, _eval_visibility
     fn best_installed(&self, atom: &str) -> Option<String> {
         let matches = portage_repo::installed_matches(&self.root, atom)?;
         let hit = |entries: &[String], cpv: &str| {
@@ -86,7 +89,20 @@ impl Ctx {
                 .any(|m| portage_dep::match_from_list(m, &[cpv]).is_some_and(|l| !l.is_empty()))
         };
         matches.into_iter().rev().find(|cpv| {
-            !hit(&self.config.package_mask, cpv) || hit(&self.config.package_unmask, cpv)
+            let Some((category, pf)) = cpv.split_once('/') else {
+                return false;
+            };
+            let Some((package, version)) = portage_repo::split_pf(pf) else {
+                return false;
+            };
+            (!hit(&self.config.package_mask, cpv) || hit(&self.config.package_unmask, cpv))
+                && portage_repo::installed_license_accepted(
+                    &self.root,
+                    category,
+                    &package,
+                    &version,
+                    &self.config,
+                )
         })
     }
 }

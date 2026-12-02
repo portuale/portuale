@@ -284,6 +284,31 @@ pub(crate) fn license_accepted(
         candidate_str,
         config,
     });
+    license_accepted_with_use(
+        &candidate.license,
+        &use_flags,
+        candidate_str,
+        category,
+        package,
+        config,
+    )
+}
+
+/// [`license_accepted`] with the caller's USE set: a `flag?` in `license` is
+/// decided by `use_flags` alone.
+// Six inputs ride an explicit allow instead of a one-use args struct.
+#[allow(clippy::too_many_arguments)]
+fn license_accepted_with_use(
+    license: &str,
+    use_flags: &HashSet<String>,
+    candidate_str: &str,
+    category: &str,
+    package: &str,
+    config: &portage_profile::Config,
+) -> bool {
+    if license.trim().is_empty() {
+        return true;
+    }
     let accept_tokens = resolve_accept_tokens(
         &config.accept_license,
         &config.package_license,
@@ -291,15 +316,38 @@ pub(crate) fn license_accepted(
         category,
         package,
     );
-    let Ok(all_mentioned) = all_mentioned_tokens(&candidate.license) else {
+    let Ok(all_mentioned) = all_mentioned_tokens(license) else {
         return false;
     };
     let acceptable = resolve_acceptable_tokens(&accept_tokens, &all_mentioned);
-
-    match has_masked_license(&candidate.license, &use_flags, &acceptable) {
+    match has_masked_license(license, use_flags, &acceptable) {
         Ok(masked) => !masked,
         Err(_) => false,
     }
+}
+
+/// Whether an installed entry's recorded `LICENSE` is fully accepted, its
+/// `?` conditionals decided by the entry's recorded `USE` — the built set,
+/// as Portage's `_getMissingLicenses` takes `metadata["USE"]`.
+// Portage: Package.py, _eval_masks (`LICENSE`); config.py, _getMissingLicenses
+pub fn installed_license_accepted(
+    root: &Path,
+    category: &str,
+    package: &str,
+    version: &str,
+    config: &portage_profile::Config,
+) -> bool {
+    let license = read_vdb_string(root, category, package, version, "LICENSE");
+    let use_flags = read_vdb_flag_set(root, category, package, version, "USE");
+    let candidate_str = format!("{category}/{package}-{version}");
+    license_accepted_with_use(
+        &license,
+        &use_flags,
+        &candidate_str,
+        category,
+        package,
+        config,
+    )
 }
 
 /// The license names `candidate`'s `LICENSE` still needs accepting -- empty when

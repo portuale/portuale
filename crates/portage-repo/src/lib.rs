@@ -133,6 +133,8 @@ pub use graph::*;
 pub use info_pkgs::*;
 pub use installed::*;
 pub(crate) use license::*;
+// The installed-database visibility queries outside this crate reuse it.
+pub use license::installed_license_accepted;
 pub use maintainers::*;
 pub use manifest_settings::*;
 pub use masked_deps::*;

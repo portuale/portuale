@@ -619,11 +619,35 @@ fn mini_env(root: &Path) -> Vec<(&'static str, String)> {
 fn mini(args: &[&str]) -> (Res, String) {
     let dir = mini_tree();
     let root = dir.to_str().unwrap().to_string();
-    let e = mini_env(&dir);
-    let env: Vec<(&str, &str)> = e.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    (mini_at(&dir, args, &[]), root)
+}
+
+/// Run `args` against an existing scratch root, `env` over its own.
+fn mini_at(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Res {
+    let root = dir.to_str().unwrap().to_string();
+    let e = mini_env(dir);
+    let mut full_env: Vec<(&str, &str)> = e.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    full_env.extend(env.iter().copied());
     let mut full = vec![args[0], root.as_str()];
     full.extend(&args[1..]);
-    (run(&full, &env), root)
+    run(&full, &full_env)
+}
+
+/// One installed entry with its recorded `IUSE`/`USE`, for the use-dep
+/// queries (Portage `dbapi._match_use` reads the built set).
+fn installed_use_entry(dir: &Path, cpv: &str, iuse: &str, use_flags: &str) {
+    let d = dir.join(format!("var/db/pkg/{cpv}"));
+    std::fs::create_dir_all(&d).unwrap();
+    for (f, v) in [
+        ("SLOT", "0\n"),
+        ("EAPI", "8\n"),
+        ("repository", "r\n"),
+        ("CATEGORY", "dev-libs\n"),
+        ("IUSE", iuse),
+        ("USE", use_flags),
+    ] {
+        std::fs::write(d.join(f), v).unwrap();
+    }
 }
 
 /// Visibility is the resolver's: `package.mask` hides 2.0, so the best
@@ -656,6 +680,41 @@ fn best_visible_installed_skips_a_package_mask() {
     assert_eq!((rc, out.as_str()), (0, "dev-libs/p862own-1.0\n"));
 }
 
+/// S0 arm (a) (`LLM/evidence/02.931/a-license.txt`, host Portage 3.0.83):
+/// a license-masked installed candidate is held back like any other masked
+/// one — an empty line and rc 1. Portage `Package._eval_visibility` keeps
+/// the `LICENSE` mask for installed packages (it skips KEYWORDS/PROPERTIES/
+/// RESTRICT only).
+#[test]
+fn best_visible_installed_skips_license_masked() {
+    let dir = mini_tree();
+    std::fs::write(
+        dir.join("var/db/pkg/dev-libs/p862own-1.0/LICENSE"),
+        "GPL-2\n",
+    )
+    .unwrap();
+    let ask = |env: &[(&str, &str)]| {
+        mini_at(
+            &dir,
+            &["best_visible", "installed", "dev-libs/p862own"],
+            env,
+        )
+    };
+    // The default ACCEPT_LICENSE (`* -@EULA`) accepts GPL-2.
+    let (rc, out, err) = ask(&[]);
+    assert_eq!((rc, out.as_str()), (0, "dev-libs/p862own-1.0\n"), "{err}");
+    // Not accepted: the candidate is held back like any masked one.
+    let (rc, out, err) = ask(&[("ACCEPT_LICENSE", "-*")]);
+    assert_eq!((rc, out.as_str()), (1, "\n"), "{err}");
+    // The per-package accept list restores it.
+    std::fs::write(
+        dir.join("etc/portage/package.license"),
+        "dev-libs/p862own GPL-2\n",
+    )
+    .unwrap();
+    let (rc, out, err) = ask(&[("ACCEPT_LICENSE", "-*")]);
+    assert_eq!((rc, out.as_str()), (0, "dev-libs/p862own-1.0\n"), "{err}");
+}
 #[test]
 fn mass_best_visible_prints_atom_colon_best_per_argument() {
     let ((rc, out, _), _) = mini(&[
