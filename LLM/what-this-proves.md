@@ -905,3 +905,19 @@ rc=0
 ```
 
 Tests: `status_shows_no_processes_when_idle` (the hint byte-for-byte; `--json` changes nothing on the hint path), `status_lists_a_live_snapshot` (fake run path, live pid, table, exit 0) and `status_is_ignored_when_another_action_is_given`.
+
+### `portageq jobs` is served over `emerge-<pid>.sock` even when the status file is gone (backlog #929, S1)
+
+The observability writer now has a stream half: besides the `emerge-<pid>.json` status file, `Monitor` binds `emerge-<pid>.sock` and serves its current snapshot as one newline-delimited JSON line per connection — the exact framing the S7 reader's `read_socket` already speaks (`UnixStream::connect`, 0.5 s timeout, one `read_line`). The file keeps the indented, operator-readable form and the socket the compacted form, both rendered from the same `Json` value, so they cannot drift; the socket's lifecycle mirrors the file's: created at merge start, updated by every publish, removed by `Drop` on every exit path. A stale pid-qualified socket left by a crash is unlinked before bind, the run directory is 0755 and the file 0644, and any failure (an uncreatable run dir, an unbindable socket, an unwritable file) warns once and disables both transports while the merge continues. The reader is untouched. Live, on the fixture repo with a scratch `EPREFIX` (unprivileged), `mrg -j2 dev-libs/schedwait` under `FEATURES="observability"`:
+
+```
+$ EPREFIX=/tmp/opencode/929-live/eprefix portuale portageq jobs
+emerge[398594]: 1 running, 0/1 done, 0 failed
+  dev-libs/schedwait-1.0                        build           0s
+$ rm .../emerge-398594.json          # kill the stale-file path mid-run
+$ EPREFIX=/tmp/opencode/929-live/eprefix portuale portageq jobs
+emerge[398594]: 1 running, 0/1 done, 0 failed
+  dev-libs/schedwait-1.0                        build           0s
+```
+
+The second read can only come from the socket: the file is gone, and `jobs` tries the socket first. After `mrg` returns (rc 0) the run directory is empty — both files removed. Merge-path note: the socket's bind/serve/unlink sit outside `run_build_scheduler` (`pretend/merge_run.rs:114` and `:282` start the monitor before the scheduler calls at `emerge_build/source_merge.rs:65/79`; `Drop` runs after they return), and the scheduler-reached publishes are #951's write-only hooks, already covered by its glibc+bash merge with `FEATURES="observability"` off and on — so #929 needs no new L1. Tests: `sock_serves_one_snapshot_per_connection`, `sock_removed_at_close`, `unwritable_run_path_disables_once`, `jobs_reads_the_socket_row_while_the_file_is_missing`, and the end-to-end `source_merge_plan_publishes_a_socket_row_and_cleans_up` (the real `portageq jobs` binary, file deleted mid-run).
