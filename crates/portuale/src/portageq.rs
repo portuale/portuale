@@ -1208,6 +1208,22 @@ mod tests {
         }
     }
 
+    /// Owner decision 2026-12-01 (Wave 0 exit gate): `--version` prints
+    /// portuale's own text, not Portage's.
+    #[test]
+    fn version_prints_the_decided_text() {
+        let (rc, out, err) = res(&portageq(Backend::Files, &["--version"], &[]));
+        assert_eq!(rc, 0);
+        assert_eq!(
+            out,
+            format!(
+                "portuale {} (portageq-compatible)\n",
+                env!("CARGO_PKG_VERSION")
+            )
+        );
+        assert_eq!(err, "");
+    }
+
     /// Portage's `uses_eroot` is not set on `envvar`: its first argument
     /// is a variable name, not a directory.
     #[test]
