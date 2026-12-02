@@ -455,6 +455,44 @@ fn envvar_environment_wins_over_config() {
     assert_eq!((rc, out.as_str()), (2, "ERROR: insufficient parameters!\n"));
 }
 
+/// S0 arm (c) (`LLM/evidence/02.931/c-fuse.txt`, S0.4's mountinfo line): a
+/// rw `fuse.*` mount re-roots the answer at its mount point — a directory,
+/// never a database file. With no such mount the directory is unchanged
+/// (Portage `bin/portageq:722-726` is mount-agnostic; the S0 legs keep its
+/// baseline, and the rw-FUSE mount point is the owner-decided divergence).
+#[test]
+fn vdb_path_prefers_the_fuse_mountpoint() {
+    let s = scratch(&[("real/var/db/pkg/.keep", "")]);
+    let real = s.join("real").canonicalize().unwrap();
+    std::os::unix::fs::symlink(&real, s.join("alias")).unwrap();
+    let mountinfo = format!(
+        "1047 533 0:167 / {} rw,nosuid,noatime shared:898 - \
+         fuse.fuse-overlayfs fuse-overlayfs rw,user_id=1000,group_id=100,default_permissions\n",
+        real.display()
+    );
+    // Reached through a symlink: the mount point wins over that spelling.
+    assert_eq!(
+        super::config::vdb_path_for(&s.join("alias"), &mountinfo),
+        real.join("var/db/pkg")
+    );
+    // S0 leg c1 (the mount point as ROOT): Portage's baseline, byte for byte.
+    assert_eq!(
+        super::config::vdb_path_for(&real, &mountinfo),
+        real.join("var/db/pkg")
+    );
+    // S0 leg c2 (no FUSE mount): the plain directory, spelling kept.
+    assert_eq!(
+        super::config::vdb_path_for(&s.join("alias"), ""),
+        s.join("alias/var/db/pkg")
+    );
+    // A read-only FUSE mount is not the rw backend.
+    let read_only = mountinfo.replace(" rw,nosuid", " ro,nosuid");
+    assert_eq!(
+        super::config::vdb_path_for(&s.join("alias"), &read_only),
+        s.join("alias/var/db/pkg")
+    );
+}
+
 #[test]
 fn single_value_commands_print_the_config_value() {
     let root = fx();
