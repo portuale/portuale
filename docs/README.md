@@ -21,6 +21,7 @@ evidence) lives in [`../LLM/`](../LLM/README.md).
 | [`vdb_to_db.md`](vdb_to_db.md) | The installed-package database backends (files, SQLite, redb). |
 | [`performances-tuning.md`](performances-tuning.md) | How `emerge -puD --getbinpkg` went from 77 s to 4.5 s, and what is left. |
 | [`architecture.md`](architecture.md) | Crate map and the data flow of one `emerge` run. |
+| [`sestante-scope.md`](sestante-scope.md) | What sestante does and does not do: read-only query applets, tools that may write, and the in/out decisions per tool. |
 | [`gemato.md`](gemato.md) | What gemato does (full-tree Manifest verification, signing, profiles, OpenPGP trust), written from its source; the model for sestante's `gemato` applet. |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Build, test, comment and commit rules, version numbers. |
 | [`cleanroom/`](cleanroom/) | Clean-room descriptions of Portage and portuale subsystems, written earlier. They describe behaviour at the time and are not the current specification. |

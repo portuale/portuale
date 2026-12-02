@@ -40,6 +40,13 @@ checked by a program:
 1. **Dependencies hold.** Every package that stays installed has its runtime
    and post-merge dependencies satisfied. No blocker is violated, no
    `REQUIRED_USE` is broken, no slot holds two packages.
+   The state at the end of a plan must hold these properties. It may be
+   inconsistent only inside one single `emerge` run, never after it. When
+   an upgrade would leave an installed package with an unmet runtime
+   dependency, and that package is not reinstalled or updated by the same
+   plan, the provider is **held** and the plan names the consumer. The hold
+   is the only option, even when the user asked for the upgrade: the user
+   removes the consumer if they want the upgrade (owner, 2026-11-28).
 2. **Order is legal.** Build-time dependencies are installed before the
    package that needs them to build; runtime dependencies are present by the
    end.
@@ -55,8 +62,16 @@ checked by a program:
    USE (see backlog #753). On the owner's pair the recognised shape is
    `USE="-useboh" otherpkg` (temporary), then `pkgnew`, then `otherpkg`
    with the declared USE (definitive).
+   2b. **Order changes the result when building from source.** With
+   `--usepkg=n --getbinpkg=n`, a package built earlier is used to compile the
+   next ones (for example `sys-devel/gcc` compiles `dev-libs/libusb`), so
+   installing one before or after another changes the binaries that come out.
+   `--jobs` above 1 (usually 2 or 4) is common, so the order rule must also
+   hold when builds overlap (owner, 2026-11-10).
 3. **Packages are as new as possible.** Each package ends at the best
    visible version that fits the constraints of all the others.
+   This holds slot by slot: if a slot of an installed package has a newer
+   version, that version stays selected as well (owner, 2026-11-28).
 4. **Removal does not break running programs.** The user may remove a package
    even when that leaves other packages with unsatisfied dependencies;
    portuale warns, but does not forbid it. What it must do, as Portage does,
