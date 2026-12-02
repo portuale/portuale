@@ -12,6 +12,7 @@ use crate::ebuild_phases::{self, Environment};
 use portage_fetch::manifest_write::{EntryType, ManifestEntries, hash_file, write_if_changed};
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// One ebuild of the package directory and the distfiles it names.
 struct Version {
@@ -45,7 +46,7 @@ pub(crate) fn run_digest(ctx: &DirectCtx<'_>, force: bool) -> Result<i32, String
         }
     };
     let manifest_path = pkg_dir.join("Manifest");
-    let mut existing = ManifestEntries::read(&manifest_path)?;
+    let mut existing = read_existing(&manifest_path)?;
     if force && let Some(own) = versions.iter().find(|v| v.pf == env.split.pf) {
         for name in &own.names {
             existing.map.remove(&(EntryType::Dist, name.clone()));
@@ -71,10 +72,16 @@ pub(crate) fn run_digest(ctx: &DirectCtx<'_>, force: bool) -> Result<i32, String
         }
     };
     println!(">>> Creating Manifest for {}", pkg_dir.display());
-    match write_manifest(&manifest_path, &entries, settings.thin) {
+    let write_result = if settings.sign_manifests {
+        write_manifest_signed(&manifest_path, &entries, settings.thin, &repo_root)
+    } else {
+        write_manifest(&manifest_path, &entries, settings.thin)
+            .map_err(|e| format!("Permission Denied: {e}"))
+    };
+    match write_result {
         Ok(()) => Ok(0),
         Err(e) => {
-            eprintln!("!!! Permission Denied: {e}");
+            eprintln!("!!! {e}");
             Ok(1)
         }
     }
@@ -346,8 +353,248 @@ fn write_manifest(path: &Path, entries: &ManifestEntries, thin: bool) -> Result<
     write_if_changed(path, &entries.render()).map(|_| ())
 }
 
+/// Reads the on-disk Manifest for the keep-decisions, through a clearsigned
+/// file when the repo signs: armor lines are dropped like Portage's
+/// `_strip_sig` (only `AUX MISC DIST EBUILD` lines are entries) and the
+/// survivors parse with [`ManifestEntries::read`]'s rules, so an unsigned
+/// file takes the exact old path.
+fn read_existing(path: &Path) -> Result<ManifestEntries, String> {
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ManifestEntries::default());
+        }
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    if !is_signed(&raw) {
+        return ManifestEntries::read(path);
+    }
+    let text = String::from_utf8_lossy(&raw);
+    let mut entries = ManifestEntries::default();
+    for (number, line) in text.lines().enumerate() {
+        if !is_entry_line(line) {
+            continue;
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let bad = || {
+            format!(
+                "{}:{}: cannot keep Manifest line {line:?} (only AUX, DIST, EBUILD and MISC entries are written)",
+                path.display(),
+                number + 1
+            )
+        };
+        let kind = match parts[0] {
+            "AUX" => EntryType::Aux,
+            "DIST" => EntryType::Dist,
+            "EBUILD" => EntryType::Ebuild,
+            _ => EntryType::Misc,
+        };
+        let size = parts
+            .get(2)
+            .and_then(|s| s.parse::<u64>().ok())
+            .ok_or_else(bad)?;
+        let hashes = parts[3..]
+            .chunks(2)
+            .filter(|pair| pair.len() == 2)
+            .map(|pair| (pair[0].to_string(), pair[1].to_string()))
+            .collect();
+        entries.map.insert(
+            (kind, parts[1].to_string()),
+            portage_fetch::DistfileDigests { size, hashes },
+        );
+    }
+    Ok(entries)
+}
+
+/// Whether `raw` is a clearsigned Manifest: its first line carries the PGP
+/// header.
+// Portage: ManifestTask._need_signature, ManifestTask.py:232-244
+fn is_signed(raw: &[u8]) -> bool {
+    raw.split(|b| *b == b'\n')
+        .next()
+        .is_some_and(|first| String::from_utf8_lossy(first).contains("BEGIN PGP SIGNED MESSAGE"))
+}
+
+/// Whether `line` is a Manifest entry line, the keep-rule of Portage's
+/// signature strip: only the four entry tags followed by a space.
+// Portage: ManifestTask._manifest_line_re, ManifestTask._strip_sig
+fn is_entry_line(line: &str) -> bool {
+    ["AUX ", "MISC ", "DIST ", "EBUILD "]
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+}
+
+/// The entry lines of a clearsigned Manifest, in file order: the unsigned
+/// text a fresh render is compared against for the re-sign decision.
+fn strip_signature(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        if is_entry_line(line) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// The `PORTAGE_GPG_KEY` signing key (fingerprint or key id), or an error
+/// naming it and what to set: signing was requested by the repo but no key
+/// is configured.
+fn signing_key(manifest_path: &Path) -> Result<String, String> {
+    std::env::var("PORTAGE_GPG_KEY")
+        .ok()
+        .map(|key| key.trim().to_string())
+        .filter(|key| !key.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "{}: sign-manifests is set but no signing key is configured; set PORTAGE_GPG_KEY to the fingerprint (or key id) of the key to sign with, and PORTAGE_GPG_DIR to the keyring directory holding it",
+                manifest_path.display()
+            )
+        })
+}
+
+/// The `PORTAGE_GPG_DIR` keyring: honored as given when absolute, resolved
+/// against the repo when relative, so a digest run never depends on the
+/// caller's working directory. `None` when unset: gpg uses its own default.
+fn gpg_homedir(repo_root: &Path) -> Option<PathBuf> {
+    let dir = std::env::var("PORTAGE_GPG_DIR")
+        .ok()
+        .filter(|dir| !dir.trim().is_empty())?;
+    let path = PathBuf::from(&dir);
+    Some(if path.is_absolute() {
+        path
+    } else {
+        repo_root.join(path)
+    })
+}
+
+/// Clear-signs `plain` with the system `gpg`, mirroring
+/// `PORTAGE_GPG_SIGNING_COMMAND`: SHA256 clearsign, `--yes`, the key as
+/// `--default-key`, the keyring as `--homedir`. The text rides on stdin and
+/// the signed bytes come back on stdout, so the Manifest on disk is only
+/// replaced on success, by the caller's atomic write.
+// Portage: cnf/make.globals:153, ManifestTask._start_gpg_proc
+fn clearsign(plain: &[u8], key: &str, homedir: Option<&Path>) -> Result<Vec<u8>, String> {
+    let mut command = Command::new("gpg");
+    command.args([
+        "--sign",
+        "--digest-algo",
+        "SHA256",
+        "--clearsign",
+        "--yes",
+        "--default-key",
+        key,
+    ]);
+    if let Some(home) = homedir {
+        command.arg("--homedir").arg(home);
+    }
+    let mut child = command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run gpg ({e}); install GnuPG to sign Manifests"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        let _ = stdin.write_all(plain);
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("waiting for gpg: {e}"))?;
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
+    Err(format!(
+        "signing the Manifest failed ({}): {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    ))
+}
+
+/// The key id the on-disk Manifest is signed with, parsed from
+/// `gpg --verify` output like Portage's `_check_sig_key`: the first
+/// all-uppercase-hex token of key-id length. `None` when gpg is missing,
+/// the signature does not verify, or no key id is found, so the caller
+/// re-signs instead of skipping.
+// Portage: ManifestTask._check_sig_key, _parse_gpg_key
+fn existing_signature_key(path: &Path, homedir: Option<&Path>) -> Option<String> {
+    let mut command = Command::new("gpg");
+    if let Some(home) = homedir {
+        command.arg("--homedir").arg(home);
+    }
+    let output = command
+        .arg("--verify")
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut combined = output.stdout;
+    combined.extend_from_slice(&output.stderr);
+    String::from_utf8_lossy(&combined)
+        .split_whitespace()
+        .find(|token| is_gpg_key_id(token))
+        .map(normalize_gpg_key)
+}
+
+/// Whether `token` looks like a GPG key id to Portage's parser: hex of
+/// 8/16/24/32/40 characters.
+fn is_gpg_key_id(token: &str) -> bool {
+    matches!(token.len(), 8 | 16 | 24 | 32 | 40)
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+}
+
+/// The key-id comparison form: uppercase, no `0x` prefix, no trailing `!`.
+// Portage: ManifestTask._normalize_gpg_key
+fn normalize_gpg_key(key: &str) -> String {
+    key.to_uppercase()
+        .strip_prefix("0X")
+        .map(str::to_string)
+        .unwrap_or_else(|| key.to_uppercase())
+        .trim_end_matches('!')
+        .to_string()
+}
+
+/// Writes the Manifest clear-signed: a thin repo with no entries keeps the
+/// unsigned removal; an on-disk Manifest already signed by this key over
+/// these entries is left untouched (byte-identical, mtime kept); anything
+/// else is signed fresh, which strips a stale signature by replacing it.
+fn write_manifest_signed(
+    path: &Path,
+    entries: &ManifestEntries,
+    thin: bool,
+    repo_root: &Path,
+) -> Result<(), String> {
+    if entries.map.is_empty() && thin {
+        return match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        };
+    }
+    let plain = entries.render();
+    let key = signing_key(path)?;
+    let homedir = gpg_homedir(repo_root);
+    if let Ok(raw) = std::fs::read(path)
+        && is_signed(&raw)
+        && strip_signature(&String::from_utf8_lossy(&raw)) == plain
+        && existing_signature_key(path, homedir.as_deref()) == Some(normalize_gpg_key(&key))
+    {
+        return Ok(());
+    }
+    let signed = clearsign(plain.as_bytes(), &key, homedir.as_deref())?;
+    portage_fetch::manifest_write::write_atomic(path, &signed)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::strip_signature;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Output};
 
@@ -395,6 +642,10 @@ mod tests {
             Self::new("profile-formats = portage-2\n")
         }
 
+        fn signed() -> Self {
+            Self::new("profile-formats = portage-2\nsign-manifests = true\n")
+        }
+
         fn path(&self, rel: &str) -> PathBuf {
             self.dir.path().join(rel)
         }
@@ -414,20 +665,43 @@ mod tests {
         }
 
         fn run(&self, version: &str, args: &[&str], mirror: Option<&Path>) -> Output {
+            self.run_env(version, args, mirror, &[])
+        }
+
+        /// [`run`] with the child's environment adjusted (`Some` sets, `None`
+        /// removes), so signing tests control `PORTAGE_GPG_KEY` and
+        /// `PORTAGE_GPG_DIR` without touching the process environment.
+        fn run_env(
+            &self,
+            version: &str,
+            args: &[&str],
+            mirror: Option<&Path>,
+            env: &[(&str, Option<&str>)],
+        ) -> Output {
             let ebuild = self.path(&format!(
                 "repo/dev-libs/p863digest/p863digest-{version}.ebuild"
             ));
             let default_mirror = PathBuf::from(FIXTURES).join("distfiles");
-            Command::new(crate::self_exe::built_portuale_bin())
+            let mut command = Command::new(crate::self_exe::built_portuale_bin());
+            command
                 .arg("ebuild")
                 .args(args.iter().filter(|a| a.starts_with("--")))
                 .arg(ebuild)
                 .args(args.iter().filter(|a| !a.starts_with("--")))
                 .env("PORTAGE_TMPDIR", self.path("tmp"))
                 .env("DISTDIR", self.path("distdir"))
-                .env("GENTOO_MIRRORS", mirror.unwrap_or(&default_mirror))
-                .output()
-                .unwrap()
+                .env("GENTOO_MIRRORS", mirror.unwrap_or(&default_mirror));
+            for (key, value) in env {
+                match value {
+                    Some(value) => {
+                        command.env(key, value);
+                    }
+                    None => {
+                        command.env_remove(key);
+                    }
+                }
+            }
+            command.output().unwrap()
         }
     }
 
@@ -660,5 +934,142 @@ mod tests {
         assert!(out.status.success(), "{}", stderr(&out));
         assert!(stderr(&out).contains("!!! --skip-manifest: distfile digests are not verified"));
         assert!(s.path("distdir/p863-a-1.0.tar.gz").is_file());
+    }
+
+    /// A throwaway OpenPGP signing key in a scratch homedir, with its
+    /// fingerprint: `gpg --gen-key` with `%no-protection` needs no agent
+    /// or passphrase. `None` when `gpg` is missing; callers skip with a note.
+    fn test_signing_key() -> Option<(tempfile::TempDir, String)> {
+        if Command::new("gpg").arg("--version").output().is_err() {
+            return None;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let params = home.path().join("gen-params");
+        std::fs::write(
+            &params,
+            "Key-Type: RSA\nKey-Length: 2048\nName-Real: Portuale Test\nName-Email: portuale-944-test@example.invalid\nExpire-Date: 0\n%no-protection\n%commit\n",
+        )
+        .unwrap();
+        let generated = Command::new("gpg")
+            .args(["--batch", "--pinentry-mode", "loopback", "--homedir"])
+            .arg(home.path())
+            .arg("--gen-key")
+            .arg(&params)
+            .output()
+            .unwrap();
+        assert!(
+            generated.status.success(),
+            "gen-key: {}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+        let listed = Command::new("gpg")
+            .args(["--batch", "--homedir"])
+            .arg(home.path())
+            .args([
+                "--with-colons",
+                "--list-keys",
+                "portuale-944-test@example.invalid",
+            ])
+            .output()
+            .unwrap();
+        assert!(listed.status.success());
+        let fingerprint = String::from_utf8_lossy(&listed.stdout)
+            .lines()
+            .filter(|line| line.starts_with("fpr:"))
+            .find_map(|line| {
+                line.split(':')
+                    .nth(9)
+                    .filter(|fp| fp.len() == 40)
+                    .map(str::to_string)
+            })
+            .expect("gen-key left no fingerprint");
+        Some((home, fingerprint))
+    }
+
+    /// Without the `sign-manifests` key the Manifest is today's unsigned
+    /// bytes, with the signing variables absent from the environment.
+    #[test]
+    fn digest_unsigned_is_byte_identical_without_the_key() {
+        let s = Scratch::thick();
+        let out = s.run_env(
+            "1.0",
+            &["digest"],
+            None,
+            &[("PORTAGE_GPG_KEY", None), ("PORTAGE_GPG_DIR", None)],
+        );
+        assert!(out.status.success(), "{}", stderr(&out));
+        let text = std::fs::read_to_string(s.manifest()).unwrap();
+        assert_eq!(text, expected("thick"));
+        assert!(
+            !text.contains("BEGIN PGP"),
+            "unsigned Manifest carries a signature"
+        );
+    }
+
+    /// With `sign-manifests = true` and a key, digest clear-signs the
+    /// package Manifest inline, and host `gpg --verify` accepts it; a
+    /// second run with the same key leaves the bytes untouched. Skipped
+    /// with a note when `gpg` is missing.
+    #[test]
+    fn digest_signs_and_portage_verifies() {
+        let Some((home, fingerprint)) = test_signing_key() else {
+            eprintln!("note: skipping: gpg is not installed");
+            return;
+        };
+        let dir = home.path().to_str().unwrap().to_string();
+        let s = Scratch::signed();
+        let key_env = || {
+            [
+                ("PORTAGE_GPG_KEY", Some(fingerprint.as_str())),
+                ("PORTAGE_GPG_DIR", Some(dir.as_str())),
+            ]
+        };
+        let out = s.run_env("1.0", &["digest"], None, &key_env());
+        assert!(out.status.success(), "{}", stderr(&out));
+        let signed = std::fs::read_to_string(s.manifest()).unwrap();
+        assert!(
+            signed.starts_with("-----BEGIN PGP SIGNED MESSAGE-----\n"),
+            "{signed}"
+        );
+        assert_eq!(strip_signature(&signed), expected("thick"));
+        let verify = Command::new("gpg")
+            .arg("--homedir")
+            .arg(home.path())
+            .arg("--verify")
+            .arg(s.manifest())
+            .output()
+            .unwrap();
+        assert!(
+            verify.status.success(),
+            "gpg --verify: {}",
+            String::from_utf8_lossy(&verify.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&verify.stderr).contains("Good signature"),
+            "{}",
+            String::from_utf8_lossy(&verify.stderr)
+        );
+        let before = std::fs::read(s.manifest()).unwrap();
+        let again = s.run_env("1.0", &["digest"], None, &key_env());
+        assert!(again.status.success(), "{}", stderr(&again));
+        assert_eq!(std::fs::read(s.manifest()).unwrap(), before);
+    }
+
+    /// With `sign-manifests = true` but no `PORTAGE_GPG_KEY`, digest
+    /// refuses with a message naming the missing key and what to set.
+    #[test]
+    fn digest_without_a_key_fails_with_an_actionable_message() {
+        let s = Scratch::signed();
+        let out = s.run_env(
+            "1.0",
+            &["digest"],
+            None,
+            &[("PORTAGE_GPG_KEY", None), ("PORTAGE_GPG_DIR", None)],
+        );
+        assert_eq!(out.status.code(), Some(1));
+        let err = stderr(&out);
+        assert!(err.contains("PORTAGE_GPG_KEY"), "{err}");
+        assert!(err.contains("PORTAGE_GPG_DIR"), "{err}");
+        assert!(!s.manifest().exists());
     }
 }
