@@ -473,10 +473,12 @@
 - [crates/portuale/src/plan_world.rs](portuale/plan_world.md) — `mrg --plan-world[=update|emptytree] [--sort alpha|depend|resolver]`: what
 - [crates/portuale/src/portage_lock.rs](portuale/portage_lock.md) — Advisory file lock in the shape of Portage's `lockfile` primitive.
 - [crates/portuale/src/portageq.rs](portuale/portageq.md) — The commands of Portage's `bin/portageq` over the installed-package database, the repository config and the resolved config stack.
+- [crates/portuale/src/portageq/cgroup.rs](portuale/portageq/cgroup.md) — The cgroup-v2 accounting reader behind observability `resources` objects.
 - [crates/portuale/src/portageq/config.rs](portuale/portageq/config.md) — Config queries.
 - [crates/portuale/src/portageq/installed.rs](portuale/portageq/installed.md) — Installed-database commands.
 - [crates/portuale/src/portageq/jobs.rs](portuale/portageq/jobs.md) — `portageq jobs`, the reader of observability snapshots.
 - [crates/portuale/src/portageq/monitor.rs](portuale/portageq/monitor.md) — The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
+- [crates/portuale/src/portageq/pquery.rs](portuale/portageq/pquery.md) — Portage's `pquery` package query: candidate lookup, maintainer/orphaned filters and CPV output.
 - [crates/portuale/src/portageq/repos.rs](portuale/portageq/repos.md) — Repository, eclass and license commands.
 - [crates/portuale/src/portageq/visible.rs](portuale/portageq/visible.md) — Visibility queries.
 - [crates/portuale/src/preserved_libs.rs](portuale/preserved_libs.md) — Advisory "run `emerge @preserved-rebuild`" notice printed after a vdb-changing run.

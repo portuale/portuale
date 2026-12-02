@@ -32,6 +32,7 @@ mod config;
 mod installed;
 mod jobs;
 mod monitor;
+mod pquery;
 mod repos;
 mod visible;
 
@@ -49,7 +50,7 @@ owners is_protected filter_protected best_visible mass_best_visible all_best_vis
 expand_virtual vdb_path gentoo_mirrors repositories_configuration repos_config portdir \
 config_protect config_protect_mask portdir_overlay pkgdir distdir colormap envvar get_repos \
 master_repositories master_repos get_repo_path available_eclasses eclass_path license_path \
-list_preserved_libs";
+list_preserved_libs pquery";
 
 /// One portageq command. `uses_eroot` commands take the root as their
 /// first argument and refuse one that is not a directory.
@@ -131,6 +132,7 @@ const COMMANDS: &[Row] = &[
         true,
         Some(installed::list_preserved_libs),
     ),
+    row("pquery", false, Some(pquery::pquery)),
 ];
 
 fn usage() -> String {
@@ -185,6 +187,10 @@ pub fn run(args: &[String]) -> ExitCode {
         _ => {}
     }
     let Some(row) = COMMANDS.iter().find(|r| r.name == first) else {
+        // Portage's own fallback: a first word that is an atom runs pquery.
+        if pquery::is_atom(first) {
+            return ExitCode::from(pquery::pquery(args));
+        }
         eprintln!("unknown command: {first} (see --help)");
         return ExitCode::from(1);
     };
@@ -1145,23 +1151,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    /// The 34 user-facing commands of Portage's `bin/portageq` (its `def`
+    /// The 35 user-facing commands of Portage's `bin/portageq` (its `def`
     /// names, minus `usage` and `main`).
-    const THE_34: &str = "has_version best_version mass_best_version jobs metadata contents \
+    const THE_35: &str = "has_version best_version mass_best_version jobs metadata contents \
         owners is_protected filter_protected best_visible mass_best_visible all_best_visible \
         match expand_virtual vdb_path gentoo_mirrors repositories_configuration repos_config \
         portdir config_protect config_protect_mask portdir_overlay pkgdir distdir colormap \
         envvar get_repos master_repositories master_repos get_repo_path available_eclasses \
-        eclass_path license_path list_preserved_libs";
+        eclass_path license_path list_preserved_libs pquery";
 
     /// Source: Portage `bin/portageq` (its commands are the module-level
-    /// `def`s taking `argv` or `_argv`). Every name must be dispatched.
+    /// `def`s taking `argv`, `_argv`, or `pquery`'s parsed options). Every
+    /// name must be dispatched.
     #[test]
     fn every_portageq_command_is_dispatched() {
-        let names: Vec<&str> = THE_34.split_whitespace().collect();
-        assert_eq!(names.len(), 34);
+        let names: Vec<&str> = THE_35.split_whitespace().collect();
+        assert_eq!(names.len(), 35);
         let table: Vec<&str> = COMMANDS.iter().map(|r| r.name).collect();
-        assert_eq!(table, names, "the dispatch table is the 34 names, in order");
+        assert_eq!(table, names, "the dispatch table is the 35 names, in order");
         for r in COMMANDS {
             assert!(r.handler.is_some(), "{} is not written yet", r.name);
         }
@@ -1176,7 +1183,10 @@ mod tests {
             .filter_map(|l| l.strip_prefix("    def "))
             .filter_map(|l| {
                 let (name, rest) = l.split_once('(')?;
-                (rest.starts_with("argv):") || rest.starts_with("_argv):")).then_some(name)
+                (rest.starts_with("argv):")
+                    || rest.starts_with("_argv):")
+                    || rest.starts_with("parser, opts, args):"))
+                .then_some(name)
             })
             .filter(|n| !matches!(*n, "usage" | "main"))
             .collect();
@@ -1191,7 +1201,7 @@ mod tests {
     fn usage_lists_every_command() {
         let (rc, out, _) = res(&portageq(Backend::Files, &["--help"], &[]));
         assert_eq!(rc, 0);
-        for n in THE_34.split_whitespace() {
+        for n in THE_35.split_whitespace() {
             assert!(out.split_whitespace().any(|w| w == n), "{n} missing: {out}");
         }
     }

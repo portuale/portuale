@@ -1006,6 +1006,62 @@ fn jobs_reads_a_live_snapshot_and_formats_the_table() {
     assert!(json.contains("\"cpv\": \"dev-libs/foo-1.0\""), "{json}");
 }
 
+/// A task's optional cgroup object renders as Portage's `  [pairs]` suffix:
+/// `_RESOURCE_FIELDS` order and labels, `_format_cpu`'s `(Nx.xx)` mean
+/// parallelism from `build_elapsed`, `bytes_to_human`'s binary units.
+/// Expected bytes: the 3.0.83 `format_resources` oracle capture in
+/// `LLM/evidence/02.925/S2-format-oracle.md`.
+#[test]
+fn jobs_formats_resources_suffix() {
+    let pid = std::process::id();
+    let snapshot = format!(
+        "{{\"type\": \"snapshot\", \"schema\": 1, \"emerge_pid\": {pid}, \"timestamp\": 1.5, \
+         \"jobs\": {{\"running\": 1, \"max\": 2, \"completed\": 3, \"total\": 5, \"failed\": 0}}, \
+         \"tasks\": [{{\"cpv\": \"dev-libs/foo-1.0\", \"kind\": \"build\", \"phase\": \"compile\", \
+         \"elapsed\": 12.7, \"build_elapsed\": 5.876190476190476, \
+         \"resources\": {{\"cpu_usec\": 12340000, \"mem_peak\": 1288490188}}}}]}}"
+    );
+    let d = status_scratch(&[(format!("run/portage/emerge-{pid}.json"), snapshot)]);
+    let (rc, out, err) = jobs_in(&d, &[], &[]);
+    assert_eq!((rc, err.as_str()), (0, ""));
+    assert_eq!(
+        out,
+        format!(
+            "emerge[{pid}]: 1 running, 3/5 done, 0 failed\n  {:<45} {:<10} {:>7}  \
+             [CPU: 12.34s (2.10x), MaxMem: 1.20 GiB]\n",
+            "dev-libs/foo-1.0", "compile", "12s"
+        )
+    );
+}
+
+/// No `resources` object (unprivileged, `cgroup` off, or frozen empty) leaves
+/// the task line exactly as before: no brackets, exit 0, no stderr.
+/// Portage `_observability.py` `format_resources` returns `""` for a falsy
+/// object, and `format_snapshots` then appends nothing.
+#[test]
+fn jobs_omits_resources_when_absent() {
+    let pid = std::process::id();
+    let snapshot = format!(
+        "{{\"type\": \"snapshot\", \"schema\": 1, \"emerge_pid\": {pid}, \"timestamp\": 1.5, \
+         \"jobs\": {{\"running\": 1, \"max\": 2, \"completed\": 3, \"total\": 5, \"failed\": 0}}, \
+         \"tasks\": [{{\"cpv\": \"dev-libs/foo-1.0\", \"kind\": \"build\", \"phase\": \"compile\", \
+         \"elapsed\": 12.7, \"resources\": {{}}}}, \
+         {{\"cpv\": \"dev-libs/bar-1.0\", \"kind\": \"build\", \"phase\": \"merge\", \
+         \"elapsed\": 2.0}}]}}"
+    );
+    let d = status_scratch(&[(format!("run/portage/emerge-{pid}.json"), snapshot)]);
+    let (rc, out, err) = jobs_in(&d, &[], &[]);
+    assert_eq!((rc, err.as_str()), (0, ""));
+    assert_eq!(
+        out,
+        format!(
+            "emerge[{pid}]: 1 running, 3/5 done, 0 failed\n  {:<45} {:<10} {:>7}\n  \
+             {:<45} {:<10} {:>7}\n",
+            "dev-libs/foo-1.0", "compile", "12s", "dev-libs/bar-1.0", "merge", "2s"
+        )
+    );
+}
+
 #[test]
 fn jobs_ignores_a_snapshot_whose_pid_disagrees_with_its_name() {
     let pid = std::process::id();

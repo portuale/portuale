@@ -89,6 +89,11 @@ joined with `", "`:
 Example shape (constructed from the formatter, not a live build):
 `  [CPU: 12.34s (2.10x), MaxMem: 1.2G]`.
 
+> **S2 correction (2026-12-02):** the true 3.0.83 bytes are
+> `  [CPU: 12.34s (2.10x), MaxMem: 1.20 GiB]` — `_format_cpu` has no
+> `parallel` word and `bytes_to_human` prints two decimals plus a space
+> before the binary unit. See `S2-format-oracle.md` in this directory.
+
 ## What S1 must match
 
 1. Key names and units exactly as in the `read_stats` docstring table above.

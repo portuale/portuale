@@ -822,3 +822,65 @@ The expected values come from the PMS (repository names, `eclass/` and `licenses
 ```
 
 The schema is Portage's schema 1 (`lib/_emerge/_observability.py`, `build_snapshot`), used as a hint; the reason is the charter's fifth property (the operator can see what is happening). The same merge with the feature off (`l1-20261202T120144Z`) and on (`l1-20261202T120415Z`) has no unexplained difference and introduces no health failure. Tests: `a_task_row_follows_build_then_merge_then_goes` and `source_merge_plan_publishes_a_socket_row_and_cleans_up` (a `-j2` run whose polled snapshots carry the package's build row with its phase). Not covered: `--buildpkgonly` and `--fetchonly` runs, and the phase of the merge half (#952).
+
+### `portageq repositories_configuration` keeps portuale's own text (backlog #924, S1 cut)
+
+Byte parity with Portage's `config_string()` is a documented cut: no caller needs Portage's exact text. S0 captured host Portage 3.0.83 against portuale on the 7-section fixture root (`LLM/evidence/02.924/`): every repo-identifying fact agrees (names, `repo_name` renames + aliases, locations, priorities including the `-1000` main-repo default, `masters` values including the main-repo fallback); the delta is Portage-internal `sync-*`/`volatile` defaults, alphabetical-vs-priority section ordering and empty `masters = ` lines, and `emerge --info` reads a separate renderer. So `render_repos_conf` (`crates/portuale/src/portageq/repos.rs`) is unchanged and the pin holds portuale's own text. Try, on the fixture root (`cd fixtures; export PORTAGE_CONFIGROOT=$PWD ROOT=$PWD` with `PORTAGE_REPOSITORIES` set to the `repos.conf` text so the host global adds nothing):
+
+```
+$ portuale portageq repositories_configuration $PWD    # [DEFAULT] + one section per repo, own keys
+```
+
+Expected: `[DEFAULT]` with `main-repo = testrepo`, then one `[name]` section per repo carrying `location`, `masters` (only when non-empty), `priority`, `aliases`/`sync-type`/`sync-uri` when set — and no `auto-sync`, `volatile` or empty `masters = ` lines. Test: `repositories_configuration_names_every_repo` (hermetic `PORTAGE_REPOSITORIES`, `repos_config` alias prints the same text).
+
+### `portageq pquery` is Portage's package query (backlog #923, S2)
+
+`portuale portageq pquery` now follows Portage 3.0.83's pquery branch: one `cat/pkg-ver` line per visible version, oldest first; `-n`/`--no-version` collapses them to one `cat/pkg` per package; a miss prints nothing and exits 0; an invalid atom prints `ERROR: Invalid atom: '<arg>'` on stderr and exits 2; and a bare first word that is an atom also runs the query. `--maintainer-email` reads the shared S1 `metadata.xml` maintainer reader, `--orphaned` matches an existing `metadata.xml` with no package maintainers (a missing file is not orphaned), and there is no herd search: a positional herd name is a package-name atom. Live, from the repo root with the fixture root (`fixtures`):
+
+```
+$ export PORTAGE_CONFIGROOT=$PWD/fixtures ROOT=$PWD/fixtures
+$ export PORTAGE_REPOSITORIES="$(cat fixtures/etc/portage/repos.conf/repos.conf)"
+$ ./target/release/portuale portageq pquery 'dev-libs/p863digest*'
+dev-libs/p863digest-1.0
+dev-libs/p863digest-2.0
+$ ./target/release/portuale portageq pquery -n dev-libs/p863digest
+dev-libs/p863digest
+$ ./target/release/portuale portageq pquery --maintainer-email nobody@example.com | wc -c
+0
+$ ./target/release/portuale portageq pquery '!!!'; echo $?
+ERROR: Invalid atom: '!!!'
+2
+```
+
+The expected bytes are the S0 capture of host Portage 3.0.83 (`LLM/evidence/02.923/before.txt`, 9 legs; `decision.txt` for the miss-vs-invalid distinction). Tests: `crates/portuale/src/portageq/pquery.rs`, built on scratch roots, not the shared fixtures.
+
+### `portageq jobs` renders cgroup resource counters (backlog #925, S2)
+
+Every `portageq jobs` task line now carries the producer's optional `resources` object as Portage's `  [pairs]` suffix, in `_RESOURCE_FIELDS` order and with its labels: `CPU: 12.34s (2.10x)` (seconds plus the mean parallelism from the task's own `build_elapsed`, present only when that duration is known and positive), then `Mem`, `MaxMem`, `Swap`, `MaxSwap`, `ZSwap`, `I/O R`, `I/O W` through `bytes_to_human` (binary units, two decimals, space before the unit). A counter the kernel reported renders even at zero; an absent, empty, non-object or unreadable object adds nothing, and neither `jobs` nor `emerge --status` can fail or warn on it. The bytes are host Portage 3.0.83's own `format_resources` output for the same snapshot: a snapshot written by real Portage's writer is read back byte-identically by portuale's binary (`LLM/evidence/02.925/S2-format-oracle.md`). Try, with a Portage-shaped snapshot whose pid is alive:
+
+```
+$ EPREFIX=/tmp/e portuale portageq jobs
+emerge[2455157]: 1 running, 3/5 done, 0 failed
+  dev-libs/foo-1.0                              compile        12s  [CPU: 12.34s (2.10x), MaxMem: 1.20 GiB]
+```
+
+The S0 field/unit table is the spec; the 3.0.83 formatter is the oracle (S0's illustrative `(2.10x parallel)`/`1.2G` were approximations, corrected in that record). `mrg`'s own writer still publishes `tasks: []` (#951), so it has no task row to attach the object to yet; a live unprivileged run with `FEATURES="observability cgroup"` therefore changes nothing and fails nothing. Tests: `jobs_formats_resources_suffix`, `jobs_omits_resources_when_absent`.
+
+### `ebuild digest`/`manifest` write Portage's ten Manifest hashes (backlog #941, S1)
+
+`manifest-hashes` is no longer limited to BLAKE2B/SHA512: `digest`/`manifest` hash, verify and write exactly the ten names host Portage 3.0.83 accepts — `MD5 SHA1 SHA256 SHA512 RMD160 WHIRLPOOL BLAKE2B BLAKE2S SHA3_256 SHA3_512` (plus `size`) — through one shared `MANIFEST_HASH_NAMES` table in `portage-fetch`, uppercase-canonical and lowercase-tolerant like the Manifest read path. Unknown names warn on stderr and are dropped, never refused, matching the S0 `FOO256` oracle (rc 0). Live, on a thin scratch repo with `manifest-hashes = SHA256 WHIRLPOOL BLAKE2B SHA512`:
+
+```
+$ portuale ebuild .../p863digest-2.0.ebuild digest; echo $?
+>>> Creating Manifest for .../p863digest
+0
+$ cat .../Manifest
+DIST p863-a-1.0.tar.gz 16 BLAKE2B e4a6c71bdac6d1f850ee52db8fb7e8a419946cea8944cdb8e2bc554891bb7f7f47350453d273f9330a6ca40ef08328d753c4039d6e727c001042d07eddec1c8a SHA256 d4bfdabc54a64b1dd6132a00661da0df0db949f324053403d4d313ca86c85306 SHA512 cda63cd09129998d740bab585d0c8fbcc88008eab9e0d12e2e1fc4b0fb789bb78b450ca135b6cdd6471fa0163bbd705049a1548301bfda2fb2b08cf083b59588 WHIRLPOOL 34dffd4679edbf396d1a7a90ae21981d4a552899aefe9dceefd0591ca4866e636eb0d78c5aa556fd84366cf1831bb02318c2f01c0a9668e2409a6c1392417879
+DIST p863-c-2.0.tar.gz 30 BLAKE2B b5b5273bee35f597ce71a4fce828a8e479ee818a82611ebcf8c92d5a2ceae7cbd9f20eb1b46fe682aabdbba85e1b26a6196b27abab61ac07c4108f1266be8490 SHA256 99394e0d927b0360a3ffa1eb531c6c97d87e6b24c1e9dadf89ef2ee43347b27d SHA512 d2c21aae71838cf3c23d2f9c975b307a22d64f96e456ebe3cffe19e0fa149e1e02c6a8772ca694b90e60176df5ae49742ac127d34b9a01c15fa7b9b8fb5ff5bd WHIRLPOOL b247c6c0928a12285c7b20b32ad377ec21e2db57875718570acec390d705e0762a75ae4f942ee1514a2d4c5e49ec8c2c0923e2f262a799872a2eb76cc71d8699
+$ rm distdir/p863-c-2.0.tar.gz
+$ portuale ebuild .../p863digest-2.0.ebuild fetch
+ * p863-a-1.0.tar.gz BLAKE2B SHA256 SHA512 WHIRLPOOL size ;-) ... [ ok ]
+ * p863-c-2.0.tar.gz BLAKE2B SHA256 SHA512 WHIRLPOOL size ;-) ... [ ok ]
+```
+
+The expected names are S0's host capture (`LLM/evidence/02.941/`, `host-digest-4hashes.Manifest.txt` and `host-digest-10hashes.Manifest.txt`; Portage `checksum.py` `hashfunc_map`/`get_valid_checksum_keys`), and the unknown-name rule is the S0 `FOO256` probe (rc 0, warning only). Tests: `hash_file_matches_known_digests` (all-ten `printf 'hello'` literals, commands in the docstring), `verify_digests_checks_every_manifest_hash_name` (file + streaming, lowercase, mismatch), `unsupported_hash_name_is_warned_and_dropped_never_refused`, and `manifest_written_with_new_hash_names_is_accepted_by_fetch` (round-trip through `fetch_src_uri`).

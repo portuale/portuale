@@ -255,10 +255,13 @@ mod tests {
         assert_eq!(ManifestEntries::default().render(), "");
     }
 
-    /// `printf 'hello' | b2sum` / `sha512sum` (the old two), plus
-    /// `md5sum`/`sha1sum`/`sha256sum`, `python3 -c hashlib`
-    /// (BLAKE2S, RMD160, SHA3_256, SHA3_512 -- identical to Portage's
-    /// `perform_checksum`), and Portage's own `perform_checksum`
+    /// Literals from `printf 'hello' | b2sum` (also `sha512sum`, the old
+    /// two), `printf 'hello' | md5sum` (also `sha1sum`, `sha256sum`), and
+    /// `printf 'hello' | python3 -c 'import hashlib,sys;
+    /// print(hashlib.new(sys.argv[1], sys.stdin.buffer.read()).hexdigest())'
+    /// blake2s` (also `ripemd160`, `sha3_256`, `sha3_512` -- identical to
+    /// Portage's `perform_checksum`), plus Portage's own
+    /// `perform_checksum('WHIRLPOOL')` on a file holding `hello`
     /// (WHIRLPOOL, which host `hashlib` lacks; `LLM/evidence/02.941`).
     #[test]
     fn hash_file_matches_known_digests() {
