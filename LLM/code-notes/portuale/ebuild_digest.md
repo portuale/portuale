@@ -6,7 +6,8 @@
 - Existing complete `DIST` entries are kept (Portage's `assume-digests`, a default FEATURE, `make.globals:77`; `digestgen.py:187-190`, `manifest.py:536-556`), so a same-size file that differs from its entry is kept and `ebuild fetch` reports the mismatch. `--force` drops only the entries of the ebuild named on the command line (`bin/ebuild:221-247`).
 - A file with no entry is downloaded without any digest check and gets one (Devmanual `general-concepts/manifest`: `ebuild foo.ebuild manifest`).
 - Thin repo (`thin-manifests = true`): DIST lines only; any other repo also EBUILD, MISC, AUX (`manifest.py:603-647`). A foreign tag in an existing Manifest is refused naming the line; Portage drops it silently.
-- Opt-in GPG signing (S1): `sign-manifests = true` clear-signs the package Manifest with the `PORTAGE_GPG_KEY` key (see `## fn write_manifest_signed`); anything else stays byte-identical. Hashes are Portage's 10-name table (`manifest-hashes`, widened separately).
+- Opt-in GPG signing (S1): `sign-manifests = true` clear-signs the package Manifest with the `PORTAGE_GPG_KEY` key (see `## fn write_manifest_signed`); anything else stays byte-identical. Hashes are Portage's 10-name table (`manifest-hashes`, widened in `portage-fetch`).
+- Round-trip pin for the widened table: a Manifest written by `digest` under `manifest-hashes = SHA256 WHIRLPOOL BLAKE2B SHA512` is accepted by `fetch`'s `verify_digests`, not just the old BLAKE2B/SHA512 pair (`manifest_written_with_new_hash_names_is_accepted_by_fetch`, grounded in `LLM/evidence/02.941/host-digest-4hashes.Manifest.txt`).
 
 ## fn files_to_fetch
 - `digestgen.py:99-127`: no entry and no file; entry and a file of another size; incomplete entry and no file.

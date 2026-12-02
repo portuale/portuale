@@ -924,6 +924,34 @@ mod tests {
         assert!(s.path("distdir/p863-c-2.0.tar.gz").is_file());
     }
 
+    /// Property check (always pinned): a Manifest written under a
+    /// `manifest-hashes` list naming hashes beyond the old BLAKE2B/SHA512
+    /// pair is accepted by `fetch`'s verify. Host Portage 3.0.83 with
+    /// `manifest-hashes = "SHA256 WHIRLPOOL BLAKE2B SHA512"` wrote all four
+    /// on every entry and accepted them (`LLM/evidence/02.941`,
+    /// `host-digest-4hashes.Manifest.txt`), so that output is the oracle:
+    /// no old-pair-only assumption may survive in the verify path.
+    #[test]
+    fn manifest_written_with_new_hash_names_is_accepted_by_fetch() {
+        let s = Scratch::new(
+            "thin-manifests = true\nmanifest-hashes = SHA256 WHIRLPOOL BLAKE2B SHA512\n",
+        );
+        assert!(s.run("2.0", &["digest"], None).status.success());
+        let text = std::fs::read_to_string(s.manifest()).unwrap();
+        for name in ["BLAKE2B", "SHA256", "SHA512", "WHIRLPOOL"] {
+            assert!(
+                text.contains(&format!(" {name} ")),
+                "{name} missing: {text}"
+            );
+        }
+        for f in ["p863-a-1.0.tar.gz", "p863-c-2.0.tar.gz"] {
+            std::fs::remove_file(s.path("distdir").join(f)).unwrap();
+        }
+        let out = s.run("2.0", &["fetch"], None);
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert!(s.path("distdir/p863-c-2.0.tar.gz").is_file());
+    }
+
     /// D6: `--skip-manifest` fetches a file that has no entry, with a notice.
     #[test]
     fn fetch_skip_manifest_accepts_a_file_without_an_entry() {

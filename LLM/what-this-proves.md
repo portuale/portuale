@@ -865,3 +865,22 @@ emerge[2455157]: 1 running, 3/5 done, 0 failed
 ```
 
 The S0 field/unit table is the spec; the 3.0.83 formatter is the oracle (S0's illustrative `(2.10x parallel)`/`1.2G` were approximations, corrected in that record). `mrg`'s own writer still publishes `tasks: []` (#951), so it has no task row to attach the object to yet; a live unprivileged run with `FEATURES="observability cgroup"` therefore changes nothing and fails nothing. Tests: `jobs_formats_resources_suffix`, `jobs_omits_resources_when_absent`.
+
+### `ebuild digest`/`manifest` write Portage's ten Manifest hashes (backlog #941, S1)
+
+`manifest-hashes` is no longer limited to BLAKE2B/SHA512: `digest`/`manifest` hash, verify and write exactly the ten names host Portage 3.0.83 accepts — `MD5 SHA1 SHA256 SHA512 RMD160 WHIRLPOOL BLAKE2B BLAKE2S SHA3_256 SHA3_512` (plus `size`) — through one shared `MANIFEST_HASH_NAMES` table in `portage-fetch`, uppercase-canonical and lowercase-tolerant like the Manifest read path. Unknown names warn on stderr and are dropped, never refused, matching the S0 `FOO256` oracle (rc 0). Live, on a thin scratch repo with `manifest-hashes = SHA256 WHIRLPOOL BLAKE2B SHA512`:
+
+```
+$ portuale ebuild .../p863digest-2.0.ebuild digest; echo $?
+>>> Creating Manifest for .../p863digest
+0
+$ cat .../Manifest
+DIST p863-a-1.0.tar.gz 16 BLAKE2B e4a6c71bdac6d1f850ee52db8fb7e8a419946cea8944cdb8e2bc554891bb7f7f47350453d273f9330a6ca40ef08328d753c4039d6e727c001042d07eddec1c8a SHA256 d4bfdabc54a64b1dd6132a00661da0df0db949f324053403d4d313ca86c85306 SHA512 cda63cd09129998d740bab585d0c8fbcc88008eab9e0d12e2e1fc4b0fb789bb78b450ca135b6cdd6471fa0163bbd705049a1548301bfda2fb2b08cf083b59588 WHIRLPOOL 34dffd4679edbf396d1a7a90ae21981d4a552899aefe9dceefd0591ca4866e636eb0d78c5aa556fd84366cf1831bb02318c2f01c0a9668e2409a6c1392417879
+DIST p863-c-2.0.tar.gz 30 BLAKE2B b5b5273bee35f597ce71a4fce828a8e479ee818a82611ebcf8c92d5a2ceae7cbd9f20eb1b46fe682aabdbba85e1b26a6196b27abab61ac07c4108f1266be8490 SHA256 99394e0d927b0360a3ffa1eb531c6c97d87e6b24c1e9dadf89ef2ee43347b27d SHA512 d2c21aae71838cf3c23d2f9c975b307a22d64f96e456ebe3cffe19e0fa149e1e02c6a8772ca694b90e60176df5ae49742ac127d34b9a01c15fa7b9b8fb5ff5bd WHIRLPOOL b247c6c0928a12285c7b20b32ad377ec21e2db57875718570acec390d705e0762a75ae4f942ee1514a2d4c5e49ec8c2c0923e2f262a799872a2eb76cc71d8699
+$ rm distdir/p863-c-2.0.tar.gz
+$ portuale ebuild .../p863digest-2.0.ebuild fetch
+ * p863-a-1.0.tar.gz BLAKE2B SHA256 SHA512 WHIRLPOOL size ;-) ... [ ok ]
+ * p863-c-2.0.tar.gz BLAKE2B SHA256 SHA512 WHIRLPOOL size ;-) ... [ ok ]
+```
+
+The expected names are S0's host capture (`LLM/evidence/02.941/`, `host-digest-4hashes.Manifest.txt` and `host-digest-10hashes.Manifest.txt`; Portage `checksum.py` `hashfunc_map`/`get_valid_checksum_keys`), and the unknown-name rule is the S0 `FOO256` probe (rc 0, warning only). Tests: `hash_file_matches_known_digests` (all-ten `printf 'hello'` literals, commands in the docstring), `verify_digests_checks_every_manifest_hash_name` (file + streaming, lowercase, mismatch), `unsupported_hash_name_is_warned_and_dropped_never_refused`, and `manifest_written_with_new_hash_names_is_accepted_by_fetch` (round-trip through `fetch_src_uri`).
