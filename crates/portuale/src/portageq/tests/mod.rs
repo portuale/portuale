@@ -466,7 +466,7 @@ fn vdb_path_prefers_the_fuse_mountpoint() {
     let real = s.join("real").canonicalize().unwrap();
     std::os::unix::fs::symlink(&real, s.join("alias")).unwrap();
     let mountinfo = format!(
-        "1047 533 0:167 / {} rw,nosuid,noatime shared:898 - \
+        "1047 533 0:167 / {} rw,nosuid,nodev,noatime shared:898 - \
          fuse.fuse-overlayfs fuse-overlayfs rw,user_id=1000,group_id=100,default_permissions\n",
         real.display()
     );
@@ -753,6 +753,7 @@ fn best_visible_installed_skips_license_masked() {
     let (rc, out, err) = ask(&[("ACCEPT_LICENSE", "-*")]);
     assert_eq!((rc, out.as_str()), (0, "dev-libs/p862own-1.0\n"), "{err}");
 }
+
 #[test]
 fn mass_best_visible_prints_atom_colon_best_per_argument() {
     let ((rc, out, _), _) = mini(&[
