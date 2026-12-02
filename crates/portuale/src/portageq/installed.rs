@@ -45,10 +45,27 @@ pub(super) fn match_cmd(args: &[String]) -> u8 {
     if let Err(code) = open_for_query(&args[0]) {
         return code;
     }
+    let root = Path::new(&args[0]);
     let atom = if args[1].is_empty() { "*/*" } else { &args[1] };
-    match portage_repo::installed_matches(Path::new(&args[0]), atom) {
+    // Portage's `dbapi._iter_match_use` half: the entry's own recorded `USE`,
+    // with the profile's `IUSE_EFFECTIVE` as the implicit fallback.
+    let use_deps = portage_dep::parse_match_atom(atom)
+        .and_then(|a| a.use_deps)
+        .unwrap_or_default();
+    let implicit = std::cell::OnceCell::new();
+    let implicit_iuse = || {
+        implicit.get_or_init(|| {
+            crate::pretend::load_repos_and_config(&portage_repo::config_root_from_env(), root)
+                .map(|(_, config)| config.iuse_effective)
+                .unwrap_or_default()
+        })
+    };
+    match portage_repo::installed_matches(root, atom) {
         Some(list) => {
             for cpv in list {
+                if !use_deps.is_empty() && !cpv_admits_use(root, &cpv, &use_deps, implicit_iuse()) {
+                    continue;
+                }
                 println!("{cpv}");
             }
             0
@@ -58,6 +75,30 @@ pub(super) fn match_cmd(args: &[String]) -> u8 {
             2
         }
     }
+}
+
+/// Whether the installed `cat/pkg-version` satisfies `use_deps`; an
+/// unparsable `cpv` admits nothing (there is no entry to read).
+fn cpv_admits_use(
+    root: &Path,
+    cpv: &str,
+    use_deps: &[portage_dep::UseDep],
+    implicit_iuse: &HashSet<String>,
+) -> bool {
+    cpv.split_once('/')
+        .and_then(|(cat, pf)| {
+            portage_repo::split_pf(pf).map(|(package, version)| {
+                portage_repo::installed_entry_satisfies_use(
+                    root,
+                    cat,
+                    &package,
+                    &version,
+                    use_deps,
+                    implicit_iuse,
+                )
+            })
+        })
+        .unwrap_or(false)
 }
 
 pub(super) fn mass_best_version(args: &[String]) -> u8 {

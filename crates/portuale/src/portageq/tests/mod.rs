@@ -757,6 +757,110 @@ fn match_lists_all_installed_matches_sorted() {
     assert_eq!(rc, 2);
 }
 
+/// S0 arm (b) (`LLM/evidence/02.931/b-usedep.txt`, host Portage 3.0.83):
+/// the atom's `[use]` dep is checked against the installed copy's recorded
+/// `USE` (Portage `dbapi._match_use` for a built package), so a copy built
+/// without the flag is no match and `[-flag]` then matches it.
+#[test]
+fn match_respects_use_deps() {
+    let dir = mini_tree();
+    installed_use_entry(&dir, "dev-libs/p862usedep-1.0", "wantblock other", "");
+    let ask = |atom: &str| mini_at(&dir, &["match", atom], &[]);
+    let (rc, out, err) = ask("dev-libs/p862usedep[wantblock]");
+    assert_eq!((rc, out.as_str()), (0, ""), "{err}");
+    let (rc, out, _) = ask("dev-libs/p862usedep[-wantblock]");
+    assert_eq!((rc, out.as_str()), (0, "dev-libs/p862usedep-1.0\n"));
+    // A flag outside the recorded IUSE never matches.
+    let (_, out, _) = ask("dev-libs/p862usedep[nosuch]");
+    assert_eq!(out, "");
+    // The built `USE` is the source: rewriting it flips the answers.
+    std::fs::write(
+        dir.join("var/db/pkg/dev-libs/p862usedep-1.0/USE"),
+        "wantblock\n",
+    )
+    .unwrap();
+    let (rc, out, _) = ask("dev-libs/p862usedep[wantblock]");
+    assert_eq!((rc, out.as_str()), (0, "dev-libs/p862usedep-1.0\n"));
+    let (rc, out, _) = ask("dev-libs/p862usedep[-wantblock]");
+    assert_eq!((rc, out.as_str()), (0, ""));
+}
+
+/// S0 arm (b): `best_visible` applies the same `[use]` check on every
+/// package type — the installed copy's recorded `USE`, and the ebuild
+/// candidate's resolved `USE` (Portage `_match_use` over a package's
+/// resolved flags).
+#[test]
+fn best_visible_respects_use_deps() {
+    let text = fixture_repositories();
+    let env = [("PORTAGE_REPOSITORIES", text.as_str())];
+    // The fixture copy was built without wantblock.
+    let (rc, out, err) = run(
+        &[
+            "best_visible",
+            &fx(),
+            "installed",
+            "dev-libs/blockusedeptarget[wantblock]",
+        ],
+        &env,
+    );
+    assert_eq!((rc, out.as_str()), (1, "\n"), "{err}");
+    let (rc, out, err) = run(
+        &[
+            "best_visible",
+            &fx(),
+            "ebuild",
+            "dev-libs/blockusedeptarget[wantblock]",
+        ],
+        &env,
+    );
+    assert_eq!((rc, out.as_str()), (1, "\n"), "{err}");
+    // The profile flag on: the ebuild's resolved USE has it.
+    let mut with_use = env.to_vec();
+    with_use.push(("USE", "wantblock"));
+    let (rc, out, err) = run(
+        &[
+            "best_visible",
+            &fx(),
+            "ebuild",
+            "dev-libs/blockusedeptarget[wantblock]",
+        ],
+        &with_use,
+    );
+    assert_eq!(
+        (rc, out.as_str()),
+        (0, "dev-libs/blockusedeptarget-1.0\n"),
+        "{err}"
+    );
+    // The installed side reads the copy's own built USE, not the profile's.
+    let dir = mini_tree();
+    installed_use_entry(&dir, "dev-libs/p862usedep-1.0", "wantblock", "");
+    let (rc, out, _) = mini_at(
+        &dir,
+        &[
+            "best_visible",
+            "installed",
+            "dev-libs/p862usedep[wantblock]",
+        ],
+        &[],
+    );
+    assert_eq!((rc, out.as_str()), (1, "\n"));
+    std::fs::write(
+        dir.join("var/db/pkg/dev-libs/p862usedep-1.0/USE"),
+        "wantblock\n",
+    )
+    .unwrap();
+    let (rc, out, _) = mini_at(
+        &dir,
+        &[
+            "best_visible",
+            "installed",
+            "dev-libs/p862usedep[wantblock]",
+        ],
+        &[],
+    );
+    assert_eq!((rc, out.as_str()), (0, "dev-libs/p862usedep-1.0\n"));
+}
+
 #[test]
 fn mass_best_version_prints_atom_colon_cpv() {
     let ((rc, out, _), _) = mini(&["mass_best_version", "dev-libs/p862own", "dev-libs/none"]);

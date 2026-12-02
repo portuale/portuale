@@ -811,11 +811,46 @@ pub(crate) fn use_masked_only(
     if !is_visible(candidate, category, package, config) {
         return false;
     }
+    if use_deps.is_empty() {
+        return false;
+    }
     let Some((iuse, use_flags)) = candidate_iuse_and_use(candidate, category, package, config)
     else {
         return false;
     };
-    !portage_dep::use_deps_satisfied_union(use_deps, &iuse, &[&config.iuse_effective], &use_flags)
+    !use_deps_satisfied_resolved(use_deps, &iuse, &use_flags, config)
+}
+
+/// Whether `candidate`'s resolved USE (the resolver's own `candidate_iuse_and_use`
+/// plus `IUSE_EFFECTIVE`) satisfies `use_deps`; `true` when there are none.
+/// Portage `dbapi._match_use` against a package's resolved USE
+pub fn candidate_use_deps_satisfied(
+    candidate: &Candidate,
+    category: &str,
+    package: &str,
+    use_deps: &[portage_dep::UseDep],
+    config: &portage_profile::Config,
+) -> bool {
+    if use_deps.is_empty() {
+        return true;
+    }
+    let Some((iuse, use_flags)) = candidate_iuse_and_use(candidate, category, package, config)
+    else {
+        return false;
+    };
+    use_deps_satisfied_resolved(use_deps, &iuse, &use_flags, config)
+}
+
+/// The shared USE-dep predicate of [`candidate_use_deps_satisfied`] and
+/// [`use_masked_only`]: resolved `USE` are the enabled flags, `IUSE` plus
+/// `IUSE_EFFECTIVE` the valid ones.
+fn use_deps_satisfied_resolved(
+    use_deps: &[portage_dep::UseDep],
+    iuse: &HashSet<String>,
+    use_flags: &HashSet<String>,
+    config: &portage_profile::Config,
+) -> bool {
+    portage_dep::use_deps_satisfied_union(use_deps, iuse, &[&config.iuse_effective], use_flags)
 }
 
 pub struct KeywordsAcceptedArgs<'a> {
