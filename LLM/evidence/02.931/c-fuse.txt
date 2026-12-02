@@ -1,0 +1,30 @@
+# 02.931 S0 arm (c) — vdb_path with a FUSE-mounted ROOT
+
+FUSE is available here (/dev/fuse exists, fusermount3 present): a scratch
+`fuse-overlayfs` mount was created over a copy-view of the fixture root and
+removed afterwards (mount table verified clean: 0 fuse-overlayfs mounts left).
+Portage has NO FUSE logic in vdb_path (`bin/portageq:722-726`: prints
+`os.path.join(portage.settings["EROOT"], portage.VDB_PATH)` unconditionally,
+ignores argv) — so both legs print the plain directory string; the arm (c)
+portuale behaviour (prefer the rw FUSE mount point) has no Portage
+counterpart to copy, only this mount-agnostic baseline to not regress.
+
+## Leg c1 — ROOT on a FUSE mount
+Mount (transient, since removed):
+  fuse-overlayfs -o lowerdir=/tmp/opencode/wave0/rootQ,upperdir=...-upper2,workdir=...-work2 /tmp/opencode/wave0/fuse-root
+  -> type fuse.fuse-overlayfs (rw,nosuid,nodev,noatime,user_id=1000,...)
+$ portageq vdb_path /tmp/opencode/wave0/fuse-root  ->  rc 0
+/tmp/opencode/wave0/fuse-root/var/db/pkg
+
+## Leg c2 — plain ROOT
+$ portageq vdb_path /tmp/opencode/wave0/rootQ  ->  rc 0
+/tmp/opencode/wave0/rootQ/var/db/pkg
+
+## S0.4 — the FUSE-mountpoint reader
+No FUSE/mount reader exists in product code (grep for
+fuse|mountpoint|/proc/mounts|getmnt in crates/ finds nothing outside
+unrelated "refused" wording). The natural data source for S1 is
+/proc/self/mountinfo, whose entries for the transient mounts read:
+  1047 533 0:167 / /tmp/opencode/wave0/fuse-root rw,nosuid,nodev,noatime shared:898 - fuse.fuse-overlayfs fuse-overlayfs rw,user_id=1000,group_id=100,default_permissions
+i.e. match the VDB dir's mount by path prefix, fstype `fuse.*`, `rw` flag.
+Never a database file path (S5 rule kept): the mount point is a directory.

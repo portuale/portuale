@@ -1358,3 +1358,132 @@ fn merge_one_source_entry_skip_pretend_skips_a_dying_pretend() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&portage_tmpdir);
 }
+
+/// The merge-plan hook publishes snapshots while the merge runs: a two-entry
+/// `run_source_merge_plan` with `observability` in its resolved `FEATURES`
+/// serves an `emerge-<pid>` row to the real `portageq jobs` reader mid-run
+/// (the file is deleted first, so the row must come from the socket), and
+/// both files are gone once the plan returns.
+#[allow(clippy::field_reassign_with_default)]
+#[test]
+fn source_merge_plan_publishes_a_socket_row_and_cleans_up() {
+    /// Saves `EPREFIX` on entry and restores it on drop: the monitor reads
+    /// it from the process environment, and nothing else in this binary does.
+    struct RestoreEprefix {
+        saved: Option<std::ffi::OsString>,
+    }
+    impl RestoreEprefix {
+        fn set(dir: &std::path::Path) -> Self {
+            let saved = std::env::var_os("EPREFIX");
+            // SAFETY: no other test in this binary writes `EPREFIX`; the
+            // only in-process readers are the monitor under test and the
+            // `jobs` entry it is paired with.
+            unsafe {
+                std::env::set_var("EPREFIX", dir);
+            }
+            Self { saved }
+        }
+    }
+    impl Drop for RestoreEprefix {
+        fn drop(&mut self) {
+            // SAFETY: same single-writer env mutation as `set`.
+            unsafe {
+                match self.saved.take() {
+                    Some(value) => std::env::set_var("EPREFIX", value),
+                    None => std::env::remove_var("EPREFIX"),
+                }
+            }
+        }
+    }
+
+    let eprefix =
+        portage_util::TempDir::new_in(std::path::Path::new("/tmp/opencode"), "monitor-plan");
+    let _eprefix_guard = RestoreEprefix::set(eprefix.path());
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let root = tempdir();
+    let distdir = tempdir();
+    let portage_tmpdir = tempdir();
+    let mut config = portage_profile::Config::default();
+    config.use_tokens = vec!["amd64".to_string()];
+    config.iuse_effective = ["amd64"].iter().map(|s| s.to_string()).collect();
+    config.envd_eroot = root.path().to_path_buf();
+    let mut options = ebuild_merge::MergeOptions {
+        distdir: distdir.path().to_path_buf(),
+        config_root: config_root.clone(),
+        ..ebuild_merge::MergeOptions::default()
+    };
+    options.build_env = run_wide_phase_env(&config);
+    options.resolved_config = Some(std::sync::Arc::new(config));
+    options.features = "noclean observability".to_string();
+    let entries = vec![
+        source_entry(
+            "envdreload-a",
+            PretendOutcome::New {
+                version: "1.0".into(),
+            },
+        ),
+        source_entry(
+            "envdreload-b",
+            PretendOutcome::New {
+                version: "1.0".into(),
+            },
+        ),
+    ];
+    let opts = crate::pretend::EmergeOpts::default();
+    let pid = std::process::id();
+    let run_dir = eprefix.join("run/portage");
+    let json_path = run_dir.join(format!("emerge-{pid}.json"));
+    let sock_path = run_dir.join(format!("emerge-{pid}.sock"));
+    let bin = crate::self_exe::built_portuale_bin();
+    std::thread::scope(|scope| {
+        let merge = scope.spawn(|| {
+            crate::pretend::run_source_merge_plan(crate::pretend::RunSourceMergePlanArgs {
+                opts: &opts,
+                jobs: 1,
+                entries: &entries,
+                root: &root,
+                repos: &repos,
+                portage_tmpdir: &portage_tmpdir,
+                merge_options: &options,
+                buildpkg: None,
+                status_mode: StatusMode::for_tests(),
+            })
+        });
+        // The monitor publishes before the first build starts; wait for the
+        // socket, drop the file, then the only way the reader can see the
+        // row is over the socket.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while !sock_path.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the merge plan must publish its socket"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let _ = fs::remove_file(&json_path);
+        let mut row_seen = false;
+        while !row_seen {
+            let output = std::process::Command::new(&bin)
+                .args(["portageq", "jobs"])
+                .env("EPREFIX", eprefix.path())
+                .output()
+                .expect("portageq jobs spawns");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            row_seen = stdout.contains(&format!("emerge[{pid}]"));
+            assert!(
+                row_seen || std::time::Instant::now() < deadline,
+                "the reader must see the socket row mid-run: {stdout:?}"
+            );
+            if !row_seen {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+        let failed = merge.join().expect("the merge plan thread stays up");
+        assert!(failed.is_none(), "the two-entry merge succeeds");
+        assert!(!json_path.exists(), "the plan removes the status file");
+        assert!(!sock_path.exists(), "the plan removes the socket");
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&portage_tmpdir);
+    });
+}

@@ -10,7 +10,10 @@ Repository, eclass and license commands.
 - Portuale's view of the parsed keys, not Portage's `config_string()` byte for byte (residue: parity if a caller needs it).
 
 ## fn available_eclasses
-- Chain from `portage_repo::repo_tree_chain`: the repo's direct masters then the repo, not transitive (Portage `repository/config.py:1266-1296`; owner-decided, PMS `tree-layout.tex:250-264` has no inheritance). `eclass-overrides` of repos.conf is not modelled (residue). The md5 validator (`md5_dict.rs`) keeps its own copy of the chain on purpose: sharing it touches resolver metadata validation and needs the L0 bed.
+- Chain from `portage_repo::repo_eclass_chain`: the repo's direct masters, the repo, then its `eclass-overrides`, not transitive (Portage `repository/config.py:1266-1296`; owner-decided, PMS `tree-layout.tex:250-264` has no inheritance). The md5 validator (`md5_dict.rs`) keeps its own masters+location pair but shares the order through `repo_tree_chain_from_parts` (never the override chain).
+
+## fn chain_file_paths
+- Takes the chain as a function: the eclass command passes `repo_eclass_chain`, the license command `repo_tree_chain`, so `eclass-overrides` can never leak into license lookups. Last tree in the chain wins, matching Portage's appended-override order.
 
 ## fn portdir_overlay
 - Deprecated; main repo excluded, other locations ascending priority.

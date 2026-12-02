@@ -5,9 +5,13 @@
 //! `<EPREFIX>/run/portage`. This is the reader; the schema is Portage's
 //! schema 1, so either program's snapshots are readable.
 
+#[path = "cgroup.rs"]
+mod cgroup;
+
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::time::Duration;
 
 /// Where status files live. Portage: `PORTAGE_RUN_PATH`.
@@ -352,6 +356,26 @@ pub(super) fn format_snapshots(snapshots: &[Json]) -> String {
         }
     }
     lines.join("\n") + "\n"
+}
+
+/// `emerge --status`: the viewer half of the reader. Unlike `jobs` (the
+/// reader rule: exit 0 always), the viewer follows the missing-feature
+/// hint: nothing read and no `observability` means empty stdout, the hint
+/// on stderr, and exit 1; otherwise the table (or the `--json` list).
+// Portage: _emerge/main.py, myaction == "status"
+pub(crate) fn run_status(json: bool) -> ExitCode {
+    let eprefix = std::env::var("EPREFIX").unwrap_or_default();
+    let snapshots = read_snapshots(&eprefix);
+    if snapshots.is_empty() && !observability_on() {
+        eprint!("{NOT_ENABLED_HINT}");
+        return ExitCode::from(1);
+    }
+    if json {
+        println!("{}", Json::Arr(snapshots).dumps());
+    } else {
+        print!("{}", format_snapshots(&snapshots));
+    }
+    ExitCode::SUCCESS
 }
 
 pub(super) fn jobs(args: &[String]) -> u8 {

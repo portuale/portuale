@@ -71,11 +71,15 @@ fn print_help() {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
-    if wants_help(args) {
+    // `EBUILD_DEFAULT_OPTS` prepends before everything, so even a `--help`
+    // inside the variable fires (as Portage's second parse would); an
+    // unset variable leaves `args` untouched.
+    let argv = ebuild_cli::prepend_default_opts(args);
+    if wants_help(&argv) {
         print_help();
         return ExitCode::SUCCESS;
     }
-    let cli = match ebuild_cli::parse_cli(args) {
+    let cli = match ebuild_cli::parse_cli(&argv) {
         Ok(cli) => cli,
         Err((text, code)) => {
             eprintln!("{text}");

@@ -595,6 +595,7 @@ mod tests {
             sync_uri: None,
             volatile: false,
             module_specific_options: Vec::new(),
+            eclass_overrides: Vec::new(),
         }];
         let cps = regen_cps(&repos, &portage_repo::Categories::load(&repos, &cfg).set);
         assert_eq!(cps, vec!["dev-libs/listedpkg".to_string()]);

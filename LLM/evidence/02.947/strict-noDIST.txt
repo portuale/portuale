@@ -1,0 +1,9 @@
+=== variant noDIST (strict) ===
+rc=1
+Appending /tmp/opencode/wave0-e/s0/v-noDIST to PORTDIR_OVERLAY...
+>>> Existing ${T}/environment for 's-evidence-1.0' will be sourced. Run
+>>> 'clean' to start with a fresh environment.
+!!! Fetched file: s-evidence-1.0.tar.gz VERIFY FAILED!
+!!! Reason: Insufficient data for checksum verification
+!!! Got:      
+!!! Expected: BLAKE2B BLAKE2S MD5 RMD160 SHA1 SHA256 SHA3_256 SHA3_512 SHA512 WHIRLPOOL

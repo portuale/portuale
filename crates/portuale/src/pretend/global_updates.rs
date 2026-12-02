@@ -23,12 +23,13 @@ pub(crate) struct GlobalUpdatesArgs<'a> {
 }
 
 /// The target root's applied-updates force, for the merge gate. Runs for
-/// every action except help/info/sync/version and `--package-moves=n`,
+/// every action except help/info/status/sync/version and `--package-moves=n`,
 /// pre-resolve.
 // Portage: lib/_emerge/actions.py, run_action
 pub(crate) fn global_updates_force(args: GlobalUpdatesArgs<'_>) -> bool {
     if !args.opts.package_moves
         || args.opts.info_action
+        || args.opts.status_action
         || args.opts.sync_action
         || args.opts.version_action
     {

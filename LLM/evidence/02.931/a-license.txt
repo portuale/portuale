@@ -1,0 +1,26 @@
+# 02.931 S0 arm (a) — license-masked installed candidate in best_visible
+
+Oracle: host Portage 3.0.83. Scratch: /tmp/opencode/wave0/rootQ (cp -r of
+the fixture tree) + one hand-added VDB file:
+`var/db/pkg/dev-libs/keeper-1.0/LICENSE` containing `GPL-2` (the fixture
+VDB entry ships no LICENSE file, so no license masking is observable
+without it). All runs: CWD=/tmp/opencode/wave0/rootQ, `env -i
+PATH=/usr/bin:/bin:/usr/local/bin PORTAGE_CONFIGROOT=... ROOT=...
+PORTAGE_REPOSITORIES="$(cat .../etc/portage/repos.conf/repos.conf)"
+portageq <args>` (+ ACCEPT_LICENSE where noted).
+
+## Leg a1 — visible baseline
+$ portageq best_visible $RQ installed dev-libs/keeper  ->  rc 0
+dev-libs/keeper-1.0
+
+## Leg a2 — license-masked (ACCEPT_LICENSE=-*)
+$ ACCEPT_LICENSE='-*' portageq best_visible $RQ installed dev-libs/keeper
+->  rc 1, stdout is one empty line (1 byte, 0x0a)
+Shape: a license-masked installed candidate behaves like any other masked
+one — empty line + rc 1 (cf. best_visible's miss path: `writemsg_stdout("\n")`,
+return 1). Portuale contrast, same scratch root, verified 2026-12-01:
+$ portuale portageq best_visible $RQ installed dev-libs/keeper  (ACCEPT_LICENSE=-*)
+dev-libs/keeper-1.0
+rc 0
+i.e. portuale prints the license-masked candidate where Portage holds it
+back — the arm (a) gap is confirmed.

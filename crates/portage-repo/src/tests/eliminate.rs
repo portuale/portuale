@@ -48,6 +48,7 @@ fn slot_operator_bridge_entries_run_the_new_slot_arm() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let fresh = GraphEntry {
         slot: Some("2".into()),

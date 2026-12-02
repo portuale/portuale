@@ -17,6 +17,13 @@ pub struct RepoConfig {
     /// itself). An unknown master name is silently dropped.
     /// Portage: repository/config.py, RepoConfigLoader.
     pub masters: Vec<PathBuf>,
+    /// `repos.conf`'s `eclass-overrides`, resolved to repo locations in
+    /// declaration order. Honoured only by the eclass lookups, where the
+    /// entries are appended after the repo itself so an override wins
+    /// over the repo's own copy. Unknown names are silently dropped,
+    /// like unknown masters.
+    /// Portage: repository/config.py, eclass_locations.
+    pub eclass_overrides: Vec<PathBuf>,
     /// `metadata/layout.conf`'s `profile-formats`, verbatim. Portuale acts
     /// on one value only: `portage-2` allows a profile `parent` line's
     /// cross-repo syntax; absent means disallowed (a documented
@@ -50,16 +57,53 @@ pub struct RepoConfig {
     pub module_specific_options: Vec<(String, String)>,
 }
 
+/// The trees an eclass or a license is looked up in: the direct masters
+/// in declaration order, then the repo itself (the repo wins). Not
+/// transitive: the masters of a master are not followed, so a
+/// grandmaster is never consulted unless listed as a direct master.
+/// Portage: repository/config.py, eclass_locations
+pub fn repo_tree_chain_from_parts<'a>(
+    masters: &'a [PathBuf],
+    repo_location: &'a Path,
+) -> Vec<&'a Path> {
+    masters
+        .iter()
+        .map(PathBuf::as_path)
+        .chain(std::iter::once(repo_location))
+        .collect()
+}
+
 /// The trees an eclass or a license is looked up in: the repo's direct
 /// masters in declaration order, then the repo itself (the repo wins).
 /// Not transitive: the masters of a master are not followed.
 /// Portage: repository/config.py, eclass_locations
 pub fn repo_tree_chain(repo: &RepoConfig) -> Vec<&Path> {
-    repo.masters
-        .iter()
-        .map(PathBuf::as_path)
-        .chain(std::iter::once(repo.location.as_path()))
-        .collect()
+    repo_tree_chain_from_parts(&repo.masters, &repo.location)
+}
+
+/// The trees an eclass is looked up in: [`repo_tree_chain`] plus this
+/// repo's `eclass-overrides` locations appended in declaration order, so
+/// an override wins over the repo's own copy. Licenses and the md5
+/// validator stay on [`repo_tree_chain`]: neither consults overrides.
+/// Portage: repository/config.py, eclass_locations
+pub fn repo_eclass_chain(repo: &RepoConfig) -> Vec<&Path> {
+    let mut chain = repo_tree_chain(repo);
+    chain.extend(repo.eclass_overrides.iter().map(PathBuf::as_path));
+    chain
+}
+
+/// Splits a `repos.conf` `eclass-overrides` value into repo names.
+/// Portage: repository/config.py, RepoConfig (`.split()`).
+pub fn parse_eclass_overrides(text: &str) -> Vec<String> {
+    text.split_whitespace().map(String::from).collect()
+}
+
+impl RepoConfig {
+    /// This repo's `eclass-overrides` as resolved repo locations, in
+    /// declaration order; empty when the key is absent.
+    pub fn eclass_overrides(&self) -> &[PathBuf] {
+        &self.eclass_overrides
+    }
 }
 
 /// Whether `path`'s owning uid is `root` (0) or the `portage` user --
@@ -219,6 +263,7 @@ struct SectionInfo {
     section_name: String,
     repos_conf_masters: Option<Vec<String>>,
     repos_conf_aliases: Vec<String>,
+    repos_conf_eclass_overrides: Vec<String>,
 }
 
 /// [`find_repos_impl_with`]/[`repo_usepkg_atoms_impl`] read the global
@@ -505,6 +550,7 @@ pub(crate) fn find_repos_impl_with(
             priority,
             is_main: *name == main_repo,
             masters: Vec::new(),
+            eclass_overrides: Vec::new(),
             profile_formats: Vec::new(),
             cache_formats: Vec::new(),
             aliases: Vec::new(),
@@ -523,6 +569,10 @@ pub(crate) fn find_repos_impl_with(
             repos_conf_aliases: kv
                 .get("aliases")
                 .map(|s| s.split_whitespace().map(String::from).collect())
+                .unwrap_or_default(),
+            repos_conf_eclass_overrides: kv
+                .get("eclass-overrides")
+                .map(|s| parse_eclass_overrides(s))
                 .unwrap_or_default(),
         });
     }
@@ -615,6 +665,9 @@ pub(crate) fn find_repos_impl_with(
                 }
             }
         };
+        // `eclass-overrides` resolves against the same names; unknown
+        // names drop, like unknown masters.
+        repo.eclass_overrides = resolve_names(&sect[i].repos_conf_eclass_overrides);
     }
 
     repos.sort_by(|a, b| {

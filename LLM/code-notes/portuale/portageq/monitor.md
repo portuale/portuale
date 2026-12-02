@@ -1,0 +1,74 @@
+# crates/portuale/src/portageq/monitor.rs
+The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
+`<EPREFIX>/run/portage`, served while a merge runs.
+
+## module
+- S1 of the observability-socket plan (S0: `LLM/evidence/02.929/S0-writer-absent.md`
+  records that no writer existed, so file+sock ship together; `LLM/evidence/02.930/`
+  pins the reader's newline-delimited framing the socket must speak). Portage
+  `lib/_emerge/_observability.py` is the lifecycle hint; the charter's fifth
+  property (something the operator can watch) is the reason.
+- Reader contract: `jobs.rs` reads one line per socket connection (`read_line`
+  + `parse_json`), so the socket serves the snapshot compacted to a single
+  line, while the file keeps the indented form an operator can read. Both are
+  rendered from one `jobs::Json` value, so the schema cannot drift between them.
+- Lifecycle: `start` creates the dir (0755), unlinks a stale socket left by a
+  crash, binds, writes the initial snapshot (0644), and spawns the server
+  thread; `close`/`Drop` stops the thread and removes both files. The accept
+  loop is nonblocking with a shutdown flag, plus a wake-connect in `shutdown`
+  for a blocking `accept`. Any failure warns process-wide once (`WARNED`) and
+  returns a disabled monitor whose `update` is a silent no-op.
+- Hook: `start_for_merge` gates on the merge's resolved `FEATURES`
+  (`merge_options.features`, env fallback like the other folds) and is called
+  from `pretend/merge_run.rs` (`run_source_merge_plan`, `run_binary_merge_plan`
+  after the remote branch, so remote merges publish nothing locally). The
+  monitor is a `let _monitor` local: `Drop` cleans up on every exit path, and
+  the hook lines sit outside `run_build_scheduler` (see S1.3 below).
+
+## struct JobCounts
+- The four counters the reader prints. Tasks are still empty: per-task wiring
+  is a later slice, so the initial snapshot carries zeros.
+
+## fn render_snapshot
+- Returns `(pretty, line)`: the file bytes and the socket line. Structural
+  newlines are the only raw ones (`Json::dumps` escapes newlines inside
+  strings), so stripping them cannot corrupt a value.
+
+## fn start_for_merge
+- Disabled (no warning) when `observability` is absent: the default when the
+  feature is off is silence, matching the reader's hint behaviour.
+
+## S1.3 merge-path justification
+- Hook call sites (`grep -n "Monitor::start_for_merge" crates/portuale/src`):
+  `pretend/merge_run.rs:114` (inside `run_source_merge_plan`, :65) and `:282`
+  (inside `run_binary_merge_plan`, :188). Both are callers of the merge engines,
+  never callees of `run_build_scheduler` (`emerge_build/scheduler.rs:798`):
+  `run_source_merge` calls the scheduler for `-jN` only, and
+  `emerge_getbinpkg::run_merge_plan` owns its own path. No touched line is
+  scheduler-reached, so the scheduler end-to-end test (the workspace suite)
+  is the sufficient gate; the full L1 + glibc+bash gate belongs to a slice
+  that touches scheduler-reached lines.
+
+## tests
+- `sock_serves_one_snapshot_per_connection`: two connections get the same
+  snapshot the file carries (parse-equal, socket exactly one line), an update
+  moves both, dir 0755 / file 0644 asserted.
+- `sock_removed_at_close`: a planted stale socket is replaced, close removes
+  both files.
+- `unwritable_run_path_disables_once`: an ENOTDIR run path (a file standing
+  where the directory goes, so the failure is uid-independent) disables the
+  monitor; updates are silent no-ops.
+- `jobs_reads_the_socket_row_while_the_file_is_missing`: the S1.2 live shape
+  without a merge — file deleted mid-run, the real reader (`read_snapshots`)
+  still returns the socket row.
+- `update`/`close`/`Live::current` carry `allow(dead_code)` until the
+  progress-wiring slice calls `update` from the merge path (same pattern as
+  the unwired `cgroup.rs` reader).
+
+## gate test
+- `emerge_build::tests::source_merge::source_merge_plan_publishes_a_socket_row_and_cleans_up`
+  drives the hook through the real path: two fixture entries through
+  `run_source_merge_plan` with `observability` in the resolved `FEATURES`,
+  a scratch EPREFIX under `/tmp/opencode`, the real `portageq jobs` binary
+  reading mid-run with the file deleted (so the row must come from the
+  socket), and both files asserted gone after the plan returns.

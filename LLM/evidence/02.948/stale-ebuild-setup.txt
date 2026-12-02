@@ -1,0 +1,13 @@
+case STALE-EBUILD: ebuild 175 -> 191 bytes (appended comment)
+cmd: FEATURES=digest ebuild <ebuild> setup
+rc=0
+--- stdout:
+Appending /tmp/opencode/wave0-e/s0/c-staleebuild to PORTDIR_OVERLAY...
+>>> Creating Manifest for /tmp/opencode/wave0-e/s0/c-staleebuild/cat-pkg/s-evidence
+ * s-evidence-1.0.tar.gz BLAKE2B SHA512 size ;-) ...                     [ ok ]
+ * checking ebuild checksums ;-) ...                                     [ ok ]
+ * checking auxfile checksums ;-) ...                                    [ ok ]
+ * checking miscfile checksums ;-) ...                                   [ ok ]
+--- stderr:
+EBUILD line before: EBUILD s-evidence-1.0.ebuild 175 BLAKE2B 5cf53bddcfb8e99f79fa5b6ff49708c0eca91e9a1c1b1816aa44d9ce2b33289d25165b6a11f01e7ac707f87f8c986830842e78b29db3c4e95bb6844311a075db SHA512 9b508b772cc1c52bf76f1837288d070d5855c080e983fb33b74ab95a396db34e16fc941adc8a209fe8db3555d86f44afc346535fd7015635c5ef949f650dbd1c
+EBUILD line after:  EBUILD s-evidence-1.0.ebuild 191 BLAKE2B 9fa4c5a80bed052a3d1e408f0b043ed539b64250be31dcb6505159b9ada47114913da6b2d227c21cfda36d0a13f3e39b2796ca818e195241b7734275ddf051cd SHA512 f10cf4ea859f1684e0e3aad327caef35f43c755c74fddaf41dca4bfcc28406911573f5b2617556645a839da15cf3c6f85340f59edf6fb7a5dbb2ed1c5a47a686

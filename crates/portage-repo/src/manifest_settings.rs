@@ -12,6 +12,10 @@ pub struct ManifestSettings {
     pub use_manifests: bool,
     /// `manifest-hashes` (default `BLAKE2B SHA512`).
     pub hashes: Vec<String>,
+    /// `sign-manifests`: `ebuild digest` clear-signs the package Manifest.
+    /// Opt-in (default false): Portage defaults the key to true, but its
+    /// `digest` path never signs, so only an explicit `true` requests it.
+    pub sign_manifests: bool,
 }
 
 /// Reads the Manifest settings of the repo at `repo_location`.
@@ -35,6 +39,7 @@ pub fn manifest_settings(repo_location: &Path) -> ManifestSettings {
             .get("use-manifests")
             .is_some_and(|v| v.eq_ignore_ascii_case("false")),
         hashes,
+        sign_manifests: is_true("sign-manifests"),
     }
 }
 
@@ -72,5 +77,16 @@ mod tests {
     fn use_manifests_false_is_read() {
         let repo = repo_with(Some("use-manifests = false\n"));
         assert!(!manifest_settings(repo.path()).use_manifests);
+    }
+
+    #[test]
+    fn sign_manifests_is_opt_in() {
+        assert!(!manifest_settings(repo_with(None).path()).sign_manifests);
+        let repo = repo_with(Some("profile-formats = portage-2\n"));
+        assert!(!manifest_settings(repo.path()).sign_manifests);
+        let repo = repo_with(Some("sign-manifests = true\n"));
+        assert!(manifest_settings(repo.path()).sign_manifests);
+        let repo = repo_with(Some("sign-manifests = false\n"));
+        assert!(!manifest_settings(repo.path()).sign_manifests);
     }
 }

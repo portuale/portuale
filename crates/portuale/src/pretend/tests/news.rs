@@ -180,6 +180,7 @@ fn news_profile_path_strips_the_main_repo_profiles_prefix() {
         sync_uri: None,
         volatile: false,
         module_specific_options: Vec::new(),
+        eclass_overrides: Vec::new(),
     }];
     assert_eq!(
         news_profile_path(&repos, &fixtures).as_deref(),
@@ -214,6 +215,7 @@ fn news_counts_follow_portage_count_unread_news_gates() {
         sync_uri: None,
         volatile: false,
         module_specific_options: Vec::new(),
+        eclass_overrides: Vec::new(),
     };
     let repos = vec![repo];
     let no_profile = NewsContext {
@@ -324,6 +326,7 @@ fn unread_news_counts_reuses_the_check_news_evaluation() {
         sync_uri: None,
         volatile: false,
         module_specific_options: Vec::new(),
+        eclass_overrides: Vec::new(),
     };
     let repos = vec![
         repo_config("testrepo", "repo"),

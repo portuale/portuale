@@ -24,10 +24,14 @@ mod command_tests;
 mod config;
 mod installed;
 mod jobs;
+mod monitor;
 mod repos;
 mod visible;
 
 use portage_vdb::BackendKind;
+
+pub(crate) use jobs::run_status;
+pub(crate) use monitor::Monitor;
 
 /// Every command, one per line, in the order `--help` prints them.
 const COMMAND_NAMES: &str = "has_version best_version mass_best_version jobs metadata contents \

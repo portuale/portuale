@@ -198,6 +198,7 @@ fn slot_operator_slot_change_probe_fires_for_upgrade_and_ignores_plain_slot_deps
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     // Installed child moved: vdb 0/9 vs tree 0/1.
     let vd = base.join("var/db/pkg/dev-libs/probechild-2.0");
@@ -319,6 +320,7 @@ fn slot_operator_slot_change_probe_keeps_a_binary_whose_ebuild_is_invisible() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let parent = GraphEntry {
         discovery: 0,
@@ -421,6 +423,7 @@ fn slot_operator_slot_change_probe_masks_a_stale_binary() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let parent = GraphEntry {
         discovery: 0,
@@ -575,6 +578,7 @@ fn slot_operator_update_force_scan_forces_the_installed_childs_update() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let installed = |pkg: &str| GraphEntry {
         outcome: PretendOutcome::AlreadyInstalled {
@@ -702,6 +706,7 @@ fn replacement_accepts_follows_the_consumers_tree_atoms() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let pkg = all_installed_packages(&base)
         .iter()
@@ -781,6 +786,7 @@ fn replacement_accepts_binds_the_selected_or_arm() {
         sync_uri: None,
         volatile: false,
         module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
     }];
     let pkg = all_installed_packages(&base)
         .iter()

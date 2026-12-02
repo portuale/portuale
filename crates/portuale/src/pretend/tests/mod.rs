@@ -49,6 +49,7 @@ fn news_notice_test_tree(
         sync_uri: None,
         volatile: false,
         module_specific_options: Vec::new(),
+        eclass_overrides: Vec::new(),
     };
     let repos = vec![
         repo_config("testrepo", "repo"),
@@ -699,6 +700,7 @@ mod news;
 mod prompt;
 mod remote;
 mod resume;
+mod status;
 mod unmerge;
 mod user_virtuals;
 mod world;

@@ -1,0 +1,14 @@
+case NEW-AUX: added files/new.patch with no Manifest line
+cmd: FEATURES=digest ebuild <ebuild> setup
+rc=0
+--- stdout:
+Appending /tmp/opencode/wave0-e/s0/c-newaux to PORTDIR_OVERLAY...
+>>> Creating Manifest for /tmp/opencode/wave0-e/s0/c-newaux/cat-pkg/s-evidence
+ * s-evidence-1.0.tar.gz BLAKE2B SHA512 size ;-) ...                     [ ok ]
+ * checking ebuild checksums ;-) ...                                     [ ok ]
+ * checking auxfile checksums ;-) ...                                    [ ok ]
+ * checking miscfile checksums ;-) ...                                   [ ok ]
+--- stderr:
+--- AUX lines after:
+AUX new.patch 15 BLAKE2B 5f4161bb89ef354b62b87f6f095b4491d15f08dfde0c0efda9ced3601c9f410b6176e55c7030fc7449ad74e298447bb7fa51454e9e6bc68fb1a49bb28668edb1 SHA512 9a58979cfac38ea97d621e140440a5986891992851a70d3d436eb5ecddeb5d025f088099a94e5a8c40114fa783c9b32f7ac46fcef60b9c874251f17a6580c2e4
+AUX p.patch 11 BLAKE2B cda315e36498b87db9eff5e2dabde7b31f6a301c47ba8bbfa35022f4c30d129ad0dbf04cbcea051b659f75913494a71fd487a335c9e05a975a3101aa28a83ac2 SHA512 43d716ad0a1339d0d54fcda983c63068f88d55f05a090ebd9ebe7dd5bff166cf147c2bb8df11ed31b69102606b894e328608d2335d87d01f56d3884072d336a5

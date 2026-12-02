@@ -1,4 +1,4 @@
-//! The standalone actions: --resume, --config, --search, --check-news, --info, --clean, --rage-clean, --unmerge, --depclean, --prune.
+//! The standalone actions: --resume, --config, --search, --check-news, --info, --status, --clean, --rage-clean, --unmerge, --depclean, --prune.
 
 use crate::ebuild_phases::ShellBackend;
 use crate::pretend::*;
@@ -17,7 +17,7 @@ pub(crate) struct DispatchStandaloneActionsArgs<'a> {
     pub(crate) categories: &'a portage_repo::Categories,
 }
 
-/// The standalone actions: --resume, --config, --search, --check-news, --info, --clean, --rage-clean, --unmerge, --depclean, --prune.
+/// The standalone actions: --resume, --config, --search, --check-news, --info, --status, --clean, --rage-clean, --unmerge, --depclean, --prune.
 pub(crate) fn dispatch_standalone_actions(
     args: DispatchStandaloneActionsArgs<'_>,
 ) -> Option<ExitCode> {
@@ -52,6 +52,7 @@ pub(crate) fn dispatch_standalone_actions(
         search_similarity,
         check_news,
         info_action,
+        status_action,
         usepkg,
         usepkgonly,
         getbinpkg,
@@ -117,6 +118,7 @@ pub(crate) fn dispatch_standalone_actions(
         config,
         categories,
         info_action,
+        status_action,
         usepkg,
         usepkgonly,
         getbinpkg,
@@ -158,6 +160,7 @@ pub(crate) struct DispatchQueriesArgs<'a> {
     /// The run-shared allow-list, built once by the caller.
     pub(crate) categories: &'a portage_repo::Categories,
     pub(crate) info_action: bool,
+    pub(crate) status_action: bool,
     pub(crate) usepkg: bool,
     pub(crate) usepkgonly: bool,
     pub(crate) getbinpkg: bool,
@@ -176,7 +179,7 @@ pub(crate) struct DispatchQueriesArgs<'a> {
     pub(crate) nodeps: bool,
 }
 
-/// The query actions: config, search, news and info, then the cleaning and removal actions.
+/// The query actions: config, search, news, info and status, then the cleaning and removal actions.
 pub(crate) fn dispatch_queries(args: DispatchQueriesArgs<'_>) -> Option<ExitCode> {
     let DispatchQueriesArgs {
         config_action,
@@ -198,6 +201,7 @@ pub(crate) fn dispatch_queries(args: DispatchQueriesArgs<'_>) -> Option<ExitCode
         config,
         categories,
         info_action,
+        status_action,
         usepkg,
         usepkgonly,
         getbinpkg,
@@ -297,8 +301,12 @@ pub(crate) fn dispatch_queries(args: DispatchQueriesArgs<'_>) -> Option<ExitCode
         }));
     }
 
-    // `--clean`: keep only the newest version per slot.
-    dispatch_maintenance(DispatchMaintenanceArgs {
+    // `--clean`: keep only the newest version per slot. `--status` runs
+    // only when nothing else claimed the run: combined with another
+    // action it is ignored, so a passive viewer can never swallow a
+    // resolving or destructive action.
+    // Portage: _emerge/main.py, myaction == "status"
+    if let Some(code) = dispatch_maintenance(DispatchMaintenanceArgs {
         clean_action,
         atom_args,
         root,
@@ -320,7 +328,13 @@ pub(crate) fn dispatch_queries(args: DispatchQueriesArgs<'_>) -> Option<ExitCode
         deselect_n,
         prune,
         nodeps,
-    })
+    }) {
+        return Some(code);
+    }
+    if status_action {
+        return Some(crate::portageq::run_status(json));
+    }
+    None
 }
 
 /// The values [`dispatch_maintenance`] reads from its caller.

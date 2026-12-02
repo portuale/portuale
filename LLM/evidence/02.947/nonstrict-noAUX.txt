@@ -1,0 +1,5 @@
+=== variant noAUX, FEATURES='-strict' ===
+rc=0
+Appending /tmp/opencode/wave0-e/s0/v-noAUX to PORTDIR_OVERLAY...
+ * s-evidence-1.0.tar.gz BLAKE2B SHA512 size ;-) ...                     [ ok ]
+!!! A file is not listed in the Manifest: '/tmp/opencode/wave0-e/s0/v-noAUX/cat-pkg/s-evidence/files/p.patch'

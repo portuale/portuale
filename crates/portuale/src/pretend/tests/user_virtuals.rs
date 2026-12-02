@@ -35,6 +35,7 @@ fn info_sync_metadata_and_news_stay_silent() {
     assert!(!prints(&["--metadata"]));
     assert!(!prints(&["--check-news"]));
     assert!(!prints(&["--list-sets"]));
+    assert!(!prints(&["--status"]));
 }
 
 /// `emerge --version` prints the `Portage ...` line and exits 0. It is a

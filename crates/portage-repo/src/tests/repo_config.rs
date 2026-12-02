@@ -483,3 +483,52 @@ fn repo_tree_chain_is_masters_then_repo_not_transitive() {
     assert_eq!(names(of("b")), ["a", "b"]);
     assert_eq!(names(of("c")), ["b", "c"]);
 }
+
+#[test]
+fn eclass_overrides_parsed_per_repo() {
+    // `repos.conf` `eclass-overrides` splits on whitespace (Portage
+    // `RepoConfig`, `.split()`); per repo it resolves to locations in
+    // declaration order, unknown names drop like unknown masters, and a
+    // repo without the key gets none. Grounding: the S0 capture of
+    // Portage 3.0.83 on a scratch two-repo tree
+    // (`LLM/evidence/02.928/before.txt`).
+    assert_eq!(
+        parse_eclass_overrides(" main  overlay "),
+        vec!["main".to_string(), "overlay".to_string()]
+    );
+    assert!(parse_eclass_overrides("").is_empty());
+    let root = masters_test_root("eclass-overrides");
+    std::fs::create_dir_all(root.join("etc/portage")).unwrap();
+    std::fs::write(
+        root.join("etc/portage/repos.conf"),
+        "[DEFAULT]\nmain-repo = main\n\n[main]\nlocation = main\n\n\
+         [overlay]\nlocation = overlay\n\n\
+         [child]\nlocation = child\nmasters = overlay\n\
+         eclass-overrides = main unknownrepo\n",
+    )
+    .unwrap();
+    make_repo_dirs(&root, &["main", "overlay", "child"]);
+
+    let repos = hermetic_find_repos(&root).expect("repos.conf resolves");
+    let of = |n: &str| repos.iter().find(|r| r.name == n).unwrap();
+    assert_eq!(
+        of("child").eclass_overrides(),
+        &[of("main").location.clone()]
+    );
+    assert!(of("main").eclass_overrides().is_empty());
+    assert!(of("overlay").eclass_overrides().is_empty());
+    // The shared masters-plus-repo chain stays override-free (the md5
+    // validator and the license lookup use it); the eclass chain appends
+    // the override last so it wins.
+    let names = |chain: Vec<&std::path::Path>| {
+        chain
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(repo_tree_chain(of("child"))), ["overlay", "child"]);
+    assert_eq!(
+        names(repo_eclass_chain(of("child"))),
+        ["overlay", "child", "main"]
+    );
+}

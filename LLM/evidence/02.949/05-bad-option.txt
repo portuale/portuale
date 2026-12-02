@@ -1,0 +1,4 @@
+5'. EBUILD_DEFAULT_OPTS='--bogus-opt-xyz' ebuild <ebuild> digest: rc=1
+--- stderr:
+ebuild: --bogus-opt-xyz: does not end with '.ebuild'
+(unknown optional becomes pargs[0], refused by the '.ebuild'-suffix check, not by argparse)

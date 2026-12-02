@@ -1850,9 +1850,12 @@ dependencies = [
  "blake2",
  "md-5",
  "portage-util",
+ "ripemd",
  "sha1",
  "sha2",
+ "sha3",
  "tempfile",
+ "whirlpool",
 ]
 
 [[package]]
@@ -2427,6 +2430,7 @@ dependencies = [
  "md-5",
  "portage-binpkg",
  "portage-dep",
+ "portage-fetch",
  "portage-profile",
  "portage-repo",
  "portage-vdb",

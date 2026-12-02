@@ -1,0 +1,4 @@
+rc=1
+--- stdout:
+--- stderr:
+!!! unsupported Manifest hash "SHA256": portuale computes only BLAKE2B and SHA512

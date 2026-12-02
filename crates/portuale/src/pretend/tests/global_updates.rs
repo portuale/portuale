@@ -37,6 +37,7 @@ fn updates_test_repo_config(repo: &std::path::Path) -> portage_repo::RepoConfig 
         sync_uri: None,
         volatile: false,
         module_specific_options: Vec::new(),
+        eclass_overrides: Vec::new(),
     }
 }
 

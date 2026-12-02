@@ -116,10 +116,107 @@ pub(crate) fn eapi_gate_applies(cmd: &str) -> bool {
     !matches!(route(cmd), Route::Unmerge | Route::Refused(_))
 }
 
+/// The environment variable carrying extra default `ebuild` options.
+const DEFAULT_OPTS_ENV: &str = "EBUILD_DEFAULT_OPTS";
+
+/// Prepends the `EBUILD_DEFAULT_OPTS` tokens before `argv`, split the way
+/// Portage splits them; on repeats the explicit argv wins (it parses last).
+/// A raw `--ignore-default-opts` drops the variable outright: Portage reads
+/// the flag from the first parse only, so one inside the variable cannot
+/// suppress itself. A variable-held `--version` is absorbed the same way:
+/// Portage checks it between the two parses, so it never fires from the
+/// variable. Single pass: the result is parsed once, never re-expanded.
+// Portage: bin/ebuild (the two `parse_known_args` calls, version check
+// between them)
+pub(crate) fn prepend_default_opts(argv: &[String]) -> Vec<String> {
+    let var = std::env::var(DEFAULT_OPTS_ENV).unwrap_or_default();
+    prepend_default_opts_from(argv, &var)
+}
+
+/// The pure core of [`prepend_default_opts`]: `var` is the variable's raw
+/// value, so tests pin the rule without touching the process environment.
+fn prepend_default_opts_from(argv: &[String], var: &str) -> Vec<String> {
+    if argv.iter().any(|arg| arg == "--ignore-default-opts") {
+        return argv.to_vec();
+    }
+    let mut out: Vec<String> = split_default_opts(var)
+        .into_iter()
+        .filter(|token| token != "--version")
+        .collect();
+    out.extend(argv.iter().cloned());
+    out
+}
+
+/// Splits `EBUILD_DEFAULT_OPTS` like POSIX shell words: blanks separate,
+/// single quotes are literal, double quotes and backslash escape. An
+/// unterminated quote consumes the rest (Portage would traceback; the stray
+/// token then fails the normal refusal order instead).
+fn split_default_opts(var: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut in_word = false;
+    let mut chars = var.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' | '\n' | '\r' => {
+                if in_word {
+                    words.push(std::mem::take(&mut current));
+                    in_word = false;
+                }
+            }
+            '\'' => {
+                in_word = true;
+                loop {
+                    match chars.next() {
+                        None | Some('\'') => break,
+                        Some(c) => current.push(c),
+                    }
+                }
+            }
+            '"' => {
+                in_word = true;
+                loop {
+                    match chars.next() {
+                        None | Some('"') => break,
+                        Some('\\') => match chars.next() {
+                            Some(n) if matches!(n, '$' | '`' | '"' | '\\' | '\n') => {
+                                current.push(n);
+                            }
+                            Some(n) => {
+                                current.push('\\');
+                                current.push(n);
+                            }
+                            None => current.push('\\'),
+                        },
+                        Some(c) => current.push(c),
+                    }
+                }
+            }
+            '\\' => {
+                in_word = true;
+                match chars.next() {
+                    Some('\n') => {}
+                    Some(n) => current.push(n),
+                    None => current.push('\\'),
+                }
+            }
+            _ => {
+                in_word = true;
+                current.push(c);
+            }
+        }
+    }
+    if in_word {
+        words.push(current);
+    }
+    words
+}
+
 /// Parses `args` (without the program name) and refuses everything that
 /// can be refused before a command runs, in this order: option, missing
 /// arguments, unknown command, refused command, `config` exclusivity,
-/// `--skip-manifest` with `digest`/`manifest`.
+/// `--skip-manifest` with `digest`/`manifest`. Callers pass the
+/// [`prepend_default_opts`] result, so environment defaults are included.
 pub(crate) fn parse_cli(args: &[String]) -> Result<Cli, Refusal> {
     let mut cli = Cli {
         ebuild_file: String::new(),
@@ -240,6 +337,116 @@ mod tests {
 
     fn refusal(strs: &[&str]) -> Refusal {
         parse_cli(&args(strs)).expect_err("must be refused")
+    }
+
+    fn with_var(var: &str, strs: &[&str]) -> Vec<String> {
+        prepend_default_opts_from(&args(strs), var)
+    }
+
+    #[test]
+    fn default_opts_are_prepended() {
+        let argv = with_var("--force", &["foo-1.0.ebuild", "clean"]);
+        assert_eq!(argv[0], "--force");
+        assert!(parse_cli(&argv).unwrap().force);
+        // Spaces split, quotes strip: both tokens take effect.
+        let argv = with_var("--force \"--skip-manifest\"", &["foo-1.0.ebuild", "fetch"]);
+        let cli = parse_cli(&argv).unwrap();
+        assert!(cli.force && cli.skip_manifest);
+        // An empty variable leaves the argv untouched.
+        let plain = args(&["foo-1.0.ebuild", "clean"]);
+        assert_eq!(prepend_default_opts_from(&plain, ""), plain);
+        assert_eq!(prepend_default_opts_from(&plain, "   "), plain);
+    }
+
+    #[test]
+    fn ignore_flag_drops_them() {
+        let argv = with_var(
+            "--force",
+            &["--ignore-default-opts", "foo-1.0.ebuild", "fetch"],
+        );
+        assert!(!parse_cli(&argv).unwrap().force);
+        // The flag is found anywhere in the raw argv, not just first.
+        let argv = with_var(
+            "--force",
+            &["foo-1.0.ebuild", "--ignore-default-opts", "fetch"],
+        );
+        assert!(!parse_cli(&argv).unwrap().force);
+    }
+
+    #[test]
+    fn explicit_opt_wins_over_default() {
+        // Prepended, so the explicit argv parses last and wins.
+        let argv = with_var(
+            "--shell brush",
+            &["--shell=bash", "foo-1.0.ebuild", "clean"],
+        );
+        assert_eq!(parse_cli(&argv).unwrap().shell, ShellBackend::Bash);
+    }
+
+    #[test]
+    fn bad_default_opt_refused_by_name() {
+        // D9 order kept: the option refusal fires before any
+        // filename/command check, even for a variable-held token.
+        let argv = with_var("--bogus-opt-xyz", &["foo-1.0.ebuild", "digest"]);
+        let (text, code) = parse_cli(&argv).expect_err("a var-held bad option must be refused");
+        assert_eq!(code, 1);
+        assert!(text.contains("unrecognized option"), "{text}");
+        assert!(text.contains("--bogus-opt-xyz"), "{text}");
+    }
+
+    #[test]
+    fn default_opts_help_inside_variable_fires() {
+        // Pins the beyond-S0 call: a variable-held --help fires, mirroring
+        // ebuild::run (prepend, then the help check on the combined argv).
+        // The local predicate must match ebuild::wants_help exactly.
+        fn help_would_fire(argv: &[String]) -> bool {
+            argv.iter().any(|arg| arg == "--help" || arg == "-h")
+        }
+        let argv = with_var("--help", &["foo-1.0.ebuild", "clean"]);
+        assert!(help_would_fire(&argv));
+        // Control: without the variable the same raw argv fires no help.
+        let plain = args(&["foo-1.0.ebuild", "clean"]);
+        let unvarred = prepend_default_opts_from(&plain, "");
+        assert_eq!(unvarred, plain);
+        assert!(!help_would_fire(&unvarred));
+    }
+
+    #[test]
+    fn default_opts_never_reexpand() {
+        // A variable-held --version never fires; --version stays decided
+        // by the outer argv alone (Portage checks it between its parses).
+        let argv = with_var("--version", &["foo-1.0.ebuild", "clean"]);
+        assert_eq!(parse_cli(&argv).unwrap().commands, ["clean"]);
+        // A variable-held --ignore-default-opts does not self-suppress:
+        // the drop decision reads the raw argv only.
+        let argv = with_var(
+            "--ignore-default-opts --skip-manifest",
+            &["foo-1.0.ebuild", "fetch"],
+        );
+        assert!(parse_cli(&argv).unwrap().skip_manifest);
+        // The real entry reads the variable once and parses the combined
+        // argv once: no recursion, so setting the variable twice cannot
+        // double-expand.
+        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = std::env::var("EBUILD_DEFAULT_OPTS").ok();
+        // SAFETY: env mutation is unsafe on edition 2024; this serial
+        // test scopes every write behind `ENV_LOCK` (held by `_guard`)
+        // and restores the previous value before returning.
+        unsafe {
+            std::env::set_var("EBUILD_DEFAULT_OPTS", "--force");
+        }
+        let argv = prepend_default_opts(&args(&["foo-1.0.ebuild", "clean"]));
+        assert!(parse_cli(&argv).unwrap().force);
+        let argv =
+            prepend_default_opts(&args(&["--ignore-default-opts", "foo-1.0.ebuild", "clean"]));
+        assert!(!parse_cli(&argv).unwrap().force);
+        unsafe {
+            match saved {
+                Some(v) => std::env::set_var("EBUILD_DEFAULT_OPTS", v),
+                None => std::env::remove_var("EBUILD_DEFAULT_OPTS"),
+            }
+        }
     }
 
     #[test]

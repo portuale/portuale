@@ -1,0 +1,36 @@
+# 02.931 S0 arm (b) — [use] atoms in match / best_visible
+
+Oracle: host Portage 3.0.83, same scratch rootQ env as arm (a). Fixture
+`dev-libs/blockusedeptarget-1.0` is installed with `IUSE=wantblock` and an
+empty `USE` file; a second pass re-ran with scratch `USE=wantblock` to show
+the positive shape.
+
+## Flag off (USE empty)
+$ portageq match $RQ 'dev-libs/blockusedeptarget[wantblock]' -> rc 0, 0 bytes
+$ portageq best_visible $RQ installed 'dev-libs/blockusedeptarget[wantblock]' -> rc 1, 1 byte (empty line)
+
+## Flag on (scratch USE=wantblock)
+$ portageq match $RQ 'dev-libs/blockusedeptarget[wantblock]' -> rc 0
+dev-libs/blockusedeptarget-1.0
+$ portageq best_visible $RQ installed 'dev-libs/blockusedeptarget[wantblock]' -> rc 0
+dev-libs/blockusedeptarget-1.0
+
+## ebuild side (profile USE leaves wantblock off)
+$ portageq best_visible $RQ ebuild 'dev-libs/blockusedeptarget[wantblock]' -> rc 1, 1 byte (empty line)
+
+## Negative-requirement syntax is NOT valid here
+$ portageq match $RQ 'dev-libs/blockusedeptarget[!wantblock]' -> rc 1, 0 bytes stdout,
+  stderr: InvalidAtom traceback ending `portage.exception.InvalidAtom: Invalid use dep: '!wantblock'`
+  (bare `[!flag]` without a `(+)/(-)` default is rejected by Atom in this EAPI context)
+$ portageq best_visible $RQ installed 'dev-libs/blockusedeptarget[!wantblock]' -> rc 2, 0 bytes stdout,
+  stderr: `ERROR: Invalid atom: 'dev-libs/blockusedeptarget[!wantblock]'`
+Portuale contrast, same scratch root (USE flag back to OFF), verified 2026-12-01:
+$ portuale portageq match $RQ 'dev-libs/blockusedeptarget[wantblock]' -> rc 0
+dev-libs/blockusedeptarget-1.0
+$ portuale portageq best_visible $RQ installed 'dev-libs/blockusedeptarget[wantblock]' -> rc 0
+dev-libs/blockusedeptarget-1.0
+$ portuale portageq best_visible $RQ ebuild 'dev-libs/blockusedeptarget[wantblock]' -> rc 0
+dev-libs/blockusedeptarget-1.0
+i.e. portuale matches on the package name and ignores the `[use]`
+requirement in all three, where Portage above holds the match back
+(flag off) or errors (bare `[!flag]`). The arm (b) gap is confirmed.

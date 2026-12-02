@@ -1,0 +1,113 @@
+### argv (host Portage 3.0.83; CWD=/tmp/opencode/wave0/rootQ):
+env -i PATH=/usr/bin:/bin:/usr/local/bin PORTAGE_CONFIGROOT=/tmp/opencode/wave0/rootQ ROOT=/tmp/opencode/wave0/rootQ PORTAGE_REPOSITORIES="$(cat /tmp/opencode/wave0/rootQ/etc/portage/repos.conf/repos.conf)" portageq repositories_configuration /tmp/opencode/wave0/rootQ
+### rc: 0
+### stdout:
+[DEFAULT]
+auto-sync = yes
+main-repo = testrepo
+strict-misc-digests = true
+sync-allow-hardlinks = true
+sync-hooks-only-on-change = false
+sync-openpgp-key-refresh = true
+sync-rcu = false
+volatile = true
+
+[independentoverlay]
+auto-sync = yes
+location = /tmp/opencode/wave0/rootQ/independentoverlay
+masters = overlay
+priority = 20
+strict-misc-digests = true
+sync-allow-hardlinks = true
+sync-hooks-only-on-change = false
+sync-openpgp-key-refresh = true
+sync-rcu = false
+usepkg-exclude = 
+usepkg-include = 
+volatile = true
+
+[layoutrenamed]
+aliases = layoutmasteroverlay
+auto-sync = yes
+location = /tmp/opencode/wave0/rootQ/layoutmasteroverlay
+masters = overlay
+priority = 30
+strict-misc-digests = true
+sync-allow-hardlinks = true
+sync-hooks-only-on-change = false
+sync-openpgp-key-refresh = true
+sync-rcu = false
+usepkg-exclude = 
+usepkg-include = 
+volatile = true
+
+[overlay]
+auto-sync = yes
+location = /tmp/opencode/wave0/rootQ/overlay
+masters = testrepo
+priority = 10
+strict-misc-digests = true
+sync-allow-hardlinks = true
+sync-hooks-only-on-change = false
+sync-openpgp-key-refresh = true
+sync-rcu = false
+usepkg-exclude = 
+usepkg-include = 
+volatile = true
+
+[p571main]
+auto-sync = yes
+location = /tmp/opencode/wave0/rootQ/repo-p571
+masters = 
+priority = 50
+strict-misc-digests = true
+sync-allow-hardlinks = true
+sync-hooks-only-on-change = false
+sync-openpgp-key-refresh = true
+sync-rcu = false
+usepkg-exclude = 
+usepkg-include = 
+volatile = true
+
+[p571overlay]
+auto-sync = yes
+location = /tmp/opencode/wave0/rootQ/overlay-p571
+masters = p571main
+priority = 60
+strict-misc-digests = true
+sync-allow-hardlinks = true
+sync-hooks-only-on-change = false
+sync-openpgp-key-refresh = true
+sync-rcu = false
+usepkg-exclude = 
+usepkg-include = 
+volatile = true
+
+[repnamefromfile]
+aliases = repnamesection
+auto-sync = yes
+location = /tmp/opencode/wave0/rootQ/repnamerepo
+masters = testrepo
+priority = 40
+strict-misc-digests = true
+sync-allow-hardlinks = true
+sync-hooks-only-on-change = false
+sync-openpgp-key-refresh = true
+sync-rcu = false
+usepkg-exclude = 
+usepkg-include = 
+volatile = true
+
+[testrepo]
+auto-sync = yes
+location = /tmp/opencode/wave0/rootQ/repo
+masters = 
+priority = -1000
+strict-misc-digests = true
+sync-allow-hardlinks = true
+sync-hooks-only-on-change = false
+sync-openpgp-key-refresh = true
+sync-rcu = false
+usepkg-exclude = 
+usepkg-include = 
+volatile = true

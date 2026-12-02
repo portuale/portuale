@@ -1,0 +1,40 @@
+literal plan command on the NEW-AUX tree (entries now complete)
+cmd: FEATURES=digest ebuild <ebuild> compile
+rc=1 (unpack phase: scratch distfile is not a real tarball - phase failure, NOT a Manifest failure)
+--- stdout:
+Appending /tmp/opencode/wave0-e/s0/c-newaux to PORTDIR_OVERLAY...
+>>> Creating Manifest for /tmp/opencode/wave0-e/s0/c-newaux/cat-pkg/s-evidence
+>>> Not marked as unpacked; recreating WORKDIR...
+ * s-evidence-1.0.tar.gz BLAKE2B SHA512 size ;-) ...                     [ ok ]
+ * checking ebuild checksums ;-) ...                                     [ ok ]
+ * checking auxfile checksums ;-) ...                                    [ ok ]
+ * checking miscfile checksums ;-) ...                                   [ ok ]
+>>> Unpacking source...
+>>> Unpacking 's-evidence-1.0.tar.gz' to /tmp/opencode/wave0-e/s0/tmp-newaux/portage/cat-pkg/s-evidence-1.0/work
+gtar: This does not look like a tar archive
+
+gzip: stdin: not in gzip format
+gtar: Child returned status 1
+gtar: Error is not recoverable: exiting now
+ [31;01m*[0m ERROR: cat-pkg/s-evidence-1.0::repo948 failed (unpack phase):
+ [31;01m*[0m   unpack: failure unpacking 's-evidence-1.0.tar.gz'
+ [31;01m*[0m 
+ [31;01m*[0m Call stack:
+ [31;01m*[0m            ebuild.sh, line 143:  Called src_unpack
+ [31;01m*[0m          environment, line 313:  Called default
+ [31;01m*[0m   phase-functions.sh, line 936:  Called default_src_unpack
+ [31;01m*[0m   phase-functions.sh, line 965:  Called __eapi0_src_unpack
+ [31;01m*[0m     phase-helpers.sh, line 745:  Called unpack 's-evidence-1.0.tar.gz'
+ [31;01m*[0m     phase-helpers.sh, line 506:  Called die
+ [31;01m*[0m The specific snippet of code:
+ [31;01m*[0m   		esac || die "unpack: failure unpacking ${f@Q}"
+ [31;01m*[0m 
+ [31;01m*[0m If you need support, post the output of `emerge --info '=cat-pkg/s-evidence-1.0::repo948'`,
+ [31;01m*[0m the complete build log and the output of `emerge -pqv '=cat-pkg/s-evidence-1.0::repo948'`.
+ [31;01m*[0m The complete build log is located at '/tmp/opencode/wave0-e/s0/tmp-newaux/portage/cat-pkg/s-evidence-1.0/temp/build.log.gz'.
+ [31;01m*[0m The ebuild environment file is located at '/tmp/opencode/wave0-e/s0/tmp-newaux/portage/cat-pkg/s-evidence-1.0/temp/environment'.
+ [31;01m*[0m Working directory: '/tmp/opencode/wave0-e/s0/tmp-newaux/portage/cat-pkg/s-evidence-1.0/work'
+ [31;01m*[0m S: '/tmp/opencode/wave0-e/s0/tmp-newaux/portage/cat-pkg/s-evidence-1.0/work/s-evidence-1.0'
+--- stderr:
+>>> Existing ${T}/environment for 's-evidence-1.0' will be sourced. Run
+>>> 'clean' to start with a fresh environment.

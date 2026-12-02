@@ -100,6 +100,7 @@
 - [crates/portage-repo/src/installed.rs](portage-repo/installed.md) — Installed packages read from the VDB.
 - [crates/portage-repo/src/lib.rs](portage-repo/lib.md) — Repo/metadata/vdb access for the `emerge --pretend` port.
 - [crates/portage-repo/src/license.rs](portage-repo/license.md) — LICENSE parsing and ACCEPT_LICENSE acceptance.
+- [crates/portage-repo/src/maintainers.rs](portage-repo/maintainers.md) — Shared `metadata.xml` maintainer reader (#923 S1): one parser for the tree-applet e-mail lists, the `equery meta` lines, and the future `pquery --maintainer-email` filter.
 - [crates/portage-repo/src/masked_deps.rs](portage-repo/masked_deps.md) — Masked-dependency reports.
 - [crates/portage-repo/src/md5_dict.rs](portage-repo/md5_dict.md) — The `md5-dict` aux-cache validator shared by `--regen` and the depend-phase fallback.
 - [crates/portage-repo/src/merge_order/alt_edges.rs](portage-repo/merge_order/alt_edges.md) — Suppression of unchosen `||` branches and the kept/resolved views over it.
@@ -475,6 +476,7 @@
 - [crates/portuale/src/portageq/config.rs](portuale/portageq/config.md) — Config queries.
 - [crates/portuale/src/portageq/installed.rs](portuale/portageq/installed.md) — Installed-database commands.
 - [crates/portuale/src/portageq/jobs.rs](portuale/portageq/jobs.md) — `portageq jobs`, the reader of observability snapshots.
+- [crates/portuale/src/portageq/monitor.rs](portuale/portageq/monitor.md) — The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
 - [crates/portuale/src/portageq/repos.rs](portuale/portageq/repos.md) — Repository, eclass and license commands.
 - [crates/portuale/src/portageq/visible.rs](portuale/portageq/visible.md) — Visibility queries.
 - [crates/portuale/src/preserved_libs.rs](portuale/preserved_libs.md) — Advisory "run `emerge @preserved-rebuild`" notice printed after a vdb-changing run.
@@ -516,7 +518,7 @@
 - [crates/portuale/src/pretend/resolve_plan.rs](portuale/pretend/resolve_plan.md) — The resolver parameters derived from the options: bdeps, selective, autounmask, binary packages, rebuild and complete-graph switches, seed atoms.
 - [crates/portuale/src/pretend/resume.rs](portuale/pretend/resume.md) — `--resume`.
 - [crates/portuale/src/pretend/search.rs](portuale/pretend/search.md) — `--list-sets` and `--search`.
-- [crates/portuale/src/pretend/standalone_actions.rs](portuale/pretend/standalone_actions.md) — The standalone actions: --resume, --config, --search, --check-news, --info, --clean, --rage-clean, --unmerge, --depclean, --prune.
+- [crates/portuale/src/pretend/standalone_actions.rs](portuale/pretend/standalone_actions.md) — The standalone actions: --resume, --config, --search, --check-news, --info, --status, --clean, --rage-clean, --unmerge, --depclean, --prune.
 - [crates/portuale/src/pretend/tests/abi_reinstall.rs](portuale/pretend/tests/abi_reinstall.md) — Context moved out of the code comments.
 - [crates/portuale/src/pretend/tests/abort_color.rs](portuale/pretend/tests/abort_color.md) — Context moved out of the code comments.
 - [crates/portuale/src/pretend/tests/attrs.rs](portuale/pretend/tests/attrs.md) — Root suffixes, the mask column, USE suffixes, and nomerge rows.
@@ -541,6 +543,7 @@
 - [crates/portuale/src/pretend/tests/prompt.rs](portuale/pretend/tests/prompt.md) — Prompt EOF/SIGINT behavior, the --ask privilege offer, and the prompt line buffer.
 - [crates/portuale/src/pretend/tests/remote.rs](portuale/pretend/tests/remote.md) — Remote execution prints no post-merge news notice.
 - [crates/portuale/src/pretend/tests/resume.rs](portuale/pretend/tests/resume.md) — Resume news notices, pretend write isolation, and the not-merged tail.
+- [crates/portuale/src/pretend/tests/status.rs](portuale/pretend/tests/status.md) — `emerge --status` viewer pins (backlog #930 S1).
 - [crates/portuale/src/pretend/tests/unmerge.rs](portuale/pretend/tests/unmerge.md) — Unmerge info-regen wiring, the end notice, and set-parent detection.
 - [crates/portuale/src/pretend/tests/user_virtuals.rs](portuale/pretend/tests/user_virtuals.md) — `/etc/portage/virtuals` notice-gate pins (#513).
 - [crates/portuale/src/pretend/tests/world.rs](portuale/pretend/tests/world.md) — World and world_sets recording, usersets candidacy, and the installed set.

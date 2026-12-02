@@ -200,7 +200,7 @@ pub(super) fn available_eclasses(args: &[String]) -> u8 {
             return 1;
         };
         let mut names: Vec<String> = Vec::new();
-        for dir in portage_repo::repo_tree_chain(repo) {
+        for dir in portage_repo::repo_eclass_chain(repo) {
             let Ok(rd) = std::fs::read_dir(dir.join("eclass")) else {
                 continue;
             };
@@ -221,9 +221,15 @@ pub(super) fn available_eclasses(args: &[String]) -> u8 {
     0
 }
 
-/// `<eroot> <repo> <file>+` over the repo's tree chain: for each file the
-/// path in the last tree that has it, else an empty line and rc 1.
-fn chain_file_paths(args: &[String], file_of: impl Fn(&Path, &str) -> PathBuf) -> u8 {
+/// `<eroot> <repo> <file>+` over a lookup chain: for each file the path
+/// in the last tree that has it, else an empty line and rc 1. The eclass
+/// command passes the override chain, the license command the plain
+/// masters-plus-repo chain (licenses never consult `eclass-overrides`).
+fn chain_file_paths(
+    args: &[String],
+    chain_of: fn(&RepoConfig) -> Vec<&Path>,
+    file_of: impl Fn(&Path, &str) -> PathBuf,
+) -> u8 {
     if args.len() < 3 {
         return insufficient(3, false);
     }
@@ -239,7 +245,7 @@ fn chain_file_paths(args: &[String], file_of: impl Fn(&Path, &str) -> PathBuf) -
         println!();
         return 1;
     };
-    let chain = portage_repo::repo_tree_chain(repo);
+    let chain = chain_of(repo);
     let mut rc = 0;
     for file in &args[2..] {
         match chain
@@ -259,13 +265,15 @@ fn chain_file_paths(args: &[String], file_of: impl Fn(&Path, &str) -> PathBuf) -
 }
 
 pub(super) fn eclass_path(args: &[String]) -> u8 {
-    chain_file_paths(args, |dir, name| {
+    chain_file_paths(args, portage_repo::repo_eclass_chain, |dir, name| {
         dir.join("eclass").join(format!("{name}.eclass"))
     })
 }
 
 pub(super) fn license_path(args: &[String]) -> u8 {
-    chain_file_paths(args, |dir, name| dir.join("licenses").join(name))
+    chain_file_paths(args, portage_repo::repo_tree_chain, |dir, name| {
+        dir.join("licenses").join(name)
+    })
 }
 
 pub(super) fn portdir(_args: &[String]) -> u8 {

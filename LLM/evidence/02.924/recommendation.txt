@@ -1,0 +1,3 @@
+# 02.924 S0 recommendation
+
+CUT: keep portuale's own renderer and pin its text — every repo-identifying fact agrees (names, repo_name renames + aliases, locations, priorities incl. the -1000 main-repo default, masters values incl. main-repo fallback); the delta is Portage-internal sync/volatile defaults, alphabetical-vs-priority ordering, and empty-`masters = ` lines no caller needs byte-for-byte (`emerge --info` uses a separate renderer).

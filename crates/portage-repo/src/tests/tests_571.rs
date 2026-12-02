@@ -53,6 +53,7 @@ fn repo_config_571(name: &str, location: std::path::PathBuf, is_main: bool) -> R
         sync_uri: None,
         volatile: false,
         module_specific_options: Vec::new(),
+        eclass_overrides: Vec::new(),
     }
 }
 

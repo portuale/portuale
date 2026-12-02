@@ -1,0 +1,5 @@
+4'. EBUILD_DEFAULT_OPTS='--skip-manifest --debug': rc=0; 93 set -x trace lines on stdout (both tokens effective)
+--- first trace lines:
++ true
++ __qa_source /.gentoo/repos/gentoo/profiles/releases/23.0/profile.bashrc
++ local bashopts=checkwinsize:cmdhist:complete_fullquote:expand_aliases:extdebug:extquote:force_fignore:globasciiranges:hostcomplete:interactive_comments:progcomp:promptvars:sourcepath $'OLDIFS= \t\n'

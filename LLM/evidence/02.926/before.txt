@@ -1,0 +1,71 @@
+S0 capture for backlog #926: the 8 new installed-DB portageq commands against a HELD redb VDB.
+Date: 2026-12-01. Recorder: Wave-0 capture-only agent (no product code changed).
+
+REPRODUCTION (documented held-redb reproduction, not an mrg merge):
+  1. Scratch files-VDB root /tmp/opencode/926/R replicating the in-tree mini_tree()
+     (crates/portuale/src/portageq/tests/mod.rs:468): 4 installed entries
+     (dev-libs/p862inst-1.0, dev-libs/p862own-1.0 +CONTENTS, dev-libs/p862dep-1.0,
+     virtual/p862virt-1 +RDEPEND), preserved_libs_registry, repo skeleton + package.mask.
+  2. portuale vdb convert --from files:/tmp/opencode/926/R --to redb:/tmp/opencode/926/vdb.redb
+     -> 'converted 4 entries (files -> redb); ... preserved libs 1'
+  3. Held read-write with the DOCUMENTED holder: vdb mount --rw -f redb:... mnt
+     (vdb_cmd.rs USAGE: 'Over redb the --rw mount holds the file read-write, so mrg and
+     other vdb commands get the Busy message until it is unmounted.')
+     FUSE mount confirmed: 'redb:... on /tmp/opencode/926/mnt type fuse.portuale-vdb (rw,...)'.
+  4. Binary: MAIN/target/release/portuale (commit 0d95c4af, same as WT HEAD).
+ENV: PORTAGE_CONFIGROOT=ROOT=R, PORTAGE_REPOSITORIES='[DEFAULT] main-repo=r / [r] location=repo',
+     PORTUALE_VDB_BACKEND=redb, PORTUALE_VDB_PATH=/tmp/opencode/926/vdb.redb,
+     PORTUALE_VDB_ROOT=R, PORTUALE_VDB_IPC unset. Cwd /tmp (neutral).
+EXPECTED TODAY (plan S0): rc 4 + 'held open by another process' for every command.
+CONTRAST (after fusermount3 -u mnt): portageq match R '*/*' -> rc 0 listing all 4 entries,
+  proving the hold (not the data) caused the 4s.
+
+=================================================================================
+### portageq match /tmp/opencode/926/R */*
+rc=4
+--stdout--
+--stderr--
+portageq: cannot open the redb VDB /tmp/opencode/926/vdb.redb: it is held open by another process (the mrg that started this helper): /tmp/opencode/926/vdb.redb: database is already open (redb allows only one process to use the file at a time; wait for the other user to finish, or stop it); a helper under mrg asks it over the socket named in PORTUALE_VDB_IPC, which is not set here
+
+### portageq mass_best_version /tmp/opencode/926/R dev-libs/p862own
+rc=4
+--stdout--
+--stderr--
+portageq: cannot open the redb VDB /tmp/opencode/926/vdb.redb: it is held open by another process (the mrg that started this helper): /tmp/opencode/926/vdb.redb: database is already open (redb allows only one process to use the file at a time; wait for the other user to finish, or stop it); a helper under mrg asks it over the socket named in PORTUALE_VDB_IPC, which is not set here
+
+### portageq contents /tmp/opencode/926/R dev-libs/p862own-1.0
+rc=4
+--stdout--
+--stderr--
+portageq: cannot open the redb VDB /tmp/opencode/926/vdb.redb: it is held open by another process (the mrg that started this helper): /tmp/opencode/926/vdb.redb: database is already open (redb allows only one process to use the file at a time; wait for the other user to finish, or stop it); a helper under mrg asks it over the socket named in PORTUALE_VDB_IPC, which is not set here
+
+### portageq owners /tmp/opencode/926/R p862.so
+rc=4
+--stdout--
+--stderr--
+portageq: cannot open the redb VDB /tmp/opencode/926/vdb.redb: it is held open by another process (the mrg that started this helper): /tmp/opencode/926/vdb.redb: database is already open (redb allows only one process to use the file at a time; wait for the other user to finish, or stop it); a helper under mrg asks it over the socket named in PORTUALE_VDB_IPC, which is not set here
+
+### portageq list_preserved_libs /tmp/opencode/926/R
+rc=4
+--stdout--
+--stderr--
+portageq: cannot open the redb VDB /tmp/opencode/926/vdb.redb: it is held open by another process (the mrg that started this helper): /tmp/opencode/926/vdb.redb: database is already open (redb allows only one process to use the file at a time; wait for the other user to finish, or stop it); a helper under mrg asks it over the socket named in PORTUALE_VDB_IPC, which is not set here
+
+### portageq metadata /tmp/opencode/926/R installed dev-libs/p862own-1.0 SLOT
+rc=4
+--stdout--
+--stderr--
+portageq: cannot open the redb VDB /tmp/opencode/926/vdb.redb: it is held open by another process (the mrg that started this helper): /tmp/opencode/926/vdb.redb: database is already open (redb allows only one process to use the file at a time; wait for the other user to finish, or stop it); a helper under mrg asks it over the socket named in PORTUALE_VDB_IPC, which is not set here
+
+### portageq best_visible /tmp/opencode/926/R installed dev-libs/p862own
+rc=4
+--stdout--
+--stderr--
+portageq: cannot open the redb VDB /tmp/opencode/926/vdb.redb: it is held open by another process (the mrg that started this helper): /tmp/opencode/926/vdb.redb: database is already open (redb allows only one process to use the file at a time; wait for the other user to finish, or stop it); a helper under mrg asks it over the socket named in PORTUALE_VDB_IPC, which is not set here
+
+### portageq expand_virtual /tmp/opencode/926/R virtual/p862virt
+rc=4
+--stdout--
+--stderr--
+portageq: cannot open the redb VDB /tmp/opencode/926/vdb.redb: it is held open by another process (the mrg that started this helper): /tmp/opencode/926/vdb.redb: database is already open (redb allows only one process to use the file at a time; wait for the other user to finish, or stop it); a helper under mrg asks it over the socket named in PORTUALE_VDB_IPC, which is not set here
+

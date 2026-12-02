@@ -7,16 +7,20 @@ rust-version.workspace = true
 [dependencies]
 portage-util = { path = "../portage-util" }
 # Real Manifest2 digest verification (lib/portage/manifest.py's own
-# MANIFEST2_HASH_DEFAULTS = {"BLAKE2B", "SHA512"}) -- another deliberate,
-# documented dependency, same waiver as brush-core/regex/md-5/filetime in
-# portuale's own Cargo.toml.
+# hash list, the ten `hashfunc_map` keys -- see `MANIFEST_HASH_NAMES`)
+# -- another deliberate, documented dependency, same waiver as
+# brush-core/regex/md-5/filetime in portuale's own Cargo.toml.
 blake2 = "0.11"
 sha2 = "0.11"
 # Real mirror `filename-hash` layouts (`layout.rs`) may name any of real
 # `checksum_str`'s hashes; MD5/SHA-1 come from the same RustCrypto family,
-# both already in Cargo.lock via portuale.
+# both already in Cargo.lock via portuale. RMD160/SHA3/WHIRLPOOL complete
+# the Manifest ten; the same versions `portage-binpkg` already proved.
 md-5 = "0.11"
 sha1 = "0.11"
+ripemd = "0.2"
+sha3 = "0.12"
+whirlpool = "0.11"
 
 [dev-dependencies]
 tempfile = "3"

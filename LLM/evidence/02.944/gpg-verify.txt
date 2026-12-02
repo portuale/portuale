@@ -1,0 +1,5 @@
+cmd: gpg --verify <signed-Manifest> (GNUPGHOME=<scratch keyring holding the test pubkey>)
+gpg: Signature made mar 1 dic 2026, 23:04:51 -00
+gpg:                using RSA key E77CC7F14E85877C0BA313198DA3FA6BF449B727
+gpg: Good signature from "Wave0 Test Key <wave0-944@test.invalid>" [ultimate]
+rc=0
