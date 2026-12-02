@@ -678,6 +678,22 @@ mod tests {
             mirror: Option<&Path>,
             env: &[(&str, Option<&str>)],
         ) -> Output {
+            self.run_env_in(version, args, mirror, env, None)
+        }
+
+        /// [`run_env`] from `cwd` (`None` keeps the test process's own), so a
+        /// test can prove a path is resolved against the repo, not the caller.
+        // The four run knobs plus cwd are all distinct test intents; a struct
+        // would only move them one line down.
+        #[allow(clippy::too_many_arguments)]
+        fn run_env_in(
+            &self,
+            version: &str,
+            args: &[&str],
+            mirror: Option<&Path>,
+            env: &[(&str, Option<&str>)],
+            cwd: Option<&Path>,
+        ) -> Output {
             let ebuild = self.path(&format!(
                 "repo/dev-libs/p863digest/p863digest-{version}.ebuild"
             ));
@@ -691,6 +707,9 @@ mod tests {
                 .env("PORTAGE_TMPDIR", self.path("tmp"))
                 .env("DISTDIR", self.path("distdir"))
                 .env("GENTOO_MIRRORS", mirror.unwrap_or(&default_mirror));
+            if let Some(dir) = cwd {
+                command.current_dir(dir);
+            }
             for (key, value) in env {
                 match value {
                     Some(value) => {
@@ -964,15 +983,11 @@ mod tests {
         assert!(s.path("distdir/p863-a-1.0.tar.gz").is_file());
     }
 
-    /// A throwaway OpenPGP signing key in a scratch homedir, with its
-    /// fingerprint: `gpg --gen-key` with `%no-protection` needs no agent
-    /// or passphrase. `None` when `gpg` is missing; callers skip with a note.
-    fn test_signing_key() -> Option<(tempfile::TempDir, String)> {
-        if Command::new("gpg").arg("--version").output().is_err() {
-            return None;
-        }
-        let home = tempfile::tempdir().unwrap();
-        let params = home.path().join("gen-params");
+    /// A throwaway OpenPGP signing key in `home`, returning its fingerprint:
+    /// `gpg --gen-key` with `%no-protection` needs no agent or passphrase.
+    fn generate_signing_key(home: &Path) -> String {
+        std::fs::create_dir_all(home).unwrap();
+        let params = home.join("gen-params");
         std::fs::write(
             &params,
             "Key-Type: RSA\nKey-Length: 2048\nName-Real: Portuale Test\nName-Email: portuale-944-test@example.invalid\nExpire-Date: 0\n%no-protection\n%commit\n",
@@ -980,7 +995,7 @@ mod tests {
         .unwrap();
         let generated = Command::new("gpg")
             .args(["--batch", "--pinentry-mode", "loopback", "--homedir"])
-            .arg(home.path())
+            .arg(home)
             .arg("--gen-key")
             .arg(&params)
             .output()
@@ -992,7 +1007,7 @@ mod tests {
         );
         let listed = Command::new("gpg")
             .args(["--batch", "--homedir"])
-            .arg(home.path())
+            .arg(home)
             .args([
                 "--with-colons",
                 "--list-keys",
@@ -1001,7 +1016,7 @@ mod tests {
             .output()
             .unwrap();
         assert!(listed.status.success());
-        let fingerprint = String::from_utf8_lossy(&listed.stdout)
+        String::from_utf8_lossy(&listed.stdout)
             .lines()
             .filter(|line| line.starts_with("fpr:"))
             .find_map(|line| {
@@ -1010,7 +1025,29 @@ mod tests {
                     .filter(|fp| fp.len() == 40)
                     .map(str::to_string)
             })
-            .expect("gen-key left no fingerprint");
+            .expect("gen-key left no fingerprint")
+    }
+
+    /// Best-effort `gpg-agent` shutdown for a test homedir: signing
+    /// daemonizes one, and a `TempDir` drop must not leave it running.
+    fn kill_gpg_agent(home: &Path) {
+        let _ = Command::new("gpgconf")
+            .arg("--homedir")
+            .arg(home)
+            .args(["--kill", "all"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+
+    /// [`generate_signing_key`] in a scratch homedir. `None` when `gpg` is
+    /// missing; callers skip with a note.
+    fn test_signing_key() -> Option<(tempfile::TempDir, String)> {
+        if Command::new("gpg").arg("--version").output().is_err() {
+            return None;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let fingerprint = generate_signing_key(home.path());
         Some((home, fingerprint))
     }
 
@@ -1063,7 +1100,7 @@ mod tests {
         let verify = Command::new("gpg")
             .arg("--homedir")
             .arg(home.path())
-            .arg("--verify")
+            .args(["--status-fd", "2", "--verify"])
             .arg(s.manifest())
             .output()
             .unwrap();
@@ -1072,8 +1109,9 @@ mod tests {
             "gpg --verify: {}",
             String::from_utf8_lossy(&verify.stderr)
         );
+        // Locale-independent verdict (`[GNUPG:] GOODSIG`), not gpg's translated line.
         assert!(
-            String::from_utf8_lossy(&verify.stderr).contains("Good signature"),
+            String::from_utf8_lossy(&verify.stderr).contains("[GNUPG:] GOODSIG"),
             "{}",
             String::from_utf8_lossy(&verify.stderr)
         );
@@ -1081,6 +1119,7 @@ mod tests {
         let again = s.run_env("1.0", &["digest"], None, &key_env());
         assert!(again.status.success(), "{}", stderr(&again));
         assert_eq!(std::fs::read(s.manifest()).unwrap(), before);
+        kill_gpg_agent(home.path());
     }
 
     /// With `sign-manifests = true` but no `PORTAGE_GPG_KEY`, digest
@@ -1099,5 +1138,32 @@ mod tests {
         assert!(err.contains("PORTAGE_GPG_KEY"), "{err}");
         assert!(err.contains("PORTAGE_GPG_DIR"), "{err}");
         assert!(!s.manifest().exists());
+    }
+
+    /// A relative `PORTAGE_GPG_DIR` resolves against the repo root, never the
+    /// caller's working directory: `keys` signs from an unrelated cwd.
+    #[test]
+    fn digest_resolves_a_relative_keyring_against_the_repo_not_the_cwd() {
+        let s = Scratch::signed();
+        let fingerprint = generate_signing_key(&s.path("repo/keys"));
+        std::fs::create_dir_all(s.path("elsewhere")).unwrap();
+        let out = s.run_env_in(
+            "1.0",
+            &["digest"],
+            None,
+            &[
+                ("PORTAGE_GPG_KEY", Some(fingerprint.as_str())),
+                ("PORTAGE_GPG_DIR", Some("keys")),
+            ],
+            Some(&s.path("elsewhere")),
+        );
+        assert!(out.status.success(), "{}", stderr(&out));
+        let signed = std::fs::read_to_string(s.manifest()).unwrap();
+        assert!(
+            signed.starts_with("-----BEGIN PGP SIGNED MESSAGE-----\n"),
+            "{signed}"
+        );
+        assert_eq!(strip_signature(&signed), expected("thick"));
+        kill_gpg_agent(&s.path("repo/keys"));
     }
 }
