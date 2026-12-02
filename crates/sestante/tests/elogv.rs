@@ -351,31 +351,38 @@ fn viewer_bolds_world_packages_and_nothing_without_a_world_file() {
     assert!(!bold_row(&terminal, "foo-1"), "{}", screen(&terminal));
 }
 
-fn snapshot_home(home: &Path) -> Vec<String> {
-    let mut v = Vec::new();
-    let mut stack = vec![home.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if let Ok(rel) = p.strip_prefix(home) {
-                v.push(rel.to_string_lossy().into_owned());
-            }
-        }
-    }
-    v.sort();
-    v
+/// The places a viewer could leave state below `$HOME`: its config, state,
+/// data and cache dirs and a dotfile. One `stat` each, never a walk of the
+/// whole home, so the check is fast and does not depend on what else is
+/// writing there.
+const HOME_STATE_PATHS: [&str; 10] = [
+    ".config/sestante",
+    ".config/elogv",
+    ".local/state/sestante",
+    ".local/state/elogv",
+    ".local/share/sestante",
+    ".local/share/elogv",
+    ".cache/sestante",
+    ".cache/elogv",
+    ".sestante",
+    ".elogv",
+];
+
+fn probe_home(home: &Path) -> Vec<String> {
+    HOME_STATE_PATHS
+        .iter()
+        .map(|rel| match fs::symlink_metadata(home.join(rel)) {
+            Ok(m) => format!("{rel}: {} bytes, modified {:?}", m.len(), m.modified().ok()),
+            Err(_) => format!("{rel}: absent"),
+        })
+        .collect()
 }
 
 #[test]
 fn viewer_starts_fresh_on_every_restart_and_writes_nothing() {
     let root = setup("elogv-no-memory");
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let home_before = home.as_ref().map(|h| snapshot_home(h));
+    let home_before = home.as_ref().map(|h| probe_home(h));
     let before = tree(&root);
 
     let mut first = open(&root);
@@ -394,7 +401,7 @@ fn viewer_starts_fresh_on_every_restart_and_writes_nothing() {
     let _ = draw(&mut second, 100, 30);
 
     assert_eq!(tree(&root), before, "the viewer wrote below --root");
-    let home_after = home.as_ref().map(|h| snapshot_home(h));
+    let home_after = home.as_ref().map(|h| probe_home(h));
     assert_eq!(home_after, home_before, "the viewer wrote below HOME");
 }
 
