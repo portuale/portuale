@@ -159,8 +159,7 @@ fn render_snapshot(pid: u32, state: &State) -> (String, String) {
 
 /// `<EPREFIX>/run/portage`, the same directory the reader scans.
 fn run_dir() -> PathBuf {
-    let eprefix = std::env::var("EPREFIX").unwrap_or_default();
-    Path::new(eprefix.trim_end_matches('/')).join("run/portage")
+    super::jobs::status_dir(&std::env::var("EPREFIX").unwrap_or_default())
 }
 
 /// One stderr line for the whole process, however many publishes fail;
@@ -699,5 +698,17 @@ mod tests {
         assert!(waiting.contains("\"merge_wait\": true"), "{waiting}");
         live.shared.task_done("dev-libs/a-1");
         assert!(text().contains("\"tasks\": []"), "{}", text());
+    }
+
+    /// With no `EPREFIX` the status directory is `/run/portage`, never a
+    /// path relative to the working directory (the monitor creates and
+    /// removes files there). Source: the charter's rule that a run must not
+    /// write outside the tree it manages.
+    #[test]
+    fn empty_eprefix_gives_an_absolute_status_dir() {
+        use super::super::jobs::status_dir;
+        assert_eq!(status_dir(""), Path::new("/run/portage"));
+        assert_eq!(status_dir("/"), Path::new("/run/portage"));
+        assert_eq!(status_dir("/p/"), Path::new("/p/run/portage"));
     }
 }

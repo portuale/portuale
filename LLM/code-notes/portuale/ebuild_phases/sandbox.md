@@ -91,7 +91,7 @@ The phase shell backend, the calling-environment filter, and sandbox/isolation.
 
 ## fn apply_userpriv_post_perms
 - Portage `doebuild.py, _post_phase_userpriv_perms (:2485-2498)`: `apply_recursive_permissions` (`util/__init__.py:1266-1340`) over `HOME` then `T`, `dirmode 0o700`, `filemode 0o600`, masks 0.
-- Creates `homedir` first, never follows a symlink, skips entries that vanish mid-walk, and warns (never fails) per entry.
+- Never creates `homedir` (2026-12-02: the old `create_dir_all` recreated the builddir after `clean`; Portage's walk on a missing path is a no-op). Never follows a symlink, skips entries that vanish mid-walk, and warns (never fails) per entry.
 - Runs only after a successful phase: Portage `EbuildPhase.py:389-420` returns before the `:420` call; `test` with `test-fail-continue` counts as success (`:393-402`).
 
 ## impl Isolation::unshare_flags

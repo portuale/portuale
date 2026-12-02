@@ -221,13 +221,11 @@ pub(crate) fn portage_phase_ids(username: Option<&str>) -> Option<PhaseIds> {
 
 /// Post-phase ownership fixup: a privileged phase may have left `$T` and the
 /// homedir root-owned, so hand both back to the build user (`dirmode 0o700`,
-/// `filemode 0o600`, masks `0`). Per-entry failures are warnings, never a
-/// failed phase.
+/// `filemode 0o600`, masks `0`). A missing directory is skipped, never
+/// created (after `clean` it must stay gone). Per-entry failures are
+/// warnings, never a failed phase.
 /// Portage: doebuild.py, _post_phase_userpriv_perms (:2485-2498)
 pub(crate) fn apply_userpriv_post_perms(temp: &Path, home: &Path, ids: &PhaseIds) {
-    if let Err(e) = std::fs::create_dir_all(home) {
-        eprintln!("warning: could not create {}: {e}", home.display());
-    }
     for top in [home, temp] {
         apply_recursive_perms(top, ids);
     }

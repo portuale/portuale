@@ -673,13 +673,17 @@ impl WriteTxn for FilesTxn<'_> {
     }
 
     /// `create_dir_all` of the parent, then `"<path> <md5>\n"` per entry
-    /// in key order, unconditionally.
+    /// in key order. A file that already holds exactly these bytes is not
+    /// rewritten.
     fn set_config_memory(&mut self, memory: &ConfigMemory) -> Result<()> {
         let path = self.db.store_path(CONFIG_MEMORY_PATH)?;
         create_parent(&path)?;
         let mut text = String::new();
         for (k, v) in &memory.entries {
             text.push_str(&format!("{k} {v}\n"));
+        }
+        if fs::read(&path).is_ok_and(|current| current == text.as_bytes()) {
+            return Ok(());
         }
         fs::write(&path, text).map_err(|e| Error::io(path, e))
     }
@@ -1122,6 +1126,34 @@ mod tests {
         assert_eq!(format_preserved_libs(&BTreeMap::new()), "{}");
         fs::write(root.join(PRESERVED_LIBS_PATH), b"not json").unwrap();
         assert!(db.preserved_libs().unwrap().entries.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Writing the same config memory again leaves the file untouched (its
+    /// mtime stays); a changed memory is written.
+    #[test]
+    fn config_memory_identical_write_is_skipped() {
+        let root = scratch("confmem-same");
+        let db = FilesDb::new(&root);
+        let mut mem = ConfigMemory::default();
+        mem.entries.insert("/etc/a".to_string(), "abc".to_string());
+        db.begin_write().unwrap().set_config_memory(&mem).unwrap();
+        let path = root.join(CONFIG_MEMORY_PATH);
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        db.begin_write().unwrap().set_config_memory(&mem).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), old);
+        mem.entries.insert("/etc/b".to_string(), "def".to_string());
+        db.begin_write().unwrap().set_config_memory(&mem).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "/etc/a abc\n/etc/b def\n"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

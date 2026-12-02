@@ -172,6 +172,10 @@ fn write_generated(path: &Path, text: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
+    // An identical file is left alone: no new mtime, no needless write.
+    if std::fs::read(path).is_ok_and(|current| current == text.as_bytes()) {
+        return Ok(());
+    }
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -412,6 +416,30 @@ mod tests {
         let dirs = candidate_lib_dirs(&tmp, &[]);
         assert!(dirs.contains(&PathBuf::from("libfoo")));
         assert!(!dirs.iter().any(|d| d.ends_with("libexec")));
+    }
+
+    /// A second run with unchanged `env.d` leaves `ld.so.conf` untouched
+    /// (its mtime stays). Source: charter, no needless rewrites of system files.
+    #[test]
+    fn run_env_update_skips_identical_files() {
+        let tmp = tempdir();
+        std::fs::create_dir_all(tmp.join("etc/env.d")).unwrap();
+        std::fs::write(
+            tmp.join("etc/env.d/50-test"),
+            "LDPATH=\"/usr/lib/testenv\"\n",
+        )
+        .unwrap();
+        run_env_update(&tmp).unwrap();
+        let path = tmp.join("etc/ld.so.conf");
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        run_env_update(&tmp).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), old);
     }
 
     #[test]

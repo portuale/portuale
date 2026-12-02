@@ -233,9 +233,10 @@ fn hex4(c: &mut Chars<'_>) -> Option<u32> {
     u32::from_str_radix(&s, 16).ok()
 }
 
-/// `<eprefix>/run/portage`.
-fn status_dir(eprefix: &str) -> PathBuf {
-    Path::new(eprefix.trim_end_matches('/')).join(RUN_PATH.trim_start_matches('/'))
+/// `<eprefix>/run/portage`, always absolute: an empty prefix gives
+/// `/run/portage`, never a path relative to the working directory.
+pub(super) fn status_dir(eprefix: &str) -> PathBuf {
+    PathBuf::from(format!("{}{RUN_PATH}", eprefix.trim_end_matches('/')))
 }
 
 /// The pid in an `emerge-<pid>.{json,sock}` file name.

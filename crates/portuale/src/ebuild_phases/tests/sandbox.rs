@@ -524,6 +524,7 @@ fn post_phase_perms_force_owner_modes() {
     let home = tmp.join("homedir");
     let sub = temp.join("sub");
     std::fs::create_dir_all(&sub).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
     let file = sub.join("f");
     std::fs::write(&file, "x").unwrap();
     let top_file = temp.join("top");
@@ -537,7 +538,7 @@ fn post_phase_perms_force_owner_modes() {
     std::os::unix::fs::symlink(&outside, sub.join("link")).unwrap();
 
     // Children first: a mode-0 `sub` could not be traversed to reach `file`.
-    for p in [&file, &top_file, &sub, &temp] {
+    for p in [&file, &top_file, &sub, &temp, &home] {
         std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o000)).unwrap();
     }
 
@@ -550,12 +551,30 @@ fn post_phase_perms_force_owner_modes() {
     apply_userpriv_post_perms(&temp, &home, &ids);
 
     let mode = |p: &Path| std::fs::symlink_metadata(p).unwrap().permissions().mode() & 0o7777;
-    assert!(home.is_dir(), "the homedir is created before the walk");
+    assert_eq!(mode(&home), 0o700);
     assert_eq!(mode(&temp), 0o700);
     assert_eq!(mode(&sub), 0o700);
     assert_eq!(mode(&file), 0o600);
     assert_eq!(mode(&top_file), 0o600);
     assert_eq!(mode(&outside), 0o644, "symlink target must not be touched");
+}
+
+/// After `clean` the homedir is gone; the fixup must not bring it (and the
+/// build directory above it) back. Portage's walk on a missing path is a no-op.
+#[test]
+fn post_phase_perms_do_not_create_a_missing_homedir() {
+    let tmp = TempDir::new("portuale-test-post-phase-no-home");
+    let temp = tmp.join("temp");
+    let home = tmp.join("pf-1").join("homedir");
+    // SAFETY: `geteuid`/`getegid` cannot fail.
+    let ids = PhaseIds {
+        uid: unsafe { libc::geteuid() },
+        gid: unsafe { libc::getegid() },
+        groups: Vec::new(),
+    };
+    apply_userpriv_post_perms(&temp, &home, &ids);
+    assert!(!home.exists());
+    assert!(!tmp.join("pf-1").exists());
 }
 
 #[test]
