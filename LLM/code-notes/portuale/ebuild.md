@@ -95,3 +95,8 @@ The `ebuild <file> <command>` CLI: option/command recognition plus real executio
   file prints one `!!!` line per file and returns rc 1 before any phase
   output. `--skip-manifest` skips it. A failed environment computation skips
   the check and lets the command report its own error.
+- #948 S1: with `digest` in the resolved `FEATURES`, the same site rewrites
+  the package Manifest from disk first (`ebuild_digest::digest_package`,
+  no `--force`), before the check above. A rewrite failure is not an abort:
+  the check then reports. Thin repos rewrite only `DIST` (the digest
+  writer's own rule); `--skip-manifest` skips the step with the check.

@@ -1398,8 +1398,19 @@ fn run_qmerge_of_a_package_with_a_failing_tree_check_still_merges() {
 
     // The tree check fails for this package (unlisted `metadata.xml`):
     // prove the premise, then build the image around it.
+    let default_options = MergeOptions::default();
     assert!(
-        crate::manifest_check::check_source_build(&ebuild).is_err(),
+        crate::manifest_check::check_source_build(crate::ebuild_digest::DigestArgs {
+            ebuild_path: &ebuild,
+            portage_tmpdir: &portage_tmpdir,
+            distdir: &default_options.distdir,
+            root: &root,
+            config_root: &default_options.config_root,
+            features: "",
+            shell: crate::ebuild_phases::ShellBackend::default(),
+            debug: false,
+        })
+        .is_err(),
         "the fixture tree must fail the check"
     );
     let install_status = ebuild_phases::run_commands(ebuild_phases::RunCommandsArgs {

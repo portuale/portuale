@@ -317,6 +317,32 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
         build_env: &direct_build_env,
         features: &merge_options.features,
     };
+    // With `digest` in the resolved `FEATURES`, rewrite the package
+    // Manifest from the files on disk before verifying it, without
+    // `--force` (an existing `DIST` entry stands). A rewrite failure is
+    // not an abort: the check below then reports what is wrong. Thin
+    // repositories rewrite only `DIST`; `--skip-manifest` skips this
+    // step with the check.
+    if !cli.skip_manifest
+        && crate::manifest_check::features_has_digest(&merge_options.features)
+        && commands
+            .iter()
+            .any(|cmd| crate::manifest_check::route_needs_tree_check(&ebuild_cli::route(cmd)))
+    {
+        let _ = ebuild_digest::digest_package(
+            ebuild_digest::DigestArgs {
+                ebuild_path,
+                portage_tmpdir: &portage_tmpdir,
+                distdir: &distdir,
+                root: &root,
+                config_root: &merge_options.config_root,
+                features: &merge_options.features,
+                shell,
+                debug,
+            },
+            false,
+        );
+    }
     // GLEP 74 tree verification, once per invocation before any command
     // runs, for the routes that read the package directory. A missing
     // Manifest or a failing file stops with rc 1 before any phase output.

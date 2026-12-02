@@ -54,3 +54,22 @@ GLEP 74 tree verification before a phase (#947 S1, standalone path).
 - Twelve tests on scratch thick repos, each grounded in the S0 predicate
   (`LLM/evidence/02.947/README.md`) plus the owner decision; the unlisted
   `metadata.xml` case records the Portage difference inline.
+
+## fn features_has_digest / fn check_source_build (digest refresh)
+- #948 S1: the pre-phase step at #947's two seams. `features_has_digest`
+  is the plain `digest`-token check on a resolved `FEATURES` string.
+  `check_source_build` now takes `ebuild_digest::DigestArgs` (one struct
+  for both seams) and, when the token is present, runs
+  `digest_package(args, false)` before the tree check; the rewrite's
+  return is ignored (a failure leaves the old Manifest and the check
+  reports). The three funnels build those args from what they have:
+  `build_one_source_entry` and `run_buildpkgonly` read the folded
+  `FEATURES` out of the entry `build_env` (falling back to the run-wide
+  value, or nothing for `--buildpkgonly`, which carries no feature
+  string), `merge_one_source_entry` uses its per-entry resolved list.
+  No third call site: the refresh lives in this helper plus `ebuild.rs`.
+- Seven tests in this module's test suite: stale-EBUILD refresh and
+  new-AUX pickup end-to-end through the `ebuild` binary (red before the
+  step), same-size-DIST keep, feature-off byte-identity, once-per-command-list,
+  `--skip-manifest` skip, and the scheduler entry (`check_source_build`
+  with and without the token).

@@ -197,15 +197,28 @@ pub(crate) fn check_tree_digests(
     }
 }
 
+/// Whether `FEATURES` carries the `digest` token: the pre-phase step
+/// rewrites the package Manifest from the files on disk before the
+/// tree check runs.
+pub(crate) fn features_has_digest(features: &str) -> bool {
+    features.split_whitespace().any(|t| t == "digest")
+}
+
 /// The merge-path guard shared by the scheduler's source-build funnels
 /// (`build_one_source_entry` for `-jN` and captured serial builds,
-/// `merge_one_source_entry` for the foreground serial loop): after the
-/// pre-build `clean`, before the `install` chain, the package directory
-/// must verify against its Manifest. Binary merges never reach here (no
-/// repository package directory is used); `--buildpkgonly` source builds
-/// and the up-front `pkg_pretend` pass do not pass either funnel.
-pub(crate) fn check_source_build(ebuild_path: &Path) -> Result<(), String> {
-    let Some(pkg_dir) = ebuild_path.parent() else {
+/// `merge_one_source_entry` for the foreground serial loop): with `digest`
+/// in the entry's resolved `FEATURES` the package Manifest is rewritten
+/// from disk first, without `--force`, before the same tree check the
+/// `ebuild` applet runs. A rewrite failure is not an abort: the check
+/// below then reports what is wrong. Thin repositories rewrite only
+/// `DIST`; binary merges never reach here (no repository package
+/// directory is used); `--buildpkgonly` source builds pass through this
+/// same helper, and the up-front `pkg_pretend` pass does not.
+pub(crate) fn check_source_build(args: crate::ebuild_digest::DigestArgs<'_>) -> Result<(), String> {
+    if features_has_digest(args.features) {
+        let _ = crate::ebuild_digest::digest_package(args, false);
+    }
+    let Some(pkg_dir) = args.ebuild_path.parent() else {
         return Ok(());
     };
     check_tree_digests(pkg_dir, &pkg_dir.join("Manifest")).map_err(|errors| {
@@ -389,6 +402,7 @@ fn is_ignored(pkg_rel: &str, name: &str, ignores: &[String]) -> bool {
 mod tests {
     use super::*;
     use portage_fetch::manifest_write::hash_file;
+    use std::process::{Command, Output};
 
     const HASHES: [&str; 2] = ["BLAKE2B", "SHA512"];
 
@@ -405,12 +419,21 @@ mod tests {
             std::fs::write(repo.join("metadata/layout.conf"), layout).unwrap();
             std::fs::write(repo.join("profiles/repo_name"), "checkscratch\n").unwrap();
             std::fs::write(repo.join("profiles/categories"), "dev-libs\n").unwrap();
+            std::fs::create_dir_all(repo.join("metadata/md5-cache/dev-libs")).unwrap();
+            std::fs::write(
+                repo.join("metadata/md5-cache/dev-libs/checkpkg-1.0"),
+                "EAPI=8\nDESCRIPTION=\"check\"\nSLOT=\"0\"\nSRC_URI=\nRESTRICT=\n",
+            )
+            .unwrap();
             std::fs::create_dir_all(repo.join("dev-libs/checkpkg/files")).unwrap();
             std::fs::write(
                 repo.join("dev-libs/checkpkg/checkpkg-1.0.ebuild"),
                 "EAPI=8\nDESCRIPTION=\"check\"\nSLOT=\"0\"\n",
             )
             .unwrap();
+            std::fs::create_dir_all(dir.path().join("tmp")).unwrap();
+            std::fs::create_dir_all(dir.path().join("distdir")).unwrap();
+            std::fs::create_dir_all(dir.path().join("root")).unwrap();
             Self { dir }
         }
 
@@ -420,6 +443,14 @@ mod tests {
 
         fn thin() -> Self {
             Self::new("thin-manifests = true\n")
+        }
+
+        fn path(&self, rel: &str) -> PathBuf {
+            self.dir.path().join(rel)
+        }
+
+        fn ebuild(&self) -> PathBuf {
+            self.path("repo/dev-libs/checkpkg/checkpkg-1.0.ebuild")
         }
 
         fn pkg(&self) -> PathBuf {
@@ -432,6 +463,70 @@ mod tests {
 
         fn check(&self) -> Result<(), Vec<TreeDigestError>> {
             check_tree_digests(&self.pkg(), &self.manifest())
+        }
+
+        /// The md5-cache entry and the ebuild with `SRC_URI` set, for the
+        /// tests whose package names a distfile. Both are rewritten: the
+        /// child binary regenerates metadata from the ebuild when the
+        /// hand-written entry fails validation, so the two must agree.
+        fn set_src_uri(&self, src_uri: &str) {
+            std::fs::write(
+                self.path("repo/metadata/md5-cache/dev-libs/checkpkg-1.0"),
+                format!(
+                    "EAPI=8\nDESCRIPTION=\"check\"\nSLOT=\"0\"\nSRC_URI={src_uri}\nRESTRICT=\n"
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                self.ebuild(),
+                format!("EAPI=8\nDESCRIPTION=\"check\"\nSLOT=\"0\"\nSRC_URI=\"{src_uri}\"\n"),
+            )
+            .unwrap();
+        }
+
+        /// Runs [`crate::ebuild_digest::digest_package`] in-process, the
+        /// same routine the pre-phase step calls.
+        fn digest(&self, features: &str) -> Result<i32, String> {
+            // A fresh borrow per field: the struct carries them all, and
+            // the call below moves it.
+            let ebuild = self.ebuild();
+            let tmp = self.path("tmp");
+            let distdir = self.path("distdir");
+            let root = self.path("root");
+            crate::ebuild_digest::digest_package(
+                crate::ebuild_digest::DigestArgs {
+                    ebuild_path: &ebuild,
+                    portage_tmpdir: &tmp,
+                    distdir: &distdir,
+                    root: &root,
+                    config_root: &root,
+                    features,
+                    shell: crate::ebuild_phases::ShellBackend::Bash,
+                    debug: false,
+                },
+                false,
+            )
+        }
+
+        /// Runs `portuale ebuild <ebuild> <commands>` with a scratch
+        /// `PORTAGE_TMPDIR`/`DISTDIR`, `FEATURES` exactly as given.
+        fn run(&self, commands: &[&str], features: Option<&str>) -> Output {
+            let mut command = Command::new(crate::self_exe::built_portuale_bin());
+            command
+                .arg("ebuild")
+                .arg(self.ebuild())
+                .args(commands)
+                .env("PORTAGE_TMPDIR", self.path("tmp"))
+                .env("DISTDIR", self.path("distdir"));
+            match features {
+                Some(value) => {
+                    command.env("FEATURES", value);
+                }
+                None => {
+                    command.env_remove("FEATURES");
+                }
+            }
+            command.output().unwrap()
         }
 
         fn manifest_path_of(&self, rel: &str) -> PathBuf {
@@ -612,5 +707,174 @@ mod tests {
         ] {
             assert!(route_needs_tree_check(&route), "{route:?}");
         }
+    }
+
+    fn stdout(out: &Output) -> String {
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    fn stderr(out: &Output) -> String {
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    }
+
+    /// With `digest` in `FEATURES`, a stale ebuild entry is rewritten
+    /// from disk before the phase, so `setup` runs where it aborted
+    /// without the feature.
+    #[test]
+    fn features_digest_refreshes_a_stale_entry_before_compile() {
+        let s = Scratch::thick();
+        assert_eq!(s.digest(""), Ok(0));
+        assert!(s.check().is_ok());
+        std::fs::write(
+            s.ebuild(),
+            "EAPI=8\nDESCRIPTION=\"check\"\nSLOT=\"0\"\n# stale\n",
+        )
+        .unwrap();
+        assert!(s.check().is_err(), "the stale entry must fail first");
+        let out = s.run(&["setup"], Some("digest"));
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert!(s.check().is_ok(), "{}", stderr(&out));
+        let text = std::fs::read_to_string(s.manifest()).unwrap();
+        let ebuild_line = text
+            .lines()
+            .find(|line| line.starts_with("EBUILD checkpkg-1.0.ebuild"))
+            .expect("the refresh writes the ebuild entry");
+        let size: u64 = std::fs::metadata(s.ebuild()).unwrap().len();
+        assert!(
+            ebuild_line.starts_with(&format!("EBUILD checkpkg-1.0.ebuild {size} ")),
+            "{ebuild_line}"
+        );
+    }
+
+    /// With `digest` in `FEATURES`, a new `files/` entry is picked up
+    /// before the phase instead of failing as unlisted.
+    #[test]
+    fn features_digest_adds_a_new_aux_entry() {
+        let s = Scratch::thick();
+        assert_eq!(s.digest(""), Ok(0));
+        std::fs::write(s.pkg().join("files/new.patch"), "diff\n").unwrap();
+        assert!(s.check().is_err(), "the new file must fail first");
+        let out = s.run(&["setup"], Some("digest"));
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert!(s.check().is_ok(), "{}", stderr(&out));
+        let text = std::fs::read_to_string(s.manifest()).unwrap();
+        assert!(
+            text.lines().any(|line| line.starts_with("AUX new.patch ")),
+            "{text}"
+        );
+    }
+
+    /// The refresh keeps an existing `DIST` entry whose file changed
+    /// without changing size, so the Manifest is byte-identical and
+    /// the phase still runs.
+    #[test]
+    fn features_digest_keeps_a_same_size_dist_entry() {
+        let s = Scratch::thick();
+        s.set_src_uri("check-1.0.tar.gz");
+        std::fs::write(s.path("distdir/check-1.0.tar.gz"), "0123456789abcdef").unwrap();
+        assert_eq!(s.digest(""), Ok(0));
+        let before = std::fs::read(s.manifest()).unwrap();
+        std::fs::write(s.path("distdir/check-1.0.tar.gz"), "fedcba9876543210").unwrap();
+        let out = s.run(&["setup"], Some("digest"));
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(std::fs::read(s.manifest()).unwrap(), before);
+    }
+
+    /// Without the feature nothing rewrites the Manifest: the bytes are
+    /// identical before and after the aborted phase.
+    #[test]
+    fn without_the_feature_the_manifest_is_byte_identical() {
+        let s = Scratch::thick();
+        assert_eq!(s.digest(""), Ok(0));
+        std::fs::write(
+            s.ebuild(),
+            "EAPI=8\nDESCRIPTION=\"check\"\nSLOT=\"0\"\n# stale\n",
+        )
+        .unwrap();
+        let before = std::fs::read(s.manifest()).unwrap();
+        let out = s.run(&["setup"], None);
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert!(stderr(&out).contains("differs"), "{}", stderr(&out));
+        assert_eq!(std::fs::read(s.manifest()).unwrap(), before);
+    }
+
+    /// The refresh runs once per invocation, before the first command,
+    /// however many commands follow.
+    #[test]
+    fn features_digest_runs_once_for_a_command_list() {
+        let s = Scratch::thick();
+        assert_eq!(s.digest(""), Ok(0));
+        let out = s.run(&["setup", "compile"], Some("digest"));
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(
+            stdout(&out)
+                .lines()
+                .filter(|line| line.starts_with(">>> Creating Manifest"))
+                .count(),
+            1,
+            "{}",
+            stdout(&out)
+        );
+    }
+
+    /// `--skip-manifest` skips the refresh with the check: the Manifest
+    /// keeps its stale bytes and the phase still runs.
+    #[test]
+    fn skip_manifest_skips_features_digest() {
+        let s = Scratch::thick();
+        assert_eq!(s.digest(""), Ok(0));
+        std::fs::write(
+            s.ebuild(),
+            "EAPI=8\nDESCRIPTION=\"check\"\nSLOT=\"0\"\n# stale\n",
+        )
+        .unwrap();
+        let before = std::fs::read(s.manifest()).unwrap();
+        let mut command = Command::new(crate::self_exe::built_portuale_bin());
+        let out = command
+            .arg("ebuild")
+            .arg(s.ebuild())
+            .arg("--skip-manifest")
+            .arg("setup")
+            .env("PORTAGE_TMPDIR", s.path("tmp"))
+            .env("DISTDIR", s.path("distdir"))
+            .env("FEATURES", "digest")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(std::fs::read(s.manifest()).unwrap(), before);
+    }
+
+    /// The scheduler's source-build entry refreshes the same way: with
+    /// `digest` in the entry's resolved `FEATURES` a stale tree passes
+    /// after the guard, while without it the guard still aborts.
+    #[test]
+    fn features_digest_runs_on_a_source_merge() {
+        let stale = Scratch::thick();
+        assert_eq!(stale.digest(""), Ok(0));
+        std::fs::write(
+            stale.ebuild(),
+            "EAPI=8\nDESCRIPTION=\"check\"\nSLOT=\"0\"\n# stale\n",
+        )
+        .unwrap();
+        assert!(stale.check().is_err(), "the stale entry must fail first");
+        let ebuild = stale.ebuild();
+        let tmp = stale.path("tmp");
+        let distdir = stale.path("distdir");
+        let root = stale.path("root");
+        let guard = |features: &str| {
+            check_source_build(crate::ebuild_digest::DigestArgs {
+                ebuild_path: &ebuild,
+                portage_tmpdir: &tmp,
+                distdir: &distdir,
+                root: &root,
+                config_root: &root,
+                features,
+                shell: crate::ebuild_phases::ShellBackend::Bash,
+                debug: false,
+            })
+        };
+        assert!(guard("").is_err(), "without the feature the guard aborts");
+        assert!(guard("digest").is_ok());
+        assert!(stale.check().is_ok());
     }
 }

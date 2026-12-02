@@ -95,8 +95,26 @@ pub(crate) fn build_one_source_entry(args: BuildOneSourceEntryArgs<'_>) -> Resul
     }
     // GLEP 74 tree verification for source builds: a package directory
     // that fails its Manifest stops with rc 1 before any build phase
-    // runs. Binary merges never pass this funnel (no package directory).
-    if let Err(tree) = crate::manifest_check::check_source_build(&path) {
+    // runs. With `digest` in the entry's resolved `FEATURES` the
+    // Manifest is rewritten from disk first (the same refresh the
+    // `ebuild` applet runs). Binary merges never pass this funnel (no
+    // package directory).
+    let digest_features = build_env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "FEATURES")
+        .map(|(_, v)| v.as_str())
+        .unwrap_or(&options.features);
+    if let Err(tree) = crate::manifest_check::check_source_build(crate::ebuild_digest::DigestArgs {
+        ebuild_path: &path,
+        portage_tmpdir,
+        distdir: &options.distdir,
+        root,
+        config_root: &options.config_root,
+        features: digest_features,
+        shell,
+        debug: options.debug,
+    }) {
         return Err(format!("{cp}-{version}: {tree}"));
     }
     let status = ebuild_phases::run_commands_logged(ebuild_phases::RunCommandsLoggedArgs {
