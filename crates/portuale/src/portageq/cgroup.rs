@@ -41,7 +41,8 @@ impl Resources {
 
 /// This invocation's counters. `None` when unavailable (unprivileged,
 /// feature off, cgroup gone): the snapshot simply omits the object.
-/// Unwired until the snapshot-wiring slice; the `allow` goes away with it.
+/// Unwired until the writer publishes per-task rows: the snapshot has none
+/// yet, so no task can carry the object; the `allow` goes away with them.
 #[allow(dead_code)]
 pub(crate) fn read_resources(pid: u32) -> Option<Resources> {
     read_dir(&Path::new(CGROUP_ROOT).join(format!("emerge-{pid}")))

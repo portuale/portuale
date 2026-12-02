@@ -314,6 +314,67 @@ pub(super) fn read_snapshots(eprefix: &str) -> Vec<Json> {
     by_pid.into_values().collect()
 }
 
+/// The cgroup counters Portage renders, in its order, with its labels.
+// Portage: lib/_emerge/_observability.py, _RESOURCE_FIELDS
+const RESOURCE_FIELDS: [(&str, &str); 8] = [
+    ("cpu_usec", "CPU"),
+    ("mem_current", "Mem"),
+    ("mem_peak", "MaxMem"),
+    ("mem_swap_current", "Swap"),
+    ("mem_swap_peak", "MaxSwap"),
+    ("mem_zswap_current", "ZSwap"),
+    ("io_read_bytes", "I/O R"),
+    ("io_write_bytes", "I/O W"),
+];
+
+/// Portage's `bytes_to_human`: binary units, two decimals.
+// Portage: lib/portage/util/human_readable.py, bytes_to_human
+fn human_bytes(bytes: f64) -> String {
+    const UNITS: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+    let mut size = bytes;
+    let mut unit = 0;
+    while size >= 1024.0 && unit + 1 < UNITS.len() {
+        size /= 1024.0;
+        unit += 1;
+    }
+    format!("{size:.2} {}", UNITS[unit])
+}
+
+/// Mean CPUs kept busy over the build, appended when that duration is
+/// known and positive; the quotient means nothing otherwise.
+// Portage: lib/_emerge/_observability.py, _format_cpu / average_parallelism
+fn cpu_seconds(usec: f64, build_elapsed: Option<f64>) -> String {
+    let seconds = usec / 1e6;
+    match build_elapsed {
+        Some(elapsed) if elapsed > 0.0 => format!("{seconds:.2}s ({:.2}x)", seconds / elapsed),
+        _ => format!("{seconds:.2}s"),
+    }
+}
+
+/// Portage's `format_resources`: `Label: value` pairs joined with `", "`,
+/// empty when the object is missing, empty, or holds no known counter.
+/// Zero-valued counters render: no I/O is a fact about the build.
+// Portage: lib/_emerge/_observability.py, format_resources
+fn format_resources(task: &Json) -> String {
+    let Some(Json::Obj(counters)) = task.get("resources") else {
+        return String::new();
+    };
+    let build_elapsed = task.get("build_elapsed").and_then(Json::as_f64);
+    let mut parts = Vec::new();
+    for (key, label) in RESOURCE_FIELDS {
+        let Some(value) = counters.get(key).and_then(Json::as_f64) else {
+            continue;
+        };
+        let rendered = if key == "cpu_usec" {
+            cpu_seconds(value, build_elapsed)
+        } else {
+            human_bytes(value)
+        };
+        parts.push(format!("{label}: {rendered}"));
+    }
+    parts.join(", ")
+}
+
 fn count(jobs: Option<&Json>, key: &str) -> String {
     jobs.and_then(|j| j.get(key))
         .and_then(Json::as_f64)
@@ -352,7 +413,12 @@ pub(super) fn format_snapshots(snapshots: &[Json]) -> String {
                 .or_else(|| nonempty("kind"))
                 .unwrap_or("-");
             let cpv = t.get("cpv").and_then(Json::as_str).unwrap_or("?");
-            lines.push(format!("  {cpv:<45} {phase:<10} {elapsed:>7}"));
+            let mut line = format!("  {cpv:<45} {phase:<10} {elapsed:>7}");
+            let resources = format_resources(t);
+            if !resources.is_empty() {
+                line.push_str(&format!("  [{resources}]"));
+            }
+            lines.push(line);
         }
     }
     lines.join("\n") + "\n"

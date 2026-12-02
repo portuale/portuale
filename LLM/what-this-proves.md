@@ -853,3 +853,15 @@ ERROR: Invalid atom: '!!!'
 ```
 
 The expected bytes are the S0 capture of host Portage 3.0.83 (`LLM/evidence/02.923/before.txt`, 9 legs; `decision.txt` for the miss-vs-invalid distinction). Tests: `crates/portuale/src/portageq/pquery.rs`, built on scratch roots, not the shared fixtures.
+
+### `portageq jobs` renders cgroup resource counters (backlog #925, S2)
+
+Every `portageq jobs` task line now carries the producer's optional `resources` object as Portage's `  [pairs]` suffix, in `_RESOURCE_FIELDS` order and with its labels: `CPU: 12.34s (2.10x)` (seconds plus the mean parallelism from the task's own `build_elapsed`, present only when that duration is known and positive), then `Mem`, `MaxMem`, `Swap`, `MaxSwap`, `ZSwap`, `I/O R`, `I/O W` through `bytes_to_human` (binary units, two decimals, space before the unit). A counter the kernel reported renders even at zero; an absent, empty, non-object or unreadable object adds nothing, and neither `jobs` nor `emerge --status` can fail or warn on it. The bytes are host Portage 3.0.83's own `format_resources` output for the same snapshot: a snapshot written by real Portage's writer is read back byte-identically by portuale's binary (`LLM/evidence/02.925/S2-format-oracle.md`). Try, with a Portage-shaped snapshot whose pid is alive:
+
+```
+$ EPREFIX=/tmp/e portuale portageq jobs
+emerge[2455157]: 1 running, 3/5 done, 0 failed
+  dev-libs/foo-1.0                              compile        12s  [CPU: 12.34s (2.10x), MaxMem: 1.20 GiB]
+```
+
+The S0 field/unit table is the spec; the 3.0.83 formatter is the oracle (S0's illustrative `(2.10x parallel)`/`1.2G` were approximations, corrected in that record). `mrg`'s own writer still publishes `tasks: []` (#951), so it has no task row to attach the object to yet; a live unprivileged run with `FEATURES="observability cgroup"` therefore changes nothing and fails nothing. Tests: `jobs_formats_resources_suffix`, `jobs_omits_resources_when_absent`.
