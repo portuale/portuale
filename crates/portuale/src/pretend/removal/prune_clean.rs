@@ -10,11 +10,6 @@ pub(crate) struct RunPrunePretendArgs<'a> {
     pub(crate) config: &'a portage_profile::Config,
     /// The `repos.conf` repos, for the post-removal GLEP 42 count notice.
     pub(crate) repos: &'a [portage_repo::RepoConfig],
-    /// `--dynamic-deps` (default y): installed `*DEPEND` reads through the
-    /// live ebuild overlay (Portage `FakeVartree._apply_dynamic_deps`).
-    pub(crate) dynamic_deps: bool,
-    /// `--ignore-built-slot-operator-deps`: the live string stands alone.
-    pub(crate) ignore_built_slot_operator_deps: bool,
     pub(crate) verbose: bool,
     pub(crate) lib_check: bool,
     pub(crate) pretend: bool,
@@ -41,8 +36,6 @@ pub(crate) fn run_prune_pretend(args: RunPrunePretendArgs<'_>) -> ExitCode {
         config_root,
         config,
         repos,
-        dynamic_deps,
-        ignore_built_slot_operator_deps,
         verbose,
         lib_check,
         pretend,
@@ -59,15 +52,7 @@ pub(crate) fn run_prune_pretend(args: RunPrunePretendArgs<'_>) -> ExitCode {
         Err(code) => return code,
     };
 
-    let result = portage_repo::prune_cleanlist(portage_repo::PruneCleanlistArgs {
-        root,
-        repos,
-        dynamic_deps,
-        ignore_built_slot_operator_deps,
-        args: &args,
-        lib_protected_providers: &[],
-        package_provided: &config.package_provided,
-    });
+    let result = portage_repo::prune_cleanlist(root, &args, &[], &config.package_provided);
     // The `unresolved_deps()` safety halt applies here too (with the
     // prune-only trailer).
     // Portage: _emerge/actions.py, _calc_depclean
@@ -88,15 +73,7 @@ pub(crate) fn run_prune_pretend(args: RunPrunePretendArgs<'_>) -> ExitCode {
     };
     let (result, recomputed) =
         apply_depclean_lib_check(root, result, lib_check_phase, color, |providers| {
-            portage_repo::prune_cleanlist(portage_repo::PruneCleanlistArgs {
-                root,
-                repos,
-                dynamic_deps,
-                ignore_built_slot_operator_deps,
-                args: &args,
-                lib_protected_providers: providers,
-                package_provided: &config.package_provided,
-            })
+            portage_repo::prune_cleanlist(root, &args, providers, &config.package_provided)
         });
     if recomputed {
         if resolution_notice_shown(quiet || debug, false) {

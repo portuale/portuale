@@ -498,13 +498,7 @@ fn topological_removal_order_unmerges_a_depend_chain_dependers_first() {
             ("cc", &[]),
         ],
     );
-    let (ordered, out) = topological_removal_order(
-        &root,
-        &[],
-        false,
-        false,
-        order_list_165(&["cc", "aa", "bb"]),
-    );
+    let (ordered, out) = topological_removal_order(&root, order_list_165(&["cc", "aa", "bb"]));
     assert!(ordered);
     assert_eq!(order_names_165(&out), vec!["aa", "bb", "cc"]);
     let _ = std::fs::remove_dir_all(&root);
@@ -516,8 +510,7 @@ fn topological_removal_order_unmerges_a_depend_chain_dependers_first() {
 fn topological_removal_order_ignores_a_self_dependency() {
     let root = dir_165("order-self");
     order_vdb_165(&root, &[("aa", &[("RDEPEND", "dev-libs/aa")]), ("bb", &[])]);
-    let (ordered, out) =
-        topological_removal_order(&root, &[], false, false, order_list_165(&["aa", "bb"]));
+    let (ordered, out) = topological_removal_order(&root, order_list_165(&["aa", "bb"]));
     assert!(!ordered);
     assert_eq!(order_names_165(&out), vec!["aa", "bb"]);
     let _ = std::fs::remove_dir_all(&root);
@@ -536,9 +529,6 @@ fn topological_removal_order_follows_a_cross_category_edge() {
     std::fs::write(e.join("SLOT"), "0\n").unwrap();
     let (ordered, out) = topological_removal_order(
         &root,
-        &[],
-        false,
-        false,
         vec![
             ipkg_165("sys-libs", "bb", "1.0", "0"),
             ipkg_165("dev-libs", "aa", "1.0", "0"),
@@ -567,8 +557,7 @@ fn topological_removal_order_breaks_cycles_by_dependency_key_priority() {
             ("zz", &[("RDEPEND", "dev-libs/aa")]),
         ],
     );
-    let (ordered, out) =
-        topological_removal_order(&root, &[], false, false, order_list_165(&["zz", "aa"]));
+    let (ordered, out) = topological_removal_order(&root, order_list_165(&["zz", "aa"]));
     assert!(ordered);
     assert_eq!(order_names_165(&out), vec!["aa", "zz"]);
 
@@ -582,8 +571,7 @@ fn topological_removal_order_breaks_cycles_by_dependency_key_priority() {
             ("zz", &[("DEPEND", "dev-libs/aa")]),
         ],
     );
-    let (_, out2) =
-        topological_removal_order(&root2, &[], false, false, order_list_165(&["zz", "aa"]));
+    let (_, out2) = topological_removal_order(&root2, order_list_165(&["zz", "aa"]));
     assert_eq!(order_names_165(&out2), vec!["aa", "zz"]);
 
     // `aa` PDEPENDs `zz` (-3), `zz` DEPENDs `aa` (-4): `aa` pops at
@@ -596,8 +584,7 @@ fn topological_removal_order_breaks_cycles_by_dependency_key_priority() {
             ("zz", &[("DEPEND", "dev-libs/aa")]),
         ],
     );
-    let (_, out3) =
-        topological_removal_order(&root3, &[], false, false, order_list_165(&["zz", "aa"]));
+    let (_, out3) = topological_removal_order(&root3, order_list_165(&["zz", "aa"]));
     assert_eq!(order_names_165(&out3), vec!["aa", "zz"]);
 
     // Mutual PDEPEND (-3, -3): both pop at -3, cpv-max first.
@@ -609,8 +596,7 @@ fn topological_removal_order_breaks_cycles_by_dependency_key_priority() {
             ("zz", &[("PDEPEND", "dev-libs/aa")]),
         ],
     );
-    let (_, out4) =
-        topological_removal_order(&root4, &[], false, false, order_list_165(&["aa", "zz"]));
+    let (_, out4) = topological_removal_order(&root4, order_list_165(&["aa", "zz"]));
     assert_eq!(order_names_165(&out4), vec!["zz", "aa"]);
 
     let _ = std::fs::remove_dir_all(&root);
@@ -632,8 +618,7 @@ fn topological_removal_order_keeps_a_sub_slot_less_slot_operator_at_rdepend_prio
             ("zz", &[("RDEPEND", "dev-libs/aa")]),
         ],
     );
-    let (_, out) =
-        topological_removal_order(&root, &[], false, false, order_list_165(&["aa", "zz"]));
+    let (_, out) = topological_removal_order(&root, order_list_165(&["aa", "zz"]));
     assert_eq!(order_names_165(&out), vec!["zz", "aa"]);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -650,8 +635,7 @@ fn topological_removal_order_scans_ignore_levels_before_popping() {
             ("zz", &[("RDEPEND", "dev-libs/aa")]),
         ],
     );
-    let (_, out) =
-        topological_removal_order(&root, &[], false, false, order_list_165(&["zz", "aa"]));
+    let (_, out) = topological_removal_order(&root, order_list_165(&["zz", "aa"]));
     assert_eq!(order_names_165(&out), vec!["aa", "zz"]);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -668,13 +652,7 @@ fn topological_removal_order_pops_a_three_cycle_cpv_max_first() {
             ("cc", &[("DEPEND", "dev-libs/aa")]),
         ],
     );
-    let (ordered, out) = topological_removal_order(
-        &root,
-        &[],
-        false,
-        false,
-        order_list_165(&["aa", "bb", "cc"]),
-    );
+    let (ordered, out) = topological_removal_order(&root, order_list_165(&["aa", "bb", "cc"]));
     assert!(ordered);
     assert_eq!(order_names_165(&out), vec!["cc", "aa", "bb"]);
     let _ = std::fs::remove_dir_all(&root);
@@ -690,15 +668,7 @@ fn prune_cleanlist_prunes_the_older_of_two_versions() {
     install_165(&root, "dev-libs", "aa-1.0", "0", &[]);
     install_165(&root, "dev-libs", "aa-2.0", "0", &[]);
     install_165(&root, "dev-libs", "bb-1.0", "0", &[]);
-    let result = prune_cleanlist(PruneCleanlistArgs {
-        root: &root,
-        repos: &[],
-        dynamic_deps: false,
-        ignore_built_slot_operator_deps: false,
-        args: &[],
-        lib_protected_providers: &[],
-        package_provided: &[],
-    });
+    let result = prune_cleanlist(&root, &[], &[], &[]);
     assert_eq!(
         result.cleanlist.iter().map(|p| p.cpv()).collect::<Vec<_>>(),
         vec!["dev-libs/aa-1.0"]
@@ -718,15 +688,7 @@ fn prune_cleanlist_protects_the_highest_regardless_of_install_order() {
     let root = dir_165("prune-reverse-order");
     install_165(&root, "dev-libs", "aa-10.0", "0", &[]);
     install_165(&root, "dev-libs", "aa-9.0", "0", &[]);
-    let result = prune_cleanlist(PruneCleanlistArgs {
-        root: &root,
-        repos: &[],
-        dynamic_deps: false,
-        ignore_built_slot_operator_deps: false,
-        args: &[],
-        lib_protected_providers: &[],
-        package_provided: &[],
-    });
+    let result = prune_cleanlist(&root, &[], &[], &[]);
     assert_eq!(
         result.cleanlist.iter().map(|p| p.cpv()).collect::<Vec<_>>(),
         vec!["dev-libs/aa-9.0"]
@@ -741,15 +703,7 @@ fn prune_cleanlist_honours_versioned_atoms_in_args() {
     let root = dir_165("prune-args");
     install_165(&root, "dev-libs", "aa-1.0", "0", &[]);
     install_165(&root, "dev-libs", "aa-2.0", "0", &[]);
-    let matched = prune_cleanlist(PruneCleanlistArgs {
-        root: &root,
-        repos: &[],
-        dynamic_deps: false,
-        ignore_built_slot_operator_deps: false,
-        args: &["dev-libs/aa".to_string()],
-        lib_protected_providers: &[],
-        package_provided: &[],
-    });
+    let matched = prune_cleanlist(&root, &["dev-libs/aa".to_string()], &[], &[]);
     assert_eq!(
         matched
             .cleanlist
@@ -758,15 +712,7 @@ fn prune_cleanlist_honours_versioned_atoms_in_args() {
             .collect::<Vec<_>>(),
         vec!["dev-libs/aa-1.0"]
     );
-    let pinned = prune_cleanlist(PruneCleanlistArgs {
-        root: &root,
-        repos: &[],
-        dynamic_deps: false,
-        ignore_built_slot_operator_deps: false,
-        args: &["=dev-libs/aa-2.0".to_string()],
-        lib_protected_providers: &[],
-        package_provided: &[],
-    });
+    let pinned = prune_cleanlist(&root, &["=dev-libs/aa-2.0".to_string()], &[], &[]);
     assert!(pinned.cleanlist.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -792,15 +738,7 @@ fn prune_cleanlist_keeps_a_version_reached_through_the_walk() {
         "0",
         &[("RDEPEND", "dev-libs/aa")],
     );
-    let result = prune_cleanlist(PruneCleanlistArgs {
-        root: &root,
-        repos: &[],
-        dynamic_deps: false,
-        ignore_built_slot_operator_deps: false,
-        args: &[],
-        lib_protected_providers: &[],
-        package_provided: &[],
-    });
+    let result = prune_cleanlist(&root, &[], &[], &[]);
     assert!(result.cleanlist.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -827,15 +765,7 @@ fn prune_cleanlist_reports_the_keeper_of_a_kept_version() {
         "0",
         &[("RDEPEND", "dev-libs/aa")],
     );
-    let result = prune_cleanlist(PruneCleanlistArgs {
-        root: &root,
-        repos: &[],
-        dynamic_deps: false,
-        ignore_built_slot_operator_deps: false,
-        args: &[],
-        lib_protected_providers: &[],
-        package_provided: &[],
-    });
+    let result = prune_cleanlist(&root, &[], &[], &[]);
     assert!(result.cleanlist.is_empty());
     assert_eq!(result.kept_parents.len(), 2);
     for (i, ver) in ["dev-libs/aa-1.0", "dev-libs/aa-2.0"].iter().enumerate() {

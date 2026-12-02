@@ -577,18 +577,8 @@ fn depclean_kept(
         .iter()
         .map(|a| (a.clone(), "@selected".to_string()))
         .collect();
-    // Residue: still the vdb snapshot (`Raw`), not the live overlay
-    // (`Effective`) `depclean_cleanlist` walks since this slice threaded it.
-    // Portage's `FakeVartree._apply_dynamic_deps` applies to every
-    // `_calc_depclean`, including the one behind this keeps-check, so a
-    // no-revbump `RDEPEND` addition is visible here too. Threading
-    // `repos`/`dynamic_deps` through `RemovalOrphansArgs`/`PlanRemovals` (and
-    // the `portage-world` `kept_by_depclean` callers) is the follow-up.
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root,
-        repos: &[],
-        dynamic_deps: false,
-        ignore_built_slot_operator_deps: false,
         world_seeds: &world,
         system_atoms: &config.system_packages,
         profile_atoms: &config.profile_packages,
