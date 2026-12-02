@@ -18,3 +18,12 @@ The pure part of `ebuild`: parsing, `Route`, and the refusals made before any co
 
 ## fn validate_commands
 - `config` exclusivity: `bin/ebuild:216-220`. Reason: `config` configures an installed package, so combining it with build phases would run it before the install it needs.
+
+## fn prepend_default_opts
+- Applies `EBUILD_DEFAULT_OPTS` before `parse_cli` runs on the result (#949 S1; `ebuild::run` wires it, `--help` is checked after prepending so a variable-held `--help` fires, as Portage's second parse would). Env-unset path is byte-identical: an empty variable returns the argv unchanged.
+- The flag decision reads the raw argv only, so a variable-held `--ignore-default-opts` cannot self-suppress; variable-held `--version` is filtered (Portage checks it between its two parses, so it never fires from the variable). Single prepend + single parse, never recursive. Upstream ground: fetched `bin/ebuild` (gentoo/portage master): first `parse_known_args(sys.argv[1:])`, version check, then `parse_known_args(default_opts + sys.argv[1:])` with `shlex.split`.
+- No new dependency for the split: `Cargo.toml` is outside this slice's owned files, so the POSIX word-split is inline (`split_default_opts`) instead of the `shlex` crate.
+- Beyond-S0 call, pinned by `default_opts_help_inside_variable_fires`: a variable-held `--help`/`-h` fires (checked on the combined argv, as Portage's second parse would); the test mirrors `ebuild::wants_help`.
+
+## fn split_default_opts
+- POSIX shell words: blanks separate; single quotes literal; double quotes and backslash escape (`$`, `` ` ``, `"`, `\`, newline stay escaped, other backslashes literal); trailing backslash and unterminated quotes consume the rest (Portage would traceback there; the stray token then fails the normal D9 refusal order instead).
