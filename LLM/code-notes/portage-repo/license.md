@@ -38,3 +38,10 @@ LICENSE parsing and ACCEPT_LICENSE acceptance.
 
 ## fn missing_licenses
 - Sorted + deduped, the form `_display_autounmask`'s `license_msg` prints (`' '.join(sorted(missing_licenses))`). Shares every step with `license_accepted`.
+
+## fn license_accepted_with_use
+- `license_accepted`'s body after its `use_flags_if_conditional` step, with the caller's USE set: `license_accepted` passes the candidate's resolved/profile set, `installed_license_accepted` the vdb one. Kept private; six inputs ride an explicit allow rather than a one-use args struct.
+
+## fn installed_license_accepted
+- Backlog #931 arm (a): whether an installed entry's recorded `LICENSE` is accepted against `ACCEPT_LICENSE`/`package.license`. Its `?` conditionals are decided by the entry's recorded `USE` — the built set — because Portage `_getMissingLicenses` takes `metadata["USE"]` (`config.py:2506-2526`), and `Package._eval_visibility` keeps `LICENSE` as an installed mask reason. The `package.license` match string is the plain `cat/pkg-version`.
+- Public because `license` is re-exported `pub(crate)`; `lib.rs` names this one item explicitly for `portuale`.

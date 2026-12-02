@@ -83,8 +83,9 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
 - Hook call sites (`grep -n "Monitor::start_for_merge" crates/portuale/src`):
   `pretend/merge_run.rs:114` (inside `run_source_merge_plan`, :65) and `:282`
   (inside `run_binary_merge_plan`, :188). Both are callers of the merge engines,
-  never callees of `run_build_scheduler` (`emerge_build/scheduler.rs:798`):
-  `run_source_merge` calls the scheduler for `-jN` only, and
+  never callees of `run_build_scheduler` (`emerge_build/scheduler.rs:800`;
+  :798 in the plan predates #951's inserted lines): `run_source_merge` calls
+  the scheduler for `-jN` only, and
   `emerge_getbinpkg::run_merge_plan` owns its own path. No touched line is
   scheduler-reached, so the scheduler end-to-end test (the workspace suite)
   is the sufficient gate; the full L1 + glibc+bash gate belongs to a slice

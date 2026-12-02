@@ -132,18 +132,44 @@ pub fn best_installed_match(
     matched
         .into_iter()
         .filter_map(|m| by_str.get(m).map(|(version, _slot, _sub)| version.clone()))
-        .filter(|version| {
-            let Some(use_deps) = &use_deps else {
-                return true;
-            };
-            let vdb_iuse = read_vdb_flag_set(root, &atom.category, &atom.package, version, "IUSE");
-            let vdb_use = read_vdb_flag_set(root, &atom.category, &atom.package, version, "USE");
-            let mut valid = vdb_iuse;
-            valid.extend(implicit.get_or_init(implicit_iuse).iter().cloned());
-            valid.extend(vdb_use.iter().cloned());
-            portage_dep::use_deps_satisfied(use_deps, &valid, &vdb_use)
+        .filter(|version| match &use_deps {
+            None => true,
+            Some(use_deps) => installed_entry_satisfies_use(
+                root,
+                &atom.category,
+                &atom.package,
+                version,
+                use_deps,
+                implicit.get_or_init(implicit_iuse),
+            ),
         })
         .max_by(|a, b| vercmp_ordering(a, b))
+}
+
+/// Whether one installed entry's recorded `USE` satisfies `use_deps`: its
+/// `IUSE`, the profile's implicit IUSE and the entry's own `USE` are the
+/// valid flags, and the recorded `USE` is the enabled set (a flag the ebuild
+/// has since dropped still counts). `true` when there are no use-deps.
+/// Portage: dbapi._match_use for a built package (`_iuse_implicit_built`)
+// Six inputs ride an explicit allow instead of a one-use args struct.
+#[allow(clippy::too_many_arguments)]
+pub fn installed_entry_satisfies_use(
+    root: &Path,
+    category: &str,
+    package: &str,
+    version: &str,
+    use_deps: &[portage_dep::UseDep],
+    implicit_iuse: &HashSet<String>,
+) -> bool {
+    if use_deps.is_empty() {
+        return true;
+    }
+    let vdb_iuse = read_vdb_flag_set(root, category, package, version, "IUSE");
+    let vdb_use = read_vdb_flag_set(root, category, package, version, "USE");
+    let mut valid = vdb_iuse;
+    valid.extend(implicit_iuse.iter().cloned());
+    valid.extend(vdb_use.iter().cloned());
+    portage_dep::use_deps_satisfied(use_deps, &valid, &vdb_use)
 }
 
 /// Every installed `cat/pkg-version` matching `atom_str`, sorted by package

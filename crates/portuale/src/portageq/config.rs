@@ -124,15 +124,48 @@ pub(super) fn colormap(_args: &[String]) -> u8 {
     0
 }
 
-/// The installed-package database, as a directory path: always the files
-/// layout's `<eroot>/var/db/pkg`, so a script that walks it keeps working
-/// on a database-backed root.
+/// The installed-package database, as a directory path: `<eroot>/var/db/pkg`,
+/// re-rooted at the rw FUSE mount point that holds it, so a script that walks
+/// it writes through the rw layer on a FUSE backend. Never a database file.
 pub(super) fn vdb_path(_args: &[String]) -> u8 {
     let eroot = portage_repo::root_from_env();
-    use portage_vdb::InstalledDb;
-    let dir = portage_vdb::FilesDb::new(&eroot).vdb_dir();
-    println!("{}", dir.unwrap_or_default().display());
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    println!("{}", vdb_path_for(Path::new(&eroot), &mountinfo).display());
     0
+}
+
+/// [`vdb_path`]'s value from the mount table text (a seam for the tests).
+pub(super) fn vdb_path_for(eroot: &Path, mountinfo: &str) -> PathBuf {
+    use portage_vdb::InstalledDb;
+    let Some(dir) = portage_vdb::FilesDb::new(eroot).vdb_dir() else {
+        return PathBuf::new();
+    };
+    fuse_mount_rooted(&dir, mountinfo).unwrap_or(dir)
+}
+
+/// `dir` re-rooted at the deepest rw FUSE mount point that holds it, or
+/// `None` when no rw FUSE mount does. Mount points are canonical, so `dir` is
+/// canonicalized first: a spelling that reached the mount through a symlink
+/// comes back rooted at the mount point.
+fn fuse_mount_rooted(dir: &Path, mountinfo: &str) -> Option<PathBuf> {
+    let dir = dir.canonicalize().ok()?;
+    mountinfo
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split(' ').collect();
+            let point = PathBuf::from(fields.get(4)?.replace("\\040", " "));
+            let options = fields.get(5)?;
+            let dash = fields.iter().position(|f| *f == "-")?;
+            let fstype = *fields.get(dash + 1)?;
+            let rw_fuse = options.split(',').any(|o| o == "rw")
+                && (fstype == "fuse" || fstype.starts_with("fuse."));
+            (rw_fuse && dir.starts_with(&point)).then_some(point)
+        })
+        .max_by_key(|point| point.components().count())
+        .map(|point| {
+            let rest = dir.strip_prefix(&point).unwrap_or(Path::new(""));
+            point.join(rest)
+        })
 }
 
 /// `ConfigProtect` over the resolved lists, for the `<eroot>` argument.

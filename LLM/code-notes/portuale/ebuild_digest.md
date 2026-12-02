@@ -12,8 +12,11 @@
 ## fn files_to_fetch
 - `digestgen.py:99-127`: no entry and no file; entry and a file of another size; incomplete entry and no file.
 
-## struct ManifestSettings.sign_manifests
-- `metadata/layout.conf`'s `sign-manifests` (`portage-repo/src/manifest_settings.rs`), read from the package's own repo root, never cwd-dependent. Opt-in (default false): Portage defaults the key to true (`repository/config.py:1552`), but its `digest` path never signs (`digestgen.py:201`, `mf.write(sign=False)` — S0 control `LLM/evidence/02.944/ebuild-digest-unsigned-control.txt`), so only an explicit `true` requests a signature here. `PORTAGE_GPG_KEY` (fingerprint or key id) selects the key and `PORTAGE_GPG_DIR` the keyring; both arrive via the process environment (they are already phase-env passthrough in `portage-profile/src/phase_environ.rs:79-81`).
+## fn signing_key
+- `PORTAGE_GPG_KEY` (fingerprint or key id) names the key; a repo with `sign-manifests = true` and no key fails before any write with a message naming both `PORTAGE_GPG_KEY` and `PORTAGE_GPG_DIR`, so the fix is one env var away. Both are already phase-env passthrough in `portage-profile/src/phase_environ.rs:84-86`; the layout key's opt-in rationale (Portage defaults it true, its `digest` path never signs, `digestgen.py:201`) lives in `code-notes/portage-repo/manifest_settings.md`.
+
+## fn gpg_homedir
+- `PORTAGE_GPG_DIR`: absolute is honored as given, relative resolves against the repo root, unset leaves gpg's own default keyring. Resolving against the repo (not the caller's cwd) is pinned by `digest_resolves_a_relative_keyring_against_the_repo_not_the_cwd`.
 
 ## fn read_existing
 - The keep-decisions need the old entries, and a signed on-disk Manifest would fail `ManifestEntries::read` on its armor. Unsigned files take exactly the old path; signed ones drop armor lines by Portage's `_strip_sig` rule (only `^(AUX|MISC|DIST|EBUILD) ` lines kept, `ManifestTask.py:165-183`) and parse the survivors with `read`'s rules, keeping file-accurate line numbers for the foreign-tag refusal. (Portage would silently drop a foreign line here; the unsigned refusal is kept for consistency.)

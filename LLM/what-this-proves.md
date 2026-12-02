@@ -884,3 +884,81 @@ $ portuale ebuild .../p863digest-2.0.ebuild fetch
 ```
 
 The expected names are S0's host capture (`LLM/evidence/02.941/`, `host-digest-4hashes.Manifest.txt` and `host-digest-10hashes.Manifest.txt`; Portage `checksum.py` `hashfunc_map`/`get_valid_checksum_keys`), and the unknown-name rule is the S0 `FOO256` probe (rc 0, warning only). Tests: `hash_file_matches_known_digests` (all-ten `printf 'hello'` literals, commands in the docstring), `verify_digests_checks_every_manifest_hash_name` (file + streaming, lowercase, mismatch), `unsupported_hash_name_is_warned_and_dropped_never_refused`, and `manifest_written_with_new_hash_names_is_accepted_by_fetch` (round-trip through `fetch_src_uri`).
+
+### `emerge --status` shows the running emerge jobs (backlog #930, S1)
+
+`emerge --status` is the observability viewer the owner chose on 2026-12-01, not "portage's view of the world": it reads the same `<EPREFIX>/run/portage` snapshots as `portageq jobs` and prints that table (or the snapshot list under `--json`), with no new snapshot machinery and no scheduler/monitor edit. The idle case reproduces the S0 host capture byte-for-byte -- empty stdout, the hint on stderr, exit 1 (`LLM/evidence/02.930/status-idle.stdout` is 0 bytes, `status-idle.stderr` is 126 bytes including its newline; oracle `lib/_emerge/main.py:1294-1314` and `lib/_emerge/_observability.py:399-417`) -- while the `portageq jobs` reader rule stays exit 0 always. Combined with another action `--status` is ignored and the other action runs, pinned and documented in `mrg --help`; Portage refuses any two actions (`multiple_actions`), but portuale's dispatch already lets one action win, and a passive viewer must never swallow a resolving or destructive run. Live, in an empty EPREFIX (host FEATURES without `observability`):
+
+```
+$ EPREFIX=/tmp/e portuale emerge --status; echo rc=$?
+Nothing to report. Note that emerge only publishes status when it is started with FEATURES="observability"; see make.conf(5).
+rc=1
+```
+
+and with a snapshot whose `emerge_pid` is a running process (`/tmp/e/run/portage/emerge-<pid>.json`):
+
+```
+$ EPREFIX=/tmp/e portuale emerge --status; echo rc=$?
+emerge[3529078]: 1 running, 3/5 done, 0 failed
+  dev-libs/status-live-1.0                      compile        12s
+rc=0
+```
+
+Tests: `status_shows_no_processes_when_idle` (the hint byte-for-byte; `--json` changes nothing on the hint path), `status_lists_a_live_snapshot` (fake run path, live pid, table, exit 0) and `status_is_ignored_when_another_action_is_given`.
+
+### `portageq best_visible installed` holds back license-masked entries (backlog #931, arm a)
+
+`best_visible installed` now applies the installed package's recorded `LICENSE`, as Portage's `Package._eval_visibility` keeps the license mask for installed packages while skipping KEYWORDS/PROPERTIES/RESTRICT. On the S0 root (whose `dev-libs/p862own-1.0` records `LICENSE=GPL-2`), `ACCEPT_LICENSE='-*' portuale portageq best_visible installed dev-libs/p862own` gives rc 1 and one empty line (it gave `dev-libs/p862own-1.0`, rc 0), while the default `ACCEPT_LICENSE` still answers `dev-libs/p862own-1.0`, rc 0 — the same bytes host Portage 3.0.83 gives. A matching `package.license` restores the package under `ACCEPT_LICENSE=-*`, and a `flag?` inside LICENSE is decided by the copy's recorded `USE`. The check is query-only: no merge list reads it. Test: `best_visible_installed_skips_license_masked`.
+
+### `portageq match` and `best_visible` evaluate the atom's `[use]` deps (backlog #931, arm b)
+
+`match` and `best_visible` now evaluate `USE` dependencies with the USE the rest of portuale already selects packages on — an installed copy's recorded vdb `USE` unioned with `IUSE`/`IUSE_EFFECTIVE` (the rule `best_installed_match` already applied to `has_version`), and a tree/binary candidate's resolver-resolved `USE` (`candidate_iuse_and_use`); no second parser or USE evaluator was added. On the S0 root (`dev-libs/blockusedeptarget-1.0` built without `wantblock`), `match 'dev-libs/blockusedeptarget[wantblock]'` gives rc 0 and zero bytes, `best_visible installed` and `best_visible ebuild` each give rc 1 and an empty line; with the copy's `USE=wantblock` (and `USE=wantblock` for the ebuild) all three print `dev-libs/blockusedeptarget-1.0`, rc 0 — the S0 shape and bytes. Plain `match '*/*'` is untouched (no use-deps ⇒ no vdb flag reads and no config load). Tests: `match_respects_use_deps`, `best_visible_respects_use_deps`.
+
+### `portageq vdb_path` prefers the rw FUSE mount point (backlog #931, arm c)
+
+`vdb_path` is mount-aware and still never prints a database file: it computes `<eroot>/var/db/pkg` and, when `/proc/self/mountinfo` shows that directory inside a rw `fuse`/`fuse.*` mount, answers with the directory re-rooted at the deepest such mount point (canonicalize, replace the prefix, `\040` unescaping). With a real transient `fuse-overlayfs` mount, ROOT=mount gives the mount-rooted VDB dir (Portage's leg-c1 baseline, byte for byte), ROOT=a symlink into the mount gives the same mount-rooted dir (the owner-decided preference for the mount point), and a plain ROOT is unchanged; a ro FUSE mount is not preferred and an unreadable mount table falls back to the directory. Never a database-file path (S5 rule kept). Test: `vdb_path_prefers_the_fuse_mountpoint`.
+
+### `portageq jobs` is served over `emerge-<pid>.sock` even when the status file is gone (backlog #929, S1)
+
+The observability writer now has a stream half: besides the `emerge-<pid>.json` status file, `Monitor` binds `emerge-<pid>.sock` and serves its current snapshot as one newline-delimited JSON line per connection — the exact framing the S7 reader's `read_socket` already speaks (`UnixStream::connect`, 0.5 s timeout, one `read_line`). The file keeps the indented, operator-readable form and the socket the compacted form, both rendered from the same `Json` value, so they cannot drift; the socket's lifecycle mirrors the file's: created at merge start, updated by every publish, removed by `Drop` on every exit path. A stale pid-qualified socket left by a crash is unlinked before bind, the run directory is 0755 and the file 0644, and any failure (an uncreatable run dir, an unbindable socket, an unwritable file) warns once and disables both transports while the merge continues. The reader is untouched. Live, on the fixture repo with a scratch `EPREFIX` (unprivileged), `mrg -j2 dev-libs/schedwait` under `FEATURES="observability"`:
+
+```
+$ EPREFIX=/tmp/opencode/929-live/eprefix portuale portageq jobs
+emerge[398594]: 1 running, 0/1 done, 0 failed
+  dev-libs/schedwait-1.0                        build           0s
+$ rm .../emerge-398594.json          # kill the stale-file path mid-run
+$ EPREFIX=/tmp/opencode/929-live/eprefix portuale portageq jobs
+emerge[398594]: 1 running, 0/1 done, 0 failed
+  dev-libs/schedwait-1.0                        build           0s
+```
+
+The second read can only come from the socket: the file is gone, and `jobs` tries the socket first. After `mrg` returns (rc 0) the run directory is empty — both files removed. Merge-path note: the socket's bind/serve/unlink sit outside `run_build_scheduler` (`pretend/merge_run.rs:114` and `:282` start the monitor before the scheduler calls at `emerge_build/source_merge.rs:65/79`; `Drop` runs after they return), and the scheduler-reached publishes are #951's write-only hooks, already covered by its glibc+bash merge with `FEATURES="observability"` off and on — so #929 needs no new L1. Tests: `sock_serves_one_snapshot_per_connection`, `sock_removed_at_close`, `unwritable_run_path_disables_once`, `jobs_reads_the_socket_row_while_the_file_is_missing`, and the end-to-end `source_merge_plan_publishes_a_socket_row_and_cleans_up` (the real `portageq jobs` binary, file deleted mid-run).
+
+### `gemato` writes every Manifest through the one shared writer (backlog #943, S1)
+
+`gemato create`/`update`/`qmanifest -g` no longer carry a Manifest writer of their own: the private `layout_hashes` (reading `metadata/layout.conf`), `entry_line` and `write_atomic` are gone from `gemato/create.rs` (57 lines deleted, 19 call-site lines added, net −38), and every write now goes through `portage-fetch::manifest_write` — `entry_line` for `MANIFEST`/`DATA`/`DIST`/legacy `EBUILD`/`MISC`/`AUX` lines (gemato escapes the path at the call site, because the shared renderer writes it as given), `write_atomic` for the queued bytes, and the re-exported `layout_hashes` for `qmanifest -g`. Caller-visible signatures and error texts are unchanged, and the shared `entry_line` is the same one `ManifestEntries::render` uses for `portuale ebuild digest`/`manifest`, so both owners render one line format. The only crate edge added is sestante→portage-fetch; there is still no portuale↔sestante edge.
+
+Output bytes are unchanged. Replaying the S0 capture (`LLM/evidence/02.943/before.txt`) with the release binary reproduces every pinned block exactly: the flat `default` top Manifest, the `ebuild` nested `app/foo`/`eclass` Manifests and IGNORE set, the `old-ebuild` typed Manifest, the kept `DIST` line with `verify -k`'s `15 files checked`, and the `update` run (`4 Manifests written, 5 unchanged, 9 files hashed`, the same 5 findings before, `17 files checked` after, both rewritten nested Manifests). The new `gemato_create_matches_shared_writer_bytes` re-renders every byte of a two-distfile tree through the shared writer, so gemato's call sites and escaping cannot drift from it. `layout_hashes`' computability filter accepts exactly the ten names `bytes_hex_digest` accepted, so a repository's `manifest-hashes` resolves to the same list. Tests: `gemato_create_matches_shared_writer_bytes`, the 22-test `tests/gemato.rs` suite, `manifest_write`'s `write_atomic_keeps_bytes_verbatim_and_leaves_no_temp_file` and `layout_hashes_defaults_and_reads_layout_conf`.
+
+### `ebuild digest` clear-signs the package Manifest only on an explicit `sign-manifests` (backlog #944, S1)
+
+A repo whose `metadata/layout.conf` sets `sign-manifests = true` now writes the object host Portage's `egencache --update-manifests --sign-manifests=y` writes: the per-package `Manifest`, clear-signed inline (`-----BEGIN PGP SIGNED MESSAGE-----` / `Hash: SHA256`, no `.sig` sidecar), verifiable by plain `gpg --verify`, and with the cleartext body Portage's own `ebuild digest` wrote byte for byte on the pinned thick package. Signing stays a request: Portage's layout key defaults to true (`repository/config.py:1552`) for egencache, but its `digest` writes `mf.write(sign=False)` (`digestgen.py:201`, S0 control `LLM/evidence/02.944/ebuild-digest-unsigned-control.txt`), so an absent key keeps today's bytes and the thin/thick digest pins stay green. The signer is Portage's argv shape (`PORTAGE_GPG_SIGNING_COMMAND`, `cnf/make.globals:153`) — the system `gpg`, SHA256 clearsign, `PORTAGE_GPG_KEY` as `--default-key`, `PORTAGE_GPG_DIR` as `--homedir` — with a relative keyring directory resolved against the repo root rather than the caller's cwd, and no new crypto dependency. A signed Manifest is read, not rejected: `read_existing` drops the armor by Portage's `_strip_sig` rule, and the re-sign rule is Portage's `_check_sig_key` (same key + same entries leaves the file byte-identical; a different key or changed entries re-signs). Live: real Portage 3.0.83 read a portuale-signed Manifest and verified its DIST line (`LLM/evidence/02.944/portage-cross-read.txt`), and the pmtest pin holds the bytes host egencache wrote (`2pmtest/fixtures/manifest-signed/`, public half of the test key only; capture `LLM/evidence/02.944/pmtest-pin-capture.txt`). With `sign-manifests = true` and no key, `digest` exits 1 before writing anything and names both variables.
+
+```
+$ python3 -m pytest pytests-contract-suite -q -k 'signed_manifest or portage_signed or digest_signs'
+3 passed, 358 deselected
+```
+
+Tests: `digest_unsigned_is_byte_identical_without_the_key`, `digest_signs_and_portage_verifies` (host `gpg --verify`, skipped with a note when gpg is missing), `digest_without_a_key_fails_with_an_actionable_message`, `digest_resolves_a_relative_keyring_against_the_repo_not_the_cwd`; pmtest `test_signed_manifest_bytes_portage_wrote_verify_with_the_pinned_key`, `test_ebuild_fetch_reads_a_portage_signed_manifest`, `test_ebuild_digest_signs_the_manifest_portages_shape`.
+
+### `portageq available_eclasses`/`eclass_path` honour `eclass-overrides` (backlog #928, S1)
+
+`repos.conf`'s `eclass-overrides` is now modelled: `RepoConfig.eclass_overrides` holds the named repos' locations in declaration order (unknown names silently dropped, like unknown masters), and the eclass lookups search `repo_eclass_chain` — masters, the repo itself, then the overrides appended so an override wins over the repo's own copy (Portage `repository/config.py:1266-1296`, `eclass_locations`; non-transitive per the owner decision recorded in the code note). The override chain is passed as a function argument: `available_eclasses`/`eclass_path` take `repo_eclass_chain`, while `license_path` and the md5 validator stay on the plain `repo_tree_chain`, so an override can never leak into license lookups (an override that shadows an eclass still resolves the license from the master copy). S0 `LLM/evidence/02.928/before.txt` recorded the un-overridden answers; the pins replay them with an override configured and flipped. Tests: `eclass_path_prefers_the_override`, `available_eclasses_includes_override` (plus parse/resolution unit pins, override via name and alias).
+
+### `ebuild` honours `EBUILD_DEFAULT_OPTS` (backlog #949, S1)
+
+The `ebuild` CLI now prepends `EBUILD_DEFAULT_OPTS` before parsing: `prepend_default_opts` splits the variable POSIX-shell-style (inline splitter, no new dependency) and puts its tokens first, so explicit argv always wins; a raw `--ignore-default-opts` anywhere drops the variable outright (first-parse-only — a variable-held `--ignore-default-opts` does not self-suppress); a variable-held `--version` is absorbed and never fires, while a variable-held `--help` fires through `wants_help` on the combined argv (Portage `bin/ebuild:89-93,108-115` two-parse shape). A variable-held token is never re-expanded (recursion guard). `emerge`/`mrg` argv handling is untouched. S0 legs in `LLM/evidence/02.949/` (bare, `--skip-manifest` in the variable, quoted values, blanks, bad option, the ignore flag, and portuale's ignored env) pin the shapes. Tests: `default_opts_are_prepended`, `default_opts_help_inside_variable_fires`, `default_opts_never_reexpand` and the ignore-flag/empty-var pins.
+
+### md5 validator and `repo_tree_chain` share one chain function (backlog #927, S1)
+
+The validator's private "masters then the repo" copy is gone: `entry_is_valid` calls `repo_tree_chain_from_parts`, the single implementation in `repo_config.rs` (non-transitive — masters of masters are never followed — documented on the shared function), and `find_license_path` keeps its own priority order untouched. No behaviour change: the S0 accept/reject capture replays identically, pinned by `md5_chain_uses_the_shared_order` (shared-order equality, repo-shadows-masters, later-master-wins, grandmaster-never-consulted). Resolver-metadata validation rides this path, so the gate is the L0 bed: run `l0-20261202T165023Z`, 120 probes, 91 clean, 104 explained, **0 unexplained**, rc 0 — graded through the `portuale-bed` frozen binary (sha256 `27052073…`, the `805f9e12` tree; the `pm.json` version label names the registry's main checkout, not the graded bytes). Full pmtest suite green the same day (5191 passed, rc 0, nothing to bless). Honest note: the run's `repo_pins_match_file` is false (container buildovl differs from `repo-pins.txt`); both managers ran against the same in-container repos, so it cannot favour either side, and the gentoo timestamp matches the pin.

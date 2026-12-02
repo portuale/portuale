@@ -1,0 +1,37 @@
+cmd (2026-12-02, host Portage 3.0.83, gpg 2.5.24): a Manifest PORTUALE signed
+(`sign-manifests = true`, key Wave0 Pin Key 944, fingerprint
+49EDA76794310008718CACBEB0C86BFDE23BD9DC) is read by real Portage's own
+`ebuild ... fetch`: Portage parses the clearsigned file's DIST entries, fetches
+the file, and verifies BLAKE2B/SHA512/size against them.
+
+  repo: scratch copy of the pmtest dev-libs/p863digest fixture (thick,
+        layout.conf = "profile-formats = portage-2 / sign-manifests = true"),
+        Manifest removed
+  cfg:  scratch PORTAGE_CONFIGROOT, repos.conf [p863scratch] location=<repo>,
+        make.conf DISTDIR=<distdir>
+
+  $ PORTAGE_TMPDIR=... DISTDIR=<distdir> \
+    PORTAGE_GPG_KEY=49EDA76794310008718CACBEB0C86BFDE23BD9DC \
+    PORTAGE_GPG_DIR=<scratch gnupg> \
+    portuale ebuild <repo>/dev-libs/p863digest/p863digest-1.0.ebuild digest
+>>> Creating Manifest for <repo>/dev-libs/p863digest
+  $ head -2 Manifest
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA256
+  cleartext body == the body host `egencache --update-manifests --sign-manifests=y`
+  wrote for the same repo (byte for byte; see pmtest-pin-capture.txt)
+  $ gpg --verify Manifest
+gpg:                using RSA key 49EDA76794310008718CACBEB0C86BFDE23BD9DC
+gpg: Good signature from "Wave0 Pin Key 944 <wave0-944-pin@test.invalid>" [ultimate]
+  rc=0
+
+  $ PORTAGE_CONFIGROOT=<cfg> PORTAGE_TMPDIR=<tmp> DISTDIR=<empty distdir> \
+    GENTOO_MIRRORS=<distdir with the fixture tarballs> \
+    /usr/bin/ebuild <repo>/dev-libs/p863digest/p863digest-1.0.ebuild fetch
+Local mirror has file: p863-a-1.0.tar.gz
+ * p863-a-1.0.tar.gz BLAKE2B SHA512 size ;-) ...                         [ ok ]
+  rc=0
+
+(the "missing masters attribute" and "make.profile is not a symlink" lines are
+the scratch configroot's own warnings, printed before the fetch; they are not
+Manifest findings)

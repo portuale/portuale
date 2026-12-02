@@ -101,6 +101,7 @@
 - [crates/portage-repo/src/lib.rs](portage-repo/lib.md) — Repo/metadata/vdb access for the `emerge --pretend` port.
 - [crates/portage-repo/src/license.rs](portage-repo/license.md) — LICENSE parsing and ACCEPT_LICENSE acceptance.
 - [crates/portage-repo/src/maintainers.rs](portage-repo/maintainers.md) — Shared `metadata.xml` maintainer reader (#923 S1): one parser for the tree-applet e-mail lists, the `equery meta` lines, and the future `pquery --maintainer-email` filter.
+- [crates/portage-repo/src/manifest_settings.rs](portage-repo/manifest_settings.md) — The `Manifest` keys of a repo's `metadata/layout.conf`.
 - [crates/portage-repo/src/masked_deps.rs](portage-repo/masked_deps.md) — Masked-dependency reports.
 - [crates/portage-repo/src/md5_dict.rs](portage-repo/md5_dict.md) — The `md5-dict` aux-cache validator shared by `--regen` and the depend-phase fallback.
 - [crates/portage-repo/src/merge_order/alt_edges.rs](portage-repo/merge_order/alt_edges.md) — Suppression of unchosen `||` branches and the kept/resolved views over it.

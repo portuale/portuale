@@ -44,8 +44,9 @@ impl Ctx {
     fn best(&self, pkgtype: &str, atom: &str) -> Result<Option<String>, ()> {
         let parsed = portage_dep::parse_atom(atom).ok_or(())?;
         let (cat, pn) = (&parsed.category, &parsed.package);
+        let use_deps = parsed.use_deps.clone().unwrap_or_default();
         if pkgtype == "installed" {
-            return Ok(self.best_installed(atom));
+            return Ok(self.best_installed(atom, &use_deps));
         }
         let candidates: Vec<Candidate> = if pkgtype == "binary" {
             let index = portage_repo::build_local_binpkg_index(&self.config);
@@ -57,7 +58,16 @@ impl Ctx {
         };
         let visible: Vec<&Candidate> = candidates
             .iter()
-            .filter(|c| portage_repo::is_visible(c, cat, pn, &self.config))
+            .filter(|c| {
+                portage_repo::is_visible(c, cat, pn, &self.config)
+                    && portage_repo::candidate_use_deps_satisfied(
+                        c,
+                        cat,
+                        pn,
+                        &use_deps,
+                        &self.config,
+                    )
+            })
             .collect();
         let strs: Vec<String> = visible.iter().map(|c| c.match_str(cat, pn)).collect();
         let refs: Vec<&str> = strs.iter().map(String::as_str).collect();
@@ -76,17 +86,45 @@ impl Ctx {
         Ok(best.map(|c| format!("{cat}/{pn}-{}", c.version)))
     }
 
-    /// An installed package is skipped when `package.mask` masks it
-    /// (and `package.unmask` does not undo that).
-    fn best_installed(&self, atom: &str) -> Option<String> {
+    /// An installed package is skipped when `package.mask` masks it (and
+    /// `package.unmask` does not undo that), when its recorded `LICENSE` is
+    /// not accepted, or when its recorded `USE` misses the atom's `[use]`
+    /// deps. Portage's installed visibility keeps the mask and license
+    /// reasons and skips KEYWORDS/PROPERTIES/RESTRICT.
+    // Portage: Package.py, _eval_visibility
+    fn best_installed(&self, atom: &str, use_deps: &[portage_dep::UseDep]) -> Option<String> {
         let matches = portage_repo::installed_matches(&self.root, atom)?;
         let hit = |entries: &[String], cpv: &str| {
             entries
                 .iter()
                 .any(|m| portage_dep::match_from_list(m, &[cpv]).is_some_and(|l| !l.is_empty()))
         };
+        let implicit = std::cell::OnceCell::new();
+        let implicit_iuse = || implicit.get_or_init(|| self.config.iuse_effective.clone());
         matches.into_iter().rev().find(|cpv| {
-            !hit(&self.config.package_mask, cpv) || hit(&self.config.package_unmask, cpv)
+            let Some((category, pf)) = cpv.split_once('/') else {
+                return false;
+            };
+            let Some((package, version)) = portage_repo::split_pf(pf) else {
+                return false;
+            };
+            (!hit(&self.config.package_mask, cpv) || hit(&self.config.package_unmask, cpv))
+                && portage_repo::installed_license_accepted(
+                    &self.root,
+                    category,
+                    &package,
+                    &version,
+                    &self.config,
+                )
+                && (use_deps.is_empty()
+                    || portage_repo::installed_entry_satisfies_use(
+                        &self.root,
+                        category,
+                        &package,
+                        &version,
+                        use_deps,
+                        implicit_iuse(),
+                    ))
         })
     }
 }

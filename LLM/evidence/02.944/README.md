@@ -18,6 +18,13 @@ pointing only at the scratch repo. Host `/etc/portage` untouched.
 - `ebuild-digest-unsigned-control.txt` — host `ebuild ... digest` on the
   SAME `sign-manifests = true` repo writes a PLAIN Manifest (no PGP header):
   `ebuild digest` never signs (`digestgen.py` calls `mf.write(sign=False)`).
+- `pmtest-pin-capture.txt` — the S1 cross-implementation pin pair
+  (`2pmtest/fixtures/manifest-signed/`): host `egencache
+  --update-manifests --sign-manifests=y` over the pmtest `p863digest`
+  fixture, with the test key's public half vendored and its secret half
+  kept out of both trees.
+- `portage-cross-read.txt` — a Manifest portuale signed, read by real
+  Portage 3.0.83 `ebuild ... fetch` (digests from the signed file, rc 0).
 
 ## Recorded oracle fact (what S1 needs)
 

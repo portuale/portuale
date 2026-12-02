@@ -1,0 +1,34 @@
+cmd (2026-12-02, host Portage 3.0.83, gpg 2.5.24): the S1 pmtest pin pair
+  fixtures/manifest-signed/thick.Manifest.asc   (Portage's signed bytes)
+  fixtures/manifest-signed/pubkey.asc           (public half only)
+captured from the same fixture package the pmtest digest pins use,
+dev-libs/p863digest (pmtest fixtures/repo), in a scratch repo:
+  repo/metadata/layout.conf        profile-formats = portage-2   (thick)
+  repo/profiles/{repo_name,categories}
+  repo/dev-libs/p863digest         copied from fixtures/repo
+  repo/metadata/md5-cache/dev-libs/p863digest-{1.0,2.0}
+  distdir/                         fixtures/distfiles p863-a-1.0, p863-c-2.0
+  cfg/etc/portage/repos.conf/scratch.conf   [p863scratch] location = <scratch>/repo
+  cfg/etc/make.conf                DISTDIR="<scratch>/distdir"
+
+key: scratch GNUPGHOME, RSA 2048, no passphrase
+  Name-Real: Wave0 Pin Key 944
+  Name-Email: wave0-944-pin@test.invalid
+  fingerprint 49EDA76794310008718CACBEB0C86BFDE23BD9DC
+  (secret key lived only in /tmp/opencode/944cap/gpg and is NOT in either repo)
+
+cmd: egencache --repo p863scratch --update-manifests --sign-manifests=y \
+       --gpg-dir /tmp/opencode/944cap/gpg \
+       --gpg-key 49EDA76794310008718CACBEB0C86BFDE23BD9DC \
+       --config-root /tmp/opencode/944cap/cfg --jobs 1
+rc=0 (only the "missing masters attribute" future-compat warning on stderr)
+--- repo/dev-libs/p863digest/Manifest (2368 bytes, first lines):
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA256
+
+AUX p863.patch 6 BLAKE2B f31c98cc...
+...
+-----BEGIN PGP SIGNATURE-----
+--- gpg --verify <captured file> (homedir = the pubkey only): Good signature, rc=0
+--- cleartext body (armor and "Hash:" header dropped) == fixtures/digest-expected/thick.Manifest,
+    byte for byte -- the same thick Manifest host `ebuild digest` wrote (#863 capture).
