@@ -2433,6 +2433,7 @@ dependencies = [
  "portage-fetch",
  "portage-profile",
  "portage-repo",
+ "portage-util",
  "portage-vdb",
  "portage-versions",
  "ratatui",

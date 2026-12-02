@@ -777,9 +777,12 @@ mod tests {
         profile: p\nsnapshot_treeish: abc\nsource_subpath: default/s\ninterpreter: /bin/sh\n";
 
     /// A root with one arch table and the pieces `chroot_setup` reads.
-    fn fixture(name: &str, conf_text: &str, spec_text: &str) -> (PathBuf, Conf, Spec) {
-        let r = std::env::temp_dir().join(format!("sestante-setup-unit-{name}"));
-        let _ = fs::remove_dir_all(&r);
+    fn fixture(
+        name: &str,
+        conf_text: &str,
+        spec_text: &str,
+    ) -> (portage_util::TempDir, Conf, Spec) {
+        let r = portage_util::TempDir::new(&format!("sestante-setup-unit-{name}"));
         fs::create_dir_all(r.join("usr/share/catalyst/arch")).unwrap();
         fs::write(
             r.join("usr/share/catalyst/arch/amd64.toml"),
@@ -969,8 +972,7 @@ mod tests {
             let read = |f: &str| fs::read_to_string(d.join(f)).ok();
             let (spec_t, conf_t) = (read("spec").unwrap(), read("conf").unwrap());
             let name = d.file_name().unwrap().to_string_lossy().into_owned();
-            let r = std::env::temp_dir().join(format!("sestante-setup-real-{name}"));
-            let _ = fs::remove_dir_all(&r);
+            let r = portage_util::TempDir::new(&format!("sestante-setup-real-{name}"));
             fs::create_dir_all(r.join("usr/share/catalyst/arch")).unwrap();
             fs::write(
                 r.join("usr/share/catalyst/arch/amd64.toml"),

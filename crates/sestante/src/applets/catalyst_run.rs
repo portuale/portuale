@@ -687,9 +687,8 @@ mod tests {
         target: &str,
         conf_text: &str,
         extra: &str,
-    ) -> (PathBuf, PathBuf, Opts<'static>) {
-        let r = std::env::temp_dir().join(format!("sestante-run-unit-{name}"));
-        let _ = fs::remove_dir_all(&r);
+    ) -> (portage_util::TempDir, PathBuf, Opts<'static>) {
+        let r = portage_util::TempDir::new(&format!("sestante-run-unit-{name}"));
         let c = r.join("chroot");
         let prof = c.join("var/db/repos/gentoo/profiles");
         fs::create_dir_all(prof.join("base")).unwrap();
@@ -734,7 +733,7 @@ mod tests {
         let spec: &'static Spec = Box::leak(Box::new(
             specs::parse(&format!("target: {target}\n{SPEC}{extra}")).0,
         ));
-        let root: &'static Path = Box::leak(r.clone().into_boxed_path());
+        let root: &'static Path = Box::leak(r.path().to_path_buf().into_boxed_path());
         let o = Opts {
             cfg,
             spec,
@@ -776,7 +775,7 @@ mod tests {
 
     #[test]
     fn the_build_list_is_packages_build_with_the_versions_of_packages() {
-        let (_, c, _) = fixture("list", "stage1", "options = []\n", "");
+        let (_root, c, _) = fixture("list", "stage1", "options = []\n", "");
         // `sys-apps/old` is removed from `packages` by the child profile, but it
         // stays in `packages.build` as a plain key.
         assert_eq!(
@@ -798,7 +797,7 @@ mod tests {
 
     #[test]
     fn stage1_merges_the_baselayout_then_the_packages_into_the_new_root() {
-        let (_, c, o) = fixture(
+        let (_root, c, o) = fixture(
             "s1",
             "stage1",
             "options = [\"bindist\", \"pkgcache\"]\n",
@@ -863,7 +862,7 @@ mod tests {
 
     #[test]
     fn stage1_make_conf_carries_the_use_lines_while_the_packages_build() {
-        let (_, c, o) = fixture("s1use", "stage1", "options = [\"bindist\"]\n", "");
+        let (_root, c, o) = fixture("s1use", "stage1", "options = [\"bindist\"]\n", "");
         let seen = std::cell::RefCell::new(Vec::new());
         let mut exec = |x: &Call| {
             if x.argv[0].ends_with("/emerge") {
@@ -886,7 +885,7 @@ mod tests {
 
     #[test]
     fn stage3_updates_the_system_and_runs_etc_update() {
-        let (_, c, o) = fixture("s3", "stage3", "options = []\n", "");
+        let (_root, c, o) = fixture("s3", "stage3", "options = []\n", "");
         let (res, calls) = record(&o, &c, run_local);
         res.unwrap();
         assert_eq!(calls.len(), 2);
@@ -912,7 +911,7 @@ mod tests {
 
     #[test]
     fn an_update_of_the_seed_runs_before_the_build_without_the_binary_cache() {
-        let (_, c, o) = fixture(
+        let (_root, c, o) = fixture(
             "seed",
             "stage1",
             "options = [\"pkgcache\"]\n",
@@ -937,7 +936,7 @@ mod tests {
         );
         assert!(e[0].env.contains(&("ROOT".into(), "/".into())));
         assert!(e[1].argv.contains(&"--usepkg".to_string()));
-        let (_, c, o) = fixture(
+        let (_root, c, o) = fixture(
             "seedbad",
             "stage1",
             "options = []\n",
@@ -952,7 +951,7 @@ mod tests {
 
     #[test]
     fn preclean_empties_the_world_file_and_takes_the_builder_out() {
-        let (_, c, o) = fixture("pre3", "stage3", "options = []\n", "");
+        let (_root, c, o) = fixture("pre3", "stage3", "options = []\n", "");
         fs::create_dir_all(c.join("var/lib/portage")).unwrap();
         fs::write(c.join(WORLD), "app-misc/x\n").unwrap();
         fs::write(c.join("var/log/emerge.log"), "").unwrap_or_else(|_| {
@@ -982,7 +981,7 @@ mod tests {
 
     #[test]
     fn stage1_preclean_keeps_a_factory_timezone_and_drops_the_documentation() {
-        let (_, c, o) = fixture("pre1", "stage1", "options = []\n", "");
+        let (_root, c, o) = fixture("pre1", "stage1", "options = []\n", "");
         let root = c.join("tmp/stage1root");
         fs::create_dir_all(root.join("usr/share/zoneinfo")).unwrap();
         fs::create_dir_all(root.join("usr/share/man/man1")).unwrap();
@@ -995,7 +994,7 @@ mod tests {
             Path::new("../usr/share/zoneinfo/Factory")
         );
         assert!(!root.join("usr/share/man/man1").exists());
-        let (_, c, o) = fixture("pre1b", "stage1", "options = []\n", "");
+        let (_root, c, o) = fixture("pre1b", "stage1", "options = []\n", "");
         let (res, _) = record(&o, &c, preclean);
         res.unwrap();
         assert_eq!(
@@ -1006,11 +1005,11 @@ mod tests {
 
     #[test]
     fn an_unsupported_option_or_target_is_refused_before_anything_is_done() {
-        let (_, c, o) = fixture("ccache", "stage3", "options = [\"ccache\"]\n", "");
+        let (_root, c, o) = fixture("ccache", "stage3", "options = [\"ccache\"]\n", "");
         let (res, calls) = record(&o, &c, run_local);
         assert!(res.unwrap_err().contains("ccache option is not supported"));
         assert!(calls.is_empty());
-        let (_, c, o) = fixture("s4", "stage4", "options = []\n", "");
+        let (_root, c, o) = fixture("s4", "stage4", "options = []\n", "");
         assert!(
             record(&o, &c, run_local)
                 .0
@@ -1021,7 +1020,7 @@ mod tests {
 
     #[test]
     fn a_resume_point_skips_the_step() {
-        let (_, c, o) = fixture("resume", "stage3", "options = [\"autoresume\"]\n", "");
+        let (_root, c, o) = fixture("resume", "stage3", "options = [\"autoresume\"]\n", "");
         let (res, calls) = record(&o, &c, run_local);
         res.unwrap();
         assert_eq!(calls.len(), 2);

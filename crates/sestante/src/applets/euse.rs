@@ -1350,13 +1350,9 @@ mod tests {
     }
 
     /// A scratch root unique to this test (the `tests/` helper is not linked
-    /// into unit tests).
-    fn tmp_root(name: &str) -> std::path::PathBuf {
-        let base =
-            std::env::temp_dir().join(format!("sestante-euse-{}-{}", name, std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        base
+    /// into unit tests). The guard removes it, including on panic.
+    fn tmp_root(name: &str) -> portage_util::TempDir {
+        portage_util::TempDir::new(&format!("sestante-euse-{name}"))
     }
 
     #[test]

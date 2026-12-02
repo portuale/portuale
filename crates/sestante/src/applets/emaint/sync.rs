@@ -851,9 +851,7 @@ mod tests {
 
     #[test]
     fn a_location_must_stay_below_the_root() {
-        let root = std::env::temp_dir().join(format!("sestante-sync-unit-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = portage_util::TempDir::new("sestante-sync-unit");
         assert!(below_root(&root, Path::new("../etc")).is_err());
         assert_eq!(
             below_root(&root, Path::new("/etc/portage")).unwrap(),
@@ -863,6 +861,5 @@ mod tests {
             below_root(&root, &root.join("var/db/repos/a")).unwrap(),
             root.join("var/db/repos/a")
         );
-        let _ = fs::remove_dir_all(&root);
     }
 }
