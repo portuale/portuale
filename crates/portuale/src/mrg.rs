@@ -3103,17 +3103,21 @@ pkg_postinst() {
             let (ipc, rest) = log.split_once('\n').unwrap();
             let socket = Path::new(ipc.strip_prefix("ipc=").unwrap());
             assert!(socket.is_absolute(), "PORTUALE_VDB_IPC exported: {ipc}");
-            // Under TMPDIR when the path fits in a socket address
             // Under TMPDIR when the path fits in a socket address, else `/tmp`; judge the
             // full path, not the parent's length (`vdb_ipc::MAX_SOCKET_PATH`).
             assert!(
-                socket.as_os_str().len() <= 107,
+                socket.as_os_str().len() <= crate::vdb_ipc::MAX_SOCKET_PATH,
                 "socket path fits in sun_path: {ipc}"
             );
             if !socket.starts_with(&sock) {
                 assert!(socket.starts_with("/tmp"), "{ipc}");
+                // The fallback is legitimate only when the very directory
+                // name the server built overflows under TMPDIR too.
+                let under_tmpdir = sock
+                    .join(socket.parent().unwrap().file_name().unwrap())
+                    .join("s");
                 assert!(
-                    sock.as_os_str().len() + 24 > 107,
+                    under_tmpdir.as_os_str().len() > crate::vdb_ipc::MAX_SOCKET_PATH,
                     "TMPDIR was skipped although the path fits: {ipc}"
                 );
             }

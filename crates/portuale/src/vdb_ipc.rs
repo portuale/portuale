@@ -87,7 +87,7 @@ const CLIENT_IO_TIMEOUT: Duration = Duration::from_secs(60);
 /// Name prefix of the private socket directory.
 const DIR_PREFIX: &str = "portuale-vdb-ipc-";
 /// `sockaddr_un.sun_path` holds 108 bytes including the NUL.
-const MAX_SOCKET_PATH: usize = 107;
+pub(crate) const MAX_SOCKET_PATH: usize = 107;
 
 /// A running server. Dropping it stops the accept thread and removes the
 /// socket and, when the server created it, its directory.
