@@ -79,13 +79,13 @@ pub fn hash_file(path: &Path, hashes: &[String]) -> Result<DistfileDigests, Stri
     Ok(DistfileDigests { size, hashes: out })
 }
 
-/// `TYPE name size HASH hex ...`: size first, hash names sorted.
-pub fn entry_line(kind: EntryType, name: &str, digests: &DistfileDigests) -> String {
-    let mut names: Vec<&String> = digests.hashes.keys().collect();
-    names.sort();
-    let mut line = format!("{} {name} {}", kind.tag(), digests.size);
-    for hash in names {
-        line.push_str(&format!(" {hash} {}", digests.hashes[hash]));
+/// One Manifest line, `TAG path size HASH hex ...`; the pairs render in
+/// the order given (callers pass them sorted by name). `path` is written
+/// as given, so a caller with escapable names escapes first.
+pub fn entry_line(tag: &str, path: &str, size: u64, hashes: &[(String, String)]) -> String {
+    let mut line = format!("{tag} {path} {size}");
+    for (hash, value) in hashes {
+        line.push_str(&format!(" {hash} {value}"));
     }
     line
 }
@@ -141,20 +141,54 @@ impl ManifestEntries {
     pub fn render(&self) -> String {
         self.map
             .iter()
-            .map(|((kind, name), digests)| entry_line(*kind, name, digests) + "\n")
+            .map(|((kind, name), digests)| {
+                let mut pairs: Vec<(String, String)> = digests
+                    .hashes
+                    .iter()
+                    .map(|(hash, value)| (hash.clone(), value.clone()))
+                    .collect();
+                pairs.sort();
+                entry_line(kind.tag(), name, digests.size, &pairs) + "\n"
+            })
             .collect()
     }
 }
 
-/// Writes `text` to `path` through a temporary file and a rename (mode
-/// 0644). Returns `false` and writes nothing when `path` already holds
-/// exactly these bytes.
-pub fn write_if_changed(path: &Path, text: &str) -> Result<bool, String> {
-    if std::fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
-        return Ok(false);
+/// The hashes named by `manifest-hashes` in `metadata/layout.conf`:
+/// upper case, sorted, deduplicated, unknown names dropped. Falls back
+/// to BLAKE2B and SHA512 when the file names none.
+pub fn layout_hashes(repo: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(repo.join("metadata/layout.conf")).unwrap_or_default();
+    let mut v: Vec<String> = text
+        .lines()
+        .find_map(|l| {
+            let (k, val) = l.split_once('=')?;
+            (k.trim() == "manifest-hashes").then(|| val.to_string())
+        })
+        .map(|val| {
+            val.split_whitespace()
+                .map(str::to_uppercase)
+                .filter(|n| crate::canonical_manifest_hash(n).is_some())
+                .collect()
+        })
+        .unwrap_or_default();
+    if v.is_empty() {
+        v = ["BLAKE2B", "SHA512"].map(String::from).to_vec();
     }
-    let tmp = path.with_extension("portuale-tmp");
-    let result = std::fs::write(&tmp, text)
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Writes `bytes` to `path` through a temporary file in the same
+/// directory and a rename (mode 0644).
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let dir = path.parent().ok_or("no parent directory")?;
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let tmp = dir.join(format!(".{name}.tmp{}", std::process::id()));
+    let result = std::fs::write(&tmp, bytes)
         .and_then(|()| {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))
@@ -164,6 +198,16 @@ pub fn write_if_changed(path: &Path, text: &str) -> Result<bool, String> {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("{}: {e}", path.display()));
     }
+    Ok(())
+}
+
+/// Writes `text` to `path` through [`write_atomic`]. Returns `false` and
+/// writes nothing when `path` already holds exactly these bytes.
+pub fn write_if_changed(path: &Path, text: &str) -> Result<bool, String> {
+    if std::fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
+        return Ok(false);
+    }
+    write_atomic(path, text.as_bytes())?;
     Ok(true)
 }
 
@@ -300,6 +344,39 @@ mod tests {
         assert!(write_if_changed(&path, "DIST a 1\n").unwrap());
         assert!(!write_if_changed(&path, "DIST a 1\n").unwrap());
         assert!(write_if_changed(&path, "DIST a 2\n").unwrap());
+    }
+
+    #[test]
+    fn write_atomic_keeps_bytes_verbatim_and_leaves_no_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Manifest.gz");
+        // Not valid UTF-8 on purpose: the writer takes bytes, not text.
+        let bytes: &[u8] = &[0x1f, 0x8b, 0x08, 0xff, 0xfe];
+        write_atomic(&path, bytes).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            1,
+            "temp file left behind"
+        );
+        write_atomic(&path, b"v2").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"v2");
+    }
+
+    #[test]
+    fn layout_hashes_defaults_and_reads_layout_conf() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        assert_eq!(layout_hashes(repo), vec!["BLAKE2B", "SHA512"]);
+        std::fs::create_dir_all(repo.join("metadata")).unwrap();
+        std::fs::write(repo.join("metadata/layout.conf"), "masters =\n").unwrap();
+        assert_eq!(layout_hashes(repo), vec!["BLAKE2B", "SHA512"]);
+        std::fs::write(
+            repo.join("metadata/layout.conf"),
+            "masters =\nmanifest-hashes = sha512 md5 FOO256\n",
+        )
+        .unwrap();
+        assert_eq!(layout_hashes(repo), vec!["MD5", "SHA512"]);
     }
 
     #[test]

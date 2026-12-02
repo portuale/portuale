@@ -16,6 +16,7 @@ portage-versions = { path = "../portage-versions" }
 portage-repo = { path = "../portage-repo" }
 portage-profile = { path = "../portage-profile" }
 portage-binpkg = { path = "../portage-binpkg" }
+portage-fetch = { path = "../portage-fetch" }
 regex = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 md-5 = "0.11"

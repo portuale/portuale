@@ -2430,6 +2430,7 @@ dependencies = [
  "md-5",
  "portage-binpkg",
  "portage-dep",
+ "portage-fetch",
  "portage-profile",
  "portage-repo",
  "portage-vdb",

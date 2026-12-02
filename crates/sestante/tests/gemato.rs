@@ -451,6 +451,84 @@ fn create_keeps_dist_lines_and_touches_nothing_outside() {
 }
 
 #[test]
+fn gemato_create_matches_shared_writer_bytes() {
+    // Same shape as the S0 `before.txt` ebuild-profile captures
+    // (BLAKE2B+SHA512, DIST lines kept, nested Manifests gzipped): every
+    // Manifest byte below is rendered again through
+    // `portage_fetch::manifest_write`, so any divergence between the two
+    // writers fails here.
+    use portage_fetch::manifest_write as shared;
+    let t = repo_tree("gm-shared-writer");
+    // Two distfiles, kept from the pre-existing package Manifest.
+    let dist_line = |name: &str, body: &str| {
+        let b = body.as_bytes();
+        let pairs: Vec<(String, String)> = ["BLAKE2B", "SHA512"]
+            .iter()
+            .map(|n| (n.to_string(), bytes_hex_digest(b, n).unwrap()))
+            .collect();
+        format!(
+            "{}\n",
+            shared::entry_line("DIST", name, b.len() as u64, &pairs)
+        )
+    };
+    let (d1, d2) = (
+        dist_line("one.tar.xz", "one"),
+        dist_line("two.tar.xz", "two"),
+    );
+    put(&t, "app/foo/Manifest", &format!("{d1}{d2}"));
+    let (rc, out, err) = write_cmd("create", &t, &["-p", "ebuild", "-H", "BLAKE2B SHA512"]);
+    assert_eq!(rc, 0, "{out}{err}");
+
+    // The tree names no hashes, so the shared reader falls back.
+    assert_eq!(
+        shared::layout_hashes(&t),
+        vec!["BLAKE2B".to_string(), "SHA512".to_string()]
+    );
+    let hashes = vec!["BLAKE2B".to_string(), "SHA512".to_string()];
+
+    // Every DATA line of the package Manifest, re-rendered by the shared writer.
+    let data_line = |local: &str| {
+        let full = t.join("app/foo").join(local);
+        let d = shared::hash_file(&full, &hashes).unwrap();
+        let mut pairs: Vec<(String, String)> = d.hashes.into_iter().collect();
+        pairs.sort();
+        format!("{}\n", shared::entry_line("DATA", local, d.size, &pairs))
+    };
+    let mut data: Vec<String> = ["foo-1.ebuild", "metadata.xml", "files/p.patch"]
+        .iter()
+        .map(|n| data_line(n))
+        .collect();
+    data.sort();
+    let mut dist = vec![d1, d2];
+    dist.sort();
+    let expected: String = data.into_iter().chain(dist).collect();
+    let gz = fs::read(t.join("app/foo/Manifest.gz")).unwrap();
+    let mut text = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::MultiGzDecoder::new(&gz[..]), &mut text).unwrap();
+    assert_eq!(String::from_utf8(text).unwrap(), expected);
+
+    // The parent Manifest lists the package Manifest through the shared
+    // writer too (`app`, not the top: each Manifest lists its own children).
+    let d = shared::hash_file(&t.join("app/foo/Manifest.gz"), &hashes).unwrap();
+    let mut pairs: Vec<(String, String)> = d.hashes.into_iter().collect();
+    pairs.sort();
+    let line = format!(
+        "{}\n",
+        shared::entry_line("MANIFEST", "foo/Manifest.gz", d.size, &pairs)
+    );
+    let gz = fs::read(t.join("app/Manifest.gz")).unwrap();
+    let mut app_text = Vec::new();
+    std::io::Read::read_to_end(
+        &mut flate2::read::MultiGzDecoder::new(&gz[..]),
+        &mut app_text,
+    )
+    .unwrap();
+    let app_text = String::from_utf8(app_text).unwrap();
+    assert!(app_text.contains(&line), "{app_text}");
+    assert_eq!(verify(&t, &["-k"]).0, 0);
+}
+
+#[test]
 fn update_after_change_add_and_remove() {
     let t = repo_tree("gm-update");
     assert_eq!(write_cmd("create", &t, &["-p", "ebuild"]).0, 0);

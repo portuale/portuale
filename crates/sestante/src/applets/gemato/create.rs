@@ -7,16 +7,17 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use portage_binpkg::bytes_hex_digest;
+use portage_fetch::manifest_write;
 
 use super::manifest::{self, Entry, Kind};
 use super::{sig, verify};
 
-/// Hashes used when nothing names any.
-pub const DEFAULT_HASHES: [&str; 2] = ["BLAKE2B", "SHA512"];
+pub use manifest_write::layout_hashes;
+
 const MANIFEST_NAMES: [&str; 5] = [
     "Manifest",
     "Manifest.gz",
@@ -90,30 +91,6 @@ pub fn check_hashes(names: &[String], secure: bool) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// The hashes named by `manifest-hashes` in `metadata/layout.conf`.
-pub fn layout_hashes(repo: &Path) -> Vec<String> {
-    let text = fs::read_to_string(repo.join("metadata/layout.conf")).unwrap_or_default();
-    let mut v: Vec<String> = text
-        .lines()
-        .find_map(|l| {
-            let (k, val) = l.split_once('=')?;
-            (k.trim() == "manifest-hashes").then(|| val.to_string())
-        })
-        .map(|val| {
-            val.split_whitespace()
-                .map(str::to_uppercase)
-                .filter(|n| bytes_hex_digest(b"", n).is_some())
-                .collect()
-        })
-        .unwrap_or_default();
-    if v.is_empty() {
-        v = DEFAULT_HASHES.map(String::from).to_vec();
-    }
-    v.sort();
-    v.dedup();
-    v
 }
 
 /// A Manifest that was read from disk.
@@ -249,29 +226,12 @@ pub fn run(top_dir: &Path, cfg: &Config) -> Result<Summary, String> {
     plan.visit("", &mut top_coll)?;
     plan.finish(top_coll)?;
     for w in &plan.writes {
-        write_atomic(&w.path, &w.bytes)?;
+        manifest_write::write_atomic(&w.path, &w.bytes)?;
         for r in &w.remove {
             fs::remove_file(r).map_err(|e| format!("{}: {e}", r.display()))?;
         }
     }
     Ok(plan.sum)
-}
-
-/// Writes through a temporary file in the same directory and a rename.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let dir = path.parent().ok_or("no parent directory")?;
-    let name = path
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let tmp = dir.join(format!(".{name}.tmp{}", std::process::id()));
-    let result = fs::write(&tmp, bytes)
-        .and_then(|()| fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644)))
-        .and_then(|()| fs::rename(&tmp, path));
-    if let Err(e) = result {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("{}: {e}", path.display()));
-    }
-    Ok(())
 }
 
 /// A clear-signed copy of `text`, made by the system `gpg`.
@@ -539,7 +499,12 @@ impl Plan<'_> {
             let local = local_of(&c.path);
             lines.push((
                 local.clone(),
-                entry_line("MANIFEST", &local, c.size, &c.hashes),
+                manifest_write::entry_line(
+                    "MANIFEST",
+                    &manifest::escape(&local),
+                    c.size,
+                    &c.hashes,
+                ),
             ));
         }
         let mut data: Vec<(String, String)> = Vec::new();
@@ -555,7 +520,10 @@ impl Plan<'_> {
             } else {
                 ("DATA", local.clone())
             };
-            data.push((local.clone(), entry_line(tag, &shown, size, &hashes)));
+            data.push((
+                local.clone(),
+                manifest_write::entry_line(tag, &manifest::escape(&shown), size, &hashes),
+            ));
         }
         lines.sort();
         data.sort();
@@ -565,7 +533,10 @@ impl Plan<'_> {
             .map(|e| {
                 let mut h = e.hashes.clone();
                 h.sort();
-                (e.path.clone(), entry_line("DIST", &e.path, e.size, &h))
+                (
+                    e.path.clone(),
+                    manifest_write::entry_line("DIST", &manifest::escape(&e.path), e.size, &h),
+                )
             })
             .collect();
         dist.sort();
@@ -608,13 +579,4 @@ impl Plan<'_> {
             hashes: self.digests(&bytes),
         })
     }
-}
-
-/// `TAG path size HASH value ...`
-fn entry_line(tag: &str, path: &str, size: u64, hashes: &[(String, String)]) -> String {
-    let mut s = format!("{tag} {} {size}", manifest::escape(path));
-    for (n, h) in hashes {
-        s += &format!(" {n} {h}");
-    }
-    s
 }
