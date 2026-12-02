@@ -108,6 +108,10 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
         &resume_opts,
         &emerge_build::boot_marks(entries),
     );
+    // Observability publishes while the merge runs; dropping the monitor
+    // removes the file and the socket on every exit path.
+    // Portage: lib/_emerge/_observability.py (status file + socket lifecycle)
+    let _monitor = crate::portageq::Monitor::start_for_merge(merge_options);
     let merge_outcome = emerge_build::run_source_merge(emerge_build::RunSourceMergeArgs {
         entries,
         repos,
@@ -271,6 +275,11 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
     );
     // Merge every resolved entry, per-entry `Binary` vs `Source`.
     // See `emerge_getbinpkg::run_merge_plan`.
+    // A remote run publishes nothing locally: the work happens on the
+    // client, and a local snapshot would misdescribe it. Dropping the
+    // monitor removes the file and the socket on every exit path.
+    // Portage: lib/_emerge/_observability.py (status file + socket lifecycle)
+    let _monitor = crate::portageq::Monitor::start_for_merge(merge_options);
     if let Err(e) = emerge_getbinpkg::run_merge_plan(emerge_getbinpkg::RunMergePlanArgs {
         entries,
         config,
