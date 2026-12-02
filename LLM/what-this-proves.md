@@ -822,3 +822,13 @@ The expected values come from the PMS (repository names, `eclass/` and `licenses
 ```
 
 The schema is Portage's schema 1 (`lib/_emerge/_observability.py`, `build_snapshot`), used as a hint; the reason is the charter's fifth property (the operator can see what is happening). The same merge with the feature off (`l1-20261202T120144Z`) and on (`l1-20261202T120415Z`) has no unexplained difference and introduces no health failure. Tests: `a_task_row_follows_build_then_merge_then_goes` and `source_merge_plan_publishes_a_socket_row_and_cleans_up` (a `-j2` run whose polled snapshots carry the package's build row with its phase). Not covered: `--buildpkgonly` and `--fetchonly` runs, and the phase of the merge half (#952).
+
+### `portageq repositories_configuration` keeps portuale's own text (backlog #924, S1 cut)
+
+Byte parity with Portage's `config_string()` is a documented cut: no caller needs Portage's exact text. S0 captured host Portage 3.0.83 against portuale on the 7-section fixture root (`LLM/evidence/02.924/`): every repo-identifying fact agrees (names, `repo_name` renames + aliases, locations, priorities including the `-1000` main-repo default, `masters` values including the main-repo fallback); the delta is Portage-internal `sync-*`/`volatile` defaults, alphabetical-vs-priority section ordering and empty `masters = ` lines, and `emerge --info` reads a separate renderer. So `render_repos_conf` (`crates/portuale/src/portageq/repos.rs`) is unchanged and the pin holds portuale's own text. Try, on the fixture root (`cd fixtures; export PORTAGE_CONFIGROOT=$PWD ROOT=$PWD` with `PORTAGE_REPOSITORIES` set to the `repos.conf` text so the host global adds nothing):
+
+```
+$ portuale portageq repositories_configuration $PWD    # [DEFAULT] + one section per repo, own keys
+```
+
+Expected: `[DEFAULT]` with `main-repo = testrepo`, then one `[name]` section per repo carrying `location`, `masters` (only when non-empty), `priority`, `aliases`/`sync-type`/`sync-uri` when set — and no `auto-sync`, `volatile` or empty `masters = ` lines. Test: `repositories_configuration_names_every_repo` (hermetic `PORTAGE_REPOSITORIES`, `repos_config` alias prints the same text).

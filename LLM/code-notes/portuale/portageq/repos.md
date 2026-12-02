@@ -7,7 +7,7 @@ Repository, eclass and license commands.
 - `get_repo_path` matches resolved names only (Portage `treemap` has no aliases); `master_repositories` and the eclass commands also accept an alias (`repositories[arg]`). `RepoConfig.masters` holds paths; they are mapped back to names.
 
 ## fn render_repos_conf
-- Portuale's view of the parsed keys, not Portage's `config_string()` byte for byte (residue: parity if a caller needs it).
+- Portuale's view of the parsed keys, not Portage's `config_string()` byte for byte. Backlog #924 (DONE 2026-12-02) closed this as a documented cut: S0 (`LLM/evidence/02.924/diff-line.txt`) shows every repo-identifying fact agrees and the delta is Portage-internal sync/volatile defaults, alphabetical-vs-priority ordering and empty `masters = ` lines; no caller needs byte parity, so no `render_repos_conf_exact` was added. Pinned by `repositories_configuration_names_every_repo`.
 
 ## fn available_eclasses
 - Chain from `portage_repo::repo_eclass_chain`: the repo's direct masters, the repo, then its `eclass-overrides`, not transitive (Portage `repository/config.py:1266-1296`; owner-decided, PMS `tree-layout.tex:250-264` has no inheritance). The md5 validator (`md5_dict.rs`) keeps its own masters+location pair but shares the order through `repo_tree_chain_from_parts` (never the override chain).
