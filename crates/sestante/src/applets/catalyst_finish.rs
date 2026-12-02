@@ -506,9 +506,8 @@ mod tests {
 
     const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/catalyst_finish");
 
-    fn case_root(name: &str) -> PathBuf {
-        let r = std::env::temp_dir().join(format!("sestante-finish-unit-{name}"));
-        let _ = fs::remove_dir_all(&r);
+    fn case_root(name: &str) -> portage_util::TempDir {
+        let r = portage_util::TempDir::new(&format!("sestante-finish-unit-{name}"));
         fs::create_dir_all(r.join("usr/share/catalyst/arch")).unwrap();
         r
     }
@@ -608,7 +607,11 @@ mod tests {
         assert_eq!(n, 9);
     }
 
-    fn stage_fixture(name: &str, conf_text: &str, target: &str) -> (PathBuf, Conf, Spec) {
+    fn stage_fixture(
+        name: &str,
+        conf_text: &str,
+        target: &str,
+    ) -> (portage_util::TempDir, Conf, Spec) {
         let r = case_root(name);
         fs::write(
             r.join("usr/share/catalyst/arch/amd64.toml"),

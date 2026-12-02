@@ -654,6 +654,7 @@
 - [crates/sestante/src/applets/useflags.rs](sestante/applets/useflags.md) — 
 - [crates/sestante/src/ctx.rs](sestante/ctx.md) — The read-only database handle every applet gets (#857, S0).
 - [crates/sestante/src/host.rs](sestante/host.md) — 
+- [sestante test scratch discipline](sestante/test-scratch.md) — 
 
 ## use-reduce-harness
 - [crates/use-reduce-harness/src/main.rs](use-reduce-harness/main.md) — Neutral CLI test-harness binary for `use_reduce(flat=True)`.

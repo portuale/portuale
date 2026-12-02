@@ -3,6 +3,7 @@
 //! Prints one `cat/pkg-version` per visible version, oldest first; a miss
 //! prints nothing and exits 0, an invalid atom exits 2 with Portage's
 //! `ERROR: Invalid atom` line. `-n` collapses the versions to one `cat/pkg`.
+//! `--repo <name>` searches that repo only; an unknown name exits 1.
 // Portage: bin/portageq, pquery; dep/__init__.py, match_from_list
 
 use std::collections::BTreeSet;
@@ -36,6 +37,7 @@ struct Opts {
     orphaned: bool,
     no_version: bool,
     no_filters: bool,
+    repo: Option<String>,
 }
 
 /// One normalized query atom: the text matching is done with, plus the
@@ -91,12 +93,22 @@ fn parse_args(args: &[String]) -> Result<(Opts, Vec<String>), u8> {
             "--orphaned" => opts.orphaned = true,
             "--no-regex" => opts.no_regex = true,
             "--no-filters" => opts.no_filters = true,
+            "--repo" => {
+                let Some(value) = iter.next() else {
+                    eprintln!("ERROR: --repo requires an argument");
+                    return Err(2);
+                };
+                opts.repo = Some(value.clone());
+            }
             "-n" | "--no-version" => opts.no_version = true,
             _ => match arg.strip_prefix("--maintainer-email=") {
                 Some(value) => opts
                     .maintainer_emails
                     .extend(value.split(',').map(str::to_string)),
-                None => atoms.push(arg.clone()),
+                None => match arg.strip_prefix("--repo=") {
+                    Some(value) => opts.repo = Some(value.to_string()),
+                    None => atoms.push(arg.clone()),
+                },
             },
         }
     }
@@ -203,12 +215,27 @@ pub(super) fn pquery(args: &[String]) -> u8 {
             return 1;
         }
     };
+    // The resolved config comes from the full repo set, like Portage's
+    // `RootConfig`, which is built before the `--repo` filter below.
     let config = match crate::pretend::resolve_config_for_root(&config_root, &repos, &root) {
         Ok(config) => config,
         Err(e) => {
             eprintln!("portageq: {e}");
             return 1;
         }
+    };
+    // `--repo` searches that repo only; an unknown name ends 1 with no
+    // output and names the repo on stderr.
+    // Portage: bin/portageq, pquery
+    let repos: Vec<RepoConfig> = match &opts.repo {
+        Some(name) => match repos.iter().find(|r| r.name == *name).cloned() {
+            Some(repo) => vec![repo],
+            None => {
+                eprintln!("portageq: unknown repository: '{name}'");
+                return 1;
+            }
+        },
+        None => repos,
     };
 
     // Portage: a category or name `*` widens that half to every category or
@@ -332,23 +359,55 @@ mod tests {
         }
     }
 
-    /// A hermetic config root and one-repo tree. `metadata` writes each
-    /// package's `metadata.xml`; a package not named there has none, which
-    /// is *not* the same as an empty `<pkgmetadata/>`.
-    fn scratch_root(packages: &[&str], metadata: &[(&str, &str)]) -> portage_util::TempDir {
-        let dir = portage_util::TempDir::new("portageq_pquery");
-        let fx = fixtures();
-        let repo = dir.join("repo");
+    /// One repo's profiles and layout, named `name`.
+    fn write_repo(repo: &Path, name: &str) {
         write(
             &repo.join("profiles/default/make.defaults"),
             "ARCH=\"amd64\"\nACCEPT_KEYWORDS=\"${ARCH}\"\n",
         );
-        write(&repo.join("profiles/repo_name"), "testrepo\n");
+        write(&repo.join("profiles/repo_name"), &format!("{name}\n"));
         write(&repo.join("profiles/categories"), "dev-libs\n");
         write(
             &repo.join("metadata/layout.conf"),
             "profile-formats = portage-2\n",
         );
+    }
+
+    /// One fixture package copied into `repo`; `metadata` writes that
+    /// package's `metadata.xml`, a package not named there has none, which
+    /// is *not* the same as an empty `<pkgmetadata/>`.
+    fn copy_package(repo: &Path, package: &str, metadata: Option<&str>) {
+        let fx = fixtures();
+        let (cat, pn) = package.split_once('/').unwrap();
+        copy_dir(
+            &fx.join("repo").join(cat).join(pn),
+            &repo.join(cat).join(pn),
+        );
+        // The fixture package directory may carry a metadata.xml; the
+        // caller decides this root's metadata below.
+        let _ = fs::remove_file(repo.join(cat).join(pn).join("metadata.xml"));
+        let cache_src = fx.join("repo/metadata/md5-cache").join(cat);
+        let cache_dst = repo.join("metadata/md5-cache").join(cat);
+        fs::create_dir_all(&cache_dst).unwrap();
+        for entry in fs::read_dir(&cache_src).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&format!("{pn}-")) {
+                fs::copy(entry.path(), cache_dst.join(entry.file_name())).unwrap();
+            }
+        }
+        if let Some(text) = metadata {
+            write(&repo.join(cat).join(pn).join("metadata.xml"), text);
+        }
+    }
+
+    /// A hermetic config root and one-repo tree. `metadata` writes each
+    /// package's `metadata.xml`; a package not named there has none, which
+    /// is *not* the same as an empty `<pkgmetadata/>`.
+    fn scratch_root(packages: &[&str], metadata: &[(&str, &str)]) -> portage_util::TempDir {
+        let dir = portage_util::TempDir::new("portageq_pquery");
+        let repo = dir.join("repo");
+        write_repo(&repo, "testrepo");
         write(
             &dir.join("etc/portage/make.conf"),
             "ARCH=\"amd64\"\nACCEPT_KEYWORDS=\"amd64\"\n",
@@ -360,29 +419,33 @@ mod tests {
         )
         .unwrap();
         for package in packages {
-            let (cat, pn) = package.split_once('/').unwrap();
-            copy_dir(
-                &fx.join("repo").join(cat).join(pn),
-                &repo.join(cat).join(pn),
+            copy_package(
+                &repo,
+                package,
+                metadata.iter().find(|(p, _)| p == package).map(|(_, t)| *t),
             );
-            // The fixture package directory may carry a metadata.xml; the
-            // caller decides this root's metadata below.
-            let _ = fs::remove_file(repo.join(cat).join(pn).join("metadata.xml"));
-            let cache_src = fx.join("repo/metadata/md5-cache").join(cat);
-            let cache_dst = repo.join("metadata/md5-cache").join(cat);
-            fs::create_dir_all(&cache_dst).unwrap();
-            for entry in fs::read_dir(&cache_src).unwrap() {
-                let entry = entry.unwrap();
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with(&format!("{pn}-")) {
-                    fs::copy(entry.path(), cache_dst.join(entry.file_name())).unwrap();
-                }
-            }
         }
-        for (package, text) in metadata {
-            let (cat, pn) = package.split_once('/').unwrap();
-            write(&repo.join(cat).join(pn).join("metadata.xml"), text);
-        }
+        dir
+    }
+
+    /// A hermetic config root with two repos: `testrepo` holds
+    /// `dev-libs/p863digest`, `otherrepo` holds `dev-libs/abk0a`.
+    fn scratch_two_repos() -> portage_util::TempDir {
+        let dir = portage_util::TempDir::new("portageq_pquery_repo");
+        write_repo(&dir.join("repo1"), "testrepo");
+        write_repo(&dir.join("repo2"), "otherrepo");
+        write(
+            &dir.join("etc/portage/make.conf"),
+            "ARCH=\"amd64\"\nACCEPT_KEYWORDS=\"amd64\"\n",
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            "../../repo1/profiles/default",
+            dir.join("etc/portage/make.profile"),
+        )
+        .unwrap();
+        copy_package(&dir.join("repo1"), "dev-libs/p863digest", None);
+        copy_package(&dir.join("repo2"), "dev-libs/abk0a", None);
         dir
     }
 
@@ -398,6 +461,32 @@ mod tests {
                 "PORTAGE_REPOSITORIES",
                 "[DEFAULT]\nmain-repo = testrepo\n\n[testrepo]\nlocation = repo\n",
             )
+            .output()
+            .expect("portuale portageq spawns");
+        (
+            o.status.code().unwrap(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    }
+
+    /// `run` on a two-repo root: `testrepo` at `repo1`, `otherrepo` at
+    /// `repo2`. Absolute locations, so the host's repos.conf cannot leak
+    /// in and the run stays on the scratch root.
+    fn run_two(root: &Path, args: &[&str]) -> (i32, String, String) {
+        let repos = format!(
+            "[DEFAULT]\nmain-repo = testrepo\n\n[testrepo]\nlocation = {}\n\n[otherrepo]\nlocation = {}\n",
+            root.join("repo1").display(),
+            root.join("repo2").display(),
+        );
+        let o = Command::new(binary())
+            .arg("portageq")
+            .args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("PORTAGE_CONFIGROOT", root)
+            .env("ROOT", root)
+            .env("PORTAGE_REPOSITORIES", repos)
             .output()
             .expect("portuale portageq spawns");
         (
@@ -545,5 +634,138 @@ mod tests {
             (rc, out.as_str(), err.as_str()),
             (1, "", "unknown command: nosuchcommand (see --help)\n")
         );
+    }
+
+    /// S0 leg 2: `--repo` keeps the owning repo's versions.
+    #[test]
+    fn pquery_repo_match_lists_named_repo() {
+        let root = scratch_two_repos();
+        let (rc, out, err) = run_two(
+            &root,
+            &["pquery", "--repo", "testrepo", "dev-libs/p863digest"],
+        );
+        assert_eq!(
+            (rc, out.as_str(), err.as_str()),
+            (0, "dev-libs/p863digest-1.0\ndev-libs/p863digest-2.0\n", "")
+        );
+        // The `=` form takes the same value as the separate word.
+        let (rc, out, err) = run_two(&root, &["pquery", "--repo=testrepo", "dev-libs/p863digest"]);
+        assert_eq!(
+            (rc, out.as_str(), err.as_str()),
+            (0, "dev-libs/p863digest-1.0\ndev-libs/p863digest-2.0\n", "")
+        );
+    }
+
+    /// S0 leg 3: `--repo` for a repo without the package is the miss shape.
+    #[test]
+    fn pquery_repo_miss_is_silent_empty_rc_0() {
+        let root = scratch_two_repos();
+        let (rc, out, err) = run_two(
+            &root,
+            &["pquery", "--repo", "otherrepo", "dev-libs/p863digest"],
+        );
+        assert_eq!((rc, out.as_str(), err.as_str()), (0, "", ""));
+    }
+
+    /// S0 leg 10: `--repo` with no atom lists that repo's packages only.
+    #[test]
+    fn pquery_repo_scopes_the_full_listing() {
+        let root = scratch_two_repos();
+        let (rc, out, err) = run_two(&root, &["pquery", "--repo", "testrepo"]);
+        assert_eq!(
+            (rc, out.as_str(), err.as_str()),
+            (0, "dev-libs/p863digest-1.0\ndev-libs/p863digest-2.0\n", "")
+        );
+        let (rc, out, err) = run_two(&root, &["pquery", "--repo", "otherrepo"]);
+        assert_eq!(
+            (rc, out.as_str(), err.as_str()),
+            (
+                0,
+                "dev-libs/abk0a-1\ndev-libs/abk0a-2\ndev-libs/abk0a-3\n",
+                ""
+            )
+        );
+    }
+
+    /// S0 leg 4: an unknown `--repo` ends 1 with no output and names the
+    /// repo on stderr. Host Portage 3.0.83 has no designed text here: it
+    /// dies with an unhandled `KeyError` traceback, which portuale does
+    /// not copy (charter: Portage's accidents stay Portage's).
+    #[test]
+    fn pquery_unknown_repo_is_rc_1() {
+        let root = scratch_two_repos();
+        for args in [
+            vec!["pquery", "--repo", "nosuchrepo", "dev-libs/p863digest"],
+            vec!["pquery", "--repo=nosuchrepo", "dev-libs/p863digest"],
+        ] {
+            let (rc, out, err) = run_two(&root, &args);
+            assert_eq!(
+                (rc, out.as_str(), err.as_str()),
+                (1, "", "portageq: unknown repository: 'nosuchrepo'\n"),
+                "{args:?}"
+            );
+        }
+        // A `--repo` with no value never reaches atom parsing.
+        let (rc, out, err) = run_two(&root, &["pquery", "--repo"]);
+        assert_eq!(
+            (rc, out.as_str(), err.as_str()),
+            (2, "", "ERROR: --repo requires an argument\n")
+        );
+    }
+
+    /// S0 legs 5 and 6: the atom's own `::repo` filters by itself.
+    #[test]
+    fn pquery_atom_repo_qualifier_filters() {
+        let root = scratch_two_repos();
+        let (rc, out, err) = run_two(&root, &["pquery", "dev-libs/p863digest::testrepo"]);
+        assert_eq!(
+            (rc, out.as_str(), err.as_str()),
+            (0, "dev-libs/p863digest-1.0\ndev-libs/p863digest-2.0\n", "")
+        );
+        let (rc, out, err) = run_two(&root, &["pquery", "dev-libs/p863digest::otherrepo"]);
+        assert_eq!((rc, out.as_str(), err.as_str()), (0, "", ""));
+    }
+
+    /// S0 leg 7: an agreeing `--repo` and `::repo` compose.
+    #[test]
+    fn pquery_repo_flag_and_qualifier_agree() {
+        let root = scratch_two_repos();
+        let (rc, out, err) = run_two(
+            &root,
+            &[
+                "pquery",
+                "--repo",
+                "testrepo",
+                "dev-libs/p863digest::testrepo",
+            ],
+        );
+        assert_eq!(
+            (rc, out.as_str(), err.as_str()),
+            (0, "dev-libs/p863digest-1.0\ndev-libs/p863digest-2.0\n", "")
+        );
+    }
+
+    /// S0 legs 8 and 9: a `--repo` conflicting with the atom's `::repo`
+    /// is the miss shape, not an error.
+    #[test]
+    fn pquery_repo_flag_and_qualifier_conflict_is_miss() {
+        let root = scratch_two_repos();
+        for args in [
+            vec![
+                "pquery",
+                "--repo",
+                "testrepo",
+                "dev-libs/p863digest::otherrepo",
+            ],
+            vec![
+                "pquery",
+                "--repo",
+                "otherrepo",
+                "dev-libs/p863digest::testrepo",
+            ],
+        ] {
+            let (rc, out, err) = run_two(&root, &args);
+            assert_eq!((rc, out.as_str(), err.as_str()), (0, "", ""), "{args:?}");
+        }
     }
 }

@@ -31,5 +31,8 @@ default = ["vdb-sqlite", "vdb-redb"]
 vdb-sqlite = ["portage-vdb/vdb-sqlite"]
 vdb-redb = ["portage-vdb/vdb-redb"]
 
+[dev-dependencies]
+portage-util = { path = "../portage-util" }
+
 [lints]
 workspace = true

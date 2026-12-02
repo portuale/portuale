@@ -427,8 +427,7 @@ mod tests {
 
     #[test]
     fn digest_picks_the_algorithm_from_the_recorded_length() {
-        let dir = std::env::temp_dir().join(format!("sestante-qcheck-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = portage_util::TempDir::new("sestante-qcheck");
         let f = dir.join("a");
         fs::write(&f, b"abc").unwrap();
         let Digest3::Value(m) = digest(&f, 32) else {
@@ -440,7 +439,6 @@ mod tests {
         };
         assert_eq!(s, "a9993e364706816aba3e25717850c26c9cd0d89d");
         assert!(matches!(digest(&f, 7), Digest3::Unknown));
-        fs::remove_dir_all(dir).ok();
     }
 
     /// The ELF gate matches `is_prelink_elf`: magic, then `e_type` at byte
@@ -471,23 +469,21 @@ mod tests {
     #[test]
     fn prelink_search_needs_an_executable() {
         assert_eq!(find_prelink_in(&[]), None);
-        let dir = std::env::temp_dir().join(format!("sestante-qcheck-pre-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let guard = portage_util::TempDir::new("sestante-qcheck-pre");
+        let dir = guard.path().to_path_buf();
         assert_eq!(find_prelink_in(std::slice::from_ref(&dir)), None);
         let bin = dir.join("prelink");
         fs::write(&bin, "x").unwrap();
         assert_eq!(find_prelink_in(std::slice::from_ref(&dir)), None);
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(find_prelink_in(std::slice::from_ref(&dir)), Some(bin));
-        fs::remove_dir_all(dir).ok();
     }
 
     /// A failing tool falls back to the plain file, like the original's
     /// `cat` fallback; without the tool the plain digest is unchanged.
     #[test]
     fn digest_undo_falls_back_when_prelink_fails() {
-        let dir = std::env::temp_dir().join(format!("sestante-qcheck-undo-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = portage_util::TempDir::new("sestante-qcheck-undo");
         let mut elf = vec![0u8; 64];
         elf[..4].copy_from_slice(b"\x7fELF");
         elf[4] = 1;
@@ -512,6 +508,5 @@ mod tests {
             digest_undo(&e, 7, Some(Path::new("/bin/false"))),
             Digest3::Unknown
         ));
-        fs::remove_dir_all(dir).ok();
     }
 }
