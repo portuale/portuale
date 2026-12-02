@@ -832,3 +832,24 @@ $ portuale portageq repositories_configuration $PWD    # [DEFAULT] + one section
 ```
 
 Expected: `[DEFAULT]` with `main-repo = testrepo`, then one `[name]` section per repo carrying `location`, `masters` (only when non-empty), `priority`, `aliases`/`sync-type`/`sync-uri` when set — and no `auto-sync`, `volatile` or empty `masters = ` lines. Test: `repositories_configuration_names_every_repo` (hermetic `PORTAGE_REPOSITORIES`, `repos_config` alias prints the same text).
+
+### `portageq pquery` is Portage's package query (backlog #923, S2)
+
+`portuale portageq pquery` now follows Portage 3.0.83's pquery branch: one `cat/pkg-ver` line per visible version, oldest first; `-n`/`--no-version` collapses them to one `cat/pkg` per package; a miss prints nothing and exits 0; an invalid atom prints `ERROR: Invalid atom: '<arg>'` on stderr and exits 2; and a bare first word that is an atom also runs the query. `--maintainer-email` reads the shared S1 `metadata.xml` maintainer reader, `--orphaned` matches an existing `metadata.xml` with no package maintainers (a missing file is not orphaned), and there is no herd search: a positional herd name is a package-name atom. Live, from the repo root with the fixture root (`fixtures`):
+
+```
+$ export PORTAGE_CONFIGROOT=$PWD/fixtures ROOT=$PWD/fixtures
+$ export PORTAGE_REPOSITORIES="$(cat fixtures/etc/portage/repos.conf/repos.conf)"
+$ ./target/release/portuale portageq pquery 'dev-libs/p863digest*'
+dev-libs/p863digest-1.0
+dev-libs/p863digest-2.0
+$ ./target/release/portuale portageq pquery -n dev-libs/p863digest
+dev-libs/p863digest
+$ ./target/release/portuale portageq pquery --maintainer-email nobody@example.com | wc -c
+0
+$ ./target/release/portuale portageq pquery '!!!'; echo $?
+ERROR: Invalid atom: '!!!'
+2
+```
+
+The expected bytes are the S0 capture of host Portage 3.0.83 (`LLM/evidence/02.923/before.txt`, 9 legs; `decision.txt` for the miss-vs-invalid distinction). Tests: `crates/portuale/src/portageq/pquery.rs`, built on scratch roots, not the shared fixtures.
