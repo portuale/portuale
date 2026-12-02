@@ -42,6 +42,25 @@ pub(crate) fn installed_walk_metadata(
     std::sync::Arc::new(map)
 }
 
+/// The live ebuild metadata for one installed `cat/pkg-version` from the repo
+/// the vdb records, and only from it: `None` when the vdb names no repository,
+/// the repo is not configured, or it no longer has that version. Callers that
+/// must not guess an origin (a removal decision) use this one.
+pub(crate) fn live_metadata_from_recorded_repo(
+    repos: &[RepoConfig],
+    root: &Path,
+    category: &str,
+    package: &str,
+    version: &str,
+) -> Option<std::sync::Arc<HashMap<String, String>>> {
+    let pf = format!("{package}-{version}");
+    let recorded = read_vdb_string(root, category, package, version, "repository");
+    let repo = repos
+        .iter()
+        .find(|r| !recorded.is_empty() && r.name == recorded)?;
+    repo_aux_metadata(&repo.location, category, &pf).ok()
+}
+
 /// The live ebuild metadata for one installed `cat/pkg-version`, always from the
 /// repo the vdb says it was built from, never from a repo-priority search. `None`
 /// when the version is gone from the recorded repo. One shared helper, so the
@@ -56,11 +75,7 @@ pub(crate) fn live_metadata_for_installed(
     version: &str,
 ) -> Option<std::sync::Arc<HashMap<String, String>>> {
     let pf = format!("{package}-{version}");
-    let recorded = read_vdb_string(root, category, package, version, "repository");
-    if !recorded.is_empty()
-        && let Some(repo) = repos.iter().find(|r| r.name == recorded)
-        && let Ok(meta) = repo_aux_metadata(&repo.location, category, &pf)
-    {
+    if let Some(meta) = live_metadata_from_recorded_repo(repos, root, category, package, version) {
         return Some(meta);
     }
     // Fallback narrowing: a missing `repository` file (minimal fixture vdbs) or a

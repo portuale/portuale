@@ -32,3 +32,6 @@ Installed packages' metadata as the resolver sees it: raw vdb records vs the dyn
 
 ## no gate (#571, deliberate)
 - Vdb-anchored addressed read of an installed package's own metadata (`aux_get` analog); installed categories come from vdb contents, never the file.
+
+## fn live_metadata_from_recorded_repo
+- The first half of `live_metadata_for_installed`: the recorded repo only, no priority-search fallback. Depclean/prune use it (see the depclean note, `DepMetaCache`); the resolver keeps the fallback.

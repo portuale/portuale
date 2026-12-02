@@ -67,3 +67,8 @@ depclean, prune and clean selection.
 
 ## fn print_cycle_suggestion (portuale)
 - Portage `show_cycle_suggestion`'s text (`96c320967`): the two-line sentence, then `emerge --depclean` with every member as `=cpv`, sorted as strings (`sorted("=" + member.cpv ...)`), then a blank line. Written to stdout (Portage `writemsg_stdout`), no colour.
+
+## struct DepMetaCache
+- The depclean/prune walks read an installed package's `*DEPEND` through the live ebuild (Portage `FakeVartree._apply_dynamic_deps`, bug 368725) so a no-revbump `RDEPEND` change keeps its provider. Backlog #950 is the resolve-feedback half still on the snapshot.
+- The live ebuild comes from `live_metadata_from_recorded_repo`: the repo the vdb `repository` file names, and no other. The resolver's `live_metadata_for_installed` falls back to a priority search when there is no recorded repo; a removal decision must not, because a vdb entry without `repository` (minimal fixtures, a removed repo) would read another repo's package of the same name. The first version of this change used the fallback and broke six pmtest pins that way (2026-12-02: `keeper`, `mm`, ... in the pin roots collide with the shared fixture repo).
+- Pinned by `depclean_cleanlist_dynamic_deps_sees_a_no_revbump_rdepend_addition` (portage-repo) and pmtest `test_depclean_reads_dependencies_added_to_an_ebuild_without_a_revision_bump`. The shared-vdb `--prune` pin's stderr was blessed once: its synthetic installed packages have live ebuilds that need uninstalled packages, which the live view now lists.

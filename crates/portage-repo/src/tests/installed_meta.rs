@@ -55,10 +55,17 @@ fn live_metadata_for_installed_prefers_the_recorded_repo() {
     let meta = live_metadata_for_installed(&repos, &root, "dev-libs", "twounit", "1.0")
         .expect("recorded repo carries the version");
     assert_eq!(meta.get("RDEPEND").map(String::as_str), None);
+    assert!(
+        live_metadata_from_recorded_repo(&repos, &root, "dev-libs", "twounit", "1.0").is_some()
+    );
     let _ = std::fs::remove_dir_all(&root);
 
-    // No `repository` file: the priority search is the fallback.
+    // No `repository` file: the priority search is the fallback; the
+    // recorded-repo-only lookup (used by removal) refuses to guess.
     let root = tmp_vdb("dev-libs", "twounit-1.0", &[("USE", b"\n")]);
+    assert!(
+        live_metadata_from_recorded_repo(&repos, &root, "dev-libs", "twounit", "1.0").is_none()
+    );
     let meta = live_metadata_for_installed(&repos, &root, "dev-libs", "twounit", "1.0")
         .expect("fallback search finds the version");
     assert_eq!(
@@ -72,6 +79,9 @@ fn live_metadata_for_installed_prefers_the_recorded_repo() {
         "dev-libs",
         "twounit-1.0",
         &[("repository", b"gone-overlay\n"), ("USE", b"\n")],
+    );
+    assert!(
+        live_metadata_from_recorded_repo(&repos, &root, "dev-libs", "twounit", "1.0").is_none()
     );
     let meta = live_metadata_for_installed(&repos, &root, "dev-libs", "twounit", "1.0")
         .expect("fallback search finds the version");

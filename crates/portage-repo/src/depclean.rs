@@ -160,7 +160,7 @@ impl<'a> DepMetaCache<'a> {
                 version.to_string(),
             ))
             .or_insert_with(|| {
-                crate::resolve::live_metadata_for_installed(
+                crate::resolve::live_metadata_from_recorded_repo(
                     self.repos, self.root, category, package, version,
                 )
             })
