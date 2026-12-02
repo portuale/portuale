@@ -127,6 +127,31 @@ child. Three details are unit-pinned because each one silently breaks parity:
   fetched file if verification succeeds; a verification failure aborts before
   anything merges, leaving no VDB entry and no payload.
 
+## Ownership, privilege, preserved libraries, bootstrap
+
+- **Ownership follows the image.** A merged file or symlink gets the owner and
+  group recorded in the image (`lchown_or_chown` in `ebuild_merge.rs`), called
+  unconditionally, not only as root. A directory is chowned **only when
+  newly created**: an existing one is left alone (Portage's `mergeme`), or
+  every package installing into `/usr/lib` would reset its ownership.
+- **Merge and unmerge need privilege**: `geteuid() == 0`, or the caller owns
+  `$ROOT` and it is not world-writable (`crates/portuale/src/privileges.rs`).
+  Pretend and the read-only queries are exempt, as are non-merge `ebuild` phases.
+  Gate a root-only test on `geteuid() == 0` and also run it under `sudo`
+  (`portuale-host-environment`).
+- **Preserved libraries are self-clearing.** After a merge or unmerge, a preserved
+  `.so` no consumer still needs is pruned (`find_unused_preserved_libs`); the
+  `@preserved-rebuild` set and the `!!! existing preserved libs:` notice tell
+  the user what to rebuild. One known narrowing: the registry branch of
+  `LinkageMapELF.rebuild()` is not ported, and `soname_consumers` (soname
+  reverse lookup) stands in for it.
+- **Bootstrap build (charter 2a)**, owner rules of 2026-11-15: check
+  `use.force`/`use.mask` before planning the reduced-USE build. The temporary build
+  need **not** satisfy `REQUIRED_USE` or other packages' `[flag]` deps. `--resume`
+  must keep the bootstrap marker (a nested key in the mtimedb `resume` object,
+  top-level shape stays Portage's). If the three builds do not all complete,
+  tell the user; the final state must match `/etc/portage`.
+
 ## Traps
 
 - **Plumbing a fix "properly" can turn an arm off everywhere.** Making the

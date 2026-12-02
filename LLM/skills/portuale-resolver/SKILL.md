@@ -68,12 +68,7 @@ rule to follow:
   counts; the L0 bed and the contract suite assert that total is zero
   (`check_unparsed_dep_tokens` in `output_invariants.py`).
 
-Historical instances, for orientation only: slot ops `foo:0=` (`what-this-proves.until-2026-11-07.md:61-66`), USE deps
-(`:74-77`), slot visited-set (`:396`), sub-slot feed (`:1229`), blockers `!!`
-(`:1473`), `package.provided` (`:8504`), nested fragments (`:17303`),
-`[use]`-unsat (`:8461`).
-
-The invariant that governs every fix is **never silently wrong**
+The invariant for every fix is **never silently wrong**
 (`LLM/code-notes/portage-use-reduce/lib.md:77,113`; charter properties 1 and
 5). A dependency portuale cannot honour must produce a visible outcome — an
 entry, a candidate, or a message that names the cause and an action — not
@@ -81,11 +76,35 @@ silence. Prefer extending a guard like the one above over adding a one-off fix.
 
 ## The second family: a scope cut whose doc outlived it
 
-A v1 cut is documented, later closed, and the paragraph is frozen because the
-record is append-only. Traps of this shape accumulate in the module docs of
-`portage-dep`, `portage-repo`, `ebuild_*` and in `what-this-proves.md`
-(`LLM/recurring-issues.md` §2, ~102 + 53 narrowings). Before treating a
+A v1 cut is documented, later closed, and its paragraph stays frozen because the
+record is append-only (`LLM/recurring-issues.md` §2). Before treating a
 "documented cut" as current, check the backlog entry it points at.
+
+## Lessons from fixed resolver bugs
+
+- **Port a dump, then the algorithm.** `emerge -p --debug` prints Portage's whole
+  digraph (nodes, edges, priorities) right before `_serialize_tasks`.
+  `PORTUALE_DEBUG_MERGE_GRAPH=1` prints portuale's in the same `NODE`/`EDGE` shape.
+  Run the port on Portage's own graph first: that separates a wrong schedule from
+  a wrong graph; then diff nodes, edges, priorities, order.
+- **The merge-order graph needs installed nodes too.** Portage's graph carries each
+  installed node's full recorded dependency tree, so a shallow installed subtree
+  clears before a deep one. Build it from the VDB `*DEPEND` (forward closure,
+  synthetic `AlreadyInstalled` nodes dropped from the output), gated on the plan
+  having a reinstall, upgrade, downgrade or new slot.
+- **`||` prefers what is installed.** An alternative whose package is installed
+  ranks above an available one, above an unsatisfiable one (Portage's
+  `preferred_installed`); first-listed-wins hit a broken `REQUIRED_USE`.
+- **Installed pins apply only to reachable consumers.** A reverse-dependency pin
+  from an installed package counts only if that package is reachable from
+  `@world`, `@selected` or `@system` over the installed graph, or is in the plan
+  (`ResolveCtx::slot_op_reachable`).
+- **Profile masks fold in profile-chain order**, never re-sorted by atom
+  specificity (a child's bare `-flag` must cancel a parent's versioned mask).
+- **A fail-fast replay under `=n` is pass 1 only**, and replays only unconditional
+  `[flag]`/`[-flag]` use-deps; replaying conditional ones gave a false contradiction
+ . A fixture meant to stay silent needs a plain upgrade in the target, or
+  Portage's complete mode stays off.
 
 ## Mechanisms you will meet
 
@@ -96,11 +115,24 @@ record is append-only. Traps of this shape accumulate in the module docs of
 | **Demoters** | a demotion is recorded at commit time; a *novel higher-in-slot demoter* selected after the skip is invisible to the commit-time void (#652) |
 | **Seeds and skips** | `seed_queue` skip-if-demoter-masked; `select_expansion_arms` with `keep_demoted` |
 | **Post-skip re-resolution** | the graph is re-resolved after a skip; the recheck gate (#655, #656) is what stops a void from re-firing |
-| **Backtracking** | `backtrack: N/M` is part of the report; a `--debug` row therefore carries a count line Portage never prints |
-| **Blockers** | a masked block is a *display* outcome as much as a resolution one |
+| **Backtracking** | `backtrack: N/M` is part of the report |
 | **`@world`** | a world update is a different entry path; `--update`, `--deep`, `--changed-deps` change which parameters the walk sees |
 | **`package.provided`** | provides an atom with no package; the drop there is the classic silent failure |
 | **Pubgrub bridge** | over-merge in the bridge, not the engine: bare targets became every slot, installed packages expanded as if `--deep`, build deps dropped, no `R` displayed |
+
+## Decisions that bind every solver
+
+- **Co-upgrade of slot-operator holders.** When a package such as `dev-lang/perl`
+  moves to a new sub-slot, every installed package that depends on the old one
+  with `:=` (`dev-lang/perl:0/5.42=`) is upgraded or rebuilt in the same plan if it
+  would then depend on the new one (`:0/5.44=`). Withhold the update only when
+  some holder has no route to the new version. The computation is **shared** by
+  the default, pubgrub and resolvo solvers; do not implement it in one and copy
+  it. Reuse `rev_dep_pin_holdable` (`resolve/rev_dep.rs`) and `resolve/withhold.rs`.
+  The default solver stops matching Portage's `R` plus skipped-update block here:
+  log it in `LLM/portage-quirks.md`, review pins and corpus (owner, 2026-11-10).
+- **The end state is consistent; a conflict means a hold** (charter, property 1).
+  A note naming the broken consumer does not excuse it.
 
 ## Parameter plumbing
 
@@ -138,6 +170,4 @@ the flag, so `--usepkg=n` still counts.
 
 ## History
 
-The plans, reviews and captures this rule came from are archived: see
-[`LLM/ARCHIVE.md`](../../ARCHIVE.md); `git log` and the backlog entries in
-`LLM/backlog-tasks.md` hold the per-item story.
+See `LLM/ARCHIVE.md` and `LLM/backlog-tasks.md`.

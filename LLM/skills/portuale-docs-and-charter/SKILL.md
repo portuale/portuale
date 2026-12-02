@@ -93,6 +93,17 @@ checkers above are the part that fails on a docs-only change.
 - **`fact_coverage.py` is not a formality**: it is how a comment rewrite is
   proven lossless, and it catches the backticked fact you thought was prose.
 
+## Language and names
+
+- Talk to the owner in Italian unless they write in English; code, commits,
+  backlog entries, plans, comments and skills are in English.
+- `README.md` files are in English. `USAGE.AGENTS.md` and other agent-only files
+  are for LLMs, not humans: keep them short and do not translate or soften them.
+- The reference package manager is **"Portage"**: never "real", "PM oracle" or
+  "portage reale" (new docs and commit messages too).
+- Do not use "drop-in replacement" or "mimic Portage" for portuale; the charter
+  says what it is.
+
 ## Where to look
 
 | Question | Source |

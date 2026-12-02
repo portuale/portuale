@@ -102,6 +102,13 @@ Record a suspect in `LLM/portage-quirks.md` (Q-numbers) and make the omission
 explicit in the slice — e.g. Q16, the gpkg basename mismatch warning, is
 recorded and deliberately not implemented.
 
+Before scoping a divergence slice, grep the bug list for its shape. A CONFIRMED
+match: cite the bug number in the quirk entry and park or close the item instead
+of porting it. An unconfirmed match is a hint only. A quirk entry holds the
+behaviour, the source citation, the **first Portage version seen**, why it looks
+wrong, and whether portuale copies it. In text, write **"Portage"** (with the
+version when it matters), never "real" or "the oracle".
+
 ## When a difference does not matter
 
 A difference from Portage is a defect only if the user is worse off: wrong

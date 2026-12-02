@@ -5,7 +5,7 @@ description: Use when turning a backlog entry into a finished piece of work in p
 
 # Delivering a slice
 
-`AGENTS.md` states the rhythm; this skill is the operating detail that the
+`portuale-next-slice` states the rhythm; this skill is the operating detail that the
 rhythm leaves implicit — the parts that cost a slice when they are missed.
 
 ## The shape of a slice
@@ -121,6 +121,42 @@ bed run is active. Two extra rules:
    plan headers against the backlog, duplicated numbers, tier prefixes and the
    shrink-only `ALLOW` list.
 
+## Closing an item without fixing it
+
+The owner uses these words; each has one meaning in `LLM/backlog-tasks.md`:
+
+- **WITHDRAWN** — the premise was wrong or the work was removed: a Portage
+  difference that was not a portuale problem, a capture made under different
+  options, a plan cache removed on purpose. State why in one sentence; if code
+  lives on, name the `archive/…` branch and commits.
+- **WONTFIX** — a real finding the owner decided not to fix (cost, complexity, or
+  another way to reach the goal). Say what was measured and what replaces it.
+- **CANTFIX** — the owner's word when the condition cannot currently be met.
+  Re-check that the conditions still hold before using it: the resolver changed a
+  lot in the meantime.
+- **not reproducible** — closed as WITHDRAWN or CLOSED with the failed repro as
+  evidence.
+
+Mark the entry `**<STATUS> <date> (owner decision; was: OPEN …)**`. A plan file
+needs `Status: done` only for DONE, CLOSED or WITHDRAWN (the checker enforces it).
+A residue of a closed item still gets its own number. A test written for the item
+that was closed WONTFIX is deleted with it, unless the owner says to keep it.
+
+## "Pick a backlog to close"
+
+When the owner says "scegli un backlog da chiudere insieme a tutti i backlog
+generati dalla sua lavorazione":
+
+1. List the open entries (`grep -nE '^[0-9]+\. \*\*OPEN'`), skip any whose premise
+   you cannot ground in current code (`git log` may show it shipped).
+2. Prefer an entry with one clear success test and no owner decision pending; say
+   in one line why it is the easiest and what residues you expect.
+3. Do it as a normal slice, and **every backlog item the work files as a residue
+   is part of the job**: finish it, withdraw it with a reason, or leave it open
+   with a free number and say so. Nothing is left only in a commit message.
+4. Standing requests like "commit both repos" or "merge in main" mean the pair
+   rules above (pmtest first, same branch name); they do not mean push.
+
 ## Traps
 
 - **A residue without a number is a lost residue.** It disappears from the
@@ -141,7 +177,8 @@ bed run is active. Two extra rules:
 
 | Question | Source |
 |---|---|
-| The rhythm, rules, numbering, two-repo pairing | `AGENTS.md` |
+| The rhythm and commit format | skill `portuale-next-slice` |
+| Hard rules, entry points | `AGENTS.md` |
 | Open work and its numbers | `LLM/backlog-tasks.md` |
 | Why a past slice was done as it was | `LLM/ARCHIVE.md` (archived plans), `git log` |
 | Doc/tooling invariants | skill `portuale-docs-and-charter` |
