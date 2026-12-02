@@ -1,7 +1,7 @@
 //! `emerge --status`: the observability viewer wired to the `portageq jobs`
 //! reader. Grounding: `LLM/evidence/02.930/S0-host-emerge-status.md` (host
 //! Portage 3.0.83 `emerge --status` idle capture: empty stdout, the 126-byte
-//! hint plus newline on stderr, exit 1) and the oracle source it cites
+//! hint line on stderr (newline included), exit 1) and the oracle source it cites
 //! (`lib/_emerge/main.py:1294-1314`, the `missing_feature_hint` branch;
 //! `lib/_emerge/_observability.py:399-417`, the hint rule).
 

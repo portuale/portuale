@@ -884,3 +884,24 @@ $ portuale ebuild .../p863digest-2.0.ebuild fetch
 ```
 
 The expected names are S0's host capture (`LLM/evidence/02.941/`, `host-digest-4hashes.Manifest.txt` and `host-digest-10hashes.Manifest.txt`; Portage `checksum.py` `hashfunc_map`/`get_valid_checksum_keys`), and the unknown-name rule is the S0 `FOO256` probe (rc 0, warning only). Tests: `hash_file_matches_known_digests` (all-ten `printf 'hello'` literals, commands in the docstring), `verify_digests_checks_every_manifest_hash_name` (file + streaming, lowercase, mismatch), `unsupported_hash_name_is_warned_and_dropped_never_refused`, and `manifest_written_with_new_hash_names_is_accepted_by_fetch` (round-trip through `fetch_src_uri`).
+
+### `emerge --status` shows the running emerge jobs (backlog #930, S1)
+
+`emerge --status` is the observability viewer the owner chose on 2026-12-01, not "portage's view of the world": it reads the same `<EPREFIX>/run/portage` snapshots as `portageq jobs` and prints that table (or the snapshot list under `--json`), with no new snapshot machinery and no scheduler/monitor edit. The idle case reproduces the S0 host capture byte-for-byte -- empty stdout, the hint on stderr, exit 1 (`LLM/evidence/02.930/status-idle.stdout` is 0 bytes, `status-idle.stderr` is 126 bytes including its newline; oracle `lib/_emerge/main.py:1294-1314` and `lib/_emerge/_observability.py:399-417`) -- while the `portageq jobs` reader rule stays exit 0 always. Combined with another action `--status` is ignored and the other action runs, pinned and documented in `mrg --help`; Portage refuses any two actions (`multiple_actions`), but portuale's dispatch already lets one action win, and a passive viewer must never swallow a resolving or destructive run. Live, in an empty EPREFIX (host FEATURES without `observability`):
+
+```
+$ EPREFIX=/tmp/e portuale emerge --status; echo rc=$?
+Nothing to report. Note that emerge only publishes status when it is started with FEATURES="observability"; see make.conf(5).
+rc=1
+```
+
+and with a snapshot whose `emerge_pid` is a running process (`/tmp/e/run/portage/emerge-<pid>.json`):
+
+```
+$ EPREFIX=/tmp/e portuale emerge --status; echo rc=$?
+emerge[3529078]: 1 running, 3/5 done, 0 failed
+  dev-libs/status-live-1.0                      compile        12s
+rc=0
+```
+
+Tests: `status_shows_no_processes_when_idle` (the hint byte-for-byte; `--json` changes nothing on the hint path), `status_lists_a_live_snapshot` (fake run path, live pid, table, exit 0) and `status_is_ignored_when_another_action_is_given`.
