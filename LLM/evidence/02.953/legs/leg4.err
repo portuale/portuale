@@ -1,0 +1,13 @@
+Traceback (most recent call last):
+  File "/usr/lib/python-exec/python3.14/portageq", line 1539, in <module>
+    sys.exit(main(sys.argv))
+             ~~~~^^^^^^^^^^
+  File "/usr/lib/python-exec/python3.14/portageq", line 1459, in main
+    return pquery(parser, opts, args)
+  File "/usr/lib/python-exec/python3.14/portageq", line 1159, in pquery
+    repos = [portdb.repositories[opts.repo]]
+             ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^
+  File "/usr/lib/python3.14/site-packages/portage/repository/config.py", line 1414, in __getitem__
+    return self.prepos[repo_name]
+           ~~~~~~~~~~~^^^^^^^^^^^
+KeyError: 'nosuchrepo'
