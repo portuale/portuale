@@ -246,16 +246,9 @@ pub fn read_xml(e: &Ebuild) -> Option<String> {
     .ok()
 }
 
-/// The maintainer e-mail addresses of a `metadata.xml`.
-pub fn maintainers(xml: &str) -> Vec<String> {
-    let block = Regex::new(r"(?s)<maintainer\b.*?</maintainer>").unwrap();
-    let email = Regex::new(r"(?s)<email>(.*?)</email>").unwrap();
-    block
-        .find_iter(xml)
-        .filter_map(|m| email.captures(m.as_str()))
-        .map(|c| c[1].trim().to_string())
-        .collect()
-}
+/// The maintainer e-mail addresses of a `metadata.xml`: the shared reader,
+/// re-exported so every tree applet lists the same addresses.
+pub use portage_repo::maintainer_emails as maintainers;
 
 /// The `(type, value)` remote ids of a `metadata.xml`.
 pub fn remote_ids(xml: &str) -> Vec<(String, String)> {

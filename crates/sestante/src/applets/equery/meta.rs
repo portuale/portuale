@@ -408,43 +408,19 @@ fn paragraphs(text: &str) -> Vec<String> {
     out
 }
 
-/// `metadata.xml` without its `<upstream>` blocks.
-fn without_upstream(xml: &str) -> String {
-    let mut out = String::new();
-    let mut rest = xml;
-    while let Some(i) = rest.find("<upstream") {
-        out.push_str(&rest[..i]);
-        match rest[i..].find("</upstream>") {
-            Some(e) => rest = &rest[i + e + "</upstream>".len()..],
-            None => return out,
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The maintainers of the package, one line each; `long` adds name, scope
-/// and description.
+/// The maintainers of the package, one line each; `long` adds name and
+/// description. Parsed by the shared reader; `<upstream>` entries are not
+/// the package's, so they are stripped first.
 fn maintainers(xml: &str, long: bool) -> Vec<String> {
-    maintainer_lines(&without_upstream(xml), long)
+    maintainer_lines(&portage_repo::without_upstream(xml), long)
 }
 
+/// One [`portage_repo::Maintainer::line`] per `<maintainer>` block of `xml`.
 fn maintainer_lines(xml: &str, long: bool) -> Vec<String> {
-    let mut v = Vec::new();
-    for body in raw_block(xml, "maintainer") {
-        let email = tag_body(&body, "email").unwrap_or_default();
-        let mut line = email.trim().to_string();
-        if long {
-            if let Some(n) = tag_body(&body, "name").filter(|n| !n.trim().is_empty()) {
-                line.push_str(&format!(" ({})", n.trim()));
-            }
-            if let Some(d) = tag_body(&body, "description").filter(|n| !n.trim().is_empty()) {
-                line.push_str(&format!(" - {}", d.trim()));
-            }
-        }
-        v.push(line);
-    }
-    v
+    portage_repo::maintainers(xml)
+        .iter()
+        .map(|m| m.line(long))
+        .collect()
 }
 
 /// The upstream information: maintainers, changelogs, docs, bug trackers and
