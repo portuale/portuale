@@ -700,6 +700,7 @@ mod news;
 mod prompt;
 mod remote;
 mod resume;
+mod status;
 mod unmerge;
 mod user_virtuals;
 mod world;

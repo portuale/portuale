@@ -199,7 +199,7 @@ const OPTIONS: &[Opt] = &[
         kind: Kind::Flag,
         choices: &[],
         missing: "",
-        help: "show portage's view of the world",
+        help: "show running emerge jobs (ignored with another action)",
     },
     Opt {
         id: "sync",
@@ -1450,7 +1450,7 @@ pub fn run(args: &[String]) -> ExitCode {
         {
             crate::plan_world::run(&matches)
         }
-        Ok(matches) if matches.get_flag("json") => {
+        Ok(matches) if matches.get_flag("json") && !matches.get_flag("status") => {
             eprintln!("mrg: --json needs --check-world or --plan-world");
             ExitCode::from(2)
         }

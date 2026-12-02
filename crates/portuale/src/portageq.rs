@@ -30,6 +30,7 @@ mod visible;
 
 use portage_vdb::BackendKind;
 
+pub(crate) use jobs::run_status;
 pub(crate) use monitor::Monitor;
 
 /// Every command, one per line, in the order `--help` prints them.

@@ -53,6 +53,9 @@
 - A value starting with `-` needs the `=` form for every other `Value` option too: clap never swallows a following flag-looking token.
 - After the run, `portage_vdb::reset()` drops the registered backends: redb records a clean close only when its last handle drops, and the registry is a static that never would. Without this, the next read-only open (`--pretend`, `portuale vdb status`, a `portageq` outside mrg) refuses the file as "not closed cleanly" until a read-write open repairs it.
 
+## --status wiring (#930)
+- `--status` forwards bare through `to_emerge_argv` (a `Flag`, so `emerge_handles` is never consulted) to `pretend::run`, where the codepath serves it. Pinned help text: `show running emerge jobs (ignored with another action)` (replaces the placeholder `show portage's view of the world`; combination rule documented there). The `--json` guard exempts `--status`, so `mrg --status --json` prints the reader's list instead of the needs-check-world-or-plan-world refusal.
+
 ## VDB backend selection
 - Feature feat#157, backlog #305 S3.1. Precedence question Q1 (default path) and Q2 (explicit only, no auto-detect).
 - `resolve_vdb_selection` only calls `conf` (the make.conf lookup) when flag and environment leave the choice open.

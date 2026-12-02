@@ -80,6 +80,8 @@ pub(crate) struct EmergeOpts<'a> {
     pub(crate) info_action: bool,
     /// `--version`/`-V`: print the `Portage ...` line, exit 0.
     pub(crate) version_action: bool,
+    /// `--status`: show the running emerge jobs (the observability viewer).
+    pub(crate) status_action: bool,
     pub(crate) with_bdeps: bool,
     pub(crate) with_bdeps_given: bool,
     pub(crate) with_bdeps_auto: bool,
@@ -290,6 +292,8 @@ impl<'a> Default for EmergeOpts<'a> {
             // --info: a standalone read-only query action.
             info_action: false,
             version_action: false,
+            // --status: the observability viewer, also read-only.
+            status_action: false,
             with_bdeps: true,
             with_bdeps_given: false,
             with_bdeps_auto: true,
@@ -1802,6 +1806,11 @@ fn parse_query_opts<'a>(
         // Portage: _emerge/main.py, actions (`version`); run_action prints
         // the `Portage ...` line and exits 0.
         opts.version_action = true;
+        *idx += 1;
+        Ok(true)
+    } else if arg == "--status" {
+        // Portage: _emerge/main.py, myaction == "status".
+        opts.status_action = true;
         *idx += 1;
         Ok(true)
     } else if arg == "--skipfirst" || arg == "--skip-first" {

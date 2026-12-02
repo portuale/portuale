@@ -181,3 +181,9 @@ Parsing `emerge` arguments into `EmergeOpts`. Context moved out of the code comm
 
 ## fn parse --version (#552)
 - Portage `_emerge/main.py`, `actions` (`version`); `run_action` prints the `Portage ...` line and exits 0.
+
+## field status_action (#930)
+- `--status`: the observability viewer; read-only like `--info` (privilege-exempt, updates-exempt, virtuals-silent, needs no atoms).
+
+## fn parse --status (#930)
+- Portage `_emerge/main.py`, `actions` (`status`); dispatched last in `dispatch_queries`, so any other action wins and a combined `--status` is ignored.

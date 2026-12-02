@@ -6,7 +6,8 @@ use crate::pretend::*;
 /// the `/etc/portage/virtuals` block is printed. Portage runs
 /// it for build, pretend, search, depclean, clean, unmerge, prune and
 /// regen-style actions; `--info`, `--sync`, `--metadata`, `--check-news`,
-/// `--list-sets` and `--version` return before it. `--help` exits earlier.
+/// `--list-sets`, `--version` and `--status` return before it. `--help`
+/// exits earlier.
 /// Portage: _emerge/actions.py, run_action (validate calls); _emerge/main.py,
 /// profile_check (the `help/info/search/sync/version` early return)
 pub(crate) fn prints_user_virtuals_notice(opts: &EmergeOpts<'_>) -> bool {
@@ -15,7 +16,8 @@ pub(crate) fn prints_user_virtuals_notice(opts: &EmergeOpts<'_>) -> bool {
         || opts.metadata_action
         || opts.check_news
         || opts.list_sets
-        || opts.version_action)
+        || opts.version_action
+        || opts.status_action)
 }
 
 pub(crate) fn validate_and_early_actions(
@@ -70,6 +72,7 @@ pub(crate) fn validate_and_early_actions(
         rage_clean,
         fetchonly,
         version_action,
+        status_action,
         ..
     } = opts;
     let mut pretend = *pretend_out;
@@ -110,6 +113,7 @@ pub(crate) fn validate_and_early_actions(
         && !check_news
         && !regen_action
         && !version_action
+        && !status_action
         && !metadata_action;
     if write_action && !crate::privileges::is_privileged(&root_from_env()) {
         // With `--ask`, offer to add `--pretend` instead of refusing; without
@@ -208,6 +212,7 @@ pub(crate) fn validate_and_early_actions(
         && !rage_clean
         && !info_action
         && !version_action
+        && !status_action
     {
         print!("{}", super::help::SHORT_HELP);
         return Some(ExitCode::from(1));
