@@ -259,6 +259,15 @@ impl StatusDisplay {
         )
     }
 
+    /// Change the counters, then tell the observability monitor (a no-op
+    /// without one) the new values, so `portageq jobs` follows the same
+    /// numbers the `>>> Jobs:` line shows.
+    pub(crate) fn update_state(&self, edit: impl FnOnce(&mut StatusState)) {
+        let mut state = self.state.lock().unwrap();
+        edit(&mut state);
+        crate::portageq::counts_changed(observed_counts(&state));
+    }
+
     /// The leading blank unless in background mode, the `>>> ` line itself,
     /// then the current `>>> Jobs:` status again when the display is live.
     /// (The tty `\r`-redraw half is not ported.)
@@ -276,7 +285,7 @@ impl StatusDisplay {
     /// Task start: print the `>>> Jobs:` line *before* the worker prints its
     /// `>>> Emerging` line, matching Portage's event order.
     pub(crate) fn job_started(&self) {
-        self.state.lock().unwrap().running += 1;
+        self.update_state(|state| state.running += 1);
         if self.mode.show_jobs {
             self.print_jobs();
         }
@@ -284,9 +293,7 @@ impl StatusDisplay {
 
     /// Build done: the build slot is free, the merge is pending.
     pub(crate) fn build_finished(&self) {
-        let mut state = self.state.lock().unwrap();
-        state.running = state.running.saturating_sub(1);
-        drop(state);
+        self.update_state(|state| state.running = state.running.saturating_sub(1));
         if self.mode.show_jobs {
             self.print_jobs();
         }
@@ -294,7 +301,7 @@ impl StatusDisplay {
 
     /// Merge landed: `curval += 1`.
     pub(crate) fn merge_finished(&self) {
-        self.state.lock().unwrap().curval += 1;
+        self.update_state(|state| state.curval += 1);
         if self.mode.show_jobs {
             self.print_jobs();
         }
@@ -306,17 +313,18 @@ impl StatusDisplay {
     /// stays live.
     // Portage: Scheduler.py, _merge (resume loop)
     pub(crate) fn reset_for_resume(&self, maxval: usize) {
-        let mut state = self.state.lock().unwrap();
-        state.maxval = maxval;
-        state.curval = 0;
-        state.running = 0;
-        state.failed = 0;
-        state.merge_wait = 0;
+        self.update_state(|state| {
+            state.maxval = maxval;
+            state.curval = 0;
+            state.running = 0;
+            state.failed = 0;
+            state.merge_wait = 0;
+        });
     }
 
     /// Failure: record it for the display.
     pub(crate) fn job_failed(&self) {
-        self.state.lock().unwrap().failed += 1;
+        self.update_state(|state| state.failed += 1);
         if self.mode.show_jobs {
             self.print_jobs();
         }
@@ -325,7 +333,7 @@ impl StatusDisplay {
     /// A build finished into the merge-wait queue (or the queue drained):
     /// the `N merge wait` arm of the next `>>> Jobs:` line follows.
     pub(crate) fn set_merge_wait(&self, n: usize) {
-        self.state.lock().unwrap().merge_wait = n;
+        self.update_state(|state| state.merge_wait = n);
         if self.mode.show_jobs {
             self.print_jobs();
         }
@@ -573,4 +581,89 @@ pub(crate) fn completed_line(
         ));
     }
     line
+}
+
+/// `category/package-version` of a buildable entry: the key the observability
+/// rows and the phase reports share.
+fn task_cpv(entry: &GraphEntry) -> Option<(String, String)> {
+    let (cp, version) = scheduler_cp_version(entry).ok()?;
+    Some((
+        format!("{cp}-{version}"),
+        format!("{}-{version}", entry.package),
+    ))
+}
+
+/// A build of `entry` starts in `root`.
+pub(crate) fn observe_task_started(entry: &GraphEntry, root: &std::path::Path, binary: bool) {
+    let Some((cpv, pf)) = task_cpv(entry) else {
+        return;
+    };
+    crate::portageq::task_started(crate::portageq::TaskStart {
+        cpv,
+        category: entry.category.clone(),
+        pf,
+        root: root.display().to_string(),
+        binary,
+    });
+}
+
+/// The build of `entry` finished; its merge is next.
+pub(crate) fn observe_task_built(entry: &GraphEntry) {
+    if let Some((cpv, _)) = task_cpv(entry) {
+        crate::portageq::task_built(&cpv);
+    }
+}
+
+/// `entry` joined (`true`) or left the merge-wait queue.
+pub(crate) fn observe_task_waiting(entry: &GraphEntry, waiting: bool) {
+    if let Some((cpv, _)) = task_cpv(entry) {
+        crate::portageq::task_waiting(&cpv, waiting);
+    }
+}
+
+/// `entry` merged or failed.
+pub(crate) fn observe_task_done(entry: &GraphEntry) {
+    if let Some((cpv, _)) = task_cpv(entry) {
+        crate::portageq::task_done(&cpv);
+    }
+}
+
+/// The counters the observability snapshot carries: the ones the
+/// `>>> Jobs:` line shows.
+fn observed_counts(state: &StatusState) -> crate::portageq::JobCounts {
+    crate::portageq::JobCounts {
+        running: state.running as u64,
+        completed: state.curval as u64,
+        total: state.maxval as u64,
+        failed: state.failed as u64,
+        merge_wait: state.merge_wait as u64,
+    }
+}
+
+#[cfg(test)]
+mod observed_counts_tests {
+    use super::*;
+
+    /// The snapshot counters are the `>>> Jobs:` counters, field for field.
+    #[test]
+    fn the_snapshot_counters_are_the_jobs_line_counters() {
+        let state = StatusState {
+            maxval: 7,
+            curval: 3,
+            running: 2,
+            failed: 1,
+            merge_wait: 4,
+            displayed: false,
+        };
+        assert_eq!(
+            observed_counts(&state),
+            crate::portageq::JobCounts {
+                running: 2,
+                completed: 3,
+                total: 7,
+                failed: 1,
+                merge_wait: 4,
+            }
+        );
+    }
 }

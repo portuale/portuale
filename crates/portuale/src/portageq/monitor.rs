@@ -27,34 +27,125 @@ pub(crate) struct JobCounts {
     pub(crate) completed: u64,
     pub(crate) total: u64,
     pub(crate) failed: u64,
+    /// Builds finished whose merge waits for idle builders.
+    pub(crate) merge_wait: u64,
 }
 
-/// Seconds since the epoch, as JSON number text.
-fn now_secs() -> String {
+/// What the scheduler knows about a package when its build starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TaskStart {
+    pub(crate) cpv: String,
+    pub(crate) category: String,
+    pub(crate) pf: String,
+    pub(crate) root: String,
+    pub(crate) binary: bool,
+}
+
+/// One package in flight: its build, then its merge.
+#[derive(Debug, Clone)]
+struct Task {
+    info: TaskStart,
+    phase: Option<String>,
+    start: f64,
+    build_finished: Option<f64>,
+    merge_wait: bool,
+}
+
+/// Everything one snapshot renders. `max_jobs` is `None` for an unlimited
+/// `--jobs`, which the schema spells `true`.
+#[derive(Debug, Default)]
+struct State {
+    counts: JobCounts,
+    max_jobs: Option<u64>,
+    tasks: Vec<Task>,
+}
+
+/// Seconds since the epoch.
+fn now_f64() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| format!("{}", d.as_secs_f64()))
-        .unwrap_or_else(|_| "0".to_string())
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+fn num(value: f64) -> Json {
+    Json::Num(format!("{value}"))
+}
+
+/// The row one task contributes, in Portage's schema 1.
+// Portage: lib/_emerge/_observability.py, build_snapshot
+fn render_task(task: &Task, now: f64) -> Json {
+    let merging = task.build_finished.is_some();
+    let build_elapsed = task.build_finished.unwrap_or(now) - task.start;
+    let elapsed = if task.merge_wait {
+        build_elapsed
+    } else {
+        now - task.start
+    };
+    let mut row = BTreeMap::new();
+    row.insert("binary".to_string(), Json::Bool(task.info.binary));
+    row.insert("build_elapsed".to_string(), num(build_elapsed));
+    row.insert(
+        "category".to_string(),
+        Json::Str(task.info.category.clone()),
+    );
+    row.insert("cpv".to_string(), Json::Str(task.info.cpv.clone()));
+    row.insert("elapsed".to_string(), num(elapsed));
+    row.insert(
+        "kind".to_string(),
+        Json::Str(if merging { "merge" } else { "build" }.to_string()),
+    );
+    row.insert("merge_wait".to_string(), Json::Bool(task.merge_wait));
+    row.insert("operation".to_string(), Json::Str("merge".to_string()));
+    row.insert("pf".to_string(), Json::Str(task.info.pf.clone()));
+    row.insert("pid".to_string(), Json::Null);
+    let phase = if task.merge_wait {
+        Some("merge-wait".to_string())
+    } else {
+        task.phase.clone()
+    };
+    row.insert("phase".to_string(), phase.map_or(Json::Null, Json::Str));
+    row.insert("root".to_string(), Json::Str(task.info.root.clone()));
+    row.insert("start_time".to_string(), num(task.start));
+    Json::Obj(row)
 }
 
 /// One snapshot in the reader's schema: same keys and the same
 /// `json.dumps(sort_keys=True)` rendering the reader parses back.
-fn render_snapshot(pid: u32, counts: JobCounts) -> (String, String) {
+fn render_snapshot(pid: u32, state: &State) -> (String, String) {
+    let now = now_f64();
+    let counts = state.counts;
     let mut jobs = BTreeMap::new();
     jobs.insert(
         "completed".to_string(),
         Json::Num(counts.completed.to_string()),
     );
     jobs.insert("failed".to_string(), Json::Num(counts.failed.to_string()));
-    jobs.insert("max".to_string(), Json::Num(counts.total.to_string()));
+    jobs.insert(
+        "max".to_string(),
+        state
+            .max_jobs
+            .map_or(Json::Bool(true), |n| Json::Num(n.to_string())),
+    );
+    jobs.insert(
+        "merge_wait".to_string(),
+        Json::Num(counts.merge_wait.to_string()),
+    );
+    // Merges run inline right behind their build, so no merge queue builds
+    // up (the merge-wait queue is counted by `merge_wait`).
+    jobs.insert("merges_pending".to_string(), Json::Num("0".to_string()));
     jobs.insert("running".to_string(), Json::Num(counts.running.to_string()));
     jobs.insert("total".to_string(), Json::Num(counts.total.to_string()));
+    let mut tasks: Vec<&Task> = state.tasks.iter().collect();
+    tasks.sort_by(|a, b| a.start.total_cmp(&b.start));
     let mut snapshot = BTreeMap::new();
     snapshot.insert("emerge_pid".to_string(), Json::Num(pid.to_string()));
     snapshot.insert("jobs".to_string(), Json::Obj(jobs));
     snapshot.insert("schema".to_string(), Json::Num("1".to_string()));
-    snapshot.insert("tasks".to_string(), Json::Arr(Vec::new()));
-    snapshot.insert("timestamp".to_string(), Json::Num(now_secs()));
+    snapshot.insert(
+        "tasks".to_string(),
+        Json::Arr(tasks.into_iter().map(|t| render_task(t, now)).collect()),
+    );
+    snapshot.insert("timestamp".to_string(), num(now));
     snapshot.insert("type".to_string(), Json::Str("snapshot".to_string()));
     // One value, two encodings: the file keeps the indented form an
     // operator can read, while the socket serves the same value as one
@@ -128,14 +219,121 @@ pub(crate) struct Monitor {
 }
 
 struct Live {
-    json_path: PathBuf,
+    shared: Arc<Shared>,
     sock_path: PathBuf,
-    // Read by `update` and the server thread; unwired until the
-    // progress-wiring slice calls `update` from the merge path.
-    #[allow(dead_code)]
-    current: Arc<Mutex<String>>,
     shutdown: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+}
+
+/// What a publish needs: the state, the file to rewrite and the line the
+/// socket serves. Shared with the process-wide handle the scheduler and the
+/// phase runner report to.
+struct Shared {
+    json_path: PathBuf,
+    current: Arc<Mutex<String>>,
+    state: Mutex<State>,
+}
+
+impl Shared {
+    /// Change the state, then rewrite the file and the socket line from it.
+    fn change(&self, edit: impl FnOnce(&mut State)) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        edit(&mut state);
+        let (pretty, line) = render_snapshot(std::process::id(), &state);
+        if write_snapshot(&self.json_path, &pretty).is_ok() {
+            *self.current.lock().unwrap_or_else(|p| p.into_inner()) = line;
+        }
+    }
+
+    fn task_started(&self, info: TaskStart) {
+        self.change(|state| {
+            state.tasks.retain(|t| t.info.cpv != info.cpv);
+            state.tasks.push(Task {
+                info,
+                phase: None,
+                start: now_f64(),
+                build_finished: None,
+                merge_wait: false,
+            });
+        });
+    }
+
+    fn task_phase(&self, cpv: &str, phase: &str) {
+        self.change(|state| {
+            if let Some(task) = state.tasks.iter_mut().find(|t| t.info.cpv == cpv) {
+                task.phase = Some(phase.to_string());
+            }
+        });
+    }
+
+    /// The build is over: the row becomes the merge's, with no phase yet.
+    fn task_built(&self, cpv: &str) {
+        self.change(|state| {
+            if let Some(task) = state.tasks.iter_mut().find(|t| t.info.cpv == cpv) {
+                task.build_finished = Some(now_f64());
+                task.phase = None;
+            }
+        });
+    }
+
+    fn task_waiting(&self, cpv: &str, waiting: bool) {
+        self.change(|state| {
+            if let Some(task) = state.tasks.iter_mut().find(|t| t.info.cpv == cpv) {
+                task.merge_wait = waiting;
+            }
+        });
+    }
+
+    fn task_done(&self, cpv: &str) {
+        self.change(|state| state.tasks.retain(|t| t.info.cpv != cpv));
+    }
+}
+
+/// The monitor of this process, while one runs. The scheduler and the
+/// phase runner report here without carrying a handle through their
+/// signatures; with no monitor every report is a no-op.
+static ACTIVE: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
+
+fn with_active(report: impl FnOnce(&Shared)) {
+    let active = ACTIVE.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if let Some(shared) = active {
+        report(&shared);
+    }
+}
+
+/// A package's build starts.
+pub(crate) fn task_started(info: TaskStart) {
+    with_active(|s| s.task_started(info));
+}
+
+/// The package's build moved into `phase`.
+pub(crate) fn task_phase(cpv: &str, phase: &str) {
+    with_active(|s| s.task_phase(cpv, phase));
+}
+
+/// The package's build finished; its merge is next.
+pub(crate) fn task_built(cpv: &str) {
+    with_active(|s| s.task_built(cpv));
+}
+
+/// The built package entered or left the merge-wait queue.
+pub(crate) fn task_waiting(cpv: &str, waiting: bool) {
+    with_active(|s| s.task_waiting(cpv, waiting));
+}
+
+/// The package merged or failed: it is no longer in flight.
+pub(crate) fn task_done(cpv: &str) {
+    with_active(|s| s.task_done(cpv));
+}
+
+/// The `jobs` counters moved.
+pub(crate) fn counts_changed(counts: JobCounts) {
+    with_active(|s| s.change(|state| state.counts = counts));
+}
+
+/// The `--jobs` limit of this run (`None` for an unlimited one).
+pub(crate) fn set_max_jobs(max: Option<u64>) {
+    with_active(|s| s.change(|state| state.max_jobs = max));
 }
 
 impl Live {
@@ -147,7 +345,7 @@ impl Live {
         if let Some(thread) = self.thread {
             let _ = thread.join();
         }
-        let _ = std::fs::remove_file(&self.json_path);
+        let _ = std::fs::remove_file(&self.shared.json_path);
         let _ = std::fs::remove_file(&self.sock_path);
     }
 }
@@ -166,7 +364,11 @@ impl Monitor {
         if !features.split_whitespace().any(|t| t == "observability") {
             return Self { live: None };
         }
-        Self::start(&run_dir())
+        let monitor = Self::start(&run_dir());
+        if let Some(live) = monitor.live.as_ref() {
+            *ACTIVE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(&live.shared));
+        }
+        monitor
     }
 
     /// Publish under `run_dir` as `emerge-<pid>.json` + `.sock` for this
@@ -198,7 +400,12 @@ impl Monitor {
                 return Self { live: None };
             }
         };
-        let (pretty, line) = render_snapshot(pid, JobCounts::default());
+        // One job at a time until a scheduler says otherwise.
+        let state = State {
+            max_jobs: Some(1),
+            ..State::default()
+        };
+        let (pretty, line) = render_snapshot(pid, &state);
         let current = Arc::new(Mutex::new(line));
         if let Err(e) = write_snapshot(&json_path, &pretty) {
             warn_once(&format!("cannot write {}: {e}", json_path.display()));
@@ -217,9 +424,12 @@ impl Monitor {
         };
         Self {
             live: Some(Live {
-                json_path,
+                shared: Arc::new(Shared {
+                    json_path,
+                    current,
+                    state: Mutex::new(state),
+                }),
                 sock_path,
-                current,
                 shutdown,
                 thread: Some(thread),
             }),
@@ -228,29 +438,30 @@ impl Monitor {
 
     /// Publish new counters: the file is rewritten and later socket
     /// connections serve the same snapshot. A disabled monitor ignores it.
-    /// Unwired until the progress-wiring slice calls it from the merge
-    /// path; the tests drive it meanwhile.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn update(&self, counts: JobCounts) {
-        let Some(live) = self.live.as_ref() else {
-            return;
-        };
-        let (pretty, line) = render_snapshot(std::process::id(), counts);
-        if write_snapshot(&live.json_path, &pretty).is_ok() {
-            *live.current.lock().unwrap() = line;
+        if let Some(live) = self.live.as_ref() {
+            live.shared.change(|state| state.counts = counts);
         }
     }
 
     /// Stop serving and remove both files. `Drop` does the same, so an
     /// early return still cleans up; this only names the moment.
-    /// Unwired outside the tests until a caller needs an explicit close.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn close(mut self) {
         self.stop();
     }
 
     fn stop(&mut self) {
         if let Some(live) = self.live.take() {
+            let mut active = ACTIVE.lock().unwrap_or_else(|p| p.into_inner());
+            if active
+                .as_ref()
+                .is_some_and(|a| Arc::ptr_eq(a, &live.shared))
+            {
+                *active = None;
+            }
+            drop(active);
             live.shutdown();
         }
     }
@@ -302,6 +513,7 @@ mod tests {
             completed: 3,
             total: 5,
             failed: 0,
+            ..JobCounts::default()
         });
         let file = std::fs::read_to_string(&json_path).unwrap();
         for _ in 0..2 {
@@ -335,6 +547,7 @@ mod tests {
             completed: 5,
             total: 5,
             failed: 0,
+            ..JobCounts::default()
         });
         let later = read_line(&sock_path);
         let later_file = std::fs::read_to_string(&json_path).unwrap();
@@ -387,6 +600,7 @@ mod tests {
             completed: 0,
             total: 1,
             failed: 0,
+            ..JobCounts::default()
         });
         monitor.update(JobCounts::default());
     }
@@ -407,6 +621,7 @@ mod tests {
             completed: 0,
             total: 2,
             failed: 0,
+            ..JobCounts::default()
         });
         let pid = std::process::id();
         std::fs::remove_file(run_dir.join(format!("emerge-{pid}.json"))).unwrap();
@@ -419,5 +634,40 @@ mod tests {
             "{}",
             snapshots[0].dumps()
         );
+    }
+
+    /// A package's row follows its life: a build with the phase it is in,
+    /// then a merge (waiting, when the queue holds it), then gone. The
+    /// counters ride in the same snapshot.
+    #[test]
+    fn a_task_row_follows_build_then_merge_then_goes() {
+        let dir = scratch_run_dir("monitor-task");
+        let run_dir = dir.join("run/portage");
+        let monitor = Monitor::start(&run_dir);
+        let live = monitor.live.as_ref().expect("a scratch run dir enables it");
+        let json_path = run_dir.join(format!("emerge-{}.json", std::process::id()));
+        let snapshot = || parse_json(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+        let text = || snapshot().dumps();
+        live.shared.task_started(TaskStart {
+            cpv: "dev-libs/a-1".into(),
+            category: "dev-libs".into(),
+            pf: "a-1".into(),
+            root: "/".into(),
+            binary: false,
+        });
+        live.shared.task_phase("dev-libs/a-1", "compile");
+        let building = text();
+        assert!(building.contains("\"kind\": \"build\""), "{building}");
+        assert!(building.contains("\"phase\": \"compile\""), "{building}");
+        assert!(building.contains("\"pf\": \"a-1\""), "{building}");
+        live.shared.task_built("dev-libs/a-1");
+        let built = text();
+        assert!(built.contains("\"kind\": \"merge\""), "{built}");
+        live.shared.task_waiting("dev-libs/a-1", true);
+        let waiting = text();
+        assert!(waiting.contains("\"phase\": \"merge-wait\""), "{waiting}");
+        assert!(waiting.contains("\"merge_wait\": true"), "{waiting}");
+        live.shared.task_done("dev-libs/a-1");
+        assert!(text().contains("\"tasks\": []"), "{}", text());
     }
 }

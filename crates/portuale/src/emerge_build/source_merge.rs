@@ -51,6 +51,8 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
     // count here.
     let total_builds = entries.iter().filter(|e| scheduler_needs_build(e)).count();
     let display = StatusDisplay::new(mode, total_builds, progress_color());
+    crate::portageq::set_max_jobs((jobs != usize::MAX).then_some(jobs as u64));
+    display.update_state(|_| {});
     // `^C` / `SIGTERM` stop the phases and exit 128+N, like Portage.
     let _exit_on_signal =
         crate::ebuild_phases::ExitOnSignalGuard::install(|code| std::process::exit(code));
@@ -157,6 +159,7 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
             // these are the serial-background `>>> Jobs:` events around
             // the same halves the `-jN` scheduler runs.
             display.job_started();
+            observe_task_started(entry, root, false);
             let path = match build_one_source_entry(BuildOneSourceEntryArgs {
                 entry,
                 repos,
@@ -173,11 +176,13 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
             }) {
                 Ok(path) => {
                     display.build_finished();
+                    observe_task_built(entry);
                     path
                 }
                 Err(e) => {
                     display.job_failed();
                     display.build_finished();
+                    observe_task_done(entry);
                     return Err(e);
                 }
             };
@@ -192,9 +197,11 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
                 display: &display,
             }) {
                 display.job_failed();
+                observe_task_done(entry);
                 return Err(e);
             }
             display.merge_finished();
+            observe_task_done(entry);
             Ok(())
         } else {
             engine.merge_entry(entry, entry_progress)

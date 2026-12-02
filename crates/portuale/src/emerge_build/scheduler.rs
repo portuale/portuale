@@ -572,6 +572,7 @@ fn land_built_entry(args: LandBuiltEntryArgs<'_>) -> Option<(String, bool)> {
         // The build slot is already free, so only the `failed` event
         // fires here.
         display.job_failed();
+        observe_task_done(&entries[idx]);
     }
     err.map(|e| {
         let postinst = is_postinst_failure(&e);
@@ -657,6 +658,7 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
                 crate::mtimedb::remove_merged_entry(root, &cpv);
             }
             display.merge_finished();
+            observe_task_done(&entries[idx]);
         }
         Some((e, postinst)) => {
             if postinst {
@@ -1037,6 +1039,7 @@ pub(crate) fn run_build_scheduler(
                 while in_flight == 0 && !wait_queue.is_empty() {
                     let (qidx, qpath) = wait_queue.pop_front().expect("non-empty");
                     display.set_merge_wait(wait_queue.len());
+                    observe_task_waiting(&entries[qidx], false);
                     let failure = land_built_entry(LandBuiltEntryArgs {
                         idx: qidx,
                         path: &qpath,
@@ -1120,6 +1123,7 @@ pub(crate) fn run_build_scheduler(
                     let registry = registry.clone();
                     // An `IDEPEND` dep builds and merges in the running root.
                     let entry_root = entry_merge_root(entry, root);
+                    observe_task_started(entry, &entry_root, false);
                     scope.spawn(move || {
                         let root = entry_root.as_path();
                         // Registers every subprocess this worker spawns into
@@ -1164,12 +1168,14 @@ pub(crate) fn run_build_scheduler(
                         // The build slot is free before the serialized
                         // merge starts, queued or not.
                         display.build_finished();
+                        observe_task_built(&entries[idx]);
                         // A gated merge always queues, landing FIFO once idle
                         // instead of beside a running build.
                         // Portage: _emerge/Scheduler.py, _build_exit
                         if wait_set.contains(&idx) || hold[idx] {
                             wait_queue.push_back((idx, path));
                             display.set_merge_wait(wait_queue.len());
+                            observe_task_waiting(&entries[idx], true);
                             (None, true)
                         } else {
                             (
@@ -1191,6 +1197,7 @@ pub(crate) fn run_build_scheduler(
                     Err(e) => {
                         display.job_failed();
                         display.build_finished();
+                        observe_task_done(&entries[idx]);
                         (Some((e, false)), false)
                     }
                 };

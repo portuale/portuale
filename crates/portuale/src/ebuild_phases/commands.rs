@@ -272,6 +272,7 @@ pub(crate) async fn run_commands_async(args: RunCommandsAsyncArgs<'_>) -> Result
                 }
                 continue;
             }
+            crate::portageq::task_phase(&format!("{}/{}", env.category, env.split.pf), phase);
             let status = run_one_phase(RunOnePhaseArgs {
                 env: &env,
                 root,

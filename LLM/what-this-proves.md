@@ -812,3 +812,13 @@ $ portuale portageq jobs --json                             # [] (hint on stderr
 ```
 
 The expected values come from the PMS (repository names, `eclass/` and `licenses/` layout) and from owner decisions; Portage's `bin/portageq` was the hint for argument shapes and exit codes. Tests: `crates/portuale/src/portageq/command_tests.rs`, built on scratch roots, not the shared fixtures.
+
+**#951: `portageq jobs` shows what a merge is doing.** With `FEATURES="observability"` a running merge publishes its counters (`running`, `completed`, `total`, `failed`, `merge_wait`, the `--jobs` limit as `max`) and one row per package in flight, with the phase the build chain is in; the row becomes a `merge` row when the build ends, reads `merge-wait` while queued, and disappears when the package merges or fails. Live, in the L1 bed container (`L1_EXTRA_FEATURES=observability L1_SKIP_BUILD=1 L1_CONSUME_REINSTALL=1 differential-test-bed/run/l1-merge-from-binpkg.sh differential-test-bed/atomlists/l1-merge-gate.txt`; the log `portuale.jobs.log` samples `portuale portageq jobs --json` every 0.2 s while glibc and bash merge):
+
+```
+"completed": 0 ... "cpv": "sys-libs/glibc-2.43-r4", "kind": "merge", "running": 1, "total": 2
+"completed": 1 ... "cpv": "app-shells/bash-5.3_p20-r1", "kind": "merge"
+"completed": 2, "running": 0, "tasks": []
+```
+
+The schema is Portage's schema 1 (`lib/_emerge/_observability.py`, `build_snapshot`), used as a hint; the reason is the charter's fifth property (the operator can see what is happening). The same merge with the feature off (`l1-20261202T120144Z`) and on (`l1-20261202T120415Z`) has no unexplained difference and introduces no health failure. Tests: `a_task_row_follows_build_then_merge_then_goes` and `source_merge_plan_publishes_a_socket_row_and_cleans_up` (a `-j2` run whose polled snapshots carry the package's build row with its phase). Not covered: `--buildpkgonly` and `--fetchonly` runs, and the phase of the merge half (#952).

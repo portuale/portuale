@@ -55,3 +55,13 @@ Progress and status lines of the build scheduler: counters, background mode, `>>
 ## fn interactive_notice
 - Ports Portage's interactive-package notice (`Scheduler.py:521-525`): the `>>> Sending package output to stdio ...` header, one `  <cpv>[ for <root>]` row per interactive entry, then the `--jobs=1` block when parallel.
 - Backlog #574: the ` for <root>` row suffix renders through `portage_repo::root_with_trailing_slash`. Portage concatenates `pkg.root` (`Scheduler.py:521-525`), which `set_root_override` normalises to exactly one trailing slash. The `root == "/"` branch stays (the helper returns `/` for `/`, so an unconditional suffix would print `for /`).
+
+## observability reports (#951)
+- Every counter mutator goes through `StatusDisplay::update_state`, which
+  edits the state and passes `observed_counts` to the monitor
+  (`portageq::counts_changed`), so `portageq jobs` shows the numbers the
+  `>>> Jobs:` line shows. Nothing is printed by this path.
+- `observe_task_started/built/waiting/done` turn an entry into the
+  `category/package-version` key and report the task's life to the monitor.
+  They are called next to the matching `display.*` event at each scheduler
+  site. See `LLM/code-notes/portuale/portageq/monitor.md`, "per-task wiring".

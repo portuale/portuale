@@ -1363,7 +1363,11 @@ fn merge_one_source_entry_skip_pretend_skips_a_dying_pretend() {
 /// `run_source_merge_plan` with `observability` in its resolved `FEATURES`
 /// serves an `emerge-<pid>` row to the real `portageq jobs` reader mid-run
 /// (the file is deleted first, so the row must come from the socket), and
-/// both files are gone once the plan returns.
+/// both files are gone once the plan returns. The run is parallel (`-j2`),
+/// so every build is a scheduler task: the snapshots polled meanwhile carry
+/// a task row for the package with the phase it is in. (The monitor is
+/// process-wide, so other merge tests running at the same time also write
+/// to it: only the row of this test's own package is asserted.)
 #[allow(clippy::field_reassign_with_default)]
 #[test]
 fn source_merge_plan_publishes_a_socket_row_and_cleans_up() {
@@ -1440,7 +1444,7 @@ fn source_merge_plan_publishes_a_socket_row_and_cleans_up() {
         let merge = scope.spawn(|| {
             crate::pretend::run_source_merge_plan(crate::pretend::RunSourceMergePlanArgs {
                 opts: &opts,
-                jobs: 1,
+                jobs: 2,
                 entries: &entries,
                 root: &root,
                 repos: &repos,
@@ -1449,6 +1453,28 @@ fn source_merge_plan_publishes_a_socket_row_and_cleans_up() {
                 buildpkg: None,
                 status_mode: StatusMode::for_tests(),
             })
+        });
+        // Reads the socket directly until the merge is over.
+        let polled = scope.spawn(|| {
+            let mut lines: Vec<String> = Vec::new();
+            while !sock_path.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            while sock_path.exists() {
+                if let Ok(stream) = std::os::unix::net::UnixStream::connect(&sock_path) {
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                    let mut line = String::new();
+                    let _ = std::io::BufRead::read_line(
+                        &mut std::io::BufReader::new(stream),
+                        &mut line,
+                    );
+                    if !line.is_empty() && lines.last() != Some(&line) {
+                        lines.push(line);
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            lines
         });
         // The monitor publishes before the first build starts; wait for the
         // socket, drop the file, then the only way the reader can see the
@@ -1483,6 +1509,13 @@ fn source_merge_plan_publishes_a_socket_row_and_cleans_up() {
         assert!(failed.is_none(), "the two-entry merge succeeds");
         assert!(!json_path.exists(), "the plan removes the status file");
         assert!(!sock_path.exists(), "the plan removes the socket");
+        let lines = polled.join().expect("the poller stays up");
+        let with_phase = lines.iter().any(|l| {
+            l.contains("\"cpv\": \"dev-libs/envdreload-a-1.0\"")
+                && l.contains("\"kind\": \"build\"")
+                && !l.contains("\"phase\": null")
+        });
+        assert!(with_phase, "a build row must carry its phase: {lines:?}");
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&portage_tmpdir);
     });

@@ -26,8 +26,42 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   the hook lines sit outside `run_build_scheduler` (see S1.3 below).
 
 ## struct JobCounts
-- The four counters the reader prints. Tasks are still empty: per-task wiring
-  is a later slice, so the initial snapshot carries zeros.
+- The counters the reader prints, plus `merge_wait`. They are the `StatusDisplay`
+  counters field for field (`observed_counts` in `emerge_build/status.rs`);
+  `max` is the `--jobs` limit (`set_max_jobs`, `true` for a bare `-j`, 1 by
+  default) and `merges_pending` is always 0: merges run inline behind their build, so there
+  is no merge queue (Portage's counts `_task_queues.merge`; the merge-wait
+  queue is `merge_wait`).
+
+## per-task wiring (#951)
+- `Shared` holds the `State` (counters, `max_jobs`, tasks) and the file path;
+  every report goes through `Shared::change`, which edits the state under the
+  lock and rewrites file and socket line from it. `ACTIVE` is the one
+  process-wide handle, set by `start_for_merge` (not by `start`, so unit tests
+  stay independent) and cleared by `stop`; the free functions `task_started`,
+  `task_phase`, `task_built`, `task_waiting`, `task_done`, `counts_changed`,
+  `set_max_jobs` are no-ops without a monitor.
+- Row schema is Portage's schema 1 (`_observability.py:build_snapshot`):
+  `cpv category pf root operation binary kind phase merge_wait pid start_time
+  elapsed build_elapsed`. `operation` is always `merge`, `pid` is `null`
+  (portuale does not track the phase pid), no `resources` (the cgroup reader
+  is not wired). `elapsed` freezes at build end while the task waits.
+- Key: `category/package-version`. The scheduler computes it from the entry
+  (`observe_task_*` in `emerge_build/status.rs`); the phase runner computes
+  `env.category/env.split.pf` (`ebuild_phases/commands.rs`, just before
+  `run_one_phase`). The two agree because the entry's version carries the
+  revision.
+- Call sites: `emerge_build/scheduler.rs` (dispatch, build end, merge-wait
+  queue in/out, landing, failure), `emerge_build/source_merge.rs` (the
+  serial-captured split), `emerge_getbinpkg.rs::run_merge_plan` (the serial
+  and binary loop, which fires no `>>> Jobs:` events: it keeps its own counters
+  and a binary task starts as a merge). `buildpkgonly` and `fetchonly` publish
+  no tasks.
+- Phases are only reported by `commands.rs` (the build chain); the merge half's
+  `pkg_preinst`/`pkg_postinst` (`single_phase.rs`) leave the phase empty, so a
+  merging task shows `null` there.
+- Tests share the global: other merge tests running in the same binary write to
+  the active monitor, so the end-to-end test asserts only its own package's row.
 
 ## fn render_snapshot
 - Returns `(pretty, line)`: the file bytes and the socket line. Structural
@@ -61,9 +95,8 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
 - `jobs_reads_the_socket_row_while_the_file_is_missing`: the S1.2 live shape
   without a merge — file deleted mid-run, the real reader (`read_snapshots`)
   still returns the socket row.
-- `update`/`close`/`Live::current` carry `allow(dead_code)` until the
-  progress-wiring slice calls `update` from the merge path (same pattern as
-  the unwired `cgroup.rs` reader).
+- `a_task_row_follows_build_then_merge_then_goes`: build with phase, merge,
+  merge-wait, gone.
 
 ## gate test
 - `emerge_build::tests::source_merge::source_merge_plan_publishes_a_socket_row_and_cleans_up`
