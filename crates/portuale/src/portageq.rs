@@ -1,7 +1,7 @@
 //! `portuale portageq`: the commands of Portage's `bin/portageq`, answered
 //! from the readers the rest of portuale uses (the installed-package
 //! database, the repository config, the resolved make.conf stack). Every
-//! command name of `bin/portageq` is dispatched; `pquery` is not.
+//! command name of `bin/portageq` is dispatched, `pquery` included.
 //!
 //! Matching reuses the resolver's own installed-package matcher
 //! (`portage_repo::best_installed_match`); there is no second matcher here.
@@ -39,6 +39,8 @@ mod visible;
 use portage_vdb::BackendKind;
 
 pub(crate) use jobs::run_status;
+#[cfg(test)]
+pub(crate) use monitor::TEST_ACTIVE;
 pub(crate) use monitor::{
     JobCounts, Monitor, TaskStart, counts_changed, set_max_jobs, task_built, task_done, task_phase,
     task_started, task_waiting,

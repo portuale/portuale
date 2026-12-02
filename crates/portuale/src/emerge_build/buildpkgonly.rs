@@ -41,6 +41,9 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
     // One `JobStatusDisplay` per merge run; no Jobs events fire here.
     let total_builds = entries.iter().filter(|e| scheduler_needs_build(e)).count();
     let display = StatusDisplay::new(mode, total_builds, progress_color());
+    // This loop fires no `>>> Jobs:` events; the observability counters are
+    // kept here.
+    let observed = ObservedRun::new(total_builds);
     // The up-front `pkg_pretend` pass runs before any build, even for
     // `--buildpkgonly` (Portage's `_merge` gates it on `fetchonly` only,
     // and `_run_pkg_pretend_one` handles `MERGE_TYPE=buildonly`).
@@ -194,6 +197,7 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
         {
             per_entry_options.set_resolved_features(features);
         }
+        observed.start(entry, root, false);
         let failure = match clean_failure("pre") {
             Some(failure) => Some(failure),
             None => match ebuild_package::run_package(ebuild_package::RunPackageArgs {
@@ -223,6 +227,7 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
                 )),
             },
         };
+        observed.finish(entry, failure.is_none());
         if let Some(failure) = failure {
             if keep_going {
                 failures.push(failure);

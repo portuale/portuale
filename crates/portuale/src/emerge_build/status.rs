@@ -583,6 +583,52 @@ pub(crate) fn completed_line(
     line
 }
 
+/// The observability counters of a loop that has no `StatusDisplay` events
+/// (it merges, builds or fetches one entry at a time): the loop reports each
+/// entry's start and end here, and the monitor sees the task row and the
+/// counters move together.
+pub(crate) struct ObservedRun {
+    counts: std::cell::Cell<crate::portageq::JobCounts>,
+}
+
+impl ObservedRun {
+    /// `total` entries will be handled.
+    pub(crate) fn new(total: usize) -> Self {
+        let counts = crate::portageq::JobCounts {
+            total: total as u64,
+            ..crate::portageq::JobCounts::default()
+        };
+        crate::portageq::counts_changed(counts);
+        ObservedRun {
+            counts: std::cell::Cell::new(counts),
+        }
+    }
+
+    /// The work on `entry` starts in `root`.
+    pub(crate) fn start(&self, entry: &GraphEntry, root: &std::path::Path, binary: bool) {
+        observe_task_started(entry, root, binary);
+        let before = self.counts.get();
+        self.counts.set(crate::portageq::JobCounts {
+            running: before.running + 1,
+            ..before
+        });
+        crate::portageq::counts_changed(self.counts.get());
+    }
+
+    /// The work on `entry` ended, well or not.
+    pub(crate) fn finish(&self, entry: &GraphEntry, ok: bool) {
+        observe_task_done(entry);
+        let before = self.counts.get();
+        self.counts.set(crate::portageq::JobCounts {
+            running: before.running.saturating_sub(1),
+            completed: before.completed + u64::from(ok),
+            failed: before.failed + u64::from(!ok),
+            ..before
+        });
+        crate::portageq::counts_changed(self.counts.get());
+    }
+}
+
 /// `category/package-version` of a buildable entry: the key the observability
 /// rows and the phase reports share.
 fn task_cpv(entry: &GraphEntry) -> Option<(String, String)> {

@@ -143,30 +143,66 @@ fn real_buildpkgonly_builds_a_real_binary_package_end_to_end() {
         deps: Vec::new(),
     }];
 
-    let result = run_buildpkgonly(RunBuildpkgonlyArgs {
-        entries: &entries,
-        config: &portage_profile::Config::default(),
-        repos: &repos,
-        root: &root,
-        portage_tmpdir: &portage_tmpdir,
-        options: &PackageOptions {
-            debug: false,
-            pkgdir: pkgdir.path().to_path_buf(),
-            distdir: distdir.path().to_path_buf(),
-            shell: PackageOptions::default().shell,
-            // Pinned to "bzip2" rather than the default "zstd", so the test
-            // does not depend on the host having zstd installed.
-            binpkg_compress: "bzip2".to_string(),
-            // Pinned explicitly: this test asserts XPAK magic, not the
-            // (now gpkg) default.
-            binpkg_format: "xpak".to_string(),
-            ..PackageOptions::default()
-        },
-        keep_going: false,
-        jobs: 1,
-        mode: StatusMode::for_tests(),
+    // A monitor is the process-wide one while the build runs, and a poller
+    // reads its socket: the build publishes a task row of its own.
+    let _serial = crate::portageq::TEST_ACTIVE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let run_dir = tempdir();
+    let monitor = crate::portageq::Monitor::start_registered_for_test(run_dir.path());
+    let sock = run_dir.join(format!("emerge-{}.sock", std::process::id()));
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let lines = std::thread::scope(|scope| {
+        let poller = scope.spawn(|| {
+            let mut lines: Vec<String> = Vec::new();
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                if let Ok(stream) = std::os::unix::net::UnixStream::connect(&sock) {
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                    let mut line = String::new();
+                    let _ = std::io::BufRead::read_line(
+                        &mut std::io::BufReader::new(stream),
+                        &mut line,
+                    );
+                    if !line.is_empty() && lines.last() != Some(&line) {
+                        lines.push(line);
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            lines
+        });
+        let result = run_buildpkgonly(RunBuildpkgonlyArgs {
+            entries: &entries,
+            config: &portage_profile::Config::default(),
+            repos: &repos,
+            root: &root,
+            portage_tmpdir: &portage_tmpdir,
+            options: &PackageOptions {
+                debug: false,
+                pkgdir: pkgdir.path().to_path_buf(),
+                distdir: distdir.path().to_path_buf(),
+                shell: PackageOptions::default().shell,
+                binpkg_compress: "bzip2".to_string(),
+                binpkg_format: "xpak".to_string(),
+                ..PackageOptions::default()
+            },
+            keep_going: false,
+            jobs: 1,
+            mode: StatusMode::for_tests(),
+        });
+        assert!(result.is_ok(), "{result:?}");
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        poller.join().unwrap()
     });
-    assert!(result.is_ok(), "{result:?}");
+    drop(monitor);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("\"cpv\": \"dev-libs/packagepkg-1.0\"")
+                && l.contains("\"kind\": \"build\"")
+                && !l.contains("\"phase\": null")),
+        "the build must publish its row with a phase: {lines:?}"
+    );
 
     let tbz2 = pkgdir.join("dev-libs/packagepkg-1.0.tbz2");
     assert!(tbz2.is_file(), "{tbz2:?} should exist");

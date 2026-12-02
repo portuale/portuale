@@ -188,6 +188,9 @@ pub fn run_fetchonly(args: RunFetchonlyArgs<'_>) -> i32 {
             .is_some_and(|f| f.iter().any(|t| t == "mirror"));
     let progress = merge_progress_map(entries);
     let color = progress_color();
+    // The real fetches publish a task row; a listing (`--pretend`) and a
+    // remote binary do not.
+    let observed = ObservedRun::new(entries.iter().filter(|e| scheduler_needs_build(e)).count());
     let mut failed = false;
     // `(cpv:slot/sub::repo, ebuild scheduled for merge to 'root')` of every fetch failure.
     let mut failed_pkgs: Vec<String> = Vec::new();
@@ -339,7 +342,14 @@ pub fn run_fetchonly(args: RunFetchonlyArgs<'_>) -> i32 {
                 return 1;
             }
         };
-        if let Err(e) = runtime.block_on(ebuild_phases::fetch_sources(fetch_args())) {
+        observed.start(entry, root, false);
+        crate::portageq::task_phase(
+            &format!("{}/{}-{version}", entry.category, entry.package),
+            "fetch",
+        );
+        let fetched = runtime.block_on(ebuild_phases::fetch_sources(fetch_args()));
+        observed.finish(entry, fetched.is_ok());
+        if let Err(e) = fetched {
             // `<file>: …`: Portage's own wording names the file only.
             // Portage: fetch.py, `Couldn't download '%s'. Aborting.`
             match e.split_once(": ") {

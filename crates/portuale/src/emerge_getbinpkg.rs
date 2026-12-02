@@ -1360,11 +1360,7 @@ pub fn run_merge_plan(
     let merge_options = &merge_options;
     // This loop merges one entry at a time and fires no `>>> Jobs:` events,
     // so the observability counters are kept here.
-    let counts = std::cell::Cell::new(crate::portageq::JobCounts {
-        total: total_builds as u64,
-        ..crate::portageq::JobCounts::default()
-    });
-    crate::portageq::counts_changed(counts.get());
+    let observed = crate::emerge_build::ObservedRun::new(total_builds);
     crate::emerge_build::run_merge_loop(entries, keep_going, &report, |_, entry, entry_progress| {
         // An `IDEPEND` dep merges into the running root, like Portage.
         let entry_root = crate::emerge_build::entry_merge_root(entry, root);
@@ -1383,16 +1379,11 @@ pub fn run_merge_plan(
             keep_going,
         };
         let binary = matches!(unit.kind, mrg_director::MergeKind::Binary);
-        crate::emerge_build::observe_task_started(entry, root, binary);
+        observed.start(entry, root, binary);
         if binary {
             // A binary package has no build half: its row is a merge from the start.
             crate::emerge_build::observe_task_built(entry);
         }
-        counts.set(crate::portageq::JobCounts {
-            running: 1,
-            ..counts.get()
-        });
-        crate::portageq::counts_changed(counts.get());
         let outcome = match unit.kind {
             mrg_director::MergeKind::Source => {
                 let bp = buildpkg.filter(|opts| {
@@ -1426,16 +1417,10 @@ pub fn run_merge_plan(
             }
             .execute(&unit, &ctx),
         };
-        crate::emerge_build::observe_task_done(entry);
-        let failed = matches!(outcome, mrg_director::MergeOutcome::Failed(_));
-        let before = counts.get();
-        counts.set(crate::portageq::JobCounts {
-            running: 0,
-            completed: before.completed + u64::from(!failed),
-            failed: before.failed + u64::from(failed),
-            ..before
-        });
-        crate::portageq::counts_changed(counts.get());
+        observed.finish(
+            entry,
+            !matches!(outcome, mrg_director::MergeOutcome::Failed(_)),
+        );
         match outcome {
             mrg_director::MergeOutcome::Merged | mrg_director::MergeOutcome::Skipped(_) => Ok(()),
             mrg_director::MergeOutcome::Failed(e) => Err(e),

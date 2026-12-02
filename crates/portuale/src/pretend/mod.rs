@@ -1046,6 +1046,8 @@ fn run_fetchonly_action(args: FetchonlyActionArgs<'_>) -> u8 {
                 .map(std::path::PathBuf::from)
         })
         .unwrap_or_else(|| std::path::PathBuf::from("/var/cache/distfiles"));
+    // A listing starts nothing worth watching; a real fetch publishes its task.
+    let _monitor = (!opts.pretend).then(|| crate::portageq::Monitor::start_for_config(config));
     let code = emerge_build::run_fetchonly(emerge_build::RunFetchonlyArgs {
         entries,
         config,
@@ -1183,6 +1185,8 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
             .iter()
             .any(|e| e.source == portage_repo::CandidateSource::Binary);
         if opts.buildpkgonly {
+            // Dropping the monitor removes the file and the socket on every exit path.
+            let _monitor = crate::portageq::Monitor::start_for_merge(&merge_options);
             if let Err(e) = emerge_build::run_buildpkgonly(emerge_build::RunBuildpkgonlyArgs {
                 entries,
                 config,

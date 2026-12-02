@@ -1400,6 +1400,9 @@ fn source_merge_plan_publishes_a_socket_row_and_cleans_up() {
         }
     }
 
+    let _serial = crate::portageq::TEST_ACTIVE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     let eprefix =
         portage_util::TempDir::new_in(std::path::Path::new("/tmp/opencode"), "monitor-plan");
     let _eprefix_guard = RestoreEprefix::set(eprefix.path());

@@ -289,6 +289,11 @@ impl Shared {
     }
 }
 
+/// Held by a test for as long as it relies on being the process-wide monitor:
+/// two such tests at once would receive each other's reports.
+#[cfg(test)]
+pub(crate) static TEST_ACTIVE: Mutex<()> = Mutex::new(());
+
 /// The monitor of this process, while one runs. The scheduler and the
 /// phase runner report here without carrying a handle through their
 /// signatures; with no monitor every report is a no-op.
@@ -361,6 +366,31 @@ impl Monitor {
         } else {
             options.features.clone()
         };
+        Self::start_when(&features)
+    }
+
+    /// The same, for a run that has no `MergeOptions` (`--fetchonly`): the
+    /// resolved config's `FEATURES`, else the process environment.
+    pub(crate) fn start_for_config(config: &portage_profile::Config) -> Self {
+        let features = config
+            .resolved_incremental("FEATURES")
+            .map(|tokens| tokens.join(" "))
+            .unwrap_or_else(|| std::env::var("FEATURES").unwrap_or_default());
+        Self::start_when(&features)
+    }
+
+    /// A monitor under `run_dir` that is also the process-wide one, for the
+    /// tests of the callers that report to it.
+    #[cfg(test)]
+    pub(crate) fn start_registered_for_test(run_dir: &Path) -> Self {
+        let monitor = Self::start(run_dir);
+        if let Some(live) = monitor.live.as_ref() {
+            *ACTIVE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(&live.shared));
+        }
+        monitor
+    }
+
+    fn start_when(features: &str) -> Self {
         if !features.split_whitespace().any(|t| t == "observability") {
             return Self { live: None };
         }

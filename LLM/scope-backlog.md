@@ -946,7 +946,7 @@ Standing decisions, not oversights.
   `docs/remote-merge.md` §1 / §14.
 - **`equery` / `etc-update` / `dispatch-conf`** — separate tools,
   separate binaries. (`portageq` is the `portuale portageq` applet: every
-  command but `pquery`.)
+  command.)
 - **Directory merge traversal order** — sorted by filename for test
   determinism, not real `os.listdir()`'s arbitrary/OS-dependent order.
   `CONTENTS` line order carries no semantics portage itself relies on

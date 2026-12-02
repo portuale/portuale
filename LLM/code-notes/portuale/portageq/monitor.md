@@ -55,13 +55,20 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   queue in/out, landing, failure), `emerge_build/source_merge.rs` (the
   serial-captured split), `emerge_getbinpkg.rs::run_merge_plan` (the serial
   and binary loop, which fires no `>>> Jobs:` events: it keeps its own counters
-  and a binary task starts as a merge). `buildpkgonly` and `fetchonly` publish
-  no tasks.
+  and a binary task starts as a merge), `emerge_build/buildpkgonly.rs` and
+  `emerge_build/fetchonly.rs` (real fetches only: a `--pretend` listing and a
+  remote binary publish nothing). The three loops without `>>> Jobs:` events
+  share `ObservedRun` (`emerge_build/status.rs`). A build-only or fetch-only
+  run starts its own monitor in `pretend/mod.rs` (`start_for_merge` /
+  `start_for_config`).
 - Phases are only reported by `commands.rs` (the build chain); the merge half's
   `pkg_preinst`/`pkg_postinst` (`single_phase.rs`) leave the phase empty, so a
   merging task shows `null` there.
 - Tests share the global: other merge tests running in the same binary write to
-  the active monitor, so the end-to-end test asserts only its own package's row.
+  the active monitor, so the end-to-end tests assert only their own package's row,
+  and the two tests that register a monitor hold `TEST_ACTIVE` so they never
+  receive each other's reports (`real_buildpkgonly_builds_a_real_binary_package_end_to_end`
+  covers the build-only row).
 
 ## fn render_snapshot
 - Returns `(pretty, line)`: the file bytes and the socket line. Structural
