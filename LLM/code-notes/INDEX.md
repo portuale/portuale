@@ -467,6 +467,7 @@
 - [crates/portuale/src/info_files.rs](portuale/info_files.md) — Regeneration of stale GNU info directory indexes after a vdb-changing merge.
 - [crates/portuale/src/install_mask.rs](portuale/install_mask.md) — `INSTALL_MASK` filtering applied to the install image before anything is copied to `${ROOT}`.
 - [crates/portuale/src/main.rs](portuale/main.md) — Multicall binary dispatch (`emerge`, `ebuild`, `mrg`, `vdb`, `portageq`).
+- [crates/portuale/src/manifest_check.rs](portuale/manifest_check.md) — GLEP 74 tree verification before a phase (#947 S1, standalone path).
 - [crates/portuale/src/merge_engines.rs](portuale/merge_engines.md) — `MergeEngine` adapters executing the actual source/binary merges.
 - [crates/portuale/src/mrg.rs](portuale/mrg.md) — `mrg`: a portuale-only clap front end over portuale's own emerge codepath.
 - [crates/portuale/src/mtimedb.rs](portuale/mtimedb.md) — `/var/cache/edb/mtimedb` persistence for the `resume` mergelist, its `resume_backup` rotation, the `info` dir-mtime memo, and the `updates` per-file mtime record.

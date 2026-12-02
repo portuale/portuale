@@ -317,6 +317,22 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
         build_env: &direct_build_env,
         features: &merge_options.features,
     };
+    // GLEP 74 tree verification, once per invocation before any command
+    // runs, for the routes that read the package directory. A missing
+    // Manifest or a failing file stops with rc 1 before any phase output.
+    if !cli.skip_manifest
+        && commands
+            .iter()
+            .any(|cmd| crate::manifest_check::route_needs_tree_check(&ebuild_cli::route(cmd)))
+        && let Ok(env) = ebuild_phases::compute_environment(ebuild_path, &portage_tmpdir)
+        && let Err(errors) =
+            crate::manifest_check::check_tree_digests(&env.pkg_dir, &env.pkg_dir.join("Manifest"))
+    {
+        for error in errors {
+            eprintln!("{error}");
+        }
+        return ExitCode::from(1);
+    }
     for &cmd in commands {
         let result = match ebuild_cli::route(cmd) {
             Route::Merge => {

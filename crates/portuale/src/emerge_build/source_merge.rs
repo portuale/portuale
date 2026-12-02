@@ -460,6 +460,13 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
     if clean_status != 0 {
         return Err(format!("{cp}-{version}: clean failed ({clean_status})"));
     }
+    // GLEP 74 tree verification for source builds, the same guard the
+    // parallel scheduler runs: a package directory that fails its
+    // Manifest stops with rc 1 before any build phase runs. Binary
+    // merges never pass this funnel (no package directory).
+    if let Err(tree) = crate::manifest_check::check_source_build(&path) {
+        return Err(format!("{cp}-{version}: {tree}"));
+    }
     // `Installing` prints from `run_merge`'s pre-merge hook, after the build
     // phase output and before the vdb merge; a failed build never reaches
     // the hook, so no `Installing` prints for it.

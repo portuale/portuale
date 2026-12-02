@@ -3038,7 +3038,11 @@ mod tests {
         )
         .unwrap();
         std::fs::write(repo.join("profiles/repo_name"), "hvrepo\n").unwrap();
-        std::fs::write(repo.join("metadata/layout.conf"), "masters =\n").unwrap();
+        std::fs::write(
+            repo.join("metadata/layout.conf"),
+            "masters =\nthin-manifests = true\n",
+        )
+        .unwrap();
         std::fs::write(
             repo.join("profiles/default/make.defaults"),
             "ARCH=\"amd64\"\nACCEPT_KEYWORDS=\"amd64\"\n",

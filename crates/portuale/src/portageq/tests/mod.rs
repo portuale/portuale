@@ -53,7 +53,7 @@ fn get_repos_lists_by_descending_priority() {
     assert_eq!(rc, 0);
     assert_eq!(
         out,
-        "p571overlay p571main repnamefromfile layoutrenamed independentoverlay overlay testrepo\n"
+        "thickmanifest p571overlay p571main repnamefromfile layoutrenamed independentoverlay overlay testrepo\n"
     );
     let (rc, out, _) = run(&["get_repos"], &[]);
     assert_eq!((rc, out.as_str()), (2, "ERROR: insufficient parameters!\n"));
@@ -358,9 +358,11 @@ fn portdir_overlay_lists_the_other_repos_ascending() {
     let (rc, out, err) = run(&["portdir_overlay"], &env);
     assert_eq!(rc, 0);
     let got: Vec<&str> = out.trim_end().split(' ').collect();
-    assert_eq!(got.len(), 6);
+    assert_eq!(got.len(), 7);
     assert!(
-        got[0].ends_with("/overlay") && got[5].ends_with("/overlay-p571"),
+        got[0].ends_with("/overlay")
+            && got[5].ends_with("/overlay-p571")
+            && got[6].ends_with("/thickmanifest"),
         "{out}"
     );
     assert!(err.contains("deprecated"), "{err}");

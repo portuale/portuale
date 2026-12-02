@@ -1378,3 +1378,53 @@ fn mergeblockerpkg_excludes_the_collision_via_a_real_blocker_atom() {
         "hello from mergeblockerpkg\n"
     );
 }
+
+/// GLEP 74 rule 3 binds the package directory, not the image (#947 S2):
+/// `qmerge` (the binary/image funnel, same one a binpkg merge ends in)
+/// merges the same thick package whose tree fails the check, because it
+/// never reads the tree. The `install` phase below runs through the bare
+/// phase runner, not the merge funnels, so the guard is not consulted.
+#[test]
+fn run_qmerge_of_a_package_with_a_failing_tree_check_still_merges() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    let portage_tmpdir = tmp.join("tmp");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&portage_tmpdir).unwrap();
+
+    let fixture_root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/thickmanifest");
+    let ebuild = fixture_root.join("dev-libs/treecheckabort/treecheckabort-1.0.ebuild");
+
+    // The tree check fails for this package (unlisted `metadata.xml`):
+    // prove the premise, then build the image around it.
+    assert!(
+        crate::manifest_check::check_source_build(&ebuild).is_err(),
+        "the fixture tree must fail the check"
+    );
+    let install_status = ebuild_phases::run_commands(ebuild_phases::RunCommandsArgs {
+        ebuild_path: &ebuild,
+        commands: &["install"],
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        distdir: &MergeOptions::default().distdir,
+        debug: false,
+        config_root: &MergeOptions::default().config_root,
+        shell: ebuild_phases::ShellBackend::default(),
+        log_file: ebuild_phases::PhaseLog::Inherit,
+        build_env: &[],
+        skip_noop_src_phases: false,
+        skip_pretend: false,
+    })
+    .expect("install phase succeeds");
+    assert_eq!(install_status, 0);
+
+    let status = run_qmerge(&ebuild, &root, &portage_tmpdir, &MergeOptions::default())
+        .expect("run_qmerge succeeds")
+        .status;
+    assert_eq!(status, 0);
+
+    assert!(root.join("usr/share/treecheckabort/hello.txt").is_file());
+    let vdb_dir = root.join("var/db/pkg/dev-libs/treecheckabort-1.0");
+    assert!(vdb_dir.join("CONTENTS").is_file());
+}

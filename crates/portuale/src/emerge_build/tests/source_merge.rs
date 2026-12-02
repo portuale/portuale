@@ -1523,3 +1523,104 @@ fn source_merge_plan_publishes_a_socket_row_and_cleans_up() {
         let _ = fs::remove_dir_all(&portage_tmpdir);
     });
 }
+
+/// GLEP 74 rule 3 on the merge path (#947 S2): a source merge from the
+/// dedicated thick fixture with an unlisted file stops with rc 1 and the
+/// Manifest message before any build phase runs. The foreground serial
+/// funnel (`merge_one_source_entry`) is the default `emerge` path; the
+/// `-jN`/captured funnel shares the same guard in `build_one_source_entry`.
+#[test]
+fn source_merge_from_a_thick_repo_with_an_unlisted_file_aborts_before_setup() {
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let root = tempdir();
+    let portage_tmpdir = tempdir();
+
+    let entry = source_entry(
+        "treecheckabort",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    let options = ebuild_merge::MergeOptions {
+        distdir: portage_tmpdir.path().to_path_buf(),
+        config_root: config_root.clone(),
+        ..ebuild_merge::MergeOptions::default()
+    };
+    let err = merge_one_source_entry(MergeOneSourceEntryArgs {
+        entry: &entry,
+        repos: &repos,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        options: &options,
+        buildpkg: None,
+        progress: mrg_director::MergeProgress::single(),
+        display: &StatusDisplay::for_tests(),
+        skip_pretend: false,
+    })
+    .expect_err("an unlisted tree file must fail the merge");
+    assert!(
+        err.contains("treecheckabort-1.0") && err.contains("not listed in the Manifest"),
+        "{err}"
+    );
+    // No build phase ran: no image, no vdb entry. `pkg_setup` is inside
+    // the `install` chain this guard precedes.
+    let builddir = portage_tmpdir.join("portage/dev-libs/treecheckabort-1.0");
+    assert!(
+        !builddir.join("image").exists(),
+        "the install chain must not run"
+    );
+    assert!(
+        !builddir.join(".installed").exists(),
+        "the install chain must not run"
+    );
+    assert!(
+        !root.join("var/db/pkg/dev-libs/treecheckabort-1.0").exists(),
+        "nothing may merge"
+    );
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&portage_tmpdir);
+}
+
+/// The control for the abort above (#947 S2): a thick package whose
+/// tree the Manifest lists completely merges unchanged through the same
+/// guarded funnel. No successful-merge output changes for a complete
+/// thick repository.
+#[test]
+fn source_merge_from_a_thick_repo_with_a_complete_tree_still_merges() {
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let root = tempdir();
+    let portage_tmpdir = tempdir();
+
+    let entry = source_entry(
+        "treecheckok",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    let options = ebuild_merge::MergeOptions {
+        distdir: portage_tmpdir.path().to_path_buf(),
+        config_root: config_root.clone(),
+        ..ebuild_merge::MergeOptions::default()
+    };
+    merge_one_source_entry(MergeOneSourceEntryArgs {
+        entry: &entry,
+        repos: &repos,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        options: &options,
+        buildpkg: None,
+        progress: mrg_director::MergeProgress::single(),
+        display: &StatusDisplay::for_tests(),
+        skip_pretend: false,
+    })
+    .expect("a complete thick tree must merge");
+    assert!(root.join("usr/share/treecheckok/hello.txt").is_file());
+    assert!(
+        root.join("var/db/pkg/dev-libs/treecheckok-1.0/CONTENTS")
+            .is_file()
+    );
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&portage_tmpdir);
+}

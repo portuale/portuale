@@ -93,6 +93,12 @@ pub(crate) fn build_one_source_entry(args: BuildOneSourceEntryArgs<'_>) -> Resul
     if clean_status != 0 {
         return Err(format!("{cp}-{version}: clean failed ({clean_status})"));
     }
+    // GLEP 74 tree verification for source builds: a package directory
+    // that fails its Manifest stops with rc 1 before any build phase
+    // runs. Binary merges never pass this funnel (no package directory).
+    if let Err(tree) = crate::manifest_check::check_source_build(&path) {
+        return Err(format!("{cp}-{version}: {tree}"));
+    }
     let status = ebuild_phases::run_commands_logged(ebuild_phases::RunCommandsLoggedArgs {
         ebuild_path: &path,
         commands: &["install"],

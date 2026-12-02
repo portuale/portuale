@@ -1,0 +1,89 @@
+S0b capture for backlog #926: the 9 installed-DB portageq commands under a RUNNING mrg (setting 1).
+Date: 2026-12-02. Recorder: Part-A implementer (no product code changed).
+
+METHOD (setting-1 capture: a child of mrg, PORTUALE_VDB_IPC set):
+  1. Scratch repo/config/root under /var/tmp/926a (kept OUT of fixtures/ per the Part-A
+     scope guard): repo with profiles/{repo_name=main, categories=app-misc,
+     default/{make.defaults (ACCEPT_KEYWORDS="amd64"), eapi=8}},
+     app-misc/childprobe/childprobe-1.0.ebuild (S=${WORKDIR}; src_install writes one
+     marker file; pkg_postinst runs the nine commands),
+     metadata/md5-cache/app-misc/childprobe-1.0 carrying the real ebuild MD5;
+     cfg with etc/portage/{repos.conf ([main] location=repo), make.profile symlink}.
+     (First merge attempt failed honestly in src_install: the default S did not exist;
+     fixed with S=${WORKDIR} and re-ran. The ebuild MD5 in the md5-cache entry was
+     recomputed after the fix.)
+  2. portuale vdb convert --from files:/var/tmp/926a/root --to redb:/var/tmp/926a/vdb.redb
+     -> 'converted 0 entries (files -> redb); world 0 atoms, 0 sets; ...'.
+  3. Shim /var/tmp/926a/bin/portageq (a `portageq` on the phase's PATH):
+     `#!/bin/sh` + `exec <frozen-binary> portageq "$@"`. pkg_postinst prepends it to
+     PATH and invokes it as `command portageq` (bypasses the ebuild-scope
+     `portageq() { die ... }` function, bin/phase-helpers.sh:962 -- the same bypass a
+     direct /usr/bin/portageq call gets; the host /usr/bin/portageq is Portage's own
+     database and cannot be used here).
+  4. mrg --vdb-backend redb --vdb-path /var/tmp/926a/vdb.redb app-misc/childprobe -> rc 0
+     (PORTAGE_CONFIGROOT=cfg ROOT=root DISTDIR=dist PORTAGE_TMPDIR=pt). pkg_postinst
+     recorded rc/stdout/stderr of all nine commands into /var/tmp/926a/child.txt,
+     transcribed below verbatim. The probe confirms PORTUALE_VDB_IPC was set in the
+     phase environment and the backend was redb.
+EXPECTED TODAY (plan S0b): rc 4 with the open_for_query Lookup::Parent message for
+every command. No STOP condition in the capture itself: a child of mrg did call the
+commands, and the child refused (exit 4) instead of answering.
+PROVENANCE: /home/vivo/repo/PORTUALE/portuale/target/release/portuale, main 2da5f278,
+  mtime 2026-12-02 20:08:26 +0000 (the frozen main checkout, NOT this worktree: another
+  worker is rebuilding this worktree while this capture runs, and #926's "before" is
+  main's). No `cargo build` was run in either checkout for this capture; the main
+  checkout was not modified.
+
+### portageq match /var/tmp/926a/root */*
+rc=4
+--stdout--
+--stderr--
+portageq: the redb database is held open by another process (the mrg that started this command); this query cannot be answered while it runs
+
+### portageq mass_best_version /var/tmp/926a/root app-misc/childprobe
+rc=4
+--stdout--
+--stderr--
+portageq: the redb database is held open by another process (the mrg that started this command); this query cannot be answered while it runs
+
+### portageq contents /var/tmp/926a/root app-misc/childprobe-1.0
+rc=4
+--stdout--
+--stderr--
+portageq: the redb database is held open by another process (the mrg that started this command); this query cannot be answered while it runs
+
+### portageq owners /var/tmp/926a/root marker
+rc=4
+--stdout--
+--stderr--
+portageq: the redb database is held open by another process (the mrg that started this command); this query cannot be answered while it runs
+
+### portageq list_preserved_libs /var/tmp/926a/root
+rc=4
+--stdout--
+--stderr--
+portageq: the redb database is held open by another process (the mrg that started this command); this query cannot be answered while it runs
+
+### portageq metadata /var/tmp/926a/root installed app-misc/childprobe-1.0 SLOT
+rc=4
+--stdout--
+--stderr--
+portageq: the redb database is held open by another process (the mrg that started this command); this query cannot be answered while it runs
+
+### portageq best_visible /var/tmp/926a/root installed app-misc/childprobe
+rc=4
+--stdout--
+--stderr--
+portageq: the redb database is held open by another process (the mrg that started this command); this query cannot be answered while it runs
+
+### portageq mass_best_visible /var/tmp/926a/root installed app-misc/childprobe
+rc=4
+--stdout--
+--stderr--
+portageq: the redb database is held open by another process (the mrg that started this command); this query cannot be answered while it runs
+
+### portageq expand_virtual /var/tmp/926a/root app-misc/childprobe
+rc=4
+--stdout--
+--stderr--
+portageq: the redb database is held open by another process (the mrg that started this command); this query cannot be answered while it runs

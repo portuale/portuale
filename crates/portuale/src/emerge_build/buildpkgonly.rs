@@ -197,6 +197,17 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
         {
             per_entry_options.set_resolved_features(features);
         }
+        // GLEP 74 tree verification: the image is built from the package
+        // directory, so a failing tree stops the entry before any phase,
+        // the same guard the source-merge funnels run.
+        if let Err(tree) = crate::manifest_check::check_source_build(&path) {
+            let failure = format!("{}/{}-{version}: {tree}", entry.category, entry.package);
+            if keep_going {
+                failures.push(failure);
+                continue;
+            }
+            return Err(failure);
+        }
         observed.start(entry, root, false);
         let failure = match clean_failure("pre") {
             Some(failure) => Some(failure),
