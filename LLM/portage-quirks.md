@@ -506,3 +506,11 @@ when a claim turns out false.
 - **Why it may be improvable (a suggestion, not a confirmed bug)**: the installed virtual can follow the provider through its `||` arm, so a plan with `U p589bprov-5.44`, `N p589bcore-1.0`, `rR p589bvirt-1`, `N p589bpull-2` satisfies everything: newest puller, repaired binding, nothing skipped. Portage ends on an older puller and a warning although a clean plan exists. Worth suggesting to the Portage developers.
 - **Status**: not reported upstream; owner chose to record it as a hint (2026-11-28).
 - **Portuale**: not copied (#833, owner decision "reading A"): the plan moves the provider because the newest requested puller needs it (charter properties 1 and 3).
+
+## Q34. `ebuild <file> depend` ends in a Python TypeError
+
+- **What it does**: `bin/ebuild` lists `depend` among its commands (the `--help` text names it), but `doebuild` raises on it: `raise TypeError("returnproc or returnpid must be True for depend phase")` (`lib/portage/package/ebuild/doebuild.py`, the `depend` branch near line 1136), and `bin/ebuild` calls `doebuild` without `returnproc`/`returnpid`.
+- **Observed 2026-12-02 (Portage 3.0.83, host)**: `PORTAGE_CONFIGROOT=<fixtures> ROOT=<fixtures> ebuild --skip-manifest fixtures/repo/dev-libs/p863fetch/p863fetch-1.0.ebuild depend` prints a traceback ending `TypeError: returnproc or returnpid must be True for depend phase`. Without `--skip-manifest` it stops earlier at `Missing digest for ...`.
+- **Why it looks wrong**: a documented command can never work; the user gets a traceback instead of a message.
+- **Status**: suspect, not reported upstream.
+- **Portuale**: not copied. `ebuild <file> depend` is refused by name with a message that says the command is not supported and what to use instead (plan 02.863, S7; `crates/portuale/src/ebuild_cli.rs`).
