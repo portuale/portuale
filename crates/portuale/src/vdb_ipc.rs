@@ -448,9 +448,21 @@ pub(crate) fn follow_pointer(redb_path: &Path, eroot: &Path) -> PointerOutcome {
         return PointerOutcome::Absent;
     }
     let pointer = pointer_path(redb_path);
+    match std::fs::symlink_metadata(&pointer) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return PointerOutcome::Absent,
+        Err(e) => {
+            return PointerOutcome::Refused(format!(
+                "cannot read the socket pointer {}: {e}; run portageq as the same user that runs mrg",
+                pointer.display()
+            ));
+        }
+        Ok(_) => {}
+    }
+    if let Err(why) = trusted(&pointer, TrustedKind::Pointer, &pointer) {
+        return PointerOutcome::Refused(why);
+    }
     let text = match std::fs::read_to_string(&pointer) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return PointerOutcome::Absent,
         Err(e) => {
             return PointerOutcome::Refused(format!(
                 "cannot read the socket pointer {}: {e}; run portageq as the same user that runs mrg",
@@ -464,9 +476,6 @@ pub(crate) fn follow_pointer(redb_path: &Path, eroot: &Path) -> PointerOutcome {
             "the socket pointer {} names no socket, so it is not followed",
             pointer.display()
         ));
-    }
-    if let Err(why) = trusted(&pointer, TrustedKind::Pointer, &pointer) {
-        return PointerOutcome::Refused(why);
     }
     let dir = socket.parent().unwrap_or_else(|| Path::new(""));
     if let Err(why) = trusted(dir, TrustedKind::SocketDir, &pointer) {
@@ -1715,6 +1724,51 @@ mod tests {
         assert!(!pointer.exists());
         assert!(!tmp.join("s").exists());
         assert!(tmp.exists(), "the caller's directory stays");
+    }
+
+    /// A dangling-symlink pointer is refused, not silently absent: a
+    /// symlink is never a regular file, so the trust check names it
+    /// instead of the lookup falling back to the bare `Busy` message.
+    #[test]
+    fn pointer_dangling_symlink_is_refused_not_absent() {
+        let saved = std::env::var_os(IPC_VAR);
+        unsafe { std::env::remove_var(IPC_VAR) };
+        let tmp = portage_util::TempDir::new("vdb_ipc_dangling");
+        let redb = tmp.join("vdb.redb");
+        let pointer = pointer_path(&redb);
+        std::os::unix::fs::symlink(tmp.join("gone"), &pointer).unwrap();
+        let outcome = follow_pointer(&redb, Path::new("/"));
+        if let Some(v) = saved {
+            unsafe { std::env::set_var(IPC_VAR, v) };
+        }
+        let PointerOutcome::Refused(msg) = outcome else {
+            panic!("a dangling-symlink pointer must be refused, not ignored");
+        };
+        assert!(msg.contains("is not a regular file"), "{msg}");
+    }
+
+    /// The pointer's trust is checked before its text: an empty but
+    /// group-writable pointer says it is not trusted, not that it
+    /// names no socket.
+    #[test]
+    fn pointer_trust_is_checked_before_its_text() {
+        use std::os::unix::fs::PermissionsExt;
+        let saved = std::env::var_os(IPC_VAR);
+        unsafe { std::env::remove_var(IPC_VAR) };
+        let tmp = portage_util::TempDir::new("vdb_ipc_writable_empty");
+        let redb = tmp.join("vdb.redb");
+        let pointer = pointer_path(&redb);
+        std::fs::write(&pointer, "").unwrap();
+        std::fs::set_permissions(&pointer, std::fs::Permissions::from_mode(0o666)).unwrap();
+        let outcome = follow_pointer(&redb, Path::new("/"));
+        if let Some(v) = saved {
+            unsafe { std::env::set_var(IPC_VAR, v) };
+        }
+        let PointerOutcome::Refused(msg) = outcome else {
+            panic!("a group-writable pointer must be refused");
+        };
+        assert!(msg.contains("group- or world-writable"), "{msg}");
+        assert!(!msg.contains("names no socket"), "{msg}");
     }
 
     /// The stale sweep removes a dead pid's directory and keeps a live

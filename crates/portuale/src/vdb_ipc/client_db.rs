@@ -35,7 +35,7 @@ impl IpcDb {
     /// key stays [`Error::Invalid`], anything else (refused root, lost
     /// server) is [`Error::Backend`].
     fn failure(&self, method: &str, e: String) -> Error {
-        if crate::vdb_ipc::is_old_server_error(&e) || e.contains("invalid") {
+        if crate::vdb_ipc::is_old_server_error(&e) || e.contains(crate::vdb_ipc::INVALID) {
             Error::Invalid(format!("{method} over PORTUALE_VDB_IPC: {e}"))
         } else {
             Error::Backend(format!("{method} over PORTUALE_VDB_IPC: {e}"))
@@ -219,5 +219,30 @@ impl InstalledDb for IpcDb {
 
     fn begin_write(&self) -> Result<Box<dyn WriteTxn + '_>> {
         Err(Self::unserved("begin_write"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `failure` matches only the one [`crate::vdb_ipc::INVALID`] token:
+    /// a path that merely contains `invalid` stays a backend error, while
+    /// the token (and the old-server reply) maps to `Invalid`.
+    #[test]
+    fn failure_matches_the_token_only() {
+        let db = IpcDb::new(PathBuf::from("/nonexistent"), Path::new("/"));
+        assert!(matches!(
+            db.failure("m", "cannot reach /tmp/invalid/x: No such file".into()),
+            Error::Backend(_)
+        ));
+        assert!(matches!(
+            db.failure("m", format!("{}aux_get key \"X\"", crate::vdb_ipc::INVALID)),
+            Error::Invalid(_)
+        ));
+        assert!(matches!(
+            db.failure("m", "unknown request \"v2\"".into()),
+            Error::Invalid(_)
+        ));
     }
 }

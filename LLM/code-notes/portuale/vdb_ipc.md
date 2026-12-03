@@ -70,3 +70,14 @@ The parent pipe (`PORTUALE_VDB_IPC`): installed-package lookups mid-merge.
 - Plan `LLM/02.926-redb-ipc-installed.opus.md`, slice S3 (the operator-shell setting: no `PORTUALE_VDB_IPC`). `mrg` publishes `<redb path>.ipc` after `Server::start` (`Server::publish_pointer`: temp file plus rename in the same directory, mode 0600) and drops it with the server; a pointer whose socket is gone is swept at the next publish (`sweep_stale_pointer`) and reads as stale to a shell that finds it first. The panic hook removes pointer files too (release aborts, so `Drop` never runs).
 - Trust (`follow_pointer`, `trusted`): the client follows the pointer only when the pointer file is a regular file and the socket directory is a directory (symlinks fail the kind check, so a pointer can never redirect through another user's file), both are owned by the client's euid, and neither is group- or world-writable. Anything else keeps the `Busy` exit 4 and says why: an unreadable file or a foreign owner names the path and says to run portageq as the same user that runs `mrg` (a non-root operator cannot reach a root `mrg`'s 0700 directory, nor even read its 0600 pointer); bad modes say the path is not trusted; a trusted pointer whose socket is gone or unreachable says the pointer is stale and names it. One `generation` probe at most, so a dead server answers within `CLIENT_IO_TIMEOUT`, never hangs.
 - Tests: `portageq/tests` `operator_shell_follows_the_pointer` (no `PORTUALE_VDB_IPC`, held redb, real `publish_pointer` output: rc and stdout equal the files backend for the nine commands plus the USE-dep and LICENSE cases), `pointer_owned_by_another_user_is_ignored` (root-only via `chown`: file and directory; skipped with a note otherwise), `pointer_with_group_write_is_ignored` (file and directory; no root needed), `stale_pointer_says_so` (dead socket: exit 4 naming the pointer); `vdb_ipc.rs` `pointer_file_is_private_and_removed_on_drop` (0600, content, stale swept, live kept, drop removes). Red evidence: before the slice the first test failed with exit 4 and the refusal tests with the bare `Busy` message (the extra line missing); the ownership test was mutation-checked (disabling the uid comparison fails it under `sudo`).
+
+## fn follow_pointer
+- Trust before read (slice #963): the pointer's own `symlink_metadata`
+  decides the missing-file case (`NotFound` → `Absent`) before `trusted`
+  runs, and only then is the text read. Every `Refused` text is unchanged;
+  only the check order moved, which changes two outcomes: a dangling
+  symlink used to read as `Absent` (`read_to_string` got `NotFound` through
+  the link) and is now `Refused` (`is not a regular file`, since a symlink
+  is never trusted, so it is named rather than silently ignored); an empty
+  pointer with group/world writability used to read as `names no socket`
+  and is now `Refused` as not trusted.
