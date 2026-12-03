@@ -28,22 +28,31 @@ pub(crate) fn self_exe() -> &'static Path {
 /// is already `portuale`, then a `portuale` beside it (the installed pair
 /// ships in one directory; the grandparent covers the test harness under
 /// `deps/`), then `PATH`. Falls back to the running binary, the old
-/// behaviour, when nothing else names a file.
+/// behaviour, when nothing else names a file. Under `cfg(test)` the harness
+/// stands in for the binary (the `ssh` test pins `current_exe`); the
+/// resolution runs for real front ends only.
 pub(crate) fn portuale_bin() -> PathBuf {
-    if let Some(path) = env_override_path(std::env::var_os("PORTUALE_BIN").as_deref()) {
-        return path;
+    #[cfg(test)]
+    {
+        self_exe().to_path_buf()
     }
-    let exe = self_exe().to_path_buf();
-    if exe.file_name().is_some_and(|name| name == "portuale") {
-        return exe;
+    #[cfg(not(test))]
+    {
+        if let Some(path) = env_override_path(std::env::var_os("PORTUALE_BIN").as_deref()) {
+            return path;
+        }
+        let exe = self_exe().to_path_buf();
+        if exe.file_name().is_some_and(|name| name == "portuale") {
+            return exe;
+        }
+        if let Some(beside) = beside_portuale(&exe) {
+            return beside;
+        }
+        if let Some(found) = path_portuale() {
+            return found;
+        }
+        exe
     }
-    if let Some(beside) = beside_portuale(&exe) {
-        return beside;
-    }
-    if let Some(found) = path_portuale() {
-        return found;
-    }
-    exe
 }
 
 /// `$PORTUALE_BIN` when it names an existing file; a missing or stale value
@@ -63,12 +72,20 @@ fn beside_portuale(exe: &Path) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// The first `portuale` on `PATH`, if any.
-fn path_portuale() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+/// The first `portuale` on `PATH`, if any. Pure (the path value is a
+/// parameter) so it is unit-testable without touching the process env.
+fn path_portuale_on(path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let path = path?;
+    std::env::split_paths(path)
         .map(|dir| dir.join("portuale"))
         .find(|candidate| candidate.is_file())
+}
+
+/// The first `portuale` on `PATH`, if any. Real front ends only; under
+/// `cfg(test)` the harness stands in for the binary (see `portuale_bin`).
+#[cfg(not(test))]
+fn path_portuale() -> Option<PathBuf> {
+    path_portuale_on(std::env::var_os("PATH").as_deref())
 }
 /// Drops the ` (deleted)` marker the kernel appends to `/proc/<pid>/exe`.
 fn strip_deleted(path: PathBuf) -> PathBuf {
@@ -202,5 +219,22 @@ mod tests {
         assert_eq!(beside_portuale(&exe), Some(inner.join("portuale")));
         assert_eq!(beside_portuale(&own), Some(top.join("portuale")));
         std::fs::remove_dir_all(&top).ok();
+    }
+
+    #[test]
+    fn path_lookup_finds_portuale_without_touching_the_process_env() {
+        let dir = scratch_dir("on-path", true);
+        let path =
+            std::env::join_paths([dir.as_os_str(), std::ffi::OsStr::new("/nonexistent")]).unwrap();
+        assert_eq!(
+            path_portuale_on(Some(path.as_os_str())),
+            Some(dir.join("portuale"))
+        );
+        assert_eq!(path_portuale_on(None), None);
+        assert_eq!(
+            path_portuale_on(Some(std::ffi::OsStr::new("/nonexistent"))),
+            None
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
