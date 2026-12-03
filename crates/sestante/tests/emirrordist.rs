@@ -531,3 +531,275 @@ fn distfiles_local_exempts_from_unused_and_delete() {
     assert_eq!(rc, 2, "{err}");
     assert!(err.contains("--distfiles-local"), "{err}");
 }
+
+// ---- S1: option and table parity (T7)
+
+/// Runs the real binary (not the in-process entry point) so an environment
+/// variable reaches it without leaking into the other parallel tests.
+fn on_bin(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> (u8, String, String) {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_sestante"));
+    cmd.arg(args[0]).arg("--root").arg(root);
+    cmd.args(&args[1..]);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let o = cmd.output().unwrap();
+    (
+        o.status.code().unwrap_or(-1) as u8,
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
+}
+
+/// `--mirror` is the original's action; without it this port keeps the
+/// comparison run (decided difference), so existing invocations still work.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:210-216`
+/// (the action), `:457` (required) and plan 09.889 T7.
+#[test]
+fn mirror_is_the_only_action() {
+    let (root, dist) = setup("emd-mirror-action");
+    let (rc, out, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--dry-run",
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 1, "{out}{err}");
+    assert!(out.contains("missing gone.tar"), "{out}");
+    assert!(!err.contains("is not an option"), "{err}");
+}
+
+/// `--version` answers in the port's own banner, like `eix --version`.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:210`; the
+/// banner text is the sestante convention (`eix.rs`), a decided difference.
+#[test]
+fn version_prints_sestante_version() {
+    let (root, _) = setup("emd-version");
+    let (rc, out, err) = support::on(&root, &["emirrordist", "--version"]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(
+        out,
+        format!("emirrordist (sestante) {}\n", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+/// `EMIRRORDIST_DEFAULT_OPTS` is prepended unless `--ignore-default-opts`.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:37-41,256-263`.
+#[test]
+fn default_opts_env_and_ignore() {
+    let (root, dist) = setup("emd-default-opts");
+    let before = snapshot(&root);
+    let (rc, out, err) = on_bin(
+        &root,
+        &["emirrordist", "--distfiles", &d(&dist)],
+        &[("EMIRRORDIST_DEFAULT_OPTS", "--dry-run")],
+    );
+    assert_eq!(rc, 1, "env default opts were not applied: {out}{err}");
+    assert!(out.contains("1 ok, 1 missing, 1 bad, 1 unused"), "{out}");
+    assert_eq!(snapshot(&root), before, "a dry run wrote something");
+    let (rc, _, err) = on_bin(
+        &root,
+        &[
+            "emirrordist",
+            "--ignore-default-opts",
+            "--distfiles",
+            &d(&dist),
+        ],
+        &[("EMIRRORDIST_DEFAULT_OPTS", "--dry-run")],
+    );
+    assert_eq!(
+        rc, 2,
+        "env default opts survived --ignore-default-opts: {err}"
+    );
+    assert!(err.contains("fetching is not done"), "{err}");
+}
+
+/// `--distfiles` must be a writable directory, with the original's message.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:339-350`;
+/// message captured from the host in `LLM/evidence/09.889/t7-capture.txt`.
+#[test]
+fn distfiles_must_be_writable() {
+    let (root, dist) = setup("emd-distfiles-ro");
+    fs::set_permissions(&dist, fs::Permissions::from_mode(0o555)).unwrap();
+    let (rc, _, err) = support::on(
+        &root,
+        &["emirrordist", "--dry-run", "--distfiles", &d(&dist)],
+    );
+    fs::set_permissions(&dist, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(rc, 2, "{err}");
+    assert!(
+        err.contains(&format!(
+            "--distfiles '{}' is not a writable directory",
+            d(&dist)
+        )),
+        "{err}"
+    );
+    let (rc, _, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--dry-run",
+            "--distfiles",
+            "/no/such/distfiles",
+        ],
+    );
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("is not a writable directory"), "{err}");
+}
+
+/// With more than one repository the original demands `--repo`.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:265-277`
+/// (`len(prepos) == 2` is the only automatic case); capture in
+/// `LLM/evidence/09.889/t7-capture.txt`.
+#[test]
+fn two_repos_need_an_explicit_repo() {
+    let (root, dist) = setup("emd-two-repos");
+    support::repo(&root, "other");
+    let (rc, _, err) = support::on(
+        &root,
+        &["emirrordist", "--dry-run", "--distfiles", &d(&dist)],
+    );
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("--repo option is required"), "{err}");
+    let (rc, _, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--dry-run",
+            "--repo",
+            "nope",
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 2, "{err}");
+    assert!(
+        err.contains("Unable to locate repository named 'nope'"),
+        "{err}"
+    );
+    let (rc, out, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--dry-run",
+            "--repo",
+            "gentoo",
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 1, "{out}{err}");
+    assert!(out.contains("missing gone.tar"), "{out}");
+}
+
+/// `--config-root` moves where `repos.conf` is read, and
+/// `--repositories-configuration` supplies the repository table as text.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:67-74,249-254`.
+#[test]
+fn config_root_and_repositories_configuration() {
+    let (root, dist) = setup("emd-config-root");
+    let repo = root.join("var/db/repos/gentoo");
+    // A config root with no repos.conf at all: only --repositories-configuration can help.
+    let conf = root.join("empty-config");
+    fs::create_dir_all(&conf).unwrap();
+    let text = format!("[gentoo]\nlocation = {}\n", repo.display());
+    let (rc, out, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--dry-run",
+            "--config-root",
+            conf.to_str().unwrap(),
+            "--repositories-configuration",
+            &text,
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 1, "{out}{err}");
+    assert!(out.contains("missing gone.tar"), "{out}");
+    // --config-root alone reads that root's repos.conf.
+    let (rc2, out2, err2) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--dry-run",
+            "--config-root",
+            root.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc2, 1, "{out2}{err2}");
+}
+
+/// `--strict-manifests y` refuses a Manifest line this port cannot read.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:75-80,437-441`
+/// (the `strict` feature).
+#[test]
+fn strict_manifests_fails_on_a_bad_manifest() {
+    let (root, dist) = setup("emd-strict");
+    let manifest = root.join("var/db/repos/gentoo/app-misc/pkg/Manifest");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str("DIST broken.tar 2 NOSUCHHASH deadbeef\n");
+    fs::write(&manifest, text).unwrap();
+    let (rc, out, err) = support::on(
+        &root,
+        &["emirrordist", "--dry-run", "--distfiles", &d(&dist)],
+    );
+    assert_eq!(rc, 1, "non-strict must keep reading: {out}{err}");
+    let (rc, _, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--dry-run",
+            "--strict-manifests",
+            "y",
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("Manifest"), "{err}");
+    assert!(err.contains("NOSUCHHASH"), "{err}");
+}
+
+/// `--whitelist-from` takes a directory and reads every file below it.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:415-435`
+/// (`_recursive_file_list`).
+#[test]
+fn whitelist_from_directory_form() {
+    let (root, dist) = setup("emd-whitelist-dir");
+    fs::write(dist.join("gone.tar"), "zz").unwrap();
+    fs::write(dist.join("bad.tar"), "bad").unwrap();
+    fs::write(dist.join("keep.tar"), "k").unwrap();
+    let wl = root.join("whitelist.d");
+    fs::create_dir_all(&wl).unwrap();
+    fs::write(wl.join("00-keep"), "keep.tar\n").unwrap();
+    let (rc, out, _) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--dry-run",
+            "--distfiles",
+            &d(&dist),
+            "--whitelist-from",
+            wl.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}");
+    assert!(!out.contains("unused keep.tar"), "{out}");
+    assert!(out.contains("1 unused"), "{out}");
+}

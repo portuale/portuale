@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use portage_binpkg::bytes_hex_digest;
 
 use super::Layout;
-use crate::common::Common;
+use super::opts::Opts;
 use crate::tree::Tree;
 
 /// What the Manifests say about one distfile.
@@ -17,42 +17,28 @@ pub(super) struct Dist {
     hashes: Vec<(String, String)>,
 }
 
-/// The names in a whitelist file: one per line, `#` starts a comment.
-pub(super) fn read_whitelist(path: &str) -> Result<HashSet<String>, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    Ok(text
-        .lines()
-        .map(|l| l.split('#').next().unwrap_or("").trim())
-        .filter(|l| !l.is_empty())
-        .map(str::to_string)
-        .collect())
+/// The names in the whitelist files: one per line, `#` starts a comment.
+pub(super) fn read_whitelist(paths: &[PathBuf]) -> Result<HashSet<String>, String> {
+    let mut out = HashSet::new();
+    for path in paths {
+        let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        out.extend(
+            text.lines()
+                .map(|l| l.split('#').next().unwrap_or("").trim())
+                .filter(|l| !l.is_empty())
+                .map(str::to_string),
+        );
+    }
+    Ok(out)
 }
 
 /// The distfiles the `DIST` lines of the selected repository's Manifests name.
-/// The main repository, or every repository when none is marked main.
 pub(super) fn manifest_dists(
-    common: &Common,
-    repo: Option<&str>,
+    opts: &Opts,
     err: &mut dyn Write,
 ) -> Result<BTreeMap<String, Dist>, String> {
-    let repos = portage_repo::find_repos(&common.root).map_err(|e| e.to_string())?;
-    let chosen: Vec<_> = match repo {
-        Some(name) => {
-            let r: Vec<_> = repos.iter().filter(|r| r.name == name).collect();
-            if r.is_empty() {
-                return Err(format!("no repository called {name}"));
-            }
-            r
-        }
-        None if repos.iter().any(|r| r.is_main) => repos.iter().filter(|r| r.is_main).collect(),
-        None => repos.iter().collect(),
-    };
-    let tree = Tree::of(
-        chosen
-            .iter()
-            .map(|r| (r.name.clone(), r.location.clone()))
-            .collect(),
-    );
+    let tree = Tree::of(vec![(opts.repo_name.clone(), opts.repo_location.clone())]);
+    let strict = opts.strict_manifests == Some(true);
     let mut seen = BTreeSet::new();
     let mut dists = BTreeMap::new();
     for e in tree.ebuilds() {
@@ -69,8 +55,34 @@ pub(super) fn manifest_dists(
                 continue;
             };
             let Ok(size) = size.parse::<u64>() else {
+                if strict && t.first() == Some(&"DIST") {
+                    return Err(format!(
+                        "{}: unreadable DIST line {line:?} (strict manifests)",
+                        manifest.display()
+                    ));
+                }
                 continue;
             };
+            if !t[3..].len().is_multiple_of(2) {
+                if strict {
+                    return Err(format!(
+                        "{}: odd digest list in DIST line {line:?} (strict manifests)",
+                        manifest.display()
+                    ));
+                }
+                continue;
+            }
+            let mut hashes: Vec<(String, String)> = Vec::new();
+            for c in t[3..].as_chunks::<2>().0 {
+                if strict && bytes_hex_digest(b"", c[0]).is_none() {
+                    return Err(format!(
+                        "{}: unknown digest {} in DIST line {line:?} (strict manifests)",
+                        manifest.display(),
+                        c[0]
+                    ));
+                }
+                hashes.push((c[0].to_string(), c[1].to_string()));
+            }
             if !safe_name(name) {
                 let _ = writeln!(
                     err,
@@ -79,12 +91,6 @@ pub(super) fn manifest_dists(
                 );
                 continue;
             }
-            let hashes = t[3..]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| (c[0].to_string(), c[1].to_string()))
-                .collect();
             dists
                 .entry(name.to_string())
                 .or_insert(Dist { size, hashes });

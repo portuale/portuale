@@ -1,36 +1,39 @@
-# crates/sestante/src/applets/emirrordist.rs
-`emirrordist`: the dry-run half of Portage's `emirrordist`, comparing a distfiles directory with the repository's Manifests; it never fetches.
+# crates/sestante/src/applets/emirrordist/mod.rs
+Files: `mod.rs` (dispatch, repo selection, layout math), `opts.rs` (option table, env defaults, validations), `check.rs` (Manifest scan, per-file check, unused walk, deletion), `logs.rs` (rows, summary, log files).
+`emirrordist`: Portage's distfiles mirroring tool; without `--mirror` it keeps the comparison-only action described below.
 ## fn run
 Own implementation of the dry-run half of Portage's `emirrordist` (read for behaviour only). Owner decision
 2026-11-30: in scope, low priority, no network ever. The applet compares `--distfiles DIR` with the `DIST` lines of
-the Manifests of the chosen repository (`--repo NAME`; else the repository marked main in `repos.conf`; else all).
+the Manifests of the chosen repository (`--repo NAME`; else the only configured repository — the
+`main-repo`/all-repositories fallback was replaced by the original's one-repository rule, see "module split").
 One row per finding: `missing` (named, not in DIR), `bad` (size or any supported Manifest hash differs; checked on
 the whole file read into memory through `portage_binpkg::bytes_hex_digest`, so a multi-GB distfile costs its size
 in RAM: acceptable for this slice, streaming would need a new digest entry point), `unused` (a plain file nothing
 names), then a summary line. `--json`: one object per row plus `{"status":"summary",...}`.
 - Distfile names come from every Manifest of every ebuild of the repository, not from SRC_URI evaluated under USE
   (so `--ignore-use` is the only behaviour; the flag is accepted and ignored).
-- Exit codes: 0 consistent (unused files alone do not matter), 1 a dry run found missing or bad files, 2 usage,
-  I/O, unsupported layout, or a real run that would have to fetch. A real run with missing or bad files stops
-  before it removes anything and writes only the success and failure logs.
-- Accepted and ignored: `--fetch-log-dir` and `--temp-dir` (validated as writable directories; only the
-  fetch flow uses them), `--distfiles-db`, `--restrict-mirror-exemptions`, `--ignore-use`,
-  `--verify-existing-digest` (verification is always done), `--mirror`, `--changed-log`,
-  `--scheduled-deletion-log`, `--deletion-db`, `--recycle-db`. Everything that needs a fetch or a
-  database of delayed deletions is not done. `--jobs`, `--load-average` and `--tries` are validated
-  and described under S2; `--distfiles-local` is honoured there.
-- `--deletion-delay` / `--recycle-deletion-delay` are accepted and not validated at all (the original
-  requires an int and pairs each with its db): they belong to S3's deletion database (plan 09.870 §4).
+- Exit codes (comparison action): 0 consistent (unused files alone do not matter), 1 a dry run found missing or
+  bad files, 2 usage, I/O, unsupported layout, or a real run that would have to fetch. A real run with missing or
+  bad files stops before it removes anything and writes only the success and failure logs. A `--mirror` run
+  fetches instead and returns 0 even when a fetch failed (see "fetching").
+- What used to be accepted and ignored is now implemented in the sections below: `--fetch-log-dir`,
+  `--temp-dir`, `--distfiles-db`, `--restrict-mirror-exemptions`, `--mirror`, `--scheduled-deletion-log`,
+  `--deletion-db`, `--recycle-db`, `--distfiles-local`, `--tries`, `-j`, `--load-average`, and the content-hash
+  layout. `--changed-log` stays accepted and ignored (it is not in the original's table) and `--ignore-use` has
+  no effect because names come from the Manifest, not SRC_URI.
+- `--deletion-delay` / `--recycle-deletion-delay` are validated integers, paired as the original pairs them
+  (see "deletion and recycle").
 - `--whitelist-from FILE`: names (one per line, `#` comments) never reported unused and never deleted.
 - The distfiles directory is taken literally as given (not joined to `--root`); the repository is read under `--root`.
 - Layout: `layout.conf` in DIR (or `--layout-conf FILE`, which must exist). `[structure]` entries ordered by key:
   `flat` and `filename-hash ALGO CUTOFFS` (cutoffs are bit counts, multiples of 4, colon separated: `8:4` is a
   two-digit then a one-digit directory), the same meaning as Portage's `FilenameHashLayout`. The first entry is
-  where a missing file is expected; a file found in any listed layout counts. Other structures (content-hash)
-  exit 2. A file named by a Manifest but placed in the wrong hash directory is "missing", the stray copy is not
-  listed unused because its name is wanted.
-- Logs (`--success-log`, `--failure-log`, `--deletion-log`): sorted names, one per line, written only when given
-  and never in a dry run (a note goes to stderr).
+  where a missing file is expected; a file found in any listed layout counts. `content-hash` is accepted (see
+  the content-hash section); any other structure exits 2. A file named by a Manifest but placed in the wrong hash
+  directory is "missing", the stray copy is not listed unused because its name is wanted.
+- Logs (`--success-log`, `--failure-log`, `--deletion-log`): sorted, written only when given and never in a dry
+  run (a note goes to stderr). Without `--distfiles-db` a line is a bare name; with it the line is
+  `cpv<TAB>file<TAB>msg` (see "logs, -v and counters").
 
 ## fetch S2 (2026-11-30, plan 09.870; read-only options honoured, #870)
 
@@ -71,6 +74,9 @@ decision is S3's (see the plan §6.2).
 
 ## residue (2026-11-30, #870 — owner-gated, plan 09.870 §4 S3/S5/S6)
 
+Historical scope note, kept for the record: plan 09.889 implemented the items
+below; the sections above are the current behaviour.
+
 Real fetching (fs mirrors, `mirror://` expansion in random order, plain
 SRC_URI, the emirrordist-specific `wget -t 1` line at
 `_emirrordist/FetchTask.py:28`, temp file in `--temp-dir`/distfiles,
@@ -103,3 +109,53 @@ across devices), `write_log` (three log files). Nothing else writes.
    is replaced, not followed); the temporary file is removed on failure. Logs may be anywhere the user names.
 5. Dry run never reaches any of these: the delete branch needs `!dry && delete`, and the log branch needs `!dry`.
    `--delete` without `--dry-run` but without needing a fetch is the only way a file is removed.
+
+## module split (2026-12-03, plan 09.889 T7)
+
+`emirrordist.rs` (774 lines) became `emirrordist/` with `mod.rs` (dispatch, repo
+selection, layout math), `opts.rs` (`Opts`, `parse`, validations), `check.rs`
+(Manifest scan, `check`, `unused_files`, deletion), `logs.rs` (`Row`, `show`,
+`summary`, log writers). The first step was a pure move: the same functions in
+the same order, the same output, tests unchanged. `applets/mod.rs` needed no
+edit (`mod emirrordist;` resolves both shapes).
+
+## fn run — action and option parity (T7)
+
+- `--mirror` is the original's only action (`main.py:210-216`, required at
+  `:457`). Without it this port keeps the comparison run: a decided difference,
+  so existing invocations (and the earlier S2 behaviour) keep working
+  (`run` branches on `Opts::mirror`). A mirror run checks every Manifest name,
+  fetches what is missing/bad, then runs the deletion phase; the comparison run
+  still stops before touching anything when a fetch would be needed.
+- `--version` prints `emirrordist (sestante) <CARGO_PKG_VERSION>` (the applet
+  banner convention, `eix`); the original prints `Portage <version>`, a decided
+  difference.
+- `EMIRRORDIST_DEFAULT_OPTS` is split on whitespace and prepended to argv unless
+  `--ignore-default-opts` is given (`main.py:37-41,256-263`); because the
+  combined list is reparsed, a later command-line option wins over one from the
+  environment.
+- `--distfiles` must be an existing writable directory, message
+  `--distfiles '<path>' is not a writable directory` (`main.py:339-350`;
+  capture `LLM/evidence/09.889/t7-capture.txt`). A `--distfiles`-less run keeps
+  the older `--distfiles is needed` wording so existing tests and users see
+  stable text. Writability is the mode test (no `os.access`), as for the other
+  directories below.
+- Repository selection follows `main.py:265-277` exactly: an explicit `--repo`
+  must name a configured repository (`Unable to locate repository named '<x>'`),
+  else the run proceeds only when there is exactly one repository
+  (`--repo option is required`). The "[DEFAULT] main-repo" preference is gone:
+  the original never consults it, and one repository needs no flag.
+- `--config-root` moves where `repos.conf` is read; `--repositories-configuration`
+  supplies an INI text instead (`main.py:67-74,249-254`). The text parser keeps
+  `[name]` + `location` pairs only, which is all a mirror needs.
+- `--strict-manifests y|n` (`main.py:75-80,437-441`) is applied while the
+  Manifest is read: under `y`, a malformed DIST line, an odd digest list or an
+  unknown digest name is an error naming the Manifest; otherwise the line is
+  skipped (a decided difference: Portage hands such input to its own Manifest
+  reader, which may be stricter).
+- `--whitelist-from` takes a file or a directory; the directory is walked
+  depth-first with one ascending sort per directory, skipping dot files, `~`
+  backups and VCS directories (`_recursive_file_list`, `main.py:415-435`).
+- `--symlinks`, `--content-db`, `--mirror-overrides`, `--mirror-skip`,
+  `--restrict-mirror-exemptions`, `--seed` (hidden, tests) are parsed; the
+  first two are consumed by T10/T11 below.
