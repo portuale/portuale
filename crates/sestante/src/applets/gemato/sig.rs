@@ -130,6 +130,26 @@ impl Env {
         self.home.as_deref()
     }
 
+    /// A clear-signed copy of `text`, made by this environment's `gpg`.
+    ///
+    /// # Errors
+    /// `gpg` cannot be run, or it refuses to sign.
+    pub fn clearsign(&self, text: &[u8], key: Option<&str>) -> Result<Vec<u8>, String> {
+        let mut argv = vec!["--batch", "--yes", "--clearsign"];
+        if let Some(k) = key {
+            argv.extend(["--local-user", k]);
+        }
+        let d = self.gpg(&argv, text)?;
+        if d.ok {
+            Ok(d.stdout)
+        } else {
+            Err(format!(
+                "signing failed: {}",
+                String::from_utf8_lossy(&d.stderr).trim()
+            ))
+        }
+    }
+
     fn gpg(&self, args: &[&str], stdin: &[u8]) -> Result<Done, String> {
         run(&self.program, args, self.home.as_deref(), stdin)
     }

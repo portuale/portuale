@@ -31,6 +31,9 @@
 ## fn Env::new (sig.rs)
 - Runs `gpg --version`, then imports the `-K` keys and their ownertrust into a temporary `GNUPGHOME` (mode 0700, agent killed and directory removed on drop). `GNUPG` names another program.
 
+## fn Env::clearsign (sig.rs)
+- `gpg --batch --yes --clearsign [-u KEY]` under the environment's own `GNUPGHOME`. It is the one signer for `create`, `update` and `qmanifest`; `Env::new(None)` signs with the system keyring (or the one `GNUPGHOME` names), `Env::new(Some(FILE))` with the throwaway keyring built from `-K`.
+
 ## fn Env::check (sig.rs)
 - `CheckArgs` carries the `--verify` arguments, the bytes for standard input and `require_all_good`. The command is still `--batch --auto-check-trustdb --status-fd 1 --verify` and the status lines are read the same way; with `require_all_good` every signature must be `GOODSIG` with `TRUST_FULLY` or `TRUST_ULTIMATE`, without it one such signature is enough unless any is `BADSIG` (gemato 20.15 `openpgp.py:400-404`, `:422-425`). `verify` always requires all; only `openpgp-verify` and `-detached` offer the option.
 - Write sites (AGENTS.md step 8): read-only for the user's keyring. The only writes are the temporary `GNUPGHOME` that `-K` builds, the same one as before: 0700, imported keys plus ownertrust, `gpgconf --kill gpg-agent` and `remove_dir_all` on drop. No network, no shell (a `Command` with argv, not a command string), and the detached bytes use the stdin pipe that `run` already feeds. Standard input is read whole into memory, as `hash` does.
