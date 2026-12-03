@@ -1,0 +1,7 @@
+Calculating dependencies ... done!
+Dependency resolution took (backtrack: 0/20).
+
+>>> Running pre-merge checks for dev-libs/pretendprobe-1.0
+ [32m*[0m PRETEND-RAN
+
+>>> Emerging (1 of 1) dev-libs/pretendprobe-1.0::overlay for /tmp/opencode/957-s0/work2/root/
