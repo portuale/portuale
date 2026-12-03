@@ -16,15 +16,6 @@ pub(super) struct Row {
     pub detail: String,
 }
 
-/// Writes one name per line to `path`.
-pub(super) fn write_log(path: &Path, names: &[String]) -> Result<(), String> {
-    let mut sorted: Vec<&String> = names.iter().collect();
-    sorted.sort();
-    sorted.dedup();
-    let text: String = sorted.iter().map(|n| format!("{n}\n")).collect();
-    write_atomic_text(path, &text)
-}
-
 /// Writes `text` to `path`: a temporary file beside it, then a rename.
 fn write_atomic_text(path: &Path, text: &str) -> Result<(), String> {
     let mut tmp = path.as_os_str().to_os_string();
@@ -38,6 +29,44 @@ fn write_atomic_text(path: &Path, text: &str) -> Result<(), String> {
         })
 }
 
+/// Counters the original reports after a run.
+#[derive(Default)]
+pub(super) struct Counters {
+    pub added: u64,
+    pub deleted: u64,
+    pub scheduled: u64,
+    pub failed: u64,
+    pub bytes: u64,
+}
+
+/// The `-v` summary, one sentence per counter, as `MirrorDistTask._summary`
+/// writes it.
+pub(super) fn summary_line(c: &Counters) -> String {
+    format!(
+        "failed to fetch {} files\ndeleted {} files\ndeletion of {} files scheduled\n\
+         added {} files\nadded {} bytes total",
+        c.failed, c.deleted, c.scheduled, c.added, c.bytes
+    )
+}
+
+/// One log line: `cpv<TAB>file<TAB>msg`, or the bare file name when no
+/// distfiles database supplied a cpv.
+pub(super) fn log_line(cpv: Option<&str>, file: &str, msg: &str) -> String {
+    match cpv {
+        Some(cpv) => format!("{cpv}\t{file}\t{msg}\n"),
+        None => format!("{file}\n"),
+    }
+}
+
+/// Writes already-formed lines, sorted and deduplicated, atomically.
+pub(super) fn write_lines(path: &Path, mut lines: Vec<String>) -> Result<(), String> {
+    lines.sort();
+    lines.dedup();
+    write_atomic_text(path, &lines.concat())
+}
+
+/// Writes the date-grouped scheduled-deletion report: one date line, then
+/// `\t<name>\t<cpv>` for every file that expires that day.
 pub(super) fn write_scheduled_deletion_log(
     path: &Path,
     rows: &[(String, i64)],

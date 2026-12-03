@@ -19,7 +19,9 @@ use check::{
     rel, unused_files,
 };
 use db::Db;
-use logs::{show, summary, write_log, write_scheduled_deletion_log};
+use logs::{
+    Counters, log_line, show, summary, summary_line, write_lines, write_scheduled_deletion_log,
+};
 use opts::{USAGE, over_load};
 
 /// Where a distfile lives under the distfiles directory.
@@ -169,6 +171,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
     }
 
+    let mut counters = Counters::default();
     let outcome = run_deletion(
         DeletionPhase {
             rows: &mut rows,
@@ -184,6 +187,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         err,
     );
     let deleted = outcome.deleted;
+    let scheduled = outcome.scheduled;
     if outcome.failed {
         rc = crate::EXIT_ERROR;
     }
@@ -197,31 +201,25 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         [ok_names.len(), missing, bad, unused.len()],
     );
 
-    if dry {
-        if o.success_log.is_some() || o.failure_log.is_some() || o.deletion_log.is_some() {
-            let _ = writeln!(err, "emirrordist: a dry run writes no logs");
-        }
-    } else {
-        for (path, names) in [
-            (o.success_log.as_deref(), &ok_names),
-            (o.failure_log.as_deref(), &failed),
-            (o.deletion_log.as_deref(), &deleted),
-        ] {
-            if let Some(path) = path
-                && let Err(e) = write_log(path, names)
-            {
-                let _ = writeln!(err, "emirrordist: {e}");
-                rc = crate::EXIT_ERROR;
-            }
-        }
-    }
-    if need_fetch {
-        let _ = writeln!(
-            err,
-            "emirrordist: {} distfile(s) would have to be fetched; fetching is not done by sestante, \
-             nothing was removed",
-            failed.len()
-        );
+    counters.deleted = deleted.len() as u64;
+    counters.scheduled = scheduled as u64;
+    counters.failed = failed.len() as u64;
+    if write_reports(
+        Report {
+            o: &o,
+            dry,
+            rows: &rows,
+            ok_names: &ok_names,
+            deleted: &deleted,
+            failed: &failed,
+            counters: &counters,
+            distfiles_db: distfiles_db.as_ref(),
+            dir: &dir,
+            need_fetch,
+        },
+        err,
+    ) {
+        rc = crate::EXIT_ERROR;
     }
     rc
 }
@@ -241,6 +239,7 @@ struct DeletionPhase<'a> {
 
 struct DeletionOutcome {
     deleted: Vec<String>,
+    scheduled: usize,
     failed: bool,
 }
 
@@ -259,6 +258,7 @@ fn run_deletion(phase: DeletionPhase<'_>, err: &mut dyn Write) -> DeletionOutcom
     } = phase;
     let mut out = DeletionOutcome {
         deleted: Vec::new(),
+        scheduled: 0,
         failed: false,
     };
     if !need_fetch {
@@ -277,6 +277,7 @@ fn run_deletion(phase: DeletionPhase<'_>, err: &mut dyn Write) -> DeletionOutcom
             Ok(done) => {
                 rows.extend(done.rows);
                 out.deleted = done.deleted;
+                out.scheduled = done.scheduled;
             }
             Err(e) => {
                 let _ = writeln!(err, "emirrordist: {e}");
@@ -328,6 +329,95 @@ fn run_deletion(phase: DeletionPhase<'_>, err: &mut dyn Write) -> DeletionOutcom
         }
     }
     out
+}
+
+struct Report<'a> {
+    o: &'a opts::Opts,
+    dry: bool,
+    rows: &'a [logs::Row],
+    ok_names: &'a [String],
+    deleted: &'a [String],
+    failed: &'a [String],
+    counters: &'a Counters,
+    distfiles_db: Option<&'a Db>,
+    dir: &'a Path,
+    need_fetch: bool,
+}
+
+/// The log files, the `-v` detail and the fetch-needed note; true on a
+/// write error.
+fn write_reports(r: Report<'_>, err: &mut dyn Write) -> bool {
+    let mut failed = false;
+    if r.dry {
+        if r.o.success_log.is_some() || r.o.failure_log.is_some() || r.o.deletion_log.is_some() {
+            let _ = writeln!(err, "emirrordist: a dry run writes no logs");
+        }
+    } else {
+        let cpv_of = |name: &str| {
+            r.distfiles_db
+                .and_then(|db| db.get(name))
+                .map(str::to_string)
+        };
+        let failure_lines: Vec<String> = r
+            .rows
+            .iter()
+            .filter(|row| matches!(row.status, "missing" | "bad"))
+            .map(|row| {
+                let msg = if row.detail.is_empty() {
+                    row.status
+                } else {
+                    &row.detail
+                };
+                log_line(cpv_of(&row.name).as_deref(), &row.name, msg)
+            })
+            .collect();
+        let success_lines: Vec<String> = r
+            .ok_names
+            .iter()
+            .map(|n| log_line(cpv_of(n).as_deref(), n, "ok"))
+            .collect();
+        let deletion_lines: Vec<String> = r
+            .deleted
+            .iter()
+            .map(|n| log_line(cpv_of(n).as_deref(), n, "removed"))
+            .collect();
+        for (path, lines) in [
+            (r.o.success_log.as_deref(), success_lines),
+            (r.o.failure_log.as_deref(), failure_lines),
+            (r.o.deletion_log.as_deref(), deletion_lines),
+        ] {
+            if let Some(path) = path
+                && let Err(e) = write_lines(path, lines)
+            {
+                let _ = writeln!(err, "emirrordist: {e}");
+                failed = true;
+            }
+        }
+    }
+    if r.o.verbose >= 1 {
+        for row in r.rows {
+            let _ = writeln!(err, "emirrordist: {} {}", row.status, row.name);
+        }
+        for line in summary_line(r.counters).lines() {
+            let _ = writeln!(err, "emirrordist: {line}");
+        }
+        if r.o.verbose >= 2 {
+            for name in r.ok_names {
+                let _ = writeln!(err, "emirrordist: ok {name}");
+            }
+            let _ = writeln!(err, "emirrordist: distfiles {}", r.dir.display());
+            let _ = writeln!(err, "emirrordist: repository {}", r.o.repo_name);
+        }
+    }
+    if r.need_fetch {
+        let _ = writeln!(
+            err,
+            "emirrordist: {} distfile(s) would have to be fetched; fetching is not done by sestante, \
+             nothing was removed",
+            r.failed.len()
+        );
+    }
+    failed
 }
 
 /// The layouts of `dir`: from `layout.conf` (or `file`) when there is one,
