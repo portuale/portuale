@@ -92,6 +92,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
+    if let Some(rc) = args::write_version(&p, "qlop", out) {
+        return rc;
+    }
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(
             err,
@@ -390,7 +393,7 @@ fn label(fmt: &str, o: &Op) -> Result<String, String> {
         return Ok(o.name.clone());
     }
     match Split::parse(&o.name) {
-        Ok(s) => expand(fmt, &s),
+        Ok(s) => Ok(expand(fmt, &s)),
         Err(_) => Ok(o.name.clone()),
     }
 }
@@ -666,7 +669,7 @@ fn predict(log: &Log, sel: &Select, fmt: &str, sink: &mut Sink) -> Result<(), St
         let mut shown = Split::parse(&a.render()).map_err(|e| e.to_string())?;
         shown.pfx.clear();
         shown.sfx.clear();
-        let name = expand(fmt, &shown)?;
+        let name = expand(fmt, &shown);
         if done.contains(&name) {
             continue;
         }

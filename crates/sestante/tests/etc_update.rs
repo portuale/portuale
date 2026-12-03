@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn w(root: &Path, rel: &str, text: &str) {
     let p = root.join(rel);
@@ -350,6 +351,41 @@ fn answers(root: &Path, letters: &str) -> (u8, String, String) {
     on(root, &["dispatch-conf", &format!("--answers={letters}")])
 }
 
+/// Serialises the tests that change `EDITOR`: the variable is process-wide
+/// while these integration tests run on parallel threads.
+static EDITOR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Points `EDITOR` at a script for as long as the guard lives and restores the
+/// previous value on drop, so a failed assertion cannot leak it into another
+/// test.
+struct EditorVar {
+    previous: Option<std::ffi::OsString>,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl EditorVar {
+    fn set(path: &Path) -> EditorVar {
+        let lock = EDITOR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let previous = std::env::var_os("EDITOR");
+        unsafe { std::env::set_var("EDITOR", path) };
+        EditorVar {
+            previous,
+            _lock: lock,
+        }
+    }
+}
+
+impl Drop for EditorVar {
+    fn drop(&mut self) {
+        unsafe {
+            match &self.previous {
+                Some(v) => std::env::set_var("EDITOR", v),
+                None => std::env::remove_var("EDITOR"),
+            }
+        }
+    }
+}
+
 #[test]
 fn dispatch_ask_use_new_replaces_and_archives() {
     let root = itree("dc-ask-u");
@@ -463,6 +499,79 @@ fn dispatch_auto_keeps_cvs_changes_when_refused() {
     assert!(out.contains("pending: /etc/pkg"), "{out}");
 }
 
+#[test]
+fn dispatch_auto_requires_the_cvs_comment_prefix() {
+    // Behaviour source: Portage 3.0.83 dispatch-conf, `f` line 278
+    // (`cvs_header = re.compile("# [$]Header:")`): only the comment form
+    // counts, not a config value that happens to contain the keyword.
+    let root = support::scratch("dc-cvs-prefix");
+    w(
+        &root,
+        "etc/pkg",
+        "key=$Header: foo $\nother=1 # $Header: foo $\n",
+    );
+    w(
+        &root,
+        "etc/._cfg0000_pkg",
+        "key=$Header: bar $\nother=1 # $Header: bar $\n",
+    );
+    w(&root, "etc/dispatch-conf.conf", "auto-merge=no\n");
+    let before = snapshot(&root);
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(snapshot(&root), before);
+    assert!(out.contains("pending: /etc/pkg"), "{out}");
+}
+
+#[test]
+fn dispatch_auto_merges_a_header_comment() {
+    // Behaviour source: Portage 3.0.83 dispatch-conf, `f` lines 275-280:
+    // the `# $Header:` comment form is the CVS rule. auto-merge=no isolates
+    // it from the whitespace one.
+    let root = support::scratch("dc-cvs-header");
+    w(&root, "etc/pkg", "a=1\n# $Header: foo $\n");
+    w(&root, "etc/._cfg0000_pkg", "a=1\n# $Header: bar $\n");
+    w(&root, "etc/dispatch-conf.conf", "auto-merge=no\n");
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/pkg"), "a=1\n# $Header: bar $\n");
+    assert!(!root.join("etc/._cfg0000_pkg").exists());
+    assert!(out.contains("merged: /etc/pkg"), "{out}");
+}
+
+#[test]
+fn dispatch_auto_merges_an_id_comment() {
+    // Behaviour source: dispatch-conf.conf line 45 ("Header or Id"). Portage
+    // 3.0.83 `f` only matches `# $Header:`, so accepting `# $Id:` is a
+    // deliberate, documented difference.
+    let root = support::scratch("dc-cvs-id");
+    w(&root, "etc/pkg", "a=1\n# $Id: foo $\n");
+    w(&root, "etc/._cfg0000_pkg", "a=1\n# $Id: bar $\n");
+    w(&root, "etc/dispatch-conf.conf", "auto-merge=no\n");
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/pkg"), "a=1\n# $Id: bar $\n");
+    assert!(!root.join("etc/._cfg0000_pkg").exists());
+    assert!(out.contains("merged: /etc/pkg"), "{out}");
+}
+
+#[test]
+fn dispatch_auto_does_not_read_header_like_lines_as_cvs() {
+    // Behaviour source: Portage 3.0.83 dispatch-conf, `f` line 275
+    // (`^[+-][^\n+-].*$`) drops unified-diff `+++`/`---` headers. This diff
+    // has no headers, so a changed line whose text begins with `++`/`--` is
+    // a real change; skipping it like a header would install the update.
+    let root = support::scratch("dc-cvs-headerlike");
+    w(&root, "etc/pkg", "# $Header: foo $\n-- keep\n");
+    w(&root, "etc/._cfg0000_pkg", "# $Header: bar $\n++ keep\n");
+    w(&root, "etc/dispatch-conf.conf", "auto-merge=no\n");
+    let before = snapshot(&root);
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(snapshot(&root), before);
+    assert!(out.contains("pending: /etc/pkg"), "{out}");
+}
+
 /// An update identical to the archived .dist with a modified current file.
 fn ptree(name: &str, conf: &str) -> PathBuf {
     let root = support::scratch(name);
@@ -543,6 +652,37 @@ fn dispatch_auto_refuses_log_symlink_escape() {
     assert_eq!(r(&outside, "marker"), "untouched\n");
 }
 
+/// A refused log leaves nothing behind: the log is validated before the
+/// current file is archived, not only before the target moves.
+///
+/// Portage: `dispatch-conf` (3.0.83), `dispatch.grind` lines 128-136 — the log
+/// is opened (and truncated) at session start, before the scan and before `f`
+/// archives anything (lines 229-241). Here a log whose parent directory is a
+/// symlink out of the root is refused with the target, the update, the archive
+/// and the outside tree untouched.
+#[test]
+fn dispatch_log_refusal_precedes_the_archive() {
+    let root = support::scratch("dc-log-order");
+    let outside = support::scratch("dc-log-order-outside");
+    w(&root, "etc/real", "a=1\n");
+    w(&root, "etc/._cfg0000_real", "a=1\n# note\n");
+    w(&outside, "marker", "untouched\n");
+    fs::create_dir_all(root.join("var")).unwrap();
+    symlink(&outside, root.join("var/log")).unwrap();
+    w(
+        &root,
+        "etc/dispatch-conf.conf",
+        "log-file=/var/log/dc.log\n",
+    );
+    let (rc, _, err) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("log file leaves the root"), "{err}");
+    assert_eq!(r(&root, "etc/real"), "a=1\n");
+    assert!(root.join("etc/._cfg0000_real").exists());
+    assert!(!root.join("etc/config-archive").exists());
+    assert_eq!(r(&outside, "marker"), "untouched\n");
+}
+
 #[test]
 fn dispatch_auto_log_file_is_private() {
     // Behaviour source: dispatch-conf.conf "log-file" (created mode 0600,
@@ -565,6 +705,46 @@ fn dispatch_auto_log_file_is_private() {
             & 0o777,
         0o600
     );
+}
+
+/// Keeps one log file across sessions: a later run appends instead of
+/// truncating, no `.old` copy is made, and a run with nothing pending leaves
+/// the file untouched.
+///
+/// Portage: dispatch-conf (3.0.83), `dispatch.grind`: a regular `log-file` is
+/// copied to `log-file.old` and then truncated at session start. This port
+/// appends by decision, so a session never destroys earlier entries.
+#[test]
+fn dispatch_auto_appends_to_the_log_across_sessions() {
+    let root = support::scratch("dc-log-append");
+    w(&root, "etc/real", "old\n");
+    w(&root, "etc/._cfg0000_real", "one\n");
+    w(&root, "etc/config-archive/etc/real.dist", "old\n");
+    w(
+        &root,
+        "etc/dispatch-conf.conf",
+        "replace-unmodified=yes\nlog-file=/var/log/dc.log\n",
+    );
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/real"), "one\n");
+
+    w(&root, "etc/._cfg0000_real", "two\n");
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/real"), "two\n");
+
+    let log = r(&root, "var/log/dc.log");
+    assert_eq!(log.matches("--- /etc/real").count(), 2, "{log}");
+    assert!(log.contains("+one"), "{log}");
+    assert!(log.contains("+two"), "{log}");
+    assert!(!root.join("var/log/dc.log.old").exists());
+
+    // Nothing pending: the log is not opened, so it is not truncated either.
+    let (rc, _, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 1);
+    assert_eq!(r(&root, "var/log/dc.log"), log);
+    assert!(!root.join("var/log/dc.log.old").exists());
 }
 
 /// A frozen target beside a normal one.
@@ -611,25 +791,108 @@ fn dispatch_ask_frozen_needs_no_answer() {
     assert!(out.contains("automatically zapped"), "{out}");
 }
 
+/// Plain `--list` never zaps, frozen or not: the frozen target is listed as
+/// pending, no report appears, and nothing on disk changes.
+///
+/// Behaviour source: sestante's `--list` contract (lists and writes nothing;
+/// the frozen branch in `run` needs `--auto` or a keyboard). Portage has no
+/// `--list`; its frozen zap lives in the pre-pass `f`, `dispatch.grind`
+/// lines 300-311, which has no listing counterpart.
+#[test]
+fn dispatch_list_leaves_frozen_targets_alone() {
+    let root = ftree("dc-frozen-list");
+    let before = snapshot(&root);
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--list"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("pending: /etc/pinned"), "{out}");
+    assert!(out.contains("pending: /etc/normal"), "{out}");
+    assert!(!out.contains("automatically zapped"), "{out}");
+    assert_eq!(snapshot(&root), before);
+}
+
+/// A frozen path that had no update is not reported, and a run with nothing
+/// pending prints no report at all.
+///
+/// Portage: `dispatch-conf` (3.0.83), `dispatch.grind` lines 442-448 — the
+/// block prints only when `auto_zapped` is non-empty. Decision: keep the
+/// silence; the report lists zaps, not configured frozen paths.
+#[test]
+fn dispatch_frozen_report_is_silent_when_nothing_was_zapped() {
+    let root = support::scratch("dc-frozen-silent");
+    w(&root, "etc/pinned", "old\n");
+    w(&root, "etc/normal", "old\n");
+    w(&root, "etc/._cfg0000_normal", "new\n");
+    w(
+        &root,
+        "etc/dispatch-conf.conf",
+        "frozen-files=/etc/pinned\n",
+    );
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("pending: /etc/normal"), "{out}");
+    assert!(!out.contains("automatically zapped"), "{out}");
+    assert!(!out.contains("'/etc/pinned'"), "{out}");
+
+    // The frozen path alone, with no update anywhere: nothing is zapped and
+    // stdout stays empty (exit 1 for "nothing pending").
+    let empty = support::scratch("dc-frozen-silent-empty");
+    w(&empty, "etc/pinned", "old\n");
+    w(
+        &empty,
+        "etc/dispatch-conf.conf",
+        "frozen-files=/etc/pinned\n",
+    );
+    let (rc, out, _) = on(&empty, &["dispatch-conf", "--auto"]);
+    assert_eq!((rc, out.as_str()), (1, ""));
+}
+
+/// `--json` keeps the frozen report out of stdout: the zaps still appear as
+/// JSON lines, but the human "automatically zapped" block is suppressed so
+/// stdout stays one JSON object per line.
+///
+/// Behaviour source: sestante's `--json` contract (stdout is JSON lines only;
+/// `common.rs`), applied to the frozen report in `run` (the block is gated on
+/// `!as_json`). Portage has no `--json`.
+#[test]
+fn dispatch_json_omits_the_frozen_report() {
+    let root = ftree("dc-frozen-json");
+    let (rc, out, err) = on(&root, &["dispatch-conf", "--auto", "--json"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(r(&root, "etc/pinned"), "old\n");
+    assert!(!root.join("etc/._cfg0000_pinned").exists());
+    assert!(out.contains("\"status\":\"removed\""), "{out}");
+    assert!(out.contains("\"status\":\"pending\""), "{out}");
+    assert!(!out.contains("automatically zapped"), "{out}");
+    assert!(!out.contains("'/etc/pinned'"), "{out}");
+    for line in out.lines() {
+        assert!(line.starts_with('{') && line.ends_with('}'), "{line}");
+    }
+}
+
 /// A merge stub writing fixed content (its first argument is the output):
 /// the merged file differs from both inputs, so each step is visible.
 fn mtree(name: &str, extra_conf: &str) -> PathBuf {
     let root = support::scratch(name);
-    w(&root, "etc/f", "old\n");
-    w(&root, "etc/._cfg0000_f", "new\n");
+    mtree_at(&root, extra_conf);
+    root
+}
+
+/// The `mtree` files under an explicit directory.
+fn mtree_at(root: &Path, extra_conf: &str) {
+    w(root, "etc/f", "old\n");
+    w(root, "etc/._cfg0000_f", "new\n");
     let stub = root.join("bin/merge.sh");
     fs::create_dir_all(stub.parent().unwrap()).unwrap();
     fs::write(&stub, "#!/bin/sh\nprintf 'merged\\n' > \"$1\"\n").unwrap();
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
     w(
-        &root,
+        root,
         "etc/dispatch-conf.conf",
         &format!(
             "merge=\"'{}' '%s' '%s' '%s'\"\n{extra_conf}",
             stub.display()
         ),
     );
-    root
 }
 
 #[test]
@@ -682,6 +945,52 @@ fn dispatch_ask_merge_toggle_look_use() {
     assert_eq!(r(&root, "etc/config-archive/etc/f.dist"), "new\n");
 }
 
+/// A `._mrgNNNN_` file left by an earlier session is resumed: the walk starts
+/// from it and `u` installs the merged bytes, while the archived `.dist` keeps
+/// the distributed update.
+///
+/// Portage: `dispatch-conf` (3.0.83), `dispatch.grind` lines 346-349 — the
+/// interactive loop starts a target from `mrgconf` when it exists. Decision:
+/// resume the file as-is. Its regeneration is the archive pre-pass's `diff3`
+/// (`dispatch_conf.file_archive`), which this port does not run interactively
+/// and which would discard hand edits made through `m`/`e`.
+#[test]
+fn dispatch_ask_resumes_an_existing_merged_file() {
+    let root = support::scratch("dc-ask-resume");
+    w(&root, "etc/f", "old\n");
+    w(&root, "etc/._cfg0000_f", "new\n");
+    w(&root, "etc/._mrg0000_f", "kept-merge\n");
+    let (rc, out, _) = answers(&root, "u");
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("+++ /etc/._mrg0000_f"), "{out}");
+    assert_eq!(r(&root, "etc/f"), "kept-merge\n");
+    assert!(!root.join("etc/._cfg0000_f").exists());
+    assert!(!root.join("etc/._mrg0000_f").exists());
+    assert_eq!(r(&root, "etc/config-archive/etc/f.dist"), "new\n");
+}
+
+/// A merged file that only repeats the update carries no merge: it is dropped
+/// and the walk starts from the update instead.
+///
+/// Portage: `dispatch-conf` (3.0.83), `dispatch.grind` lines 246-253 — an
+/// existing `mrgconf` identical to the new file is unlinked.
+#[test]
+fn dispatch_ask_drops_a_merged_file_that_repeats_the_update() {
+    let root = support::scratch("dc-ask-dup-mrg");
+    w(&root, "etc/f", "old\n");
+    w(&root, "etc/._cfg0000_f", "new\n");
+    w(&root, "etc/._mrg0000_f", "new\n");
+    // Quitting right away still drops the redundant merge: the check happens
+    // before the prompt, as in the original's pre-pass.
+    let (rc, out, _) = answers(&root, "q");
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("+++ /etc/._cfg0000_f"), "{out}");
+    assert!(!out.contains("._mrg0000_f"), "{out}");
+    assert!(!root.join("etc/._mrg0000_f").exists());
+    assert!(root.join("etc/._cfg0000_f").exists());
+    assert_eq!(r(&root, "etc/f"), "old\n");
+}
+
 #[test]
 fn dispatch_ask_merge_keeps_update_mode() {
     // Behaviour source: dispatch-conf "m merge" (the merged file takes the
@@ -705,6 +1014,147 @@ fn dispatch_ask_merge_keeps_update_mode() {
     );
 }
 
+/// The original creates its merge scratch under a private 0700 directory
+/// (`os.umask(0o077)` before `os.mkdir`); here the scratch is the file the
+/// merge command writes, so it must be 0600 while it is being written.
+///
+/// Behaviour source: `dispatch-conf` (Portage 3.0.83), lines 66-85.
+#[test]
+fn dispatch_ask_merge_scratch_is_private() {
+    let root = support::scratch("dc-ask-scratch");
+    w(&root, "etc/f", "old\n");
+    w(&root, "etc/._cfg0000_f", "new\n");
+    let mode = root.join("scratch-mode");
+    let stub = root.join("bin/merge.sh");
+    fs::create_dir_all(stub.parent().unwrap()).unwrap();
+    fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\nprintf 'merged\\n' > \"$1\"\nstat -c '%a' \"$1\" > '{}'\n",
+            mode.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    w(
+        &root,
+        "etc/dispatch-conf.conf",
+        &format!("merge=\"'{}' '%s' '%s' '%s'\"\n", stub.display()),
+    );
+    let (rc, out, _) = answers(&root, "mq");
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "scratch-mode"), "600\n");
+}
+
+/// A session killed while the merge command ran leaves the scratch sibling
+/// behind. The next zap of that update drops it with the merged file; the
+/// original's `atexit` cleanup cannot run after a hard kill either, so this
+/// is the equivalent moment.
+///
+/// Behaviour source: `dispatch-conf` (Portage 3.0.83), lines 89-93.
+#[test]
+fn dispatch_ask_zap_removes_a_stale_merge_scratch() {
+    let root = mtree("dc-ask-stale", "");
+    w(&root, "etc/._mrg0000_f.sestante-tmp", "half\n");
+    let (rc, out, _) = answers(&root, "z");
+    assert_eq!(rc, 0, "{out}");
+    assert!(!root.join("etc/._mrg0000_f.sestante-tmp").exists());
+    assert!(!root.join("etc/._cfg0000_f").exists());
+}
+
+/// The original copies the current file's `security.selinux` label onto the
+/// merged file when `selinux` is in `FEATURES`, and the later rename carries
+/// it to the installed file. This port copies it whenever the current file
+/// carries one. Setting a label needs CAP_SYS_ADMIN, so the built binary runs
+/// through `sudo -n` and the test is skipped when that is unavailable.
+///
+/// Behaviour source: `dispatch-conf` (Portage 3.0.83), `copy_selinux_label`
+/// at lines 452-475, called at lines 414-415.
+#[test]
+fn dispatch_ask_merge_copies_the_security_label() {
+    fn can_sudo() -> bool {
+        Command::new("sudo")
+            .args(["-n", "true"])
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    fn label_of(path: &Path) -> String {
+        let o = Command::new("getfattr")
+            .args(["--only-values", "-n", "security.selinux"])
+            .arg(path)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+    fn set_label(path: &Path, label: &str) -> bool {
+        Command::new("sudo")
+            .args(["-n", "setfattr", "-n", "security.selinux", "-v", label])
+            .arg(path)
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    fn run(root: &Path, answers: &str) -> std::process::Output {
+        Command::new("sudo")
+            .arg("-n")
+            .arg(env!("CARGO_BIN_EXE_sestante"))
+            .args(["dispatch-conf", "--root"])
+            .arg(root)
+            .arg(format!("--answers={answers}"))
+            .output()
+            .unwrap()
+    }
+
+    if !can_sudo() {
+        eprintln!("skipped: needs sudo -n");
+        return;
+    }
+    let label = "system_u:object_r:etc_t:s0";
+    // The target directory's filesystem (ZFS here) may refuse a
+    // `security.selinux` label; the system temporary directory can hold it.
+    let tree = |name: &str| {
+        let root = std::env::temp_dir().join(format!("sestante-{name}-{}", std::process::id()));
+        let _ = Command::new("sudo")
+            .args(["-n", "rm", "-rf"])
+            .arg(&root)
+            .status();
+        fs::create_dir_all(&root).unwrap();
+        mtree_at(&root, "");
+        root
+    };
+    let merge_root = tree("dispatch-label-m");
+    if !set_label(&merge_root.join("etc/f"), label) {
+        let _ = Command::new("sudo")
+            .args(["-n", "rm", "-rf"])
+            .arg(&merge_root)
+            .status();
+        eprintln!("skipped: this filesystem cannot set security.selinux");
+        return;
+    }
+    let merged = run(&merge_root, "mq");
+    let merged_label = label_of(&merge_root.join("etc/._mrg0000_f"));
+
+    let install_root = tree("dispatch-label-u");
+    if set_label(&install_root.join("etc/f"), label) {
+        let _ = run(&install_root, "mu");
+    }
+    let installed_label = label_of(&install_root.join("etc/f"));
+
+    for root in [&merge_root, &install_root] {
+        let _ = Command::new("sudo")
+            .args(["-n", "rm", "-rf"])
+            .arg(root)
+            .status();
+    }
+    assert!(
+        merged.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&merged.stdout),
+        String::from_utf8_lossy(&merged.stderr)
+    );
+    assert_eq!(merged_label, label, "the merged file lost the label");
+    assert_eq!(installed_label, label, "the installed file lost the label");
+}
+
 #[test]
 fn dispatch_ask_merge_failure_asks_again() {
     // Behaviour source: dispatch-conf "Failure running 'merge' command".
@@ -720,6 +1170,49 @@ fn dispatch_ask_merge_failure_asks_again() {
     assert_eq!(rc, 0, "{out}");
     assert!(out.contains("Failure running 'merge' command"), "{out}");
     assert_eq!(r(&root, "etc/f"), "old\n");
+    assert!(!root.join("etc/._cfg0000_f").exists());
+}
+
+/// A merge template with the wrong number of `%s` is reported and the prompt
+/// asks again; nothing is written.
+///
+/// Portage: `dispatch-conf` (3.0.83), `dispatch.grind` line 401 — the template
+/// is formatted with exactly three values (output, current, new), so a wrong
+/// count never reaches a merge. Here it is reported and the walk re-prompts
+/// instead of aborting.
+#[test]
+fn dispatch_ask_bad_merge_template_asks_again() {
+    let root = support::scratch("dc-ask-badtpl");
+    w(&root, "etc/f", "old\n");
+    w(&root, "etc/._cfg0000_f", "new\n");
+    w(&root, "etc/dispatch-conf.conf", "merge=\"'%s' '%s'\"\n");
+    let (rc, out, _) = answers(&root, "mz");
+    assert_eq!(rc, 0, "{out}");
+    assert!(
+        out.contains("bad merge command (want three %s: output, old, new)"),
+        "{out}"
+    );
+    assert_eq!(out.matches("[u]se new").count(), 2, "{out}");
+    assert_eq!(r(&root, "etc/f"), "old\n");
+    assert!(!root.join("etc/._cfg0000_f").exists());
+    assert!(!root.join("etc/._mrg0000_f").exists());
+}
+
+/// `t` with no merged file does nothing: the walk re-shows the update and the
+/// next `u` installs it. No merged file appears.
+///
+/// Portage: `dispatch-conf` (3.0.83), `dispatch.grind` lines 389-394 — `t`
+/// only switches when the merged file exists, else it continues the loop.
+#[test]
+fn dispatch_ask_toggle_without_merge_is_a_no_op() {
+    let root = support::scratch("dc-ask-t");
+    w(&root, "etc/f", "old\n");
+    w(&root, "etc/._cfg0000_f", "new\n");
+    let (rc, out, _) = answers(&root, "tu");
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(out.matches("[u]se new").count(), 2, "{out}");
+    assert!(!root.join("etc/._mrg0000_f").exists());
+    assert_eq!(r(&root, "etc/f"), "new\n");
     assert!(!root.join("etc/._cfg0000_f").exists());
 }
 
@@ -746,13 +1239,58 @@ fn dispatch_ask_edit_then_use() {
     fs::create_dir_all(editor.parent().unwrap()).unwrap();
     fs::write(&editor, "#!/bin/sh\nprintf 'edited\\n' >> \"$1\"\n").unwrap();
     fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
-    unsafe { std::env::set_var("EDITOR", &editor) };
+    let _editor = EditorVar::set(&editor);
     let (rc, out, _) = answers(&root, "eu");
-    unsafe { std::env::remove_var("EDITOR") };
     assert_eq!(rc, 0, "{out}");
     assert_eq!(r(&root, "etc/f"), "new\nedited\n");
     assert_eq!(r(&root, "etc/config-archive/etc/f.dist"), "new\nedited\n");
     assert!(out.contains("[e]dit"), "{out}");
+}
+
+/// An update deleted by the editor is zapped: the walk drops it and moves to
+/// the next target instead of re-showing a file that no longer exists.
+///
+/// Portage: `dispatch-conf` (3.0.83), `dispatch.grind` lines 421-425 — `e`
+/// runs the editor and continues the loop, so a deleted file makes the next
+/// diff fail. Treating it as zapped is the deliberate difference recorded in
+/// the code note.
+#[test]
+fn dispatch_ask_editor_deleted_update_is_zapped() {
+    let root = itree("dc-ask-edel");
+    let editor = root.join("bin/rm.sh");
+    fs::create_dir_all(editor.parent().unwrap()).unwrap();
+    fs::write(&editor, "#!/bin/sh\nrm -f \"$1\"\n").unwrap();
+    fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
+    let _editor = EditorVar::set(&editor);
+    let (rc, out, err) = answers(&root, "eu");
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(r(&root, "etc/a"), "old\n");
+    assert!(!root.join("etc/._cfg0000_a").exists());
+    assert_eq!(r(&root, "etc/b"), "new\n");
+    assert!(root.join("etc/._cfg0000_c").exists());
+    assert!(out.contains("removed: /etc/a"), "{out}");
+    assert!(err.is_empty(), "{err}");
+}
+
+/// The `EDITOR` guard restores the previous value even when an assertion
+/// panics while it is held, so a failing test cannot leak the variable into a
+/// parallel one.
+#[test]
+fn dispatch_editor_guard_restores_after_a_panic() {
+    let script = Path::new("/nonexistent/sestante-editor-guard");
+    let result = std::panic::catch_unwind(|| {
+        let _guard = EditorVar::set(script);
+        assert_eq!(
+            std::env::var_os("EDITOR").as_deref(),
+            Some(script.as_os_str())
+        );
+        panic!("simulated test failure");
+    });
+    assert!(result.is_err());
+    assert_ne!(
+        std::env::var_os("EDITOR").as_deref(),
+        Some(script.as_os_str())
+    );
 }
 
 #[test]

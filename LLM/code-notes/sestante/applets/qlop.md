@@ -3,7 +3,7 @@
 
 ## fn run
 - Only finished operations are listed (a merge with no `::: completed` is absent), like the original.
-- Deliberate differences: a missing log or `-w` file exits 2 (the original exits 0 with a message); `-r` (running merges) exits 2 "not implemented" because it needs `/proc` and the clock; names with globs (`gc*`) are an invalid atom; an empty `-w` file means "atoms given, none match"; the original's rule that a line with an older timestamp than the one before it is ignored is not applied; `-V`, `-C`, `--color` are accepted and ignored.
+- Deliberate differences: a missing log or `-w` file exits 2 (the original exits 0 with a message); `-r` (running merges) exits 2 "not implemented" because it needs `/proc` and the clock; names with globs (`gc*`) are an invalid atom; an empty `-w` file means "atoms given, none match"; the original's rule that a line with an older timestamp than the one before it is ignored is not applied; `-C` and `--color` are accepted and ignored.
 - `-l` with no `*** emerge` line at all shows nothing.
 - `-F` applies to merge, unmerge and prediction labels; `-E` always shows `cat/pf`.
 
@@ -21,3 +21,7 @@ History is the average per full version. A versioned atom with a history entry o
 
 ## fn merge_status
 `-E` status: the old version is the autoclean unmerge of the same `cat/pn` that starts while the merge runs; same version is `R`, newer is `U`, older is `UD`; no autoclean is `N`; an explicit unmerge is `D`.
+
+## `-V`/`--version` (#882)
+- Answered with the sestante banner: `<applet> (sestante) <version>` on stdout, exit 0, stderr empty. The wording follows the convention `etc-update`, `dispatch-conf` and `eix` already use (`src/applets/etc_update.rs:59-61`, `src/applets/dispatch_conf.rs:156-162`, `src/applets/eix.rs:191-193`); the shared half is `args::write_version`, called after `-h` and before the unknown-option scan.
+- Deliberate difference: portage-utils 0.97.1 prints its own `portage-utils-0.97.1` banner instead (`src/applets.h:150`, `src/main.c:180-204`, host probes 2026-12-03). sestante names itself and its own version rather than impersonating the original. Grounding and pinned rows: `qlist.md` `## -V/--version (all q* applets, #882)` and `crates/sestante/tests/q_version.rs`.

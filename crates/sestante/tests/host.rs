@@ -1,5 +1,9 @@
 //! `--host`: the applet runs through `ssh` and its output and exit status come back.
 //! A stub `ssh` that runs the remote command locally stands in for a real host.
+//!
+//! `--host` is sestante's own (plan §2), not an original option; the
+//! never-fall-back rule is the owner decision recorded in
+//! `LLM/code-notes/sestante/host.md`.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -29,6 +33,10 @@ fn run(args: &[&str]) -> (u8, String, String) {
 }
 
 // One test: the stub is chosen through process-wide environment variables.
+/// The remote answer is relayed unchanged and its exit status becomes ours;
+/// a connection failure exits 255 and never falls back to a local query
+/// (plan §1.4 and §2: `--host` is portuale's own, and the safety rule is the
+/// owner decision in `LLM/code-notes/sestante/host.md`).
 #[test]
 fn the_remote_answer_is_relayed_and_failures_never_fall_back() {
     let root = support::scratch("host-root");

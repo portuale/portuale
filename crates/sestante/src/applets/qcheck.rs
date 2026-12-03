@@ -64,6 +64,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
+    if let Some(rc) = args::write_version(&p, "qcheck", out) {
+        return rc;
+    }
     if p.has(&["u", "update"]) {
         return fail(
             err,

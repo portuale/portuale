@@ -1,5 +1,5 @@
 # crates/sestante/src/applets/equery/belongs.rs
-
+gentoolkit 0.8.2 `equery belongs`: which installed packages own a file, with regex and early-out forms.
 ## fn run
 Options `-f/--full-regex`, `-e/--early-out`, `-n/--name-only`, `-h/--help`.
 `--earlyout` is accepted as `--early-out` without the original's deprecation

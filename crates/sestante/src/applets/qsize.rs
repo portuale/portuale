@@ -75,6 +75,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
+    if let Some(rc) = args::write_version(&p, "qsize", out) {
+        return rc;
+    }
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(err, &format!("{bad} is not an option of qsize"));
     }
@@ -191,8 +194,7 @@ fn measure(db: &ReadDb, pkg: &Pkg, scan: &mut Scan) -> Result<Total, String> {
 /// or `category/pf` with `-v` (`-F` wins over `-v`).
 ///
 /// # Errors
-/// The database cannot be read, or the format has no closing bracket or
-/// names no field `format::expand` knows.
+/// The database cannot be read, or the package's atom does not split.
 fn name(db: &ReadDb, pkg: &Pkg, p: &Parsed, verbose: bool) -> Result<String, String> {
     // Portage: qsize.c, `qsize_cb` prints `atom_format(fmt, full_atom)`;
     // the summary line below never uses the format.
@@ -203,7 +205,7 @@ fn name(db: &ReadDb, pkg: &Pkg, p: &Parsed, verbose: bool) -> Result<String, Str
         } else {
             format!("{}:{}::{repo}", pkg.cpv(), pkg.slot)
         };
-        return expand(f, &Split::parse(&atom)?);
+        return Ok(expand(f, &Split::parse(&atom)?));
     }
     Ok(pkg.name(verbose))
 }

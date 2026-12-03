@@ -4,16 +4,16 @@
 use super::atom_split::Split;
 
 /// The value of one placeholder; `None` when the atom has no such part.
-fn value(name: &str, s: &Split, brace: bool) -> Result<Option<String>, String> {
+fn value(name: &str, s: &Split, brace: bool) -> Option<String> {
     let nonempty = |x: &str| (!x.is_empty()).then(|| x.to_string());
     let name_ver = |sep: Option<String>| match sep {
         Some(v) => format!("{}-{v}", s.pn),
         None => s.pn.clone(),
     };
-    Ok(match name {
+    match name {
         // The bracket form is for building `cat/name`: it carries the slash.
-        "CATEGORY" | "CAT" if !brace => s.category.as_ref().map(|c| format!("{c}/")),
-        "CATEGORY" | "CAT" => s.category.clone(),
+        "" | "CATEGORY" | "CAT" if !brace => s.category.as_ref().map(|c| format!("{c}/")),
+        "" | "CATEGORY" | "CAT" => s.category.clone(),
         "PN" => Some(s.pn.clone()),
         "PV" => s.pv.clone(),
         // PMS: PR is `r0` when the version has no revision; `%[PR]` shows only a written one.
@@ -30,12 +30,17 @@ fn value(name: &str, s: &Split, brace: bool) -> Result<Option<String>, String> {
         "REPO" => s.repo.clone(),
         "pfx" => nonempty(&s.pfx),
         "sfx" => nonempty(&s.sfx),
-        other => return Err(format!("unknown format variable {other:?}")),
-    })
+        // The split model carries no use dependencies, so `%{USE}` is unset.
+        "USE" => None,
+        other => Some(format!("<BAD:{other}>")),
+    }
 }
 
-/// `%{X}` is replaced by the part, or `<unset>`; `%[X]` by the part, or nothing.
-pub fn expand(format: &str, s: &Split) -> Result<String, String> {
+/// `%{X}` is replaced by the part, or `<unset>`; `%[X]` by the part, or
+/// nothing. An unknown field prints `<BAD:X>`, and a `%` that starts no
+/// placeholder is dropped. An unterminated opener is dropped with it, and the
+/// rest stays literal.
+pub fn expand(format: &str, s: &Split) -> String {
     let mut o = String::new();
     let mut rest = format;
     while let Some(i) = rest.find('%') {
@@ -45,19 +50,19 @@ pub fn expand(format: &str, s: &Split) -> Result<String, String> {
             Some('{') => ('}', "<unset>", true),
             Some('[') => (']', "", false),
             _ => {
-                o.push('%');
                 rest = tail;
                 continue;
             }
         };
         let Some(end) = tail.find(close) else {
-            return Err(format!("unterminated placeholder in {format:?}"));
+            o.push_str(&tail[1..]);
+            return o;
         };
-        o.push_str(&value(&tail[1..end], s, brace)?.unwrap_or_else(|| unset.to_string()));
+        o.push_str(&value(&tail[1..end], s, brace).unwrap_or_else(|| unset.to_string()));
         rest = &tail[end + 1..];
     }
     o.push_str(rest);
-    Ok(o)
+    o
 }
 
 #[cfg(test)]
@@ -65,7 +70,7 @@ mod tests {
     use super::*;
 
     fn fmt(f: &str, atom: &str) -> String {
-        expand(f, &Split::parse(atom).unwrap()).unwrap()
+        expand(f, &Split::parse(atom).unwrap())
     }
 
     #[test]
@@ -105,14 +110,43 @@ mod tests {
     #[test]
     fn a_bracket_category_ends_in_a_slash_and_a_brace_one_does_not() {
         let s = Split::parse("sys-apps/sed-4.10-r1").unwrap();
-        assert_eq!(expand("%[CATEGORY]%[PN]", &s).unwrap(), "sys-apps/sed");
-        assert_eq!(expand("%{CATEGORY}|%{PN}", &s).unwrap(), "sys-apps|sed");
+        assert_eq!(expand("%[CATEGORY]%[PN]", &s), "sys-apps/sed");
+        assert_eq!(expand("%{CATEGORY}|%{PN}", &s), "sys-apps|sed");
         let bare = Split::parse("sed").unwrap();
-        assert_eq!(expand("%[CATEGORY]%[PN]", &bare).unwrap(), "sed");
+        assert_eq!(expand("%[CATEGORY]%[PN]", &bare), "sed");
     }
 
     #[test]
-    fn unknown_variable_is_an_error() {
-        assert!(expand("%{NOPE}", &Split::parse("a/b").unwrap()).is_err());
+    fn unknown_variables_print_bad_inline() {
+        let s = Split::parse("a/b").unwrap();
+        assert_eq!(expand("%{NOPE}", &s), "<BAD:NOPE>");
+        assert_eq!(expand("%[NOPE]", &s), "<BAD:NOPE>");
+        assert_eq!(expand("x%{NOPE}y", &s), "x<BAD:NOPE>y");
+    }
+
+    #[test]
+    fn a_lone_percent_is_dropped() {
+        let s = Split::parse("a/b").unwrap();
+        assert_eq!(expand("a%b", &s), "ab");
+        assert_eq!(expand("abc%", &s), "abc");
+        assert_eq!(expand("%%", &s), "");
+        assert_eq!(expand("%", &s), "");
+    }
+
+    #[test]
+    fn an_unterminated_placeholder_loses_its_opener() {
+        let s = Split::parse("a/b-1").unwrap();
+        assert_eq!(expand("%{PN", &s), "PN");
+        assert_eq!(expand("%[PN", &s), "PN");
+        assert_eq!(expand("x%{PN", &s), "xPN");
+        assert_eq!(expand("%{", &s), "");
+    }
+
+    #[test]
+    fn an_empty_name_is_the_category() {
+        let s = Split::parse("sys-apps/sed-4.10-r1").unwrap();
+        assert_eq!(expand("%{}", &s), "sys-apps");
+        assert_eq!(expand("%{USE}", &s), "<unset>");
+        assert_eq!(expand("%[USE]", &s), "");
     }
 }

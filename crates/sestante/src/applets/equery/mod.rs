@@ -20,13 +20,21 @@ mod which;
 
 use std::io::{IsTerminal, Write};
 
-use crate::common::Common;
+use crate::common::{Common, Output};
 
 /// The options in force for every sub-command.
 pub struct Eq<'a> {
     pub common: &'a Common,
     /// `-q`, or stdout is not a terminal and `-N` was not given: bare rows, no headers.
     pub quiet: bool,
+}
+
+impl Eq<'_> {
+    /// Whether the text layout is drawn: not quiet and not JSON. Headings and
+    /// blank separators are text-only, so JSON stays one object per result.
+    pub fn verbose(&self) -> bool {
+        !self.quiet && self.common.output == Output::Text
+    }
 }
 
 type Run = fn(&Eq, &[String], &mut dyn Write, &mut dyn Write) -> u8;
@@ -53,7 +61,10 @@ modules: belongs(b) check(k) depends(d) depgraph(g) files(f) has(a) hasuse(h) ke
 
 /// Runs `equery`. Exit 0 ok, 1 an error or nothing found, 2 usage.
 pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    let (mut quiet, mut verbose) = (false, false);
+    // `-h`/`--help` is deferred: alone it shows the global usage, with a module
+    // it is passed on as that module's `--help`.
+    // Portage: gentoolkit/equery/__init__.py, parse_global_options
+    let (mut quiet, mut verbose, mut help) = (false, false, false);
     let mut i = 0;
     while i < argv.len() {
         match argv[i].as_str() {
@@ -64,29 +75,28 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
                 let _ = writeln!(out, "equery (sestante) - Gentoo package query tool");
                 return 0;
             }
-            "-h" | "--help" => {
-                let _ = writeln!(out, "{USAGE}");
-                return 0;
-            }
+            "-h" | "--help" => help = true,
             _ => break,
         }
         i += 1;
     }
     let Some(name) = argv.get(i) else {
+        if help {
+            let _ = writeln!(out, "{USAGE}");
+            return 0;
+        }
         let _ = writeln!(err, "{USAGE}");
         return crate::EXIT_ERROR;
     };
     let quiet = quiet || (!verbose && !std::io::stdout().is_terminal());
     let eq = Eq { common, quiet };
     if let Some((_, _, f)) = MODULES.iter().find(|(n, a, _)| n == name || a == name) {
-        return f(&eq, &argv[i + 1..], out, err);
+        let mut args = argv[i + 1..].to_vec();
+        if help {
+            args.push("--help".to_string());
+        }
+        return f(&eq, &args, out, err);
     }
     let _ = writeln!(err, "equery: {name} is not a module of equery");
-    crate::EXIT_ERROR
-}
-
-/// The standard answer of a sub-command that is not written yet.
-pub(super) fn todo(err: &mut dyn Write, name: &str) -> u8 {
-    let _ = writeln!(err, "equery {name}: not implemented yet");
     crate::EXIT_ERROR
 }

@@ -5,7 +5,7 @@
 - Grounded in a read of portage-utils 0.97.1 `qfile.c` (GPL-2; behaviour only, no code copied, portuale is MIT) and a byte comparison with the host's `qfile` 2026-11-29: `/bin/sed`, `-v`, `-S`, `-q`, `-F`, a bare name, `-d`, a directory, a missing file and `/usr/lib64/...` agree.
 - An argument with a `/` is a path: made absolute against the current directory, `.` and `..` folded, symlinks **not** followed. It also tries the same file under the real path of its directory (`/usr/lib64/x` finds `/usr/lib/x`), as the original does; the original also compares `realpath` of each `CONTENTS` entry, which this port does not (a package that installed through a symlinked directory is still found through the directory spelling).
 - A bare name matches the file name of any entry anywhere; directories only with `-d`. In the original `-d` also drops the directory test for arguments with a `/`; here it affects bare names only, which is what its help text says. Record if it matters.
-- The name part is `cat/pn`, `cat/pf` with `-v`, plus `:slot` only with `-S`. `-F` takes the `qatom` placeholders (`%{CATEGORY}`, `%{CAT}`, ...) and then `: path` is appended.
+- The name part is `cat/pn`, `cat/pf` with `-v`, plus `:slot` only with `-S`. `-F` takes the `qatom` placeholders (`%{CATEGORY}`, `%{CAT}`, ...) and then `: path` is appended. Since #921 a malformed format prints inline (`<BAD:VAR>`, a lone `%` dropped, an unterminated opener dropped) and exits 0, like `libq/atom.c atom_format_r` (`format.md` `## fn expand`).
 - Exit 0 when some argument has an owner, 1 when none has. With `--orphans` the exit is inverted, see below.
 
 ## fn find — `--orphans` and `--exclude` (#879)
@@ -40,3 +40,7 @@
 
 ## fn spellings (#857)
 - Tries the path and, when its directory is reached through a symlink, the same file under the directory's real path. The directory lookup is `root.join(dirname)` and the alternative is rebuilt under `/`, so both spellings stay install-relative. `root` is canonicalised per call and falls back to itself when that fails (a missing root).
+
+## `-V`/`--version` (#882)
+- Answered with the sestante banner: `<applet> (sestante) <version>` on stdout, exit 0, stderr empty. The wording follows the convention `etc-update`, `dispatch-conf` and `eix` already use (`src/applets/etc_update.rs:59-61`, `src/applets/dispatch_conf.rs:156-162`, `src/applets/eix.rs:191-193`); the shared half is `args::write_version`, called after `-h` and before the unknown-option scan.
+- Deliberate difference: portage-utils 0.97.1 prints its own `portage-utils-0.97.1` banner instead (`src/applets.h:150`, `src/main.c:180-204`, host probes 2026-12-03). sestante names itself and its own version rather than impersonating the original. Grounding and pinned rows: `qlist.md` `## -V/--version (all q* applets, #882)` and `crates/sestante/tests/q_version.rs`.

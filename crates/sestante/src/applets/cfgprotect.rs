@@ -194,6 +194,15 @@ fn significant(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The scratch sibling of `dest` (`dest.sestante-tmp`), used by
+/// [`write_atomic`] and the `dispatch-conf` merge command so both agree on
+/// the name and a leftover one can be removed.
+pub(super) fn tmp_path(dest: &Path) -> PathBuf {
+    let mut name = dest.file_name().unwrap_or_default().to_os_string();
+    name.push(".sestante-tmp");
+    dest.with_file_name(name)
+}
+
 /// Writes `bytes` to `dest` through a temporary file in the same directory
 /// and one rename. The new file takes `mode` and, if given, `owner`
 /// (uid, gid); a failed ownership change is ignored (not root).
@@ -206,9 +215,7 @@ pub(super) fn write_atomic(
     mode: u32,
     owner: Option<(u32, u32)>,
 ) -> Result<(), String> {
-    let mut name = dest.file_name().unwrap_or_default().to_os_string();
-    name.push(".sestante-tmp");
-    let tmp = dest.with_file_name(name);
+    let tmp = tmp_path(dest);
     let _ = fs::remove_file(&tmp);
     let done = (|| -> std::io::Result<()> {
         let mut f = fs::OpenOptions::new()

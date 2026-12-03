@@ -5,7 +5,8 @@ use std::io::Write;
 use portage_vdb::contents;
 
 use super::args::{self, Parsed};
-use super::atom_split::split_pnv;
+use super::atom_split::{Split, split_pnv};
+use super::format::expand;
 use super::pkgmatch::{Pkg, matches};
 use crate::common::{Common, Output};
 use crate::ctx::ReadDb;
@@ -46,7 +47,7 @@ const KNOWN: &[&str] = &[
     "h",
     "help",
 ];
-const LATER: &[&str] = &["k", "t", "D"];
+const LATER: &[&str] = &["k", "t"];
 
 /// Runs `qlist`; 0 when something was listed, 1 when nothing matched.
 pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
@@ -57,6 +58,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     if p.has(&["h", "help"]) {
         let _ = writeln!(out, "{USAGE}");
         return 0;
+    }
+    if let Some(rc) = args::write_version(&p, "qlist", out) {
+        return rc;
     }
     if let Some(bad) = p.unknown(KNOWN) {
         let name = bad.trim_start_matches('-');
@@ -143,7 +147,7 @@ fn write_installed(
         ])
     } else if let Some(fmt) = p.value(&["F", "format"]) {
         // -F replaces the display options; only -U still appends.
-        let mut line = expand_format(fmt, k, &repo);
+        let mut line = format_name(fmt, k, &repo);
         if !use_flags.is_empty() {
             line.push(' ');
             line.push_str(&use_flags);
@@ -247,68 +251,33 @@ fn use_flags(db: &ReadDb, k: &Pkg, verbose: bool) -> Result<String, String> {
     Ok(shown.join(" "))
 }
 
-/// The `-F` format: `%{VAR}` expands, a `%` before anything else is
-/// dropped. A trailing `%` or an unclosed `%{` is kept literally; the
-/// original reads past the string end there.
-fn expand_format(fmt: &str, k: &Pkg, repo: &str) -> String {
+/// The `-F` format over one installed package, as the atom
+/// `category/pf:slot::repo` the other applets expand.
+fn format_name(fmt: &str, k: &Pkg, repo: &str) -> String {
     // Pkg::load only succeeds when the pf splits, so this always matches.
-    let (ver, pr) = match split_pnv(&k.key.pf) {
-        Some((_, v, r)) => (v, r.unwrap_or_else(|| "r0".to_string())),
-        None => (k.pv.as_str(), "r0".to_string()),
+    let (pv, pr) = match split_pnv(&k.key.pf) {
+        Some((_, v, r)) => (Some(v.to_string()), r),
+        None => (None, None),
     };
-    let (slot, sub) = match k.slot.split_once('/') {
-        Some((s, b)) => (s, b),
-        None => (k.slot.as_str(), k.slot.as_str()),
+    // Without a written sub-slot the slot repeats, as the VDB's full SLOT does.
+    let (slot, subslot) = match k.slot.split_once('/') {
+        Some((s, b)) => (Some(s.to_string()), Some(b.to_string())),
+        None => (
+            (!k.slot.is_empty()).then(|| k.slot.clone()),
+            (!k.slot.is_empty()).then(|| k.slot.clone()),
+        ),
     };
-    let value = |var: &str| match var {
-        // An empty `%{}` prints the category upstream; mirrored here.
-        "" | "CATEGORY" => k.key.category.clone(),
-        "PN" => k.pn.clone(),
-        "PV" => ver.to_string(),
-        "PR" => pr.clone(),
-        "PVR" => k.pv.clone(),
-        "PF" => k.key.pf.clone(),
-        "P" => format!("{}-{ver}", k.pn),
-        "SLOT" => slot.to_string(),
-        "SUBSLOT" => sub.to_string(),
-        "REPO" => repo.to_string(),
-        "USE" => "<unset>".to_string(),
-        _ => format!("<BAD:{var}>"),
+    let atom = Split {
+        category: Some(k.key.category.clone()),
+        pn: k.pn.clone(),
+        pv,
+        pr,
+        slot,
+        subslot,
+        repo: (!repo.is_empty()).then(|| repo.to_string()),
+        ..Split::default()
     };
-    let chars: Vec<char> = fmt.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] != '%' {
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        }
-        i += 1;
-        while i < chars.len() && chars[i] == '%' {
-            i += 1;
-        }
-        if i < chars.len() && chars[i] == '{' {
-            match chars[i..].iter().position(|&c| c == '}') {
-                Some(end) => {
-                    let var: String = chars[i + 1..i + end].iter().collect();
-                    out.push_str(&value(&var));
-                    i += end + 1;
-                }
-                None => {
-                    out.push('%');
-                    out.push('{');
-                    i += 1;
-                }
-            }
-        } else if i < chars.len() {
-            out.push(chars[i]);
-            i += 1;
-        } else {
-            out.push('%');
-        }
-    }
-    out
+    expand(fmt, &atom)
 }
 
 fn write_files(

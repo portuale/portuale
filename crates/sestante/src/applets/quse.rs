@@ -52,6 +52,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
+    if let Some(rc) = args::write_version(&p, "quse", out) {
+        return rc;
+    }
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(err, &format!("{bad} is not an option of quse"));
     }

@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::io::Write;
+use std::path::Path;
 
 use portage_vdb::contents::{self, ContentsLine};
 
@@ -9,6 +10,7 @@ use super::Eq;
 use super::query::select;
 use crate::applets::args::{self, Parsed};
 use crate::applets::pkgmatch::Pkg;
+use crate::applets::useflags::profile_config;
 use crate::common::Output;
 use crate::ctx::ReadDb;
 use crate::json;
@@ -51,9 +53,6 @@ pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -
         Ok(r) => r,
         Err(e) => return fail(err, &e),
     };
-    if rules.iter().any(|r| r == "conf") {
-        return super::todo(err, "files -f conf");
-    }
     if p.pos.is_empty() {
         let _ = writeln!(err, "{USAGE}");
         return crate::EXIT_ERROR;
@@ -62,12 +61,16 @@ pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -
         Ok(d) => d,
         Err(e) => return fail(err, &e),
     };
+    // `--tree` ignores filters, so no configuration is read for it.
+    let conf = (rules.iter().any(|r| r == "conf") && !tree_wins(eq, &p))
+        .then(|| ConfPaths::under(&eq.common.root));
     match list(
         &Job {
             eq,
             db: &db,
             p: &p,
             rules: &rules,
+            conf,
         },
         out,
     ) {
@@ -108,6 +111,8 @@ struct Job<'a> {
     db: &'a ReadDb,
     p: &'a Parsed,
     rules: &'a [String],
+    /// The live protected/masked paths, when `-f conf` can apply.
+    conf: Option<ConfPaths>,
 }
 
 /// Prints every query; the first one with no package stops the run and is returned.
@@ -135,12 +140,18 @@ fn list(job: &Job, out: &mut dyn Write) -> Result<Option<String>, String> {
 }
 
 fn show(job: &Job, pkg: &Pkg, out: &mut dyn Write) -> Result<(), String> {
-    let Job { eq, db, p, rules } = job;
+    let Job {
+        eq,
+        db,
+        p,
+        rules,
+        conf,
+    } = job;
     let text = db.contents(&pkg.key)?;
     let mut rows: Vec<ContentsLine> = text.lines().filter_map(contents::parse_line).collect();
     rows.sort_by(|a, b| a.path().cmp(b.path()));
     let json_out = eq.common.output == Output::Json;
-    let tree = p.has(&["tree"]) && !json_out;
+    let tree = tree_wins(eq, p);
     if !eq.quiet && !json_out {
         writeln!(out, " * Contents of {}:", pkg.cpv()).map_err(|e| e.to_string())?;
     }
@@ -149,8 +160,13 @@ fn show(job: &Job, pkg: &Pkg, out: &mut dyn Write) -> Result<(), String> {
     } else {
         let holders = path_holders(&rows);
         let path_var = std::env::var("PATH").unwrap_or_default();
+        let filters = Filters {
+            holders: &holders,
+            path_var: &path_var,
+            conf: conf.as_ref(),
+        };
         rows.iter()
-            .filter(|r| rules.iter().any(|rule| fits(rule, r, &holders, &path_var)))
+            .filter(|r| rules.iter().any(|rule| fits(rule, r, &filters)))
             .collect()
     };
     for r in keep {
@@ -181,8 +197,82 @@ fn parent(path: &str) -> &str {
     }
 }
 
+/// `--tree` turns every filter off, as the original does.
+fn tree_wins(eq: &Eq, p: &Parsed) -> bool {
+    p.has(&["tree"]) && eq.common.output != Output::Json
+}
+
+/// The live `CONFIG_PROTECT` list minus `CONFIG_PROTECT_MASK`.
+struct ConfPaths {
+    protect: Vec<String>,
+    mask: Vec<String>,
+}
+
+impl ConfPaths {
+    /// Reads the settings layer under `root`: the profile chain and
+    /// `make.conf`, with the calling environment stacked last.
+    fn under(root: &Path) -> ConfPaths {
+        let config = profile_config(root);
+        let list = |key: &str| -> Vec<String> {
+            config
+                .resolved_incremental(key)
+                .unwrap_or_default()
+                .iter()
+                .map(|p| normpath(p))
+                .collect()
+        };
+        ConfPaths {
+            protect: list("CONFIG_PROTECT"),
+            mask: list("CONFIG_PROTECT_MASK"),
+        }
+    }
+
+    /// Whether `path` is under a protected path and under no masked one.
+    fn covers(&self, path: &str) -> bool {
+        self.protect.iter().any(|p| path.starts_with(p.as_str()))
+            && !self.mask.iter().any(|m| path.starts_with(m.as_str()))
+    }
+}
+
+/// POSIX `normpath`: collapse repeated slashes, drop `.` parts, fold `..`
+/// lexically, and drop a trailing slash. The lists are compared as string
+/// prefixes, so a `CONFIG_PROTECT` entry written `/etc/` must lose the slash.
+fn normpath(path: &str) -> String {
+    let absolute = path.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if matches!(parts.last(), Some(&p) if p != "..") {
+                    parts.pop();
+                } else if !absolute {
+                    parts.push("..");
+                }
+            }
+            p => parts.push(p),
+        }
+    }
+    let joined = parts.join("/");
+    match (absolute, joined.is_empty()) {
+        (true, _) => format!("/{joined}"),
+        (false, true) => ".".to_string(),
+        (false, false) => joined,
+    }
+}
+
+/// Everything a filter rule reads besides the row itself.
+struct Filters<'a> {
+    /// The directories that directly hold something that is not a directory.
+    holders: &'a HashSet<String>,
+    /// `$PATH` as the calling process has it.
+    path_var: &'a str,
+    /// The protected/masked path lists, when `-f conf` was asked for.
+    conf: Option<&'a ConfPaths>,
+}
+
 /// Whether `line` is picked by one filter rule.
-fn fits(rule: &str, line: &ContentsLine, holders: &HashSet<String>, path_var: &str) -> bool {
+fn fits(rule: &str, line: &ContentsLine, f: &Filters<'_>) -> bool {
     let path = line.path();
     let file_like = matches!(line, ContentsLine::Obj { .. } | ContentsLine::Sym { .. });
     match rule {
@@ -191,16 +281,19 @@ fn fits(rule: &str, line: &ContentsLine, holders: &HashSet<String>, path_var: &s
         "sym" => matches!(line, ContentsLine::Sym { .. }),
         "dev" => matches!(line, ContentsLine::Dev { .. }),
         "fifo" => matches!(line, ContentsLine::Fif { .. }),
-        "path" => matches!(line, ContentsLine::Dir { .. }) && holders.contains(path),
+        "path" => matches!(line, ContentsLine::Dir { .. }) && f.holders.contains(path),
         "cmd" => {
             file_like
-                && path_var
+                && f.path_var
                     .split(':')
                     .any(|d| d.trim_end_matches('/') == parent(path))
         }
         "doc" | "man" | "info" => {
             matches!(line, ContentsLine::Obj { .. })
                 && path.starts_with(&format!("/usr/share/{rule}/"))
+        }
+        "conf" => {
+            matches!(line, ContentsLine::Obj { .. }) && f.conf.is_some_and(|c| c.covers(path))
         }
         _ => false,
     }
@@ -311,5 +404,31 @@ mod tests {
     fn parents_of_paths() {
         assert_eq!(parent("/bin/sed"), "/bin");
         assert_eq!(parent("/sed"), "/");
+    }
+
+    #[test]
+    fn normpath_matches_posix() {
+        assert_eq!(normpath("/etc/"), "/etc");
+        assert_eq!(normpath("/etc//conf.d/./x"), "/etc/conf.d/x");
+        assert_eq!(normpath("/a/../b"), "/b");
+        assert_eq!(normpath("/"), "/");
+        assert_eq!(normpath(""), ".");
+        assert_eq!(normpath("a/../../b"), "../b");
+    }
+
+    #[test]
+    fn conf_covers_subtracts_the_mask() {
+        let conf = ConfPaths {
+            protect: vec!["/etc".to_string()],
+            mask: vec!["/etc/env.d".to_string()],
+        };
+        assert!(conf.covers("/etc/passwd"));
+        assert!(!conf.covers("/etc/env.d/00base"));
+        assert!(!conf.covers("/usr/share/doc/sed/README"));
+        let none = ConfPaths {
+            protect: Vec::new(),
+            mask: Vec::new(),
+        };
+        assert!(!none.covers("/etc/passwd"));
     }
 }

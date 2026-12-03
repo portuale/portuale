@@ -1,4 +1,8 @@
 //! `qlop` over a hand-written `emerge.log`.
+//!
+//! Expected behaviour comes from portage-utils 0.97.1 `qlop.c`, probed on a
+//! 300k-line log (2026-11-29); `--json` is sestante's own (plan §2), and each
+//! test names the file and function it reads.
 
 mod support;
 
@@ -45,6 +49,10 @@ fn lines(args: &[&str]) -> Vec<String> {
     out.lines().map(str::to_string).collect()
 }
 
+/// `-t`/`-M`/`-m` print each merge's elapsed time as machine seconds
+/// (portage-utils 0.97.1 `qlop.c:1598-1614` for the flags, `do_emerge_log` at
+/// `:409-1366` for the times; the host probe is in
+/// `LLM/code-notes/sestante/applets/qlop.md`).
 #[test]
 fn machine_times_and_elapsed() {
     assert_eq!(
@@ -57,6 +65,8 @@ fn machine_times_and_elapsed() {
     );
 }
 
+/// With no operation flag the default is `-slumt`: merges, unmerges, time and
+/// sync for the last run (portage-utils 0.97.1 `qlop.c:1671-1692`).
 #[test]
 fn default_is_the_last_run_with_sync_and_unfinished_merges_absent() {
     // The last run that did something starts at 1500; the sync is shown too.
@@ -64,6 +74,9 @@ fn default_is_the_last_run_with_sync_and_unfinished_merges_absent() {
     assert_eq!(l, ["1501 >>> sys-apps/sed: 80", "1600 *** gentoo: 50"]);
 }
 
+/// `-tH` is human time, `-q` drops the label and `-u`/`-U` select explicit and
+/// autoclean unmerges (portage-utils 0.97.1 `qlop.c:1598-1614`, with the
+/// unmerge rows produced in `do_emerge_log` at `:409-1366`).
 #[test]
 fn human_end_time_quiet_and_unmerges() {
     assert_eq!(
@@ -74,6 +87,9 @@ fn human_end_time_quiet_and_unmerges() {
     assert_eq!(lines(&["-tMU"]), ["1131 <<< sys-apps/sed: 1"]);
 }
 
+/// `-a` prints the average, `-c` the summary that implies it, and `-p` the
+/// prediction (portage-utils 0.97.1 `qlop.c:1610-1612`; `-a`/`-p` drop `-t`
+/// at `:1704-1708`, which the warning asserts).
 #[test]
 fn average_summary_and_prediction() {
     assert_eq!(
@@ -98,6 +114,9 @@ fn average_summary_and_prediction() {
     assert!(lines(&["-p", "nosuch"]).is_empty());
 }
 
+/// `-d` bounds the start and end of an operation, and the option clashes
+/// follow the original (portage-utils 0.97.1 `qlop.c:1618-1627` for the two
+/// dates, `:1717-1740` for `-H`/`-M`, `-s` and `-p`).
 #[test]
 fn date_window_and_options_that_clash() {
     // -d bounds the start of an operation; the second -d bounds its end.
@@ -122,6 +141,9 @@ fn date_window_and_options_that_clash() {
     assert_eq!(out, "1600 *** gentoo: 50\n");
 }
 
+/// `-E` shows the emerge view with `N`/`U`/`D` status (portage-utils 0.97.1
+/// `qlop.c:1603-1607` sets the flags; the status mapping is
+/// `LLM/code-notes/sestante/applets/qlop.md` `fn merge_status`).
 #[test]
 fn emerge_view_shows_new_upgrade_and_removal() {
     let r = scratch("qlop-e");
@@ -136,6 +158,9 @@ fn emerge_view_shows_new_upgrade_and_removal() {
     );
 }
 
+/// `-r` needs `/proc` and the clock, so it stays a stub here; a missing log is
+/// exit 2 instead of the original's message and 0 (both deliberate, in
+/// `LLM/code-notes/sestante/applets/qlop.md` `fn run`).
 #[test]
 fn refuses_running_and_reports_a_missing_log() {
     let (rc, _, err) = run("qlop-r", &["-r"]);
@@ -147,6 +172,7 @@ fn refuses_running_and_reports_a_missing_log() {
     assert!(err.contains("Could not open logfile"));
 }
 
+/// `--json` is sestante's own output mode, not an original option (plan §2).
 #[test]
 fn json_lines() {
     let (_, out, _) = run("qlop-json", &["--json", "-t", "-m", "x"]);

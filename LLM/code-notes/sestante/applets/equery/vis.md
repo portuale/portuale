@@ -1,5 +1,5 @@
 # crates/sestante/src/applets/equery/vis.rs
-
+gentoolkit 0.8.2 visibility rules: keywords against `ACCEPT_KEYWORDS`, `package.mask`, and the matching of tree ebuilds by name.
 ## fn Vis::load
 - Visibility from `portage_profile::resolve_config` (through `useflags::profile_config`): `ARCH` is the config's scalar, `ACCEPT_KEYWORDS` its incremental set (make.conf sourced as shell, `${ARCH}`, env), `package.accept_keywords` its per-package lines (a bare atom already means `~arch`, a `-tok` takes a keyword away), and the masks are `package.mask`/`package.unmask` as the crate stacks them: repository files (`atom::repo` limits an entry to that repository), every profile level, the user profile and `/etc/portage/package.mask`.
 - Without a profile the architecture is the machine's (`std::env::consts::ARCH`) and the accepted set is that architecture.

@@ -78,6 +78,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
+    if let Some(rc) = args::write_version(&p, "qmanifest", out) {
+        return rc;
+    }
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(err, &format!("{bad} is not an option of qmanifest"));
     }
@@ -167,6 +170,7 @@ fn generate(common: &Common, p: &Parsed, out: &mut dyn Write, err: &mut dyn Writ
             profile: create::Profile::Ebuild,
             hashes,
             compress_at: Some(128),
+            format: create::Compression::Gz,
             timestamp: true,
             force: false,
             incremental: false,

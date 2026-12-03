@@ -5,7 +5,9 @@ use std::io::Write;
 use super::list::{self, Spec, fail, heading, options, row};
 use super::{Eq, query};
 use crate::applets::pkgmatch::Pkg;
+use crate::common::Output;
 use crate::ctx::ReadDb;
+use crate::json;
 
 const USAGE: &str = "usage: equery has [--package ATOM] [-F TEMPLATE] <ENV_VAR> [<word>...]  : list installed packages whose ENV_VAR has the word";
 const KNOWN: &[&str] = &["h", "help", "F", "format", "package", "i", "installed"];
@@ -44,7 +46,7 @@ pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -
     let found = ReadDb::open(eq.common).and_then(|db| {
         let pkgs = query::select(&db, atom.unwrap_or("*/*"), false)?;
         if words.is_empty() {
-            show(&db, &pkgs, var, atom.unwrap_or(""), out)
+            show(eq, &db, &pkgs, (var, atom.unwrap_or("")), out)
         } else {
             search((eq, &db), &pkgs, (var, words), list::template(&p), out)
         }
@@ -86,25 +88,27 @@ fn recorded(db: &ReadDb, pkg: &Pkg, var: &str) -> Result<String, String> {
 }
 
 /// `--package` without a word: prints the variable of the one package named.
+/// In JSON mode it is one object: the variable name and its value.
 fn show(
+    eq: &Eq,
     db: &ReadDb,
     pkgs: &[Pkg],
-    var: &str,
-    atom: &str,
+    (var, atom): (&str, &str),
     out: &mut dyn Write,
 ) -> Result<bool, String> {
     match pkgs {
         [] => Err(format!("No installed packages matching '{atom}'")),
         [pkg] => {
-            writeln!(
-                out,
-                "{}",
-                recorded(db, pkg, var)?
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            )
-            .map_err(|e| e.to_string())?;
+            let value = recorded(db, pkg, var)?
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let line = if eq.common.output == Output::Json {
+                json::object(&[("var", json::string(var)), ("value", json::string(&value))])
+            } else {
+                value
+            };
+            writeln!(out, "{line}").map_err(|e| e.to_string())?;
             Ok(true)
         }
         many => {
@@ -123,7 +127,7 @@ fn search(
 ) -> Result<bool, String> {
     let mut found = false;
     for (i, expr) in exprs.iter().enumerate() {
-        if i > 0 && !eq.quiet {
+        if i > 0 && eq.verbose() {
             writeln!(out).map_err(|e| e.to_string())?;
         }
         heading(eq, out, &format!("{var} {expr} ... "));

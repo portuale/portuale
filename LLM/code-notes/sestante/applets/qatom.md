@@ -64,3 +64,7 @@ Written for #857 S0 (split, `-p`, `-F`, `--json`), completed by #879 with
 - `-l` on the host's real tree, 13 queries × 3 formats (`-q`, default,
   `-F '%{CATEGORY}|…'`): byte-identical.
 - `crates/sestante/tests/qatom.rs` (13 tests) and the module's unit tests.
+
+## `-V`/`--version` (#882)
+- Answered with the sestante banner: `<applet> (sestante) <version>` on stdout, exit 0, stderr empty. The wording follows the convention `etc-update`, `dispatch-conf` and `eix` already use (`src/applets/etc_update.rs:59-61`, `src/applets/dispatch_conf.rs:156-162`, `src/applets/eix.rs:191-193`); the shared half is `args::write_version`, called after `-h` and before the unknown-option scan.
+- Deliberate difference: portage-utils 0.97.1 prints its own `portage-utils-0.97.1` banner instead (`src/applets.h:150`, `src/main.c:180-204`, host probes 2026-12-03). sestante names itself and its own version rather than impersonating the original. Grounding and pinned rows: `qlist.md` `## -V/--version (all q* applets, #882)` and `crates/sestante/tests/q_version.rs`.

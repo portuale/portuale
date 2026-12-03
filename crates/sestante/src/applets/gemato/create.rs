@@ -26,6 +26,64 @@ const MANIFEST_NAMES: [&str; 5] = [
     "Manifest.lzma",
 ];
 
+/// A compression format for a nested Manifest.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Compression {
+    Gz,
+    Bz2,
+    Xz,
+    Lzma,
+}
+
+impl Compression {
+    /// Parses a `-C` value; `gzip` and `bzip2` are accepted as well as the
+    /// suffixes gemato's `compression.py` maps.
+    ///
+    /// # Errors
+    /// The name is not a format a Manifest can take.
+    pub fn parse(s: &str) -> Result<Compression, String> {
+        match s {
+            "gz" | "gzip" => Ok(Compression::Gz),
+            "bz2" | "bzip2" => Ok(Compression::Bz2),
+            "xz" => Ok(Compression::Xz),
+            "lzma" => Ok(Compression::Lzma),
+            _ => Err(format!(
+                "compression format {s} is not supported (gz, bz2, xz, lzma)"
+            )),
+        }
+    }
+
+    /// The suffix the compressed Manifest name takes.
+    fn suffix(self) -> &'static str {
+        match self {
+            Compression::Gz => ".gz",
+            Compression::Bz2 => ".bz2",
+            Compression::Xz => ".xz",
+            Compression::Lzma => ".lzma",
+        }
+    }
+
+    /// Compresses `text`: gzip in process, the other formats through the
+    /// same system tools the reader decodes with.
+    ///
+    /// # Errors
+    /// The system has no encoder or the tool fails.
+    fn encode(self, text: &[u8]) -> Result<Vec<u8>, String> {
+        let (program, args): (&str, &[&str]) = match self {
+            Compression::Gz => return crate::gzip::encode(text).map_err(|e| e.to_string()),
+            Compression::Bz2 => ("bzip2", &["-c"]),
+            Compression::Xz => ("xz", &["-c"]),
+            Compression::Lzma => ("xz", &["--format=lzma", "-c"]),
+        };
+        let d = sig::run(program, args, None, text)?;
+        if d.ok {
+            Ok(d.stdout)
+        } else {
+            Err(format!("cannot compress with {program}"))
+        }
+    }
+}
+
 /// What a tree looks like and which directories get a Manifest.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Profile {
@@ -45,6 +103,15 @@ impl Profile {
             _ => Err(format!("unknown profile {s} (default, ebuild, old-ebuild)")),
         }
     }
+
+    /// The hash list the profile implies when `-H` is absent; `default`
+    /// implies none in gemato, the ebuild profiles imply `BLAKE2B SHA512`.
+    pub fn implied_hashes(self) -> Option<&'static str> {
+        match self {
+            Profile::Default => None,
+            Profile::Ebuild | Profile::OldEbuild => Some("BLAKE2B SHA512"),
+        }
+    }
 }
 
 /// How to write.
@@ -54,6 +121,8 @@ pub struct Config {
     pub hashes: Vec<String>,
     /// Compress a Manifest of at least this many bytes (never the top one).
     pub compress_at: Option<u64>,
+    /// The format a compressed Manifest takes.
+    pub format: Compression,
     pub timestamp: bool,
     pub force: bool,
     pub incremental: bool,
@@ -544,17 +613,22 @@ impl Plan<'_> {
             text += l;
             text.push('\n');
         }
-        let gz =
+        let compressed =
             !coll.top && !old_style && self.cfg.compress_at.is_some_and(|n| text.len() as u64 >= n);
-        let name = if gz { "Manifest.gz" } else { "Manifest" };
-        let bytes = if gz {
-            crate::gzip::encode(text.as_bytes()).map_err(|e| e.to_string())?
+        let (name, bytes) = if compressed {
+            (
+                format!("Manifest{}", self.cfg.format.suffix()),
+                self.cfg.format.encode(text.as_bytes())?,
+            )
         } else if let (true, Some(key)) = (coll.top, &self.cfg.sign) {
-            clearsign(text.as_bytes(), key.as_deref())?
+            (
+                "Manifest".to_string(),
+                clearsign(text.as_bytes(), key.as_deref())?,
+            )
         } else {
-            text.into_bytes()
+            ("Manifest".to_string(), text.into_bytes())
         };
-        let rel_path = join(&coll.rel, name);
+        let rel_path = join(&coll.rel, &name);
         let path = self.top.join(&rel_path);
         let remove: Vec<PathBuf> = coll
             .old_files

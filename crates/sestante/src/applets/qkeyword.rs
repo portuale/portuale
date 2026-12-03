@@ -102,6 +102,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
+    if let Some(rc) = args::write_version(&p, "qkeyword", out) {
+        return rc;
+    }
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(err, &format!("{bad} is not an option of qkeyword"));
     }
@@ -294,7 +297,7 @@ fn walk(action: char, vers: &[Ver], c: &Ctx) -> Result<Vec<String>, String> {
 
 fn format_atom(c: &Ctx, e: &Ebuild, slot: &str) -> Result<String, String> {
     let atom = Split::parse(&format!("{}:{slot}::{}", e.cpv(), e.repo))?;
-    expand(c.fmt, &atom)
+    Ok(expand(c.fmt, &atom))
 }
 
 /// `cat/pf +arch ~arch ...`, the keywords of one version in architecture order.

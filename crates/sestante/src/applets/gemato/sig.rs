@@ -54,6 +54,16 @@ pub struct Verdict {
     pub detail: String,
 }
 
+/// The input of one signature check.
+pub struct CheckArgs<'a> {
+    /// What follows `--verify`.
+    pub args: &'a [&'a str],
+    /// Bytes fed to `gpg` on standard input.
+    pub stdin: &'a [u8],
+    /// Whether every signature must be good and trusted.
+    pub require_all_good: bool,
+}
+
 /// One signature as `gpg` reported it.
 struct Sig {
     kind: String,
@@ -124,21 +134,23 @@ impl Env {
         run(&self.program, args, self.home.as_deref(), stdin)
     }
 
-    /// Checks the signatures of `args` (what follows `--verify`) with
-    /// `stdin` as input. Every signature must be good and trusted.
+    /// Checks the signatures of `args` with `stdin` as input. With
+    /// `require_all_good` every signature must be good and trusted; without
+    /// it one good and trusted signature is enough, though a bad one still
+    /// fails.
     ///
     /// # Errors
     /// `gpg` cannot be run.
-    pub fn check(&self, args: &[&str], stdin: &[u8]) -> Result<Verdict, String> {
-        let mut a = vec![
+    pub fn check(&self, a: CheckArgs<'_>) -> Result<Verdict, String> {
+        let mut argv = vec![
             "--batch",
             "--auto-check-trustdb",
             "--status-fd",
             "1",
             "--verify",
         ];
-        a.extend(args);
-        let d = self.gpg(&a, stdin)?;
+        argv.extend(a.args);
+        let d = self.gpg(&argv, a.stdin)?;
         let sigs = parse_status(&String::from_utf8_lossy(&d.stdout));
         if sigs.is_empty() {
             let why = String::from_utf8_lossy(&d.stderr);
@@ -147,7 +159,7 @@ impl Env {
                 detail: format!("no signature found: {}", why.trim().replace('\n', "; ")),
             });
         }
-        let good = sigs.iter().all(is_good);
+        let good = verdict_good(&sigs, a.require_all_good);
         let detail: Vec<String> = sigs.iter().map(describe).collect();
         Ok(Verdict {
             good,
@@ -238,6 +250,21 @@ fn is_good(s: &Sig) -> bool {
     s.kind == "GOODSIG" && s.trusted == Some(true)
 }
 
+fn is_bad(s: &Sig) -> bool {
+    s.kind == "BADSIG"
+}
+
+/// Whether the reported signatures pass. Requiring all good is the strict
+/// check; otherwise one good signature wins unless any is bad, the one
+/// status gemato never forgives.
+fn verdict_good(sigs: &[Sig], require_all_good: bool) -> bool {
+    if require_all_good {
+        sigs.iter().all(is_good)
+    } else {
+        !sigs.iter().any(is_bad) && sigs.iter().any(is_good)
+    }
+}
+
 fn describe(s: &Sig) -> String {
     let who = s.fpr.as_deref().unwrap_or(&s.key);
     match (s.kind.as_str(), s.trusted) {
@@ -274,5 +301,22 @@ mod tests {
     fn ownertrust_takes_primary_fingerprints_only() {
         let l = "pub:u:::::::::\nfpr:::::::::AAAA:\nsub:u:::::::::\nfpr:::::::::BBBB:\n";
         assert_eq!(primary_fingerprints(l), "AAAA:6:\n");
+    }
+
+    #[test]
+    fn one_good_signature_wins_unless_all_are_required() {
+        let sig = |kind: &str, trusted: Option<bool>| Sig {
+            kind: kind.into(),
+            key: "K".into(),
+            fpr: None,
+            trusted,
+        };
+        let good = || sig("GOODSIG", Some(true));
+        let unknown = || sig("NO_PUBKEY", None);
+        assert!(verdict_good(&[good()], true));
+        assert!(!verdict_good(&[good(), unknown()], true));
+        assert!(verdict_good(&[good(), unknown()], false));
+        assert!(!verdict_good(&[good(), sig("BADSIG", None)], false));
+        assert!(!verdict_good(&[unknown()], false));
     }
 }

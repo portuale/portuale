@@ -1,5 +1,5 @@
 # crates/sestante/src/applets/qpkg.rs
-
+Read side of portage-utils `qpkg`: the binary packages in `$PKGDIR` and which nothing needs; `-c`/`-E` delete only without `-p`.
 ## fn run
 Read side of portage-utils `qpkg` only. `-c` and `-E` without `-p` now delete: only the file each listed package was found as, only a plain file or
 symlink below the packages directory (a PATH leaving it is an error), and the `Packages` index is not
@@ -332,8 +332,8 @@ that same pool, so before filing run
 
 `mod.rs` gains two entries (`qmerge`; `quickpkg` as a second name for
 `qpkg::run`'s build half) — a shared file, so the closer sequences it with
-the other `#879` slices. Every applet must also refuse `-V`/`--version`
-(`#882`).
+the other `#879` slices. Every applet also answers `-V`/`--version` with the
+sestante version banner (owner decision 2026-12-03, rework of `#882`).
 
 ### 8. Owner decisions this plan needs
 
@@ -383,3 +383,7 @@ The result goes in `LLM/evidence/merge-gate-sestante-857-closeout.md`
 without it). A `qmerge` test must never write the live root: every test uses
 a scratch `--root` (the existing `support::on` harness) and a synthetic
 binpkg built with `portage-binpkg`'s writers.
+
+## `-V`/`--version` (#882)
+- Answered with the sestante banner: `<applet> (sestante) <version>` on stdout, exit 0, stderr empty. The wording follows the convention `etc-update`, `dispatch-conf` and `eix` already use (`src/applets/etc_update.rs:59-61`, `src/applets/dispatch_conf.rs:156-162`, `src/applets/eix.rs:191-193`); the shared half is `args::write_version`, called after `-h` and before the unknown-option scan.
+- Deliberate difference: portage-utils 0.97.1 prints its own `portage-utils-0.97.1` banner instead (`src/applets.h:150`, `src/main.c:180-204`, host probes 2026-12-03). sestante names itself and its own version rather than impersonating the original. Grounding and pinned rows: `qlist.md` `## -V/--version (all q* applets, #882)` and `crates/sestante/tests/q_version.rs`.

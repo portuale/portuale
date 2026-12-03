@@ -1,5 +1,5 @@
 # crates/sestante/src/applets/useflags.rs
-
+The USE-flag reader shared by `euse` and `equery uses`: repository descriptions and the make.globals/profile/make.conf/package.use layers.
 ## fn profile_config
 One `Config` per run from `portage_profile::resolve_config` (main repository = `is_main`, else the first one; an unreadable system gives `Config::default()`). It reads the embedded make.globals, the `make.profile` chain, make.conf sourced as shell (`${VAR}`, `source`, directory), `$USE`/`$ACCEPT_KEYWORDS`, `package.use*`, `use.force/mask` with their `.stable.` and `package.` forms, USE_EXPAND (also `NAME: a b` in `package.use`). Only `etc/portage/make.profile` and `etc/portage/make.conf` are looked at, not the legacy `etc/make.*` paths the old reader tried.
 

@@ -4,8 +4,9 @@ mod support;
 
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use portage_binpkg::bytes_hex_digest;
 
@@ -35,6 +36,26 @@ fn gemato(args: &[&str]) -> (u8, String, String) {
         rc,
         String::from_utf8(out).unwrap(),
         String::from_utf8(err).unwrap(),
+    )
+}
+
+/// Runs `gemato` as a child with `stdin` piped in. The in-process runner
+/// cannot feed standard input.
+fn gemato_piped(args: &[&str], stdin: &[u8]) -> (u8, String, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sestante"))
+        .arg("gemato")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    let o = child.wait_with_output().unwrap();
+    (
+        o.status.code().unwrap_or(255) as u8,
+        String::from_utf8(o.stdout).unwrap(),
+        String::from_utf8(o.stderr).unwrap(),
     )
 }
 
@@ -202,6 +223,57 @@ fn a_bad_timestamp_is_a_syntax_error() {
     assert!(out.contains("TIMESTAMP"), "{out}");
 }
 
+/// GLEP 74 "Modern Manifest tags" defines `DIST <filename>
+/// <size> <checksums>...`, and gemato 20.15 rejects a `/` in it
+/// (`manifest.py`, `ManifestEntryDIST.from_list`, raising
+/// `ManifestSyntaxError`; the CLI logs it and exits 1, `cli.py:738-740`,
+/// probed 2026-12-03 with gemato 20.15: `ERROR DIST line: file name
+/// expected, got directory path: a/b`, exit 1). A malformed Manifest must
+/// not verify successfully.
+#[test]
+fn a_dist_line_with_a_directory_path_is_a_syntax_error() {
+    let t = support::scratch("gm-dist-path");
+    put(&t, "a", "x");
+    let sha = bytes_hex_digest(b"x", "SHA512").unwrap();
+    put(
+        &t,
+        "Manifest",
+        &format!("DATA a {}\nDIST a/b 1 SHA512 {sha}\n", sums("x")),
+    );
+    let (rc, out, err) = verify(&t, &["-P"]);
+    assert_eq!(rc, 1, "{out}{err}");
+    let want = format!(
+        "Manifest: syntax error: DIST takes a file name, not a directory path: \
+         DIST a/b 1 SHA512 {sha}"
+    );
+    assert_eq!(out.lines().next(), Some(want.as_str()), "{out}");
+    assert!(out.contains("failed: 1 problems"), "{out}");
+}
+
+/// GLEP 74 "Size and checksum fields" says an entry lists "one or more
+/// checksums", but gemato 20.15 does not enforce it:
+/// `ManifestFileEntry.process_checksums` (`manifest.py:137-166`) accepts an
+/// entry with none, and file verification then checks the size alone
+/// (`verify.py:208-231`). Probed 2026-12-03 with gemato 20.15: `DATA a 1`
+/// verifies (exit 0) and `DATA a 2` fails with a `__size__` mismatch
+/// (exit 1). sestante accepts the entry and checks the size alone too.
+#[test]
+fn a_file_entry_without_a_checksum_is_verified_by_size_alone() {
+    let t = support::scratch("gm-no-checksum");
+    put(&t, "a", "x");
+    put(&t, "Manifest", "DATA a 1\n");
+    let (rc, out, err) = verify(&t, &["-P"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.contains("1 files checked"), "{out}");
+    put(&t, "a", "xy");
+    let (rc, out, _) = verify(&t, &["-P"]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(
+        out.contains("a: size mismatch: file has 2, Manifest says 1"),
+        "{out}"
+    );
+}
+
 #[test]
 fn no_top_manifest_unsigned_and_secure_hashes() {
     let t = support::scratch("gm-none");
@@ -240,6 +312,98 @@ fn hash_prints_manifest_lines() {
     );
     assert_eq!(out, want);
     assert_eq!(gemato(&["hash", "-H", "NOPE", "x"]).0, 2);
+}
+
+/// gemato 20.15 `HashCommand` (`cli.py:534-537`) defaults `paths` to
+/// `['-']`, so `gemato hash -H SHA512` with no `FILE` hashes standard
+/// input; `cli.py:561-564` renders that entry with the `STDIN` tag and
+/// the path `-` rather than `DATA`/`STDIN`.
+#[test]
+fn hash_defaults_to_standard_input() {
+    let (rc, out, err) = gemato_piped(&["hash", "-H", "SHA512"], b"abc");
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(
+        out,
+        format!(
+            "STDIN - 3 SHA512 {}\n",
+            bytes_hex_digest(b"abc", "SHA512").unwrap()
+        )
+    );
+}
+
+/// The same `cli.py:561-564` row when `-` is named explicitly, and the
+/// `DATA` tag for a real path beside it (`cli.py:554-564`).
+#[test]
+fn hash_dash_reads_standard_input() {
+    let t = support::scratch("gm-hash-stdin");
+    put(&t, "f", "abc");
+    let f = t.join("f");
+    let (rc, out, err) = gemato_piped(&["hash", "-H", "SHA256", f.to_str().unwrap(), "-"], b"xy");
+    assert_eq!(rc, 0, "{err}");
+    let want = format!(
+        "DATA {} 3 SHA256 {}\nSTDIN - 2 SHA256 {}\n",
+        f.display(),
+        bytes_hex_digest(b"abc", "SHA256").unwrap(),
+        bytes_hex_digest(b"xy", "SHA256").unwrap()
+    );
+    assert_eq!(out, want);
+}
+
+/// gemato 20.15 marks `-H/--hashes` `required=True` (`cli.py:538-540`), and
+/// `hash` has no profile that could imply a set (`HashCommand.add_options`,
+/// `cli.py:531-540`), so a bare `gemato hash` is an argparse usage error:
+/// exit 2, nothing hashed, "the following arguments are required:
+/// -H/--hashes". sestante prints the same sentence in its one-line error
+/// form and never reads the input.
+#[test]
+fn hash_requires_hashes() {
+    let (rc, out, err) = gemato_piped(&["hash"], b"abc");
+    assert_eq!(rc, 2, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(
+        err, "gemato: the following arguments are required: -H/--hashes\n",
+        "{out}{err}"
+    );
+    // A real path without -H is refused the same way.
+    let t = support::scratch("gm-hash-no-hashes");
+    put(&t, "f", "abc");
+    let f = t.join("f");
+    let (rc, out, err) = gemato(&["hash", f.to_str().unwrap()]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(
+        err, "gemato: the following arguments are required: -H/--hashes\n",
+        "{out}{err}"
+    );
+}
+
+/// argparse gives every (sub)parser `-h`/`--help` (`cli.py:708-724`), so
+/// `gemato hash -h` prints the usage and exits 0; `-H` stays the hash list.
+#[test]
+fn hash_dash_h_prints_usage() {
+    let (rc, out, err) = gemato(&["hash", "-h"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(out.contains("usage: gemato"), "{out}");
+    assert!(err.is_empty(), "{err}");
+    let (rc, out, _) = gemato(&["hash", "--help"]);
+    assert_eq!(rc, 0);
+    assert!(out.contains("usage: gemato"), "{out}");
+}
+
+/// Both OpenPGP commands get argparse's default `-h` too (`cli.py:575-580`,
+/// `cli.py:629-634` under the parser of `cli.py:723-724`); sestante refused
+/// `-h` as an unknown option until the S9 audit.
+#[test]
+fn openpgp_verify_dash_h_prints_usage() {
+    for cmd in ["openpgp-verify", "openpgp-verify-detached"] {
+        let (rc, out, err) = gemato(&[cmd, "-h"]);
+        assert_eq!(rc, 0, "{cmd}: {err}");
+        assert!(out.contains("usage: gemato"), "{cmd}: {out}");
+        assert!(err.is_empty(), "{cmd}: {err}");
+        let (rc, out, _) = gemato(&[cmd, "--help"]);
+        assert_eq!(rc, 0, "{cmd}");
+        assert!(out.contains("usage: gemato"), "{cmd}: {out}");
+    }
 }
 
 #[test]
@@ -314,6 +478,209 @@ fn signed_manifest_with_an_isolated_keyring() {
     fs::write(&top, again.stdout).unwrap();
     let (rc, out, _) = gemato(&["openpgp-verify", "-K", k, top.to_str().unwrap()]);
     assert_eq!(rc, 0, "{out}");
+}
+
+/// Generates the two signing keys `gm-a@example.org` and
+/// `gm-b@example.org` in `home` and exports each public half to `a.asc`
+/// and `b.asc` in the same directory.
+fn two_signing_keys(home: &Path) -> Option<(PathBuf, PathBuf)> {
+    fs::set_permissions(home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).ok()?;
+    let g = |args: &[&str]| {
+        Command::new("gpg")
+            .env("GNUPGHOME", home)
+            .args([
+                "--batch",
+                "--yes",
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase",
+                "",
+            ])
+            .args(args)
+            .output()
+            .ok()
+    };
+    for uid in ["gm-a@example.org", "gm-b@example.org"] {
+        if !g(&["--quick-generate-key", uid, "ed25519", "sign", "1d"])?
+            .status
+            .success()
+        {
+            return None;
+        }
+    }
+    let a = home.join("a.asc");
+    let b = home.join("b.asc");
+    fs::write(&a, g(&["--armor", "--export", "gm-a@example.org"])?.stdout).ok()?;
+    fs::write(&b, g(&["--armor", "--export", "gm-b@example.org"])?.stdout).ok()?;
+    Some((a, b))
+}
+
+/// gemato 20.15 accepts `--no-require-all-good` on `openpgp-verify`
+/// (`cli.py:575-580`) and passes it to `verify_file` (`cli.py:606`); one
+/// good and trusted signature is then enough (`openpgp.py:422-425`), while
+/// a bad signature still fails (`openpgp.py:400-404`). A file clear-signed
+/// by two keys, checked against only one of them, is one good signature
+/// plus an unknown key.
+#[test]
+fn openpgp_verify_accepts_one_good_signature_without_all_good() {
+    if !have_gpg() {
+        return;
+    }
+    let home = support::scratch("gm-multi-home");
+    let _agent = support::GpgAgent::of(&home);
+    let Some((a, _b)) = two_signing_keys(&home) else {
+        return;
+    };
+    let t = support::scratch("gm-multi-clear");
+    let f = t.join("signed.txt");
+    fs::write(&f, "EAPI=8\n").unwrap();
+    let g = |args: &[&str]| {
+        Command::new("gpg")
+            .env("GNUPGHOME", &home)
+            .args([
+                "--batch",
+                "--yes",
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase",
+                "",
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let signed = g(&[
+        "--armor",
+        "--clearsign",
+        "-u",
+        "gm-a@example.org",
+        "-u",
+        "gm-b@example.org",
+        "--output",
+        "-",
+        f.to_str().unwrap(),
+    ]);
+    assert!(signed.status.success());
+    fs::write(&f, &signed.stdout).unwrap();
+    let k = a.to_str().unwrap();
+    let p = f.to_str().unwrap();
+    let (rc, out, err) = gemato(&["openpgp-verify", "-K", k, p]);
+    assert_eq!(rc, 1, "{out}{err}");
+    assert!(out.contains("unknown public key"), "{out}");
+    let (rc, out, err) = gemato(&["openpgp-verify", "-K", k, "--no-require-all-good", p]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let bad = String::from_utf8(signed.stdout)
+        .unwrap()
+        .replace("EAPI=8", "EAPI=9");
+    fs::write(&f, bad).unwrap();
+    let (rc, out, _) = gemato(&["openpgp-verify", "-K", k, "--no-require-all-good", p]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(out.contains("bad signature"), "{out}");
+}
+
+/// `openpgp-verify-detached` takes the same option (gemato 20.15
+/// `cli.py:629-634`, passed at `cli.py:649`); two detached signatures over
+/// one file, with only one key known, are enough with it
+/// (`openpgp.py:500-512`).
+#[test]
+fn openpgp_verify_detached_accepts_one_good_signature_without_all_good() {
+    if !have_gpg() {
+        return;
+    }
+    let home = support::scratch("gm-multi-detached-home");
+    let _agent = support::GpgAgent::of(&home);
+    let Some((a, _b)) = two_signing_keys(&home) else {
+        return;
+    };
+    let t = support::scratch("gm-multi-detached");
+    let data = t.join("data");
+    fs::write(&data, "EAPI=8\n").unwrap();
+    let g = |uid: &str, out: &Path| {
+        Command::new("gpg")
+            .env("GNUPGHOME", &home)
+            .args([
+                "--batch",
+                "--yes",
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase",
+                "",
+                "--detach-sign",
+                "-u",
+                uid,
+                "--output",
+            ])
+            .arg(out)
+            .arg(&data)
+            .output()
+            .unwrap()
+    };
+    let sa = t.join("a.sig");
+    let sb = t.join("b.sig");
+    assert!(g("gm-a@example.org", &sa).status.success());
+    assert!(g("gm-b@example.org", &sb).status.success());
+    let mut both = fs::read(&sa).unwrap();
+    both.extend(fs::read(&sb).unwrap());
+    let sig = t.join("both.sig");
+    fs::write(&sig, both).unwrap();
+    let k = a.to_str().unwrap();
+    let (sig, data) = (sig.to_str().unwrap(), data.to_str().unwrap());
+    let (rc, out, err) = gemato(&["openpgp-verify-detached", "-K", k, sig, data]);
+    assert_eq!(rc, 1, "{out}{err}");
+    assert!(out.contains("unknown public key"), "{out}");
+    let (rc, out, err) = gemato(&[
+        "openpgp-verify-detached",
+        "-K",
+        k,
+        "--no-require-all-good",
+        sig,
+        data,
+    ]);
+    assert_eq!(rc, 0, "{out}{err}");
+}
+
+/// gemato 20.15 opens DATA with `argparse.FileType("rb")` (`cli.py:639-642`)
+/// and feeds those bytes to `gpg --verify SIG -` (`openpgp.py:506-511`), so
+/// `-` reads the signed data from standard input.
+#[test]
+fn openpgp_verify_detached_reads_data_from_standard_input() {
+    if !have_gpg() {
+        return;
+    }
+    let home = support::scratch("gm-stdin-home");
+    let _agent = support::GpgAgent::of(&home);
+    let Some((a, _b)) = two_signing_keys(&home) else {
+        return;
+    };
+    let t = support::scratch("gm-stdin");
+    let data = t.join("data");
+    let sig = t.join("data.sig");
+    fs::write(&data, "EAPI=8\n").unwrap();
+    let made = Command::new("gpg")
+        .env("GNUPGHOME", &home)
+        .args([
+            "--batch",
+            "--yes",
+            "--pinentry-mode",
+            "loopback",
+            "--passphrase",
+            "",
+            "--detach-sign",
+            "-u",
+            "gm-a@example.org",
+            "--output",
+        ])
+        .arg(&sig)
+        .arg(&data)
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+    let k = a.to_str().unwrap();
+    let s = sig.to_str().unwrap();
+    let (rc, out, err) = gemato_piped(&["openpgp-verify-detached", "-K", k, s, "-"], b"EAPI=8\n");
+    assert_eq!(rc, 0, "{out}{err}");
+    let (rc, out, err) = gemato_piped(&["openpgp-verify-detached", "-K", k, s, "-"], b"EAPI=9\n");
+    assert_eq!(rc, 1, "{out}{err}");
 }
 
 /// An ebuild-repository-like tree for the writing commands.
@@ -407,6 +774,199 @@ fn create_round_trips_for_every_profile() {
     }
 }
 
+/// gemato 20.15 requires `-H` when the profile implies no hashes:
+/// `DefaultProfile.set_loader_options` changes nothing (`profile.py:17-23`),
+/// and `CreateCommand.__call__` refuses a loader without hashes with
+/// "--hashes must be specified if not implied by --profile"
+/// (`cli.py:504-508`); `UpdateCommand.__call__` does the same
+/// (`cli.py:427-431`). The ebuild profiles do supply `BLAKE2B SHA512`
+/// (`profile.py:124-127`). gemato exits 1 from that runtime check; sestante
+/// keeps its usage-error exit 2 (plan S8).
+#[test]
+fn create_and_update_require_hashes_when_the_profile_implies_none() {
+    let t = repo_tree("gm-require-hashes");
+    let (rc, out, err) = write_cmd("create", &t, &["-p", "default"]);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert_eq!(
+        err, "gemato: create: --hashes must be specified if not implied by --profile\n",
+        "{out}{err}"
+    );
+    assert!(
+        !t.join("Manifest").exists(),
+        "refused create wrote a Manifest"
+    );
+    assert_eq!(
+        write_cmd("create", &t, &[]).0,
+        2,
+        "no profile and no -H must be refused too"
+    );
+
+    // -H still supplies the set the profile would not.
+    assert_eq!(
+        write_cmd("create", &t, &["-p", "default", "-H", "SHA512"]).0,
+        0
+    );
+    let (rc, out, err) = write_cmd("update", &t, &["-p", "default"]);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert_eq!(
+        err, "gemato: update: --hashes must be specified if not implied by --profile\n",
+        "{out}{err}"
+    );
+}
+
+/// `ebuild` and `old-ebuild` imply `BLAKE2B SHA512` in gemato 20.15
+/// (`EbuildRepositoryProfile.set_loader_options`, `profile.py:124-127`;
+/// `old-ebuild` inherits it at `profile.py:138`), so they need no `-H`.
+#[test]
+fn ebuild_profiles_imply_blake2b_and_sha512() {
+    for profile in ["ebuild", "old-ebuild"] {
+        let t = repo_tree(&format!("gm-imply-{profile}"));
+        let (rc, out, err) = write_cmd("create", &t, &["-p", profile]);
+        assert_eq!(rc, 0, "{profile}: {out}{err}");
+        let top = fs::read_to_string(t.join("Manifest")).unwrap();
+        assert!(top.contains("BLAKE2B "), "{profile}: {top}");
+        assert!(top.contains("SHA512 "), "{profile}: {top}");
+    }
+}
+
+/// gemato 20.15 takes `-j/--jobs` as an integer (`cli.py:206-209`) and rejects
+/// a value below 1 with "--jobs must be positive" (`cli.py:229-232`); a
+/// non-integer is argparse's "invalid int value" (`cli.py:206-207`). Both are
+/// usage errors (exit 2), and the work stays serial.
+#[test]
+fn jobs_must_be_a_positive_integer() {
+    let t = repo_tree("gm-jobs");
+    for (bad, message) in [
+        ("0", "--jobs must be positive"),
+        ("-1", "--jobs must be positive"),
+        ("abc", "argument -j/--jobs: invalid int value: 'abc'"),
+    ] {
+        let (rc, out, err) = write_cmd("create", &t, &["-p", "ebuild", "-j", bad]);
+        assert_eq!(rc, 2, "{bad}: {out}{err}");
+        assert_eq!(
+            err,
+            format!("gemato: create: {message}\n"),
+            "{bad}: {out}{err}"
+        );
+    }
+    assert!(
+        !t.join("Manifest").exists(),
+        "refused create wrote a Manifest"
+    );
+    let (rc, out, err) = write_cmd("update", &t, &["-p", "ebuild", "-j", "0"]);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert_eq!(
+        err, "gemato: update: --jobs must be positive\n",
+        "{out}{err}"
+    );
+    // A positive value is accepted and the work is still serial.
+    assert_eq!(write_cmd("create", &t, &["-p", "ebuild", "-j", "4"]).0, 0);
+}
+
+#[test]
+fn create_round_trips_every_compression_format() {
+    // gemato 20.15 takes `-C/--compress-format` (`cli.py:337-339`) and
+    // `compression.py:34-43` opens `gz`, `bz2`, `xz` (FORMAT_XZ) and `lzma`
+    // (FORMAT_ALONE); the suffixes come from
+    // `get_potential_compressed_names` (`compression.py:109-115`). The
+    // top-level Manifest is never compressed (`profile.py:69-72`).
+    for (flag, file) in [
+        ("gz", "Manifest.gz"),
+        ("bz2", "Manifest.bz2"),
+        ("xz", "Manifest.xz"),
+        ("lzma", "Manifest.lzma"),
+    ] {
+        let t = repo_tree(&format!("gm-create-{flag}"));
+        let (rc, out, err) = write_cmd("create", &t, &["-p", "ebuild", "-C", flag]);
+        assert_eq!(rc, 0, "{flag}: {out}{err}");
+        assert!(t.join("Manifest").is_file(), "{flag}: top not plain");
+        assert!(
+            t.join("app/foo").join(file).is_file(),
+            "{flag}: {} missing",
+            file
+        );
+        for stale in [
+            "Manifest.gz",
+            "Manifest.bz2",
+            "Manifest.xz",
+            "Manifest.lzma",
+        ] {
+            if stale != file {
+                assert!(
+                    !t.join("app/foo").join(stale).exists(),
+                    "{flag}: stale {stale}"
+                );
+            }
+        }
+        let (rc, out, err) = verify(&t, &["-k"]);
+        assert_eq!(rc, 0, "{flag}: {out}{err}");
+        let (rc, out) = qm_check(&t);
+        assert_eq!(rc, 0, "{flag}: {out}");
+    }
+}
+
+/// `update` keeps the `-C` format's suffix on every Manifest it rewrites and
+/// drops the old name (`recursiveloader.py:824-840`); the top Manifest stays
+/// plain (`profile.py:69-72`).
+#[test]
+fn update_round_trips_every_compression_format() {
+    for (flag, file) in [
+        ("gz", "Manifest.gz"),
+        ("bz2", "Manifest.bz2"),
+        ("xz", "Manifest.xz"),
+        ("lzma", "Manifest.lzma"),
+    ] {
+        let t = repo_tree(&format!("gm-update-{flag}"));
+        assert_eq!(write_cmd("create", &t, &["-p", "ebuild", "-C", flag]).0, 0);
+        fs::write(t.join("app/foo/foo-1.ebuild"), "EAPI=7\n").unwrap();
+        let (rc, out, err) = write_cmd("update", &t, &["-p", "ebuild", "-C", flag]);
+        assert_eq!(rc, 0, "{flag}: {out}{err}");
+        assert!(t.join("app/foo").join(file).is_file(), "{flag}: {file}");
+        let (rc, out, err) = verify(&t, &["-k"]);
+        assert_eq!(rc, 0, "{flag}: {out}{err}");
+        let (rc, out) = qm_check(&t);
+        assert_eq!(rc, 0, "{flag}: {out}");
+    }
+}
+
+#[test]
+fn update_switches_manifest_compression_and_removes_the_old_name() {
+    let t = repo_tree("gm-update-fmt");
+    assert_eq!(write_cmd("create", &t, &["-p", "ebuild"]).0, 0);
+    assert!(t.join("app/foo/Manifest.gz").is_file());
+    fs::write(t.join("app/foo/foo-1.ebuild"), "EAPI=7\n").unwrap();
+    let (rc, out, err) = write_cmd("update", &t, &["-p", "ebuild", "-C", "xz"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(t.join("app/foo/Manifest.xz").is_file());
+    assert!(!t.join("app/foo/Manifest.gz").exists(), "old copy left");
+    assert!(t.join("Manifest").is_file(), "top Manifest compressed");
+    let (rc, out, err) = verify(&t, &["-k"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let (rc, out) = qm_check(&t);
+    assert_eq!(rc, 0, "{out}");
+}
+
+/// gemato 20.15 `profile.py:157-170` keeps a package Manifest of the
+/// `old-ebuild` profile uncompressed whatever the format; the top Manifest is
+/// plain too (`profile.py:69-72`).
+#[test]
+fn old_ebuild_keeps_package_manifests_plain_for_every_format() {
+    for (flag, file) in [
+        ("bz2", "Manifest.bz2"),
+        ("xz", "Manifest.xz"),
+        ("lzma", "Manifest.lzma"),
+    ] {
+        let t = repo_tree(&format!("gm-old-{flag}"));
+        let (rc, out, err) = write_cmd("create", &t, &["-p", "old-ebuild", "-C", flag]);
+        assert_eq!(rc, 0, "{flag}: {out}{err}");
+        assert!(t.join("app/foo/Manifest").is_file(), "{flag}: package");
+        assert!(!t.join("app/foo").join(file).exists(), "{flag}: compressed");
+        assert!(t.join("Manifest").is_file(), "{flag}: top");
+        assert_eq!(verify(&t, &["-k"]).0, 0, "{flag}");
+        assert_eq!(qm_check(&t).0, 0, "{flag}");
+    }
+}
+
 #[test]
 fn create_is_deterministic_and_atomic() {
     let t = repo_tree("gm-create-det");
@@ -418,6 +978,23 @@ fn create_is_deterministic_and_atomic() {
     assert_eq!(fs::read(t.join("Manifest")).unwrap(), top);
     for d in ["", "app", "app/foo", "eclass"] {
         assert!(names(&t.join(d)).iter().all(|n| !n.contains(".tmp")), "{d}");
+    }
+    // xz, bzip2 and lzma store no timestamp, so a second run sees the same
+    // bytes and leaves the files alone.
+    for (flag, file) in [
+        ("bz2", "Manifest.bz2"),
+        ("xz", "Manifest.xz"),
+        ("lzma", "Manifest.lzma"),
+    ] {
+        let t = repo_tree(&format!("gm-create-det-{flag}"));
+        assert_eq!(write_cmd("create", &t, &["-p", "ebuild", "-C", flag]).0, 0);
+        let first = fs::read(t.join("app/foo").join(file)).unwrap();
+        assert_eq!(write_cmd("create", &t, &["-p", "ebuild", "-C", flag]).0, 0);
+        assert_eq!(
+            fs::read(t.join("app/foo").join(file)).unwrap(),
+            first,
+            "{flag}"
+        );
     }
 }
 
@@ -604,7 +1181,7 @@ fn bad_calls_are_refused_and_write_nothing() {
         write_cmd("create", &t, &["-p", "ebuild", "-s", "-H", "MD5"]).0,
         2
     );
-    assert_eq!(write_cmd("create", &t, &["-p", "ebuild", "-C", "xz"]).0, 2);
+    assert_eq!(write_cmd("create", &t, &["-p", "ebuild", "-C", "zip"]).0, 2);
     assert_eq!(write_cmd("update", &t, &["-p", "ebuild"]).0, 2);
     assert!(!t.join("Manifest").exists());
     assert_eq!(write_cmd("create", &t, &["-p", "ebuild"]).0, 0);

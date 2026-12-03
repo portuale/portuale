@@ -50,6 +50,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
+    if let Some(rc) = args::write_version(&p, "qwhich", out) {
+        return rc;
+    }
     if let Some(bad) = p.unknown(KNOWN) {
         let name = bad.trim_start_matches('-');
         let why = if LATER.contains(&name) {

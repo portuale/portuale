@@ -1,5 +1,5 @@
 # crates/sestante/src/applets/eclean.rs
-
+`eclean-dist`/`eclean-pkg`: delete the distfiles and binary packages nothing needs, after gentoolkit's `eclean`; `-p` writes nothing.
 ## fn run_dist, fn run_pkg (the `eclean` dispatcher was removed in #866)
 The separate applets `eclean-dist` (`run_dist`) and `eclean-pkg` (`run_pkg`) share
 one engine in `go`, which takes a `Mode` instead of the old `Option<Mode>`:

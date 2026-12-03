@@ -221,3 +221,30 @@ fn tree_and_use_stay_unimplemented() {
     assert_eq!(on(&root, &["qdepends", "-U", "-r", "sed"]).0, 2);
     assert_eq!(on(&root, &["qdepends", "--use", "-r", "sed"]).0, 2);
 }
+
+/// Malformed `-F` formats print inline and still exit 0, as portage-utils
+/// 0.97.1 `libq/atom.c` `atom_format_r` does (host probes 2026-12-03): an
+/// unknown variable is `<BAD:NOPE>` under either bracket, a lone `%`
+/// disappears. Two deliberate differences, because the original repeats
+/// part of the literal before a lone `%` and eats one keyword letter after
+/// an unterminated opener (host `abc%` prints `abcbcc`, `%{PN` prints `N`):
+/// a trailing `%` is dropped once and the keyword text stays visible.
+#[test]
+fn format_edges_print_inline() {
+    let root = vdb("qdepends-format-edge");
+    let line = |name: &str| (0, format!("{name}: sys-apps/sed\n"), String::new());
+    assert_eq!(
+        on(&root, &["qdepends", "-F", "%{NOPE}", "flpsed"]),
+        line("<BAD:NOPE>")
+    );
+    assert_eq!(
+        on(&root, &["qdepends", "-F", "%[NOPE]", "flpsed"]),
+        line("<BAD:NOPE>")
+    );
+    assert_eq!(on(&root, &["qdepends", "-F", "a%b", "flpsed"]), line("ab"));
+    assert_eq!(
+        on(&root, &["qdepends", "-F", "abc%", "flpsed"]),
+        line("abc")
+    );
+    assert_eq!(on(&root, &["qdepends", "-F", "%{PN", "flpsed"]), line("PN"));
+}

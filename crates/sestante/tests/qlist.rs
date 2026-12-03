@@ -354,6 +354,36 @@ fn format_overrides_display_options_but_not_umap() {
     );
 }
 
+/// `%[...]` joins the brace form, and malformed text prints inline, as
+/// portage-utils 0.97.1 `libq/atom.c` `atom_format_r` does (host probes
+/// 2026-12-03). Two deliberate differences: the original repeats part of
+/// the literal before a lone `%` and eats one keyword letter after an
+/// unterminated opener (host `abc%` prints `abcbcc`, `%{PN` prints `N`).
+#[test]
+fn format_handles_brackets_and_malformed_text() {
+    let root = vdb("qlist-format-edge");
+    assert_eq!(
+        on(
+            &root,
+            &["qlist", "-I", "-F", "%[CATEGORY]%[PN]", "-e", "sed"]
+        )
+        .1,
+        "sys-apps/sed\n"
+    );
+    assert_eq!(
+        on(&root, &["qlist", "-I", "-F", "%[NOPE]", "-e", "sed"]).1,
+        "<BAD:NOPE>\n"
+    );
+    assert_eq!(
+        on(&root, &["qlist", "-I", "-F", "%{PN", "-e", "sed"]).1,
+        "PN\n"
+    );
+    assert_eq!(
+        on(&root, &["qlist", "-I", "-F", "abc%", "-e", "sed"]).1,
+        "abc\n"
+    );
+}
+
 /// `-F` without `-I` still lists files: portage-utils 0.97.1; host probe:
 /// `qlist -F '%{PN}' -e sys-apps/sed` lists the package contents.
 #[test]
@@ -368,7 +398,7 @@ fn format_is_ignored_without_installed() {
 /// `-t` (tree) and `-k` (binpkgs) need data sources sestante does not read
 /// yet, so they stay unimplemented: portage-utils 0.97.1 has both
 /// (`qlist --help`: `-k, --binpkgs`, `-t, --tree`); `-D` is not a gap, the
-/// original has no such option.
+/// original's help lists no such option.
 #[test]
 fn tree_and_binpkgs_stay_unimplemented() {
     let root = vdb("qlist-later");
@@ -381,4 +411,18 @@ fn tree_and_binpkgs_stay_unimplemented() {
         on(&root, &["qlist", "-k", "-e", "sed"]).2,
         "qlist: -k is not implemented yet\n"
     );
+}
+
+/// portage-utils 0.97.1 `qlist.c:25` declares a stray `D` in `QLIST_FLAGS`
+/// with no `case 'D'` in the getopt switch (`qlist.c:454-479`) and no help
+/// line, so the original takes the letter and falls to the common
+/// `default:` (`src/applets.h:162`), printing the usage and exiting 1 (host
+/// probe 2026-12-03). It is not an option; sestante answers it as an unknown
+/// option instead of calling it a gap.
+#[test]
+fn d_is_not_an_option() {
+    let root = vdb("qlist-d");
+    let (rc, out, err) = on(&root, &["qlist", "-I", "-D", "-e", "sed"]);
+    assert_eq!((rc, out.as_str()), (2, ""));
+    assert_eq!(err, "qlist: -D is not an option of qlist\n");
 }

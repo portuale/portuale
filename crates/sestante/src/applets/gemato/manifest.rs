@@ -141,6 +141,11 @@ fn parse_line(line: &str) -> Result<Option<Entry>, String> {
     if tag == "AUX" {
         path = format!("files/{path}");
     }
+    // GLEP 74 "Modern Manifest tags": a DIST entry names a distfile, not a
+    // path; gemato rejects a directory path here.
+    if tag == "DIST" && path.contains('/') {
+        return Err("DIST takes a file name, not a directory path".into());
+    }
     let kind = match tag {
         "MANIFEST" => Kind::Manifest,
         "DIST" => Kind::Dist,
@@ -234,10 +239,33 @@ mod tests {
             "DATA a 1 SHA512",
             "DATA a\\q 1",
             "DATA /a 1",
+            "DIST a/b 1 SHA512 ab",
+            "DIST a\\x2fb 1 SHA512 ab",
             "TIMESTAMP not-a-time",
         ] {
             assert_eq!(parse(bad).errors.len(), 1, "{bad}");
         }
+    }
+
+    #[test]
+    fn dist_must_name_a_file() {
+        let p = parse("DIST a/b 1 SHA512 ab\n");
+        assert_eq!(
+            p.errors,
+            ["DIST takes a file name, not a directory path: DIST a/b 1 SHA512 ab"]
+        );
+        assert!(p.entries.is_empty());
+        let p = parse("DIST foo-1.tar.xz 1 SHA512 ab\n");
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        assert_eq!(p.entries[0].kind, Kind::Dist);
+    }
+
+    #[test]
+    fn a_file_entry_may_have_no_checksum() {
+        let p = parse("DATA a 3\n");
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        assert_eq!(p.entries[0].size, 3);
+        assert!(p.entries[0].hashes.is_empty());
     }
 
     #[test]
