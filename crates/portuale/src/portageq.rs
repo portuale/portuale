@@ -405,11 +405,18 @@ fn setup_backend(eroot: &Path) -> Result<Lookup, String> {
     {
         return Ok(Lookup::Local);
     }
-    // On redb the parent holds the file; ask it over the socket.
+    // On redb the parent holds the file; the commands read it over the
+    // socket through the `IpcDb` registered here (`open_for_query`
+    // probes it, so an old server still exits 4 with its message).
     if kind == BackendKind::Redb
         && let Some(socket) = std::env::var_os(crate::vdb_ipc::IPC_VAR).filter(|v| !v.is_empty())
     {
-        return Ok(Lookup::Parent(PathBuf::from(socket)));
+        let socket = PathBuf::from(socket);
+        portage_vdb::register(
+            eroot,
+            std::sync::Arc::new(crate::vdb_ipc::IpcDb::new(socket.clone(), eroot)),
+        );
+        return Ok(Lookup::Parent(socket));
     }
     let path = std::env::var_os("PORTUALE_VDB_PATH")
         .filter(|v| !v.is_empty())

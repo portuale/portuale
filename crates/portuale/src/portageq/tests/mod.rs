@@ -1153,6 +1153,171 @@ fn new_installed_commands_exit_4_on_a_held_redb() {
     }
 }
 
+/// Owner decision 2026-12-02: the nine commands answer over the parent
+/// socket while `mrg` holds the redb file, through the same `IpcDb` for
+/// both settings. The S0b capture (`LLM/evidence/02.926/before-child.txt`)
+/// proves the exit-4 refusal this replaces; the S2a inventory
+/// (`LLM/evidence/02.926/README.md`) lists the trait methods each command
+/// reaches, including the USE-dep filter of `match` and the mask/license
+/// filters of `best_visible installed`.
+#[cfg(feature = "vdb-redb")]
+#[test]
+fn installed_commands_answer_on_a_held_redb() {
+    let dir = mini_tree();
+    installed_use_entry(&dir, "dev-libs/p862usedep-1.0", "wantblock other", "");
+    std::fs::write(
+        dir.join("var/db/pkg/dev-libs/p862own-1.0/LICENSE"),
+        "GPL-2\n",
+    )
+    .unwrap();
+    let root = dir.to_str().unwrap().to_string();
+    let db_path = dir.join("vdb.redb");
+    let redb = std::sync::Arc::new(portage_vdb::RedbDb::open(&db_path).unwrap());
+    portage_vdb::copy_all(&portage_vdb::FilesDb::new(&dir), redb.as_ref(), false).unwrap();
+    portage_vdb::register(Path::new(&root), redb.clone());
+    // Held read-write by this process, as under `mrg`: a direct open fails.
+    assert!(matches!(
+        portage_vdb::RedbDb::open_readonly(&db_path),
+        Err(portage_vdb::Error::Busy { .. })
+    ));
+    let sock_dir = portage_util::TempDir::new("portageq_ipc_held");
+    let server = crate::vdb_ipc::Server::start_in_dir(&sock_dir, Path::new(&root)).unwrap();
+    let socket = server.socket().to_str().unwrap().to_string();
+    let db_str = db_path.to_str().unwrap().to_string();
+    let base: Vec<(&str, &str)> = vec![
+        ("PORTUALE_VDB_BACKEND", "redb"),
+        ("PORTUALE_VDB_PATH", db_str.as_str()),
+        ("PORTUALE_VDB_ROOT", root.as_str()),
+        (crate::vdb_ipc::IPC_VAR, socket.as_str()),
+    ];
+    let tool = format!("{root}/usr/lib/libp862.so");
+    let tails: Vec<Vec<&str>> = vec![
+        vec!["match", "dev-libs/p862usedep[wantblock]"],
+        vec!["match", "dev-libs/p862usedep[-wantblock]"],
+        vec!["match", "*/*"],
+        vec!["mass_best_version", "dev-libs/p862own", "dev-libs/p862none"],
+        vec![
+            "metadata",
+            "installed",
+            "dev-libs/p862own-1.0",
+            "SLOT",
+            "USE",
+        ],
+        vec!["contents", "dev-libs/p862own-1.0"],
+        vec!["owners", tool.as_str(), "libp862.so"],
+        vec!["list_preserved_libs"],
+        vec!["best_visible", "installed", "dev-libs/p862own"],
+        vec!["best_visible", "installed", "dev-libs/p862inst"],
+        vec![
+            "mass_best_visible",
+            "installed",
+            "dev-libs/p862own",
+            "dev-libs/p862inst",
+        ],
+        vec!["expand_virtual", "virtual/p862virt"],
+    ];
+    for tail in &tails {
+        let got = mini_at(&dir, tail, &base);
+        let want = mini_at(&dir, tail, &[]);
+        assert_eq!(
+            (got.0, got.1.as_str()),
+            (want.0, want.1.as_str()),
+            "held redb vs files for {tail:?}: {got:?} vs {want:?}"
+        );
+    }
+    // The unaccepted-LICENSE candidate is held back like any masked one.
+    let mut licensed = base.clone();
+    licensed.push(("ACCEPT_LICENSE", "-*"));
+    let got = mini_at(
+        &dir,
+        &["best_visible", "installed", "dev-libs/p862own"],
+        &licensed,
+    );
+    let want = mini_at(
+        &dir,
+        &["best_visible", "installed", "dev-libs/p862own"],
+        &[("ACCEPT_LICENSE", "-*")],
+    );
+    assert_eq!(
+        (got.0, got.1.as_str()),
+        (want.0, want.1.as_str()),
+        "held redb vs files for the LICENSE case: {got:?} vs {want:?}"
+    );
+    // The fixture exercises the filters, not just empty answers.
+    let mut env = base.clone();
+    let answered = mini_at(&dir, &["match", "dev-libs/p862usedep[-wantblock]"], &env);
+    assert_eq!(
+        answered.1.as_str(),
+        "dev-libs/p862usedep-1.0\n",
+        "{answered:?}"
+    );
+    env.push(("ACCEPT_LICENSE", "-*"));
+    let masked = mini_at(
+        &dir,
+        &["best_visible", "installed", "dev-libs/p862own"],
+        &env,
+    );
+    assert_eq!((masked.0, masked.1.as_str()), (1, "\n"), "{masked:?}");
+    drop(server);
+    portage_vdb::register(
+        Path::new(&root),
+        std::sync::Arc::new(portage_vdb::FilesDb::new(Path::new(&root))),
+    );
+}
+
+/// Owner decision 2026-12-02: an old server (one that predates the `v2`
+/// tag) keeps exit 4 with the old-server message. The stub answers every
+/// request the way such a server answers a `v2` request.
+#[cfg(feature = "vdb-redb")]
+#[test]
+fn installed_commands_exit_4_on_an_old_server() {
+    use std::io::{Read, Write};
+    let dir = mini_tree();
+    let root = dir.to_str().unwrap().to_string();
+    let sock_dir = portage_util::TempDir::new("portageq_ipc_old");
+    let socket_path = sock_dir.join("s");
+    let listener = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
+    let tails: Vec<Vec<&str>> = vec![
+        vec!["match", "*/*"],
+        vec!["mass_best_version", "dev-libs/p862own"],
+        vec!["metadata", "installed", "dev-libs/p862own-1.0", "SLOT"],
+        vec!["contents", "dev-libs/p862own-1.0"],
+        vec!["owners", "libp862.so"],
+        vec!["list_preserved_libs"],
+        vec!["best_visible", "installed", "dev-libs/p862own"],
+        vec!["mass_best_visible", "installed", "dev-libs/p862own"],
+        vec!["expand_virtual", "virtual/p862virt"],
+    ];
+    let n = tails.len();
+    let stub = std::thread::spawn(move || {
+        for _ in 0..n {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(b"err\tunknown request \"v2\"\n");
+        }
+    });
+    let socket = socket_path.to_str().unwrap().to_string();
+    let env: Vec<(&str, &str)> = vec![
+        ("PORTUALE_VDB_BACKEND", "redb"),
+        ("PORTUALE_VDB_PATH", "/nonexistent/vdb.redb"),
+        ("PORTUALE_VDB_ROOT", root.as_str()),
+        (crate::vdb_ipc::IPC_VAR, socket.as_str()),
+    ];
+    for tail in &tails {
+        let start = std::time::Instant::now();
+        let (rc, _, err) = mini_at(&dir, tail, &env);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "{tail:?} took {:?}",
+            start.elapsed()
+        );
+        assert_eq!(rc, 4, "{tail:?}: {err}");
+        assert!(err.contains("unknown request \"v2\""), "{tail:?}: {err}");
+    }
+    stub.join().unwrap();
+}
+
 // ---- S7: jobs ----
 
 fn snapshot_json(pid: u32, cpv: &str) -> String {

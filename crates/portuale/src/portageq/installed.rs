@@ -4,27 +4,34 @@
 //!
 //! They read the installed database through `portage_vdb`, so files,
 //! sqlite and redb roots answer alike. Under a running `mrg` a redb
-//! database is held by the parent and these commands exit 4.
+//! database answers over the parent socket (`PORTUALE_VDB_IPC`).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
-use portage_vdb::EntryKey;
+use portage_vdb::{EntryKey, InstalledDb};
 
 use super::{EX_INTERNAL, Lookup};
 
 /// Open the installed database of `eroot`: registers a sqlite or redb file
-/// when the environment names one. Exit code 4 when it cannot be read,
-/// including a redb file held by `mrg`.
+/// when the environment names one, or an `IpcDb` over the parent socket
+/// when `mrg` holds the redb file. Exit code 4 when it cannot be read;
+/// an old server (one that predates the `v2` tag) keeps its exit 4 and
+/// its message, never a hang.
 pub(super) fn open_for_query(eroot: &str) -> Result<(), u8> {
     match super::setup_backend(Path::new(eroot)) {
         Ok(Lookup::Local) => Ok(()),
-        Ok(Lookup::Parent(_)) => {
-            eprintln!(
-                "portageq: the redb database is held open by another process (the mrg that \
-                 started this command); this query cannot be answered while it runs"
-            );
-            Err(EX_INTERNAL)
+        Ok(Lookup::Parent(socket)) => {
+            // `setup_backend` registered the `IpcDb`; a probe tells an
+            // old server from a live one before the command runs.
+            let db = crate::vdb_ipc::IpcDb::new(socket, Path::new(eroot));
+            match db.generation() {
+                Ok(_) => Ok(()),
+                Err(e) => {
+                    eprintln!("portageq: {e}");
+                    Err(EX_INTERNAL)
+                }
+            }
         }
         Err(e) => {
             eprintln!("portageq: {e}");
