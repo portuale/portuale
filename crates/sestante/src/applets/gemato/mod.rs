@@ -3,6 +3,7 @@
 
 pub(super) mod create;
 mod manifest;
+mod refresh;
 pub(in crate::applets) mod sig;
 mod verify;
 mod write;
@@ -182,10 +183,20 @@ fn openpgp(
     if detached && p.pos.len() != 2 {
         return fail(err, "openpgp-verify-detached needs SIG and DATA");
     }
-    let env = match sig::Env::new(p.value(&["K"]).map(Path::new)) {
+    let keyfile = p.value(&["K"]).map(Path::new);
+    let net = match refresh::network(&p, keyfile.is_some()) {
+        Ok(n) => n,
+        Err(e) => return fail(err, &e),
+    };
+    let env = match sig::Env::new(keyfile) {
         Ok(e) => e,
         Err(e) => return fail(err, &e),
     };
+    if net.refresh
+        && let Err(e) = env.refresh(&net)
+    {
+        return fail(err, &e);
+    }
     let mut jobs: Vec<(String, Vec<String>, Vec<u8>)> = Vec::new();
     if detached {
         let data = &p.pos[1];

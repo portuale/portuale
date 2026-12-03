@@ -1,0 +1,76 @@
+#!/bin/sh
+# gpg stub for the gemato refresh tests. It logs argv and the selected
+# environment, then answers the handful of calls the refresh path makes.
+log=${GEMATO_STUB_LOG:?}
+{
+    printf 'gpg'
+    for a in "$@"; do printf ' %s' "$a"; done
+    printf '|GNUPGHOME=%s|http_proxy=%s\n' "${GNUPGHOME-}" "${http_proxy-}"
+} >> "$log"
+
+mode=other
+status_fd=0
+for a in "$@"; do
+    case $a in
+        --version) mode=version ;;
+        --list-keys) mode=list ;;
+        --refresh-keys) mode=refresh ;;
+        --import-ownertrust) mode=ownertrust ;;
+        --import) [ "$mode" = other ] && mode=import ;;
+        --delete-keys) mode=delete ;;
+        --verify) mode=verify ;;
+        --status-fd) status_fd=1 ;;
+    esac
+done
+
+case $mode in
+version)
+    echo 'gpg (GnuPG) 2.4.5'
+    ;;
+list)
+    if [ -n "${GEMATO_STUB_KEYS-}" ] && [ -f "$GEMATO_STUB_KEYS" ]; then
+        cat "$GEMATO_STUB_KEYS"
+    else
+        printf 'pub:u:255:22:KEYID:0:0::u:::scSC:::::ed25519:::0:\n'
+        printf 'fpr:::::::::%s:\n' "${GEMATO_STUB_FPR:-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA}"
+        printf 'uid:u::::0::HASH::%s::::::::::0:\n' "${GEMATO_STUB_UID:-Joe Doe <joe@example.org>}"
+    fi
+    ;;
+ownertrust)
+    cat > /dev/null
+    ;;
+import)
+    cat > /dev/null
+    if [ "$status_fd" = 1 ] && [ -n "${GEMATO_STUB_REFRESH_MARKER-}" ]; then
+        : > "$GEMATO_STUB_REFRESH_MARKER"
+    fi
+    if [ "$status_fd" = 1 ] && [ -n "${GEMATO_STUB_IMPORT_OK-}" ]; then
+        while IFS= read -r fpr; do
+            [ -n "$fpr" ] && printf '[GNUPG:] IMPORT_OK 0 %s\n' "$fpr"
+        done < "$GEMATO_STUB_IMPORT_OK"
+    fi
+    ;;
+refresh)
+    cat > /dev/null
+    if [ -n "${GEMATO_STUB_REFRESH_MARKER-}" ]; then
+        : > "$GEMATO_STUB_REFRESH_MARKER"
+    fi
+    if [ -n "${GEMATO_STUB_REFRESH_OK-}" ] && [ -f "$GEMATO_STUB_REFRESH_OK" ]; then
+        while IFS= read -r fpr; do
+            [ -n "$fpr" ] && printf '[GNUPG:] IMPORT_OK 0 %s\n' "$fpr"
+        done < "$GEMATO_STUB_REFRESH_OK"
+    fi
+    exit "${GEMATO_STUB_REFRESH_STATUS:-0}"
+    ;;
+verify)
+    cat > /dev/null
+    if [ -n "${GEMATO_STUB_VERIFY_REVOKED-}" ] && [ -f "$GEMATO_STUB_VERIFY_REVOKED" ]; then
+        printf '[GNUPG:] REVKEYSIG KEYID User\n'
+    else
+        printf '[GNUPG:] GOODSIG KEYID User\n'
+        printf '[GNUPG:] VALIDSIG %s 0 0 0 0 0 0 0 0\n' "${GEMATO_STUB_FPR:-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA}"
+        printf '[GNUPG:] TRUST_ULTIMATE 0 pgp\n'
+    fi
+    ;;
+esac
+exit 0

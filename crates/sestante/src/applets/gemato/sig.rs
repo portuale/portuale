@@ -1,10 +1,13 @@
 //! OpenPGP checks through the system `gpg` program.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use super::refresh::{self, Network};
 
 /// What a finished child process left behind.
 pub struct Done {
@@ -23,6 +26,20 @@ pub fn run(
     home: Option<&Path>,
     stdin: &[u8],
 ) -> Result<Done, String> {
+    run_with_env(program, args, home, stdin, &[])
+}
+
+/// Like [`run`], with extra environment variables.
+///
+/// # Errors
+/// The program cannot be started.
+pub fn run_with_env(
+    program: &str,
+    args: &[&str],
+    home: Option<&Path>,
+    stdin: &[u8],
+    env: &[(&str, &str)],
+) -> Result<Done, String> {
     let mut cmd = Command::new(program);
     cmd.args(args)
         .stdin(Stdio::piped())
@@ -31,6 +48,7 @@ pub fn run(
     if let Some(h) = home {
         cmd.env("GNUPGHOME", h);
     }
+    cmd.envs(env.iter().copied());
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("cannot run {program}: {e}"))?;
@@ -152,6 +170,130 @@ impl Env {
 
     fn gpg(&self, args: &[&str], stdin: &[u8]) -> Result<Done, String> {
         run(&self.program, args, self.home.as_deref(), stdin)
+    }
+
+    fn gpg_env(&self, args: &[&str], stdin: &[u8], env: &[(&str, &str)]) -> Result<Done, String> {
+        run_with_env(&self.program, args, self.home.as_deref(), stdin, env)
+    }
+
+    /// Refreshes the imported keys: WKD first, then the keyserver when WKD
+    /// did not find every key (`openpgp.py:806-813`).
+    ///
+    /// # Errors
+    /// The keyserver fails, injects a key, or misses one.
+    pub fn refresh(&self, net: &Network) -> Result<(), String> {
+        let listing = self.gpg(
+            &["--batch", "--with-colons", "--fingerprint", "--list-keys"],
+            &[],
+        )?;
+        if !listing.ok {
+            return Err(format!(
+                "cannot list the keys: {}",
+                String::from_utf8_lossy(&listing.stderr).trim()
+            ));
+        }
+        let keys = refresh::parse_keys(&String::from_utf8_lossy(&listing.stdout));
+        let expected: BTreeSet<String> = keys.iter().map(|k| k.fpr.clone()).collect();
+        if expected.is_empty() {
+            return Ok(());
+        }
+        if net.wkd && self.refresh_wkd(&keys, net, &expected)? {
+            return Ok(());
+        }
+        self.refresh_keyserver(net, &expected)
+    }
+
+    fn refresh_wkd(
+        &self,
+        keys: &[refresh::Key],
+        net: &Network,
+        expected: &BTreeSet<String>,
+    ) -> Result<bool, String> {
+        let mut addrs = BTreeSet::new();
+        for k in keys {
+            if k.emails.is_empty() {
+                return Ok(false);
+            }
+            addrs.extend(k.emails.iter().cloned());
+        }
+        let timeout = net.timeout.unwrap_or(180).to_string();
+        let mut data = Vec::new();
+        for a in addrs {
+            let Some(url) = refresh::wkd_url(&a) else {
+                return Ok(false);
+            };
+            let mut argv = vec![
+                "--fail".to_string(),
+                "--silent".to_string(),
+                "--max-time".to_string(),
+                timeout.clone(),
+            ];
+            if let Some(p) = &net.proxy {
+                argv.push("--proxy".into());
+                argv.push(p.clone());
+            }
+            argv.push(url);
+            let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+            let d = match run("curl", &refs, None, &[]) {
+                Ok(d) => d,
+                Err(_) => return Ok(false),
+            };
+            if !d.ok {
+                return Ok(false);
+            }
+            data.extend_from_slice(&d.stdout);
+        }
+        let imp = self.gpg(&["--batch", "--import", "--status-fd", "1"], &data)?;
+        if !imp.ok {
+            return Err(format!(
+                "WKD key import failed: {}",
+                String::from_utf8_lossy(&imp.stderr).trim()
+            ));
+        }
+        let imported: BTreeSet<String> = refresh::import_oks(&String::from_utf8_lossy(&imp.stdout))
+            .into_iter()
+            .collect();
+        let unexpected: Vec<String> = imported.difference(expected).cloned().collect();
+        if !unexpected.is_empty() {
+            let mut argv: Vec<&str> = vec!["--batch", "--delete-keys"];
+            argv.extend(unexpected.iter().map(String::as_str));
+            self.gpg(&argv, &[])?;
+        }
+        Ok(expected.is_subset(&imported))
+    }
+
+    fn refresh_keyserver(&self, net: &Network, expected: &BTreeSet<String>) -> Result<(), String> {
+        let mut argv: Vec<&str> = vec!["--batch", "--refresh-keys", "--status-fd", "1"];
+        if let Some(ks) = &net.keyserver {
+            argv.push("--keyserver");
+            argv.push(ks);
+        }
+        let envs: Vec<(&str, &str)> = match &net.proxy {
+            Some(p) => vec![("http_proxy", p.as_str())],
+            None => Vec::new(),
+        };
+        let d = self.gpg_env(&argv, &[], &envs)?;
+        if !d.ok {
+            return Err(format!(
+                "key refresh failed: {}",
+                String::from_utf8_lossy(&d.stderr).trim()
+            ));
+        }
+        let imported: BTreeSet<String> = refresh::import_oks(&String::from_utf8_lossy(&d.stdout))
+            .into_iter()
+            .collect();
+        let extra: Vec<String> = imported.difference(expected).cloned().collect();
+        if !extra.is_empty() {
+            return Err(format!(
+                "keyserver update injected additional keys: {}",
+                extra.join(", ")
+            ));
+        }
+        let missing: Vec<String> = expected.difference(&imported).cloned().collect();
+        if !missing.is_empty() {
+            return Err(format!("keyserver is missing keys: {}", missing.join(", ")));
+        }
+        Ok(())
     }
 
     /// Checks the signatures of `args` with `stdin` as input. With

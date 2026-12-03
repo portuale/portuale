@@ -477,22 +477,22 @@ fn signed_manifest_with_an_isolated_keyring() {
     assert!(signed.status.success());
     fs::write(&top, &signed.stdout).unwrap();
     let k = keys.to_str().unwrap();
-    let (rc, out, err) = verify(&t, &["-s", "-K", k]);
+    let (rc, out, err) = verify(&t, &["-R", "-s", "-K", k]);
     assert_eq!(rc, 0, "{out}{err}");
     // A changed Manifest line breaks the signature.
     let bad = String::from_utf8(signed.stdout)
         .unwrap()
         .replace("IGNORE distfiles", "IGNORE distfilez");
     fs::write(&top, bad).unwrap();
-    let (rc, out, _) = verify(&t, &["-K", k]);
+    let (rc, out, _) = verify(&t, &["-R", "-K", k]);
     assert_eq!(rc, 1);
     assert!(out.contains("signature check failed"), "{out}");
-    assert!(!verify(&t, &["-K", k, "-P"]).1.contains("signature"));
+    assert!(!verify(&t, &["-R", "-K", k, "-P"]).1.contains("signature"));
     // The standalone check on a fresh signature.
     fs::write(&top, "DATA a 1 SHA512 00\n").unwrap();
     let again = g(&["--clearsign", "--output", "-", top.to_str().unwrap()]);
     fs::write(&top, again.stdout).unwrap();
-    let (rc, out, _) = gemato(&["openpgp-verify", "-K", k, top.to_str().unwrap()]);
+    let (rc, out, _) = gemato(&["openpgp-verify", "-R", "-K", k, top.to_str().unwrap()]);
     assert_eq!(rc, 0, "{out}");
 }
 
@@ -580,16 +580,16 @@ fn openpgp_verify_accepts_one_good_signature_without_all_good() {
     fs::write(&f, &signed.stdout).unwrap();
     let k = a.to_str().unwrap();
     let p = f.to_str().unwrap();
-    let (rc, out, err) = gemato(&["openpgp-verify", "-K", k, p]);
+    let (rc, out, err) = gemato(&["openpgp-verify", "-R", "-K", k, p]);
     assert_eq!(rc, 1, "{out}{err}");
     assert!(out.contains("unknown public key"), "{out}");
-    let (rc, out, err) = gemato(&["openpgp-verify", "-K", k, "--no-require-all-good", p]);
+    let (rc, out, err) = gemato(&["openpgp-verify", "-R", "-K", k, "--no-require-all-good", p]);
     assert_eq!(rc, 0, "{out}{err}");
     let bad = String::from_utf8(signed.stdout)
         .unwrap()
         .replace("EAPI=8", "EAPI=9");
     fs::write(&f, bad).unwrap();
-    let (rc, out, _) = gemato(&["openpgp-verify", "-K", k, "--no-require-all-good", p]);
+    let (rc, out, _) = gemato(&["openpgp-verify", "-R", "-K", k, "--no-require-all-good", p]);
     assert_eq!(rc, 1, "{out}");
     assert!(out.contains("bad signature"), "{out}");
 }
@@ -641,11 +641,12 @@ fn openpgp_verify_detached_accepts_one_good_signature_without_all_good() {
     fs::write(&sig, both).unwrap();
     let k = a.to_str().unwrap();
     let (sig, data) = (sig.to_str().unwrap(), data.to_str().unwrap());
-    let (rc, out, err) = gemato(&["openpgp-verify-detached", "-K", k, sig, data]);
+    let (rc, out, err) = gemato(&["openpgp-verify-detached", "-R", "-K", k, sig, data]);
     assert_eq!(rc, 1, "{out}{err}");
     assert!(out.contains("unknown public key"), "{out}");
     let (rc, out, err) = gemato(&[
         "openpgp-verify-detached",
+        "-R",
         "-K",
         k,
         "--no-require-all-good",
@@ -693,9 +694,15 @@ fn openpgp_verify_detached_reads_data_from_standard_input() {
     assert!(made.status.success());
     let k = a.to_str().unwrap();
     let s = sig.to_str().unwrap();
-    let (rc, out, err) = gemato_piped(&["openpgp-verify-detached", "-K", k, s, "-"], b"EAPI=8\n");
+    let (rc, out, err) = gemato_piped(
+        &["openpgp-verify-detached", "-R", "-K", k, s, "-"],
+        b"EAPI=8\n",
+    );
     assert_eq!(rc, 0, "{out}{err}");
-    let (rc, out, err) = gemato_piped(&["openpgp-verify-detached", "-K", k, s, "-"], b"EAPI=9\n");
+    let (rc, out, err) = gemato_piped(
+        &["openpgp-verify-detached", "-R", "-K", k, s, "-"],
+        b"EAPI=9\n",
+    );
     assert_eq!(rc, 1, "{out}{err}");
 }
 
@@ -1263,7 +1270,7 @@ fn create_signs_the_top_manifest_with_the_named_key() {
             .unwrap()
             .starts_with("-----BEGIN PGP SIGNED MESSAGE-----")
     );
-    let (rc, out, err) = verify(&t, &["-s", "-k", "-K", keys.to_str().unwrap()]);
+    let (rc, out, err) = verify(&t, &["-R", "-s", "-k", "-K", keys.to_str().unwrap()]);
     assert_eq!(rc, 0, "{out}{err}");
     // An update without -s keeps the signature the tree came with.
     let o = Command::new(env!("CARGO_BIN_EXE_sestante"))
@@ -1667,4 +1674,482 @@ fn unsigned_tree_stays_unsigned() {
             .unwrap()
             .contains("PGP")
     );
+}
+
+/// Copies the two stub programs into a scratch directory that becomes the
+/// child's whole `PATH`.
+fn stub_tools(name: &str) -> PathBuf {
+    let d = support::scratch(&format!("gm-stub-{name}"));
+    for n in ["curl", "gpg"] {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/gemato-stubs")
+            .join(n);
+        let dst = d.join(n);
+        fs::copy(&src, &dst).unwrap();
+        fs::set_permissions(&dst, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    d
+}
+
+/// Runs `gemato` with only the stub tools on `PATH` and the given scenario
+/// variables.
+fn run_stub(args: &[&str], tools: &Path, vars: &[(&str, String)]) -> (u8, String, String) {
+    let path = format!("{}:/usr/bin:/bin", tools.display());
+    let mut envs: Vec<(&str, &str)> = vec![("PATH", &path)];
+    envs.extend(vars.iter().map(|(k, v)| (*k, v.as_str())));
+    gemato_as(args, &envs)
+}
+
+fn log_text(p: &Path) -> String {
+    fs::read_to_string(p).unwrap_or_default()
+}
+
+/// A `gpg --with-colons` listing with one primary key per pair.
+fn key_listing(keys: &[(&str, &str)]) -> String {
+    let mut s = String::new();
+    for (fpr, uid) in keys {
+        s.push_str("pub:u:255:22:KEYID:0:0::u:::scSC:::::ed25519:::0:\n");
+        s.push_str(&format!("fpr:::::::::{fpr}:\n"));
+        s.push_str(&format!("uid:u::::0::HASH::{uid}::::::::::0:\n"));
+    }
+    s
+}
+
+const FPR1: &str = "1111111111111111111111111111111111111111";
+const FPR2: &str = "2222222222222222222222222222222222222222";
+
+/// gemato 20.15 `get_wkd_url` (`openpgp.py:119-126`): the URL algorithm is
+/// unit-tested in `refresh.rs`; the behaviour below is the network path.
+#[test]
+fn wkd_finding_every_key_skips_the_keyserver() {
+    let tools = stub_tools("wkd-all");
+    let work = support::scratch("gm-t6-wkd-all");
+    let log = work.join("log");
+    let keys = work.join("keys");
+    fs::write(&keys, key_listing(&[(FPR1, "Joe <joe@example.org>")])).unwrap();
+    let import = work.join("import");
+    fs::write(&import, format!("{FPR1}\n")).unwrap();
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let t = tree("gm-t6-wkd-all-tree");
+    let (rc, out, err) = run_stub(
+        &["verify", "-K", keyfile.to_str().unwrap(), path_str(&t)],
+        &tools,
+        &[
+            ("GEMATO_STUB_LOG", log.to_str().unwrap().into()),
+            ("GEMATO_STUB_KEYS", keys.to_str().unwrap().into()),
+            ("GEMATO_STUB_IMPORT_OK", import.to_str().unwrap().into()),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let log = log_text(&log);
+    assert!(log.contains("curl "), "{log}");
+    assert!(!log.contains("--refresh-keys"), "{log}");
+}
+
+/// A key WKD did not return sends the refresh to the keyserver
+/// (`openpgp.py:770-775`, `:806-813`).
+#[test]
+fn wkd_missing_a_key_falls_back_to_the_keyserver() {
+    let tools = stub_tools("wkd-missing");
+    let work = support::scratch("gm-t6-wkd-missing");
+    let log = work.join("log");
+    let keys = work.join("keys");
+    fs::write(
+        &keys,
+        key_listing(&[
+            (FPR1, "Joe <joe@example.org>"),
+            (FPR2, "Ann <ann@example.org>"),
+        ]),
+    )
+    .unwrap();
+    let import = work.join("import");
+    fs::write(&import, format!("{FPR1}\n")).unwrap();
+    let refresh = work.join("refresh");
+    fs::write(&refresh, format!("{FPR1}\n{FPR2}\n")).unwrap();
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let t = tree("gm-t6-wkd-missing-tree");
+    let (rc, out, err) = run_stub(
+        &["verify", "-K", keyfile.to_str().unwrap(), path_str(&t)],
+        &tools,
+        &[
+            ("GEMATO_STUB_LOG", log.to_str().unwrap().into()),
+            ("GEMATO_STUB_KEYS", keys.to_str().unwrap().into()),
+            ("GEMATO_STUB_IMPORT_OK", import.to_str().unwrap().into()),
+            ("GEMATO_STUB_REFRESH_OK", refresh.to_str().unwrap().into()),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        log_text(&log).contains("--refresh-keys"),
+        "{}",
+        log_text(&log)
+    );
+}
+
+/// `-R/--no-refresh-keys` disables the refresh entirely (`cli.py:156-160`).
+#[test]
+fn dash_r_skips_refresh() {
+    let tools = stub_tools("dash-r");
+    let work = support::scratch("gm-t6-dash-r");
+    let log = work.join("log");
+    let keys = work.join("keys");
+    fs::write(&keys, key_listing(&[(FPR1, "Joe <joe@example.org>")])).unwrap();
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let t = tree("gm-t6-dash-r-tree");
+    let (rc, out, err) = run_stub(
+        &[
+            "verify",
+            "-R",
+            "-K",
+            keyfile.to_str().unwrap(),
+            path_str(&t),
+        ],
+        &tools,
+        &[
+            ("GEMATO_STUB_LOG", log.to_str().unwrap().into()),
+            ("GEMATO_STUB_KEYS", keys.to_str().unwrap().into()),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let log = log_text(&log);
+    assert!(!log.contains("curl "), "{log}");
+    assert!(!log.contains("--refresh-keys"), "{log}");
+}
+
+/// `-W/--no-wkd` skips WKD and goes straight to the keyserver
+/// (`cli.py:161-165`, `openpgp.py:810-813`).
+#[test]
+fn dash_w_goes_straight_to_the_keyserver() {
+    let tools = stub_tools("dash-w");
+    let work = support::scratch("gm-t6-dash-w");
+    let log = work.join("log");
+    let keys = work.join("keys");
+    fs::write(&keys, key_listing(&[(FPR1, "Joe <joe@example.org>")])).unwrap();
+    let refresh = work.join("refresh");
+    fs::write(&refresh, format!("{FPR1}\n")).unwrap();
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let t = tree("gm-t6-dash-w-tree");
+    let (rc, out, err) = run_stub(
+        &[
+            "verify",
+            "-W",
+            "-K",
+            keyfile.to_str().unwrap(),
+            path_str(&t),
+        ],
+        &tools,
+        &[
+            ("GEMATO_STUB_LOG", log.to_str().unwrap().into()),
+            ("GEMATO_STUB_KEYS", keys.to_str().unwrap().into()),
+            ("GEMATO_STUB_REFRESH_OK", refresh.to_str().unwrap().into()),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let log = log_text(&log);
+    assert!(!log.contains("curl "), "{log}");
+    assert!(log.contains("--refresh-keys"), "{log}");
+}
+
+/// `--keyserver` reaches gpg's refresh command (`openpgp.py:779-787`).
+#[test]
+fn keyserver_option_reaches_gpg() {
+    let tools = stub_tools("keyserver");
+    let work = support::scratch("gm-t6-keyserver");
+    let log = work.join("log");
+    let keys = work.join("keys");
+    fs::write(&keys, key_listing(&[(FPR1, "Joe <joe@example.org>")])).unwrap();
+    let refresh = work.join("refresh");
+    fs::write(&refresh, format!("{FPR1}\n")).unwrap();
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let t = tree("gm-t6-keyserver-tree");
+    let (rc, out, err) = run_stub(
+        &[
+            "verify",
+            "-W",
+            "--keyserver",
+            "hkps://keys.example",
+            "-K",
+            keyfile.to_str().unwrap(),
+            path_str(&t),
+        ],
+        &tools,
+        &[
+            ("GEMATO_STUB_LOG", log.to_str().unwrap().into()),
+            ("GEMATO_STUB_KEYS", keys.to_str().unwrap().into()),
+            ("GEMATO_STUB_REFRESH_OK", refresh.to_str().unwrap().into()),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        log_text(&log).contains("--keyserver hkps://keys.example"),
+        "{}",
+        log_text(&log)
+    );
+}
+
+/// `--proxy` is curl's `--proxy` for WKD and gpg's `http_proxy` environment
+/// for the keyserver (`openpgp.py:820-826`).
+#[test]
+fn proxy_reaches_curl_and_gpg_as_http_proxy() {
+    let tools = stub_tools("proxy");
+    let work = support::scratch("gm-t6-proxy");
+    let log = work.join("log");
+    let keys = work.join("keys");
+    fs::write(
+        &keys,
+        key_listing(&[
+            (FPR1, "Joe <joe@example.org>"),
+            (FPR2, "Ann <ann@example.org>"),
+        ]),
+    )
+    .unwrap();
+    let import = work.join("import");
+    fs::write(&import, "").unwrap();
+    let refresh = work.join("refresh");
+    fs::write(&refresh, format!("{FPR1}\n{FPR2}\n")).unwrap();
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let t = tree("gm-t6-proxy-tree");
+    let (rc, out, err) = run_stub(
+        &[
+            "verify",
+            "--proxy",
+            "http://proxy.example:3128",
+            "-K",
+            keyfile.to_str().unwrap(),
+            path_str(&t),
+        ],
+        &tools,
+        &[
+            ("GEMATO_STUB_LOG", log.to_str().unwrap().into()),
+            ("GEMATO_STUB_KEYS", keys.to_str().unwrap().into()),
+            ("GEMATO_STUB_IMPORT_OK", import.to_str().unwrap().into()),
+            ("GEMATO_STUB_REFRESH_OK", refresh.to_str().unwrap().into()),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let log = log_text(&log);
+    assert!(
+        log.contains("curl --fail --silent --max-time 180 --proxy http://proxy.example:3128 "),
+        "{log}"
+    );
+    assert!(
+        log.contains("--refresh-keys --status-fd 1|GNUPGHOME=")
+            && log.contains("|http_proxy=http://proxy.example:3128"),
+        "{log}"
+    );
+}
+
+/// `--timeout` is the WKD request timeout only (`cli.py:118-122`); the
+/// keyserver command takes no timeout argument.
+#[test]
+fn timeout_reaches_curl_only() {
+    let tools = stub_tools("timeout");
+    let work = support::scratch("gm-t6-timeout");
+    let log = work.join("log");
+    let keys = work.join("keys");
+    fs::write(&keys, key_listing(&[(FPR1, "Joe <joe@example.org>")])).unwrap();
+    let import = work.join("import");
+    fs::write(&import, "").unwrap();
+    let refresh = work.join("refresh");
+    fs::write(&refresh, format!("{FPR1}\n")).unwrap();
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let t = tree("gm-t6-timeout-tree");
+    let (rc, out, err) = run_stub(
+        &[
+            "verify",
+            "--timeout",
+            "7",
+            "-K",
+            keyfile.to_str().unwrap(),
+            path_str(&t),
+        ],
+        &tools,
+        &[
+            ("GEMATO_STUB_LOG", log.to_str().unwrap().into()),
+            ("GEMATO_STUB_KEYS", keys.to_str().unwrap().into()),
+            ("GEMATO_STUB_IMPORT_OK", import.to_str().unwrap().into()),
+            ("GEMATO_STUB_REFRESH_OK", refresh.to_str().unwrap().into()),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let log = log_text(&log);
+    assert!(log.contains("--max-time 7 "), "{log}");
+    for line in log.lines().filter(|l| l.starts_with("gpg ")) {
+        assert!(!line.contains("--max-time"), "{line}");
+        assert!(!line.contains("--timeout"), "{line}");
+    }
+}
+
+/// Without `-K` there is no isolated keyring to refresh, so no network
+/// access is attempted (`cli.py:173-181`).
+#[test]
+fn no_dash_k_means_no_refresh() {
+    let tools = stub_tools("no-key");
+    let work = support::scratch("gm-t6-no-key");
+    let log = work.join("log");
+    let t = tree("gm-t6-no-key-tree");
+    let (rc, out, err) = run_stub(
+        &["verify", path_str(&t)],
+        &tools,
+        &[("GEMATO_STUB_LOG", log.to_str().unwrap().into())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(!log.exists(), "{}", log_text(&log));
+}
+
+/// A keyserver that returns a key the run did not have is an error
+/// (`openpgp.py:794-800`): the command fails instead of trusting it.
+#[test]
+fn keyserver_injecting_a_key_fails_verify() {
+    let tools = stub_tools("inject");
+    let work = support::scratch("gm-t6-inject");
+    let log = work.join("log");
+    let keys = work.join("keys");
+    fs::write(&keys, key_listing(&[(FPR1, "Joe <joe@example.org>")])).unwrap();
+    let refresh = work.join("refresh");
+    fs::write(&refresh, format!("{FPR1}\n{FPR2}\n")).unwrap();
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let t = tree("gm-t6-inject-tree");
+    let (rc, out, err) = run_stub(
+        &[
+            "verify",
+            "-W",
+            "-K",
+            keyfile.to_str().unwrap(),
+            path_str(&t),
+        ],
+        &tools,
+        &[
+            ("GEMATO_STUB_LOG", log.to_str().unwrap().into()),
+            ("GEMATO_STUB_KEYS", keys.to_str().unwrap().into()),
+            ("GEMATO_STUB_REFRESH_OK", refresh.to_str().unwrap().into()),
+        ],
+    );
+    assert_ne!(rc, 0, "{out}{err}");
+    assert!(err.contains("injected"), "{err}");
+}
+
+/// A failed refresh fails the command (`cli.py:738-740`).
+#[test]
+fn refresh_failure_fails_verify() {
+    let tools = stub_tools("refresh-fail");
+    let work = support::scratch("gm-t6-refresh-fail");
+    let log = work.join("log");
+    let keys = work.join("keys");
+    fs::write(&keys, key_listing(&[(FPR1, "Joe <joe@example.org>")])).unwrap();
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let t = tree("gm-t6-refresh-fail-tree");
+    let (rc, out, err) = run_stub(
+        &[
+            "verify",
+            "-W",
+            "-K",
+            keyfile.to_str().unwrap(),
+            path_str(&t),
+        ],
+        &tools,
+        &[
+            ("GEMATO_STUB_LOG", log.to_str().unwrap().into()),
+            ("GEMATO_STUB_KEYS", keys.to_str().unwrap().into()),
+            ("GEMATO_STUB_REFRESH_STATUS", "1".into()),
+        ],
+    );
+    assert_ne!(rc, 0, "{out}{err}");
+}
+
+/// A key that is revoked on refresh must fail verification where it passed
+/// before: the refreshed keyring is what the check uses.
+#[test]
+fn a_key_revoked_on_refresh_fails_verify() {
+    let tools = stub_tools("revoked");
+    let work = support::scratch("gm-t6-revoked");
+    let log = work.join("log");
+    let keys = work.join("keys");
+    fs::write(&keys, key_listing(&[(FPR1, "Joe <joe@example.org>")])).unwrap();
+    let import = work.join("import");
+    fs::write(&import, format!("{FPR1}\n")).unwrap();
+    let revoked = work.join("revoked");
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let t = tree("gm-t6-revoked-tree");
+    let top = fs::read_to_string(t.join("Manifest")).unwrap();
+    fs::write(
+        t.join("Manifest"),
+        format!(
+            "-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\n{top}\
+             -----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n"
+        ),
+    )
+    .unwrap();
+    let base = [
+        ("GEMATO_STUB_LOG", log.to_str().unwrap().to_string()),
+        ("GEMATO_STUB_KEYS", keys.to_str().unwrap().to_string()),
+        (
+            "GEMATO_STUB_IMPORT_OK",
+            import.to_str().unwrap().to_string(),
+        ),
+        (
+            "GEMATO_STUB_REFRESH_MARKER",
+            revoked.to_str().unwrap().to_string(),
+        ),
+        (
+            "GEMATO_STUB_VERIFY_REVOKED",
+            revoked.to_str().unwrap().to_string(),
+        ),
+    ];
+    let vars: Vec<(&str, String)> = base.iter().map(|(k, v)| (*k, v.clone())).collect();
+    let (rc, out, err) = run_stub(
+        &[
+            "verify",
+            "-R",
+            "-K",
+            keyfile.to_str().unwrap(),
+            path_str(&t),
+        ],
+        &tools,
+        &vars,
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let (rc, out, err) = run_stub(
+        &["verify", "-K", keyfile.to_str().unwrap(), path_str(&t)],
+        &tools,
+        &vars,
+    );
+    assert_eq!(rc, 1, "{out}{err}");
+    assert!(out.contains("revoked key"), "{out}");
+}
+
+/// `create` and `update` never refresh (`cli.py:326`, `:394`, `:478`), so
+/// the refresh options are not theirs; refusing them is the decided D11.
+#[test]
+fn create_refuses_dash_r() {
+    let t = repo_tree("gm-t6-create-refuses");
+    for args in [
+        vec!["create", "-p", "ebuild", "-R", path_str(&t)],
+        vec!["create", "-p", "ebuild", "-W", path_str(&t)],
+        vec![
+            "create",
+            "-p",
+            "ebuild",
+            "--keyserver",
+            "hkps://k",
+            path_str(&t),
+        ],
+    ] {
+        let (rc, out, err) = gemato(&args);
+        assert_eq!(rc, 2, "{args:?}: {out}{err}");
+        assert!(
+            err.contains("is not an option of create"),
+            "{args:?}: {err}"
+        );
+    }
 }
