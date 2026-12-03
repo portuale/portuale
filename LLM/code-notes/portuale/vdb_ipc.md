@@ -30,6 +30,42 @@ The parent pipe (`PORTUALE_VDB_IPC`): installed-package lookups mid-merge.
 - S2c removed the S1 per-command ops the trait subsumes (`matches`, `expand`, `contents` arms, the `query_*` clients, the expansion helpers, the protocol-doc lines and the loopback sections) and all twelve `dead_code` allows: nothing dead remains. What the loopback test still pins: the `IpcDb` queries, the escaping round-trip, the old-server detector, and the still-served old `match` request.
 - Tests: `portageq/tests` `installed_commands_answer_on_a_held_redb` (one held-redb fixture, all nine commands incl. a `match` USE dep and a `best_visible installed` masked plus unaccepted-LICENSE candidate; rc and stdout equal the same command on a files-VDB copy) and `installed_commands_exit_4_on_an_old_server` (stub answers `err unknown request "v2"`; every command exits 4 within one second with the old-server message). Red evidence: with the pre-S2b refusal arm temporarily restored the held-redb test fails (exit 4 vs 0 on the first case); wired, it is green.
 
+## const INVALID
+- T2's marker (batch 959-964, slice #962): every `v2` error meaning "the
+  client asked for something invalid" starts with `"invalid request: "`,
+  including a backend `portage_vdb::Error::Invalid` reworded by `vdb_err`.
+  `IpcDb::failure` (`client_db.rs`) matches on the substring `"invalid"`,
+  so these stay `Error::Invalid` on the client side while refusals and lost
+  servers become `Error::Backend`. The v1 `match` arm's `invalid atom` error
+  is out of scope and untouched: v1 replies never reach `IpcDb::failure`.
+
+## fn component
+- T2's gate (slice #962): a client-supplied `category`, `pf` half or `name`
+  must be one path component — not empty, not `.`/`..`, no `/`, no NUL —
+  else `Err("{INVALID}{what} {value:?}")`. Called in `answer_v2` right after
+  `check_served_root`, before any `for_root`: `catentries`/`catgen` check
+  the category, `readfile`/`readfileall` the name, and every `cpv` goes
+  through `entry_key`, which checks both halves.
+- Why rejecting `/` is safe: VDB names are flat in all three backends (one
+  file directly under `<vdb>/<category>/<pf>/`; redb and sqlite look names
+  up as keys, never as paths), and no legitimate caller needs a separator:
+  every in-tree `name` is `CONTENTS`, `SLOT`, `COUNTER`, `CATEGORY` or
+  `metadata`, every `cpv` is `category/pf` from `IpcDb::cpv`
+  (`LLM/evidence/02.959/t1-fields.txt`). The write side agrees:
+  `files_write.rs` `insert_entry` refuses the same set (empty, `.`, `..`,
+  `/`, NUL) in file names.
+- This is hardening, not a trust boundary move: the socket directory is
+  already 0700, so only the merge's own children can connect. Without the
+  check a `name` like `../../etc/x` on the files backend would join outside
+  the VDB (`files.rs` `read_file` joins `<entry>/<name>` unchecked).
+
+## fn vdb_err
+- T2's rewording (slice #962): `Error::Invalid(what)` becomes
+  `"{INVALID}{what}"` so backend client mistakes (foreign `aux_get` key,
+  bad entry names from redb/sqlite) carry the one marker the client
+  matches; every other backend error keeps its own `Display` unchanged.
+  Replaces all eleven `.map_err(|e| e.to_string())` sites in `answer_v2`.
+
 ## S3: the operator shell follows the pointer
 - Plan `LLM/02.926-redb-ipc-installed.opus.md`, slice S3 (the operator-shell setting: no `PORTUALE_VDB_IPC`). `mrg` publishes `<redb path>.ipc` after `Server::start` (`Server::publish_pointer`: temp file plus rename in the same directory, mode 0600) and drops it with the server; a pointer whose socket is gone is swept at the next publish (`sweep_stale_pointer`) and reads as stale to a shell that finds it first. The panic hook removes pointer files too (release aborts, so `Drop` never runs).
 - Trust (`follow_pointer`, `trusted`): the client follows the pointer only when the pointer file is a regular file and the socket directory is a directory (symlinks fail the kind check, so a pointer can never redirect through another user's file), both are owned by the client's euid, and neither is group- or world-writable. Anything else keeps the `Busy` exit 4 and says why: an unreadable file or a foreign owner names the path and says to run portageq as the same user that runs `mrg` (a non-root operator cannot reach a root `mrg`'s 0700 directory, nor even read its 0600 pointer); bad modes say the path is not trusted; a trusted pointer whose socket is gone or unreachable says the pointer is stale and names it. One `generation` probe at most, so a dead server answers within `CLIENT_IO_TIMEOUT`, never hangs.

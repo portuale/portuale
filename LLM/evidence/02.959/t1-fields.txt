@@ -1,0 +1,46 @@
+# T1 S0 — fields that reach portage_vdb::for_root in answer_v2
+
+Plan: LLM/02.959-batch-959-964-872.opus.md, T1 (#962).
+Read at portuale df212604 (worktree batch-959-964-872).
+
+## Operations and client-supplied fields
+
+`crates/portuale/src/vdb_ipc.rs`, `answer_v2` (line 655):
+
+| op | fields after eroot | reaches for_root as |
+|---|---|---|
+| `owners` | `queries..` (absolute paths or basenames) | not a VDB path component; `spellings`/`owners` only |
+| `preserved` | none | — |
+| `auxget` | `cpv`, `keys..` | `cpv` -> `EntryKey(category, pf)`; `keys` are the 23 metadata fields checked by every backend (`portage-vdb/src/files.rs:520`) |
+| `categories` | none | — |
+| `catentries` | `category` | `category_entries(category)` |
+| `catgen` | `category` | `category_generation(category)` |
+| `generation` | none | — |
+| `hasentry` | `cpv` | `EntryKey(category, pf)` |
+| `readfile` | `cpv`, `name` | `EntryKey(category, pf)` + `name` |
+| `readfileall` | `name` | `name` only |
+
+## Client call sites (crates/portuale/src, outside vdb_ipc.rs)
+
+All go through `vdb_ipc/client_db.rs`:
+
+- `query_category_generation(.., category)` — `client_db.rs:66`
+- `query_category_entries(.., category)` — `client_db.rs:80`
+- `query_has_entry(.., cpv)` — `client_db.rs:85` (`Self::cpv(key)`)
+- `query_aux_get(.., cpv, &[field])` — `client_db.rs:90`
+- `query_read_file(.., cpv, name)` — `client_db.rs:110`
+- `query_read_file_all(.., name)` — `client_db.rs:131`
+- `query_owners(.., refs)` — `client_db.rs:163` (not a VDB component)
+- `query_preserved_libs(..)` — `client_db.rs:193` (no component)
+- `query_categories(..)` — `portageq.rs:653` (`pn`, an installed-category
+  lookup by package name; not a path component)
+
+The literal `name` values passed by the installed-DB trait implementations and
+the tests are `CONTENTS`, `SLOT`, `COUNTER`, `CATEGORY`, `metadata`, plus
+`auxget` keys such as `IUSE`. None contains `/`, `..` or NUL.
+
+## Verdict
+
+Premise holds: no caller passes `/` in a `name`; every `cpv` is built as
+`category/pf` by `IpcDb::cpv`. A slashless `cpv` is answered `none` today and
+the plan keeps that (`entry_key` returns `Ok(None)`).

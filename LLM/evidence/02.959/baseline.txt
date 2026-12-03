@@ -1,0 +1,17 @@
+# T0 baseline — batch-959-964-872 at df212604 (2026-12-03)
+
+Command: sh LLM/tools/scope/scoperun.sh b959-base /var/tmp/b959-base.log sh LLM/tools/gate.sh
+Gate logs: /var/tmp/gate.R5ZqmL
+
+fmt rc=0
+clippy rc=0 warnings=0
+build rc=0
+test rc=0 (whole workspace; no FAILED lines)
+contract rc=0 (pmtest; no FAILED/ERROR lines)
+skills rc=0
+cut-registry rc=0
+pair-check rc=0
+doc-status rc=1: 39 pre-existing violations (old backlog entries without
+Oracle:/Premise: tokens), unchanged by this batch.
+
+Failing tests: none.

@@ -585,6 +585,36 @@ pub(crate) fn answer(request: &str, root: &Path) -> String {
 /// [`is_old_server_error`] recognises.
 pub(crate) const PROTO_V2: &str = "v2";
 
+/// The start of every `v2` error caused by an invalid client value.
+pub(crate) const INVALID: &str = "invalid request: ";
+
+/// A client-supplied path component must stay inside the VDB: not empty,
+/// not `.` or `..`, no `/`, no NUL.
+fn component(what: &str, value: &str) -> Result<(), String> {
+    if value.is_empty() || value == "." || value == ".." || value.contains(['/', '\0']) {
+        return Err(format!("{INVALID}{what} {value:?}"));
+    }
+    Ok(())
+}
+
+/// The entry a client `cpv` names; `None` when it has no `/`.
+fn entry_key(cpv: &str) -> Result<Option<portage_vdb::EntryKey>, String> {
+    let Some((category, pf)) = cpv.split_once('/') else {
+        return Ok(None);
+    };
+    component("category", category)?;
+    component("pf", pf)?;
+    Ok(Some(portage_vdb::EntryKey::new(category, pf)))
+}
+
+/// A backend error as reply text; a client mistake carries [`INVALID`].
+fn vdb_err(e: portage_vdb::Error) -> String {
+    match e {
+        portage_vdb::Error::Invalid(what) => format!("{INVALID}{what}"),
+        e => e.to_string(),
+    }
+}
+
 /// Escape a reply value so TAB never appears in it (`%XX` for `%`,
 /// TAB, newline, CR, `\x1e` and `\x1f`; everything else byte-identical).
 fn esc(value: &str) -> String {
@@ -668,7 +698,7 @@ fn answer_v2(op: &str, rest: &[&str], root: &Path) -> Result<String, String> {
                         .ok_or_else(|| format!("file paths must begin with <eroot>: {query:?}"))?;
                     let spelled = portage_vdb::spellings(rel, Path::new(eroot));
                     let wanted: Vec<&[u8]> = spelled.iter().map(String::as_bytes).collect();
-                    for (path, key) in db.owners(&wanted).map_err(|e| e.to_string())? {
+                    for (path, key) in db.owners(&wanted).map_err(vdb_err)? {
                         found
                             .entry(format!("{}/{}", key.category, key.pf))
                             .or_default()
@@ -699,7 +729,7 @@ fn answer_v2(op: &str, rest: &[&str], root: &Path) -> Result<String, String> {
         ("preserved", [eroot]) => check_served_root(eroot, root).and_then(|()| {
             let libs = portage_vdb::for_root(Path::new(eroot))
                 .preserved_libs()
-                .map_err(|e| e.to_string())?;
+                .map_err(vdb_err)?;
             let mut entries: Vec<_> = libs.entries.values().collect();
             entries.sort_by(|a, b| a.cpv.cmp(&b.cpv));
             Ok(ok_line(entries.iter().map(|e| {
@@ -708,56 +738,51 @@ fn answer_v2(op: &str, rest: &[&str], root: &Path) -> Result<String, String> {
         }),
         ("auxget", [eroot, cpv, keys @ ..]) if !keys.is_empty() => check_served_root(eroot, root)
             .and_then(|()| {
-                let Some((category, pf)) = cpv.split_once('/') else {
+                let Some(key) = entry_key(cpv)? else {
                     return Ok("none\n".into());
                 };
-                let key = portage_vdb::EntryKey::new(category, pf);
                 let db = portage_vdb::for_root(Path::new(eroot));
-                if !db.has_entry(&key).map_err(|e| e.to_string())? {
+                if !db.has_entry(&key).map_err(vdb_err)? {
                     return Ok("none\n".into());
                 }
                 let mut values = Vec::with_capacity(keys.len());
                 for k in keys {
-                    values.push(
-                        db.aux_get(&key, k)
-                            .map_err(|e| e.to_string())?
-                            .unwrap_or_default(),
-                    );
+                    values.push(db.aux_get(&key, k).map_err(vdb_err)?.unwrap_or_default());
                 }
                 Ok(ok_line(values.iter().map(|v| esc(v))))
             }),
         ("categories", [eroot]) => check_served_root(eroot, root).and_then(|()| {
             let cats = portage_vdb::for_root(Path::new(eroot))
                 .categories()
-                .map_err(|e| e.to_string())?;
+                .map_err(vdb_err)?;
             Ok(ok_line(cats.iter().map(|c| esc(c))))
         }),
         ("catentries", [eroot, category]) => check_served_root(eroot, root).and_then(|()| {
+            component("category", category)?;
             let pfs = portage_vdb::for_root(Path::new(eroot))
                 .category_entries(category)
-                .map_err(|e| e.to_string())?;
+                .map_err(vdb_err)?;
             Ok(ok_line(pfs.iter().map(|p| esc(p))))
         }),
         ("catgen", [eroot, category]) => check_served_root(eroot, root).and_then(|()| {
+            component("category", category)?;
             let n = portage_vdb::for_root(Path::new(eroot))
                 .category_generation(category)
-                .map_err(|e| e.to_string())?;
+                .map_err(vdb_err)?;
             Ok(ok_line(std::iter::once(esc(&n.to_string()))))
         }),
         ("generation", [eroot]) => check_served_root(eroot, root).and_then(|()| {
             let n = portage_vdb::for_root(Path::new(eroot))
                 .generation()
-                .map_err(|e| e.to_string())?;
+                .map_err(vdb_err)?;
             Ok(ok_line(std::iter::once(esc(&n.to_string()))))
         }),
         ("hasentry", [eroot, cpv]) => check_served_root(eroot, root).and_then(|()| {
-            let present = cpv
-                .split_once('/')
-                .map(|(category, pf)| portage_vdb::EntryKey::new(category, pf))
+            let present = entry_key(cpv)?
                 .map(|key| {
                     portage_vdb::for_root(Path::new(eroot))
                         .has_entry(&key)
-                        .map_err(|e| e.to_string())
+                        .map_err(vdb_err)
                 })
                 .transpose()?
                 .unwrap_or(false);
@@ -768,13 +793,13 @@ fn answer_v2(op: &str, rest: &[&str], root: &Path) -> Result<String, String> {
             }))))
         }),
         ("readfile", [eroot, cpv, name]) => check_served_root(eroot, root).and_then(|()| {
-            let Some((category, pf)) = cpv.split_once('/') else {
+            component("name", name)?;
+            let Some(key) = entry_key(cpv)? else {
                 return Ok("none\n".into());
             };
-            let key = portage_vdb::EntryKey::new(category, pf);
             let db = portage_vdb::for_root(Path::new(eroot));
-            let present = db.has_entry(&key).map_err(|e| e.to_string())?;
-            let bytes = db.read_file(&key, name).map_err(|e| e.to_string())?;
+            let present = db.has_entry(&key).map_err(vdb_err)?;
+            let bytes = db.read_file(&key, name).map_err(vdb_err)?;
             let Some(bytes) = bytes.filter(|_| present) else {
                 return Ok("none\n".into());
             };
@@ -783,9 +808,10 @@ fn answer_v2(op: &str, rest: &[&str], root: &Path) -> Result<String, String> {
             )))))
         }),
         ("readfileall", [eroot, name]) => check_served_root(eroot, root).and_then(|()| {
+            component("name", name)?;
             let all = portage_vdb::for_root(Path::new(eroot))
                 .read_file_all(name)
-                .map_err(|e| e.to_string())?;
+                .map_err(vdb_err)?;
             Ok(ok_line(all.iter().map(|(key, bytes)| {
                 let cpv = format!("{}/{}", key.category, key.pf);
                 match bytes {
@@ -1572,6 +1598,85 @@ mod tests {
 
         drop(server);
         portage_vdb::register(&root, std::sync::Arc::new(portage_vdb::FilesDb::new(&root)));
+    }
+
+    /// A root with one files-backend entry `cat/pkg-1` holding `CONTENTS`.
+    fn one_entry_root() -> portage_util::TempDir {
+        let dir = portage_util::TempDir::new("vdb_ipc_v2_names");
+        let entry = dir.path().join("var/db/pkg/cat/pkg-1");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(entry.join("CONTENTS"), "obj /x 0 0\n").unwrap();
+        dir
+    }
+
+    #[test]
+    fn v2_requests_refuse_names_that_leave_the_vdb() {
+        let root = one_entry_root();
+        let eroot = root.path().to_str().unwrap();
+        let bad_parts = ["", ".", "..", "a/b", "x\0y"];
+        let mut requests = Vec::new();
+        for bad in bad_parts {
+            // A whole field that must be one component.
+            requests.push(format!("v2\tcatentries\t{eroot}\t{bad}"));
+            requests.push(format!("v2\tcatgen\t{eroot}\t{bad}"));
+            requests.push(format!("v2\treadfileall\t{eroot}\t{bad}"));
+            requests.push(format!("v2\treadfile\t{eroot}\tcat/pkg-1\t{bad}"));
+        }
+        // A cpv with a `/`: each half must be one component.
+        for cpv in [
+            "../pkg-1",
+            "cat/..",
+            "./pkg-1",
+            "cat/.",
+            "/pkg-1",
+            "cat/",
+            "c\0t/pkg-1",
+            "cat/p\0g",
+        ] {
+            requests.push(format!("v2\thasentry\t{eroot}\t{cpv}"));
+            requests.push(format!("v2\treadfile\t{eroot}\t{cpv}\tCONTENTS"));
+            requests.push(format!("v2\tauxget\t{eroot}\t{cpv}\tSLOT"));
+        }
+        // The traversal the entry describes.
+        requests.push(format!("v2\treadfile\t{eroot}\t../..\t../../etc/x"));
+        for req in &requests {
+            let reply = answer(req, root.path());
+            assert!(
+                reply.starts_with(&format!("err\t{INVALID}")),
+                "{req:?} -> {reply:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn v2_valid_and_slashless_requests_answer_as_before() {
+        let root = one_entry_root();
+        let eroot = root.path().to_str().unwrap();
+        let ok = answer(
+            &format!("v2\treadfile\t{eroot}\tcat/pkg-1\tCONTENTS"),
+            root.path(),
+        );
+        assert!(ok.starts_with("ok\t"), "{ok:?}");
+        // A cpv without `/` keeps today's answer.
+        for (req, want) in [
+            (
+                format!("v2\treadfile\t{eroot}\tnoslash\tCONTENTS"),
+                "none\n",
+            ),
+            (format!("v2\tauxget\t{eroot}\tnoslash\tSLOT"), "none\n"),
+            (format!("v2\thasentry\t{eroot}\tnoslash"), "ok\t0\n"),
+        ] {
+            assert_eq!(answer(&req, root.path()), want, "{req:?}");
+        }
+        // A foreign aux key is a client error and carries the token.
+        let foreign = answer(
+            &format!("v2\tauxget\t{eroot}\tcat/pkg-1\tNOT_A_FIELD"),
+            root.path(),
+        );
+        assert!(
+            foreign.starts_with(&format!("err\t{INVALID}")),
+            "{foreign:?}"
+        );
     }
 
     /// The pointer file `mrg` publishes for operator shells: mode 0600
