@@ -1440,6 +1440,32 @@ fn operator_shell_follows_the_pointer() {
             "operator shell vs files for {tail:?}: {got:?} vs {want:?}"
         );
     }
+    // `has_version` / `best_version` take `run_query`'s `Lookup::Local`
+    // arm over the same registered `IpcDb` (`best_installed_match` reads
+    // it through `category_entries` / `aux_get`): they must answer like
+    // the files backend too. Their own loop keeps a mutation honest
+    // about which rows it hits.
+    let pointer_lookups: Vec<Vec<&str>> = vec![
+        vec!["has_version", "dev-libs/p862own"],
+        vec!["has_version", "dev-libs/p862none"],
+        vec!["best_version", "dev-libs/p862own"],
+        vec!["best_version", "dev-libs/p862none"],
+        vec!["best_version", "dev-libs/p862usedep[-wantblock]"],
+    ];
+    for tail in &pointer_lookups {
+        let got = mini_at(&dir, tail, &env);
+        let want = mini_at(&dir, tail, &[]);
+        assert_eq!(
+            (got.0, got.1.as_str()),
+            (want.0, want.1.as_str()),
+            "operator shell vs files for {tail:?}: {got:?} vs {want:?}"
+        );
+    }
+    // Not vacuous: the files backend finds the installed package.
+    assert_eq!(
+        mini_at(&dir, &["best_version", "dev-libs/p862own"], &[]).1,
+        "dev-libs/p862own-1.0\n"
+    );
     // The fixture exercises the filters, not just empty answers.
     let answered = mini_at(&dir, &["match", "dev-libs/p862usedep[-wantblock]"], &env);
     assert_eq!(
