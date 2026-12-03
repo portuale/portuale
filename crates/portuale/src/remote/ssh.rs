@@ -135,7 +135,7 @@ pub(crate) fn local_client_bash() -> std::process::Command {
     ] {
         cmd.env_remove(var);
     }
-    cmd.env("PORTUALE_BIN", crate::self_exe::self_exe());
+    cmd.env("PORTUALE_BIN", crate::self_exe::portuale_bin());
     cmd
 }
 

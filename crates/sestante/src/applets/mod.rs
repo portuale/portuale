@@ -56,6 +56,7 @@ mod qsearch;
 mod qsize;
 mod qtbz2;
 mod qtegrity;
+mod quickpkg;
 mod quse;
 mod qwhich;
 mod qxpak;
@@ -160,6 +161,10 @@ static APPLETS: &[Applet] = &[
     Applet {
         name: "qpkg",
         run: qpkg::run,
+    },
+    Applet {
+        name: "quickpkg",
+        run: quickpkg::run,
     },
     Applet {
         name: "enalyze",
