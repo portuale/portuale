@@ -131,8 +131,19 @@ pub fn analyse_with_blockers(opts: &Options) -> Result<BlockerPlan, String> {
             .filter(|b| b.held)
             .map(|b| b.target.clone())
             .collect();
-        if let Some(kept) =
-            portage_repo::kept_by_depclean(&opts.root, &config, &seeds, &holders).first()
+        // No `--dynamic-deps` flag reaches this crate, so the keeps-check
+        // uses the dispatch default (on): the live overlay, as `--depclean`.
+        let (dynamic_deps, ignore_built_slot_operator_deps) = (true, false);
+        if let Some(kept) = portage_repo::kept_by_depclean(
+            &opts.root,
+            &config,
+            &repos,
+            dynamic_deps,
+            ignore_built_slot_operator_deps,
+            &seeds,
+            &holders,
+        )
+        .first()
             && let Some(row) = blocked
                 .iter()
                 .find(|b| b.held && b.target.cpv() == kept.cpv())
@@ -150,6 +161,9 @@ pub fn analyse_with_blockers(opts: &Options) -> Result<BlockerPlan, String> {
         let orphans = portage_repo::plan_removal_orphans(PlanRemovals {
             root: &opts.root,
             config: &config,
+            repos: &repos,
+            dynamic_deps,
+            ignore_built_slot_operator_deps,
             seeds: &seeds,
             merged: &merged,
             walked: &walked,
@@ -177,8 +191,16 @@ pub fn analyse_with_blockers(opts: &Options) -> Result<BlockerPlan, String> {
                 .filter(|b| !b.held)
                 .map(|b| b.target.clone())
                 .collect();
-            if let Some(kept) =
-                portage_repo::kept_by_depclean(&opts.root, &config, &seeds, &targets_only).first()
+            if let Some(kept) = portage_repo::kept_by_depclean(
+                &opts.root,
+                &config,
+                &repos,
+                dynamic_deps,
+                ignore_built_slot_operator_deps,
+                &seeds,
+                &targets_only,
+            )
+            .first()
                 && let Some(row) = blocked
                     .iter()
                     .find(|b| !b.held && b.target.cpv() == kept.cpv())

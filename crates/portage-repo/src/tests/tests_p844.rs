@@ -109,11 +109,20 @@ fn p844_a_kept_consumer_makes_the_plan_take_the_owners_older_version() {
 /// The plan is refused and names the consumer and the one action.
 #[test]
 fn p844_a_kept_consumer_with_no_older_owner_is_refused_naming_the_action() {
-    let shapes: [&[&str]; 2] = [
-        &["dev-libs/p844blk", "dev-libs/p573virt"],
-        &["dev-libs/p844blk", "dev-libs/p844bd"],
+    // `p844bd`'s live ebuild carries no dependencies (its DESCRIPTION says
+    // the build-time need lives only in the installed record), so with the
+    // live overlay a depclean removes `p573virt` and the keeps-check agrees:
+    // no kept orphan. Naming `p573virt` in the world keeps it either way,
+    // as does the vdb snapshot.
+    let shapes: [(&[&str], Vec<&str>); 2] = [
+        (
+            &["dev-libs/p844blk", "dev-libs/p573virt"],
+            vec!["dev-libs/p573virt-1"],
+        ),
+        (&["dev-libs/p844blk", "dev-libs/p844bd"], vec![]),
     ];
-    for world in shapes {
+    for (world, want) in shapes {
+        let want: Vec<String> = want.iter().map(|s| (*s).to_string()).collect();
         let root = hermetic_root(world);
         record(&root, "dev-libs/p573virt-1", PIN, "");
         if world.contains(&"dev-libs/p844bd") {
@@ -123,11 +132,7 @@ fn p844_a_kept_consumer_with_no_older_owner_is_refused_naming_the_action() {
             let result = resolve(&root, world, solver);
             assert!(uninstalls(&result).is_empty(), "{solver:?} {world:?}");
             // The block rows refuse the plan; no extra message names the consumer.
-            assert_eq!(
-                result.blocked_orphans,
-                ["dev-libs/p573virt-1"],
-                "{solver:?} {world:?}"
-            );
+            assert_eq!(result.blocked_orphans, want, "{solver:?} {world:?}");
         }
     }
 }
