@@ -1893,6 +1893,15 @@ pub(crate) fn select_vdb(
                     1,
                 )
             })?);
+            // Operator shells outside this run find the socket through
+            // `<redb path>.ipc`; the phases do not need it (they inherit
+            // the variable), so a pointer that cannot be written is a
+            // warning, never a failed merge.
+            if let Some(running) = server.as_mut()
+                && let Err(e) = running.publish_pointer(path)
+            {
+                eprintln!("{who}: warning: cannot write the socket pointer: {e}");
+            }
         }
         // For the ebuild phases (and the native portageq).
         // Nothing else reads the environment yet: the only other thread

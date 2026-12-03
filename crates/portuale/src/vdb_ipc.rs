@@ -63,7 +63,9 @@
 //
 // `mrg` starts the server (redb, not `--pretend`) before `pretend::run` and
 // keeps the returned [`Server`] alive for the whole run. Dropping it stops
-// the accept thread and removes the socket and its directory.
+// the accept thread and removes the socket and its directory, and the
+// `<redb path>.ipc` pointer published for operator shells
+// (`Server::publish_pointer`).
 //
 // The server thread only reads, and each connection is served on its own
 // short-lived thread with timeouts, so a stuck client never blocks the
@@ -78,6 +80,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+use portage_vdb::InstalledDb;
 
 mod client_db;
 
@@ -101,7 +105,8 @@ const DIR_PREFIX: &str = "portuale-vdb-ipc-";
 pub(crate) const MAX_SOCKET_PATH: usize = 107;
 
 /// A running server. Dropping it stops the accept thread and removes the
-/// socket and, when the server created it, its directory.
+/// socket and, when the server created it, its directory, and the `<redb
+/// path>.ipc` pointer published for operator shells.
 #[derive(Debug)]
 pub(crate) struct Server {
     dir: PathBuf,
@@ -111,6 +116,9 @@ pub(crate) struct Server {
     /// Whether `dir` belongs to the server (`start_in`) or to the caller
     /// (`start_in_dir`, which only removes the socket).
     remove_dir: bool,
+    /// The `<redb path>.ipc` pointer this server published
+    /// ([`Server::publish_pointer`]); removed on drop like the socket.
+    pointer: Option<PathBuf>,
 }
 
 impl Server {
@@ -189,12 +197,48 @@ impl Server {
             stop,
             thread: Some(thread),
             remove_dir,
+            pointer: None,
         })
     }
 
     /// The socket path (the value of `PORTUALE_VDB_IPC`).
     pub(crate) fn socket(&self) -> &Path {
         &self.socket
+    }
+
+    /// Write `<redb path>.ipc` holding the socket path (mode 0600, through
+    /// a temp file and rename), for operator shells outside `mrg` that hit
+    /// the held file with no `PORTUALE_VDB_IPC`. A pointer whose socket is
+    /// gone (a killed `mrg`) is swept first; removed on drop like the socket.
+    pub(crate) fn publish_pointer(&mut self, redb_path: &Path) -> std::io::Result<()> {
+        sweep_stale_pointer(redb_path);
+        let pointer = pointer_path(redb_path);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = pointer.with_extension(format!("tmp-{}-{nanos}", std::process::id()));
+        let write = (|| -> std::io::Result<()> {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            file.write_all(format!("{}\n", self.socket.display()).as_bytes())?;
+            // The umask can only remove bits; make sure of 0600.
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+            Ok(())
+        })();
+        if write.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return write;
+        }
+        std::fs::rename(&tmp, &pointer)?;
+        cleanup::register(&pointer);
+        self.pointer = Some(pointer);
+        Ok(())
     }
 }
 
@@ -222,6 +266,10 @@ impl Drop for Server {
         let _ = std::fs::remove_file(&self.socket);
         if self.remove_dir {
             let _ = std::fs::remove_dir(&self.dir);
+        }
+        if let Some(pointer) = self.pointer.take() {
+            let _ = std::fs::remove_file(&pointer);
+            cleanup::unregister(&pointer);
         }
         cleanup::unregister(&self.dir);
     }
@@ -281,6 +329,158 @@ fn sweep_stale(parent: &Path) {
         if meta.is_dir() && meta.uid() == uid {
             let _ = std::fs::remove_dir_all(entry.path());
         }
+    }
+}
+
+/// The `<redb path>.ipc` pointer an operator shell (no `PORTUALE_VDB_IPC`)
+/// reads when the file is held: the socket path, one line.
+pub(crate) fn pointer_path(redb_path: &Path) -> PathBuf {
+    let mut s = redb_path.as_os_str().to_owned();
+    s.push(".ipc");
+    PathBuf::from(s)
+}
+
+/// Remove `<redb path>.ipc` when the socket it names is gone (a killed
+/// `mrg` never drops its server). A pointer naming a live socket is left
+/// alone: only the process holding the file publishes, so that cannot be
+/// this server's own stale file.
+pub(crate) fn sweep_stale_pointer(redb_path: &Path) {
+    let pointer = pointer_path(redb_path);
+    let text = match std::fs::read_to_string(&pointer) {
+        Ok(text) => text,
+        Err(_) => return,
+    };
+    let socket = PathBuf::from(text.trim());
+    let live = !socket.as_os_str().is_empty() && UnixStream::connect(&socket).is_ok();
+    if !live {
+        let _ = std::fs::remove_file(&pointer);
+    }
+}
+
+/// What the operator-shell path of `open_redb_readonly` found.
+pub(crate) enum PointerOutcome {
+    /// No pointer file: keep the caller's `Busy` message as is.
+    Absent,
+    /// A trusted pointer names a live socket: the database over it.
+    Served(std::sync::Arc<dyn portage_vdb::InstalledDb>),
+    /// A pointer exists but is not followed: one extra line for the message.
+    Refused(String),
+}
+
+/// The two paths the operator-shell lookup trusts: the pointer file and
+/// the directory holding the socket.
+#[derive(Clone, Copy)]
+enum TrustedKind {
+    Pointer,
+    SocketDir,
+}
+
+impl TrustedKind {
+    fn noun(self) -> &'static str {
+        match self {
+            TrustedKind::Pointer => "the socket pointer",
+            TrustedKind::SocketDir => "the socket directory",
+        }
+    }
+
+    fn kind_name(self) -> &'static str {
+        match self {
+            TrustedKind::Pointer => "a regular file",
+            TrustedKind::SocketDir => "a directory",
+        }
+    }
+}
+
+/// Whether `path` may be trusted for the operator-shell lookup: the right
+/// kind (a regular file for the pointer, a directory for the socket's, so
+/// a symlink never redirects through another user's file), owned by this
+/// process's euid, with no group or world writability.
+fn trusted(path: &Path, kind: TrustedKind, pointer: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: `geteuid` takes no arguments and returns a plain uid.
+    let euid = unsafe { libc::geteuid() };
+    let same_user = "run portageq as the same user that runs mrg";
+    let noun = kind.noun();
+    let meta = std::fs::symlink_metadata(path).map_err(|e| {
+        format!(
+            "cannot reach {noun} {} of the socket pointer {}: {e}; {same_user}",
+            path.display(),
+            pointer.display()
+        )
+    })?;
+    let is_kind = match kind {
+        TrustedKind::Pointer => meta.file_type().is_file(),
+        TrustedKind::SocketDir => meta.file_type().is_dir(),
+    };
+    if !is_kind {
+        return Err(format!(
+            "{noun} {} is not {}, so it is not trusted",
+            path.display(),
+            kind.kind_name()
+        ));
+    }
+    if meta.uid() != euid {
+        return Err(format!(
+            "{noun} {} is owned by uid {}, not by you; {same_user}",
+            path.display(),
+            meta.uid()
+        ));
+    }
+    if meta.mode() & 0o022 != 0 {
+        return Err(format!(
+            "{noun} {} is group- or world-writable, so it is not trusted",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Follow `<redb path>.ipc` when the file is held and `PORTUALE_VDB_IPC` is
+/// unset (an operator shell outside `mrg`). The pointer is followed only
+/// under the trust rules ([`trusted`]); anything else keeps the `Busy`
+/// refusal and says why, never hangs (one probe round trip at most,
+/// bounded by `CLIENT_IO_TIMEOUT`).
+pub(crate) fn follow_pointer(redb_path: &Path, eroot: &Path) -> PointerOutcome {
+    // `open_redb_readonly` is only reached without the variable, but
+    // recheck: a set variable means the `Parent` path owns this root,
+    // never the pointer.
+    if std::env::var_os(IPC_VAR).is_some_and(|v| !v.is_empty()) {
+        return PointerOutcome::Absent;
+    }
+    let pointer = pointer_path(redb_path);
+    let text = match std::fs::read_to_string(&pointer) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return PointerOutcome::Absent,
+        Err(e) => {
+            return PointerOutcome::Refused(format!(
+                "cannot read the socket pointer {}: {e}; run portageq as the same user that runs mrg",
+                pointer.display()
+            ));
+        }
+    };
+    let socket = PathBuf::from(text.trim());
+    if socket.as_os_str().is_empty() {
+        return PointerOutcome::Refused(format!(
+            "the socket pointer {} names no socket, so it is not followed",
+            pointer.display()
+        ));
+    }
+    if let Err(why) = trusted(&pointer, TrustedKind::Pointer, &pointer) {
+        return PointerOutcome::Refused(why);
+    }
+    let dir = socket.parent().unwrap_or_else(|| Path::new(""));
+    if let Err(why) = trusted(dir, TrustedKind::SocketDir, &pointer) {
+        return PointerOutcome::Refused(why);
+    }
+    let db = IpcDb::new(socket.clone(), eroot);
+    match db.generation() {
+        Ok(_) => PointerOutcome::Served(std::sync::Arc::new(db)),
+        Err(e) => PointerOutcome::Refused(format!(
+            "the socket pointer {} is stale: its socket {} cannot be reached ({})",
+            pointer.display(),
+            socket.display(),
+            e.to_string().replace('\n', " ")
+        )),
     }
 }
 
@@ -949,16 +1149,16 @@ mod cleanup {
 
     static LIVE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-    pub(super) fn register(dir: &Path) {
+    pub(super) fn register(path: &Path) {
         if let Ok(mut live) = LIVE.lock() {
-            live.push(dir.to_path_buf());
+            live.push(path.to_path_buf());
         }
         install_hook();
     }
 
-    pub(super) fn unregister(dir: &Path) {
+    pub(super) fn unregister(path: &Path) {
         if let Ok(mut live) = LIVE.lock() {
-            live.retain(|d| d != dir);
+            live.retain(|d| d != path);
         }
     }
 
@@ -972,8 +1172,10 @@ mod cleanup {
             let previous = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |info| {
                 if let Ok(live) = LIVE.try_lock() {
-                    for dir in live.iter() {
-                        let _ = std::fs::remove_dir_all(dir);
+                    for path in live.iter() {
+                        // Entries are socket directories or pointer files.
+                        let _ = std::fs::remove_dir_all(path);
+                        let _ = std::fs::remove_file(path);
                     }
                 }
                 previous(info);
@@ -1370,6 +1572,44 @@ mod tests {
 
         drop(server);
         portage_vdb::register(&root, std::sync::Arc::new(portage_vdb::FilesDb::new(&root)));
+    }
+
+    /// The pointer file `mrg` publishes for operator shells: mode 0600
+    /// holding the socket path, swept while stale, kept while live, and
+    /// removed on drop with the socket.
+    #[cfg(feature = "vdb-redb")]
+    #[test]
+    fn pointer_file_is_private_and_removed_on_drop() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = portage_util::TempDir::new("vdb_ipc_pointer");
+        let root = tmp.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let redb_path = tmp.join("vdb.redb");
+        let pointer = pointer_path(&redb_path);
+        assert_eq!(pointer, tmp.join("vdb.redb.ipc"));
+        // A stale pointer (its socket never existed) is swept.
+        std::fs::write(&pointer, format!("{}\n", tmp.join("s").display())).unwrap();
+        sweep_stale_pointer(&redb_path);
+        assert!(!pointer.exists());
+        // A live server's pointer survives the sweep, is private, and goes
+        // with the server.
+        let mut server = Server::start_in_dir(&tmp, &root).unwrap();
+        server.publish_pointer(&redb_path).unwrap();
+        assert!(pointer.exists());
+        assert_eq!(
+            std::fs::metadata(&pointer).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::read_to_string(&pointer).unwrap().trim(),
+            server.socket().to_str().unwrap()
+        );
+        sweep_stale_pointer(&redb_path);
+        assert!(pointer.exists(), "a live socket's pointer is kept");
+        drop(server);
+        assert!(!pointer.exists());
+        assert!(!tmp.join("s").exists());
+        assert!(tmp.exists(), "the caller's directory stays");
     }
 
     /// The stale sweep removes a dead pid's directory and keeps a live

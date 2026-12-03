@@ -2,11 +2,14 @@
 Installed-database commands.
 
 ## module
-- Backlog #862 S2, S3. All read through `portage_vdb::for_root`, so files, sqlite and redb agree. Backlog #926 S2b: under a running `mrg` the redb file answers over the parent socket through the `IpcDb` registered for its root, so every command runs its normal code unchanged (the pre-S2b exit 4 for a held redb stays only for a missing socket and an old server).
+- Backlog #862 S2, S3. All read through `portage_vdb::for_root`, so files, sqlite and redb agree. Backlog #926 S2b: under a running `mrg` the redb file answers over the parent socket through the `IpcDb` registered for its root, so every command runs its normal code unchanged (the pre-S2b exit 4 for a held redb stays only for a missing socket and an old server). Backlog #926 S3: an operator shell outside `mrg` (no `PORTUALE_VDB_IPC`) finds the same socket through the `<redb path>.ipc` pointer under the trust rules (`open_redb_readonly`'s `Busy` arm in `portageq.rs`); with no pointer file the old exit 4 stays byte-identical.
 - Portage `portageq:206-388, 1047-1085` as the hint.
 
 ## fn open_for_query
 - Backlog #926 S2b (owner decision 2026-12-02: the wiring serves BOTH settings with the same `IpcDb`; no setting-1 pmtest pin, the probe capture `LLM/evidence/02.926/before-child.txt` stays the evidence). `setup_backend` registers `IpcDb` for `Lookup::Parent`; this function probes it with one `generation` round trip: old servers predate the `v2` tag and keep exit 4 with their message, never a hang (`CLIENT_IO_TIMEOUT` bounds the wait, and the stub test proves a refusal answers at once). `has_version`/`best_version` keep the v1 `match` request and never touch this probe.
+
+## fn open_redb_readonly
+- Backlog #926 S3 (plan `LLM/02.926-redb-ipc-installed.opus.md`; the operator-shell setting: no `PORTUALE_VDB_IPC`). Lives in `portageq.rs`, next to `setup_backend`. The `Busy` arm follows the `<redb path>.ipc` pointer through `vdb_ipc::follow_pointer`: a trusted pointer naming a live socket registers the same `IpcDb` the setting-1 path uses, so every command runs its normal code unchanged. No pointer file keeps the old exit-4 message byte-identical (pinned by `redb_is_read_when_free_and_exit_4_when_held`); a refused or stale pointer appends one line naming the pointer and why. The probe is one `generation` round trip bounded by `CLIENT_IO_TIMEOUT`: an old server cannot occur here (only the new `mrg` writes pointers), so any probe failure reads as a stale pointer, never a hang.
 
 ## fn match_cmd
 - Backlog #862 S2: `portage_repo::installed_matches` gives the version/slot matches and is USE-blind by design. Backlog #931 arm (b) adds Portage `dbapi._iter_match_use`: for an atom with `[use]` deps, each `cat/pkg-version` is filtered by `installed_entry_satisfies_use` against the entry's own recorded `USE` (not the profile's — the S0 capture changed the vdb `USE` to flip the answer, `LLM/evidence/02.931/b-usedep.txt`). `IUSE_EFFECTIVE` is loaded lazily, only when the atom has use-deps, so a plain `match` reads no config.

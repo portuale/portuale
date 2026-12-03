@@ -383,7 +383,7 @@ fn setup_backend(eroot: &Path) -> Result<Lookup, String> {
         )
         .map_err(|(m, _)| format!("portageq: {m}"))?;
         if let (BackendKind::Sqlite | BackendKind::Redb, Some(path)) = (sel.backend, &sel.path) {
-            let db = open_readonly(sel.backend, path)?;
+            let db = open_readonly(sel.backend, path, eroot)?;
             portage_vdb::register(eroot, db);
         }
         return Ok(Lookup::Local);
@@ -422,17 +422,17 @@ fn setup_backend(eroot: &Path) -> Result<Lookup, String> {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .ok_or_else(|| format!("PORTUALE_VDB_BACKEND={backend} needs PORTUALE_VDB_PATH"))?;
-    let db = open_readonly(kind, &path)?;
+    let db = open_readonly(kind, &path, eroot)?;
     portage_vdb::register(eroot, db);
     Ok(Lookup::Local)
 }
 
 type SharedDb = std::sync::Arc<dyn portage_vdb::InstalledDb>;
 
-fn open_readonly(kind: BackendKind, path: &Path) -> Result<SharedDb, String> {
+fn open_readonly(kind: BackendKind, path: &Path, eroot: &Path) -> Result<SharedDb, String> {
     match kind {
         BackendKind::Sqlite => open_sqlite_readonly(path),
-        BackendKind::Redb => open_redb_readonly(path),
+        BackendKind::Redb => open_redb_readonly(path, eroot),
         BackendKind::Files => Err("the files backend has no database file".into()),
     }
 }
@@ -455,26 +455,34 @@ fn open_sqlite_readonly(_path: &Path) -> Result<SharedDb, String> {
 
 /// redb allows one process per file. A read-only open succeeds only when
 /// nobody holds the file read-write (a helper run by hand, outside `mrg`).
-/// Under a running `mrg` the file is held and the helper asks the parent
-/// over `PORTUALE_VDB_IPC` instead; reached only when that variable is
-/// missing, so a `Busy` says so.
+/// Under a running `mrg` the file is held: a helper under `mrg` asks the
+/// parent over `PORTUALE_VDB_IPC`, while an operator shell outside it (the
+/// variable unset) follows the `<redb path>.ipc` pointer under the trust
+/// rules, registering the same `IpcDb` when it is trusted and live.
 #[cfg(feature = "vdb-redb")]
-fn open_redb_readonly(path: &Path) -> Result<SharedDb, String> {
+fn open_redb_readonly(path: &Path, eroot: &Path) -> Result<SharedDb, String> {
     match portage_vdb::RedbDb::open_readonly(path) {
         Ok(db) => Ok(std::sync::Arc::new(db) as SharedDb),
-        Err(e @ portage_vdb::Error::Busy { .. }) => Err(format!(
-            "cannot open the redb VDB {}: it is held open by another process (the mrg that \
+        Err(e @ portage_vdb::Error::Busy { .. }) => {
+            let busy = format!(
+                "cannot open the redb VDB {}: it is held open by another process (the mrg that \
              started this helper): {e}; a helper under mrg asks it over the socket named in \
              {}, which is not set here",
-            path.display(),
-            crate::vdb_ipc::IPC_VAR
-        )),
+                path.display(),
+                crate::vdb_ipc::IPC_VAR
+            );
+            match crate::vdb_ipc::follow_pointer(path, eroot) {
+                crate::vdb_ipc::PointerOutcome::Served(db) => Ok(db),
+                crate::vdb_ipc::PointerOutcome::Absent => Err(busy),
+                crate::vdb_ipc::PointerOutcome::Refused(why) => Err(format!("{busy}\n{why}")),
+            }
+        }
         Err(e) => Err(format!("cannot open the redb VDB {}: {e}", path.display())),
     }
 }
 
 #[cfg(not(feature = "vdb-redb"))]
-fn open_redb_readonly(_path: &Path) -> Result<SharedDb, String> {
+fn open_redb_readonly(_path: &Path, _eroot: &Path) -> Result<SharedDb, String> {
     Err(
         "the redb VDB backend is not available: this portuale was built without the vdb-redb \
          feature"

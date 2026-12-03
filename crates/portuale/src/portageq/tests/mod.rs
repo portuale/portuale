@@ -1318,6 +1318,249 @@ fn installed_commands_exit_4_on_an_old_server() {
     stub.join().unwrap();
 }
 
+/// A `mini_tree` root with the USE-dep entry, copied into redb and held
+/// read-write by this process (as under `mrg`): a direct open reports
+/// `Busy`. Returns the root string and the redb path. The caller registers
+/// the registry entry (done here) and restores it when done, like the S2b
+/// test, so parallel tests keep their own roots.
+#[cfg(feature = "vdb-redb")]
+fn held_redb(dir: &Path) -> (String, PathBuf) {
+    installed_use_entry(dir, "dev-libs/p862usedep-1.0", "wantblock other", "");
+    std::fs::write(
+        dir.join("var/db/pkg/dev-libs/p862own-1.0/LICENSE"),
+        "GPL-2\n",
+    )
+    .unwrap();
+    let root = dir.to_str().unwrap().to_string();
+    let db_path = dir.join("vdb.redb");
+    let redb = std::sync::Arc::new(portage_vdb::RedbDb::open(&db_path).unwrap());
+    portage_vdb::copy_all(&portage_vdb::FilesDb::new(dir), redb.as_ref(), false).unwrap();
+    portage_vdb::register(Path::new(&root), redb);
+    assert!(matches!(
+        portage_vdb::RedbDb::open_readonly(&db_path),
+        Err(portage_vdb::Error::Busy { .. })
+    ));
+    (root, db_path)
+}
+
+/// Restore the files registry for `root` after a held-redb test.
+#[cfg(feature = "vdb-redb")]
+fn unhold_redb(root: &str) {
+    portage_vdb::register(
+        Path::new(root),
+        std::sync::Arc::new(portage_vdb::FilesDb::new(Path::new(root))),
+    );
+}
+
+/// The backend environment naming a redb file, with no `PORTUALE_VDB_IPC`:
+/// the operator-shell shape (the file is held, the pipe unknown).
+#[cfg(feature = "vdb-redb")]
+fn redb_env<'a>(db: &'a str, root: &'a str) -> Vec<(&'a str, &'a str)> {
+    vec![
+        ("PORTUALE_VDB_BACKEND", "redb"),
+        ("PORTUALE_VDB_PATH", db),
+        ("PORTUALE_VDB_ROOT", root),
+    ]
+}
+
+/// Write `<redb path>.ipc` by hand: the socket path, mode 0600, what `mrg`
+/// writes on server start. The writer half is pinned in `vdb_ipc.rs`; these
+/// tests pin the reader's trust rules.
+#[cfg(feature = "vdb-redb")]
+fn write_pointer(redb: &Path, socket: &Path) -> PathBuf {
+    let mut s = redb.as_os_str().to_owned();
+    s.push(".ipc");
+    let pointer = PathBuf::from(s);
+    std::fs::write(&pointer, format!("{}\n", socket.display())).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&pointer, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    pointer
+}
+
+/// Change the owner of `path` (the root-gated tests only).
+#[cfg(all(feature = "vdb-redb", unix))]
+fn chown_to(path: &Path, uid: u32) {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `c` is a valid NUL-terminated path; `chown` only reads it.
+    let r = unsafe { libc::chown(c.as_ptr(), uid, uid) };
+    assert_eq!(r, 0, "chown {} to {uid}", path.display());
+}
+
+/// Owner decision 2026-12-02 (plan `LLM/02.926-redb-ipc-installed.opus.md`,
+/// S3): an operator shell outside `mrg` (no `PORTUALE_VDB_IPC`) finds the
+/// socket through the `<redb path>.ipc` pointer and answers like the S2b
+/// held-redb run: every command's rc and stdout equal the files backend.
+#[cfg(feature = "vdb-redb")]
+#[test]
+fn operator_shell_follows_the_pointer() {
+    let dir = mini_tree();
+    let (root, db_path) = held_redb(&dir);
+    let sock_dir = portage_util::TempDir::new("portageq_ipc_op");
+    let mut server = crate::vdb_ipc::Server::start_in_dir(&sock_dir, Path::new(&root)).unwrap();
+    // The pointer `mrg` publishes on server start: `<redb path>.ipc`.
+    server.publish_pointer(&db_path).unwrap();
+    let db_str = db_path.to_str().unwrap().to_string();
+    let env = redb_env(&db_str, &root);
+    let tool = format!("{root}/usr/lib/libp862.so");
+    let tails: Vec<Vec<&str>> = vec![
+        vec!["match", "dev-libs/p862usedep[wantblock]"],
+        vec!["match", "dev-libs/p862usedep[-wantblock]"],
+        vec!["match", "*/*"],
+        vec!["mass_best_version", "dev-libs/p862own", "dev-libs/p862none"],
+        vec![
+            "metadata",
+            "installed",
+            "dev-libs/p862own-1.0",
+            "SLOT",
+            "USE",
+        ],
+        vec!["contents", "dev-libs/p862own-1.0"],
+        vec!["owners", tool.as_str(), "libp862.so"],
+        vec!["list_preserved_libs"],
+        vec!["best_visible", "installed", "dev-libs/p862own"],
+        vec!["best_visible", "installed", "dev-libs/p862inst"],
+        vec![
+            "mass_best_visible",
+            "installed",
+            "dev-libs/p862own",
+            "dev-libs/p862inst",
+        ],
+        vec!["expand_virtual", "virtual/p862virt"],
+    ];
+    for tail in &tails {
+        let got = mini_at(&dir, tail, &env);
+        let want = mini_at(&dir, tail, &[]);
+        assert_eq!(
+            (got.0, got.1.as_str()),
+            (want.0, want.1.as_str()),
+            "operator shell vs files for {tail:?}: {got:?} vs {want:?}"
+        );
+    }
+    // The fixture exercises the filters, not just empty answers.
+    let answered = mini_at(&dir, &["match", "dev-libs/p862usedep[-wantblock]"], &env);
+    assert_eq!(
+        answered.1.as_str(),
+        "dev-libs/p862usedep-1.0\n",
+        "{answered:?}"
+    );
+    drop(server);
+    unhold_redb(&root);
+}
+
+/// A pointer owned by another user is not followed: the `Busy` exit 4 stays
+/// and says to run as the same user. Giving a file away needs root, so this
+/// is skipped otherwise. Both the pointer file and the socket directory are
+/// covered: a non-root operator reaches neither of a root `mrg`'s.
+#[cfg(all(feature = "vdb-redb", unix))]
+#[test]
+fn pointer_owned_by_another_user_is_ignored() {
+    // SAFETY: `geteuid` takes no arguments and returns a plain uid.
+    if unsafe { libc::geteuid() } != 0 {
+        eprintln!("skipped: pointer_owned_by_another_user_is_ignored needs root (chown)");
+        return;
+    }
+    let dir = mini_tree();
+    let (root, db_path) = held_redb(&dir);
+    let sock_dir = portage_util::TempDir::new("portageq_ipc_owner");
+    let server = crate::vdb_ipc::Server::start_in_dir(&sock_dir, Path::new(&root)).unwrap();
+    let pointer = write_pointer(&db_path, server.socket());
+    let sock_parent = server.socket().parent().unwrap().to_path_buf();
+    let db_str = db_path.to_str().unwrap().to_string();
+    let env = redb_env(&db_str, &root);
+    let args = ["contents", "dev-libs/p862own-1.0"];
+    // (a) The pointer file belongs to another user.
+    chown_to(&pointer, 65534);
+    let (rc, _, err) = mini_at(&dir, &args, &env);
+    assert_eq!(rc, 4, "{err}");
+    assert!(
+        err.contains(pointer.to_str().unwrap()) && err.contains("same user"),
+        "{err}"
+    );
+    // (b) The socket directory belongs to another user.
+    chown_to(&pointer, 0);
+    chown_to(&sock_parent, 65534);
+    let (rc, _, err) = mini_at(&dir, &args, &env);
+    assert_eq!(rc, 4, "{err}");
+    assert!(
+        err.contains(sock_parent.to_str().unwrap()) && err.contains("same user"),
+        "{err}"
+    );
+    chown_to(&sock_parent, 0);
+    drop(server);
+    unhold_redb(&root);
+}
+
+/// A group- or world-writable pointer file or socket directory is not
+/// trusted: the `Busy` exit 4 stays and says so. The owner can chmod, so no
+/// root is needed.
+#[cfg(feature = "vdb-redb")]
+#[test]
+fn pointer_with_group_write_is_ignored() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = mini_tree();
+    let (root, db_path) = held_redb(&dir);
+    let sock_dir = portage_util::TempDir::new("portageq_ipc_mode");
+    let server = crate::vdb_ipc::Server::start_in_dir(&sock_dir, Path::new(&root)).unwrap();
+    let pointer = write_pointer(&db_path, server.socket());
+    let sock_parent = server.socket().parent().unwrap().to_path_buf();
+    let db_str = db_path.to_str().unwrap().to_string();
+    let env = redb_env(&db_str, &root);
+    let args = ["contents", "dev-libs/p862own-1.0"];
+    // (a) The pointer file is group-writable.
+    std::fs::set_permissions(&pointer, std::fs::Permissions::from_mode(0o660)).unwrap();
+    let (rc, _, err) = mini_at(&dir, &args, &env);
+    assert_eq!(rc, 4, "{err}");
+    assert!(
+        err.contains(pointer.to_str().unwrap()) && err.contains("not trusted"),
+        "{err}"
+    );
+    // (b) The socket directory is group-writable.
+    std::fs::set_permissions(&pointer, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::set_permissions(&sock_parent, std::fs::Permissions::from_mode(0o770)).unwrap();
+    let (rc, _, err) = mini_at(&dir, &args, &env);
+    assert_eq!(rc, 4, "{err}");
+    assert!(
+        err.contains(sock_parent.to_str().unwrap()) && err.contains("not trusted"),
+        "{err}"
+    );
+    std::fs::set_permissions(&sock_parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    drop(server);
+    unhold_redb(&root);
+}
+
+/// A pointer whose socket is gone (a killed `mrg`) is stale: the `Busy`
+/// exit 4 stays, with one line naming the stale pointer file.
+#[cfg(feature = "vdb-redb")]
+#[test]
+fn stale_pointer_says_so() {
+    let dir = mini_tree();
+    let (root, db_path) = held_redb(&dir);
+    // A socket path that was served and went away: start a server, drop
+    // it (the socket file goes, like after a kill), keep the pointer.
+    let socket = {
+        let sock_dir = portage_util::TempDir::new("portageq_ipc_stale");
+        let server = crate::vdb_ipc::Server::start_in_dir(&sock_dir, Path::new(&root)).unwrap();
+        let socket = server.socket().to_path_buf();
+        drop(server);
+        assert!(!socket.exists());
+        socket
+    };
+    let pointer = write_pointer(&db_path, &socket);
+    let db_str = db_path.to_str().unwrap().to_string();
+    let env = redb_env(&db_str, &root);
+    let (rc, _, err) = mini_at(&dir, &["contents", "dev-libs/p862own-1.0"], &env);
+    assert_eq!(rc, 4, "{err}");
+    assert!(
+        err.contains(pointer.to_str().unwrap()) && err.contains("stale"),
+        "{err}"
+    );
+    unhold_redb(&root);
+}
+
 // ---- S7: jobs ----
 
 fn snapshot_json(pid: u32, cpv: &str) -> String {
