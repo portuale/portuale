@@ -1,0 +1,34 @@
+# T11 batch gate — batch-959-964-872 at 9116fb1b
+
+Command: sh LLM/tools/scope/scoperun.sh b959-gate /var/tmp/b959-gate.log sh LLM/tools/gate.sh
+Gate logs: /var/tmp/gate.N6QLyz
+
+fmt rc=0
+clippy rc=0 warnings=0
+build rc=0
+cargo test rc=0: 4534 passed, 0 failed in 83 suites
+pmtest contract rc=0: 5206 passed, 2 skipped, 2 xfailed, 1 xpassed, 0 failed
+skills rc=0
+cut-registry rc=0
+pair-check rc=0 (base df212604, merge-path evidence present)
+doc-status rc=1: the same 39 pre-existing violations as the T0 baseline
+(old backlog entries without Oracle:/Premise:), no new one.
+
+Failing tests: none.
+
+## T11 Step 2 — final merge-path gate
+
+Run on the committed tree after T10; results are appended below.
+
+## T11 Step 3 — L0 bed
+
+Skipped: #959 ended CLOSED (no code) and nothing else in the batch changes the
+resolver, merge order, ebuild phases or merge behaviour. T5 is the only
+merge-path task and was gated when it landed; T10 is sestante-only.
+
+Final L1 runs (T11 Step 2, tree 9116fb1b, pkgcache reused):
+- l1-20261203T143825Z (first merge, default VDB): rc 0, merged 2/2, 0 hard / 0 unexplained
+- l1-20261203T144106Z (re-merge, default VDB): rc 0, merged 2/2, 0 hard / 0 unexplained
+- l1-20261203T144557Z (re-merge, redb VDB): rc 0, merged 2/2, 0 hard / 0 unexplained
+All: 0 health failures introduced. Evidence: final-glibc.log, final-bash.log,
+merge-gate-batch-959-964-872.md.

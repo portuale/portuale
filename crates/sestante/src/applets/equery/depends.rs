@@ -1,5 +1,5 @@
-//! `equery depends`: which installed packages depend on a name, read from the
-//! dependency fields of the installed-package database.
+//! `equery depends`: which packages depend on a name, read from the installed
+//! package dependency fields and, with `-a`, the repository tree.
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -93,7 +93,8 @@ fn fail(err: &mut dyn Write, msg: &str) -> u8 {
     crate::EXIT_ERROR
 }
 
-/// Every installed package with its atoms, sorted by category, name, version.
+/// Every installed package (and, with `-a`, every tree version first) with its
+/// atoms, sorted by category, name, version.
 /// With `-a`, every tree version joins in first and the installed-only
 /// packages follow, the way gentoolkit's `get_cpvs` merges them.
 // Portage: gentoolkit/equery/depends.py, `get_cpvs` via helpers.py.

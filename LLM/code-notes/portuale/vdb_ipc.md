@@ -64,7 +64,7 @@ The parent pipe (`PORTUALE_VDB_IPC`): installed-package lookups mid-merge.
   `"{INVALID}{what}"` so backend client mistakes (foreign `aux_get` key,
   bad entry names from redb/sqlite) carry the one marker the client
   matches; every other backend error keeps its own `Display` unchanged.
-  Replaces all eleven `.map_err(|e| e.to_string())` sites in `answer_v2`.
+  Replaces all twelve `.map_err(|e| e.to_string())` sites in `answer_v2`.
 
 ## S3: the operator shell follows the pointer
 - Plan `LLM/02.926-redb-ipc-installed.opus.md`, slice S3 (the operator-shell setting: no `PORTUALE_VDB_IPC`). `mrg` publishes `<redb path>.ipc` after `Server::start` (`Server::publish_pointer`: temp file plus rename in the same directory, mode 0600) and drops it with the server; a pointer whose socket is gone is swept at the next publish (`sweep_stale_pointer`) and reads as stale to a shell that finds it first. The panic hook removes pointer files too (release aborts, so `Drop` never runs).

@@ -1443,8 +1443,8 @@ fn operator_shell_follows_the_pointer() {
     // `has_version` / `best_version` take `run_query`'s `Lookup::Local`
     // arm over the same registered `IpcDb` (`best_installed_match` reads
     // it through `category_entries` / `aux_get`): they must answer like
-    // the files backend too. Their own loop keeps a mutation honest
-    // about which rows it hits.
+    // the files backend too. Their own rows pin the distinct rc/line
+    // contract over the pointer path.
     let pointer_lookups: Vec<Vec<&str>> = vec![
         vec!["has_version", "dev-libs/p862own"],
         vec!["has_version", "dev-libs/p862none"],

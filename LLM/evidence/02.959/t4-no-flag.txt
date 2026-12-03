@@ -1,0 +1,47 @@
+# T4 S1 — no command that reaches portage-world takes the two flags
+
+$ grep -rn 'portage_world::' crates/portuale/src
+crates/portuale/src/check_world.rs:12:use portage_world::{Options, World};
+crates/portuale/src/check_world.rs:25:    let world = match portage_world::analyse(&opts) {
+crates/portuale/src/plan_world.rs:20:use portage_world::{Change, Order, PlanRow, SlotSet, World};
+crates/portuale/src/plan_world.rs:47:    let blocked = match portage_world::analyse_with_blockers(&opts) {
+crates/portuale/src/plan_world.rs:97:    let plan = match portage_world::avoid_late_needs(&world, plan, &root, &config_root) {
+crates/portuale/src/plan_world.rs:148:fn bootstrap_line(world: &World, plan: &portage_world::BuildPlan<'_>) -> Option<String> {
+crates/portuale/src/plan_world.rs:167:fn late_need_line(need: &portage_world::LateNeed) -> String {
+crates/portuale/src/plan_world.rs:384:fn refusal_reason(refusal: &portage_world::RefusedBinding) -> String {
+crates/portuale/src/plan_world.rs:412:fn held_line(held: &portage_world::HeldByRebuild) -> String {
+crates/portuale/src/plan_world.rs:433:fn unmerge_line(held: &portage_world::HeldByRebuild) -> Option<String> {
+crates/portuale/src/plan_world.rs:571:        let held = portage_world::HeldByRebuild {
+crates/portuale/src/plan_world.rs:583:        let both = portage_world::HeldByRebuild {
+crates/portuale/src/plan_world.rs:1304:        let mut opts = portage_world::Options::new(root.clone(), root.clone());
+crates/portuale/src/plan_world.rs:1308:        let world = portage_world::analyse(&opts).expect("the fixture tree analyses");
+crates/portuale/src/plan_world.rs:1314:        let fast = world.build_plan(&portage_world::Order::Depend).rows;
+crates/portuale/src/plan_world.rs:1422:        let mut opts = portage_world::Options::new(root.clone(), root.clone());
+crates/portuale/src/plan_world.rs:1426:        let world = portage_world::analyse(&opts).expect("the fixture tree analyses");
+
+$ grep -n 'check_world\|plan_world' crates/portuale/src/mrg.rs
+58:    "check_world",
+59:    "plan_world",
+119:    // by `check_world`, never forwarded to the emerge codepath.
+121:        id: "check_world",
+143:    // (see `plan_world`); `--sort` orders its rows.
+145:        id: "plan_world",
+1446:        Ok(matches) if matches.get_flag("check_world") => crate::check_world::run(&matches),
+1448:            if matches.contains_id("plan_world")
+1449:                && matches.get_one::<String>("plan_world").is_some() =>
+1451:            crate::plan_world::run(&matches)
+
+$ grep -rn 'dynamic.deps\|ignore.built.slot' crates/portuale/src/check_world.rs crates/portuale/src/plan_world.rs crates/portuale/src/mrg.rs
+
+$ grep -rln 'dynamic-deps' crates/portuale/src
+crates/portuale/src/pretend/help.txt
+crates/portuale/src/pretend/removal/depclean.rs
+crates/portuale/src/pretend/removal/prune_clean.rs
+crates/portuale/src/pretend/standalone_actions.rs
+crates/portuale/src/pretend/resolve_plan.rs
+crates/portuale/src/pretend/args.rs
+crates/portuale/src/pretend/usage_text.rs
+
+No command that reaches portage-world takes either option, so there is
+no value to thread. Adding the two flags to mrg --check-world/--plan-world
+would be new scope and needs its own entry, if the owner wants it.
