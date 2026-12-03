@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use portage_binpkg::bytes_hex_digest;
 
 use super::manifest::{self, Entry, Kind};
+use super::refresh::{self, Network};
 use super::sig;
 use crate::applets::args;
 use crate::common::{Common, Output};
@@ -43,6 +44,7 @@ struct Opts {
     keyfile: Option<PathBuf>,
     json: bool,
     quiet: bool,
+    net: Network,
 }
 
 /// One failure; `path` is relative to the top-level Manifest, empty for a
@@ -65,6 +67,11 @@ pub fn run(common: &Common, rest: &[String], out: &mut dyn Write, err: &mut dyn 
     if let Some(bad) = p.unknown(KNOWN) {
         return super::fail(err, &format!("{bad} is not an option of verify"));
     }
+    let keyfile = p.value(&["K"]).map(PathBuf::from);
+    let net = match refresh::network(&p, keyfile.is_some()) {
+        Ok(n) => n,
+        Err(e) => return super::fail(err, &e),
+    };
     let o = Opts {
         keep_going: p.has(&["k"]),
         skip_signature: p.has(&["P"]),
@@ -77,9 +84,10 @@ pub fn run(common: &Common, rest: &[String], out: &mut dyn Write, err: &mut dyn 
         } else {
             None
         },
-        keyfile: p.value(&["K"]).map(PathBuf::from),
+        keyfile,
         json: common.output == Output::Json,
         quiet: p.has(&["q"]),
+        net,
     };
     let paths = if p.pos.is_empty() {
         vec![".".to_string()]
@@ -181,8 +189,18 @@ fn verify_one(path: &str, o: &Opts, out: &mut dyn Write) -> Result<u8, String> {
     if o.need_signed && !parsed.signed {
         t.add("", "the top-level Manifest is not signed");
     }
+    let env = if o.keyfile.is_some() || (parsed.signed && !o.skip_signature) {
+        Some(sig::Env::new(o.keyfile.as_deref())?)
+    } else {
+        None
+    };
+    if o.net.refresh
+        && let Some(env) = &env
+    {
+        env.refresh(&o.net)?;
+    }
     if parsed.signed && !o.skip_signature {
-        let env = sig::Env::new(o.keyfile.as_deref())?;
+        let env = env.as_ref().ok_or("no signing environment")?;
         let v = env.check(sig::CheckArgs {
             args: &["-"],
             stdin: &raw,

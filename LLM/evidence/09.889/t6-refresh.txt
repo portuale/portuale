@@ -1,0 +1,65 @@
+# T6 step 0 — gemato 20.15 key refresh, read from the installed source
+
+Source: `/usr/lib/python3.14/site-packages/gemato/` (version 20.15 on this
+host, 2026-12-03). The source wins over the entry text.
+
+## When refresh runs
+
+- `VerifyingOpenPGPMixin.parse_args` (`cli.py:170-181`): refresh happens only
+  when `-K/--openpgp-key` was given, and only when `-R/--no-refresh-keys` did
+  not set `refresh_keys=False`. It runs before the command body, so it also
+  runs when no Manifest turns out to be signed.
+- `-W/--no-wkd` sets `allow_wkd=False` (`cli.py:161-165`).
+- `--keyserver`, `--proxy` and `--timeout` are `BaseOpenPGPMixin` options
+  (`cli.py:111-122`); the timeout defaults to 180 seconds and is documented as
+  "for WKD requests".
+- `create` and `update` are `BaseOpenPGPMixin`, not `VerifyingOpenPGPMixin`
+  (`cli.py:326`, `cli.py:394`, `cli.py:478`): they accept `-K`, `--proxy` and
+  `--timeout` and never refresh. They do not accept `-R`, `-W` or
+  `--keyserver`; argparse rejects them as unknown options.
+
+## Order (`openpgp.py:806-813`)
+
+```
+refresh_keys(allow_wkd=..., keyserver=...):
+    if allow_wkd and refresh_keys_wkd():
+        return
+    refresh_keys_keyserver(keyserver)
+```
+
+WKD is tried first; the keyserver is used only when WKD did not find every
+key. A WKD failure of any kind falls back (missing `requests`, no keys, a key
+with no email, a failed HTTP request, an import that misses a key).
+
+## WKD (`openpgp.py:688-777`)
+
+- List the keys and their user ids (`list_keys`); every key must have at least
+  one email address or WKD gives up (`:704-716`).
+- Collect the set of addresses. For each one build
+  `https://<domain>/.well-known/openpgpkey/hu/<z-base-32>?l=<local>`
+  (`get_wkd_url`, `:119-126`):
+  - hash `sha1(local.lower())`, base32-encode it with the standard alphabet,
+    then translate `A-Z2-7` to `ybndrfg8ejkmcpqxot1uwisza345h769`;
+  - the local part is `urllib.parse.quote`d, the domain is lowercased.
+- `GET` each URL through `requests` with the proxy and timeout, concatenate the
+  bodies; any connection or HTTP error returns false (`:726-737`).
+- Import the concatenated bytes with `gpg --batch --import --status-fd 1`
+  (`:739-742`); the `IMPORT_OK` fingerprints are the keys received.
+- A received key that was not in the expected set is **deleted** with
+  `gpg --batch --delete-keys` (`:757-768`); it is not an error by itself.
+- If any expected key is missing from `IMPORT_OK`, return false and fall back
+  (`:770-775`). Only when every expected key was imported does refresh return
+  success and skip the keyserver.
+
+## Keyserver (`openpgp.py:779-804`)
+
+`gpg --batch --refresh-keys --status-fd 1 [--keyserver S]` under the isolated
+`GNUPGHOME` (`:784-787`); the proxy is passed to gpg as `http_proxy` in its
+environment (`_spawn_gpg`, `:820-826`). The `IMPORT_OK` fingerprints must equal
+the expected key set exactly:
+
+- extra keys: `Keyserver update injected additional keys: ...` (`:797-800`);
+- missing keys: `Keyserver is missing keys: ...` (`:801-804`).
+
+Either one raises `OpenPGPKeyRefreshError`, which `main` turns into exit 1
+(`cli.py:738-740`); the command does not continue with a stale keyring.

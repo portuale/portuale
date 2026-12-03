@@ -3,7 +3,7 @@
 
 ## fn run
 - Exit 0 ok, 1 a check failed (also "top-level Manifest not found"), 2 usage, I/O, no `gpg` for a signed Manifest, or a writing command. `gpg-wrap` exits 2 "is not implemented"; `create` and `update` are in `create.rs` and `write.rs`.
-- Deliberate differences: `-k` is "keep going" and `-K FILE` the key file, as in `docs/gemato.md` (the task text said `-k KEYRING`); without `-k` all checks still run but only the first failure is printed; `-j` (on the read commands), `-R`, `-W`, `--keyserver`, `--proxy`, `--timeout`, `--debug` are accepted and ignored (no refresh, no WKD: the `-K` keyring is imported as is and given ultimate trust); a signed top Manifest with no `gpg` is exit 2, never a silent pass (`-P` skips the check).
+- Deliberate differences: `-k` is "keep going" and `-K FILE` the key file, as in `docs/gemato.md` (the task text said `-k KEYRING`); without `-k` all checks still run but only the first failure is printed; `-j` (on the read commands), `--debug` are accepted and ignored. `-R`, `-W`, `--keyserver`, `--proxy`, `--timeout` now drive the key refresh (see `fn Env::refresh`). `create`/`update` accept `--proxy` and `--timeout` and ignore them, as gemato does, and refuse `-R`, `-W` and `--keyserver` because gemato's `BaseOpenPGPMixin` does not offer them there (D11). A signed top Manifest with no `gpg` is exit 2, never a silent pass (`-P` skips the check).
 
 ## fn hash
 - Prints a Manifest line per input: `DATA path size HASH value ...` for a real path and `STDIN - size HASH value ...` for `-` (gemato 20.15 `cli.py:554-564`, which builds the entry with path `-` and `ManifestFileEntry.to_list('STDIN')`). Hash names sorted, path escaped as a Manifest writes it. With no `FILE`, the input list defaults to `-`, so standard input is hashed (gemato `cli.py:534-537`).
@@ -36,8 +36,16 @@
 
 ## fn Env::check (sig.rs)
 - `CheckArgs` carries the `--verify` arguments, the bytes for standard input and `require_all_good`. The command is still `--batch --auto-check-trustdb --status-fd 1 --verify` and the status lines are read the same way; with `require_all_good` every signature must be `GOODSIG` with `TRUST_FULLY` or `TRUST_ULTIMATE`, without it one such signature is enough unless any is `BADSIG` (gemato 20.15 `openpgp.py:400-404`, `:422-425`). `verify` always requires all; only `openpgp-verify` and `-detached` offer the option.
-- Write sites (AGENTS.md step 8): read-only for the user's keyring. The only writes are the temporary `GNUPGHOME` that `-K` builds, the same one as before: 0700, imported keys plus ownertrust, `gpgconf --kill gpg-agent` and `remove_dir_all` on drop. No network, no shell (a `Command` with argv, not a command string), and the detached bytes use the stdin pipe that `run` already feeds. Standard input is read whole into memory, as `hash` does.
-- Not done: key refresh, WKD.
+- Write sites (AGENTS.md step 8): read-only for the user's keyring. The only writes are the temporary `GNUPGHOME` that `-K` builds, the same one as before: 0700, imported keys plus ownertrust, `gpgconf --kill gpg-agent` and `remove_dir_all` on drop. The refresh writes only inside that `GNUPGHOME`. No shell (a `Command` with argv, not a command string), and the detached bytes use the stdin pipe that `run` already feeds. Standard input is read whole into memory, as `hash` does.
+
+## fn Env::refresh (sig.rs)
+- Runs only for a command that has `-K` and no `-R` (gemato `cli.py:170-181`), and also when the tree is unsigned: it is part of option parsing in gemato, not of the signature check.
+- Order (gemato `openpgp.py:806-813`): WKD first; the keyserver only when WKD did not find every key. WKD lists the keyring, needs an email on every key, fetches each `get_wkd_url` address with `curl --fail --silent --max-time T [--proxy P]` and imports the concatenated bodies; a received key that was not expected is deleted with `--delete-keys`; if any expected key is missing, it falls back (`openpgp.py:688-777`). The keyserver is `gpg --batch --refresh-keys --status-fd 1 [--keyserver S]` with `http_proxy` in the environment (`openpgp.py:779-826`); `IMPORT_OK` fingerprints must equal the expected set exactly, so extra or missing keys fail the command.
+- The network client is the host `curl` as a child process (D2, no new crate). `--timeout` reaches only curl; the default is gemato's 180 s. A refresh failure is a command failure, not a warning.
+
+## fn network / wkd_url (refresh.rs)
+- `Network` carries `refresh`, `wkd`, `keyserver`, `proxy` and `timeout`; `network(p, keyfile_given)` fills it from the parsed options, with `refresh` false without `-K` or with `-R`.
+- `wkd_url(email)` is `None` without an `@`; otherwise `https://<domain>/.well-known/openpgpkey/hu/<hash>?l=<local>` where the hash is base32(SHA-1(local lowercased)) translated to z-base-32, the domain is lowercased and the original local part is percent-quoted (gemato `openpgp.py:114-126`). `parse_keys` reads the primary fingerprints and user-id emails of a `--with-colons` listing; `import_oks` reads the `[GNUPG:] IMPORT_OK` lines.
 
 ## fn decompress (verify.rs)
 - `.gz` Manifests are decoded in process by `crate::gzip::decode` (flate2); `.bz2`, `.xz` and `.lzma` still go through the system tool.
