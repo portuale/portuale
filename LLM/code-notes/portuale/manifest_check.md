@@ -73,3 +73,26 @@ GLEP 74 tree verification before a phase (#947 S1, standalone path).
   step), same-size-DIST keep, feature-off byte-identity, once-per-command-list,
   `--skip-manifest` skip, and the scheduler entry (`check_source_build`
   with and without the token).
+
+## fn check_source_build / --buildpkgonly digest refresh
+- `--buildpkgonly` reads the entry's resolved `FEATURES` once per entry:
+  `build_env` already layers the run-wide value under the per-entry
+  `package.env` fold, so its last `FEATURES` pair is the resolved list
+  (the S0 probe `LLM/evidence/02.959/t5-run-wide.txt` shows `run_wide`
+  always exports it, so no empty fallback fires). The digest check reuses
+  that single binding.
+- `PackageOptions::set_resolved_features` (`ebuild_package.rs`) keeps no
+  `FEATURES` string: it only re-derives the binpkg-affecting tokens
+  (`buildpkg_live`, `binpkg_signing`). Only `MergeOptions` stores the
+  list (`ebuild_merge/options.rs`). So there is no
+  `per_entry_options.features` to hand the digest check on this path;
+  the single `build_env` lookup serves both uses.
+- A failed refresh is a warning, not an abort: `check_source_build` and
+  the `ebuild` applet print `warning: Manifest refresh failed: {e}` and
+  the tree check still decides pass or fail (when both fail, the warning
+  leads the returned error). A checkout the refresh cannot write may
+  still verify against its existing Manifest, so failing the build there
+  would block sound builds; dropping the error instead hid real
+  staleness. Pinned by
+  `features_digest_reports_an_unwritable_manifest_refresh` (Manifest path
+  occupied by a directory, which even root cannot write through).

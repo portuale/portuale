@@ -1,0 +1,88 @@
+# Merge-path safety gate — glibc
+
+Batch batch-959-964-872, T5 (#961). Portage 3.0.83.
+Tree under test: ce016457 + the T5 working-tree changes; the L1
+script builds the worktree binary itself (ensure_pm_built).
+
+## l1-20261203T112741Z
+report: /home/vivo/repo/PORTUALE/.worktrees/batch-959-964-872/pmtest/differential-test-bed/logs/l1-20261203T112741Z/l1-report.txt
+
+### portage.merge.log
+[binary     U  ] sys-libs/glibc-2.43-r4-1:2.2::gentoo [2.43-r2:2.2::gentoo] USE="cet multiarch (multilib) ssp stack-realign (static-libs) systemd -audit -caps (-clang) -compile-locales (-custom-cflags) -doc -gd -hash-sysv-compat -headers-only -multilib-bootstrap -nscd -perl -profile (-selinux) -sframe -suid -systemtap -test (-vanilla) -verify-sig" 0 KiB
+ * glibc-2.43-r4-1.gpkg.tar MD5 SHA1 size ;-) ...                        [ ok ]
+>>> Emerging binary (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+ * glibc-2.43-r4-1.gpkg.tar MD5 SHA1 size ;-) ...                        [ ok ]
+>>> Installing (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+>>> Completed (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+
+### portuale.merge.log
+[binary     U  ] sys-libs/glibc-2.43-r4-1:2.2::gentoo [2.43-r2:2.2::gentoo] USE="cet multiarch (multilib) ssp stack-realign (static-libs) systemd -audit -caps (-clang) -compile-locales (-custom-cflags) -doc -gd -hash-sysv-compat -headers-only -multilib-bootstrap -nscd -perl -profile (-selinux) -sframe -suid -systemtap -test (-vanilla) -verify-sig" 0 KiB
+>>> Emerging binary (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+ * glibc-2.43-r4-1.gpkg.tar MD5 SHA1 size ;-) ...                        [ ok ]
+>>> Installing (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+>>> Completed (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+
+### summary
+  merged_count	2
+  merged_count	2
+  hard findings     : 0
+  explained         : 0
+  UNEXPLAINED       : 0
+  payload diffs     : 0  (tolerated, non-fatal)
+health of the installed state: 0 failure(s) introduced by the merge
+
+## l1-20261203T120658Z
+report: /home/vivo/repo/PORTUALE/.worktrees/batch-959-964-872/pmtest/differential-test-bed/logs/l1-20261203T120658Z/l1-report.txt
+
+### portage.merge.log
+[binary     U  ] sys-libs/glibc-2.43-r4-1:2.2::gentoo [2.43-r2:2.2::gentoo] USE="cet multiarch (multilib) ssp stack-realign (static-libs) systemd -audit -caps (-clang) -compile-locales (-custom-cflags) -doc -gd -hash-sysv-compat -headers-only -multilib-bootstrap -nscd -perl -profile (-selinux) -sframe -suid -systemtap -test (-vanilla) -verify-sig" 0 KiB
+ * glibc-2.43-r4-1.gpkg.tar MD5 SHA1 size ;-) ...                        [ ok ]
+>>> Emerging binary (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+ * glibc-2.43-r4-1.gpkg.tar MD5 SHA1 size ;-) ...                        [ ok ]
+>>> Installing (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+>>> Completed (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+
+### portuale.merge.log
+[binary     U  ] sys-libs/glibc-2.43-r4-1:2.2::gentoo [2.43-r2:2.2::gentoo] USE="cet multiarch (multilib) ssp stack-realign (static-libs) systemd -audit -caps (-clang) -compile-locales (-custom-cflags) -doc -gd -hash-sysv-compat -headers-only -multilib-bootstrap -nscd -perl -profile (-selinux) -sframe -suid -systemtap -test (-vanilla) -verify-sig" 0 KiB
+>>> Emerging binary (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+ * glibc-2.43-r4-1.gpkg.tar MD5 SHA1 size ;-) ...                        [ ok ]
+>>> Installing (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+>>> Completed (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+
+### summary
+  merged_count	2
+  merged_count	2
+  hard findings     : 0
+  explained         : 0
+  UNEXPLAINED       : 0
+  payload diffs     : 0  (tolerated, non-fatal)
+health of the installed state: 0 failure(s) introduced by the merge
+
+## l1-20261203T120929Z
+report: /home/vivo/repo/PORTUALE/.worktrees/batch-959-964-872/pmtest/differential-test-bed/logs/l1-20261203T120929Z/l1-report.txt
+
+### portage.merge.log
+[binary     U  ] sys-libs/glibc-2.43-r4-1:2.2::gentoo [2.43-r2:2.2::gentoo] USE="cet multiarch (multilib) ssp stack-realign (static-libs) systemd -audit -caps (-clang) -compile-locales (-custom-cflags) -doc -gd -hash-sysv-compat -headers-only -multilib-bootstrap -nscd -perl -profile (-selinux) -sframe -suid -systemtap -test (-vanilla) -verify-sig" 0 KiB
+ * glibc-2.43-r4-1.gpkg.tar MD5 SHA1 size ;-) ...                        [ ok ]
+>>> Emerging binary (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+ * glibc-2.43-r4-1.gpkg.tar MD5 SHA1 size ;-) ...                        [ ok ]
+>>> Installing (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+>>> Completed (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+
+### portuale.merge.log
+[binary     U  ] sys-libs/glibc-2.43-r4-1:2.2::gentoo [2.43-r2:2.2::gentoo] USE="cet multiarch (multilib) ssp stack-realign (static-libs) systemd -audit -caps (-clang) -compile-locales (-custom-cflags) -doc -gd -hash-sysv-compat -headers-only -multilib-bootstrap -nscd -perl -profile (-selinux) -sframe -suid -systemtap -test (-vanilla) -verify-sig" 0 KiB
+>>> Emerging binary (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+ * glibc-2.43-r4-1.gpkg.tar MD5 SHA1 size ;-) ...                        [ ok ]
+>>> Installing (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+>>> Completed (1 of 2) sys-libs/glibc-2.43-r4::gentoo
+
+### summary
+  merged_count	2
+  merged_count	2
+  hard findings     : 0
+  explained         : 0
+  UNEXPLAINED       : 0
+  payload diffs     : 0  (tolerated, non-fatal)
+health of the installed state: 0 failure(s) introduced by the merge
+
+Result: merged 2/2, 0 hard / 0 unexplained, 0 health failures in every run.

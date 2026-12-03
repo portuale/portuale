@@ -1,0 +1,85 @@
+# Merge-path safety gate — bash
+
+Batch batch-959-964-872, T5 (#961). Portage 3.0.83.
+Tree under test: ce016457 + the T5 working-tree changes; the L1
+script builds the worktree binary itself (ensure_pm_built).
+
+## l1-20261203T112741Z
+report: /home/vivo/repo/PORTUALE/.worktrees/batch-959-964-872/pmtest/differential-test-bed/logs/l1-20261203T112741Z/l1-report.txt
+
+### portage.merge.log
+[binary     U  ] app-shells/bash-5.3_p20-r1-1::gentoo [5.3_p15::gentoo] USE="net nls (readline) -afs -bashlogger -examples -mem-scramble -pgo -plugins -verify-sig" 0 KiB
+>>> Emerging binary (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+ * bash-5.3_p20-r1-1.gpkg.tar MD5 SHA1 size ;-) ...                      [ ok ]
+>>> Installing (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+>>> Completed (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+
+### portuale.merge.log
+[binary     U  ] app-shells/bash-5.3_p20-r1-1::gentoo [5.3_p15::gentoo] USE="net nls (readline) -afs -bashlogger -examples -mem-scramble -pgo -plugins -verify-sig" 0 KiB
+>>> Emerging binary (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+ * bash-5.3_p20-r1-1.gpkg.tar MD5 SHA1 size ;-) ...                      [ ok ]
+>>> Installing (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+>>> Completed (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+
+### summary
+  merged_count	2
+  merged_count	2
+  hard findings     : 0
+  explained         : 0
+  UNEXPLAINED       : 0
+  payload diffs     : 0  (tolerated, non-fatal)
+health of the installed state: 0 failure(s) introduced by the merge
+
+## l1-20261203T120658Z
+report: /home/vivo/repo/PORTUALE/.worktrees/batch-959-964-872/pmtest/differential-test-bed/logs/l1-20261203T120658Z/l1-report.txt
+
+### portage.merge.log
+[binary     U  ] app-shells/bash-5.3_p20-r1-1::gentoo [5.3_p15::gentoo] USE="net nls (readline) -afs -bashlogger -examples -mem-scramble -pgo -plugins -verify-sig" 0 KiB
+>>> Emerging binary (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+ * bash-5.3_p20-r1-1.gpkg.tar MD5 SHA1 size ;-) ...                      [ ok ]
+>>> Installing (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+>>> Completed (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+
+### portuale.merge.log
+[binary     U  ] app-shells/bash-5.3_p20-r1-1::gentoo [5.3_p15::gentoo] USE="net nls (readline) -afs -bashlogger -examples -mem-scramble -pgo -plugins -verify-sig" 0 KiB
+>>> Emerging binary (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+ * bash-5.3_p20-r1-1.gpkg.tar MD5 SHA1 size ;-) ...                      [ ok ]
+>>> Installing (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+>>> Completed (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+
+### summary
+  merged_count	2
+  merged_count	2
+  hard findings     : 0
+  explained         : 0
+  UNEXPLAINED       : 0
+  payload diffs     : 0  (tolerated, non-fatal)
+health of the installed state: 0 failure(s) introduced by the merge
+
+## l1-20261203T120929Z
+report: /home/vivo/repo/PORTUALE/.worktrees/batch-959-964-872/pmtest/differential-test-bed/logs/l1-20261203T120929Z/l1-report.txt
+
+### portage.merge.log
+[binary     U  ] app-shells/bash-5.3_p20-r1-1::gentoo [5.3_p15::gentoo] USE="net nls (readline) -afs -bashlogger -examples -mem-scramble -pgo -plugins -verify-sig" 0 KiB
+>>> Emerging binary (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+ * bash-5.3_p20-r1-1.gpkg.tar MD5 SHA1 size ;-) ...                      [ ok ]
+>>> Installing (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+>>> Completed (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+
+### portuale.merge.log
+[binary     U  ] app-shells/bash-5.3_p20-r1-1::gentoo [5.3_p15::gentoo] USE="net nls (readline) -afs -bashlogger -examples -mem-scramble -pgo -plugins -verify-sig" 0 KiB
+>>> Emerging binary (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+ * bash-5.3_p20-r1-1.gpkg.tar MD5 SHA1 size ;-) ...                      [ ok ]
+>>> Installing (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+>>> Completed (2 of 2) app-shells/bash-5.3_p20-r1::gentoo
+
+### summary
+  merged_count	2
+  merged_count	2
+  hard findings     : 0
+  explained         : 0
+  UNEXPLAINED       : 0
+  payload diffs     : 0  (tolerated, non-fatal)
+health of the installed state: 0 failure(s) introduced by the merge
+
+Result: merged 2/2, 0 hard / 0 unexplained, 0 health failures in every run.

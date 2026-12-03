@@ -320,16 +320,15 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
     // With `digest` in the resolved `FEATURES`, rewrite the package
     // Manifest from the files on disk before verifying it, without
     // `--force` (an existing `DIST` entry stands). A rewrite failure is
-    // not an abort: the check below then reports what is wrong. Thin
-    // repositories rewrite only `DIST`; `--skip-manifest` skips this
-    // step with the check.
+    // reported as a warning, not an abort: the check below still decides
+    // pass or fail. Thin repositories rewrite only `DIST`;
+    // `--skip-manifest` skips this step with the check.
     if !cli.skip_manifest
         && crate::manifest_check::features_has_digest(&merge_options.features)
         && commands
             .iter()
             .any(|cmd| crate::manifest_check::route_needs_tree_check(&ebuild_cli::route(cmd)))
-    {
-        let _ = ebuild_digest::digest_package(
+        && let Err(error) = ebuild_digest::digest_package(
             ebuild_digest::DigestArgs {
                 ebuild_path,
                 portage_tmpdir: &portage_tmpdir,
@@ -341,7 +340,9 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
                 debug,
             },
             false,
-        );
+        )
+    {
+        eprintln!("warning: Manifest refresh failed: {error}");
     }
     // GLEP 74 tree verification, once per invocation before any command
     // runs, for the routes that read the package directory. A missing

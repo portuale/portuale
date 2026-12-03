@@ -132,6 +132,82 @@ fn buildpkgonly_entry_build_env_folds_matched_features() {
     }
 }
 
+/// `run_wide` carries a `make.conf` `FEATURES="digest"` with no
+/// `package.env`: the `--buildpkgonly` entry env exports it, so the
+/// entry options keep it as the resolved value and the digest fallback
+/// never fires. The S0 probe for the Manifest-refresh cleanup.
+#[test]
+fn buildpkgonly_run_wide_carries_make_conf_digest_features() {
+    let saved = std::env::var_os("FEATURES");
+    unsafe {
+        std::env::remove_var("FEATURES");
+    }
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let candidate = locate_candidate(&repos, "dev-libs", "penvbuildpkg", "1.0")
+        .expect("penvbuildpkg-1.0 fixture candidate resolves");
+    let entry = source_entry(
+        "penvbuildpkg",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    // `make.conf` `FEATURES="digest"`, no `package.env`: the incremental
+    // layer shape `resolve_config` builds for it.
+    let mut config = portage_profile::Config::default();
+    config
+        .incremental_sources
+        .insert("FEATURES".to_string(), vec![vec!["digest".to_string()]]);
+    let run_wide = run_wide_phase_env(&config);
+    let run_wide_features = run_wide
+        .iter()
+        .find(|(k, _)| k == "FEATURES")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+    assert!(
+        run_wide_features.split_whitespace().any(|t| t == "digest"),
+        "run_wide must carry the make.conf token, got {run_wide_features:?}"
+    );
+    let cpv_slot = entry_cpv_slot(&entry, "1.0");
+    let build_env = buildpkgonly_entry_build_env(BuildpkgonlyEntryBuildEnvArgs {
+        config: &config,
+        repos: &repos,
+        entry: &entry,
+        candidate: &candidate,
+        cpv_slot: &cpv_slot,
+        run_wide: &run_wide,
+    });
+    let features = build_env
+        .iter()
+        .filter(|(k, _)| k == "FEATURES")
+        .map(|(_, v)| v.clone())
+        .next_back()
+        .expect("FEATURES is exported");
+    assert!(
+        features.split_whitespace().any(|t| t == "digest"),
+        "the entry env must keep the run-wide token, got {features:?}"
+    );
+    // `PackageOptions::set_resolved_features` keeps no `FEATURES` string:
+    // it only re-derives the binpkg-affecting tokens, so the digest check
+    // reads the entry list from the `build_env` binding, not the options.
+    let mut per_entry_options = ebuild_package::PackageOptions::default();
+    per_entry_options.set_resolved_features(&features);
+    assert!(
+        !per_entry_options.buildpkg_live,
+        "no buildpkg-live token in {features:?}"
+    );
+    per_entry_options.set_resolved_features("digest buildpkg-live");
+    assert!(
+        per_entry_options.buildpkg_live,
+        "the token list re-derives the binpkg fields"
+    );
+    unsafe {
+        match saved {
+            Some(v) => std::env::set_var("FEATURES", v),
+            None => std::env::remove_var("FEATURES"),
+        }
+    }
+}
 /// With a resolved config, `entry_build_env` threads the full effective `USE`
 /// (implicit profile flags included), the per-package `USE_EXPAND` values,
 /// and the entry's `SLOT`/repo identity. Expected value from the fixture oracle.

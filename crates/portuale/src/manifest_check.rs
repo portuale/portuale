@@ -209,25 +209,49 @@ pub(crate) fn features_has_digest(features: &str) -> bool {
 /// `merge_one_source_entry` for the foreground serial loop): with `digest`
 /// in the entry's resolved `FEATURES` the package Manifest is rewritten
 /// from disk first, without `--force`, before the same tree check the
-/// `ebuild` applet runs. A rewrite failure is not an abort: the check
-/// below then reports what is wrong. Thin repositories rewrite only
+/// `ebuild` applet runs. A rewrite failure is reported as a warning,
+/// not an abort: the tree check below still decides pass or fail. The
+/// warning leads the returned error when the tree fails and goes to
+/// stderr when the tree passes, never both. Thin repositories rewrite only
 /// `DIST`; binary merges never reach here (no repository package
 /// directory is used); `--buildpkgonly` source builds pass through this
 /// same helper, and the up-front `pkg_pretend` pass does not.
 pub(crate) fn check_source_build(args: crate::ebuild_digest::DigestArgs<'_>) -> Result<(), String> {
-    if features_has_digest(args.features) {
-        let _ = crate::ebuild_digest::digest_package(args, false);
-    }
+    let refresh_warning = if features_has_digest(args.features) {
+        match crate::ebuild_digest::digest_package(args, false) {
+            Ok(_) => None,
+            Err(error) => Some(format!("warning: Manifest refresh failed: {error}")),
+        }
+    } else {
+        None
+    };
     let Some(pkg_dir) = args.ebuild_path.parent() else {
+        // No package directory to check: stderr is the only channel left.
+        if let Some(warning) = refresh_warning {
+            eprintln!("{warning}");
+        }
         return Ok(());
     };
-    check_tree_digests(pkg_dir, &pkg_dir.join("Manifest")).map_err(|errors| {
-        errors
-            .iter()
-            .map(|error| error.to_string())
-            .collect::<Vec<_>>()
-            .join("\n")
-    })
+    match check_tree_digests(pkg_dir, &pkg_dir.join("Manifest")) {
+        Ok(()) => {
+            // The tree stands without the rewrite: stderr is the only
+            // channel left.
+            if let Some(warning) = refresh_warning {
+                eprintln!("{warning}");
+            }
+            Ok(())
+        }
+        Err(errors) => {
+            let mut lines = errors
+                .iter()
+                .map(|error| error.to_string())
+                .collect::<Vec<_>>();
+            if let Some(warning) = refresh_warning {
+                lines.insert(0, warning);
+            }
+            Err(lines.join("\n"))
+        }
+    }
 }
 
 /// The Manifest entries plus the `IGNORE` paths. A clearsigned Manifest
@@ -876,5 +900,44 @@ mod tests {
         assert!(guard("").is_err(), "without the feature the guard aborts");
         assert!(guard("digest").is_ok());
         assert!(stale.check().is_ok());
+    }
+
+    /// A failed Manifest rewrite is reported, not dropped: with `digest`
+    /// in `FEATURES` and a Manifest no write can replace (a directory
+    /// stands where the file goes, which even root cannot write through),
+    /// the guard's error leads with the refresh warning and the tree
+    /// failure still follows. The S1(b) red test for the refresh warning.
+    #[test]
+    fn features_digest_reports_an_unwritable_manifest_refresh() {
+        let s = Scratch::thick();
+        assert_eq!(s.digest(""), Ok(0));
+        std::fs::remove_file(s.manifest()).unwrap();
+        std::fs::create_dir(s.manifest()).unwrap();
+        let ebuild = s.ebuild();
+        let tmp = s.path("tmp");
+        let distdir = s.path("distdir");
+        let root = s.path("root");
+        let error = check_source_build(crate::ebuild_digest::DigestArgs {
+            ebuild_path: &ebuild,
+            portage_tmpdir: &tmp,
+            distdir: &distdir,
+            root: &root,
+            config_root: &root,
+            features: "digest",
+            shell: crate::ebuild_phases::ShellBackend::Bash,
+            debug: false,
+        })
+        .expect_err("an unwritable Manifest must fail the guard");
+        let mut lines = error.lines();
+        let first = lines.next().unwrap_or("");
+        assert!(
+            first.starts_with("warning: Manifest refresh failed:"),
+            "the refresh failure must lead, got {error:?}"
+        );
+        let rest = lines.collect::<Vec<_>>().join("\n");
+        assert!(
+            rest.contains("Manifest"),
+            "the tree failure still follows, got {error:?}"
+        );
     }
 }

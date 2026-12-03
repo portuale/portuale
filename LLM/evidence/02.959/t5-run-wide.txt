@@ -1,0 +1,32 @@
+# T5 S0 — `run_wide` carries a `make.conf` `FEATURES="digest"`
+
+Probe: `emerge_build::tests::entry_env::buildpkgonly_run_wide_carries_make_conf_digest_features`
+(a scratch `Config` with the `FEATURES` incremental layer set to
+`["digest"]` — the shape `resolve_config` builds for
+`make.conf FEATURES="digest"` — and no `package.env` entry).
+
+$ cargo test --release -p portuale buildpkgonly_run_wide_carries_make_conf_digest_features
+test emerge_build::tests::entry_env::buildpkgonly_run_wide_carries_make_conf_digest_features ... ok
+
+What it asserts:
+- `run_wide_phase_env(&config)` exports `FEATURES` containing `digest`.
+- `buildpkgonly_entry_build_env(...)` keeps `digest` in the last
+  `FEATURES` pair (nothing matched in `package.env`, so the run-wide
+  value stands untouched).
+- `MergeOptions::set_resolved_features` (`ebuild_merge/options.rs:215`)
+  writes the list into `per_entry_options.features`.
+
+Conclusion: `run_wide` carries `FEATURES`, so the second lookup in
+`run_buildpkgonly` always finds it and the `""` fallback never fires.
+The S2 fix is cleanup (single lookup, read from
+`per_entry_options.features` like the scheduler functors do) plus the
+refresh warning; S1(a) is not needed.
+
+Correction after review: the last two bullets above overstate the
+`set_resolved_features` half. Re-reading the code (`ebuild_package.rs:118`
+vs `ebuild_merge/options.rs:215`) shows `PackageOptions::set_resolved_features`
+keeps no `FEATURES` string — it only re-derives the binpkg-affecting tokens
+(`buildpkg_live`, `binpkg_signing`); only `MergeOptions` stores the list.
+There is no `per_entry_options.features` on the `--buildpkgonly` path, so
+the digest check reuses the single `build_env` `entry_features` binding
+instead. The S0 probe test pins the real `PackageOptions` contract.

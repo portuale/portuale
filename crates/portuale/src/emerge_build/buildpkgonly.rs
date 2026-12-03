@@ -188,13 +188,17 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
         };
         // Re-derive the binpkg-affecting `PackageOptions` fields from this
         // entry's own resolved `FEATURES`, not the shared run-wide value.
-        let mut per_entry_options = options.clone();
-        if let Some(features) = build_env
+        // `PackageOptions` keeps no `FEATURES` string, so the digest check
+        // below reads the same binding: `build_env` layers the run-wide
+        // value under the per-entry fold, making the last pair the
+        // resolved list.
+        let entry_features = build_env
             .iter()
             .rev()
             .find(|(k, _)| k == "FEATURES")
-            .map(|(_, v)| v.as_str())
-        {
+            .map(|(_, v)| v.as_str());
+        let mut per_entry_options = options.clone();
+        if let Some(features) = entry_features {
             per_entry_options.set_resolved_features(features);
         }
         // GLEP 74 tree verification: the image is built from the package
@@ -202,12 +206,6 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
         // the same guard the source-merge funnels run. With `digest` in
         // the entry's resolved `FEATURES` the Manifest is rewritten from
         // disk first.
-        let digest_features = build_env
-            .iter()
-            .rev()
-            .find(|(k, _)| k == "FEATURES")
-            .map(|(_, v)| v.as_str())
-            .unwrap_or("");
         if let Err(tree) =
             crate::manifest_check::check_source_build(crate::ebuild_digest::DigestArgs {
                 ebuild_path: &path,
@@ -215,7 +213,7 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
                 distdir: &options.distdir,
                 root,
                 config_root: &options.config_root,
-                features: digest_features,
+                features: entry_features.unwrap_or_default(),
                 shell: options.shell,
                 debug: options.debug,
             })
