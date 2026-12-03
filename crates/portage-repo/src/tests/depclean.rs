@@ -1245,8 +1245,8 @@ fn depclean_cleanlist_an_unslotted_atom_does_not_keep_the_older_slot_when_only_t
 /// `RDEPEND` snapshot (vdb) lacks `dev-libs/dcdep2`, but the live ebuild from
 /// the vdb-recorded repo names it. With `--dynamic-deps` the overlay keeps
 /// `dcdep2` and records the parent edge; without it the snapshot stands and
-/// `dcdep2` is listed for removal. Portage: `FakeVartree._apply_dynamic_deps`
-/// (bug #368725); the `2026-12-01` `fs-test.sh` run showed the real shape as
+/// `dcdep2` is listed for removal. Portage: `FakeVartree._apply_dynamic_deps`;
+/// the `2026-12-01` `fs-test.sh` run showed the real shape as
 /// `dev-python/meson-python-0.22.1` gaining `app-alternatives/ninja` without a
 /// revbump (`c12386dd3`), which Portage's `--depclean -pv` lists as a parent
 /// while a vdb read does not.
@@ -1362,7 +1362,7 @@ fn depclean_cleanlist_dynamic_deps_sees_a_no_revbump_rdepend_addition() {
 /// addition names counts as kept; with the vdb snapshot it does not.
 /// Same live shape as
 /// `depclean_cleanlist_dynamic_deps_sees_a_no_revbump_rdepend_addition`
-/// above (Portage `FakeVartree._apply_dynamic_deps`, bug #368725), judged
+/// above (Portage `FakeVartree._apply_dynamic_deps`), judged
 /// through `kept_by_depclean` instead of the cleanlist.
 #[test]
 fn depclean_kept_sees_a_no_revbump_rdepend_addition() {

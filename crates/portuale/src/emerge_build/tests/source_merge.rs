@@ -1524,7 +1524,7 @@ fn source_merge_plan_publishes_a_socket_row_and_cleans_up() {
     });
 }
 
-/// GLEP 74 rule 3 on the merge path (#947 S2): a source merge from the
+/// GLEP 74 rule 3 on the merge path: a source merge from the
 /// dedicated thick fixture with an unlisted file stops with rc 1 and the
 /// Manifest message before any build phase runs. The foreground serial
 /// funnel (`merge_one_source_entry`) is the default `emerge` path; the
@@ -1582,7 +1582,7 @@ fn source_merge_from_a_thick_repo_with_an_unlisted_file_aborts_before_setup() {
     let _ = fs::remove_dir_all(&portage_tmpdir);
 }
 
-/// The control for the abort above (#947 S2): a thick package whose
+/// The control for the abort above: a thick package whose
 /// tree the Manifest lists completely merges unchanged through the same
 /// guarded funnel. No successful-merge output changes for a complete
 /// thick repository.

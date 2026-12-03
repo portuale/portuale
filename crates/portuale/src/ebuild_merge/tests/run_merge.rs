@@ -1379,7 +1379,7 @@ fn mergeblockerpkg_excludes_the_collision_via_a_real_blocker_atom() {
     );
 }
 
-/// GLEP 74 rule 3 binds the package directory, not the image (#947 S2):
+/// GLEP 74 rule 3 binds the package directory, not the image:
 /// `qmerge` (the binary/image funnel, same one a binpkg merge ends in)
 /// merges the same thick package whose tree fails the check, because it
 /// never reads the tree. The `install` phase below runs through the bare
