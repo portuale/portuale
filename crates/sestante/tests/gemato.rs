@@ -422,11 +422,178 @@ fn openpgp_verify_dash_h_prints_usage() {
     }
 }
 
+/// gemato 20.15 `GnuPGWrapCommand` (`cli.py:672-704`) runs the child with
+/// `GNUPGHOME` set to the isolated keyring built from `-K`, so the child sees
+/// that keyring and not the user's.
 #[test]
-fn gpg_wrap_is_refused() {
-    let (rc, _, err) = gemato(&["gpg-wrap"]);
-    assert_eq!(rc, 2);
-    assert!(err.contains("gpg-wrap is not implemented"), "{err}");
+fn gpg_wrap_runs_under_the_key_ring() {
+    if !have_gpg() {
+        return;
+    }
+    let key_home = support::scratch("gm-wrap-key-home");
+    let _agent = support::GpgAgent::of(&key_home);
+    if !throwaway_key(&key_home, "gm-wrap@example.org") {
+        return;
+    }
+    let keys = key_home.join("keys.asc");
+    fs::write(
+        &keys,
+        gpg_in(&key_home, &["--armor", "--export", "gm-wrap@example.org"]).stdout,
+    )
+    .unwrap();
+    let empty = support::scratch("gm-wrap-empty-home");
+    let _empty_agent = support::GpgAgent::of(&empty);
+    fs::set_permissions(&empty, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let (rc, out, err) = gemato_as(
+        &[
+            "gpg-wrap",
+            "-K",
+            keys.to_str().unwrap(),
+            "-R",
+            "--",
+            "gpg",
+            "--list-keys",
+        ],
+        &[("GNUPGHOME", empty.to_str().unwrap())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.contains("gm-wrap@example.org"), "{out}");
+    assert!(out.contains("pub "), "{out}");
+}
+
+/// `VerifyingOpenPGPMixin` refreshes `-K` before the child runs
+/// (`cli.py:148,672`); with the stub tools the log shows the refresh first.
+#[test]
+fn gpg_wrap_refreshes_without_dash_r() {
+    let tools = stub_tools("wrap-refresh");
+    let work = support::scratch("gm-t3-wrap-refresh");
+    let log = work.join("log");
+    let keys = work.join("keys");
+    fs::write(&keys, key_listing(&[(FPR1, "Joe <joe@example.org>")])).unwrap();
+    let import = work.join("import");
+    fs::write(&import, format!("{FPR1}\n")).unwrap();
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let child = "printf 'child\\n' >> \"$GEMATO_STUB_LOG\"";
+    let (rc, out, err) = run_stub(
+        &[
+            "gpg-wrap",
+            "-K",
+            keyfile.to_str().unwrap(),
+            "--",
+            "/bin/sh",
+            "-c",
+            child,
+        ],
+        &tools,
+        &[
+            ("GEMATO_STUB_LOG", log.to_str().unwrap().into()),
+            ("GEMATO_STUB_KEYS", keys.to_str().unwrap().into()),
+            ("GEMATO_STUB_IMPORT_OK", import.to_str().unwrap().into()),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let log = log_text(&log);
+    assert!(log.contains("curl "), "{log}");
+    assert_eq!(log.lines().last(), Some("child"), "{log}");
+}
+
+/// `argv` is `nargs='+'` (`cli.py:680-682`), so a child option needs `--`
+/// before the command; without it argparse refuses the option.
+#[test]
+fn gpg_wrap_child_option_without_dashdash_is_a_usage_error() {
+    let (rc, _, err) = gemato(&["gpg-wrap", "-K", "k", "--list-keys"]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("--list-keys is not an option"), "{err}");
+}
+
+#[test]
+fn gpg_wrap_returns_the_child_status() {
+    let tools = stub_tools("wrap-status");
+    let work = support::scratch("gm-t3-wrap-status");
+    let log = work.join("log");
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let (rc, out, err) = run_stub(
+        &[
+            "gpg-wrap",
+            "-K",
+            keyfile.to_str().unwrap(),
+            "-R",
+            "--",
+            "/bin/sh",
+            "-c",
+            "exit 7",
+        ],
+        &tools,
+        &[("GEMATO_STUB_LOG", log.to_str().unwrap().into())],
+    );
+    assert_eq!(rc, 7, "{out}{err}");
+}
+
+/// gemato 20.15 prints the child's `Popen.wait()` result after noticing a
+/// signal but returns it unchanged; a shell calls that `128 + signal`
+/// (`cli.py:695-704`). D9 keeps the shell value.
+#[test]
+fn gpg_wrap_signal_is_128_plus_sig() {
+    let tools = stub_tools("wrap-signal");
+    let work = support::scratch("gm-t3-wrap-signal");
+    let log = work.join("log");
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let (rc, out, err) = run_stub(
+        &[
+            "gpg-wrap",
+            "-K",
+            keyfile.to_str().unwrap(),
+            "-R",
+            "--",
+            "/bin/sh",
+            "-c",
+            "kill -TERM $$",
+        ],
+        &tools,
+        &[("GEMATO_STUB_LOG", log.to_str().unwrap().into())],
+    );
+    assert_eq!(rc, 143, "{out}{err}");
+}
+
+/// `gpg-wrap requires --openpgp-key to be specified` in gemato
+/// (`cli.py:687-688`); sestante exits 2 in its one-line usage form.
+#[test]
+fn gpg_wrap_needs_k() {
+    let (rc, _, err) = gemato(&["gpg-wrap", "--", "/bin/true"]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("-K"), "{err}");
+}
+
+/// The isolated `GNUPGHOME` is removed on drop (`OpenPGPEnvironment.close`,
+/// `cli.py:141-145`); the child printed the path it saw.
+#[test]
+fn gpg_wrap_removes_the_keyring() {
+    let tools = stub_tools("wrap-home");
+    let work = support::scratch("gm-t3-wrap-home");
+    let log = work.join("log");
+    let keyfile = work.join("keys.asc");
+    fs::write(&keyfile, "keys").unwrap();
+    let (rc, out, err) = run_stub(
+        &[
+            "gpg-wrap",
+            "-K",
+            keyfile.to_str().unwrap(),
+            "-R",
+            "--",
+            "/bin/sh",
+            "-c",
+            "printf '%s\\n' \"$GNUPGHOME\"",
+        ],
+        &tools,
+        &[("GEMATO_STUB_LOG", log.to_str().unwrap().into())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let home = PathBuf::from(out.trim());
+    assert!(home.is_absolute(), "{out}");
+    assert!(!home.exists(), "keyring left behind: {}", home.display());
 }
 
 fn have_gpg() -> bool {
