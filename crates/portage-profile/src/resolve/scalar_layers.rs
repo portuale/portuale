@@ -310,16 +310,28 @@ pub(crate) fn load_scalar_layers(
     let profile_scalars = scalars.clone();
 
     let make_conf = config_root.join("etc/portage/make.conf");
-    if make_conf.is_file() {
+    let make_conf_files = if make_conf.is_dir() {
+        portage_util::recursive_config_files(&make_conf).map_err(|e| Error::ReadFile {
+            path: make_conf.display().to_string(),
+            source: e,
+        })?
+    } else if make_conf.is_file() {
+        vec![make_conf.clone()]
+    } else {
+        Vec::new()
+    };
+    if !make_conf_files.is_empty() {
         let mut visited_sources = HashSet::new();
         let snapshot = IncrementalSnapshot::take(config);
-        process_make_conf_file(
-            &make_conf,
-            config_root,
-            &mut *scalars,
-            &mut *config,
-            &mut visited_sources,
-        )?;
+        for file in &make_conf_files {
+            process_make_conf_file(
+                file,
+                config_root,
+                &mut *scalars,
+                &mut *config,
+                &mut visited_sources,
+            )?;
+        }
         snapshot.restore(&mut *config);
     }
     Ok(LoadScalarLayersOut {

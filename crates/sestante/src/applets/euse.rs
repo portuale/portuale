@@ -212,18 +212,7 @@ fn drop_flag(tokens: &mut Vec<String>, flag: &str) {
 /// The `make.conf` files to read and write: the file itself, or every file
 /// of the directory, in lexical order (the order the original sources them).
 fn make_conf_files(base: &Path) -> Result<Vec<PathBuf>, String> {
-    if base.is_dir() {
-        let mut files: Vec<PathBuf> = fs::read_dir(base)
-            .map_err(|e| format!("{}: {e}", base.display()))?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_file())
-            .collect();
-        files.sort();
-        Ok(files)
-    } else {
-        Ok(vec![base.to_path_buf()])
-    }
+    portage_util::recursive_config_files(base).map_err(|e| format!("{}: {e}", base.display()))
 }
 
 /// The `USE` tokens of the `make.conf` files, in file order.
@@ -531,12 +520,6 @@ fn edit_global(
     }
     if plan.is_empty() {
         return Ok(());
-    }
-    if is_dir {
-        warn(
-            err,
-            "note: make.conf/ directory is not read by the profile reader yet, see backlog #903",
-        );
     }
     // Pruning a directory must scrub every file: a merged rewrite of one
     // file cannot unset a flag an earlier file still sets.
@@ -1341,6 +1324,24 @@ mod tests {
     #[test]
     fn wrap_breaks_at_spaces() {
         assert_eq!(wrap("aa bb cc", 5), vec!["aa bb", "cc"]);
+    }
+
+    /// The edit forms and the profile reader walk `make.conf/` with the
+    /// same `_recursive_file_list`: same names, same order.
+    #[test]
+    fn make_conf_files_agrees_with_the_shared_recursive_walk() {
+        let base = tmp_root("conf-files-agree");
+        let dir = base.join("make.conf");
+        std::fs::create_dir_all(dir.join("nested")).unwrap();
+        for name in ["10-b", "00-a", "00-a~", ".hidden", "nested/50-c"] {
+            std::fs::write(dir.join(name), "X=1\n").unwrap();
+        }
+        std::fs::create_dir_all(dir.join("CVS")).unwrap();
+        std::fs::write(dir.join("CVS/60-d"), "X=1\n").unwrap();
+        let ours = make_conf_files(&dir).unwrap();
+        let shared = portage_util::recursive_config_files(&dir).unwrap();
+        assert!(!ours.is_empty());
+        assert_eq!(ours, shared);
     }
 
     #[test]

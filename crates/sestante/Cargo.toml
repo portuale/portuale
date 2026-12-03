@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 portage-vdb = { path = "../portage-vdb" }
 portage-dep = { path = "../portage-dep" }
+portage-util = { path = "../portage-util" }
 portage-versions = { path = "../portage-versions" }
 portage-repo = { path = "../portage-repo" }
 portage-profile = { path = "../portage-profile" }
@@ -33,7 +34,6 @@ vdb-sqlite = ["portage-vdb/vdb-sqlite"]
 vdb-redb = ["portage-vdb/vdb-redb"]
 
 [dev-dependencies]
-portage-util = { path = "../portage-util" }
 
 [lints]
 workspace = true

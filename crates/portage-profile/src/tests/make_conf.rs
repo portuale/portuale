@@ -1,5 +1,81 @@
 use super::*;
 
+/// Resolves a scratch config root whose `make.conf` is a directory.
+fn resolve_with_make_conf_dir(name: &str, files: &[(&str, &str)]) -> Config {
+    let root = TempDir::new(name);
+    let repo = root.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let dir = root.join("etc/portage/make.conf");
+    fs::create_dir_all(&dir).unwrap();
+    for (name, text) in files {
+        let path = dir.join(name);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, text).unwrap();
+    }
+    with_test_env(&[], || {
+        resolve_config(ResolveConfigArgs {
+            config_root: &root,
+            main_repo_location: &repo,
+            overlay_repos: &[],
+            repo_aliases: &[],
+            main_repo_name: "testrepo",
+            repo_masters: &HashMap::new(),
+            eroot: &root,
+        })
+        .expect("resolves")
+    })
+}
+
+/// Portage reads `etc/portage/make.conf` as a directory when it is one
+/// (`config.py:404-417` `getconfig(..., recursive=True)`; one `getconfig`
+/// per file of `_recursive_file_list`, `mykeys.update`, so the last file
+/// wins).
+#[test]
+fn make_conf_directory_last_file_wins() {
+    let config = resolve_with_make_conf_dir(
+        "portage-profile-test-make-conf-dir-last",
+        &[("00-a", "FOO=\"1\"\n"), ("10-b", "FOO=\"2\"\n")],
+    );
+    assert_eq!(config.other_vars.get("FOO").map(String::as_str), Some("2"));
+}
+
+/// The expansion map is shared across the files of the directory: a later
+/// file sees an earlier one's value (`util/__init__.py:756-776`, one
+/// `getconfig` with a shared `expand` map).
+#[test]
+fn make_conf_directory_expands_across_files() {
+    let config = resolve_with_make_conf_dir(
+        "portage-profile-test-make-conf-dir-expand",
+        &[("00-a", "FOO=\"1\"\n"), ("10-b", "BAR=\"${FOO}x\"\n")],
+    );
+    assert_eq!(config.other_vars.get("BAR").map(String::as_str), Some("1x"));
+}
+
+/// Editor backups, hidden files and VCS directories are never config, and
+/// a nested directory is walked (`_recursive_basename_filter`,
+/// `VCS_DIRS`).
+#[test]
+fn make_conf_directory_skips_backups_hidden_and_vcs_dirs() {
+    let config = resolve_with_make_conf_dir(
+        "portage-profile-test-make-conf-dir-filter",
+        &[
+            ("00-a", "KEPT=\"yes\"\n"),
+            ("00-a~", "SKIPPED_BACKUP=\"x\"\n"),
+            (".hidden", "SKIPPED_HIDDEN=\"x\"\n"),
+            ("nested/50-c", "NESTED=\"yes\"\n"),
+            ("CVS/60-d", "SKIPPED_CVS=\"x\"\n"),
+        ],
+    );
+    let get = |k: &str| config.other_vars.get(k).map(String::as_str);
+    assert_eq!(get("KEPT"), Some("yes"));
+    assert_eq!(get("NESTED"), Some("yes"));
+    assert_eq!(get("SKIPPED_BACKUP"), None);
+    assert_eq!(get("SKIPPED_HIDDEN"), None);
+    assert_eq!(get("SKIPPED_CVS"), None);
+}
+
 #[test]
 fn logical_lines_joins_multiline_quotes_and_skips_apostrophe_comments() {
     // A `#` comment containing a lone `'` must not open a quote that
