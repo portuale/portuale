@@ -225,3 +225,19 @@ The module writes only here; every path is under a directory the user named:
 3. `logs` — `--success-log`, `--failure-log`, `--deletion-log`,
    `--scheduled-deletion-log`, each `<path>.emirrordist-tmp` then a rename.
 Nothing writes to the repository, the VDB or the live system.
+
+## logs, -v and counters (T9)
+
+- Log lines are `cpv\tfile\tmsg` when `--distfiles-db` is present and bare file
+  names otherwise (the old format is a decided difference; the original always
+  has the cpv, `Config.py:122-143`). Failure messages are the check status
+  (`missing`) or its detail (`SHA256 differs from the Manifest`); success and
+  deletion lines use `ok` / `removed`.
+- `-v` prints one `emirrordist: <status> <name>` line per row on stderr, then the
+  five `MirrorDistTask._summary` counters (`:178-191`): failed to fetch, deleted,
+  deletion scheduled, added files, added bytes. `-vv` adds one `ok` line per
+  good file plus the distfiles and repository names. Stdout is unchanged at any
+  level; the original lowers its logger level by 10 per `-v`
+  (`main.py:29-35,452-454`).
+- `--verify-existing-digest` is accepted and ignored: an existing file is always
+  verified (decided difference, `FetchTask.py:134-145`).

@@ -1129,3 +1129,134 @@ fn db_refuses_a_foreign_file() {
     assert!(err.contains("not a sestante emirrordist database"), "{err}");
     assert_eq!(fs::read(&db).unwrap(), foreign);
 }
+
+// ---- S4: logs, -v levels and summary counters (T9)
+
+/// With a distfiles database the failure log is `cpv<TAB>file<TAB>msg`;
+/// without one it keeps the bare-name form (a decided difference).
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/Config.py:122-143`
+/// (`_open_log`, tab-delimited) and `FetchTask.py:77,269`.
+#[test]
+fn failure_log_lines_carry_the_cpv() {
+    let (root, dist) = setup("emd-failure-log");
+    let with_db = root.join("fail-cpv.log");
+    let db = root.join("distfiles.db");
+    let (rc, _, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--failure-log",
+            with_db.to_str().unwrap(),
+            "--distfiles-db",
+            db.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 2, "{err}");
+    assert_eq!(
+        fs::read_to_string(&with_db).unwrap(),
+        "app-misc/pkg-1.0\tbad.tar\tSHA256 differs from the Manifest\n\
+         app-misc/pkg-1.0\tgone.tar\tmissing\n"
+    );
+    let bare = root.join("fail-bare.log");
+    let (rc, _, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--failure-log",
+            bare.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 2, "{err}");
+    assert_eq!(fs::read_to_string(&bare).unwrap(), "bad.tar\ngone.tar\n");
+}
+
+/// `-v` adds stderr detail and `-vv` more; stdout does not change.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:29-35` and
+/// `:452-454` (each `-v` lowers the logging level by 10).
+#[test]
+fn v_levels_on_stderr() {
+    let (root, dist) = setup("emd-verbose");
+    let plain = support::on(
+        &root,
+        &["emirrordist", "--dry-run", "--distfiles", &d(&dist)],
+    );
+    let v1 = support::on(
+        &root,
+        &["emirrordist", "-v", "--dry-run", "--distfiles", &d(&dist)],
+    );
+    let v2 = support::on(
+        &root,
+        &["emirrordist", "-vv", "--dry-run", "--distfiles", &d(&dist)],
+    );
+    assert_eq!(plain.1, v1.1, "stdout changed at -v");
+    assert_eq!(plain.1, v2.1, "stdout changed at -vv");
+    assert!(v1.2.contains("missing gone.tar"), "{}", v1.2);
+    assert!(v2.2.lines().count() > v1.2.lines().count(), "{}", v2.2);
+}
+
+/// The `-v` summary carries the original's five counters.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/MirrorDistTask.py:178-191`.
+#[test]
+fn summary_counters_match_the_original() {
+    let (root, dist) = clean_setup("emd-counters");
+    let (rc, out, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "-v",
+            "--delete",
+            "--now",
+            "0",
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    for line in [
+        "failed to fetch 0 files",
+        "deleted 1 files",
+        "deletion of 0 files scheduled",
+        "added 0 files",
+        "added 0 bytes total",
+    ] {
+        assert!(err.contains(line), "{line}: {err}");
+    }
+}
+
+/// `--verify-existing-digest` is accepted and changes nothing: an existing
+/// distfile is always verified.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:134-145`;
+/// our always-on verification is a decided difference.
+#[test]
+fn verify_existing_digest_is_accepted_and_always_done() {
+    let (root, dist) = setup("emd-verify-existing");
+    let plain = support::on(
+        &root,
+        &["emirrordist", "--dry-run", "--distfiles", &d(&dist)],
+    );
+    let flagged = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--dry-run",
+            "--verify-existing-digest",
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!((plain.0, flagged.0), (1, 1));
+    assert_eq!(plain.1, flagged.1);
+    assert!(
+        flagged.1.contains("bad bad.tar: SHA256 differs"),
+        "{}",
+        flagged.1
+    );
+}
