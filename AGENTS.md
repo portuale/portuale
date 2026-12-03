@@ -57,6 +57,20 @@ with [`docs/architecture.md`](docs/architecture.md) and
   symlink to `../pmtest/fixtures`. Details: `portuale-slice-delivery`.
 - **Backlog numbers** are global across tiers and never reused. Before filing,
   scan every tier: `grep -nE '^[0-9]+\. \*\*' LLM/backlog-tasks*.md`.
+- **Supported Rust: the penultimate available release, stable, and shipped by
+  Alpine.** `edition = "2024"` says nothing about the toolchain. Take the
+  versions of `dev-lang/rust-bin` that `eix` lists, drop the live one (`9999`,
+  no keyword), take the second newest, and if it is only `~amd64` walk down to
+  the first `amd64` (stable) one. On 2026-12-03 the list ends `1.97.1 1.98.1 |
+  ~1.99.0 ~1.99.1 ~1.100.0`: the penultimate is `1.99.1`, unstable, so the
+  answer is `1.98.1`. With no `~amd64` versions it would have been `1.97.1`.
+  The musl build (`musl/Containerfile`) must be able to build it, so the
+  supported version is the lower of that and the `rust` package of the latest
+  *released* Alpine (not an `rc`, not `edge`). On 2026-12-03 Alpine 3.24.4
+  ships `1.96.1` (3.25 is only at `3.25.0_rc2`, with `1.100.0`), so `1.96.1`
+  binds until 3.25 is released; then move `musl/Containerfile` to it and the
+  rule gives `1.98.1`. Do not rely on language or library features newer than
+  that. Re-evaluate when the owner announces a tree update or Alpine releases.
 - **Verification before "done"**: `cargo fmt --check`, `cargo clippy --release
   --all-targets` (zero warnings), `cargo build --release`, `cargo test
   --release` (whole workspace; the tests run the built binary and panic at
