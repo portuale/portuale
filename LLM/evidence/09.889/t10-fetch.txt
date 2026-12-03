@@ -1,0 +1,86 @@
+T10 capture — Portage 3.0.83 `_emirrordist/FetchTask.py` fetch rules
+====================================================================
+
+Source read in full 2026-12-03:
+/usr/lib/python3.14/site-packages/portage/_emirrordist/FetchTask.py
+(696 lines; line numbers below are that file, Portage 3.0.83).
+
+Order of a missing/bad distfile
+-------------------------------
+1. `_start` reuses an existing file when its size matches (`:83-101`);
+   with `--verify-existing-digest` the digest is checked too (`:134-145`),
+   otherwise size alone passes. A wrong-size file is unlinked from every
+   layout first (`:102-132`).
+2. `_start_fetch` builds the filesystem-mirror stack in this order
+   (`:214-226`):
+     1. `--distfiles-local` DIR, named `distfiles-local`
+     2. `--recycle-dir` DIR, named `recycle`
+   then the URI stacks: `mirror://` URIs become mirror iterators, every
+   other URI goes to the plain-URI stack (`:228-237`).
+3. `_try_next_mirror` drains the filesystem stack first (`:254-263`).
+   `_fetch_fs` requires the source size to match (`:298-328`), then a
+   digest check (`FileDigester` + `_find_bad_digest`, `:330-366`); a good
+   source is hardlinked to the primary layout path when possible
+   (`_hardlink_atomic`, `:373-383`, `:659-696`), else copied and the
+   source mtime applied (`:398-433`).
+4. Only then network URIs. `_next_uri` (`:274-296`): while the tries
+   budget allows, mirror iterators are consumed in random order
+   (`_mirror_iterator`, `:241-252`: `random.randint(0, len-1)` pop), and
+   once `remaining_tries <= tries // 2` plain URIs are tried first.
+   `--tries N` default 10, 0 = unlimited (`main.py:60-64`); a URI already
+   tried is never retried (`_tried_uris`).
+
+The fetch command
+-----------------
+`default_fetchcommand` (`:26-28`), verbatim:
+
+  wget -c -v -t 1 --passive-ftp --no-check-certificate --timeout=60 \
+      -U "Portage (Gentoo, gentoo.org) emirrordist" \
+      -O "${DISTDIR}/${FILE}" "${URI}"
+
+- Not make.globals' FETCHCOMMAND; the `-t 1` is emirrordist-specific.
+- Arguments are `shlex.split` and each is `varexpand`ed, then executed
+  directly (no shell), stdin from `/dev/null`, stdout and stderr merged
+  into the pipe (`:465-485`).
+- `DISTDIR` is `--temp-dir` when given, else `--distfiles` (`:444-449`).
+- `FILE` is the basename of a `tempfile.NamedTemporaryFile` created with
+  prefix `._emirrordist_fetch_.<pid>` in that directory (`:451-458`); the
+  empty temp file is unlinked before wget runs (`:460-463`).
+
+After the download
+------------------
+- If the temp file does not exist, try the next URI (`:487-504`).
+- Digest it (`:506-527`): a bad digest unlinks the temp file and tries the
+  next URI; a digester failure is an error and tries the next too.
+- Good: `ensure_dirs(dirname(dest))`, `os.rename(temp, dest)` where dest is
+  `distfiles/layouts[0].get_path(name)` (`:528-548`); a cross-device rename
+  falls back to `FileCopier` then unlinks the temp (`:552-574`).
+- Then `_make_layout_links` (`:576-613`) for layouts[1:]: a hardlink to
+  the primary path, or a relative symlink with `--symlinks`; the link is
+  made at a temporary name and renamed (`:659-696`).
+- Success (`_success`, `:154-182`): if the file was not previously added,
+  add its Manifest size to `added_byte_count`, add one file, and append
+  `cpv\tfile\tadded N bytes` to the success log. Remove
+  `--fetch-log-dir/<distfile>.log` if it was written. A copy left in
+  `--recycle-dir` is removed.
+- Failure (`_try_next_mirror` exhausted, `:264-272`): append
+  `cpv\tfile\tall uris failed` (or `no fetchable uris`) to the failure log
+  and record the file in `file_failures`.
+
+Fetch log
+---------
+`--fetch-log-dir DIR` writes `DIR/<distfile>.log` (`:51-58`); wget's merged
+output is appended to it by `PipeLogger` (`:478-483`). The log is unlinked
+on success (`:163-168`) and remains after a failure.
+
+RESTRICT filtering (FetchIterator.py:168-221)
+---------------------------------------------
+- `RESTRICT=fetch` drops every URI without a `fetch+`/`mirror+` prefix.
+- `RESTRICT=fetch` or `mirror` drops `mirror://` URIs unless `mirror+`,
+  or unless the mirror name is in `--restrict-mirror-exemptions`.
+- A file with no URI left is never handed to a FetchTask at all: it is
+  skipped silently (no failure log entry).
+
+Our port (decided difference): the same order and command; the tries
+counter is a simple prefix of the ordered candidate list, because the
+random mirror order is already decided in `plan()`.
