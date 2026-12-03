@@ -151,6 +151,54 @@ fn all_packages_adds_tree_versions_including_masked() {
     );
 }
 
+/// With `-a`, `$location` names where each row is: `I` installed, `P` in
+/// the main repository, `O` in an overlay, absent as `-` (gentoolkit 0.8.2
+/// `package.py` location letters; the same column `list`, `has` and `hasuse`
+/// print). Rows here are an installed-only package, a main-tree ebuild and an
+/// overlay ebuild, sorted by category and name.
+#[test]
+fn all_packages_location_names_installed_tree_and_overlay() {
+    let r = scratch("eqd-location");
+    entry(
+        &r,
+        "app-misc",
+        "inst-1",
+        "0",
+        "",
+        &[("RDEPEND", "app-misc/target")],
+    );
+    let g = repo(&r, "gentoo");
+    let o = repo(&r, "overlay");
+    fs::create_dir_all(r.join("etc/portage/repos.conf")).unwrap();
+    fs::write(
+        r.join("etc/portage/repos.conf/00-default.conf"),
+        "[DEFAULT]\nmain-repo = gentoo\n",
+    )
+    .unwrap();
+    let dep = [
+        ("KEYWORDS", "amd64"),
+        ("SLOT", "0"),
+        ("RDEPEND", "app-misc/target"),
+    ];
+    ebuild(&g, "app-misc", "tree-1", &dep);
+    ebuild(&o, "app-misc", "over-1", &dep);
+    let (rc, out, err) = run(
+        &r,
+        &["depends", "-a", "-F", "$location $cpv", "app-misc/target"],
+    );
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(
+        out,
+        "I-- app-misc/inst-1\n--O app-misc/over-1\n-P- app-misc/tree-1\n"
+    );
+    // The default rows are unchanged.
+    let (_, out, _) = run(&r, &["depends", "-a", "app-misc/target"]);
+    assert!(
+        out.starts_with("app-misc/inst-1 (app-misc/target)\n"),
+        "{out}"
+    );
+}
+
 #[test]
 fn depends_direct_flag_is_accepted() {
     // Behaviour source: gentoolkit 0.8.2, equery/depends.py:191-195 versus
