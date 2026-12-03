@@ -1254,16 +1254,16 @@ fn invoke_dyn_package(args: InvokeDynPackageArgs<'_>) -> Result<i32, String> {
     })
 }
 
-pub(crate) struct QuickpkgFromVdbArgs<'a> {
-    pub(crate) root: &'a Path,
-    pub(crate) category: &'a str,
-    pub(crate) package: &'a str,
-    pub(crate) pf: &'a str,
-    pub(crate) scratch_ebuild_dir: &'a Path,
-    pub(crate) portage_tmpdir: &'a Path,
-    pub(crate) options: &'a PackageOptions,
-    pub(crate) config_protect: &'a str,
-    pub(crate) config_protect_mask: &'a str,
+pub struct QuickpkgFromVdbArgs<'a> {
+    pub root: &'a Path,
+    pub category: &'a str,
+    pub package: &'a str,
+    pub pf: &'a str,
+    pub scratch_ebuild_dir: &'a Path,
+    pub portage_tmpdir: &'a Path,
+    pub options: &'a PackageOptions,
+    pub config_protect: &'a str,
+    pub config_protect_mask: &'a str,
 }
 
 /// `FEATURES=unmerge-backup`'s pre-unmerge binpkg of the **installed** package,
@@ -1285,7 +1285,7 @@ pub(crate) struct QuickpkgFromVdbArgs<'a> {
 /// `<pkgdir>/<cat>/<pn>/<pf>-<build_id>.<suffix>`; otherwise the bare
 /// `<cat>/<pf>.<ext>`.
 // Portage: vartree.py, dblink.quickpkg
-pub(crate) fn quickpkg_from_vdb(args: QuickpkgFromVdbArgs<'_>) -> Result<Option<PathBuf>, String> {
+pub fn quickpkg_from_vdb(args: QuickpkgFromVdbArgs<'_>) -> Result<Option<PathBuf>, String> {
     let QuickpkgFromVdbArgs {
         root,
         category,

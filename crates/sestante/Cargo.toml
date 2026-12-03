@@ -18,6 +18,7 @@ portage-repo = { path = "../portage-repo" }
 portage-profile = { path = "../portage-profile" }
 portage-binpkg = { path = "../portage-binpkg" }
 portage-fetch = { path = "../portage-fetch" }
+portuale = { path = "../portuale" }
 regex = "1"
 libc = "0.2"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

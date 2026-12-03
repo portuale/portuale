@@ -2437,6 +2437,7 @@ dependencies = [
  "portage-util",
  "portage-vdb",
  "portage-versions",
+ "portuale",
  "ratatui",
  "regex",
  "sha1",
