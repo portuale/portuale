@@ -1,6 +1,6 @@
 //! `qlop`: merge, unmerge and sync history from `emerge.log`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 
 use chrono::{Local, Months, NaiveDate, NaiveDateTime, TimeZone};
@@ -59,8 +59,11 @@ const KNOWN: &[&str] = &[
     "help",
     "r",
     "running",
+    "now",
 ];
-const WITH_VALUE: &[&str] = &["d", "date", "f", "logfile", "w", "atoms", "F", "format"];
+const WITH_VALUE: &[&str] = &[
+    "d", "date", "f", "logfile", "w", "atoms", "F", "format", "now",
+];
 
 /// What the options ask for, after the defaults and conflicts are settled.
 #[derive(Default)]
@@ -102,13 +105,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             crate::EXIT_ERROR,
         );
     }
-    if p.has(&["r", "running"]) {
-        return fail(
-            err,
-            "-r needs the running processes and is not implemented yet",
-            crate::EXIT_ERROR,
-        );
-    }
     let bad_count = |names: &[&str], what: &str| {
         (p.count(names) > 1 && names[0] == "f").then(|| format!("too many {what} options"))
     };
@@ -144,9 +140,14 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
     }
     let atoms_given = !atoms.is_empty() || p.has(&["w", "atoms"]);
-    let mode = match settle(&p, atoms_given, !bounds.is_empty(), err) {
-        Ok(m) => m,
-        Err(e) => return fail(err, &e, 1),
+    let running = p.has(&["r", "running"]);
+    let mode = if running {
+        running_mode(&p, err)
+    } else {
+        match settle(&p, atoms_given, !bounds.is_empty(), err) {
+            Ok(m) => m,
+            Err(e) => return fail(err, &e, 1),
+        }
     };
     let quiet = mode.quiet;
     let atoms: Vec<Split> = atoms
@@ -177,14 +178,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
     };
     let log = emergelog::parse(&text);
-    let sel = Select {
-        atoms: &atoms,
-        atoms_given,
-        lo: bounds.first().copied(),
-        hi: bounds.get(1).copied(),
-        window: mode.last.then(|| last_window(&log)),
-        mode: &mode,
-    };
     let fmt = p
         .value(&["F", "format"])
         .map(str::to_string)
@@ -199,6 +192,33 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         out,
         json: common.output == Output::Json,
         shown: false,
+    };
+    if running {
+        let now = args::now(&p);
+        if let Err(e) = running_view(
+            &log,
+            RunningArgs {
+                mode: &mode,
+                fmt: &fmt,
+                atoms: &atoms,
+                atoms_given,
+                now,
+                root: &common.root,
+                err,
+                sink: &mut sink,
+            },
+        ) {
+            return fail(err, &e, crate::EXIT_ERROR);
+        }
+        return 0;
+    }
+    let sel = Select {
+        atoms: &atoms,
+        atoms_given,
+        lo: bounds.first().copied(),
+        hi: bounds.get(1).copied(),
+        window: mode.last.then(|| last_window(&log)),
+        mode: &mode,
     };
     let r = if mode.emerge {
         emerge_view(&log, &sel, &fmt, &mut sink)
@@ -218,6 +238,159 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
 fn fail(err: &mut dyn Write, msg: &str, rc: u8) -> u8 {
     let _ = writeln!(err, "qlop: {msg}");
     rc
+}
+
+/// The options `-r` uses: it skips the default `-slumt` block and drops
+/// `-a`/`-p` with a warning, as the original does for `-r`.
+// Portage: portage-utils qlop.c, qlop_main
+fn running_mode(p: &Parsed, err: &mut dyn Write) -> Mode {
+    let mut m = Mode {
+        time: p.has(&["t", "time"]),
+        average: p.has(&["a", "average"]) || p.has(&["c", "summary"]),
+        predict: p.has(&["p", "predict"]),
+        human: p.has(&["H", "human"]),
+        machine: p.has(&["M", "machine"]),
+        verbose: p.has(&["v", "verbose"]),
+        quiet: p.has(&["q", "quiet"]),
+        ..Mode::default()
+    };
+    if (m.average || m.predict) && m.time {
+        qwarn(
+            err,
+            m.quiet,
+            "-a/-p (or -c) and -t cannot be used together, dropping -t",
+        );
+        m.time = false;
+    }
+    if m.average || m.predict {
+        qwarn(
+            err,
+            m.quiet,
+            "-a/-p (or -c) and -r cannot be used together, dropping -a/-p",
+        );
+        m.average = false;
+        m.predict = false;
+    }
+    if m.human && m.machine {
+        qwarn(
+            err,
+            m.quiet,
+            "-H and -M cannot be used together, dropping -M",
+        );
+        m.machine = false;
+    }
+    m
+}
+
+fn qwarn(err: &mut dyn Write, quiet: bool, text: &str) {
+    if !quiet {
+        let _ = writeln!(err, "qlop: {text}");
+    }
+}
+
+/// What the running view reads.
+struct RunningArgs<'a, 'w> {
+    mode: &'a Mode,
+    fmt: &'a str,
+    atoms: &'a [Split],
+    atoms_given: bool,
+    now: i64,
+    root: &'a std::path::Path,
+    err: &'a mut dyn Write,
+    sink: &'a mut Sink<'w>,
+}
+
+/// `-r`: the unfinished merge starts in the log, joined with the sandbox
+/// processes under `<root>/proc`. Rows are newest start first, one per
+/// `category/name`, `ETA: unknown`.
+// Portage: portage-utils qlop.c, qlop_main (do_running)
+fn running_view(log: &Log, a: RunningArgs<'_, '_>) -> Result<(), String> {
+    let RunningArgs {
+        mode,
+        fmt,
+        atoms,
+        atoms_given,
+        now,
+        root,
+        err,
+        sink,
+    } = a;
+    let probes = crate::running::running_atoms(root);
+    let cutoff = now - 10 * 24 * 60 * 60;
+    let mut candidates: Vec<&Op> = log
+        .ops
+        .iter()
+        .filter(|o| o.kind == Kind::Merge && o.end.is_none() && o.start >= cutoff)
+        .collect();
+    match &probes {
+        None => qwarn(
+            err,
+            mode.quiet,
+            "/proc doesn't exist, running merges are based on heuristics",
+        ),
+        Some(v) if v.is_empty() => {
+            // The original cannot tell "nothing runs" from "no permission".
+            // SAFETY: `geteuid` takes no arguments and returns a plain int.
+            if unsafe { libc::geteuid() } != 0 {
+                qwarn(
+                    err,
+                    mode.quiet,
+                    "insufficient privileges for full /proc access, running merges are based on heuristics",
+                );
+            }
+        }
+        Some(v) => candidates.retain(|o| v.iter().any(|(cat, pf)| probe_matches(o, cat, pf))),
+    }
+    if atoms_given {
+        candidates.retain(|o| atoms.iter().any(|a| name_matches(a, &o.name)));
+    }
+    let mut seen = HashSet::new();
+    for o in candidates.into_iter().rev() {
+        let Some((cat, pf)) = o.name.split_once('/') else {
+            continue;
+        };
+        let Some((pn, _, _)) = split_pnv(pf) else {
+            continue;
+        };
+        if !seen.insert(format!("{cat}/{pn}")) {
+            continue;
+        }
+        let name = label(fmt, o)?;
+        let elapsed = now - o.start;
+        let mut text = format!("{} >>> {name}", mode_stamp(mode, o.start));
+        if mode.time {
+            text.push_str(&format!(": {}", mode_elapsed(mode, elapsed)));
+        }
+        text.push_str("...");
+        if !o.counter.is_empty() {
+            text.push(' ');
+            text.push_str(&o.counter);
+        }
+        text.push_str(" ETA: unknown");
+        sink.line(
+            &text,
+            &[
+                ("kind", json::string("running")),
+                ("time", o.start.to_string()),
+                ("name", json::string(&name)),
+                ("elapsed", elapsed.to_string()),
+                ("eta", json::string("unknown")),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether the log's `cat/pf` is the running `cat/pf` by category and name
+/// (the probe atom keeps its version, the log match drops it).
+fn probe_matches(o: &Op, cat: &str, pf: &str) -> bool {
+    let Some((ocat, opf)) = o.name.split_once('/') else {
+        return false;
+    };
+    let Some((opn, _, _)) = split_pnv(opf) else {
+        return false;
+    };
+    ocat == cat && split_pnv(pf).is_some_and(|(pn, _, _)| pn == opn)
 }
 
 /// Applies the defaults and drops the options that cannot go together.
