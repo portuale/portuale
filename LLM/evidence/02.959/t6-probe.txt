@@ -1,0 +1,70 @@
+# T6 S0 — PKGUSE / effective USE for equal-specificity package.use atoms
+
+Portage 3.0.83 (host `emerge --version`: Portage 3.0.83, python 3.14.10-final-0).
+portuale at 477db5e1.
+
+## Probe tree
+
+A copy of the pmtest fixture tree under /tmp/opencode/t6/fixtures (the shared
+fixtures are untouched), plus `dev-libs/foo` versions 1.0, 1.5 and 2.0
+(`EAPI=8`, `SLOT=0`, `KEYWORDS=amd64`, `IUSE="bar"`) and:
+
+    >=dev-libs/foo-1 bar
+    <dev-libs/foo-2 -bar
+
+Both atoms have the same operator specificity (2) and both match foo-1.5.
+
+Command, from the fixture copy:
+
+    env -u PORTAGE_REPOSITORIES \
+      PORTAGE_CONFIGROOT=/tmp/opencode/t6/fixtures \
+      ROOT=/tmp/opencode/t6/fixtures \
+      PORTAGE_RUNNING_ROOT=/tmp/opencode/t6/fixtures \
+      DISTDIR=/tmp/opencode/t6/fixtures/distfiles \
+      PORTAGE_TMPDIR=/tmp/opencode/t6/tmp \
+      emerge -pv --color=n '=dev-libs/foo-1.5'
+
+## Result — file order A
+
+    >=dev-libs/foo-1 bar
+    <dev-libs/foo-2 -bar
+
+    [ebuild  N     ] dev-libs/foo-1.5::testrepo ... USE="bar" 0 KiB
+
+## Result — file order B (the two lines swapped)
+
+    <dev-libs/foo-2 -bar
+    >=dev-libs/foo-1 bar
+
+    [ebuild  N     ] dev-libs/foo-1.5::testrepo ... USE="-bar" 0 KiB
+
+So Portage makes the **first** file line win for equal specificity. This is
+`ordered_by_atom_specificity` (`3rdparty/portage/lib/portage/package/ebuild/_config/helper.py:14-48`):
+`best_match_to_list` keeps the first equal match, the results are reversed, and
+`getPUSE` (`_config/UseManager.py:563-579`) flattens them in that order.
+
+`emerge -pv --debug` did not print a `PKGUSE` line; the effective `USE=` line is
+the observable outcome and is the one the entry's decision rule is about.
+
+## portuale side
+
+`user_package_use_tokens` (`crates/portage-repo/src/use_flags.rs:545-563`)
+sorts by `atom_specificity` with a stable sort, so equal-specificity atoms keep
+file order; the effective-USE walk applies the tokens in that order, so the
+**last** line wins:
+
+- order A -> tokens `bar -bar` -> `bar` off;
+- order B -> tokens `-bar bar` -> `bar` on.
+
+## Reading
+
+`portage(5)` (`man 5 portage`, the `package.use` section) says: "if you need to
+remove earlier assignments or defaults, you need to explicitly specify '-*'."
+That describes sequential application: later lines override earlier ones.
+Portage's reversal makes the first line win instead. The Devmanual has no
+statement on user `package.use` line order (only the profile stable variants).
+
+The effective USE therefore differs for conflicting equal-specificity lines.
+Portage's order is a quirk against its own man page; portuale's stable file
+order follows it. No code change is proposed; the owner decides the entry's
+status (CLOSE with a quirk record, or match Portage).
