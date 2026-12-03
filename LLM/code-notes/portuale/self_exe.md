@@ -1,7 +1,7 @@
 # crates/portuale/src/self_exe.rs
-The running binary's path, resolved once for `PORTUALE_BIN` re-execs,
-plus the `portuale` binary itself when the library runs inside another
-front end.
+The running binary's path, resolved once for `PORTUALE_BIN` re-execs.
+It also resolves the `portuale` binary itself when the library runs inside
+another front end.
 
 ## module
 - Resolved once (#331) because Linux reports a replaced or unlinked running executable as `<path> (deleted)` (`/proc/self/exe`): asking `current_exe()` after a `cargo build`, or after `emerge` merged a new portuale over the running one, exports a path that does not exist and every later phase dies.

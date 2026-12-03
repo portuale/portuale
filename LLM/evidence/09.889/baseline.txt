@@ -1,0 +1,29 @@
+# T0 baseline — branch `sestante-889-residues` (2026-12-03, superseded by the T18 gate)
+
+Worktree `/home/vivo/repo/PORTUALE/portuale-baseline` (detached at `703d9ff5`,
+pre-lane main), `cargo test --release --no-fail-fast`, log `/tmp/t0-baseline4.log`.
+The scope was stopped after 19 `ok` targets; the two slow `emerge_build`
+tests (`buildpkgonly`, `source_merge`) were still running. The run is NOT a
+green baseline: the worktree was incomplete (see below). The authoritative
+verification of the final tree is the T18 `gate.sh` run
+(`LLM/evidence/merge-gate-sestante-889-residues.md` for the merge path).
+
+## Failures, all worktree-setup artifacts (no product signal)
+
+1. `portage-profile lib tests::make_globals::the_embedded_make_globals_is_upstream_plus_the_xattr_line`
+   (`NotFound` on `3rdparty/portage/cnf/make.globals`): `3rdparty/portage` is
+   gitignored and populated by `3rdparty/setup.sh`, never run in the fresh
+   worktree. The pin is identical in both trees (`portage-3.0.83`,
+   `ae324a80`); after copying the checkout from the main tree the test is
+   green (5/5 in `make_globals`, incl. the upstream-plus-xattr test).
+2. Mass `ebuild_direct`/`ebuild_digest` FAILEDs in the `portuale` binary
+   target: the fresh worktree lacked the `fixtures -> ../pmtest/fixtures`
+   symlink (committed as a link in the main tree, absent after `git worktree
+   add`), so every fixture-reading test failed. Symlink added afterwards;
+   the main tree always had it, and the T18 gate runs there.
+
+## Valid signal kept
+
+19 test targets `ok` before the stop; no failure outside the two artifacts
+above. The `gemato hash_requires_hashes` flake seen under parallel load
+passes alone (parallel `curl`/`gpg` stub contention, not a product bug).

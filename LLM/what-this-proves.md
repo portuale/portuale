@@ -1025,3 +1025,75 @@ The blocker keeps-check's hardcoded `(true, false)` is accurate: `portage-world`
 ### equery depends -a, has/hasuse tree search and eshowkw options (#872, #909, #910, #913)
 
 `equery depends -a` now takes the tree versions first and the installed-only ones after, tree copy winning on a shared cpv, with masked versions included and one shared `FIELDS`/parse/collect walk. `equery has`/`hasuse -I/-p/-o` search the installed packages plus the main tree and overlays through the same `list_tree` selection that `equery list` uses; `-I` hides installed cpvs, `-p`/`-o` filter rows, and the filtered-match exit quirk is pinned. `eshowkw -A/-T/-B` and `-v` follow the captured gentoolkit 3.0.83 layout, with `-C` forcing colour and `equery keywords` inheriting the same path; default output is byte-identical. These are companion-tool features (premise n/a), checked by `cargo test --release -p sestante` (659 passed) and the captures `LLM/evidence/02.959/t8-capture.txt`, `t9-capture.txt`, `t10-capture.txt`; the remaining #911 and the new #967 stay open (#912 and #914 landed on `sestante/backlog-882-921`).
+\n
+## 09.889 #903 — the profile reader reads the make.conf/ directory shape
+
+`load_scalar_layers` accepts `etc/portage/make.conf` as a file or a directory: a directory reads every `recursive_config_files` entry in order with one shared expansion map, so the last file wins and `${VAR}` expands across files (Portage `config.py:404-417`). `euse::make_conf_files` shares the walk, the stale warning is gone, and `emerge --info` on a scratch config root shows a variable set only in `make.conf/10-b` (pmtest `test_emerge_info_reads_make_conf_directory`).
+
+## 09.889 #889 — dispatch-conf pre-applies the auto rules
+
+Interactive mode runs `process` first and prompts only on `"pending"`; one pending update per target survives because `newest_only` deletes the older `._cfg`/`._mrg` files up front (D10, skipped for `--list` and dry runs). Identical, CVS-only and trivially-different updates resolve silently, exactly like `--auto`.
+
+## 09.889 #896 — gemato signs under -K and accepts -k alone and -S
+
+`Env::clearsign` signs under the environment's own `GNUPGHOME` (an `Env` built once per run from `-K`, `Env::new(None)` for the system keyring); `-k` without `-s` is accepted; `-S` suppresses the old warning via `drop_signature`.
+
+## 09.889 #897 — gemato keeps the top-level signature
+
+`Config.sign` is `Keep`/`With`/`Drop` decided by the pure `want_signature` (gemato `manifest.py:457-476`): an unsigned tree stays unsigned, a failed sign writes nothing because signing happens while the tree is planned in memory, `-S` drops with a notice.
+
+## 09.889 #895 — gemato refreshes imported keys over WKD and the keyserver
+
+`verify`/`openpgp-verify*` refresh the `-K` keyring unless `-R`: WKD first through host `curl` (D2), the keyserver only when WKD did not find every key, `http_proxy` in gpg's environment, `--timeout` reaching curl only; extra or missing keyserver keys fail the command. All offline, stubbed `curl`/`gpg` on `PATH`.
+
+## 09.889 #894 — gemato gpg-wrap runs a command under the -K keyring
+
+`gpg-wrap -K FILE [-R] ... -- argv` builds the keyring, refreshes unless `-R`, and spawns the child with `GNUPGHOME` set; the status is the child's code, `128 + signal` on signal (D9, gemato exits `256-sig`), 127 when the child cannot start. `Env`'s `Drop` removes the keyring.
+
+## 09.889 #904 — emirrordist module split plus option and table parity
+
+`emirrordist.rs` became `emirrordist/{mod,opts,check,logs}.rs` with no behaviour change first; then `--mirror` (comparison stays the default, decided), `--version`, `EMIRRORDIST_DEFAULT_OPTS`, the exact writable-distfiles message, the default-repo rule, config-root/repositories-configuration, strict-manifests and directory-form whitelist.
+
+## 09.889 #905 — emirrordist scheduled deletion and recycle expiry with databases
+
+Line-oriented `# sestante emirrordist db 1` files (D3, atomic temp+rename, dry runs never write, foreign files refused untouched): unused files scheduled then deleted after the delay, wanted files dropped from the db, recycle expiry strictly after 60 days inside `--recycle-dir`, name-to-cpv distfiles db, atomic scheduled-deletion log. The clock is the shared `args::now` helper.
+
+## 09.889 #906 — emirrordist cpv-annotated logs and summary counters
+
+Failure lines carry `cpv<TAB>file<TAB>msg` when `--distfiles-db` is present (bare names otherwise, decided); `-v`/`-vv` raise stderr detail with stdout unchanged; the five `MirrorDistTask` counters are pinned; `--verify-existing-digest` stays accepted-and-always-done.
+
+## 09.889 #907 — emirrordist fetches missing distfiles from mirrors and URIs
+
+Filesystem mirrors, then `mirror://`/plain URIs with the verbatim emirrordist `wget` line, `--tries` bound, seeded deterministic mirror order, temp-file digest check, atomic rename into the layout with hardlinks, fetch logs kept only on failure, `RESTRICT=fetch` never fetched, `RESTRICT=mirror` needing an exemption, parallel `-j` with the load gate, dry runs fetching nothing, unsafe names refused.
+
+## 09.889 #908 — emirrordist content-hash layout with a content database
+
+`content-hash ALGO CUTOFFS` layout parsed (without `--content-db` it is an error), fetched files landing under their digest path with both `ContentDb` directions in sync, `--distfiles-local` as the copy fast path, `--symlinks` linking after fetch.
+
+## 09.889 #911 — equery list -b shows packages without a binary
+
+`-b/--binpkgs-missing` lists installed packages whose cpv is absent from the `$PKGDIR` index, after the query matched (gentoolkit `list_.py:113-124,189-194`): installed-only, overriding `-p`/`-o`/`-I`, rc 0 when the filter empties. One shared `binpkgs` reader, no second `Packages` index.
+
+## 09.889 #915 — portuale exposes the merge and quickpkg seam as a library
+
+`crates/portuale/src/lib.rs` carries the modules, `main` stays thin, and only what T17 needs is public: `quickpkg_from_vdb`, `QuickpkgFromVdbArgs` with public fields, `PackageOptions`, `package_options_from_env`. The glibc+bash test merges and all three L1 bed variants are green (`LLM/evidence/merge-gate-sestante-889-residues.md`).
+
+## 09.889 #916 — qpkg and quickpkg build a binpkg from the VDB
+
+`qpkg ATOM` (and `world`) builds through `quickpkg_from_vdb` into `$PKGDIR` with the index written, CONFIG_PROTECT excluded unless kept, missing files reported and skipped, `-p` unchanged, nothing matched is rc 1 with nothing written; `quickpkg` offers Portage's command line over the same build (D7).
+
+## 09.889 #920 — qlop -r lists the running merges
+
+`running_atoms` probes `<root>/proc` both ways from `qlop.c` (sandbox title, build-log fd link) and `-r` joins the atoms to the log's unfinished merges (10-day cut-off, newest first, ETA unknown); no `/proc` falls back to the log with the original's warnings. `genlop -c` keeps its lenient probe.
+
+## 09.889 #922 — qlist -k lists binpkgs and -t lists the tree
+
+`binpkg_rows` over the shared `binpkgs` reader and `tree_rows` over the tree, in the `-I` row shapes with `-k`/`-t` differences pinned; `-k` and `-t` conflict with the captured error.
+
+## 09.889 #965 — sestante -F resolves keyword prefixes and BUILDID
+
+The shared expander matches `%{...}` names by prefix in canonical order and knows `BUILDID` (portage-utils `atom_format_r`); `qlist -k` fills the id from the index. Over-long keywords stay `<BAD:...>`.
+
+## 09.889 #967 — equery depends prints the real location for tree-only rows
+
+`-F $location` uses the shared `Location` letters (`I--` installed, `-P-` portage tree, `--O` overlay) for tree candidates instead of the hardcoded `I--`.
