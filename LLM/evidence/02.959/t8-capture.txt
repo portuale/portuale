@@ -1,0 +1,95 @@
+# T8 S0 — `equery depends -a`: gentoolkit 0.8.2 behaviour on a hand root
+
+Source of truth: gentoolkit 0.8.2 `equery/depends.py` (09.857 constraint 2,
+"same CLI as the originals"); this capture is a hint.
+
+## Flag plumbing (depends.py)
+
+- Help line 151: `-a, --all-packages` / `include dependencies that are not
+  installed (slow)`.
+- Parsed at line 171 (`elif opt in ("-a", "--all-packages"):
+  QUERY_OPTS["include_masked"] = True`); listed in `long_opts` at line 192.
+- Candidate set at lines 221-224: with `-a`, `pkggetter = get_cpvs`;
+  otherwise `get_installed_cpvs`.
+- `helpers.py:193-232` (`get_cpvs`): with the default `include_installed=True`
+  it yields every porttree cpv first, then every installed cpv not already
+  yielded (tree copy wins for a cpv present in both). No visibility/mask
+  filtering anywhere in the candidate set (the flag is even stored as
+  `include_masked`).
+- `depends.py:233` wraps the whole set in `sorted(pkggetter())`, so final
+  order is plain string sort of `cat/pkg-ver` strings.
+- Row format (`Printer.print_verbose`, lines 53-57) is identical for tree and
+  installed packages: `cpv (atom)`; no location/mask annotation (unlike list).
+- Exit code: `main` ends with `if got_match is None: sys.exit(1)` (line 246),
+  but `got_match` is a bool, so the branch is dead — real equery exits 0 even
+  when nothing matches. (sestante keeps its own 1-on-empty convention,
+  already pinned by `equery_depends.rs:108`; not changed here.)
+
+## Probe root (/tmp/opencode/t8root, hand-built, mirrors the S1 fixture)
+
+- `etc/portage/make.profile/make.defaults`: `ARCH="amd64"`,
+  `ACCEPT_KEYWORDS="${ARCH}"`.
+- `etc/portage/repos.conf/gentoo.conf`: `[gentoo]`, location under
+  `var/db/repos/gentoo`.
+- Repo `gentoo`: `profiles/repo_name` (`gentoo`), `profiles/categories`
+  (`app-misc`, required or portage sees zero packages),
+  `profiles/package.mask` (`app-misc/masked`), ebuilds
+  `app-misc/new/new-1.ebuild` and `app-misc/masked/masked-1.ebuild`
+  (`EAPI=8`, `RDEPEND="app-misc/lib"`), md5-cache entries
+  (`KEYWORDS=amd64` / empty, `SLOT=0`, `RDEPEND=app-misc/lib`, `EAPI=8`).
+  No Manifests: portage warns (`Manifest not found`) but still reads the
+  cache, so results are unaffected.
+- VDB: installed `app-misc/old-1` (`RDEPEND=app-misc/lib`) and
+  `app-misc/lib-1` (empty deps), each with `SLOT`/`repository`/`EAPI`/
+  `CONTENTS`/`DEPEND`.
+
+## Commands (argv as run; env below)
+
+Env: `ROOT`, `PORTAGE_CONFIGROOT` and `PORTAGE_RUNNING_ROOT` all
+`/tmp/opencode/t8root`, `DISTDIR`/`PORTAGE_TMPDIR` under /tmp, with
+`PORTAGE_REPOSITORIES` unset. `-N` keeps the verbose heading while piped,
+`-C` strips colour escapes (both are display-only; `-N` is also what the
+sestante tests pass in-process).
+
+1. `equery -N -C depends app-misc/lib` -> rc 0, stdout exactly:
+   ```
+   app-misc/old-1 (app-misc/lib)
+    * These packages depend on app-misc/lib:
+   ```
+2. `equery -N -C depends -a app-misc/lib` -> rc 0, stdout exactly:
+   ```
+   app-misc/masked-1 (app-misc/lib)
+   app-misc/new-1 (app-misc/lib)
+   app-misc/old-1 (app-misc/lib)
+    * These packages depend on app-misc/lib:
+   ```
+3. `equery -N -C depends -a app-misc/nonexistent` -> rc 0, stdout exactly:
+   ```
+    * These packages depend on app-misc/nonexistent:
+   ```
+4. `equery -N -C depends app-misc/new` -> rc 0, stdout: only the
+   ` * These packages depend on app-misc/new:` heading (tree-only packages
+   are invisible without `-a`).
+
+## Findings for S2
+
+- `-a` lists installed AND tree versions (`masked-1`, `new-1`, `old-1`),
+  string-sorted; the masked package IS included (empty KEYWORDS plus
+  package.mask), so the S1 test gets a masked case.
+- A tree-only row prints exactly like an installed row: `cpv (atom)`.
+- Ordering with distinct names is plain string sort; sestante's
+  (category, name, vercmp) sort agrees on this fixture.
+- Only the tree + ebuild-metadata layer is needed (no `Vis` filtering: the
+  masked row passes straight through). No new layer; no STOP.
+- Stream note: real equery prints the ` * These packages ...` heading to
+  stdout (it lands after the rows in a pipe because `print` block-buffers
+  while `pp.uprint` does not — terminal order is heading-first). sestante
+  prints that heading to stderr by existing design; the S1 test pins rows on
+  stdout and rc, following the existing `equery_depends.rs` tests.
+
+## Host noise (not behaviour)
+
+stderr also carries `!!! Unable to parse profile: '/etc/portage/make.profile'`
+plus its ParseError: the container's host profile chains into a repo path
+that does not exist here. It is unrelated to the probe (repos and VDB still
+resolve from the hand root); the sestante fixture does not need it.

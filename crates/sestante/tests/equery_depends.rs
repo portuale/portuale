@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-use support::{entry, on, scratch};
+use support::{ebuild, entry, on, repo, scratch};
 
 const MD5_ABC: &str = "900150983cd24fb0d6963f7d28e17f72";
 
@@ -109,6 +109,46 @@ fn quiet_template_and_exit_codes() {
     assert_eq!(run(&r, &["depends", "-a", "sed"]).0, 2);
     assert_eq!(run(&r, &["depends", "--depth=x", "sed"]).0, 2);
     assert_eq!(run(&r, &["depends"]).0, 2);
+}
+
+#[test]
+fn all_packages_adds_tree_versions_including_masked() {
+    // Behaviour source: gentoolkit 0.8.2, equery/depends.py:221-224 (with
+    // -a, help line 151, the candidate set is get_cpvs: every tree version
+    // first, then the installed-only ones, finally string-sorted) — see
+    // LLM/evidence/02.959/t8-capture.txt. The masked row passes straight
+    // through: -a does no visibility filtering.
+    let r = scratch("eqd-all");
+    entry(
+        &r,
+        "app-misc",
+        "old-1",
+        "0",
+        "",
+        &[("RDEPEND", "app-misc/lib")],
+    );
+    entry(&r, "app-misc", "lib-1", "0", "", &[]);
+    let g = repo(&r, "gentoo");
+    let tree_dep =
+        |kw: &'static str| vec![("KEYWORDS", kw), ("SLOT", "0"), ("RDEPEND", "app-misc/lib")];
+    ebuild(&g, "app-misc", "new-1", &tree_dep("amd64"));
+    ebuild(&g, "app-misc", "masked-1", &tree_dep(""));
+    fs::create_dir_all(g.join("profiles")).unwrap();
+    fs::write(g.join("profiles/package.mask"), "app-misc/masked\n").unwrap();
+    // Without -a only the installed dependant shows, exactly as before.
+    let (rc, out, _) = run(&r, &["depends", "app-misc/lib"]);
+    assert_eq!((rc, out.as_str()), (0, "app-misc/old-1 (app-misc/lib)\n"));
+    // With -a the tree versions join in, masked one included, string-sorted.
+    let (rc, out, err) = run(&r, &["depends", "-a", "app-misc/lib"]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (
+            0,
+            "app-misc/masked-1 (app-misc/lib)\napp-misc/new-1 (app-misc/lib)\n\
+             app-misc/old-1 (app-misc/lib)\n"
+        ),
+        "{err}"
+    );
 }
 
 #[test]

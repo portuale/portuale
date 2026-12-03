@@ -4,6 +4,8 @@
 use std::collections::HashSet;
 use std::io::Write;
 
+use portage_vdb::EntryKey;
+
 use super::Eq;
 use crate::applets::args::{self, Parsed};
 use crate::applets::deps::{self, Kind, Node};
@@ -11,11 +13,21 @@ use crate::applets::pkgmatch::Pkg;
 use crate::ctx::ReadDb;
 use crate::json;
 
-const USAGE: &str = "usage: equery depends [-D] [--depth=N] [-F TEMPLATE] <query>...  : list the installed packages that depend on a query";
+const USAGE: &str = "usage: equery depends [-a] [-D] [--depth=N] [-F TEMPLATE] <query>...  : list the packages that depend on a query";
 const KNOWN: &[&str] = &[
-    "D", "indirect", "depth", "F", "format", "h", "help", "d", "direct",
+    "D",
+    "indirect",
+    "depth",
+    "F",
+    "format",
+    "h",
+    "help",
+    "d",
+    "direct",
+    "a",
+    "all-packages",
 ];
-const LATER: &[&str] = &["a", "all-packages"];
+const LATER: &[&str] = &[];
 /// The dependency fields, in the order their atoms are listed.
 const FIELDS: [&str; 5] = ["DEPEND", "RDEPEND", "PDEPEND", "BDEPEND", "IDEPEND"];
 
@@ -82,18 +94,37 @@ fn fail(err: &mut dyn Write, msg: &str) -> u8 {
 }
 
 /// Every installed package with its atoms, sorted by category, name, version.
-fn load(db: &ReadDb) -> Result<Vec<Node1>, String> {
+/// With `-a`, every tree version joins in first and the installed-only
+/// packages follow, the way gentoolkit's `get_cpvs` merges them.
+// Portage: gentoolkit/equery/depends.py, `get_cpvs` via helpers.py.
+fn load(db: &ReadDb, eq: &Eq, all_packages: bool) -> Result<Vec<Node1>, String> {
+    let mut seen: HashSet<String> = HashSet::new();
     let mut all = Vec::new();
-    for pkg in Pkg::all(db)? {
-        let mut deps: Vec<Dep> = Vec::new();
-        for field in FIELDS {
-            // A string that does not parse is skipped, like the other applets.
-            let Ok(tree) = deps::parse(&db.field(&pkg.key, field)?) else {
+    if all_packages {
+        for e in crate::tree::Tree::open(&eq.common.root)?.ebuilds() {
+            let meta = e.metadata();
+            let cpv = e.cpv();
+            if !seen.insert(cpv) {
                 continue;
-            };
-            let start = deps.len();
-            collect(&tree, &mut Vec::new(), &mut deps, start);
+            }
+            all.push(Node1 {
+                pkg: Pkg {
+                    key: EntryKey::new(&e.category, e.pf()),
+                    pn: e.pn.clone(),
+                    pv: e.pv.clone(),
+                    slot: meta.get("SLOT").cloned().unwrap_or_default(),
+                },
+                deps: dep_fields(|f| Ok(meta.get(f).cloned().unwrap_or_default()))?,
+                repo: e.repo.clone(),
+                keywords: meta.get("KEYWORDS").cloned().unwrap_or_default(),
+            });
         }
+    }
+    for pkg in Pkg::all(db)? {
+        if all_packages && !seen.insert(pkg.cpv()) {
+            continue;
+        }
+        let deps = dep_fields(|f| db.field(&pkg.key, f))?;
         let repo = db.field(&pkg.key, "repository")?;
         let keywords = db.field(&pkg.key, "KEYWORDS")?;
         all.push(Node1 {
@@ -113,6 +144,20 @@ fn load(db: &ReadDb) -> Result<Vec<Node1>, String> {
             })
     });
     Ok(all)
+}
+
+/// The atoms of the dependency fields, from `get` (`FIELDS` in order).
+fn dep_fields(get: impl Fn(&str) -> Result<String, String>) -> Result<Vec<Dep>, String> {
+    let mut deps: Vec<Dep> = Vec::new();
+    for field in FIELDS {
+        // A string that does not parse is skipped, like the other applets.
+        let Ok(tree) = deps::parse(&get(field)?) else {
+            continue;
+        };
+        let start = deps.len();
+        collect(&tree, &mut Vec::new(), &mut deps, start);
+    }
+    Ok(deps)
 }
 
 /// Adds the atoms of `nodes` to `out`: blockers are left out, `||` groups
@@ -153,7 +198,7 @@ fn report(
         .value(&["depth"])
         .and_then(|d| d.parse().ok())
         .unwrap_or(0);
-    let all = load(db)?;
+    let all = load(db, eq, p.has(&["a", "all-packages"]))?;
     let template = p.value(&["F", "format"]);
     let w = |e: std::io::Error| e.to_string();
     let mut found = false;
