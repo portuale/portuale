@@ -131,6 +131,10 @@ pub struct Config {
     pub one_fs: bool,
     /// Sign the top-level Manifest; the inner value is the key.
     pub sign: Option<Option<String>>,
+    /// Build an isolated keyring from this file.
+    pub keyfile: Option<PathBuf>,
+    /// Drop the top-level signature on request (`-S`).
+    pub drop_signature: bool,
 }
 
 /// What a run did.
@@ -209,6 +213,8 @@ struct Plan<'a> {
     stack: Vec<PathBuf>,
     writes: Vec<Pending>,
     sum: Summary,
+    /// The keyring that signs the top Manifest, built once per run.
+    env: Option<sig::Env>,
 }
 
 fn join(dir: &str, name: &str) -> String {
@@ -275,6 +281,7 @@ pub fn run(top_dir: &Path, cfg: &Config) -> Result<Summary, String> {
         stack: Vec::new(),
         writes: Vec::new(),
         sum: Summary::default(),
+        env: None,
     };
     let old_top = plan.read_old(&plan.top.clone())?;
     if cfg.update && old_top.is_none() {
@@ -286,10 +293,17 @@ pub fn run(top_dir: &Path, cfg: &Config) -> Result<Summary, String> {
     if cfg.incremental && plan.old_ts.is_none() {
         return Err("-i needs a TIMESTAMP in the top-level Manifest".into());
     }
-    if cfg.update && old_top.as_ref().is_some_and(|o| o.parsed.signed) && cfg.sign.is_none() {
+    if cfg.update
+        && old_top.as_ref().is_some_and(|o| o.parsed.signed)
+        && cfg.sign.is_none()
+        && !cfg.drop_signature
+    {
         plan.sum.warnings.push(
             "the top-level Manifest was signed and is written unsigned; use -s to sign it".into(),
         );
+    }
+    if cfg.sign.is_some() || cfg.keyfile.is_some() {
+        plan.env = Some(sig::Env::new(cfg.keyfile.as_deref())?);
     }
     let mut top_coll = plan.new_coll("", true)?;
     plan.visit("", &mut top_coll)?;
@@ -301,24 +315,6 @@ pub fn run(top_dir: &Path, cfg: &Config) -> Result<Summary, String> {
         }
     }
     Ok(plan.sum)
-}
-
-/// A clear-signed copy of `text`, made by the system `gpg`.
-fn clearsign(text: &[u8], key: Option<&str>) -> Result<Vec<u8>, String> {
-    let program = std::env::var("GNUPG").unwrap_or_else(|_| "gpg".into());
-    let mut args = vec!["--batch", "--yes", "--clearsign"];
-    if let Some(k) = key {
-        args.extend(["--local-user", k]);
-    }
-    let d = sig::run(&program, &args, None, text)?;
-    if d.ok {
-        Ok(d.stdout)
-    } else {
-        Err(format!(
-            "signing failed: {}",
-            String::from_utf8_lossy(&d.stderr).trim()
-        ))
-    }
 }
 
 impl Plan<'_> {
@@ -621,9 +617,13 @@ impl Plan<'_> {
                 self.cfg.format.encode(text.as_bytes())?,
             )
         } else if let (true, Some(key)) = (coll.top, &self.cfg.sign) {
+            let env = self
+                .env
+                .as_ref()
+                .ok_or("no signing environment was built")?;
             (
                 "Manifest".to_string(),
-                clearsign(text.as_bytes(), key.as_deref())?,
+                env.clearsign(text.as_bytes(), key.as_deref())?,
             )
         } else {
             ("Manifest".to_string(), text.into_bytes())

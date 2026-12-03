@@ -39,6 +39,22 @@ fn gemato(args: &[&str]) -> (u8, String, String) {
     )
 }
 
+/// Runs `gemato` as a child with `envs` set, so a test can give it its own
+/// `PATH` or `GNUPGHOME` without touching the process environment.
+fn gemato_as(args: &[&str], envs: &[(&str, &str)]) -> (u8, String, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_sestante"));
+    cmd.arg("gemato").args(args);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let o = cmd.output().unwrap();
+    (
+        o.status.code().unwrap_or(255) as u8,
+        String::from_utf8(o.stdout).unwrap(),
+        String::from_utf8(o.stderr).unwrap(),
+    )
+}
+
 /// Runs `gemato` as a child with `stdin` piped in. The in-process runner
 /// cannot feed standard input.
 fn gemato_piped(args: &[&str], stdin: &[u8]) -> (u8, String, String) {
@@ -1250,12 +1266,184 @@ fn create_signs_the_top_manifest_with_the_named_key() {
     let (rc, out, err) = verify(&t, &["-s", "-k", "-K", keys.to_str().unwrap()]);
     assert_eq!(rc, 0, "{out}{err}");
     // An update without -s says that the signature is gone.
+    // An update without -s keeps the signature the tree came with.
     let o = Command::new(env!("CARGO_BIN_EXE_sestante"))
+        .env("GNUPGHOME", &home)
         .args(["gemato", "update", "-p", "ebuild"])
         .arg(&t)
         .output()
         .unwrap();
     assert!(String::from_utf8_lossy(&o.stderr).contains("was signed"));
+    assert!(
+        !fs::read_to_string(t.join("Manifest"))
+            .unwrap()
+            .contains("PGP")
+    );
+}
+
+/// Generates a throwaway signing key without a passphrase in `home`.
+fn throwaway_key(home: &Path, uid: &str) -> bool {
+    fs::set_permissions(home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    Command::new("gpg")
+        .env("GNUPGHOME", home)
+        .args([
+            "--batch",
+            "--yes",
+            "--pinentry-mode",
+            "loopback",
+            "--passphrase",
+            "",
+            "--quick-generate-key",
+            uid,
+            "ed25519",
+            "sign",
+            "1d",
+        ])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+fn gpg_in(home: &Path, args: &[&str]) -> std::process::Output {
+    Command::new("gpg")
+        .env("GNUPGHOME", home)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// gemato 20.15 `BaseOpenPGPMixin` takes `-K/--openpgp-key` on `create` and
+/// `update` too (`cli.py:97-123`) and builds an isolated keyring from it; the
+/// throwaway keyring is then what signs the top Manifest
+/// (`recursiveloader.py:406-409`). The secret key must be present, because
+/// signing happens inside that isolated environment.
+#[test]
+fn create_signs_with_the_k_key_ring() {
+    if !have_gpg() {
+        return;
+    }
+    let key_home = support::scratch("gm-t4-key-home");
+    let _key_agent = support::GpgAgent::of(&key_home);
+    if !throwaway_key(&key_home, "gm-t4-key@example.org") {
+        return;
+    }
+    let secret = key_home.join("secret.asc");
+    fs::write(
+        &secret,
+        gpg_in(
+            &key_home,
+            &["--armor", "--export-secret-keys", "gm-t4-key@example.org"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    let public = key_home.join("public.asc");
+    fs::write(
+        &public,
+        gpg_in(&key_home, &["--armor", "--export", "gm-t4-key@example.org"]).stdout,
+    )
+    .unwrap();
+
+    let t = repo_tree("gm-t4-create");
+    let signing_home = support::scratch("gm-t4-create-home");
+    let _signing_agent = support::GpgAgent::of(&signing_home);
+    fs::set_permissions(
+        &signing_home,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let (rc, out, err) = gemato_as(
+        &[
+            "create",
+            "-p",
+            "ebuild",
+            "-s",
+            "-K",
+            secret.to_str().unwrap(),
+            path_str(&t),
+        ],
+        &[("GNUPGHOME", signing_home.to_str().unwrap())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        fs::read_to_string(t.join("Manifest"))
+            .unwrap()
+            .starts_with("-----BEGIN PGP SIGNED MESSAGE-----")
+    );
+
+    let verify_home = support::scratch("gm-t4-verify-home");
+    let _verify_agent = support::GpgAgent::of(&verify_home);
+    fs::set_permissions(
+        &verify_home,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let (rc, out, err) = gemato_as(
+        &[
+            "verify",
+            "-R",
+            "-s",
+            "-K",
+            public.to_str().unwrap(),
+            path_str(&t),
+        ],
+        &[("GNUPGHOME", verify_home.to_str().unwrap())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+}
+
+/// gemato 20.15 `-k/--openpgp-id` only names a key (`cli.py:334-353`); it is
+/// not tied to `-s`, so `create -k ID` without signing is accepted and the
+/// top Manifest stays unsigned.
+#[test]
+fn k_without_s_is_not_a_usage_error() {
+    let t = repo_tree("gm-t4-k-alone");
+    let (rc, out, err) = write_cmd("create", &t, &["-p", "ebuild", "-k", "gm@example.org"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        !fs::read_to_string(t.join("Manifest"))
+            .unwrap()
+            .contains("PGP")
+    );
+}
+
+/// `-S/--no-sign` only turns signing off; it is not the old "signature is
+/// gone" warning gemato 20.15 prints when a signed tree is updated without
+/// `-s` (`manifest.py:464-476`, `cli.py:354-362`).
+#[test]
+fn update_dash_s_prints_no_warning() {
+    if !have_gpg() {
+        return;
+    }
+    let home = support::scratch("gm-t4-S-home");
+    let _agent = support::GpgAgent::of(&home);
+    if !throwaway_key(&home, "gm-t4-S@example.org") {
+        return;
+    }
+    let t = repo_tree("gm-t4-S");
+    let (rc, out, err) = gemato_as(
+        &[
+            "create",
+            "-p",
+            "ebuild",
+            "-s",
+            "-k",
+            "gm-t4-S@example.org",
+            path_str(&t),
+        ],
+        &[("GNUPGHOME", home.to_str().unwrap())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        fs::read_to_string(t.join("Manifest"))
+            .unwrap()
+            .starts_with("-----BEGIN PGP SIGNED MESSAGE-----")
+    );
+    let (rc, out, err) = gemato_as(
+        &["update", "-p", "ebuild", "-S", path_str(&t)],
+        &[("GNUPGHOME", home.to_str().unwrap())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(!err.contains("was signed"), "{err}");
     assert!(
         !fs::read_to_string(t.join("Manifest"))
             .unwrap()

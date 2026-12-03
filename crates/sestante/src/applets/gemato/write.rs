@@ -161,9 +161,6 @@ fn config(p: &args::Parsed, update: bool) -> Result<Config, String> {
     if p.has(&["s"]) && p.has(&["S"]) {
         return Err("-s and -S exclude each other".into());
     }
-    if p.has(&["k"]) && !p.has(&["s"]) {
-        return Err("-k names the key for -s".into());
-    }
     let format = match p.value(&["C"]) {
         Some(f) => create::Compression::parse(f)?,
         None => create::Compression::Gz,
@@ -194,5 +191,7 @@ fn config(p: &args::Parsed, update: bool) -> Result<Config, String> {
         update,
         one_fs: p.has(&["x"]),
         sign,
+        keyfile: p.value(&["K"]).map(std::path::PathBuf::from),
+        drop_signature: p.has(&["S"]),
     })
 }
