@@ -1,0 +1,1 @@
+emerge: dev-libs/pretendprobe-1.0: !!! /tmp/opencode/957-s0/work2/repo/dev-libs/pretendprobe/pretendprobe-1.0.ebuild: size differs (expected 352, got 422) (/tmp/opencode/957-s0/work2/repo/dev-libs/pretendprobe/Manifest)

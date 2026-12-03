@@ -1,0 +1,14 @@
+SKIP global-updates/repo: thin=True use-manifests=True pkgs=4
+SKIP overlay: thin=True use-manifests=True pkgs=13
+SKIP overlay-p571: thin=True use-manifests=True pkgs=0
+SKIP repnamerepo: thin=True use-manifests=True pkgs=1
+SKIP repo: thin=True use-manifests=True pkgs=1204
+SKIP repo-341: thin=True use-manifests=True pkgs=17
+SKIP repo-341-formats: thin=True use-manifests=True pkgs=0
+SKIP repo-348: thin=True use-manifests=True pkgs=63
+SKIP repo-355: thin=True use-manifests=True pkgs=18
+SKIP repo-p571: thin=True use-manifests=True pkgs=4
+THICK thickmanifest: pkgs=3 failing=2
+  FAIL thickmanifest/dev-libs/treecheckabort: UNLISTED metadata.xml
+  FAIL thickmanifest/dev-libs/treecheckauxabort: UNLISTED files/extra.patch
+TOTAL failing thick package dirs: 2
