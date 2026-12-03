@@ -38,20 +38,72 @@ GLEP 74 tree verification before a phase (#947 S1, standalone path).
   `Digest` (writes the Manifest), `Help`, `Clean` (read no tree file),
   `Qmerge` (image already built), `Unmerge` (installed package), `Refused`.
   `--skip-manifest` skips the whole check at the `ebuild.rs` call site.
-- Exactly two lexical `check_tree_digests` sites, never the shared lower
-  function: `ebuild.rs` before the command loop (this slice) and the
-  `check_source_build` helper in this module. The helper is called from
+- Exactly three lexical `check_tree_digests` sites, never the shared lower
+  function: `ebuild.rs` before the command loop (this slice), the
+  `check_source_build` helper in this module, and `pretend_one_entry`
+  (`emerge_build/scheduler.rs`) before `run_clean`. The helper is called from
   every source-build funnel — `build_one_source_entry` (the `-jN` and
   captured-serial path, `scheduler.rs:96`), `merge_one_source_entry` (the
   foreground serial loop; S0d named only the first, but the default `-j1`
   run takes the second), and `run_buildpkgonly` (the image is built from
   the package tree too) — after the pre-build `clean`, before the `install`
   chain. `run_qmerge` never passes through these funnels, so binary/image
-  merges are unchecked. The up-front `pkg_pretend` pass runs before the
-  guard by design (recorded as residue #957).
+  merges are unchecked. The up-front `pkg_pretend` pass runs its own check
+  before `clean` (see below), so a failing tree is refused before the
+  ebuild is sourced.
+
+## enum TreeDigestError::Unreadable
+- `Missing` is reserved for `symlink_metadata` returning `NotFound` (a truly
+  absent listed file). An `EBUILD` that is a symlink to `/proc/self/mem` is a
+  regular file by `is_file()` and reaches `disk_files`, but reading it fails
+  with `EIO`; `verify_digests`' `Error::Io` (and any other variant) now maps to
+  `Unreadable`, displayed as `!!! {file}: cannot be read: {error}
+  ({manifest})`. The `Io` variant embeds the path in its own message, so the
+  stored text is `source.to_string()` and the path is not printed twice.
+- A listed name that is a directory or a dangling symlink loop is dropped by
+  `disk_files`' `is_file()` and surfaces from the listed-entry loop; there
+  `symlink_metadata` distinguishes `NotFound` (`Missing`) from
+  exists-but-not-a-regular-file (`Unreadable`, `not a regular file`) and a
+  stat error (its text). A regular file the scan missed (a swallowed
+  `read_dir` error) is `Unreadable` with `not seen in the package directory
+  listing`; the entries exist, so they no longer print as missing.
+- Tests: `an_unreadable_tree_file_is_not_reported_as_missing` (red before the
+  split, when the I/O error printed as "missing"; `/proc/self/mem` keeps it
+  non-vacuous as root),
+  `a_listed_name_that_is_not_a_regular_file_is_not_reported_as_missing`
+  (directory plus an `ELOOP` symlink loop), and
+  `a_truly_absent_listed_file_is_still_reported_as_missing` (the guard).
+
+## fn check_source_build / pkg_pretend tree check
+- `pkg_pretend` is a function of the `.ebuild`, which the Manifest lists as
+  an `EBUILD` entry: before this move a tampered ebuild was *executed*
+  before the build funnel refused it (S0 capture,
+  `LLM/evidence/02.957-958-966/pretend-exposure.md`). `pretend_one_entry`
+  calls `check_tree_digests(pkg_dir, Manifest)` before `run_clean`, so every
+  source pretend path (scheduler `-jN`, serial `-j1`, `--buildpkgonly`, the
+  mixed plan's source arm) is covered without a second caller-side call.
+  `clean` never sources the ebuild, so the check's position changes nothing
+  for it.
+- Limit, outside this change: the package Manifest lists the ebuild but not
+  the eclasses it inherits, so a tampered eclass can still run in
+  `pkg_pretend`.
+- `digest` decision: with `digest` in the entry's resolved `FEATURES` the
+  build funnel refreshes the Manifest and then checks it, and a pretend pass
+  must not write the tree. The pretend skips the check in that case and
+  leaves the package to the build; after a refresh the check passes by
+  construction, so nothing is lost. `entry_features` (`scheduler.rs`) is the
+  single derivation: the last `FEATURES` in the entry `build_env`, else the
+  run-wide `options.features`. `--buildpkgonly`'s pretend options carry an
+  empty `features` field, so reading `options.features` alone would check a
+  digest entry and refuse a tree the build would have refreshed
+  (mutation-pinned by `pretend_leaves_a_digest_feature_package_to_the_build`).
+- Binary entries are structurally out: they pretend through
+  `pretend_binary_entry_from_path` (`emerge_getbinpkg.rs`) and never reach
+  `pretend_one_entry`; no repository package directory is read, so the tree
+  check does not apply.
 
 ## tests
-- Twelve tests on scratch thick repos, each grounded in the S0 predicate
+- Tests on scratch thick repos, each grounded in the S0 predicate
   (`LLM/evidence/02.947/README.md`) plus the owner decision; the unlisted
   `metadata.xml` case records the Portage difference inline.
 
