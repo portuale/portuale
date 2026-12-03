@@ -50,6 +50,12 @@ expected value for a stated reason.
 - Code must be readable by humans. Comments and documentation are in
   international English (`LLM/` is the exception).
 - Functions have a clear behaviour and are small enough to hold in the head.
+- The supported Rust toolchain is the penultimate available `dev-lang/rust-bin`
+  release, walked down to the first stable (`amd64`) one if that is `~amd64`
+  (the live `9999` is ignored), capped by the `rust` package of the latest
+  released Alpine, which the musl build uses. On 2026-12-03 that is 1.96.1
+  (Alpine 3.24.4); it becomes 1.98.1 once Alpine 3.25 is out. Independent of
+  `edition = "2024"`. Details: `AGENTS.md`, "Rules that always apply".
 - Less code is better. A change that improves features and also shrinks the
   code (tests excluded) is worth more than one that only adds code.
 
