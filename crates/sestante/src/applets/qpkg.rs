@@ -5,13 +5,15 @@
 
 use std::collections::HashSet;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use portage_vdb::EntryKey;
 
 use super::args::{self, Parsed};
 use super::atom_split::split_pnv;
 use super::pkgmatch::{Pkg, matches};
+use crate::binpkgs;
+use crate::binpkgs::Bin;
 use crate::common::{Common, Output};
 use crate::ctx::ReadDb;
 use crate::json;
@@ -24,21 +26,6 @@ const KNOWN: &[&str] = &[
     "quiet", "C", "nocolor", "color", "h", "help",
 ];
 const WRITES: &str = "writes files: not implemented yet";
-
-/// One binary package of `$PKGDIR`.
-struct Bin {
-    category: String,
-    pf: String,
-    slot: String,
-    path: Option<PathBuf>,
-    bytes: u64,
-}
-
-impl Bin {
-    fn cpv(&self) -> String {
-        format!("{}/{}", self.category, self.pf)
-    }
-}
 
 /// Runs `qpkg`; 0 on success, 1 when nothing matched, 2 on a usage error or a
 /// form that would write.
@@ -99,13 +86,13 @@ fn go(
             }
         }
         if any {
-            let dir = pkgdir(common, p);
+            let dir = binpkgs::pkgdir(common, p.value(&["P", "pkgdir"]));
             writeln!(out, " * Packages can be found in {}", dir.display()).map_err(io)?;
         }
         return Ok(any);
     }
-    let dir = pkgdir(common, p);
-    let mut bins = binpkgs(&dir)?;
+    let dir = binpkgs::pkgdir(common, p.value(&["P", "pkgdir"]));
+    let mut bins = binpkgs::read(&dir)?;
     if !p.pos.is_empty() {
         bins.retain(|b| p.pos.iter().any(|a| matches(a, &as_pkg(b), false)));
     }
@@ -197,49 +184,6 @@ fn as_pkg(b: &Bin) -> Pkg {
         pv,
         slot: b.slot.clone(),
     }
-}
-
-/// `$PKGDIR`: `-P`, else the configured one, below `--root`.
-fn pkgdir(common: &Common, p: &Parsed) -> PathBuf {
-    if let Some(v) = p.value(&["P", "pkgdir"]) {
-        return PathBuf::from(v);
-    }
-    let cfg = super::useflags::profile_config(&common.root);
-    let dir = if cfg.pkgdir.is_empty() {
-        "/var/cache/binpkgs"
-    } else {
-        cfg.pkgdir.as_str()
-    };
-    common.root.join(dir.trim_start_matches('/'))
-}
-
-/// The packages of `dir`, from its `Packages` index and the files in it,
-/// sorted by name.
-fn binpkgs(dir: &Path) -> Result<Vec<Bin>, String> {
-    let entries = portage_binpkg::populate_local_pkgdir(dir, true, false)?;
-    let mut v: Vec<Bin> = entries
-        .iter()
-        .filter_map(|e| {
-            let cpv = e.get("CPV")?;
-            let (category, pf) = cpv.split_once('/')?;
-            let path = e.get("PATH").filter(|p| !p.is_empty()).map(|p| dir.join(p));
-            let bytes = path
-                .as_ref()
-                .and_then(|p| std::fs::symlink_metadata(p).ok())
-                .map(|m| m.len())
-                .or_else(|| e.get("SIZE").and_then(|s| s.parse().ok()))
-                .unwrap_or(0);
-            Some(Bin {
-                category: category.to_string(),
-                pf: pf.to_string(),
-                slot: e.get("SLOT").cloned().unwrap_or_else(|| "0".to_string()),
-                path,
-                bytes,
-            })
-        })
-        .collect();
-    v.sort_by(|a, b| (&a.category, &a.pf, &a.path).cmp(&(&b.category, &b.pf, &b.path)));
-    Ok(v)
 }
 
 /// A size in KiB, or MiB when over about a thousand KiB rounded to the nearest unit.

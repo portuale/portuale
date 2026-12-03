@@ -5,6 +5,7 @@
 //! [`common`] strips the options every applet shares before the applet runs.
 
 mod applets;
+pub mod binpkgs;
 pub mod common;
 pub mod ctx;
 #[doc(hidden)]

@@ -61,7 +61,7 @@ mod qwhich;
 mod qxpak;
 mod revdep_rebuild;
 pub(crate) mod treekw;
-mod useflags;
+pub(crate) mod useflags;
 
 use crate::common::Common;
 

@@ -11,9 +11,11 @@ needs a quickpkg-style tarball from the installed files, which stays out.
 - `-p atom`: ` - cat/pf:` for each installed match, as the original.
 
 ## fn binpkgs
-Uses `portage_binpkg::populate_local_pkgdir` (the `Packages` index, then the
-directory scan), so gpkg and xpak both work; the original only sees `.tbz2`
-names. A missing SLOT is read as `0`.
+Uses `crate::binpkgs::read` (one reader shared with `qwhich`, `qlist -k` and
+`equery list -b`), which wraps `portage_binpkg::populate_local_pkgdir` (the
+`Packages` index, then the directory scan), so gpkg and xpak both work; the
+original only sees `.tbz2` names. A missing SLOT is read as `0`. `pkgdir` is
+the shared `crate::binpkgs::pkgdir(common, -P value)`.
 
 ## Deliberate differences
 - `-l/--list [atom]` is an addition: plain list of binpkgs, `--json` rows.
