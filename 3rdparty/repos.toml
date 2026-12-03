@@ -54,12 +54,12 @@ url = "https://github.com/vivo75/brush"
 kind = "cargo-git-dependency"
 checkout_path = "3rdparty/brush"
 ref = "main"
-commit = "59e9b3800b2611495dbfa365f510fb321ef1154a"
+commit = "cf33d6cc49339225dff596de678cea963049beac"
 pinned_in = "crates/portuale/Cargo.toml"
-pinned_at = "2026-11-15"
+pinned_at = "2026-12-03"
 tracking_doc = "docs/brush-pin.md"
 # Thin fork (since 2026-09-05): vivo75/brush `main` = upstream
-# reubeno/brush `main` (6a688f19) + the three still-carried
+# reubeno/brush `main` (b2348594) + the three still-carried
 # docs/brush-pr/ fixes (02 `f3bf115c`, 04 `07a3723a`, 05's regression
 # test `868ff957`), nothing else; exact-commit pinned. Fixes 01, 03 and
 # 06's `export` half landed upstream as #1416, #1276 and #1564 and are
@@ -77,7 +77,7 @@ kind = "reference-checkout"
 checkout_path = "3rdparty/portage-cli"
 ref = "master"
 commit = "930d90d7ce45fb469857bd28ac5a069b31e00dc3"
-pinned_at = "2026-11-15"
+pinned_at = "2026-12-03"
 tracking_doc = "docs/history/solver-backends-analysis.md"
 
 [devmanual]
@@ -87,4 +87,4 @@ kind = "reference-checkout"
 checkout_path = "3rdparty/devmanual"
 ref = "master"
 commit = "8d0110a9c2a1306b4507e0886bb13bb903c760b3"
-pinned_at = "2026-11-15"
+pinned_at = "2026-12-03"
