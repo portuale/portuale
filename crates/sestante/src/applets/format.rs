@@ -3,6 +3,13 @@
 
 use super::atom_split::Split;
 
+/// The canonical keywords in the order `atom_format_r` checks them; the
+/// text inside `%{...}` matches when it is a prefix of one of these.
+const KEYWORDS: &[&str] = &[
+    "CATEGORY", "P", "PN", "PV", "PVR", "PF", "PR", "SLOT", "SUBSLOT", "REPO", "pfx", "sfx", "USE",
+    "BUILDID",
+];
+
 /// The value of one placeholder; `None` when the atom has no such part.
 fn value(name: &str, s: &Split, brace: bool) -> Option<String> {
     let nonempty = |x: &str| (!x.is_empty()).then(|| x.to_string());
@@ -10,10 +17,14 @@ fn value(name: &str, s: &Split, brace: bool) -> Option<String> {
         Some(v) => format!("{}-{v}", s.pn),
         None => s.pn.clone(),
     };
-    match name {
+    let Some(keyword) = KEYWORDS.iter().copied().find(|k| k.starts_with(name)) else {
+        return Some(format!("<BAD:{name}>"));
+    };
+    match keyword {
         // The bracket form is for building `cat/name`: it carries the slash.
-        "" | "CATEGORY" | "CAT" if !brace => s.category.as_ref().map(|c| format!("{c}/")),
-        "" | "CATEGORY" | "CAT" => s.category.clone(),
+        "CATEGORY" if !brace => s.category.as_ref().map(|c| format!("{c}/")),
+        "CATEGORY" => s.category.clone(),
+        "P" => Some(name_ver(s.pv.clone())),
         "PN" => Some(s.pn.clone()),
         "PV" => s.pv.clone(),
         // PMS: PR is `r0` when the version has no revision; `%[PR]` shows only a written one.
@@ -24,7 +35,6 @@ fn value(name: &str, s: &Split, brace: bool) -> Option<String> {
         "PR" => s.pr.clone(),
         "PVR" => s.pvr(),
         "PF" => Some(name_ver(s.pvr())),
-        "P" => Some(name_ver(s.pv.clone())),
         "SLOT" => s.slot.clone(),
         "SUBSLOT" => s.subslot.clone(),
         "REPO" => s.repo.clone(),
@@ -32,7 +42,9 @@ fn value(name: &str, s: &Split, brace: bool) -> Option<String> {
         "sfx" => nonempty(&s.sfx),
         // The split model carries no use dependencies, so `%{USE}` is unset.
         "USE" => None,
-        other => Some(format!("<BAD:{other}>")),
+        "BUILDID" if brace => Some(s.build_id.to_string()),
+        "BUILDID" => (s.build_id > 0).then(|| format!("~{}", s.build_id)),
+        _ => None,
     }
 }
 
@@ -114,6 +126,26 @@ mod tests {
         assert_eq!(expand("%{CATEGORY}|%{PN}", &s), "sys-apps|sed");
         let bare = Split::parse("sed").unwrap();
         assert_eq!(expand("%[CATEGORY]%[PN]", &bare), "sed");
+    }
+
+    #[test]
+    fn keyword_prefixes_resolve_like_the_original() {
+        let s = Split::parse("sys-apps/sed-4.10-r1:0/1::gentoo").unwrap();
+        // The check order is the canonical list (`atom.c:1116-1218`).
+        assert_eq!(
+            expand("%{CA}|%{SL}|%{SUBS}|%{RE}|%{P}|%{PR}", &s),
+            "sys-apps|0|1|gentoo|sed-4.10|r1"
+        );
+        assert_eq!(expand("%{p}|%{s}", &s), "<unset>|<unset>");
+        assert_eq!(expand("%{SLOTX}|%{CATEGOR}", &s), "<BAD:SLOTX>|sys-apps");
+    }
+
+    #[test]
+    fn build_id_is_a_keyword_with_brace_and_tilde_forms() {
+        let mut s = Split::parse("app-misc/a-1").unwrap();
+        assert_eq!(expand("%{BUILDID}|%{BUI}|%[BUILDID]", &s), "0|0|");
+        s.build_id = 3;
+        assert_eq!(expand("%{BUILDID}|%{BUI}|%[BUILDID]", &s), "3|3|~3");
     }
 
     #[test]

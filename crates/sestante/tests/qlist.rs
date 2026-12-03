@@ -306,6 +306,57 @@ fn format_expands_the_documented_variables() {
     );
 }
 
+/// A keyword is a prefix of a canonical name, checked in the canonical
+/// order (portage-utils 0.97.1 `libq/atom.c:1116-1218`): `%{SL}` is SLOT,
+/// `%{CA}` CATEGORY; an over-long keyword stays `<BAD:...>`. Host capture
+/// `LLM/evidence/09.889/t19-capture.txt`.
+#[test]
+fn format_resolves_keyword_prefixes() {
+    let root = vdb("qlist-format-prefix");
+    assert_eq!(
+        on(
+            &root,
+            &[
+                "qlist",
+                "-I",
+                "-F",
+                "%{CA}/%{PN}:%{SL}|%{CATEGOR}",
+                "-e",
+                "sed"
+            ]
+        )
+        .1,
+        "sys-apps/sed:0|sys-apps\n"
+    );
+}
+
+/// `BUILDID` is a canonical keyword: the brace form prints the id, the
+/// bracket form prepends `~`. An installed package has none (`0` / empty);
+/// `-k` carries the index's `BUILD_ID` (`atom.c:1175-1186`, capture
+/// `LLM/evidence/09.889/t19-capture.txt`).
+#[test]
+fn format_prints_the_build_id() {
+    let root = vdb("qlist-format-buildid");
+    assert_eq!(
+        on(
+            &root,
+            &["qlist", "-I", "-F", "%{BUILDID}|%[BUILDID]", "-e", "sed"]
+        )
+        .1,
+        "0|\n"
+    );
+    let kroot = scratch("qlist-format-buildid-k");
+    pkgdir(&kroot, &[("dev-util", "f459-top-1")]);
+    assert_eq!(
+        on(
+            &kroot,
+            &["qlist", "-k", "-I", "-F", "%{BUILDID}|%{BUI}|%[BUILDID]"]
+        )
+        .1,
+        "1|1|~1\n"
+    );
+}
+
 /// `%{USE}` is `<unset>`, anything else unknown is `<BAD:name>`, and an
 /// empty `%{}` expands to the category: portage-utils 0.97.1; host probes
 /// (`-e sys-apps/sed`): `-F '[%{USE}]'` prints `[<unset>]`,

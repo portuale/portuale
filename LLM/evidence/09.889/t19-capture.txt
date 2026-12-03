@@ -1,0 +1,51 @@
+# T19 capture — `-F` keyword prefixes and BUILDID (portage-utils 0.97.1, 2026-12-03)
+
+Source: `/var/cache/distfiles/portage-utils-0.97.1.tar.xz`, `libq/atom.c`
+`atom_format_r` (`:1055-1230`). Grounding rules:
+
+- The keyword is matched with `strncmp(canonical, fmt, len)`, i.e. the text
+  inside `%{...}`/`%[...]` must be a **prefix** of a canonical keyword. The
+  check order is `CATEGORY, P, PN, PV, PVR, PF, PR, SLOT, SUBSLOT, REPO,
+  pfx, sfx, USE, BUILDID` (`atom.c:1116-1218`), so a shorter keyword can win:
+  `%{P}` is P (not PF/PN), `%{PR}` is PR (PVR fails because it is compared
+  against the prefix `PR` and differs at the second byte).
+- An unmatched keyword prints `<BAD:<text>>` (`atom.c:1216-1217`).
+- `BUILDID` (`atom.c:1175-1186`): `%{BUILDID}` prints the value (with the
+  `%[BUILDID]` bracket form it prints `~N`; the tilde is the `connected`
+  separator). It is a canonical keyword, never `<BAD:BUILDID>`. An atom
+  string carries no build id, so it prints `0` in the brace form and nothing
+  in the bracket form; only a binary-package tree supplies a real id.
+- Therefore both halves of #965 are real: prefix matching exists and BUILDID
+  is a known keyword. Steps 2-3 of T19 are done, not a "none, pinned".
+
+Host probes (`qatom -F ... '=dev-util/f459-top-1.0-r2:0/1::gentoo'`):
+
+```
+%{SL}       => 0
+%{CA}       => dev-util
+%{SUBS}     => 1
+%{BUI}      => 0
+%{P}        => f459-top-1.0
+%{PR}       => r2
+%{PF}       => f459-top-1.0-r2
+%{p}        => =                 (pfx)
+%{s}        => <unset>           (sfx)
+%{RE}       => gentoo
+%{SLOTX}    => <BAD:SLOTX>
+%{BUILDID}  => 0
+%[BUILDID]  => (empty)
+%{PN}       => f459-top
+%{PV}       => 1.0
+%{PVR}      => 1.0-r2
+```
+
+Binpkg tree (nested `$PKGDIR`, `BUILD_ID: 1` stanza), from the T15 capture:
+
+```
+$ qlist -k -I -F '%{BUILDID}|%{PF}|%{SLOT}|%{REPO}'
+1|f459-top-1|0|<unset>
+$ qlist -k -I -F '%[BUILDID]'
+~1
+$ qlist -k -I -v            # default format uses %[BUILDID]
+dev-util/f459-top-1~1
+```

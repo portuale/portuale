@@ -133,6 +133,18 @@ fn orphans_writes_the_argument_not_a_format() {
     );
 }
 
+/// A keyword may be a prefix of a canonical name (portage-utils 0.97.1
+/// `libq/atom.c:1116-1218`, capture `LLM/evidence/09.889/t19-capture.txt`):
+/// `%{CA}` is CATEGORY and `%{SL}` SLOT.
+#[test]
+fn format_resolves_keyword_prefixes() {
+    let root = with_files("qfile-format-prefix");
+    assert_eq!(
+        on(&root, &["qfile", "-F", "%{CA}/%{PN}:%{SL}", "/bin/sed"]),
+        (0, "sys-apps/sed:0: /bin/sed\n".to_string(), String::new())
+    );
+}
+
 /// Malformed `-F` formats print inline and still exit 0, as portage-utils
 /// 0.97.1 `libq/atom.c` `atom_format_r` does (host probes 2026-12-03): an
 /// unknown variable is `<BAD:NOPE>` under either bracket, a lone `%`
