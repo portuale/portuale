@@ -1,0 +1,146 @@
+# T9 capture: real `equery has` / `hasuse` with `-p` / `-o` / `-I`
+
+Sources: gentoolkit 0.8.2 `equery/has.py:60-157`, `equery/hasuse.py:60-145`,
+`package.py:512-579` (`PackageFormatter.location`, `format_package_location`).
+Host: `equery (0.8.2)`, run with `ROOT=$R PORTAGE_CONFIGROOT=$R`
+(`!!! Unable to parse profile: '/etc/portage/make.profile'` lines are host
+noise — the host profile is broken — and are omitted below).
+
+## Fixture root ($R)
+
+- installed `app-misc/foo-1` (`SLOT=0`, `repository=gentoo`, `USE=a`,
+  `IUSE=a`, `KEYWORDS=amd64`)
+- installed `app-misc/gone-1` (`SLOT=0`, `repository=gentoo`, `USE=x`,
+  `IUSE=z`, `KEYWORDS=amd64`; no ebuild anywhere)
+- main repo `gentoo`: `app-misc/foo-1` (`IUSE="a"`), `app-misc/foo-2`
+  (`IUSE="a b"`), both `KEYWORDS="amd64" SLOT="0"`; real ebuild files plus
+  md5-cache entries plus Manifests (host portage needs all three; portuale's
+  own `Tree` reads only the md5-cache)
+- overlay repo `ovl` (`metadata/layout.conf`: `masters = gentoo`):
+  `app-misc/bar-1` (`IUSE="b c"`, `KEYWORDS="amd64" SLOT="0"`)
+- `$R/etc/portage/repos.conf` is one file with both repo sections;
+  `profiles/categories` lists `app-misc` in each repo;
+  `make.profile/make.defaults` sets `ARCH/ACCEPT_KEYWORDS=amd64`
+
+## Location column (`package.py:545-579`)
+
+`[I--]` installed but no ebuild any more; `[-P-]` in the main tree only;
+`[--O]` in an overlay only; `[IP-]` installed and in the main tree;
+`[I-O]` installed and in an overlay. Mask column for a gone ebuild is `??`
+(`has IUSE z` prints `[I--] [??] app-misc/gone-1:0`).
+
+## Runs (`-N -C`; stdout then `rc=`)
+
+$ equery -N -C has -p IUSE b
+ * Searching for IUSE b ...
+[-P-] [  ] app-misc/foo-2:0
+rc=0
+
+$ equery -N -C has -p IUSE a
+ * Searching for IUSE a ...
+[IP-] [  ] app-misc/foo-1:0
+[-P-] [  ] app-misc/foo-2:0
+rc=0
+
+$ equery -N -C has -p -o IUSE b
+ * Searching for IUSE b ...
+[--O] [  ] app-misc/bar-1:0
+[-P-] [  ] app-misc/foo-2:0
+rc=0
+
+$ equery -N -C has -o IUSE b
+ * Searching for IUSE b ...
+[--O] [  ] app-misc/bar-1:0
+rc=0
+
+$ equery -N -C has -p -o -I IUSE b
+ * Searching for IUSE b ...
+[--O] [  ] app-misc/bar-1:0
+[-P-] [  ] app-misc/foo-2:0
+rc=0
+
+$ equery -N -C has -p -o -I IUSE a
+ * Searching for IUSE a ...
+[-P-] [  ] app-misc/foo-2:0
+rc=0
+
+$ equery -N -C hasuse -p -o b
+ * Searching for USE flag b ...
+[--O] [  ] app-misc/bar-1:0
+[-P-] [  ] app-misc/foo-2:0
+rc=0
+
+$ equery -N -C hasuse -p b
+ * Searching for USE flag b ...
+[-P-] [  ] app-misc/foo-2:0
+rc=0
+
+$ equery -N -C hasuse -o b
+ * Searching for USE flag b ...
+[--O] [  ] app-misc/bar-1:0
+rc=0
+
+$ equery -N -C hasuse -p -o -I b
+ * Searching for USE flag b ...
+[--O] [  ] app-misc/bar-1:0
+[-P-] [  ] app-misc/foo-2:0
+rc=0
+
+$ equery -N -C hasuse b
+ * Searching for USE flag b ...
+rc=1
+
+$ equery -N -C has -p KEYWORDS amd64
+ * Searching for KEYWORDS amd64 ...
+[IP-] [  ] app-misc/foo-1:0
+[-P-] [  ] app-misc/foo-2:0
+rc=0
+
+$ equery -q -C has -p IUSE b
+app-misc/foo-2
+rc=0
+
+$ equery -N -C has -p -o IUSE a b
+ * Searching for IUSE a ...
+[IP-] [  ] app-misc/foo-1:0
+[-P-] [  ] app-misc/foo-2:0
+ * Searching for IUSE b ...
+[--O] [  ] app-misc/bar-1:0
+[-P-] [  ] app-misc/foo-2:0
+
+rc=0
+
+## Rules derived (all observed above, not inferred)
+
+1. `-I` means exclude installed packages from the search path
+   (`has.py:82-85`, `hasuse.py:82-85`); with `-I`, a cpv that is installed
+   is not listed even when its tree ebuild matches (`-p -o -I IUSE a`
+   hides installed `foo-1` although tree `foo-1` has `IUSE=a`).
+2. A package in both the VDB and the tree prints once, with the combined
+   marker (`[IP-]` for installed `foo-1`, never two rows).
+3. Ordering is by cpv: `bar-1` before `foo-2` (`matches.sort()`).
+4. Exit code is 0 as soon as something matched, 1 when nothing printed —
+   except the `has` quirk below. Only tree packages matching is still 0
+   (`has -p IUSE b`, `hasuse -p b`).
+5. `has` quirk: `got_match` is set before the location filter
+   (`has.py:225-228`: `display_pkg(...)` return value ignored), so
+   `has -p IUSE z` (only installed-only `gone-1` matches, location `I--`
+   filtered by `-p`) prints just the heading and exits 0. `hasuse`
+   instead keys `got_match` off the display function's return value
+   (`hasuse.py:191-194`), so the same situation exits 1.
+6. Location filter (`has.py:112-120`, `hasuse.py:107-115`): `-p` without
+   `-o` prints only rows whose location contains `P`; `-o` without `-p`
+   only rows with `O`; both or neither print everything searched.
+7. `-I` with neither `-p` nor `-o` is a fatal error, exit 1:
+   `gentoolkit.errors.GentoolkitFatalError: Fatal error: Not searching in
+   installed, Portage tree, or overlay. Nothing to do.` (from
+   `query.py:171 smart_find`; without `--debug` only
+   `Add '--debug' to global options for traceback.` reaches stderr).
+8. Long `--exclude-installed` is silently ignored by the original: both
+   parsers compare against the misspelt `"--exclue-installed"`
+   (`has.py:141`, `hasuse.py:120`). portuale accepts the long form
+   deliberately (as it already does for `list`).
+9. Row format in the verbose form is `[$location] [$mask] $cpv:$slot` —
+   the same `PackageFormatter._tmpl_verbose` that `equery list` uses, so
+   no layer beyond what `list_tree.rs` already prints is needed.
+   NO STOP: the row format needs nothing `list_tree.rs` lacks.

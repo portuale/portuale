@@ -1,10 +1,11 @@
 //! `equery list` when the tree is read: `-p`, `-o`, `-I` and `-m`.
+//! Also the candidate list `has` and `hasuse` search when `-p`/`-o` is given.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 
 use super::list::{Cols, fail, heading, query_title, row_with, template};
-use super::vis::{Vis, main_repo, pkg_of, select as tree_select};
+use super::vis::{Status, Vis, main_repo, pkg_of, select as tree_select};
 use super::{Eq, query};
 use crate::applets::args::Parsed;
 use crate::applets::pkgmatch::Pkg;
@@ -13,14 +14,177 @@ use crate::ctx::ReadDb;
 use crate::tree::{Ebuild, Tree};
 
 /// One package of the answer: installed, in the tree, or both.
-struct Entry<'a> {
-    pkg: Pkg,
-    repo: String,
-    installed: bool,
-    in_main: bool,
-    in_overlay: bool,
+pub(super) struct Entry<'a> {
+    pub(super) pkg: Pkg,
+    pub(super) repo: String,
+    pub(super) installed: bool,
+    pub(super) in_main: bool,
+    pub(super) in_overlay: bool,
     /// The ebuild whose metadata describes the package, the main one first.
-    ebuild: Option<&'a Ebuild>,
+    pub(super) ebuild: Option<&'a Ebuild>,
+}
+
+/// The metadata and the row columns of one candidate.
+pub(super) struct Described {
+    pub(super) meta: HashMap<String, String>,
+    pub(super) status: Option<Status>,
+    pub(super) cols: Cols,
+}
+
+/// Which packages are searched: `-p` reads the main tree, `-o` the overlays,
+/// `-I` drops the installed ones.
+#[derive(Clone, Copy)]
+pub(super) struct Scope {
+    pub(super) want_main: bool,
+    pub(super) want_overlay: bool,
+    pub(super) exclude: bool,
+}
+
+impl Scope {
+    /// The scope the command line asks for.
+    pub(super) fn of(p: &Parsed) -> Scope {
+        Scope {
+            want_main: p.has(&["p", "portage-tree"]),
+            want_overlay: p.has(&["o", "overlay-tree"]),
+            exclude: p.has(&["I", "exclude-installed"]),
+        }
+    }
+
+    /// Whether the tree is read at all.
+    pub(super) fn tree(self) -> bool {
+        self.want_main || self.want_overlay || self.exclude
+    }
+
+    /// Nothing is searched: installed is excluded and no tree was asked for.
+    pub(super) fn empty(self) -> bool {
+        self.exclude && !self.want_main && !self.want_overlay
+    }
+}
+
+/// Merges installed packages and tree ebuilds into one candidate per cpv: an
+/// installed package is always kept, a tree ebuild nobody installed only when
+/// its tree was asked for. Sorted by category, name, version.
+///
+/// `installed` holds the installed packages to list with their repository;
+/// `tree` the tree ebuilds that matched (all of them when there is no query,
+/// as in `has`/`hasuse`); `installed_cpvs` every installed cpv, so `-I` also
+/// drops a tree ebuild whose version is installed.
+pub(super) fn candidates<'a>(
+    installed: Vec<(Pkg, String)>,
+    tree: &[&'a Ebuild],
+    main: &str,
+    scope: Scope,
+    installed_cpvs: &HashSet<String>,
+) -> Vec<Entry<'a>> {
+    let Scope {
+        want_main,
+        want_overlay,
+        exclude,
+    } = scope;
+    let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
+    if !exclude {
+        for (pkg, repo) in installed {
+            entries.insert(
+                pkg.cpv(),
+                Entry {
+                    pkg,
+                    repo,
+                    installed: true,
+                    in_main: false,
+                    in_overlay: false,
+                    ebuild: None,
+                },
+            );
+        }
+    }
+    for e in tree {
+        let is_main = e.repo == main;
+        let key = e.cpv();
+        let known = entries.contains_key(&key);
+        // A tree package is listed when its tree was asked for; an installed
+        // one is only annotated.
+        if !known && !((is_main && want_main) || (!is_main && want_overlay)) {
+            continue;
+        }
+        if !known && (exclude && installed_cpvs.contains(&key)) {
+            continue;
+        }
+        let slot = e.metadata().remove("SLOT").unwrap_or_else(|| "0".into());
+        let entry = entries.entry(key).or_insert_with(|| Entry {
+            pkg: pkg_of(e, slot),
+            repo: e.repo.clone(),
+            installed: false,
+            in_main: false,
+            in_overlay: false,
+            ebuild: None,
+        });
+        entry.in_main |= is_main;
+        entry.in_overlay |= !is_main;
+        if entry.ebuild.is_none() || is_main {
+            entry.ebuild = Some(e);
+        }
+    }
+    let mut rows: Vec<Entry> = entries.into_values().collect();
+    rows.sort_by(|a, b| {
+        (&a.pkg.key.category, &a.pkg.pn)
+            .cmp(&(&b.pkg.key.category, &b.pkg.pn))
+            .then_with(|| {
+                portage_versions::vercmp(&a.pkg.pv, &b.pkg.pv)
+                    .unwrap_or(0)
+                    .cmp(&0)
+            })
+    });
+    rows
+}
+
+/// The metadata and the row columns of one candidate: the ebuild's when the
+/// tree knows it, an installed-only default otherwise.
+pub(super) fn describe(vis: &Vis, e: &Entry) -> Described {
+    match e.ebuild {
+        Some(eb) => {
+            let meta = eb.metadata();
+            let status = vis.status(eb, &meta);
+            let flag = |on: bool, c: char| if on { c } else { '-' };
+            let cols = Cols {
+                location: format!(
+                    "{}{}{}",
+                    flag(e.installed, 'I'),
+                    flag(e.in_main, 'P'),
+                    flag(e.in_overlay, 'O')
+                ),
+                mask: vis.column(&status),
+                keywords: meta.get("KEYWORDS").cloned().unwrap_or_default(),
+                repo: e.repo.clone(),
+            };
+            Described {
+                meta,
+                status: Some(status),
+                cols,
+            }
+        }
+        None => Described {
+            meta: HashMap::new(),
+            status: None,
+            cols: Cols {
+                location: "I--".to_string(),
+                mask: "??".to_string(),
+                keywords: String::new(),
+                repo: e.repo.clone(),
+            },
+        },
+    }
+}
+
+/// Whether a candidate prints when the tree was asked for: `-p` alone keeps
+/// the main-tree rows, `-o` alone the overlay rows, both (or neither) keep
+/// everything.
+// Portage: equery/has.py:106-118, display_pkg; equery/hasuse.py:93-105, display_useflags.
+pub(super) fn shown(e: &Entry, scope: Scope) -> bool {
+    match (scope.want_main, scope.want_overlay) {
+        (true, false) => e.in_main,
+        (false, true) => e.in_overlay,
+        _ => true,
+    }
 }
 
 /// Lists installed packages and the tree's, as the options ask.
@@ -34,11 +198,9 @@ pub(super) fn list(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<u8, String> {
-    let want_main = p.has(&["p", "portage-tree"]);
-    let want_overlay = p.has(&["o", "overlay-tree"]);
-    let exclude = p.has(&["I", "exclude-installed"]);
+    let scope = Scope::of(p);
     let reason = p.has(&["m", "mask-reason"]);
-    if exclude && !want_main && !want_overlay {
+    if scope.empty() {
         return Ok(fail(
             err,
             "list",
@@ -61,60 +223,14 @@ pub(super) fn list(
         }
         heading(eq, out, &format!("{} ...", query_title(q)));
         let tree_hits = tree_select(&all, q, regex)?;
-        let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
-        if !exclude {
+        let mut installed = Vec::new();
+        if !scope.exclude {
             for pkg in query::select(db, q, regex)? {
                 let repo = db.field(&pkg.key, "repository")?;
-                entries.insert(
-                    pkg.cpv(),
-                    Entry {
-                        pkg,
-                        repo,
-                        installed: true,
-                        in_main: false,
-                        in_overlay: false,
-                        ebuild: None,
-                    },
-                );
+                installed.push((pkg, repo));
             }
         }
-        for e in tree_hits {
-            let is_main = e.repo == main;
-            let key = e.cpv();
-            let known = entries.contains_key(&key);
-            // A tree package is listed when its tree was asked for; an installed
-            // one is only annotated.
-            if !known && !((is_main && want_main) || (!is_main && want_overlay)) {
-                continue;
-            }
-            if !known && (exclude && installed_cpvs.contains(&key)) {
-                continue;
-            }
-            let slot = e.metadata().remove("SLOT").unwrap_or_else(|| "0".into());
-            let entry = entries.entry(key).or_insert_with(|| Entry {
-                pkg: pkg_of(e, slot),
-                repo: e.repo.clone(),
-                installed: false,
-                in_main: false,
-                in_overlay: false,
-                ebuild: None,
-            });
-            entry.in_main |= is_main;
-            entry.in_overlay |= !is_main;
-            if entry.ebuild.is_none() || is_main {
-                entry.ebuild = Some(e);
-            }
-        }
-        let mut rows: Vec<Entry> = entries.into_values().collect();
-        rows.sort_by(|a, b| {
-            (&a.pkg.key.category, &a.pkg.pn)
-                .cmp(&(&b.pkg.key.category, &b.pkg.pn))
-                .then_with(|| {
-                    portage_versions::vercmp(&a.pkg.pv, &b.pkg.pv)
-                        .unwrap_or(0)
-                        .cmp(&0)
-                })
-        });
+        let rows = candidates(installed, &tree_hits, &main, scope, &installed_cpvs);
         if rows.is_empty() {
             if !eq.quiet {
                 let _ = writeln!(err, "!!! No packages matching '{q}'");
@@ -122,33 +238,11 @@ pub(super) fn list(
             return Ok(1);
         }
         for e in &rows {
-            let (meta, status) = match e.ebuild {
-                Some(eb) => {
-                    let m = eb.metadata();
-                    let s = vis.status(eb, &m);
-                    (m, Some(s))
-                }
-                None => Default::default(),
-            };
-            let flag = |on: bool, c: char| if on { c } else { '-' };
-            let cols = Cols {
-                location: format!(
-                    "{}{}{}",
-                    flag(e.installed, 'I'),
-                    flag(e.in_main, 'P'),
-                    flag(e.in_overlay, 'O')
-                ),
-                mask: match &status {
-                    Some(s) => vis.column(s),
-                    None => "??".to_string(),
-                },
-                keywords: meta.get("KEYWORDS").cloned().unwrap_or_default(),
-                repo: e.repo.clone(),
-            };
-            row_with(eq, &e.pkg, &cols, tpl, out)?;
+            let described = describe(&vis, e);
+            row_with(eq, &e.pkg, &described.cols, tpl, out)?;
             if reason
                 && eq.common.output == Output::Text
-                && let Some(m) = status.as_ref().and_then(|s| s.mask.as_ref())
+                && let Some(m) = described.status.as_ref().and_then(|s| s.mask.as_ref())
             {
                 writeln!(out, " * Masked by 'package.mask'").map_err(|e| e.to_string())?;
                 writeln!(out, " * {}:", m.file.display()).map_err(|e| e.to_string())?;

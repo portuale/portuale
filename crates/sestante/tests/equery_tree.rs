@@ -27,6 +27,217 @@ fn write(p: &Path, text: &str) {
     fs::write(p, text).unwrap();
 }
 
+/// A root with installed `app-misc/foo-1` (`USE=a`), installed-only
+/// `app-misc/gone-1` (`USE`/`IUSE` `z`, no ebuild anywhere), tree ebuilds
+/// `foo-1`/`foo-2` (`IUSE` `a` / `a b`) in `gentoo` and `bar-1`
+/// (`IUSE="b c"`) in the overlay `ovl`.
+fn has_world(name: &str) -> PathBuf {
+    let (r, g) = world(name);
+    let o = repo(&r, "ovl");
+    entry(
+        &r,
+        "app-misc",
+        "foo-1",
+        "0",
+        "",
+        &[("USE", "a"), ("IUSE", "a"), ("KEYWORDS", "amd64")],
+    );
+    entry(
+        &r,
+        "app-misc",
+        "gone-1",
+        "0",
+        "",
+        &[("USE", "z"), ("IUSE", "z"), ("KEYWORDS", "amd64")],
+    );
+    ebuild(
+        &g,
+        "app-misc",
+        "foo-1",
+        &[("KEYWORDS", "amd64"), ("SLOT", "0"), ("IUSE", "a")],
+    );
+    ebuild(
+        &g,
+        "app-misc",
+        "foo-2",
+        &[("KEYWORDS", "amd64"), ("SLOT", "0"), ("IUSE", "a b")],
+    );
+    ebuild(
+        &o,
+        "app-misc",
+        "bar-1",
+        &[("KEYWORDS", "amd64"), ("SLOT", "0"), ("IUSE", "b c")],
+    );
+    r
+}
+
+#[test]
+fn has_tree_searches_main_and_overlay() {
+    // Behaviour source: gentoolkit 0.8.2, equery/has.py:60-157; captures in
+    // LLM/evidence/02.959/t9-capture.txt.
+    let r = has_world("eqt-has");
+    let (rc, out, _) = on(&r, &["equery", "-N", "has", "-p", "IUSE", "b"]);
+    assert_eq!(rc, 0);
+    assert_eq!(
+        out,
+        " * Searching for IUSE b ... \n[-P-] [  ] app-misc/foo-2:0\n"
+    );
+    let (_, out, _) = on(&r, &["equery", "-N", "has", "-p", "IUSE", "a"]);
+    assert_eq!(
+        out,
+        " * Searching for IUSE a ... \n[IP-] [  ] app-misc/foo-1:0\n[-P-] [  ] app-misc/foo-2:0\n"
+    );
+    let (_, out, _) = on(&r, &["equery", "-N", "has", "-o", "IUSE", "b"]);
+    assert_eq!(
+        out,
+        " * Searching for IUSE b ... \n[--O] [  ] app-misc/bar-1:0\n"
+    );
+    // -I hides the installed foo-1 although tree foo-1 matches too.
+    let (rc, out, _) = on(&r, &["equery", "-N", "has", "-p", "-o", "-I", "IUSE", "a"]);
+    assert_eq!(rc, 0);
+    assert_eq!(
+        out,
+        " * Searching for IUSE a ... \n[-P-] [  ] app-misc/foo-2:0\n"
+    );
+    let (rc, out, _) = on(&r, &["equery", "-N", "has", "-p", "IUSE", "nosuch"]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (1, " * Searching for IUSE nosuch ... \n")
+    );
+    // Only the installed-only gone-1 matches, and `-p` hides its row; has
+    // still counts the match (the original ignores display_pkg's return).
+    let (rc, out, _) = on(&r, &["equery", "-N", "has", "-p", "IUSE", "z"]);
+    assert_eq!((rc, out.as_str()), (0, " * Searching for IUSE z ... \n"));
+    let (rc, out, err) = on(&r, &["equery", "-N", "has", "-I", "IUSE", "b"]);
+    assert_eq!(rc, 1);
+    assert_eq!(out, "");
+    assert!(err.contains("Nothing to do"), "{err}");
+    // `--package` without a word prints the installed package's variable,
+    // with or without a tree flag.
+    let (rc, out, _) = on(
+        &r,
+        &["equery", "-N", "has", "--package", "app-misc/foo", "IUSE"],
+    );
+    assert_eq!((rc, out.as_str()), (0, "a\n"));
+    let (rc, out, _) = on(
+        &r,
+        &[
+            "equery",
+            "-N",
+            "has",
+            "-p",
+            "-o",
+            "--package",
+            "app-misc/foo",
+            "IUSE",
+        ],
+    );
+    assert_eq!((rc, out.as_str()), (0, "a\n"));
+    // `--package` with a word and a tree flag searches only that package.
+    let (rc, out, _) = on(
+        &r,
+        &[
+            "equery",
+            "-N",
+            "has",
+            "-p",
+            "--package",
+            "app-misc/foo-2",
+            "IUSE",
+            "a",
+        ],
+    );
+    assert_eq!(
+        (rc, out.as_str()),
+        (
+            0,
+            " * Searching for IUSE a ... \n[-P-] [  ] app-misc/foo-2:0\n"
+        )
+    );
+    // The long forms work like the short ones.
+    let (rc, out, _) = on(&r, &["equery", "-N", "has", "--portage-tree", "IUSE", "b"]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (
+            0,
+            " * Searching for IUSE b ... \n[-P-] [  ] app-misc/foo-2:0\n"
+        )
+    );
+    let (rc, out, _) = on(
+        &r,
+        &[
+            "equery",
+            "-N",
+            "has",
+            "--portage-tree",
+            "--overlay-tree",
+            "--exclude-installed",
+            "IUSE",
+            "a",
+        ],
+    );
+    assert_eq!(
+        (rc, out.as_str()),
+        (
+            0,
+            " * Searching for IUSE a ... \n[-P-] [  ] app-misc/foo-2:0\n"
+        )
+    );
+}
+
+#[test]
+fn hasuse_tree_searches_main_and_overlay() {
+    // Behaviour source: gentoolkit 0.8.2, equery/hasuse.py:60-145; captures
+    // in LLM/evidence/02.959/t9-capture.txt.
+    let r = has_world("eqt-hasuse");
+    let (rc, out, _) = on(&r, &["equery", "-N", "hasuse", "-p", "-o", "b"]);
+    assert_eq!(rc, 0);
+    assert_eq!(
+        out,
+        " * Searching for USE flag b ... \n[--O] [  ] app-misc/bar-1:0\n[-P-] [  ] app-misc/foo-2:0\n"
+    );
+    let (_, out, _) = on(&r, &["equery", "-N", "hasuse", "-p", "b"]);
+    assert_eq!(
+        out,
+        " * Searching for USE flag b ... \n[-P-] [  ] app-misc/foo-2:0\n"
+    );
+    let (_, out, _) = on(&r, &["equery", "-N", "hasuse", "-o", "b"]);
+    assert_eq!(
+        out,
+        " * Searching for USE flag b ... \n[--O] [  ] app-misc/bar-1:0\n"
+    );
+    // -I hides the installed foo-1.
+    let (rc, out, _) = on(&r, &["equery", "-N", "hasuse", "-p", "-I", "a"]);
+    assert_eq!(rc, 0);
+    assert_eq!(
+        out,
+        " * Searching for USE flag a ... \n[-P-] [  ] app-misc/foo-2:0\n"
+    );
+    let (rc, out, _) = on(&r, &["equery", "-N", "hasuse", "b"]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (1, " * Searching for USE flag b ... \n")
+    );
+    // Only the installed-only gone-1 has the flag, and `-p` hides its row;
+    // hasuse does not count hidden rows (the original keys got_match off the
+    // display function).
+    let (rc, out, _) = on(&r, &["equery", "-N", "hasuse", "-p", "z"]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (1, " * Searching for USE flag z ... \n")
+    );
+    let (rc, out, err) = on(&r, &["equery", "-N", "hasuse", "-I", "b"]);
+    assert_eq!(rc, 1);
+    assert_eq!(out, "");
+    assert!(err.contains("Nothing to do"), "{err}");
+    // The long form works like the short one.
+    let (_, out, _) = on(&r, &["equery", "-N", "hasuse", "--overlay-tree", "b"]);
+    assert_eq!(
+        out,
+        " * Searching for USE flag b ... \n[--O] [  ] app-misc/bar-1:0\n"
+    );
+}
+
 #[test]
 fn which_picks_the_best_visible_ebuild() {
     let (r, g) = world("eqt-which");
