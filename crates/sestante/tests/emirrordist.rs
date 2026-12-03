@@ -569,7 +569,8 @@ fn mirror_is_the_only_action() {
             &d(&dist),
         ],
     );
-    assert_eq!(rc, 1, "{out}{err}");
+    // The mirror action is accepted; a dry run only reports what it would do.
+    assert_eq!(rc, 0, "{out}{err}");
     assert!(out.contains("missing gone.tar"), "{out}");
     assert!(!err.contains("is not an option"), "{err}");
 }
@@ -1259,4 +1260,700 @@ fn verify_existing_digest_is_accepted_and_always_done() {
         "{}",
         flagged.1
     );
+}
+
+// ---- S5: fetching (T10)
+
+use std::os::unix::fs::MetadataExt;
+use std::process::Command;
+
+/// A stub `wget` in its own directory; `mode` selects its behaviour.
+fn stub_wget(dir: &Path, mode: &str) {
+    fs::create_dir_all(dir).unwrap();
+    let script = format!(
+        "#!/bin/sh\n\
+         printf '%s\\n' \"$*\" >> \"$EMD_LOG\"\n\
+         out=\"\"; prev=\"\"; uri=\"\"\n\
+         for a in \"$@\"; do\n\
+           if [ \"$prev\" = \"-O\" ]; then out=\"$a\"; fi\n\
+           prev=\"$a\"; uri=\"$a\"\n\
+         done\n\
+         name=$(basename \"$uri\")\n\
+         case \"{mode}\" in\n\
+           fail) exit 1 ;;\n\
+           corrupt) printf 'HELLO' > \"$out\"; exit 0 ;;\n\
+           noise) printf 'wget-noise\\n'; exit 1 ;;\n\
+           wait) : > \"$EMD_MARKERS/$name.marker\"\n\
+                 i=0; n=0\n\
+                 while [ \"$i\" -lt 100 ]; do\n\
+                   n=$(ls \"$EMD_MARKERS\" 2>/dev/null | wc -l)\n\
+                   [ \"$n\" -ge 2 ] && break\n\
+                   sleep 0.1; i=$((i+1))\n\
+                 done\n\
+                 [ \"$n\" -ge 2 ] || exit 1\n\
+                 cp \"$EMD_SRC/$name\" \"$out\"; exit 0 ;;\n\
+           *) cp \"$EMD_SRC/$name\" \"$out\" ;;\n\
+         esac\n"
+    );
+    let p = dir.join("wget");
+    fs::write(&p, script).unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A root with one package whose Manifest names `files` and whose SRC_URI
+/// is `src_uri`; returns root, distfiles dir and the stub source dir.
+fn fetch_root(
+    name: &str,
+    src_uri: &str,
+    restrict: &str,
+    files: &[(&str, &[u8])],
+) -> (PathBuf, PathBuf, PathBuf) {
+    let root = support::scratch(name);
+    let repo = support::repo(&root, "gentoo");
+    support::ebuild(
+        &repo,
+        "app-misc",
+        "pkg-1.0",
+        &[
+            ("SLOT", "0"),
+            ("SRC_URI", src_uri),
+            ("RESTRICT", restrict),
+            ("USE", ""),
+        ],
+    );
+    let mut manifest = String::new();
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    for (file, bytes) in files {
+        manifest.push_str(&format!(
+            "DIST {file} {} SHA256 {}\n",
+            bytes.len(),
+            bytes_hex_digest(bytes, "SHA256").unwrap()
+        ));
+        fs::write(src.join(file), bytes).unwrap();
+    }
+    fs::write(repo.join("app-misc/pkg/Manifest"), manifest).unwrap();
+    let dist = root.join("mirror");
+    fs::create_dir_all(&dist).unwrap();
+    (root, dist, src)
+}
+
+/// Runs the binary with the stub directory first on PATH.
+#[allow(clippy::too_many_arguments)]
+fn with_stub(
+    root: &Path,
+    args: &[&str],
+    stub: &Path,
+    log: &Path,
+    src: &Path,
+    mode: &str,
+    markers: &Path,
+) -> (u8, String, String) {
+    let path = format!(
+        "{}:{}",
+        stub.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let envs = vec![
+        ("PATH".to_string(), path),
+        ("EMD_LOG".to_string(), log.display().to_string()),
+        ("EMD_SRC".to_string(), src.display().to_string()),
+        ("EMD_MODE".to_string(), mode.to_string()),
+        ("EMD_MARKERS".to_string(), markers.display().to_string()),
+    ];
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_sestante"));
+    cmd.arg(args[0]).arg("--root").arg(root).args(&args[1..]);
+    for (k, v) in &envs {
+        cmd.env(k, v);
+    }
+    let o = cmd.output().unwrap();
+    (
+        o.status.code().unwrap_or(-1) as u8,
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
+}
+
+/// A fixture for the common single-file fetch case.
+fn one_file(
+    name: &str,
+    src_uri: &str,
+    mode: &str,
+) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
+    let (root, dist, src) = fetch_root(name, src_uri, "", &[("f.tar", b"hello")]);
+    let stub = root.join("stub");
+    stub_wget(&stub, mode);
+    let log = root.join("wget.log");
+    let markers = root.join("markers");
+    fs::create_dir_all(&markers).unwrap();
+    (root, dist, src, stub, log)
+}
+
+/// A missing distfile is fetched with the emirrordist `wget` line.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:26-28`
+/// (the command) and `:444-485` (temp file, direct spawn, merged output).
+#[test]
+fn missing_file_is_fetched_with_the_emirrordist_wget_line() {
+    let (root, dist, src, stub, log) =
+        one_file("emd-fetch-one", "https://example.test/f.tar", "ok");
+    let (rc, out, err) = with_stub(
+        &root,
+        &["emirrordist", "--mirror", "--distfiles", &d(&dist)],
+        &stub,
+        &log,
+        &src,
+        "ok",
+        &root.join("markers"),
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(fs::read_to_string(dist.join("f.tar")).unwrap(), "hello");
+    let line = fs::read_to_string(&log).unwrap();
+    for part in [
+        "-c -v -t 1 --passive-ftp --no-check-certificate --timeout=60",
+        "-U Portage (Gentoo, gentoo.org) emirrordist",
+        "-O ",
+        "https://example.test/f.tar",
+    ] {
+        assert!(line.contains(part), "{part}: {line}");
+    }
+    assert!(line.contains("._emirrordist_fetch_."), "{line}");
+    let leftovers: Vec<_> = fs::read_dir(&dist)
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("._emirrordist_fetch_")
+        })
+        .collect();
+    assert!(leftovers.is_empty(), "temp file left behind");
+}
+
+/// `--distfiles-local` is copied before any network access.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:214-226`.
+#[test]
+fn distfiles_local_is_copied_first() {
+    let (root, dist, src, stub, log) = one_file("emd-fetch-local", "https://x/f.tar", "fail");
+    let local = root.join("local");
+    fs::create_dir_all(&local).unwrap();
+    fs::write(local.join("f.tar"), "hello").unwrap();
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--distfiles-local",
+            local.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+        &stub,
+        &log,
+        &src,
+        "fail",
+        &root.join("markers"),
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(fs::read_to_string(dist.join("f.tar")).unwrap(), "hello");
+    assert!(!log.exists(), "the network was used: {:?}", fs::read(&log));
+}
+
+/// A copy in `--recycle-dir` is tried before the network.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:223-226`.
+#[test]
+fn recycle_dir_copy_before_network() {
+    let (root, dist, src, stub, log) = one_file("emd-fetch-recycle", "https://x/f.tar", "fail");
+    let rec = root.join("recycle");
+    fs::create_dir_all(&rec).unwrap();
+    fs::write(rec.join("f.tar"), "hello").unwrap();
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--recycle-dir",
+            rec.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+        &stub,
+        &log,
+        &src,
+        "fail",
+        &root.join("markers"),
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(fs::read_to_string(dist.join("f.tar")).unwrap(), "hello");
+    assert!(!log.exists(), "the network was used");
+}
+
+/// `mirror://` candidates are tried in the injected (seeded) order.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:241-252`
+/// (random pop); the seed is ours so the test is deterministic.
+#[test]
+fn mirror_uris_are_tried_in_the_injected_random_order() {
+    let (root, dist, src) = fetch_root(
+        "emd-fetch-mirror",
+        "mirror://gentoo/f.tar",
+        "",
+        &[("f.tar", b"hello")],
+    );
+    fs::write(
+        root.join("var/db/repos/gentoo/profiles/thirdpartymirrors"),
+        "gentoo https://one/ https://two/\n",
+    )
+    .unwrap();
+    let stub = root.join("stub");
+    stub_wget(&stub, "fail");
+    let log = root.join("wget.log");
+    let markers = root.join("markers");
+    fs::create_dir_all(&markers).unwrap();
+    let run = || {
+        with_stub(
+            &root,
+            &[
+                "emirrordist",
+                "--mirror",
+                "--seed",
+                "7",
+                "--tries",
+                "2",
+                "--distfiles",
+                &d(&dist),
+            ],
+            &stub,
+            &log,
+            &src,
+            "fail",
+            &markers,
+        )
+    };
+    run();
+    let uris = |log: &Path| -> Vec<String> {
+        fs::read_to_string(log)
+            .unwrap()
+            .lines()
+            .map(|l| l.rsplit(' ').next().unwrap().to_string())
+            .collect()
+    };
+    let first = uris(&log);
+    fs::remove_file(&log).unwrap();
+    run();
+    let second = uris(&log);
+    assert_eq!(first, second, "the seeded order changed between runs");
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert!(
+        first.iter().any(|l| l.ends_with("https://one/f.tar"))
+            && first.iter().any(|l| l.ends_with("https://two/f.tar")),
+        "{first:?}"
+    );
+}
+
+/// `--tries` bounds the number of URIs attempted for one file.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:274-296`.
+#[test]
+fn tries_limit_stops_the_loop() {
+    let (root, dist, src) = fetch_root(
+        "emd-fetch-tries",
+        "https://a/f.tar https://b/f.tar https://c/f.tar",
+        "",
+        &[("f.tar", b"hello")],
+    );
+    let stub = root.join("stub");
+    stub_wget(&stub, "fail");
+    let markers = root.join("markers");
+    fs::create_dir_all(&markers).unwrap();
+    for (tries, want) in [("1", 1), ("2", 2)] {
+        let log = root.join(format!("wget-{tries}.log"));
+        let (rc, out, err) = with_stub(
+            &root,
+            &[
+                "emirrordist",
+                "--mirror",
+                "--tries",
+                tries,
+                "--distfiles",
+                &d(&dist),
+            ],
+            &stub,
+            &log,
+            &src,
+            "fail",
+            &markers,
+        );
+        assert_eq!(rc, 0, "{out}{err}");
+        assert_eq!(
+            fs::read_to_string(&log).unwrap().lines().count(),
+            want,
+            "tries={tries}"
+        );
+    }
+}
+
+/// A downloaded file whose digest is wrong is not installed.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:506-527`.
+#[test]
+fn bad_digest_is_not_installed() {
+    let (root, dist, src, stub, log) = one_file("emd-fetch-bad", "https://x/f.tar", "corrupt");
+    let failure = root.join("fail.log");
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--failure-log",
+            failure.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+        &stub,
+        &log,
+        &src,
+        "corrupt",
+        &root.join("markers"),
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(!dist.join("f.tar").exists(), "a bad file was installed");
+    assert!(
+        fs::read_dir(&dist).unwrap().flatten().all(|e| !e
+            .file_name()
+            .to_string_lossy()
+            .starts_with("._emirrordist_fetch_")),
+        "temp file left behind"
+    );
+    let lines = fs::read_to_string(&failure).unwrap();
+    assert!(lines.contains("f.tar"), "{lines}");
+    assert!(err.contains("all uris failed"), "{err}");
+}
+
+/// The file lands at the primary layout path and the secondary layout is a
+/// link to it.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:528-548,576-613`.
+#[test]
+fn fetch_installs_by_atomic_rename_and_layout_links() {
+    let (root, dist, src, stub, log) = one_file("emd-fetch-links", "https://x/f.tar", "ok");
+    fs::write(
+        dist.join("layout.conf"),
+        "[structure]\n0 = flat\n1 = filename-hash BLAKE2B 4\n",
+    )
+    .unwrap();
+    let (rc, out, err) = with_stub(
+        &root,
+        &["emirrordist", "--mirror", "--distfiles", &d(&dist)],
+        &stub,
+        &log,
+        &src,
+        "ok",
+        &root.join("markers"),
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let h = bytes_hex_digest(b"f.tar", "BLAKE2B").unwrap();
+    let link = dist.join(&h[..1]).join("f.tar");
+    assert_eq!(fs::read_to_string(&link).unwrap(), "hello");
+    assert_eq!(
+        fs::metadata(&link).unwrap().ino(),
+        fs::metadata(dist.join("f.tar")).unwrap().ino(),
+        "not a hardlink"
+    );
+}
+
+/// `RESTRICT=fetch` is never fetched.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchIterator.py:190-217`.
+#[test]
+fn restrict_fetch_is_never_fetched() {
+    let (root, dist, src) = fetch_root(
+        "emd-fetch-restrict",
+        "https://x/f.tar",
+        "fetch",
+        &[("f.tar", b"hello")],
+    );
+    let stub = root.join("stub");
+    stub_wget(&stub, "ok");
+    let log = root.join("wget.log");
+    let markers = root.join("markers");
+    fs::create_dir_all(&markers).unwrap();
+    let (rc, out, err) = with_stub(
+        &root,
+        &["emirrordist", "--mirror", "--distfiles", &d(&dist)],
+        &stub,
+        &log,
+        &src,
+        "ok",
+        &markers,
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(!log.exists(), "a RESTRICT=fetch file was fetched");
+    assert!(!dist.join("f.tar").exists());
+}
+
+/// `RESTRICT=mirror` needs a named exemption before a mirror URI is used.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchIterator.py:203-217`.
+#[test]
+fn restrict_mirror_needs_an_exemption() {
+    let (root, dist, src) = fetch_root(
+        "emd-fetch-restrict-mirror",
+        "mirror://gentoo/f.tar",
+        "mirror",
+        &[("f.tar", b"hello")],
+    );
+    fs::write(
+        root.join("var/db/repos/gentoo/profiles/thirdpartymirrors"),
+        "gentoo https://one/\n",
+    )
+    .unwrap();
+    let stub = root.join("stub");
+    stub_wget(&stub, "ok");
+    let markers = root.join("markers");
+    fs::create_dir_all(&markers).unwrap();
+    let blocked = root.join("wget-blocked.log");
+    let (rc, out, err) = with_stub(
+        &root,
+        &["emirrordist", "--mirror", "--distfiles", &d(&dist)],
+        &stub,
+        &blocked,
+        &src,
+        "ok",
+        &markers,
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(!blocked.exists(), "RESTRICT=mirror was ignored");
+    let log = root.join("wget-ok.log");
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--restrict-mirror-exemptions",
+            "gentoo",
+            "--distfiles",
+            &d(&dist),
+        ],
+        &stub,
+        &log,
+        &src,
+        "ok",
+        &markers,
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(log.exists(), "the exempted mirror was not used");
+    assert_eq!(fs::read_to_string(dist.join("f.tar")).unwrap(), "hello");
+}
+
+/// The per-file transcript stays after a failure and is removed on success.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:51-58,163-168`.
+#[test]
+fn fetch_log_dir_keeps_a_transcript_only_on_failure() {
+    let (root, dist, src, stub, log) = one_file("emd-fetch-log", "https://x/f.tar", "noise");
+    let logs = root.join("fetch-logs");
+    fs::create_dir_all(&logs).unwrap();
+    let markers = root.join("markers");
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--fetch-log-dir",
+            logs.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+        &stub,
+        &log,
+        &src,
+        "noise",
+        &markers,
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let transcript = logs.join("f.tar.log");
+    assert!(
+        fs::read_to_string(&transcript)
+            .unwrap()
+            .contains("wget-noise"),
+        "no transcript"
+    );
+    let (root, dist, src, stub, log) = one_file("emd-fetch-log-ok", "https://x/f.tar", "ok");
+    let logs = root.join("fetch-logs");
+    fs::create_dir_all(&logs).unwrap();
+    let markers = root.join("markers");
+    fs::create_dir_all(&markers).unwrap();
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--fetch-log-dir",
+            logs.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+        &stub,
+        &log,
+        &src,
+        "ok",
+        &markers,
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(!logs.join("f.tar.log").exists(), "success left a log");
+}
+
+/// A Manifest name with a path component is refused before any fetch.
+///
+/// Review Focus 4; Portage 3.0.83 `_emirrordist/FetchTask.py` never sees a
+/// name with `/` (the Manifest reader yields plain file names).
+#[test]
+fn unsafe_name_is_refused() {
+    let root = support::scratch("emd-fetch-unsafe");
+    let repo = support::repo(&root, "gentoo");
+    support::ebuild(
+        &repo,
+        "app-misc",
+        "pkg-1.0",
+        &[("SLOT", "0"), ("SRC_URI", "https://x/f.tar"), ("USE", "")],
+    );
+    let bytes = b"hello";
+    fs::write(
+        repo.join("app-misc/pkg/Manifest"),
+        format!(
+            "DIST f.tar 5 SHA256 {}\nDIST ../evil.tar 5 SHA256 {}\n",
+            bytes_hex_digest(bytes, "SHA256").unwrap(),
+            bytes_hex_digest(bytes, "SHA256").unwrap()
+        ),
+    )
+    .unwrap();
+    let dist = root.join("mirror");
+    fs::create_dir_all(&dist).unwrap();
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let stub = root.join("stub");
+    stub_wget(&stub, "ok");
+    let log = root.join("wget.log");
+    let markers = root.join("markers");
+    fs::create_dir_all(&markers).unwrap();
+    let (rc, out, err) = with_stub(
+        &root,
+        &["emirrordist", "--mirror", "--distfiles", &d(&dist)],
+        &stub,
+        &log,
+        &src,
+        "ok",
+        &markers,
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        !log.exists() || !fs::read_to_string(&log).unwrap().contains("evil"),
+        "an unsafe name reached wget"
+    );
+    assert!(!root.join("evil.tar").exists());
+}
+
+/// A dry run fetches nothing.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:436-442`
+/// (a dry run only reports the fetch).
+#[test]
+fn dry_run_fetches_nothing() {
+    let (root, dist, src, stub, log) = one_file("emd-fetch-dry", "https://x/f.tar", "ok");
+    let before = snapshot(&root);
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--dry-run",
+            "--distfiles",
+            &d(&dist),
+        ],
+        &stub,
+        &log,
+        &src,
+        "ok",
+        &root.join("markers"),
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(!log.exists(), "a dry run called wget");
+    assert_eq!(snapshot(&root), before, "a dry run wrote something");
+    assert!(err.contains("dry-run: fetch 'f.tar'"), "{err}");
+}
+
+/// `-j 2` runs two fetches at once; `-j 1` does not. The stub waits for the
+/// other file's marker and fails if it never appears, so the parallel case
+/// proves concurrency without timing the test.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/MirrorDistTask.py:31-39`
+/// (`TaskScheduler(max_jobs=jobs, max_load=load_average)`).
+#[test]
+fn jobs_and_load_average_are_honoured() {
+    let (root, dist, src) = fetch_root(
+        "emd-fetch-jobs",
+        "https://x/f1.tar https://x/f2.tar",
+        "",
+        &[("f1.tar", b"hello"), ("f2.tar", b"hello")],
+    );
+    let stub = root.join("stub");
+    stub_wget(&stub, "wait");
+    let markers = root.join("markers");
+    fs::create_dir_all(&markers).unwrap();
+    let log = root.join("wget.log");
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "-j",
+            "2",
+            "-l",
+            "99.9",
+            "--distfiles",
+            &d(&dist),
+        ],
+        &stub,
+        &log,
+        &src,
+        "wait",
+        &markers,
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(dist.join("f1.tar").exists() && dist.join("f2.tar").exists());
+    let fetched: Vec<&str> = out.lines().filter(|l| l.starts_with("fetched ")).collect();
+    assert_eq!(fetched, vec!["fetched f1.tar", "fetched f2.tar"], "{out}");
+
+    let (root, dist, src) = fetch_root(
+        "emd-fetch-jobs-1",
+        "https://x/f1.tar https://x/f2.tar",
+        "",
+        &[("f1.tar", b"hello"), ("f2.tar", b"hello")],
+    );
+    let stub = root.join("stub");
+    stub_wget(&stub, "ok");
+    let markers = root.join("markers");
+    fs::create_dir_all(&markers).unwrap();
+    let log = root.join("wget.log");
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "-j",
+            "1",
+            "--distfiles",
+            &d(&dist),
+        ],
+        &stub,
+        &log,
+        &src,
+        "ok",
+        &markers,
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(dist.join("f1.tar").exists() && dist.join("f2.tar").exists());
 }

@@ -241,3 +241,41 @@ Nothing writes to the repository, the VDB or the live system.
   (`main.py:29-35,452-454`).
 - `--verify-existing-digest` is accepted and ignored: an existing file is always
   verified (decided difference, `FetchTask.py:134-145`).
+
+## fetching (T10; decision D4, capture `LLM/evidence/09.889/t10-fetch.txt`)
+
+Order (`FetchTask.py:214-296`): `--distfiles-local`, then `--recycle-dir`, then
+URIs. The filesystem source must match size and digest (`verify_digests`); a
+good one is installed without network.
+
+Network:
+- `mirror://` names are expanded from the repository's
+  `profiles/thirdpartymirrors` plus `--mirror-overrides`; `--mirror-skip` clears
+  a name; candidates are shuffled with `Lcg`, seeded by `--seed` (hidden) or the
+  run clock, so tests pin the order. Plain URIs keep SRC_URI order.
+- The command is Portage's emirrordist line verbatim (`FetchTask.py:28`), not
+  make.globals' FETCHCOMMAND:
+  `wget -c -v -t 1 --passive-ftp --no-check-certificate --timeout=60 -U "Portage (Gentoo, gentoo.org) emirrordist" -O "${DISTDIR}/${FILE}" "${URI}"`.
+  It is expanded with `portage_fetch::expand_and_split` and spawned directly (no
+  shell), stdin from `/dev/null`, stdout+stderr captured.
+- `--tries` (default 10, 0 unlimited) bounds the candidate list; a decided
+  simplification of `_next_uri`'s half-budget switch: the ordered list already
+  has the random mirror order, so the port takes its prefix.
+- A bad size/digest deletes the temp file and tries the next URI; a good one is
+  renamed to the primary layout path (`ensure_dirs` + `fs::rename`, copy
+  fallback), then the secondary layouts get hardlinks, or relative symlinks with
+  `--symlinks` (`FetchTask.py:528-613`).
+- `--fetch-log-dir` receives the merged wget output per file and is removed on
+  success.
+- `RESTRICT=fetch` drops every URI without `fetch+`/`mirror+`; `RESTRICT=fetch`
+  or `mirror` drops `mirror://` URIs unless `mirror+` or the mirror name is in
+  `--restrict-mirror-exemptions` (`FetchIterator.py:190-217`). `use_reduce`'s
+  `matchnone` nuance is approximated by evaluating conditionals against USE with
+  missing flags unset; a file with nothing left to fetch is skipped silently.
+- `-j` fetches on that many threads (`std::thread::scope`); `--load-average`
+  over `/proc/loadavg` drops to one. Results are applied in job order, so rows
+  and logs do not depend on the thread count. Each thread has its own
+  `Counters`; the parent merges them.
+- A mirror run's exit status is 0 even when a fetch failed (the original logs
+  failures and continues); missing/bad rows carry `fetch failed: ...` and the
+  failure log gets the line.

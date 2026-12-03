@@ -15,10 +15,13 @@ use crate::tree::Tree;
 
 /// What the Manifests say about one distfile.
 pub(super) struct Dist {
+    pub name: String,
     pub size: u64,
     pub hashes: Vec<(String, String)>,
     /// The ebuild whose Manifest first named this file.
     pub cpv: String,
+    /// That ebuild's cached metadata (`SRC_URI`, `RESTRICT`, `USE`, ...).
+    pub meta: std::collections::HashMap<String, String>,
 }
 
 /// The names in the whitelist files: one per line, `#` starts a comment.
@@ -96,9 +99,11 @@ pub(super) fn manifest_dists(
                 continue;
             }
             dists.entry(name.to_string()).or_insert(Dist {
+                name: name.to_string(),
                 size,
                 hashes,
                 cpv: e.cpv(),
+                meta: e.metadata(),
             });
         }
     }
@@ -121,7 +126,7 @@ pub(super) enum Check {
 fn check(dir: &Path, layouts: &[Layout], name: &str, dist: &Dist) -> Check {
     let Some(path) = layouts
         .iter()
-        .map(|l| l.path(dir, name))
+        .map(|l| l.path(dir, name, &dist.hashes))
         .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file()))
     else {
         return Check::Missing;
@@ -181,29 +186,32 @@ pub(super) fn check_all(
 /// neither the whitelist nor `local` (the `--distfiles-local` directory,
 /// whose files the original spares from deletion) keeps, as `(name, path)`
 /// sorted by name. Links, directories and hidden files are never listed.
-pub(super) fn unused_files(
-    dir: &Path,
-    layouts: &[Layout],
-    dists: &BTreeMap<String, Dist>,
-    whitelist: &HashSet<String>,
-    local: Option<&Path>,
-) -> Vec<(String, PathBuf)> {
+pub(super) struct UnusedArgs<'a> {
+    pub dir: &'a Path,
+    pub layouts: &'a [Layout],
+    pub dists: &'a BTreeMap<String, Dist>,
+    pub whitelist: &'a HashSet<String>,
+    pub local: Option<&'a Path>,
+}
+
+pub(super) fn unused_files(args: UnusedArgs<'_>) -> Vec<(String, PathBuf)> {
     let mut found = BTreeSet::new();
-    for layout in layouts {
+    for layout in args.layouts {
         let holders = match layout {
-            Layout::Flat => vec![dir.to_path_buf()],
-            Layout::Hash { digits, .. } => hash_dirs(dir, digits),
+            Layout::Flat => vec![args.dir.to_path_buf()],
+            Layout::Hash { digits, .. } => hash_dirs(args.dir, digits),
         };
         for h in holders {
             for e in fs::read_dir(&h).into_iter().flatten().flatten() {
-                let name = e.file_name().to_string_lossy().into_owned();
+                let on_disk = e.file_name().to_string_lossy().into_owned();
+                let name = on_disk.clone();
                 let plain = fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_file());
-                let skip = name.starts_with('.')
-                    || name.ends_with(".portage_lockfile")
-                    || (h == dir && name == "layout.conf")
-                    || dists.contains_key(&name)
-                    || whitelist.contains(&name)
-                    || local.is_some_and(|l| l.join(&name).exists());
+                let skip = on_disk.starts_with('.')
+                    || on_disk.ends_with(".portage_lockfile")
+                    || (h == args.dir && on_disk == "layout.conf")
+                    || args.dists.contains_key(&name)
+                    || args.whitelist.contains(&name)
+                    || args.local.is_some_and(|l| l.join(&name).exists());
                 if plain && !skip {
                     found.insert((name, e.path()));
                 }
