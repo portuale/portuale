@@ -31,9 +31,9 @@ portage's own upstream base included) in sync too.
 | | |
 |---|---|
 | Repo | `https://github.com/vivo75/brush` (thin fork of `reubeno/brush`) |
-| Rev | `59e9b3800b2611495dbfa365f510fb321ef1154a` |
+| Rev | `cf33d6cc49339225dff596de678cea963049beac` |
 
-`59e9b380` = `reubeno/brush@6a688f19` + the three fixes still carried
+`cf33d6cc` = `reubeno/brush@b2348594` + the fixes still carried
 (fix 02 `f3bf115c`, fix 04 `07a3723a`) plus fix 05's regression
 coverage (`868ff957`). Fix 05's *implementation* is not carried:
 upstream's own IFS rework (`411b9a32`,
@@ -49,7 +49,7 @@ function pipeline stage ([#1276](https://github.com/reubeno/brush/pull/1276),
 gap (#1280 remains a Draft), so that half stays on the fork. Frozen in
 `Cargo.lock` too (`brush-core` 0.5.0 / `brush-builtins` /
 `brush-parser`, three
-`git+https://github.com/vivo75/brush?rev=59e9b380…` source lines).
+`git+https://github.com/vivo75/brush?rev=cf33d6cc…` source lines).
 
 Re-pinned 2026-09-14 (Tier 1, Track B): upstream `main` moved `812336dd`
 → `25bffd54` (reedline 0.51; MSRV 1.95 for the interactive crates only)
@@ -127,6 +127,25 @@ portuale `cargo fmt --check`, `cargo clippy --release --all-targets`
 green. The upstream `ExecutionResult` `must_use` change surfaced one
 ignored setup-script status in `ebuild_phases::misc_functions`, now
 explicitly discarded with the reason.
+
+Re-pinned 2026-12-03 (recurring, `backlog-tasks.md` #6): upstream `main`
+moved `6a688f19` → `b2348594` (18 commits; brush-core 0.6.0 API
+migrations) and fork `main` moved `59e9b380` → `cf33d6cc` (merge of
+`upstream/main`, no conflicts). No carried fix landed upstream. Verified
+on the new pin: brush's own `brush-compat-tests` 3639 ran, 2782
+succeeded / **0 failed** / 857 known-fail / 41 skipped (previous pin:
+3629 / 2777 / 0 / 852 / 41); `cargo test --release --workspace` in the
+brush checkout green except
+`interp::tests::futures_for_a_simple_command_stay_small` (784 > 768
+bytes), which fails identically on plain `upstream/main` with this
+toolchain (cargo 1.98.1) and is not a fork defect. Same session: all
+crates updated to latest (`cargo update`, plus the major bumps `fuser`
+0.18 → 0.19 and `redb` 4.6 → 5.0.1; the `portage-*` `=` pins are already
+the latest on crates.io). portuale `cargo fmt --check`, `cargo clippy
+--release --all-targets --all-features` (zero warnings) and the
+whole-workspace `cargo test --release --all-features` match the
+pre-change baseline by name (17 environment failures — root, mount,
+oracle — both before and after).
 
 > The gitignored **`3rdparty/brush/` working checkout** tracks the same
 > `main` (`origin` = `vivo75/brush`, `upstream` = `reubeno/brush`). The
