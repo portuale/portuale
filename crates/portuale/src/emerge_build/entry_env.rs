@@ -278,11 +278,20 @@ pub(crate) fn entry_phase_env_tail(
             .split_whitespace()
             .map(String::from)
             .collect();
+        let candidate_str = candidate.match_str(&entry.category, &entry.package);
+        let pkg_use = portage_repo::user_package_use_tokens(
+            config,
+            &candidate_str,
+            &entry.category,
+            &entry.package,
+        )
+        .join(" ");
         env.extend(portage_profile::phase_environ_pkg(
             config,
             Some(portage_profile::PhaseUse {
                 iuse: &iuse,
                 enabled: &enabled,
+                pkg_use: &pkg_use,
             }),
         ));
         // Portage's `setcpv` unprefixed filter over the combined map:

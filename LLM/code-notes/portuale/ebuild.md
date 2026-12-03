@@ -87,3 +87,16 @@ The `ebuild <file> <command>` CLI: option/command recognition plus real executio
 
 ## S6 (351-MARK/DIE): direct phases tee through ${T}/build.log
 - `run_real_commands` passes `PhaseLog::Foreground` for standalone phases and chained commands (`run_single_phase`/`run_commands` resolve it to the tee). `PORTAGE_LOG_FILE` rides the phase env from there, so `die` prints its build-log line with the S4 `::repo` suffix on stdout. `clean` and the merge/unmerge/package subcommands keep their own routing.
+
+## fn run_real_commands (tree check)
+- #947 S1: GLEP 74 tree verification once per invocation before the command
+  loop, for the routes that read the package directory
+  (`manifest_check::route_needs_tree_check`); a missing Manifest or a failing
+  file prints one `!!!` line per file and returns rc 1 before any phase
+  output. `--skip-manifest` skips it. A failed environment computation skips
+  the check and lets the command report its own error.
+- #948 S1: with `digest` in the resolved `FEATURES`, the same site rewrites
+  the package Manifest from disk first (`ebuild_digest::digest_package`,
+  no `--force`), before the check above. A rewrite failure is not an abort:
+  the check then reports. Thin repos rewrite only `DIST` (the digest
+  writer's own rule); `--skip-manifest` skips the step with the check.

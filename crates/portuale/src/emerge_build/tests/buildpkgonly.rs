@@ -99,6 +99,49 @@ fn run_buildpkgonly_skips_already_installed_and_no_visible_candidate() {
 }
 
 #[test]
+fn real_buildpkgonly_aborts_on_a_failing_thick_tree() {
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let root = tempdir();
+    let portage_tmpdir = tempdir();
+    let pkgdir = tempdir();
+    let distdir = tempdir();
+    let entries = vec![source_entry(
+        "treecheckabort",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    )];
+    let err = run_buildpkgonly(RunBuildpkgonlyArgs {
+        entries: &entries,
+        config: &portage_profile::Config::default(),
+        repos: &repos,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        options: &PackageOptions {
+            pkgdir: pkgdir.path().to_path_buf(),
+            distdir: distdir.path().to_path_buf(),
+            ..PackageOptions::default()
+        },
+        keep_going: false,
+        jobs: 1,
+        mode: StatusMode::for_tests(),
+    })
+    .expect_err("a failing thick tree must abort the build");
+    assert!(
+        err.contains("treecheckabort-1.0") && err.contains("not listed in the Manifest"),
+        "{err}"
+    );
+    assert!(
+        !pkgdir
+            .path()
+            .join("dev-libs/treecheckabort-1.0.tbz2")
+            .exists(),
+        "no binary package may be written for a failing tree"
+    );
+}
+
+#[test]
 fn real_buildpkgonly_builds_a_real_binary_package_end_to_end() {
     let config_root = fixtures_root();
     let repos = find_repos(&config_root).unwrap();
@@ -903,7 +946,11 @@ fn stage_user_patch_tree(
     fs::write(repo.join("profiles/repo_name"), "up540\n").unwrap();
     fs::write(repo.join("profiles/categories"), "app-misc\n").unwrap();
     fs::create_dir_all(repo.join("metadata")).unwrap();
-    fs::write(repo.join("metadata/layout.conf"), "masters = testrepo\n").unwrap();
+    fs::write(
+        repo.join("metadata/layout.conf"),
+        "masters = testrepo\nthin-manifests = true\n",
+    )
+    .unwrap();
     fs::create_dir_all(cfg.join("etc/portage/repos.conf")).unwrap();
     fs::write(
         cfg.join("etc/portage/repos.conf/r.conf"),

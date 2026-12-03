@@ -237,12 +237,16 @@ pub const PORTUALE_COMPUTED: &[&str] = &[
 ];
 
 /// The per-package inputs `phase_environ` needs: the candidate's declared
-/// `IUSE` (raw tokens, `+`/`-` defaults allowed) and its enabled flag set.
-// Portage: Package.use.enabled
+/// `IUSE` (raw tokens, `+`/`-` defaults allowed), its enabled flag set,
+/// and the user `package.use` tokens that matched it (in `getPUSE`
+/// order, `""` when none matched): exported as `PKGUSE` so the install
+/// phase saves it to `build-info/PKGUSE`.
+// Portage: Package.use.enabled; config.py, setcpv (`configdict["pkg"]["PKGUSE"]`)
 #[derive(Debug, Clone, Copy)]
 pub struct PhaseUse<'a> {
     pub iuse: &'a [String],
     pub enabled: &'a [String],
+    pub pkg_use: &'a str,
 }
 
 /// `PORTAGE_USE`: `enabled ∩ (IUSE ∪ IUSE_EFFECTIVE)`, sorted. Exported
@@ -501,9 +505,11 @@ pub fn filter_unprefixed_use_expand_value(
 /// build threading can add them on top of the run-wide
 /// `phase_environ(config, None)` result without recomputing the base.
 ///
-/// `Some(pkg)`: `USE`, `IUSE_EFFECTIVE`, and every `USE_EXPAND` value
+/// `Some(pkg)`: `USE`, `IUSE_EFFECTIVE`, `PKGUSE` (only when a user
+/// `package.use` line matched), and every `USE_EXPAND` value
 /// derived from the effective USE (empty when off). `None`: no
-/// `USE`/`IUSE_EFFECTIVE`; unprefixed names (`ARCH`) keep their scalar.
+/// `USE`/`IUSE_EFFECTIVE`/`PKGUSE`; unprefixed names (`ARCH`) keep their
+/// scalar.
 /// The `USE_EXPAND_UNPREFIXED` filter runs in [`phase_environ`]
 /// (step 5) and in the merge tail, over the combined map — never here,
 /// since this map alone never carries the scalar.
@@ -517,6 +523,9 @@ pub fn phase_environ_pkg(config: &Config, pkg: Option<PhaseUse<'_>>) -> Vec<(Str
                 "IUSE_EFFECTIVE".to_string(),
                 iuse_effective_for(config, p.iuse).join(" "),
             );
+            if !p.pkg_use.is_empty() {
+                env.insert("PKGUSE".to_string(), p.pkg_use.to_string());
+            }
             for var in &config.use_expand {
                 if config.use_expand_unprefixed.contains(var) {
                     continue;
@@ -712,6 +721,7 @@ mod tests {
                 Some(PhaseUse {
                     iuse: &iuse,
                     enabled: &enabled,
+                    pkg_use: "",
                 }),
             );
 
@@ -914,6 +924,49 @@ mod tests {
     }
 
     #[test]
+    fn phase_environ_pkg_exports_pkg_use() {
+        // Portage 3.0.83 `config.py:2004` (`configdict["pkg"]["PKGUSE"]`):
+        // the user `package.use` tokens matching the package ride the
+        // phase env so `__dyn_install` saves them to `build-info/PKGUSE`;
+        // empty when nothing matched, so the bash loop writes no file.
+        let (root, repo) = synthetic_root("pkg-use", "");
+        with_test_env(&[], || {
+            let c = resolve(&root, &repo);
+            let iuse: &[String] = &[];
+            let enabled: &[String] = &[];
+            let env = phase_environ_pkg(
+                &c,
+                Some(PhaseUse {
+                    iuse,
+                    enabled,
+                    pkg_use: "aflag -beta",
+                }),
+            );
+            assert_eq!(
+                env.iter().find(|(k, _)| k == "PKGUSE"),
+                Some(&("PKGUSE".to_string(), "aflag -beta".to_string()))
+            );
+            let env = phase_environ_pkg(
+                &c,
+                Some(PhaseUse {
+                    iuse,
+                    enabled,
+                    pkg_use: "",
+                }),
+            );
+            assert!(
+                env.iter().all(|(k, _)| k != "PKGUSE"),
+                "an empty match set exports no PKGUSE"
+            );
+            let env = phase_environ_pkg(&c, None);
+            assert!(
+                env.iter().all(|(k, _)| k != "PKGUSE"),
+                "a run without a resolved candidate exports no PKGUSE"
+            );
+        });
+    }
+
+    #[test]
     fn unprefixed_use_expand_keeps_only_use_named_tokens() {
         // Portage 3.0.82.2 `setcpv` (`config.py`): the `ARCH` scalar
         // survives only for tokens the package's USE names.
@@ -946,6 +999,7 @@ mod tests {
                 Some(PhaseUse {
                     iuse: &[],
                     enabled: &strs(&["abi_x86_64"]),
+                    pkg_use: "",
                 }),
             );
             assert_eq!(get(&env, "USE"), Some("abi_x86_64"));
@@ -956,6 +1010,7 @@ mod tests {
                 Some(PhaseUse {
                     iuse: &strs(&["amd64"]),
                     enabled: &strs(&["amd64"]),
+                    pkg_use: "",
                 }),
             );
             assert_eq!(get(&env, "ARCH"), Some("amd64"));

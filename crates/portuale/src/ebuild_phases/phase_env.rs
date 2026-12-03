@@ -467,6 +467,10 @@ const IN_PORTAGE_IUSE_FUNC: &str = "BASH_FUNC____in_portage_iuse%%";
 ///   plus the profile implicit set) with its `___in_portage_iuse` body;
 ///   when any path already carries `IUSE_EFFECTIVE`, only a missing
 ///   function body is synthesized from it (E6).
+/// - `PKGUSE` defaults to the package's matching user `package.use`
+///   tokens (`getPUSE` order) on the standalone path; the merge drivers
+///   thread it instead (a threaded `USE` means a merge build), and binary
+///   merges stay empty (E7).
 ///
 /// Arguments of [`apply_eapi_phase_env`].
 /// Portage: config.py, environ; doebuild.py, doebuild_environment
@@ -606,6 +610,26 @@ pub(crate) fn apply_eapi_phase_env(args: ApplyEapiPhaseEnvArgs<'_>) {
             IN_PORTAGE_IUSE_FUNC.to_string(),
             portage_profile::in_portage_iuse_body(&flags),
         ));
+    }
+
+    // E7: standalone phases carry the package's `PKGUSE` (the user
+    // `package.use` tokens matching it, `getPUSE` order). A threaded
+    // `USE` means a merge build, which already threads the value (or
+    // deliberately threads none); `MERGE_TYPE=binary` never gains one.
+    // `PKGUSE` is env-blacklisted in Portage, so the computed value
+    // replaces any calling-env one.
+    let merge_threaded = extra_env.iter().any(|(k, _)| k == "USE");
+    let binary = vars
+        .iter()
+        .chain(extra_env.iter())
+        .any(|(k, v)| k == "MERGE_TYPE" && v == "binary");
+    if phase != "depend" && !merge_threaded && !binary {
+        drop_here(vars, "PKGUSE");
+        if let Some(pkg_use) = standalone_pkg_use(env, config_root, root)
+            && !pkg_use.is_empty()
+        {
+            vars.push(("PKGUSE".to_string(), pkg_use));
+        }
     }
 }
 

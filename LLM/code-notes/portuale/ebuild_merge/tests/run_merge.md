@@ -83,3 +83,6 @@ Full `run_merge`/`run_qmerge` merge tests: preinst/postinst ordering, vdb conten
 
 ## fn unmerge_without_preserve_libs_removes_a_still_needed_library
 - Backlog numbers removed from the comment (original text): `-preserve-libs` turns the unmerge side off: the same still-needed library is removed with the package and nothing is registered. Source-derived: `vartree.py:3667` (`_find_libs_to_preserve` returns early without `_preserve_libs`), `:2053` (set from `FEATURES`). Backlog #383.
+
+## fn run_qmerge_of_a_package_with_a_failing_tree_check_still_merges
+- Backlog numbers removed from the comment (original text): the doc comment said "GLEP 74 rule 3 binds the package directory, not the image (#947 S2)".

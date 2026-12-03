@@ -212,6 +212,33 @@ pub(crate) fn standalone_cpv_slot(pkg_dir: &Path, category: &str, pf: &str) -> O
     Some(format!("{category}/{pf}:{slot}/{sub_slot}"))
 }
 
+/// The user `package.use` tokens matching `env`'s package, joined in
+/// `getPUSE` order (`None` when none match, outside a repo, or without a
+/// config): the standalone default `apply_eapi_phase_env` exports as
+/// `PKGUSE`, mirroring the merge path's threaded value. The `::repo`
+/// suffix matches the merge path's `match_str` shape; the binary merge
+/// path never calls this (it stays empty there).
+// Portage: _config/UseManager.py, getPUSE
+pub(crate) fn standalone_pkg_use(
+    env: &Environment,
+    config_root: &Path,
+    eroot: &Path,
+) -> Option<String> {
+    let config = resolve_standalone_config(&env.pkg_dir, config_root, eroot)?;
+    let mut candidate_str = standalone_cpv_slot(&env.pkg_dir, &env.category, &env.split.pf)?;
+    if let Some(repo) = crate::ebuild_merge::repository_name_for(&env.pkg_dir) {
+        candidate_str.push_str("::");
+        candidate_str.push_str(&repo);
+    }
+    let tokens = portage_repo::user_package_use_tokens(
+        &config,
+        &candidate_str,
+        &env.category,
+        &env.split.pn,
+    );
+    (!tokens.is_empty()).then(|| tokens.join(" "))
+}
+
 /// `PORTAGE_BASHRC_FILES` re-derived for one package when any profile node
 /// carries `package.bashrc`; empty otherwise, so the run-wide value stands.
 // Portage: config.py:2008-2022 (`_pbashrc`), doebuild.py (`PORTAGE_BASHRC_FILES`)

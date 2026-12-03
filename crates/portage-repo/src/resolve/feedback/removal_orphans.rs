@@ -26,6 +26,12 @@ pub struct RemovalOrphans {
 pub struct PlanRemovals<'a> {
     pub root: &'a Path,
     pub config: &'a portage_profile::Config,
+    pub repos: &'a [RepoConfig],
+    /// The live-overlay switch (`--dynamic-deps`, default on): the
+    /// keeps-check reads installed `*DEPEND` through the live ebuild, as
+    /// `--depclean` does.
+    pub dynamic_deps: bool,
+    pub ignore_built_slot_operator_deps: bool,
     /// The world atoms: the roots a depclean keeps packages for.
     pub seeds: &'a [String],
     /// The versions the plan merges, as `cat/pkg-ver:slot/sub`.
@@ -49,6 +55,9 @@ pub fn plan_removal_orphans(plan: PlanRemovals<'_>) -> RemovalOrphans {
 pub(crate) struct RemovalOrphansArgs<'a> {
     pub(crate) root: &'a Path,
     pub(crate) config: &'a portage_profile::Config,
+    pub(crate) repos: &'a [RepoConfig],
+    pub(crate) dynamic_deps: bool,
+    pub(crate) ignore_built_slot_operator_deps: bool,
     /// The world atoms: the roots a depclean keeps packages for.
     pub(crate) seeds: &'a [String],
     pub(crate) entries: &'a [GraphEntry],
@@ -125,6 +134,9 @@ fn orphans_of_removals(
         PlanRemovals {
             root: args.root,
             config: args.config,
+            repos: args.repos,
+            dynamic_deps: args.dynamic_deps,
+            ignore_built_slot_operator_deps: args.ignore_built_slot_operator_deps,
             seeds: args.seeds,
             merged: &merged,
             walked: &walked,
@@ -142,6 +154,9 @@ fn orphans_core(plan: PlanRemovals<'_>, installed: &[InstalledPackage]) -> Remov
     let PlanRemovals {
         root,
         config,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
         seeds,
         merged,
         walked,
@@ -185,7 +200,16 @@ fn orphans_core(plan: PlanRemovals<'_>, installed: &[InstalledPackage]) -> Remov
                 continue;
             }
             seen.insert(consumer.cpv());
-            let keeps = depclean_keeps.get_or_insert_with(|| depclean_kept(root, config, seeds));
+            let keeps = depclean_keeps.get_or_insert_with(|| {
+                depclean_kept(
+                    root,
+                    config,
+                    repos,
+                    dynamic_deps,
+                    ignore_built_slot_operator_deps,
+                    seeds,
+                )
+            });
             let orphan = Orphan {
                 consumer: consumer.clone(),
                 provider: provider.cpv(),
@@ -205,9 +229,14 @@ fn orphans_core(plan: PlanRemovals<'_>, installed: &[InstalledPackage]) -> Remov
 /// The installed packages (`cat/pkg-ver`) a blocker the plan could not resolve
 /// would leave unmet if it were resolved by unmerging, and that a `--depclean`
 /// keeps. `seeds` are the world atoms.
+// Six inputs ride an explicit allow instead of a one-use args struct.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn blocked_orphans(
     root: &Path,
     config: &portage_profile::Config,
+    repos: &[RepoConfig],
+    dynamic_deps: bool,
+    ignore_built_slot_operator_deps: bool,
     seeds: &[String],
     entries: &[GraphEntry],
     orphan_blockers: &[OrphanBlocker],
@@ -246,6 +275,9 @@ pub(crate) fn blocked_orphans(
         RemovalOrphansArgs {
             root,
             config,
+            repos,
+            dynamic_deps,
+            ignore_built_slot_operator_deps,
             seeds,
             entries,
         },
@@ -550,15 +582,29 @@ pub fn installed_blockers(root: &Path, pkg: &InstalledPackage) -> Vec<String> {
 }
 
 /// The installed packages among `packages` that a `--depclean` keeps: the plan
-/// cannot unmerge them. `seeds` are the world atoms.
+/// cannot unmerge them. `seeds` are the world atoms. Reads installed
+/// `*DEPEND` through the same live overlay `--depclean` uses when
+/// `dynamic_deps` holds, so the keeps-check and `emerge --depclean` agree.
+// Six inputs ride an explicit allow instead of a one-use args struct.
+#[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn kept_by_depclean(
     root: &Path,
     config: &portage_profile::Config,
+    repos: &[RepoConfig],
+    dynamic_deps: bool,
+    ignore_built_slot_operator_deps: bool,
     seeds: &[String],
     packages: &[InstalledPackage],
 ) -> Vec<InstalledPackage> {
-    let keeps = depclean_kept(root, config, seeds);
+    let keeps = depclean_kept(
+        root,
+        config,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        seeds,
+    );
     packages
         .iter()
         .filter(|p| keeps.contains(&p.cpv()))
@@ -568,27 +614,25 @@ pub fn kept_by_depclean(
 
 /// The cpvs a `--depclean` of the installed set keeps. When a dependency string
 /// cannot be read the closure is unknown, so every installed package counts as kept.
+// Six inputs ride an explicit allow instead of a one-use args struct.
+#[allow(clippy::too_many_arguments)]
 fn depclean_kept(
     root: &Path,
     config: &portage_profile::Config,
+    repos: &[RepoConfig],
+    dynamic_deps: bool,
+    ignore_built_slot_operator_deps: bool,
     seeds: &[String],
 ) -> HashSet<String> {
     let world: Vec<(String, String)> = seeds
         .iter()
         .map(|a| (a.clone(), "@selected".to_string()))
         .collect();
-    // Residue: still the vdb snapshot (`Raw`), not the live overlay
-    // (`Effective`) `depclean_cleanlist` walks since this slice threaded it.
-    // Portage's `FakeVartree._apply_dynamic_deps` applies to every
-    // `_calc_depclean`, including the one behind this keeps-check, so a
-    // no-revbump `RDEPEND` addition is visible here too. Threading
-    // `repos`/`dynamic_deps` through `RemovalOrphansArgs`/`PlanRemovals` (and
-    // the `portage-world` `kept_by_depclean` callers) is the follow-up.
     let result = depclean_cleanlist(DepcleanCleanlistArgs {
         root,
-        repos: &[],
-        dynamic_deps: false,
-        ignore_built_slot_operator_deps: false,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
         world_seeds: &world,
         system_atoms: &config.system_packages,
         profile_atoms: &config.profile_packages,

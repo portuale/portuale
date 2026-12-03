@@ -103,7 +103,33 @@ sh LLM/tools/scope/ocgrep.sh   oc-myslug [pattern]   # RUNNING / STOPPED (exit 0
 sh LLM/tools/scope/ocstatus.sh oc-myslug /tmp/my.log [hung_secs]  # STOPPED/HUNG/RUNNING
 sh LLM/tools/scope/scopewait.sh oc-myslug [secs]     # block until the scope is gone
 sh LLM/tools/scope/ocstop.sh   oc-myslug             # TERM then KILL the whole scope
+sh LLM/tools/scope/ocmon.sh    oc-myslug /tmp/my.log # poll and return a verdict
 ```
+
+`ocmon.sh` is the waiting counterpart to those: give it the scope and the log
+and it polls every few seconds, returning as soon as one verdict is true
+instead of sleeping a fixed time:
+
+```bash
+sh LLM/tools/scope/ocmon.sh oc-myslug /tmp/my.log \
+    [--done RE] [--fail RE] [--stale 60] [--empty 240] \
+    [--max 7200] [--poll 3] [--grace 10] [--no-scope]
+```
+
+| verdict | exit | meaning |
+|---|---|---|
+| `DONE` | 0 | the last non-empty line matches `--done` (default `DONE`, `DONE_WITH_CONCERNS`, `Status: DONE`) |
+| `FAILED` | 1 | the last non-empty line matches `--fail` (default `Status: BLOCKED`) |
+| `STALE` | 2 | non-empty log with no write for `--stale` seconds, or empty for `--empty` |
+| `STOPPED` | 4 | the scope is gone and the log has no `DONE` marker |
+| `TIMEOUT` | 5 | `--max` reached |
+| `NO-SCOPE` | 6 | no scope appeared (typo, or a plain log: pass `--no-scope`) |
+
+It prints the verdict, the elapsed time and the last 20 lines, and it only
+reads: a `STALE` or `FAILED` verdict is a prompt to look, never a kill. Only
+the terminal line counts, so a worker log that records its red phase
+(`FAILED test_...`, `panicked at`) is not a failure; the brief's final
+`Status: DONE` / `Status: BLOCKED` is what the monitor reads.
 
 `ps`, `ps aux` and `pgrep`/`pkill -f` are not used here: name matching finds the
 wrong process, misses a detached container, and answers a question the cgroup

@@ -39,3 +39,6 @@ Depclean and prune selection tests: cleanlist, removal order, nodeps split.
 
 ## fn depclean_cleanlist_keeps_sub_slot_dependencies_and_idepend_targets
 - Backlog numbers removed from the comment (original text): #681: a kept package's `:0/8=` dependency keeps the installed `SLOT=0/8` copy, and a kept package's `IDEPEND` keeps its target. Expected behaviour from the PMS (slot operators, EAPI 8 `IDEPEND`), not from Portage's output.
+
+## fn depclean_cleanlist_dynamic_deps_sees_a_no_revbump_rdepend_addition
+- Backlog numbers removed from the comment (original text): the Portage reference read `FakeVartree._apply_dynamic_deps` (bug #368725, Gentoo bugzilla). The same bug number sat in the doc comment of `depclean_kept_sees_a_no_revbump_rdepend_addition`.

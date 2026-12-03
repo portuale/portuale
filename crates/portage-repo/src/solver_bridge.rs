@@ -5419,8 +5419,9 @@ const STALE_BINARY_MAX_ROUNDS: usize = 8;
 /// again, until nothing is stale.
 // Portage: depgraph.py, _slot_change_backtrack (slot_operator_mask_built)
 fn resolve_pubgrub_unstale(req: &ResolveRequest, relax: Relax) -> Result<GraphResult, String> {
+    let repos = find_repos(&req.config_root).map_err(|e| format!("finding repos: {e}"))?;
     let mut result = resolve_pubgrub_rounds(req, relax)?;
-    settle_removal_orphans(req, &mut result)?;
+    settle_removal_orphans(req, &repos, &mut result)?;
     // A blocker that a kept installed package forbids: its owner's next older
     // version may not block, and then the plan needs no refusal.
     if let Some(older) = super::older_owner_request(req, &result)
@@ -5441,7 +5442,11 @@ fn resolve_pubgrub_unstale(req: &ResolveRequest, relax: Relax) -> Result<GraphRe
 /// The end of a plan must be consistent: an installed package that a blocker
 /// removal leaves without a runtime dependency is unmerged in the same run when
 /// a `--depclean` would remove it, else the plan is refused.
-fn settle_removal_orphans(req: &ResolveRequest, result: &mut GraphResult) -> Result<(), String> {
+fn settle_removal_orphans(
+    req: &ResolveRequest,
+    repos: &[RepoConfig],
+    result: &mut GraphResult,
+) -> Result<(), String> {
     let mut seeds = req.config.complete_seed_atoms.clone();
     seeds.extend(req.config.blocker_retry_seed_atoms.iter().cloned());
     seeds.sort();
@@ -5453,6 +5458,9 @@ fn settle_removal_orphans(req: &ResolveRequest, result: &mut GraphResult) -> Res
     let orphans = super::removal_orphans(super::RemovalOrphansArgs {
         root: &req.root,
         config: &req.config,
+        repos,
+        dynamic_deps: req.dynamic_deps,
+        ignore_built_slot_operator_deps: req.ignore_built_slot_operator_deps,
         seeds: &seeds,
         entries: &result.entries,
     });
@@ -5464,6 +5472,9 @@ fn settle_removal_orphans(req: &ResolveRequest, result: &mut GraphResult) -> Res
     result.blocked_orphans = super::blocked_orphans(
         &req.root,
         &req.config,
+        repos,
+        req.dynamic_deps,
+        req.ignore_built_slot_operator_deps,
         &seeds,
         &result.entries,
         &result.orphan_blockers,

@@ -197,6 +197,36 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
         {
             per_entry_options.set_resolved_features(features);
         }
+        // GLEP 74 tree verification: the image is built from the package
+        // directory, so a failing tree stops the entry before any phase,
+        // the same guard the source-merge funnels run. With `digest` in
+        // the entry's resolved `FEATURES` the Manifest is rewritten from
+        // disk first.
+        let digest_features = build_env
+            .iter()
+            .rev()
+            .find(|(k, _)| k == "FEATURES")
+            .map(|(_, v)| v.as_str())
+            .unwrap_or("");
+        if let Err(tree) =
+            crate::manifest_check::check_source_build(crate::ebuild_digest::DigestArgs {
+                ebuild_path: &path,
+                portage_tmpdir,
+                distdir: &options.distdir,
+                root,
+                config_root: &options.config_root,
+                features: digest_features,
+                shell: options.shell,
+                debug: options.debug,
+            })
+        {
+            let failure = format!("{}/{}-{version}: {tree}", entry.category, entry.package);
+            if keep_going {
+                failures.push(failure);
+                continue;
+            }
+            return Err(failure);
+        }
         observed.start(entry, root, false);
         let failure = match clean_failure("pre") {
             Some(failure) => Some(failure),

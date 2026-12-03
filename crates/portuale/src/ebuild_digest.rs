@@ -22,11 +22,50 @@ struct Version {
     names: Vec<String>,
 }
 
+/// Plain inputs of [`digest_package`]: everything the digest run reads
+/// from the invocation, so the scheduler's source-build entry can call it
+/// without a `DirectCtx` (which exists only on the standalone path).
+#[derive(Clone, Copy)]
+pub(crate) struct DigestArgs<'a> {
+    pub(crate) ebuild_path: &'a Path,
+    pub(crate) portage_tmpdir: &'a Path,
+    pub(crate) distdir: &'a Path,
+    pub(crate) root: &'a Path,
+    pub(crate) config_root: &'a Path,
+    pub(crate) features: &'a str,
+    pub(crate) shell: ebuild_phases::ShellBackend,
+    pub(crate) debug: bool,
+}
+
 /// Runs `digest`/`manifest`. `force` drops this ebuild's own `DIST` entries
 /// first, so its files are hashed again.
 // Portage: doebuild.py:1455-1462; bin/ebuild:221-247
 pub(crate) fn run_digest(ctx: &DirectCtx<'_>, force: bool) -> Result<i32, String> {
-    let env = ebuild_phases::compute_environment(ctx.ebuild_path, ctx.portage_tmpdir)?;
+    digest_package(
+        DigestArgs {
+            ebuild_path: ctx.ebuild_path,
+            portage_tmpdir: ctx.portage_tmpdir,
+            distdir: ctx.distdir,
+            root: ctx.root,
+            config_root: ctx.config_root,
+            features: ctx.features,
+            shell: ctx.shell,
+            debug: ctx.debug,
+        },
+        force,
+    )
+}
+
+/// The digest run over plain inputs; [`run_digest`] is the thin wrapper
+/// for the standalone path.
+pub(crate) fn digest_package(args: DigestArgs<'_>, force: bool) -> Result<i32, String> {
+    let DigestArgs {
+        ebuild_path,
+        portage_tmpdir,
+        distdir,
+        ..
+    } = args;
+    let env = ebuild_phases::compute_environment(ebuild_path, portage_tmpdir)?;
     let pkg_dir = env.pkg_dir.clone();
     let repo_root = ebuild_phases::repo_root_for(&pkg_dir)
         .ok_or_else(|| format!("{}: not inside a repository", pkg_dir.display()))?;
@@ -53,13 +92,13 @@ pub(crate) fn run_digest(ctx: &DirectCtx<'_>, force: bool) -> Result<i32, String
         }
     }
     let names: BTreeSet<&String> = versions.iter().flat_map(|v| &v.names).collect();
-    let missing = files_to_fetch(&existing, &names, ctx.distdir, &settings.hashes);
-    if let Err(code) = fetch_missing(ctx, &env, &versions, &missing, &existing) {
+    let missing = files_to_fetch(&existing, &names, distdir, &settings.hashes);
+    if let Err(code) = fetch_missing(&args, &env, &versions, &missing, &existing) {
         return Ok(code);
     }
     let inputs = EntryInputs {
         pkg_dir: &pkg_dir,
-        distdir: ctx.distdir,
+        distdir,
         names: &names,
         existing: &existing,
         fetched: &missing,
@@ -162,7 +201,7 @@ fn files_to_fetch(
 /// and returns the exit code.
 // Portage: digestgen.py:129-183
 fn fetch_missing(
-    ctx: &DirectCtx<'_>,
+    args: &DigestArgs<'_>,
     env: &Environment,
     versions: &[Version],
     missing: &HashSet<String>,
@@ -181,10 +220,10 @@ fn fetch_missing(
         }
         let options = ebuild_phases::fetch_options_for(ebuild_phases::FetchOptionsForArgs {
             env,
-            root: ctx.root,
-            distdir: ctx.distdir,
-            config_root: ctx.config_root,
-            features: ctx.features,
+            root: args.root,
+            distdir: args.distdir,
+            config_root: args.config_root,
+            features: args.features,
             use_flags: "",
             restrict_mirror: ebuild_phases::restrict_mirror_from_restrict(&version.restrict),
             restrict_fetch: ebuild_phases::restrict_fetch_from_restrict(&version.restrict),
@@ -195,7 +234,7 @@ fn fetch_missing(
         let result =
             crate::fetch::fetch_unverified(&env.pkg_dir, &version.src_uri, &wanted, &options);
         if let Err(e) = result {
-            report_fetch_failure(ctx, env, &e, existing, version);
+            report_fetch_failure(args, env, &e, existing, version);
             return Err(1);
         }
         done.extend(version.names.iter().filter(|n| wanted.contains(*n)));
@@ -204,7 +243,7 @@ fn fetch_missing(
 }
 
 fn report_fetch_failure(
-    ctx: &DirectCtx<'_>,
+    args: &DigestArgs<'_>,
     env: &Environment,
     error: &str,
     existing: &ManifestEntries,
@@ -214,10 +253,10 @@ fn report_fetch_failure(
     if let Ok(runtime) = ebuild_phases::shared_runtime() {
         runtime.block_on(ebuild_phases::run_nofetch(ebuild_phases::RunNofetchArgs {
             env,
-            root: ctx.root,
-            debug: ctx.debug,
-            config_root: ctx.config_root,
-            shell: ctx.shell,
+            root: args.root,
+            debug: args.debug,
+            config_root: args.config_root,
+            shell: args.shell,
             restrict_fetch,
         }));
     }
@@ -227,7 +266,7 @@ fn report_fetch_failure(
     let had_entry = existing
         .map
         .contains_key(&(EntryType::Dist, file.to_string()));
-    if had_entry && file_size(&ctx.distdir.join(file)).is_some() {
+    if had_entry && file_size(&args.distdir.join(file)).is_some() {
         eprintln!("!!! If you would like to forcefully replace the existing Manifest entry");
         eprintln!("!!! for {file}, use the following command:");
         eprintln!("!!!    ebuild --force {}.ebuild manifest", version.pf);

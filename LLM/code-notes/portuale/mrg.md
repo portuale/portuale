@@ -85,9 +85,11 @@
   the NUL). Judge the full path, not the parent's length: a long
   TMPDIR such as `/var/tmp` still fits when the child name is
   short enough, so a proxy on the parent would call correct
-  behaviour a bug. The pid/nanos digits are unknown here, so the
-  fallback is legitimate only when even the shortest possible
-  child name (`/portuale-vdb-ipc-0-0/s`, 24 bytes) overflows.
+  behaviour a bug. The fallback branch is legitimate only when the
+  very directory name the server built overflows under TMPDIR too,
+  so the test rebuilds that path (`sock` + the socket's own parent
+  name + `s`) and checks it against `MAX_SOCKET_PATH`: exact for
+  that run's pid and timestamp, with no hand-kept overhead.
 
 ## (see source)
 - Backlog numbers removed from the comment (original text): mrg-only: behaviour that is not a plain option yet (`future_options.rs`, #706). Consumed by the action that uses it; never reaches `emerge`.

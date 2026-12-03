@@ -53,7 +53,7 @@ fn get_repos_lists_by_descending_priority() {
     assert_eq!(rc, 0);
     assert_eq!(
         out,
-        "p571overlay p571main repnamefromfile layoutrenamed independentoverlay overlay testrepo\n"
+        "thickmanifest p571overlay p571main repnamefromfile layoutrenamed independentoverlay overlay testrepo\n"
     );
     let (rc, out, _) = run(&["get_repos"], &[]);
     assert_eq!((rc, out.as_str()), (2, "ERROR: insufficient parameters!\n"));
@@ -358,9 +358,11 @@ fn portdir_overlay_lists_the_other_repos_ascending() {
     let (rc, out, err) = run(&["portdir_overlay"], &env);
     assert_eq!(rc, 0);
     let got: Vec<&str> = out.trim_end().split(' ').collect();
-    assert_eq!(got.len(), 6);
+    assert_eq!(got.len(), 7);
     assert!(
-        got[0].ends_with("/overlay") && got[5].ends_with("/overlay-p571"),
+        got[0].ends_with("/overlay")
+            && got[5].ends_with("/overlay-p571")
+            && got[6].ends_with("/thickmanifest"),
         "{out}"
     );
     assert!(err.contains("deprecated"), "{err}");
@@ -1149,6 +1151,414 @@ fn new_installed_commands_exit_4_on_a_held_redb() {
         let (rc, _, err) = res(&portageq(Backend::Files, &args, &env));
         assert_eq!(rc, 4, "{args:?}: {err}");
     }
+}
+
+/// Owner decision 2026-12-02: the nine commands answer over the parent
+/// socket while `mrg` holds the redb file, through the same `IpcDb` for
+/// both settings. The S0b capture (`LLM/evidence/02.926/before-child.txt`)
+/// proves the exit-4 refusal this replaces; the S2a inventory
+/// (`LLM/evidence/02.926/README.md`) lists the trait methods each command
+/// reaches, including the USE-dep filter of `match` and the mask/license
+/// filters of `best_visible installed`.
+#[cfg(feature = "vdb-redb")]
+#[test]
+fn installed_commands_answer_on_a_held_redb() {
+    let dir = mini_tree();
+    installed_use_entry(&dir, "dev-libs/p862usedep-1.0", "wantblock other", "");
+    std::fs::write(
+        dir.join("var/db/pkg/dev-libs/p862own-1.0/LICENSE"),
+        "GPL-2\n",
+    )
+    .unwrap();
+    let root = dir.to_str().unwrap().to_string();
+    let db_path = dir.join("vdb.redb");
+    let redb = std::sync::Arc::new(portage_vdb::RedbDb::open(&db_path).unwrap());
+    portage_vdb::copy_all(&portage_vdb::FilesDb::new(&dir), redb.as_ref(), false).unwrap();
+    portage_vdb::register(Path::new(&root), redb.clone());
+    // Held read-write by this process, as under `mrg`: a direct open fails.
+    assert!(matches!(
+        portage_vdb::RedbDb::open_readonly(&db_path),
+        Err(portage_vdb::Error::Busy { .. })
+    ));
+    let sock_dir = portage_util::TempDir::new("portageq_ipc_held");
+    let server = crate::vdb_ipc::Server::start_in_dir(&sock_dir, Path::new(&root)).unwrap();
+    let socket = server.socket().to_str().unwrap().to_string();
+    let db_str = db_path.to_str().unwrap().to_string();
+    let base: Vec<(&str, &str)> = vec![
+        ("PORTUALE_VDB_BACKEND", "redb"),
+        ("PORTUALE_VDB_PATH", db_str.as_str()),
+        ("PORTUALE_VDB_ROOT", root.as_str()),
+        (crate::vdb_ipc::IPC_VAR, socket.as_str()),
+    ];
+    let tool = format!("{root}/usr/lib/libp862.so");
+    let tails: Vec<Vec<&str>> = vec![
+        vec!["match", "dev-libs/p862usedep[wantblock]"],
+        vec!["match", "dev-libs/p862usedep[-wantblock]"],
+        vec!["match", "*/*"],
+        vec!["mass_best_version", "dev-libs/p862own", "dev-libs/p862none"],
+        vec![
+            "metadata",
+            "installed",
+            "dev-libs/p862own-1.0",
+            "SLOT",
+            "USE",
+        ],
+        vec!["contents", "dev-libs/p862own-1.0"],
+        vec!["owners", tool.as_str(), "libp862.so"],
+        vec!["list_preserved_libs"],
+        vec!["best_visible", "installed", "dev-libs/p862own"],
+        vec!["best_visible", "installed", "dev-libs/p862inst"],
+        vec![
+            "mass_best_visible",
+            "installed",
+            "dev-libs/p862own",
+            "dev-libs/p862inst",
+        ],
+        vec!["expand_virtual", "virtual/p862virt"],
+    ];
+    for tail in &tails {
+        let got = mini_at(&dir, tail, &base);
+        let want = mini_at(&dir, tail, &[]);
+        assert_eq!(
+            (got.0, got.1.as_str()),
+            (want.0, want.1.as_str()),
+            "held redb vs files for {tail:?}: {got:?} vs {want:?}"
+        );
+    }
+    // The unaccepted-LICENSE candidate is held back like any masked one.
+    let mut licensed = base.clone();
+    licensed.push(("ACCEPT_LICENSE", "-*"));
+    let got = mini_at(
+        &dir,
+        &["best_visible", "installed", "dev-libs/p862own"],
+        &licensed,
+    );
+    let want = mini_at(
+        &dir,
+        &["best_visible", "installed", "dev-libs/p862own"],
+        &[("ACCEPT_LICENSE", "-*")],
+    );
+    assert_eq!(
+        (got.0, got.1.as_str()),
+        (want.0, want.1.as_str()),
+        "held redb vs files for the LICENSE case: {got:?} vs {want:?}"
+    );
+    // The fixture exercises the filters, not just empty answers.
+    let mut env = base.clone();
+    let answered = mini_at(&dir, &["match", "dev-libs/p862usedep[-wantblock]"], &env);
+    assert_eq!(
+        answered.1.as_str(),
+        "dev-libs/p862usedep-1.0\n",
+        "{answered:?}"
+    );
+    env.push(("ACCEPT_LICENSE", "-*"));
+    let masked = mini_at(
+        &dir,
+        &["best_visible", "installed", "dev-libs/p862own"],
+        &env,
+    );
+    assert_eq!((masked.0, masked.1.as_str()), (1, "\n"), "{masked:?}");
+    drop(server);
+    portage_vdb::register(
+        Path::new(&root),
+        std::sync::Arc::new(portage_vdb::FilesDb::new(Path::new(&root))),
+    );
+}
+
+/// Owner decision 2026-12-02: an old server (one that predates the `v2`
+/// tag) keeps exit 4 with the old-server message. The stub answers every
+/// request the way such a server answers a `v2` request.
+#[cfg(feature = "vdb-redb")]
+#[test]
+fn installed_commands_exit_4_on_an_old_server() {
+    use std::io::{Read, Write};
+    let dir = mini_tree();
+    let root = dir.to_str().unwrap().to_string();
+    let sock_dir = portage_util::TempDir::new("portageq_ipc_old");
+    let socket_path = sock_dir.join("s");
+    let listener = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
+    let tails: Vec<Vec<&str>> = vec![
+        vec!["match", "*/*"],
+        vec!["mass_best_version", "dev-libs/p862own"],
+        vec!["metadata", "installed", "dev-libs/p862own-1.0", "SLOT"],
+        vec!["contents", "dev-libs/p862own-1.0"],
+        vec!["owners", "libp862.so"],
+        vec!["list_preserved_libs"],
+        vec!["best_visible", "installed", "dev-libs/p862own"],
+        vec!["mass_best_visible", "installed", "dev-libs/p862own"],
+        vec!["expand_virtual", "virtual/p862virt"],
+    ];
+    let n = tails.len();
+    let stub = std::thread::spawn(move || {
+        for _ in 0..n {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(b"err\tunknown request \"v2\"\n");
+        }
+    });
+    let socket = socket_path.to_str().unwrap().to_string();
+    let env: Vec<(&str, &str)> = vec![
+        ("PORTUALE_VDB_BACKEND", "redb"),
+        ("PORTUALE_VDB_PATH", "/nonexistent/vdb.redb"),
+        ("PORTUALE_VDB_ROOT", root.as_str()),
+        (crate::vdb_ipc::IPC_VAR, socket.as_str()),
+    ];
+    for tail in &tails {
+        let start = std::time::Instant::now();
+        let (rc, _, err) = mini_at(&dir, tail, &env);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "{tail:?} took {:?}",
+            start.elapsed()
+        );
+        assert_eq!(rc, 4, "{tail:?}: {err}");
+        assert!(err.contains("unknown request \"v2\""), "{tail:?}: {err}");
+    }
+    stub.join().unwrap();
+}
+
+/// A `mini_tree` root with the USE-dep entry, copied into redb and held
+/// read-write by this process (as under `mrg`): a direct open reports
+/// `Busy`. Returns the root string and the redb path. The caller registers
+/// the registry entry (done here) and restores it when done, like the S2b
+/// test, so parallel tests keep their own roots.
+#[cfg(feature = "vdb-redb")]
+fn held_redb(dir: &Path) -> (String, PathBuf) {
+    installed_use_entry(dir, "dev-libs/p862usedep-1.0", "wantblock other", "");
+    std::fs::write(
+        dir.join("var/db/pkg/dev-libs/p862own-1.0/LICENSE"),
+        "GPL-2\n",
+    )
+    .unwrap();
+    let root = dir.to_str().unwrap().to_string();
+    let db_path = dir.join("vdb.redb");
+    let redb = std::sync::Arc::new(portage_vdb::RedbDb::open(&db_path).unwrap());
+    portage_vdb::copy_all(&portage_vdb::FilesDb::new(dir), redb.as_ref(), false).unwrap();
+    portage_vdb::register(Path::new(&root), redb);
+    assert!(matches!(
+        portage_vdb::RedbDb::open_readonly(&db_path),
+        Err(portage_vdb::Error::Busy { .. })
+    ));
+    (root, db_path)
+}
+
+/// Restore the files registry for `root` after a held-redb test.
+#[cfg(feature = "vdb-redb")]
+fn unhold_redb(root: &str) {
+    portage_vdb::register(
+        Path::new(root),
+        std::sync::Arc::new(portage_vdb::FilesDb::new(Path::new(root))),
+    );
+}
+
+/// The backend environment naming a redb file, with no `PORTUALE_VDB_IPC`:
+/// the operator-shell shape (the file is held, the pipe unknown).
+#[cfg(feature = "vdb-redb")]
+fn redb_env<'a>(db: &'a str, root: &'a str) -> Vec<(&'a str, &'a str)> {
+    vec![
+        ("PORTUALE_VDB_BACKEND", "redb"),
+        ("PORTUALE_VDB_PATH", db),
+        ("PORTUALE_VDB_ROOT", root),
+    ]
+}
+
+/// Write `<redb path>.ipc` by hand: the socket path, mode 0600, what `mrg`
+/// writes on server start. The writer half is pinned in `vdb_ipc.rs`; these
+/// tests pin the reader's trust rules.
+#[cfg(feature = "vdb-redb")]
+fn write_pointer(redb: &Path, socket: &Path) -> PathBuf {
+    let mut s = redb.as_os_str().to_owned();
+    s.push(".ipc");
+    let pointer = PathBuf::from(s);
+    std::fs::write(&pointer, format!("{}\n", socket.display())).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&pointer, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    pointer
+}
+
+/// Change the owner of `path` (the root-gated tests only).
+#[cfg(all(feature = "vdb-redb", unix))]
+fn chown_to(path: &Path, uid: u32) {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `c` is a valid NUL-terminated path; `chown` only reads it.
+    let r = unsafe { libc::chown(c.as_ptr(), uid, uid) };
+    assert_eq!(r, 0, "chown {} to {uid}", path.display());
+}
+
+/// Owner decision 2026-12-02 (plan `LLM/02.926-redb-ipc-installed.opus.md`,
+/// S3): an operator shell outside `mrg` (no `PORTUALE_VDB_IPC`) finds the
+/// socket through the `<redb path>.ipc` pointer and answers like the S2b
+/// held-redb run: every command's rc and stdout equal the files backend.
+#[cfg(feature = "vdb-redb")]
+#[test]
+fn operator_shell_follows_the_pointer() {
+    let dir = mini_tree();
+    let (root, db_path) = held_redb(&dir);
+    let sock_dir = portage_util::TempDir::new("portageq_ipc_op");
+    let mut server = crate::vdb_ipc::Server::start_in_dir(&sock_dir, Path::new(&root)).unwrap();
+    // The pointer `mrg` publishes on server start: `<redb path>.ipc`.
+    server.publish_pointer(&db_path).unwrap();
+    let db_str = db_path.to_str().unwrap().to_string();
+    let env = redb_env(&db_str, &root);
+    let tool = format!("{root}/usr/lib/libp862.so");
+    let tails: Vec<Vec<&str>> = vec![
+        vec!["match", "dev-libs/p862usedep[wantblock]"],
+        vec!["match", "dev-libs/p862usedep[-wantblock]"],
+        vec!["match", "*/*"],
+        vec!["mass_best_version", "dev-libs/p862own", "dev-libs/p862none"],
+        vec![
+            "metadata",
+            "installed",
+            "dev-libs/p862own-1.0",
+            "SLOT",
+            "USE",
+        ],
+        vec!["contents", "dev-libs/p862own-1.0"],
+        vec!["owners", tool.as_str(), "libp862.so"],
+        vec!["list_preserved_libs"],
+        vec!["best_visible", "installed", "dev-libs/p862own"],
+        vec!["best_visible", "installed", "dev-libs/p862inst"],
+        vec![
+            "mass_best_visible",
+            "installed",
+            "dev-libs/p862own",
+            "dev-libs/p862inst",
+        ],
+        vec!["expand_virtual", "virtual/p862virt"],
+    ];
+    for tail in &tails {
+        let got = mini_at(&dir, tail, &env);
+        let want = mini_at(&dir, tail, &[]);
+        assert_eq!(
+            (got.0, got.1.as_str()),
+            (want.0, want.1.as_str()),
+            "operator shell vs files for {tail:?}: {got:?} vs {want:?}"
+        );
+    }
+    // The fixture exercises the filters, not just empty answers.
+    let answered = mini_at(&dir, &["match", "dev-libs/p862usedep[-wantblock]"], &env);
+    assert_eq!(
+        answered.1.as_str(),
+        "dev-libs/p862usedep-1.0\n",
+        "{answered:?}"
+    );
+    drop(server);
+    unhold_redb(&root);
+}
+
+/// A pointer owned by another user is not followed: the `Busy` exit 4 stays
+/// and says to run as the same user. Giving a file away needs root, so this
+/// is skipped otherwise. Both the pointer file and the socket directory are
+/// covered: a non-root operator reaches neither of a root `mrg`'s.
+#[cfg(all(feature = "vdb-redb", unix))]
+#[test]
+fn pointer_owned_by_another_user_is_ignored() {
+    // SAFETY: `geteuid` takes no arguments and returns a plain uid.
+    if unsafe { libc::geteuid() } != 0 {
+        eprintln!("skipped: pointer_owned_by_another_user_is_ignored needs root (chown)");
+        return;
+    }
+    let dir = mini_tree();
+    let (root, db_path) = held_redb(&dir);
+    let sock_dir = portage_util::TempDir::new("portageq_ipc_owner");
+    let server = crate::vdb_ipc::Server::start_in_dir(&sock_dir, Path::new(&root)).unwrap();
+    let pointer = write_pointer(&db_path, server.socket());
+    let sock_parent = server.socket().parent().unwrap().to_path_buf();
+    let db_str = db_path.to_str().unwrap().to_string();
+    let env = redb_env(&db_str, &root);
+    let args = ["contents", "dev-libs/p862own-1.0"];
+    // (a) The pointer file belongs to another user.
+    chown_to(&pointer, 65534);
+    let (rc, _, err) = mini_at(&dir, &args, &env);
+    assert_eq!(rc, 4, "{err}");
+    assert!(
+        err.contains(pointer.to_str().unwrap()) && err.contains("same user"),
+        "{err}"
+    );
+    // (b) The socket directory belongs to another user.
+    chown_to(&pointer, 0);
+    chown_to(&sock_parent, 65534);
+    let (rc, _, err) = mini_at(&dir, &args, &env);
+    assert_eq!(rc, 4, "{err}");
+    assert!(
+        err.contains(sock_parent.to_str().unwrap()) && err.contains("same user"),
+        "{err}"
+    );
+    chown_to(&sock_parent, 0);
+    drop(server);
+    unhold_redb(&root);
+}
+
+/// A group- or world-writable pointer file or socket directory is not
+/// trusted: the `Busy` exit 4 stays and says so. The owner can chmod, so no
+/// root is needed.
+#[cfg(feature = "vdb-redb")]
+#[test]
+fn pointer_with_group_write_is_ignored() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = mini_tree();
+    let (root, db_path) = held_redb(&dir);
+    let sock_dir = portage_util::TempDir::new("portageq_ipc_mode");
+    let server = crate::vdb_ipc::Server::start_in_dir(&sock_dir, Path::new(&root)).unwrap();
+    let pointer = write_pointer(&db_path, server.socket());
+    let sock_parent = server.socket().parent().unwrap().to_path_buf();
+    let db_str = db_path.to_str().unwrap().to_string();
+    let env = redb_env(&db_str, &root);
+    let args = ["contents", "dev-libs/p862own-1.0"];
+    // (a) The pointer file is group-writable.
+    std::fs::set_permissions(&pointer, std::fs::Permissions::from_mode(0o660)).unwrap();
+    let (rc, _, err) = mini_at(&dir, &args, &env);
+    assert_eq!(rc, 4, "{err}");
+    assert!(
+        err.contains(pointer.to_str().unwrap()) && err.contains("not trusted"),
+        "{err}"
+    );
+    // (b) The socket directory is group-writable.
+    std::fs::set_permissions(&pointer, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::set_permissions(&sock_parent, std::fs::Permissions::from_mode(0o770)).unwrap();
+    let (rc, _, err) = mini_at(&dir, &args, &env);
+    assert_eq!(rc, 4, "{err}");
+    assert!(
+        err.contains(sock_parent.to_str().unwrap()) && err.contains("not trusted"),
+        "{err}"
+    );
+    std::fs::set_permissions(&sock_parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    drop(server);
+    unhold_redb(&root);
+}
+
+/// A pointer whose socket is gone (a killed `mrg`) is stale: the `Busy`
+/// exit 4 stays, with one line naming the stale pointer file.
+#[cfg(feature = "vdb-redb")]
+#[test]
+fn stale_pointer_says_so() {
+    let dir = mini_tree();
+    let (root, db_path) = held_redb(&dir);
+    // A socket path that was served and went away: start a server, drop
+    // it (the socket file goes, like after a kill), keep the pointer.
+    let socket = {
+        let sock_dir = portage_util::TempDir::new("portageq_ipc_stale");
+        let server = crate::vdb_ipc::Server::start_in_dir(&sock_dir, Path::new(&root)).unwrap();
+        let socket = server.socket().to_path_buf();
+        drop(server);
+        assert!(!socket.exists());
+        socket
+    };
+    let pointer = write_pointer(&db_path, &socket);
+    let db_str = db_path.to_str().unwrap().to_string();
+    let env = redb_env(&db_str, &root);
+    let (rc, _, err) = mini_at(&dir, &["contents", "dev-libs/p862own-1.0"], &env);
+    assert_eq!(rc, 4, "{err}");
+    assert!(
+        err.contains(pointer.to_str().unwrap()) && err.contains("stale"),
+        "{err}"
+    );
+    unhold_redb(&root);
 }
 
 // ---- S7: jobs ----

@@ -1893,6 +1893,15 @@ pub(crate) fn select_vdb(
                     1,
                 )
             })?);
+            // Operator shells outside this run find the socket through
+            // `<redb path>.ipc`; the phases do not need it (they inherit
+            // the variable), so a pointer that cannot be written is a
+            // warning, never a failed merge.
+            if let Some(running) = server.as_mut()
+                && let Err(e) = running.publish_pointer(path)
+            {
+                eprintln!("{who}: warning: cannot write the socket pointer: {e}");
+            }
         }
         // For the ebuild phases (and the native portageq).
         // Nothing else reads the environment yet: the only other thread
@@ -3038,7 +3047,11 @@ mod tests {
         )
         .unwrap();
         std::fs::write(repo.join("profiles/repo_name"), "hvrepo\n").unwrap();
-        std::fs::write(repo.join("metadata/layout.conf"), "masters =\n").unwrap();
+        std::fs::write(
+            repo.join("metadata/layout.conf"),
+            "masters =\nthin-manifests = true\n",
+        )
+        .unwrap();
         std::fs::write(
             repo.join("profiles/default/make.defaults"),
             "ARCH=\"amd64\"\nACCEPT_KEYWORDS=\"amd64\"\n",
@@ -3103,17 +3116,21 @@ pkg_postinst() {
             let (ipc, rest) = log.split_once('\n').unwrap();
             let socket = Path::new(ipc.strip_prefix("ipc=").unwrap());
             assert!(socket.is_absolute(), "PORTUALE_VDB_IPC exported: {ipc}");
-            // Under TMPDIR when the path fits in a socket address
             // Under TMPDIR when the path fits in a socket address, else `/tmp`; judge the
             // full path, not the parent's length (`vdb_ipc::MAX_SOCKET_PATH`).
             assert!(
-                socket.as_os_str().len() <= 107,
+                socket.as_os_str().len() <= crate::vdb_ipc::MAX_SOCKET_PATH,
                 "socket path fits in sun_path: {ipc}"
             );
             if !socket.starts_with(&sock) {
                 assert!(socket.starts_with("/tmp"), "{ipc}");
+                // The fallback is legitimate only when the very directory
+                // name the server built overflows under TMPDIR too.
+                let under_tmpdir = sock
+                    .join(socket.parent().unwrap().file_name().unwrap())
+                    .join("s");
                 assert!(
-                    sock.as_os_str().len() + 24 > 107,
+                    under_tmpdir.as_os_str().len() > crate::vdb_ipc::MAX_SOCKET_PATH,
                     "TMPDIR was skipped although the path fits: {ipc}"
                 );
             }

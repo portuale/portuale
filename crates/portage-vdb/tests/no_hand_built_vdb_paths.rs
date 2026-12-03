@@ -136,6 +136,20 @@ fn get_allowlist() -> Vec<(&'static str, &'static str)> {
             "portage_vdb::FilesDb::open_vdb_dir(dir)",
             "correct API usage",
         ),
+        // The installed-db trait's own method names: the IpcDb proxy answers
+        // vdb_dir with None and refuses the world handles, so no path is built.
+        (
+            "fn vdb_dir(&self) -> Option<PathBuf> {",
+            "InstalledDb impl returning None, no path built",
+        ),
+        (
+            "Err(Self::unserved(\"world\"))",
+            "method-name refusal string, not a path",
+        ),
+        (
+            "Err(Self::unserved(\"world_sets\"))",
+            "method-name refusal string, not a path",
+        ),
         // Production code that constructs paths for remote configuration defaults
         // (not actual VDB access, just passing default config to remote client)
         (

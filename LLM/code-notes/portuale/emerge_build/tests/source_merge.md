@@ -32,3 +32,9 @@ Source-merge loop tests (serial, parallel, keep-going, and kill behavior).
 - Oracle: `-j1` run of the `10-pretend` tree, `LLM/evidence/2026-10-23-512/`.
 
 ## fn merge_one_source_entry_skip_pretend_skips_a_dying_pretend (#545)
+
+## fn source_merge_from_a_thick_repo_with_an_unlisted_file_aborts_before_setup
+- Backlog number removed from the comment (original text): "GLEP 74 rule 3 on the merge path (#947 S2)".
+
+## fn source_merge_from_a_thick_repo_with_a_complete_tree_still_merges
+- Backlog number removed from the comment (original text): "The control for the abort above (#947 S2)".

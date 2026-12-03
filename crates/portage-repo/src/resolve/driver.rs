@@ -73,6 +73,9 @@ fn settle_removal_orphans(
     let orphans = removal_orphans(RemovalOrphansArgs {
         root: ctx.root,
         config: ctx.config,
+        repos: &ctx.repos,
+        dynamic_deps: ctx.dynamic_deps,
+        ignore_built_slot_operator_deps: ctx.ignore_built_slot_operator_deps,
         seeds: &seeds,
         entries: &result.entries,
     });
@@ -84,6 +87,9 @@ fn settle_removal_orphans(
     result.blocked_orphans = blocked_orphans(
         ctx.root,
         ctx.config,
+        &ctx.repos,
+        ctx.dynamic_deps,
+        ctx.ignore_built_slot_operator_deps,
         &seeds,
         &result.entries,
         &result.orphan_blockers,

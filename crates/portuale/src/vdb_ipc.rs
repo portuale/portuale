@@ -29,11 +29,6 @@
 // inside one value.
 //
 // ```text
-// v2\tmatches\t<eroot>\t<atom>\n
-//     -> ok\t<cpv> ...\n         (empty after the TAB: valid, no match)
-// v2\tcontents\t<eroot>\t<cpv>\n
-//     -> ok\t<path> ...\n        (absolute paths, sorted)
-//     -> none\n                   (no such entry, or no CONTENTS)
 // v2\towners\t<eroot>\t<query> ...\n
 //     -> ok\t<cpv>\x1f<file> ...\n (one value per claiming package)
 // v2\tpreserved\t<eroot>\n
@@ -41,22 +36,36 @@
 // v2\tauxget\t<eroot>\t<cpv>\t<key> ...\n
 //     -> ok\t<value> ...\n
 //     -> none\n                   (no such entry)
-// v2\texpand\t<eroot>\t<atom>\n
-//     -> ok\t<atom> ...\n         (the printed expansion, sorted)
+// v2\tcategories\t<eroot>\n
+//     -> ok\t<cat> ...\n         (every category, in listing order)
+// v2\tcatentries\t<eroot>\t<category>\n
+//     -> ok\t<pf> ...\n            (in listing order)
+// v2\tcatgen\t<eroot>\t<category>\n
+//     -> ok\t<n>\n                (decimal; 0 when missing)
+// v2\tgeneration\t<eroot>\n
+//     -> ok\t<n>\n                (decimal; the server's value, never cached)
+// v2\thasentry\t<eroot>\t<cpv>\n
+//     -> ok\t1\n | ok\t0\n
+// v2\treadfile\t<eroot>\t<cpv>\t<name>\n
+//     -> ok\t<bytes>\n
+//     -> none\n                   (no such entry or file)
+// v2\treadfileall\t<eroot>\t<name>\n
+//     -> ok\t<cpv>\x1f<bytes> ...\n (every live entry; a bare cpv when missing)
 // anything else -> err\t<message>\n
 // ```
 //
 // The `owners` queries are absolute install paths or bare basenames,
 // already normalised by the caller; the server only does the claim
-// lookup. `expand` prints the same expansion the command prints
-// (first satisfied `||` branch, blockers dropped).
+// lookup.
 //
 // `<eroot>` must name the ROOT the server serves; the implicit IUSE is sent
 // only when the atom has USE dependencies.
 //
 // `mrg` starts the server (redb, not `--pretend`) before `pretend::run` and
 // keeps the returned [`Server`] alive for the whole run. Dropping it stops
-// the accept thread and removes the socket and its directory.
+// the accept thread and removes the socket and its directory, and the
+// `<redb path>.ipc` pointer published for operator shells
+// (`Server::publish_pointer`).
 //
 // The server thread only reads, and each connection is served on its own
 // short-lived thread with timeouts, so a stuck client never blocks the
@@ -71,6 +80,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+use portage_vdb::InstalledDb;
+
+mod client_db;
+
+pub(crate) use client_db::IpcDb;
 
 /// The variable that carries the socket path to the children.
 pub(crate) const IPC_VAR: &str = "PORTUALE_VDB_IPC";
@@ -87,10 +102,11 @@ const CLIENT_IO_TIMEOUT: Duration = Duration::from_secs(60);
 /// Name prefix of the private socket directory.
 const DIR_PREFIX: &str = "portuale-vdb-ipc-";
 /// `sockaddr_un.sun_path` holds 108 bytes including the NUL.
-const MAX_SOCKET_PATH: usize = 107;
+pub(crate) const MAX_SOCKET_PATH: usize = 107;
 
 /// A running server. Dropping it stops the accept thread and removes the
-/// socket and, when the server created it, its directory.
+/// socket and, when the server created it, its directory, and the `<redb
+/// path>.ipc` pointer published for operator shells.
 #[derive(Debug)]
 pub(crate) struct Server {
     dir: PathBuf,
@@ -100,6 +116,9 @@ pub(crate) struct Server {
     /// Whether `dir` belongs to the server (`start_in`) or to the caller
     /// (`start_in_dir`, which only removes the socket).
     remove_dir: bool,
+    /// The `<redb path>.ipc` pointer this server published
+    /// ([`Server::publish_pointer`]); removed on drop like the socket.
+    pointer: Option<PathBuf>,
 }
 
 impl Server {
@@ -178,12 +197,48 @@ impl Server {
             stop,
             thread: Some(thread),
             remove_dir,
+            pointer: None,
         })
     }
 
     /// The socket path (the value of `PORTUALE_VDB_IPC`).
     pub(crate) fn socket(&self) -> &Path {
         &self.socket
+    }
+
+    /// Write `<redb path>.ipc` holding the socket path (mode 0600, through
+    /// a temp file and rename), for operator shells outside `mrg` that hit
+    /// the held file with no `PORTUALE_VDB_IPC`. A pointer whose socket is
+    /// gone (a killed `mrg`) is swept first; removed on drop like the socket.
+    pub(crate) fn publish_pointer(&mut self, redb_path: &Path) -> std::io::Result<()> {
+        sweep_stale_pointer(redb_path);
+        let pointer = pointer_path(redb_path);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = pointer.with_extension(format!("tmp-{}-{nanos}", std::process::id()));
+        let write = (|| -> std::io::Result<()> {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            file.write_all(format!("{}\n", self.socket.display()).as_bytes())?;
+            // The umask can only remove bits; make sure of 0600.
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+            Ok(())
+        })();
+        if write.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return write;
+        }
+        std::fs::rename(&tmp, &pointer)?;
+        cleanup::register(&pointer);
+        self.pointer = Some(pointer);
+        Ok(())
     }
 }
 
@@ -192,7 +247,7 @@ impl Server {
     /// Bind `<dir>/s` for a caller that already owns the directory. The
     /// directory is made private like `make_private_dir` would, and `Drop`
     /// removes only the socket (the caller keeps the directory).
-    fn start_in_dir(dir: &Path, root: &Path) -> std::io::Result<Server> {
+    pub(crate) fn start_in_dir(dir: &Path, root: &Path) -> std::io::Result<Server> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
         Server::bind(dir.to_path_buf(), dir.join("s"), root, false)
@@ -211,6 +266,10 @@ impl Drop for Server {
         let _ = std::fs::remove_file(&self.socket);
         if self.remove_dir {
             let _ = std::fs::remove_dir(&self.dir);
+        }
+        if let Some(pointer) = self.pointer.take() {
+            let _ = std::fs::remove_file(&pointer);
+            cleanup::unregister(&pointer);
         }
         cleanup::unregister(&self.dir);
     }
@@ -270,6 +329,158 @@ fn sweep_stale(parent: &Path) {
         if meta.is_dir() && meta.uid() == uid {
             let _ = std::fs::remove_dir_all(entry.path());
         }
+    }
+}
+
+/// The `<redb path>.ipc` pointer an operator shell (no `PORTUALE_VDB_IPC`)
+/// reads when the file is held: the socket path, one line.
+pub(crate) fn pointer_path(redb_path: &Path) -> PathBuf {
+    let mut s = redb_path.as_os_str().to_owned();
+    s.push(".ipc");
+    PathBuf::from(s)
+}
+
+/// Remove `<redb path>.ipc` when the socket it names is gone (a killed
+/// `mrg` never drops its server). A pointer naming a live socket is left
+/// alone: only the process holding the file publishes, so that cannot be
+/// this server's own stale file.
+pub(crate) fn sweep_stale_pointer(redb_path: &Path) {
+    let pointer = pointer_path(redb_path);
+    let text = match std::fs::read_to_string(&pointer) {
+        Ok(text) => text,
+        Err(_) => return,
+    };
+    let socket = PathBuf::from(text.trim());
+    let live = !socket.as_os_str().is_empty() && UnixStream::connect(&socket).is_ok();
+    if !live {
+        let _ = std::fs::remove_file(&pointer);
+    }
+}
+
+/// What the operator-shell path of `open_redb_readonly` found.
+pub(crate) enum PointerOutcome {
+    /// No pointer file: keep the caller's `Busy` message as is.
+    Absent,
+    /// A trusted pointer names a live socket: the database over it.
+    Served(std::sync::Arc<dyn portage_vdb::InstalledDb>),
+    /// A pointer exists but is not followed: one extra line for the message.
+    Refused(String),
+}
+
+/// The two paths the operator-shell lookup trusts: the pointer file and
+/// the directory holding the socket.
+#[derive(Clone, Copy)]
+enum TrustedKind {
+    Pointer,
+    SocketDir,
+}
+
+impl TrustedKind {
+    fn noun(self) -> &'static str {
+        match self {
+            TrustedKind::Pointer => "the socket pointer",
+            TrustedKind::SocketDir => "the socket directory",
+        }
+    }
+
+    fn kind_name(self) -> &'static str {
+        match self {
+            TrustedKind::Pointer => "a regular file",
+            TrustedKind::SocketDir => "a directory",
+        }
+    }
+}
+
+/// Whether `path` may be trusted for the operator-shell lookup: the right
+/// kind (a regular file for the pointer, a directory for the socket's, so
+/// a symlink never redirects through another user's file), owned by this
+/// process's euid, with no group or world writability.
+fn trusted(path: &Path, kind: TrustedKind, pointer: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: `geteuid` takes no arguments and returns a plain uid.
+    let euid = unsafe { libc::geteuid() };
+    let same_user = "run portageq as the same user that runs mrg";
+    let noun = kind.noun();
+    let meta = std::fs::symlink_metadata(path).map_err(|e| {
+        format!(
+            "cannot reach {noun} {} of the socket pointer {}: {e}; {same_user}",
+            path.display(),
+            pointer.display()
+        )
+    })?;
+    let is_kind = match kind {
+        TrustedKind::Pointer => meta.file_type().is_file(),
+        TrustedKind::SocketDir => meta.file_type().is_dir(),
+    };
+    if !is_kind {
+        return Err(format!(
+            "{noun} {} is not {}, so it is not trusted",
+            path.display(),
+            kind.kind_name()
+        ));
+    }
+    if meta.uid() != euid {
+        return Err(format!(
+            "{noun} {} is owned by uid {}, not by you; {same_user}",
+            path.display(),
+            meta.uid()
+        ));
+    }
+    if meta.mode() & 0o022 != 0 {
+        return Err(format!(
+            "{noun} {} is group- or world-writable, so it is not trusted",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Follow `<redb path>.ipc` when the file is held and `PORTUALE_VDB_IPC` is
+/// unset (an operator shell outside `mrg`). The pointer is followed only
+/// under the trust rules ([`trusted`]); anything else keeps the `Busy`
+/// refusal and says why, never hangs (one probe round trip at most,
+/// bounded by `CLIENT_IO_TIMEOUT`).
+pub(crate) fn follow_pointer(redb_path: &Path, eroot: &Path) -> PointerOutcome {
+    // `open_redb_readonly` is only reached without the variable, but
+    // recheck: a set variable means the `Parent` path owns this root,
+    // never the pointer.
+    if std::env::var_os(IPC_VAR).is_some_and(|v| !v.is_empty()) {
+        return PointerOutcome::Absent;
+    }
+    let pointer = pointer_path(redb_path);
+    let text = match std::fs::read_to_string(&pointer) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return PointerOutcome::Absent,
+        Err(e) => {
+            return PointerOutcome::Refused(format!(
+                "cannot read the socket pointer {}: {e}; run portageq as the same user that runs mrg",
+                pointer.display()
+            ));
+        }
+    };
+    let socket = PathBuf::from(text.trim());
+    if socket.as_os_str().is_empty() {
+        return PointerOutcome::Refused(format!(
+            "the socket pointer {} names no socket, so it is not followed",
+            pointer.display()
+        ));
+    }
+    if let Err(why) = trusted(&pointer, TrustedKind::Pointer, &pointer) {
+        return PointerOutcome::Refused(why);
+    }
+    let dir = socket.parent().unwrap_or_else(|| Path::new(""));
+    if let Err(why) = trusted(dir, TrustedKind::SocketDir, &pointer) {
+        return PointerOutcome::Refused(why);
+    }
+    let db = IpcDb::new(socket.clone(), eroot);
+    match db.generation() {
+        Ok(_) => PointerOutcome::Served(std::sync::Arc::new(db)),
+        Err(e) => PointerOutcome::Refused(format!(
+            "the socket pointer {} is stale: its socket {} cannot be reached ({})",
+            pointer.display(),
+            socket.display(),
+            e.to_string().replace('\n', " ")
+        )),
     }
 }
 
@@ -372,10 +583,6 @@ pub(crate) fn answer(request: &str, root: &Path) -> String {
 /// The tag heading every request added for the installed-DB commands.
 /// A server that predates it answers `unknown request "v2"`, which
 /// [`is_old_server_error`] recognises.
-//
-// The client surface below is wired by the follow-up client slice;
-// until then it is only used by the loopback tests, hence the allows.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const PROTO_V2: &str = "v2";
 
 /// Escape a reply value so TAB never appears in it (`%XX` for `%`,
@@ -397,7 +604,6 @@ fn esc(value: &str) -> String {
 }
 
 /// Undo [`esc`]; `Err` on a truncated or non-hex `%` escape.
-#[cfg_attr(not(test), allow(dead_code))]
 fn unesc(value: &str) -> Result<String, String> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -448,30 +654,6 @@ fn group_value(cpv: &str, files: impl Iterator<Item = String>) -> String {
 /// `rest` the remaining fields).
 fn answer_v2(op: &str, rest: &[&str], root: &Path) -> Result<String, String> {
     match (op, rest) {
-        ("matches", [eroot, atom]) => check_served_root(eroot, root).and_then(|()| {
-            portage_repo::installed_matches(Path::new(eroot), atom)
-                .map(|list| ok_line(list.iter().map(|cpv| esc(cpv))))
-                .ok_or_else(|| format!("invalid atom: {atom:?}"))
-        }),
-        ("contents", [eroot, cpv]) => check_served_root(eroot, root).and_then(|()| {
-            let Some((category, pf)) = cpv.split_once('/') else {
-                return Ok("none\n".into());
-            };
-            let key = portage_vdb::EntryKey::new(category, pf);
-            let db = portage_vdb::for_root(Path::new(eroot));
-            let present = db.has_entry(&key).map_err(|e| e.to_string())?;
-            let bytes = db.read_file(&key, "CONTENTS").map_err(|e| e.to_string())?;
-            let Some(bytes) = bytes.filter(|_| present) else {
-                return Ok("none\n".into());
-            };
-            let text = String::from_utf8_lossy(&bytes);
-            let prefix = eroot.trim_end_matches('/');
-            let mut files: Vec<String> = portage_vdb::paths(&text)
-                .map(|(_, path)| format!("{prefix}{path}"))
-                .collect();
-            files.sort();
-            Ok(ok_line(files.iter().map(|f| esc(f))))
-        }),
         ("owners", [eroot, queries @ ..]) if !queries.is_empty() => check_served_root(eroot, root)
             .and_then(|()| {
                 let prefix = eroot.trim_end_matches('/');
@@ -544,22 +726,86 @@ fn answer_v2(op: &str, rest: &[&str], root: &Path) -> Result<String, String> {
                 }
                 Ok(ok_line(values.iter().map(|v| esc(v))))
             }),
-        ("expand", [eroot, atom]) => check_served_root(eroot, root).and_then(|()| {
-            portage_dep::parse_atom(atom).ok_or_else(|| format!("invalid atom: {atom:?}"))?;
-            let mut out = BTreeSet::new();
-            expand_virtual_atom(Path::new(eroot), atom, &mut HashSet::new(), &mut out);
-            Ok(ok_line(
-                out.iter().filter(|a| !a.starts_with('!')).map(|a| esc(a)),
-            ))
+        ("categories", [eroot]) => check_served_root(eroot, root).and_then(|()| {
+            let cats = portage_vdb::for_root(Path::new(eroot))
+                .categories()
+                .map_err(|e| e.to_string())?;
+            Ok(ok_line(cats.iter().map(|c| esc(c))))
+        }),
+        ("catentries", [eroot, category]) => check_served_root(eroot, root).and_then(|()| {
+            let pfs = portage_vdb::for_root(Path::new(eroot))
+                .category_entries(category)
+                .map_err(|e| e.to_string())?;
+            Ok(ok_line(pfs.iter().map(|p| esc(p))))
+        }),
+        ("catgen", [eroot, category]) => check_served_root(eroot, root).and_then(|()| {
+            let n = portage_vdb::for_root(Path::new(eroot))
+                .category_generation(category)
+                .map_err(|e| e.to_string())?;
+            Ok(ok_line(std::iter::once(esc(&n.to_string()))))
+        }),
+        ("generation", [eroot]) => check_served_root(eroot, root).and_then(|()| {
+            let n = portage_vdb::for_root(Path::new(eroot))
+                .generation()
+                .map_err(|e| e.to_string())?;
+            Ok(ok_line(std::iter::once(esc(&n.to_string()))))
+        }),
+        ("hasentry", [eroot, cpv]) => check_served_root(eroot, root).and_then(|()| {
+            let present = cpv
+                .split_once('/')
+                .map(|(category, pf)| portage_vdb::EntryKey::new(category, pf))
+                .map(|key| {
+                    portage_vdb::for_root(Path::new(eroot))
+                        .has_entry(&key)
+                        .map_err(|e| e.to_string())
+                })
+                .transpose()?
+                .unwrap_or(false);
+            Ok(ok_line(std::iter::once(esc(if present {
+                "1"
+            } else {
+                "0"
+            }))))
+        }),
+        ("readfile", [eroot, cpv, name]) => check_served_root(eroot, root).and_then(|()| {
+            let Some((category, pf)) = cpv.split_once('/') else {
+                return Ok("none\n".into());
+            };
+            let key = portage_vdb::EntryKey::new(category, pf);
+            let db = portage_vdb::for_root(Path::new(eroot));
+            let present = db.has_entry(&key).map_err(|e| e.to_string())?;
+            let bytes = db.read_file(&key, name).map_err(|e| e.to_string())?;
+            let Some(bytes) = bytes.filter(|_| present) else {
+                return Ok("none\n".into());
+            };
+            Ok(ok_line(std::iter::once(esc(&String::from_utf8_lossy(
+                &bytes,
+            )))))
+        }),
+        ("readfileall", [eroot, name]) => check_served_root(eroot, root).and_then(|()| {
+            let all = portage_vdb::for_root(Path::new(eroot))
+                .read_file_all(name)
+                .map_err(|e| e.to_string())?;
+            Ok(ok_line(all.iter().map(|(key, bytes)| {
+                let cpv = format!("{}/{}", key.category, key.pf);
+                match bytes {
+                    Some(b) => group_value(&cpv, std::iter::once(esc(&String::from_utf8_lossy(b)))),
+                    None => esc(&cpv),
+                }
+            })))
         }),
         (op, rest) => {
             const KNOWN: &[&str] = &[
-                "matches",
-                "contents",
                 "owners",
                 "preserved",
                 "auxget",
-                "expand",
+                "categories",
+                "catentries",
+                "catgen",
+                "generation",
+                "hasentry",
+                "readfile",
+                "readfileall",
             ];
             if KNOWN.contains(&op) {
                 Err(format!(
@@ -573,116 +819,6 @@ fn answer_v2(op: &str, rest: &[&str], root: &Path) -> Result<String, String> {
     }
 }
 
-/// One element of a dependency string (as the `expand_virtual` command
-/// parses it: atoms, `( ... )` groups and `|| ( ... )` choices).
-enum ExpandDep {
-    Atom(String),
-    AnyOf(Vec<ExpandDep>),
-    All(Vec<ExpandDep>),
-}
-
-/// Parse reduced dependency tokens; kept in sync with the
-/// `expand_virtual` command's own parser (a `||` takes the first
-/// satisfied branch, else the first; blockers never print).
-fn expand_parse_deps(tokens: &[String], pos: &mut usize) -> Vec<ExpandDep> {
-    let mut out = Vec::new();
-    while let Some(t) = tokens.get(*pos) {
-        *pos += 1;
-        match t.as_str() {
-            ")" => break,
-            "(" => out.push(ExpandDep::All(expand_parse_deps(tokens, pos))),
-            "||" => {
-                *pos += 1; // the "("
-                out.push(ExpandDep::AnyOf(expand_parse_deps(tokens, pos)));
-            }
-            atom => out.push(ExpandDep::Atom(atom.to_string())),
-        }
-    }
-    out
-}
-
-/// Whether every non-blocker atom of `d` has an installed match.
-fn expand_satisfied(root: &Path, d: &ExpandDep) -> bool {
-    match d {
-        ExpandDep::Atom(a) => {
-            a.starts_with('!')
-                || portage_repo::installed_matches(root, a).is_some_and(|l| !l.is_empty())
-        }
-        ExpandDep::All(v) => v.iter().all(|d| expand_satisfied(root, d)),
-        ExpandDep::AnyOf(v) => v.iter().any(|d| expand_satisfied(root, d)),
-    }
-}
-
-/// Collect the atoms `deps` selects: all of a group, and of a `||` the
-/// first satisfied branch (else the first).
-fn expand_pick(root: &Path, deps: &[ExpandDep], out: &mut Vec<String>) {
-    for d in deps {
-        match d {
-            ExpandDep::Atom(a) => out.push(a.clone()),
-            ExpandDep::All(v) => expand_pick(root, v, out),
-            ExpandDep::AnyOf(v) => {
-                let branch = v
-                    .iter()
-                    .find(|b| expand_satisfied(root, b))
-                    .or_else(|| v.first());
-                if let Some(b) = branch {
-                    expand_pick(root, std::slice::from_ref(b), out);
-                }
-            }
-        }
-    }
-}
-
-/// Expand one virtual atom through its installed `RDEPEND`,
-/// recursively. An unsatisfied or non-virtual atom is yielded as is.
-fn expand_virtual_atom(
-    root: &Path,
-    atom: &str,
-    seen: &mut HashSet<String>,
-    out: &mut BTreeSet<String>,
-) {
-    let parsed = portage_dep::parse_atom(atom);
-    let is_virtual = parsed
-        .as_ref()
-        .is_some_and(|a| a.category == "virtual" && a.blocker == portage_dep::Blocker::None);
-    if !is_virtual {
-        out.insert(atom.to_string());
-        return;
-    }
-    let Some(cpv) = portage_repo::installed_matches(root, atom).and_then(|l| l.into_iter().last())
-    else {
-        out.insert(atom.to_string());
-        return;
-    };
-    if !cpv.starts_with("virtual/") {
-        out.insert(atom.to_string());
-        return;
-    }
-    if !seen.insert(cpv.clone()) {
-        return;
-    }
-    let db = portage_vdb::for_root(root);
-    let (category, pf) = cpv.split_once('/').unwrap_or_default();
-    let key = portage_vdb::EntryKey::new(category, pf);
-    let aux = |f: &str| db.aux_get(&key, f).ok().flatten().unwrap_or_default();
-    let (rdepend, use_str) = (aux("RDEPEND"), aux("USE"));
-    let uses: HashSet<String> = use_str.split_whitespace().map(String::from).collect();
-    let tokens: Vec<String> = rdepend.split_whitespace().map(String::from).collect();
-    let Ok(reduced) = portage_use_reduce::use_reduce_structured(
-        &tokens,
-        &uses,
-        portage_use_reduce::MatchMode::Normal,
-    ) else {
-        out.insert(atom.to_string());
-        return;
-    };
-    let mut atoms = Vec::new();
-    expand_pick(root, &expand_parse_deps(&reduced, &mut 0), &mut atoms);
-    for a in atoms {
-        expand_virtual_atom(root, &a, seen, out);
-    }
-}
-
 // ---------------------------------------------------------------------
 // Client
 // ---------------------------------------------------------------------
@@ -693,6 +829,10 @@ pub(crate) enum Reply {
     Ok(String),
     None,
 }
+
+/// One named file of every live entry: the key and its bytes, `None`
+/// where the file is missing.
+pub(crate) type FileAllEntries = Vec<(portage_vdb::EntryKey, Option<Vec<u8>>)>;
 
 /// Send one request and read its reply. Every failure (cannot connect,
 /// timeout, `err` reply, malformed reply) is an `Err` naming the cause.
@@ -793,14 +933,12 @@ pub(crate) fn query_categories(
 /// Whether a query failure only says the server predates the `v2` tag:
 /// its `unknown request "v2"` reply. The caller falls back to exit 4
 /// (never hangs: the refusal already arrived).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn is_old_server_error(e: &str) -> bool {
     e.contains("unknown request \"v2\"")
 }
 
 /// The payload values of an `ok` reply, unescaped. `none` is a caller
 /// error here (only the option queries use it, through [`request`]).
-#[cfg_attr(not(test), allow(dead_code))]
 fn request_values(socket: &Path, fields: &[&str]) -> Result<Vec<String>, String> {
     match request(socket, fields)? {
         Reply::Ok(v) if v.is_empty() => Ok(Vec::new()),
@@ -814,7 +952,6 @@ fn request_values(socket: &Path, fields: &[&str]) -> Result<Vec<String>, String>
 
 /// One `ok` value of a claiming package: the package, `\x1f`, then its
 /// claimed files.
-#[cfg_attr(not(test), allow(dead_code))]
 fn split_group(value: &str) -> Result<(String, Vec<String>), String> {
     let mut parts = value.split('\u{1f}');
     let cpv = parts
@@ -829,7 +966,6 @@ fn split_group(value: &str) -> Result<(String, Vec<String>), String> {
 }
 
 /// The payload groups of an `ok` reply (`owners`, `preserved`).
-#[cfg_attr(not(test), allow(dead_code))]
 fn request_groups(socket: &Path, fields: &[&str]) -> Result<Vec<(String, Vec<String>)>, String> {
     match request(socket, fields)? {
         Reply::Ok(v) if v.is_empty() => Ok(Vec::new()),
@@ -841,37 +977,9 @@ fn request_groups(socket: &Path, fields: &[&str]) -> Result<Vec<(String, Vec<Str
     }
 }
 
-/// Every installed `cat/pf` matching `atom` (empty when none matches).
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn query_matches(
-    socket: &Path,
-    eroot: &Path,
-    atom: &str,
-) -> Result<Vec<String>, String> {
-    let eroot = eroot.to_string_lossy();
-    request_values(socket, &[PROTO_V2, "matches", &eroot, atom])
-}
-
-/// The sorted absolute paths of an entry's CONTENTS, `None` without
-/// the entry or its CONTENTS.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn query_contents(
-    socket: &Path,
-    eroot: &Path,
-    cpv: &str,
-) -> Result<Option<Vec<String>>, String> {
-    let eroot = eroot.to_string_lossy();
-    match request(socket, &[PROTO_V2, "contents", &eroot, cpv])? {
-        Reply::Ok(v) if v.is_empty() => Ok(Some(Vec::new())),
-        Reply::Ok(v) => v.split('\t').map(unesc).collect::<Result<_, _>>().map(Some),
-        Reply::None => Ok(None),
-    }
-}
-
 /// `(cpv, claimed files)` claiming any of `queries`: absolute install
 /// paths or bare basenames, already normalised (the argument rules stay
 /// with the caller). Empty when nothing claims them.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn query_owners(
     socket: &Path,
     eroot: &Path,
@@ -884,7 +992,6 @@ pub(crate) fn query_owners(
 }
 
 /// `(cpv, paths)` of the preserved-libs registry, by cpv.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn query_preserved_libs(
     socket: &Path,
     eroot: &Path,
@@ -894,7 +1001,6 @@ pub(crate) fn query_preserved_libs(
 }
 
 /// The `keys` values of an entry, `None` without the entry.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn query_aux_get(
     socket: &Path,
     eroot: &Path,
@@ -911,15 +1017,126 @@ pub(crate) fn query_aux_get(
     }
 }
 
-/// The printed `expand_virtual` expansion of `atom`, sorted.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn query_expand_virtual(
+/// Every installed category, in listing order.
+pub(crate) fn query_all_categories(socket: &Path, eroot: &Path) -> Result<Vec<String>, String> {
+    let eroot = eroot.to_string_lossy();
+    request_values(socket, &[PROTO_V2, "categories", &eroot])
+}
+
+/// The `pf` of every live entry in `category`, in listing order.
+pub(crate) fn query_category_entries(
     socket: &Path,
     eroot: &Path,
-    atom: &str,
+    category: &str,
 ) -> Result<Vec<String>, String> {
     let eroot = eroot.to_string_lossy();
-    request_values(socket, &[PROTO_V2, "expand", &eroot, atom])
+    request_values(socket, &[PROTO_V2, "catentries", &eroot, category])
+}
+
+/// Parse a decimal generation reply.
+fn parse_generation(op: &str, socket: &Path, v: &str) -> Result<u64, String> {
+    v.parse::<u64>().map_err(|_| {
+        format!(
+            "malformed {op} reply over {IPC_VAR}={}: {v:?}",
+            socket.display()
+        )
+    })
+}
+
+/// The cache key for one category, `0` when missing.
+pub(crate) fn query_category_generation(
+    socket: &Path,
+    eroot: &Path,
+    category: &str,
+) -> Result<u64, String> {
+    let eroot = eroot.to_string_lossy();
+    let values = request_values(socket, &[PROTO_V2, "catgen", &eroot, category])?;
+    let [v] = values.as_slice() else {
+        return Err(format!(
+            "malformed catgen reply over {IPC_VAR}={}: {} values",
+            socket.display(),
+            values.len()
+        ));
+    };
+    parse_generation("catgen", socket, v)
+}
+
+/// The server's database generation, read on every call (never cached:
+/// the merge may commit between two calls).
+pub(crate) fn query_generation(socket: &Path, eroot: &Path) -> Result<u64, String> {
+    let eroot = eroot.to_string_lossy();
+    let values = request_values(socket, &[PROTO_V2, "generation", &eroot])?;
+    let [v] = values.as_slice() else {
+        return Err(format!(
+            "malformed generation reply over {IPC_VAR}={}: {} values",
+            socket.display(),
+            values.len()
+        ));
+    };
+    parse_generation("generation", socket, v)
+}
+
+/// Whether `cpv` (`<category>/<pf>`) names a live entry.
+pub(crate) fn query_has_entry(socket: &Path, eroot: &Path, cpv: &str) -> Result<bool, String> {
+    let eroot = eroot.to_string_lossy();
+    let values = request_values(socket, &[PROTO_V2, "hasentry", &eroot, cpv])?;
+    match values.as_slice() {
+        [v] if v == "1" => Ok(true),
+        [v] if v == "0" => Ok(false),
+        _ => Err(format!(
+            "malformed hasentry reply over {IPC_VAR}={}: {values:?}",
+            socket.display()
+        )),
+    }
+}
+
+/// The exact bytes of one file of a live entry, `None` when the entry
+/// or the file does not exist.
+pub(crate) fn query_read_file(
+    socket: &Path,
+    eroot: &Path,
+    cpv: &str,
+    name: &str,
+) -> Result<Option<Vec<u8>>, String> {
+    let eroot = eroot.to_string_lossy();
+    match request(socket, &[PROTO_V2, "readfile", &eroot, cpv, name])? {
+        // One value, so an empty payload is one empty file.
+        Reply::Ok(v) => Ok(Some(unesc(&v).map(String::into_bytes)?)),
+        Reply::None => Ok(None),
+    }
+}
+
+/// One named file of every live entry, in listing order; `None` where
+/// the file is missing.
+pub(crate) fn query_read_file_all(
+    socket: &Path,
+    eroot: &Path,
+    name: &str,
+) -> Result<FileAllEntries, String> {
+    let eroot = eroot.to_string_lossy();
+    let groups = request_groups(socket, &[PROTO_V2, "readfileall", &eroot, name])?;
+    let mut out = Vec::with_capacity(groups.len());
+    for (cpv, files) in groups {
+        let Some((category, pf)) = cpv.split_once('/') else {
+            return Err(format!(
+                "malformed readfileall reply over {IPC_VAR}={}: {cpv:?}",
+                socket.display()
+            ));
+        };
+        let bytes = match files.as_slice() {
+            // The groups are already unescaped by `split_group`.
+            [] => None,
+            [one] => Some(one.as_bytes().to_vec()),
+            _ => {
+                return Err(format!(
+                    "malformed readfileall reply over {IPC_VAR}={}: {cpv:?}",
+                    socket.display()
+                ));
+            }
+        };
+        out.push((portage_vdb::EntryKey::new(category, pf), bytes));
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------
@@ -932,16 +1149,16 @@ mod cleanup {
 
     static LIVE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-    pub(super) fn register(dir: &Path) {
+    pub(super) fn register(path: &Path) {
         if let Ok(mut live) = LIVE.lock() {
-            live.push(dir.to_path_buf());
+            live.push(path.to_path_buf());
         }
         install_hook();
     }
 
-    pub(super) fn unregister(dir: &Path) {
+    pub(super) fn unregister(path: &Path) {
         if let Ok(mut live) = LIVE.lock() {
-            live.retain(|d| d != dir);
+            live.retain(|d| d != path);
         }
     }
 
@@ -955,8 +1172,10 @@ mod cleanup {
             let previous = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |info| {
                 if let Ok(live) = LIVE.try_lock() {
-                    for dir in live.iter() {
-                        let _ = std::fs::remove_dir_all(dir);
+                    for path in live.iter() {
+                        // Entries are socket directories or pointer files.
+                        let _ = std::fs::remove_dir_all(path);
+                        let _ = std::fs::remove_file(path);
                     }
                 }
                 previous(info);
@@ -1135,11 +1354,11 @@ mod tests {
 
     /// The `v2` requests answer exactly as the direct lookups do while
     /// this process holds the redb file read-write (as `mrg` does): the
-    /// six installed-DB queries, the escaping round-trip, the old-server
+    /// `IpcDb` queries, the escaping round-trip, the old-server
     /// detector, and the old `match` request still working.
     #[cfg(feature = "vdb-redb")]
     #[test]
-    fn ipc_answers_contents_and_owners_while_held() {
+    fn ipc_answers_ipcdb_lookups_while_held() {
         // A hand-built files source: one entry with CONTENTS (a space
         // and a `%` in the paths), a virtual entry pointing at it, and
         // a preserved-libs registry (one entry with no paths).
@@ -1193,18 +1412,70 @@ mod tests {
         let server = Server::start_in_dir(&tmp, &root).unwrap();
         let socket = server.socket();
         let prefixed = |s: &str| format!("{}{s}", root.display());
+        let direct = portage_vdb::for_root(&root);
 
-        // `matches`: one hit, no hits, an invalid atom.
+        // `categories` / `catentries`: every category, each entry.
+        let mut cats = direct.categories().unwrap();
+        cats.sort();
+        assert_eq!(cats, ["dev-libs", "virtual"]);
         assert_eq!(
-            query_matches(socket, &root, "dev-libs/hc").unwrap(),
-            ["dev-libs/hc-1.0"]
+            query_all_categories(socket, &root).unwrap(),
+            direct.categories().unwrap()
+        );
+        assert_eq!(
+            query_category_entries(socket, &root, "dev-libs").unwrap(),
+            direct.category_entries("dev-libs").unwrap()
+        );
+        assert_eq!(
+            query_category_entries(socket, &root, "dev-libs").unwrap(),
+            ["hc-1.0"]
         );
         assert!(
-            query_matches(socket, &root, "dev-libs/nothing-installed")
+            query_category_entries(socket, &root, "no-such-cat")
                 .unwrap()
                 .is_empty()
         );
-        assert!(query_matches(socket, &root, "dev-libs/[[[").is_err());
+
+        // `generation` / `catgen`: the server's own values, read fresh.
+        assert_eq!(
+            query_generation(socket, &root).unwrap(),
+            direct.generation().unwrap()
+        );
+        assert_eq!(
+            query_category_generation(socket, &root, "dev-libs").unwrap(),
+            direct.category_generation("dev-libs").unwrap()
+        );
+
+        // `hasentry`: present and absent.
+        assert!(query_has_entry(socket, &root, "dev-libs/hc-1.0").unwrap());
+        assert!(!query_has_entry(socket, &root, "dev-libs/nope-1.0").unwrap());
+
+        // `readfile`: the CONTENTS bytes, `None` without the entry.
+        assert_eq!(
+            query_read_file(socket, &root, "dev-libs/hc-1.0", "CONTENTS").unwrap(),
+            direct
+                .read_file(
+                    &portage_vdb::EntryKey::new("dev-libs", "hc-1.0"),
+                    "CONTENTS"
+                )
+                .unwrap()
+        );
+        assert_eq!(
+            query_read_file(socket, &root, "dev-libs/nope-1.0", "CONTENTS").unwrap(),
+            None
+        );
+
+        // `readfileall`: every live entry; the virtual has no CONTENTS.
+        let all = query_read_file_all(socket, &root, "CONTENTS").unwrap();
+        assert_eq!(
+            all.iter()
+                .map(|(k, v)| (format!("{k}"), v.is_some()))
+                .collect::<Vec<_>>(),
+            [
+                ("dev-libs/hc-1.0".to_string(), true),
+                ("virtual/hcvirt-1.0".to_string(), false),
+            ]
+        );
 
         // `auxget`: values round-trip (the `%` proves the escaping),
         // a missing entry is `None`, a foreign key is an error.
@@ -1220,29 +1491,6 @@ mod tests {
             query_aux_get(socket, &root, "dev-libs/hc-1.0", &["NOPE"])
                 .unwrap_err()
                 .contains("invalid")
-        );
-
-        // `contents`: sorted absolute paths; a missing entry is `None`
-        // (an entry without CONTENTS reads the same way).
-        let mut want = vec![
-            prefixed("/usr/bin/hc-link"),
-            prefixed("/usr/bin/hc-tool"),
-            prefixed("/usr/share/hc"),
-            prefixed("/usr/share/hc/100%legit.txt"),
-            prefixed("/usr/share/hc/a b.txt"),
-        ];
-        want.sort();
-        assert_eq!(
-            query_contents(socket, &root, "dev-libs/hc-1.0").unwrap(),
-            Some(want)
-        );
-        assert_eq!(
-            query_contents(socket, &root, "dev-libs/nope-1.0").unwrap(),
-            None
-        );
-        assert_eq!(
-            query_contents(socket, &root, "virtual/hcvirt-1.0").unwrap(),
-            None
         );
 
         // `owners`: the absolute query and the basenames claim files of
@@ -1290,18 +1538,6 @@ mod tests {
             ]
         );
 
-        // `expand`: a plain atom yields itself, the virtual follows its
-        // installed RDEPEND, garbage is an error.
-        assert_eq!(
-            query_expand_virtual(socket, &root, "dev-libs/hc").unwrap(),
-            ["dev-libs/hc"]
-        );
-        assert_eq!(
-            query_expand_virtual(socket, &root, "virtual/hcvirt").unwrap(),
-            ["dev-libs/hc"]
-        );
-        assert!(query_expand_virtual(socket, &root, "not an atom [[[").is_err());
-
         // The escaping helpers round-trip every framed byte; broken
         // escapes are errors, not silent rewrites.
         assert_eq!(
@@ -1336,6 +1572,44 @@ mod tests {
 
         drop(server);
         portage_vdb::register(&root, std::sync::Arc::new(portage_vdb::FilesDb::new(&root)));
+    }
+
+    /// The pointer file `mrg` publishes for operator shells: mode 0600
+    /// holding the socket path, swept while stale, kept while live, and
+    /// removed on drop with the socket.
+    #[cfg(feature = "vdb-redb")]
+    #[test]
+    fn pointer_file_is_private_and_removed_on_drop() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = portage_util::TempDir::new("vdb_ipc_pointer");
+        let root = tmp.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let redb_path = tmp.join("vdb.redb");
+        let pointer = pointer_path(&redb_path);
+        assert_eq!(pointer, tmp.join("vdb.redb.ipc"));
+        // A stale pointer (its socket never existed) is swept.
+        std::fs::write(&pointer, format!("{}\n", tmp.join("s").display())).unwrap();
+        sweep_stale_pointer(&redb_path);
+        assert!(!pointer.exists());
+        // A live server's pointer survives the sweep, is private, and goes
+        // with the server.
+        let mut server = Server::start_in_dir(&tmp, &root).unwrap();
+        server.publish_pointer(&redb_path).unwrap();
+        assert!(pointer.exists());
+        assert_eq!(
+            std::fs::metadata(&pointer).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::read_to_string(&pointer).unwrap().trim(),
+            server.socket().to_str().unwrap()
+        );
+        sweep_stale_pointer(&redb_path);
+        assert!(pointer.exists(), "a live socket's pointer is kept");
+        drop(server);
+        assert!(!pointer.exists());
+        assert!(!tmp.join("s").exists());
+        assert!(tmp.exists(), "the caller's directory stays");
     }
 
     /// The stale sweep removes a dead pid's directory and keeps a live

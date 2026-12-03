@@ -1245,8 +1245,8 @@ fn depclean_cleanlist_an_unslotted_atom_does_not_keep_the_older_slot_when_only_t
 /// `RDEPEND` snapshot (vdb) lacks `dev-libs/dcdep2`, but the live ebuild from
 /// the vdb-recorded repo names it. With `--dynamic-deps` the overlay keeps
 /// `dcdep2` and records the parent edge; without it the snapshot stands and
-/// `dcdep2` is listed for removal. Portage: `FakeVartree._apply_dynamic_deps`
-/// (bug #368725); the `2026-12-01` `fs-test.sh` run showed the real shape as
+/// `dcdep2` is listed for removal. Portage: `FakeVartree._apply_dynamic_deps`;
+/// the `2026-12-01` `fs-test.sh` run showed the real shape as
 /// `dev-python/meson-python-0.22.1` gaining `app-alternatives/ninja` without a
 /// revbump (`c12386dd3`), which Portage's `--depclean -pv` lists as a parent
 /// while a vdb read does not.
@@ -1353,6 +1353,99 @@ fn depclean_cleanlist_dynamic_deps_sees_a_no_revbump_rdepend_addition() {
             .iter()
             .any(|l| l == "dev-libs/dccon-1.0 requires dev-libs/dcdep2"),
         "{lines:?}"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// The resolve-feedback keeps-check answers the same question `--depclean`
+/// does: with the live overlay on, the provider a no-revbump `RDEPEND`
+/// addition names counts as kept; with the vdb snapshot it does not.
+/// Same live shape as
+/// `depclean_cleanlist_dynamic_deps_sees_a_no_revbump_rdepend_addition`
+/// above (Portage `FakeVartree._apply_dynamic_deps`), judged
+/// through `kept_by_depclean` instead of the cleanlist.
+#[test]
+fn depclean_kept_sees_a_no_revbump_rdepend_addition() {
+    use md5::Digest as _;
+    use std::fmt::Write as _;
+    let root = masters_test_root("depclean-kept-dynamic-deps");
+    let install = |name: &str, rdepend: &str, extra: &[(&str, &[u8])]| {
+        let d = root.join("var/db/pkg/dev-libs").join(format!("{name}-1.0"));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("CATEGORY"), "dev-libs\n").unwrap();
+        std::fs::write(d.join("SLOT"), "0\n").unwrap();
+        std::fs::write(d.join("EAPI"), "8\n").unwrap();
+        if !rdepend.is_empty() {
+            std::fs::write(d.join("RDEPEND"), format!("{rdepend}\n")).unwrap();
+        }
+        for (file, bytes) in extra {
+            std::fs::write(d.join(file), bytes).unwrap();
+        }
+    };
+    install("kcworld", "dev-libs/kccon", &[]);
+    // Stale snapshot: the `kcdep2` arm was added to the ebuild later.
+    install(
+        "kccon",
+        "dev-libs/kcdep",
+        &[("repository", b"testrepo\n"), ("USE", b"\n")],
+    );
+    install("kcdep", "", &[]);
+    install("kcdep2", "", &[]);
+    // Live ebuild from the vdb-recorded repo, with the added arm.
+    let live_rdepend = "dev-libs/kcdep dev-libs/kcdep2";
+    let repo = root.join("testrepo");
+    let ebuild_dir = repo.join("dev-libs").join("kccon");
+    std::fs::create_dir_all(&ebuild_dir).unwrap();
+    let body = format!(
+        "EAPI=8\nDESCRIPTION=\"dynamic-deps fixture\"\nSLOT=\"0\"\nKEYWORDS=\"amd64\"\nRDEPEND=\"{live_rdepend}\"\n"
+    );
+    std::fs::write(ebuild_dir.join("kccon-1.0.ebuild"), &body).unwrap();
+    let md5 = portage_util::hex_lower(&md5::Md5::digest(body.as_bytes()));
+    let mut entry = "DEFINED_PHASES=-\nDESCRIPTION=dynamic-deps fixture\nEAPI=8\n".to_string();
+    writeln!(entry, "RDEPEND={live_rdepend}").unwrap();
+    writeln!(entry, "KEYWORDS=amd64\nSLOT=0\n_md5_={md5}").unwrap();
+    let cachedir = repo.join("metadata/md5-cache/dev-libs");
+    std::fs::create_dir_all(&cachedir).unwrap();
+    std::fs::write(cachedir.join("kccon-1.0"), entry).unwrap();
+    let repos = vec![RepoConfig {
+        name: "testrepo".to_string(),
+        location: repo,
+        priority: 0,
+        is_main: true,
+        masters: vec![],
+        profile_formats: vec![],
+        cache_formats: vec![],
+        aliases: vec![],
+        sync_type: None,
+        sync_uri: None,
+        volatile: false,
+        module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
+    }];
+    let seeds = vec!["dev-libs/kcworld".to_string()];
+    let installed = all_installed_packages(&root);
+    let kept = |dynamic_deps: bool| {
+        kept_by_depclean(
+            &root,
+            &test_config(),
+            &repos,
+            dynamic_deps,
+            false,
+            &seeds,
+            &installed,
+        )
+    };
+    // The snapshot stands: `kcdep2` looks removable.
+    let stale: Vec<String> = kept(false).iter().map(InstalledPackage::cpv).collect();
+    assert!(
+        !stale.contains(&"dev-libs/kcdep2-1.0".to_string()),
+        "{stale:?}"
+    );
+    // The overlay keeps it, as `--depclean` does.
+    let live: Vec<String> = kept(true).iter().map(InstalledPackage::cpv).collect();
+    assert!(
+        live.contains(&"dev-libs/kcdep2-1.0".to_string()),
+        "{live:?}"
     );
     std::fs::remove_dir_all(&root).ok();
 }

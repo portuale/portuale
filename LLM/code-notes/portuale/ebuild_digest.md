@@ -1,6 +1,5 @@
 # crates/portuale/src/ebuild_digest.rs
 `ebuild digest` / `manifest` (#863 S5-S6).
-
 ## module
 - Port of `digestgen.py:44-232`, split by step: read versions, decide what to fetch, fetch, build entries, write.
 - Existing complete `DIST` entries are kept (Portage's `assume-digests`, a default FEATURE, `make.globals:77`; `digestgen.py:187-190`, `manifest.py:536-556`), so a same-size file that differs from its entry is kept and `ebuild fetch` reports the mismatch. `--force` drops only the entries of the ebuild named on the command line (`bin/ebuild:221-247`).
@@ -29,3 +28,14 @@
 
 ## fn clearsign
 - Thin wrapper over the system `gpg`, argv-mirroring `PORTAGE_GPG_SIGNING_COMMAND` (`cnf/make.globals:153`: `gpg --sign --digest-algo SHA256 --clearsign --yes --default-key KEY --homedir DIR`); the text rides on stdin and the signature returns on stdout, so the Manifest is only replaced by the caller's atomic write on success. No new crypto dependency, same as the binpkg verify path.
+
+## struct DigestArgs / fn digest_package
+- #948 S1 split (no behaviour change, `ebuild_digest` tests stay green):
+  `run_digest(ctx, force)` is a thin wrapper over `digest_package(args,
+  force)`, where `DigestArgs` carries the plain inputs the digest run
+  reads (ebuild path, portage tmpdir, distdir, plus the fetch settings
+  `fetch_missing` needs: root, config_root, features, shell, debug).
+  `DirectCtx` exists only on the standalone path, so the scheduler's
+  source-build entry calls `digest_package` directly. `fetch_missing` and
+  `report_fetch_failure` take `&DigestArgs` now; the merge path uses the
+  same fetch safeguards (02.863 D3) as `ebuild digest`.

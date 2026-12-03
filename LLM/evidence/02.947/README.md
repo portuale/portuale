@@ -51,3 +51,45 @@ the predicate — when the entry EXISTS, Portage fully re-verifies content:
    `FileNotFound` when the listed file is gone); entry missing → KeyError.
    So S1's `check_tree_digests` must implement **presence (KeyError→fail)
    + full re-hash (mismatch→fail)** exactly — not presence-only.
+
+## S0d — call-site census (`run_commands_logged`, 2026-12-02)
+
+Direct callers of `run_commands_logged`
+(`crates/portuale/src/ebuild_phases/commands.rs:444`): `run_commands`
+(`commands.rs:403`, the sync wrapper every `run_commands` caller
+passes through) and `emerge_build/scheduler.rs:96`
+(`build_one_source_entry`, `commands: &["install"]`) and `:375`
+(`pretend_one_entry`, `commands: &["pretend"]`), plus tests
+(`ebuild_phases/tests/commands.rs:115,769`).
+
+Transitive callers through `run_commands`: `ebuild.rs:357`
+(`Route::Phase`, direct path), `ebuild_direct.rs:104`
+(`run_instprep`, `["install"]`), `ebuild_merge/mod.rs:185`
+(`run_merge_with_hook`, `["install"]`, source build behind the direct
+`ebuild merge` route), `ebuild_package.rs:757` (`run_package`,
+`["install"]`), plus tests. `run_qmerge` (binary merge) never passes
+through either function: it merges the image already built.
+
+A scheduler source build takes the `:96` line: `build_one_source_entry`
+runs the `["install"]` phase chain from the repository package
+directory located by `locate_candidate`. S2 adds the second
+`check_tree_digests` call there (source builds only); the shared lower
+function stays seam-free so binary merges never trip the check.
+
+## S2 correction (2026-12-02): the serial foreground funnel
+
+The census above names `build_one_source_entry` (`:96`) as the
+scheduler source-build entry, which is true for `-jN` and for the
+captured serial split (`source_merge.rs:163`). The default `-j1`
+foreground loop does not pass through it: `SourceEngine::merge_entry`
+calls `merge_one_source_entry`, which builds through
+`run_merge_with_hook` → `run_commands(["install"])`. S2 therefore
+guards both funnels with one shared helper
+(`manifest_check::check_source_build`, the second lexical
+`check_tree_digests` site beside `ebuild.rs`): the parallel path in
+`build_one_source_entry`, the serial path in `merge_one_source_entry`,
+each after the pre-build `clean` and before the `install` chain.
+Binary merges (`merge_one_binary_entry`, `run_qmerge`) pass through
+neither. `--buildpkgonly` source builds and the up-front
+`pkg_pretend` pass pass through neither either; that gap is residue
+(proposed #957), not an oversight of this slice.

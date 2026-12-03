@@ -533,4 +533,34 @@ pub(crate) fn forced_or_masked_flags_unfiltered(
     result
 }
 
+/// The user `package.use` tokens matching one source-build candidate, in
+/// Portage `getPUSE` order: ascending atom specificity (the most specific
+/// atom's tokens last), file order within one specificity. The USE_EXPAND
+/// shorthand is already expanded at parse time, `-` tokens stay verbatim,
+/// and the `*/*` rows never reach the file (the resolver folds them into
+/// global USE at parse time; a hand-built config that still carries one
+/// is skipped the same way). No second matcher: this reuses
+/// [`config_entries_matching_with_build_id`] like the effective-USE walk.
+// Portage: _config/UseManager.py, getPUSE; package/ebuild/_config/helper.py, ordered_by_atom_specificity
+pub fn user_package_use_tokens(
+    config: &portage_profile::Config,
+    candidate_str: &str,
+    category: &str,
+    package: &str,
+) -> Vec<String> {
+    let mut matching: Vec<&(String, Vec<String>)> = config_entries_matching_with_build_id(
+        &config.package_use_user,
+        candidate_str,
+        None,
+        category,
+        package,
+    );
+    matching.retain(|(atom, _)| atom.as_str() != "*/*");
+    matching.sort_by_key(|(atom, _)| atom_specificity(atom));
+    matching
+        .into_iter()
+        .flat_map(|(_, tokens)| tokens.iter().cloned())
+        .collect()
+}
+
 pub use portage_dep::atom_specificity;

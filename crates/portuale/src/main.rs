@@ -32,6 +32,7 @@ mod global_updates;
 mod helpers;
 mod info_files;
 mod install_mask;
+mod manifest_check;
 mod merge_engines;
 mod mrg;
 mod mtimedb;
