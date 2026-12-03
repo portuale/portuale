@@ -89,7 +89,6 @@ pub(super) struct Opts {
     pub restrict_mirror_exemptions: Vec<String>,
     pub distfiles_local: Option<PathBuf>,
     pub distfiles_db: Option<PathBuf>,
-    #[allow(dead_code)]
     pub content_db: Option<PathBuf>,
     pub recycle_dir: Option<PathBuf>,
     pub recycle_db: Option<PathBuf>,

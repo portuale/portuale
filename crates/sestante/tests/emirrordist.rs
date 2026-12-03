@@ -238,7 +238,7 @@ fn unsupported_layout_is_refused() {
     let (root, dist) = setup("emd-layout");
     fs::write(
         dist.join("layout.conf"),
-        "[structure]\n0 = content-hash SHA512 8:8:8\n",
+        "[structure]\n0 = no-such-structure\n",
     )
     .unwrap();
     let before = snapshot(&root);
@@ -1956,4 +1956,179 @@ fn jobs_and_load_average_are_honoured() {
     );
     assert_eq!(rc, 0, "{out}{err}");
     assert!(dist.join("f1.tar").exists() && dist.join("f2.tar").exists());
+}
+
+// ---- S6: content-hash layout (T11)
+
+/// The `[structure]` parser accepts `content-hash ALGO CUTOFFS`.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:460-465` and
+/// `lib/portage/package/ebuild/fetch.py:ContentHashLayout`.
+#[test]
+fn content_hash_layout_conf_is_parsed() {
+    let (root, dist) = clean_setup("emd-content-parse");
+    fs::write(
+        dist.join("layout.conf"),
+        "[structure]\n0 = content-hash SHA256 4:4\n",
+    )
+    .unwrap();
+    let db = root.join("content.db");
+    let (rc, out, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--dry-run",
+            "--content-db",
+            db.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_ne!(rc, 2, "the structure was refused: {out}{err}");
+    assert!(!err.contains("not supported"), "{err}");
+}
+
+/// `--delete` with a content-hash layout requires `--content-db`.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:151-155,460-465`.
+#[test]
+fn content_hash_without_content_db_is_an_error() {
+    let (root, dist) = clean_setup("emd-content-nodb");
+    fs::write(
+        dist.join("layout.conf"),
+        "[structure]\n0 = content-hash SHA256 4:4\n",
+    )
+    .unwrap();
+    let (rc, _, err) = support::on(
+        &root,
+        &["emirrordist", "--delete", "--distfiles", &d(&dist)],
+    );
+    assert_eq!(rc, 2, "{err}");
+    assert!(
+        err.contains("content-hash layout requires --content-db"),
+        "{err}"
+    );
+}
+
+/// A fetched file lands under its content digest and the database maps both
+/// directions.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/ContentDB.py:31-67`
+/// (`digest:<ALGO>:<hex>` <-> `filename:<name>`) and
+/// `FetchTask.py:528-548` (the digest path).
+#[test]
+fn fetched_file_lands_under_its_digest_path_and_the_db_maps_it() {
+    let (root, dist, src, stub, log) = one_file("emd-content-fetch", "https://x/f.tar", "ok");
+    fs::write(
+        dist.join("layout.conf"),
+        "[structure]\n0 = content-hash SHA256 4:4\n",
+    )
+    .unwrap();
+    let db = root.join("content.db");
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--content-db",
+            db.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+        &stub,
+        &log,
+        &src,
+        "ok",
+        &root.join("markers"),
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let h = bytes_hex_digest(b"hello", "SHA256").unwrap();
+    let path = dist.join(&h[0..1]).join(&h[1..2]).join(&h);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "hello");
+    let rows = fs::read_to_string(&db).unwrap();
+    assert!(rows.starts_with(DB_HEADER), "{rows}");
+    assert!(
+        rows.contains(&format!("digest:SHA256:{h}\tf.tar")),
+        "{rows}"
+    );
+    assert!(
+        rows.contains(&format!("filename:f.tar\tSHA256:{h}")),
+        "{rows}"
+    );
+}
+
+/// The `--distfiles-local` copy path works with a content-hash layout too.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:217-222`.
+#[test]
+fn distfiles_local_is_a_copy_fast_path() {
+    let (root, dist, src, stub, log) = one_file("emd-content-local", "https://x/f.tar", "fail");
+    fs::write(
+        dist.join("layout.conf"),
+        "[structure]\n0 = content-hash SHA256 4:4\n",
+    )
+    .unwrap();
+    let db = root.join("content.db");
+    let local = root.join("local");
+    fs::create_dir_all(&local).unwrap();
+    fs::write(local.join("f.tar"), "hello").unwrap();
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--content-db",
+            db.to_str().unwrap(),
+            "--distfiles-local",
+            local.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+        &stub,
+        &log,
+        &src,
+        "fail",
+        &root.join("markers"),
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let h = bytes_hex_digest(b"hello", "SHA256").unwrap();
+    assert_eq!(
+        fs::read_to_string(dist.join(&h[0..1]).join(&h[1..2]).join(&h)).unwrap(),
+        "hello"
+    );
+    assert!(!log.exists(), "the network was used");
+}
+
+/// `--symlinks` makes the secondary layout a relative symlink.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:576-601`.
+#[test]
+fn symlinks_option_links_after_fetch() {
+    let (root, dist, src, stub, log) = one_file("emd-symlinks", "https://x/f.tar", "ok");
+    fs::write(
+        dist.join("layout.conf"),
+        "[structure]\n0 = flat\n1 = filename-hash BLAKE2B 4\n",
+    )
+    .unwrap();
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--symlinks",
+            "--distfiles",
+            &d(&dist),
+        ],
+        &stub,
+        &log,
+        &src,
+        "ok",
+        &root.join("markers"),
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let h = bytes_hex_digest(b"f.tar", "BLAKE2B").unwrap();
+    let link = dist.join(&h[..1]).join("f.tar");
+    let meta = fs::symlink_metadata(&link).unwrap();
+    assert!(meta.file_type().is_symlink(), "not a symlink");
+    assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from("../f.tar"));
 }

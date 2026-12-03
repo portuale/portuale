@@ -1,5 +1,5 @@
 # crates/sestante/src/applets/emirrordist/mod.rs
-Files: `mod.rs` (dispatch, repo selection, layout math), `opts.rs` (option table, env defaults, validations), `check.rs` (Manifest scan, per-file check, unused walk, deletion), `logs.rs` (rows, summary, log files).
+Files: `mod.rs` (dispatch, repo selection, layout math, fetch/deletion orchestration), `opts.rs` (option table, env defaults, validations), `check.rs` (Manifest scan, per-file check, unused walk, deletion), `logs.rs` (rows, summary, log files), `db.rs` (line-oriented database), `fetch.rs` (network and filesystem fetch), `content.rs` (content-hash database).
 `emirrordist`: Portage's distfiles mirroring tool; without `--mirror` it keeps the comparison-only action described below.
 ## fn run
 Own implementation of the dry-run half of Portage's `emirrordist` (read for behaviour only). Owner decision
@@ -222,7 +222,13 @@ The module writes only here; every path is under a directory the user named:
 2. `check::delete_unused` / `check::expire_recycle` — `remove` (unlink) and
    `recycle` (rename, or copy-then-unlink across devices) after `plain_inside`;
    expiry only inside `--recycle-dir`.
-3. `logs` — `--success-log`, `--failure-log`, `--deletion-log`,
+3. `fetch::install` — the primary layout path under `--distfiles` (rename of the
+   verified temp file, copy fallback across devices) and the secondary layout
+   links, each made at a temporary name and renamed.
+4. `fetch::fetch_one` — the `._emirrordist_fetch_.<pid>.<n>` temp file in
+   `--temp-dir` (else `--distfiles`), deleted on failure and on a bad digest;
+   `--fetch-log-dir/<name>.log` (appended, removed on success).
+5. `logs` — `--success-log`, `--failure-log`, `--deletion-log`,
    `--scheduled-deletion-log`, each `<path>.emirrordist-tmp` then a rename.
 Nothing writes to the repository, the VDB or the live system.
 
@@ -279,3 +285,34 @@ Network:
 - A mirror run's exit status is 0 even when a fetch failed (the original logs
   failures and continues); missing/bad rows carry `fetch failed: ...` and the
   failure log gets the line.
+
+## content-hash (T11; decision D3)
+
+- `parse_structure` accepts `content-hash ALGO CUTOFFS` alongside
+  `filename-hash`; the path is the Manifest digest of the file's own content cut
+  into directory levels, with the whole digest as the last element
+  (`fetch.py:ContentHashLayout`; `Layout::path`).
+- `--delete` or `--mirror` with a content-hash structure requires `--content-db`
+  (`main.py:151-155,460-465`), message
+  `content-hash layout requires --content-db to be specified`.
+- `content::ContentDb` keeps both directions in one `Db` (`ContentDB.py:31-67`):
+  `digest:<ALGO>:<hex> -> name` and `filename:<name> -> <ALGO>:<hex>`;
+  `remove(name)` drops both. A successful fetch adds the file's digest; a
+  deletion removes it. `unused_files` translates an on-disk digest back to its
+  distfile name through this database before applying the whitelist and
+  `file_owners` checks.
+
+## residues and decided differences (no backlog numbers)
+
+- The comparison action (`--mirror` absent) is kept; the original has only the
+  mirror action.
+- Success/deletion logs without `--distfiles-db` stay bare names.
+- `--strict-manifests` interpretation is ours (a malformed/unknown-digest DIST
+  line is the error); Portage defers to its Manifest reader.
+- `--tries` is a prefix of the candidate list (see above).
+- The repository default rule no longer prefers `[DEFAULT] main-repo`; it is the
+  original's one-repository rule.
+- `RESTRICT` conditionals are evaluated with unset flags false, not
+  `use_reduce(matchnone=True)`.
+- The comparison's parallel check default remains one thread (a check reads a
+  whole file into memory), a decided difference already recorded under S2.
