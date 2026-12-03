@@ -41,6 +41,7 @@ pub(super) const WITH_VALUE: &[&str] = &[
     "recycle-db",
     "recycle-deletion-delay",
     "now",
+    "seed",
 ];
 pub(super) const FLAGS: &[&str] = &[
     "dry-run",
@@ -59,7 +60,6 @@ pub(super) const FLAGS: &[&str] = &[
 ];
 
 /// The parsed and validated command line.
-#[allow(dead_code)]
 pub(super) struct Opts {
     pub distfiles: PathBuf,
     pub help: bool,
@@ -89,6 +89,7 @@ pub(super) struct Opts {
     pub restrict_mirror_exemptions: Vec<String>,
     pub distfiles_local: Option<PathBuf>,
     pub distfiles_db: Option<PathBuf>,
+    #[allow(dead_code)]
     pub content_db: Option<PathBuf>,
     pub recycle_dir: Option<PathBuf>,
     pub recycle_db: Option<PathBuf>,
@@ -98,6 +99,7 @@ pub(super) struct Opts {
     pub symlinks: bool,
     pub layout_conf: Option<PathBuf>,
     pub now: i64,
+    pub seed: Option<u64>,
 }
 
 /// Parses and validates `argv`; `env` reads the environment.
@@ -176,6 +178,7 @@ pub(super) fn parse(argv: &[String], env: &dyn Fn(&str) -> Option<String>) -> Re
             symlinks: false,
             layout_conf: None,
             now: args::now(&p),
+            seed: None,
         });
     }
 
@@ -226,6 +229,7 @@ pub(super) fn parse(argv: &[String], env: &dyn Fn(&str) -> Option<String>) -> Re
         parse_int(&p, &["recycle-deletion-delay"], "--recycle-deletion-delay")?
             .unwrap_or(5_184_000);
     let now = args::now(&p);
+    let seed = p.value(&["seed"]).and_then(|s| s.parse::<u64>().ok());
     let whitelist_from = whitelist_paths(&p)?;
     let deletion_db = p.value(&["deletion-db"]).map(PathBuf::from);
     let deletion_delay = parse_int(&p, &["deletion-delay"], "--deletion-delay")?;
@@ -280,6 +284,7 @@ pub(super) fn parse(argv: &[String], env: &dyn Fn(&str) -> Option<String>) -> Re
         symlinks: p.has(&["symlinks"]),
         layout_conf: p.value(&["layout-conf"]).map(PathBuf::from),
         now,
+        seed,
     })
 }
 
@@ -442,6 +447,50 @@ pub(super) fn over_load(limit: Option<f64>) -> bool {
         return false;
     };
     fs::read_to_string("/proc/loadavg").is_ok_and(|t| over_limit(&t, limit))
+}
+
+#[cfg(test)]
+pub(super) fn test_opts(repo_location: &Path) -> Opts {
+    Opts {
+        distfiles: PathBuf::new(),
+        help: false,
+        version: false,
+        dry_run: false,
+        delete: false,
+        mirror: false,
+        verbose: 0,
+        jobs: 1,
+        load_average: None,
+        tries: 10,
+        config_root: None,
+        repositories_configuration: None,
+        strict_manifests: None,
+        repo: Some("gentoo".to_string()),
+        repo_name: "gentoo".to_string(),
+        repo_location: repo_location.to_path_buf(),
+        success_log: None,
+        failure_log: None,
+        deletion_log: None,
+        scheduled_deletion_log: None,
+        deletion_db: None,
+        deletion_delay: None,
+        temp_dir: None,
+        mirror_overrides: None,
+        mirror_skip: Vec::new(),
+        restrict_mirror_exemptions: Vec::new(),
+        distfiles_local: None,
+        distfiles_db: None,
+        content_db: None,
+        recycle_dir: None,
+        recycle_db: None,
+        recycle_deletion_delay: 5_184_000,
+        fetch_log_dir: None,
+        whitelist_from: Vec::new(),
+        symlinks: false,
+        layout_conf: None,
+        now: 0,
+        seed: None,
+    }
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@
 
 mod check;
 mod db;
+mod fetch;
 mod logs;
 mod opts;
 
@@ -37,18 +38,12 @@ enum Layout {
 
 impl Layout {
     /// The path of `name` below `dir`.
-    fn path(&self, dir: &Path, name: &str) -> PathBuf {
+    fn path(&self, dir: &Path, name: &str, _digests: &[(String, String)]) -> PathBuf {
         match self {
             Layout::Flat => dir.join(name),
             Layout::Hash { algo, digits } => {
-                let mut hash = bytes_hex_digest(name.as_bytes(), algo).unwrap_or_default();
-                let mut p = dir.to_path_buf();
-                for &d in digits {
-                    let rest = hash.split_off(d.min(hash.len()));
-                    p.push(&hash);
-                    hash = rest;
-                }
-                p.join(name)
+                let hash = bytes_hex_digest(name.as_bytes(), algo).unwrap_or_default();
+                cut_dirs(dir, &hash, digits).join(name)
             }
         }
     }
@@ -100,6 +95,73 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         Ok(d) => d,
         Err(e) => return fail(err, &e),
     };
+    let mut rows = Vec::new();
+    let mut ok_names = Vec::new();
+    // The check phase runs on `jobs` threads; rows are sorted below, so the
+    // output never depends on the thread count.
+    let threads = if over_load(o.load_average) { 1 } else { o.jobs };
+    for (name, dist) in check_all(&dir, &layouts, &dists, threads) {
+        match dist {
+            Check::Ok => ok_names.push(name.clone()),
+            Check::Missing => rows.push(logs::Row {
+                status: "missing",
+                name: name.clone(),
+                path: rel(&dir, &layouts[0].path(&dir, &name, &dists[&name].hashes)),
+                detail: String::new(),
+            }),
+            Check::Bad(path, why) => rows.push(logs::Row {
+                status: "bad",
+                name: name.clone(),
+                path: rel(&dir, &path),
+                detail: why,
+            }),
+        }
+    }
+    let mut counters = Counters::default();
+    if o.mirror
+        && let Err(e) = fetch_missing(
+            FetchInput {
+                rows: &mut rows,
+                dists: &dists,
+                opts: &o,
+                layouts: &layouts,
+                dir: &dir,
+            },
+            err,
+            &mut counters,
+        )
+    {
+        let _ = writeln!(err, "emirrordist: {e}");
+        return crate::EXIT_ERROR;
+    }
+    let failed: Vec<String> = rows
+        .iter()
+        .filter(|r| matches!(r.status, "missing" | "bad"))
+        .map(|r| r.name.clone())
+        .collect();
+    let (missing, bad) = (
+        rows.iter().filter(|r| r.status == "missing").count(),
+        rows.iter().filter(|r| r.status == "bad").count(),
+    );
+    let unused = unused_files(check::UnusedArgs {
+        dir: &dir,
+        layouts: &layouts,
+        dists: &dists,
+        whitelist: &whitelist,
+        local: o.distfiles_local.as_deref(),
+    });
+
+    // A real run that has something to fetch stops before it touches anything.
+    let need_fetch = !failed.is_empty() && !dry && !o.mirror;
+    let mut rc = if o.mirror {
+        0
+    } else {
+        u8::from(!failed.is_empty() && dry)
+    };
+    if need_fetch {
+        rc = crate::EXIT_ERROR;
+    }
+
     let mut deletion_db = match o.deletion_db.as_deref().map(|p| Db::open(p, dry)) {
         None => None,
         Some(Ok(db)) => Some(db),
@@ -115,48 +177,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         Some(Ok(db)) => Some(db),
         Some(Err(e)) => return fail(err, &e),
     };
-
-    let mut rows = Vec::new();
-    let mut ok_names = Vec::new();
-    // The check phase runs on `jobs` threads; rows are sorted below, so the
-    // output never depends on the thread count.
-    let threads = if over_load(o.load_average) { 1 } else { o.jobs };
-    for (name, dist) in check_all(&dir, &layouts, &dists, threads) {
-        match dist {
-            Check::Ok => ok_names.push(name.clone()),
-            Check::Missing => rows.push(logs::Row {
-                status: "missing",
-                name: name.clone(),
-                path: rel(&dir, &layouts[0].path(&dir, &name)),
-                detail: String::new(),
-            }),
-            Check::Bad(path, why) => rows.push(logs::Row {
-                status: "bad",
-                name: name.clone(),
-                path: rel(&dir, &path),
-                detail: why,
-            }),
-        }
-    }
-    let failed: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
-    let (missing, bad) = (
-        rows.iter().filter(|r| r.status == "missing").count(),
-        rows.iter().filter(|r| r.status == "bad").count(),
-    );
-    let unused = unused_files(
-        &dir,
-        &layouts,
-        &dists,
-        &whitelist,
-        o.distfiles_local.as_deref(),
-    );
-
-    // A real run that has something to fetch stops before it touches anything.
-    let need_fetch = !failed.is_empty() && !dry;
-    let mut rc = u8::from(!failed.is_empty() && dry);
-    if need_fetch {
-        rc = crate::EXIT_ERROR;
-    }
     // The manifest scan already knows the owner of every distfile, so the
     // cpv map is filled here rather than only on the fetch path.
     if let Some(db) = distfiles_db.as_mut()
@@ -171,7 +191,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
     }
 
-    let mut counters = Counters::default();
     let outcome = run_deletion(
         DeletionPhase {
             rows: &mut rows,
@@ -203,7 +222,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
 
     counters.deleted = deleted.len() as u64;
     counters.scheduled = scheduled as u64;
-    counters.failed = failed.len() as u64;
+    if !o.mirror {
+        counters.failed = failed.len() as u64;
+    }
     if write_reports(
         Report {
             o: &o,
@@ -473,21 +494,161 @@ fn parse_structure(value: &str) -> Result<Layout, String> {
     match t.as_slice() {
         ["flat"] => Ok(Layout::Flat),
         ["filename-hash", algo, cutoffs] => {
-            let algo = algo.to_uppercase();
-            if bytes_hex_digest(b"", &algo).is_none() {
-                return Err(format!("unknown hash {algo} in structure {value:?}"));
-            }
-            let digits = cutoffs
-                .split(':')
-                .map(|c| match c.parse::<usize>() {
-                    Ok(n) if n > 0 && n % 4 == 0 => Ok(n / 4),
-                    _ => Err(format!("bad cutoff {c:?} in structure {value:?}")),
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let (algo, digits) = hash_args(algo, cutoffs, value)?;
             Ok(Layout::Hash { algo, digits })
         }
         _ => Err(format!("structure {value:?} is not supported")),
     }
+}
+
+/// A small deterministic random source for the mirror order; `--seed`
+/// pins it so a test can assert the order.
+struct Lcg(u64);
+
+impl Lcg {
+    fn new(seed: u64) -> Lcg {
+        Lcg(seed)
+    }
+
+    fn pick(&mut self, n: usize) -> usize {
+        if n == 0 {
+            return 0;
+        }
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) as usize) % n
+    }
+}
+
+/// Fetches every missing or bad distfile that has fetchable URIs.
+struct FetchInput<'a> {
+    rows: &'a mut [logs::Row],
+    dists: &'a std::collections::BTreeMap<String, check::Dist>,
+    opts: &'a opts::Opts,
+    layouts: &'a [Layout],
+    dir: &'a Path,
+}
+
+fn fetch_missing(
+    input: FetchInput<'_>,
+    err: &mut dyn Write,
+    counters: &mut Counters,
+) -> Result<(), String> {
+    let FetchInput {
+        rows,
+        dists,
+        opts: o,
+        layouts,
+        dir,
+    } = input;
+    if o.dry_run {
+        for r in rows
+            .iter()
+            .filter(|r| matches!(r.status, "missing" | "bad"))
+        {
+            let _ = writeln!(err, "emirrordist: dry-run: fetch '{}'", r.name);
+        }
+        return Ok(());
+    }
+    let seed = o.seed.unwrap_or(o.now as u64);
+    let mut rng = Lcg::new(seed);
+    let mut jobs = Vec::new();
+    for r in rows.iter() {
+        if !matches!(r.status, "missing" | "bad") {
+            continue;
+        }
+        let Some(dist) = dists.get(&r.name) else {
+            continue;
+        };
+        let Some(mut p) = fetch::plan(dist, &dist.meta, o, &mut |n| rng.pick(n)) else {
+            continue;
+        };
+        p.dest = layouts[0].path(dir, &r.name, &dist.hashes);
+        p.links = layouts[1..]
+            .iter()
+            .map(|l| l.path(dir, &r.name, &dist.hashes))
+            .collect();
+        jobs.push(p);
+    }
+    jobs.sort_by(|a, b| a.name.cmp(&b.name));
+    let results = fetch_all(&jobs, o);
+    let by_name: std::collections::BTreeMap<&str, &Result<Counters, String>> =
+        results.iter().map(|(n, r)| (n.as_str(), r)).collect();
+    for r in rows.iter_mut() {
+        match by_name.get(r.name.as_str()) {
+            Some(Ok(c)) => {
+                counters.added += c.added;
+                counters.bytes += c.bytes;
+                r.status = "fetched";
+                r.detail = String::new();
+            }
+            Some(Err(e)) => {
+                counters.failed += 1;
+                r.detail = format!("fetch failed: {e}");
+                let _ = writeln!(err, "emirrordist: {}: {e}", r.name);
+            }
+            None if matches!(r.status, "missing" | "bad") => {
+                // RESTRICT left nothing to fetch: the original skips it.
+                r.status = "skipped";
+                r.detail = String::new();
+            }
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+/// Runs [`fetch::fetch_one`] over the jobs, on `--jobs` threads when that
+/// helps; results stay in job (name) order.
+fn fetch_all(jobs: &[fetch::FetchPlan], o: &opts::Opts) -> Vec<(String, Result<Counters, String>)> {
+    let run = |p: &fetch::FetchPlan| {
+        let mut c = Counters::default();
+        let result = fetch::fetch_one(p, o, &mut c);
+        (p.name.clone(), result.map(|()| c))
+    };
+    let threads = if over_load(o.load_average) { 1 } else { o.jobs };
+    if threads <= 1 || jobs.len() < 2 {
+        return jobs.iter().map(run).collect();
+    }
+    let chunk = jobs.len().div_ceil(threads);
+    std::thread::scope(|s| {
+        jobs.chunks(chunk)
+            .map(|c| s.spawn(move || c.iter().map(run).collect::<Vec<_>>()))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect()
+    })
+}
+
+/// The directory levels of a hex digest, `digits` characters each.
+fn cut_dirs(dir: &Path, hex: &str, digits: &[usize]) -> PathBuf {
+    let mut rest = hex.to_string();
+    let mut p = dir.to_path_buf();
+    for &d in digits {
+        let tail = rest.split_off(d.min(rest.len()));
+        p.push(&rest);
+        rest = tail;
+    }
+    p
+}
+
+/// The `ALGO CUTOFFS` arguments shared by the two hash structures.
+fn hash_args(algo: &str, cutoffs: &str, value: &str) -> Result<(String, Vec<usize>), String> {
+    let algo = algo.to_uppercase();
+    if bytes_hex_digest(b"", &algo).is_none() {
+        return Err(format!("unknown hash {algo} in structure {value:?}"));
+    }
+    let digits = cutoffs
+        .split(':')
+        .map(|c| match c.parse::<usize>() {
+            Ok(n) if n > 0 && n % 4 == 0 => Ok(n / 4),
+            _ => Err(format!("bad cutoff {c:?} in structure {value:?}")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((algo, digits))
 }
 
 #[cfg(test)]
@@ -516,7 +677,7 @@ mod tests {
     fn hashed_path_uses_the_hash_of_the_name() {
         let l = parse_structure("filename-hash SHA1 4:4").unwrap();
         let h = bytes_hex_digest(b"f.tar", "SHA1").unwrap();
-        let p = l.path(Path::new("/d"), "f.tar");
+        let p = l.path(Path::new("/d"), "f.tar", &[]);
         assert_eq!(
             p,
             PathBuf::from(format!("/d/{}/{}/f.tar", &h[0..1], &h[1..2]))
