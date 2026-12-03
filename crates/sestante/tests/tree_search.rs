@@ -150,9 +150,143 @@ Keywords for sys-apps/less:
     assert!(out.contains("   600 | + | 8 o 0 | gentoo"), "{out}");
     let (rc, _, err) = on(&r, &["eshowkw", "nothere"]);
     assert_eq!((rc, err.as_str()), (1, "No such package \"nothere\"\n"));
-    let (rc, _, err) = on(&r, &["eshowkw", "-A", "top", "less"]);
+}
+
+/// `-A top` reads the header from the first row and left aligns the versions.
+///
+/// Capture: `LLM/evidence/02.959/t10-capture.txt`, `-A top` run (rule 1):
+/// the same fixture prints `600  ` where the default prints ` 600`.
+#[test]
+fn eshowkw_aligns_the_header_and_versions_to_the_top() {
+    let r = tree("ts-eshowkw-top");
+    entry(&r, "sys-apps", "less-610", "0", "", &[]);
+    let (rc, out, _) = on(&r, &["eshowkw", "-A", "top", "sys-apps/less"]);
+    let want = "\
+Keywords for sys-apps/less:
+       | a x a | e u s | r
+       | m 8 r | a n l | e
+       | d 6 m | p u o | p
+       | 6     | i s t | o
+       | 4     |   e   |  
+       |       |   d   |  
+-------+-------+-------+-------
+600    | + + + | 8 o 0 | gentoo
+[I]610 | ~ ~ + | 8 o   | gentoo
+9999   | o o o | 8 o   | gentoo
+";
+    assert_eq!((rc, out.as_str()), (0, want));
+    // The long form is the same flag; a bad value is a usage error like the host's exit 2.
+    let (rc, out, _) = on(&r, &["eshowkw", "--align", "top", "sys-apps/less"]);
+    assert_eq!((rc, out.as_str()), (0, want));
+    // `equery keywords` shares the table through `run_as`.
+    let (rc, out, _) = on(&r, &["equery", "keywords", "-A", "top", "sys-apps/less"]);
+    assert_eq!((rc, out.as_str()), (0, want));
+    let (rc, _, err) = on(&r, &["eshowkw", "-A", "sideways", "sys-apps/less"]);
     assert_eq!(rc, 2);
-    assert!(err.contains("not implemented"), "{err}");
+    assert!(err.contains("usage:"), "{err}");
+}
+
+/// `-T versionlist` transposes the table: versions across the top, arches down the side.
+///
+/// Capture: `LLM/evidence/02.959/t10-capture.txt`, `-T versionlist` run
+/// (rule 2): the same fixture has ` amd64 | + ~ o` rows and a `  slot | 0    ` row.
+#[test]
+fn eshowkw_transposes_the_table_for_versionlist() {
+    let r = tree("ts-eshowkw-transpose");
+    entry(&r, "sys-apps", "less-610", "0", "", &[]);
+    let (rc, out, _) = on(&r, &["eshowkw", "-T", "versionlist", "sys-apps/less"]);
+    let want = "\
+Keywords for sys-apps/less:
+       |   [  
+       |   I  
+       |   ] 9
+       | 6 6 9
+       | 0 1 9
+       | 0 0 9
+-------+------
+ amd64 | + ~ o
+   x86 | + ~ o
+   arm | + + o
+-------+------
+  eapi | 8 8 8
+unused | o o o
+  slot | 0    
+-------+------
+  repo | g g g
+       | e e e
+       | n n n
+       | t t t
+       | o o o
+       | o o o
+";
+    assert_eq!((rc, out.as_str()), (0, want));
+    let (rc, _, err) = on(&r, &["eshowkw", "-T", "sideways", "sys-apps/less"]);
+    assert_eq!(rc, 2);
+    assert!(err.contains("usage:"), "{err}");
+}
+
+/// `-B` bolds every other arch column, but only with colour (`-C`): piped and
+/// without a terminal the output is otherwise byte identical to the default.
+///
+/// Capture: `LLM/evidence/02.959/t10-capture.txt`, `-B -C` run (rule 4) and
+/// the scope cuts: sestante wraps the captured bold positions in its own
+/// `eixview::paint` escapes instead of the host palette, so `-C` alone and
+/// `-B` alone print the plain table.
+#[test]
+fn eshowkw_bolds_every_other_column() {
+    let r = tree("ts-eshowkw-bold");
+    entry(&r, "sys-apps", "less-610", "0", "", &[]);
+    let (rc, plain, _) = on(&r, &["eshowkw", "sys-apps/less"]);
+    assert_eq!(rc, 0);
+    // Without colour the bold flag is invisible, like the host piped run.
+    let (rc, out, _) = on(&r, &["eshowkw", "-B", "sys-apps/less"]);
+    assert_eq!((rc, out.as_str()), (0, plain.as_str()));
+    let (rc, out, _) = on(&r, &["eshowkw", "-C", "sys-apps/less"]);
+    assert_eq!((rc, out.as_str()), (0, plain.as_str()));
+    let (rc, out, _) = on(&r, &["eshowkw", "-B", "-C", "sys-apps/less"]);
+    // `B` wraps one char the way `eixview::paint` does.
+    const B: &str = "\x1b[1m";
+    const Z: &str = "\x1b[0m";
+    let want = format!(
+        "Keywords for sys-apps/less:
+       | {B} {Z}   {B} {Z} |   {B}u{Z}   | {B} {Z}
+       | {B}a{Z}   {B} {Z} |   {B}n{Z}   | {B} {Z}
+       | {B}m{Z}   {B} {Z} | e {B}u{Z} s | {B}r{Z}
+       | {B}d{Z} x {B}a{Z} | a {B}s{Z} l | {B}e{Z}
+       | {B}6{Z} 8 {B}r{Z} | p {B}e{Z} o | {B}p{Z}
+       | {B}4{Z} 6 {B}m{Z} | i {B}d{Z} t | {B}o{Z}
+-------+-------+-------+-------
+   600 | {B}+{Z} + {B}+{Z} | 8 o 0 | gentoo
+[I]610 | {B}~{Z} ~ {B}+{Z} | 8 o   | gentoo
+  9999 | {B}o{Z} o {B}o{Z} | 8 o   | gentoo
+"
+    );
+    assert_eq!((rc, out.as_str()), (0, want.as_str()));
+}
+
+/// `-v` prints the sestante version, not gentoolkit's number.
+///
+/// Capture: `LLM/evidence/02.959/t10-capture.txt`, `-v` run (rule 5):
+/// the host prints `0.8.2`; sestante follows its `eix` convention instead.
+#[test]
+fn eshowkw_reports_its_version() {
+    let r = tree("ts-eshowkw-version");
+    let (rc, out, _) = on(&r, &["eshowkw", "-v"]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (
+            0,
+            format!("eshowkw (sestante) {}\n", env!("CARGO_PKG_VERSION")).as_str()
+        )
+    );
+    let (rc, out, _) = on(&r, &["eshowkw", "--version"]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (
+            0,
+            format!("eshowkw (sestante) {}\n", env!("CARGO_PKG_VERSION")).as_str()
+        )
+    );
 }
 
 #[test]

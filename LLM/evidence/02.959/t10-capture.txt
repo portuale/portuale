@@ -1,0 +1,177 @@
+# T10 capture: host `eshowkw` `-A`/`-T`/`-B`/`-v`/`-C`
+
+Sources: gentoolkit 0.8.2 `eshowkw/__init__.py:56-127` (argparse),
+`display_pretty.py:21-128` (`display`, `align_string`, `string_rotator`),
+`keywords_content.py:239-317` (`__format*`), `keywords_header.py:96-122`.
+Host: `eshowkw` with `ROOT=$R PORTAGE_CONFIGROOT=$R PORTDIR=$R/var/db/repos/gentoo`
+(`!!! ...` profile-noise lines omitted; host profile is broken).
+
+## Fixture root ($R = /tmp/opencode/t10root)
+
+- Repo `gentoo`: `sys-apps/less-600` (`KEYWORDS="amd64 arm x86"`),
+  `less-610` (`KEYWORDS="~amd64 arm ~x86"`), `less-9999` (`KEYWORDS=""`),
+  `app-text/lesspipe-2.0` (`KEYWORDS="amd64"`), `sys-apps/sed-4.9`
+  (`KEYWORDS="x86 ~arm"`); all `SLOT=0 EAPI=8`; real ebuild files plus
+  Manifests (host portage needs both; portuale's `Tree` needs neither).
+- `profiles/arch.list`: `amd64 arm x86` (+ `# prefix` `x64-macos`);
+  `profiles/arches.desc`: `amd64 stable, arm testing, x86 stable`;
+  `profiles/profiles.desc`: amd64 stable, arm dev, x86 stable
+  (arch colours only); `make.profile`: `ARCH="amd64"`.
+
+## Runs (stdout then `rc=`)
+
+$ eshowkw sys-apps/less
+Keywords for sys-apps/less:
+     |       |   u   |
+     | a     |   n   |
+     | m     | e u s | r
+     | d x a | a s l | e
+     | 6 8 r | p e o | p
+     | 4 6 m | i d t | o
+-----+-------+-------+-------
+ 600 | + + + | 8 o 0 | gentoo
+ 610 | ~ ~ + | 8 o   | gentoo
+9999 | o o o | 8 o   | gentoo
+rc=0
+
+$ eshowkw -A top sys-apps/less
+Keywords for sys-apps/less:
+     | a x a | e u s | r
+     | m 8 r | a n l | e
+     | d 6 m | p u o | p
+     | 6     | i s t | o
+     | 4     |   e   |
+     |       |   d   |
+-----+-------+-------+-------
+600  | + + + | 8 o 0 | gentoo
+610  | ~ ~ + | 8 o   | gentoo
+9999 | o o o | 8 o   | gentoo
+rc=0
+
+$ eshowkw -T versionlist sys-apps/less
+Keywords for sys-apps/less:
+       |     9
+       | 6 6 9
+       | 0 1 9
+       | 0 0 9
+-------+------
+ amd64 | + ~ o
+   x86 | + ~ o
+   arm | + + o
+-------+------
+  eapi | 8 8 8
+unused | o o o
+  slot | 0
+-------+------
+  repo | g g g
+       | e e e
+       | n n n
+       | t t t
+       | o o o
+       | o o o
+rc=0
+(NB: `  slot | 0    ` above has trailing spaces; `cat -A` shows `  slot | 0    $`.)
+
+$ eshowkw -A top -T versionlist sys-apps/less
+Keywords for sys-apps/less:
+       | 6 6 9
+       | 0 1 9
+       | 0 0 9
+       |     9
+-------+------
+amd64  | + ~ o
+x86    | + ~ o
+arm    | + + o
+-------+------
+eapi   | 8 8 8
+unused | o o o
+slot   | 0
+-------+------
+repo   | g g g
+       | e e e
+       | n n n
+       | t t t
+       | o o o
+       | o o o
+rc=0
+
+$ eshowkw -B sys-apps/less   # piped, no -C: byte-identical to default
+SAME (diff empty); rc=0
+
+$ eshowkw -C sys-apps/less   # piped: 10 lines contain ESC; -C forces colour
+ escape-count=10; rc=0
+
+$ eshowkw -B -C sys-apps/less   # escapes shown with cat -A
+Keywords for ^[[34;01msys-apps/less^[[39;49;00m:
+     | ^[[01m^[[33m ^[[39;49;00m^[[39;49;00m ^[[33m ^[[39;49;00m   |   ^[[01mu^[[39;49;00m   |  $
+     | ^[[01m^[[33ma^[[39;49;00m^[[39;49;00m ^[[33m ^[[39;49;00m   |   ^[[01mn^[[39;49;00m   |  $
+     | ^[[01m^[[33mm^[[39;49;00m^[[39;49;00m ^[[33m ^[[39;49;00m   | e ^[[01mu^[[39;49;00m s | ^[[01mr^[[39;49;00m$
+     | ^[[01m^[[33md^[[39;49;00m^[[39;49;00m ^[[33mx^[[39;49;00m ^[[01ma^[[39;49;00m | a ^[[01ms^[[39;49;00m l | e$
+     | ^[[01m^[[33m6^[[39;49;00m^[[39;49;00m ^[[33m8^[[39;49;00m ^[[01mr^[[39;49;00m | p ^[[01me^[[39;49;00m o | ^[[01mp^[[39;49;00m$
+     | ^[[01m^[[33m4^[[39;49;00m^[[39;49;00m ^[[33m6^[[39;49;00m ^[[01mm^[[39;49;00m | i ^[[01md^[[39;49;00m t | o$
+-----+-------+-------+-------$
+ 600 | ^[[01m^[[32m+^[[39;49;00m^[[39;49;00m ^[[32m+^[[39;49;00m ^[[01m^[[32m+^[[39;49;00m^[[39;49;00m | ^[[32;01m8^[[39;49;00m ^[[30;01mo^[[39;49;00m ^[[01m0^[[39;49;00m | ^[[33;01mg^[[39;49;00m^[[33;01me^[[39;49;00m^[[33;01mn^[[39;49;00m^[[33;01mt^[[39;49;00m^[[33;01mo^[[39;49;00m^[[33;01mo^[[39;49;00m$
+ 610 | ^[[01m^[[33m~^[[39;49;00m^[[39;49;00m ^[[33m~^[[39;49;00m ^[[01m^[[32m+^[[39;49;00m^[[39;49;00m | ^[[32;01m8^[[39;49;00m ^[[30;01mo^[[39;49;00m   | ^[[33;01mg^[[39;49;00m^[[33;01me^[[39;49;00m^[[33;01mn^[[39;49;00m^[[33;01mt^[[39;49;00m^[[33;01mo^[[39;49;00m^[[33;01mo^[[39;49;00m$
+9999 | ^[[01m^[[30;01mo^[[39;49;00m^[[39;49;00m ^[[30;01mo^[[39;49;00m ^[[01m^[[30;01mo^[[39;49;00m^[[39;49;00m | ^[[32;01m8^[[39;49;00m ^[[30;01mo^[[39;49;00m   | ^[[33;01mg^[[39;49;00m^[[33;01me^[[39;49;00m^[[33;01mn^[[39;49;00m^[[33;01mt^[[39;49;00m^[[33;01mo^[[39;49;00m^[[33;01mo^[[39;49;00m$
+rc=0
+
+$ eshowkw -v
+0.8.2
+rc=0
+$ eshowkw -A bogus sys-apps/less ; rc=2 (argparse "invalid choice")
+$ eshowkw -T bogus sys-apps/less ; rc=2 (argparse "invalid choice")
+
+## Rules derived (all observed above, not inferred)
+
+1. `-A top|bottom` (default bottom): header words are padded with
+   `align_string` (`display_pretty.py:42-48`): top = ljust (letters read
+   from the first row), bottom = rjust (letters end on the last row).
+   The same alignment pads the version column (`__formatVersions`):
+   bottom ` 600`, top `600  `. Arch order is unchanged.
+2. `-T archlist|versionlist` (default archlist): versionlist transposes
+   the table (`__init__.py:44-53`, `display` with `toplist != "archlist"`).
+   Side labels are the arch names then `eapi`/`unused`/`slot`, each padded
+   with the same alignment as the header (bottom rjust: ` amd64`, `  eapi`;
+   top ljust: `amd64 `); one value column per version. The top header is the
+   versions rotated the same way (bottom: `    9` first; top: `6 6 9`
+   first). The `repo` values stay vertical, one row per character, with the
+   word `repo` on the first row and blanks after. Separators sit after the
+   header, after the arches, and after the slot row; the slot row shows the
+   value only where a version carries one (`0    `). The versionlist header
+   drops positions where every version has a blank (e.g. no leading row of
+   blanks).
+3. `-B` alone (piped, no tty) changes nothing: bold is emitted through the
+   colour machinery, which is off. `-C` forces colour on even when piped
+   (`__init__.py:151-154`: `nocolor()` is skipped), so `-B -C` shows bold.
+4. `-B` bolds every other arch column, 0-based even (`keywords_content.py:281`:
+   `usebold and field % 2 == 0`; `display_pretty.py:96-102`: header element
+   `(line - DASH_COUNT) % 2 == 0`): content cells of arches 0, 2, ...;
+   header letters of the same arches (padding blanks included); the
+   `unused` header word when the arch count is odd (`eapi`/`slot` when even);
+   the `repo` header word always. `eapi`/`unused`/`slot` header words are
+   otherwise uncoloured; `-B` in versionlist mode bolds only the rotated
+   version header (even versions), never the cells (`toplist == "archlist"`
+   guard). Bold is `colorize("bold", <already coloured char>)`, i.e.
+   `ESC[01m...ESC[39;49;00m` outside the palette escapes.
+5. `-v/--version` prints `0.8.2` (argparse `action="version"`) and exits 0.
+   sestante instead prints `eshowkw (sestante) <cargo version>` (its `eix`
+   convention, `eix.rs:191-192`); printing `0.8.2` would claim to be
+   gentoolkit.
+6. Bad `-A`/`-T` values exit 2 (argparse choices).
+
+## Scope cuts for the sestante mapping (renderer stays plain-text)
+
+- No host palette: sestante colours only the `-B` bold, with its own
+  `eixview::paint` escapes (`ESC[1m...ESC[0m`), at exactly the positions of
+  rule 4 (same columns/words as the capture). Full host colour (keyword
+  greens, blue `cp:`, yellow repo, arch-status header colours needing
+  `profiles.desc` stability data, eapi banned/deprecated repo data) would be
+  a colour engine, against the `eix` precedent of minimal colour.
+- `-C` alone stays output-identical (it only arms the colour medium); `-B`
+  without colour stays output-identical (rule 3).
+- Multi-slot `-T versionlist` separator interleaving is not mapped: the
+  single-slot layout above is pinned; several slots still print an aligned
+  table, just without the host's extra rules.
+- `-A`/`-T` with no value, and `-A` alone: host treats the missing value as
+  bottom/archlist; sestante's shared scanner needs a value (`-A needs a
+  value`, exit 2), as for `-a` today.
