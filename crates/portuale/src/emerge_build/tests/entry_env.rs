@@ -376,6 +376,53 @@ fn entry_merge_root_needs_the_opt_in_and_a_running_root_entry() {
     }
 }
 
+/// A source build threads the matching user `package.use` tokens as
+/// `PKGUSE`, in Portage `getPUSE` order. Expected text from the S0
+/// capture (`LLM/evidence/02.955/README.md`): `aflag -beta
+/// python_targets_python3_13 gamma` -- the USE_EXPAND shorthand expanded,
+/// the slot atom last, the `*/*` line folded into global USE (absent),
+/// the non-matching atom absent.
+#[test]
+fn source_build_pkg_use_carries_the_matching_user_package_use() {
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let candidate = locate_candidate(&repos, "dev-libs", "newpkg", "1.0")
+        .expect("newpkg-1.0 fixture candidate resolves");
+    let entry = source_entry(
+        "newpkg",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    let row = |atom: &str, toks: &[&str]| {
+        (
+            atom.to_string(),
+            toks.iter().map(|t| t.to_string()).collect(),
+        )
+    };
+    let config = portage_profile::Config {
+        package_use_user: vec![
+            row("dev-libs/newpkg", &["aflag"]),
+            row("dev-libs/newpkg", &["-beta"]),
+            row("dev-libs/newpkg:0", &["gamma"]),
+            row("dev-libs/newpkg", &["python_targets_python3_13"]),
+            row("*/*", &["delta"]),
+            row("dev-libs/nomatchpkg", &["aflag"]),
+        ],
+        ..portage_profile::Config::default()
+    };
+    let env = entry_phase_env_tail(Some(&config), &repos, &entry, Some(&candidate));
+    let pkg_use = env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "PKGUSE")
+        .map(|(_, v)| v.clone());
+    assert_eq!(
+        pkg_use.as_deref(),
+        Some("aflag -beta python_targets_python3_13 gamma")
+    );
+}
+
 /// A boot row executes with the reduced USE, not the declared one; the
 /// definitive row keeps the full set.
 #[allow(clippy::field_reassign_with_default)]

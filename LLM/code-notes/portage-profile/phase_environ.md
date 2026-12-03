@@ -58,6 +58,10 @@ Portage `config.environ()` for build-phase environments: the export set a source
 
 ## fn phase_environ_pkg
 - Portage `config.py:2218-2252`.
+- #955 S2: exports `PKGUSE` (the caller-computed `PhaseUse::pkg_use`) when non-empty; `None`/empty exports nothing, so the bash save loop writes no file.
+
+## struct PhaseUse
+- #955 S2: `pkg_use: &str` joins `iuse`/`enabled` — the user `package.use` tokens matching this package in `getPUSE` order, computed by the caller (`portage_repo::user_package_use_tokens`) because `phase_environ_pkg` lives in `portage-profile` while the matcher lives in `portage-repo` (dependency direction forbids the reverse call). Portage: `config.py:2004`, `setcpv` (`configdict["pkg"]["PKGUSE"]`).
 
 ## fn in_portage_iuse_body
 - The hash-form `___in_portage_iuse` body for EAPIs with `iuse_effective` (5+), byte shape from `config.py:2184-2190`. #348 S2 (E6).

@@ -72,6 +72,9 @@ Configuration for standalone `ebuild` phases and unmerge. Context moved out of t
 ## fn standalone_iuse_pair
 - `IUSE_EFFECTIVE` + `___in_portage_iuse` body for standalone phases (own `resolve_standalone_config`, md5 `IUSE`, profile implicit set; `None` outside a repo or below `iuse_effective`, where Portage serves the `PORTAGE_IUSE`-regex form instead). #348 S2 (E6). Portage: `config.py`, `setcpv` (`:2181-2185`).
 
+## fn standalone_pkg_use
+- #955 S2: the standalone `PKGUSE` default — `resolve_standalone_config` + `standalone_cpv_slot` (with the `::repo` suffix, the merge path's `match_str` shape) into `user_package_use_tokens`, joined; `None` when nothing matches, outside a repo, or unresolvable. Called from E7 (`apply_eapi_phase_env`) only when no `USE` is threaded and the merge type is not binary.
+
 ## fn required_use_message
 - #348 S3 P3: Portage's `_validate_deps` REQUIRED_USE refusal text (`doebuild.py:1955-1975`), byte for byte: `\n  The following REQUIRED_USE flag constraints are unsatisfied:\n    <reduced>\n` plus the humanized complete-expression block only when the reduction shrank anything, plus the trailing blank line. The reduced line stays raw (`tounicode`, operators unrewritten); only the complete line is humanized. Reduced forms re-checked live against Portage 3.0.82.2 (`check_required_use(..., eapi='8').tounicode()`); the crate's `unsatisfied_reduced` renders them identically.
 

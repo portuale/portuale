@@ -79,6 +79,41 @@ fn binary_hook_env_recomputes_use_expand_from_the_binpkg() {
     );
 }
 
+/// The binary path exports no `PKGUSE`: `merge_binpkg` passes
+/// `pkg_use: ""`, and the hook overlay only carries `USE_EXPAND` keys, so
+/// a binary merge never writes the file. Portage writes `PKGUSE` only in
+/// a source build's `__dyn_install`.
+/// Portage: 3rdparty/portage/bin/phase-functions.sh:737
+#[test]
+fn binary_merge_exports_no_pkguse() {
+    let mut config = portage_profile::Config::default();
+    config.use_expand.insert("VIDEO_CARDS".into());
+    let options = MergeOptions {
+        build_env: vec![("VIDEO_CARDS".into(), "nvidia".into())],
+        resolved_config: Some(std::sync::Arc::new(config)),
+        ..MergeOptions::default()
+    };
+    let env = binary_hook_env(&options, "foo", "foo");
+    assert!(
+        env.iter().all(|(k, _)| k != "PKGUSE"),
+        "the hook overlay carries USE_EXPAND keys only, got {env:?}"
+    );
+    // The overlay call itself passes `pkg_use: ""`: even unfiltered, an
+    // empty match set yields no pair.
+    let overlay = portage_profile::phase_environ_pkg(
+        options.resolved_config.as_deref().unwrap(),
+        Some(portage_profile::PhaseUse {
+            iuse: &[],
+            enabled: &[],
+            pkg_use: "",
+        }),
+    );
+    assert!(
+        overlay.iter().all(|(k, _)| k != "PKGUSE"),
+        "an empty match set exports no PKGUSE, got {overlay:?}"
+    );
+}
+
 /// The `user_patch.digests` member parses exactly like Portage
 /// (`strip(b"\0").split(b"\0")`, hex/basename validation, pairwise
 /// count). Oracle: the shell-written bytes (`hash\0basename\0`, trailing

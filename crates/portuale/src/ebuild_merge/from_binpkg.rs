@@ -125,6 +125,10 @@ pub(crate) fn binary_hook_env(
         Some(portage_profile::PhaseUse {
             iuse: &words(iuse),
             enabled: &words(built_use),
+            // No `PKGUSE` on the binary path: the hook overlay only
+            // carries `USE_EXPAND` keys, and Portage writes the file only
+            // in a source build's `__dyn_install`.
+            pkg_use: "",
         }),
     );
     for (key, value) in overlay {
