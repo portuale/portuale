@@ -24,9 +24,6 @@ const KNOWN: &[&str] = &[
     "q",
     "debug",
     "K",
-    "R",
-    "W",
-    "keyserver",
     "proxy",
     "timeout",
     "require-secure-hashes",
@@ -161,18 +158,21 @@ fn config(p: &args::Parsed, update: bool) -> Result<Config, String> {
     if p.has(&["s"]) && p.has(&["S"]) {
         return Err("-s and -S exclude each other".into());
     }
-    if p.has(&["k"]) && !p.has(&["s"]) {
-        return Err("-k names the key for -s".into());
-    }
     let format = match p.value(&["C"]) {
         Some(f) => create::Compression::parse(f)?,
         None => create::Compression::Gz,
     };
-    let sign = p.has(&["s"]).then(|| p.value(&["k"]).map(str::to_string));
+    let sign = if p.has(&["s"]) {
+        create::Sign::With(p.value(&["k"]).map(str::to_string))
+    } else if p.has(&["S"]) {
+        create::Sign::Drop
+    } else {
+        create::Sign::Keep
+    };
     let secure = if p.has(&["no-require-secure-hashes"]) {
         false
     } else {
-        p.has(&["require-secure-hashes"]) || sign.is_some()
+        p.has(&["require-secure-hashes"]) || matches!(sign, create::Sign::With(_))
     };
     create::check_hashes(&hashes, secure)?;
     let compress_at = match p.value(&["c"]) {
@@ -194,5 +194,7 @@ fn config(p: &args::Parsed, update: bool) -> Result<Config, String> {
         update,
         one_fs: p.has(&["x"]),
         sign,
+        key: p.value(&["k"]).map(str::to_string),
+        keyfile: p.value(&["K"]).map(std::path::PathBuf::from),
     })
 }

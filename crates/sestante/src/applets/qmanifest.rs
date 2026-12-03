@@ -176,7 +176,13 @@ fn generate(common: &Common, p: &Parsed, out: &mut dyn Write, err: &mut dyn Writ
             incremental: false,
             update: false,
             one_fs: false,
-            sign: if unsigned { None } else { sign.clone() },
+            sign: if unsigned {
+                create::Sign::Drop
+            } else {
+                sign.clone().map_or(create::Sign::Keep, create::Sign::With)
+            },
+            key: None,
+            keyfile: None,
         };
         match create::run(&dir, &cfg) {
             Ok(s) => {

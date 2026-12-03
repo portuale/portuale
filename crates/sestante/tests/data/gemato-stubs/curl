@@ -1,0 +1,12 @@
+#!/bin/sh
+# curl stub for the gemato WKD tests. It logs argv and the proxy environment.
+log=${GEMATO_STUB_LOG:?}
+{
+    printf 'curl'
+    for a in "$@"; do printf ' %s' "$a"; done
+    printf '|http_proxy=%s\n' "${http_proxy-}"
+} >> "$log"
+if [ -n "${GEMATO_WKD_BODY-}" ] && [ -f "$GEMATO_WKD_BODY" ]; then
+    cat "$GEMATO_WKD_BODY"
+fi
+exit "${GEMATO_STUB_CURL_STATUS:-0}"
