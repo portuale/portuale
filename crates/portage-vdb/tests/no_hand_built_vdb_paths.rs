@@ -175,6 +175,8 @@ fn get_allowlist() -> Vec<(&'static str, &'static str)> {
             "delete_vdb_dir(root",
             "function call passing root, not constructing path",
         ),
+        // Atoms compared against the word `world` (not the world file).
+        ("any(|a| a == \"world\")", "atom comparison, not a path"),
         // Tag/identifier strings that happen to match patterns but aren't paths
         ("(s.clone(), \"world\")", "tag identifier, not a path"),
         (
