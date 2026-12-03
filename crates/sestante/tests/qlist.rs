@@ -306,6 +306,57 @@ fn format_expands_the_documented_variables() {
     );
 }
 
+/// A keyword is a prefix of a canonical name, checked in the canonical
+/// order (portage-utils 0.97.1 `libq/atom.c:1116-1218`): `%{SL}` is SLOT,
+/// `%{CA}` CATEGORY; an over-long keyword stays `<BAD:...>`. Host capture
+/// `LLM/evidence/09.889/t19-capture.txt`.
+#[test]
+fn format_resolves_keyword_prefixes() {
+    let root = vdb("qlist-format-prefix");
+    assert_eq!(
+        on(
+            &root,
+            &[
+                "qlist",
+                "-I",
+                "-F",
+                "%{CA}/%{PN}:%{SL}|%{CATEGOR}",
+                "-e",
+                "sed"
+            ]
+        )
+        .1,
+        "sys-apps/sed:0|sys-apps\n"
+    );
+}
+
+/// `BUILDID` is a canonical keyword: the brace form prints the id, the
+/// bracket form prepends `~`. An installed package has none (`0` / empty);
+/// `-k` carries the index's `BUILD_ID` (`atom.c:1175-1186`, capture
+/// `LLM/evidence/09.889/t19-capture.txt`).
+#[test]
+fn format_prints_the_build_id() {
+    let root = vdb("qlist-format-buildid");
+    assert_eq!(
+        on(
+            &root,
+            &["qlist", "-I", "-F", "%{BUILDID}|%[BUILDID]", "-e", "sed"]
+        )
+        .1,
+        "0|\n"
+    );
+    let kroot = scratch("qlist-format-buildid-k");
+    pkgdir(&kroot, &[("dev-util", "f459-top-1")]);
+    assert_eq!(
+        on(
+            &kroot,
+            &["qlist", "-k", "-I", "-F", "%{BUILDID}|%{BUI}|%[BUILDID]"]
+        )
+        .1,
+        "1|1|~1\n"
+    );
+}
+
 /// `%{USE}` is `<unset>`, anything else unknown is `<BAD:name>`, and an
 /// empty `%{}` expands to the category: portage-utils 0.97.1; host probes
 /// (`-e sys-apps/sed`): `-F '[%{USE}]'` prints `[<unset>]`,
@@ -395,22 +446,169 @@ fn format_is_ignored_without_installed() {
     );
 }
 
-/// `-t` (tree) and `-k` (binpkgs) need data sources sestante does not read
-/// yet, so they stay unimplemented: portage-utils 0.97.1 has both
-/// (`qlist --help`: `-k, --binpkgs`, `-t, --tree`); `-D` is not a gap, the
-/// original's help lists no such option.
+/// A `$PKGDIR` with the nested `<cat>/<pn>/<pf>-<build>.gpkg.tar` layout and
+/// its `Packages` index (every stanza names `<cat>/<pf>`, `SLOT 0`, build 1).
+fn pkgdir(root: &Path, entries: &[(&str, &str)]) -> PathBuf {
+    let dir = root.join("var/cache/binpkgs");
+    let mut index = String::from("TIMESTAMP: 0\nVERSION: 0\nPACKAGES: 0\n\n");
+    for (cat, pf) in entries {
+        let pn = pf.rsplit_once('-').map(|(n, _)| n).unwrap_or(pf);
+        let rel = format!("{cat}/{pn}/{pf}-1.gpkg.tar");
+        let path = dir.join(&rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "x").unwrap();
+        index.push_str(&format!(
+            "BUILD_ID: 1\nCPV: {cat}/{pf}\nSLOT: 0\nPATH: {rel}\nSIZE: 1\n\n"
+        ));
+    }
+    fs::write(dir.join("Packages"), index).unwrap();
+    dir
+}
+
+/// portage-utils 0.97.1 `qlist.c:458-462,497-503` and the default format at
+/// `:504-518`: `-k` switches the source to `$PKGDIR`; `-I` makes the row a
+/// package name; `-v` shows `PF` with `~BUILDID`; `-S` the slot; `-c` the
+/// column form (host capture `LLM/evidence/09.889/t15-capture.txt`).
 #[test]
-fn tree_and_binpkgs_stay_unimplemented() {
-    let root = vdb("qlist-later");
+fn k_lists_the_pkgdir_packages() {
+    let root = scratch("qlist-k");
+    pkgdir(&root, &[("dev-util", "f459-top-1")]);
+    assert_eq!(on(&root, &["qlist", "-k", "-I"]).1, "dev-util/f459-top\n");
     assert_eq!(
-        on(&root, &["qlist", "-I", "-t", "-e", "sed"]).2,
-        "qlist: -t is not implemented yet\n"
+        on(&root, &["qlist", "-k", "-I", "-v"]).1,
+        "dev-util/f459-top-1~1\n"
     );
-    assert_eq!(on(&root, &["qlist", "-I", "-t", "-e", "sed"]).0, 2);
     assert_eq!(
-        on(&root, &["qlist", "-k", "-e", "sed"]).2,
-        "qlist: -k is not implemented yet\n"
+        on(&root, &["qlist", "-k", "-I", "-S"]).1,
+        "dev-util/f459-top:0\n"
     );
+    assert_eq!(
+        on(&root, &["qlist", "-k", "-I", "-c"]).1,
+        "dev-util f459-top \n"
+    );
+    assert_eq!(
+        on(&root, &["qlist", "-k", "-I", "-c", "-v"]).1,
+        "dev-util f459-top-1 1 \n"
+    );
+    // A substring matches, as for installed packages; `-e` makes it exact.
+    assert_eq!(
+        on(&root, &["qlist", "-k", "-I", "f459"]).1,
+        "dev-util/f459-top\n"
+    );
+    assert_eq!(
+        on(&root, &["qlist", "-k", "-I", "-e", "f459-top"]).1,
+        "dev-util/f459-top\n"
+    );
+}
+
+/// An empty or missing `$PKGDIR` lists nothing and exits 1
+/// (`qlist.c:551`; host capture `t15-capture.txt`).
+#[test]
+fn k_empty_pkgdir_rc_1() {
+    let root = scratch("qlist-k-empty");
+    let (rc, out, _) = on(&root, &["qlist", "-k", "-I"]);
+    assert_eq!((rc, out.as_str()), (1, ""));
+}
+
+/// A scratch ebuild repository with `sys-apps/sed-4.9`, `sys-apps/sed-4.10-r1`
+/// and `app-text/flpsed-0.7.3`.
+fn tree(name: &str) -> PathBuf {
+    let root = scratch(name);
+    let loc = root.join("var/db/repos/gentoo");
+    let conf = root.join("etc/portage/repos.conf");
+    fs::create_dir_all(&conf).unwrap();
+    fs::write(
+        conf.join("gentoo.conf"),
+        format!(
+            "[DEFAULT]\nmain-repo = gentoo\n\n[gentoo]\nlocation = {}\n",
+            loc.display()
+        ),
+    )
+    .unwrap();
+    for (cat, pn, pf) in [
+        ("sys-apps", "sed", "sed-4.9"),
+        ("sys-apps", "sed", "sed-4.10-r1"),
+        ("app-text", "flpsed", "flpsed-0.7.3"),
+    ] {
+        let d = loc.join(cat).join(pn);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join(format!("{pf}.ebuild")), "EAPI=8\n").unwrap();
+        let cache = loc.join("metadata/md5-cache").join(cat);
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join(pf), "SLOT=0\nKEYWORDS=amd64\nDEFINED_PHASES=-\n").unwrap();
+    }
+    root
+}
+
+/// `-t` reads the ebuild tree (`qlist.c:520-528`) and lists it like the
+/// installed set: `PN`, `PF` with `-v`, honestly named rows oldest first
+/// (`t15-capture.txt`).
+#[test]
+fn t_lists_tree_packages() {
+    let root = tree("qlist-t");
+    assert_eq!(
+        on(&root, &["qlist", "-t", "-I", "-e", "sys-apps/sed"]).1,
+        "sys-apps/sed\nsys-apps/sed\n"
+    );
+    assert_eq!(
+        on(&root, &["qlist", "-t", "-I", "-v", "-e", "sys-apps/sed"]).1,
+        "sys-apps/sed-4.9\nsys-apps/sed-4.10-r1\n"
+    );
+    assert_eq!(
+        on(&root, &["qlist", "-t", "-I", "-S", "-e", "sys-apps/sed"]).1,
+        "sys-apps/sed:0\nsys-apps/sed:0\n"
+    );
+    assert_eq!(
+        on(&root, &["qlist", "-t", "-I", "-R", "-e", "sys-apps/sed"]).1,
+        "sys-apps/sed::gentoo\nsys-apps/sed::gentoo\n"
+    );
+}
+
+/// A name without `-e` is a substring of `category/name`, so `sed` also
+/// finds `app-text/flpsed`, sorted by category and name
+/// (`t15-capture.txt`: `qlist -t -I sed`).
+#[test]
+fn t_with_a_name_filter() {
+    let root = tree("qlist-t-filter");
+    assert_eq!(
+        on(&root, &["qlist", "-t", "-I", "sed"]).1,
+        "app-text/flpsed\nsys-apps/sed\nsys-apps/sed\n"
+    );
+}
+
+/// `-t` wins over `-k` silently (`qlist.c:520-538`): no conflict error, and
+/// the rows come from the tree.
+#[test]
+fn t_wins_over_k_without_an_error() {
+    let root = tree("qlist-t-k");
+    pkgdir(&root, &[("dev-util", "f459-top-1")]);
+    let (rc, out, err) = on(&root, &["qlist", "-k", "-t", "-I", "-e", "sys-apps/sed"]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(out, "sys-apps/sed\nsys-apps/sed\n");
+    assert!(err.is_empty(), "{err}");
+}
+
+/// Files mode (`-k`/`-t` without a name option) is not wired: the rows would
+/// need the binpkg CONTENTS or the tree's; refused with its own message.
+#[test]
+fn k_and_t_files_mode_is_refused() {
+    let root = tree("qlist-kt-files");
+    pkgdir(&root, &[("dev-util", "f459-top-1")]);
+    for opt in ["-k", "-t"] {
+        let (rc, out, err) = on(&root, &["qlist", opt, "sed"]);
+        assert_eq!((rc, out.as_str()), (2, ""), "{opt}");
+        assert!(err.contains("listing the files"), "{opt}: {err}");
+    }
+}
+
+/// `-t -m` needs the profile masks for a tree listing; qlist does not read
+/// them, so the combination is refused with its own message (residue).
+#[test]
+fn t_masks_are_refused() {
+    let root = tree("qlist-t-m");
+    let (rc, _, err) = on(&root, &["qlist", "-t", "-I", "-m", "sed"]);
+    assert_eq!(rc, 2);
+    assert!(err.contains("-m with -t"), "{err}");
 }
 
 /// portage-utils 0.97.1 `qlist.c:25` declares a stray `D` in `QLIST_FLAGS`

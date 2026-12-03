@@ -431,19 +431,56 @@ fn euse_parent_escape_is_refused_before_any_write() {
     assert_no_tmp(&outside);
 }
 
-/// A directory-shaped `make.conf` is writable, but the profile reader does
-/// not read it yet: the write warns on stderr (review #874 I4, backlog #903).
+/// A directory-shaped `make.conf` is read by the profile reader: `-a` shows
+/// the flags of every file, and `${USE}` expands across them (Portage
+/// `config.py:404-417` `getconfig(..., recursive=True)` over
+/// `_recursive_file_list`).
 #[test]
-fn euse_dir_shape_write_warns_it_is_unread() {
-    let root = world("euse-dir-note");
+fn make_conf_directory_is_read_by_euse_a() {
+    let root = world("euse-dir-read");
     let mc = root.join("etc/portage/make.conf");
     fs::remove_file(&mc).unwrap();
     fs::create_dir_all(&mc).unwrap();
-    fs::write(mc.join("00default"), "USE=\"ssl\"\n").unwrap();
+    fs::write(mc.join("00-base"), "USE=\"nls\"\n").unwrap();
+    fs::write(mc.join("10-more"), "USE=\"${USE} ssl\"\n").unwrap();
+    let (rc, out, err) = on(&root, &["euse", "-a"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(out.lines().any(|l| l.starts_with("nls ")), "{out}");
+    assert!(out.lines().any(|l| l.starts_with("ssl ")), "{out}");
+}
+
+/// Hidden files and editor backups under `make.conf/` are never config
+/// (Portage `_recursive_basename_filter`).
+#[test]
+fn make_conf_directory_skips_backups_and_hidden() {
+    let root = world("euse-dir-filter");
+    let mc = root.join("etc/portage/make.conf");
+    fs::remove_file(&mc).unwrap();
+    fs::create_dir_all(&mc).unwrap();
+    fs::write(mc.join("00-base"), "USE=\"nls\"\n").unwrap();
+    fs::write(mc.join("00-base~"), "USE=\"evil\"\n").unwrap();
+    fs::write(mc.join(".hidden"), "USE=\"evil\"\n").unwrap();
+    let (rc, out, err) = on(&root, &["euse", "-a"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(out.lines().any(|l| l.starts_with("nls ")), "{out}");
+    assert!(!out.contains("evil"), "{out}");
+}
+
+/// An edit written into `make.conf/` is visible to the next read; the
+/// old "not read by the profile reader" warning is gone.
+#[test]
+fn euse_edit_then_read() {
+    let root = world("euse-dir-edit-read");
+    let mc = root.join("etc/portage/make.conf");
+    fs::remove_file(&mc).unwrap();
+    fs::create_dir_all(&mc).unwrap();
+    fs::write(mc.join("00-base"), "USE=\"ssl\"\n").unwrap();
     let (rc, _, err) = on(&root, &["euse", "-E", "nls"]);
     assert_eq!(rc, 0, "{err}");
-    assert!(err.contains("not read by the profile reader yet"), "{err}");
-    assert!(err.contains("#903"), "{err}");
+    assert!(!err.contains("not read by the profile reader"), "{err}");
+    let (_, out, _) = on(&root, &["euse", "-a"]);
+    assert!(out.lines().any(|l| l.starts_with("nls ")), "{out}");
 }
 
 /// Pruning a directory reports only the flags each file really sets: a file

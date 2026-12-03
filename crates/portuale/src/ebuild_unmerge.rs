@@ -1295,6 +1295,7 @@ pub fn run_unmerge(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ebuild_merge::set_file_mtime;
     use portage_util::TempDir;
 
     fn tempdir() -> TempDir {
@@ -2225,7 +2226,7 @@ mod tests {
         let mtime = ebuild_merge::mtime_secs(&std::fs::metadata(&live).unwrap()).unwrap();
         let md5_v1 = ebuild_merge::md5_hex(&live).unwrap();
         std::fs::write(&live, b"admin edit").unwrap();
-        filetime::set_file_mtime(&live, filetime::FileTime::from_unix_time(mtime, 0)).unwrap();
+        set_file_mtime(&live, mtime).unwrap();
 
         let contents = format!("obj /etc/t355/mod.conf {md5_v1} {mtime}\n");
         remove_contents(RemoveContentsArgs {
@@ -2264,7 +2265,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mtime = ebuild_merge::mtime_secs(&std::fs::metadata(&dir).unwrap()).unwrap();
         std::fs::write(dir.join("f"), b"admin file").unwrap();
-        filetime::set_file_mtime(&dir, filetime::FileTime::from_unix_time(mtime, 0)).unwrap();
+        set_file_mtime(&dir, mtime).unwrap();
 
         let contents = format!("obj /usr/share/t355/o abc123 {mtime}\n");
         remove_contents(RemoveContentsArgs {
@@ -2305,7 +2306,7 @@ mod tests {
         let mtime = ebuild_merge::mtime_secs(&std::fs::symlink_metadata(&link).unwrap()).unwrap();
         std::fs::remove_file(&link).unwrap();
         std::fs::write(&link, b"admin file").unwrap();
-        filetime::set_file_mtime(&link, filetime::FileTime::from_unix_time(mtime, 0)).unwrap();
+        set_file_mtime(&link, mtime).unwrap();
         let keep_mtime =
             ebuild_merge::mtime_secs(&std::fs::metadata(root.join("usr/share/t355/keep")).unwrap())
                 .unwrap();
@@ -2358,7 +2359,7 @@ mod tests {
         let mtime = ebuild_merge::mtime_secs(&std::fs::symlink_metadata(&link).unwrap()).unwrap();
         std::fs::remove_file(&link).unwrap();
         std::fs::write(&link, b"admin file").unwrap();
-        filetime::set_file_mtime(&link, filetime::FileTime::from_unix_time(mtime, 0)).unwrap();
+        set_file_mtime(&link, mtime).unwrap();
 
         let contents = format!("sym /usr/share/t355/s -> keep {mtime}\n");
         remove_contents(RemoveContentsArgs {
@@ -2614,17 +2615,9 @@ mod tests {
         let droptouch_md5 = ebuild_merge::md5_hex(&droptouch).unwrap();
         // dropmod: content edited, mtime restored (md5-only drift).
         std::fs::write(&dropmod, b"admin edit").unwrap();
-        filetime::set_file_mtime(
-            &dropmod,
-            filetime::FileTime::from_unix_time(dropmod_mtime, 0),
-        )
-        .unwrap();
+        set_file_mtime(&dropmod, dropmod_mtime).unwrap();
         // droptouch: mtime moved.
-        filetime::set_file_mtime(
-            &droptouch,
-            filetime::FileTime::from_unix_time(droptouch_mtime + 100, 0),
-        )
-        .unwrap();
+        set_file_mtime(&droptouch, droptouch_mtime + 100).unwrap();
 
         let vdb = root.join("var/db/pkg/app-misc/t355-drop-1");
         std::fs::create_dir_all(&vdb).unwrap();

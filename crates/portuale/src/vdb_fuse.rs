@@ -190,6 +190,7 @@ impl Filesystem for Fs {
         _chgtime: Option<std::time::SystemTime>,
         _bkuptime: Option<std::time::SystemTime>,
         _flags: Option<BsdFileFlags>,
+        _kill_suid_gid: bool,
         reply: ReplyAttr,
     ) {
         let rw = match self.rw(WriteOp::Setattr) {
@@ -222,6 +223,7 @@ impl Filesystem for Fs {
         _mode: u32,
         _umask: u32,
         _rdev: u32,
+        _owner: fuser::Owner,
         reply: ReplyEntry,
     ) {
         // Portage creates regular files with open(O_CREAT), which
@@ -239,6 +241,7 @@ impl Filesystem for Fs {
         name: &OsStr,
         mode: u32,
         _umask: u32,
+        _owner: fuser::Owner,
         reply: ReplyEntry,
     ) {
         let rw = match self.rw(WriteOp::Mkdir) {
@@ -279,6 +282,7 @@ impl Filesystem for Fs {
         _parent: INodeNo,
         _link_name: &OsStr,
         _target: &Path,
+        _owner: fuser::Owner,
         reply: ReplyEntry,
     ) {
         match self.rw(WriteOp::Symlink) {
@@ -295,6 +299,7 @@ impl Filesystem for Fs {
         newparent: INodeNo,
         newname: &OsStr,
         flags: RenameFlags,
+        _owner: Option<fuser::Owner>,
         reply: ReplyEmpty,
     ) {
         let rw = match self.rw(WriteOp::Rename) {
@@ -335,7 +340,14 @@ impl Filesystem for Fs {
         );
     }
 
-    fn open(&self, _req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
+    fn open(
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        flags: OpenFlags,
+        _kill_suid_gid: bool,
+        reply: ReplyOpen,
+    ) {
         let r = match &self.mode {
             Mode::Ro(v) => v.open(u64::from(ino), vdb_view::open_wants_write(flags.0)),
             Mode::Rw(rw) => rw.open(u64::from(ino), flags.0),
@@ -555,6 +567,8 @@ impl Filesystem for Fs {
         mode: u32,
         _umask: u32,
         flags: i32,
+        _kill_suid_gid: bool,
+        _owner: fuser::Owner,
         reply: ReplyCreate,
     ) {
         let rw = match self.rw(WriteOp::Create) {

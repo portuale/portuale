@@ -251,11 +251,8 @@ pub(crate) fn merge_tree(args: MergeTreeArgs<'_>) -> Result<String, String> {
                     // Portage: vartree.py, dblink._needs_move
                     let identical = write_dest == dest && !needs_move(&src, &write_dest, xattrs);
                     if identical {
-                        filetime::set_file_mtime(
-                            &write_dest,
-                            filetime::FileTime::from_unix_time(mtime, 0),
-                        )
-                        .map_err(|e| format!("{}: {e}", write_dest.display()))?;
+                        set_file_mtime(&write_dest, mtime)
+                            .map_err(|e| format!("{}: {e}", write_dest.display()))?;
                         listing.merge_file(&write_dest, MergeFileKind::Identical);
                     } else {
                         // Atomic replacement: the destination's existing inode is

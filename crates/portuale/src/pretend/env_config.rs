@@ -27,7 +27,7 @@ pub(crate) fn resolve_root_deps_running_root(
 ///
 /// `resolved_features`/`config`: `None` keeps the process-env fallback (reached
 /// only when a caller could resolve no chain -- with no files the env stands).
-pub(crate) fn package_options_from_env(
+pub fn package_options_from_env(
     shell: ebuild_phases::ShellBackend,
     debug: bool,
     resolved_features: Option<&str>,

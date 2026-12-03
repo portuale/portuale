@@ -1,29 +1,94 @@
 # crates/sestante/src/applets/qpkg.rs
-Read side of portage-utils `qpkg`: the binary packages in `$PKGDIR` and which nothing needs; `-c`/`-E` delete only without `-p`.
+Both halves of portage-utils `qpkg`: the binary packages in `$PKGDIR`, which nothing needs (`-c`/`-E`), and building one (or `world`) from the installed files through portuale's `quickpkg` build.
 ## fn run
-Read side of portage-utils `qpkg` only. `-c` and `-E` without `-p` now delete: only the file each listed package was found as, only a plain file or
-symlink below the packages directory (a PATH leaving it is an error), and the `Packages` index is not
-rewritten (the original does not either). `-p` prints "that would be freed" and removes nothing; `--json` rows of -c/-E
-gain `removed`. Building packages (`qpkg atom` without `-p`) exits 2 "writes files: not implemented yet": it
-needs a quickpkg-style tarball from the installed files, which stays out.
-- `-c -p`: binpkgs whose `cat/pf` is not installed; `-E -p`: not in any
-  repository; same ` [ N KiB ] cat/pf` rows and total line as the original.
-- `-p atom`: ` - cat/pf:` for each installed match, as the original.
+Routes the two halves. `-c`, `-E` and `-l` keep the read/delete path in `go`; anything else with atoms is the build half (`BuildOpts` + `build`), and `-p` there prints the plan rows only. A build with no atom is the usage error. `-h`/`-V` and the unknown-option scan stay in front, so `-V` answers with the sestante banner like every applet.
+## fn go
+`-c -p`: binpkgs whose `cat/pf` is not installed; `-E -p`: not in any
+repository; same ` [ N KiB ] cat/pf` rows and total line as the original.
+`-c`/`-E` without `-p` delete only the file each listed package was found as,
+only a plain file or symlink below the packages directory (a PATH leaving it is
+an error), and the `Packages` index is not rewritten (the original does not
+either). `--json` rows of `-c`/`-E` gain `removed`.
+
+## struct BuildOpts
+What the build half takes from the front end: the resolved `pkgdir`, the two
+`CONFIG_PROTECT` modes (`--include-config`, `--include-unmodified-config`),
+`umask` (Portage's `quickpkg` defaults to `0077`; `qpkg` passes `None`) and
+`pretend`.
+
+## fn build
+One build for both front ends. `select` picks the atoms (or every installed
+package for `world`); nothing matched is `<arg>` reported and rc 1 with no
+`$PKGDIR` created. Otherwise `$PKGDIR` is created and its write access checked
+before any package is built (`writable_pkgdir`, message shaped like
+`qpkg.c:338-343`: `<dir>: <strerror>`). Each selected package then goes through
+`portuale::quickpkg_from_vdb` with `PackageOptions` from
+`package_options_from_env` (format, compressor, signing and features resolved
+from the `--root` config chain), a scratch ebuild tree and `PORTAGE_TMPDIR`
+both under `--root`, so a `--root` run writes nothing outside it.
+`CONFIG_PROTECT`/`CONFIG_PROTECT_MASK` come from the resolved config;
+`--include-config` passes no protection at all, and
+`--include-unmodified-config` adds the protected `obj` entries whose recorded
+md5 still matches to the mask (`unmodified_protected`), which keeps them in the
+image while a modified file stays excluded. The actual exclusion remains
+portuale's `is_protected`; the local copy of the prefix rule only chooses that
+mask.
+
+Rows follow the original: ` - CAT/PF: N KiB` for each archive written and one
+` * Packages can be found in PKGDIR` at the end. `pretend` prints the
+` - CAT/PF:` plan rows and the same closing line, writes nothing. A package
+whose build fails is reported as `CAT/PF: <error>` and skipped; the other
+selected packages still build. `Ok(None)` (an archive already there, which
+`quickpkg_from_vdb` leaves alone) counts as success without a row. Exit is 0
+when everything selected was built, 1 when an atom matched nothing or a package
+failed, 2 when the database or `$PKGDIR` cannot be used.
+
+## fn select
+Atom order, as the original iterates its arguments; `world` selects every
+installed package and ignores the rest (`qpkg.c:416-421`). Matching is the
+shared `pkgmatch::matches`, the same as `-p` used before.
+
+## quickpkg front end (`crates/sestante/src/applets/quickpkg.rs`)
+Portage's `bin/quickpkg` command line over the same `build` (D7): `PKGDIR`
+from the config chain (no `-P`), `--include-config`, `--include-unmodified-config`,
+`--umask` (default `0077`), `--ignore-default-opts` and
+`QUICKPKG_DEFAULT_OPTS` (calling env over `make.conf`; command line wins).
+`--help`/`--version` answer as everywhere; an invalid `y`/`n` choice, a bad
+octal `--umask`, no atom and an unknown option are usage errors (rc 2).
 
 ## fn binpkgs
-Uses `portage_binpkg::populate_local_pkgdir` (the `Packages` index, then the
-directory scan), so gpkg and xpak both work; the original only sees `.tbz2`
-names. A missing SLOT is read as `0`.
+Uses `crate::binpkgs::read` (one reader shared with `qwhich`, `qlist -k` and
+`equery list -b`), which wraps `portage_binpkg::populate_local_pkgdir` (the
+`Packages` index, then the directory scan), so gpkg and xpak both work; the
+original only sees `.tbz2` names. A missing SLOT is read as `0`. `pkgdir` is
+the shared `crate::binpkgs::pkgdir(common, -P value)`.
 
 ## Deliberate differences
 - `-l/--list [atom]` is an addition: plain list of binpkgs, `--json` rows.
 - Atoms match by substring like the other applets (`pkgmatch::matches`).
 - PKGDIR comes from make.conf via `profile_config`, below `--root`.
 - On an empty `--root` the original prints nothing (no vdb); this lists all.
+- Building is Portage-`quickpkg`-faithful (D7), not portage-utils-faithful:
+  the `Packages` index is written, `CONFIG_PROTECT` files are excluded by
+  default, and `BINPKG_FORMAT`/`BINPKG_COMPRESS` choose xpak or gpkg. The
+  original always writes a plain `.tbz2` and no index
+  (`qpkg.c:238-295`), so its binpkg is invisible to `emerge -k` until
+  something else indexes it.
+- A missing installed file is a reported per-package error and that package
+  is skipped; the original's `tar` ignores the missing file and still writes
+  an archive with no member (`qpkg.c:238-243`, host probe 2026-12-03).
+- The build's diagnostics come from the shared `build` and carry no `qpkg:`
+  program prefix; option errors still do. The original prefixes `errp`/
+  `warn` with the program name.
+- `quickpkg` prints the same ` - CAT/PF: N KiB` build rows as `qpkg` (it is the
+  same build); Portage's own `Building package for ...`/`Packages now in ...`
+  rows are not reproduced.
 
 ## Plan `#879`: `qpkg ATOM` / `quickpkg` / `qmerge` — proposed 2026-12-01, planning only
 
-**Nothing here is implemented.** This section is the source text for the
+**The build slice is implemented** (`qpkg ATOM`/`world` and the `quickpkg`
+front end, D7) -- see `## fn build` above; the `qmerge` slices below are still
+planning only. This section remains the source text for the
 qpkg/qmerge part of `09.879-*.opus.md` (the closer assembles the plan). Two
 of the three forms write **outside** the live root and need no merge gate
 (`qpkg ATOM`/`quickpkg` write only `$PKGDIR`); `qmerge` writes the live root
@@ -274,16 +339,16 @@ writes only `$PKGDIR`/a scratch root.
 
 | Capability | Original (0.97.1) | sestante today | Reuse | Gate |
 |---|---|---|---|---|
-| Build one installed package by atom | `qpkg.c:413-431`, `:172-308` | refused, exit 2 (`qpkg.rs:26`, `:61-63`; test `building_is_refused`) | `quickpkg_from_vdb` | — |
-| `world` = every installed package | `qpkg.c:416-421` | matches as an atom → exit 1 | atom list from the VDB, as `-E` already does (`qpkg.rs:110-121`) | — |
-| File list from `CONTENTS`, dirs skipped | `qpkg.c:195-232` | — | `stage_contents_for_quickpkg` | — |
+| Build one installed package by atom | `qpkg.c:413-431`, `:172-308` | implemented through `build` (Portage-`quickpkg` semantics) | `quickpkg_from_vdb` | — |
+| `world` = every installed package | `qpkg.c:416-421` | implemented (`select`) | atom list from the VDB, as `-E` already does (`qpkg.rs:110-121`) | — |
+| File list from `CONTENTS`, dirs skipped | `qpkg.c:195-232` | implemented (`stage_contents_for_quickpkg`) | `stage_contents_for_quickpkg` | — |
 | `PKG_INSTALL_MASK` filter | `qpkg.c:148-169`, `:219` | — | not in `quickpkg_from_vdb`; needs an explicit filter or CONFIG_PROTECT semantics instead | — |
-| tar + xpak + `STOP` trailer | `qpkg.c:238-282` | — | `quickpkg_from_vdb`'s `__dyn_package` (xpak/gpkg per `BINPKG_FORMAT`) | — |
-| `.tbz2` only, never gpkg | `qpkg.c:290-291` | — | portuale honours `BINPKG_FORMAT` (default `gpkg`) | — |
-| `Packages` index | **not written** | — | portuale writes it (`:545`) | — |
+| tar + xpak + `STOP` trailer | `qpkg.c:238-282` | implemented (`__dyn_package`) | `quickpkg_from_vdb`'s `__dyn_package` (xpak/gpkg per `BINPKG_FORMAT`) | — |
+| `.tbz2` only, never gpkg | `qpkg.c:290-291` | gpkg/xpak per `BINPKG_FORMAT` (deliberate difference) | portuale honours `BINPKG_FORMAT` (default `gpkg`) | — |
+| `Packages` index | **not written** | written from the vdb metadata | portuale writes it (`:545`) | — |
 | `-v` MD5 verify + xpak member list | `qpkg.c:222-229`, `:262` | — | none; optional addition | — |
-| `-P` writable check, dir coercion, `fchmod 0750` | `qpkg.c:338-343`, `:353-371` | `-P` is read-only, no coercion | — | — |
-| Plan rows and exit codes | `qpkg.c:234-236`, `:304-305`, `:434-438` | `-p` rows already match; build refused | — | — |
+| `-P` writable check, dir coercion, `fchmod 0750` | `qpkg.c:338-343`, `:353-371` | writable check only; no coercion/`fchmod` | — | — |
+| Plan rows and exit codes | `qpkg.c:234-236`, `:304-305`, `:434-438` | `-p` rows unchanged; build row and closing line implemented | — | — |
 
 **`qmerge` — plan/fetch half (no live write)**
 

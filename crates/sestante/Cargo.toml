@@ -12,11 +12,13 @@ path = "src/main.rs"
 [dependencies]
 portage-vdb = { path = "../portage-vdb" }
 portage-dep = { path = "../portage-dep" }
+portage-util = { path = "../portage-util" }
 portage-versions = { path = "../portage-versions" }
 portage-repo = { path = "../portage-repo" }
 portage-profile = { path = "../portage-profile" }
 portage-binpkg = { path = "../portage-binpkg" }
 portage-fetch = { path = "../portage-fetch" }
+portuale = { path = "../portuale" }
 regex = "1"
 libc = "0.2"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
@@ -33,7 +35,6 @@ vdb-sqlite = ["portage-vdb/vdb-sqlite"]
 vdb-redb = ["portage-vdb/vdb-redb"]
 
 [dev-dependencies]
-portage-util = { path = "../portage-util" }
 
 [lints]
 workspace = true

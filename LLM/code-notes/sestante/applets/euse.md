@@ -83,14 +83,18 @@ in-root link stays a link):
    original's `scrub_use_flag` greps `pkg(-ver)?` as a substring and does
    match it. Same digit rule in `Settings::package_flag` (`useflags.rs`).
 
-Residue #903: `edit_global` warns on stderr
-(`note: make.conf/ directory is not read by the profile reader yet, see
-backlog #903`) whenever it writes the directory shape. portage-profile
-reads `make.conf` only as a file
-(`resolve/scalar_layers.rs` `is_file` check), so a `make.conf/` *directory*
-edit is on disk but invisible to `-i`/`-a` until that crate learns the
-directory shape (real Portage reads both via `_recursive_file_list`).
-The `package.use` directory shape is read and written consistently.
+Residue #903 (fixed 2026-12-03): `edit_global` used to warn on stderr
+that a `make.conf/` *directory* was invisible to the profile reader. The
+reader now accepts the directory shape: `portage-profile`
+`resolve/scalar_layers.rs` builds its file list from
+`portage_util::recursive_config_files` (Portage's `_recursive_file_list`,
+`config.py:404-417` `getconfig(..., recursive=True)`), so the edit is
+visible to `-i`/`-a` and to `emerge --info`, and the warning is gone.
+`make_conf_files` here calls the same shared walk (a unit test pins the
+agreement), so the edit forms and the reader read the same files in the
+same order: hidden files, `~` backups and `VCS_DIRS` are skipped, nested
+directories are walked. The `package.use` directory shape is read and
+written consistently.
 
 Minor review items M2/M4/M6-M11 (kept, recorded 2026-12-01; the original
 is gentoolkit 0.8.2, `/usr/bin/euse` on this host):

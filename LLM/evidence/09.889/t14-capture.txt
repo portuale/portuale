@@ -1,0 +1,81 @@
+# T14 capture — `qlop -r` (portage-utils 0.97.1, host, 2026-12-03)
+
+Source: `/var/cache/distfiles/portage-utils-0.97.1.tar.xz`, `qlop.c`
+`probe_proc` (`:1368-1520`), the running block after the log walk
+(`:1018-1145`), and the mode/format setup (`:1755-1800`).
+
+## Probe rules (`probe_proc`)
+
+- Two ways to find a running merge:
+  1. `/proc/<pid>/cmdline` starts with `[cat/pf]` immediately followed by
+     `] sandbox` (`:1412-1432`). The atom keeps its version here.
+  2. A `/proc/<pid>/{path,fd}/<n>` symlink points to
+     `<somepath>/portage/<cat>/<pf>/temp/build.log` (`:1436-1470`), or to
+     `<cat>:<pf>:YYYYMMDD-HHMMSS.log`; a `.log.gz` suffix is stripped first.
+- The `path` subdir is used when `/proc/<pid>/path` exists, else `fd`.
+- PIDs are visited in `scandir` order, not sorted.
+- No `/proc`: `warn("/proc doesn't exist, running merges are based on
+  heuristics")`, return `NULL` (`:1508-1520`).
+- `/proc` present but no atom found and `geteuid() != 0`: warn "insufficient
+  privileges for full /proc access, running merges are based on heuristics"
+  and return `NULL` (`:1500-1512`).
+- Matched atoms lose their version before the log walk (`:1544-1551`:
+  `atom->PV = NULL`), so probe matches are by category/name.
+- Positional atoms intersect the probe set; no positional atoms means all.
+
+## Output (`:1050-1145`)
+
+A merge is a `>>> emerge` line in the log with no `::: completed emerge` for
+the same id; only entries younger than 10 days are printed. One row per
+`cat/PN` (dedup, bug #701392), in log order (reverse array walk):
+
+```
+<date> >>> <cat/PN>... (X of Y) ETA: unknown
+```
+
+- `-v` prints `<cat/PF>` instead of `<cat/PN>`.
+- `-t` appends `: <elapsed>` before the `...`.
+- `-M` prints the date as epoch seconds; the default date is
+  `%Y-%m-%dT%H:%M:%S` (host output above).
+- The suffix is always `...` then the `(X of Y) ` id fragment (only when the
+  log id carries it) then `ETA: <time|unknown>`; with an average known, it can
+  be a real ETA and `(longest run)`/`(average run)` with `-v`.
+- Exit code is 0 in every case (`qlop_main` returns `EXIT_SUCCESS`).
+
+## Host probes
+
+A fake `/tmp/fake-emerge.log` with
+`<now>:  >>> emerge (1 of 1) sys-apps/sed-4.10 to /`, and a process started
+as `bash -c 'exec -a "[sys-apps/sed-4.10] sandbox" sleep 5'`:
+
+```
+$ qlop -r -f /tmp/fake-emerge.log
+2026-12-03T16:50:19 >>> sys-apps/sed... (1 of 1) ETA: unknown
+rc=0
+$ qlop -r -M -f /tmp/fake-emerge.log
+1796316619 >>> sys-apps/sed... (1 of 1) ETA: unknown
+$ qlop -r -v -f /tmp/fake-emerge.log
+2026-12-03T16:50:19 >>> sys-apps/sed-4.10... (1 of 1) ETA: unknown
+$ qlop -r -t -M -f /tmp/fake-emerge.log
+1796316619 >>> sys-apps/sed: 2... (1 of 1) ETA: unknown
+```
+
+With nothing running (non-root):
+
+```
+$ qlop -r
+qlop: insufficient privileges for full /proc access, running merges are based on heuristics
+rc=0
+$ qlop -r -f /tmp/fake-emerge.log        # stale log line still shows
+qlop: insufficient privileges for full /proc access, running merges are based on heuristics
+2026-12-03T16:50:19 >>> sys-apps/sed... (1 of 1) ETA: unknown
+rc=0
+```
+
+`qlop -r -t` (no `-M`) shows the elapsed seconds against the wall clock, so
+the sestante tests must inject the clock (the planned hidden `--now=EPOCH`
+helper). The host row above printed `: 2` because the process had started
+about two seconds earlier.
+
+Status in lane C: capture done; implementation blocked until lane B's
+`crate::applets::args::now` helper is present in this tree (it is not).

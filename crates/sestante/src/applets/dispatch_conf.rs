@@ -178,7 +178,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         .filter_map(|(_, v)| v.clone())
         .collect();
     let dirs = cfgprotect::protect_dirs(&p.pos);
-    let scan = match cfgprotect::scan(common, &dirs, &cfgprotect::mask_dirs(&masks)) {
+    let mut scan = match cfgprotect::scan(common, &dirs, &cfgprotect::mask_dirs(&masks)) {
         Ok(s) => s,
         Err(e) => return fail(err, &e),
     };
@@ -213,6 +213,14 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         (None, true) => Some(Box::new(std::io::BufReader::new(std::io::stdin()))),
         (None, false) => None,
     };
+    // One pending update per target: the newest. The older files go before
+    // any rule runs, unless this run writes nothing (`--list`, no terminal).
+    let writes = auto || keys.is_some();
+    for pend in &mut scan.pending {
+        if let Err(e) = newest_only(pend, !writes) {
+            return fail(err, &e);
+        }
+    }
     let mut quit = false;
     let as_json = common.output == Output::Json;
     let mut rc = if scan.pending.is_empty() { 1 } else { 0 };
@@ -233,11 +241,20 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
                 }
             }
         } else if let (Some(k), false) = (keys.as_mut(), quit) {
-            match ask_target(&ctx, pend, k.as_mut(), &mut io) {
-                Ok((st, left, q)) => {
-                    quit = q;
-                    (st, left)
-                }
+            let pre = process(&ctx, pend, &mut io);
+            match pre {
+                Ok(("pending", _)) => match ask_target(&ctx, pend, k.as_mut(), &mut io) {
+                    Ok((st, left, q)) => {
+                        quit = q;
+                        (st, left)
+                    }
+                    Err(e) => {
+                        let _ = writeln!(io.err, "dispatch-conf: {e}");
+                        rc = crate::EXIT_ERROR;
+                        continue;
+                    }
+                },
+                Ok(r) => r,
                 Err(e) => {
                     let _ = writeln!(io.err, "dispatch-conf: {e}");
                     rc = crate::EXIT_ERROR;
@@ -375,42 +392,57 @@ fn cvs_only(new: &[u8], old: &[u8]) -> bool {
     changed > 0
 }
 
-/// Handles the updates of one target in order. Returns the status to show
-/// and how many of the newest updates are still waiting.
-fn process(ctx: &Ctx, pend: &Pending, io: &mut Io) -> Result<(&'static str, usize), String> {
-    let mut status = "removed";
-    let total = pend.versions.len();
-    for (i, (_, update)) in pend.versions.iter().enumerate() {
-        let new = fs::read(update).map_err(|e| format!("{}: {e}", update.display()))?;
-        let current = fs::read(&pend.target).ok();
-        let archive = archive_path(ctx.common, ctx.cfg, &pend.target);
-        let dist = fs::read(dist_path(&archive)).ok();
-        let unmodified = match (&current, &dist) {
-            (Some(c), Some(d)) => c == d,
-            _ => false,
-        };
-        let same = current.as_deref() == Some(new.as_slice());
-        if !same && ctx.cfg.ignore_previously_merged && dist.as_deref() == Some(new.as_slice()) {
+/// Collapses a target to its newest update, deleting the older `._cfg` files
+/// and their `._mrg` siblings unless `dry`. The newest merged file stays: an
+/// earlier merge of it is resumed.
+// Portage: dispatch-conf, massage
+fn newest_only(pend: &mut Pending, dry: bool) -> Result<(), String> {
+    let Some(newest) = pend.versions.last().cloned() else {
+        return Ok(());
+    };
+    if !dry {
+        for (_, update) in &pend.versions[..pend.versions.len().saturating_sub(1)] {
             cfgprotect::discard(update)?;
             remove_mrg(&mrg_path(update));
-            continue;
-        }
-        let same_cvs = ctx.cfg.replace_cvs && current.as_deref().is_some_and(|c| cvs_only(&new, c));
-        let trivial = ctx.cfg.auto_merge
-            && current
-                .as_deref()
-                .is_some_and(|c| cfgprotect::trivially_same(&new, c));
-        let replace = !same
-            && (pend.masked || trivial || same_cvs || (unmodified && ctx.cfg.replace_unmodified));
-        if !same && !replace {
-            return Ok(("pending", total - i));
-        }
-        replace_one(ctx, pend, update, update, io)?;
-        if !same {
-            status = "merged";
         }
     }
-    Ok((status, 0))
+    pend.versions = vec![newest];
+    Ok(())
+}
+
+/// Handles the newest update of one target with the automatic rules. Returns
+/// the status to show and, when a human is needed, how many updates wait.
+// Portage: dispatch-conf, f
+fn process(ctx: &Ctx, pend: &Pending, io: &mut Io) -> Result<(&'static str, usize), String> {
+    let Some((_, update)) = pend.versions.last() else {
+        return Ok(("removed", 0));
+    };
+    let new = fs::read(update).map_err(|e| format!("{}: {e}", update.display()))?;
+    let current = fs::read(&pend.target).ok();
+    let archive = archive_path(ctx.common, ctx.cfg, &pend.target);
+    let dist = fs::read(dist_path(&archive)).ok();
+    let unmodified = match (&current, &dist) {
+        (Some(c), Some(d)) => c == d,
+        _ => false,
+    };
+    let same = current.as_deref() == Some(new.as_slice());
+    if !same && ctx.cfg.ignore_previously_merged && dist.as_deref() == Some(new.as_slice()) {
+        cfgprotect::discard(update)?;
+        remove_mrg(&mrg_path(update));
+        return Ok(("removed", 0));
+    }
+    let same_cvs = ctx.cfg.replace_cvs && current.as_deref().is_some_and(|c| cvs_only(&new, c));
+    let trivial = ctx.cfg.auto_merge
+        && current
+            .as_deref()
+            .is_some_and(|c| cfgprotect::trivially_same(&new, c));
+    let replace =
+        !same && (pend.masked || trivial || same_cvs || (unmodified && ctx.cfg.replace_unmodified));
+    if !same && !replace {
+        return Ok(("pending", 1));
+    }
+    replace_one(ctx, pend, update, update, io)?;
+    Ok((if same { "removed" } else { "merged" }, 0))
 }
 
 /// Opens the log file for appending, creating it with mode 0600. The log is

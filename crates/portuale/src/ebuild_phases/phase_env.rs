@@ -36,8 +36,8 @@ pub(crate) fn eclass_locations_value(pkg_dir: &Path, config_root: &Path) -> Stri
         .join(" ")
 }
 
-/// `PORTUALE_BIN`: absolute path of the running binary (under test, the `portuale`
-/// binary next to `deps/`, never the libtest harness).
+/// `PORTUALE_BIN`: the `portuale` binary a phase re-execs (under test, the
+/// `portuale` binary next to `deps/`, never the libtest harness).
 pub(crate) fn portuale_bin_value() -> String {
     #[cfg(test)]
     {
@@ -45,7 +45,7 @@ pub(crate) fn portuale_bin_value() -> String {
     }
     #[cfg(not(test))]
     {
-        crate::self_exe::self_exe().display().to_string()
+        crate::self_exe::portuale_bin().display().to_string()
     }
 }
 

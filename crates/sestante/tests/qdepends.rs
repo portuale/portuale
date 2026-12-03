@@ -222,6 +222,26 @@ fn tree_and_use_stay_unimplemented() {
     assert_eq!(on(&root, &["qdepends", "--use", "-r", "sed"]).0, 2);
 }
 
+/// A keyword may be a prefix of a canonical name, and `BUILDID` is one of
+/// them (portage-utils 0.97.1 `libq/atom.c:1116-1218`, capture
+/// `LLM/evidence/09.889/t19-capture.txt`). The label is a bare cpv, so
+/// `SLOT` stays unset.
+#[test]
+fn format_resolves_keyword_prefixes() {
+    let root = vdb("qdepends-format-prefix");
+    assert_eq!(
+        on(
+            &root,
+            &["qdepends", "-F", "%{CA}/%{PN}|%{SL}|%{BUIL}", "flpsed"]
+        ),
+        (
+            0,
+            "app-text/flpsed|<unset>|0: sys-apps/sed\n".to_string(),
+            String::new()
+        )
+    );
+}
+
 /// Malformed `-F` formats print inline and still exit 0, as portage-utils
 /// 0.97.1 `libq/atom.c` `atom_format_r` does (host probes 2026-12-03): an
 /// unknown variable is `<BAD:NOPE>` under either bracket, a lone `%`

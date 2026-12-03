@@ -17,6 +17,8 @@ pub struct Split {
     pub slot: Option<String>,
     pub subslot: Option<String>,
     pub repo: Option<String>,
+    /// The binpkg-multi-instance build id (`0` when none).
+    pub build_id: u64,
 }
 
 impl Split {
@@ -71,6 +73,7 @@ impl Split {
             slot,
             subslot,
             repo,
+            build_id: 0,
         })
     }
 

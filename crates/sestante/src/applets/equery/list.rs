@@ -5,6 +5,7 @@ use std::io::Write;
 use super::{Eq, query};
 use crate::applets::args::{self, Parsed};
 use crate::applets::pkgmatch::Pkg;
+use crate::binpkgs::{self, Bin};
 use crate::common::Output;
 use crate::ctx::ReadDb;
 use crate::json;
@@ -33,8 +34,10 @@ const KNOWN: &[&str] = &[
     "overlay-tree",
     "p",
     "portage-tree",
+    "b",
+    "binpkgs-missing",
 ];
-const LATER: &[&str] = &["b", "binpkgs-missing"];
+const LATER: &[&str] = &[];
 
 /// The location column of a package that is installed; the tree is never read.
 const LOCATION: &str = "I--";
@@ -298,8 +301,10 @@ fn list(
     err: &mut dyn Write,
 ) -> Result<u8, String> {
     let dups = p.has(&["d", "duplicates"]);
+    let missing = p.has(&["b", "binpkgs-missing"]);
     let tpl = template(p);
     if !dups
+        && !missing
         && p.has(&[
             "p",
             "portage-tree",
@@ -334,11 +339,25 @@ fn list(
             }
             return Ok(1);
         }
+        if missing {
+            let bins = binpkgs::read(&binpkgs::pkgdir(eq.common, None))?;
+            pkgs = without_binpkg(pkgs, &bins);
+        }
         for pkg in &pkgs {
             row(eq, db, pkg, tpl, out)?;
         }
     }
     Ok(0)
+}
+
+/// The installed packages whose cpv has no binary package. Runs after the
+/// query matched, so an empty result is a successful query with no rows.
+// Portage: gentoolkit/equery/list_.py, get_binpkgs_missing
+fn without_binpkg(installed: Vec<Pkg>, bins: &[Bin]) -> Vec<Pkg> {
+    installed
+        .into_iter()
+        .filter(|pkg| !bins.iter().any(|b| b.cpv() == pkg.cpv()))
+        .collect()
 }
 
 #[cfg(test)]

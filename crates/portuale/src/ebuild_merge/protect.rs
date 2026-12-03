@@ -2,6 +2,23 @@
 
 use crate::ebuild_merge::*;
 
+/// Sets a path's mtime from seconds since the epoch, following symlinks.
+/// `filetime`'s setters are deprecated in favour of `std::fs::set_times`
+/// (stable since 1.99); the workspace MSRV is 1.95, so this stays until the
+/// MSRV moves.
+#[allow(deprecated)]
+pub(crate) fn set_file_mtime(path: &Path, mtime: i64) -> std::io::Result<()> {
+    filetime::set_file_mtime(path, filetime::FileTime::from_unix_time(mtime, 0))
+}
+
+/// Sets a symlink's own mtime (and atime) without following it. Same
+/// deprecation story as `set_file_mtime`.
+#[allow(deprecated)]
+pub(crate) fn set_symlink_file_times(path: &Path, mtime: i64) -> std::io::Result<()> {
+    let ft = filetime::FileTime::from_unix_time(mtime, 0);
+    filetime::set_symlink_file_times(path, ft, ft)
+}
+
 /// Portage's `ConfigProtect.isprotected`: longest-prefix match of `dest`
 /// against `config_protect` minus `config_protect_mask`. A directory entry
 /// matches everything under it; anything else matches exactly.
@@ -220,8 +237,7 @@ pub(crate) fn replace_file_atomic(
             std::fs::Permissions::from_mode(src_meta.permissions().mode()),
         )
         .map_err(|e| format!("{}: {e}", tmp.display()))?;
-        filetime::set_file_mtime(&tmp, filetime::FileTime::from_unix_time(mtime, 0))
-            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        set_file_mtime(&tmp, mtime).map_err(|e| format!("{}: {e}", tmp.display()))?;
         carry_xattrs(src, &tmp, dest, xattrs)?;
         std::fs::rename(&tmp, dest)
             .map_err(|e| format!("{} -> {}: {e}", tmp.display(), dest.display()))
@@ -248,9 +264,7 @@ pub(crate) fn replace_symlink_atomic(
         let src_meta =
             std::fs::symlink_metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
         lchown_or_chown(&tmp, src_meta.uid(), src_meta.gid(), true)?;
-        let ft = filetime::FileTime::from_unix_time(mtime, 0);
-        filetime::set_symlink_file_times(&tmp, ft, ft)
-            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        set_symlink_file_times(&tmp, mtime).map_err(|e| format!("{}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, dest)
             .map_err(|e| format!("{} -> {}: {e}", tmp.display(), dest.display()))
     })();

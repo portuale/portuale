@@ -2,6 +2,8 @@
 
 mod support;
 
+use std::fs;
+
 use support::{entry, on, scratch};
 
 fn vdb(name: &str) -> std::path::PathBuf {
@@ -113,13 +115,102 @@ fn list_template_and_json() {
 #[test]
 fn list_refuses_binpkg_check() {
     let r = vdb("eq-list-later");
-    let (rc, _, err) = on(&r, &["equery", "list", "-b", "sed"]);
-    assert_eq!(rc, 2);
-    assert!(err.contains("not implemented yet"), "{err}");
     let (rc, _, err) = on(&r, &["equery", "list", "-z", "sed"]);
     assert_eq!(rc, 2);
     assert!(err.contains("not an option"));
     assert_eq!(on(&r, &["equery", "list"]).0, 2);
+}
+
+/// A `$PKGDIR` with a `Packages` index naming `(category, pf)`.
+fn with_pkgdir(root: &std::path::Path, cpvs: &[(&str, &str)]) {
+    let dir = root.join("var/cache/binpkgs");
+    fs::create_dir_all(&dir).unwrap();
+    let mut index = String::from("ARCH: amd64\nPACKAGES: 0\n\n");
+    for (cat, pf) in cpvs {
+        let rel = format!("{cat}/{pf}.gpkg.tar");
+        let path = dir.join(&rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "x").unwrap();
+        index.push_str(&format!("CPV: {cat}/{pf}\nSLOT: 0\nPATH: {rel}\n\n"));
+    }
+    fs::write(dir.join("Packages"), index).unwrap();
+}
+
+/// gentoolkit 0.8.2 `equery/list_.py:113-124` (`get_binpkgs_missing`: the
+/// installed packages whose cpv is not in the binary tree) and `:189-194`
+/// (`-b` forces the search to installed packages only).
+#[test]
+fn binpkgs_missing_lists_installed_without_a_binpkg() {
+    let r = vdb("eq-list-b");
+    with_pkgdir(&r, &[("sys-apps", "sed-4.10-r1")]);
+    let (rc, out, err) = on(&r, &["equery", "-q", "list", "-b", "flpsed"]);
+    assert_eq!((rc, out.as_str()), (0, "app-text/flpsed-0.7.3\n"), "{err}");
+}
+
+/// The filter runs after `smart_find` succeeded, so a query whose packages
+/// all have a binary package prints nothing and still exits 0
+/// (`list_.py:204-221`); no `GentoolkitNoMatches` is raised.
+#[test]
+fn binpkgs_missing_all_present_is_silent_and_zero() {
+    let r = vdb("eq-list-b-all");
+    with_pkgdir(
+        &r,
+        &[
+            ("sys-apps", "sed-4.10-r1"),
+            ("app-text", "flpsed-0.7.3"),
+            ("dev-lang", "python-3.11.9"),
+            ("dev-lang", "python-3.12.1"),
+        ],
+    );
+    let (rc, out, err) = on(&r, &["equery", "-q", "list", "-b", "*"]);
+    assert_eq!((rc, out.as_str()), (0, ""));
+    assert!(err.is_empty(), "{err}");
+}
+
+/// `-b` overrides `-p`, `-o` and `-I` (`list_.py:189-194`): each lists the
+/// same installed-only rows.
+#[test]
+fn binpkgs_missing_forces_installed_only() {
+    let r = vdb("eq-list-b-flags");
+    with_pkgdir(&r, &[("sys-apps", "sed-4.10-r1")]);
+    let want = "app-text/flpsed-0.7.3\ndev-lang/python-3.11.9\ndev-lang/python-3.12.1\n";
+    for extra in [None, Some("-p"), Some("-o"), Some("-I")] {
+        let mut args = vec!["equery", "-q", "list", "-b"];
+        if let Some(e) = extra {
+            args.push(e);
+        }
+        args.push("*");
+        let (rc, out, err) = on(&r, &args);
+        assert_eq!((rc, out.as_str()), (0, want), "{extra:?}: {err}");
+    }
+}
+
+/// A missing `$PKGDIR` gives an empty binary set, so every installed package
+/// is missing one.
+#[test]
+fn binpkgs_missing_without_pkgdir_lists_everything() {
+    let r = vdb("eq-list-b-none");
+    let (rc, out, _) = on(&r, &["equery", "-q", "list", "-b", "*"]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (
+            0,
+            "app-text/flpsed-0.7.3\ndev-lang/python-3.11.9\ndev-lang/python-3.12.1\nsys-apps/sed-4.10-r1\n"
+        )
+    );
+    // No `-b`: the installed set is unchanged.
+    let (_, out, _) = on(&r, &["equery", "-q", "list", "*"]);
+    assert_eq!(out.lines().count(), 4);
+}
+
+/// `-b` composes with `-f`: the regex narrows the installed set first (both
+/// `sed` and `flpsed` match), then the binary filter drops `flpsed`.
+#[test]
+fn binpkgs_missing_with_full_regex_still_filters() {
+    let r = vdb("eq-list-b-re");
+    with_pkgdir(&r, &[("app-text", "flpsed-0.7.3")]);
+    let (rc, out, _) = on(&r, &["equery", "-q", "list", "-b", "-f", "sed"]);
+    assert_eq!((rc, out.as_str()), (0, "sys-apps/sed-4.10-r1\n"));
 }
 
 #[test]

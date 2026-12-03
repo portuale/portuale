@@ -158,18 +158,155 @@ fn emerge_view_shows_new_upgrade_and_removal() {
     );
 }
 
-/// `-r` needs `/proc` and the clock, so it stays a stub here; a missing log is
-/// exit 2 instead of the original's message and 0 (both deliberate, in
-/// `LLM/code-notes/sestante/applets/qlop.md` `fn run`).
+/// `-r` with a log that cannot be opened is exit 2 (the missing-log rule is
+/// a deliberate difference, in `LLM/code-notes/sestante/applets/qlop.md`
+/// `fn run`).
 #[test]
-fn refuses_running_and_reports_a_missing_log() {
-    let (rc, _, err) = run("qlop-r", &["-r"]);
-    assert_eq!(rc, 2);
-    assert!(err.contains("not implemented"));
+fn missing_log_is_exit_2() {
     let r = scratch("qlop-miss");
     let (rc, _, err) = on(&r, &["qlop", "-f", "/nonexistent/emerge.log"]);
     assert_eq!(rc, 2);
     assert!(err.contains("Could not open logfile"));
+}
+
+// ---- -r: the merges running now (#920)
+
+/// A pinned clock just after the fixture log's starts, so `-r` is
+/// deterministic (`--now` is the test hook `args::now` reads).
+const NOW: i64 = 1_796_316_600;
+const RUNNING_LOG: &str = "\
+1796316490:  *** emerge --ask app-misc/x
+1796316510:  >>> emerge (1 of 2) sys-apps/sed-4.10 to /
+1796316520:  >>> emerge (2 of 2) app-misc/x-1 to /
+";
+
+/// A root with `var/log/emerge.log` holding `log` (and nothing under `proc`
+/// unless a test adds it).
+fn rroot(name: &str, log: &str) -> std::path::PathBuf {
+    let r = scratch(name);
+    fs::create_dir_all(r.join("var/log")).unwrap();
+    fs::write(r.join("var/log/emerge.log"), log).unwrap();
+    r
+}
+
+fn proc_dir(root: &std::path::Path, pid: &str) -> std::path::PathBuf {
+    let d = root.join("proc").join(pid);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn cmdline(root: &std::path::Path, pid: &str, bytes: &[u8]) {
+    fs::write(proc_dir(root, pid).join("cmdline"), bytes).unwrap();
+}
+
+fn fd_link(root: &std::path::Path, pid: &str, n: &str, target: &str) {
+    let d = proc_dir(root, pid).join("fd");
+    fs::create_dir_all(&d).unwrap();
+    std::os::unix::fs::symlink(target, d.join(n)).unwrap();
+}
+
+fn qr(root: &std::path::Path, args: &[&str]) -> (u8, String, String) {
+    let now_opt = format!("--now={NOW}");
+    let mut a = vec!["qlop", now_opt.as_str(), "-r"];
+    a.extend(args);
+    on(root, &a)
+}
+
+/// The sandbox process title of `qlop.c:1412-1432`: a `cmdline` that starts
+/// with `[cat/pf]` followed by `] sandbox` names a running merge, and the
+/// row is `<date> >>> <cat/PN>... <counter> ETA: unknown` (capture
+/// `LLM/evidence/09.889/t14-capture.txt`; `-M` pins the epoch date).
+#[test]
+fn r_lists_the_running_merge_from_proc() {
+    let r = rroot("qlop-r-title", RUNNING_LOG);
+    cmdline(
+        &r,
+        "1234",
+        b"[sys-apps/sed-4.10] sandbox\0/usr/lib/sandbox\0sed\0",
+    );
+    let (rc, out, err) = qr(&r, &["-M"]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(
+        out,
+        "1796316510 >>> sys-apps/sed... (1 of 2) ETA: unknown\n"
+    );
+    // `-v` names the full pf; `-t` adds the elapsed time from the pinned clock.
+    let (_, out, _) = qr(&r, &["-M", "-v"]);
+    assert_eq!(
+        out,
+        "1796316510 >>> sys-apps/sed-4.10... (1 of 2) ETA: unknown\n"
+    );
+    let (_, out, _) = qr(&r, &["-M", "-t"]);
+    assert_eq!(
+        out,
+        "1796316510 >>> sys-apps/sed: 90... (1 of 2) ETA: unknown\n"
+    );
+}
+
+/// The second probe: a numeric link under `/proc/<pid>/fd` whose target is
+/// `<somepath>/portage/<cat>/<pf>/temp/build.log` (`qlop.c:1436-1470`).
+#[test]
+fn r_finds_a_merge_by_its_build_log_fd() {
+    let r = rroot("qlop-r-fd", RUNNING_LOG);
+    let target = format!(
+        "{}/var/tmp/portage/app-misc/x-1/temp/build.log",
+        r.display()
+    );
+    fd_link(&r, "2222", "3", &target);
+    let (rc, out, err) = qr(&r, &["-M"]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(out, "1796316520 >>> app-misc/x... (2 of 2) ETA: unknown\n");
+}
+
+/// A `[cat/pf]` token anywhere but at the start, or not followed by
+/// `] sandbox`, is not the sandbox title (`qlop.c:1412-1421`); genlop's
+/// lenient shape must not turn into a probe on the qlop side.
+#[test]
+fn r_ignores_a_bracket_token_not_at_the_start() {
+    let r = rroot("qlop-r-lenient", RUNNING_LOG);
+    cmdline(&r, "1", b"sandbox\0[sys-apps/sed-4.10]\0");
+    cmdline(&r, "2", b"[app-misc/x-1] sandbox\0");
+    let (rc, out, err) = qr(&r, &["-M"]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(out, "1796316520 >>> app-misc/x... (2 of 2) ETA: unknown\n");
+}
+
+/// A pid with no readable `cmdline` contributes nothing.
+#[test]
+fn r_ignores_a_pid_without_cmdline() {
+    let r = rroot("qlop-r-nocmd", RUNNING_LOG);
+    proc_dir(&r, "1111");
+    cmdline(&r, "2345", b"[app-misc/x-1] sandbox\0");
+    let (rc, out, err) = qr(&r, &["-M"]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(out, "1796316520 >>> app-misc/x... (2 of 2) ETA: unknown\n");
+}
+
+/// With `/proc` present and nothing found, there is nothing to show and the
+/// exit is 0 (`qlop.c:551` exit rule; capture `t14-capture.txt`).
+#[test]
+fn r_with_nothing_running() {
+    let r = rroot("qlop-r-none", "");
+    fs::create_dir_all(r.join("proc")).unwrap();
+    let (rc, out, _) = qr(&r, &["-M"]);
+    assert_eq!((rc, out.as_str()), (0, ""));
+}
+
+/// Without `<root>/proc` the merges come from the log alone, after the
+/// original's warning (`qlop.c:1508-1520`, capture `t14-capture.txt`).
+#[test]
+fn r_without_proc_falls_back_to_the_log() {
+    let r = rroot("qlop-r-noproc", RUNNING_LOG);
+    let (rc, out, err) = qr(&r, &["-M"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(
+        err.contains("/proc doesn't exist, running merges are based on heuristics"),
+        "{err}"
+    );
+    assert_eq!(
+        out,
+        "1796316520 >>> app-misc/x... (2 of 2) ETA: unknown\n1796316510 >>> sys-apps/sed... (1 of 2) ETA: unknown\n"
+    );
 }
 
 /// `--json` is sestante's own output mode, not an original option (plan §2).

@@ -1440,6 +1440,7 @@ fn compress(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ebuild_merge::set_symlink_file_times;
     use portage_util::TempDir;
     use std::os::unix::fs::PermissionsExt;
 
@@ -1571,7 +1572,7 @@ mod tests {
                     .count(),
             )
         });
-        let ft = filetime::FileTime::from_unix_time(MTIME, 0);
+        let ft = MTIME;
         for (typ, mode, uid, gid, path) in &entries {
             if *typ == 'h' {
                 continue;
@@ -1583,7 +1584,7 @@ mod tests {
             if *typ != 'l' {
                 std::fs::set_permissions(path, std::fs::Permissions::from_mode(*mode)).unwrap();
             }
-            filetime::set_symlink_file_times(path, ft, ft).unwrap();
+            set_symlink_file_times(path, ft).unwrap();
         }
     }
 

@@ -46,11 +46,14 @@ database; `-t` and `-b` (#879) read the tree and `$PKGDIR`.
   `-tvp`, overlay tree included.
 
 ## fn binpkgs (#879)
-- `$PKGDIR` is the `PKGDIR` scalar below `--root` (portage-profile
-  `resolve/mod.rs`, default `var/cache/binpkgs`), read through
-  `portage_binpkg::populate_local_pkgdir(dir, true, false)` exactly like `qpkg`:
-  the `Packages` index plus the directory walk, with stale stanzas whose file is
-  gone re-injected.
+- `$PKGDIR` is the shared `crate::binpkgs::pkgdir(common, None)` (the
+  `PKGDIR` scalar below `--root`, default `var/cache/binpkgs`), and the
+  packages come from `crate::binpkgs::read` — the one reader `qpkg`,
+  `qlist -k` and `equery list -b` use too (it wraps
+  `portage_binpkg::populate_local_pkgdir(dir, true, false)`): the `Packages`
+  index plus the directory walk, with stale stanzas whose file is gone
+  re-injected. `qwhich` keeps its own sort (category, name, version, file) and
+  its `.tbz2` fallback for a stanza without `PATH`.
 - The line is the file the package really is: `dir.join(PATH)`, or
   `cat/pf.tbz2` for a stanza without `PATH` (portage-utils 0.97.1 `libq/tree.c`,
   the `Q_PATH` arm of the `Packages` parser, lines 2529-2564).

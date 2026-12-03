@@ -5,6 +5,7 @@
 //! [`common`] strips the options every applet shares before the applet runs.
 
 mod applets;
+pub mod binpkgs;
 pub mod common;
 pub mod ctx;
 #[doc(hidden)]
@@ -12,6 +13,7 @@ pub mod elog_viewer;
 mod gzip;
 mod host;
 mod json;
+pub mod running;
 pub mod tree;
 
 use std::ffi::OsString;

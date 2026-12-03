@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use portage_vdb::EntryKey;
 
@@ -150,84 +150,50 @@ fn tree(common: &Common, p: &Parsed, out: &mut dyn Write) -> Result<bool, String
     Ok(found)
 }
 
-/// One file of `$PKGDIR`.
-struct Bin {
-    pkg: Pkg,
-    path: PathBuf,
-}
-
 /// The binary packages `p` names, oldest first.
 fn binpkgs(common: &Common, p: &Parsed, out: &mut dyn Write) -> Result<bool, String> {
-    let dir = pkgdir(common);
+    let dir = crate::binpkgs::pkgdir(common, None);
     if !dir.is_dir() {
         return Ok(false);
     }
-    let mut bins = bin_files(&dir)?;
-    bins.sort_by(|a, b| {
-        (&a.pkg.key.category, &a.pkg.pn)
-            .cmp(&(&b.pkg.key.category, &b.pkg.pn))
-            .then_with(|| {
-                portage_versions::vercmp(&a.pkg.pv, &b.pkg.pv)
-                    .unwrap_or(0)
-                    .cmp(&0)
-            })
-            .then_with(|| a.path.cmp(&b.path))
+    let mut bins: Vec<(Pkg, PathBuf)> = crate::binpkgs::read(&dir)?
+        .into_iter()
+        .filter(|b| split_pnv(&b.pf).is_some())
+        .map(|b| {
+            let path = b
+                .path
+                .clone()
+                .unwrap_or_else(|| dir.join(&b.category).join(format!("{}.tbz2", b.pf)));
+            (pkg_of(&b.category, &b.pf, &b.slot), path)
+        })
+        .collect();
+    bins.sort_by(|(a, ap), (b, bp)| {
+        (&a.key.category, &a.pn)
+            .cmp(&(&b.key.category, &b.pn))
+            .then_with(|| portage_versions::vercmp(&a.pv, &b.pv).unwrap_or(0).cmp(&0))
+            .then_with(|| ap.cmp(bp))
     });
     let mut found = false;
     let mut seen = HashSet::new();
     for arg in &p.pos {
-        for b in bins.iter().filter(|b| matches(arg, &b.pkg, true)) {
+        for (pkg, path) in bins.iter().filter(|(pkg, _)| matches(arg, pkg, true)) {
             found = true;
-            if p.has(&["d", "dir"]) && !seen.insert(b.pkg.name(false)) {
+            if p.has(&["d", "dir"]) && !seen.insert(pkg.name(false)) {
                 continue;
             }
             emit(
                 common,
                 p,
                 &Hit {
-                    name: b.pkg.name(false),
-                    cpv: b.pkg.cpv(),
-                    path: b.path.clone(),
+                    name: pkg.name(false),
+                    cpv: pkg.cpv(),
+                    path: path.clone(),
                 },
                 out,
             );
         }
     }
     Ok(found)
-}
-
-/// The files `$PKGDIR` holds, from its `Packages` index and the directory.
-fn bin_files(dir: &Path) -> Result<Vec<Bin>, String> {
-    let mut v = Vec::new();
-    for e in portage_binpkg::populate_local_pkgdir(dir, true, false)? {
-        let Some((category, pf)) = e.get("CPV").and_then(|c| c.split_once('/')) else {
-            continue;
-        };
-        if split_pnv(pf).is_none() {
-            continue;
-        }
-        let slot = e.get("SLOT").cloned().unwrap_or_else(|| "0".to_string());
-        let path = e.get("PATH").filter(|x| !x.is_empty()).map_or_else(
-            || dir.join(category).join(format!("{pf}.tbz2")),
-            |x| dir.join(x),
-        );
-        v.push(Bin {
-            pkg: pkg_of(category, pf, &slot),
-            path,
-        });
-    }
-    Ok(v)
-}
-
-/// `$PKGDIR` below `--root`: the configured one, else `var/cache/binpkgs`.
-fn pkgdir(common: &Common) -> PathBuf {
-    let dir = super::useflags::profile_config(&common.root).pkgdir;
-    let dir = if dir.is_empty() {
-        "/var/cache/binpkgs"
-    } else {
-        dir.as_str()
-    };
-    common.root.join(dir.trim_start_matches('/'))
 }
 
 /// Whether `arg` names `e`. The cache's `SLOT` is read only for the ebuilds

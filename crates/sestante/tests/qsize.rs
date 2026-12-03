@@ -84,6 +84,18 @@ fn format_wins_over_verbose_and_ignores_the_summary() {
     );
 }
 
+/// A keyword may be a prefix of a canonical name (portage-utils 0.97.1
+/// `libq/atom.c:1116-1218`, capture `LLM/evidence/09.889/t19-capture.txt`):
+/// `%{SL}` is SLOT.
+#[test]
+fn format_resolves_keyword_prefixes() {
+    let r = root("qsize-format-prefix");
+    assert_eq!(
+        on(&r, &["qsize", "-F", "%{CA}/%{PN}:%{SL}", "sed"]).1,
+        "sys-apps/sed:0: 3 files (2 unique), 2 non-files, 13\n"
+    );
+}
+
 /// Malformed formats print inline and still exit 0, as portage-utils 0.97.1
 /// `libq/atom.c` `atom_format_r` does (host probes 2026-12-03): an unknown
 /// variable is `<BAD:NOPE>` under either bracket, a lone `%` disappears.

@@ -56,12 +56,13 @@ mod qsearch;
 mod qsize;
 mod qtbz2;
 mod qtegrity;
+mod quickpkg;
 mod quse;
 mod qwhich;
 mod qxpak;
 mod revdep_rebuild;
 pub(crate) mod treekw;
-mod useflags;
+pub(crate) mod useflags;
 
 use crate::common::Common;
 
@@ -160,6 +161,10 @@ static APPLETS: &[Applet] = &[
     Applet {
         name: "qpkg",
         run: qpkg::run,
+    },
+    Applet {
+        name: "quickpkg",
+        run: quickpkg::run,
     },
     Applet {
         name: "enalyze",

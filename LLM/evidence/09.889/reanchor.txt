@@ -1,0 +1,51 @@
+# T0 step 2 — re-anchor after the 882-921 merge (97c88908 on main)
+
+All plan citations re-read on `sestante-889-residues` (= main @ 703d9ff5).
+Only line numbers and signatures shifted; no premise changed.
+
+## dispatch_conf.rs (891 lines; plan said loop :205-244, process :339, ask_target :471)
+- Interactive branch calls `ask_target(&ctx, pend, k.as_mut(), &mut io)` at :236
+  (keys are already threaded through — the 882-921 work did that).
+- `fn process(ctx: &Ctx, pend: &Pending, io: &mut Io)` at :380 (was :339).
+- `fn ask_target(` at :524 (was :471).
+- T2 step 3 must use this exact `process` signature (no `common, cfg` split).
+
+## gemato (T3-T6)
+- `sig.rs`: `CheckArgs` at :58, `Env::home()` at :129 (exists, as planned),
+  `Env::check` at :144.
+- `mod.rs`: `gpg-wrap` refusal at :46 (as cited); doc line at :2/:25.
+- `tests/gemato.rs`: `gpg_wrap_is_refused` at :410 (plan said :245);
+  `have_gpg` guard nearby (plan said :252 — re-grep at implementation time).
+
+## qlop / genlop (T14)
+- `genlop.rs`: `sandbox_targets` at :783, `sandbox_pkg` at :809 — as cited.
+- `qlop.rs` is 881 lines; `-r` site at :102-108 to be re-read by lane C.
+
+## qlist (T15)
+- `LATER` at :50 (plan said :49); option handling after :75 — unchanged shape.
+
+## qpkg / qwhich (T12, T17)
+- `qpkg.rs`: `pkgdir` at :203 (plan :199), `binpkgs` at :218 (plan :215,
+  body uses `populate_local_pkgdir` as cited).
+- `qwhich.rs`: `binpkgs` at :160 (plan :150), `populate_local_pkgdir` loop at
+  :202 (plan :196), `pkgdir` at :223 (plan :219).
+- `qpkg.rs` refusal + `-E` list + `quickpkg.rs` (new) — re-read at T17 time.
+
+## portuale seam (T16)
+- `crates/portuale/src/main.rs` is 293 lines (plan cited :10-48 for the mod lines).
+- `ebuild_package.rs`: `QuickpkgFromVdbArgs` at :1257 (`pub(crate)` fields),
+  `quickpkg_from_vdb` at :1288 (`pub(crate) fn`) — as cited.
+
+## euse / scalar_layers (T1)
+- `euse.rs` note line at :538 — as cited; `make_conf_files` at :214.
+- `scalar_layers.rs` `make_conf.is_file()` block at :312-325 — as cited.
+
+## equery (T13, T20)
+- `equery/list.rs` `LATER` at :37 including `b`/`binpkgs-missing` — as cited.
+- `depends.rs` `"location" => "I--"` at :340 — as cited.
+
+## format (T19)
+- `format::expand` at `format.rs:43` — as cited.
+
+## Number scan (T0 step 5)
+- Next free is #968 (highest in use: #967). Plan header needs no change.

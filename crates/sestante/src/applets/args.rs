@@ -13,6 +13,20 @@ pub fn write_version(p: &Parsed, applet: &str, out: &mut dyn std::io::Write) -> 
     Some(0)
 }
 
+/// The run's clock in seconds since the epoch: `--now=EPOCH` when given
+/// (tests pin it), else the wall clock. Every applet that records a time
+/// reads it through here, so a pinned run is deterministic.
+pub fn now(p: &Parsed) -> i64 {
+    p.value(&["now"])
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0)
+        })
+}
+
 /// The scanned command line.
 #[derive(Debug, Default)]
 pub struct Parsed {

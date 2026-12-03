@@ -351,6 +351,18 @@ fn answers(root: &Path, letters: &str) -> (u8, String, String) {
     on(root, &["dispatch-conf", &format!("--answers={letters}")])
 }
 
+/// One target with three pending updates: the oldest equals the target, the
+/// middle has a merged file, the newest differs.
+fn three_updates(name: &str) -> PathBuf {
+    let root = support::scratch(name);
+    w(&root, "etc/three", "old\n");
+    w(&root, "etc/._cfg0000_three", "old\n");
+    w(&root, "etc/._cfg0001_three", "middle\n");
+    w(&root, "etc/._mrg0001_three", "merged-middle\n");
+    w(&root, "etc/._cfg0002_three", "newest\n");
+    root
+}
+
 /// Serialises the tests that change `EDITOR`: the variable is process-wide
 /// while these integration tests run on parallel threads.
 static EDITOR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -384,6 +396,131 @@ impl Drop for EditorVar {
             }
         }
     }
+}
+
+/// Portage `dispatch-conf` pre-applies every automatic rule before it
+/// prompts (`f()`, lines 229-330, keeps only what needs a human; `grind`
+/// prompts at line 343). Interactive mode therefore drops an update
+/// identical to the target without reaching the prompt: `q` would quit if it
+/// were asked.
+// Portage: dispatch-conf, f
+#[test]
+fn dispatch_ask_identical_update_needs_no_answer() {
+    let root = support::scratch("dc-ask-identical");
+    w(&root, "etc/ident", "same\n");
+    w(&root, "etc/._cfg0000_ident", "same\n");
+    let (rc, out, _) = answers(&root, "q");
+    assert_eq!(rc, 0, "{out}");
+    assert!(!out.contains("+++ /etc/"), "{out}");
+    assert!(out.contains("removed: /etc/ident"), "{out}");
+    assert!(!root.join("etc/._cfg0000_ident").exists());
+}
+
+/// A CVS-keyword-only update is replaced before the prompt (`f()`'s
+/// `same_cvs`, lines 277-290).
+// Portage: dispatch-conf, f
+#[test]
+fn dispatch_ask_cvs_only_update_needs_no_answer() {
+    let root = support::scratch("dc-ask-cvs");
+    w(&root, "etc/cvs", "a\n# $Header: old\n");
+    w(&root, "etc/._cfg0000_cvs", "a\n# $Header: new\n");
+    let (rc, out, _) = answers(&root, "q");
+    assert_eq!(rc, 0, "{out}");
+    assert!(!out.contains("+++ /etc/"), "{out}");
+    assert_eq!(r(&root, "etc/cvs"), "a\n# $Header: new\n");
+    assert!(out.contains("merged: /etc/cvs"), "{out}");
+}
+
+/// A trivial (comment/whitespace-only) update is replaced before the prompt
+/// (`f()`'s `replace-wscomments` / `auto-merge`, lines 291-311).
+// Portage: dispatch-conf, f
+#[test]
+fn dispatch_ask_trivial_update_needs_no_answer() {
+    let root = support::scratch("dc-ask-trivial");
+    w(&root, "etc/triv", "a=1\n");
+    w(&root, "etc/._cfg0000_triv", "a=1\n# note\n");
+    let (rc, out, _) = answers(&root, "q");
+    assert_eq!(rc, 0, "{out}");
+    assert!(!out.contains("+++ /etc/"), "{out}");
+    assert_eq!(r(&root, "etc/triv"), "a=1\n# note\n");
+    assert!(out.contains("merged: /etc/triv"), "{out}");
+}
+
+/// Three updates of one target: only the newest `._cfgNNNN_` counts, and the
+/// older ones (with their `._mrg`) are deleted before any rule runs
+/// (`massage()`, lines 504-536). Interactive mode asks once; `u` installs
+/// the newest.
+// Portage: dispatch-conf, massage
+#[test]
+fn only_the_newest_update_counts() {
+    let root = three_updates("dc-newest-ask");
+    let (rc, out, _) = answers(&root, "u");
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/three"), "newest\n");
+    for old in [
+        "etc/._cfg0000_three",
+        "etc/._cfg0001_three",
+        "etc/._mrg0001_three",
+        "etc/._cfg0002_three",
+    ] {
+        assert!(!root.join(old).exists(), "{old} must be gone");
+    }
+    assert_eq!(out.matches("merged: /etc/three").count(), 1, "{out}");
+    assert!(out.contains("merged: /etc/three"), "{out}");
+}
+
+/// `--auto` on the same tree leaves only the newest update pending; the older
+/// two are gone.
+// Portage: dispatch-conf, massage
+#[test]
+fn only_the_newest_update_is_pending_under_auto() {
+    let root = three_updates("dc-newest-auto");
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/three"), "old\n");
+    assert!(!root.join("etc/._cfg0000_three").exists());
+    assert!(!root.join("etc/._cfg0001_three").exists());
+    assert!(!root.join("etc/._mrg0001_three").exists());
+    assert!(root.join("etc/._cfg0002_three").exists());
+    assert!(
+        out.contains("pending: /etc/three: ._cfg0002_three"),
+        "{out}"
+    );
+}
+
+/// `--list` reports only the newest update and deletes nothing.
+// Portage: dispatch-conf, massage
+#[test]
+fn list_names_only_the_newest_and_deletes_nothing() {
+    let root = three_updates("dc-newest-list");
+    let before = snapshot(&root);
+    let (rc, out, _) = on(&root, &["dispatch-conf", "--list"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(snapshot(&root), before);
+    assert!(
+        out.contains("pending: /etc/three: ._cfg0002_three"),
+        "{out}"
+    );
+    assert!(!out.contains("_cfg0000_"), "{out}");
+}
+
+/// A newest update identical to the target is dropped without a prompt, and
+/// the older updates are gone with it (`massage()` then `f()`'s identical
+/// branch).
+// Portage: dispatch-conf, massage / f
+#[test]
+fn newest_identical_drops_all() {
+    let root = support::scratch("dc-newest-same");
+    w(&root, "etc/three", "old\n");
+    w(&root, "etc/._cfg0000_three", "different\n");
+    w(&root, "etc/._cfg0001_three", "old\n");
+    let (rc, out, _) = answers(&root, "q");
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, "etc/three"), "old\n");
+    assert!(!root.join("etc/._cfg0000_three").exists());
+    assert!(!root.join("etc/._cfg0001_three").exists());
+    assert!(!out.contains("+++ /etc/"), "{out}");
+    assert!(out.contains("removed: /etc/three"), "{out}");
 }
 
 #[test]

@@ -137,6 +137,52 @@ pub(super) fn candidates<'a>(
     rows
 }
 
+/// Where a row comes from: installed, the main tree and the overlay tree.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Location {
+    pub(super) installed: bool,
+    pub(super) main: bool,
+    pub(super) overlay: bool,
+}
+
+impl Location {
+    /// An installed-only row.
+    pub(super) fn installed_only() -> Location {
+        Location {
+            installed: true,
+            ..Location::default()
+        }
+    }
+
+    /// A tree-only row, in the main repository or in an overlay.
+    pub(super) fn tree(is_main: bool) -> Location {
+        Location {
+            main: is_main,
+            overlay: !is_main,
+            ..Location::default()
+        }
+    }
+
+    /// `I--`, `-P-`, `--O`, `IP-`: each letter, `-` when absent.
+    pub(super) fn text(self) -> String {
+        let flag = |on: bool, c: char| if on { c } else { '-' };
+        format!(
+            "{}{}{}",
+            flag(self.installed, 'I'),
+            flag(self.main, 'P'),
+            flag(self.overlay, 'O')
+        )
+    }
+
+    fn of(e: &Entry<'_>) -> Location {
+        Location {
+            installed: e.installed,
+            main: e.in_main,
+            overlay: e.in_overlay,
+        }
+    }
+}
+
 /// The metadata and the row columns of one candidate: the ebuild's when the
 /// tree knows it, an installed-only default otherwise.
 pub(super) fn describe(vis: &Vis, e: &Entry) -> Described {
@@ -144,14 +190,8 @@ pub(super) fn describe(vis: &Vis, e: &Entry) -> Described {
         Some(eb) => {
             let meta = eb.metadata();
             let status = vis.status(eb, &meta);
-            let flag = |on: bool, c: char| if on { c } else { '-' };
             let cols = Cols {
-                location: format!(
-                    "{}{}{}",
-                    flag(e.installed, 'I'),
-                    flag(e.in_main, 'P'),
-                    flag(e.in_overlay, 'O')
-                ),
+                location: Location::of(e).text(),
                 mask: vis.column(&status),
                 keywords: meta.get("KEYWORDS").cloned().unwrap_or_default(),
                 repo: e.repo.clone(),
@@ -166,7 +206,7 @@ pub(super) fn describe(vis: &Vis, e: &Entry) -> Described {
             meta: HashMap::new(),
             status: None,
             cols: Cols {
-                location: "I--".to_string(),
+                location: Location::installed_only().text(),
                 mask: "??".to_string(),
                 keywords: String::new(),
                 repo: e.repo.clone(),

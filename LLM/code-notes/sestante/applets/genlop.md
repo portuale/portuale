@@ -87,6 +87,15 @@ host `/proc`; a target with no log start is skipped with `no merge found`
 (the original reads an unrelated start); no network (`-q` never fires the
 linuxhowtos query); position counters that do not parse print `?`.
 
+The sandbox scan stays local (`sandbox_targets`/`sandbox_pkg`), not the
+qlop `-r` probe in `crate::running` (decided 2026-12-03, plan `09.889` T14):
+genlop's fixture and its own behaviour are the lenient shape — any `[cat/pf]`
+token in a `cmdline` that merely contains `sandbox`, matched by name only —
+while the qlop probe requires the `[cat/pf] sandbox` title at the start or a
+build-log link and keeps the version. Sharing the stricter probe would change
+`-c` without a user-visible gain, so the two stay separate; the qlop path is
+covered by `crates/sestante/tests/qlop.rs`.
+
 ## fn show_pretend (#876, `-p`)
 
 One history average per pending package, summed to `Estimated update time`.

@@ -1,0 +1,106 @@
+# T15 capture — qlist -k / -t (portage-utils 0.97.1, host, 2026-12-03)
+
+Source read: `/var/cache/distfiles/portage-utils-0.97.1.tar.xz`,
+`qlist.c:23-48` (`QLIST_FLAGS`, long options, help), `:332-560`
+(`qlist_opt_state`, `qlist_cb`, `qlist_main`).
+
+Rules from the source (win over the backlog entry):
+
+- `-k` (`do_binpkgs`) and `-t` (`do_tree`) only switch the **source**. They do
+  not set `just_pkgname`; that is set by `-I`, `-S`, `-R` and `-U`.
+  So `qlist -k` / `qlist -t` alone list *files* (CONTENTS), and
+  `qlist -k -I` / `qlist -t -I` list package names.
+- `if (state.do_tree) { ... } else { if (do_binpkgs) ... else vdb ... }`
+  (`qlist.c:520-538`): `-t` wins over `-k`, silently, no error.
+- `-k` reads `tree_open_binpkg("/", pkgdir)` (`qlist.c:532-533`), i.e. the
+  same `$PKGDIR` index (nested `<cat>/<pn>/<pf>-<build>` layout).
+- No arguments: `state.all` only when `just_pkgname`; otherwise usage, exit 1
+  (`qlist.c:497-503`).
+- Return value is whether anything matched (`qlist.c:551`: `ret ? EXIT_SUCCESS
+  : EXIT_FAILURE`).
+- `-m` (`apply_masks`) is passed to `qlist_match` (`qlist.c:253-271`): it
+  filters profile-masked matches, so it needs the tree/profile. With `-I`
+  (installed) the host filters nothing.
+- Default format (`qlist.c:504-518`): `CATEGORY/PN`, `-v` gives `PF`; with
+  `-k` and `-v` the format inserts `%[BUILDID]` between PF and SLOT, which
+  renders as `~N`; `-S` appends `:SLOT`, `-SS` adds `SUBSLOT`; `-R` appends
+  `::REPO`; `-c` uses `%{CATEGORY} %{PN} ` (PF with `-v`) and one trailing
+  space per extra column.
+
+Host probes (`qlist` = 0.97.1):
+
+```
+$ PKGDIR=/tmp/qcap/pkgs qlist -k -I
+dev-util/f459-top
+rc=0
+
+$ PKGDIR=/tmp/qcap/pkgs qlist -k -I -v
+dev-util/f459-top-1~1
+
+$ PKGDIR=/tmp/qcap/pkgs qlist -k -I -S
+dev-util/f459-top:0
+
+$ PKGDIR=/tmp/qcap/pkgs qlist -k -I -c
+dev-util f459-top
+
+$ PKGDIR=/tmp/qcap/pkgs qlist -k          # no arguments
+usage: qlist [opts] <pkgname> : list files owned by pkgname
+...
+rc=1
+
+$ PKGDIR=/tmp/qcap/pkgs qlist -k f459-top          # files mode: no contents
+$ PKGDIR=/tmp/qcap/pkgs qlist -k -v f459-top
+dev-util/f459-top-1~1 CONTENTS:
+
+$ PKGDIR=/tmp/qcap/empty qlist -k -I      # empty/missing index
+rc=1                                      # no output
+
+$ PKGDIR=/tmp/qcap/pkgs qlist -k -I -R
+dev-util/f459-top                         # no REPO in the stanza -> no ::repo
+
+$ PKGDIR=/tmp/qcap/pkgs qlist -k -I -F '%{BUILDID}|%{PF}|%{SLOT}|%{REPO}'
+1|f459-top-1|0|<unset>
+$ PKGDIR=/tmp/qcap/pkgs qlist -k -I -F '%[BUILDID]'
+~1
+
+$ qlist -k -t -I sed                      # tree wins over binpkgs, no error
+app-crypt/asedriveiiie-serial
+app-crypt/asedriveiiie-usb
+app-text/flpsed
+rc=0
+
+$ qlist -t -I sed                         # host tree, substring match
+app-crypt/asedriveiiie-serial
+app-crypt/asedriveiiie-usb
+app-text/flpsed
+dev-haskell/enclosed-exceptions
+dev-haskell/size-based
+rc=0
+
+$ qlist -t -I -v sed
+app-crypt/asedriveiiie-serial-3.5
+...
+
+$ qlist -t -I -S -S sed
+app-crypt/asedriveiiie-serial:0
+...
+
+$ qlist -t -I -c sed
+app-crypt asedriveiiie-serial
+...
+
+$ qlist -t -I -R sed
+app-crypt/asedriveiiie-serial::gentoo
+...
+
+$ qlist -t -I -m sed                      # no masked ones here
+app-crypt/asedriveiiie-serial
+...
+```
+
+Sestante scope for T15: `-k -I` and `-t -I` (name rows) with `-v`, `-S`,
+`-R`, `-c`, `-F` and `-e`/positional filtering; `-t` wins over `-k`. Files
+mode (`-k`/`-t` without `-I`/`-S`/`-R`/`-U`) stays refused with its own
+message (residue, no number here). `-t -m` also stays refused with its own
+message: profile mask filtering for a tree listing is not wired to qlist
+(residue, no number here).

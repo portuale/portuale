@@ -68,6 +68,7 @@ pub(crate) use conflicts::*;
 pub(crate) use deselect::*;
 pub(crate) use display::*;
 pub(crate) use early_actions::*;
+pub use env_config::package_options_from_env;
 pub(crate) use env_config::*;
 pub(crate) use expand_targets::*;
 pub(crate) use final_gates::*;

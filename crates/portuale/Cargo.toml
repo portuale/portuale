@@ -4,6 +4,14 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[lib]
+name = "portuale"
+path = "src/lib.rs"
+
+[[bin]]
+name = "portuale"
+path = "src/main.rs"
+
 [dependencies]
 portage-util = { path = "../portage-util" }
 # Binary packages (xpak/gpkg): read, verify, extract.
@@ -71,8 +79,8 @@ portage-versions = { path = "../portage-versions" }
 #     Draft, so the fork carries the small builtin-local fix instead.
 # See docs/brush-pin.md for the tracking record and the periodic re-pin
 # checklist (bump the rev to a newer `main`, re-run the suite).
-brush-core = { git = "https://github.com/vivo75/brush", rev = "59e9b3800b2611495dbfa365f510fb321ef1154a" }
-brush-builtins = { git = "https://github.com/vivo75/brush", rev = "59e9b3800b2611495dbfa365f510fb321ef1154a" }
+brush-core = { git = "https://github.com/vivo75/brush", rev = "cf33d6cc49339225dff596de678cea963049beac" }
+brush-builtins = { git = "https://github.com/vivo75/brush", rev = "cf33d6cc49339225dff596de678cea963049beac" }
 # "rt-multi-thread", not just "rt": a single-threaded runtime deadlocks
 # partway through a real multi-phase run (confirmed empirically -- see
 # ebuild_phases::run_commands's own doc comment) -- brush-core's own
@@ -163,7 +171,7 @@ clap = "4"
 # WITHOUT fuser's `libfuse` feature: fuser then speaks the kernel protocol
 # itself and mounts through the `fusermount3` helper, so no C library is
 # linked and the musl-static story is untouched.
-fuser = { version = "0.18", default-features = false, optional = true }
+fuser = { version = "0.19", default-features = false, optional = true }
 
 [features]
 # feat#157 (#305): optional VDB backend features. Q6 default: vdb-sqlite

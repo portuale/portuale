@@ -43,6 +43,7 @@ struct Node1 {
     deps: Vec<Dep>,
     repo: String,
     keywords: String,
+    location: String,
 }
 
 /// One printed row: the package and the atoms of it that name the target.
@@ -102,6 +103,7 @@ fn load(db: &ReadDb, eq: &Eq, all_packages: bool) -> Result<Vec<Node1>, String> 
     let mut seen: HashSet<String> = HashSet::new();
     let mut all = Vec::new();
     if all_packages {
+        let main = super::vis::main_repo(&eq.common.root);
         for e in crate::tree::Tree::open(&eq.common.root)?.ebuilds() {
             let meta = e.metadata();
             let cpv = e.cpv();
@@ -118,6 +120,7 @@ fn load(db: &ReadDb, eq: &Eq, all_packages: bool) -> Result<Vec<Node1>, String> 
                 deps: dep_fields(|f| Ok(meta.get(f).cloned().unwrap_or_default()))?,
                 repo: e.repo.clone(),
                 keywords: meta.get("KEYWORDS").cloned().unwrap_or_default(),
+                location: super::list_tree::Location::tree(e.repo == main).text(),
             });
         }
     }
@@ -133,6 +136,7 @@ fn load(db: &ReadDb, eq: &Eq, all_packages: bool) -> Result<Vec<Node1>, String> 
             deps,
             repo,
             keywords,
+            location: super::list_tree::Location::installed_only().text(),
         });
     }
     all.sort_by(|a, b| {
@@ -337,7 +341,7 @@ fn render(t: &str, node: &Node1) -> String {
             "slot" => pkg.slot_only().to_string(),
             "repo" => node.repo.clone(),
             "keywords" => node.keywords.clone(),
-            "location" => "I--".to_string(),
+            "location" => node.location.clone(),
             "mask" | "mask2" => "  ".to_string(),
             _ => return None,
         })
