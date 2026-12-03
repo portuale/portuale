@@ -1,11 +1,13 @@
 //! `gemato`: verify a full-tree Manifest, hash files, check OpenPGP
-//! signatures, create and update Manifest trees. `gpg-wrap` is refused.
+//! signatures, create and update Manifest trees, and run a command under a
+//! keyring.
 
 pub(super) mod create;
 mod manifest;
 mod refresh;
 pub(in crate::applets) mod sig;
 mod verify;
+mod wrap;
 mod write;
 
 use std::io::{Read, Write};
@@ -23,7 +25,7 @@ hash -H HASHES [FILE...]\n          \
 openpgp-verify [--no-require-all-good] [-K KEYS] [FILE...]\n          \
 openpgp-verify-detached [--no-require-all-good] [-K KEYS] SIG DATA\n\
 create|update [-p PROFILE] [-H HASHES] [-j N] [-s [-k KEY]] [-S] [-c N] [-C FORMAT] [-f] [-t] [-i] [-x] [PATH...]\n\
-gpg-wrap is not implemented";
+gpg-wrap [-K KEYS] [-R] [-W] [--keyserver S] [--proxy P] [--timeout N] -- COMMAND...";
 
 fn fail(err: &mut dyn Write, msg: &str) -> u8 {
     let _ = writeln!(err, "gemato: {msg}");
@@ -44,7 +46,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
         "create" => write::run(common, false, rest, out, err),
         "update" => write::run(common, true, rest, out, err),
-        "gpg-wrap" => fail(err, "gpg-wrap is not implemented"),
+        "gpg-wrap" => wrap::run(common, rest, out, err),
         "verify" => verify::run(common, rest, out, err),
         "hash" => hash(common, rest, out, err),
         "openpgp-verify" => openpgp(common, rest, false, out, err),

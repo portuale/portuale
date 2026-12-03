@@ -1,8 +1,8 @@
 # crates/sestante/src/applets/gemato/mod.rs
-`gemato` read side (#859), after `docs/gemato.md` (GLEP 74). Files: `mod.rs` (commands, `hash`, `openpgp-verify*`), `verify.rs` (tree check), `manifest.rs` (parser), `sig.rs` (system `gpg`).
+`gemato` after `docs/gemato.md` (GLEP 74). Files: `mod.rs` (commands, `hash`, `openpgp-verify*`, `gpg-wrap` dispatch), `verify.rs` (tree check), `manifest.rs` (parser), `sig.rs` (system `gpg`, the isolated keyring, signing and refresh), `refresh.rs` (the network options and the WKD URL), `wrap.rs` (`gpg-wrap`), `create.rs`/`write.rs` (the writers).
 
 ## fn run
-- Exit 0 ok, 1 a check failed (also "top-level Manifest not found"), 2 usage, I/O, no `gpg` for a signed Manifest, or a writing command. `gpg-wrap` exits 2 "is not implemented"; `create` and `update` are in `create.rs` and `write.rs`.
+- Exit 0 ok, 1 a check failed (also "top-level Manifest not found"), 2 usage, I/O, no `gpg` for a signed Manifest, or a failed write. `gpg-wrap` exits with the child status, 1 when its refresh failed, 127 when the child cannot start, 2 for usage or keyring setup. `create` and `update` are in `create.rs` and `write.rs`.
 - Deliberate differences: `-k` is "keep going" and `-K FILE` the key file, as in `docs/gemato.md` (the task text said `-k KEYRING`); without `-k` all checks still run but only the first failure is printed; `-j` (on the read commands), `--debug` are accepted and ignored. `-R`, `-W`, `--keyserver`, `--proxy`, `--timeout` now drive the key refresh (see `fn Env::refresh`). `create`/`update` accept `--proxy` and `--timeout` and ignore them, as gemato does, and refuse `-R`, `-W` and `--keyserver` because gemato's `BaseOpenPGPMixin` does not offer them there (D11). A signed top Manifest with no `gpg` is exit 2, never a silent pass (`-P` skips the check).
 
 ## fn hash
@@ -46,6 +46,11 @@
 ## fn network / wkd_url (refresh.rs)
 - `Network` carries `refresh`, `wkd`, `keyserver`, `proxy` and `timeout`; `network(p, keyfile_given)` fills it from the parsed options, with `refresh` false without `-K` or with `-R`.
 - `wkd_url(email)` is `None` without an `@`; otherwise `https://<domain>/.well-known/openpgpkey/hu/<hash>?l=<local>` where the hash is base32(SHA-1(local lowercased)) translated to z-base-32, the domain is lowercased and the original local part is percent-quoted (gemato `openpgp.py:114-126`). `parse_keys` reads the primary fingerprints and user-id emails of a `--with-colons` listing; `import_oks` reads the `[GNUPG:] IMPORT_OK` lines.
+- `wkd_url(email)` is `None` without an `@`; otherwise `https://<domain>/.well-known/openpgpkey/hu/<hash>?l=<local>` where the hash is base32(SHA-1(local lowercased)) translated to z-base-32, the domain is lowercased and the original local part is percent-quoted (gemato `openpgp.py:114-126`). `parse_keys` reads the primary fingerprints and user-id emails of a `--with-colons` listing; `import_oks` reads the `[GNUPG:] IMPORT_OK` lines.
+
+## fn run (wrap.rs)
+- `gpg-wrap` accepts `-K` (mandatory), the network options and `argv` after `--` (gemato `cli.py:672-704`); without `--` a child option such as `--list-keys` is a usage error, as argparse gives it. It builds the `-K` keyring, refreshes it unless `-R` (a refresh failure is exit 1 and the child does not run), then runs the command with `GNUPGHOME` set to that keyring and inherited stdio.
+- Exit status: the child's `code()`, `128 + signal` when it died of a signal (D9; gemato returns the negative `Popen.wait()` value, `cli.py:695-704`), 127 when it cannot be started. The keyring is removed by `Env`'s `Drop`, so nothing is left behind.
 
 ## fn decompress (verify.rs)
 - `.gz` Manifests are decoded in process by `crate::gzip::decode` (flate2); `.bz2`, `.xz` and `.lzma` still go through the system tool.
