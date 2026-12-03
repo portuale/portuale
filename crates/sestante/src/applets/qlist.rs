@@ -2,15 +2,18 @@
 
 use std::io::Write;
 
+use portage_vdb::EntryKey;
 use portage_vdb::contents;
 
 use super::args::{self, Parsed};
 use super::atom_split::{Split, split_pnv};
 use super::format::expand;
 use super::pkgmatch::{Pkg, matches};
+use crate::binpkgs;
 use crate::common::{Common, Output};
 use crate::ctx::ReadDb;
 use crate::json;
+use crate::tree::Tree;
 
 const USAGE: &str = "usage: qlist [-I] [-S[S]] [-R] [-e] [-d] [-o] [-s] [-v] [-q] [--showdebug] <pkgname>...  : list files owned by pkgname";
 const KNOWN: &[&str] = &[
@@ -37,6 +40,10 @@ const KNOWN: &[&str] = &[
     "obj",
     "s",
     "sym",
+    "k",
+    "binpkgs",
+    "t",
+    "tree",
     "v",
     "verbose",
     "q",
@@ -47,7 +54,7 @@ const KNOWN: &[&str] = &[
     "h",
     "help",
 ];
-const LATER: &[&str] = &["k", "t"];
+const LATER: &[&str] = &[];
 
 /// Runs `qlist`; 0 when something was listed, 1 when nothing matched.
 pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
@@ -73,9 +80,40 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     }
     // -R and -U imply -I, as the original's man page says.
     let installed = p.has(&["I", "installed", "R", "repo", "U", "umap"]);
-    if p.pos.is_empty() && !installed {
+    let tree = p.has(&["t", "tree"]);
+    let binpkg = p.has(&["k", "binpkgs"]);
+    // -k and -t only switch the source; a name option still chooses the row
+    // (`qlist.c:458-462`). Their file listing is not wired.
+    if (tree || binpkg) && !installed {
+        return fail(
+            err,
+            "listing the files of binary packages or the tree is not implemented yet; add -I for package names",
+        );
+    }
+    if tree && p.has(&["m", "masks"]) {
+        return fail(
+            err,
+            "-m with -t needs the profile masks and is not implemented yet",
+        );
+    }
+    if p.pos.is_empty() && !installed && !tree && !binpkg {
         let _ = writeln!(err, "{USAGE}");
         return 1;
+    }
+    if tree || binpkg {
+        let rows = if tree {
+            tree_rows(common, &p, common.output)
+        } else {
+            binpkg_rows(common, &p, common.output)
+        };
+        let rows = match rows {
+            Ok(r) => r,
+            Err(e) => return fail(err, &e),
+        };
+        for row in &rows {
+            let _ = writeln!(out, "{row}");
+        }
+        return if rows.is_empty() { 1 } else { 0 };
     }
     let db = match ReadDb::open(common) {
         Ok(d) => d,
@@ -137,54 +175,66 @@ fn write_installed(
         String::new()
     };
     let line = if output == Output::Json {
-        json::object(&[
-            ("cpv", json::string(&cpv)),
-            ("slot", json::string(&k.slot)),
-            (
-                "repo",
-                json::opt((!repo.is_empty()).then_some(repo.as_str())),
-            ),
-        ])
-    } else if let Some(fmt) = p.value(&["F", "format"]) {
-        // -F replaces the display options; only -U still appends.
-        let mut line = format_name(fmt, k, &repo);
-        if !use_flags.is_empty() {
-            line.push(' ');
-            line.push_str(&use_flags);
-        }
-        line
-    } else if p.has(&["c", "columns"]) {
-        columns(k, p, &repo, &use_flags)
+        json_row(&cpv, &k.slot, &repo)
     } else {
-        let mut name = k.name(verbose);
-        match p.count(&["S", "slots"]) {
-            0 => {}
-            1 => {
-                name.push(':');
-                name.push_str(k.slot_only());
-            }
-            _ => {
-                name.push(':');
-                name.push_str(&k.slot);
-            }
-        }
-        if p.has(&["R", "repo"]) && !repo.is_empty() {
-            name.push_str("::");
-            name.push_str(&repo);
-        }
-        if !use_flags.is_empty() {
-            name.push(' ');
-            name.push_str(&use_flags);
-        }
-        name
+        name_line(k, p, &repo, "", &use_flags)
     };
     writeln!(out, "{line}").map_err(|e| e.to_string())
 }
 
+/// One name row: the `-F` template, the `-c` columns, or the default
+/// `[category/]name[:slot][::repo]` line. `-U` flags ride after it.
+fn name_line(k: &Pkg, p: &Parsed, repo: &str, build_id: &str, use_flags: &str) -> String {
+    if let Some(fmt) = p.value(&["F", "format"]) {
+        let mut line = format_name(fmt, k, repo, build_id);
+        if !use_flags.is_empty() {
+            line.push(' ');
+            line.push_str(use_flags);
+        }
+        return line;
+    }
+    if p.has(&["c", "columns"]) {
+        return columns(k, p, repo, use_flags, build_id);
+    }
+    let mut name = k.name(p.has(&["v", "verbose"]));
+    if p.has(&["v", "verbose"]) && !build_id.is_empty() {
+        name.push('~');
+        name.push_str(build_id);
+    }
+    match p.count(&["S", "slots"]) {
+        0 => {}
+        1 => {
+            name.push(':');
+            name.push_str(k.slot_only());
+        }
+        _ => {
+            name.push(':');
+            name.push_str(&k.slot);
+        }
+    }
+    if p.has(&["R", "repo"]) && !repo.is_empty() {
+        name.push_str("::");
+        name.push_str(repo);
+    }
+    if !use_flags.is_empty() {
+        name.push(' ');
+        name.push_str(use_flags);
+    }
+    name
+}
+
+fn json_row(cpv: &str, slot: &str, repo: &str) -> String {
+    json::object(&[
+        ("cpv", json::string(cpv)),
+        ("slot", json::string(slot)),
+        ("repo", json::opt((!repo.is_empty()).then_some(repo))),
+    ])
+}
+
 /// The `-c` line: category and name separated by a space, then one column
-/// per extra option; the base keeps its trailing space and `-U` appends
-/// with a leading one.
-fn columns(k: &Pkg, p: &Parsed, repo: &str, use_flags: &str) -> String {
+/// per extra option (the build id of a binary package before the slot ones);
+/// the base keeps its trailing space and `-U` appends with a leading one.
+fn columns(k: &Pkg, p: &Parsed, repo: &str, use_flags: &str, build_id: &str) -> String {
     let mut line = format!(
         "{} {} ",
         k.key.category,
@@ -194,6 +244,10 @@ fn columns(k: &Pkg, p: &Parsed, repo: &str, use_flags: &str) -> String {
             k.pn.as_str()
         }
     );
+    if p.has(&["v", "verbose"]) && !build_id.is_empty() {
+        line.push_str(build_id);
+        line.push(' ');
+    }
     match p.count(&["S", "slots"]) {
         0 => {}
         1 => {
@@ -253,7 +307,68 @@ fn use_flags(db: &ReadDb, k: &Pkg, verbose: bool) -> Result<String, String> {
 
 /// The `-F` format over one installed package, as the atom
 /// `category/pf:slot::repo` the other applets expand.
-fn format_name(fmt: &str, k: &Pkg, repo: &str) -> String {
+/// The package-name rows of `-k`: the `$PKGDIR` packages the query names,
+/// filtered like the installed set.
+// Portage: portage-utils qlist.c, qlist_main (do_binpkgs)
+fn binpkg_rows(common: &Common, p: &Parsed, output: Output) -> Result<Vec<String>, String> {
+    let dir = binpkgs::pkgdir(common, None);
+    let exact = p.has(&["e", "exact"]);
+    let mut rows = Vec::new();
+    for b in binpkgs::read(&dir)? {
+        let Some((pn, pv, rev)) = split_pnv(&b.pf) else {
+            continue;
+        };
+        let pv = rev.map_or_else(|| pv.to_string(), |r| format!("{pv}-{r}"));
+        let pkg = Pkg {
+            key: EntryKey::new(&b.category, &b.pf),
+            pn: pn.to_string(),
+            pv,
+            slot: b.slot.clone(),
+        };
+        if !p.pos.is_empty() && !p.pos.iter().any(|a| matches(a, &pkg, exact)) {
+            continue;
+        }
+        rows.push(if output == Output::Json {
+            json_row(&pkg.cpv(), &pkg.slot, &b.repo)
+        } else {
+            name_line(&pkg, p, &b.repo, &b.build_id, "")
+        });
+    }
+    Ok(rows)
+}
+
+/// The package-name rows of `-t`: every ebuild of the configured tree that
+/// the query names.
+// Portage: portage-utils qlist.c, qlist_main (do_tree)
+fn tree_rows(common: &Common, p: &Parsed, output: Output) -> Result<Vec<String>, String> {
+    let tree = Tree::open(&common.root)?;
+    let exact = p.has(&["e", "exact"]);
+    let mut rows = Vec::new();
+    for e in tree.ebuilds() {
+        let slot = e
+            .metadata()
+            .get("SLOT")
+            .cloned()
+            .unwrap_or_else(|| "0".to_string());
+        let pkg = Pkg {
+            key: EntryKey::new(&e.category, e.pf()),
+            pn: e.pn.clone(),
+            pv: e.pv.clone(),
+            slot,
+        };
+        if !p.pos.is_empty() && !p.pos.iter().any(|a| matches(a, &pkg, exact)) {
+            continue;
+        }
+        rows.push(if output == Output::Json {
+            json_row(&pkg.cpv(), &pkg.slot, &e.repo)
+        } else {
+            name_line(&pkg, p, &e.repo, "", "")
+        });
+    }
+    Ok(rows)
+}
+
+fn format_name(fmt: &str, k: &Pkg, repo: &str, build_id: &str) -> String {
     // Pkg::load only succeeds when the pf splits, so this always matches.
     let (pv, pr) = match split_pnv(&k.key.pf) {
         Some((_, v, r)) => (Some(v.to_string()), r),
@@ -275,6 +390,7 @@ fn format_name(fmt: &str, k: &Pkg, repo: &str) -> String {
         slot,
         subslot,
         repo: (!repo.is_empty()).then(|| repo.to_string()),
+        build_id: build_id.parse().unwrap_or(0),
         ..Split::default()
     };
     expand(fmt, &atom)

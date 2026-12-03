@@ -173,8 +173,8 @@ fn debug_trees_are_hidden_unless_asked_for() {
 
 /// Exit 0 when something matched and 1 when nothing did, the original's rule
 /// (portage-utils 0.97.1 `qlist.c:547-548`); usage errors are 2 by the
-/// sestante decision in plan §2, and `-k`/`-t` are the stubs plan §4 leaves
-/// for later.
+/// sestante decision in plan §2. `-k`/`-t` switch the source; their files
+/// mode is still refused with its own message.
 #[test]
 fn exit_codes_follow_the_originals_and_usage_errors_are_two() {
     let root = vdb("qlist-rc");
@@ -183,7 +183,7 @@ fn exit_codes_follow_the_originals_and_usage_errors_are_two() {
     assert_eq!(on(&root, &["qlist", "-Z", "sed"]).0, 2);
     assert_eq!(
         on(&root, &["qlist", "-k", "sed"]).2,
-        "qlist: -k is not implemented yet\n"
+        "qlist: listing the files of binary packages or the tree is not implemented yet; add -I for package names\n"
     );
     assert_eq!(sestante(&["nosuchapplet"]).0, 2);
 }
