@@ -82,6 +82,22 @@ the real dispatch loop without merging into the host. Production never sets it.
 - `pretend_one_entry` (capture path) is what `SourcePretendEntry::run_pretend` stages; the mixed plan's source arm delegates to the same impl instead of duplicating it.
 - Each entry's capture log is composed by its own `run_pretend` after `clean` (status line first, then the staged `clean`+`pretend` output), so the line heads every block in the replayed output (task-8 ruling: the line is pass output this task owns; 3 lines, no pins broken).
 
+## fn entry_features, pretend tree check
+- One derivation for the entry's resolved `FEATURES`: the last `FEATURES`
+  pair in `build_env`, else the run-wide `options.features`. `build_env` is
+  the resolved phase env, so its pair already folds the run-wide value and
+  any per-package `package.env` list. The source-build funnel and
+  `pretend_one_entry`'s digest gate share it, so the two can never read
+  different lists; `--buildpkgonly`'s pretend options carry an empty
+  `features` field, which is why reading `options.features` there is wrong.
+- `pretend_one_entry` runs `check_tree_digests` before `run_clean` unless
+  that list carries `digest`: with `digest` the build funnel refreshes the
+  Manifest and checks it later, and the pretend pass must not write the
+  tree. A tree failure returns `{cp}-{version}: ` plus the joined lines,
+  the funnel's format. Every source pretend caller (scheduler pass,
+  serial loop, `--buildpkgonly`, mixed plan) goes through this one call.
+  The ebuild exposure and the eclass limit are in the `manifest_check` note.
+
 ## fn run_build_scheduler
 
 - reconstructed from the reverse `required_by` edges. Only a cp with

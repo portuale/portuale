@@ -1,5 +1,6 @@
 use super::*;
 
+use portage_fetch::manifest_write::{EntryType, ManifestEntries, hash_file};
 use std::collections::{BTreeSet, HashSet};
 
 /// Fix round 1: one failed `-jN` build fires each
@@ -1555,6 +1556,253 @@ fn pretend_pass_replays_a_real_failing_pretend_output() {
         let _removed = std::fs::remove_dir_all(&root);
         let _removed = std::fs::remove_dir_all(&portage_tmpdir);
     }
+}
+
+/// A scratch thick repository for the pretend tree check: one package
+/// whose `pkg_pretend` drops a marker in `${T}`, plus a Manifest the test
+/// can leave stale. S0's capture shape, local to the test.
+struct PretendTree {
+    _dir: tempfile::TempDir,
+    repo: PathBuf,
+    portage_tmpdir: PathBuf,
+    distdir: PathBuf,
+    root: PathBuf,
+    ebuild: PathBuf,
+    manifest: PathBuf,
+    cache: PathBuf,
+}
+
+/// The fixture `make.conf` feature list without `digest`: sandboxes off,
+/// so the marker write needs no privileged sandbox exception.
+const PRETEND_FEATURES: &str = "-news -binpkg-multi-instance -network-sandbox \
+                                -ipc-sandbox -pid-sandbox -usersandbox -userpriv";
+
+const PRETEND_EBUILD: &str = "EAPI=8\n\
+DESCRIPTION=\"scratch: pkg_pretend marker for the tree check\"\n\
+SLOT=\"0\"\n\
+KEYWORDS=\"amd64\"\n\
+S=\"${WORKDIR}\"\n\
+\n\
+pkg_pretend() {\n\
+\tprintf 'PRETEND-RAN\\n' > \"${T}/pretend-marker\" || die \"cannot write the marker\"\n\
+\teinfo \"PRETEND-RAN\"\n\
+}\n\
+\n\
+src_install() {\n\
+\tinsinto /usr/share/${PN}\n\
+\t: > \"${T}/f\"\n\
+\tdoins \"${T}/f\"\n\
+}\n";
+
+impl PretendTree {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        fs::create_dir_all(repo.join("profiles")).unwrap();
+        fs::create_dir_all(repo.join("metadata/md5-cache/dev-libs")).unwrap();
+        fs::write(
+            repo.join("metadata/layout.conf"),
+            "profile-formats = portage-2\n",
+        )
+        .unwrap();
+        fs::write(repo.join("profiles/repo_name"), "pretendsrcratch\n").unwrap();
+        fs::write(repo.join("profiles/categories"), "dev-libs\n").unwrap();
+        let pkg = repo.join("dev-libs/pretendprobe");
+        fs::create_dir_all(pkg.join("files")).unwrap();
+        let ebuild = pkg.join("pretendprobe-1.0.ebuild");
+        fs::write(&ebuild, PRETEND_EBUILD).unwrap();
+        let mut entries = ManifestEntries::default();
+        let wanted = ["BLAKE2B".to_string(), "SHA512".to_string()];
+        entries.map.insert(
+            (EntryType::Ebuild, "pretendprobe-1.0.ebuild".to_string()),
+            hash_file(&ebuild, &wanted).unwrap(),
+        );
+        let manifest = pkg.join("Manifest");
+        fs::write(&manifest, entries.render()).unwrap();
+        let cache = repo.join("metadata/md5-cache/dev-libs/pretendprobe-1.0");
+        Self::write_cache(&ebuild, &cache);
+        let portage_tmpdir = dir.path().join("tmpdir");
+        let distdir = dir.path().join("distdir");
+        let root = dir.path().join("root");
+        fs::create_dir_all(&portage_tmpdir).unwrap();
+        fs::create_dir_all(&distdir).unwrap();
+        fs::create_dir_all(&root).unwrap();
+        Self {
+            _dir: dir,
+            repo,
+            portage_tmpdir,
+            distdir,
+            root,
+            ebuild,
+            manifest,
+            cache,
+        }
+    }
+
+    /// The md5-cache entry is valid for the bytes on disk, so the pretend
+    /// gate reads it instead of regenerating metadata by running the
+    /// ebuild.
+    fn write_cache(ebuild: &Path, cache: &Path) {
+        let md5 = hash_file(ebuild, &["MD5".to_string()]).unwrap();
+        let value = md5.hashes.get("MD5").expect("MD5 is a Manifest hash");
+        fs::write(
+            cache,
+            format!(
+                "DEFINED_PHASES=install pretend\n\
+                 DESCRIPTION=scratch pretend tree check\n\
+                 EAPI=8\n\
+                 KEYWORDS=amd64\n\
+                 SLOT=0\n\
+                 _md5_={value}\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    /// Appends a comment after the Manifest was written: size and hash
+    /// both go stale.
+    fn tamper(&self) {
+        let mut text = fs::read_to_string(&self.ebuild).unwrap();
+        text.push_str("# tampered after the Manifest was written\n");
+        fs::write(&self.ebuild, text).unwrap();
+        Self::write_cache(&self.ebuild, &self.cache);
+    }
+
+    /// The marker `pkg_pretend` leaves in `${T}`, if it ran.
+    fn marker(&self) -> Option<PathBuf> {
+        fn find(dir: &Path) -> Option<PathBuf> {
+            for entry in std::fs::read_dir(dir).ok()?.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if let Some(found) = find(&path) {
+                        return Some(found);
+                    }
+                } else if entry.file_name() == "pretend-marker" {
+                    return Some(path);
+                }
+            }
+            None
+        }
+        find(&self.portage_tmpdir)
+    }
+
+    /// Runs the up-front pretend pass for this package, with the entry
+    /// `build_env` and run-wide `features` shaped like the caller's.
+    fn run_pretend(&self, build_env: &[(&str, &str)], features: &str) -> Result<(), String> {
+        let mut repos = find_repos(&fixtures_root()).unwrap();
+        repos.push(portage_repo::RepoConfig {
+            name: "pretendsrcratch".to_string(),
+            location: self.repo.clone(),
+            priority: 100,
+            is_main: false,
+            masters: Vec::new(),
+            eclass_overrides: Vec::new(),
+            profile_formats: vec!["portage-2".to_string()],
+            cache_formats: vec!["md5-dict".to_string()],
+            aliases: Vec::new(),
+            sync_type: None,
+            sync_uri: None,
+            volatile: true,
+            module_specific_options: Vec::new(),
+        });
+        let options = ebuild_merge::MergeOptions {
+            distdir: self.distdir.clone(),
+            config_root: fixtures_root(),
+            build_env: build_env
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+            features: features.to_string(),
+            ..ebuild_merge::MergeOptions::default()
+        };
+        let entry = source_entry(
+            "pretendprobe",
+            PretendOutcome::New {
+                version: "1.0".into(),
+            },
+        );
+        let wrapped = [SourcePretendEntry {
+            entry: &entry,
+            repos: &repos,
+            root: &self.root,
+            portage_tmpdir: &self.portage_tmpdir,
+            options: &options,
+        }];
+        let mut replay = Vec::new();
+        let failures = run_pretend_pass(RunPretendPassArgs {
+            entries: &wrapped,
+            jobs: 1,
+            replay: &mut replay,
+        });
+        match failures.into_iter().next() {
+            None => Ok(()),
+            Some((_, error)) => Err(error),
+        }
+    }
+}
+
+/// GLEP 74 refuses the package before `pkg_pretend` executes the
+/// unverified ebuild, through the scheduler's pass and through the
+/// `--buildpkgonly` pass (whose run-wide `FEATURES` travels in
+/// `build_env`, leaving `options.features` empty).
+#[test]
+fn pretend_refuses_a_failing_tree_before_running_pkg_pretend() {
+    let merge_tree = PretendTree::new();
+    merge_tree.tamper();
+    let merge_error = merge_tree
+        .run_pretend(&[], PRETEND_FEATURES)
+        .expect_err("the scheduler pass must refuse a failing tree");
+    assert!(
+        merge_tree.marker().is_none(),
+        "pkg_pretend ran before the tree check: {merge_error}"
+    );
+    assert!(
+        merge_error.contains("pretendprobe-1.0.ebuild"),
+        "{merge_error}"
+    );
+
+    let buildonly_tree = PretendTree::new();
+    buildonly_tree.tamper();
+    let buildonly_error = buildonly_tree
+        .run_pretend(&[("FEATURES", PRETEND_FEATURES)], "")
+        .expect_err("--buildpkgonly must refuse a failing tree");
+    assert!(
+        buildonly_tree.marker().is_none(),
+        "pkg_pretend ran before the tree check: {buildonly_error}"
+    );
+    assert!(
+        buildonly_error.contains("pretendprobe-1.0.ebuild"),
+        "{buildonly_error}"
+    );
+}
+
+/// With `digest` in the entry's resolved `FEATURES` the pretend pass
+/// leaves the tree alone: the build funnel refreshes it and checks again
+/// later. The list arrives through `build_env`, not `options.features`,
+/// so reading the wrong source fails here.
+#[test]
+fn pretend_leaves_a_digest_feature_package_to_the_build() {
+    let tree = PretendTree::new();
+    tree.tamper();
+    let before = fs::read(&tree.manifest).unwrap();
+    let features = format!("{PRETEND_FEATURES} digest");
+    let result = tree.run_pretend(&[("FEATURES", features.as_str())], "");
+    assert!(result.is_ok(), "{result:?}");
+    assert!(tree.marker().is_some(), "the pretend must run under digest");
+    assert_eq!(
+        fs::read(&tree.manifest).unwrap(),
+        before,
+        "the pretend must not rewrite the Manifest"
+    );
+}
+
+/// The green path: a matching thick tree still pretends.
+#[test]
+fn a_passing_tree_still_pretends() {
+    let tree = PretendTree::new();
+    let result = tree.run_pretend(&[], PRETEND_FEATURES);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(tree.marker().is_some(), "the passing tree must pretend");
 }
 
 /// Runs the S/X/U graph with the system-deps gate forced on and returns
