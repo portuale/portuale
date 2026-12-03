@@ -114,6 +114,17 @@ impl Profile {
     }
 }
 
+/// What to do with the top-level signature.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sign {
+    /// Keep it when the tree had one (`-s`/`-S` absent).
+    Keep,
+    /// Sign now; the inner value names the key.
+    With(Option<String>),
+    /// Drop it (`-S`).
+    Drop,
+}
+
 /// How to write.
 pub struct Config {
     pub profile: Profile,
@@ -130,11 +141,12 @@ pub struct Config {
     pub update: bool,
     pub one_fs: bool,
     /// Sign the top-level Manifest; the inner value is the key.
-    pub sign: Option<Option<String>>,
+    /// What to do with the top-level signature.
+    pub sign: Sign,
+    /// The key `-k` names, used when a kept signature is made again.
+    pub key: Option<String>,
     /// Build an isolated keyring from this file.
     pub keyfile: Option<PathBuf>,
-    /// Drop the top-level signature on request (`-S`).
-    pub drop_signature: bool,
 }
 
 /// What a run did.
@@ -215,6 +227,8 @@ struct Plan<'a> {
     sum: Summary,
     /// The keyring that signs the top Manifest, built once per run.
     env: Option<sig::Env>,
+    /// The signature the top Manifest gets: `None` leaves it unsigned.
+    want_sign: Option<Option<String>>,
 }
 
 fn join(dir: &str, name: &str) -> String {
@@ -261,6 +275,17 @@ fn listing(dir: &Path) -> Vec<(String, bool)> {
     v
 }
 
+/// Whether the top Manifest gets a signature, and with which key. gemato
+/// 20.15 dumps with `sign_openpgp=None` by default, which signs only a
+/// Manifest that came signed (`manifest.py:457-476`).
+fn want_signature(cfg: &Config, old_top_signed: bool) -> Option<Option<String>> {
+    match &cfg.sign {
+        Sign::Keep => old_top_signed.then(|| cfg.key.clone()),
+        Sign::With(key) => Some(key.clone()),
+        Sign::Drop => None,
+    }
+}
+
 /// Writes a Manifest tree under `top_dir`.
 ///
 /// # Errors
@@ -282,6 +307,7 @@ pub fn run(top_dir: &Path, cfg: &Config) -> Result<Summary, String> {
         writes: Vec::new(),
         sum: Summary::default(),
         env: None,
+        want_sign: None,
     };
     let old_top = plan.read_old(&plan.top.clone())?;
     if cfg.update && old_top.is_none() {
@@ -293,16 +319,14 @@ pub fn run(top_dir: &Path, cfg: &Config) -> Result<Summary, String> {
     if cfg.incremental && plan.old_ts.is_none() {
         return Err("-i needs a TIMESTAMP in the top-level Manifest".into());
     }
-    if cfg.update
-        && old_top.as_ref().is_some_and(|o| o.parsed.signed)
-        && cfg.sign.is_none()
-        && !cfg.drop_signature
-    {
-        plan.sum.warnings.push(
-            "the top-level Manifest was signed and is written unsigned; use -s to sign it".into(),
-        );
+    let old_signed = old_top.as_ref().is_some_and(|o| o.parsed.signed);
+    plan.want_sign = want_signature(cfg, old_signed);
+    if cfg.update && matches!(cfg.sign, Sign::Drop) {
+        plan.sum
+            .warnings
+            .push("the top-level Manifest signature is dropped as -S asked".into());
     }
-    if cfg.sign.is_some() || cfg.keyfile.is_some() {
+    if plan.want_sign.is_some() || cfg.keyfile.is_some() {
         plan.env = Some(sig::Env::new(cfg.keyfile.as_deref())?);
     }
     let mut top_coll = plan.new_coll("", true)?;
@@ -616,7 +640,7 @@ impl Plan<'_> {
                 format!("Manifest{}", self.cfg.format.suffix()),
                 self.cfg.format.encode(text.as_bytes())?,
             )
-        } else if let (true, Some(key)) = (coll.top, &self.cfg.sign) {
+        } else if let (true, Some(key)) = (coll.top, &self.want_sign) {
             let env = self
                 .env
                 .as_ref()
@@ -652,5 +676,42 @@ impl Plan<'_> {
             size: bytes.len() as u64,
             hashes: self.digests(&bytes),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(sign: Sign) -> Config {
+        Config {
+            profile: Profile::Ebuild,
+            hashes: vec!["SHA512".into()],
+            compress_at: Some(128),
+            format: Compression::Gz,
+            timestamp: false,
+            force: false,
+            incremental: false,
+            update: true,
+            one_fs: false,
+            sign,
+            key: Some("KEY".into()),
+            keyfile: None,
+        }
+    }
+
+    #[test]
+    fn want_signature_follows_sign_and_the_old_state() {
+        assert_eq!(want_signature(&cfg(Sign::Keep), false), None);
+        assert_eq!(
+            want_signature(&cfg(Sign::Keep), true),
+            Some(Some("KEY".into()))
+        );
+        assert_eq!(want_signature(&cfg(Sign::With(None)), false), Some(None));
+        assert_eq!(
+            want_signature(&cfg(Sign::With(Some("OTHER".into()))), true),
+            Some(Some("OTHER".into()))
+        );
+        assert_eq!(want_signature(&cfg(Sign::Drop), true), None);
     }
 }

@@ -1265,7 +1265,6 @@ fn create_signs_the_top_manifest_with_the_named_key() {
     );
     let (rc, out, err) = verify(&t, &["-s", "-k", "-K", keys.to_str().unwrap()]);
     assert_eq!(rc, 0, "{out}{err}");
-    // An update without -s says that the signature is gone.
     // An update without -s keeps the signature the tree came with.
     let o = Command::new(env!("CARGO_BIN_EXE_sestante"))
         .env("GNUPGHOME", &home)
@@ -1273,11 +1272,12 @@ fn create_signs_the_top_manifest_with_the_named_key() {
         .arg(&t)
         .output()
         .unwrap();
-    assert!(String::from_utf8_lossy(&o.stderr).contains("was signed"));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!String::from_utf8_lossy(&o.stderr).contains("was signed"));
     assert!(
-        !fs::read_to_string(t.join("Manifest"))
+        fs::read_to_string(t.join("Manifest"))
             .unwrap()
-            .contains("PGP")
+            .starts_with("-----BEGIN PGP SIGNED MESSAGE-----")
     );
 }
 
@@ -1444,6 +1444,224 @@ fn update_dash_s_prints_no_warning() {
     );
     assert_eq!(rc, 0, "{out}{err}");
     assert!(!err.contains("was signed"), "{err}");
+    assert!(
+        !fs::read_to_string(t.join("Manifest"))
+            .unwrap()
+            .contains("PGP")
+    );
+}
+
+/// Every `Manifest*` file under `t`, with its bytes, sorted by path.
+fn manifest_snapshot(t: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        let mut entries: Vec<_> = fs::read_dir(dir).unwrap().flatten().collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for e in entries {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if e.file_name().to_string_lossy().starts_with("Manifest") {
+                out.push((p.clone(), fs::read(&p).unwrap()));
+            }
+        }
+    }
+    let mut v = Vec::new();
+    walk(t, &mut v);
+    v
+}
+
+/// gemato 20.15 `Manifest.dump(sign_openpgp=None)` keeps the signature a
+/// Manifest came with (`manifest.py:457-476`), so `update` without `-s` or
+/// `-S` refreshes the bytes and signs the top Manifest again.
+#[test]
+fn update_keeps_the_signature() {
+    if !have_gpg() {
+        return;
+    }
+    let home = support::scratch("gm-t5-keep-home");
+    let _agent = support::GpgAgent::of(&home);
+    if !throwaway_key(&home, "gm-t5-keep@example.org") {
+        return;
+    }
+    let public = home.join("public.asc");
+    fs::write(
+        &public,
+        gpg_in(&home, &["--armor", "--export", "gm-t5-keep@example.org"]).stdout,
+    )
+    .unwrap();
+    let t = repo_tree("gm-t5-keep");
+    let (rc, out, err) = gemato_as(
+        &[
+            "create",
+            "-p",
+            "ebuild",
+            "-s",
+            "-k",
+            "gm-t5-keep@example.org",
+            path_str(&t),
+        ],
+        &[("GNUPGHOME", home.to_str().unwrap())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    fs::write(t.join("app/foo/foo-1.ebuild"), "EAPI=7\n").unwrap();
+    let (rc, out, err) = gemato_as(
+        &["update", "-p", "ebuild", path_str(&t)],
+        &[("GNUPGHOME", home.to_str().unwrap())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        fs::read_to_string(t.join("Manifest"))
+            .unwrap()
+            .starts_with("-----BEGIN PGP SIGNED MESSAGE-----")
+    );
+    let verify_home = support::scratch("gm-t5-keep-verify");
+    let _vagent = support::GpgAgent::of(&verify_home);
+    fs::set_permissions(
+        &verify_home,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let (rc, out, err) = gemato_as(
+        &[
+            "verify",
+            "-R",
+            "-s",
+            "-K",
+            public.to_str().unwrap(),
+            path_str(&t),
+        ],
+        &[("GNUPGHOME", verify_home.to_str().unwrap())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+}
+
+/// The same `manifest.py:457-476` default for `create`: a signed tree that is
+/// created again keeps its signature.
+#[test]
+fn create_over_a_signed_tree_resigns() {
+    if !have_gpg() {
+        return;
+    }
+    let home = support::scratch("gm-t5-resign-home");
+    let _agent = support::GpgAgent::of(&home);
+    if !throwaway_key(&home, "gm-t5-resign@example.org") {
+        return;
+    }
+    let t = repo_tree("gm-t5-resign");
+    let (rc, out, err) = gemato_as(
+        &[
+            "create",
+            "-p",
+            "ebuild",
+            "-s",
+            "-k",
+            "gm-t5-resign@example.org",
+            path_str(&t),
+        ],
+        &[("GNUPGHOME", home.to_str().unwrap())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let before = fs::read_to_string(t.join("Manifest")).unwrap();
+    fs::write(t.join("app/foo/foo-1.ebuild"), "EAPI=7\n").unwrap();
+    let (rc, out, err) = gemato_as(
+        &["create", "-p", "ebuild", path_str(&t)],
+        &[("GNUPGHOME", home.to_str().unwrap())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let after = fs::read_to_string(t.join("Manifest")).unwrap();
+    assert!(
+        after.starts_with("-----BEGIN PGP SIGNED MESSAGE-----"),
+        "{after}"
+    );
+    assert_ne!(before, after, "create did not rewrite the signed Manifest");
+}
+
+/// `-S/--no-sign` is the only way a signed tree loses its signature
+/// (`cli.py:354-362`); the run says that the signature was dropped.
+#[test]
+fn update_dash_s_drops_it_and_says_so() {
+    if !have_gpg() {
+        return;
+    }
+    let home = support::scratch("gm-t5-drop-home");
+    let _agent = support::GpgAgent::of(&home);
+    if !throwaway_key(&home, "gm-t5-drop@example.org") {
+        return;
+    }
+    let t = repo_tree("gm-t5-drop");
+    let (rc, out, err) = gemato_as(
+        &[
+            "create",
+            "-p",
+            "ebuild",
+            "-s",
+            "-k",
+            "gm-t5-drop@example.org",
+            path_str(&t),
+        ],
+        &[("GNUPGHOME", home.to_str().unwrap())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    let (rc, out, err) = gemato_as(
+        &["update", "-p", "ebuild", "-S", path_str(&t)],
+        &[("GNUPGHOME", home.to_str().unwrap())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(err.contains("dropped"), "{err}");
+    assert!(
+        !fs::read_to_string(t.join("Manifest"))
+            .unwrap()
+            .contains("PGP")
+    );
+}
+
+/// A signing failure must leave every Manifest as it was: gemato's loader
+/// dumps into memory and only then writes (`recursiveloader.py:395-419`).
+#[test]
+fn signing_failure_writes_nothing() {
+    if !have_gpg() {
+        return;
+    }
+    let home = support::scratch("gm-t5-fail-home");
+    let _agent = support::GpgAgent::of(&home);
+    if !throwaway_key(&home, "gm-t5-fail@example.org") {
+        return;
+    }
+    let t = repo_tree("gm-t5-fail");
+    let (rc, out, err) = gemato_as(
+        &[
+            "create",
+            "-p",
+            "ebuild",
+            "-s",
+            "-k",
+            "gm-t5-fail@example.org",
+            path_str(&t),
+        ],
+        &[("GNUPGHOME", home.to_str().unwrap())],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    fs::write(t.join("app/foo/foo-1.ebuild"), "EAPI=7\n").unwrap();
+    let before = manifest_snapshot(&t);
+    let (rc, _, err) = gemato_as(
+        &["update", "-p", "ebuild", path_str(&t)],
+        &[
+            ("GNUPGHOME", home.to_str().unwrap()),
+            ("GNUPG", "/nonexistent/gpg"),
+        ],
+    );
+    assert_ne!(rc, 0, "{err}");
+    assert_eq!(manifest_snapshot(&t), before, "a failed sign wrote files");
+}
+
+/// An unsigned tree stays unsigned through the default `Keep` (`-s` absent):
+/// `manifest.py:457-476` signs only what was signed before.
+#[test]
+fn unsigned_tree_stays_unsigned() {
+    let t = repo_tree("gm-t5-unsigned");
+    assert_eq!(write_cmd("create", &t, &["-p", "ebuild"]).0, 0);
+    fs::write(t.join("app/foo/foo-1.ebuild"), "EAPI=7\n").unwrap();
+    assert_eq!(write_cmd("update", &t, &["-p", "ebuild"]).0, 0);
     assert!(
         !fs::read_to_string(t.join("Manifest"))
             .unwrap()
