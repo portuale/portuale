@@ -10,6 +10,7 @@ use crate::applets::atom_split::Split;
 use crate::applets::deps;
 use crate::applets::pkgmatch::matches;
 use crate::common::Output;
+use crate::json;
 use crate::tree::{Ebuild, Tree};
 
 const USAGE: &str = "usage: equery depgraph [-A] [-M] [-U] [-l] [--depth=N] <query>...  : show the dependency graph of a package";
@@ -48,6 +49,10 @@ struct Walk<'a> {
     rows: Vec<String>,
     count: usize,
     deepest: usize,
+    /// The query as written, for each JSON row.
+    query: String,
+    /// Whether the rows are JSON objects rather than text.
+    json: bool,
 }
 
 /// Runs `equery depgraph`.
@@ -74,9 +79,6 @@ pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -
         let _ = writeln!(err, "{USAGE}");
         return crate::EXIT_ERROR;
     }
-    if eq.common.output == Output::Json {
-        return fail(err, "depgraph", "--json is not supported by this module");
-    }
     let tree = match Tree::open(&eq.common.root) {
         Ok(t) => t,
         Err(e) => return fail(err, "depgraph", &e),
@@ -88,6 +90,7 @@ pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -
         by_cp.entry(e.cp()).or_default().push(e);
     }
     let on = |s: &[&str]| !p.has(s);
+    let json = eq.common.output == Output::Json;
     for q in &p.pos {
         let found = match select(&all, q, false) {
             Ok(f) => f,
@@ -100,10 +103,12 @@ pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -
         }
         for root in found {
             let look = Look {
-                atom: !eq.quiet && on(&["A", "no-atom"]),
-                mask: !eq.quiet && on(&["M", "no-mask"]),
-                use_flags: !eq.quiet && on(&["U", "no-useflags"]),
-                linear: eq.quiet || p.has(&["l", "linear"]),
+                // JSON shows a field unless the matching -A/-M/-U drops it;
+                // quiet only shapes the text layout.
+                atom: on(&["A", "no-atom"]) && (json || !eq.quiet),
+                mask: on(&["M", "no-mask"]) && (json || !eq.quiet),
+                use_flags: on(&["U", "no-useflags"]) && (json || !eq.quiet),
+                linear: !json && (eq.quiet || p.has(&["l", "linear"])),
             };
             let mut w = Walk {
                 by_cp: &by_cp,
@@ -115,9 +120,17 @@ pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -
                 rows: Vec::new(),
                 count: 1,
                 deepest: 0,
+                query: q.clone(),
+                json,
             };
             w.row(0, root, None);
             w.descend(root, 1);
+            if json {
+                for r in &w.rows {
+                    let _ = writeln!(out, "{r}");
+                }
+                continue;
+            }
             let _ = writeln!(out);
             if eq.quiet {
                 let _ = writeln!(out, "{}:", root.cpv());
@@ -204,6 +217,30 @@ impl<'a> Walk<'a> {
 
     /// Adds the row of one package.
     fn row(&mut self, depth: usize, e: &Ebuild, dep: Option<&str>) {
+        if self.json {
+            let atom = dep.filter(|_| self.look.atom).map(|d| shown(d).to_string());
+            let use_flags = dep.filter(|_| self.look.use_flags).map(|d| {
+                json::array(
+                    &use_deps(d)
+                        .iter()
+                        .map(|s| json::string(s))
+                        .collect::<Vec<_>>(),
+                )
+            });
+            let mask = self
+                .look
+                .mask
+                .then(|| self.vis.label(&self.vis.status(e, &e.metadata())));
+            self.rows.push(json::object(&[
+                ("query", json::string(&self.query)),
+                ("depth", depth.to_string()),
+                ("cpv", json::string(&e.cpv())),
+                ("atom", json::opt(atom.as_deref())),
+                ("mask", json::opt(mask.as_deref())),
+                ("use_flags", use_flags.unwrap_or_else(|| "null".to_string())),
+            ]));
+            return;
+        }
         let initial = dep.is_none();
         let indent = if self.look.linear || initial {
             String::new()
@@ -232,6 +269,18 @@ impl<'a> Walk<'a> {
         self.rows
             .push([indent, deco, e.cpv(), atom, mask, use_text].join(" "));
     }
+}
+
+/// The `[x,y(+)]` part of a dependency atom as its flag tokens.
+fn use_deps(atom: &str) -> Vec<String> {
+    atom.split_once('[')
+        .map(|(_, u)| {
+            u.trim_end_matches(']')
+                .split(',')
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The atom as the row shows it: no slot, repository or USE dependencies.

@@ -1,5 +1,5 @@
 # crates/sestante/src/host.rs
-
+`--host=NAME`: run the applet over SSH and relay its answer, never falling back to a local query.
 `--host=NAME` (#857, slice S5).
 
 ## fn run

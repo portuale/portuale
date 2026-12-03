@@ -133,6 +133,30 @@ fn orphans_writes_the_argument_not_a_format() {
     );
 }
 
+/// Malformed `-F` formats print inline and still exit 0, as portage-utils
+/// 0.97.1 `libq/atom.c` `atom_format_r` does (host probes 2026-12-03): an
+/// unknown variable is `<BAD:NOPE>` under either bracket, a lone `%`
+/// disappears. Two deliberate differences, because the original repeats
+/// part of the literal before a lone `%` and eats one keyword letter after
+/// an unterminated opener (host `abc%` prints `abcbcc`, `%{PN` prints `N`):
+/// a trailing `%` is dropped once and the keyword text stays visible.
+#[test]
+fn format_edges_print_inline() {
+    let root = with_files("qfile-format-edge");
+    let line = |name: &str| (0, format!("{name}: /bin/sed\n"), String::new());
+    assert_eq!(
+        on(&root, &["qfile", "-F", "%{NOPE}", "/bin/sed"]),
+        line("<BAD:NOPE>")
+    );
+    assert_eq!(
+        on(&root, &["qfile", "-F", "%[NOPE]", "/bin/sed"]),
+        line("<BAD:NOPE>")
+    );
+    assert_eq!(on(&root, &["qfile", "-F", "a%b", "/bin/sed"]), line("ab"));
+    assert_eq!(on(&root, &["qfile", "-F", "abc%", "/bin/sed"]), line("abc"));
+    assert_eq!(on(&root, &["qfile", "-F", "%{PN", "/bin/sed"]), line("PN"));
+}
+
 /// `--json` is portuale's own output mode, not the original's: one object per
 /// orphan, naming the argument as given; `-q` does not silence it, as with a
 /// hit.

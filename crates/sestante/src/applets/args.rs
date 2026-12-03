@@ -1,6 +1,18 @@
 //! The small option scanner the applets share: short flags that may be
 //! combined (`-Iv`), long flags, and values for the flags that take one.
 
+/// Writes the version banner for `-V`/`--version` and returns exit 0 when
+/// either was given, in the `applet (sestante) <version>` form the other
+/// applets use. The applets ported from portage-utils call this after `-h`,
+/// so all of them answer alike.
+pub fn write_version(p: &Parsed, applet: &str, out: &mut dyn std::io::Write) -> Option<u8> {
+    if !p.version_requested() {
+        return None;
+    }
+    let _ = writeln!(out, "{applet} (sestante) {}", env!("CARGO_PKG_VERSION"));
+    Some(0)
+}
+
 /// The scanned command line.
 #[derive(Debug, Default)]
 pub struct Parsed {
@@ -23,6 +35,12 @@ impl Parsed {
     /// Whether any of `names` was given.
     pub fn has(&self, names: &[&str]) -> bool {
         self.count(names) > 0
+    }
+
+    /// Whether `-V`/`--version` was given. The applets ported from
+    /// portage-utils answer it with [`write_version`].
+    pub fn version_requested(&self) -> bool {
+        self.has(&["V", "version"])
     }
 
     /// The value of the last of `names` given.

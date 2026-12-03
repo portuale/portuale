@@ -51,6 +51,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
+    if let Some(rc) = args::write_version(&p, "qfile", out) {
+        return rc;
+    }
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(err, &format!("{bad} is not an option of qfile"));
     }
@@ -292,7 +295,7 @@ fn write_hit(
                     format!("::{repo}")
                 }
             );
-            expand(f, &Split::parse(&atom)?)?
+            expand(f, &Split::parse(&atom)?)
         } else {
             let mut n = h.pkg.name(verbose);
             if p.has(&["S", "slots"]) {

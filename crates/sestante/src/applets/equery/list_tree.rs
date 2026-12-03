@@ -56,7 +56,7 @@ pub(super) fn list(
         .map(Pkg::cpv)
         .collect();
     for (i, q) in p.pos.iter().enumerate() {
-        if i > 0 && !eq.quiet {
+        if i > 0 && eq.verbose() {
             writeln!(out).map_err(|e| e.to_string())?;
         }
         heading(eq, out, &format!("{} ...", query_title(q)));

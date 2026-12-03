@@ -1,5 +1,5 @@
 # crates/sestante/src/applets/equery/uses.rs
-
+gentoolkit 0.8.2 `equery uses`: the USE flags of a tree package with their final settings.
 ## fn run
 Flags come from the tree's md5-cache IUSE; U is `Settings::final_for` (IUSE default, globals,
 profile, make.conf, package.use, env, force/mask); I is the recorded `USE` of the installed copy of

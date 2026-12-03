@@ -20,3 +20,7 @@
 - `-g [-s KEY] repo|dir...` writes through `gemato::create` (profile `ebuild`, compress at 128 bytes, `TIMESTAMP`, a fresh tree, `DIST` lines of existing Manifests kept, so a thin tree becomes thick). The tree must be named: with no argument it exits 2 rather than writing into the main repository.
 - Hashes come from `manifest-hashes` in `metadata/layout.conf`, else `BLAKE2B SHA512` (the original refuses a tree without the file). Deliberate difference: the layout is the standard nested `Manifest`/`Manifest.gz` tree, not the original's `Manifest.files.gz` scheme, so `qmanifest` and `gemato verify` both read it.
 - `-s KEY` clear-signs the top Manifest with the system `gpg` (`--local-user KEY`); insecure hashes (MD5, SHA1) are refused when signing.
+
+## `-V`/`--version` (#882)
+- Answered with the sestante banner: `<applet> (sestante) <version>` on stdout, exit 0, stderr empty. The wording follows the convention `etc-update`, `dispatch-conf` and `eix` already use (`src/applets/etc_update.rs:59-61`, `src/applets/dispatch_conf.rs:156-162`, `src/applets/eix.rs:191-193`); the shared half is `args::write_version`, called after `-h` and before the unknown-option scan.
+- Deliberate difference: portage-utils 0.97.1 prints its own `portage-utils-0.97.1` banner instead (`src/applets.h:150`, `src/main.c:180-204`, host probes 2026-12-03). sestante names itself and its own version rather than impersonating the original. Grounding and pinned rows: `qlist.md` `## -V/--version (all q* applets, #882)` and `crates/sestante/tests/q_version.rs`.

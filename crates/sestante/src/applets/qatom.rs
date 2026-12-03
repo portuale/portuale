@@ -55,6 +55,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
+    if let Some(rc) = args::write_version(&p, "qatom", out) {
+        return rc;
+    }
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(err, &format!("{bad} is not an option of qatom"));
     }
@@ -97,10 +100,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
                 } else if action == Action::Print {
                     first.render()
                 } else {
-                    match expand(format, &first) {
-                        Ok(l) => l,
-                        Err(e) => return fail(err, &e),
-                    }
+                    expand(format, &first)
                 };
                 let _ = writeln!(out, "{line}");
                 i += 1;
@@ -515,7 +515,7 @@ impl Lookup {
             let text = if json {
                 as_json(&c)
             } else {
-                expand(format, &c)?
+                expand(format, &c)
             };
             lines.push(if quiet || json {
                 text

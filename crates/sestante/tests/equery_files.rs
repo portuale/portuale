@@ -2,9 +2,10 @@
 
 mod support;
 
+use std::fs;
 use std::path::Path;
 
-use support::{entry, on, scratch};
+use support::{entry, on, repo, scratch};
 
 const SED: &str = "dir /bin\ndir /run\ndir /usr\ndir /usr/share\ndir /usr/share/man\nobj /bin/gsed d41d8cd98f00b204e9800998ecf8427e 1700000000\n\
 sym /bin/sed -> gsed 1700000001\ndir /usr/share/man/man1\n\
@@ -106,16 +107,77 @@ fn filters_pick_kinds_and_places() {
 }
 
 #[test]
-fn bad_rule_conf_and_missing_package() {
+fn bad_rule_and_missing_package() {
     let r = root("eqf-errors");
     let (rc, _, err) = run(&r, &["files", "-f", "bogus", "sed"]);
     assert_eq!(rc, 2);
     assert!(err.contains("invalid filter rule 'bogus'"), "{err}");
-    assert_eq!(run(&r, &["files", "-f", "conf", "sed"]).0, 2);
     let (rc, _, err) = run(&r, &["files", "nosuch"]);
     assert_eq!(rc, 1);
     assert!(err.contains("no installed package matches 'nosuch'"));
     assert_eq!(run(&r, &["files"]).0, 2);
+}
+
+/// A root with a repository (so the profile/config cascade loads) and one
+/// package whose rows sit inside and outside the protected trees.
+fn conf_root(name: &str, make_conf: &str) -> std::path::PathBuf {
+    let r = scratch(name);
+    repo(&r, "gentoo");
+    fs::create_dir_all(r.join("etc/portage")).unwrap();
+    fs::write(r.join("etc/portage/make.conf"), make_conf).unwrap();
+    let contents = "dir /etc\ndir /etc/env.d\nobj /etc/env.d/00base 0000 1700000000\n\
+        sym /etc/link -> passwd 1700000001\nobj /etc/passwd 0000 1700000002\n\
+        dir /srv\ndir /srv/cfg\ndir /srv/cfg/private\ndir /srv/cfg/private/deep\n\
+        obj /srv/cfg/app.conf 0000 1700000003\n\
+        obj /srv/cfg/private/deep/secret.conf 0000 1700000004\n\
+        dir /usr/share/doc\ndir /usr/share/doc/sed-4\n\
+        obj /usr/share/doc/sed-4/README 0000 1700000005\n";
+    entry(&r, "sys-apps", "sed-4.10-r1", "0", contents, &[]);
+    r
+}
+
+#[test]
+fn conf_filter_is_obj_under_protect_minus_mask() {
+    // Behaviour source: gentoolkit 0.8.2, equery/files.py:195-208
+    // (`filter_by_conf`: only `obj` rows whose path starts with a
+    // `CONFIG_PROTECT` entry, and not one starting with a
+    // `CONFIG_PROTECT_MASK` entry; entries are `normpath`ed). The
+    // `/etc` and `/etc/env.d` defaults come from `cnf/make.globals:134-135`.
+    let r = conf_root(
+        "eqf-conf",
+        "CONFIG_PROTECT=\"/srv/cfg/\"\nCONFIG_PROTECT_MASK=\"/srv/cfg/private\"\n",
+    );
+    let (rc, out, _) = run(&r, &["files", "-f", "conf", "sed"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(
+        out.lines().skip(2).collect::<Vec<_>>(),
+        ["/etc/passwd", "/srv/cfg/app.conf"],
+        "{out}"
+    );
+    // `files.py:308-310`: --tree turns every filter off.
+    let (_, tree, _) = run(&r, &["files", "--tree", "-f", "conf", "sed"]);
+    assert!(
+        tree.contains("+ passwd") && tree.contains("+ secret.conf"),
+        "{tree}"
+    );
+}
+
+#[test]
+fn conf_filter_follows_incremental_clearing() {
+    // Behaviour source: gentoolkit 0.8.2, equery/files.py:195-208 reads
+    // Portage's folded `CONFIG_PROTECT[_MASK]`; `-*` clears the stack
+    // (`cnf/make.globals` sets both, config.py `regenerate`).
+    let r = conf_root(
+        "eqf-conf-clear",
+        "CONFIG_PROTECT=\"-* /srv/cfg\"\nCONFIG_PROTECT_MASK=\"-* /srv/cfg/private\"\n",
+    );
+    let (rc, out, _) = run(&r, &["files", "-f", "conf", "sed"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(
+        out.lines().skip(2).collect::<Vec<_>>(),
+        ["/srv/cfg/app.conf"],
+        "{out}"
+    );
 }
 
 #[test]

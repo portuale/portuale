@@ -4,8 +4,10 @@
 //! toggle, look, edit), `--auto` applies the rules of `dispatch-conf.conf`
 //! without asking, and `--list` or a non-terminal only lists.
 
+use std::ffi::CString;
 use std::fs;
 use std::io::{BufRead, IsTerminal, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -53,6 +55,18 @@ struct Settings {
     frozen: Vec<String>,
     merge: String,
     use_rcs: bool,
+}
+
+/// What every step of the walk needs: the root and the conf.
+struct Ctx<'a> {
+    common: &'a Common,
+    cfg: &'a Settings,
+}
+
+/// The two streams a step writes to.
+struct Io<'a> {
+    out: &'a mut dyn Write,
+    err: &'a mut dyn Write,
 }
 
 /// The merge template when the file names none: output, old, new.
@@ -203,6 +217,8 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     let as_json = common.output == Output::Json;
     let mut rc = if scan.pending.is_empty() { 1 } else { 0 };
     let mut frozen: Vec<String> = Vec::new();
+    let ctx = Ctx { common, cfg: &cfg };
+    let mut io = Io { out, err };
     for pend in &scan.pending {
         let (status, left) = if (auto || keys.is_some()) && is_frozen(common, &cfg, pend) {
             match zap_all(pend) {
@@ -211,28 +227,28 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
                     ("removed", 0)
                 }
                 Err(e) => {
-                    let _ = writeln!(err, "dispatch-conf: {e}");
+                    let _ = writeln!(io.err, "dispatch-conf: {e}");
                     rc = crate::EXIT_ERROR;
                     continue;
                 }
             }
         } else if let (Some(k), false) = (keys.as_mut(), quit) {
-            match ask_target(common, &cfg, pend, k.as_mut(), out) {
+            match ask_target(&ctx, pend, k.as_mut(), &mut io) {
                 Ok((st, left, q)) => {
                     quit = q;
                     (st, left)
                 }
                 Err(e) => {
-                    let _ = writeln!(err, "dispatch-conf: {e}");
+                    let _ = writeln!(io.err, "dispatch-conf: {e}");
                     rc = crate::EXIT_ERROR;
                     continue;
                 }
             }
         } else if auto {
-            match process(common, &cfg, pend) {
+            match process(&ctx, pend, &mut io) {
                 Ok(r) => r,
                 Err(e) => {
-                    let _ = writeln!(err, "dispatch-conf: {e}");
+                    let _ = writeln!(io.err, "dispatch-conf: {e}");
                     rc = crate::EXIT_ERROR;
                     continue;
                 }
@@ -257,19 +273,19 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         } else {
             format!("{status}: {target}: {}", names.join(" "))
         };
-        let _ = writeln!(out, "{line}");
+        let _ = writeln!(io.out, "{line}");
     }
     if !frozen.is_empty() && !as_json {
-        let _ = writeln!(out);
+        let _ = writeln!(io.out);
         let _ = writeln!(
-            out,
+            io.out,
             " One or more updates are frozen and have been automatically zapped:"
         );
-        let _ = writeln!(out);
+        let _ = writeln!(io.out);
         for f in &frozen {
-            let _ = writeln!(out, "  * '{f}'");
+            let _ = writeln!(io.out, "  * '{f}'");
         }
-        let _ = writeln!(out);
+        let _ = writeln!(io.out);
     }
     rc
 }
@@ -301,8 +317,8 @@ fn mrg_path(update: &Path) -> PathBuf {
     update.with_file_name(name)
 }
 
-/// Removes a merged (`._mrgNNNN_`) file; anything else is left alone and a
-/// missing file is fine.
+/// Removes a merged (`._mrgNNNN_`) file and its scratch sibling; anything
+/// else is left alone and a missing file is fine.
 fn remove_mrg(mrg: &Path) {
     let is_mrg = mrg
         .file_name()
@@ -310,12 +326,36 @@ fn remove_mrg(mrg: &Path) {
         .is_some_and(|n| n.starts_with("._mrg"));
     if is_mrg {
         let _ = fs::remove_file(mrg);
+        // A session killed while the merge command ran leaves this behind;
+        // the next zap or install of the same update is the moment to drop it.
+        let _ = fs::remove_file(cfgprotect::tmp_path(mrg));
     }
 }
 
-/// True when every changed line carries a CVS keyword: the update only
-/// refreshes `$Header`/`$Id` interpolations (the original only knows
-/// `$Header`, the config comment also names `Id`).
+/// The file the walk starts from: a merged sibling left by an earlier
+/// session, or the update. A merged file that only repeats the update
+/// carries no merge and is dropped first, as the original does before it
+/// prompts.
+// Portage: dispatch-conf, grind
+fn resume(update: &Path, mrg: &Path) -> PathBuf {
+    if !mrg.is_file() {
+        return update.to_path_buf();
+    }
+    let Ok(merged) = fs::read(mrg) else {
+        return update.to_path_buf();
+    };
+    if fs::read(update).is_ok_and(|u| u == merged) {
+        remove_mrg(mrg);
+        return update.to_path_buf();
+    }
+    mrg.to_path_buf()
+}
+
+/// True when every changed line is a CVS keyword comment: the update only
+/// refreshes `# $Header:`/`# $Id:` interpolations. The `# ` must be the
+/// comment prefix, and any other change, including a header-like
+/// `+++`/`---` line, makes this false.
+// Portage: dispatch-conf, f
 fn cvs_only(new: &[u8], old: &[u8]) -> bool {
     let (Ok(new), Ok(old)) = (std::str::from_utf8(new), std::str::from_utf8(old)) else {
         return false;
@@ -325,7 +365,8 @@ fn cvs_only(new: &[u8], old: &[u8]) -> bool {
         let Some(rest) = line.strip_prefix(&['+', '-'][..]) else {
             continue;
         };
-        if rest.contains("$Header:") || rest.contains("$Id:") {
+        let text = rest.trim_start();
+        if text.starts_with("# $Header:") || text.starts_with("# $Id:") {
             changed += 1;
         } else {
             return false;
@@ -336,39 +377,35 @@ fn cvs_only(new: &[u8], old: &[u8]) -> bool {
 
 /// Handles the updates of one target in order. Returns the status to show
 /// and how many of the newest updates are still waiting.
-fn process(
-    common: &Common,
-    cfg: &Settings,
-    pend: &Pending,
-) -> Result<(&'static str, usize), String> {
+fn process(ctx: &Ctx, pend: &Pending, io: &mut Io) -> Result<(&'static str, usize), String> {
     let mut status = "removed";
     let total = pend.versions.len();
     for (i, (_, update)) in pend.versions.iter().enumerate() {
         let new = fs::read(update).map_err(|e| format!("{}: {e}", update.display()))?;
         let current = fs::read(&pend.target).ok();
-        let archive = archive_path(common, cfg, &pend.target);
+        let archive = archive_path(ctx.common, ctx.cfg, &pend.target);
         let dist = fs::read(dist_path(&archive)).ok();
         let unmodified = match (&current, &dist) {
             (Some(c), Some(d)) => c == d,
             _ => false,
         };
         let same = current.as_deref() == Some(new.as_slice());
-        if !same && cfg.ignore_previously_merged && dist.as_deref() == Some(new.as_slice()) {
+        if !same && ctx.cfg.ignore_previously_merged && dist.as_deref() == Some(new.as_slice()) {
             cfgprotect::discard(update)?;
             remove_mrg(&mrg_path(update));
             continue;
         }
-        let same_cvs = cfg.replace_cvs && current.as_deref().is_some_and(|c| cvs_only(&new, c));
-        let trivial = cfg.auto_merge
+        let same_cvs = ctx.cfg.replace_cvs && current.as_deref().is_some_and(|c| cvs_only(&new, c));
+        let trivial = ctx.cfg.auto_merge
             && current
                 .as_deref()
                 .is_some_and(|c| cfgprotect::trivially_same(&new, c));
-        let replace =
-            !same && (pend.masked || trivial || same_cvs || (unmodified && cfg.replace_unmodified));
+        let replace = !same
+            && (pend.masked || trivial || same_cvs || (unmodified && ctx.cfg.replace_unmodified));
         if !same && !replace {
             return Ok(("pending", total - i));
         }
-        replace_one(common, cfg, pend, update, update)?;
+        replace_one(ctx, pend, update, update, io)?;
         if !same {
             status = "merged";
         }
@@ -376,7 +413,8 @@ fn process(
     Ok((status, 0))
 }
 
-/// Opens the log file for appending, creating it with mode 0600. The parent
+/// Opens the log file for appending, creating it with mode 0600. The log is
+/// never truncated or rotated, so earlier sessions' entries stay. The parent
 /// directories are created only below the canonical root, and a symlinked
 /// final component is refused (an append-open would follow it outside).
 fn open_log(common: &Common, path: &Path) -> Result<fs::File, String> {
@@ -407,13 +445,20 @@ fn open_log(common: &Common, path: &Path) -> Result<fs::File, String> {
 /// archives the distributed update as the `.dist` copy. A merged install
 /// also removes the update.
 fn replace_one(
-    common: &Common,
-    cfg: &Settings,
+    ctx: &Ctx,
     pend: &Pending,
     src: &Path,
     update: &Path,
+    io: &mut Io,
 ) -> Result<(), String> {
     let installed = fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    // A merged file must keep the current file's label after the atomic
+    // rewrite: the original's rename does that for free.
+    let label = if src == update {
+        None
+    } else {
+        read_label(&pend.target, io.err)
+    };
     // The `.dist` copy is what the package shipped, never a merged result:
     // the next run compares the current file against it, so a user merge is
     // not mistaken for an unmodified file.
@@ -424,29 +469,37 @@ fn replace_one(
     };
     let current = fs::read(&pend.target).ok();
     let same = current.as_deref() == Some(installed.as_slice());
-    let archive = archive_path(common, cfg, &pend.target);
+    // The log is opened (and so validated) before anything is written: a
+    // refused log leaves the archive and the target untouched, like the
+    // original's session-start open.
+    let mut log = if same {
+        None
+    } else {
+        match &ctx.cfg.log_file {
+            Some(path) => Some((path.clone(), open_log(ctx.common, path)?)),
+            None => None,
+        }
+    };
+    let archive = archive_path(ctx.common, ctx.cfg, &pend.target);
     if let Some(c) = &current {
         let mode = fs::metadata(&pend.target)
             .map(|m| m.mode())
             .unwrap_or(0o644);
-        archive_write(common, &archive, c, mode)?;
+        archive_write(ctx.common, &archive, c, mode)?;
     }
     if same {
         cfgprotect::discard(update)?;
         remove_mrg(&mrg_path(update));
     } else {
-        // The log is opened (and so validated) before the target moves: a
-        // refused log leaves the target untouched.
-        let mut log = match &cfg.log_file {
-            Some(path) => Some((path.clone(), open_log(common, path)?)),
-            None => None,
-        };
         cfgprotect::install_keep(src, &pend.target)?;
+        if let Some(label) = label {
+            write_label(&pend.target, &label, io.err);
+        }
         if let Some((path, f)) = log.as_mut() {
             let entry = format!(
                 "--- {}\n+++ {}\n{}",
-                cfgprotect::shown(common, &pend.target),
-                cfgprotect::shown(common, update),
+                cfgprotect::shown(ctx.common, &pend.target),
+                cfgprotect::shown(ctx.common, update),
                 line_diff(
                     &String::from_utf8_lossy(current.as_deref().unwrap_or(&[])),
                     &String::from_utf8_lossy(&installed)
@@ -462,27 +515,27 @@ fn replace_one(
     let mode = fs::metadata(&pend.target)
         .map(|m| m.mode())
         .unwrap_or(0o644);
-    archive_write(common, &dist_path(&archive), &distributed, mode)
+    archive_write(ctx.common, &dist_path(&archive), &distributed, mode)
 }
 
 /// Walks the updates of one target, asking for each. Returns the status to
 /// show, how many of the newest updates still wait, and whether the user quit
 /// (or the answers ran out).
 fn ask_target(
-    common: &Common,
-    cfg: &Settings,
+    ctx: &Ctx,
     pend: &Pending,
     keys: &mut dyn BufRead,
-    out: &mut dyn Write,
+    io: &mut Io,
 ) -> Result<(&'static str, usize, bool), String> {
     let mut status = "removed";
     let total = pend.versions.len();
-    let shown = cfgprotect::shown(common, &pend.target);
+    let shown = cfgprotect::shown(ctx.common, &pend.target);
     for (i, (_, update)) in pend.versions.iter().enumerate() {
         let mrg = mrg_path(update);
-        // The version the diff shows: the update, or the merged file after
-        // `m` (toggled back with `t`).
-        let mut newconf = update.clone();
+        // The version the diff shows: the update, a merged file left by an
+        // earlier session, or the merged file after `m` (toggled back with
+        // `t`).
+        let mut newconf = resume(update, &mrg);
         let mut show_merged = false;
         let mut edited = false;
         loop {
@@ -498,7 +551,7 @@ fn ask_target(
             };
             let same = current.as_deref() == Some(new.as_slice());
             if same {
-                replace_one(common, cfg, pend, &newconf, update)?;
+                replace_one(ctx, pend, &newconf, update, io)?;
                 break;
             }
             if show_merged {
@@ -506,13 +559,13 @@ fn ask_target(
                 let update_bytes = fs::read(update).unwrap_or_default();
                 let merged = fs::read(&mrg).unwrap_or_default();
                 let _ = writeln!(
-                    out,
+                    io.out,
                     "--- {}\n+++ {}",
-                    cfgprotect::shown(common, update),
-                    cfgprotect::shown(common, &mrg)
+                    cfgprotect::shown(ctx.common, update),
+                    cfgprotect::shown(ctx.common, &mrg)
                 );
                 let _ = write!(
-                    out,
+                    io.out,
                     "{}",
                     line_diff(
                         &String::from_utf8_lossy(&update_bytes),
@@ -521,12 +574,12 @@ fn ask_target(
                 );
             } else {
                 let _ = writeln!(
-                    out,
+                    io.out,
                     "--- {shown}\n+++ {}",
-                    cfgprotect::shown(common, &newconf)
+                    cfgprotect::shown(ctx.common, &newconf)
                 );
                 let _ = write!(
-                    out,
+                    io.out,
                     "{}",
                     line_diff(
                         &String::from_utf8_lossy(current.as_deref().unwrap_or(&[])),
@@ -535,18 +588,18 @@ fn ask_target(
                 );
             }
             let _ = write!(
-                out,
+                io.out,
                 "[u]se new, [z]ap new, [s]kip, [q]uit, [m]erge, [t]oggle, [l]ook-merge, [e]dit, [h]elp: "
             );
-            let _ = out.flush();
+            let _ = io.out.flush();
             let mut line = String::new();
             if keys.read_line(&mut line).unwrap_or(0) == 0 {
-                let _ = writeln!(out);
+                let _ = writeln!(io.out);
                 return Ok(("pending", total - i, true));
             }
             match line.trim().to_ascii_lowercase().as_str() {
                 "u" => {
-                    replace_one(common, cfg, pend, &newconf, update)?;
+                    replace_one(ctx, pend, &newconf, update, io)?;
                     status = "merged";
                     break;
                 }
@@ -558,7 +611,7 @@ fn ask_target(
                 "s" | "n" => return Ok(("pending", total - i, false)),
                 "q" => return Ok(("pending", total - i, true)),
                 "m" => {
-                    if run_merge(cfg, &pend.target, &newconf, &mrg, out)? {
+                    if run_merge(ctx.cfg, &pend.target, &newconf, &mrg, io)? {
                         newconf = mrg.clone();
                     }
                 }
@@ -573,7 +626,7 @@ fn ask_target(
                     if mrg.is_file() {
                         show_merged = true;
                     } else {
-                        let _ = writeln!(out, "there is no merged file yet");
+                        let _ = writeln!(io.out, "there is no merged file yet");
                     }
                 }
                 "e" => {
@@ -585,7 +638,7 @@ fn ask_target(
                     edited = true;
                 }
                 _ => {
-                    let _ = writeln!(out, "{HELP}");
+                    let _ = writeln!(io.out, "{HELP}");
                 }
             }
         }
@@ -630,26 +683,32 @@ fn line_diff(old: &str, new: &str) -> String {
 
 /// Runs the configured merge command (`output`, `old`, `new` for the three
 /// `%s`) through `sh -c`, writing the result to `mrg` with the update's
-/// mode and owner. A failure is reported on the screen and the caller asks
-/// again; tells whether the merged file is ready.
+/// mode and owner, then carrying the current file's SELinux label over. The
+/// command runs under `umask 077`, so its scratch output is private while
+/// it is being written. A failure is reported on the screen and the caller
+/// asks again; tells whether the merged file is ready.
+///
+/// # Errors
+/// The scratch file cannot be renamed onto `mrg`, or its mode cannot be set.
 fn run_merge(
     cfg: &Settings,
     old: &Path,
     input: &Path,
     mrg: &Path,
-    out: &mut dyn Write,
+    io: &mut Io,
 ) -> Result<bool, String> {
     let v: Vec<&str> = cfg.merge.split("%s").collect();
     if v.len() != 4 {
-        let _ = writeln!(out, "bad merge command (want three %s: output, old, new)");
+        let _ = writeln!(
+            io.out,
+            "bad merge command (want three %s: output, old, new)"
+        );
         return Ok(false);
     }
-    let mut tmp = mrg.as_os_str().to_os_string();
-    tmp.push(".sestante-tmp");
-    let tmp = PathBuf::from(tmp);
+    let tmp = cfgprotect::tmp_path(mrg);
     let _ = fs::remove_file(&tmp);
     let cmd = format!(
-        "{}{}{}{}{}{}{}",
+        "umask 077; {}{}{}{}{}{}{}",
         v[0],
         tmp.display(),
         v[1],
@@ -666,15 +725,104 @@ fn run_merge(
         .unwrap_or(false);
     if !merged {
         let _ = fs::remove_file(&tmp);
-        let _ = writeln!(out, "Failure running 'merge' command");
+        let _ = writeln!(io.out, "Failure running 'merge' command");
         return Ok(false);
     }
-    fs::rename(&tmp, mrg).map_err(|e| format!("{}: {e}", mrg.display()))?;
+    if let Err(e) = fs::rename(&tmp, mrg) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", mrg.display()));
+    }
     let meta = fs::metadata(input).map_err(|e| format!("{}: {e}", input.display()))?;
     let _ = std::os::unix::fs::chown(mrg, Some(meta.uid()), Some(meta.gid()));
     fs::set_permissions(mrg, fs::Permissions::from_mode(meta.mode() & 0o7777))
         .map_err(|e| format!("{}: {e}", mrg.display()))?;
+    if let Some(label) = read_label(old, io.err) {
+        write_label(mrg, &label, io.err);
+    }
     Ok(true)
+}
+
+/// The SELinux attribute carrying a file's security label.
+const SELINUX: &str = "security.selinux";
+
+/// Reads an extended attribute. `Ok(None)` covers the ordinary cases: the
+/// filesystem has no xattrs, the file carries no such attribute, this process
+/// may not read it, or the file does not exist (a new config file).
+fn read_xattr(path: &Path, name: &str) -> std::io::Result<Option<Vec<u8>>> {
+    let path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    let name =
+        CString::new(name).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    let len = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) };
+    if len < 0 {
+        return match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::ENODATA | libc::ENOTSUP | libc::EPERM | libc::ENOENT) => Ok(None),
+            _ => Err(std::io::Error::last_os_error()),
+        };
+    }
+    let mut buf = vec![0u8; len as usize];
+    let got = unsafe {
+        libc::getxattr(
+            path.as_ptr(),
+            name.as_ptr(),
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    if got < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    buf.truncate(got as usize);
+    Ok(Some(buf))
+}
+
+/// Writes an extended attribute.
+fn write_xattr(path: &Path, name: &str, value: &[u8]) -> std::io::Result<()> {
+    let path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    let name =
+        CString::new(name).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    let r = unsafe {
+        libc::setxattr(
+            path.as_ptr(),
+            name.as_ptr(),
+            value.as_ptr().cast(),
+            value.len(),
+            0,
+        )
+    };
+    if r < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// The SELinux label of `path`, when it has one; a read failure is reported
+/// and treated as nothing to copy.
+fn read_label(path: &Path, err: &mut dyn Write) -> Option<Vec<u8>> {
+    match read_xattr(path, SELINUX) {
+        // An empty value is no label, as in the original's `if label:`.
+        Ok(label) => label.filter(|l| !l.is_empty()),
+        Err(e) => {
+            let _ = writeln!(
+                err,
+                "dispatch-conf: failed reading the SELinux label of {}: {e}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+/// Copies `label` onto `path`, reporting but never failing on an error.
+fn write_label(path: &Path, label: &[u8], err: &mut dyn Write) {
+    if let Err(e) = write_xattr(path, SELINUX, label) {
+        let _ = writeln!(
+            err,
+            "dispatch-conf: failed setting the SELinux label on {}: {e}",
+            path.display()
+        );
+    }
 }
 
 /// Where the previous version of `target` is kept.
@@ -710,4 +858,34 @@ fn ensure_below_root(common: &Common, what: &str, path: &Path) -> Result<(), Str
 fn archive_write(common: &Common, path: &Path, bytes: &[u8], mode: u32) -> Result<(), String> {
     ensure_below_root(common, "archive", path)?;
     cfgprotect::write_atomic(path, bytes, mode, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The xattr copy in `read_xattr`/`write_xattr`, on an attribute anyone
+    /// may set: `security.selinux` itself needs CAP_SYS_ADMIN, so the merged
+    /// label is pinned by the sudo-gated test in `tests/etc_update.rs`.
+    #[test]
+    fn xattr_copy_round_trips_a_settable_attribute() {
+        let dir =
+            std::env::temp_dir().join(format!("sestante-dispatch-xattr-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a");
+        let b = dir.join("b");
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
+
+        assert_eq!(read_xattr(&a, "user.sestante-label").unwrap(), None);
+        write_xattr(&a, "user.sestante-label", b"staff_u:object_r:etc_t:s0").unwrap();
+        let label = read_xattr(&a, "user.sestante-label").unwrap().unwrap();
+        write_xattr(&b, "user.sestante-label", &label).unwrap();
+        assert_eq!(
+            read_xattr(&b, "user.sestante-label").unwrap().as_deref(),
+            Some(&b"staff_u:object_r:etc_t:s0"[..])
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

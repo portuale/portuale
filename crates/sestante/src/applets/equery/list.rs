@@ -112,9 +112,9 @@ pub(super) fn template(p: &Parsed) -> Option<&str> {
     p.value(&["F", "format"])
 }
 
-/// The `* Searching for ...` line of the verbose form.
+/// The `* Searching for ...` line of the verbose text form.
 pub(super) fn heading(eq: &Eq, out: &mut dyn Write, what: &str) {
-    if !eq.quiet {
+    if eq.verbose() {
         let _ = writeln!(out, " * Searching for {what}");
     }
 }
@@ -314,7 +314,7 @@ fn list(
         return super::list_tree::list(eq, db, p, out, err);
     }
     for (i, q) in p.pos.iter().enumerate() {
-        if i > 0 && !eq.quiet {
+        if i > 0 && eq.verbose() {
             writeln!(out).map_err(|e| e.to_string())?;
         }
         heading(eq, out, &format!("{} ...", query_title(q)));

@@ -1,5 +1,5 @@
 # crates/sestante/src/applets/genlop.rs
-
+`genlop`: merge, unmerge and sync history from `emerge.log`, after genlop 0.30.12, plus `-c`, `-i` and `-p`.
 Behaviour taken from genlop 0.30.12 (Perl, host `/usr/bin/genlop`), read for
 behaviour only and compared on the real host `emerge.log` (299k lines).
 

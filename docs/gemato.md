@@ -27,16 +27,16 @@ signature then covers the whole tree.
 | Command | What it does |
 |---|---|
 | `gemato verify [PATH...]` | Find the top-level Manifest above `PATH`, verify the signature, then verify the tree under `PATH` against all nested Manifests. Default path `.`. |
-| `gemato create -p PROFILE\|-H HASHES [PATH...]` | Write a new Manifest tree at `PATH`. A profile or a hash list is mandatory. |
-| `gemato update -p PROFILE\|-H HASHES [PATH...]` | Bring an existing tree's Manifests up to date: new files added, entries for missing files removed, changed files re-hashed. |
-| `gemato hash -H HASHES [FILE...]` | Print Manifest-style `DATA path size HASH value ...` lines (`STDIN` for `-`). |
-| `gemato openpgp-verify [-K KEY] [FILE...]` | Check the OpenPGP clear signature of files. |
-| `gemato openpgp-verify-detached [-K KEY] SIG DATA` | Check a detached signature. |
+| `gemato create -p PROFILE\|-H HASHES [PATH...]` | Write a new Manifest tree at `PATH`. A hash list is mandatory unless the profile implies one; `default` does not. |
+| `gemato update -p PROFILE\|-H HASHES [PATH...]` | Bring an existing tree's Manifests up to date: new files added, entries for missing files removed, changed files re-hashed. Same `-H` rule as `create`. |
+| `gemato hash -H HASHES [FILE...]` | Print Manifest-style `DATA path size HASH value ...` lines; with no `FILE`, or for `-`, hash standard input and print `STDIN - size HASH value ...`. `-H` is mandatory: `hash` has no profile to imply a set. |
+| `gemato openpgp-verify [--no-require-all-good] [-K KEY] [FILE...]` | Check the OpenPGP clear signature of files; with `--no-require-all-good` one good and trusted signature is enough. |
+| `gemato openpgp-verify-detached [--no-require-all-good] [-K KEY] SIG DATA` | Check a detached signature; `DATA` is read from standard input when it is `-`. |
 | `gemato gpg-wrap [-K KEY] CMD...` | Run `CMD` with `GNUPGHOME` set to the private keyring gemato built from `KEY`. Needs `-K`. |
 
-Options shared by the tree commands: `-j N` parallel jobs, `-x` refuse to
-cross a filesystem boundary, `--require-secure-hashes` /
-`--no-require-secure-hashes`, `-q`, `--debug`.
+Options shared by the tree commands: `-j N` parallel jobs (a positive
+integer; the work is serial), `-x` refuse to cross a filesystem boundary,
+`--require-secure-hashes` / `--no-require-secure-hashes`, `-q`, `--debug`.
 
 `verify`: `-k` keep going and report every failure (default: stop at the first),
 `-P` do not verify the OpenPGP signature, `-s` fail unless the top-level
@@ -44,12 +44,15 @@ Manifest is signed.
 
 `create` / `update`: `-H` hashes, `-p` profile, `-s` / `-S` force or forbid
 signing, `-k ID` signing key, `-c N` compress Manifests of at least N bytes,
-`-C FORMAT` compression format, `-f` rewrite all Manifests even if unchanged,
+`-C FORMAT` compression format (`gz`, `bz2`, `xz`, `lzma`; default `gz`),
+`-f` rewrite all Manifests even if unchanged,
 `-t` add a `TIMESTAMP` entry. `update -i` is incremental (see below).
 
 OpenPGP options: `-K FILE` use only the keys in that file (an isolated keyring,
 see "Trust"), `-R` do not refresh keys, `-W` do not try WKD, `--keyserver URL`,
-`--proxy`, `--timeout SECONDS` (default 180).
+`--proxy`, `--timeout SECONDS` (default 180). `--no-require-all-good`
+(`openpgp-verify` and `-detached`) accepts one good and trusted signature
+when a file has several; a bad signature still fails.
 
 Exit status: 0 verified, 1 any verification failure (also "top-level Manifest
 not found"), otherwise an exception ends the run with a message.
@@ -74,13 +77,16 @@ DIST     foo-1.0.tar.xz 123456 BLAKE2B <hex> SHA512 <hex>
 - **`IGNORE path`** a path (file or directory, recursively) the tree is allowed
   to have without an entry. Used for `distfiles`, `packages`, `local`,
   `lost+found`, `timestamp*` and similar.
-- **`DIST name size ...`** a distfile; not a local file of the tree, so it is
-  never matched against a tree path (used by Portage when fetching).
+- **`DIST name size ...`** a distfile; the name is a plain file name (a `/`
+  is a syntax error). Not a local file of the tree, so it is never matched
+  against a tree path (used by Portage when fetching).
 - **`TIMESTAMP ISO8601Z`** the time of the last update; a single value.
 - **Legacy tags**, read as `DATA`: `EBUILD` and `MISC` (same fields) and `AUX`
   (the path is relative to `files/`, so `AUX foo.patch` means `files/foo.patch`).
 - A file entry has at least `size` and normally at least one hash; hashes are
-  `NAME value` pairs. A hash name without a value is a syntax error.
+  `NAME value` pairs. GLEP 74 asks for "one or more checksums", but gemato and
+  sestante accept an entry with none and then check the size alone. A hash
+  name without a value is a syntax error.
 - Paths are relative and non-empty. Whitespace, control characters and `\`
   inside a name are written as `\xNN`, `\uNNNN` or `\UNNNNNNNN`; any other use
   of `\` is a syntax error. Writing sorts the hash names.
@@ -90,7 +96,9 @@ DIST     foo-1.0.tar.xz 123456 BLAKE2B <hex> SHA512 <hex>
   (`-----BEGIN PGP SIGNED MESSAGE-----` ... `-----END PGP SIGNATURE-----`).
   Data lines before the signed block, or after the signature, are rejected
   ("unsigned data"); lines in the signed block may be dash-escaped (`- `).
-  Only the top-level Manifest is signed; nested ones never are.
+  A nested Manifest can also be signed; GLEP 74 allows the signature
+  verification to be omitted because the signed top-level Manifest already
+  covers it.
 - **Compression:** a Manifest may be `Manifest`, `Manifest.gz`, `.bz2`, `.lzma`
   or `.xz`. The top-level Manifest is found uncompressed; nested ones are
   checked against their `MANIFEST` entry before they are decompressed, which is
@@ -141,7 +149,7 @@ compress a Manifest.
 
 - **`default`**: nothing special, all files are `DATA`, only the top-level
   Manifest exists, Manifests above the compress watermark are compressed
-  (except the top-level one).
+  (except the top-level one). It implies no hash set, so `-H` is required.
 - **`ebuild`**: for an ebuild repository. Default hashes `BLAKE2B SHA512`,
   entries sorted, compress at 128 bytes with gzip. A directory gets its own
   Manifest if it holds `metadata.xml`, or is a top-level directory with
@@ -205,8 +213,8 @@ signature work stops with "install gpg".
   Manifest; `gemato verify` would treat the highest per-package Manifest it
   finds as the "top", which proves nothing about the rest. That is also why
   portage-utils' `qmanifest` refuses a thin tree.
-- Parallelism was removed in 20.x because of deadlocks: `-j` is accepted, work
-  is serial.
+- Parallelism was removed in 20.x because of deadlocks: `-j` is accepted and
+  must be a positive integer, but the work is serial.
 - Cross-filesystem and symlink-loop checks exist because the tree is walked
   with links followed; keep that in mind when verifying a tree reached through
   a link.
@@ -220,3 +228,18 @@ signature work stops with "install gpg".
 | Digests of Manifest entries, GPG clear-sign check for binpkgs | `crates/portage-binpkg` (`digest.rs`, `gpg.rs`) |
 | `qmanifest` (read side: tree check and signature of the top Manifest) | `crates/sestante/src/applets/qmanifest.rs` |
 | Specification | [`glep/glep-0074.rst`](glep/glep-0074.rst) |
+
+## Sestante's output and exit status
+
+sestante's `gemato` follows this note's rules but prints less and keeps its
+own exit codes: 0 ok, 1 a check failed, 2 usage, I/O or a failed write.
+`verify` prints the findings and one summary line, not gemato's INFO log with
+the Manifest timestamp and signature details; `openpgp-verify` prints one line
+per file with the verdict and the signer; `create` and `update` print what
+changed (written, unchanged, hashed, reused) instead of a duration.
+`-h`/`--help` prints one shared usage and exits 0 on every implemented
+command. `update` refuses a directory below the top Manifest, where gemato
+would refresh that subtree alone (its tree still verifies); `gpg-wrap` is
+still refused. The per-command decision table, with gemato's `file:line`
+citations, is in
+[`../LLM/code-notes/sestante/applets/gemato.md`](../LLM/code-notes/sestante/applets/gemato.md).

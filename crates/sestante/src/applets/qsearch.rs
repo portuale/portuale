@@ -54,6 +54,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
+    if let Some(rc) = args::write_version(&p, "qsearch", out) {
+        return rc;
+    }
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(err, &format!("{bad} is not an option of qsearch"));
     }
@@ -104,10 +107,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         };
         // The atom splitter does not know the repository, so `%[REPO]` is filled here.
         let fmt = fmt.replace("%[REPO]", &e.repo);
-        let label = match expand(&fmt, &atom) {
-            Ok(l) => l,
-            Err(m) => return fail(err, &m),
-        };
+        let label = expand(&fmt, &atom);
         let line = if common.output == Output::Json {
             json::object(&[
                 ("atom", json::string(&e.cpv())),

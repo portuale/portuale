@@ -1,5 +1,5 @@
 # crates/sestante/src/applets/equery/which.rs
-
+gentoolkit 0.8.2 `equery which`: the path of the best visible ebuild for a package.
 ## fn run
 - Prints the path of the best visible ebuild of each package the query names: the highest version that is not hard-masked and whose `KEYWORDS` are accepted (`vis.rs`). `-m` takes the highest version whatever its visibility. `-e` also prints the ebuild file.
 - Exit 1 at the first query nothing matches (`!!! No packages matching`), as the original does.

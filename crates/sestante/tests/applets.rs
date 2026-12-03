@@ -1,4 +1,10 @@
 //! End-to-end: the applets over a hand-written VDB, read through each backend.
+//!
+//! Expected behaviour comes from portage-utils 0.97.1 for the q* applets and
+//! from the VDB format (the `CONTENTS`, `SLOT`, `IUSE` and `*DEPEND` files)
+//! for what they read; each test names the file and function. `--json`,
+//! `--vdb`/`--root`, the multicall dispatch and the read-only proof are
+//! sestante's own, from `LLM/09.857-sestante-multicall.opus.md` §1-§3.
 
 use std::ffi::OsString;
 use std::fs;
@@ -103,6 +109,11 @@ fn on(root: &Path, args: &[&str]) -> (u8, String, String) {
     sestante(&v)
 }
 
+/// `qlist -I` lists installed packages, `-S`/`-R` add the slot and repo,
+/// `-d` prints directories and `-o`/`-s` narrow the entry type
+/// (portage-utils 0.97.1 `qlist.c:426-476` reads the flags, `qlist_cb` at
+/// `:348-424` prints the `CONTENTS` lines, and the default format is built at
+/// `:484-512`).
 #[test]
 fn qlist_lists_installed_packages_and_their_files() {
     let root = vdb("qlist-basic");
@@ -136,6 +147,8 @@ fn qlist_lists_installed_packages_and_their_files() {
     );
 }
 
+/// `/usr/lib/debug` and `/usr/src/debug` are hidden unless `--showdebug`
+/// (portage-utils 0.97.1 `qlist.c:394-399`, long option at `:35`).
 #[test]
 fn debug_trees_are_hidden_unless_asked_for() {
     let root = scratch("qlist-debug");
@@ -158,6 +171,10 @@ fn debug_trees_are_hidden_unless_asked_for() {
     );
 }
 
+/// Exit 0 when something matched and 1 when nothing did, the original's rule
+/// (portage-utils 0.97.1 `qlist.c:547-548`); usage errors are 2 by the
+/// sestante decision in plan §2, and `-k`/`-t` are the stubs plan §4 leaves
+/// for later.
 #[test]
 fn exit_codes_follow_the_originals_and_usage_errors_are_two() {
     let root = vdb("qlist-rc");
@@ -171,6 +188,9 @@ fn exit_codes_follow_the_originals_and_usage_errors_are_two() {
     assert_eq!(sestante(&["nosuchapplet"]).0, 2);
 }
 
+/// `--json` is sestante's own output mode, not an original option: one JSON
+/// object per line with the field names plan §2 fixes (`cpv`/`slot`/`repo`
+/// and the entry `type`/`path`).
 #[test]
 fn json_has_one_object_per_line() {
     let root = vdb("qlist-json");
@@ -189,6 +209,10 @@ fn json_has_one_object_per_line() {
     );
 }
 
+/// `qatom` splits atoms without opening a database and `-p` prints one as
+/// typed (portage-utils 0.97.1 `qatom.c:37-122`); `--json` is sestante's own
+/// (plan §2), and a malformed atom is exit 2 by sestante's decision where the
+/// host's lenient parser exits 0 (`LLM/code-notes/sestante/applets/qatom.md`).
 #[test]
 fn qatom_needs_no_database() {
     let (rc, out, _) = sestante(&["qatom", "sys-apps/portage-3.0.83-r1", "app-shells/bash"]);
@@ -205,6 +229,8 @@ fn qatom_needs_no_database() {
     assert_eq!(sestante(&["qatom", "cat/@@bad"]).0, 2);
 }
 
+/// Multicall dispatch: `argv[0]` names the applet (plan §1.1, owner decision
+/// 2026-11-29); no original is involved.
 #[test]
 fn a_symlink_name_selects_the_applet() {
     let argv: Vec<OsString> = vec!["/usr/bin/qatom".into(), "a/b-1".into()];
@@ -213,6 +239,9 @@ fn a_symlink_name_selects_the_applet() {
     assert_eq!(String::from_utf8(out).unwrap(), "a b 1    \n");
 }
 
+/// The same `qlist` query over the `files`, SQLite and redb backends gives
+/// identical output (plan §3 S0 and §4; the VDB format is the answer, the
+/// backend is not observable).
 #[cfg(all(feature = "vdb-sqlite", feature = "vdb-redb"))]
 #[test]
 fn every_backend_gives_the_same_answers() {
@@ -247,6 +276,8 @@ fn every_backend_gives_the_same_answers() {
     }
 }
 
+/// A read never creates its database: `--vdb sqlite:PATH` on a missing path is
+/// exit 2 (plan §2, the read-only proof; `ReadDb` exposes no write).
 #[test]
 fn a_missing_database_is_an_error_and_is_not_created() {
     let root = scratch("missing");
@@ -256,6 +287,8 @@ fn a_missing_database_is_an_error_and_is_not_created() {
     assert!(!p.exists(), "a read must never create the database");
 }
 
+/// A read never changes the database generation (plan §2, the second
+/// read-only proof; the original q* tools only read the VDB too).
 #[test]
 fn the_database_is_not_changed_by_a_read() {
     let root = vdb("readonly");
@@ -265,6 +298,10 @@ fn the_database_is_not_changed_by_a_read() {
     assert_eq!(db.generation().unwrap(), before);
 }
 
+/// `qfile` finds owners by path, bare name and directory, and honours `-v`,
+/// `-S`, `-q`, `-F`, `-d` and `-o` (portage-utils 0.97.1 `qfile.c:481-619`
+/// reads the flags, `qfile_cb` at `:159-326` matches `CONTENTS`, and `-o` is
+/// the `non_orphans` inversion at `:590-605`).
 #[test]
 fn qfile_finds_owners_by_path_and_by_name() {
     let root = with_files("qfile");
@@ -313,6 +350,9 @@ fn qfile_finds_owners_by_path_and_by_name() {
     );
 }
 
+/// A directory argument reached through a symlink is tried under its real
+/// path too (portage-utils 0.97.1 `qfile.c:416-438` records the real
+/// dirname, and `qfile_cb` compares it at `:242-248`).
 #[test]
 fn qfile_follows_a_symlinked_directory_in_the_argument() {
     let root = with_files("qfile-link");
@@ -323,6 +363,10 @@ fn qfile_follows_a_symlinked_directory_in_the_argument() {
     );
 }
 
+/// One `(dev, ino)` set for the whole run, so a hard link counts once, with
+/// `-b`/`-S`/`-i` changing the units, the totals line and the ignored names
+/// (portage-utils 0.97.1 `qsize.c:103-185`, units at `:219-224`, totals at
+/// `:265-282`).
 #[test]
 fn qsize_counts_hard_links_once_and_reports_units() {
     let root = with_files("qsize");
@@ -354,6 +398,11 @@ fn qsize_counts_hard_links_once_and_reports_units() {
     assert_eq!(on(&root, &["qsize", "nosuch"]).0, 1);
 }
 
+/// `quse -I` prints the whole `IUSE` of the installed packages that have the
+/// flag (portage-utils 0.97.1 `quse.c:739-748` walks the VDB, with
+/// `quse_results_cb` at `:424-655`); `-e`/`-p`/`-R`/`-v` are the flags at
+/// `:676-688`, and non-exact matching is the owner's substring decision
+/// (plan §4).
 #[test]
 fn quse_lists_installed_packages_that_have_a_flag() {
     let root = with_files("quse");
@@ -381,6 +430,10 @@ fn quse_lists_installed_packages_that_have_a_flag() {
     );
 }
 
+/// `qwhich -I` prints the VDB entry's `.ebuild` path, its directory with `-d`
+/// and `cat/pn` with `-p` (portage-utils 0.97.1 `qwhich.c:221-227` for the VDB
+/// path, `:197-198` for `-p`); the tree default at `:109-113` and the
+/// no-selector refusal are in `LLM/code-notes/sestante/applets/qwhich.md`.
 #[test]
 fn qwhich_prints_where_the_installed_entry_is() {
     let root = with_files("qwhich");
@@ -402,6 +455,9 @@ fn qwhich_prints_where_the_installed_entry_is() {
     );
 }
 
+/// The same `qfile`/`qsize`/`quse` query gives the same answer on every
+/// backend, and a database has no directory for `qwhich -d` (plan §3 S1 and
+/// the read-only shape in §2).
 #[cfg(all(feature = "vdb-sqlite", feature = "vdb-redb"))]
 #[test]
 fn the_new_applets_agree_on_every_backend() {
@@ -483,6 +539,11 @@ fn with_deps(name: &str) -> PathBuf {
     root
 }
 
+/// `qdepends` prints `-d`/`-r` extractions of the installed `*DEPEND` files,
+/// `-Q` reverse hits, `-S` a parsed dependency string and `-v` the raw value
+/// (portage-utils 0.97.1 `qdepends.c:318-464`, flags at `:340-357`); the five
+/// types are PMS `DEPEND`/`RDEPEND`/`PDEPEND`/`BDEPEND`/`IDEPEND`, and
+/// `--json` is sestante's own (plan §2).
 #[test]
 fn qdepends_shows_forward_and_reverse_dependencies() {
     let root = with_deps("qdepends");
@@ -526,6 +587,10 @@ fn qdepends_shows_forward_and_reverse_dependencies() {
     );
 }
 
+/// `qgrep -J` searches the installed ebuilds; `-s`, `-S`, `-c`, `-l`, `-N`,
+/// `-i`, `-q`, `-v`, `-A` and `-x` are the shared line filters
+/// (portage-utils 0.97.1 `qgrep.c:435-658`, with `qgrep_cache_cb` at
+/// `:378-433`).
 #[test]
 fn qgrep_searches_the_installed_ebuilds() {
     let root = with_deps("qgrep");
@@ -563,6 +628,10 @@ fn qgrep_searches_the_installed_ebuilds() {
     assert_eq!(on(&root, &["qgrep", "-J", "-E", "x"]).0, 2);
 }
 
+/// `qcheck` compares every `CONTENTS` line with the filesystem; `-T` drops the
+/// mtime check, `-H` the digest, `-A` silences `AFK`, `-B` prints only bad
+/// packages, `-s` skips paths and `-u` is refused (portage-utils 0.97.1
+/// `qcheck.c:427-504`, with `qcheck_cb` at `:74-425`).
 #[test]
 fn qcheck_reports_missing_changed_and_good_files() {
     let root = with_deps("qcheck");
@@ -618,6 +687,8 @@ fn qcheck_reports_missing_changed_and_good_files() {
     );
 }
 
+/// The same `qdepends`/`qgrep`/`qcheck` query gives the same answer on every
+/// backend (plan §3 S2 and the read-only shape in §2).
 #[test]
 fn the_s2_applets_agree_on_every_backend() {
     let root = with_deps("backends-s2");

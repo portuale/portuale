@@ -1,5 +1,5 @@
 # sestante test scratch discipline
-
+Unit-test scratch roots use `portage-util::TempDir` guards; the exceptions and the retention policy are below.
 Unit-test scratch roots are `portage-util::TempDir` guards (backlog #954,
 dev-dependency only — no product edge): the guard removes the directory,
 including on panic, so a failing test leaves nothing behind. Helpers

@@ -245,6 +245,164 @@ fn depgraph_labels_masked_dependencies() {
 }
 
 #[test]
+fn meta_json_is_the_epkginfo_object() {
+    // Behaviour source: the sibling `epkginfo` JSON object
+    // (`crates/sestante/src/applets/epkginfo.rs:308-361`), chosen for
+    // `equery meta` by the owner's Option A decision for sestante `--json`.
+    // gentoolkit 0.8.2 has no `--json` at all (`equery/meta.py:527-534`).
+    let (r, g) = world("eqt-meta-json");
+    ebuild(
+        &g,
+        "app-misc",
+        "foo-1",
+        &[
+            ("KEYWORDS", "amd64 ~arm -sparc"),
+            ("SLOT", "0"),
+            ("LICENSE", "MIT"),
+            ("DESCRIPTION", "short"),
+        ],
+    );
+    ebuild(
+        &g,
+        "app-misc",
+        "foo-2",
+        &[
+            ("KEYWORDS", "amd64 ~arm"),
+            ("SLOT", "0"),
+            ("LICENSE", "MIT"),
+            ("HOMEPAGE", "https://x.example"),
+        ],
+    );
+    write(
+        &g.join("app-misc/foo/metadata.xml"),
+        "<pkgmetadata>\n<maintainer type=\"person\"><email>a@b.c</email><name>Ann</name></maintainer>\n\
+         <upstream><remote-id type=\"github\">o/r</remote-id></upstream>\n</pkgmetadata>\n",
+    );
+    let dir = g.join("app-misc/foo");
+    let (rc, out, _) = on(&r, &["equery", "--json", "meta", "foo"]);
+    assert_eq!(rc, 0);
+    let want = format!(
+        "{{\"package\":\"app-misc/foo\",\"maintainers\":[\"a@b.c\"],\
+         \"remote_ids\":[{{\"type\":\"github\",\"id\":\"o/r\"}}],\
+         \"homepage\":[\"https://x.example\"],\"description\":null,\
+         \"license\":\"MIT\",\"location\":\"{}\",\
+         \"versions\":[{{\"version\":\"1\",\"slot\":\"0\",\"keywords\":[\"-sparc\"]}},\
+         {{\"version\":\"2\",\"slot\":\"0\",\"keywords\":[\"amd64\",\"~arm\"]}}]}}\n",
+        dir.display()
+    );
+    assert_eq!(out, want);
+}
+
+#[test]
+fn meta_json_part_flags_keep_only_their_fields() {
+    // Behaviour source: sestante's own `--json` mode (the owner's Option A
+    // decision). `-x` is the raw XML as a JSON string, `-S` is one object per
+    // version with the stablereq cc list, `-u` adds the use flags;
+    // gentoolkit 0.8.2 has no `--json` at all.
+    let (r, g) = world("eqt-meta-json-parts");
+    ebuild(
+        &g,
+        "app-misc",
+        "foo-1",
+        &[
+            ("KEYWORDS", "~amd64 ~x86"),
+            ("SLOT", "0"),
+            ("LICENSE", "MIT"),
+            ("DESCRIPTION", "short"),
+        ],
+    );
+    write(
+        &g.join("app-misc/foo/metadata.xml"),
+        "<pkgmetadata>\n<maintainer type=\"person\"><email>a@b.c</email><name>Ann</name></maintainer>\n\
+         <use><flag name=\"x\">Does x</flag></use>\n\
+         <upstream><remote-id type=\"github\">o/r</remote-id></upstream>\n</pkgmetadata>\n",
+    );
+    let run = |flag: &str| on(&r, &["equery", "--json", "meta", flag, "foo"]).1;
+    assert_eq!(
+        run("-m"),
+        "{\"package\":\"app-misc/foo\",\"maintainers\":[\"a@b.c\"]}\n"
+    );
+    assert_eq!(
+        run("-l"),
+        "{\"package\":\"app-misc/foo\",\"license\":\"MIT\"}\n"
+    );
+    assert_eq!(
+        run("-d"),
+        "{\"package\":\"app-misc/foo\",\"description\":\"short\"}\n"
+    );
+    assert_eq!(
+        run("-k"),
+        "{\"package\":\"app-misc/foo\",\"versions\":[{\"version\":\"1\",\"slot\":\"0\",\"keywords\":[\"~amd64\",\"~x86\"]}]}\n"
+    );
+    assert_eq!(
+        run("-u"),
+        "{\"package\":\"app-misc/foo\",\"use_flags\":[{\"name\":\"x\",\"description\":\"Does x\"}]}\n"
+    );
+    assert_eq!(
+        run("-U"),
+        "{\"package\":\"app-misc/foo\",\"remote_ids\":[{\"type\":\"github\",\"id\":\"o/r\"}],\"homepage\":[]}\n"
+    );
+    assert_eq!(
+        run("-S"),
+        "{\"package\":\"app-misc/foo\",\"stablereq\":[{\"version\":\"1\",\"slot\":\"0\",\"ccs\":[\"amd64@gentoo.org\",\"x86@gentoo.org\"]}]}\n"
+    );
+    let x = run("-x");
+    assert!(
+        x.starts_with("{\"package\":\"app-misc/foo\",\"xml\":\"<pkgmetadata>"),
+        "{x}"
+    );
+    assert!(x.contains("</pkgmetadata>") && x.ends_with("\"}\n"), "{x}");
+    assert!(x.contains("a@b.c") && x.contains("\\\"github\\\""), "{x}");
+}
+
+#[test]
+fn depgraph_json_is_one_object_per_node() {
+    // Behaviour source: sestante's own `--json` mode (the owner's Option A
+    // decision). gentoolkit 0.8.2 has no `--json`
+    // (`equery/depgraph.py:199-200`).
+    let (r, g) = world("eqt-depgraph-json");
+    let m = |kw: &'static str, rd: &'static str| -> Vec<(&'static str, &'static str)> {
+        vec![("KEYWORDS", kw), ("SLOT", "0"), ("RDEPEND", rd)]
+    };
+    ebuild(
+        &g,
+        "app-misc",
+        "top-1",
+        &m(
+            "amd64",
+            ">=app-misc/mid-1:=[x,y(+)] !app-misc/old app-misc/gone",
+        ),
+    );
+    ebuild(&g, "app-misc", "mid-1", &m("amd64", "app-misc/leaf"));
+    ebuild(&g, "app-misc", "mid-2", &m("~amd64", ""));
+    ebuild(&g, "app-misc", "leaf-1", &m("amd64", ""));
+    let (rc, out, _) = on(&r, &["equery", "--json", "depgraph", "top"]);
+    assert_eq!(rc, 0);
+    assert_eq!(
+        out,
+        "{\"query\":\"top\",\"depth\":0,\"cpv\":\"app-misc/top-1\",\"atom\":null,\"mask\":\"amd64\",\"use_flags\":null}\n\
+         {\"query\":\"top\",\"depth\":1,\"cpv\":\"app-misc/mid-1\",\"atom\":\">=app-misc/mid-1\",\"mask\":\"amd64\",\"use_flags\":[\"x\",\"y(+)\"]}\n"
+    );
+    let (_, dropped, _) = on(
+        &r,
+        &["equery", "--json", "depgraph", "-A", "-M", "-U", "top"],
+    );
+    assert_eq!(
+        dropped,
+        "{\"query\":\"top\",\"depth\":0,\"cpv\":\"app-misc/top-1\",\"atom\":null,\"mask\":null,\"use_flags\":null}\n\
+         {\"query\":\"top\",\"depth\":1,\"cpv\":\"app-misc/mid-1\",\"atom\":null,\"mask\":null,\"use_flags\":null}\n"
+    );
+    // `-l` only changes the text layout: every object already carries depth.
+    let (_, linear, _) = on(&r, &["equery", "--json", "depgraph", "-l", "top"]);
+    assert_eq!(linear, out);
+    let (_, deep, _) = on(&r, &["equery", "--json", "depgraph", "--depth=2", "top"]);
+    assert!(
+        deep.contains("\"depth\":2,\"cpv\":\"app-misc/leaf-1\""),
+        "{deep}"
+    );
+}
+
+#[test]
 fn list_reads_the_tree_with_p_o_i_and_m() {
     let (r, g) = world("eqt-list");
     let o = repo(&r, "ovl");

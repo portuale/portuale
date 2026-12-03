@@ -53,7 +53,7 @@ fn search(
     let pkgs = query::select(db, "*/*", false)?;
     let mut found = false;
     for (i, flag) in flags.iter().enumerate() {
-        if i > 0 && !eq.quiet {
+        if i > 0 && eq.verbose() {
             writeln!(out).map_err(|e| e.to_string())?;
         }
         heading(eq, out, &format!("USE flag {flag} ... "));

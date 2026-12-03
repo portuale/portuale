@@ -62,6 +62,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
+    if let Some(rc) = args::write_version(&p, "qdepends", out) {
+        return rc;
+    }
     if let Some(bad) = p.unknown(KNOWN) {
         let name = bad.trim_start_matches('-');
         let why = if LATER.contains(&name) {
@@ -325,7 +328,7 @@ fn search(db: &ReadDb, p: &Parsed, output: Output, out: &mut dyn Write) -> Resul
 
 fn label(p: &Parsed, pkg: &Pkg) -> Result<String, String> {
     match p.value(&["F", "format"]) {
-        Some(f) => expand(f, &Split::parse(&pkg.cpv())?),
+        Some(f) => Ok(expand(f, &Split::parse(&pkg.cpv())?)),
         None => Ok(pkg.cpv()),
     }
 }

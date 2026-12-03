@@ -183,6 +183,52 @@ fn has_package_prints_the_value_and_checks_arguments() {
 }
 
 #[test]
+fn json_mode_has_no_headings_or_blank_lines() {
+    // `--json` is sestante's own mode: gentoolkit 0.8.2 `has.py:148-149` and
+    // `hasuse.py:133-135` have no `--json`. One object per result line is
+    // `crates/sestante/src/common.rs:8-13`; headings and blank separators are
+    // text-only layout.
+    let r = vdb("eq-json-pure");
+    let (rc, out, _) = on(&r, &["equery", "-N", "--json", "list", "dev-lang/*"]);
+    assert_eq!(rc, 0);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert!(lines.iter().all(|l| l.starts_with('{')), "{out}");
+    // Several flags keep their blank separator in text mode only.
+    let (_, out, _) = on(&r, &["equery", "-N", "--json", "hasuse", "nls", "ssl"]);
+    assert_eq!(out.lines().count(), 4, "{out}");
+    assert!(out.lines().all(|l| l.starts_with('{')), "{out}");
+    let (_, out, _) = on(&r, &["equery", "-N", "--json", "has", "LICENSE", "GPL-3+"]);
+    assert_eq!(
+        out,
+        "{\"location\":\"I--\",\"mask\":\"  \",\"cpv\":\"sys-apps/sed-4.10-r1\",\"slot\":\"0\",\"repo\":\"gentoo\"}\n"
+    );
+}
+
+#[test]
+fn has_package_json_is_one_object() {
+    // `--json` is sestante's own mode (gentoolkit 0.8.2 `has.py:148-149` has
+    // no `--json`); `{"var","value"}` is the owner's Option A choice.
+    let r = vdb("eq-has-pkg-json");
+    let (rc, out, _) = on(
+        &r,
+        &["equery", "--json", "has", "--package", "sed", "LICENSE"],
+    );
+    assert_eq!(rc, 0);
+    assert_eq!(out, "{\"var\":\"LICENSE\",\"value\":\"GPL-3+\"}\n");
+    // The value is the same collapsed-whitespace string as the text form.
+    let (_, text, _) = on(&r, &["equery", "has", "--package", "sed", "CFLAGS"]);
+    let (_, json, _) = on(
+        &r,
+        &["equery", "--json", "has", "--package", "sed", "CFLAGS"],
+    );
+    assert_eq!(
+        json,
+        format!("{{\"var\":\"CFLAGS\",\"value\":\"{}\"}}\n", text.trim())
+    );
+}
+
+#[test]
 fn has_and_hasuse_accept_the_legacy_installed_flag() {
     // Behaviour source: gentoolkit 0.8.2, equery/has.py:148 and
     // hasuse.py:133-135: -i/--installed stay in the opts but do nothing.

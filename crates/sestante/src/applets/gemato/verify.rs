@@ -183,7 +183,11 @@ fn verify_one(path: &str, o: &Opts, out: &mut dyn Write) -> Result<u8, String> {
     }
     if parsed.signed && !o.skip_signature {
         let env = sig::Env::new(o.keyfile.as_deref())?;
-        let v = env.check(&["-"], &raw)?;
+        let v = env.check(sig::CheckArgs {
+            args: &["-"],
+            stdin: &raw,
+            require_all_good: true,
+        })?;
         if !v.good {
             t.add("Manifest", &format!("signature check failed: {}", v.detail));
         }

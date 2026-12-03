@@ -134,11 +134,27 @@ fn manifest_above(path: &Path) -> Option<std::path::PathBuf> {
 }
 
 fn config(p: &args::Parsed, update: bool) -> Result<Config, String> {
-    let profile = p.value(&["p"]).map(Profile::parse).transpose()?;
-    let hashes_arg = p.value(&["H"]);
-    if profile.is_none() && hashes_arg.is_none() {
-        return Err("a profile (-p) or a list of hashes (-H) is needed".into());
+    let profile = p
+        .value(&["p"])
+        .map(Profile::parse)
+        .transpose()?
+        .unwrap_or(Profile::Default);
+    if let Some(v) = p.value(&["j"]) {
+        let jobs: i64 = v
+            .parse()
+            .map_err(|_| format!("argument -j/--jobs: invalid int value: '{v}'"))?;
+        if jobs < 1 {
+            return Err("--jobs must be positive".into());
+        }
     }
+    let hashes = match p.value(&["H"]) {
+        Some(spec) => super::hash_names(spec)?,
+        None => super::hash_names(
+            profile
+                .implied_hashes()
+                .ok_or("--hashes must be specified if not implied by --profile")?,
+        )?,
+    };
     if p.has(&["i"]) && !update {
         return Err("-i is an option of update".into());
     }
@@ -148,13 +164,10 @@ fn config(p: &args::Parsed, update: bool) -> Result<Config, String> {
     if p.has(&["k"]) && !p.has(&["s"]) {
         return Err("-k names the key for -s".into());
     }
-    if let Some(f) = p.value(&["C"])
-        && !matches!(f, "gz" | "gzip")
-    {
-        return Err(format!("compression format {f} is not supported (gz only)"));
-    }
-    let profile = profile.unwrap_or(Profile::Default);
-    let hashes = super::hash_names(hashes_arg.unwrap_or("BLAKE2B SHA512"))?;
+    let format = match p.value(&["C"]) {
+        Some(f) => create::Compression::parse(f)?,
+        None => create::Compression::Gz,
+    };
     let sign = p.has(&["s"]).then(|| p.value(&["k"]).map(str::to_string));
     let secure = if p.has(&["no-require-secure-hashes"]) {
         false
@@ -174,6 +187,7 @@ fn config(p: &args::Parsed, update: bool) -> Result<Config, String> {
         profile,
         hashes,
         compress_at,
+        format,
         timestamp: p.has(&["t"]),
         force: p.has(&["f"]),
         incremental: p.has(&["i"]),

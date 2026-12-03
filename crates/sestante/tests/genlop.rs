@@ -1,5 +1,9 @@
 //! `genlop` over a hand-written `emerge.log`. Times use `-g` so the
 //! output does not depend on the time zone of the machine.
+//!
+//! Expected behaviour comes from genlop 0.30.12 (Perl, host `/usr/bin/genlop`),
+//! read for behaviour only; `--json` is sestante's own (plan §2), and each
+//! test names the function it reads or the decision it pins.
 
 mod support;
 
@@ -53,6 +57,8 @@ fn genlop(name: &str, args: &[&str]) -> (u8, String, String) {
     (rc, out, err)
 }
 
+/// A bare name lists every merge of the package with its start time and
+/// duration (genlop 0.30.12 `genlop:1170-1225`, `print_gtime` at `:419-453`).
 #[test]
 fn a_name_lists_its_merges_and_times() {
     let (rc, out, _) = genlop("gl-name", &["-t", "sed"]);
@@ -67,6 +73,9 @@ fn a_name_lists_its_merges_and_times() {
     );
 }
 
+/// A name match is case-insensitive unless `-S`, and an incomplete name is no
+/// match (genlop 0.30.12 `genlop:455-544` `gen_regexp`, called without `/i`
+/// only under `-S`).
 #[test]
 fn a_name_is_exact_and_case_does_not_matter_unless_capital_s() {
     let (_, out, _) = genlop("gl-case", &["FOO"]);
@@ -78,6 +87,9 @@ fn a_name_is_exact_and_case_does_not_matter_unless_capital_s() {
     assert_eq!(err, "!!! Error: no merge found for 'fo'\n");
 }
 
+/// `cat/` and a complete `cat/pf` narrow the match; a version prefix is not
+/// enough for a merge (genlop 0.30.12 `genlop:504-530`, the target split in
+/// `gen_regexp`).
 #[test]
 fn a_category_and_a_full_version_narrow_the_match() {
     let (_, out, _) = genlop("gl-cat", &["app-misc/"]);
@@ -90,6 +102,9 @@ fn a_category_and_a_full_version_narrow_the_match() {
     assert_eq!(rc, 1);
 }
 
+/// `+` in a name is literal; genlop 0.30.12 escapes only `+` (`genlop:873`),
+/// where sestante regex-escapes every literal part
+/// (`LLM/code-notes/sestante/applets/genlop.md` `fn Matcher::new`).
 #[test]
 fn a_plus_in_a_name_is_literal() {
     let (rc, out, _) = genlop("gl-plus", &["gtk+"]);
@@ -97,12 +112,17 @@ fn a_plus_in_a_name_is_literal() {
     assert!(out.contains(">>> dev-libs/gtk+-3.24.1"));
 }
 
+/// A merge whose start and end are the same second prints the original's
+/// `log error; merge time unknown.` (genlop 0.30.12 `genlop:1207-1219`).
 #[test]
 fn zero_merge_time_is_a_log_error() {
     let (_, out, _) = genlop("gl-zero", &["-t", "app-misc/Foo"]);
     assert!(out.contains("merge time: log error; merge time unknown.\n\n"));
 }
 
+/// `-s` treats the argument as a regular expression (genlop 0.30.12
+/// `genlop:455-544` `gen_regexp`); a bad pattern is exit 2 by the sestante
+/// decision where the original dies (`genlop.md` `fn run`).
 #[test]
 fn search_uses_a_regular_expression() {
     let (_, out, _) = genlop("gl-search", &["-s", "^app-misc/f"]);
@@ -113,6 +133,8 @@ fn search_uses_a_regular_expression() {
     assert!(err.contains("invalid pattern"));
 }
 
+/// `-l` lists merges, `-l -u` both headings in time order and `-u` alone the
+/// unmerges (genlop 0.30.12 `genlop:1174-1200`).
 #[test]
 fn list_shows_merges_and_unmerge_adds_the_unmerges_in_time_order() {
     let (_, out, _) = genlop("gl-list", &["-l"]);
@@ -137,6 +159,8 @@ fn list_shows_merges_and_unmerge_adds_the_unmerges_in_time_order() {
     assert_eq!(out.matches("<<<").count(), 1);
 }
 
+/// `-r` lists the syncs and git pulls from the log (genlop 0.30.12
+/// `genlop:995-1030`, `sub rsync`).
 #[test]
 fn rsync_lists_syncs_and_git_pulls() {
     let (rc, out, _) = genlop("gl-r", &["-r"]);
@@ -148,6 +172,9 @@ fn rsync_lists_syncs_and_git_pulls() {
     );
 }
 
+/// `--date` is sestante's own filter (genlop 0.30.12 takes any Date::Manip
+/// text); the accepted forms and the future-date error are in
+/// `LLM/code-notes/sestante/applets/genlop.md` `fn run`.
 #[test]
 fn dates_limit_the_history() {
     let (_, out, _) = genlop("gl-date", &["-l", "--date", "2023-11-15"]);
@@ -162,6 +189,7 @@ fn dates_limit_the_history() {
     assert!(err.contains("invalid date"));
 }
 
+/// `--json` is sestante's own output mode, not an original option (plan §2).
 #[test]
 fn json_lines() {
     let (_, out, _) = genlop("gl-json", &["--json", "-t", "gtk+"]);
@@ -171,6 +199,9 @@ fn json_lines() {
     );
 }
 
+/// The default log is `<root>/var/log/emerge.log` (genlop 0.30.12
+/// `genlop:87-92` `get_logdir`, adapted to `--root`); an unreadable log is
+/// exit 2 by the sestante decision (`genlop.md` `fn run`).
 #[test]
 fn the_log_defaults_to_the_one_under_the_root() {
     let r = scratch("gl-root");
@@ -184,6 +215,9 @@ fn the_log_defaults_to_the_one_under_the_root() {
     assert!(err.contains("cannot read"));
 }
 
+/// An unknown option and no target are exit 2 by the sestante decision
+/// (plan §2); genlop 0.30.12 exits 255 and prints its help with 0
+/// (`genlop.md` `fn run`).
 #[test]
 fn unknown_options_and_missing_targets_fail_with_two() {
     let (rc, _, err) = genlop("gl-bad", &["-z"]);
@@ -194,7 +228,7 @@ fn unknown_options_and_missing_targets_fail_with_two() {
     assert!(err.contains("usage"));
 }
 
-// Backlog #876: `-c`, `-i`, `-p` and the `-q` no-op. Behaviour source for all
+// `-c`, `-i`, `-p` and the `-q` no-op. Behaviour source for all
 // of these tests is the original genlop 0.30.12 (Perl, host `/usr/bin/genlop`):
 // `current()` for `-c`, `pretend()` for `-p`, `info()` for `-i`, and the `-q`
 // online-query flag (obsolete, parsed and ignored here). Deterministic: every
@@ -440,7 +474,9 @@ fn pretend_without_packages_reports_nothing_pretended() {
     assert_eq!(err, "\n!!! Error: no pretended packages found.\n");
 }
 
-/// `-q` is obsolete: it parses (also bundled) and changes nothing.
+/// `-q` is genlop 0.30.12's obsolete linuxhowtos query flag (`genlop:303`):
+/// parsed (also bundled) and ignored here with no network (`genlop.md`
+/// `fn run`).
 #[test]
 fn quiet_is_parsed_and_changes_nothing() {
     let plain = genlop("gl-qplain", &["-t", "sed"]);
@@ -451,7 +487,9 @@ fn quiet_is_parsed_and_changes_nothing() {
     assert!(err.contains("usage"), "{err}");
 }
 
-/// `-p` JSON: one prediction object per package plus the total.
+/// `-p` JSON: one prediction object per package plus the total, in sestante's
+/// own output mode (plan §2; the fields are in `genlop.md`
+/// `fn show_pretend`).
 #[test]
 fn pretend_json_lines() {
     let r = root_log("gl-prejson", INFO_LOG);
@@ -465,7 +503,8 @@ fn pretend_json_lines() {
 }
 
 /// `-c` JSON carries the same fields as the text lines; the elapsed time
-/// moves, so only the shape around it is pinned.
+/// moves, so only the shape around it is pinned. `--json` is sestante's own
+/// output mode (plan §2; `genlop.md` `fn show_current`).
 #[test]
 fn current_json_lines() {
     let r = root_log("gl-curjson", CUR_LOG);
@@ -507,7 +546,9 @@ fn long_modes_match_the_short_ones() {
     );
 }
 
-/// `-i` JSON: the totals object and one object per installed ebuild.
+/// `-i` JSON: the totals object and one object per installed ebuild, in
+/// sestante's own output mode (plan §2; the fields are in `genlop.md`
+/// `fn show_info`).
 #[test]
 fn info_json_lines() {
     let r = root_log("gl-infojson", INFO_LOG);
@@ -523,6 +564,9 @@ fn info_json_lines() {
     );
 }
 
+/// A name with its own dash is split at the first `-digit`, so `x-y` and
+/// `x-y-2.0-r1` both match (genlop 0.30.12 `genlop:514-525`; sestante keeps
+/// the tail genlop dropped, `genlop.md` `fn Matcher::new`).
 #[test]
 fn a_name_with_a_dash_and_a_version_is_split_at_the_first_dash_digit() {
     let r = scratch("gl-dash");

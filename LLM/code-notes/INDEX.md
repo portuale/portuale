@@ -592,12 +592,14 @@
 - [crates/required-use-harness/src/main.rs](required-use-harness/main.md) — Neutral CLI test-harness binary for REQUIRED_USE checking.
 
 ## sestante
+- [crates/sestante/src/applets/args.rs](sestante/applets/args.md) — The small option scanner the applets share: clustered short flags, long flags, values, and the shared `-V`/`--version` version banner.
+- [crates/sestante/src/applets/atom_split.rs](sestante/applets/atom_split.md) — Splits an atom or a `pf` into the named parts qatom prints, and writes an atom back (#857, #879).
 - [crates/sestante/src/applets/catalyst.rs](sestante/applets/catalyst.md) — `catalyst`, read-only apart from the snapshot (`-s`), after **catalyst 4.2.0** (the tree's `dev-util/catalyst`, GPL-2: behaviour only, nothing copied). Owner decision 2026-11-30: in scope, low priority; checking, showing, planning and explaining, no build driving. Before 2026-11-30 this applet followed catalyst 3 from memory and was wrong (backlog #881, plan `LLM/09.864-sestante-catalyst.opus.md` §1); the old notes are replaced, not appended, because they described code that no longer exists.
 - [crates/sestante/src/applets/cfgprotect.rs](sestante/applets/cfgprotect.md) — The config-protect engine shared by `etc-update` and `dispatch-conf` (plan 09.861 slice A). Behaviour read from the original `etc-update` script and Portage's `dispatch-conf`; no code copied.
 - [crates/sestante/src/applets/crossdev.rs](sestante/applets/crossdev.md) — `crossdev`: validates a target tuple and plans a cross toolchain. Owner decision 2026-11-30: in scope, low priority, start with target validation and overlay set-up planning (dry run). crossdev is not installed on this host and its source was not available: everything below is written from memory of its command line and is our own implementation. Points marked UNSURE are guesses to check against the real tool.
 - [crates/sestante/src/applets/deps.rs](sestante/applets/deps.md) — Dependency-string helpers for `qdepends` (#857, S2).
 - [crates/sestante/src/applets/dispatch_conf.rs](sestante/applets/dispatch_conf.md) — `dispatch-conf`: `--auto`, `--list` and the interactive walk (plan 09.861 slice A, interactive per owner decision). Engine in `cfgprotect.rs`.
-- [crates/sestante/src/applets/eclean.rs](sestante/applets/eclean.md) — 
+- [crates/sestante/src/applets/eclean.rs](sestante/applets/eclean.md) — `eclean-dist`/`eclean-pkg`: delete the distfiles and binary packages nothing needs, after gentoolkit's `eclean`; `-p` writes nothing.
 - [crates/sestante/src/applets/eix.rs](sestante/applets/eix.md) — `eix`: searches the index written by `eix-update` (or by the real `eix-update`: both are read).
 - [crates/sestante/src/applets/eix_update.rs](sestante/applets/eix_update.md) — `eix-update`: writes the eix index from the repositories' md5-cache.
 - [crates/sestante/src/applets/eixdb.rs](sestante/applets/eixdb.md) — Reader and writer of the eix index file, format version 39 (eix 0.36.9), written from `doc/eix-db.txt` of the eix tarball and checked against real files.
@@ -606,33 +608,37 @@
 - [crates/sestante/src/applets/eixview.rs](sestante/applets/eixview.md) — How `eix` writes a package. Every rule here was found by comparing with the real `eix -n` over the whole tree of this host with an empty configuration (`PORTAGE_CONFIGROOT` and `ROOT` pointing to a root with only a profile symlink and `repos.conf`): `eix`, `eix -c`, `eix -l` agree except for the `{gpkg}` tag (binary packages are not looked at), and with a copy of the host's installed database also `-I`, `-I -c`, `-I -l`.
 - [crates/sestante/src/applets/elogv.rs](sestante/applets/elogv.md) — `elogv`: a plain listing, or the interactive (ratatui) viewer on a terminal. Nothing writes. Uses `elog.rs` (see the `eread` note) and the crate-level `elog_viewer` module.
 - [crates/sestante/src/applets/emaint.rs](sestante/applets/emaint.md) — `emaint`, the first applet whose purpose is to write (plan 09.860, slice 1: `world`, `cleanresume`, `cleanconfmem`; slice 2: `logs`, `merges`, `binhost`; later, item 869: `sync`). Behaviour comes from the file formats, not from Portage's output; the original modules (`portage/emaint/modules/`) were read for behaviour only.
-- [crates/sestante/src/applets/emirrordist.rs](sestante/applets/emirrordist.md) — 
+- [crates/sestante/src/applets/emergelog.rs](sestante/applets/emergelog.md) — Reads `emerge.log` into the merge, unmerge and sync operations the log applets use (#857, slice S4).
+- [crates/sestante/src/applets/emirrordist.rs](sestante/applets/emirrordist.md) — `emirrordist`: the dry-run half of Portage's `emirrordist`, comparing a distfiles directory with the repository's Manifests; it never fetches.
 - [crates/sestante/src/applets/enalyze.rs](sestante/applets/enalyze.md) — gentoolkit's `enalyze` (#858), read only by owner decision. Parts: `enalyze/data.rs` (installed packages, system settings, flag and keyword analysis), `enalyze/print.rs` (text wrapping). Compared on the host (`NO_COLOR=1`, `--root /`, gentoolkit 0.8.2): `analyze keywords` (plain and `-v`) and `rebuild keywords -p` are byte identical; `analyze use` / `analyze packages` are identical except for the differences below. The host's `rebuild use -p` crashes, so that report is built from the source only.
 - [crates/sestante/src/applets/env_update.rs](sestante/applets/env_update.md) — `env-update`, sestante's own implementation (owner decision 2026-11-30: sestante must have it). Written from the behaviour of Gentoo's `env-update`/`env_update()` and from what portuale decided; `crates/portuale/src/env_update.rs` was read, not copied, and sestante does not depend on it.
 - [crates/sestante/src/applets/epkginfo.rs](sestante/applets/epkginfo.md) — `epkginfo` is gentoolkit's `equery meta` (#858). Compared with the host on four packages and every option: identical except the points below.
-- [crates/sestante/src/applets/equery/belongs.rs](sestante/applets/equery/belongs.md) — 
-- [crates/sestante/src/applets/equery/check.rs](sestante/applets/equery/check.md) — 
-- [crates/sestante/src/applets/equery/depends.rs](sestante/applets/equery/depends.md) — 
-- [crates/sestante/src/applets/equery/depgraph.rs](sestante/applets/equery/depgraph.md) — 
-- [crates/sestante/src/applets/equery/files.rs](sestante/applets/equery/files.md) — 
-- [crates/sestante/src/applets/equery/has.rs](sestante/applets/equery/has.md) — 
-- [crates/sestante/src/applets/equery/hasuse.rs](sestante/applets/equery/hasuse.md) — 
+- [crates/sestante/src/applets/equery/belongs.rs](sestante/applets/equery/belongs.md) — gentoolkit 0.8.2 `equery belongs`: which installed packages own a file, with regex and early-out forms.
+- [crates/sestante/src/applets/equery/check.rs](sestante/applets/equery/check.md) — gentoolkit 0.8.2 `equery check`: compare installed files with the package's `CONTENTS` and report missing or changed entries.
+- [crates/sestante/src/applets/equery/depends.rs](sestante/applets/equery/depends.md) — gentoolkit 0.8.2 `equery depends`: which installed packages depend on a name, read from their dependency fields.
+- [crates/sestante/src/applets/equery/depgraph.rs](sestante/applets/equery/depgraph.md) — gentoolkit 0.8.2 `equery depgraph`: the dependency tree of the matching tree packages, without USE evaluation.
+- [crates/sestante/src/applets/equery/files.rs](sestante/applets/equery/files.md) — gentoolkit 0.8.2 `equery files`: the files a package installed, as its `CONTENTS` records them.
+- [crates/sestante/src/applets/equery/has.rs](sestante/applets/equery/has.md) — gentoolkit 0.8.2 `equery has`: installed packages whose recorded variable holds a word.
+- [crates/sestante/src/applets/equery/hasuse.rs](sestante/applets/equery/hasuse.md) — gentoolkit 0.8.2 `equery hasuse`: installed packages whose `IUSE` has a flag.
 - [crates/sestante/src/applets/equery/keywords.rs](sestante/applets/equery/keywords.md) — `equery keywords` runs the `eshowkw` table (`eshowkw::run_as`), as gentoolkit does; see `applets/eshowkw.md`. The options are eshowkw's.
-- [crates/sestante/src/applets/equery/list.rs](sestante/applets/equery/list.md) — 
-- [crates/sestante/src/applets/equery/meta.rs](sestante/applets/equery/meta.md) — 
-- [crates/sestante/src/applets/equery/size.rs](sestante/applets/equery/size.md) — 
-- [crates/sestante/src/applets/equery/uses.rs](sestante/applets/equery/uses.md) — 
-- [crates/sestante/src/applets/equery/vis.rs](sestante/applets/equery/vis.md) — 
-- [crates/sestante/src/applets/equery/which.rs](sestante/applets/equery/which.md) — 
+- [crates/sestante/src/applets/equery/list.rs](sestante/applets/equery/list.md) — gentoolkit 0.8.2 `equery list`: installed packages matching a query, and the row printing shared with `has`/`hasuse`.
+- [crates/sestante/src/applets/equery/meta.rs](sestante/applets/equery/meta.md) — gentoolkit 0.8.2 `equery meta`: what `metadata.xml` and the cache say about a tree package.
+- [crates/sestante/src/applets/equery/mod.rs](sestante/applets/equery/mod.md) — The `equery` front end: global flags, the 13 module aliases and the quiet/pipe rule, after gentoolkit 0.8.2.
+- [crates/sestante/src/applets/equery/query.rs](sestante/applets/equery/query.md) — Which installed packages an `equery` query names: a bare name is the exact package name, an atom follows `pkgmatch`, a regex is searched in `category/name`.
+- [crates/sestante/src/applets/equery/size.rs](sestante/applets/equery/size.md) — gentoolkit 0.8.2 `equery size`: file count and bytes of installed packages, from `CONTENTS` and the files on disk.
+- [crates/sestante/src/applets/equery/uses.rs](sestante/applets/equery/uses.md) — gentoolkit 0.8.2 `equery uses`: the USE flags of a tree package with their final settings.
+- [crates/sestante/src/applets/equery/vis.rs](sestante/applets/equery/vis.md) — gentoolkit 0.8.2 visibility rules: keywords against `ACCEPT_KEYWORDS`, `package.mask`, and the matching of tree ebuilds by name.
+- [crates/sestante/src/applets/equery/which.rs](sestante/applets/equery/which.md) — gentoolkit 0.8.2 `equery which`: the path of the best visible ebuild for a package.
 - [crates/sestante/src/applets/eread.rs](sestante/applets/eread.md) — `eread` and the shared elog scanner `elog.rs`. Nothing writes: no prompt, no delete (the original pages the file and offers to delete it; here it only prints).
 - [crates/sestante/src/applets/eshowkw.rs](sestante/applets/eshowkw.md) — The keyword table of gentoolkit's `eshowkw`, shared with `equery keywords` (#858). Compared with the host on 14 packages and option sets (`-a`, `-P`, `-S`): byte identical.
 - [crates/sestante/src/applets/etc_update.rs](sestante/applets/etc_update.md) — `etc-update`, non-interactive only (plan 09.861 slice A). Engine in `cfgprotect.rs` (see its note).
 - [crates/sestante/src/applets/euse.rs](sestante/applets/euse.md) — `euse`: describe USE flags (`-i`/`-I`/`-a`) and edit them (`-E`/`-D`/`-R`/`-P`, `-p package`) in `make.conf` or `package.use`.
-- [crates/sestante/src/applets/format.rs](sestante/applets/format.md) — The `-F` format strings (#857).
+- [crates/sestante/src/applets/format.rs](sestante/applets/format.md) — The `-F` format strings of the q* applets (#857).
 - [crates/sestante/src/applets/gemato/mod.rs](sestante/applets/gemato.md) — `gemato` read side (#859), after `docs/gemato.md` (GLEP 74). Files: `mod.rs` (commands, `hash`, `openpgp-verify*`), `verify.rs` (tree check), `manifest.rs` (parser), `sig.rs` (system `gpg`).
-- [crates/sestante/src/applets/genlop.rs](sestante/applets/genlop.md) — 
+- [crates/sestante/src/applets/genlop.rs](sestante/applets/genlop.md) — `genlop`: merge, unmerge and sync history from `emerge.log`, after genlop 0.30.12, plus `-c`, `-i` and `-p`.
 - [crates/sestante/src/applets/imlate.rs](sestante/applets/imlate.md) — gentoolkit's `imlate` (#858). The host's copy crashes without a Portage settings object, so the behaviour comes from the source only; no host comparison was possible.
 - [crates/sestante/src/applets/mirrorselect.rs](sestante/applets/mirrorselect.md) — `mirrorselect`: ranks distfile mirrors and prints `GENTOO_MIRRORS="url url"`; with `-r` it ranks rsync mirrors and prints or stores (`-o`) the fastest as `sync-uri`. Owner decision 2026-11-30: in scope, low priority; only the legacy `/etc/make.*` files are out of scope, `/etc/portage/make.conf` is not; writes only with an explicit flag. The GPL original (mirrorselect 2.7.0) was read for behaviour only, nothing is copied.
+- [crates/sestante/src/applets/pkgmatch.rs](sestante/applets/pkgmatch.md) — Which installed packages a command-line name stands for, shared by the applets that take package names (#857, #879).
 - [crates/sestante/src/applets/qatom.rs](sestante/applets/qatom.md) — `qatom` (#857, S0): splits atoms, needs no database.
 - [crates/sestante/src/applets/qcheck.rs](sestante/applets/qcheck.md) — `qcheck` (#857, S2): every `CONTENTS` line against the file system under `--root`.
 - [crates/sestante/src/applets/qdepends.rs](sestante/applets/qdepends.md) — `qdepends` on the installed-package database (#857, S2). Dependency strings come from the VDB files `DEPEND`, `RDEPEND`, `PDEPEND`, `BDEPEND`, `IDEPEND`, parsed by `deps.rs`.
@@ -642,20 +648,23 @@
 - [crates/sestante/src/applets/qlist.rs](sestante/applets/qlist.md) — `qlist`, the first applet that reads the installed-package database (#857, plan `LLM/09.857-sestante-multicall.opus.md`, S0).
 - [crates/sestante/src/applets/qlop.rs](sestante/applets/qlop.md) — `qlop` over `emerge.log` (#857, slice S4). Parsing is in `emergelog.rs`. Output checked against the host's portage-utils `qlop` on a 300k-line log: byte-identical for `-l -t -tv -tH -tM -te -tq -a -av -c -cH -p -pv -E -Ev -q -E -u -U -s -d ...` (2026-11-29).
 - [crates/sestante/src/applets/qmanifest.rs](sestante/applets/qmanifest.md) — `qmanifest` check side (#859). Reads Manifest2 files (GLEP 74): types MANIFEST, DATA, EBUILD, MISC, AUX (a file in `files/`), IGNORE, DIST, TIMESTAMP.
-- [crates/sestante/src/applets/qpkg.rs](sestante/applets/qpkg.md) — 
+- [crates/sestante/src/applets/qpkg.rs](sestante/applets/qpkg.md) — Read side of portage-utils `qpkg`: the binary packages in `$PKGDIR` and which nothing needs; `-c`/`-E` delete only without `-p`.
 - [crates/sestante/src/applets/qsearch.rs](sestante/applets/qsearch.md) — `qsearch` over the repositories (#858). The newest version of each package (per repository) is the one shown, its `DESCRIPTION` or, with `-H`, its `HOMEPAGE`.
 - [crates/sestante/src/applets/qsize.rs](sestante/applets/qsize.md) — `qsize` (#857, S1): file counts and size of installed packages, measured on disk.
-- [crates/sestante/src/applets/qtbz2.rs](sestante/applets/qtbz2.md) — 
+- [crates/sestante/src/applets/qtbz2.rs](sestante/applets/qtbz2.md) — portage-utils `qtbz2`: split a `.tbz2` into `tar.bz2` and xpak, or join them (`-j`).
 - [crates/sestante/src/applets/qtegrity.rs](sestante/applets/qtegrity.md) — `qtegrity` check side (#859). The original is about the kernel's IMA, not the VDB: it reads `/sys/kernel/security/ima/ascii_runtime_measurements` (lines `10 <template hash> ima-ng <algo>:<digest> <path>`) and compares each recorded digest of an executable with a store of known-good digests, `/var/db/QTEGRITY_custom` first, then `/var/db/QTEGRITY` (lines `algo:digest file:/path`, the form `-a` writes).
 - [crates/sestante/src/applets/quse.rs](sestante/applets/quse.md) — `quse -I` (#857, S1): installed packages whose `IUSE` has a flag.
 - [crates/sestante/src/applets/qwhich.rs](sestante/applets/qwhich.md) — `qwhich`: where a package's files are kept. `-I` (#857, S1) reads the installed
-- [crates/sestante/src/applets/qxpak.rs](sestante/applets/qxpak.md) — 
+- [crates/sestante/src/applets/qxpak.rs](sestante/applets/qxpak.md) — portage-utils `qxpak`: list or extract xpak members (also from a gpkg's metadata), or create a bare xpak (`-c`).
 - [crates/sestante/src/applets/revdep_rebuild.rs](sestante/applets/revdep_rebuild.md) — `revdep-rebuild -p`: report only. Nothing writes and no package manager runs; without `-p` it exits 2.
 - [crates/sestante/src/applets/treekw.rs](sestante/applets/treekw.md) — Shared pieces of the tree applets about keywords (#858): `qkeyword`, `eshowkw`, `equery keywords`, `imlate`, `epkginfo`.
-- [crates/sestante/src/applets/useflags.rs](sestante/applets/useflags.md) — 
+- [crates/sestante/src/applets/useflags.rs](sestante/applets/useflags.md) — The USE-flag reader shared by `euse` and `equery uses`: repository descriptions and the make.globals/profile/make.conf/package.use layers.
+- [crates/sestante/src/common.rs](sestante/common.md) — The options every applet shares, taken off the command line before the applet sees it (#857, plan `09.857-sestante-multicall.opus.md` §1.3 and §2).
 - [crates/sestante/src/ctx.rs](sestante/ctx.md) — The read-only database handle every applet gets (#857, S0).
-- [crates/sestante/src/host.rs](sestante/host.md) — 
-- [sestante test scratch discipline](sestante/test-scratch.md) — 
+- [crates/sestante/src/host.rs](sestante/host.md) — `--host=NAME`: run the applet over SSH and relay its answer, never falling back to a local query.
+- [crates/sestante/src/json.rs](sestante/json.md) — The few JSON writers the applets need; no dependency for them (plan `09.857-sestante-multicall.opus.md` §2).
+- [crates/sestante/src/lib.rs](sestante/lib.md) — The multicall front end: choose the applet, take off the shared options and the remote host, run it (#857, plan `09.857-sestante-multicall.opus.md` §1.1 and §2).
+- [sestante test scratch discipline](sestante/test-scratch.md) — Unit-test scratch roots use `portage-util::TempDir` guards; the exceptions and the retention policy are below.
 
 ## use-reduce-harness
 - [crates/use-reduce-harness/src/main.rs](use-reduce-harness/main.md) — Neutral CLI test-harness binary for `use_reduce(flat=True)`.

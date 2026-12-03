@@ -84,15 +84,27 @@ fn format_wins_over_verbose_and_ignores_the_summary() {
     );
 }
 
-/// A variable the shared expander does not know is an error here, as with
-/// `qfile -F` and `qdepends -F`. Residue against portage-utils 0.97.1
-/// `libq/atom.c`, which prints `<BAD:NOPE>` inline with exit 0; aligning
-/// the edge cases (also unterminated `%{` and a lone `%`) belongs to a
-/// `format.rs` slice covering all three applets at once.
+/// Malformed formats print inline and still exit 0, as portage-utils 0.97.1
+/// `libq/atom.c` `atom_format_r` does (host probes 2026-12-03): an unknown
+/// variable is `<BAD:NOPE>` under either bracket, a lone `%` disappears.
+/// Two deliberate differences, because the original repeats part of the
+/// literal before a lone `%` and eats one keyword letter after an
+/// unterminated opener (host `abc%` prints `abcbcc`, `%{PN` prints `N`): a
+/// trailing `%` is dropped once and the keyword text stays visible.
 #[test]
-fn unknown_format_variable_is_an_error() {
-    let r = root("qsize-format-bad");
-    let (rc, _, err) = on(&r, &["qsize", "-F", "%{NOPE}", "sed"]);
-    assert_eq!(rc, 2);
-    assert_eq!(err, "qsize: unknown format variable \"NOPE\"\n");
+fn format_edges_print_inline() {
+    let r = root("qsize-format-edge");
+    let line = |name: &str| format!("{name}: 3 files (2 unique), 2 non-files, 13\n");
+    let stdout = |name: &str| (0, line(name), String::new());
+    assert_eq!(
+        on(&r, &["qsize", "-F", "%{NOPE}", "sed"]),
+        stdout("<BAD:NOPE>")
+    );
+    assert_eq!(
+        on(&r, &["qsize", "-F", "%[NOPE]", "sed"]),
+        stdout("<BAD:NOPE>")
+    );
+    assert_eq!(on(&r, &["qsize", "-F", "a%b", "sed"]), stdout("ab"));
+    assert_eq!(on(&r, &["qsize", "-F", "abc%", "sed"]), stdout("abc"));
+    assert_eq!(on(&r, &["qsize", "-F", "%{PN", "sed"]), stdout("PN"));
 }

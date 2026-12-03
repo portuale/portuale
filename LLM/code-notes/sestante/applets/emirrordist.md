@@ -1,5 +1,5 @@
 # crates/sestante/src/applets/emirrordist.rs
-
+`emirrordist`: the dry-run half of Portage's `emirrordist`, comparing a distfiles directory with the repository's Manifests; it never fetches.
 ## fn run
 Own implementation of the dry-run half of Portage's `emirrordist` (read for behaviour only). Owner decision
 2026-11-30: in scope, low priority, no network ever. The applet compares `--distfiles DIR` with the `DIST` lines of

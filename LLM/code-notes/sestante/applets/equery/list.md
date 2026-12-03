@@ -1,5 +1,5 @@
 # crates/sestante/src/applets/equery/list.rs
-
+gentoolkit 0.8.2 `equery list`: installed packages matching a query, and the row printing shared with `has`/`hasuse`.
 ## fn run
 - Installed packages only, read from the VDB. Row: `[I--] [  ] cpv:slot` (the slot is the raw `SLOT`, sub-slot included, as the original shows it); quiet form: `cpv`. The location is always `I--` and the mask column always two spaces: without the tree nothing else can be known.
 - Refused with exit 2 ("needs the repository tree and is not implemented yet"): `-b`. `@sets` are refused too (they need the profile).
@@ -24,3 +24,6 @@
 ## Intentional differences from gentoolkit 0.8.2 (tree options)
 - `-o` marks `P` as well when the same cpv is also in the main repository; the original shows only `O` and lists such a package twice.
 - Without the tree options the location stays `I--`: the tree is not read.
+
+## JSON
+- Rows are `row_with` objects (`location`, `mask`, `cpv`, `slot`, `repo`). Headings and blank separators are text-only (`Eq::verbose`), so `-N --json` gives one object per package. `--json` is sestante's own mode; gentoolkit 0.8.2 `equery/list_.py` has no `--json`.

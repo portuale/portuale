@@ -2427,6 +2427,7 @@ dependencies = [
  "chrono",
  "crossterm",
  "flate2",
+ "libc",
  "md-5",
  "portage-binpkg",
  "portage-dep",

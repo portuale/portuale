@@ -7,6 +7,7 @@ use super::Eq;
 use super::list::{Spec, fail, options};
 use super::vis::{Vis, select};
 use crate::common::Output;
+use crate::json;
 use crate::tree::{Ebuild, Tree};
 
 const USAGE: &str = "usage: equery meta [-d] [-k] [-l] [-m] [-r] [-S] [-u] [-U] [-x] <query>...  : show metadata of a package";
@@ -54,9 +55,6 @@ pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -
         let _ = writeln!(err, "{USAGE}");
         return crate::EXIT_ERROR;
     }
-    if eq.common.output == Output::Json {
-        return fail(err, "meta", "--json is not supported by this module");
-    }
     let tree = match Tree::open(&eq.common.root) {
         Ok(t) => t,
         Err(e) => return fail(err, "meta", &e),
@@ -80,7 +78,7 @@ pub fn run(eq: &Eq, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -
             by_cp.entry(e.cp()).or_default().push(e);
         }
         for versions in by_cp.values() {
-            if !first {
+            if !first && eq.common.output == Output::Text {
                 let _ = writeln!(out);
             }
             first = false;
@@ -102,16 +100,11 @@ fn show(
     versions: &[&Ebuild],
     out: &mut dyn Write,
 ) {
-    // The best is the highest visible version, else the highest.
-    let newest =
-        |a: &&&Ebuild, b: &&&Ebuild| portage_versions::vercmp(&a.pv, &b.pv).unwrap_or(0).cmp(&0);
-    let best = versions
-        .iter()
-        .filter(|e| vis.status(e, &e.metadata()).visible())
-        .max_by(newest)
-        .or_else(|| versions.iter().max_by(newest))
-        .copied()
-        .unwrap_or(versions[0]);
+    if eq.common.output == Output::Json {
+        let _ = writeln!(out, "{}", report_json(vis, p, versions));
+        return;
+    }
+    let best = best(vis, versions);
     let meta = best.metadata();
     let dir = best.location.join(&best.category).join(&best.pn);
     let xml = std::fs::read_to_string(dir.join("metadata.xml")).unwrap_or_default();
@@ -229,6 +222,146 @@ fn show(
             let _ = writeln!(out, "{}:{slot}: {}", e.pv, ccs.join(","));
         }
     }
+}
+
+/// The version the report describes: the highest visible one, else the highest.
+fn best<'a>(vis: &Vis, versions: &[&'a Ebuild]) -> &'a Ebuild {
+    let newest =
+        |a: &&&Ebuild, b: &&&Ebuild| portage_versions::vercmp(&a.pv, &b.pv).unwrap_or(0).cmp(&0);
+    versions
+        .iter()
+        .filter(|e| vis.status(e, &e.metadata()).visible())
+        .max_by(newest)
+        .or_else(|| versions.iter().max_by(newest))
+        .copied()
+        .unwrap_or(versions[0])
+}
+
+/// The report as one JSON object. Without a part flag it is the sibling
+/// `epkginfo` object; with one, `package` plus only the requested fields.
+// Portage: gentoolkit 0.8.2, epkginfo.rs:308-361 (the shared report shape).
+fn report_json(vis: &Vis, p: &crate::applets::args::Parsed, versions: &[&Ebuild]) -> String {
+    let best = best(vis, versions);
+    let meta = best.metadata();
+    let dir = best.location.join(&best.category).join(&best.pn);
+    let xml = std::fs::read_to_string(dir.join("metadata.xml")).unwrap_or_default();
+    let flag = |s: &[&str]| p.has(s);
+    let want_maint = flag(&["m", "maintainer"]);
+    let want_up = flag(&["U", "upstream"]);
+    let want_kw = flag(&["k", "keywords"]);
+    let want_lic = flag(&["l", "license"]);
+    let want_desc = flag(&["d", "description"]);
+    let want_use = flag(&["u", "useflags"]);
+    let want_xml = flag(&["x", "xml"]);
+    let want_stab = flag(&["S", "stablereq"]);
+    let picked = want_maint
+        || want_up
+        || want_kw
+        || want_lic
+        || want_desc
+        || want_use
+        || want_xml
+        || want_stab;
+    let strs = |v: &[String]| json::array(&v.iter().map(|s| json::string(s)).collect::<Vec<_>>());
+    let words = |text: &str| {
+        strs(
+            &text
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let version_rows: Vec<String> = versions
+        .iter()
+        .zip(filtered_keywords(versions))
+        .map(|(e, kws)| {
+            let slot = e.metadata().remove("SLOT").unwrap_or_default();
+            json::object(&[
+                ("version", json::string(&e.pv)),
+                ("slot", json::string(&slot)),
+                ("keywords", strs(&kws)),
+            ])
+        })
+        .collect();
+    let ids: Vec<String> = crate::applets::treekw::remote_ids(&xml)
+        .iter()
+        .map(|(t, i)| json::object(&[("type", json::string(t)), ("id", json::string(i))]))
+        .collect();
+    let mut fields: Vec<(&str, String)> = vec![("package", json::string(&best.cp()))];
+    if !picked {
+        fields.push(("maintainers", strs(&maintainers(&xml, false))));
+        fields.push(("remote_ids", json::array(&ids)));
+        fields.push((
+            "homepage",
+            words(meta.get("HOMEPAGE").map_or("", String::as_str)),
+        ));
+        fields.push((
+            "description",
+            json::opt(meta.get("DESCRIPTION").map(String::as_str)),
+        ));
+        fields.push((
+            "license",
+            json::opt(meta.get("LICENSE").map(String::as_str)),
+        ));
+        fields.push(("location", json::string(&dir.display().to_string())));
+        fields.push(("versions", json::array(&version_rows)));
+    } else {
+        if want_maint {
+            fields.push(("maintainers", strs(&maintainers(&xml, false))));
+        }
+        if want_up {
+            fields.push(("remote_ids", json::array(&ids)));
+            fields.push((
+                "homepage",
+                words(meta.get("HOMEPAGE").map_or("", String::as_str)),
+            ));
+        }
+        if want_desc {
+            fields.push((
+                "description",
+                json::opt(meta.get("DESCRIPTION").map(String::as_str)),
+            ));
+        }
+        if want_lic {
+            fields.push((
+                "license",
+                json::opt(meta.get("LICENSE").map(String::as_str)),
+            ));
+        }
+        if want_kw {
+            fields.push(("versions", json::array(&version_rows)));
+        }
+        if want_use {
+            let flags: Vec<String> = use_flags(&xml)
+                .into_iter()
+                .map(|(name, description)| {
+                    json::object(&[
+                        ("name", json::string(&name)),
+                        ("description", json::string(&description)),
+                    ])
+                })
+                .collect();
+            fields.push(("use_flags", json::array(&flags)));
+        }
+        if want_xml {
+            fields.push(("xml", json::string(&xml)));
+        }
+        if want_stab {
+            let rows: Vec<String> = versions
+                .iter()
+                .map(|e| {
+                    let slot = e.metadata().remove("SLOT").unwrap_or_default();
+                    json::object(&[
+                        ("version", json::string(&e.pv)),
+                        ("slot", json::string(&slot)),
+                        ("ccs", strs(&stablereq_ccs(e))),
+                    ])
+                })
+                .collect();
+            fields.push(("stablereq", json::array(&rows)));
+        }
+    }
+    json::object(&fields)
 }
 
 /// The stable arches and the address a `STABLEREQ` bug for them is copied to.

@@ -18,10 +18,10 @@ use crate::json;
 
 const USAGE: &str = "usage: gemato <command> [options] [args]\n\
 commands: verify [-s] [-k] [-K KEYS] [-P] [-x] [--require-secure-hashes] [PATH...]\n          \
-hash [-H HASHES] [FILE...]\n          \
-openpgp-verify [-K KEYS] [FILE...]\n          \
-openpgp-verify-detached [-K KEYS] SIG DATA\n\
-create|update [-p PROFILE] [-H HASHES] [-s [-k KEY]] [-S] [-c N] [-f] [-t] [-i] [-x] [PATH...]\n\
+hash -H HASHES [FILE...]\n          \
+openpgp-verify [--no-require-all-good] [-K KEYS] [FILE...]\n          \
+openpgp-verify-detached [--no-require-all-good] [-K KEYS] SIG DATA\n\
+create|update [-p PROFILE] [-H HASHES] [-j N] [-s [-k KEY]] [-S] [-c N] [-C FORMAT] [-f] [-t] [-i] [-x] [PATH...]\n\
 gpg-wrap is not implemented";
 
 fn fail(err: &mut dyn Write, msg: &str) -> u8 {
@@ -74,37 +74,42 @@ fn hash_names(spec: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// `gemato hash`: a Manifest line per file.
+/// `gemato hash`: a Manifest line per file, standard input when no file is
+/// given. `-H` is required: `hash` takes no profile that could imply a set.
 fn hash(common: &Common, rest: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    let p = match args::parse(rest, &["h", "H", "hashes", "j"]) {
+    let p = match args::parse(rest, &["H", "hashes", "j"]) {
         Ok(p) => p,
         Err(e) => return fail(err, &e),
     };
     if let Some(bad) = p.unknown(&["h", "H", "hashes", "j", "q", "debug", "help"]) {
         return fail(err, &format!("{bad} is not an option of hash"));
     }
-    if p.has(&["help"]) {
+    if p.has(&["h", "help"]) {
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
-    let spec = p.value(&["H", "h", "hashes"]).unwrap_or("BLAKE2B SHA512");
+    let Some(spec) = p.value(&["H", "hashes"]) else {
+        return fail(err, "the following arguments are required: -H/--hashes");
+    };
     let names = match hash_names(spec) {
         Ok(n) => n,
         Err(e) => return fail(err, &e),
     };
-    if p.pos.is_empty() {
-        return fail(err, "hash needs at least one FILE (- for standard input)");
-    }
-    for f in &p.pos {
-        let (shown, bytes) = if f == "-" {
+    let files = if p.pos.is_empty() {
+        vec!["-".to_string()]
+    } else {
+        p.pos.clone()
+    };
+    for f in &files {
+        let (tag, shown, bytes) = if f == "-" {
             let mut b = Vec::new();
             if let Err(e) = std::io::stdin().read_to_end(&mut b) {
                 return fail(err, &format!("standard input: {e}"));
             }
-            ("STDIN".to_string(), b)
+            ("STDIN", "-".to_string(), b)
         } else {
             match std::fs::read(f) {
-                Ok(b) => (f.clone(), b),
+                Ok(b) => ("DATA", f.clone(), b),
                 Err(e) => return fail(err, &format!("{f}: {e}")),
             }
         };
@@ -130,7 +135,7 @@ fn hash(common: &Common, rest: &[String], out: &mut dyn Write, err: &mut dyn Wri
             let hs: Vec<String> = sums.iter().map(|(n, h)| format!("{n} {h}")).collect();
             let _ = writeln!(
                 out,
-                "DATA {} {} {}",
+                "{tag} {} {} {}",
                 manifest::escape(&shown),
                 bytes.len(),
                 hs.join(" ")
@@ -141,7 +146,8 @@ fn hash(common: &Common, rest: &[String], out: &mut dyn Write, err: &mut dyn Wri
 }
 
 /// `gemato openpgp-verify` (clear signatures) and
-/// `openpgp-verify-detached` (`SIG DATA`).
+/// `openpgp-verify-detached` (`SIG DATA`, where DATA may be `-` for
+/// standard input).
 fn openpgp(
     common: &Common,
     rest: &[String],
@@ -160,16 +166,18 @@ fn openpgp(
         "keyserver",
         "proxy",
         "timeout",
+        "no-require-all-good",
         "q",
         "debug",
+        "h",
         "help",
     ];
-    if let Some(bad) = p.unknown(&known) {
-        return fail(err, &format!("{bad} is not an option of this command"));
-    }
-    if p.has(&["help"]) {
+    if p.has(&["h", "help"]) {
         let _ = writeln!(out, "{USAGE}");
         return 0;
+    }
+    if let Some(bad) = p.unknown(&known) {
+        return fail(err, &format!("{bad} is not an option of this command"));
     }
     if detached && p.pos.len() != 2 {
         return fail(err, "openpgp-verify-detached needs SIG and DATA");
@@ -180,7 +188,14 @@ fn openpgp(
     };
     let mut jobs: Vec<(String, Vec<String>, Vec<u8>)> = Vec::new();
     if detached {
-        jobs.push((p.pos[1].clone(), p.pos.clone(), Vec::new()));
+        let data = &p.pos[1];
+        let mut bytes = Vec::new();
+        if data == "-"
+            && let Err(e) = std::io::stdin().read_to_end(&mut bytes)
+        {
+            return fail(err, &format!("{data}: {e}"));
+        }
+        jobs.push((data.clone(), p.pos.clone(), bytes));
     } else {
         let files = if p.pos.is_empty() {
             vec!["-".to_string()]
@@ -200,10 +215,15 @@ fn openpgp(
             jobs.push((f, vec!["-".to_string()], bytes));
         }
     }
+    let require_all_good = !p.has(&["no-require-all-good"]);
     let mut rc = 0;
     for (name, args, stdin) in jobs {
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
-        let v = match env.check(&a, &stdin) {
+        let v = match env.check(sig::CheckArgs {
+            args: &a,
+            stdin: &stdin,
+            require_all_good,
+        }) {
             Ok(v) => v,
             Err(e) => return fail(err, &e),
         };
