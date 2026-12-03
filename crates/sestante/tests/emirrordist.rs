@@ -803,3 +803,329 @@ fn whitelist_from_directory_form() {
     assert!(!out.contains("unused keep.tar"), "{out}");
     assert!(out.contains("1 unused"), "{out}");
 }
+
+// ---- S3: deletion and recycle databases (T8)
+
+/// The deletion database format header, as written by the applet.
+const DB_HEADER: &str = "# sestante emirrordist db 1";
+
+/// A root whose named files all match, so only `stray.tar` is unused.
+fn clean_setup(name: &str) -> (PathBuf, PathBuf) {
+    let (root, dist) = setup(name);
+    fs::write(dist.join("gone.tar"), "zz").unwrap();
+    fs::write(dist.join("bad.tar"), "bad").unwrap();
+    (root, dist)
+}
+
+/// `--deletion-db`/`--deletion-delay`, `--scheduled-deletion-log` and
+/// `--recycle-db` are paired exactly as the original demands.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:99-120,305-328,
+/// :396-402`; messages captured in `LLM/evidence/09.889/t7-capture.txt`.
+#[test]
+fn deletion_db_and_delay_are_required_together() {
+    let (root, dist) = clean_setup("emd-db-pairing");
+    let db = root.join("deletion.db");
+    for (args, needle) in [
+        (
+            vec!["--delete", "--deletion-db", db.to_str().unwrap()],
+            "--deletion-db requires --deletion-delay",
+        ),
+        (
+            vec!["--delete", "--deletion-delay", "5"],
+            "--deletion-delay requires --deletion-db",
+        ),
+        (
+            vec![
+                "--scheduled-deletion-log",
+                root.join("s.log").to_str().unwrap(),
+            ],
+            "--scheduled-deletion-log requires --deletion-db",
+        ),
+        (
+            vec!["--recycle-db", root.join("r.db").to_str().unwrap()],
+            "--recycle-db requires --recycle-dir",
+        ),
+    ] {
+        let dist_s = d(&dist);
+        let mut v = vec!["emirrordist", "--dry-run", "--distfiles", &dist_s];
+        v.extend(args);
+        let (rc, _, err) = support::on(&root, &v);
+        assert_eq!(rc, 2, "{needle}: {err}");
+        assert!(err.contains(needle), "{needle}: {err}");
+    }
+}
+
+/// An unused file is recorded once, then deleted only once the delay passed.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/DeletionIterator.py:
+/// :87-110` (`deletion_entry + deletion_delay <= start_time`), `main.py:99-120`.
+#[test]
+fn unused_file_is_scheduled_then_deleted_after_the_delay() {
+    let (root, dist) = clean_setup("emd-schedule");
+    let db = root.join("deletion.db");
+    let run = |now: &str| {
+        support::on(
+            &root,
+            &[
+                "emirrordist",
+                "--delete",
+                "--deletion-db",
+                db.to_str().unwrap(),
+                "--deletion-delay",
+                "60",
+                "--now",
+                now,
+                "--distfiles",
+                &d(&dist),
+            ],
+        )
+    };
+    let (rc, out, err) = run("1000");
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(dist.join("stray.tar").exists(), "scheduled too early");
+    assert!(out.contains("scheduled stray.tar"), "{out}");
+    assert_eq!(
+        fs::read_to_string(&db).unwrap(),
+        format!("{DB_HEADER}\nstray.tar\t1000\n")
+    );
+    let (rc, out, _) = run("1059");
+    assert_eq!(rc, 0, "{out}");
+    assert!(dist.join("stray.tar").exists());
+    assert!(!out.contains("deleted stray.tar"), "{out}");
+    let (rc, out, err) = run("1060");
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        !dist.join("stray.tar").exists(),
+        "delay elapsed, still there"
+    );
+    assert!(out.contains("deleted stray.tar"), "{out}");
+    assert_eq!(fs::read_to_string(&db).unwrap(), format!("{DB_HEADER}\n"));
+}
+
+/// A file that becomes wanted again is dropped from the deletion database.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/DeletionIterator.py:73-85`
+/// (the wanted branch deletes the row).
+#[test]
+fn a_file_that_is_wanted_again_leaves_the_db() {
+    let (root, dist) = clean_setup("emd-db-wanted");
+    let db = root.join("deletion.db");
+    let base = [
+        "emirrordist",
+        "--delete",
+        "--deletion-db",
+        db.to_str().unwrap(),
+        "--deletion-delay",
+        "60",
+        "--distfiles",
+        &d(&dist),
+    ];
+    let (rc, _, err) = support::on(&root, &[base.as_slice(), &["--now", "1000"]].concat());
+    assert_eq!(rc, 0, "{err}");
+    assert!(fs::read_to_string(&db).unwrap().contains("stray.tar\t1000"));
+    let wl = root.join("wl");
+    fs::write(&wl, "stray.tar\n").unwrap();
+    let (rc, out, err) = support::on(
+        &root,
+        &[
+            base.as_slice(),
+            &["--now", "1001", "--whitelist-from", wl.to_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(fs::read_to_string(&db).unwrap(), format!("{DB_HEADER}\n"));
+    assert!(dist.join("stray.tar").exists());
+}
+
+/// Files in the recycle directory expire from it after the recycle delay,
+/// and nothing outside that directory is touched.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/MirrorDistTask.py:80-137`
+/// (`r_time + r_deletion_delay < start_time`), `main.py:162-175`.
+#[test]
+fn recycle_dir_move_expires_after_recycle_deletion_delay() {
+    let (root, dist) = clean_setup("emd-recycle-expiry");
+    let rec = root.join("recycle");
+    fs::create_dir_all(&rec).unwrap();
+    fs::write(rec.join("old.tar"), "x").unwrap();
+    let db = root.join("recycle.db");
+    let run = |now: &str| {
+        support::on(
+            &root,
+            &[
+                "emirrordist",
+                "--recycle-dir",
+                rec.to_str().unwrap(),
+                "--recycle-db",
+                db.to_str().unwrap(),
+                "--now",
+                now,
+                "--distfiles",
+                &d(&dist),
+            ],
+        )
+    };
+    let (rc, _, err) = run("0");
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(
+        fs::read_to_string(&db).unwrap(),
+        format!("{DB_HEADER}\nold.tar\t1 0\n")
+    );
+    // The default is 60 days; the original expires only strictly after it.
+    let (rc, _, err) = run("5184000");
+    assert_eq!(rc, 0, "{err}");
+    assert!(rec.join("old.tar").exists(), "deleted at the boundary");
+    let (rc, _, err) = run("5184001");
+    assert_eq!(rc, 0, "{err}");
+    assert!(!rec.join("old.tar").exists(), "expiry did not unlink");
+    assert_eq!(fs::read_to_string(&db).unwrap(), format!("{DB_HEADER}\n"));
+    assert!(dist.join("stray.tar").exists(), "outside the recycle dir");
+}
+
+/// `--distfiles-db` records the cpv that owns each distfile.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:60-67`
+/// (`distfiles_db[distfile] = str(cpv)`).
+#[test]
+fn distfiles_db_maps_each_name_to_its_cpv() {
+    let (root, dist) = clean_setup("emd-distfiles-db");
+    let db = root.join("distfiles.db");
+    let (rc, out, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--distfiles-db",
+            db.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(
+        fs::read_to_string(&db).unwrap(),
+        format!(
+            "{DB_HEADER}\nbad.tar\tapp-misc/pkg-1.0\ngone.tar\tapp-misc/pkg-1.0\n\
+             good.tar\tapp-misc/pkg-1.0\n"
+        )
+    );
+}
+
+/// The scheduled-deletion log groups names by the day they expire.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/MirrorDistTask.py:139-176`
+/// (`timestamp + deletion_delay`, `%Y-%m-%d`, `write_atomic`).
+#[test]
+fn scheduled_deletion_log_is_atomic() {
+    let (root, dist) = clean_setup("emd-sched-log");
+    let db = root.join("deletion.db");
+    let log = root.join("scheduled.log");
+    let distfiles_db = root.join("distfiles.db");
+    let args = [
+        "emirrordist",
+        "--delete",
+        "--deletion-db",
+        db.to_str().unwrap(),
+        "--deletion-delay",
+        "86400",
+        "--scheduled-deletion-log",
+        log.to_str().unwrap(),
+        "--distfiles-db",
+        distfiles_db.to_str().unwrap(),
+        "--now",
+        "0",
+        "--distfiles",
+        &d(&dist),
+    ];
+    let (rc, out, err) = support::on(&root, &args);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        // An unused file was never a named distfile, so the cpv lookup
+        // says "unknown" (Config.py:92-120).
+        "1970-01-02\n\tstray.tar\tunknown\n"
+    );
+    assert!(!root.join("scheduled.log.emirrordist-tmp").exists());
+    assert!(dist.join("stray.tar").exists());
+}
+
+/// A dry run opens the database read-only: nothing is created or expired.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/Config.py:145-176`
+/// (`_open_shelve`, dry-run flag `r` and a volatile dict).
+#[test]
+fn dry_run_never_writes_the_db() {
+    let (root, dist) = clean_setup("emd-db-dry");
+    let db = root.join("deletion.db");
+    let (rc, _, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--dry-run",
+            "--delete",
+            "--deletion-db",
+            db.to_str().unwrap(),
+            "--deletion-delay",
+            "60",
+            "--now",
+            "5000",
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 0, "{err}");
+    assert!(!db.exists(), "a dry run created the database");
+    // An existing row past its delay is not consumed either.
+    fs::write(&db, format!("{DB_HEADER}\nstray.tar\t1000\n")).unwrap();
+    let before = fs::read(&db).unwrap();
+    let (rc, out, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--dry-run",
+            "--delete",
+            "--deletion-db",
+            db.to_str().unwrap(),
+            "--deletion-delay",
+            "60",
+            "--now",
+            "5000",
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(dist.join("stray.tar").exists(), "a dry run deleted a file");
+    assert_eq!(fs::read(&db).unwrap(), before);
+}
+
+/// A file that is not this format is refused untouched, never read as empty.
+///
+/// Decided difference D3: a new line-oriented file, not a Python `shelve`.
+#[test]
+fn db_refuses_a_foreign_file() {
+    let (root, dist) = clean_setup("emd-db-foreign");
+    let db = root.join("deletion.db");
+    let foreign = b"\x00\x01 not a sestante database\n";
+    fs::write(&db, foreign).unwrap();
+    let (rc, _, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--delete",
+            "--deletion-db",
+            db.to_str().unwrap(),
+            "--deletion-delay",
+            "60",
+            "--now",
+            "0",
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains(db.to_str().unwrap()), "{err}");
+    assert!(err.contains("not a sestante emirrordist database"), "{err}");
+    assert_eq!(fs::read(&db).unwrap(), foreign);
+}

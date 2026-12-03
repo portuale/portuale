@@ -40,6 +40,7 @@ pub(super) const WITH_VALUE: &[&str] = &[
     "deletion-delay",
     "recycle-db",
     "recycle-deletion-delay",
+    "now",
 ];
 pub(super) const FLAGS: &[&str] = &[
     "dry-run",
@@ -96,6 +97,7 @@ pub(super) struct Opts {
     pub whitelist_from: Vec<PathBuf>,
     pub symlinks: bool,
     pub layout_conf: Option<PathBuf>,
+    pub now: i64,
 }
 
 /// Parses and validates `argv`; `env` reads the environment.
@@ -173,6 +175,7 @@ pub(super) fn parse(argv: &[String], env: &dyn Fn(&str) -> Option<String>) -> Re
             whitelist_from: Vec::new(),
             symlinks: false,
             layout_conf: None,
+            now: args::now(&p),
         });
     }
 
@@ -222,7 +225,22 @@ pub(super) fn parse(argv: &[String], env: &dyn Fn(&str) -> Option<String>) -> Re
     let recycle_deletion_delay =
         parse_int(&p, &["recycle-deletion-delay"], "--recycle-deletion-delay")?
             .unwrap_or(5_184_000);
+    let now = args::now(&p);
     let whitelist_from = whitelist_paths(&p)?;
+    let deletion_db = p.value(&["deletion-db"]).map(PathBuf::from);
+    let deletion_delay = parse_int(&p, &["deletion-delay"], "--deletion-delay")?;
+    if deletion_delay.is_some() && deletion_db.is_none() {
+        return Err("--deletion-delay requires --deletion-db".to_string());
+    }
+    if deletion_db.is_some() && deletion_delay.is_none() {
+        return Err("--deletion-db requires --deletion-delay".to_string());
+    }
+    if p.value(&["scheduled-deletion-log"]).is_some() && deletion_db.is_none() {
+        return Err("--scheduled-deletion-log requires --deletion-db".to_string());
+    }
+    if p.value(&["recycle-db"]).is_some() && p.value(&["recycle-dir"]).is_none() {
+        return Err("--recycle-db requires --recycle-dir to be specified".to_string());
+    }
 
     Ok(Opts {
         distfiles,
@@ -245,8 +263,8 @@ pub(super) fn parse(argv: &[String], env: &dyn Fn(&str) -> Option<String>) -> Re
         failure_log: p.value(&["failure-log"]).map(PathBuf::from),
         deletion_log: p.value(&["deletion-log"]).map(PathBuf::from),
         scheduled_deletion_log: p.value(&["scheduled-deletion-log"]).map(PathBuf::from),
-        deletion_db: None,
-        deletion_delay: None,
+        deletion_db,
+        deletion_delay,
         temp_dir: p.value(&["temp-dir"]).map(PathBuf::from),
         mirror_overrides: p.value(&["mirror-overrides"]).map(PathBuf::from),
         mirror_skip: comma_list(p.value(&["mirror-skip"])),
@@ -261,6 +279,7 @@ pub(super) fn parse(argv: &[String], env: &dyn Fn(&str) -> Option<String>) -> Re
         whitelist_from,
         symlinks: p.has(&["symlinks"]),
         layout_conf: p.value(&["layout-conf"]).map(PathBuf::from),
+        now,
     })
 }
 
