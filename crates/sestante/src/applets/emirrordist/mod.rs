@@ -3,6 +3,7 @@
 //! reported, and a real run that would have to fetch stops with exit 2.
 
 mod check;
+mod content;
 mod db;
 mod fetch;
 mod logs;
@@ -19,6 +20,7 @@ use check::{
     Check, DeleteArgs, check_all, delete_unused, expire_recycle, manifest_dists, read_whitelist,
     rel, unused_files,
 };
+use content::ContentDb;
 use db::Db;
 use logs::{
     Counters, log_line, show, summary, summary_line, write_lines, write_scheduled_deletion_log,
@@ -34,16 +36,33 @@ enum Layout {
         algo: String,
         digits: Vec<usize>,
     },
+    /// The file's own Manifest digest, cut the same way; the last element is
+    /// the whole digest.
+    Content {
+        algo: String,
+        digits: Vec<usize>,
+    },
 }
 
 impl Layout {
     /// The path of `name` below `dir`.
-    fn path(&self, dir: &Path, name: &str, _digests: &[(String, String)]) -> PathBuf {
+    fn path(&self, dir: &Path, name: &str, digests: &[(String, String)]) -> PathBuf {
         match self {
             Layout::Flat => dir.join(name),
             Layout::Hash { algo, digits } => {
                 let hash = bytes_hex_digest(name.as_bytes(), algo).unwrap_or_default();
                 cut_dirs(dir, &hash, digits).join(name)
+            }
+            Layout::Content { algo, digits } => {
+                let digest = digests
+                    .iter()
+                    .find(|(a, _)| a.eq_ignore_ascii_case(algo))
+                    .map(|(_, h)| h.to_lowercase())
+                    .unwrap_or_default();
+                if digest.is_empty() {
+                    return dir.join(name);
+                }
+                cut_dirs(dir, &digest, digits).join(&digest)
             }
         }
     }
@@ -83,6 +102,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     o.repo_location = repo_location;
     let dir = o.distfiles.clone();
     let dry = o.dry_run;
+    let delete = o.delete;
     let layouts = match load_layouts(&dir, o.layout_conf.as_deref()) {
         Ok(l) => l,
         Err(e) => return fail(err, &e),
@@ -95,6 +115,21 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         Ok(d) => d,
         Err(e) => return fail(err, &e),
     };
+    let mut content_db = match o.content_db.as_deref().map(|p| ContentDb::open(p, dry)) {
+        None => None,
+        Some(Ok(db)) => Some(db),
+        Some(Err(e)) => return fail(err, &e),
+    };
+    if content_db.is_none()
+        && layouts.iter().any(|l| matches!(l, Layout::Content { .. }))
+        && (delete || o.mirror)
+    {
+        return fail(
+            err,
+            "content-hash layout requires --content-db to be specified",
+        );
+    }
+
     let mut rows = Vec::new();
     let mut ok_names = Vec::new();
     // The check phase runs on `jobs` threads; rows are sorted below, so the
@@ -126,6 +161,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
                 opts: &o,
                 layouts: &layouts,
                 dir: &dir,
+                content: content_db.as_mut(),
             },
             err,
             &mut counters,
@@ -149,6 +185,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         dists: &dists,
         whitelist: &whitelist,
         local: o.distfiles_local.as_deref(),
+        content: content_db.as_ref(),
     });
 
     // A real run that has something to fetch stops before it touches anything.
@@ -202,6 +239,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             deletion_db: &mut deletion_db,
             recycle_db: &mut recycle_db,
             distfiles_db: distfiles_db.as_ref(),
+            content_db: &mut content_db,
         },
         err,
     );
@@ -256,6 +294,7 @@ struct DeletionPhase<'a> {
     deletion_db: &'a mut Option<Db>,
     recycle_db: &'a mut Option<Db>,
     distfiles_db: Option<&'a Db>,
+    content_db: &'a mut Option<ContentDb>,
 }
 
 struct DeletionOutcome {
@@ -276,6 +315,7 @@ fn run_deletion(phase: DeletionPhase<'_>, err: &mut dyn Write) -> DeletionOutcom
         deletion_db,
         recycle_db,
         distfiles_db,
+        content_db,
     } = phase;
     let mut out = DeletionOutcome {
         deleted: Vec::new(),
@@ -337,6 +377,15 @@ fn run_deletion(phase: DeletionPhase<'_>, err: &mut dyn Write) -> DeletionOutcom
             o.now,
             &cpv_of,
         ) {
+            let _ = writeln!(err, "emirrordist: {e}");
+            out.failed = true;
+        }
+    }
+    if let Some(cdb) = content_db.as_mut() {
+        for name in &out.deleted {
+            cdb.remove(name);
+        }
+        if let Err(e) = cdb.commit() {
             let _ = writeln!(err, "emirrordist: {e}");
             out.failed = true;
         }
@@ -497,8 +546,24 @@ fn parse_structure(value: &str) -> Result<Layout, String> {
             let (algo, digits) = hash_args(algo, cutoffs, value)?;
             Ok(Layout::Hash { algo, digits })
         }
+        ["content-hash", algo, cutoffs] => {
+            let (algo, digits) = hash_args(algo, cutoffs, value)?;
+            Ok(Layout::Content { algo, digits })
+        }
         _ => Err(format!("structure {value:?} is not supported")),
     }
+}
+
+/// The content digest a content-hash layout wants for this distfile.
+fn content_digest(layouts: &[Layout], dist: &check::Dist) -> Option<String> {
+    layouts.iter().find_map(|l| match l {
+        Layout::Content { algo, .. } => dist
+            .hashes
+            .iter()
+            .find(|(a, _)| a.eq_ignore_ascii_case(algo))
+            .map(|(_, h)| format!("{}:{}", algo.to_uppercase(), h.to_lowercase())),
+        _ => None,
+    })
 }
 
 /// A small deterministic random source for the mirror order; `--seed`
@@ -529,6 +594,7 @@ struct FetchInput<'a> {
     opts: &'a opts::Opts,
     layouts: &'a [Layout],
     dir: &'a Path,
+    content: Option<&'a mut ContentDb>,
 }
 
 fn fetch_missing(
@@ -542,7 +608,9 @@ fn fetch_missing(
         opts: o,
         layouts,
         dir,
+        content,
     } = input;
+    let mut content = content;
     if o.dry_run {
         for r in rows
             .iter()
@@ -583,6 +651,12 @@ fn fetch_missing(
                 counters.bytes += c.bytes;
                 r.status = "fetched";
                 r.detail = String::new();
+                if let Some(cdb) = content.as_deref_mut()
+                    && let Some(dist) = dists.get(&r.name)
+                    && let Some(digest) = content_digest(layouts, dist)
+                {
+                    cdb.add(&digest, &r.name);
+                }
             }
             Some(Err(e)) => {
                 counters.failed += 1;

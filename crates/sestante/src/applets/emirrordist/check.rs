@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use portage_binpkg::bytes_hex_digest;
 
 use super::Layout;
+use super::content::ContentDb;
 use super::db::Db;
 use super::logs::Row;
 use super::opts::Opts;
@@ -192,19 +193,30 @@ pub(super) struct UnusedArgs<'a> {
     pub dists: &'a BTreeMap<String, Dist>,
     pub whitelist: &'a HashSet<String>,
     pub local: Option<&'a Path>,
+    pub content: Option<&'a ContentDb>,
 }
 
 pub(super) fn unused_files(args: UnusedArgs<'_>) -> Vec<(String, PathBuf)> {
     let mut found = BTreeSet::new();
     for layout in args.layouts {
-        let holders = match layout {
-            Layout::Flat => vec![args.dir.to_path_buf()],
-            Layout::Hash { digits, .. } => hash_dirs(args.dir, digits),
+        let (holders, content_algo) = match layout {
+            Layout::Flat => (vec![args.dir.to_path_buf()], None),
+            Layout::Hash { digits, .. } => (hash_dirs(args.dir, digits), None),
+            Layout::Content { algo, digits } => {
+                (hash_dirs(args.dir, digits), Some(algo.to_uppercase()))
+            }
         };
         for h in holders {
             for e in fs::read_dir(&h).into_iter().flatten().flatten() {
                 let on_disk = e.file_name().to_string_lossy().into_owned();
-                let name = on_disk.clone();
+                // A content-hash file is named by its digest, so the
+                // database translates it back to the distfile name.
+                let name = match (&content_algo, args.content) {
+                    (Some(algo), Some(cdb)) => cdb
+                        .name_of(&format!("{algo}:{}", on_disk.to_lowercase()))
+                        .map_or_else(|| on_disk.clone(), str::to_string),
+                    _ => on_disk.clone(),
+                };
                 let plain = fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_file());
                 let skip = on_disk.starts_with('.')
                     || on_disk.ends_with(".portage_lockfile")
