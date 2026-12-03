@@ -2,7 +2,8 @@
 gentoolkit 0.8.2 `equery list`: installed packages matching a query, and the row printing shared with `has`/`hasuse`.
 ## fn run
 - Installed packages only, read from the VDB. Row: `[I--] [  ] cpv:slot` (the slot is the raw `SLOT`, sub-slot included, as the original shows it); quiet form: `cpv`. The location is always `I--` and the mask column always two spaces: without the tree nothing else can be known.
-- Refused with exit 2 ("needs the repository tree and is not implemented yet"): `-b`. `@sets` are refused too (they need the profile).
+- Refused with exit 2 ("needs the repository tree and is not implemented yet"): none left (`-b` landed 2026-12-03). `@sets` are refused too (they need the profile).
+- `-b/--binpkgs-missing`: gentoolkit `list_.py:113-124` (`get_binpkgs_missing`) and `:189-194`: the query matches installed packages only (`-p`/`-o`/`-I` are overridden), then the packages whose cpv is not in `$PKGDIR` are kept. The filter runs after the query matched, so a query whose packages all have a binary package prints no rows and stays exit 0; a query matching no installed package is still exit 1. A missing `$PKGDIR` reads as an empty binary set (`binpkgs::read`), so every installed package is listed. The binary packages come from the shared `crate::binpkgs::{pkgdir, read}`.
 - Accepted: `-d` (cps with more than one installed version, so two slots of one cp count), `-f` regex, `-F`, `-e -i --all --installed` (ignored). A bare name is exact (`query::select`).
 - Query stops at the first query without a match (exit 1, error on stderr), like the original.
 
