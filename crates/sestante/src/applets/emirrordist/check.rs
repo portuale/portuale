@@ -8,13 +8,17 @@ use std::path::{Component, Path, PathBuf};
 use portage_binpkg::bytes_hex_digest;
 
 use super::Layout;
+use super::db::Db;
+use super::logs::Row;
 use super::opts::Opts;
 use crate::tree::Tree;
 
 /// What the Manifests say about one distfile.
 pub(super) struct Dist {
-    size: u64,
-    hashes: Vec<(String, String)>,
+    pub size: u64,
+    pub hashes: Vec<(String, String)>,
+    /// The ebuild whose Manifest first named this file.
+    pub cpv: String,
 }
 
 /// The names in the whitelist files: one per line, `#` starts a comment.
@@ -91,9 +95,11 @@ pub(super) fn manifest_dists(
                 );
                 continue;
             }
-            dists
-                .entry(name.to_string())
-                .or_insert(Dist { size, hashes });
+            dists.entry(name.to_string()).or_insert(Dist {
+                size,
+                hashes,
+                cpv: e.cpv(),
+            });
         }
     }
     Ok(dists)
@@ -292,6 +298,150 @@ pub(super) fn recycle(dir: &Path, path: &Path, recycle: &Path) -> Result<(), Str
         fs::remove_file(path)
     });
     moved.map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// What the deletion phase did.
+pub(super) struct Deleted {
+    pub rows: Vec<Row>,
+    pub deleted: Vec<String>,
+    pub scheduled: usize,
+}
+
+/// The inputs of [`delete_unused`].
+pub(super) struct DeleteArgs<'a> {
+    pub dir: &'a Path,
+    pub unused: &'a [(String, PathBuf)],
+    pub dry: bool,
+    pub delete: bool,
+    pub recycle_dir: Option<&'a Path>,
+    pub now: i64,
+    pub delay: Option<i64>,
+}
+
+/// Removes unused files, or (with a deletion database) records them until
+/// their delay has passed. A dry run changes nothing.
+pub(super) fn delete_unused<'a>(
+    args: DeleteArgs<'a>,
+    db: Option<&mut Db>,
+) -> Result<Deleted, String> {
+    let mut out = Deleted {
+        rows: Vec::new(),
+        deleted: Vec::new(),
+        scheduled: 0,
+    };
+    let schedule = !args.dry && args.delete && db.is_some() && args.delay.is_some();
+    if let (true, Some(db), Some(delay)) = (schedule, db, args.delay) {
+        let unused: BTreeSet<&str> = args.unused.iter().map(|(n, _)| n.as_str()).collect();
+        for key in db.keys().cloned().collect::<Vec<_>>() {
+            if !unused.contains(key.as_str()) {
+                db.remove(&key);
+            }
+        }
+        for (name, path) in args.unused {
+            match db.get(name).and_then(|v| v.parse::<i64>().ok()) {
+                Some(time) if time + delay <= args.now => {
+                    db.remove(name);
+                    let status = match args.recycle_dir {
+                        Some(rd) => ("recycled", recycle(args.dir, path, rd)),
+                        None => ("deleted", remove(args.dir, path)),
+                    };
+                    status.1?;
+                    out.deleted.push(name.clone());
+                    out.rows.push(Row {
+                        status: status.0,
+                        name: name.clone(),
+                        path: rel(args.dir, path),
+                        detail: String::new(),
+                    });
+                }
+                Some(_) => out.rows.push(Row {
+                    status: "scheduled",
+                    name: name.clone(),
+                    path: rel(args.dir, path),
+                    detail: String::new(),
+                }),
+                None => {
+                    db.set(name, &args.now.to_string());
+                    out.scheduled += 1;
+                    out.rows.push(Row {
+                        status: "scheduled",
+                        name: name.clone(),
+                        path: rel(args.dir, path),
+                        detail: String::new(),
+                    });
+                }
+            }
+        }
+        return Ok(out);
+    }
+    for (name, path) in args.unused {
+        let (status, result) = if args.dry || !args.delete {
+            ("unused", Ok(()))
+        } else if let Some(rd) = args.recycle_dir {
+            ("recycled", recycle(args.dir, path, rd))
+        } else {
+            ("deleted", remove(args.dir, path))
+        };
+        result?;
+        if status != "unused" {
+            out.deleted.push(name.clone());
+        }
+        out.rows.push(Row {
+            status,
+            name: name.clone(),
+            path: rel(args.dir, path),
+            detail: String::new(),
+        });
+    }
+    Ok(out)
+}
+
+/// Drops recycle-directory entries whose delay elapsed, and forgets rows for
+/// files that are gone. Only files directly inside `dir` are considered.
+pub(super) fn expire_recycle(
+    dir: &Path,
+    db: &mut Db,
+    delay: i64,
+    dry: bool,
+    now: i64,
+) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        seen.insert(name.clone());
+        let size = meta.len();
+        match db.get(&name).and_then(parse_size_time) {
+            None => db.set(&name, &format!("{size} {now}")),
+            Some((r_size, _)) if r_size != size => db.set(&name, &format!("{size} {now}")),
+            Some((_, time)) if time + delay < now => {
+                if dry {
+                    continue;
+                }
+                plain_inside(dir, &path)?;
+                fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                db.remove(&name);
+            }
+            Some(_) => {}
+        }
+    }
+    for key in db.keys().cloned().collect::<Vec<_>>() {
+        if !seen.contains(&key) {
+            db.remove(&key);
+        }
+    }
+    Ok(())
+}
+
+fn parse_size_time(value: &str) -> Option<(u64, i64)> {
+    let (size, time) = value.split_once(' ')?;
+    Some((size.parse().ok()?, time.parse().ok()?))
 }
 
 #[cfg(test)]

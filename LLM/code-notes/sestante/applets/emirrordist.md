@@ -159,3 +159,69 @@ edit (`mod emirrordist;` resolves both shapes).
 - `--symlinks`, `--content-db`, `--mirror-overrides`, `--mirror-skip`,
   `--restrict-mirror-exemptions`, `--seed` (hidden, tests) are parsed; the
   first two are consumed by T10/T11 below.
+
+## db.rs — the database format (T8; decision D3)
+
+Decision D3: a new line-oriented file, not Python `shelve`/dbm compatibility.
+Format: first line `# sestante emirrordist db 1`, then `key<TAB>value` rows,
+keys sorted. `Db::open(path, dry)` reads it; a missing file is empty; any other
+first line (e.g. Portage's shelve at the same path) is refused with a message
+naming the path and "not a sestante emirrordist database", and its bytes are
+never touched. `set`/`remove` are in memory; `commit` refuses a tab or newline
+in a key or value, writes `<path>.emirrordist-tmp`, then renames. A dry run
+never writes, even when `commit` is called.
+
+Values per database:
+- deletion: `<scheduled-time>` seconds;
+- recycle: `<size> <time>` (size kept to notice a replaced file);
+- distfiles: `<cpv>`;
+- content: `digest:<ALGO>:<hex>` -> name and `filename:<name>` -> `<ALGO>:<hex>`.
+
+## deletion and recycle (T8)
+
+- `--deletion-db` and `--deletion-delay` require each other;
+  `--scheduled-deletion-log` requires the database; `--recycle-db` requires
+  `--recycle-dir` (`main.py:99-120,305-328,396-402`). The messages are the
+  original's, captured in `LLM/evidence/09.889/t7-capture.txt`.
+- `check::delete_unused` mirrors `DeletionIterator.py:73-110`: a file named by a
+  Manifest, whitelisted, or present in `--distfiles-local` drops its database
+  row; an unused file gets a row at `now` and stays; once
+  `row_time + delay <= now` it is removed (or moved to `--recycle-dir`) and the
+  row is dropped. Rows for names no longer unused are pruned. Without a database
+  (or without `--delete`) the behaviour is the old immediate one.
+- `check::expire_recycle` mirrors `MirrorDistTask.py:80-137`: a direct child of
+  `--recycle-dir` gets a `size time` row; a changed size restarts the clock;
+  `time + delay < now` unlinks it and drops the row; rows without a file are
+  dropped. The comparison is strict (`<`), so the default 60 days
+  (`5184000` s) expires at 5184001, not 5184000. Unlinks go through
+  `plain_inside`, so only a plain file directly inside the recycle directory
+  can be removed.
+- `--distfiles-db` gets a `name -> cpv` row from the Manifest scan (the scan
+  already knows the owner), not only from the fetch path. The original writes it
+  in `FetchTask._start`; doing it earlier keeps the cpv available to the T9 logs
+  in comparison mode, a decided difference recorded here.
+- `--scheduled-deletion-log` (`MirrorDistTask.py:139-176`) groups the remaining
+  rows by `max(row_time + delay, now)` formatted `%Y-%m-%d` (UTC), writes a date
+  line then `\t<name>\t<cpv>` (cpv from the distfiles db, else `unknown`), using
+  the same temp+rename writer as the other logs. Dry runs write nothing.
+
+### clock for pinned tests
+
+`crate::applets::args::now(&Parsed) -> i64` returns `--now=EPOCH` when given,
+else the wall clock. Signature is exactly `pub fn now` in `applets/args.rs`; it
+is shared with the T14 `qlop -r` work. `emirrordist` takes it once per run; all
+database times, recycle expiry and the scheduled log use that value, so a test
+with `--now` pins every date.
+
+### step-8 review — every write site
+
+The module writes only here; every path is under a directory the user named:
+1. `db::Db::commit` — the four database files (`--deletion-db`, `--recycle-db`,
+   `--distfiles-db`, `--content-db`), always `<path>.emirrordist-tmp` then a
+   rename; dry runs skip it.
+2. `check::delete_unused` / `check::expire_recycle` — `remove` (unlink) and
+   `recycle` (rename, or copy-then-unlink across devices) after `plain_inside`;
+   expiry only inside `--recycle-dir`.
+3. `logs` — `--success-log`, `--failure-log`, `--deletion-log`,
+   `--scheduled-deletion-log`, each `<path>.emirrordist-tmp` then a rename.
+Nothing writes to the repository, the VDB or the live system.

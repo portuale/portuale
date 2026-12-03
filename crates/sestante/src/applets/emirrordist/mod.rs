@@ -3,6 +3,7 @@
 //! reported, and a real run that would have to fetch stops with exit 2.
 
 mod check;
+mod db;
 mod logs;
 mod opts;
 
@@ -13,8 +14,12 @@ use std::path::{Path, PathBuf};
 use portage_binpkg::bytes_hex_digest;
 
 use crate::common::Common;
-use check::{Check, check_all, manifest_dists, read_whitelist, recycle, rel, remove, unused_files};
-use logs::{show, summary, write_log};
+use check::{
+    Check, DeleteArgs, check_all, delete_unused, expire_recycle, manifest_dists, read_whitelist,
+    rel, unused_files,
+};
+use db::Db;
+use logs::{show, summary, write_log, write_scheduled_deletion_log};
 use opts::{USAGE, over_load};
 
 /// Where a distfile lives under the distfiles directory.
@@ -81,7 +86,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     o.repo_location = repo_location;
     let dir = o.distfiles.clone();
     let dry = o.dry_run;
-    let delete = o.delete;
     let layouts = match load_layouts(&dir, o.layout_conf.as_deref()) {
         Ok(l) => l,
         Err(e) => return fail(err, &e),
@@ -93,6 +97,21 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     let dists = match manifest_dists(&o, err) {
         Ok(d) => d,
         Err(e) => return fail(err, &e),
+    };
+    let mut deletion_db = match o.deletion_db.as_deref().map(|p| Db::open(p, dry)) {
+        None => None,
+        Some(Ok(db)) => Some(db),
+        Some(Err(e)) => return fail(err, &e),
+    };
+    let mut recycle_db = match o.recycle_db.as_deref().map(|p| Db::open(p, dry)) {
+        None => None,
+        Some(Ok(db)) => Some(db),
+        Some(Err(e)) => return fail(err, &e),
+    };
+    let mut distfiles_db = match o.distfiles_db.as_deref().map(|p| Db::open(p, dry)) {
+        None => None,
+        Some(Ok(db)) => Some(db),
+        Some(Err(e)) => return fail(err, &e),
     };
 
     let mut rows = Vec::new();
@@ -133,39 +152,40 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     // A real run that has something to fetch stops before it touches anything.
     let need_fetch = !failed.is_empty() && !dry;
     let mut rc = u8::from(!failed.is_empty() && dry);
-    let mut deleted = Vec::new();
     if need_fetch {
         rc = crate::EXIT_ERROR;
-    } else {
-        for (name, path) in &unused {
-            let (status, result) = if dry || !delete {
-                ("unused", Ok(false))
-            } else if let Some(rd) = o.recycle_dir.as_deref() {
-                (
-                    "recycled",
-                    recycle(&dir, path, Path::new(rd)).map(|()| true),
-                )
-            } else {
-                ("deleted", remove(&dir, path).map(|()| true))
-            };
-            match result {
-                Ok(done) => {
-                    if done {
-                        deleted.push(name.clone());
-                    }
-                    rows.push(logs::Row {
-                        status,
-                        name: name.clone(),
-                        path: rel(&dir, path),
-                        detail: String::new(),
-                    });
-                }
-                Err(e) => {
-                    let _ = writeln!(err, "emirrordist: {e}");
-                    rc = crate::EXIT_ERROR;
-                }
-            }
+    }
+    // The manifest scan already knows the owner of every distfile, so the
+    // cpv map is filled here rather than only on the fetch path.
+    if let Some(db) = distfiles_db.as_mut()
+        && !dry
+    {
+        for (name, dist) in &dists {
+            db.set(name, &dist.cpv);
         }
+        if let Err(e) = db.commit() {
+            let _ = writeln!(err, "emirrordist: {e}");
+            rc = crate::EXIT_ERROR;
+        }
+    }
+
+    let outcome = run_deletion(
+        DeletionPhase {
+            rows: &mut rows,
+            unused: &unused,
+            dir: &dir,
+            o: &o,
+            dry,
+            need_fetch,
+            deletion_db: &mut deletion_db,
+            recycle_db: &mut recycle_db,
+            distfiles_db: distfiles_db.as_ref(),
+        },
+        err,
+    );
+    let deleted = outcome.deleted;
+    if outcome.failed {
+        rc = crate::EXIT_ERROR;
     }
     rows.sort_by(|a, b| (&a.name, a.status).cmp(&(&b.name, b.status)));
     for r in &rows {
@@ -204,6 +224,110 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         );
     }
     rc
+}
+
+/// The inputs of [`run_deletion`]; the databases stay owned by `run`.
+struct DeletionPhase<'a> {
+    rows: &'a mut Vec<logs::Row>,
+    unused: &'a [(String, PathBuf)],
+    dir: &'a Path,
+    o: &'a opts::Opts,
+    dry: bool,
+    need_fetch: bool,
+    deletion_db: &'a mut Option<Db>,
+    recycle_db: &'a mut Option<Db>,
+    distfiles_db: Option<&'a Db>,
+}
+
+struct DeletionOutcome {
+    deleted: Vec<String>,
+    failed: bool,
+}
+
+/// Deletion, recycle expiry, the scheduled log and the database commits.
+fn run_deletion(phase: DeletionPhase<'_>, err: &mut dyn Write) -> DeletionOutcome {
+    let DeletionPhase {
+        rows,
+        unused,
+        dir,
+        o,
+        dry,
+        need_fetch,
+        deletion_db,
+        recycle_db,
+        distfiles_db,
+    } = phase;
+    let mut out = DeletionOutcome {
+        deleted: Vec::new(),
+        failed: false,
+    };
+    if !need_fetch {
+        match delete_unused(
+            DeleteArgs {
+                dir,
+                unused,
+                dry,
+                delete: o.delete,
+                recycle_dir: o.recycle_dir.as_deref(),
+                now: o.now,
+                delay: o.deletion_delay,
+            },
+            deletion_db.as_mut(),
+        ) {
+            Ok(done) => {
+                rows.extend(done.rows);
+                out.deleted = done.deleted;
+            }
+            Err(e) => {
+                let _ = writeln!(err, "emirrordist: {e}");
+                out.failed = true;
+            }
+        }
+    }
+    if let (Some(rd), Some(db)) = (o.recycle_dir.as_deref(), recycle_db.as_mut())
+        && let Err(e) = expire_recycle(rd, db, o.recycle_deletion_delay, dry, o.now)
+    {
+        let _ = writeln!(err, "emirrordist: {e}");
+        out.failed = true;
+    }
+    if !dry
+        && let Some(path) = o.scheduled_deletion_log.as_deref()
+        && let Some(db) = deletion_db.as_ref()
+    {
+        let tracked: Vec<(String, i64)> = db
+            .keys()
+            .filter_map(|k| {
+                db.get(k)
+                    .and_then(|v| v.parse().ok())
+                    .map(|t| (k.clone(), t))
+            })
+            .collect();
+        let cpv_of = |name: &str| {
+            distfiles_db
+                .and_then(|db| db.get(name))
+                .unwrap_or("unknown")
+                .to_string()
+        };
+        if let Err(e) = write_scheduled_deletion_log(
+            path,
+            &tracked,
+            o.deletion_delay.unwrap_or(0),
+            o.now,
+            &cpv_of,
+        ) {
+            let _ = writeln!(err, "emirrordist: {e}");
+            out.failed = true;
+        }
+    }
+    for db in [deletion_db.as_ref(), recycle_db.as_ref()] {
+        if let Some(db) = db
+            && let Err(e) = db.commit()
+        {
+            let _ = writeln!(err, "emirrordist: {e}");
+            out.failed = true;
+        }
+    }
+    out
 }
 
 /// The layouts of `dir`: from `layout.conf` (or `file`) when there is one,
