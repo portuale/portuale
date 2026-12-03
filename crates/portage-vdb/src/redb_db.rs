@@ -103,7 +103,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use redb::{
     Database, MultimapTableDefinition, ReadOnlyDatabase, ReadOnlyTable, ReadTransaction,
-    ReadableDatabase, ReadableTable, TableDefinition,
+    ReadableDatabase, ReadableMultimapTable, ReadableTable, TableDefinition,
 };
 
 use crate::dep_cp::UNSURE_CP;
