@@ -6,18 +6,16 @@ mod check;
 mod logs;
 mod opts;
 
-use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use portage_binpkg::bytes_hex_digest;
 
-use super::args;
 use crate::common::Common;
 use check::{Check, check_all, manifest_dists, read_whitelist, recycle, rel, remove, unused_files};
 use logs::{show, summary, write_log};
-use opts::{FLAGS, USAGE, WITH_VALUE, over_load, writable_dir};
+use opts::{USAGE, over_load};
 
 /// Where a distfile lives under the distfiles directory.
 #[derive(Debug, PartialEq)]
@@ -57,74 +55,42 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let _ = writeln!(err, "emirrordist: {msg}");
         crate::EXIT_ERROR
     };
-    let p = match args::parse(argv, WITH_VALUE) {
-        Ok(p) => p,
+    let env = |k: &str| std::env::var(k).ok();
+    let mut o = match opts::parse(argv, &env) {
+        Ok(o) => o,
         Err(e) => return fail(err, &e),
     };
-    if p.has(&["h", "help"]) {
+    if o.help {
         let _ = writeln!(out, "{USAGE}");
         return 0;
     }
-    let known: Vec<&str> = WITH_VALUE.iter().chain(FLAGS).copied().collect();
-    if let Some(bad) = p.unknown(&known) {
-        return fail(err, &format!("{bad} is not an option of emirrordist"));
+    if o.version {
+        let _ = writeln!(out, "emirrordist (sestante) {}", env!("CARGO_PKG_VERSION"));
+        return 0;
     }
-    if !p.pos.is_empty() {
-        return fail(err, &format!("no arguments are taken\n{USAGE}"));
-    }
-    let Some(dir) = p.value(&["distfiles"]).map(PathBuf::from) else {
-        return fail(err, &format!("--distfiles is needed\n{USAGE}"));
+    let config_root = o.config_root.clone().unwrap_or_else(|| common.root.clone());
+    let (repo_name, repo_location) = match opts::resolve_repo(
+        o.repo.as_deref(),
+        &config_root,
+        o.repositories_configuration.as_deref(),
+    ) {
+        Ok(r) => r,
+        Err(e) => return fail(err, &e),
     };
-    if !dir.is_dir() {
-        return fail(err, &format!("{}: no such directory", dir.display()));
-    }
-    let dry = p.has(&["dry-run"]);
-    let delete = p.has(&["delete"]);
-    // Only `jobs` changes behaviour (the check phase runs on that many
-    // threads); `tries` belongs to the fetch loop, which is not done, and is
-    // only validated. A count below one is a usage error here, though the
-    // original's `type=int` accepts it and the scheduler then runs nothing:
-    // a run that checks no file would exit 0 and look like success.
-    let jobs = match p.value(&["j", "jobs"]) {
-        // One thread unless `-j` asks for more: a check reads a whole
-        // distfile into memory, so the default peaks at one file.
-        None => 1,
-        Some(s) => match s.parse::<usize>() {
-            Ok(n) if n >= 1 => n,
-            _ => return fail(err, &format!("--jobs {s:?} is not a positive integer")),
-        },
-    };
-    if let Some(s) = p.value(&["tries"])
-        && s.parse::<i64>().is_err()
-    {
-        return fail(err, &format!("--tries {s:?} is not an integer"));
-    }
-    let load_average = match p.value(&["l", "load-average"]) {
-        None => None,
-        Some(s) => match s.parse::<f64>() {
-            Ok(f) if f.is_finite() => Some(f),
-            _ => return fail(err, &format!("--load-average {s:?} is not a number")),
-        },
-    };
-    // These three are only used by the fetch and delete flows, but a
-    // directory that could not be written is refused up front.
-    for opt in ["temp-dir", "fetch-log-dir", "distfiles-local"] {
-        if let Some(s) = p.value(&[opt])
-            && !writable_dir(s)
-        {
-            return fail(err, &format!("--{opt} '{s}' is not a writable directory"));
-        }
-    }
-    let layouts = match load_layouts(&dir, p.value(&["layout-conf"])) {
+    o.repo_name = repo_name;
+    o.repo_location = repo_location;
+    let dir = o.distfiles.clone();
+    let dry = o.dry_run;
+    let delete = o.delete;
+    let layouts = match load_layouts(&dir, o.layout_conf.as_deref()) {
         Ok(l) => l,
         Err(e) => return fail(err, &e),
     };
-    let whitelist = match p.value(&["whitelist-from"]).map(read_whitelist) {
-        None => HashSet::new(),
-        Some(Ok(w)) => w,
-        Some(Err(e)) => return fail(err, &e),
+    let whitelist = match read_whitelist(&o.whitelist_from) {
+        Ok(w) => w,
+        Err(e) => return fail(err, &e),
     };
-    let dists = match manifest_dists(common, p.value(&["repo"]), err) {
+    let dists = match manifest_dists(&o, err) {
         Ok(d) => d,
         Err(e) => return fail(err, &e),
     };
@@ -133,7 +99,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     let mut ok_names = Vec::new();
     // The check phase runs on `jobs` threads; rows are sorted below, so the
     // output never depends on the thread count.
-    let threads = if over_load(load_average) { 1 } else { jobs };
+    let threads = if over_load(o.load_average) { 1 } else { o.jobs };
     for (name, dist) in check_all(&dir, &layouts, &dists, threads) {
         match dist {
             Check::Ok => ok_names.push(name.clone()),
@@ -161,7 +127,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         &layouts,
         &dists,
         &whitelist,
-        p.value(&["distfiles-local"]).map(Path::new),
+        o.distfiles_local.as_deref(),
     );
 
     // A real run that has something to fetch stops before it touches anything.
@@ -174,7 +140,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         for (name, path) in &unused {
             let (status, result) = if dry || !delete {
                 ("unused", Ok(false))
-            } else if let Some(rd) = p.value(&["recycle-dir"]) {
+            } else if let Some(rd) = o.recycle_dir.as_deref() {
                 (
                     "recycled",
                     recycle(&dir, path, Path::new(rd)).map(|()| true),
@@ -212,20 +178,17 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     );
 
     if dry {
-        if ["success-log", "failure-log", "deletion-log"]
-            .iter()
-            .any(|l| p.value(&[l]).is_some())
-        {
+        if o.success_log.is_some() || o.failure_log.is_some() || o.deletion_log.is_some() {
             let _ = writeln!(err, "emirrordist: a dry run writes no logs");
         }
     } else {
-        for (opt, names) in [
-            ("success-log", &ok_names),
-            ("failure-log", &failed),
-            ("deletion-log", &deleted),
+        for (path, names) in [
+            (o.success_log.as_deref(), &ok_names),
+            (o.failure_log.as_deref(), &failed),
+            (o.deletion_log.as_deref(), &deleted),
         ] {
-            if let Some(path) = p.value(&[opt])
-                && let Err(e) = write_log(Path::new(path), names)
+            if let Some(path) = path
+                && let Err(e) = write_log(path, names)
             {
                 let _ = writeln!(err, "emirrordist: {e}");
                 rc = crate::EXIT_ERROR;
@@ -249,8 +212,8 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
 /// # Errors
 /// The file named with `--layout-conf` is missing, or a structure is not
 /// supported.
-fn load_layouts(dir: &Path, file: Option<&str>) -> Result<Vec<Layout>, String> {
-    let path = file.map_or_else(|| dir.join("layout.conf"), PathBuf::from);
+fn load_layouts(dir: &Path, file: Option<&Path>) -> Result<Vec<Layout>, String> {
+    let path = file.map_or_else(|| dir.join("layout.conf"), Path::to_path_buf);
     let text = match fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if file.is_none() && e.kind() == std::io::ErrorKind::NotFound => {

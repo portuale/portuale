@@ -1,0 +1,121 @@
+T7 capture — host `emirrordist` option and validation behaviour
+================================================================
+
+Host: Portage 3.0.83 (`emirrordist --version` -> `Portage 3.0.83`).
+Probe root: /tmp/opencode/emd-probe (a scratch `--config-root` holding
+etc/portage/repos.conf/{gentoo.conf}, plus repo/profiles/repo_name).
+Run 2026-12-03. No network: every probe stops at argument validation.
+
+Version
+-------
+$ emirrordist --version
+Portage 3.0.83
+rc=0
+
+Sources for the messages below: Portage 3.0.83
+lib/portage/_emirrordist/main.py:203-231 (argparse), :234-474
+(`emirrordist_main` validations). Capture is what the host prints; the
+source lines are what the port cites.
+
+Default repository rule (main.py:265-277)
+-----------------------------------------
+One real repo in repos.conf (+ the DEFAULT pseudo-repo, prepos length 2):
+the only repo is selected, no `--repo` needed.
+
+Two real repos and no `--repo`:
+$ emirrordist --mirror --config-root /tmp/opencode/emd-probe \
+      --distfiles /tmp/opencode/emd-probe/dist
+usage: emirrordist [options] <action>
+emirrordist: error: --repo option is required
+rc=2
+(the `!!! Repository 'other' is missing masters attribute` lines above it
+are Portage repo warnings, not part of the error)
+
+Unknown repo name:
+$ emirrordist --mirror --config-root /tmp/opencode/emd-probe --repo nope \
+      --distfiles /tmp/opencode/emd-probe/dist
+usage: emirrordist [options] <action>
+emirrordist: error: Unable to locate repository named 'nope'
+rc=2
+
+Required options and writability
+--------------------------------
+Missing --distfiles:
+$ emirrordist --mirror --config-root /tmp/opencode/emd-probe --repo gentoo
+usage: emirrordist [options] <action>
+emirrordist: error: missing required --distfiles parameter
+rc=2
+
+--distfiles path that does not exist:
+$ emirrordist --mirror ... --repo gentoo --distfiles .../no-such
+usage: emirrordist [options] <action>
+emirrordist: error: --distfiles '/tmp/opencode/emd-probe/no-such' is not a writable directory
+rc=2
+
+--distfiles 0555 (existing directory, no write bit):
+usage: emirrordist [options] <action>
+emirrordist: error: --distfiles '/tmp/opencode/emd-probe/dist' is not a writable directory
+rc=2
+
+--temp-dir that does not exist:
+usage: emirrordist [options] <action>
+emirrordist: error: --temp-dir '/tmp/opencode/emd-probe/no-such' is not a writable directory
+rc=2
+
+Option pairing (main.py:99-120, :305-328, :396-402)
+--------------------------------------------------
+$ ... --deletion-delay 5
+usage: emirrordist [options] <action>
+emirrordist: error: --deletion-delay requires --deletion-db
+rc=2
+
+$ ... --deletion-db /tmp/opencode/emd-probe/d.db
+usage: emirrordist [options] <action>
+emirrordist: error: --deletion-db requires --deletion-delay
+rc=2
+
+$ ... --scheduled-deletion-log /tmp/opencode/emd-probe/s.log
+usage: emirrordist [options] <action>
+emirrordist: error: --scheduled-deletion-log requires --deletion-db
+rc=2
+
+$ ... --recycle-db /tmp/opencode/emd-probe/r.db
+usage: emirrordist [options] <action>
+emirrordist: error: --recycle-db requires --recycle-dir to be specified
+rc=2
+
+Whitelist (main.py:415-435)
+---------------------------
+$ ... --whitelist-from /tmp/opencode/emd-probe/no-such
+usage: emirrordist [options] <action>
+emirrordist: error: --whitelist-from '/tmp/opencode/emd-probe/no-such' is not readable
+rc=2
+
+The directory form walks `_recursive_file_list` and appends every file
+it finds (main.py:423-430); a directory is not an error.
+
+Strict manifests (main.py:75-80, :437-441)
+------------------------------------------
+$ ... --strict-manifests maybe
+usage: emirrordist [options] <action>
+emirrordist: error: argument --strict-manifests: invalid choice: 'maybe' (choose from 'y', 'n')
+rc=2
+
+`--strict-manifests y` adds the `strict` feature before the portdb is
+opened; `n` discards it. The port applies it when reading a Manifest:
+under `y` a malformed or unknown-hash DIST line is an error, otherwise
+the line is skipped (a decided difference: Portage hands it to its
+Manifest reader).
+
+Port decisions carried from the plan
+------------------------------------
+- `--mirror` is the original's only action; without it this port keeps
+  the comparison run (plan 09.889 T7, decided difference) so existing
+  invocations keep working.
+- `--version` prints `emirrordist (sestante) <CARGO_PKG_VERSION>` like the
+  other ported applets (`eix.rs`), a deliberate difference from
+  `Portage <version>`.
+- `EMIRRORDIST_DEFAULT_OPTS` is split on whitespace and prepended to
+  argv unless `--ignore-default-opts` is given (main.py:256-263); the
+  original reparses the combined list, so a later command-line option
+  wins over the environment one.
