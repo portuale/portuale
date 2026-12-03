@@ -13,6 +13,7 @@ pub mod elog_viewer;
 mod gzip;
 mod host;
 mod json;
+pub mod running;
 pub mod tree;
 
 use std::ffi::OsString;
