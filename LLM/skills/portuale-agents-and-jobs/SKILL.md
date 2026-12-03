@@ -52,9 +52,19 @@ only briefly (it is volatile); anything worth keeping goes in the gitignored
 
 ## Watching, and knowing it is done
 
-- Arm a persistent `Monitor` at launch (loop on `systemctl --user is-active
-  oc-<slug>.scope` or a `.done` file) and tell the owner in text when it fires
-  and what the result is. A launcher exiting is not completion.
+- Never sleep a fixed time and then look. Arm `ocmon.sh <slug> <log>` at
+  launch, in the background, and report its verdict and tail when it exits: it
+  polls every few seconds and returns on the first `DONE` (0), `FAILED` (1),
+  `STALE` (2), `STOPPED` (4), `TIMEOUT` (5) or `NO-SCOPE` (6). A launcher
+  exiting is not completion.
+- `ocmon.sh` only reads. `STALE` means "nothing moved for `--stale` seconds"
+  (default 60, and 240 before the first line), not a kill: decide with
+  `ocstatus.sh` and stop with `ocstop.sh` if it is really stuck. It reads the
+  terminal line only, so a worker's red-phase `FAILED ...`/`panicked at` lines
+  do not trip it; the brief's final `DONE`/`DONE_WITH_CONCERNS`/`BLOCKED`
+  status does, and `STOPPED`/`STALE` print the tail. For a job outside a scope
+  (a plain `shell` background command) pass `--no-scope`; the harness's own
+  completion notice already covers those.
 - For a job that has no notification, use `ScheduleWakeup` or a timer, and check
   liveness at least every 45 minutes: transcript mtime, `ocstatus.sh`,
   `opencode session list`, and the files the worker should be writing. Nothing
