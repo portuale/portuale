@@ -16,9 +16,27 @@ that feed them.
   gate, all on the single-threaded walk loop. Phase 2.977 S0 kept the
   counters unaligned; no cache-line contention showed up.
 - `restarts` is a mirror of the resolver's own variable, not an increment
-  count: one backtrack pass passes through two `restarts += 1` arms in
-  `resolve/driver.rs`, so `fetch_add` at those sites reports 10 for a
-  `backtrack: 5/20` line. `max_restarts` is `ctx.backtrack_max`.
+  count. S2 measured the S0 anomaly (10 increments for a `backtrack: 5/20`
+  line): it is the run resolving twice, not two arms per restart. `-puDN
+  @world` is deep, so `run_resolve_phases` starts its speculative seeded
+  duplicate of phase 1; each walk's variable stops at 5 and the scratch
+  counter summed both (two `restart 1..5` sequences under
+  `PORTUALE_TRACE_RESTARTS`). S2 therefore stores the variable
+  (`set_restarts`) and the budget (`set_max_restarts`), once per search plus
+  once from the returned `GraphResult`, and gives the speculative walk no
+  counters so it cannot reset the shared value mid-run.
+
+## struct ProgressCounters
+- `nodes` counts graph-entry pushes (`resolve/pass/graph_entry.rs`,
+  `resolve/pass/unresolved_dep.rs`), `deps` counts walk-queue pops
+  (`resolve/pass/pop_queue_item.rs`). Both are cumulative over the whole run:
+  a backtracking pass adds to them, never resets them.
+- `restarts`/`max_restarts` belong to the *search* that just ran: the
+  resolver resets them at every search start and re-stores them from the
+  returned `GraphResult`, because the printed `backtrack: N/M` is one walk's
+  value, and a run can walk more than once. `restarts` is therefore not
+  monotonic across the walks of one run.
+- Every update is `Relaxed` and no resolver decision ever reads a counter.
 
 ## struct EventSink
 - Never closes the descriptor on drop: the parent owns the write end and may
@@ -42,8 +60,7 @@ that feed them.
 - A failure to set either flag yields `None` rather than a half-configured
   sink.
 
-## fn EventSink::write_line
-- One `write` for the line plus newline, so a consumer never sees a partial
+## fn EventSink::write_line- One `write` for the line plus newline, so a consumer never sees a partial
   line from two writes.
 - `EAGAIN`/`EWOULDBLOCK` (full non-blocking pipe) drops the tick and returns
   `true`; a short write is dropped the same way, with no retry loop, because

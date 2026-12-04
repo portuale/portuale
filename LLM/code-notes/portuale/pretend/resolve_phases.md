@@ -49,3 +49,12 @@ are byte-identical to the pre-#394 baseline.
 - The complete walk (`want_complete`) gets `ResolveRequest::seed_masks` = phase 1's `GraphResult::settled_masks`: the `runtime_pkg_mask` (and its insertion order) of the backtrack node phase 1 settled on, copied into `BacktrackParams::initial`. Portage's `_complete_graph` runs inside the depgraph that settled (`_resolve_conflicts`, `depgraph.py:9473-9480`), so a version that depgraph's backtracking masked stays masked there.
 - Without it a top-level argument re-resolved from scratch: bed `l0-20261107T041916Z`, `virtual/perl-ExtUtils-MakeMaker`. Phase 1 masked `perl-5.44.0` and then `MakeMaker-7.780.0` and settled on `R 7.760.0`; the conflict-only complete walk (#602) re-picked `7.780.0`, and in complete-locked mode its unsatisfiable `|| ( =dev-lang/perl-5.44* ~perl-core/... )` was dropped without backtracking, so it printed `U 7.780.0`. An explicit `--complete-graph` did the same before #602. Hermetic: `virtual/p651th`, `virtual/p651enc` (`tests_p651.rs` `complete_walk_keeps_the_masks_the_first_walk_settled_under`, pmtest `test_602_complete_walk_keeps_the_settled_backtrack_masks`).
 - The `--deep` auto-enable re-run (`run_resolve(false, &[], true, ...)`) is a full search of its own and is not seeded.
+
+## progress counters (#977 S2)
+- `RunResolvePhasesArgs`/`ResolveOnceArgs` carry `Option<Arc<ProgressCounters>>` and `resolve_once` forwards it into `ResolveRequest::progress`. The production call site passes `None` until the event timer slice wires the sink's counters; the resolver then takes the `Option` branch everywhere and nothing is written.
+- The speculative duplicate of phase 1 gets `progress: None`: it runs beside phase 1 on the same graphs, so counting it would double `nodes`/`deps` and its search start would reset the shared `restarts` mid-run. The sequential seeded re-run (speculation off) carries the counters.
+- After the complete pass and the `--rebuild-if-*` carry
+  (`result.backtrack_restarts.max(phase1_restarts)`), the counters are
+  re-stored from the final result and the phase becomes `Order`. This is the
+  only place that sees the adjusted number the text line prints; without it
+  the snapshot could hold a walk's own count while the line printed the max.

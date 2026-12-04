@@ -106,3 +106,6 @@ A resolve request: the atoms and the emerge options.
 
 ## fields complete_if_new_use, complete_if_new_ver
 - #580 10b: `--complete-graph-if-new-use` / `--complete-graph-if-new-ver` (default on), carried so the resolver can run Portage's complete-mode auto-detection itself (`ResolveCtx::portage_complete`). The CLI used them only to decide a second resolve.
+
+## field progress
+- #977 S2: `Option<Arc<ProgressCounters>>` from the run's event sink, default `None` in `ResolveRequest::new`. The resolver only bumps/stores it; no decision reads a counter. `ResolveCtx` keeps a clone. See `LLM/code-notes/portage-util/event.md`.

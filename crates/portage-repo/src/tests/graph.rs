@@ -4502,6 +4502,7 @@ fn exact_version_update_keeps_arg_pinned_provider() {
             set_args: std::collections::HashSet::new(),
             categories: None,
             tree_sim_memo: None,
+            progress: None,
             solver: SolverKind::Portage,
         };
         active_resolver()

@@ -6566,6 +6566,7 @@ mod tests {
             set_args: std::collections::HashSet::new(),
             categories: None,
             tree_sim_memo: None,
+            progress: None,
             solver: SolverKind::Portage,
         }
     }

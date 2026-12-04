@@ -40,3 +40,6 @@ Handles a dependency with no version to merge: backtracking feedback and its uns
 
 ## gate threading (#571)
 - Pool, `atom_currently_satisfiable`, `BuildSlotConflictArgs`, dependency `SelectSource`, `MaskedRowsForDepArgs`, `suggested_keyword/use_candidate`, `suggested_parent_use_candidate` and `use_unsat_candidates_for_atom` use `ctx.gate()`.
+
+## progress counter (#977 S2)
+- `push_unresolved_entry` bumps `nodes` just before the entry push (the S0 site); its `ctx` is threaded through `PushUnresolvedEntryArgs`, following `RecordUnresolvedDepArgs`.

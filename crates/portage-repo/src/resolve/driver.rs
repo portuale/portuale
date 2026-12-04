@@ -3,8 +3,21 @@
 use crate::resolve::explore_score::Explore;
 use crate::*;
 use portage_profile::Config;
+use portage_util::Phase;
 
 pub(crate) fn backtracking_resolve(req: &ResolveRequest) -> Result<GraphResult, Error> {
+    let result = backtracking_resolve_inner(req)?;
+    // The counters mirror the result this call returns, which is what the
+    // caller prints (`backtrack: N/M`): a recursion (older/alternative owner)
+    // stores again, and the outermost call wins.
+    if let Some(progress) = &req.progress {
+        progress.set_restarts(result.backtrack_restarts);
+        progress.set_max_restarts(u64::from(result.backtrack_max));
+    }
+    Ok(result)
+}
+
+fn backtracking_resolve_inner(req: &ResolveRequest) -> Result<GraphResult, Error> {
     let result = resolve_once(req)?;
     // A blocker that a kept installed package forbids: its owner's next older
     // version may not block, and then the plan needs no refusal.
@@ -28,7 +41,15 @@ pub(crate) fn backtracking_resolve(req: &ResolveRequest) -> Result<GraphResult, 
 fn resolve_once(req: &ResolveRequest) -> Result<GraphResult, Error> {
     // A resolve never writes the VDB: validate VDB memos once, not per read.
     let _vdb_frozen = portage_vdb::freeze();
+    // Building the context loads the installed reachability index, the repo
+    // list and the category allow-list: that is the index phase.
+    if let Some(progress) = &req.progress {
+        progress.set_phase(Phase::Index);
+    }
     let ctx = ResolveCtx::new(req)?;
+    if let Some(progress) = &req.progress {
+        progress.set_phase(Phase::Resolve);
+    }
     let result = resolve_and_co_upgrade(&ctx, req)?;
     // An installed consumer outside the walk that cannot follow a provider
     // move keeps it where it is: walk again with the consumer as a root.
@@ -169,6 +190,13 @@ fn backtrack_search_inner(
 ) -> Result<GraphResult, Error> {
     // Portage `_backtrack_depgraph`: pop a node, run one pass, settle or
     // feed back; `--backtrack=0` explores no feedback (the root pass settles).
+    // The counters belong to this search: the printed `backtrack: N/M` is
+    // this search's budget and count, so a later walk of the same run resets
+    // `restarts` instead of adding to the previous one.
+    if let Some(progress) = &ctx.progress {
+        progress.set_max_restarts(u64::from(ctx.backtrack_max));
+        progress.set_restarts(0);
+    }
     let initial = BacktrackParams::initial(req);
     let mut bt = Backtracker::new(
         std::cmp::max(1, ctx.backtrack_max.div_ceil(2)),
@@ -214,6 +242,9 @@ fn backtrack_search_inner(
                 }
                 if !bt.unexplored.is_empty() {
                     restarts += 1;
+                    if let Some(progress) = &ctx.progress {
+                        progress.set_restarts(restarts);
+                    }
                 }
                 continue;
             }
@@ -362,6 +393,9 @@ fn backtrack_search_inner(
                     bt.adopt_current(*settled);
                     if !bt.unexplored.is_empty() {
                         restarts += 1;
+                        if let Some(progress) = &ctx.progress {
+                            progress.set_restarts(restarts);
+                        }
                     }
                     continue;
                 }
@@ -386,6 +420,9 @@ fn backtrack_search_inner(
                 }
                 if !bt.unexplored.is_empty() {
                     restarts += 1;
+                    if let Some(progress) = &ctx.progress {
+                        progress.set_restarts(restarts);
+                    }
                 }
             }
             PassDecision::Feedback(kind) => {
@@ -438,6 +475,9 @@ fn backtrack_search_inner(
                 bt.feedback(kind);
                 if counts {
                     restarts += 1;
+                    if let Some(progress) = &ctx.progress {
+                        progress.set_restarts(restarts);
+                    }
                 }
             }
         }
