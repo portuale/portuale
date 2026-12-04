@@ -1,0 +1,17 @@
+[package]
+name = "portuale-agent-proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Wire types and length-prefixed framing for the portuale agent protocol."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-util"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "rt"] }
+
+[lints]
+workspace = true
