@@ -24,6 +24,8 @@ pub enum Error {
     RunnerStopped,
     /// A job has no frozen line with this index.
     NoSuchLine(u64),
+    /// No listening socket was inherited from systemd and no path was given.
+    NoListeningSocket,
 }
 
 impl fmt::Display for Error {
@@ -37,6 +39,10 @@ impl fmt::Display for Error {
             Self::JobNotRunning(job) => write!(formatter, "job {job} is not running"),
             Self::RunnerStopped => write!(formatter, "the job runner stopped"),
             Self::NoSuchLine(index) => write!(formatter, "no frozen line {index}"),
+            Self::NoListeningSocket => write!(
+                formatter,
+                "no listening socket: start under systemd socket activation or pass --socket"
+            ),
         }
     }
 }
@@ -51,7 +57,8 @@ impl std::error::Error for Error {
             | Self::UnknownView(_)
             | Self::JobNotRunning(_)
             | Self::RunnerStopped
-            | Self::NoSuchLine(_) => None,
+            | Self::NoSuchLine(_)
+            | Self::NoListeningSocket => None,
         }
     }
 }

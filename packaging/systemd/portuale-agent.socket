@@ -1,0 +1,11 @@
+[Unit]
+Description=portuale agent socket
+Documentation=https://github.com/portuale/portuale
+
+[Socket]
+ListenStream=/run/portuale/agent.sock
+SocketMode=0660
+SocketGroup=ponte
+
+[Install]
+WantedBy=sockets.target

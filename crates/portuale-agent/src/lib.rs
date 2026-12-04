@@ -1,15 +1,21 @@
 //! The portuale agent: a root job runner that runs one command at a time, each
-//! in its own PTY.
+//! in its own PTY, and serves the v0 protocol on a Unix socket.
 //!
-//! This library is the job-runner core. A job is a request from
+//! This library is the job-runner core and its server. A job is a request from
 //! [`portuale_agent_proto`], a directory under `<jobs>/<id>/` holding
 //! `meta.json`, `pty.raw` and `status.json`, and a wrapper process
 //! (`portuale-agent job-exec`) that runs the command and records its exit
 //! status, so the agent never depends on being the command's parent.
 //!
-//! The socket server and the systemd scope configuration come in later
-//! slices; nothing here reads or forwards a client's environment.
+//! [`server`] takes the listening socket from systemd (`LISTEN_FDS`/fd 3) or
+//! binds one with `--socket`, admits a Unix peer by its group, and answers
+//! `run`/`list`/`get`/`cancel`/`view`/`view_move`/`view_rate`/`view_close`/
+//! `log`. The argv allowlist is #981's (slice S2); until it lands the binary
+//! uses [`auth::PermissiveValidator`] and must not be shipped.
+//!
+//! Nothing here reads or forwards a client's environment.
 
+pub mod auth;
 pub mod emulator;
 pub mod error;
 mod ids;
@@ -20,6 +26,7 @@ pub mod meta;
 mod options;
 pub mod pty;
 mod runner;
+pub mod server;
 pub mod views;
 
 pub use emulator::Emulator;

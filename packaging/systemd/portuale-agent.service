@@ -1,0 +1,22 @@
+[Unit]
+Description=portuale agent (root job runner for ponte)
+Documentation=https://github.com/portuale/portuale
+Requires=portuale-agent.socket
+After=portuale-agent.socket
+
+[Service]
+# The service is started by portuale-agent.socket and takes the listening
+# socket from socket activation (LISTEN_FDS, fd 3); no --socket argument.
+# `ponte` must exist before the unit starts: the group is the socket's owner
+# group here and the group the agent admits peers from (see the socket unit).
+RuntimeDirectory=portuale
+ExecStart=/usr/bin/portuale-agent
+# systemd sets HOME only for units with User=; the agent is root and a root
+# shell would have HOME=/root, so the job environment gets it from here.
+Environment=HOME=/root
+# LANG is not set here: the manager's environment supplies it from
+# /etc/locale.conf, as it does for every service.
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
