@@ -12,8 +12,10 @@ use std::time::{Duration, Instant};
 
 use portuale_agent_proto::{JobId, JobInfo, JobState, RunRequest};
 
+use crate::emulator::Emulator;
 use crate::error::{Error, Result};
 use crate::ids::{new_job_id, now_ms};
+use crate::lines;
 use crate::meta::{self, JobMeta, JobStatus};
 use crate::options;
 use crate::pty;
@@ -75,6 +77,9 @@ struct State {
     running: Option<JobId>,
     /// The master of the running job, kept so `cancel` can type into it.
     master: Option<Arc<File>>,
+    /// The emulator of the running job, kept so a client can read its line
+    /// count while it runs.
+    emulator: Option<Arc<Mutex<Emulator>>>,
     /// The job a client asked to cancel; its end is recorded as cancelled.
     cancel_requested: Option<JobId>,
     finished: HashMap<JobId, JobInfo>,
@@ -88,6 +93,8 @@ struct Outcome {
     cancelled: bool,
     /// A problem with recording the output, if any.
     note: Option<String>,
+    /// Frozen rows plus the non-empty rows left on screen at the end.
+    total_lines: u64,
 }
 
 impl Runner {
@@ -184,6 +191,8 @@ impl Runner {
         let dir = self.job_dir(&job);
         fs::create_dir_all(&dir)?;
         File::create(dir.join(meta::PTY_FILE))?;
+        File::create(dir.join(meta::LINES_FILE))?;
+        File::create(dir.join(meta::LINES_INDEX_FILE))?;
         let record = JobMeta::queued(job.clone(), request, added, now_ms());
         record.save(&dir)?;
         let info = record.info();
@@ -220,11 +229,38 @@ impl Runner {
 
     /// Read a job's record from disk, in whatever state it is now.
     ///
+    /// While the job runs, `total_lines` comes from its live emulator, not
+    /// from the record written when it started.
+    ///
     /// # Errors
     ///
     /// Returns an error when the record is missing or cannot be decoded.
     pub fn info(&self, job: &JobId) -> Result<JobInfo> {
-        Ok(JobMeta::load(&self.job_dir(job))?.info())
+        let mut info = JobMeta::load(&self.job_dir(job))?.info();
+        let state = lock(&self.shared.state);
+        if state.running.as_ref() == Some(job)
+            && let Some(emulator) = &state.emulator
+        {
+            info.total_lines = lock(emulator).total_lines();
+        }
+        Ok(info)
+    }
+
+    /// How many of `job`'s rows are frozen in `lines.dat`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the index cannot be read.
+    pub fn frozen_lines(&self, job: &JobId) -> Result<u64> {
+        {
+            let state = lock(&self.shared.state);
+            if state.running.as_ref() == Some(job)
+                && let Some(emulator) = &state.emulator
+            {
+                return Ok(lock(emulator).frozen_lines());
+            }
+        }
+        lines::frozen_count(&self.job_dir(job))
     }
 
     /// Ask `job` to stop by typing the terminal's interrupt character into its
@@ -323,6 +359,7 @@ fn dispatch(shared: &Arc<Shared>) {
             let mut state = lock(&shared.state);
             state.running = None;
             state.master = None;
+            state.emulator = None;
             state.cancel_requested = None;
             state.finished.insert(job, info);
             shared.changed.notify_all();
@@ -356,6 +393,9 @@ fn run_job(shared: &Shared, job: &JobId) -> JobInfo {
 /// Start the wrapper on a fresh PTY, copy its output, and read the status the
 /// wrapper wrote once everything it started is gone.
 fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Result<Outcome> {
+    // The freeze files are made before anything runs, so a failure here cannot
+    // leave a command with no one reading its terminal.
+    let emulator = Arc::new(Mutex::new(Emulator::create(dir, record.rows, record.cols)?));
     let pair = pty::open(record.rows, record.cols)?;
     // A grandchild that leaks the slave must not keep the pump blocked after
     // the wrapper is gone, so the master never waits in `read`.
@@ -373,14 +413,20 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
     let reader = {
         let master = Arc::clone(&master);
         let stop = Arc::clone(&stop);
+        let emulator = Arc::clone(&emulator);
         std::thread::Builder::new()
             .name("job-pty".to_owned())
-            .spawn(move || pump(master, &pty_path, &stop))?
+            .spawn(move || pump(master, &pty_path, &stop, &emulator))?
     };
 
-    // Register the master before the record says the job is running, so a
-    // client that sees `running` on disk can cancel it.
-    lock(&shared.state).master = Some(master);
+    // Register the master and the emulator before the record says the job is
+    // running, so a client that sees `running` on disk can cancel it and read
+    // its line count.
+    {
+        let mut state = lock(&shared.state);
+        state.master = Some(master);
+        state.emulator = Some(Arc::clone(&emulator));
+    }
 
     record.state = JobState::Running;
     record.started_at_ms = Some(now_ms());
@@ -402,6 +448,7 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
     let note = reader
         .join()
         .unwrap_or_else(|_| Some("the output thread panicked".to_owned()));
+    let total_lines = lock(&emulator).total_lines();
     let wrapper_end = wrapper_end?;
     let status = JobStatus::load(dir).unwrap_or_else(|_| JobStatus {
         error: Some(format!(
@@ -414,6 +461,7 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
         status,
         cancelled,
         note,
+        total_lines,
     })
 }
 
@@ -451,28 +499,48 @@ fn wrapper_command(
     command
 }
 
-/// Copy the master side of the PTY into `pty.raw` until the last slave closes,
-/// or until the wrapper has exited and the buffered output is drained.
+/// Copy the master side of the PTY into `pty.raw` and feed the same bytes to
+/// the emulator until the last slave closes, or until the wrapper has exited
+/// and the buffered output is drained.
 ///
 /// A read error other than the hangup an emptied PTY reports is returned as a
-/// short note, so the job's record says the output is incomplete.
-fn pump(master: Arc<File>, path: &Path, stop: &AtomicBool) -> Option<String> {
+/// short note, so the job's record says the output is incomplete. A failure to
+/// freeze a row becomes a note the same way.
+fn pump(
+    master: Arc<File>,
+    path: &Path,
+    stop: &AtomicBool,
+    emulator: &Mutex<Emulator>,
+) -> Option<String> {
+    let read_note = pump_bytes(&master, path, stop, emulator);
+    let freeze_note = lock(emulator).take_error();
+    freeze_note.or(read_note)
+}
+
+/// The reading half of [`pump`], so its early returns still reach the
+/// emulator's own error.
+fn pump_bytes(
+    mut master: &File,
+    path: &Path,
+    stop: &AtomicBool,
+    emulator: &Mutex<Emulator>,
+) -> Option<String> {
     let mut sink = match File::create(path) {
         Ok(sink) => sink,
         Err(error) => return Some(format!("cannot create {}: {error}", path.display())),
     };
     let mut buffer = vec![0u8; 64 * 1024];
-    let mut source = &*master;
     let mut drain_started: Option<Instant> = None;
     let mut last_data = Instant::now();
     loop {
-        match source.read(&mut buffer) {
+        match master.read(&mut buffer) {
             Ok(0) => return None,
             Ok(read) => {
                 last_data = Instant::now();
                 if let Err(error) = sink.write_all(&buffer[..read]) {
                     return Some(format!("cannot write {}: {error}", path.display()));
                 }
+                lock(emulator).process(&buffer[..read]);
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 if stop.load(Ordering::SeqCst) {
@@ -503,7 +571,9 @@ fn finish(record: &mut JobMeta, outcome: Outcome) {
         status,
         cancelled,
         note,
+        total_lines,
     } = outcome;
+    record.total_lines = total_lines;
     let reason = status
         .error
         .clone()

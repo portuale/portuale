@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use portuale_agent::meta::{FORMAT_VERSION, JobMeta, PTY_FILE, STATUS_FILE};
+use portuale_agent::meta::{FORMAT_VERSION, JobMeta, LINES_INDEX_FILE, PTY_FILE, STATUS_FILE};
 use portuale_agent::{Error, Runner};
 use portuale_agent_proto::{JobId, JobState, RunRequest};
 
@@ -604,5 +604,60 @@ fn a_leaked_slave_does_not_block_the_output_pump() {
     assert!(
         read_pty(&runner, &job.job).starts_with(b"leaked\r\n"),
         "the buffered output was lost"
+    );
+}
+
+#[test]
+fn total_lines_counts_frozen_and_screen_rows_while_output_arrives() {
+    let dir = TestDir::new("total-lines");
+    let runner = start_runner(&dir);
+    let release = dir.path().join("release");
+    // The first 60 lines exceed the 48-row screen, so some rows must freeze;
+    // the job then waits, so the count can be read while it runs, and writes
+    // 20 more after the release.
+    let script = format!(
+        "i=0\n\
+         while [ $i -lt 60 ]; do i=$((i+1)); echo line $i; done\n\
+         i=0\n\
+         while [ $i -lt 500 ] && [ ! -e \"{release}\" ]; do i=$((i+1)); sleep 0.01; done\n\
+         i=0\n\
+         while [ $i -lt 20 ]; do i=$((i+1)); echo more $i; done\n",
+        release = release.display()
+    );
+    let job = runner.submit(sh(&script)).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+
+    let started = Instant::now();
+    let first = loop {
+        let lines = runner.info(&job.job).unwrap().total_lines;
+        if lines >= 59 {
+            break lines;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "total_lines stayed at {lines}"
+        );
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(runner.info(&job.job).unwrap().state, JobState::Running);
+    let frozen = runner.frozen_lines(&job.job).unwrap();
+    assert!(frozen > 0, "60 rows in a 48-row screen froze nothing");
+    let index = fs::metadata(runner.job_dir(&job.job).join(LINES_INDEX_FILE))
+        .unwrap()
+        .len();
+    assert_eq!(frozen, index / 8, "the live count disagrees with lines.idx");
+
+    fs::write(&release, b"").unwrap();
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Done, "{info:?}");
+    assert!(
+        info.total_lines > first,
+        "total_lines did not grow: {first} then {}",
+        info.total_lines
+    );
+    assert!(
+        info.total_lines >= 79,
+        "{} lines for 80 written",
+        info.total_lines
     );
 }

@@ -10,14 +10,18 @@
 //! The socket server, views and the systemd scope configuration come in later
 //! slices; nothing here reads or forwards a client's environment.
 
+pub mod emulator;
 pub mod error;
 mod ids;
 pub mod job_exec;
+pub mod lines;
 pub mod meta;
 mod options;
 pub mod pty;
 mod runner;
 
+pub use emulator::Emulator;
 pub use error::{Error, Result};
+pub use lines::FrozenLines;
 pub use meta::{JobMeta, JobStatus};
 pub use runner::{JobScope, Runner};
