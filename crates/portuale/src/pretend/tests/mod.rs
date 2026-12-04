@@ -678,6 +678,7 @@ static INFO_SCALAR_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 mod abi_reinstall;
 mod abort_color;
+mod args_golden;
 mod atoms;
 mod attrs;
 mod autoclean;

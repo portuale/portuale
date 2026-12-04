@@ -138,16 +138,47 @@ fn report_option(token: &str) -> ExitCode {
         } else {
             "option"
         };
-        eprintln!(
+        parse_diag(&format!(
             "emerge: {kind} {:?} is a Portage emerge {kind}, but is not yet \
              implemented in portuale -- run \"emerge --help\" for the options \
-             and actions that are.",
+             and actions that are.\n",
             found.canonical
-        );
+        ));
     } else {
         return parser_error(&format!("unrecognized arguments: {token}"));
     }
     ExitCode::from(2)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Diagnostics captured for the golden parser test on the current thread.
+    static PARSE_DIAG_CAPTURE: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Writes one parser diagnostic to stderr; under `cfg(test)` it also records it
+/// for the golden parser test.
+pub(crate) fn parse_diag(text: &str) {
+    eprint!("{text}");
+    #[cfg(test)]
+    PARSE_DIAG_CAPTURE.with(|capture| {
+        if let Some(captured) = capture.borrow_mut().as_mut() {
+            captured.push_str(text);
+        }
+    });
+}
+
+/// Runs `parse` and returns its result with every diagnostic
+/// [`parse_diag`] printed on this thread.
+#[cfg(test)]
+pub(crate) fn capture_parse_diag<T>(parse: impl FnOnce() -> T) -> (T, String) {
+    PARSE_DIAG_CAPTURE.with(|capture| *capture.borrow_mut() = Some(String::new()));
+    let result = parse();
+    let text = PARSE_DIAG_CAPTURE
+        .with(|capture| capture.borrow_mut().take())
+        .unwrap_or_default();
+    (result, text)
 }
 
 /// Renders one Portage `_emerge/main.py` `parser.error(message)` line: the
@@ -174,9 +205,9 @@ pub(crate) fn parser_error(message: &str) -> ExitCode {
     // `invalid choice` error; the block's option order is hash-randomized per Portage process, so portuale prints the fixed
     // 3.0.83 capture instead (see `usage_text`, quirks Q4/Q6 analogue).
     if message.contains("invalid choice") {
-        eprint!("{PORTAGE_USAGE_TEXT}");
+        parse_diag(PORTAGE_USAGE_TEXT);
     }
-    eprint!("{}", parser_error_text(message));
+    parse_diag(&parser_error_text(message));
     ExitCode::from(2)
 }
 

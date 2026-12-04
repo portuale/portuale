@@ -4,6 +4,7 @@ use crate::pretend::*;
 
 /// The options `run` reads, parsed from argv (`EMERGE_DEFAULT_OPTS`
 /// first, so argv wins for last-wins options).
+#[derive(Debug)]
 pub(crate) struct EmergeOpts<'a> {
     pub(crate) atom_args: Vec<&'a str>,
     pub(crate) pretend: bool,
@@ -1138,14 +1139,16 @@ fn parse_graph_opts<'a>(
             *idx += 2;
             v.clone()
         } else {
-            eprintln!("emerge: option '--shell' requires a value (bash or brush)");
+            parse_diag("emerge: option '--shell' requires a value (bash or brush)\n");
             return Err(ExitCode::from(2));
         };
         opts.shell = match value.as_str() {
             "bash" => ebuild_phases::ShellBackend::Bash,
             "brush" => ebuild_phases::ShellBackend::Brush,
             other => {
-                eprintln!("emerge: --shell: {other:?} is not \"bash\" or \"brush\"");
+                parse_diag(&format!(
+                    "emerge: --shell: {other:?} is not \"bash\" or \"brush\"\n"
+                ));
                 return Err(ExitCode::from(1));
             }
         };
@@ -1159,13 +1162,15 @@ fn parse_graph_opts<'a>(
             *idx += 2;
             v.clone()
         } else {
-            eprintln!("emerge: option '--solver' requires a value (portage or pubgrub)");
+            parse_diag("emerge: option '--solver' requires a value (portage or pubgrub)\n");
             return Err(ExitCode::from(2));
         };
         opts.solver = match portage_repo::SolverKind::parse(&value) {
             Some(kind) => kind,
             None => {
-                eprintln!("emerge: --solver: {value:?} is not \"portage\" or \"pubgrub\"");
+                parse_diag(&format!(
+                    "emerge: --solver: {value:?} is not \"portage\" or \"pubgrub\"\n"
+                ));
                 return Err(ExitCode::from(2));
             }
         };
@@ -1756,20 +1761,22 @@ fn parse_query_opts<'a>(
             *idx += 2;
             v.clone()
         } else {
-            eprintln!("emerge: option '--search-similarity' requires a value");
+            parse_diag("emerge: option '--search-similarity' requires a value\n");
             return Err(ExitCode::from(2));
         };
         // Must parse as a float in [0, 100].
         match val.parse::<f64>() {
             Ok(n) if (0.0..=100.0).contains(&n) => opts.search_similarity = n,
             Ok(_) => {
-                eprintln!(
-                    "emerge: Invalid --search-similarity parameter (not between 0 and 100): '{val}'"
-                );
+                parse_diag(&format!(
+                    "emerge: Invalid --search-similarity parameter (not between 0 and 100): '{val}'\n"
+                ));
                 return Err(ExitCode::from(2));
             }
             Err(_) => {
-                eprintln!("emerge: Invalid --search-similarity parameter (not a number): '{val}'");
+                parse_diag(&format!(
+                    "emerge: Invalid --search-similarity parameter (not a number): '{val}'\n"
+                ));
                 return Err(ExitCode::from(2));
             }
         }
@@ -2067,9 +2074,9 @@ fn parse_autounmask_opts<'a>(
                 *idx += 1;
             }
             _ => {
-                eprintln!(
-                    "emerge: option \"--autounmask-keep-keywords\": invalid choice: {value:?} (choose from \"True\", \"y\", \"n\")"
-                );
+                parse_diag(&format!(
+                    "emerge: option \"--autounmask-keep-keywords\": invalid choice: {value:?} (choose from \"True\", \"y\", \"n\")\n"
+                ));
                 return Err(ExitCode::from(2));
             }
         }
@@ -2103,9 +2110,9 @@ fn parse_autounmask_scope_opts<'a>(
                 *idx += 2;
             }
             _ => {
-                eprintln!(
-                    "emerge: option \"--autounmask-use\": invalid choice: {value:?} (choose from \"y\", \"n\")"
-                );
+                parse_diag(&format!(
+                    "emerge: option \"--autounmask-use\": invalid choice: {value:?} (choose from \"y\", \"n\")\n"
+                ));
                 return Err(ExitCode::from(2));
             }
         }
@@ -2121,9 +2128,9 @@ fn parse_autounmask_scope_opts<'a>(
                 *idx += 1;
             }
             _ => {
-                eprintln!(
-                    "emerge: option \"--autounmask-use\": invalid choice: {value:?} (choose from \"y\", \"n\")"
-                );
+                parse_diag(&format!(
+                    "emerge: option \"--autounmask-use\": invalid choice: {value:?} (choose from \"y\", \"n\")\n"
+                ));
                 return Err(ExitCode::from(2));
             }
         }
@@ -2145,9 +2152,9 @@ fn parse_autounmask_scope_opts<'a>(
                 *idx += 2;
             }
             _ => {
-                eprintln!(
-                    "emerge: option \"--autounmask-license\": invalid choice: {value:?} (choose from \"y\", \"n\")"
-                );
+                parse_diag(&format!(
+                    "emerge: option \"--autounmask-license\": invalid choice: {value:?} (choose from \"y\", \"n\")\n"
+                ));
                 return Err(ExitCode::from(2));
             }
         }
@@ -2163,9 +2170,9 @@ fn parse_autounmask_scope_opts<'a>(
                 *idx += 1;
             }
             _ => {
-                eprintln!(
-                    "emerge: option \"--autounmask-license\": invalid choice: {value:?} (choose from \"y\", \"n\")"
-                );
+                parse_diag(&format!(
+                    "emerge: option \"--autounmask-license\": invalid choice: {value:?} (choose from \"y\", \"n\")\n"
+                ));
                 return Err(ExitCode::from(2));
             }
         }
@@ -2198,9 +2205,9 @@ fn parse_autounmask_scope_opts<'a>(
                 *idx += 1;
             }
             _ => {
-                eprintln!(
-                    "emerge: option \"--autounmask-keep-masks\": invalid choice: {value:?} (choose from \"True\", \"y\", \"n\")"
-                );
+                parse_diag(&format!(
+                    "emerge: option \"--autounmask-keep-masks\": invalid choice: {value:?} (choose from \"True\", \"y\", \"n\")\n"
+                ));
                 return Err(ExitCode::from(2));
             }
         }
@@ -2516,7 +2523,9 @@ fn parse_quickpkg_opts<'a>(
                 *idx += 2;
             }
             Err(_) => {
-                eprintln!("emerge: invalid --rebuilt-binaries-timestamp parameter: {value:?}");
+                parse_diag(&format!(
+                    "emerge: invalid --rebuilt-binaries-timestamp parameter: {value:?}\n"
+                ));
                 return Err(ExitCode::from(2));
             }
         }
@@ -2528,7 +2537,9 @@ fn parse_quickpkg_opts<'a>(
                 *idx += 1;
             }
             Err(_) => {
-                eprintln!("emerge: invalid --rebuilt-binaries-timestamp parameter: {value:?}");
+                parse_diag(&format!(
+                    "emerge: invalid --rebuilt-binaries-timestamp parameter: {value:?}\n"
+                ));
                 return Err(ExitCode::from(2));
             }
         }
@@ -2544,9 +2555,9 @@ fn parse_quickpkg_opts<'a>(
             "y" => opts.quickpkg_direct = Some(true),
             "n" => opts.quickpkg_direct = Some(false),
             _ => {
-                eprintln!(
-                    "emerge: option \"--quickpkg-direct\": invalid choice: {value:?} (choose from \"y\", \"n\")"
-                );
+                parse_diag(&format!(
+                    "emerge: option \"--quickpkg-direct\": invalid choice: {value:?} (choose from \"y\", \"n\")\n"
+                ));
                 return Err(ExitCode::from(2));
             }
         }
@@ -2557,9 +2568,9 @@ fn parse_quickpkg_opts<'a>(
             "y" => opts.quickpkg_direct = Some(true),
             "n" => opts.quickpkg_direct = Some(false),
             _ => {
-                eprintln!(
-                    "emerge: option \"--quickpkg-direct\": invalid choice: {value:?} (choose from \"y\", \"n\")"
-                );
+                parse_diag(&format!(
+                    "emerge: option \"--quickpkg-direct\": invalid choice: {value:?} (choose from \"y\", \"n\")\n"
+                ));
                 return Err(ExitCode::from(2));
             }
         }
