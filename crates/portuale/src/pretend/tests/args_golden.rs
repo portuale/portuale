@@ -671,3 +671,39 @@ fn golden_rows_match() {
     }
     assert!(checked > 0, "args_golden.txt has no rows");
 }
+
+/// The spellings the golden table does not hold: the reporter still prints the
+/// same canonical name, category word and unrecognized line as before the
+/// shared table owned the recognition lists.
+/// Portage: lib/_emerge/main.py:299 (the `actions` set), :325 (`argument_options`).
+#[test]
+fn report_option_spellings_keep_their_messages() {
+    let not_implemented = |kind: &str, canonical: &str| {
+        format!(
+            "emerge: {kind} \"{canonical}\" is a Portage emerge {kind}, but is not yet \
+             implemented in portuale -- run \"emerge --help\" for the options and actions \
+             that are.\n"
+        )
+    };
+    let unrecognized = |shown: &str| format!("emerge: error: unrecognized arguments: {shown}\n");
+    let cases = [
+        ("-V", not_implemented("action", "--version")),
+        ("-pj", not_implemented("option", "--jobs")),
+        ("-pl", not_implemented("option", "--load-average")),
+        (
+            "--root-deps=bogus",
+            not_implemented("option", "--root-deps"),
+        ),
+        ("--skip-first=1", not_implemented("option", "--skip-first")),
+        ("--pretend=1", unrecognized("--pretend=1")),
+        ("--ask=bogus", unrecognized("--ask=bogus")),
+        ("--frobnicate", unrecognized("--frobnicate")),
+        ("-pZ", unrecognized("-Z")),
+    ];
+    for (token, expected) in cases {
+        let argv = [token.to_string()];
+        let (result, diagnostics) = capture_parse_diag(|| parse_emerge_args(&argv));
+        assert_eq!(exit_code_number(result.unwrap_err()), 2, "{token}");
+        assert_eq!(diagnostics, expected, "{token}");
+    }
+}

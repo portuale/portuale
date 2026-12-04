@@ -13,16 +13,19 @@
 //! single letter otherwise.
 //!
 //! A row with `implemented: false` is recognized but not accepted: [`parse`]
-//! reports it as [`ParseError::Unknown`], and the caller's reporter consults
-//! the table to tell an unknown option from one not implemented yet.
+//! reports it as [`ParseError::Unknown`]. The caller's reporter uses
+//! [`lookup_reported`] to tell an unknown word from a Portage option the
+//! parser did not claim, which includes some options portuale implements.
 //!
 //! Optional-value options record the separate-word set in `separate`; an
 //! `=value` outside an enforced [`Accept::Choices`] set is an
 //! [`ParseError::InvalidChoice`]. Other inline spellings are returned as the
 //! value so the caller can report them the way it already does.
 
+mod reported;
 mod table;
 
+pub use reported::{ACTIONS, BOOLEAN_OPTIONS, Category, Lookup, VALUE_OPTIONS, lookup_reported};
 pub use table::OPTIONS;
 
 /// The values an option's word may take.

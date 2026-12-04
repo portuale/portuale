@@ -14,6 +14,9 @@ path = "src/main.rs"
 
 [dependencies]
 portage-util = { path = "../portage-util" }
+# The shared emerge option table and parser, and its reporting tables for the
+# "recognized, but not yet implemented" messages.
+portage-emerge-args = { path = "../portage-emerge-args" }
 # Binary packages (xpak/gpkg): read, verify, extract.
 portage-binpkg = { path = "../portage-binpkg" }
 portage-dep = { path = "../portage-dep" }

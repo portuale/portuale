@@ -106,8 +106,6 @@ use crate::emerge_build;
 
 use crate::emerge_getbinpkg;
 
-use crate::emerge_options;
-
 use crate::needed_elf;
 
 use portage_dep::{
@@ -130,10 +128,10 @@ use std::process::ExitCode;
 /// otherwise handled -- shared by standalone tokens and short-flag bundle
 /// characters, so both produce identical messages.
 fn report_option(token: &str) -> ExitCode {
-    if let Some(found) = emerge_options::lookup(token) {
+    if let Some(found) = portage_emerge_args::lookup_reported(token) {
         // Reports and exits immediately, so this option's own value token needs
         // no skipping: nothing after this point is ever looked at.
-        let kind = if found.category == emerge_options::Category::Action {
+        let kind = if found.category == portage_emerge_args::Category::Action {
             "action"
         } else {
             "option"

@@ -2041,6 +2041,7 @@ dependencies = [
  "mrg-director",
  "portage-binpkg",
  "portage-dep",
+ "portage-emerge-args",
  "portage-fetch",
  "portage-profile",
  "portage-repo",

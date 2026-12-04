@@ -451,3 +451,229 @@ fn root_deps_inline_spellings_are_values() {
         vec![opt(spec("--root-deps"), Some("True"), 0, None)]
     );
 }
+
+/// Every row `parse` rejects as not implemented is in the reporting tables, so
+/// the caller can name it instead of calling it unrecognized.
+/// Portage: lib/_emerge/main.py:18 (the `options` list).
+#[test]
+fn not_implemented_rows_match_portage_lists() {
+    for spec in OPTIONS.iter().filter(|spec| !spec.implemented) {
+        let found = lookup_reported(spec.long)
+            .unwrap_or_else(|| panic!("{} is missing from the reporting tables", spec.long));
+        assert_eq!(found.canonical, spec.long);
+        if let Some(short) = spec.short {
+            let found = lookup_reported(&format!("-{short}"))
+                .unwrap_or_else(|| panic!("-{short} is missing from the reporting tables"));
+            assert_eq!(found.canonical, spec.long);
+        }
+    }
+}
+
+// The reporting tables: what the caller says when the parser did not claim a
+// word. A change here changes printed output.
+
+/// Portage: lib/_emerge/main.py:18 (the `options` list).
+#[test]
+fn recognizes_a_long_boolean_option() {
+    let found = lookup_reported("--debug").unwrap();
+    assert_eq!(found.category, Category::Boolean);
+    assert_eq!(found.canonical, "--debug");
+}
+
+/// Portage: lib/_emerge/main.py:52 (the `shortmapping` aliases).
+#[test]
+fn recognizes_a_short_boolean_option_and_reports_the_canonical_long_name() {
+    let found = lookup_reported("-d").unwrap();
+    assert_eq!(found.category, Category::Boolean);
+    assert_eq!(found.canonical, "--debug");
+}
+
+/// Portage: lib/_emerge/main.py:325 (the `argument_options` dict).
+#[test]
+fn recognizes_a_long_value_option() {
+    let found = lookup_reported("--jobs").unwrap();
+    assert_eq!(found.category, Category::Value);
+    assert_eq!(found.canonical, "--jobs");
+}
+
+/// Portage: lib/_emerge/main.py:325 (`argument_options` carries a `shortopt`).
+#[test]
+fn recognizes_a_short_value_option() {
+    let found = lookup_reported("-j").unwrap();
+    assert_eq!(found.category, Category::Value);
+    assert_eq!(found.canonical, "--jobs");
+}
+
+/// Portage: lib/_emerge/main.py:325 (an inline `=value` still names the option).
+#[test]
+fn recognizes_the_inline_equals_form_of_a_value_option() {
+    let found = lookup_reported("--jobs=4").unwrap();
+    assert_eq!(found.category, Category::Value);
+    assert_eq!(found.canonical, "--jobs");
+}
+
+/// Portage: lib/_emerge/main.py:299 (the `actions` frozenset).
+#[test]
+fn recognizes_an_action_and_its_short_alias() {
+    let found = lookup_reported("--depclean").unwrap();
+    assert_eq!(found.category, Category::Action);
+    let found_short = lookup_reported("-c").unwrap();
+    assert_eq!(found_short.category, Category::Action);
+    assert_eq!(found_short.canonical, "--depclean");
+}
+
+/// Portage: lib/_emerge/main.py:18 (the options list).
+#[test]
+fn does_not_recognize_pretend_itself() {
+    assert!(lookup_reported("--pretend").is_none());
+    assert!(lookup_reported("-p").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:18 (the options list).
+#[test]
+fn does_not_recognize_newuse_itself() {
+    assert!(lookup_reported("--newuse").is_none());
+    assert!(lookup_reported("-N").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:18 (the options list).
+#[test]
+fn does_not_recognize_changed_use_itself() {
+    assert!(lookup_reported("--changed-use").is_none());
+    assert!(lookup_reported("-U").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:325 (the `argument_options` dict).
+#[test]
+fn does_not_recognize_with_test_deps_itself() {
+    assert!(lookup_reported("--with-test-deps").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:325 (the `argument_options` dict).
+#[test]
+fn does_not_recognize_read_news_itself() {
+    assert!(lookup_reported("--read-news").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:18 (the options list).
+#[test]
+fn does_not_recognize_onlydeps_itself() {
+    assert!(lookup_reported("--onlydeps").is_none());
+    assert!(lookup_reported("-o").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:18 (the options list).
+#[test]
+fn does_not_recognize_oneshot_itself() {
+    assert!(lookup_reported("--oneshot").is_none());
+    assert!(lookup_reported("-1").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:325 (the `argument_options` dict).
+#[test]
+fn does_not_recognize_deep_itself() {
+    assert!(lookup_reported("--deep").is_none());
+    assert!(lookup_reported("-D").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:325 (the `argument_options` dict).
+#[test]
+fn does_not_recognize_exclude_itself() {
+    assert!(lookup_reported("--exclude").is_none());
+    assert!(lookup_reported("-X").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:325 (the `argument_options` dict).
+#[test]
+fn does_not_recognize_deselect_itself() {
+    assert!(lookup_reported("--deselect").is_none());
+    assert!(lookup_reported("-W").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:325 (the `argument_options` dict).
+#[test]
+fn does_not_recognize_with_bdeps_or_with_bdeps_auto_either() {
+    assert!(lookup_reported("--with-bdeps").is_none());
+    assert!(lookup_reported("--with-bdeps-auto").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:325 (the `argument_options` dict).
+#[test]
+fn does_not_recognize_changed_deps_or_changed_deps_report_either() {
+    assert!(lookup_reported("--changed-deps").is_none());
+    assert!(lookup_reported("--changed-deps-report").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:325 (the `argument_options` dict).
+#[test]
+fn does_not_recognize_changed_slot_itself() {
+    assert!(lookup_reported("--changed-slot").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:18 (the options list).
+#[test]
+fn does_not_recognize_noreplace_or_selective_either() {
+    assert!(lookup_reported("--noreplace").is_none());
+    assert!(lookup_reported("--selective").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:325 (the `argument_options` dict).
+#[test]
+fn does_not_recognize_the_2026_09_02_batch_flags() {
+    for flag in [
+        "--ask",
+        "-a",
+        "--autounmask-only",
+        "--fuzzy-search",
+        "--regex-search-auto",
+        "--search-similarity",
+    ] {
+        assert!(
+            lookup_reported(flag).is_none(),
+            "{flag} should not be recognized here"
+        );
+    }
+}
+
+/// Portage: lib/_emerge/main.py:325 (the `argument_options` dict).
+#[test]
+fn does_not_recognize_ignore_world_itself() {
+    // Implemented: handled by the caller. No short alias; `=n` strips before lookup.
+    assert!(lookup_reported("--ignore-world").is_none());
+    assert!(lookup_reported("--ignore-world=n").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:18 (the options list).
+#[test]
+fn does_not_recognize_nospinner_itself() {
+    // Implemented as a no-op (portuale never animates): handled by the
+    // caller, no short alias.
+    assert!(lookup_reported("--nospinner").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:325 (the `argument_options` dict).
+#[test]
+fn does_not_recognize_the_three_3_0_83_options() {
+    // Accepted by the caller, so excluded here;
+    // `--cycle-break` is not an option in Portage either (a non-goal).
+    for flag in [
+        "--binpkg-respect-user-patches",
+        "--circular-deps-report=json",
+        "--merge-wait-scope=none",
+        "--cycle-break",
+    ] {
+        assert!(lookup_reported(flag).is_none(), "{flag}");
+    }
+}
+
+/// Portage: lib/_emerge/main.py:18 (the options list).
+#[test]
+fn does_not_recognize_a_bundled_short_flag() {
+    assert!(lookup_reported("-pv").is_none());
+}
+
+/// Portage: lib/_emerge/main.py:18 (the options list).
+#[test]
+fn does_not_recognize_a_fake_option() {
+    assert!(lookup_reported("--this-is-not-a-real-emerge-option").is_none());
+}

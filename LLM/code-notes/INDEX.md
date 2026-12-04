@@ -43,6 +43,7 @@
 
 ## portage-emerge-args
 - [crates/portage-emerge-args/src/lib.rs](portage-emerge-args/lib.md) — The shared `emerge` option table and tokeniser, with no dependency outside `std`.
+- [crates/portage-emerge-args/src/reported.rs](portage-emerge-args/reported.md) — The three tables that decide the caller's "recognized, but not yet implemented" message.
 
 ## portage-fetch
 - [crates/portage-fetch/src/layout.rs](portage-fetch/layout.md) — Portage's distfiles mirror layouts: the path math and `layout.conf` parsing.
@@ -451,7 +452,6 @@
 - [crates/portuale/src/emerge_build/tests/source_merge.rs](portuale/emerge_build/tests/source_merge.md) — Source-merge loop tests (serial, parallel, keep-going, and kill behavior).
 - [crates/portuale/src/emerge_build/tests/status.rs](portuale/emerge_build/tests/status.md) — Progress-line and scheduler-display unit tests.
 - [crates/portuale/src/emerge_getbinpkg.rs](portuale/emerge_getbinpkg.md) — `emerge --getbinpkg` / `--getbinpkgonly` execution: binhost index refresh, resolve, per-entry merge.
-- [crates/portuale/src/emerge_options.rs](portuale/emerge_options.md) — Recognition tables for Portage's full `emerge` CLI option surface; every implemented flag is excluded and handled by the caller.
 - [crates/portuale/src/env_update.rs](portuale/env_update.md) — Portage's `env_update()`: regenerate shell/systemd/ld.so state from `/etc/env.d` after a merge.
 - [crates/portuale/src/fetch.rs](portuale/fetch.md) — Network fetch of a package's distfiles via `wget` (locking, mirrors, resume, digest verification).
 - [future_options.rs](portuale/future_options.md) — 

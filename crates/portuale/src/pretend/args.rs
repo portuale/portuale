@@ -446,7 +446,8 @@ fn parse_prompt_opts<'a>(
         Ok(true)
     } else if arg == "--ask" || arg == "-a" {
         // Bare flag or `--ask=y`; a separate `y`/`n` word is consumed, a
-        // separate `True` stays a positional atom (see `emerge_options`).
+        // separate `True` stays a positional atom (Portage's
+        // `insert_optional_args` only inserts `y`/`n`).
         match args.get(*idx + 1).map(String::as_str) {
             Some("y") => {
                 opts.ask = true;
@@ -1188,14 +1189,14 @@ fn parse_output_opts<'a>(
     arg: &'a str,
 ) -> Result<bool, ExitCode> {
     if arg == "--json" {
-        // Portuale-only structured-output mode, so not routed through
-        // emerge_options.rs's CLI-surface tables; no short alias.
+        // Portuale-only structured-output mode, so it has no row in the
+        // shared emerge table; no short alias.
         opts.json = true;
         *idx += 1;
         Ok(true)
     } else if arg == "--verbose" || arg == "-v" {
         // Peeks at the next token, consuming it only if exactly `y`/`n`
-        // (see `emerge_options`' `insert_optional_args` handling).
+        // (Portage's `insert_optional_args` shape).
         match args.get(*idx + 1).map(String::as_str) {
             Some("y") => {
                 opts.verbose = true;
