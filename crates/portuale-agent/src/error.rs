@@ -16,6 +16,8 @@ pub enum Error {
     EmptyArgv,
     /// The runner has no record of this job.
     UnknownJob(JobId),
+    /// The runner knows the job but it is not the one running now.
+    JobNotRunning(JobId),
     /// The runner stopped before the job reached a terminal state.
     RunnerStopped,
 }
@@ -27,6 +29,7 @@ impl fmt::Display for Error {
             Self::Json(error) => write!(formatter, "job file is not valid JSON: {error}"),
             Self::EmptyArgv => write!(formatter, "a run request must name a command"),
             Self::UnknownJob(job) => write!(formatter, "unknown job {job}"),
+            Self::JobNotRunning(job) => write!(formatter, "job {job} is not running"),
             Self::RunnerStopped => write!(formatter, "the job runner stopped"),
         }
     }
@@ -37,7 +40,10 @@ impl std::error::Error for Error {
         match self {
             Self::Io(error) => Some(error),
             Self::Json(error) => Some(error),
-            Self::EmptyArgv | Self::UnknownJob(_) | Self::RunnerStopped => None,
+            Self::EmptyArgv
+            | Self::UnknownJob(_)
+            | Self::JobNotRunning(_)
+            | Self::RunnerStopped => None,
         }
     }
 }

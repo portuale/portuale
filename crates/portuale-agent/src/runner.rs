@@ -2,18 +2,54 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use portuale_agent_proto::{JobId, JobInfo, JobState, RunRequest};
 
 use crate::error::{Error, Result};
 use crate::ids::{new_job_id, now_ms};
 use crate::meta::{self, JobMeta, JobStatus};
+use crate::options;
 use crate::pty;
+
+/// The interrupt character a terminal sends for `^C`, written to the running
+/// job's master.
+const INTERRUPT: u8 = 0x03;
+
+/// The exit status a shell conventionally uses for a command stopped by
+/// `SIGINT`.
+const CANCELLED_EXIT: i32 = 128 + libc::SIGINT;
+
+/// The terminal the agent gives every job, whatever the agent's own is.
+const FORCED_TERM: &str = "xterm-256color";
+
+/// How long the output pump waits between empty reads.
+const POLL_INTERVAL: Duration = Duration::from_millis(5);
+
+/// How long the pump keeps reading after the wrapper exits and the master goes
+/// quiet, so buffered output is kept.
+const IDLE_GRACE: Duration = Duration::from_millis(100);
+
+/// The longest the pump keeps draining after the wrapper exits, even if a
+/// leaked descriptor keeps producing output.
+const DRAIN_CAP: Duration = Duration::from_millis(500);
+
+/// Where a job's wrapper process runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JobScope {
+    /// The wrapper is a direct child of the agent.
+    #[default]
+    None,
+    /// The wrapper runs in a transient systemd scope named after the job, so
+    /// the service's own control group cannot take it down.
+    Systemd,
+}
 
 /// The runner owns the job queue and the one worker that drains it.
 pub struct Runner {
@@ -26,6 +62,7 @@ pub struct Runner {
 struct Shared {
     jobs_dir: PathBuf,
     executable: PathBuf,
+    scope: JobScope,
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -36,6 +73,10 @@ struct State {
     known: HashSet<JobId>,
     queue: VecDeque<JobId>,
     running: Option<JobId>,
+    /// The master of the running job, kept so `cancel` can type into it.
+    master: Option<Arc<File>>,
+    /// The job a client asked to cancel; its end is recorded as cancelled.
+    cancel_requested: Option<JobId>,
     finished: HashMap<JobId, JobInfo>,
     shutdown: bool,
 }
@@ -43,23 +84,36 @@ struct State {
 /// What one attempt at running a job produced.
 struct Outcome {
     status: JobStatus,
+    /// Whether a cancel was requested before the job ended.
+    cancelled: bool,
     /// A problem with recording the output, if any.
     note: Option<String>,
 }
 
 impl Runner {
     /// Start a runner on `jobs_dir`, the directory that holds one subdirectory
-    /// per job. The wrapper is this process's own executable.
+    /// per job. The wrapper is this process's own executable and runs directly,
+    /// without a systemd scope.
     ///
     /// # Errors
     ///
     /// Returns an error when the directory cannot be created or the current
     /// executable cannot be found.
     pub fn new(jobs_dir: impl Into<PathBuf>) -> Result<Self> {
-        Self::with_executable(jobs_dir, std::env::current_exe()?)
+        Self::new_with_scope(jobs_dir, JobScope::None)
     }
 
-    /// Start a runner whose wrapper is `executable`, for tests.
+    /// Start a runner with the wrapper in `scope`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the directory cannot be created or the current
+    /// executable cannot be found.
+    pub fn new_with_scope(jobs_dir: impl Into<PathBuf>, scope: JobScope) -> Result<Self> {
+        Self::with_executable_and_scope(jobs_dir, std::env::current_exe()?, scope)
+    }
+
+    /// Start a runner whose wrapper is `executable`, running directly.
     ///
     /// # Errors
     ///
@@ -69,11 +123,26 @@ impl Runner {
         jobs_dir: impl Into<PathBuf>,
         executable: impl Into<PathBuf>,
     ) -> Result<Self> {
+        Self::with_executable_and_scope(jobs_dir, executable, JobScope::None)
+    }
+
+    /// Start a runner whose wrapper is `executable`, running in `scope`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the directory cannot be created or the worker
+    /// thread cannot be started.
+    pub fn with_executable_and_scope(
+        jobs_dir: impl Into<PathBuf>,
+        executable: impl Into<PathBuf>,
+        scope: JobScope,
+    ) -> Result<Self> {
         let jobs_dir = jobs_dir.into();
         fs::create_dir_all(&jobs_dir)?;
         let shared = Arc::new(Shared {
             jobs_dir: jobs_dir.clone(),
             executable: executable.into(),
+            scope,
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
         });
@@ -106,15 +175,16 @@ impl Runner {
     ///
     /// Returns an error when the job's directory or record cannot be created,
     /// or when `request` names no command.
-    pub fn submit(&self, request: RunRequest) -> Result<JobInfo> {
+    pub fn submit(&self, mut request: RunRequest) -> Result<JobInfo> {
         if request.argv.is_empty() {
             return Err(Error::EmptyArgv);
         }
+        let added = options::add_default_options(&mut request.argv, &mut request.user_extra);
         let job = new_job_id();
         let dir = self.job_dir(&job);
         fs::create_dir_all(&dir)?;
         File::create(dir.join(meta::PTY_FILE))?;
-        let record = JobMeta::queued(job.clone(), request, now_ms());
+        let record = JobMeta::queued(job.clone(), request, added, now_ms());
         record.save(&dir)?;
         let info = record.info();
         {
@@ -156,6 +226,48 @@ impl Runner {
     pub fn info(&self, job: &JobId) -> Result<JobInfo> {
         Ok(JobMeta::load(&self.job_dir(job))?.info())
     }
+
+    /// Ask `job` to stop by typing the terminal's interrupt character into its
+    /// master, exactly as a person at a terminal would.
+    ///
+    /// The job's foreground process group receives `SIGINT`; nothing else
+    /// happens. A command that ignores the signal keeps running, and a command
+    /// that traps it decides how to end. A job that ends because of the
+    /// interrupt (`SIGINT`, or the conventional exit status 130) is recorded as
+    /// `Cancelled`; one that ends any other way is recorded by its own
+    /// outcome, with the request mentioned in its last event.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownJob`] for a job this runner never accepted, and
+    /// [`Error::JobNotRunning`] for a known job that is not the running one.
+    /// Returns [`Error::Io`] when the interrupt cannot be written.
+    pub fn cancel(&self, job: &JobId) -> Result<()> {
+        let mut state = lock(&self.shared.state);
+        if !state.known.contains(job) {
+            return Err(Error::UnknownJob(job.clone()));
+        }
+        if state.running.as_ref() != Some(job) {
+            return Err(Error::JobNotRunning(job.clone()));
+        }
+        let master = state
+            .master
+            .as_ref()
+            .ok_or_else(|| Error::JobNotRunning(job.clone()))?;
+        match write_interrupt(master) {
+            Ok(()) => {}
+            // No slave is left: the command ended between the check above and
+            // the write, so the job is no longer running.
+            Err(Error::Io(error))
+                if error.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) =>
+            {
+                return Err(Error::JobNotRunning(job.clone()));
+            }
+            Err(error) => return Err(error),
+        }
+        state.cancel_requested = Some(job.clone());
+        Ok(())
+    }
 }
 
 impl Drop for Runner {
@@ -167,6 +279,25 @@ impl Drop for Runner {
         }
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
+        }
+    }
+}
+
+/// Write one interrupt character to the master of `job`'s terminal.
+fn write_interrupt(master: &File) -> Result<()> {
+    let mut writer = master;
+    let deadline = Instant::now() + Duration::from_millis(100);
+    loop {
+        match writer.write(&[INTERRUPT]) {
+            Ok(1) => return Ok(()),
+            Ok(_) => return Err(Error::Io(io::ErrorKind::WriteZero.into())),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(Error::Io(error));
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => return Err(Error::Io(error)),
         }
     }
 }
@@ -191,6 +322,8 @@ fn dispatch(shared: &Arc<Shared>) {
         {
             let mut state = lock(&shared.state);
             state.running = None;
+            state.master = None;
+            state.cancel_requested = None;
             state.finished.insert(job, info);
             shared.changed.notify_all();
         }
@@ -205,7 +338,7 @@ fn run_job(shared: &Shared, job: &JobId) -> JobInfo {
         Ok(record) => record,
         Err(_) => return lost_record(job),
     };
-    match attempt(&shared.executable, &dir, &mut record) {
+    match attempt(shared, job, &dir, &mut record) {
         Ok(outcome) => finish(&mut record, outcome),
         Err(error) => {
             record.state = JobState::Failed;
@@ -222,40 +355,54 @@ fn run_job(shared: &Shared, job: &JobId) -> JobInfo {
 
 /// Start the wrapper on a fresh PTY, copy its output, and read the status the
 /// wrapper wrote once everything it started is gone.
-fn attempt(executable: &Path, dir: &Path, record: &mut JobMeta) -> Result<Outcome> {
+fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Result<Outcome> {
     let pair = pty::open(record.rows, record.cols)?;
-    let mut wrapper = Command::new(executable);
-    wrapper
-        .arg("job-exec")
-        .arg(dir)
-        .arg("--")
-        .args(&record.argv);
+    // A grandchild that leaks the slave must not keep the pump blocked after
+    // the wrapper is gone, so the master never waits in `read`.
+    rustix::io::ioctl_fionbio(&pair.master, true)?;
+    let master = Arc::new(pair.master);
+    let mut wrapper = wrapper_command(shared.scope, &shared.executable, job, dir, &record.argv);
     let mut child = pty::spawn_in_new_session(&mut wrapper, &pair.slave)?;
     // The command keeps its own copies of the slave's descriptors; drop them
     // and ours, or the master never reports the job's end.
     drop(wrapper);
     drop(pair.slave);
 
-    // Start draining the output before anything else can fail, so the job is
-    // never left writing into a full PTY.
     let pty_path = dir.join(meta::PTY_FILE);
+    let stop = Arc::new(AtomicBool::new(false));
     let reader = {
-        let master = pair.master;
+        let master = Arc::clone(&master);
+        let stop = Arc::clone(&stop);
         std::thread::Builder::new()
             .name("job-pty".to_owned())
-            .spawn(move || pump(master, &pty_path))?
+            .spawn(move || pump(master, &pty_path, &stop))?
     };
+
+    // Register the master before the record says the job is running, so a
+    // client that sees `running` on disk can cancel it.
+    lock(&shared.state).master = Some(master);
 
     record.state = JobState::Running;
     record.started_at_ms = Some(now_ms());
     record.wrapper_pid = Some(child.id());
     record.last_event = Some("running".to_owned());
-    record.save(dir)?;
+    if let Err(error) = record.save(dir) {
+        stop.store(true, Ordering::SeqCst);
+        let _ = reader.join();
+        return Err(error);
+    }
 
-    let wrapper_end = child.wait()?;
+    let wrapper_end = child.wait();
+    let cancelled = {
+        let mut state = lock(&shared.state);
+        state.master = None;
+        state.cancel_requested.take().as_ref() == Some(job)
+    };
+    stop.store(true, Ordering::SeqCst);
     let note = reader
         .join()
         .unwrap_or_else(|_| Some("the output thread panicked".to_owned()));
+    let wrapper_end = wrapper_end?;
     let status = JobStatus::load(dir).unwrap_or_else(|_| JobStatus {
         error: Some(format!(
             "the job wrapper exited with {wrapper_end} without recording the job's status"
@@ -263,26 +410,78 @@ fn attempt(executable: &Path, dir: &Path, record: &mut JobMeta) -> Result<Outcom
         ended_at_ms: now_ms(),
         ..JobStatus::default()
     });
-    Ok(Outcome { status, note })
+    Ok(Outcome {
+        status,
+        cancelled,
+        note,
+    })
 }
 
-/// Copy the master side of the PTY into `pty.raw` until the last slave closes.
+/// The command that starts the wrapper, directly or through a systemd scope.
+fn wrapper_command(
+    scope: JobScope,
+    executable: &Path,
+    job: &JobId,
+    dir: &Path,
+    argv: &[String],
+) -> Command {
+    let mut command = match scope {
+        JobScope::None => {
+            let mut command = Command::new(executable);
+            command.arg("job-exec").arg(dir).arg("--").args(argv);
+            command
+        }
+        JobScope::Systemd => {
+            let mut command = Command::new("systemd-run");
+            command
+                .arg("--quiet")
+                .arg("--scope")
+                .arg("--collect")
+                .arg(format!("--unit=portuale-job-{job}.scope"))
+                .arg("--")
+                .arg(executable)
+                .arg("job-exec")
+                .arg(dir)
+                .arg("--")
+                .args(argv);
+            command
+        }
+    };
+    command.env("TERM", FORCED_TERM);
+    command
+}
+
+/// Copy the master side of the PTY into `pty.raw` until the last slave closes,
+/// or until the wrapper has exited and the buffered output is drained.
 ///
 /// A read error other than the hangup an emptied PTY reports is returned as a
 /// short note, so the job's record says the output is incomplete.
-fn pump(mut master: File, path: &Path) -> Option<String> {
+fn pump(master: Arc<File>, path: &Path, stop: &AtomicBool) -> Option<String> {
     let mut sink = match File::create(path) {
         Ok(sink) => sink,
         Err(error) => return Some(format!("cannot create {}: {error}", path.display())),
     };
     let mut buffer = vec![0u8; 64 * 1024];
+    let mut source = &*master;
+    let mut drain_started: Option<Instant> = None;
+    let mut last_data = Instant::now();
     loop {
-        match master.read(&mut buffer) {
+        match source.read(&mut buffer) {
             Ok(0) => return None,
             Ok(read) => {
+                last_data = Instant::now();
                 if let Err(error) = sink.write_all(&buffer[..read]) {
                     return Some(format!("cannot write {}: {error}", path.display()));
                 }
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if stop.load(Ordering::SeqCst) {
+                    let started = *drain_started.get_or_insert_with(Instant::now);
+                    if started.elapsed() >= DRAIN_CAP || last_data.elapsed() >= IDLE_GRACE {
+                        return None;
+                    }
+                }
+                std::thread::sleep(POLL_INTERVAL);
             }
             Err(error) if error.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) => {
                 return None;
@@ -294,12 +493,21 @@ fn pump(mut master: File, path: &Path) -> Option<String> {
 
 /// Fill the record's final fields from the wrapper's status and the output
 /// note.
+///
+/// A cancel request alone does not make a job cancelled: the command must also
+/// have ended because of the interrupt, by `SIGINT` or with the conventional
+/// exit status 130. A command that ignored the interrupt ends by its own
+/// outcome and the request is only mentioned in `last_event`.
 fn finish(record: &mut JobMeta, outcome: Outcome) {
-    let status = outcome.status;
+    let Outcome {
+        status,
+        cancelled,
+        note,
+    } = outcome;
     let reason = status
         .error
         .clone()
-        .or(outcome.note)
+        .or(note)
         .or_else(|| {
             status
                 .signal
@@ -309,21 +517,36 @@ fn finish(record: &mut JobMeta, outcome: Outcome) {
             (status.exit.is_none() && status.signal.is_none())
                 .then(|| "the job wrapper recorded no exit status".to_owned())
         });
+    let ended_by_interrupt =
+        cancelled && (status.signal == Some(libc::SIGINT) || status.exit == Some(CANCELLED_EXIT));
     record.exit = status.exit;
     record.signal = status.signal;
     record.ended_at_ms = Some(status.ended_at_ms);
+    if ended_by_interrupt {
+        record.state = JobState::Cancelled;
+        record.last_event = Some(match record.exit {
+            Some(code) => format!("cancelled (exit {code})"),
+            None => "cancelled".to_owned(),
+        });
+        record.reason = reason;
+        return;
+    }
     record.state = if reason.is_none() && status.exit == Some(0) {
         JobState::Done
     } else {
         JobState::Failed
     };
-    record.last_event = Some(match &reason {
+    let mut event = match &reason {
         Some(reason) => reason.clone(),
         None => match status.exit {
             Some(code) => format!("exit {code}"),
             None => "ended".to_owned(),
         },
-    });
+    };
+    if cancelled {
+        event.push_str(" after a cancel request");
+    }
+    record.last_event = Some(event);
     record.reason = reason;
 }
 
@@ -353,4 +576,101 @@ fn wait_changed<'a, T>(changed: &Condvar, state: MutexGuard<'a, T>) -> MutexGuar
     changed
         .wait(state)
         .unwrap_or_else(|poison| poison.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job() -> JobId {
+        JobId::new("1796350930472-3311241-000000")
+    }
+
+    fn dir() -> PathBuf {
+        PathBuf::from("/var/lib/portuale-agent/jobs").join(job().as_str())
+    }
+
+    fn argv() -> Vec<String> {
+        vec!["/usr/bin/emerge".to_owned(), "-p".to_owned()]
+    }
+
+    #[test]
+    fn the_systemd_scope_wraps_the_wrapper() {
+        let command = wrapper_command(
+            JobScope::Systemd,
+            Path::new("/usr/bin/portuale-agent"),
+            &job(),
+            &dir(),
+            &argv(),
+        );
+        assert_eq!(command.get_program(), "systemd-run");
+        let args: Vec<&str> = command
+            .get_args()
+            .map(|argument| argument.to_str().unwrap())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "--quiet",
+                "--scope",
+                "--collect",
+                "--unit=portuale-job-1796350930472-3311241-000000.scope",
+                "--",
+                "/usr/bin/portuale-agent",
+                "job-exec",
+                "/var/lib/portuale-agent/jobs/1796350930472-3311241-000000",
+                "--",
+                "/usr/bin/emerge",
+                "-p",
+            ]
+        );
+    }
+
+    #[test]
+    fn no_scope_runs_the_wrapper_directly() {
+        let command = wrapper_command(
+            JobScope::None,
+            Path::new("/usr/bin/portuale-agent"),
+            &job(),
+            &dir(),
+            &argv(),
+        );
+        assert_eq!(command.get_program(), "/usr/bin/portuale-agent");
+        let args: Vec<&str> = command
+            .get_args()
+            .map(|argument| argument.to_str().unwrap())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "job-exec",
+                "/var/lib/portuale-agent/jobs/1796350930472-3311241-000000",
+                "--",
+                "/usr/bin/emerge",
+                "-p",
+            ]
+        );
+    }
+
+    #[test]
+    fn both_scopes_force_the_terminal_type() {
+        for scope in [JobScope::None, JobScope::Systemd] {
+            let command = wrapper_command(
+                scope,
+                Path::new("/usr/bin/portuale-agent"),
+                &job(),
+                &dir(),
+                &argv(),
+            );
+            let mut environment = command.get_envs();
+            let (name, value) = environment.next().expect("the forced TERM");
+            assert_eq!(name, std::ffi::OsStr::new("TERM"), "scope {scope:?}");
+            assert_eq!(
+                value,
+                Some(std::ffi::OsStr::new(FORCED_TERM)),
+                "scope {scope:?}"
+            );
+            assert!(environment.next().is_none(), "scope {scope:?}");
+        }
+    }
 }

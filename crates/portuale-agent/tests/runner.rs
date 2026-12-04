@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use portuale_agent::meta::{FORMAT_VERSION, JobMeta, PTY_FILE};
+use portuale_agent::meta::{FORMAT_VERSION, JobMeta, PTY_FILE, STATUS_FILE};
 use portuale_agent::{Error, Runner};
 use portuale_agent_proto::{JobId, JobState, RunRequest};
 
@@ -55,6 +55,30 @@ fn sh(script: &str) -> RunRequest {
     }
 }
 
+/// A request with the given argument vector.
+fn request(argv: &[&str]) -> RunRequest {
+    RunRequest {
+        argv: argv.iter().map(|token| (*token).to_owned()).collect(),
+        user_extra: None,
+        cols: 160,
+        rows: 48,
+        env_allow: None,
+    }
+}
+
+/// An executable `/bin/sh` script named `name` in the test directory, so a job
+/// can be given a program whose file name the agent recognises.
+fn script(dir: &TestDir, name: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = dir.path().join(name);
+    fs::write(&path, b"#!/bin/sh\nexit 0\n").unwrap();
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&path, permissions).unwrap();
+    path
+}
+
 fn read_meta(runner: &Runner, job: &JobId) -> JobMeta {
     JobMeta::load(&runner.job_dir(job)).unwrap()
 }
@@ -75,6 +99,36 @@ fn wait_for_state(runner: &Runner, job: &JobId, wanted: JobState) {
             started.elapsed() < Duration::from_secs(10),
             "job {job} stayed {:?}, wanted {wanted:?}",
             info.state
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Poll until `path` exists, so a child has reached a point in its script.
+fn wait_for_path(path: &Path) {
+    let started = Instant::now();
+    while !path.exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{} never appeared",
+            path.display()
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Poll until `pid` runs the program named `wanted`, so a shell that execs it
+/// has been replaced by it.
+fn wait_for_comm(pid: &str, wanted: &str) {
+    let started = Instant::now();
+    loop {
+        let comm = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+        if comm.trim() == wanted {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "pid {pid} never became {wanted}: {comm:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }
@@ -285,4 +339,270 @@ fn an_empty_argv_is_refused() {
     assert!(matches!(error, Error::EmptyArgv), "{error:?}");
     let error = runner.wait(&JobId::new("not-a-job")).unwrap_err();
     assert!(matches!(error, Error::UnknownJob(_)), "{error:?}");
+}
+
+#[test]
+fn cancel_types_one_interrupt_into_a_trapping_child() {
+    let dir = TestDir::new("cancel-trap");
+    let runner = start_runner(&dir);
+    let interrupts = dir.path().join("interrupts");
+    let ready = dir.path().join("ready");
+    // The trap is installed before the ready file appears, so the test cannot
+    // send the interrupt while the shell still has the default disposition.
+    let script = format!(
+        "trap 'echo INT >> \"{interrupts}\"; exit 130' INT\n\
+         echo ready > \"{ready}\"\n\
+         i=0\n\
+         while [ $i -lt 1000 ]; do i=$((i+1)); sleep 0.01; done\n",
+        interrupts = interrupts.display(),
+        ready = ready.display()
+    );
+    let job = runner.submit(sh(&script)).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+    wait_for_path(&ready);
+
+    runner.cancel(&job.job).unwrap();
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Cancelled, "{info:?}");
+    assert_eq!(info.exit, Some(130), "{info:?}");
+    assert!(
+        runner.job_dir(&job.job).join(STATUS_FILE).exists(),
+        "the wrapper did not survive to write its status"
+    );
+    assert_eq!(
+        fs::read_to_string(&interrupts).unwrap(),
+        "INT\n",
+        "the trap did not fire exactly once"
+    );
+    let meta = read_meta(&runner, &job.job);
+    assert_eq!(
+        meta.last_event.as_deref(),
+        Some("cancelled (exit 130)"),
+        "{meta:?}"
+    );
+    // The job is over, so it is no longer the one a cancel can reach.
+    assert!(matches!(
+        runner.cancel(&job.job).unwrap_err(),
+        Error::JobNotRunning(_)
+    ));
+}
+
+#[test]
+fn cancel_leaves_a_child_that_ignores_interrupts_running() {
+    let dir = TestDir::new("cancel-ignore");
+    let runner = start_runner(&dir);
+    let ready = dir.path().join("ready");
+    // The loop is bounded so the test cannot hang waiting for the end.
+    let script = format!(
+        "trap '' INT\n\
+         echo ready > \"{ready}\"\n\
+         i=0\n\
+         while [ $i -lt 100 ]; do i=$((i+1)); sleep 0.01; done\n\
+         exit 0\n",
+        ready = ready.display()
+    );
+    let job = runner.submit(sh(&script)).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+    wait_for_path(&ready);
+
+    runner.cancel(&job.job).unwrap();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(
+        runner.info(&job.job).unwrap().state,
+        JobState::Running,
+        "the interrupt ended a child that ignores it"
+    );
+
+    // The interrupt did not end it, so it is recorded by its own outcome; the
+    // request is only mentioned in the last event.
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Done, "{info:?}");
+    assert_eq!(info.exit, Some(0), "{info:?}");
+    let meta = read_meta(&runner, &job.job);
+    assert_eq!(meta.signal, None, "{meta:?}");
+    assert_eq!(
+        meta.last_event.as_deref(),
+        Some("exit 0 after a cancel request"),
+        "{meta:?}"
+    );
+}
+
+#[test]
+fn cancel_records_a_child_killed_by_the_interrupt_as_cancelled() {
+    let dir = TestDir::new("cancel-signal");
+    let runner = start_runner(&dir);
+    // No shell: the wrapper's direct child is the sleep, so the interrupt
+    // kills the command itself and the wrapper records a signal, not an exit.
+    let job = runner.submit(request(&["/bin/sleep", "30"])).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+    // The wrapper gives the command the terminal in its `pre_exec`, a moment
+    // after the running record is written.
+    thread::sleep(Duration::from_millis(100));
+
+    runner.cancel(&job.job).unwrap();
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Cancelled, "{info:?}");
+    assert_eq!(info.exit, None, "{info:?}");
+    let meta = read_meta(&runner, &job.job);
+    assert_eq!(meta.signal, Some(2), "{meta:?}");
+    assert_eq!(meta.last_event.as_deref(), Some("cancelled"), "{meta:?}");
+}
+
+#[test]
+fn a_child_killed_by_sigint_without_a_cancel_request_is_failed() {
+    let dir = TestDir::new("sigint-no-cancel");
+    let runner = start_runner(&dir);
+    let pid_file = dir.path().join("pid");
+    let script = format!("echo $$ > \"{}\"; exec sleep 30", pid_file.display());
+    let job = runner.submit(sh(&script)).unwrap();
+    wait_for_path(&pid_file);
+    let pid = fs::read_to_string(&pid_file).unwrap().trim().to_owned();
+    // The shell execs the sleep at once; wait until the pid is the sleep, so
+    // the signal cannot be translated by the shell into exit 130.
+    wait_for_comm(&pid, "sleep");
+    let killed = std::process::Command::new("/bin/kill")
+        .args(["-INT", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success(), "could not signal {pid}");
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Failed, "{info:?}");
+    assert_eq!(info.exit, None, "{info:?}");
+    let meta = read_meta(&runner, &job.job);
+    assert_eq!(meta.signal, Some(2), "{meta:?}");
+    assert!(
+        meta.reason
+            .unwrap_or_default()
+            .contains("killed by signal 2"),
+        "the reason does not name the signal"
+    );
+}
+
+#[test]
+fn cancel_refuses_unknown_and_idle_jobs() {
+    let dir = TestDir::new("cancel-errors");
+    let runner = start_runner(&dir);
+    assert!(matches!(
+        runner.cancel(&JobId::new("not-a-job")).unwrap_err(),
+        Error::UnknownJob(_)
+    ));
+    let job = runner.submit(sh("true")).unwrap();
+    runner.wait(&job.job).unwrap();
+    assert!(matches!(
+        runner.cancel(&job.job).unwrap_err(),
+        Error::JobNotRunning(_)
+    ));
+}
+
+#[test]
+fn emerge_jobs_gain_ignore_default_opts_once() {
+    let dir = TestDir::new("options");
+    let runner = start_runner(&dir);
+    let emerge = script(&dir, "emerge");
+    let emerge = emerge.to_str().unwrap().to_owned();
+    let portuale = script(&dir, "portuale");
+    let portuale = portuale.to_str().unwrap().to_owned();
+    let sestante = script(&dir, "sestante");
+    let sestante = sestante.to_str().unwrap().to_owned();
+
+    // `emerge …`: the option goes right after argv[0], and user_extra moves.
+    let mut emerge_request = request(&[&emerge, "-p", "sys-apps/portage"]);
+    emerge_request.user_extra = Some(vec![1, 2]);
+    let job = runner.submit(emerge_request).unwrap();
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Done, "{info:?}");
+    let meta = read_meta(&runner, &job.job);
+    assert_eq!(
+        meta.argv,
+        [
+            emerge.clone(),
+            "--ignore-default-opts".to_owned(),
+            "-p".to_owned(),
+            "sys-apps/portage".to_owned()
+        ]
+    );
+    assert_eq!(meta.added_options, ["--ignore-default-opts"]);
+    assert_eq!(meta.user_extra, Some(vec![2, 3]));
+
+    // `portuale emerge …`: after the applet token, which is argv[1].
+    let job = runner
+        .submit(request(&[&portuale, "emerge", "-a"]))
+        .unwrap();
+    assert_eq!(runner.wait(&job.job).unwrap().state, JobState::Done);
+    let meta = read_meta(&runner, &job.job);
+    assert_eq!(
+        meta.argv,
+        [
+            portuale.clone(),
+            "emerge".to_owned(),
+            "--ignore-default-opts".to_owned(),
+            "-a".to_owned()
+        ]
+    );
+    assert_eq!(meta.added_options, ["--ignore-default-opts"]);
+
+    // Another applet gets nothing.
+    let job = runner.submit(request(&[&sestante, "list"])).unwrap();
+    assert_eq!(runner.wait(&job.job).unwrap().state, JobState::Done);
+    let meta = read_meta(&runner, &job.job);
+    assert_eq!(meta.argv, [sestante.clone(), "list".to_owned()]);
+    assert!(meta.added_options.is_empty());
+
+    // A flag the client already passed is not duplicated.
+    let job = runner
+        .submit(request(&[&emerge, "--ignore-default-opts", "-p"]))
+        .unwrap();
+    assert_eq!(runner.wait(&job.job).unwrap().state, JobState::Done);
+    let meta = read_meta(&runner, &job.job);
+    assert_eq!(
+        meta.argv
+            .iter()
+            .filter(|argument| argument.as_str() == "--ignore-default-opts")
+            .count(),
+        1
+    );
+    assert!(meta.added_options.is_empty());
+}
+
+#[test]
+fn the_job_environment_is_the_agents_with_a_forced_term() {
+    let dir = TestDir::new("environment");
+    let runner = start_runner(&dir);
+    let job = runner
+        .submit(sh("printf 'TERM=%s\\nPATH=%s\\n' \"$TERM\" \"$PATH\""))
+        .unwrap();
+    assert_eq!(runner.wait(&job.job).unwrap().state, JobState::Done);
+    let output = String::from_utf8(read_pty(&runner, &job.job)).unwrap();
+    assert!(
+        output.contains("TERM=xterm-256color\r\n"),
+        "TERM was not forced: {output:?}"
+    );
+    let path = std::env::var("PATH").unwrap();
+    assert!(
+        output.contains(&format!("PATH={path}\r\n")),
+        "the agent's PATH did not reach the job: {output:?}"
+    );
+}
+
+#[test]
+fn a_leaked_slave_does_not_block_the_output_pump() {
+    let dir = TestDir::new("leaked-slave");
+    let runner = start_runner(&dir);
+    let started = Instant::now();
+    // The shell exits at once, but the background sleep keeps the slave open.
+    let job = runner.submit(sh("printf 'leaked\\n'; sleep 30 &")).unwrap();
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Done, "{info:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the pump waited for the leaked slave: {:?}",
+        started.elapsed()
+    );
+    assert!(
+        read_pty(&runner, &job.job).starts_with(b"leaked\r\n"),
+        "the buffered output was lost"
+    );
 }
