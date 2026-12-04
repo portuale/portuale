@@ -317,6 +317,7 @@
 - [crates/portage-use-reduce/src/lib.rs](portage-use-reduce/lib.md) — Port of Portage's `portage.dep.use_reduce`, restricted to `flat=True` mode.
 
 ## portage-util
+- [crates/portage-util/src/event.rs](portage-util/event.md) — Opt-in resolver progress events on an inherited descriptor, plus the counters
 - [crates/portage-util/src/lib.rs](portage-util/lib.md) — Filesystem helpers shared by the portage-* crates.
 - [crates/portage-util/src/profile.rs](portage-util/profile.md) — Context moved out of the code comments.
 - [crates/portage-util/src/temp_dir.rs](portage-util/temp_dir.md) — A scratch directory that removes itself, plus a process-level stale sweep.

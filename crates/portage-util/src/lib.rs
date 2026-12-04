@@ -8,9 +8,11 @@ use std::fs::DirEntry;
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod event;
 pub mod profile;
 mod temp_dir;
 mod varexpand;
+pub use event::{EventSink, Phase, ProgressCounters, ProgressSnapshot, format_progress_line};
 pub use temp_dir::{TEMP_DIR_PREFIX, TempDir};
 pub use varexpand::varexpand;
 

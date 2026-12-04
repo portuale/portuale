@@ -1984,6 +1984,9 @@ dependencies = [
 [[package]]
 name = "portage-util"
 version = "300.83.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "portage-vdb"
