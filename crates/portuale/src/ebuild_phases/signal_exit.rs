@@ -419,6 +419,88 @@ mod tests {
         );
     }
 
+    /// A removal that takes its own section inside an open merge section on
+    /// the same thread is nested: the removal completes, the watcher keeps
+    /// waiting, and the exit is recorded once the outer section closes.
+    /// Portage: vartree.py, `dblink.unmerge` (:2447) removes the files and
+    /// runs `postrm`; `unmerge` (:6470-6474) deletes the entry after it.
+    #[test]
+    fn replacing_merge_with_signal_does_not_deadlock() {
+        let _serial = serialised();
+        EXIT_CODE.store(-1, Ordering::SeqCst);
+        let gate = private_gate();
+        let live = private_live();
+
+        let tmp = portage_util::TempDir::new("portuale-signal-exit-test");
+        let root = tmp.path().join("root");
+        let portage_tmpdir = tmp.path().join("tmp");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&portage_tmpdir).unwrap();
+        let payload = root.join("usr/share/t980nest/payload.txt");
+        std::fs::create_dir_all(payload.parent().unwrap()).unwrap();
+        std::fs::write(&payload, b"payload\n").unwrap();
+        let md5 = crate::ebuild_merge::md5_hex(&payload).unwrap();
+        let mtime = crate::ebuild_merge::mtime_secs(&std::fs::metadata(&payload).unwrap()).unwrap();
+        let vdb = root.join("var/db/pkg/app-misc/t980nest-1");
+        std::fs::create_dir_all(&vdb).unwrap();
+        std::fs::write(
+            vdb.join("CONTENTS"),
+            format!("obj /usr/share/t980nest/payload.txt {md5} {mtime}\n"),
+        )
+        .unwrap();
+
+        let outer = open_critical_section(gate);
+        let watcher = start_watcher(gate, live);
+        wait_until_signalled(gate);
+        std::thread::sleep(Duration::from_millis(300));
+
+        // The removal path's own section, as `execute_unmerge` takes it around
+        // each package: nested on this thread, so it must not wait.
+        let started = Instant::now();
+        let removal = open_critical_section(gate);
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "the removal section waited on the watcher"
+        );
+
+        // A real standalone unmerge, the shape the replace loop and an
+        // autoclean run under the merge's own section.
+        crate::ebuild_merge::unmerge_one_installed(crate::ebuild_merge::UnmergeOneInstalledArgs {
+            root: &root,
+            category: "app-misc",
+            package: "t980nest",
+            pf: "t980nest-1",
+            also_keep: &[],
+            scratch_dir: &tmp.path().join("scratch"),
+            portage_tmpdir: &portage_tmpdir,
+            options: &crate::ebuild_merge::MergeOptions::default(),
+            backup: None,
+            is_replacement: false,
+            replaced_by_version: None,
+            replacement_preserved: &std::collections::BTreeMap::new(),
+            replacement_needed: &[],
+            deferred_delete: None,
+        })
+        .expect("the unmerge succeeds");
+
+        assert!(!vdb.exists(), "the unmerge left the vdb entry behind");
+        assert!(!payload.exists(), "the unmerge left the payload behind");
+        assert_eq!(
+            EXIT_CODE.load(Ordering::SeqCst),
+            -1,
+            "the watcher exited while the removal section was open"
+        );
+        drop(removal);
+        assert_eq!(
+            EXIT_CODE.load(Ordering::SeqCst),
+            -1,
+            "the watcher exited while the outer merge section was open"
+        );
+        drop(outer);
+        wait_for_exit(128 + libc::SIGINT);
+        watcher.join().expect("join the watcher");
+    }
+
     /// The watcher leaves a registered phase alone while a section is open and
     /// `SIGTERM`s it once the section is gone.
     /// Portage: Scheduler.py, `sighandler` (:1432-1438) calls `terminate()`;

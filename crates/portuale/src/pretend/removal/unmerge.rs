@@ -629,6 +629,9 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
         config,
         autoclean,
     } = args;
+    // `^C` / `SIGTERM` stop the removal and exit 128+N, like the merge runs.
+    let _exit_on_signal =
+        crate::ebuild_phases::ExitOnSignalGuard::install(|code| std::process::exit(code));
     let portage_tmpdir = portage_repo::portage_tmpdir_from_env();
     let mut options = ebuild_merge::MergeOptions::from_env(shell, debug);
     // `FEATURES=unmerge-orphans` keeps what the resolved `CONFIG_PROTECT`
@@ -666,7 +669,10 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
             category,
             pf
         );
-        if let Err(e) = ebuild_merge::unmerge_one_installed(ebuild_merge::UnmergeOneInstalledArgs {
+        // Hold the signal watcher off until this package's files and its vdb
+        // entry are both done; a section taken after a signal never opens.
+        let section = ebuild_phases::merge_critical_section();
+        let removed = ebuild_merge::unmerge_one_installed(ebuild_merge::UnmergeOneInstalledArgs {
             root,
             category,
             package,
@@ -682,7 +688,9 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
             replacement_preserved: &BTreeMap::new(),
             replacement_needed: &[],
             deferred_delete: None,
-        }) {
+        });
+        drop(section);
+        if let Err(e) = removed {
             // The notice prints when the vdb changed (at least one package
             // was already removed); a failure on the very first removal
             // changed nothing and stays silent.

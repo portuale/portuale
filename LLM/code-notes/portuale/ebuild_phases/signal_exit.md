@@ -6,6 +6,7 @@ What `SIGINT`/`SIGTERM` does to a running build and to a merge.
 - The gate exists because a merge copies a package into `$ROOT` in the emerge process with no live phase: a watcher that exits as soon as it sees the signal leaves the copy half done. The copy and the VDB publish must finish first (#980).
 - The gate tests are hermetic: a private `GateSync` (`Box::leak`) and a private `LiveMap::default()`, a thread calling `terminate_and_exit` directly, no `ExitOnSignalGuard` and no `libc::raise`. `cargo test -p portuale` runs every module in one process, and another module's `source_merge` test installs a guard whose watcher would act on a raised signal. The real handler-to-watcher wiring stays covered by the contract tests and by the existing direct `terminate_and_exit` test.
 - The signal tests hold `TEST_LOCK` for `EXIT_CODE` and the thread-local section depth, and each resets `EXIT_CODE`. A watcher is joined before the lock is released.
+- `replacing_merge_with_signal_does_not_deadlock` covers the removal side: an outer section stands for the merge that owns the replace loop, then the test takes the removal section, runs a real `unmerge_one_installed` on a hand-written VDB entry, and asserts the watcher still waits until the outer section is dropped. The removal section is opened with `open_critical_section` on the private gate rather than `merge_critical_section()`, so the test never participates in another module's process-wide `open` count. A real `execute_unmerge` is not used: it installs the real guard, whose watcher calls `std::process::exit`, exactly the mechanism the ruling keeps out of the unit test.
 - The handler is installed with `SA_RESTART`. The copy runs in the emerge process, so a signal must not turn an interrupted `read`/`copy_file_range`/`stat` into a merge error: that aborts the merge before the section can finish and leaves the half-copied package the gate exists to prevent. Python retries interrupted syscalls (PEP 475), so Portage's in-process merge behaves the same way.
 
 ## struct ExitOnSignalGuard
@@ -24,6 +25,7 @@ What `SIGINT`/`SIGTERM` does to a running build and to a merge.
 
 ## fn merge_critical_section
 - Product entry point: opens a section on the process-wide gate. `merge_after_install` and `merge_binpkg` hold one from before `merge_tree` until `publish_merged_entry` returns; the binpkg path passes the guard by value into `merge_binpkg_finish` because the copy and the finish are separate calls on the same thread. Both run inside the guard `run_merge_plan` now installs for the binary drivers.
+- `execute_unmerge` also holds one around each package's `unmerge_one_installed` call, so a signal during `emerge -C`/`--depclean` waits for the files and the VDB retire. That removal section is taken inside the loop, never inside `unmerge_one_installed`: the replace loop calls the same function while the merge's own section is already open, and the thread-local depth lets a removal section nest inside it without waiting.
 
 ## fn open_critical_section
 - Fast path: depth > 0 increments it and returns without touching the gate.
