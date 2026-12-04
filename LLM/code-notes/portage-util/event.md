@@ -60,11 +60,13 @@ that feed them.
 - A failure to set either flag yields `None` rather than a half-configured
   sink.
 
-## fn EventSink::write_line- One `write` for the line plus newline, so a consumer never sees a partial
+## fn EventSink::write_line
+- One `write` for the line plus newline, so a consumer never sees a partial
   line from two writes.
 - `EAGAIN`/`EWOULDBLOCK` (full non-blocking pipe) drops the tick and returns
-  `true`; a short write is dropped the same way, with no retry loop, because
-  the next tick is close enough.
+  `true`; a short write returns `false` so the timer stops instead of
+  appending a second line to a truncated one. The supported channel is a pipe,
+  where a line below `PIPE_BUF` is written whole or not at all.
 - `EPIPE`/`EBADF` (and any other error) returns `false`, which is the timer's
   signal to stop for the rest of the run. `EINTR` is retried; it is not a
   dropped line.

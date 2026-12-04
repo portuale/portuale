@@ -63,11 +63,13 @@ impl EventSink {
 
     /// Writes `line` and a newline with one `write`, without blocking.
     ///
-    /// Returns `false` only when the channel is gone (`EPIPE`/`EBADF`, and any
-    /// other error), which tells the caller to stop ticking. A full
-    /// non-blocking pipe (`EAGAIN`) drops the line and keeps the channel
-    /// alive, and so does a short write: a retry would only delay the next
-    /// tick.
+    /// Returns `false` when the channel is gone (`EPIPE`/`EBADF`, and any
+    /// other error) or when the write was short: a partial line would make the
+    /// next one unparseable, so the timer stops instead. A full non-blocking
+    /// pipe (`EAGAIN`) drops the line and keeps the channel alive. The
+    /// supported channel is a pipe, where a line below `PIPE_BUF` is written
+    /// whole or not at all; on any other descriptor the short-write branch is
+    /// the safe reading.
     pub fn write_line(&self, line: &str) -> bool {
         let mut buf = Vec::with_capacity(line.len() + 1);
         buf.extend_from_slice(line.as_bytes());
@@ -81,8 +83,9 @@ impl EventSink {
                     _ => false,
                 };
             }
-            // A short write leaves a partial line; drop it like a full pipe.
-            return true;
+            // A short write leaves a partial line behind: stop rather than
+            // append a second line to it.
+            return written as usize == buf.len();
         }
     }
 }
@@ -316,16 +319,14 @@ mod tests {
             );
             assert_eq!(event_fd_env(), None, "{value:?}: variable must be removed");
         }
-        // A closed descriptor keeps its invalid number until reused.
-        let (read_fd, closed_fd) = pipe();
-        close(closed_fd);
-        set_event_fd(&closed_fd.to_string());
+        // A number above RLIMIT_NOFILE cannot be open and cannot be reused by
+        // a concurrent test's pipe.
+        set_event_fd("1048576");
         assert!(
             EventSink::from_env().is_none(),
             "a closed descriptor must not give a sink"
         );
         assert_eq!(event_fd_env(), None, "closed fd: variable must be removed");
-        close(read_fd);
 
         // The variable is already gone; unset is not an error either.
         assert!(EventSink::from_env().is_none());
