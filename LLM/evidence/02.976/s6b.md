@@ -13,7 +13,7 @@ S6b, review item B2 and owner question 6. Brief:
 ## Provenance (2026-12-04)
 
 - Worktree `/home/vivo/repo/PORTUALE/.worktrees/ponte-976-977-review/portuale`,
-  branch `ponte/976-977-review`, HEAD `2f9cbe26` (another slice's commit
+  branch `ponte/976-977-review`, HEAD `a865f44b` (another slice's commit
   "Record the pmtest contract tests for the progress event (#977 S3)" landed
   while this slice ran; the S6b changes are uncommitted beside it).
 - Host rustc/cargo 1.99.0, host systemd 262.1, kernel 6.18.65.
@@ -347,7 +347,7 @@ suite was not touched.
 ## Review fixes
 
 Two Important findings from the coordinator's review of the first S6b pass
-(committed as `0b225062`; these fixes are uncommitted on top).
+(committed as `f66adfd1`; these fixes are uncommitted on top).
 
 ### Finding 1 — an adopted job could not be cancelled
 

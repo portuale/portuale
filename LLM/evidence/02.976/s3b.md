@@ -10,15 +10,15 @@ Plan: [`../../02.976-portuale-agent-v0.opus.md`](../../02.976-portuale-agent-v0.
 S3 (lifetime, default options, environment, `cancel`, tests), review items B1,
 B2, B3 and D6 in
 [`../../02.976-977-review.md`](../../02.976-977-review.md). S3a baseline:
-[`s3a.md`](s3a.md), commit `d61c1428`.
+[`s3a.md`](s3a.md), commit `ee1d0cd3`.
 
 ## Provenance (2026-12-04)
 
 - Worktree `/home/vivo/repo/PORTUALE/.worktrees/ponte-976-977-review/portuale`,
-  branch `ponte/976-977-review`, HEAD `fff89023` ("Feed the resolver progress
+  branch `ponte/976-977-review`, HEAD `3bd3b67c` ("Feed the resolver progress
   counters from the request (#977 S2)"). rustc/cargo 1.99.0
   `(b940084d7 2026-09-28)`, the supported 1.96.1 floor is not approached.
-- 977 S2 committed its working tree as `fff89023` during this slice. The
+- 977 S2 committed its working tree as `3bd3b67c` during this slice. The
   default-member build below compiles that tree; none of 977's files was
   touched here (guard at the end).
 - Nothing committed; the changes are for the coordinator.
@@ -143,7 +143,7 @@ new); `src/options.rs` and `src/runner.rs` add 11 unit tests.
 | unit: `both_scopes_force_the_terminal_type` | `TERM` is the only environment variable set |
 | unit: `options::tests::*` (8) | both applet forms, path-prefixed `emerge`, another applet, duplicate, `user_extra` shift, empty argv |
 
-## Gates (2026-12-04, HEAD fff89023)
+## Gates (2026-12-04, HEAD 3bd3b67c)
 
 Every long command ran through `LLM/tools/scope/scoperun.sh`; `scopewait.sh`
 reported `gone: oc-…scope` after each.
