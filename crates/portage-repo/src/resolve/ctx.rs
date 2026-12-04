@@ -236,6 +236,9 @@ pub(crate) struct ResolveCtx<'a> {
     /// without the packages that pass replaces.
     pub(crate) slot_op_seeds: Vec<String>,
     pub(crate) installed_graph: InstalledReachability,
+    /// The progress counters of the run (`ResolveRequest::progress`), cloned
+    /// so every pass and worker sees the same atomics. Read nowhere here.
+    pub(crate) progress: Option<std::sync::Arc<portage_util::ProgressCounters>>,
     /// Like `slot_op_reachable` but without the requested atoms, so the
     /// reverse scan can tell a world-reached consumer from a merely
     /// requested one.
@@ -491,6 +494,7 @@ impl<'a> ResolveCtx<'a> {
             slot_op_reachable,
             slot_op_seeds,
             installed_graph,
+            progress: req.progress.clone(),
             world_reachable,
             report_reachable,
             blocker_retry_closure,

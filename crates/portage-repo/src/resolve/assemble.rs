@@ -147,6 +147,9 @@ pub(crate) fn assemble_result(
     // the other way. Re-sort into merge order now that every `required_by`
     // edge is known; the insertion rank travels alongside for the cycle
     // reporter below.
+    if let Some(progress) = &ctx.progress {
+        progress.set_phase(portage_util::Phase::Order);
+    }
     let (sorted_entries, _) = topological_merge_order(TopologicalMergeOrderArgs {
         entries: pass.entries,
         top_level_atoms: ctx.atoms,
@@ -366,6 +369,12 @@ pub(crate) fn assemble_result(
                 }
             }
         }
+    }
+    // The result's own counts are what its caller prints; a later assemble of
+    // the same search overwrites them with its newer value.
+    if let Some(progress) = &ctx.progress {
+        progress.set_restarts(backtrack_restarts);
+        progress.set_max_restarts(u64::from(ctx.backtrack_max));
     }
     GraphResult {
         entries: pass.entries,

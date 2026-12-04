@@ -157,6 +157,12 @@ impl ProgressCounters {
         self.restarts.store(restarts, Ordering::Relaxed);
     }
 
+    /// Records the backtrack budget of the search now running, which the
+    /// resolver knows only once it builds its context.
+    pub fn set_max_restarts(&self, max_restarts: u64) {
+        self.max_restarts.store(max_restarts, Ordering::Relaxed);
+    }
+
     pub fn set_phase(&self, phase: Phase) {
         self.phase.store(phase as u8, Ordering::Relaxed);
     }
@@ -258,12 +264,13 @@ mod tests {
         counters.set_restarts(3);
         // Mirrors the variable: a second call replaces, it does not add.
         counters.set_restarts(3);
+        counters.set_max_restarts(5);
         counters.set_phase(Phase::Order);
         let snapshot = counters.snapshot();
         assert_eq!(snapshot.nodes, 2);
         assert_eq!(snapshot.deps, 1);
         assert_eq!(snapshot.restarts, 3);
-        assert_eq!(snapshot.max_restarts, 20);
+        assert_eq!(snapshot.max_restarts, 5);
         assert_eq!(snapshot.phase, Phase::Order);
     }
 

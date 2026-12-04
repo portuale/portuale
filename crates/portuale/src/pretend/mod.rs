@@ -383,6 +383,9 @@ pub fn run(args: &[String]) -> ExitCode {
         repos: &repos,
         color: &color,
         categories: std::rc::Rc::clone(&categories),
+        // The caller has no counters to pass yet: without them a run takes the
+        // `Option` branch at every counter site and writes no event.
+        progress: None,
     }) {
         Ok(out) => out,
         Err(code) => return code,

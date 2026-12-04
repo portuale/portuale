@@ -71,6 +71,10 @@ pub(crate) fn run_pass(
     // is borrowed here).
     let config_owned: Option<portage_profile::Config> = bp.backtrack_config.clone();
     let config: &portage_profile::Config = config_owned.as_ref().unwrap_or(ctx.config);
+    // A pass is resolution work, whatever the previous pass's assembly left.
+    if let Some(progress) = &ctx.progress {
+        progress.set_phase(portage_util::Phase::Resolve);
+    }
     let _span = portage_util::profile::span(format!("run_pass first={first_pass}"));
     // Only the resolve's own config is fixed across passes; an autounmask
     // `backtrack_config` is a fresh clone, so those passes bypass the memo.
@@ -130,7 +134,7 @@ pub(crate) fn run_pass(
             targets_running_root: item_targets_running_root,
             buildtime_hard,
             from_disjunction,
-        }) = pop_queue_item(&mut state)
+        }) = pop_queue_item(&mut state, ctx)
         else {
             // Plain queue and held seed blocks drained: resolve one deferred
             // `||` entry against the graph as it stands, like Portage popping
