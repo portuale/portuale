@@ -371,7 +371,15 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     drop(_plan_span);
     let _resolve_span = portage_util::profile::span("run_resolve_phases");
-    let result = match run_resolve_phases(RunResolvePhasesArgs {
+    // The counters exist only with the opt-in sink: a run without
+    // `PORTUALE_EVENT_FD` allocates nothing and starts no thread. The resolver
+    // sets the phases itself (index while it builds its context, resolve for
+    // the walk, order once the merge order is sorted).
+    let progress = crate::progress::counters(opts.backtrack_max);
+    let emitter = progress
+        .as_ref()
+        .and_then(|counters| crate::progress::start(std::sync::Arc::clone(counters)));
+    let resolved = run_resolve_phases(RunResolvePhasesArgs {
         plan: &plan,
         opts: &opts,
         config: &config,
@@ -383,10 +391,14 @@ pub fn run(args: &[String]) -> ExitCode {
         repos: &repos,
         color: &color,
         categories: std::rc::Rc::clone(&categories),
-        // The caller has no counters to pass yet: without them a run takes the
-        // `Option` branch at every counter site and writes no event.
-        progress: None,
-    }) {
+        progress: progress.clone(),
+    });
+    // The merge order is built when `run_resolve_phases` returns: stop the
+    // timer and flush the final line, whatever the outcome.
+    if let Some(emitter) = emitter {
+        emitter.finish();
+    }
+    let result = match resolved {
         Ok(out) => out,
         Err(code) => return code,
     };

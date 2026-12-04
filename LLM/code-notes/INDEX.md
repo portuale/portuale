@@ -555,6 +555,7 @@
 - [crates/portuale/src/pretend/usage_text.rs](portuale/pretend/usage_text.md) — Portage 3.0.83's full `usage:` block for `emerge`.
 - [crates/portuale/src/pretend/world.rs](portuale/pretend/world.md) — The world and world_sets files.
 - [crates/portuale/src/privileges.rs](portuale/privileges.md) — The privilege check for merging into a root.
+- [crates/portuale/src/progress.rs](portuale/progress.md) — The process-wide event sink cell and the resolver progress timer thread.
 - [crates/portuale/src/regen.rs](portuale/regen.md) — `emerge --regen`: regenerate every repo's md5-cache from the `depend` phases.
 - [crates/portuale/src/remote/binpkg_flow.rs](portuale/remote/binpkg_flow.md) — Checking the binary plan and running the binpkg flow: bundle, stream, unpack, phases, merge, postinst.
 - [crates/portuale/src/remote/client_binary.rs](portuale/remote/client_binary.md) — Finding, checking and installing portuale on the client.
