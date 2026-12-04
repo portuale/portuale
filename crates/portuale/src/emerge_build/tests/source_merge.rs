@@ -956,6 +956,78 @@ fn run_merge_loop_keep_going_does_not_drop_through_an_installed_row() {
 }
 
 #[test]
+fn run_merge_loop_keep_going_drops_only_dependents_the_installed_copy_cannot_serve() {
+    // `bad` is an upgrade 1 -> 2 that fails, so version 1 stays installed. Portage's
+    // resume (`_resume_depgraph`) keeps a dependent whose atom the installed copy
+    // meets and drops one that needs the new version. Observed in the field: `lldb`
+    // was kept and tried by Portage while `openmp` had failed.
+    let edge = |atom: &str| portage_repo::DepEdge {
+        atom: atom.into(),
+        evaluated: atom.into(),
+        category: "dev-libs".into(),
+        package: "bad".into(),
+        priority: portage_repo::DepPriority {
+            runtime: true,
+            ..portage_repo::DepPriority::default()
+        },
+        disjunctive: false,
+        alt: None,
+        key: 0,
+        walk_chosen: false,
+    };
+    let mut bad = source_entry(
+        "bad",
+        PretendOutcome::Upgrade {
+            from: "1".into(),
+            to: "2".into(),
+        },
+    );
+    bad.required_by = vec![
+        ("dev-libs".into(), "served".into()),
+        ("dev-libs".into(), "needsnew".into()),
+    ];
+    let mut served = source_entry(
+        "served",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    served.deps = vec![edge(">=dev-libs/bad-1")];
+    let mut needsnew = source_entry(
+        "needsnew",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    needsnew.deps = vec![edge(">=dev-libs/bad-2")];
+
+    let mut merged: Vec<String> = Vec::new();
+    let root = tempdir();
+    let no_paths = |_: &GraphEntry| None;
+    let report = FailReport {
+        root: &root,
+        source_paths: &no_paths,
+        features: String::new(),
+        quiet: false,
+        background: false,
+        quiet_fail: false,
+    };
+    let _ = run_merge_loop(&[bad, served, needsnew], true, &report, |_, e, _| {
+        if e.package == "bad" {
+            return Err("bad boom".into());
+        }
+        merged.push(e.package.clone());
+        Ok(())
+    });
+
+    assert_eq!(
+        merged,
+        vec!["served".to_string()],
+        "needsnew must be dropped, served kept"
+    );
+}
+
+#[test]
 fn run_build_scheduler_keep_going_does_not_drop_through_an_installed_row() {
     // Same shape through the parallel scheduler: schedbad fails, its installed
     // parent `schedinstalled` is satisfied, and `schedok` (which only needs the

@@ -302,7 +302,8 @@ pub(crate) fn merge_one_built_entry(args: MergeOneBuiltEntryArgs<'_>) -> Result<
 /// Only rows that merge are followed. A plan from `@world` also holds every
 /// installed package the deep walk touched; they keep their old copy, so they
 /// neither drop nor pass the failure on (field case 2026-12-04T10:00:07:
-/// through them one failed `openmp` reached 2066 of 2229 rows).
+/// through them one failed `openmp` reached 2066 of 2229 rows). A dependent
+/// whose atoms the failed package's installed copy still meets stays too.
 // Portage: Scheduler.py, _calc_resume_list
 pub(crate) fn scheduler_skip_dependents(
     idx: usize,
@@ -316,6 +317,7 @@ pub(crate) fn scheduler_skip_dependents(
         for r_cp in &entries[x].required_by {
             if let Some(&r_idx) = cp_to_idx.get(r_cp)
                 && entry_counts_toward_progress(&entries[r_idx])
+                && !met_by_installed_copy(&entries[r_idx], &entries[x])
                 && skip.insert(r_idx)
             {
                 skipped.push(format!(
