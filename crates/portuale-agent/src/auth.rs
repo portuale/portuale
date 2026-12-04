@@ -4,9 +4,12 @@
 //! whatever a transport can observe about a connection before reading a
 //! request, so the Unix implementation here (`SO_PEERCRED`) can be replaced by
 //! one for #979's network transport (mutual TLS or a token) without touching
-//! the server. v0 admits a Unix peer only when its group is `ponte`, resolved
-//! once at start; a missing group refuses every peer instead of opening the
-//! socket.
+//! the server. v0 admits a Unix peer when its **uid is 0** or its **effective
+//! gid is `ponte`**, resolved once at start. `SO_PEERCRED` exposes only the
+//! peer's effective gid, not its supplementary groups, so a non-root client
+//! must have `ponte` as its effective gid (the ponte service's `User=` and
+//! `Group=`, or `sg ponte`). When the group cannot be resolved only root is
+//! admitted.
 //!
 //! [`Validator`] is the argv check for `run`. This slice ships only
 //! [`PermissiveValidator`]: the shared parser and the allowlist are #981's
@@ -52,11 +55,12 @@ impl Validator for PermissiveValidator {
     }
 }
 
-/// Admits a Unix peer whose group is the one resolved at start.
+/// Admits a Unix peer that is root or whose effective group is the one
+/// resolved at start.
 ///
 /// The group is either a name looked up with `getgrnam` or, when the spec is
 /// all digits, a gid used as given (tests run without a `ponte` group). A spec
-/// that names no group refuses every peer and says so once, when it is
+/// that names no group admits only root and says so once, when it is
 /// constructed.
 pub struct UnixPeerAuthorizer {
     /// The admitted gid, or `None` when the group does not exist.
@@ -73,7 +77,7 @@ impl UnixPeerAuthorizer {
             Err(_) => group_gid(spec),
         };
         if group.is_none() {
-            eprintln!("portuale-agent: group {spec} does not exist; refusing every peer");
+            eprintln!("portuale-agent: group {spec} does not exist; only root is admitted");
         }
         Self {
             group,
@@ -86,19 +90,32 @@ impl Authorizer for UnixPeerAuthorizer {
     type Peer = UnixStream;
 
     fn authorize(&self, peer: &UnixStream) -> Result<(), String> {
-        let Some(expected) = self.group else {
-            return Err(format!("group {} is missing", self.group_spec));
-        };
         match peer.peer_cred() {
-            Ok(credentials) if credentials.gid() == expected => Ok(()),
-            Ok(credentials) => Err(format!(
-                "peer gid {} is not group {}",
-                credentials.gid(),
-                self.group_spec
-            )),
+            Ok(credentials) if admitted(credentials.uid(), credentials.gid(), self.group) => Ok(()),
+            Ok(credentials) => Err(match self.group {
+                Some(_) => format!(
+                    "peer uid {} gid {} is neither root nor group {}",
+                    credentials.uid(),
+                    credentials.gid(),
+                    self.group_spec
+                ),
+                None => format!(
+                    "peer uid {} is not root and group {} does not exist",
+                    credentials.uid(),
+                    self.group_spec
+                ),
+            }),
             Err(error) => Err(format!("cannot read the peer's credentials: {error}")),
         }
     }
+}
+
+/// Whether a peer's effective credentials may use the socket.
+///
+/// Root is always admitted; everyone else needs `group` as the effective gid,
+/// because `SO_PEERCRED` does not report supplementary groups.
+fn admitted(uid: u32, gid: u32, group: Option<u32>) -> bool {
+    uid == 0 || group == Some(gid)
 }
 
 /// The gid of `name`, or `None` when no such group exists.
@@ -126,5 +143,33 @@ fn group_gid(name: &str) -> Option<u32> {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::admitted;
+
+    const PONTE: u32 = 556;
+
+    #[test]
+    fn root_is_admitted_whatever_its_effective_group() {
+        assert!(admitted(0, 0, Some(PONTE)));
+        assert!(admitted(0, 1000, Some(PONTE)));
+        assert!(
+            admitted(0, 0, None),
+            "root is admitted without a ponte group"
+        );
+    }
+
+    #[test]
+    fn a_non_root_peer_with_the_ponte_gid_is_admitted() {
+        assert!(admitted(1000, PONTE, Some(PONTE)));
+    }
+
+    #[test]
+    fn a_non_root_peer_with_another_gid_is_refused() {
+        assert!(!admitted(1000, 100, Some(PONTE)));
+        assert!(!admitted(1000, PONTE, None), "no group means only root");
     }
 }

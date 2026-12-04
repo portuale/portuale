@@ -49,13 +49,18 @@ fn job() -> JobId {
 
 /// A running record for `job`, with empty job files as `submit` makes them.
 fn running_record(root: &Path) -> PathBuf {
+    running_record_with(root, "exit 0")
+}
+
+/// A running record for `job` whose argv runs `script` under `/bin/sh -c`.
+fn running_record_with(root: &Path, script: &str) -> PathBuf {
     let dir = root.join(job().as_str());
     fs::create_dir_all(&dir).unwrap();
     for file in [PTY_FILE, LINES_FILE, LINES_INDEX_FILE] {
         fs::write(dir.join(file), b"").unwrap();
     }
     let request = RunRequest {
-        argv: vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit 0".to_owned()],
+        argv: vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
         user_extra: None,
         cols: 40,
         rows: 6,
@@ -67,6 +72,19 @@ fn running_record(root: &Path) -> PathBuf {
     record.last_event = Some("running".to_owned());
     record.save(&dir).unwrap();
     dir
+}
+
+/// Poll until `path` exists, so the command has installed its trap.
+fn wait_for_path(path: &Path) {
+    let started = Instant::now();
+    while !path.exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{} never appeared",
+            path.display()
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn write_status(dir: &Path, exit: i32) {
@@ -304,6 +322,62 @@ fn a_stored_master_with_a_status_still_drains_before_closing() {
     );
     let raw = fs::read_to_string(dir.join(PTY_FILE)).unwrap();
     assert!(raw.contains("during the stop"), "{raw:?}");
+}
+
+#[test]
+fn an_adopted_job_can_be_cancelled_and_records_the_trap() {
+    let root = TestDir::new("adopt-cancel");
+    let trap_log = root.path().join("trap.log");
+    let ready = root.path().join("ready");
+    let script = format!(
+        "trap 'echo fired >> {}; exit 130' INT; touch {}; echo ready; \
+         while :; do sleep 0.05; done",
+        trap_log.display(),
+        ready.display()
+    );
+    let dir = running_record_with(root.path(), &script);
+
+    let pair = portuale_agent::pty::open(6, 40).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_portuale-agent"));
+    command
+        .arg("job-exec")
+        .arg(&dir)
+        .arg("--")
+        .arg("/bin/sh")
+        .arg("-c")
+        .arg(&script);
+    let mut child = portuale_agent::pty::spawn_in_new_session(&mut command, &pair.slave).unwrap();
+    drop(pair.slave);
+    wait_for_path(&ready);
+
+    let runner = Runner::adopt(
+        root.path(),
+        env!("CARGO_BIN_EXE_portuale-agent"),
+        portuale_agent::JobScope::None,
+        vec![StoredJob {
+            job: job(),
+            master: pair.master,
+        }],
+    )
+    .unwrap();
+
+    // The master is registered once the reattach has replayed `pty.raw`; until
+    // then `cancel` reports that the job is not running.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match runner.cancel(&job()) {
+            Ok(()) => break,
+            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            Err(error) => panic!("cancel never reached the adopted job: {error}"),
+        }
+    }
+
+    wait_for_state(&runner, &job(), JobState::Cancelled);
+    let info = runner.info(&job()).unwrap();
+    assert_eq!(info.exit, Some(130), "{info:?}");
+    let fired = fs::read_to_string(&trap_log).unwrap();
+    assert_eq!(fired.lines().count(), 1, "the trap ran {fired:?}");
+    child.wait().unwrap();
 }
 
 #[test]
