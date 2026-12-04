@@ -27,6 +27,10 @@ pub const LINES_FILE: &str = "lines.dat";
 /// The file holding the byte offset of every frozen row in `lines.dat`.
 pub const LINES_INDEX_FILE: &str = "lines.idx";
 
+/// The file holding the rows still on screen when the job ended, encoded like
+/// `lines.dat`.
+pub const SCREEN_FILE: &str = "screen.dat";
+
 /// Everything the agent records about one job.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobMeta {
@@ -172,9 +176,20 @@ pub fn job_dir(jobs_dir: &Path, job: &JobId) -> PathBuf {
     jobs_dir.join(job.as_str())
 }
 
+/// Whether an identifier can name one job directory: a non-empty plain name
+/// with no path separator, so a client cannot address anything outside the job
+/// root through it.
+pub fn valid_job_id(job: &JobId) -> bool {
+    !job.as_str().is_empty()
+        && job
+            .as_str()
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
 /// Write `bytes` to `path` through a temporary file in the same directory, so a
 /// reader never sees a partial file.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
     let temporary = PathBuf::from(temporary);

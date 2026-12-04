@@ -16,7 +16,7 @@ use std::path::Path;
 use portuale_agent_proto::Line;
 
 use crate::error::{Error, Result};
-use crate::meta::{LINES_FILE, LINES_INDEX_FILE};
+use crate::meta::{LINES_FILE, LINES_INDEX_FILE, SCREEN_FILE};
 
 /// How many bytes one index entry takes.
 const ENTRY: u64 = 8;
@@ -125,22 +125,104 @@ impl FrozenLines {
         if index >= self.count {
             return Err(Error::NoSuchLine(index));
         }
-        self.idx.seek(SeekFrom::Start(index * ENTRY))?;
-        let mut entry = [0u8; ENTRY as usize];
-        self.idx.read_exact(&mut entry)?;
-        let offset = u64::from_le_bytes(entry);
-        let mut reader = BufReader::new(&self.dat);
-        reader.seek(SeekFrom::Start(offset))?;
-        let mut record = Vec::new();
-        let read = reader.read_until(b'\n', &mut record)?;
-        if read == 0 {
-            return Err(Error::NoSuchLine(index));
-        }
-        if record.last() == Some(&b'\n') {
-            record.pop();
-        }
-        Ok(serde_json::from_slice(&record)?)
+        read_at(&self.dat, &self.idx, index)
     }
+}
+
+/// Read-only access to a job's freeze files, addressed by line number.
+///
+/// A view keeps one of these for as long as it is open. Unlike [`FrozenLines`]
+/// it never repairs a torn tail and never appends, so a reader cannot change
+/// what the job recorded.
+pub struct FrozenReader {
+    dat: File,
+    idx: File,
+}
+
+impl FrozenReader {
+    /// Open a job's freeze files for reading.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failing file operation when either file cannot be opened.
+    pub fn open(dir: &Path) -> Result<Self> {
+        Ok(Self {
+            dat: File::open(dir.join(LINES_FILE))?,
+            idx: File::open(dir.join(LINES_INDEX_FILE))?,
+        })
+    }
+
+    /// Read row `index` through the index, without scanning the rows before it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NoSuchLine`] when the index has no entry for `index`,
+    /// and the failing seek, read or decode error otherwise.
+    pub fn get(&mut self, index: u64) -> Result<Line> {
+        read_at(&self.dat, &self.idx, index)
+    }
+}
+
+/// Read one encoded row through the index, the one seek each file costs.
+fn read_at(dat: &File, idx: &File, index: u64) -> Result<Line> {
+    let mut entry = [0u8; ENTRY as usize];
+    {
+        let mut idx = idx;
+        idx.seek(SeekFrom::Start(index * ENTRY))?;
+        match idx.read_exact(&mut entry) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+                return Err(Error::NoSuchLine(index));
+            }
+            Err(error) => return Err(Error::Io(error)),
+        }
+    }
+    let offset = u64::from_le_bytes(entry);
+    let mut reader = BufReader::new(dat);
+    reader.seek(SeekFrom::Start(offset))?;
+    let mut record = Vec::new();
+    let read = reader.read_until(b'\n', &mut record)?;
+    if read == 0 {
+        return Err(Error::NoSuchLine(index));
+    }
+    if record.last() == Some(&b'\n') {
+        record.pop();
+    }
+    Ok(serde_json::from_slice(&record)?)
+}
+
+/// Write the rows still on screen when a job ended, one encoded [`Line`] per
+/// row, replacing an older file in one rename.
+///
+/// # Errors
+///
+/// Returns the failing serialisation, write or rename error.
+pub fn write_screen(dir: &Path, rows: &[Line]) -> Result<()> {
+    let mut bytes = Vec::new();
+    for row in rows {
+        serde_json::to_writer(&mut bytes, row)?;
+        bytes.push(b'\n');
+    }
+    crate::meta::write_atomic(&dir.join(SCREEN_FILE), &bytes)
+}
+
+/// The screen rows a finished job left, oldest first. A job recorded before
+/// this file existed, or one that never reached its screen, has none.
+///
+/// # Errors
+///
+/// Returns the failing read or decode error.
+pub fn read_screen(dir: &Path) -> Result<Vec<Line>> {
+    let bytes = match std::fs::read(dir.join(SCREEN_FILE)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(Error::Io(error)),
+    };
+    bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|record| !record.is_empty())
+        .map(|record| Ok(serde_json::from_slice(record)?))
+        .collect()
 }
 
 /// How many frozen lines a job's index holds, without opening it for writing.

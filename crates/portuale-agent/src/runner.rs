@@ -10,15 +10,17 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use portuale_agent_proto::{JobId, JobInfo, JobState, RunRequest};
+use portuale_agent_proto::{JobId, JobInfo, JobState, LogRequest, LogResponse, RunRequest};
 
 use crate::emulator::Emulator;
 use crate::error::{Error, Result};
 use crate::ids::{new_job_id, now_ms};
 use crate::lines;
+use crate::log;
 use crate::meta::{self, JobMeta, JobStatus};
 use crate::options;
 use crate::pty;
+use crate::views::Views;
 
 /// The interrupt character a terminal sends for `^C`, written to the running
 /// job's master.
@@ -57,12 +59,13 @@ pub enum JobScope {
 pub struct Runner {
     jobs_dir: PathBuf,
     shared: Arc<Shared>,
+    views: Views,
     worker: Option<JoinHandle<()>>,
 }
 
-/// State shared with the worker thread.
-struct Shared {
-    jobs_dir: PathBuf,
+/// State shared with the worker thread and with the view registry.
+pub(crate) struct Shared {
+    pub(crate) jobs_dir: PathBuf,
     executable: PathBuf,
     scope: JobScope,
     state: Mutex<State>,
@@ -161,6 +164,7 @@ impl Runner {
         };
         Ok(Self {
             jobs_dir,
+            views: Views::new(Arc::clone(&shared)),
             shared,
             worker: Some(worker),
         })
@@ -169,6 +173,12 @@ impl Runner {
     /// The directory holding the job subdirectories.
     pub fn jobs_dir(&self) -> &Path {
         &self.jobs_dir
+    }
+
+    /// The open terminal views, which the socket layer answers `view`,
+    /// `view_move`, `view_rate` and `view_close` from.
+    pub fn views(&self) -> &Views {
+        &self.views
     }
 
     /// The directory holding one job's files.
@@ -263,6 +273,21 @@ impl Runner {
         lines::frozen_count(&self.job_dir(job))
     }
 
+    /// Read a byte range of `job`'s raw PTY output.
+    ///
+    /// `len` is capped at [`crate::log::MAX_LOG_BYTES`] so the JSON answer fits
+    /// in one protocol frame; the client asks again from the end of the bytes
+    /// it got.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownJob`] for an identifier this agent cannot have
+    /// minted or a job with no record, and the failing file error otherwise.
+    pub fn log(&self, request: &LogRequest) -> Result<LogResponse> {
+        self.shared.check_job(&request.job)?;
+        log::read(&self.job_dir(&request.job), request)
+    }
+
     /// Ask `job` to stop by typing the terminal's interrupt character into its
     /// master, exactly as a person at a terminal would.
     ///
@@ -316,6 +341,45 @@ impl Drop for Runner {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+    }
+}
+
+impl Shared {
+    /// Whether `job` names a directory this agent serves.
+    ///
+    /// An identifier this agent minted is a plain name, so one with a path
+    /// separator is refused before it is joined to the job root.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownJob`] for a malformed identifier or a job with
+    /// no record.
+    pub(crate) fn check_job(&self, job: &JobId) -> Result<()> {
+        if !meta::valid_job_id(job)
+            || !self
+                .jobs_dir
+                .join(job.as_str())
+                .join(meta::META_FILE)
+                .is_file()
+        {
+            return Err(Error::UnknownJob(job.clone()));
+        }
+        Ok(())
+    }
+
+    /// The running job's emulator, when `job` is the one running now.
+    pub(crate) fn running_emulator(&self, job: &JobId) -> Option<Arc<Mutex<Emulator>>> {
+        let state = lock(&self.state);
+        if state.running.as_ref() == Some(job) {
+            state.emulator.clone()
+        } else {
+            None
+        }
+    }
+
+    /// The directory holding one job's files.
+    pub(crate) fn job_dir(&self, job: &JobId) -> PathBuf {
+        self.jobs_dir.join(job.as_str())
     }
 }
 
@@ -448,7 +512,17 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
     let note = reader
         .join()
         .unwrap_or_else(|_| Some("the output thread panicked".to_owned()));
-    let total_lines = lock(&emulator).total_lines();
+    // The last screen lives in the emulator only; keep it beside the frozen
+    // rows so a short job that froze nothing is still viewable after it ends.
+    let (total_lines, screen) = {
+        let emulator = lock(&emulator);
+        let screen = emulator.screen_lines();
+        (emulator.frozen_lines() + screen.len() as u64, screen)
+    };
+    let note = match lines::write_screen(dir, &screen) {
+        Ok(()) => note,
+        Err(error) => Some(format!("cannot record the final screen: {error}")),
+    };
     let wrapper_end = wrapper_end?;
     let status = JobStatus::load(dir).unwrap_or_else(|_| JobStatus {
         error: Some(format!(
