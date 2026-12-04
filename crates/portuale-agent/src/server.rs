@@ -12,8 +12,9 @@
 //! [`PermissiveValidator`] only; the shared parser and the allowlist are #981
 //! (S2), so **this socket must not ship before S2 lands**.
 
+use std::fs::File;
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd, FromRawFd};
+use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net as std_net;
 use std::path::Path;
@@ -33,7 +34,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use crate::auth::{Authorizer, Validator};
 use crate::error::{Error, Result};
 use crate::ids::now_ms;
-use crate::runner::Runner;
+use crate::runner::{Runner, StoredJob};
 
 /// How often a connection asks its views whether a frame is due. The view
 /// registry enforces each view's `max_fps`, so this is only the polling grain.
@@ -69,14 +70,29 @@ impl Default for Limits {
     }
 }
 
+/// The descriptors socket activation handed the agent: the listening socket
+/// and any job PTY masters kept in the service manager's file descriptor store.
+pub struct Started {
+    /// The socket to accept clients on.
+    pub listener: std_net::UnixListener,
+    /// Job terminal masters carried over from before a restart, with the job
+    /// each belongs to.
+    pub stored: Vec<StoredJob>,
+}
+
 /// Take the listening socket from systemd, or bind `path` when one is given.
 ///
-/// Without `path`, an inherited socket is required: `LISTEN_FDS` must be 1 and
-/// `LISTEN_PID` this process, as socket activation passes fd 3. The inherited
-/// descriptor gets `FD_CLOEXEC`, and the activation variables are removed from
-/// the environment, so a job the agent starts never inherits either. **Call
-/// this before the runner starts its thread**: removing an environment
-/// variable is only safe while nothing else reads the environment.
+/// Without `path`, an inherited socket is required: `LISTEN_FDS` must name the
+/// descriptors socket activation passed and `LISTEN_PID` this process. The
+/// listening socket is the descriptor that reports `SO_ACCEPTCONN`; every other
+/// descriptor is matched to `LISTEN_FDNAMES` and becomes a [`StoredJob`] when
+/// its name is `job-<id>`.
+///
+/// Every inherited descriptor gets `FD_CLOEXEC`, and `LISTEN_FDS`,
+/// `LISTEN_PID` and `LISTEN_FDNAMES` are removed from the environment, so a job
+/// the agent starts never inherits any of them. **Call this before the runner
+/// starts its thread**: removing an environment variable is only safe while
+/// nothing else reads the environment.
 ///
 /// The returned listener is non-blocking, ready for [`serve`].
 ///
@@ -84,10 +100,13 @@ impl Default for Limits {
 ///
 /// Returns [`Error::NoListeningSocket`] when socket activation is not in force,
 /// and the failing bind, permission, unlink or descriptor error otherwise.
-pub fn listening_socket(path: Option<&Path>) -> Result<std_net::UnixListener> {
+pub fn listening_socket(path: Option<&Path>) -> Result<Started> {
     match path {
-        Some(path) => listener_at(path),
-        None => inherited_listener(),
+        Some(path) => Ok(Started {
+            listener: listener_at(path)?,
+            stored: Vec::new(),
+        }),
+        None => inherited_sockets(),
     }
 }
 
@@ -122,31 +141,92 @@ pub fn listener_at(path: &Path) -> Result<std_net::UnixListener> {
     Ok(listener)
 }
 
-/// Take fd 3 from systemd socket activation.
-fn inherited_listener() -> Result<std_net::UnixListener> {
+/// Take the listening socket and the stored job masters from socket
+/// activation.
+fn inherited_sockets() -> Result<Started> {
     let count = std::env::var("LISTEN_FDS")
         .ok()
         .and_then(|value| value.parse::<u32>().ok());
     let pid = std::env::var("LISTEN_PID")
         .ok()
         .and_then(|value| value.parse::<u32>().ok());
-    if count != Some(1) || pid != Some(std::process::id()) {
+    let Some(count) = count.filter(|count| *count > 0) else {
+        return Err(Error::NoListeningSocket);
+    };
+    if pid != Some(std::process::id()) {
         return Err(Error::NoListeningSocket);
     }
-    // SAFETY: socket activation passes one listening descriptor as fd 3; it is
-    // open in this process and `from_raw_fd` below takes ownership of it.
-    let borrowed = unsafe { BorrowedFd::borrow_raw(3) };
-    rustix::io::fcntl_setfd(borrowed, rustix::io::FdFlags::CLOEXEC)?;
-    // SAFETY: fd 3 is the listening socket described above, open and owned here.
-    let listener = unsafe { std_net::UnixListener::from_raw_fd(3) };
-    listener.set_nonblocking(true)?;
-    // SAFETY: `listening_socket` runs before the runner thread and the runtime
-    // are created, so no other thread reads the environment concurrently.
+    let names: Vec<String> = std::env::var("LISTEN_FDNAMES")
+        .map(|names| names.split(':').map(str::to_owned).collect())
+        .unwrap_or_default();
+    let mut listener = None;
+    let mut stored = Vec::new();
+    for index in 0..count {
+        let raw = 3 + index as i32;
+        let name = names.get(index as usize).map(String::as_str);
+        if accepts_connections(raw) {
+            let socket = std_net::UnixListener::from(take(raw)?);
+            socket.set_nonblocking(true)?;
+            if listener.replace(socket).is_some() {
+                eprintln!("portuale-agent: ignoring a second inherited listening socket");
+            }
+            continue;
+        }
+        match name.and_then(crate::notify::parse_fd_name) {
+            Some(job) => {
+                let descriptor = take(raw)?;
+                // SAFETY: `take` set close-on-exec on the inherited descriptor
+                // and this process owns it from here on.
+                stored.push(StoredJob {
+                    job,
+                    master: File::from(descriptor),
+                });
+            }
+            None => {
+                // Not an activation descriptor this agent understands.
+                // SAFETY: the descriptor is inherited and still open.
+                unsafe { libc::close(raw) };
+            }
+        }
+    }
+    // SAFETY: this runs before the runner thread and the runtime are created,
+    // so no other thread reads the environment concurrently.
     unsafe {
         std::env::remove_var("LISTEN_FDS");
         std::env::remove_var("LISTEN_PID");
+        std::env::remove_var("LISTEN_FDNAMES");
     }
-    Ok(listener)
+    match listener {
+        Some(listener) => Ok(Started { listener, stored }),
+        None => Err(Error::NoListeningSocket),
+    }
+}
+
+/// Take ownership of one inherited descriptor and make it close-on-exec.
+fn take(raw: i32) -> Result<OwnedFd> {
+    // SAFETY: `raw` is an inherited descriptor that is open in this process.
+    let borrowed = unsafe { BorrowedFd::borrow_raw(raw) };
+    rustix::io::fcntl_setfd(borrowed, rustix::io::FdFlags::CLOEXEC)?;
+    // SAFETY: the descriptor is open and this process now owns it.
+    Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+}
+
+/// Whether an inherited descriptor is a listening socket.
+fn accepts_connections(raw: i32) -> bool {
+    let mut value: libc::c_int = 0;
+    let mut length = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: the option value and its length point at live locals of the
+    // right type for `SO_ACCEPTCONN`.
+    let result = unsafe {
+        libc::getsockopt(
+            raw,
+            libc::SOL_SOCKET,
+            libc::SO_ACCEPTCONN,
+            std::ptr::addr_of_mut!(value).cast::<std::ffi::c_void>(),
+            &mut length,
+        )
+    };
+    result == 0 && value != 0
 }
 
 /// Accept connections until the process ends.

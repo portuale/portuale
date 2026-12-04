@@ -35,6 +35,7 @@ fn the_socket_unit_listens_for_the_ponte_group() {
     let unit = read_unit(SOCKET_UNIT);
     assert_directive(&unit, "[Socket]");
     assert_directive(&unit, "ListenStream=/run/portuale/agent.sock");
+    assert_directive(&unit, "RuntimeDirectory=portuale");
     assert_directive(&unit, "SocketMode=0660");
     assert_directive(&unit, "SocketGroup=ponte");
 }
@@ -43,10 +44,16 @@ fn the_socket_unit_listens_for_the_ponte_group() {
 fn the_service_unit_activates_the_socket_and_sets_the_job_environment() {
     let unit = read_unit(SERVICE_UNIT);
     assert_directive(&unit, "[Service]");
-    assert_directive(&unit, "RuntimeDirectory=portuale");
-    assert_directive(&unit, "ExecStart=/usr/bin/portuale-agent");
+    assert_directive(
+        &unit,
+        "ExecStart=/usr/bin/portuale-agent --job-scope systemd",
+    );
     assert_directive(&unit, "Restart=on-failure");
     assert_directive(&unit, "Environment=HOME=/root");
+    assert!(
+        !unit.contains("RuntimeDirectory"),
+        "the runtime directory belongs to the socket unit, or a restart unlinks it"
+    );
     assert!(
         unit.contains("locale.conf") && unit.contains("LANG"),
         "the unit must say where LANG comes from"
@@ -55,9 +62,17 @@ fn the_service_unit_activates_the_socket_and_sets_the_job_environment() {
         unit.contains("ponte") && unit.contains("group"),
         "the unit must say the ponte group is a prerequisite"
     );
+}
+
+#[test]
+fn the_service_unit_keeps_job_terminals_in_the_fd_store() {
+    let unit = read_unit(SERVICE_UNIT);
+    assert_directive(&unit, "FileDescriptorStoreMax=64");
+    assert_directive(&unit, "NotifyAccess=main");
+    assert_directive(&unit, "FileDescriptorStorePreserve=yes");
     assert!(
-        !unit.contains("FileDescriptorStoreMax"),
-        "the fd store belongs to S6b, not this slice"
+        unit.contains("254"),
+        "the unit must say that FileDescriptorStorePreserve needs systemd 254"
     );
 }
 
@@ -75,13 +90,14 @@ fn systemd_analyze_accepts_the_units_when_available() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
 
-    let socket = read_unit(SOCKET_UNIT).replace("SocketGroup=ponte", "SocketGroup=root");
-    let service = read_unit(SERVICE_UNIT)
-        .replace("ExecStart=/usr/bin/portuale-agent", "ExecStart=/bin/true")
+    let socket = read_unit(SOCKET_UNIT)
+        .replace("SocketGroup=ponte", "SocketGroup=root")
         .replace(
             "RuntimeDirectory=portuale",
             "RuntimeDirectory=portuale-check",
         );
+    let service =
+        read_unit(SERVICE_UNIT).replace("ExecStart=/usr/bin/portuale-agent", "ExecStart=/bin/true");
     fs::write(dir.join(SOCKET_UNIT), socket).unwrap();
     fs::write(dir.join(SERVICE_UNIT), service).unwrap();
 

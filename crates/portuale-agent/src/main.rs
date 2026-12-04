@@ -142,15 +142,21 @@ fn serve_command(
     // The listening socket comes first: socket activation strips its variables
     // from the environment, which is only safe before the runner starts its
     // worker thread.
-    let listener = listening_socket(socket.as_deref()).map_err(|error| error.to_string())?;
-    let runner = Runner::new_with_scope(jobs_dir, scope).map_err(|error| error.to_string())?;
+    let started = listening_socket(socket.as_deref()).map_err(|error| error.to_string())?;
+    let runner = Runner::adopt(
+        jobs_dir,
+        std::env::current_exe().map_err(|error| error.to_string())?,
+        scope,
+        started.stored,
+    )
+    .map_err(|error| error.to_string())?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
     runtime
         .block_on(serve(
-            listener,
+            started.listener,
             Arc::new(runner),
             Arc::new(UnixPeerAuthorizer::new(&peer_group)),
             Arc::new(PermissiveValidator),
