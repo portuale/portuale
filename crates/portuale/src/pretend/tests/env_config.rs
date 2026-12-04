@@ -137,6 +137,31 @@ fn emerge_default_opts_are_prepended_to_argv() {
 }
 
 #[test]
+fn default_opts_prepend_reaches_the_parser() {
+    // The env words are joined before argv and parsed by the same function, so
+    // an argv option wins for last-wins options. Portage: _emerge/main.py,
+    // parse_opts second pass.
+    let config = portage_profile::Config {
+        other_vars: [(
+            "EMERGE_DEFAULT_OPTS".to_string(),
+            "--jobs=2 --ask".to_string(),
+        )]
+        .into_iter()
+        .collect(),
+        ..Default::default()
+    };
+    let argv: Vec<String> = ["--jobs=4", "--ask=n", "foo"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let effective = args_with_emerge_defaults(&config, &argv);
+    let opts = parse_emerge_args(&effective).expect("parses");
+    assert_eq!(opts.jobs, 4);
+    assert!(!opts.ask);
+    assert_eq!(opts.atom_args, ["foo"]);
+}
+
+#[test]
 fn config_bzip2_command_prefers_the_placed_config() {
     // A configured compressor wins; unset or empty falls back to `bzip2`.
     let configured = portage_profile::Config {

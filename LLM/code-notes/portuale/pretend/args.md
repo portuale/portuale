@@ -5,87 +5,91 @@ Parsing `emerge` arguments into `EmergeOpts`. Context moved out of the code comm
 - The options `run` reads, parsed from argv (`EMERGE_DEFAULT_OPTS` first, so argv wins for last-wins options).
 
 ## fn parse_emerge_args
-- Parses argv into `EmergeOpts` (which `Default`s to "no option given"). Dispatches each token to the `parse_*_opts` family below in source order via a short-circuit `||` chain, so arm shadowing is unchanged; `parse_tail_opts` is exhaustive (atoms, bundles, unknown-option error).
+- Parses argv into `EmergeOpts` (which `Default`s to "no option given") by tokenising with `portage_emerge_args::parse` and applying each `Token` in argv order to the `apply_*_opts` family below via a short-circuit `||` chain, so arm shadowing is unchanged.
+- On a tokenizer `ParseError`, the words before the failing index are tokenised and applied first, so an apply-time error on an earlier word still wins (the tokenizer validates only shapes; `--deep=bogus` is still the `Invalid --deep parameter` line, not a later unknown word).
+- `Unknown` reports through `report_option` with the tokenizer's `shown`; `MissingValue` through the per-option text in `missing_value`; `InvalidChoice` through `invalid_choice` with the option's choice list.
 - `Err` carries the exit code of an option error, already reported.
 
 ## fn jobs_count
 - Portage `main.py:1036-1039`: an explicit `--jobs=0` means the CPU count (not "one job"). Shared by every `--jobs` spelling below.
 
-## fn parse_prompt_opts
+## fn apply_prompt_opts
 - Portage `main.py:1352`: skip `EMERGE_DEFAULT_OPTS` entirely. The skip itself happens on the raw argv in `args_with_emerge_defaults`; accepted here as a no-op.
 - Portage `true_y_or_n`: a bare flag (Portage `insert_optional_args` inserts `"True"`), `--ask=y` / `--ask=True` / `--ask=n`, or a separate `y` / `n` word (only `y`/`n` are consumed -- Portage's insert `y_or_n` set; a separate `True` stays a positional atom, same as here where it falls through to the atom args below).
 - Portage `true_y_or_n`: a bare flag (Portage `insert_optional_args` inserts `"True"`), `--read-news=y` / `--read-news=True` / `--read-news=n`, or a separate `y` / `n` word -- same separate-word shape as `--ask` above.
 
-## fn parse_mode_opts
+## fn apply_mode_opts
 - Owns the update-mode arms (`--newuse`, `--changed-use`, `--nodeps`, `--onlydeps`, `--onlydeps-with-rdeps/--onlydeps-with-ideps`, `--oneshot`), in source order; see `## flags: resolver inputs` for the with-rdeps/with-ideps grounding.
 
-## fn parse_display_opts
+## fn apply_display_opts
 - --columns: display-only, same "entirely independent of resolution" shape as --tree above (Portage output_helpers.py's own MergeListItem.conf.columns is a display-layer flag, never consulted anywhere in depgraph.py) -- mutually exclusive with --tree, checked once parsing finishes (see the "can't specify both" check below).
 - --depclean-lib-check y|n: Portage `main.py:442` (`_DEPCLEAN_LIB_CHECK_ DEFAULT = True`). Only consulted by `--depclean`/`--prune`. `n` disables the `NEEDED.ELF.2` soname-consumer scan (and, no-args, adds the `Depclean may break link level dependencies` advisory paragraph).
 - Portage `emerge --color y|n` (`main.py:421`): the explicit override that wins over `NO_COLOR`/`NOCOLOR`/isatty. A required value -- `y` or `n`, as `--color y` or `--color=y`.
 - Portage `main.py`: `"choices": true_y_or_n` -- a value flag (`y`/`n`/`True`). Bare (no value) is lenient here -> `y`.
 
-## fn parse_depth_opts
+## fn apply_depth_opts
 - Owns `--update`, `--noreplace`, `--deep`/`--deep=`, `--backtrack`/`--backtrack=`, in source order; the integer-peek grounding is `## value-shape conventions` (`--deep`/`--backtrack`/`--jobs` peeking).
+- The shared tokenizer accepts a separate integer as `u64`, but `--deep`/`--backtrack` store a `u32`: an over-wide separate word keeps the bare meaning (`Unlimited`, or the default backtrack) and is pushed back as a positional atom. The `=` spellings never become positionals; they keep the `Invalid --deep/--backtrack parameter` error. `--deep -1` does not consume `-1` (not a `u64`), so the word is re-read as `--oneshot`, as before.
 
-## fn parse_atom_list_opts
+## fn apply_atom_list_opts
 - Owns the repeatable atom-list arms (`--exclude`, `--reinstall-atoms`, `--useoldpkg-atoms`, `--rebuild-exclude`/`--rebuild-ignore`, each bare + `=`), in source order; the append grounding is `## value-shape conventions` (append flags).
 
-## fn parse_rebuild_opts
+## fn apply_rebuild_opts
 - `--binpkg-changed-deps[=y|n]` (Portage `true_y_or_n`): `None` = auto (Portage `create_depgraph_params.py`'s "enabled unless `--usepkgonly`"), `Some(true|false)` = explicit force on/off. `--use-ebuild-visibility[=y|n]` (Portage `true_y_or_n`, default off).
 - --dynamic-deps (Portage `y_or_n`; Portage default is "y" for a source install -- see create_depgraph_params.py). ON is portuale's own long-standing behaviour (an AlreadyInstalled package's `--deep` walk reads the current ebuild); only `=n` flips it to the vdb snapshot. `--nodeps` forces it off (Portage `create_depgraph_params.py:122`).
 - --implicit-system-deps (Portage `y_or_n`, `main.py:490`, default "y"): whether `@system` members are assumed to be implicit dependencies. Only `=n` disables -- Portage `create_depgraph_params.py:120` (`myopts.get("--implicit-system-deps", "y") != "n"`), and for a `--pretend` merge list that only shows up in `_merge_order_bias` (depgraph.py:9279 early-returns): with `=n`, the @system-first / reference-count sort is skipped and the list stays in discovery order. Threaded into the resolver.
 - Portage `true_y_or_n` (`main.py:390`/`709`) + `default_arg_opts` (bare -> `y`): same bare / `=y` / `y` / `=n` / `n` / `True` shape as the `--rebuild-if-*` block above. Both are resolver-time overrides of an automatic default -- applied via `portage_repo::set_binpkg_changed_deps_override` / `set_use_ebuild_visibility` (process-globals, the same env-free pattern `--useoldpkg-atoms` uses).
 
-## fn parse_graph_opts
+## fn apply_graph_opts
 - --complete-graph (Portage `true_y_or_n`, `main.py:155`/`878-881`, OFF by default -- only a `y`-ish value turns it on). "completely account for all known dependencies": Portage `create_depgraph_params.py:169-175` sets `myparams["complete"]`, which `depgraph.py::_complete_graph` turns into a forced deep walk (see `resolve_pretend_graph`'s `complete` param). `--rebuild-if-{unbuilt,new-rev,new-ver}` imply it too (same `create_depgraph_params.py` block); `--nodeps` pops it.
 - --solver=<portage|pubgrub>: portuale-only (Portage `emerge` has no `--solver`), same "special-cased, not in emerge_options.rs" treatment `--shell`/`--json` get. Picks the dependency-solving algorithm: the backtracking walk (default, the one Portage runs) or lu-zero's PubGrub bridge over the same repo facts (see `solver_bridge.rs`). (Until #755 a `resolvo` value drove lu-zero's resolvo bridge; the backend is deleted and the value is an ordinary unknown-value error.)
 - Portage `true_y_or_n` -- bare / `=y` / `=True` -> on, `=n` -> off (Portage `main.py:878-881`: default `None`, only a `true_y` value flips it to `True`). Same bare/`=y`/`=n` shape as the `--rebuild-if-*` block above.
 
-## fn parse_output_opts
+## fn apply_output_opts
 - Portage `--quiet`/`-q`: `true_y_or_n` choices (`_emerge/main.py:612-614`, normalized `in true_y` at `:939-941`); a bare occurrence inserts `"True"` via `insert_optional_args` (`:172` is in the `y_or_n` insert set, so only a separate `y`/`n` is consumed and a separate `True` stays positional) -- the same optional-value shape `--verbose`/`-v` has. Sets Portage `_DisplayConfig` verbosity to 1 (see `render` / `use_suffix` / `attr_display_field` for what that changes).
 - Portage "--deselect": `true_y_or_n` choices (`_emerge/main.py:446-449`, normalized `in true_y` at `:869-870`), the same optional-value shape "--verbose"/"-v" already has -- a bare `--deselect`/`-W` inserts `"True"` via `insert_optional_args` (`:158` is in the `y_or_n` insert set, so only a separate `y`/`n` is consumed and a separate `True` stays positional; see that branch's own comment). Unlike "--verbose", a bare "--deselect"/"-W" turns this whole invocation into a different, standalone action (see run_deselect's own doc comment) rather than modifying the ordinary --pretend resolution -- Portage main.py's own "if myaction is None and myoptions.deselect is True: myaction = 'deselect'".
 
-## fn parse_action_opts
+## fn apply_action_opts
 - Portage "argument_options" with `"choices": ("y", "n")` -- unlike --exclude (arbitrary text) or --deep/--verbose (either an optional peek, or values beyond y/n), this is a REQUIRED, closed-choice value: a missing value is a Portage, immediate usage error (same shape as --exclude's own), and a value that's neither "y" nor "n" is *also* a Portage, immediate usage error (Portage argparse's own choices validation) -- there's no "not given at all" default to silently fall back to for either failure mode.
 - Portage "--with-bdeps-auto": the identical required, closed-choice ("y"/"n") shape "--with-bdeps" itself has -- both live in Portage main.py's own "argument_options" table, registered the same way, not the optional-value "y_or_n" shape --changed-slot/--with-test-deps have.
 
-## fn parse_toggle_opts
+## fn apply_toggle_opts
 - `None` until an explicit `--selective`/`--selective=y`/`--selective=n` is given, so `n` can override whatever `update`/`newuse`/ `changed_use`/`changed_deps`/`changed_slot`/`noreplace` computed -- matching Portage `create_depgraph_params.py`'s own unconditional `if myopts.get("--selective") == "n": myparams.pop("selective", None)`, checked after every other trigger. See `selective`'s own computation just before the `resolve_pretend_graph` call below.
 - Portage "--changed-deps-report": `true_y_or_n` choices (`_emerge/main.py:409-411`, normalized `in true_y` at `:854-857`), the identical optional-value shape "--changed-deps" already has -- a bare occurrence inserts `"True"` via `insert_optional_args` (`:154` is in the `y_or_n` insert set, so only a separate `y`/`n` is consumed). No short alias (Portage main.py declares none). Unlike --changed-deps, this never changes what gets reinstalled -- see resolve_pretend_graph's own doc comment.
 - Portage "--changed-slot": `true_y_or_n` choices (`_emerge/main.py:413-415`, normalized `in true_y` at `:860-863`), the identical optional-value shape "--changed-deps" already has -- a bare occurrence inserts `"True"` via `insert_optional_args` (`:153` is in the `y_or_n` insert set, so only a separate `y`/`n` is consumed). No short alias (Portage main.py declares none).
 
-## fn parse_build_opts
+## fn apply_build_opts
 - Owns `--changed-slot`, `--newrepo`, `--emptytree`, `--buildpkgonly`, `--buildpkg`, `--quiet-build`, `--keep-going`, `--debug`, `--resume`, in source order; the optional-value grounding is `## value-shape conventions`.
 
-## fn parse_query_opts
+## fn apply_query_opts
 - --fuzzy-search (Portage `true_y_or_n`): `emerge --search`'s own `difflib.SequenceMatcher` fuzzy matching. Portage `action_search`: `fuzzy = myopts.get("--fuzzy-search") != "n"` -- ON by default, only `--fuzzy-search=n` disables it.
 - --regex-search-auto (Portage `y_or_n`, `"default": "y"`): auto-detect a regular-expression search key. Portage `action_search`: `regex_auto = myopts.get("--regex-search-auto") != "n"`.
 - --search-similarity (Portage: a float 0..100, default 80): the minimum `SequenceMatcher.ratio()` percentage a fuzzy hit needs. Portage `search.py`: `self.search_similarity = 80 if search_similarity is None else search_similarity`.
 - --regen (Portage `action_regen`): regenerate every repo's `metadata/md5-cache` by running each ebuild's `depend` phase. A Portage write action -- rejects `--pretend`. --metadata (Portage `action_metadata`) transfers a repo's pre-generated cache into portage's own `depcachedir`; portuale reads `metadata/md5-cache` directly and has no `depcachedir`, so the transfer is a no-op. --sync is a permanent non-goal -- `emerge --sync` prints "Functionality has moved to `emaint sync`." and exits 1.
 
-## fn parse_jobs_opts
+## fn apply_jobs_opts
+- `--jobs`: a separate word the shared tokenizer accepts as `u64` is stored through `usize`: on a 64-bit target the ranges match, but a failed `usize` parse still falls back to bare `usize::MAX` and pushes the word back as a positional atom, like the old peeker. The `=` spelling keeps the `Invalid --jobs parameter` error.
 - --jobs[=N] / -j[N] (Portage `main.py`, `valid_integers`): the maximum number of concurrent jobs -- package *builds* for a plain source `emerge <atom>` (Portage `_emerge/Scheduler.py`'s `_max_jobs`), `depend` phases for `emerge --regen` (Portage `MetadataRegen`'s `max_jobs` -- see `regen.rs`). Default 1 = portuale's long-standing strictly-serial build+merge loop; a bare `--jobs`/`-j` means "as many as the work allows" (`usize::MAX`, capped by the scheduler); an explicit `0` means the CPU count (Portage `main.py:1036-1039`). The vdb merge step is always serialized regardless -- only the `install` phase runs in parallel, matching Portage. Only consulted for a plain source `emerge <atom>` and `--regen`; `--buildpkgonly` and the binary-merge paths stay serial (nothing to build in parallel).
 - --root-deps: Portage main.py's own `choices: ("True", "rdeps")`, plus a bare form (no `=value` at all). Portuale doesn't distinguish "True" (fold DEPEND/BDEPEND/IDEPEND into RDEPEND) from "rdeps" -- and for this EAPI-7+-only fork it never needs to: at EAPI 7+ (`eapi_attrs.bdepend`, `depgraph.py:4218-4238`) the `--root-deps == "rdeps"` `ignore_depend_deps` branch is inside `else: if eapi_attrs.bdepend`, so `=rdeps` is a **complete no-op**. Every accepted form just enables the one behavior portuale implements: Portage running-root satisfiability for DEPEND/BDEPEND/IDEPEND atoms (which at EAPI 7+ genuinely target `/` for BDEPEND/IDEPEND and `ESYSROOT` ≈ ROOT for DEPEND). See `root_deps_satisfied_atoms`'s own doc comment.
 - argparse's attached short-option form (`-j4`).
 - Portage "--with-test-deps": `true_y_or_n` choices (`_emerge/main.py:745-747`, normalized `in true_y` at `:1133-1136`), the identical optional-value shape "--changed-deps"/"--changed-slot" already have -- a bare occurrence inserts `"True"` via `insert_optional_args` (`:191` is in the `y_or_n` insert set, so only a separate `y`/`n` is consumed). No short alias (Portage main.py declares none).
 
-## fn parse_autounmask_opts
+## fn apply_autounmask_opts
 - --autounmask-continue (Portage `true_y_or_n`, `main.py:345`/`810`) and --autounmask-backtrack (Portage `choices: ("y", "n")`, a REQUIRED value, `main.py:338`, **disabled by default** -- `man emerge`). `--autounmask-continue`'s "write the changes and keep merging" path is gated on `"--pretend" not in myopts` (`depgraph.py:5796`), so under `--pretend` its only observable is the `actions.py:3772` warning against `--autounmask=n` -- but it also *implies* `--autounmask-backtrack=y` (`man emerge`), and that half IS observable here: it gates the `'backtrack` loop's autounmask re-drive (`Config::autounmask_backtrack`). `None` = flag not given.
 - Portage "--autounmask-keep-keywords": `true_y_or_n` choices (`_emerge/main.py:365-367`, normalized `in true_y` at `:821-822`) -- a bare occurrence inserts `"True"` via `insert_optional_args` (`:146` is in the `y_or_n` insert set, so only a separate `y`/`n` is consumed and a separate `True` stays positional), the same optional-value shape "--changed-deps" already has.
 
-## fn parse_autounmask_scope_opts
+## fn apply_autounmask_scope_opts
 - Portage "--autounmask-keep-masks": `true_y_or_n` choices (`_emerge/main.py:369-371`, normalized `in true_y` at `:824-825`) -- a bare occurrence inserts `"True"` via `insert_optional_args` (`:147` is in the `y_or_n` insert set, so only a separate `y`/`n` is consumed and a separate `True` stays positional), the same optional-value shape "--changed-deps" already has.
 
-## fn parse_binpkg_opts
+## fn apply_binpkg_opts
 - Owns `--usepkg`, `--usepkgonly`, `--getbinpkg`, `--getbinpkgonly`, `--binpkg-respect-use`, `--rebuilt-binaries` (each bare + `=y`/`=n`), in source order; see `## flags: binary packages`.
 - Given-ness (#361 S1): every `--usepkg`/`-k` spelling (bare, `=y`/`=n`, separate `y`/`n` word, bundled `-k`) sets `usepkg_given`, and every `--getbinpkg`/`-g` spelling sets `getbinpkg_given`, because Portage's `bdeps=auto` rule and its `FEATURES=getbinpkg` fold test key presence (`"--usepkg" not in myopts`, `opts.get("--getbinpkg") is not False`). `EMERGE_DEFAULT_OPTS` needs no separate handling: it prepends to argv and parses through this same function.
 
-## fn parse_quickpkg_opts
+## fn apply_quickpkg_opts
 - Owns `--rebuilt-binaries-timestamp`, `--quickpkg-direct`, `--quickpkg-direct-root` (each bare + `=`), in source order; see `## flags: binary packages`.
 
-## fn parse_tail_opts
-- A bundled `-a` (e.g. `-pa`, `-1a`, `-avuDN`) never consumes a `y`/`n` value -- same "no ambiguity with another bundled flag character" reasoning as a bundled `-v`/`-D`/`-W`. The standalone `-a`/`--ask` handler still accepts the optional `-a y` / `-a n`.
+## fn apply_token
+- A bundled `-a` (e.g. `-pa`, `-1a`, `-avuDN`) never consumes a `y`/`n` value -- same "no ambiguity with another bundled flag character" reasoning as a bundled `-v`/`-D`/`-W`. The standalone `-a`/`--ask` handler still accepts the optional `-a y` / `-a n`. The bundle expansion itself now lives in `portage-emerge-args`; each resulting `Opt` is applied here.
 
 ## value-shape conventions (Portage grounding for the whole parse loop)
 - Optional-value flags (`--ask`, `--verbose`, `--changed-deps`, `--selective`, …): Portage's `true_y_or_n` choices -- a bare flag means true (Portage's `insert_optional_args` inserts `"True"`), a separate `y`/`n` word is consumed, and a separate `True` stays a positional atom (only `y`/`n` are in the insert `y_or_n` set). `=y`/`=True`/`=n` forms are argparse's own `=` handling. Per-flag insert-set membership this was verified against: `--ask`, `--read-news`, `--onlydeps-with-rdeps`/`--onlydeps-with-ideps`, `--verbose`/`-v`, `--quiet`/`-q`, `--deselect`/`-W` (`:158`), `--changed-deps` (`:152`), `--changed-deps-report` (`:154`), `--changed-slot` (`:153`), `--selective` (`:183`), `--with-test-deps` (`:191`), `--autounmask-keep-keywords` (`:146`), `--autounmask-keep-masks` (`:147`). Normalization is `in true_y` at the matching `main.py` site (`--verbose`, `--quiet` at `:939-941`; `--deselect` at `:869-870`; `--changed-deps` at `:848-851`; `--changed-deps-report` at `:854-857`; `--changed-slot` at `:860-863`; `--selective` at `:988-989`; `--with-test-deps` at `:1133-1136`; `--autounmask-keep-keywords` at `:821-822`; `--autounmask-keep-masks` at `:824-825`).
@@ -136,7 +140,7 @@ Parsing `emerge` arguments into `EmergeOpts`. Context moved out of the code comm
 - S7 (#341): `--getbinpkg-exclude`/`--getbinpkg-include` parse with the same append shape (bare + `=`); portuale validates them with the strict family rule but does not model remote-fetch filtering (no S0 cell covers it).
 - `--deselect=n` / `--deselect n`: consulted by `--depclean <atoms>` (Portage `action_depclean`'s `deselect = myopts.get("--deselect") != "n"`, default keep-behavior on).
 - `--root-deps` (Portage `main.py` `choices: ("True", "rdeps")`, plus a bare form): `"True"` folds DEPEND/BDEPEND/IDEPEND into RDEPEND. For this EAPI-7+-only fork the distinction never matters: at EAPI 7+ (`eapi_attrs.bdepend`, `depgraph.py:4218-4238`) the `--root-deps == "rdeps"` `ignore_depend_deps` branch is inside `else: if eapi_attrs.bdepend`, so `=rdeps` is a complete no-op (at EAPI 7+ BDEPEND/IDEPEND genuinely target `/` and DEPEND targets `ESYSROOT` ≈ ROOT). See `root_deps_satisfied_atoms`.
-- `--solver=<portage|pubgrub>`: portuale-only (Portage `emerge` has no `--solver`), special-cased in the parse loop rather than routed through `emerge_options.rs`, like `--shell`/`--json`. Picks the backtracking walk (default, the one Portage runs) or lu-zero's PubGrub bridge over the same repo facts (see `solver_bridge.rs`). (Until #755 a `resolvo` value drove lu-zero's resolvo bridge; deleted.)
+- `--solver=<portage|pubgrub>`: portuale-only (Portage `emerge` has no `--solver`), special-cased in the apply loop rather than routed through `emerge_options.rs`, like `--shell`/`--json`. Picks the backtracking walk (default, the one Portage runs) or lu-zero's PubGrub bridge over the same repo facts (see `solver_bridge.rs`). (Until #755 a `resolvo` value drove lu-zero's resolvo bridge; deleted.)
 
 ## flags: binary packages
 - `--usepkg`/`-k`, `--usepkgonly`/`-K`, `--binpkg-respect-use`: Portage `true_y_or_n` (bare flag, `=y`, `=n`). `--binpkg-respect-use`'s default ("auto", effectively on whenever `--usepkgonly` is NOT given, `create_depgraph_params.py:47-55`) resolves once `usepkgonly` is known.
@@ -155,7 +159,7 @@ Parsing `emerge` arguments into `EmergeOpts`. Context moved out of the code comm
 - `--autounmask-use` (Portage `lib/_emerge/main.py` `"choices": y_or_n`, not `true_y_or_n`).
 
 ## flags: builds and actions
-- `--shell bash|brush` (default `bash`): see `ebuild_phases::ShellBackend` (including why bash is the default). Special-cased in the parse loop rather than routed through `emerge_options.rs`, like `--json`. Threaded into the removal-hook (`pkg_prerm`/`pkg_postrm` under `-C`/`--unmerge`/`--depclean`/`--prune`/`--clean`/`--rage-clean`, plus the `FEATURES=unmerge-backup` `quickpkg`) and `--config` (`pkg_config`) paths -- every non-`--pretend` phase chain `emerge` can drive picks up the same backend.
+- `--shell bash|brush` (default `bash`): see `ebuild_phases::ShellBackend` (including why bash is the default). Special-cased in the apply loop rather than routed through `emerge_options.rs`, like `--json`. Threaded into the removal-hook (`pkg_prerm`/`pkg_postrm` under `-C`/`--unmerge`/`--depclean`/`--prune`/`--clean`/`--rage-clean`, plus the `FEATURES=unmerge-backup` `quickpkg`) and `--config` (`pkg_config`) paths -- every non-`--pretend` phase chain `emerge` can drive picks up the same backend.
 - `--json`: NOT a Portage `emerge` option at all -- Portage has no structured-output mode for `--pretend`. Deliberately not routed through `emerge_options.rs`'s CLI-surface tables (unlike every other flag here), and given no short alias (nothing to bundle).
 - `--buildpkgonly`/`-B`: plain-boolean shape like `--newrepo`.
 - `--quiet-build[=y|n]` (Portage `true_y_or_n`, `main.py`): Portage's `Scheduler._background_mode` -- `n` never *disables* capture under `-j` >1 (`parallel_jobs` still forces it); it only matters for a single-job build.
@@ -169,21 +173,21 @@ Parsing `emerge` arguments into `EmergeOpts`. Context moved out of the code comm
 - `--ignore-default-opts` (Portage `main.py:1352`).
 - `--deselect`/`-W`: unlike `--verbose`, a bare flag turns the invocation into the standalone deselect action (Portage `main.py`'s "if myaction is None and myoptions.deselect is True: myaction = 'deselect'"; see `run_deselect`).
 
-## fn parse_new_option_opts
+## fn apply_new_option_opts
 - Backlog #503 (plan 02.442 S4): `--binpkg-respect-user-patches` (`true_y_or_n`, `main.py:152,400`), `--circular-deps-report` (`("text", "json")` optional value, choices `True`/`text`/`json`, `main.py:157,429`) and `--merge-wait-scope` (plain `store`, required value, choices `deep|system|toolchain|none`, `main.py:533`), new in Portage 3.0.83. `insert_optional_args` consumes the token after a bare `--binpkg-respect-user-patches` only when it is `y`/`n`, after a bare `--circular-deps-report` only when it is `text`/`json`; `--merge-wait-scope` takes whatever follows. Bare means `True`: `y` for the first, the default `text` for the second. Invalid values: argparse's `argument OPT: invalid choice: 'v' (choose from ...)` with the `'True'` choice listed for the first two; a missing scope value is `argument --merge-wait-scope: expected one argument`. Oracle: `LLM/evidence/2026-10-23-503/` (cells 01-24, casts + txt, Portage 3.0.83-r1 beside portuale). `--cycle-break` is a non-goal and is not parsed (cell 21/22: Portage rejects it too, as an unrecognised argument here).
 - The three fields on `EmergeOpts` are stored and read by nothing, so they carry `#[allow(dead_code)]`: user patches wait for #509, the json report for #507, the merge-wait scope for #512 (`LLM/scope-cuts.md` CUT-8..CUT-10). Portage's `main.py` does not normalise `--circular-deps-report` (it keeps `True`), `depgraph.py:10461` only tests `== "json"`; portuale folds `True` into `Text` at parse time.
 
-## fn parse_new_option_opts (#512)
+## fn apply_new_option_opts (#512)
 - `merge_wait_scope` is live now: `merge_setup` maps it into `merge_options.merge_wait_scope` (unset means `Deep`), the `--resume` path replays the saved value, and the `-j` scheduler barriers on it. The field's `#[allow(dead_code)]` (if still present) is stale. CUT-10 in `LLM/scope-cuts.md` closes with #512.
 
 ## field version_action (#552)
 - `--version`/`-V`: print the `Portage ...` line, exit 0.
 
-## fn parse --version (#552)
+## fn apply_query_opts --version (#552)
 - Portage `_emerge/main.py`, `actions` (`version`); `run_action` prints the `Portage ...` line and exits 0.
 
 ## field status_action (#930)
 - `--status`: the observability viewer; read-only like `--info` (privilege-exempt, updates-exempt, virtuals-silent, needs no atoms).
 
-## fn parse --status (#930)
+## fn apply_query_opts --status (#930)
 - Portage `_emerge/main.py`, `actions` (`status`); dispatched last in `dispatch_queries`, so any other action wins and a combined `--status` is ignored.
