@@ -1,0 +1,12 @@
+]0;portuale: emerge[gentoo] Local copy of remote index is up-to-date and will be used.
+[f1r] Local copy of remote index is up-to-date and will be used.
+
+[32mThese are the packages that would be merged, in order:[39;49;00m
+
+Calculating dependencies ... done!
+Dependency resolution took [32m1.10[39;49;00m s (backtrack: 0/20).
+
+[[35mbinary[39;49;00m   [33;01mR[39;49;00m[35;01mg[39;49;00m   ] [35msys-apps/which-2.23-1::gentoo[39;49;00m  80 KiB
+
+Total: 1 package (1 reinstall, 1 binary), Size of downloads: 80 KiB
+]0;vivo@:/var/tmp/976/cap
