@@ -1558,32 +1558,67 @@ fn pointer_with_group_write_is_ignored() {
     unhold_redb(&root);
 }
 
-/// A pointer whose socket is gone (a killed `mrg`) is stale: the `Busy`
-/// exit 4 stays, with one line naming the stale pointer file.
+/// A pointer whose socket is gone (a killed `mrg`) but whose directory
+/// survives is stale: the `Busy` exit 4 stays, with one line naming the
+/// stale pointer file and the socket it cannot reach. The directory must
+/// stay alive, or the trust check refuses it before the socket is probed.
 #[cfg(feature = "vdb-redb")]
 #[test]
 fn stale_pointer_says_so() {
     let dir = mini_tree();
     let (root, db_path) = held_redb(&dir);
     // A socket path that was served and went away: start a server, drop
-    // it (the socket file goes, like after a kill), keep the pointer.
-    let socket = {
-        let sock_dir = portage_util::TempDir::new("portageq_ipc_stale");
-        let server = crate::vdb_ipc::Server::start_in_dir(&sock_dir, Path::new(&root)).unwrap();
-        let socket = server.socket().to_path_buf();
-        drop(server);
-        assert!(!socket.exists());
-        socket
-    };
+    // it (the socket file goes, like after a kill), keep the private
+    // directory (as a killed `mrg` leaves it) and the pointer.
+    let sock_dir = portage_util::TempDir::new("portageq_ipc_sockdir");
+    let server = crate::vdb_ipc::Server::start_in_dir(&sock_dir, Path::new(&root)).unwrap();
+    let socket = server.socket().to_path_buf();
+    drop(server);
+    assert!(!socket.exists());
     let pointer = write_pointer(&db_path, &socket);
     let db_str = db_path.to_str().unwrap().to_string();
     let env = redb_env(&db_str, &root);
     let (rc, _, err) = mini_at(&dir, &["contents", "dev-libs/p862own-1.0"], &env);
     assert_eq!(rc, 4, "{err}");
     assert!(
-        err.contains(pointer.to_str().unwrap()) && err.contains("stale"),
+        err.contains(pointer.to_str().unwrap()) && err.contains("is stale: its socket"),
         "{err}"
     );
+    assert!(err.contains(socket.to_str().unwrap()), "{err}");
+    unhold_redb(&root);
+}
+
+/// A pointer whose socket directory is also gone (the scratch directory was
+/// swept after the kill) stops at the trust check, before any socket probe:
+/// the `Busy` exit 4 stays, naming the unreachable directory, not a stale
+/// socket.
+#[cfg(feature = "vdb-redb")]
+#[test]
+fn pointer_to_a_removed_socket_dir_says_so() {
+    let dir = mini_tree();
+    let (root, db_path) = held_redb(&dir);
+    // The whole scratch directory went away, as after a kill and a sweep.
+    let socket = {
+        let sock_dir = portage_util::TempDir::new("portageq_ipc_sockdir_gone");
+        let server = crate::vdb_ipc::Server::start_in_dir(&sock_dir, Path::new(&root)).unwrap();
+        let socket = server.socket().to_path_buf();
+        drop(server);
+        assert!(!socket.exists());
+        socket
+    };
+    assert!(!socket.parent().unwrap().exists());
+    let pointer = write_pointer(&db_path, &socket);
+    let db_str = db_path.to_str().unwrap().to_string();
+    let env = redb_env(&db_str, &root);
+    let (rc, _, err) = mini_at(&dir, &["contents", "dev-libs/p862own-1.0"], &env);
+    assert_eq!(rc, 4, "{err}");
+    assert!(
+        err.contains(pointer.to_str().unwrap())
+            && err.contains("cannot reach the socket directory"),
+        "{err}"
+    );
+    // Not the stale-socket line: the socket was never probed.
+    assert!(!err.contains("is stale"), "{err}");
     unhold_redb(&root);
 }
 

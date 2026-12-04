@@ -4,6 +4,21 @@ use crate::emerge_build::*;
 use portage_repo::dep_edge_satisfied_by_installed;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
+/// The entry's resolved `FEATURES`: the last `FEATURES` value in its
+/// build environment, else the run-wide `options.features`. The source
+/// build funnel and the up-front pretend pass must read the same list.
+pub(crate) fn entry_features<'a>(
+    build_env: &'a [(String, String)],
+    options: &'a ebuild_merge::MergeOptions,
+) -> &'a str {
+    build_env
+        .iter()
+        .rev()
+        .find(|(key, _)| key == "FEATURES")
+        .map(|(_, value)| value.as_str())
+        .unwrap_or(&options.features)
+}
+
 /// Arguments of [`build_one_source_entry`].
 pub(crate) struct BuildOneSourceEntryArgs<'a> {
     pub(crate) entry: &'a GraphEntry,
@@ -99,12 +114,7 @@ pub(crate) fn build_one_source_entry(args: BuildOneSourceEntryArgs<'_>) -> Resul
     // Manifest is rewritten from disk first (the same refresh the
     // `ebuild` applet runs). Binary merges never pass this funnel (no
     // package directory).
-    let digest_features = build_env
-        .iter()
-        .rev()
-        .find(|(k, _)| k == "FEATURES")
-        .map(|(_, v)| v.as_str())
-        .unwrap_or(&options.features);
+    let digest_features = entry_features(&build_env, options);
     if let Err(tree) = crate::manifest_check::check_source_build(crate::ebuild_digest::DigestArgs {
         ebuild_path: &path,
         portage_tmpdir,
@@ -377,6 +387,22 @@ pub(crate) fn pretend_one_entry(args: PretendOneEntryArgs<'_>) -> Result<(), Str
     let entry_tmpdir = entry_portage_tmpdir(options, entry, &version, portage_tmpdir)?;
     let portage_tmpdir = entry_tmpdir.as_path();
     let build_env = entry_build_env(options, entry, repos);
+    // GLEP 74 before the phase chain: `pkg_pretend` is a function of the
+    // ebuild, so an unverified tree must not be sourced. With `digest`
+    // the build funnel refreshes the Manifest and checks afterwards, and
+    // the pretend pass must not write the tree; leave that entry alone.
+    if !crate::manifest_check::features_has_digest(entry_features(&build_env, options))
+        && let Some(pkg_dir) = path.parent()
+        && let Err(errors) =
+            crate::manifest_check::check_tree_digests(pkg_dir, &pkg_dir.join("Manifest"))
+    {
+        let tree = errors
+            .iter()
+            .map(|error| error.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(format!("{cp}-{version}: {tree}"));
+    }
     // An `IDEPEND` dep pretends in the running root, like it builds there.
     let entry_root = entry_merge_root(entry, root);
     let root = entry_root.as_path();

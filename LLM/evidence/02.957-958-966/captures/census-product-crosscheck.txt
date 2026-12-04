@@ -1,0 +1,8 @@
+=== portuale ebuild treecheckok-1.0.ebuild setup (fresh PORTAGE_TMPDIR) ===
+rc=0
+=== portuale ebuild treecheckabort-1.0.ebuild setup (fresh PORTAGE_TMPDIR) ===
+!!! /home/vivo/repo/PORTUALE/pmtest/fixtures/thickmanifest/dev-libs/treecheckabort/metadata.xml: not listed in the Manifest (/home/vivo/repo/PORTUALE/pmtest/fixtures/thickmanifest/dev-libs/treecheckabort/Manifest)
+rc=1
+=== portuale ebuild treecheckauxabort-1.0.ebuild setup (fresh PORTAGE_TMPDIR) ===
+!!! /home/vivo/repo/PORTUALE/pmtest/fixtures/thickmanifest/dev-libs/treecheckauxabort/files/extra.patch: not listed in the Manifest (/home/vivo/repo/PORTUALE/pmtest/fixtures/thickmanifest/dev-libs/treecheckauxabort/Manifest)
+rc=1

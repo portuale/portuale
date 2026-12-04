@@ -1,0 +1,6 @@
+DEFINED_PHASES=install pretend
+DESCRIPTION=S0 probe: pkg_pretend runs before the GLEP 74 tree check
+EAPI=8
+KEYWORDS=amd64
+SLOT=0
+_md5_=6bb85af87c22999bd89d418d0decd5bf

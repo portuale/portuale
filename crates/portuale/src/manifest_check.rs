@@ -2,10 +2,10 @@
 //!
 //! Before any phase of a package from a thick repository, every file in
 //! the package directory is checked against its package Manifest: a
-//! listed file that is missing, or differs in size or any checksum,
-//! fails, and a file present on disk but not listed fails (`MISC`
-//! included). Dot names are always skipped and `IGNORE` entries always
-//! succeed. A thick directory with no Manifest at all fails.
+//! listed file that is missing, cannot be read, or differs in size or any
+//! checksum, fails, and a file present on disk but not listed fails
+//! (`MISC` included). Dot names are always skipped and `IGNORE` entries
+//! always succeed. A thick directory with no Manifest at all fails.
 //!
 //! Thin repositories list only `DIST` and skip the check entirely, like
 //! directories outside any repository. `DIST` verification stays in the
@@ -26,6 +26,11 @@ pub(crate) enum TreeDigestError {
     Missing {
         file: PathBuf,
         manifest: PathBuf,
+    },
+    Unreadable {
+        file: PathBuf,
+        manifest: PathBuf,
+        error: String,
     },
     SizeMismatch {
         file: PathBuf,
@@ -61,6 +66,16 @@ impl std::fmt::Display for TreeDigestError {
             TreeDigestError::Missing { file, manifest } => write!(
                 f,
                 "!!! {}: listed in the Manifest but missing ({})",
+                file.display(),
+                manifest.display()
+            ),
+            TreeDigestError::Unreadable {
+                file,
+                manifest,
+                error,
+            } => write!(
+                f,
+                "!!! {}: cannot be read: {error} ({})",
                 file.display(),
                 manifest.display()
             ),
@@ -118,7 +133,8 @@ pub(crate) fn route_needs_tree_check(route: &Route) -> bool {
 
 /// GLEP 74 rules 1-3 for the package directory: every on-disk tree file
 /// must be listed with matching size and checksums, every listed tree
-/// entry must exist, `IGNORE` and dot names always succeed.
+/// entry must exist and be a readable regular file, `IGNORE` and dot
+/// names always succeed.
 pub(crate) fn check_tree_digests(
     pkg_dir: &Path,
     manifest: &Path,
@@ -168,10 +184,19 @@ pub(crate) fn check_tree_digests(
                 expected,
                 got: actual,
             }),
-            Err(_) => errors.push(TreeDigestError::Missing {
-                file: path,
-                manifest: manifest.to_path_buf(),
-            }),
+            Err(error) => {
+                // The `Io` message repeats the path; the file name is
+                // already in the display, so keep only the I/O text.
+                let error = match &error {
+                    portage_fetch::Error::Io { source, .. } => source.to_string(),
+                    other => other.to_string(),
+                };
+                errors.push(TreeDigestError::Unreadable {
+                    file: path,
+                    manifest: manifest.to_path_buf(),
+                    error,
+                });
+            }
         }
     }
     for (kind, name) in entries.map.keys() {
@@ -185,9 +210,25 @@ pub(crate) fn check_tree_digests(
         {
             continue;
         }
-        errors.push(TreeDigestError::Missing {
-            file: pkg_dir.join(&pkg_rel),
+        let file = pkg_dir.join(&pkg_rel);
+        let error = match std::fs::symlink_metadata(&file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                errors.push(TreeDigestError::Missing {
+                    file,
+                    manifest: manifest.to_path_buf(),
+                });
+                continue;
+            }
+            Err(e) => e.to_string(),
+            Ok(metadata) if !metadata.is_file() => "not a regular file".to_string(),
+            // `read_dir` swallowed an error on the directory: the entry
+            // exists but the scan never reached it.
+            Ok(_) => "not seen in the package directory listing".to_string(),
+        };
+        errors.push(TreeDigestError::Unreadable {
+            file,
             manifest: manifest.to_path_buf(),
+            error,
         });
     }
     if errors.is_empty() {
@@ -215,7 +256,9 @@ pub(crate) fn features_has_digest(features: &str) -> bool {
 /// stderr when the tree passes, never both. Thin repositories rewrite only
 /// `DIST`; binary merges never reach here (no repository package
 /// directory is used); `--buildpkgonly` source builds pass through this
-/// same helper, and the up-front `pkg_pretend` pass does not.
+/// same helper. The up-front `pkg_pretend` pass runs the same tree check
+/// directly, without the refresh, so it never rewrites the package
+/// directory.
 pub(crate) fn check_source_build(args: crate::ebuild_digest::DigestArgs<'_>) -> Result<(), String> {
     let refresh_warning = if features_has_digest(args.features) {
         match crate::ebuild_digest::digest_package(args, false) {
@@ -584,6 +627,26 @@ mod tests {
             }
             std::fs::write(self.manifest(), entries.render().to_string() + extra).unwrap();
         }
+
+        /// A Manifest listing the real ebuild plus names whose digests are
+        /// never consulted: the check fails on the file itself first.
+        fn write_manifest_listing(&self, extra: &[(EntryType, &str)]) {
+            let mut entries = ManifestEntries::default();
+            entries.map.insert(
+                (EntryType::Ebuild, "checkpkg-1.0.ebuild".to_string()),
+                self.hashes_of("checkpkg-1.0.ebuild"),
+            );
+            for (kind, name) in extra {
+                entries.map.insert(
+                    (*kind, (*name).to_string()),
+                    portage_fetch::DistfileDigests {
+                        size: 0,
+                        hashes: Default::default(),
+                    },
+                );
+            }
+            std::fs::write(self.manifest(), entries.render()).unwrap();
+        }
     }
 
     fn messages(errors: &[TreeDigestError]) -> Vec<String> {
@@ -636,6 +699,66 @@ mod tests {
         let errors = s.check().expect_err("listed-but-missing must fail");
         let text = messages(&errors).join("\n");
         assert!(text.contains("files/p.patch"), "{text}");
+        assert!(
+            text.contains("listed in the Manifest but missing"),
+            "{text}"
+        );
+    }
+
+    /// A listed tree file whose bytes cannot be read fails as an I/O error,
+    /// not as a missing file. `/proc/self/mem` is a regular file
+    /// (`is_file()` true) whose read fails with `EIO` for root and user
+    /// alike, so the case is not vacuous under either.
+    #[test]
+    fn an_unreadable_tree_file_is_not_reported_as_missing() {
+        let s = Scratch::thick();
+        std::os::unix::fs::symlink("/proc/self/mem", s.pkg().join("x.ebuild")).unwrap();
+        s.write_manifest_listing(&[(EntryType::Ebuild, "x.ebuild")]);
+        let errors = s.check().expect_err("an unreadable file must fail");
+        let text = messages(&errors).join("\n");
+        assert!(text.contains("x.ebuild"), "{text}");
+        assert!(text.contains("cannot be read"), "{text}");
+        assert!(text.contains("Input/output error"), "{text}");
+        assert!(
+            !text.contains("listed in the Manifest but missing"),
+            "{text}"
+        );
+    }
+
+    /// A listed name that exists but is not a regular file (a directory, a
+    /// symlink loop) fails as unreadable; `disk_files` drops both through
+    /// `is_file()`, so they surface from the listed-entry loop.
+    #[test]
+    fn a_listed_name_that_is_not_a_regular_file_is_not_reported_as_missing() {
+        let s = Scratch::thick();
+        std::fs::create_dir(s.pkg().join("dir.ebuild")).unwrap();
+        std::os::unix::fs::symlink("loop-b.ebuild", s.pkg().join("loop-a.ebuild")).unwrap();
+        std::os::unix::fs::symlink("loop-a.ebuild", s.pkg().join("loop-b.ebuild")).unwrap();
+        s.write_manifest_listing(&[
+            (EntryType::Ebuild, "dir.ebuild"),
+            (EntryType::Ebuild, "loop-a.ebuild"),
+            (EntryType::Ebuild, "loop-b.ebuild"),
+        ]);
+        let errors = s.check().expect_err("wrong-type names must fail");
+        let text = messages(&errors).join("\n");
+        assert!(text.contains("dir.ebuild"), "{text}");
+        assert!(text.contains("loop-a.ebuild"), "{text}");
+        assert!(text.contains("cannot be read"), "{text}");
+        assert!(
+            !text.contains("listed in the Manifest but missing"),
+            "{text}"
+        );
+    }
+
+    /// The guard for the split: a listed file that really is absent keeps
+    /// the "missing" wording.
+    #[test]
+    fn a_truly_absent_listed_file_is_still_reported_as_missing() {
+        let s = Scratch::thick();
+        s.write_manifest_listing(&[(EntryType::Ebuild, "absent.ebuild")]);
+        let errors = s.check().expect_err("an absent listed file must fail");
+        let text = messages(&errors).join("\n");
+        assert!(text.contains("absent.ebuild"), "{text}");
         assert!(
             text.contains("listed in the Manifest but missing"),
             "{text}"
