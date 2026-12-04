@@ -222,6 +222,9 @@ fn exit_quietly_on_broken_pipe() {
 
 /// Runs the multicall binary: dispatch on `argv[0]` or the first argument.
 pub fn run() -> ExitCode {
+    // First statement: take the progress descriptor before any thread exists,
+    // strip the variable from the environment and keep the sink for the run.
+    let _event_sink = portage_util::EventSink::from_env();
     exit_quietly_on_broken_pipe();
     // The helper entry runs first, from `args_os()` (raw filenames may not
     // be UTF-8), before anything else: no config, no extraction, no atexit.
