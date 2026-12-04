@@ -3,7 +3,7 @@
 use std::fmt;
 use std::io;
 
-use portuale_agent_proto::JobId;
+use portuale_agent_proto::{JobId, ViewId};
 
 /// A failure in the job runner or the job wrapper.
 #[derive(Debug)]
@@ -16,6 +16,8 @@ pub enum Error {
     EmptyArgv,
     /// The runner has no record of this job.
     UnknownJob(JobId),
+    /// No open view has this identifier, or it was already closed.
+    UnknownView(ViewId),
     /// The runner knows the job but it is not the one running now.
     JobNotRunning(JobId),
     /// The runner stopped before the job reached a terminal state.
@@ -31,6 +33,7 @@ impl fmt::Display for Error {
             Self::Json(error) => write!(formatter, "job file is not valid JSON: {error}"),
             Self::EmptyArgv => write!(formatter, "a run request must name a command"),
             Self::UnknownJob(job) => write!(formatter, "unknown job {job}"),
+            Self::UnknownView(view) => write!(formatter, "unknown view {view}"),
             Self::JobNotRunning(job) => write!(formatter, "job {job} is not running"),
             Self::RunnerStopped => write!(formatter, "the job runner stopped"),
             Self::NoSuchLine(index) => write!(formatter, "no frozen line {index}"),
@@ -45,6 +48,7 @@ impl std::error::Error for Error {
             Self::Json(error) => Some(error),
             Self::EmptyArgv
             | Self::UnknownJob(_)
+            | Self::UnknownView(_)
             | Self::JobNotRunning(_)
             | Self::RunnerStopped
             | Self::NoSuchLine(_) => None,

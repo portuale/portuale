@@ -94,13 +94,46 @@ impl Emulator {
     /// Frozen rows plus the non-empty rows still on screen: the job's line
     /// count as the protocol's `total_lines` reports it.
     pub fn total_lines(&self) -> u64 {
-        let visible = self
-            .parser
-            .screen()
-            .rows(0, self.cols)
-            .filter(|row| !row.is_empty())
-            .count();
-        self.frozen_lines() + visible as u64
+        self.frozen_lines() + self.screen_rows().len() as u64
+    }
+
+    /// The visible screen as encoded lines with the physical row each came
+    /// from, top to bottom.
+    ///
+    /// Blank rows are left out, so the rows are numbered the way
+    /// [`Self::total_lines`] and a view count them. A wrapped logical line is
+    /// still one entry per physical row, as the frozen store keeps it.
+    pub fn screen_rows(&self) -> Vec<(u16, Line)> {
+        let screen = self.parser.screen();
+        let plain: Vec<String> = screen.rows(0, self.cols).collect();
+        let mut style = Style::default();
+        let encoded: Vec<Line> =
+            vt100::capture::basic_formatted_rows(&screen.contents_formatted_basic(), self.cols)
+                .map(|row| parse_row_with(row, &mut style))
+                .collect();
+        encoded
+            .into_iter()
+            .zip(plain)
+            .enumerate()
+            .filter(|(_, (_, text))| !text.is_empty())
+            .map(|(row, (line, _))| (row as u16, line))
+            .collect()
+    }
+
+    /// The rows still on screen when a job ended, without their physical row.
+    pub fn screen_lines(&self) -> Vec<Line> {
+        self.screen_rows()
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect()
+    }
+
+    /// The cursor's physical screen row and column, and whether the terminal
+    /// shows it.
+    pub fn cursor(&self) -> (u16, u16, bool) {
+        let screen = self.parser.screen();
+        let (row, col) = screen.cursor_position();
+        (row, col, !screen.hide_cursor())
     }
 
     /// The visible screen as plain text, without styling.
@@ -163,8 +196,17 @@ impl Style {
 
 /// Turn one "basic formatted" row into a protocol line.
 fn parse_row(formatted: &str) -> Line {
+    parse_row_with(formatted, &mut Style::default())
+}
+
+/// Turn one "basic formatted" row into a protocol line, starting from the
+/// style the previous row left active.
+///
+/// A frozen row starts from the default style. A screen capture carries
+/// attributes from row to row, as the terminal does, so its rows share one
+/// carried [`Style`].
+fn parse_row_with(formatted: &str, style: &mut Style) -> Line {
     let mut line = Line::default();
-    let mut style = Style::default();
     let mut run: Option<(u32, Style)> = None;
     let mut chars = 0u32;
     let mut input = formatted.chars().peekable();
@@ -181,19 +223,19 @@ fn parse_row(formatted: &str) -> Line {
                     }
                 }
                 flush(&mut line.styles, &mut run, chars);
-                apply_sgr(&mut style, &params);
+                apply_sgr(style, &params);
                 if !style.is_plain() {
-                    run = Some((chars, style));
+                    run = Some((chars, *style));
                 }
             }
             continue;
         }
         match run {
-            Some((_, current)) if current == style => {}
+            Some((_, current)) if current == *style => {}
             Some(_) | None => {
                 flush(&mut line.styles, &mut run, chars);
                 if !style.is_plain() {
-                    run = Some((chars, style));
+                    run = Some((chars, *style));
                 }
             }
         }

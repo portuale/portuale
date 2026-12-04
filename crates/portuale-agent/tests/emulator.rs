@@ -253,3 +253,59 @@ fn total_lines_counts_frozen_rows_and_the_non_empty_screen() {
     assert_eq!(emulator.total_lines(), 25);
     assert_eq!(emulator.total_lines(), emulator.frozen_lines() + 2);
 }
+
+#[test]
+fn the_screen_is_encoded_as_physical_rows_with_styles() {
+    let dir = TestDir::new("screen");
+    let mut emulator = Emulator::create(dir.path(), 3, 5).unwrap();
+    // Ten red characters at five columns wrap onto two rows; the capture
+    // carries the colour across the row boundary, as the terminal does.
+    emulator.process(b"\x1b[31mabcdefghij\x1b[m\r\n\x1b[32mgreen\x1b[m");
+    let rows = emulator.screen_rows();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows[0].0, 0);
+    assert_eq!(rows[0].1.text, "abcde");
+    assert_eq!(rows[0].1.styles[0].fg, Some(Color::Indexed(1)));
+    assert_eq!(rows[1].0, 1);
+    assert_eq!(rows[1].1.text, "fghij");
+    assert_eq!(rows[1].1.styles[0].fg, Some(Color::Indexed(1)));
+    assert_eq!(rows[2].0, 2);
+    assert_eq!(rows[2].1.text, "green");
+    assert_eq!(rows[2].1.styles[0].fg, Some(Color::Indexed(2)));
+    assert_eq!(
+        emulator.screen_lines(),
+        rows.into_iter().map(|(_, line)| line).collect::<Vec<_>>()
+    );
+    assert_eq!(emulator.total_lines(), 3);
+}
+
+#[test]
+fn a_wide_character_screen_row_round_trips() {
+    let dir = TestDir::new("screen-wide");
+    let mut emulator = Emulator::create(dir.path(), 2, 5).unwrap();
+    emulator.process("漢漢漢".as_bytes());
+    let rows = emulator.screen_rows();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].1.text, "漢漢");
+    assert_eq!(rows[1].1.text, "漢");
+}
+
+#[test]
+fn a_blank_screen_row_is_left_out_of_the_document() {
+    let dir = TestDir::new("screen-blank");
+    let mut emulator = Emulator::create(dir.path(), 3, 20).unwrap();
+    emulator.process(b"one\r\n\r\nthree");
+    let rows = emulator.screen_rows();
+    assert_eq!(rows.iter().map(|(row, _)| *row).collect::<Vec<_>>(), [0, 2]);
+    assert_eq!(emulator.total_lines(), 2);
+}
+
+#[test]
+fn the_cursor_is_reported_where_the_screen_holds_it() {
+    let dir = TestDir::new("cursor");
+    let mut emulator = Emulator::create(dir.path(), 3, 20).unwrap();
+    emulator.process(b"one\r\ntwo");
+    assert_eq!(emulator.cursor(), (1, 3, true));
+    emulator.process(b"\x1b[?25l");
+    assert_eq!(emulator.cursor(), (1, 3, false));
+}
