@@ -40,6 +40,7 @@ Merging a binary package.
 
 ## fn merge_binpkg, fn merge_binpkg_finish (#459)
 - Both now return `MergeOutcome` (like `run_merge`/`run_qmerge`): a dying `pkg_postinst` surfaces as `postinst_failed` instead of a bare nonzero status. The non-postinst early exits (`pretend`/`setup`/`preinst`, `instprep`, line-endings refusal) carry `postinst_failed: false`.
+- World record inside the section (#980): `merge_binpkg_finish` calls `options.record_merged_world` after `publish_merged_entry`, before the section drops; the tail maps the added atoms to `world_lines` on success and drops them from the world file again on a `pkg_postinst` failure (the pinned endgame records nothing).
 - The postinst-failure endgame mirrors `merge_after_install_finish`: `listing.merged` stays silent, the shared `record_postinst_failure` stages `ERROR FAILED postinst:` at the head of `${T}/logging/postinst` and appends it to the build log, the mid-merge `process_batch` elog flush is skipped (the end-of-run `Messages` flush prints it once, after the `Failed to install` block), and the builddir is kept (bug #704866). Ground truth: `LLM/evidence/2026-10-21-f459/` (host `emerge` 3.0.82.2 `--usepkgonly`).
 - The record call passes `options.log_file` when the merge captures, else the build log Portage's `Binpkg` always writes (`build_log_path` under the run tmpdir): a foreground run's hooks inherit the terminal, so nothing has created it yet. Portage: vartree.py, `dblink.treewalk` (`_postinst_failure`); `_emerge/Binpkg` (`PORTAGE_LOG_FILE`).
 

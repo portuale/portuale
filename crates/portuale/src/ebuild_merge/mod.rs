@@ -150,11 +150,17 @@ pub struct RunMergeWithHookArgs<'a> {
 /// postinst failure still merges (files and vdb entry land, like Portage's
 /// `_postinst_failure`), so the caller prints `>>> Completed` anyway and
 /// reports the `Failed to install` endgame instead of `Failed to emerge`.
+/// `world_lines` carries the `>>> Recording ...` status lines for the
+/// world atoms this merge added inside its critical section (empty when
+/// the run records nothing, or when `pkg_postinst` failed and the added
+/// atoms were dropped again); the caller prints them between `Installing`
+/// and `Completed`.
 // Portage: vartree.py, dblink.merge (`RETURNCODE_POSTINST_FAILURE`)
 #[derive(Debug)]
 pub struct MergeOutcome {
     pub status: i32,
     pub postinst_failed: bool,
+    pub world_lines: Vec<String>,
 }
 
 /// [`run_merge`], with a hook fired between the two halves: after the
@@ -204,6 +210,7 @@ pub fn run_merge_with_hook(args: RunMergeWithHookArgs<'_>) -> Result<MergeOutcom
         return Ok(MergeOutcome {
             status,
             postinst_failed: false,
+            world_lines: Vec::new(),
         });
     }
     if let Some(package_options) = buildpkg {
@@ -240,6 +247,7 @@ pub fn run_merge_with_hook(args: RunMergeWithHookArgs<'_>) -> Result<MergeOutcom
             return Ok(MergeOutcome {
                 status,
                 postinst_failed: false,
+                world_lines: Vec::new(),
             });
         }
     }

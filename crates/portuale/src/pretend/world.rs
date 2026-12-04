@@ -58,6 +58,15 @@ pub(crate) fn installed_set_atoms(root: &Path) -> Vec<String> {
     atoms
 }
 
+/// One merged package's identity for the world record: the fields
+/// `world_file_additions` reads from a `GraphEntry`.
+pub(crate) struct MergedPackage<'a> {
+    pub(crate) category: &'a str,
+    pub(crate) package: &'a str,
+    /// The entry's own main slot (`"0"` for `"0/6"`).
+    pub(crate) slot: Option<&'a str>,
+}
+
 /// The new world atoms in argument order, for the pre-record `--ask` prompt.
 /// `@set` targets belong in `world_sets`, not here.
 /// Portage: depgraph.py, saveNomergeFavorites.
@@ -68,8 +77,26 @@ pub(crate) fn world_file_additions(
     system_atoms: &[String],
     repos: &[portage_repo::RepoConfig],
 ) -> Vec<String> {
+    let triples: Vec<MergedPackage<'_>> = entries
+        .iter()
+        .map(|e| MergedPackage {
+            category: &e.category,
+            package: &e.package,
+            slot: e.slot.as_deref(),
+        })
+        .collect();
+    world_file_additions_for_merged(current, target_atoms, &triples, system_atoms, repos)
+}
+
+fn world_file_additions_for_merged(
+    current: &[String],
+    target_atoms: &[&str],
+    merged: &[MergedPackage<'_>],
+    system_atoms: &[String],
+    repos: &[portage_repo::RepoConfig],
+) -> Vec<String> {
     let before: std::collections::HashSet<String> = current.iter().cloned().collect();
-    let entry_cps: Vec<String> = entries
+    let entry_cps: Vec<String> = merged
         .iter()
         .map(|e| format!("{}/{}", e.category, e.package))
         .collect();
@@ -86,9 +113,9 @@ pub(crate) fn world_file_additions(
         }) else {
             continue;
         };
-        let Some(entry) = entries
+        let Some(entry) = merged
             .iter()
-            .find(|e| e.category == atom.category && e.package == atom.package)
+            .find(|e| e.category == atom.category.as_str() && e.package == atom.package.as_str())
         else {
             continue;
         };
@@ -97,7 +124,7 @@ pub(crate) fn world_file_additions(
         let in_system = system_atoms
             .iter()
             .any(|a| match_from_list(a, &[cpv_any.as_str()]).is_some_and(|m| !m.is_empty()));
-        let unslotted = entry.slot.as_deref().unwrap_or("0") == "0";
+        let unslotted = entry.slot.unwrap_or("0") == "0";
         if in_system && unslotted && atom.repo.is_none() {
             continue;
         }
@@ -105,7 +132,7 @@ pub(crate) fn world_file_additions(
         // The arg's `:slot` is kept only when it matches the resolved slot and the
         // cp is slotted (several SLOTs, or one non-`"0"` SLOT).
         let slot_suffix = atom.slot.as_deref().filter(|s| {
-            entry.slot.as_deref() == Some(s)
+            entry.slot == Some(*s)
                 && portage_repo::list_candidates(repos, &atom.category, &atom.package)
                     .map(|cands| {
                         let slots: std::collections::HashSet<&str> =
@@ -132,10 +159,11 @@ pub(crate) fn world_file_additions(
     added
 }
 
-/// Records one merged entry in `world` right after its install and returns the
-/// `>>> Recording ...` status lines, which the scheduler prints between
-/// `Installing` and `Completed` like any other status message.
-pub type WorldRecorder = std::sync::Arc<dyn Fn(&GraphEntry) -> Vec<String> + Send + Sync>;
+/// Records one merged package's world atoms right after its install. The
+/// caller prints the `>>> Recording ...` status lines between `Installing`
+/// and `Completed` like any other status message.
+pub type WorldRecorder =
+    std::sync::Arc<dyn for<'a> Fn(&MergedPackage<'a>) -> Vec<String> + Send + Sync>;
 
 /// Builds the per-entry recorder for an `emerge` run; `None` when the run
 /// records nothing (`--oneshot`, `--onlydeps`, `--buildpkgonly`).
@@ -153,18 +181,20 @@ pub(crate) fn world_recorder(
     let target_atoms: Vec<String> = opts.atom_args.iter().map(|a| a.to_string()).collect();
     let system_atoms = system_atoms.to_vec();
     let repos = repos.to_vec();
-    Some(std::sync::Arc::new(move |entry: &GraphEntry| {
+    Some(std::sync::Arc::new(move |merged: &MergedPackage| {
         let targets: Vec<&str> = target_atoms.iter().map(String::as_str).collect();
-        match record_world_atoms(UpdateWorldFileArgs {
+        match record_world_for_merged(RecordWorldForMergedArgs {
             root: &root,
             target_atoms: &targets,
-            entries: std::slice::from_ref(entry),
             system_atoms: &system_atoms,
             repos: &repos,
             oneshot: false,
             onlydeps: false,
+            category: merged.category,
+            package: merged.package,
+            slot: merged.slot,
         }) {
-            Ok(added) => added.iter().map(|a| recording_line(a)).collect(),
+            Ok(added) => added,
             Err(e) => {
                 eprintln!("emerge: {e}");
                 Vec::new()
@@ -213,10 +243,21 @@ pub(crate) fn record_world_atoms(args: UpdateWorldFileArgs<'_>) -> Result<Vec<St
     if oneshot || onlydeps {
         return Ok(Vec::new());
     }
-    let mut current = read_world_atoms(root)?;
-    let mut added = world_file_additions(&current, target_atoms, entries, system_atoms, repos);
+    let current = read_world_atoms(root)?;
+    let added = world_file_additions(&current, target_atoms, entries, system_atoms, repos);
+    commit_world_atoms(root, current, added)
+}
+
+/// Writes `added` (computed against `current`) into the world file and
+/// returns the atoms, sorted; prints nothing.
+fn commit_world_atoms(
+    root: &Path,
+    current: Vec<String>,
+    mut added: Vec<String>,
+) -> Result<Vec<String>, String> {
     // Sorted before printing, like Portage.
     added.sort();
+    let mut current = current;
     current.extend(added.iter().cloned());
 
     if !added.is_empty() {
@@ -229,6 +270,77 @@ pub(crate) fn record_world_atoms(args: UpdateWorldFileArgs<'_>) -> Result<Vec<St
         txn.commit().map_err(|e| e.to_string())?;
     }
     Ok(added)
+}
+
+/// Arguments of [`record_world_for_merged`].
+pub(crate) struct RecordWorldForMergedArgs<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) target_atoms: &'a [&'a str],
+    pub(crate) system_atoms: &'a [String],
+    pub(crate) repos: &'a [portage_repo::RepoConfig],
+    pub(crate) oneshot: bool,
+    pub(crate) onlydeps: bool,
+    pub(crate) category: &'a str,
+    pub(crate) package: &'a str,
+    /// The merged entry's own main slot (`"0"` for `"0/6"`).
+    pub(crate) slot: Option<&'a str>,
+}
+
+/// Record one just-merged package in the world file, inside the merge's
+/// critical section, and return the added atoms. Same rules as
+/// [`update_world_file`]; the caller prints the status lines.
+/// Portage: Scheduler.py, _world_atom
+pub(crate) fn record_world_for_merged(
+    args: RecordWorldForMergedArgs<'_>,
+) -> Result<Vec<String>, String> {
+    let RecordWorldForMergedArgs {
+        root,
+        target_atoms,
+        system_atoms,
+        repos,
+        oneshot,
+        onlydeps,
+        category,
+        package,
+        slot,
+    } = args;
+    if oneshot || onlydeps {
+        return Ok(Vec::new());
+    }
+    let current = read_world_atoms(root)?;
+    let merged = [MergedPackage {
+        category,
+        package,
+        slot,
+    }];
+    let added =
+        world_file_additions_for_merged(&current, target_atoms, &merged, system_atoms, repos);
+    commit_world_atoms(root, current, added)
+}
+
+/// Drop atoms a merge just added when its `pkg_postinst` fails, so the
+/// world file reads as if the record never happened. Only atoms this
+/// merge added are removed; pre-existing ones stay.
+/// Portage: Scheduler.py, _world_atom
+pub(crate) fn remove_world_atoms(root: &Path, atoms: &[String]) -> Result<(), String> {
+    if atoms.is_empty() {
+        return Ok(());
+    }
+    let current = read_world_atoms(root)?;
+    let doomed: HashSet<&str> = atoms.iter().map(String::as_str).collect();
+    if !current.iter().any(|a| doomed.contains(a.as_str())) {
+        return Ok(());
+    }
+    let kept: Vec<String> = current
+        .into_iter()
+        .filter(|a| !doomed.contains(a.as_str()))
+        .collect();
+    let db = portage_vdb::for_root(root);
+    let mut txn = db.begin_write().map_err(|e| e.to_string())?;
+    txn.set_world(&portage_vdb::World { atoms: kept })
+        .map_err(|e| e.to_string())?;
+    txn.commit().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// The new `@set` lines in argument order, for the same pre-record `--ask`

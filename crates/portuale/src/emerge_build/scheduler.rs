@@ -288,10 +288,8 @@ pub(crate) fn merge_one_built_entry(args: MergeOneBuiltEntryArgs<'_>) -> Result<
         })?;
     }
     // The `Completed (N of M) cpv::repo` line.
-    if let Some(record) = &per_entry.world_recorder {
-        for line in record(entry) {
-            display.status(&line);
-        }
+    for line in &outcome.world_lines {
+        display.status(line);
     }
     display.status(&completed_line(entry, &version, progress, root, &color));
     Ok(())

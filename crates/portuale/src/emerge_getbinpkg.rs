@@ -1747,10 +1747,8 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
             outcome.status
         ));
     }
-    if let Some(record) = &merge_options.world_recorder {
-        for line in record(entry) {
-            display.status(&line);
-        }
+    for line in &outcome.world_lines {
+        display.status(line);
     }
     // The per-package `Completed (N of M) cpv::repo` line.
     display.status(&crate::emerge_build::completed_line(

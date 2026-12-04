@@ -76,8 +76,9 @@ pub struct MergeOptions {
     /// Portage: vartree.py, `dblink._display_merge` (foreground
     /// scheduler vs background task).
     pub direct: bool,
-    /// Records one just-merged package in `world` (prints `>>> Recording ...`
-    /// between `Installing` and `Completed`); `None` outside `emerge` runs.
+    /// Records one just-merged package's world atoms (the caller prints
+    /// `>>> Recording ...` between `Installing` and `Completed`); `None`
+    /// outside `emerge` runs.
     /// Portage: Scheduler.py, `_world_atom` (via `PackageMerge._install_exit`)
     pub world_recorder: Option<crate::pretend::WorldRecorder>,
     /// `--quiet`: the resume re-plan prints no `Calculating dependencies` notice.
@@ -210,6 +211,25 @@ impl MergeOptions {
 }
 
 impl MergeOptions {
+    /// The added world atoms for one just-merged package, through the
+    /// run's per-entry recorder; empty outside `emerge` runs.
+    pub(crate) fn record_merged_world(
+        &self,
+        category: &str,
+        package: &str,
+        slot: Option<&str>,
+    ) -> Vec<String> {
+        self.world_recorder
+            .as_ref()
+            .map_or_else(Vec::new, |record| {
+                record(&crate::pretend::MergedPackage {
+                    category,
+                    package,
+                    slot,
+                })
+            })
+    }
+
     /// Re-derive every `FEATURES`-following token from the resolved list.
     /// The `emerge` paths call this right after `from_env`.
     pub fn set_resolved_features(&mut self, features: &str) {
