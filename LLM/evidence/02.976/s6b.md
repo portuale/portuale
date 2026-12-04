@@ -93,9 +93,10 @@ for at most 500 ms, and the record is closed with the wrapper's exit.
 
 ## Unit tests (host, crate only)
 
-`cargo test --release -p portuale-agent`: 79 tests pass (21 unit incl. 5
-notify, 13 emulator, 2 notify, 6 recovery, 17 runner, 6 socket, 4 units,
-10 views), 0 failed.
+`cargo test --release -p portuale-agent`: 83 tests pass (24 unit incl. the
+peer policy, 13 emulator, 2 notify, 7 recovery, 17 runner, 6 socket, 4 units,
+10 views), 0 failed; one ignored helper (`root_peer_connect_helper`) is run
+by the socket probe under `sudo -n`.
 
 The replay invariant is pinned twice: synthetic bytes in
 `tests/emulator.rs::replaying_the_raw_stream_adds_no_line_and_ends_on_the_same_screen`
@@ -315,7 +316,7 @@ Long commands ran through `LLM/tools/scope/scoperun.sh`; logs are under
 | `cargo fmt --all --check` | exit 0, no diff |
 | `cargo build --release` (default members, agent not among them yet) | `Finished … in 0.09s`, exit 0 |
 | `cargo clippy --release --all-targets -p portuale-agent -- -D warnings` | `Finished … in 0.54s`, zero warnings |
-| `cargo test --release -p portuale-agent` | 79 pass, 0 failed, exit 0 |
+| `cargo test --release -p portuale-agent` | 83 pass, 0 failed, exit 0 (one ignored helper run by the root probe) |
 | Alpine musl `cargo build --release --target x86_64-alpine-linux-musl -p portuale-agent` (alpine:3.24.1, rustc 1.96.1) | `Finished … in 6.18s`, static, no dynamic section |
 | `systemd-analyze verify --man=no` on the units (in `tests/units.rs`, host 262, sanitised group/binary) | exit 0 |
 | units loaded by the systemd 257 container | active, `FD Store: 0 (limit: 64)` |
@@ -342,6 +343,77 @@ suite was not touched.
    `FORMAT_VERSION` stays 1.
 5. **While down**: output blocks on a full buffer and is drained on start;
    recorded in the probe above; no timeout added.
+
+## Review fixes
+
+Two Important findings from the coordinator's review of the first S6b pass
+(committed as `0b225062`; these fixes are uncommitted on top).
+
+### Finding 1 — an adopted job could not be cancelled
+
+`run_adopted` cleared `state.master` immediately after spawning the pump
+thread, before `reader.join()`. `Runner::cancel` needs `state.master`, so for
+the rest of an adopted job's life `cancel` returned `JobNotRunning` while `get`
+said `running`: after any restart the job was unstoppable (and `^C` is the only
+stop in v0).
+
+**Fix:** join the pump first (it ends when `status.json` appears or the slave
+closes), then clear `state.master` and take `cancel_requested`, exactly as
+`attempt` does for a fresh job. The master stays reachable for the job's whole
+life.
+
+**Test:** `tests/recovery.rs::an_adopted_job_can_be_cancelled_and_records_the_trap`.
+A stored-master job whose command installs a `SIGINT` trap (`touch ready;
+trap 'echo fired >> log; exit 130' INT; …`) is adopted; the test retries
+`cancel` until the reattach has registered the master, then asserts the job
+ends `Cancelled`, exit 130, and the trap log has exactly one line.
+
+### Finding 2 — a root ponte was refused by the peer check
+
+`auth.rs::authorize` compared only `SO_PEERCRED`'s single effective gid with
+the `ponte` gid. Root (today's unit's uid) was refused, and so was a user with
+`ponte` only as a supplementary group, although the 0660 `root:ponte` socket
+admits both.
+
+**Fix:** `admitted(uid, gid, group)` admits a peer when its **uid is 0** or its
+**effective gid is the ponte gid**. The module says `SO_PEERCRED` exposes no
+supplementary groups, so a non-root client must have `ponte` as its effective
+gid (the ponte service's `User=`/`Group=`, or `sg ponte`); when the group cannot
+be resolved only root is admitted. The refusal message now names the uid, gid
+and expected group.
+
+**Tests:**
+`auth.rs::root_is_admitted_whatever_its_effective_group`,
+`auth.rs::a_non_root_peer_with_the_ponte_gid_is_admitted`,
+`auth.rs::a_non_root_peer_with_another_gid_is_refused` cover the policy
+deterministically.
+`tests/socket.rs::the_unix_authoriser_admits_root_and_the_ponte_gid` keeps the
+non-root wrong-gid and missing-group refusals, and probes a **real** root peer:
+the test binds a socket, starts the ignored `root_peer_connect_helper` in the
+same test binary with `sudo -n`, accepts the connection, and asserts the
+authorizer admits the kernel's `SO_PEERCRED` uid 0 whatever the configured
+group. If `sudo -n` is unavailable the probe prints that it was skipped; the
+policy unit tests above still run.
+
+**Container:** the systemd 257 container probe was re-built and re-run for the
+adopted-cancel path with the fixed binary:
+
+```
+run 'trap "echo fired >> /tmp/trap.log; exit 130" INT; echo ready;
+     while :; do sleep 0.05; done'          # job 1796361776516-0000369-000000
+before restart:  state running, total_lines 1, NFileDescriptorStore=1
+systemctl restart portuale-agent
+after restart:   state running, last_event "reattached after an agent restart"
+cancel:          {"result":"cancel", …, "state":"running"}
+final:           state cancelled, exit 130, ended_at_ms 1796361781267
+trap log:        "fired" (one line)
+store:           0
+```
+
+The restart/`kill -9` probes from the first pass were not re-run a second time;
+the only code that changed since them is the master lifetime in `run_adopted`
+and the peer policy, and the adopted-cancel probe exercises the former in the
+same systemd environment.
 
 ## Concerns / notes for the coordinator
 
@@ -371,5 +443,12 @@ suite was not touched.
   `Runner::adopt` tests, not by a host binary test with two inherited fds; the
   existing `the_binary_takes_an_inherited_listening_socket` still covers
   `LISTEN_FDS=1` without `LISTEN_FDNAMES`.
+- **The peer check is root or the effective `ponte` gid.** `SO_PEERCRED` does
+  not expose supplementary groups, so a non-root client must run with `ponte`
+  as its effective gid (the ponte unit's `User=`/`Group=`, or `sg ponte`);
+  membership only in a supplementary group is not visible and is refused. Root
+  is admitted even when the `ponte` group cannot be resolved. The real root
+  probe needs passwordless `sudo -n`; when it is unavailable the probe prints a
+  skip, while the policy unit tests always run.
 
 **Status: DONE_WITH_CONCERNS**

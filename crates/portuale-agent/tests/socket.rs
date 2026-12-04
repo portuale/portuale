@@ -134,6 +134,12 @@ fn own_gid() -> u32 {
     unsafe { libc::getgid() }
 }
 
+/// This test process's user id, so a root-run test knows it is root.
+fn own_uid() -> u32 {
+    // SAFETY: `getuid` only reads this process's credentials.
+    unsafe { libc::getuid() }
+}
+
 async fn connect(path: &Path) -> UnixStream {
     UnixStream::connect(path)
         .await
@@ -472,21 +478,100 @@ fn the_rows_rate_and_view_caps_are_enforced() {
 }
 
 #[test]
-fn the_unix_authoriser_checks_the_peer_gid() {
+fn the_unix_authoriser_admits_root_and_the_ponte_gid() {
     runtime().block_on(async {
         let (peer, _other) = UnixStream::pair().unwrap();
         let gid = own_gid();
         assert!(
             UnixPeerAuthorizer::new(&gid.to_string())
                 .authorize(&peer)
-                .is_ok()
+                .is_ok(),
+            "the peer's own effective gid must be admitted"
         );
-        assert!(
-            UnixPeerAuthorizer::new(&gid.wrapping_add(1).to_string())
-                .authorize(&peer)
-                .is_err()
-        );
-        let missing = UnixPeerAuthorizer::new("portuale-agent-no-such-group");
-        assert!(missing.authorize(&peer).is_err());
+        if own_uid() != 0 {
+            // A non-root peer with another effective gid is still refused.
+            assert!(
+                UnixPeerAuthorizer::new(&gid.wrapping_add(1).to_string())
+                    .authorize(&peer)
+                    .is_err()
+            );
+            let missing = UnixPeerAuthorizer::new("portuale-agent-no-such-group");
+            assert!(
+                missing.authorize(&peer).is_err(),
+                "without a ponte group only root may connect"
+            );
+        }
     });
+
+    // A real root peer over a socket, when `sudo -n` is available: SO_PEERCRED
+    // must report uid 0, which the authorizer has to admit whatever its group.
+    let dir = TestDir::new("root-peer");
+    let path = dir.path().join("root.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let executable = std::env::current_exe().unwrap();
+    let mut child = match Command::new("sudo")
+        .arg("-n")
+        .arg("env")
+        .arg(format!("PORTUALE_AGENT_ROOT_PEER={}", path.display()))
+        .arg(&executable)
+        .arg("--exact")
+        .arg("root_peer_connect_helper")
+        .arg("--ignored")
+        .arg("--nocapture")
+        .stdin(Stdio::null())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            eprintln!("cannot start sudo ({error}); the root-peer probe was skipped");
+            return;
+        }
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => panic!("accept failed: {error}"),
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            eprintln!("the root probe helper exited with {status}; probe skipped");
+            return;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            eprintln!("the root probe timed out; probe skipped");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    stream.set_nonblocking(true).unwrap();
+    // `from_std` registers the stream with a reactor, so it needs a runtime.
+    let peer = runtime()
+        .block_on(async { UnixStream::from_std(stream) })
+        .unwrap();
+    let authorizer = UnixPeerAuthorizer::new(&own_gid().wrapping_add(1).to_string());
+    assert!(
+        authorizer.authorize(&peer).is_ok(),
+        "root must be admitted whatever its effective gid"
+    );
+    drop(peer);
+    let _ = child.wait();
+}
+
+/// The root side of [`the_unix_authoriser_admits_root_and_the_ponte_gid`],
+/// started with `sudo -n`; outside that probe it does nothing.
+#[test]
+#[ignore = "helper for the root-peer probe"]
+fn root_peer_connect_helper() {
+    let Some(path) = std::env::var_os("PORTUALE_AGENT_ROOT_PEER") else {
+        eprintln!("no PORTUALE_AGENT_ROOT_PEER; the helper was not run by the probe");
+        return;
+    };
+    let stream = std::os::unix::net::UnixStream::connect(path).expect("connect to the probe");
+    std::thread::sleep(Duration::from_millis(300));
+    drop(stream);
 }

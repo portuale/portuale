@@ -8,7 +8,8 @@
 //! status, so the agent never depends on being the command's parent.
 //!
 //! [`server`] takes the listening socket from systemd (`LISTEN_FDS`/fd 3) or
-//! binds one with `--socket`, admits a Unix peer by its group, and answers
+//! binds one with `--socket`, admits a Unix peer by its uid or group, and
+//! answers
 //! `run`/`list`/`get`/`cancel`/`view`/`view_move`/`view_rate`/`view_close`/
 //! `log`. A job's PTY master is kept in the service manager's descriptor store,
 //! so a restart or a crash hands it back and the new agent resumes the job

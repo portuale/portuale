@@ -867,14 +867,16 @@ fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
             );
         }
     };
-    let cancelled = {
-        let mut state = lock(&shared.state);
-        state.master = None;
-        state.cancel_requested.take().as_ref() == Some(&job)
-    };
     let note = reader
         .join()
         .unwrap_or_else(|_| Some("the output thread panicked".to_owned()));
+    let cancelled = {
+        let mut state = lock(&shared.state);
+        // The master stays reachable until the pump has ended, so `cancel` can
+        // type the interrupt for the whole life of an adopted job.
+        state.master = None;
+        state.cancel_requested.take().as_ref() == Some(&job)
+    };
     let status = wait_for_status(&dir).unwrap_or_else(|| JobStatus {
         error: Some(
             "the job ended without recording its status after the agent restarted".to_owned(),

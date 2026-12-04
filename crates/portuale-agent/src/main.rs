@@ -31,8 +31,9 @@ the listening socket from socket activation (`LISTEN_FDS`, fd 3); with
 --job-scope   where a job runs: directly under the agent (`none`, the default)
               or in a transient systemd scope (`systemd`)
 --socket      bind this path instead of taking a socket from systemd
---peer-group  the group a Unix peer must have (default ponte); a numeric value
-              is used as a gid, which the tests do
+--peer-group  the effective group a non-root Unix peer must have (default
+              ponte); root is admitted too, and a numeric value is used as a
+              gid, which the tests do
 --rows        the job terminal's height (default 48)
 --cols        the job terminal's width (default 160)
 
