@@ -677,3 +677,58 @@ fn does_not_recognize_a_bundled_short_flag() {
 fn does_not_recognize_a_fake_option() {
     assert!(lookup_reported("--this-is-not-a-real-emerge-option").is_none());
 }
+
+/// Portage: lib/_emerge/main.py:325 (the `argument_options` dict); the agent
+/// validates against the real `emerge`, so it must see the rows this tree does
+/// not implement yet.
+#[test]
+fn recognized_but_unimplemented_options_parse_when_asked() {
+    let args = argv(&["--root", "/tmp/root", "sys-apps/portage"]);
+    assert!(parse(&args).is_err());
+    assert_eq!(
+        parse_recognized(&args).unwrap(),
+        vec![
+            opt(spec("--root"), Some("/tmp/root"), 0, Some(1)),
+            Token::Positional {
+                text: "sys-apps/portage",
+                index: 2,
+            },
+        ]
+    );
+    assert_eq!(
+        parse_recognized(&argv(&["-w", "y", "cat/pkg"])).unwrap(),
+        vec![
+            opt(spec("--select"), Some("y"), 0, Some(1)),
+            Token::Positional {
+                text: "cat/pkg",
+                index: 2,
+            },
+        ]
+    );
+}
+
+/// Portage: lib/_emerge/main.py:295 (`insert_optional_args` gives `--select`
+/// its `y`/`n` value or a default `True`, leaving the next atom positional).
+#[test]
+fn select_optional_value_leaves_an_atom_positional() {
+    assert_eq!(
+        parse_recognized(&argv(&["--select", "cat/pkg"])).unwrap(),
+        vec![
+            opt(spec("--select"), None, 0, None),
+            Token::Positional {
+                text: "cat/pkg",
+                index: 1,
+            },
+        ]
+    );
+    assert_eq!(
+        parse_recognized(&argv(&["--select", "y", "cat/pkg"])).unwrap(),
+        vec![
+            opt(spec("--select"), Some("y"), 0, Some(1)),
+            Token::Positional {
+                text: "cat/pkg",
+                index: 2,
+            },
+        ]
+    );
+}

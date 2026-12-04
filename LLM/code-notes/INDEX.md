@@ -594,6 +594,13 @@
 - [crates/portuale/src/vdb_rw/ops.rs](portuale/vdb_rw/ops.md) — Test harness for `vdb_rw`: replay operation scripts through an `RwView` and a `files` directory.
 - [crates/portuale/src/vdb_view.rs](portuale/vdb_view.md) — The read-only filesystem view of an installed-package database for `vdb mount`.
 
+## portuale-agent
+- [crates/portuale-agent/src/auth.rs](portuale-agent/auth.md) — The peer authorizer and the argv validator.
+
+## portuale-agent-proto
+- [crates/portuale-agent-proto/src/split.rs](portuale-agent-proto/split.md) — The word splitter for the client's free-text field.
+- [crates/portuale-agent-proto/src/validate.rs](portuale-agent-proto/validate.md) — The closed allowlist applied to an agent job's `emerge` argv.
+
 ## required-use-harness
 - [crates/required-use-harness/src/main.rs](required-use-harness/main.md) — Neutral CLI test-harness binary for REQUIRED_USE checking.
 

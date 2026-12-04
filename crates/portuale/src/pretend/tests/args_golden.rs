@@ -719,3 +719,24 @@ fn report_option_spellings_keep_their_messages() {
         assert_eq!(diagnostics, expected, "{token}");
     }
 }
+
+/// Every form the agent allows parses the same way in portuale.
+///
+/// ponte `docs/architecture.md` §2.1: the preview and the agent share one
+/// parser; the accepted set is the owner's 2026-12-04 decision.
+#[test]
+fn allowlisted_forms_parse_alike_in_portuale() {
+    for &(applet, words) in portuale_agent_proto::ALLOWLIST_EXAMPLES {
+        if applet != "emerge" {
+            continue;
+        }
+        let argv: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+        let validated = portuale_agent_proto::validate_argv(applet, &argv, &[])
+            .unwrap_or_else(|error| panic!("{words:?}: {error:?}"));
+        let opts =
+            parse_emerge_args(&argv).unwrap_or_else(|_| panic!("portuale refuses {words:?}"));
+        let atoms: Vec<&str> = opts.atom_args;
+        let positionals: Vec<&str> = validated.positionals.iter().map(String::as_str).collect();
+        assert_eq!(atoms, positionals, "{words:?}");
+    }
+}

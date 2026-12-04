@@ -2051,6 +2051,7 @@ dependencies = [
  "portage-vdb",
  "portage-versions",
  "portage-world",
+ "portuale-agent-proto",
  "regex",
  "sha1",
  "sha2",
@@ -2076,6 +2077,8 @@ dependencies = [
 name = "portuale-agent-proto"
 version = "300.83.0"
 dependencies = [
+ "portage-dep",
+ "portage-emerge-args",
  "serde",
  "serde_json",
  "tokio",

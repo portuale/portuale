@@ -11,15 +11,15 @@
 //! `Group=`, or `sg ponte`). When the group cannot be resolved only root is
 //! admitted.
 //!
-//! [`Validator`] is the argv check for `run`. This slice ships only
-//! [`PermissiveValidator`]: the shared parser and the allowlist are #981's
-//! (slice S2), so the socket must not ship before S2 lands. With the permissive
-//! validator any admitted peer can ask for any argv, `--root` and `--config`
-//! included.
+//! [`Validator`] is the argv check for `run`. [`AllowlistValidator`] parses
+//! the request with the shared `emerge` parser and applies a closed allowlist
+//! per applet and job class, so an admitted peer can only ask for the command
+//! the agent was built to run.
 
 use std::ffi::CString;
+use std::path::PathBuf;
 
-use portuale_agent_proto::{InvalidArg, RunRequest};
+use portuale_agent_proto::{InvalidArg, RunRequest, validate_argv};
 use tokio::net::UnixStream;
 
 /// Decides whether a newly accepted peer may send requests.
@@ -36,19 +36,148 @@ pub trait Authorizer: Send + Sync + 'static {
 }
 
 /// Checks a `run` request's argument vector before anything is executed.
-///
-/// #981 (S2) supplies the real implementation: the shared `emerge` parser and
-/// the per-applet allowlist. [`PermissiveValidator`] exists so S3-S6b can run
-/// and be reviewed without it.
 pub trait Validator: Send + Sync + 'static {
     /// Accept the request, or name the token the allowlist refuses.
     fn validate(&self, request: &RunRequest) -> Result<(), InvalidArg>;
 }
 
-/// Accepts every argument vector. **Test-only until S2 lands.**
+/// Checks a request with the shared parser and the closed allowlist.
+///
+/// The program words at the front of the request's `argv` are split off first;
+/// [`InvalidArg::index`] comes back relative to the request's `argv`. A
+/// program is accepted only from the agent's own bin directory, so a peer
+/// cannot point a job at a script it owns.
+#[derive(Clone, Debug)]
+pub struct AllowlistValidator {
+    /// The lexically normalised trusted bin directory, or `""` if it cannot
+    /// be one.
+    bin_dir: String,
+}
+
+impl Default for AllowlistValidator {
+    fn default() -> Self {
+        Self::with_bin_dir(default_bin_dir())
+    }
+}
+
+impl AllowlistValidator {
+    /// Build a validator whose trusted programs live in `bin_dir`.
+    ///
+    /// Tests use this to model an `EPREFIX` tree; the default reads the
+    /// agent's own environment.
+    pub fn with_bin_dir(bin_dir: impl Into<PathBuf>) -> Self {
+        let text = bin_dir.into().to_string_lossy().into_owned();
+        Self {
+            bin_dir: lexical_normalize(&text).unwrap_or_default(),
+        }
+    }
+}
+
+/// The agent's trusted bin directory: `$EPREFIX/usr/bin` or `/usr/bin`.
+fn default_bin_dir() -> PathBuf {
+    match std::env::var_os("EPREFIX") {
+        Some(prefix) if !prefix.is_empty() => PathBuf::from(prefix).join("usr/bin"),
+        _ => PathBuf::from("/usr/bin"),
+    }
+}
+
+impl Validator for AllowlistValidator {
+    fn validate(&self, request: &RunRequest) -> Result<(), InvalidArg> {
+        let (applet, program_words) = split_program(&request.argv, &self.bin_dir)?;
+        let args = &request.argv[program_words..];
+        let user_extra: Vec<usize> = request
+            .user_extra
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|index| index.checked_sub(program_words))
+            .filter(|index| *index < args.len())
+            .collect();
+        validate_argv(applet, args, &user_extra).map_err(|mut refused| {
+            let last = request.argv.len().saturating_sub(1);
+            refused.index = (refused.index + program_words).min(last);
+            refused
+        })?;
+        Ok(())
+    }
+}
+
+/// The applet name and the number of program words at the front of `argv`.
+///
+/// `bin_dir` is already lexically normalised; comparison is lexical, never
+/// through the filesystem, because the program may not exist at validation
+/// time.
+fn split_program(argv: &[String], bin_dir: &str) -> Result<(&'static str, usize), InvalidArg> {
+    let program = argv.first().map(String::as_str).unwrap_or("");
+    let refused = || InvalidArg {
+        index: 0,
+        token: program.to_owned(),
+        reason: "program not allowed".to_owned(),
+    };
+    let Some(normalized) = lexical_normalize(program) else {
+        return Err(refused());
+    };
+    let at = |name: &str| bin_program(bin_dir, name);
+    if normalized == at("emerge") {
+        Ok(("emerge", 1))
+    } else if normalized == at("portuale") {
+        if argv.get(1).map(String::as_str) == Some("emerge") {
+            Ok(("emerge", 2))
+        } else {
+            Err(refused())
+        }
+    } else if normalized == at("sestante") {
+        match argv.get(1).map(String::as_str) {
+            Some("revdep-rebuild") => Ok(("revdep-rebuild", 2)),
+            Some("qcheck") => Ok(("qcheck", 2)),
+            _ => Err(refused()),
+        }
+    } else if normalized == at("revdep-rebuild") {
+        Ok(("revdep-rebuild", 1))
+    } else if normalized == at("qcheck") {
+        Ok(("qcheck", 1))
+    } else {
+        Err(refused())
+    }
+}
+
+/// The lexical form of an absolute path, or `None` when it is relative.
+///
+/// Collapses `.`, `..` and duplicate slashes without touching the filesystem.
+fn lexical_normalize(path: &str) -> Option<String> {
+    if !path.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    Some(format!("/{}", parts.join("/")))
+}
+
+/// One trusted program path, given a normalised bin directory.
+fn bin_program(bin_dir: &str, name: &str) -> String {
+    if bin_dir.is_empty() {
+        String::new()
+    } else if bin_dir == "/" {
+        format!("/{name}")
+    } else {
+        format!("{bin_dir}/{name}")
+    }
+}
+
+/// Accepts every argument vector. Tests of the socket and runner use it.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PermissiveValidator;
 
+#[cfg(test)]
 impl Validator for PermissiveValidator {
     fn validate(&self, _request: &RunRequest) -> Result<(), InvalidArg> {
         Ok(())
@@ -148,9 +277,156 @@ fn group_gid(name: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::admitted;
+    use super::{AllowlistValidator, Validator, admitted, lexical_normalize};
+
+    use portuale_agent_proto::RunRequest;
 
     const PONTE: u32 = 556;
+
+    fn validator() -> AllowlistValidator {
+        AllowlistValidator::with_bin_dir("/usr/bin")
+    }
+
+    fn request(argv: &[&str], user_extra: Option<Vec<usize>>) -> RunRequest {
+        RunRequest {
+            argv: argv.iter().map(|word| (*word).to_owned()).collect(),
+            user_extra,
+            cols: 160,
+            rows: 48,
+            env_allow: None,
+        }
+    }
+
+    /// The reported index is the request's `argv` position, not the position
+    /// inside the words after the program.
+    #[test]
+    fn index_counts_from_args_not_argv() {
+        let refused = validator()
+            .validate(&request(
+                &[
+                    "/usr/bin/portuale",
+                    "emerge",
+                    "-p",
+                    "--frobnicate",
+                    "sys-apps/portage",
+                ],
+                None,
+            ))
+            .unwrap_err();
+        assert_eq!(refused.index, 3);
+        assert_eq!(refused.token, "--frobnicate");
+
+        let refused = validator()
+            .validate(&request(
+                &["/usr/bin/emerge", "-p", "--frobnicate", "sys-apps/portage"],
+                None,
+            ))
+            .unwrap_err();
+        assert_eq!(refused.index, 2);
+        assert_eq!(refused.token, "--frobnicate");
+    }
+
+    /// A user token keeps its index after the program words are shifted away.
+    #[test]
+    fn user_extra_is_shifted_with_the_program_words() {
+        let refused = validator()
+            .validate(&request(
+                &[
+                    "/usr/bin/portuale",
+                    "emerge",
+                    "-p",
+                    "--sync",
+                    "sys-apps/portage",
+                ],
+                Some(vec![3]),
+            ))
+            .unwrap_err();
+        assert_eq!(refused.index, 3);
+        assert_eq!(refused.token, "--sync");
+        assert_eq!(refused.reason, "changes the command");
+    }
+
+    /// The program word itself is checked before the arguments.
+    #[test]
+    fn refuses_a_program_that_is_not_the_agent_s() {
+        for program in [
+            "/bin/sh",
+            "/tmp/evil/emerge",
+            "/usr/bin/../tmp/evil/emerge",
+            "/usr/local/bin/emerge",
+            "emerge",
+            "./emerge",
+        ] {
+            let refused = validator()
+                .validate(&request(&[program, "sys-apps/portage"], None))
+                .unwrap_err();
+            assert_eq!(refused.index, 0, "{program}");
+            assert_eq!(refused.token, program, "{program}");
+            assert_eq!(refused.reason, "program not allowed", "{program}");
+        }
+    }
+
+    /// Lexical normalisation, not the filesystem, decides the trusted path.
+    #[test]
+    fn program_paths_are_normalised_lexically() {
+        assert_eq!(
+            lexical_normalize("/usr/bin/./emerge").as_deref(),
+            Some("/usr/bin/emerge")
+        );
+        assert_eq!(
+            lexical_normalize("//usr///bin//emerge").as_deref(),
+            Some("/usr/bin/emerge")
+        );
+        assert_eq!(
+            lexical_normalize("/usr/bin/../tmp/evil/emerge").as_deref(),
+            Some("/usr/tmp/evil/emerge")
+        );
+        assert_eq!(lexical_normalize("emerge"), None);
+        assert_eq!(lexical_normalize(""), None);
+
+        for program in ["/usr/bin/./emerge", "//usr///bin//emerge"] {
+            validator()
+                .validate(&request(&[program, "-p", "@world"], None))
+                .unwrap_or_else(|error| panic!("{program}: {error:?}"));
+        }
+    }
+
+    /// The program must come from the agent's own bin directory, including an
+    /// `EPREFIX` tree.
+    #[test]
+    fn accepts_programs_only_from_the_trusted_bin_directory() {
+        let prefixed = AllowlistValidator::with_bin_dir("/prefix/usr/bin");
+        prefixed
+            .validate(&request(
+                &["/prefix/usr/bin/portuale", "emerge", "-puDN", "@world"],
+                None,
+            ))
+            .unwrap();
+        prefixed
+            .validate(&request(&["/prefix/usr/bin/qcheck", "-q"], None))
+            .unwrap();
+        let refused = prefixed
+            .validate(&request(&["/usr/bin/emerge", "-p", "@world"], None))
+            .unwrap_err();
+        assert_eq!(refused.reason, "program not allowed");
+    }
+
+    /// The allowed forms pass through the real entry point.
+    #[test]
+    fn allowlist_validator_accepts_an_allowed_job() {
+        validator()
+            .validate(&request(
+                &["/usr/bin/portuale", "emerge", "-puDN", "@world"],
+                None,
+            ))
+            .unwrap();
+        validator()
+            .validate(&request(&["/usr/bin/sestante", "qcheck", "-q"], None))
+            .unwrap();
+        validator()
+            .validate(&request(&["/usr/bin/emerge", "-p", "@world"], None))
+            .unwrap();
+    }
 
     #[test]
     fn root_is_admitted_whatever_its_effective_group() {

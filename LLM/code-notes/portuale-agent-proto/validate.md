@@ -1,0 +1,24 @@
+# crates/portuale-agent-proto/src/validate.rs
+The closed allowlist applied to an agent job's `emerge` argv.
+
+## module
+- Purpose: an admitted peer may ask the agent to run a command as root, so this module accepts only the options a job class needs, only the positional kind it may carry, and only a program from the agent's own bin directory (the program check lives in `portuale-agent/src/auth.rs`).
+- Policy source: ponte `docs/architecture.md` §2.1 and the owner decision of 2026-12-04 (a closed set per class, written here; `-g`/`--getbinpkg` and `-G`/`--getbinpkgonly` admitted in `Update` on 2026-12-04). Portage 3.0.83 `lib/_emerge/main.py` is cited only for the shape of an option (`options` :18, `actions` :299, `argument_options` :325, `insert_optional_args` :99/145, `parse_opts` :295).
+- The parser used here is `parse_recognized`, not `parse`: the validator must see options portuale itself does not implement (`--accept-properties`, `--select`, `--autounmask-write`) so it can tell "known but not allowed for this job" from "unknown option". `parse` still rejects `implemented: false` rows, so portuale's output does not move.
+- `JobClass` comes only from the action options the agent itself supplied (tokens whose index is not in `user_extra`); no action means `Update`. An action word in `user_extra` is refused as `changes the command`, so a client cannot switch the command with text meant as an atom or a value. Two actions in the agent's own tokens: the first selects the class, the second is refused by the class table.
+- `Select`/`Deselect` with the value `n` do not select their class (`--select=n` is the inverse of `--oneshot`, not a command); they fall through to `Update`, where `--select`/`--deselect` are not accepted, so such a request is refused instead of silently ignored.
+- Always refused, whatever the class, with their own reason: `--ask`/`-a`, `--color`, `--ignore-default-opts` (`set by the agent`); `--root`, `--config-root`, `--sysroot`, `--prefix` (`moves the target system`); `--jobs` outside 1-16 or without a value, `--backtrack` above 100 (`above the agent's maximum`); `--autounmask` other than bare or `n`. The first `--jobs`/`--backtrack` cases are keyed on the long name, so short, inline, separate and bundled spellings all reach the same refusal at the option or value word.
+- Values are consumed by the same rules `emerge` uses, so a user word that becomes a value is judged as a value, never as an option: `--exclude --root=/x atom` is a legal exclude value, while a bare `--root=/x` is refused. This is why the validator parses with the shared table instead of matching words itself.
+- Positionals are layered fail-closed: `NAME=value` with an uppercase name (`environment assignment`), an absolute/relative path or an `.ebuild`/`.tbz2`/`.xpak`/`.gpkg.tar` suffix (`path argument not allowed`), then the class kind (atom for `Unmerge`/sestante, atom or `@set` for `Update`/`Depclean`/`Select`/`Deselect`, repository name for `Sync`). Lowercase `foo=bar` and metacharacters fall to `portage-dep`'s atom parser and are refused there; nothing is shell-expanded.
+- `InvalidArg.index` is the index into the words after the program; the agent shifts it back to the request's `argv` position and clamps it to the last word for refusals with no word of their own (a missing `--pretend`).
+- Sestante has no bundles: `revdep-rebuild` accepts only `-p`/`--pretend` and `-h`/`--help` and needs `--pretend` unless help, and every word is scanned before the help short-circuit, so `-h --root=/x` cannot hide a refused tail. `qcheck` takes its exact read-only option table and atoms.
+- `--select` is modelled as an optional `y`/`n` value, as Portage does (`insert_optional_args`, `default_arg_opts`), not as a plain value: otherwise `--select --root=/x` would be read as `--select` with the value `--root=/x` here while `emerge` reads `--root` as an option. The row stays `implemented: false`; portuale's `parse` still reports it as not implemented, and the golden table does not move.
+
+## fn validate_argv
+- Entry point for `emerge` and the two sestante applets. An unknown applet is `program not allowed` at index 0. The first refusal wins, in token order.
+
+## fn refuse_parse_error
+- A tokenizer error is mapped to the reason the user needs: a known long or short is `not allowed for this job` (or `above the agent's maximum` for `--jobs`/`--backtrack`, or the specific always-refused reason), an unknown word is `unknown option`; a missing value keeps the option's always-refused reason when it has one.
+
+## Tests
+- One test per rule in `src/tests/validate.rs`, named after the refusal it pins; `every_allowed_name_exists_in_the_shared_table` keeps the policy table honest, and `every_allowlist_example_is_accepted` runs the forms ponte copies. The red evidence was the whole suite against `unimplemented!()` stubs (24 failures, one pass because the example list was empty).

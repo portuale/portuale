@@ -9,6 +9,7 @@
 
 use std::fs;
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -17,11 +18,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use portuale_agent::Runner;
-use portuale_agent::auth::{Authorizer, PermissiveValidator, UnixPeerAuthorizer};
+use portuale_agent::auth::{Authorizer, UnixPeerAuthorizer, Validator};
 use portuale_agent::server::{self, Limits};
 use portuale_agent_proto::{
-    Anchor, JobId, JobInfo, JobState, LogRequest, ProtocolError, Request, Response, RunRequest,
-    ViewRequest, decode_json, encode_json, read_frame, write_frame,
+    Anchor, InvalidArg, JobId, JobInfo, JobState, LogRequest, ProtocolError, Request, Response,
+    RunRequest, ViewRequest, decode_json, encode_json, read_frame, write_frame,
 };
 use tokio::net::UnixStream;
 
@@ -76,7 +77,7 @@ impl Agent {
             listener,
             runner,
             authorizer,
-            Arc::new(PermissiveValidator),
+            Arc::new(AcceptEveryArgv),
             Limits::default(),
         ));
         Self {
@@ -96,6 +97,15 @@ impl Agent {
 impl Drop for Agent {
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+
+/// Accepts every argv; these tests exercise the socket, not the allowlist.
+struct AcceptEveryArgv;
+
+impl Validator for AcceptEveryArgv {
+    fn validate(&self, _request: &RunRequest) -> Result<(), InvalidArg> {
+        Ok(())
     }
 }
 
@@ -234,6 +244,7 @@ fn the_binary_serves_run_list_get_view_and_log_over_socket_flag() {
     let dir = TestDir::new("binary-socket");
     let jobs = dir.path().join("jobs");
     let socket = dir.path().join("agent.sock");
+    let prefix = dir.path().join("prefix");
     let mut child = ChildGuard::new(
         Command::new(env!("CARGO_BIN_EXE_portuale-agent"))
             .arg("--jobs-dir")
@@ -242,6 +253,7 @@ fn the_binary_serves_run_list_get_view_and_log_over_socket_flag() {
             .arg(&socket)
             .arg("--peer-group")
             .arg(own_gid().to_string())
+            .env("EPREFIX", &prefix)
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
@@ -250,9 +262,23 @@ fn the_binary_serves_run_list_get_view_and_log_over_socket_flag() {
     );
     wait_for_socket(&socket, &mut child);
 
+    // The real binary enforces the allowlist, so run an allowed applet name
+    // from its own `EPREFIX/usr/bin` (a harmless stand-in script).
+    let qcheck = prefix.join("usr/bin/qcheck");
+    fs::create_dir_all(qcheck.parent().unwrap()).unwrap();
+    fs::write(&qcheck, "#!/bin/sh\nprintf 'hello agent\\n'; exit 0\n").unwrap();
+    fs::set_permissions(&qcheck, fs::Permissions::from_mode(0o755)).unwrap();
+    let job_request = Request::Run(RunRequest {
+        argv: vec![qcheck.display().to_string(), "sys-apps/portage".to_owned()],
+        user_extra: None,
+        cols: 160,
+        rows: 48,
+        env_allow: None,
+    });
+
     runtime().block_on(async {
         let mut client = connect(&socket).await;
-        send(&mut client, &sh("printf 'hello agent\\n'; exit 0")).await;
+        send(&mut client, &job_request).await;
         let job = match recv(&mut client).await {
             Response::Run { job } => job,
             other => panic!("run was refused: {other:?}"),

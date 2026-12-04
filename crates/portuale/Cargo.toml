@@ -186,6 +186,9 @@ vdb-redb = ["portage-vdb/vdb-redb"]
 vdb-fuse = ["dep:fuser"]
 
 [dev-dependencies]
+# Test-only: the agent's shared `emerge` parser and allowlist, so the golden
+# argv tests can prove preview and agent execution read a form the same way.
+portuale-agent-proto = { path = "../portuale-agent-proto" }
 # Test-only (#326 S3): decompress the `fixtures/helpers/filter-env`
 # `in.bz2`/`out.bz2` oracle sides in-process. Same zero-C-linkage
 # discipline as portage-repo's own `bzip2` dependency (0.6's default

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use portuale_agent::auth::{PermissiveValidator, UnixPeerAuthorizer};
+use portuale_agent::auth::{AllowlistValidator, UnixPeerAuthorizer};
 use portuale_agent::server::{Limits, listening_socket, serve};
 use portuale_agent::{JobScope, Runner, job_exec};
 use portuale_agent_proto::{JobState, RunRequest};
@@ -160,7 +160,7 @@ fn serve_command(
             started.listener,
             Arc::new(runner),
             Arc::new(UnixPeerAuthorizer::new(&peer_group)),
-            Arc::new(PermissiveValidator),
+            Arc::new(AllowlistValidator::default()),
             Limits::default(),
         ))
         .map_err(|error| error.to_string())?;

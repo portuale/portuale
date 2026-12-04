@@ -8,9 +8,9 @@
 //! connection's views and writes whatever changed, so a client that stops
 //! reading skips ticks instead of growing a queue.
 //!
-//! [`Validator`] is the `run` argv check. This slice ships
-//! [`PermissiveValidator`] only; the shared parser and the allowlist are #981
-//! (S2), so **this socket must not ship before S2 lands**.
+//! [`Validator`] is the `run` argv check. The binary uses
+//! [`AllowlistValidator`](crate::auth::AllowlistValidator); tests inject their
+//! own.
 
 use std::fs::File;
 use std::io;

@@ -1002,7 +1002,10 @@ pub static OPTIONS: &[OptSpec] = &[
     OptSpec {
         long: "--select",
         short: Some('w'),
-        kind: Kind::Value,
+        kind: Kind::OptionalValue {
+            separate: Accept::Choices(&["y", "n"]),
+            inline: Accept::Any,
+        },
         implemented: false,
     },
     OptSpec {

@@ -15,6 +15,8 @@ pub mod frame;
 pub mod job;
 pub mod line;
 pub mod message;
+pub mod split;
+pub mod validate;
 pub mod view;
 
 pub use frame::{
@@ -24,9 +26,14 @@ pub use frame::{
 pub use job::{JobId, JobInfo, JobState, LogRequest, LogResponse, RunRequest};
 pub use line::{Attrs, Color, Line, StyleRun};
 pub use message::{InvalidArg, ProtocolError, Request, Response};
+pub use split::split_user_extra;
+pub use validate::{ALLOWED, ALLOWLIST_EXAMPLES, JobClass, Validated, validate_argv};
 pub use view::{
     Anchor, Cursor, ViewFrame, ViewId, ViewMode, ViewMoveRequest, ViewRateRequest, ViewRequest,
 };
+
+#[cfg(test)]
+mod tests;
 
 use serde::{Deserialize, Serialize};
 

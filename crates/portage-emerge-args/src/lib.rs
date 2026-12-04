@@ -146,6 +146,26 @@ pub fn lookup_short(letter: char) -> Option<&'static OptSpec> {
 /// [`ParseError::InvalidChoice`] when an inline value is outside its option's
 /// enforced choices.
 pub fn parse(argv: &[String]) -> Result<Vec<Token<'_>>, ParseError> {
+    parse_with(argv, false)
+}
+
+/// Splits `argv` into options and positionals, accepting every table row.
+///
+/// Unlike [`parse`], a row with `implemented: false` is a normal option here.
+/// A caller that runs the real `emerge` uses this to tell an option Portage
+/// knows from one it does not.
+///
+/// # Errors
+///
+/// Returns the same errors as [`parse`], including
+/// [`ParseError::Unknown`] for a word the table does not accept at all and
+/// for an illegal shape such as a flag with an inline value.
+pub fn parse_recognized(argv: &[String]) -> Result<Vec<Token<'_>>, ParseError> {
+    parse_with(argv, true)
+}
+
+/// [`parse`] with the choice of accepting unimplemented rows.
+fn parse_with(argv: &[String], recognized: bool) -> Result<Vec<Token<'_>>, ParseError> {
     let mut tokens = Vec::new();
     let mut index = 0;
     while index < argv.len() {
@@ -156,9 +176,9 @@ pub fn parse(argv: &[String]) -> Result<Vec<Token<'_>>, ParseError> {
         } else if word == "-" || word == "--" {
             return Err(unknown(index, word));
         } else if let Some(rest) = word.strip_prefix("--") {
-            index = parse_long(argv, index, rest, &mut tokens)?;
+            index = parse_long(argv, index, rest, &mut tokens, recognized)?;
         } else {
-            index = parse_short(argv, index, &word[1..], &mut tokens)?;
+            index = parse_short(argv, index, &word[1..], &mut tokens, recognized)?;
         }
     }
     Ok(tokens)
@@ -188,12 +208,13 @@ fn parse_long<'a>(
     index: usize,
     rest: &'a str,
     tokens: &mut Vec<Token<'a>>,
+    recognized: bool,
 ) -> Result<usize, ParseError> {
     let (name, inline) = match rest.split_once('=') {
         Some((name, value)) => (name, Some(value)),
         None => (rest, None),
     };
-    let Some(spec) = lookup_long(name).filter(|spec| spec.implemented) else {
+    let Some(spec) = lookup_long(name).filter(|spec| recognized || spec.implemented) else {
         return Err(unknown(index, argv[index].as_str()));
     };
     let (value, value_index, next) = match spec.kind {
@@ -255,11 +276,18 @@ fn parse_short<'a>(
     index: usize,
     letters: &'a str,
     tokens: &mut Vec<Token<'a>>,
+    recognized: bool,
 ) -> Result<usize, ParseError> {
     if letters.len() == 1 {
-        return parse_single_short(argv, index, letters.chars().next().unwrap(), tokens);
+        return parse_single_short(
+            argv,
+            index,
+            letters.chars().next().unwrap(),
+            tokens,
+            recognized,
+        );
     }
-    parse_bundle(argv, index, letters, tokens)
+    parse_bundle(argv, index, letters, tokens, recognized)
 }
 
 /// A two-byte short word, whose option may take a separate value.
@@ -268,8 +296,9 @@ fn parse_single_short<'a>(
     index: usize,
     letter: char,
     tokens: &mut Vec<Token<'a>>,
+    recognized: bool,
 ) -> Result<usize, ParseError> {
-    let Some(spec) = lookup_short(letter).filter(|spec| spec.implemented) else {
+    let Some(spec) = lookup_short(letter).filter(|spec| recognized || spec.implemented) else {
         return Err(unknown(index, &format!("-{letter}")));
     };
     // The version short is accepted only inside a bundle, as today.
@@ -309,6 +338,7 @@ fn parse_bundle<'a>(
     index: usize,
     letters: &'a str,
     tokens: &mut Vec<Token<'a>>,
+    recognized: bool,
 ) -> Result<usize, ParseError> {
     let mut segment = letters;
     let mut initial = true;
@@ -342,7 +372,8 @@ fn parse_bundle<'a>(
             if letter == 'j' || letter == 'l' {
                 return Err(unknown_letter(index, segment, position, letter));
             }
-            let Some(spec) = lookup_short(letter).filter(|spec| spec.implemented) else {
+            let Some(spec) = lookup_short(letter).filter(|spec| recognized || spec.implemented)
+            else {
                 return Err(unknown_letter(index, segment, position, letter));
             };
             match spec.kind {

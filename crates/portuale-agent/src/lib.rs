@@ -13,9 +13,8 @@
 //! `run`/`list`/`get`/`cancel`/`view`/`view_move`/`view_rate`/`view_close`/
 //! `log`. A job's PTY master is kept in the service manager's descriptor store,
 //! so a restart or a crash hands it back and the new agent resumes the job
-//! instead of losing its output. The argv allowlist is #981's (slice S2); until
-//! it lands the binary uses [`auth::PermissiveValidator`] and must not be
-//! shipped.
+//! instead of losing its output. The binary checks every `run` argv with
+//! [`auth::AllowlistValidator`].
 //!
 //! Nothing here reads or forwards a client's environment.
 
