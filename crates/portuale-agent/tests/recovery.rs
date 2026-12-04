@@ -1,0 +1,332 @@
+//! Recovery at agent start: the running job is reattached through its stored
+//! PTY master, records whose terminal is gone become orphaned, and a record
+//! from a newer agent is refused instead of guessed at.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use portuale_agent::lines::FrozenLines;
+use portuale_agent::meta::{
+    self, JobMeta, JobStatus, LINES_FILE, LINES_INDEX_FILE, PTY_FILE, STATUS_FILE,
+};
+use portuale_agent::{Emulator, Runner, StoredJob};
+use portuale_agent_proto::{JobId, JobState, RunRequest};
+
+struct TestDir {
+    path: PathBuf,
+}
+
+impl TestDir {
+    fn new(name: &str) -> Self {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "portuale-agent-recovery-{}-{name}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).unwrap();
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn job() -> JobId {
+    JobId::new("1796350930472-3311241-000000")
+}
+
+/// A running record for `job`, with empty job files as `submit` makes them.
+fn running_record(root: &Path) -> PathBuf {
+    let dir = root.join(job().as_str());
+    fs::create_dir_all(&dir).unwrap();
+    for file in [PTY_FILE, LINES_FILE, LINES_INDEX_FILE] {
+        fs::write(dir.join(file), b"").unwrap();
+    }
+    let request = RunRequest {
+        argv: vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit 0".to_owned()],
+        user_extra: None,
+        cols: 40,
+        rows: 6,
+        env_allow: None,
+    };
+    let mut record = JobMeta::queued(job(), request, Vec::new(), 1);
+    record.state = JobState::Running;
+    record.started_at_ms = Some(2);
+    record.last_event = Some("running".to_owned());
+    record.save(&dir).unwrap();
+    dir
+}
+
+fn write_status(dir: &Path, exit: i32) {
+    JobStatus {
+        exit: Some(exit),
+        ended_at_ms: 3,
+        ..JobStatus::default()
+    }
+    .save(dir)
+    .unwrap();
+}
+
+fn runner(root: &Path) -> Runner {
+    Runner::with_executable(root, env!("CARGO_BIN_EXE_portuale-agent")).unwrap()
+}
+
+/// Poll the record until it reaches `wanted`, or fail after ten seconds.
+fn wait_for_state(runner: &Runner, job: &JobId, wanted: JobState) {
+    let started = Instant::now();
+    loop {
+        let info = runner.info(job).unwrap();
+        if info.state == wanted {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "job {job} stayed {:?}, wanted {wanted:?}",
+            info.state
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_running_record_without_a_terminal_becomes_orphaned_and_closes_later() {
+    let root = TestDir::new("orphan");
+    let dir = running_record(root.path());
+    let runner = runner(root.path());
+
+    let info = runner.info(&job()).unwrap();
+    assert_eq!(info.state, JobState::Orphaned);
+    assert!(
+        info.last_event.as_deref().unwrap_or("").contains("restart"),
+        "the orphan should say why: {info:?}"
+    );
+    let record = JobMeta::load(&dir).unwrap();
+    assert_eq!(record.state, JobState::Orphaned);
+    assert!(
+        record.reason.as_deref().unwrap_or("").contains("restart"),
+        "the record should keep the reason: {record:?}"
+    );
+
+    write_status(&dir, 0);
+    wait_for_state(&runner, &job(), JobState::Done);
+    let info = runner.info(&job()).unwrap();
+    assert_eq!(info.exit, Some(0));
+    assert!(
+        info.last_event
+            .as_deref()
+            .unwrap_or("")
+            .contains("output lost"),
+        "the closed record should still say the output was lost: {info:?}"
+    );
+}
+
+#[test]
+fn a_running_record_whose_status_exists_is_closed_on_startup() {
+    let root = TestDir::new("status");
+    let dir = running_record(root.path());
+    write_status(&dir, 3);
+    let runner = runner(root.path());
+
+    let info = runner.info(&job()).unwrap();
+    assert_eq!(info.state, JobState::Failed);
+    assert_eq!(info.exit, Some(3));
+    let record = JobMeta::load(&dir).unwrap();
+    assert_eq!(record.state, JobState::Failed);
+    assert_eq!(record.exit, Some(3));
+}
+
+#[test]
+fn an_unknown_newer_format_is_orphaned_instead_of_guessed() {
+    let root = TestDir::new("newer-format");
+    let dir = root.path().join(job().as_str());
+    fs::create_dir_all(&dir).unwrap();
+    let record = serde_json::json!({
+        "format_version": meta::FORMAT_VERSION + 1,
+        "job": job(),
+        "state": "running",
+        "argv": ["/bin/true"],
+        "cols": 40,
+        "rows": 6,
+        "created_at_ms": 1,
+        "future_field": "kept",
+    });
+    fs::write(
+        dir.join(meta::META_FILE),
+        serde_json::to_vec_pretty(&record).unwrap(),
+    )
+    .unwrap();
+
+    let runner = runner(root.path());
+    let info = runner.info(&job()).unwrap();
+    assert_eq!(info.state, JobState::Orphaned);
+    assert!(
+        info.last_event
+            .as_deref()
+            .unwrap_or("")
+            .contains("newer agent"),
+        "the refusal should name the version: {info:?}"
+    );
+    let record = JobMeta::load(&dir).unwrap();
+    assert!(
+        record
+            .reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("format version"),
+        "the record should keep the reason: {record:?}"
+    );
+    let raw = fs::read_to_string(dir.join(meta::META_FILE)).unwrap();
+    assert!(raw.contains("future_field"), "the unknown fields were lost");
+}
+
+#[test]
+fn a_stored_master_replays_the_old_output_and_drains_the_rest() {
+    let root = TestDir::new("adopt");
+    let dir = running_record(root.path());
+
+    // What the earlier agent had already written and frozen.
+    let before = {
+        let mut raw = Vec::new();
+        for number in 1..=12 {
+            raw.extend_from_slice(format!("before {number}\r\n").as_bytes());
+        }
+        raw
+    };
+    let before_frozen;
+    {
+        let mut emulator = Emulator::create(&dir, 6, 40).unwrap();
+        emulator.process(&before);
+        before_frozen = emulator.frozen_lines();
+        assert!(before_frozen > 0, "the old output froze no row");
+    }
+    fs::write(dir.join(PTY_FILE), &before).unwrap();
+
+    // The command the wrapper is still running, on the master we inherit.
+    let pair = portuale_agent::pty::open(6, 40).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_portuale-agent"));
+    command
+        .arg("job-exec")
+        .arg(&dir)
+        .arg("--")
+        .arg("/bin/sh")
+        .arg("-c")
+        .arg("sleep 0.2; printf 'live after restart\\r\\n'; exit 3");
+    let mut child = portuale_agent::pty::spawn_in_new_session(&mut command, &pair.slave).unwrap();
+    drop(pair.slave);
+
+    let runner = Runner::adopt(
+        root.path(),
+        env!("CARGO_BIN_EXE_portuale-agent"),
+        portuale_agent::JobScope::None,
+        vec![StoredJob {
+            job: job(),
+            master: pair.master,
+        }],
+    )
+    .unwrap();
+    wait_for_state(&runner, &job(), JobState::Failed);
+
+    let info = runner.info(&job()).unwrap();
+    assert_eq!(info.exit, Some(3), "{info:?}");
+    let raw = fs::read_to_string(dir.join(PTY_FILE)).unwrap();
+    for number in 1..=12 {
+        let line = format!("before {number}\r\n");
+        assert_eq!(
+            raw.matches(&line).count(),
+            1,
+            "before {number} was written again: {raw:?}"
+        );
+    }
+    assert!(raw.contains("live after restart"), "{raw:?}");
+    assert!(dir.join(STATUS_FILE).is_file());
+
+    let mut frozen = FrozenLines::open(&dir).unwrap();
+    assert!(frozen.count() >= before_frozen, "the old rows were lost");
+    assert_eq!(frozen.get(0).unwrap().text, "before 1");
+    assert_eq!(
+        frozen.get(before_frozen - 1).unwrap().text,
+        format!("before {before_frozen}")
+    );
+    child.wait().unwrap();
+}
+
+#[test]
+fn a_stored_master_with_a_status_still_drains_before_closing() {
+    let root = TestDir::new("adopt-ended");
+    let dir = running_record(root.path());
+
+    let pair = portuale_agent::pty::open(6, 40).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_portuale-agent"));
+    command
+        .arg("job-exec")
+        .arg(&dir)
+        .arg("--")
+        .arg("/bin/sh")
+        .arg("-c")
+        .arg("printf 'during the stop\\r\\n'; exit 5");
+    let mut child = portuale_agent::pty::spawn_in_new_session(&mut command, &pair.slave).unwrap();
+    drop(pair.slave);
+    child.wait().unwrap();
+    assert!(
+        dir.join(STATUS_FILE).is_file(),
+        "the wrapper wrote no status"
+    );
+
+    let runner = Runner::adopt(
+        root.path(),
+        env!("CARGO_BIN_EXE_portuale-agent"),
+        portuale_agent::JobScope::None,
+        vec![StoredJob {
+            job: job(),
+            master: pair.master,
+        }],
+    )
+    .unwrap();
+    wait_for_state(&runner, &job(), JobState::Failed);
+
+    let info = runner.info(&job()).unwrap();
+    assert_eq!(info.exit, Some(5), "{info:?}");
+    assert_eq!(
+        info.total_lines, 1,
+        "the buffered screen was lost: {info:?}"
+    );
+    let raw = fs::read_to_string(dir.join(PTY_FILE)).unwrap();
+    assert!(raw.contains("during the stop"), "{raw:?}");
+}
+
+#[test]
+fn a_queued_record_keeps_its_place() {
+    let root = TestDir::new("queued");
+    let dir = root.path().join(job().as_str());
+    fs::create_dir_all(&dir).unwrap();
+    for file in [PTY_FILE, LINES_FILE, LINES_INDEX_FILE] {
+        fs::write(dir.join(file), b"").unwrap();
+    }
+    let request = RunRequest {
+        argv: vec!["/bin/true".to_owned()],
+        user_extra: None,
+        cols: 40,
+        rows: 6,
+        env_allow: None,
+    };
+    JobMeta::queued(job(), request, Vec::new(), 1)
+        .save(&dir)
+        .unwrap();
+
+    let runner = runner(root.path());
+    wait_for_state(&runner, &job(), JobState::Done);
+    let info = runner.info(&job()).unwrap();
+    assert_eq!(info.state, JobState::Done);
+}

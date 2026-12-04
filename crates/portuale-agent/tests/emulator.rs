@@ -237,6 +237,50 @@ fn replaying_the_raw_stream_adds_no_line_and_ends_on_the_same_screen() {
 }
 
 #[test]
+fn the_real_emerge_capture_replays_without_a_new_row() {
+    let raw = fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../LLM/evidence/02.976/emerge-phases.raw"
+    ))
+    .expect("the S0 capture");
+    let dir = TestDir::new("replay-capture");
+
+    let screen;
+    let frozen;
+    let index_len;
+    {
+        let mut emulator = Emulator::create(dir.path(), 48, 160).unwrap();
+        emulator.process(&raw);
+        frozen = emulator.frozen_lines();
+        assert!(frozen > 0, "nothing in the capture scrolled off");
+        screen = emulator.screen_contents_formatted();
+        index_len = fs::metadata(dir.path().join(LINES_INDEX_FILE))
+            .unwrap()
+            .len();
+    }
+
+    {
+        let mut replay = Emulator::replay(dir.path(), 48, 160).unwrap();
+        replay.process(&raw);
+        assert_eq!(replay.frozen_lines(), frozen, "the replay froze a row");
+        assert_eq!(
+            replay.screen_contents_formatted(),
+            screen,
+            "the replay ended on a different screen"
+        );
+        assert_eq!(replay.take_error(), None);
+    }
+    assert_eq!(
+        fs::metadata(dir.path().join(LINES_INDEX_FILE))
+            .unwrap()
+            .len(),
+        index_len,
+        "the replay appended to lines.idx"
+    );
+    assert_eq!(frozen_lines(dir.path()).len() as u64, frozen);
+}
+
+#[test]
 fn total_lines_counts_frozen_rows_and_the_non_empty_screen() {
     let dir = TestDir::new("total");
     let mut emulator = Emulator::create(dir.path(), 3, 80).unwrap();

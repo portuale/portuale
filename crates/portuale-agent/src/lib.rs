@@ -10,8 +10,11 @@
 //! [`server`] takes the listening socket from systemd (`LISTEN_FDS`/fd 3) or
 //! binds one with `--socket`, admits a Unix peer by its group, and answers
 //! `run`/`list`/`get`/`cancel`/`view`/`view_move`/`view_rate`/`view_close`/
-//! `log`. The argv allowlist is #981's (slice S2); until it lands the binary
-//! uses [`auth::PermissiveValidator`] and must not be shipped.
+//! `log`. A job's PTY master is kept in the service manager's descriptor store,
+//! so a restart or a crash hands it back and the new agent resumes the job
+//! instead of losing its output. The argv allowlist is #981's (slice S2); until
+//! it lands the binary uses [`auth::PermissiveValidator`] and must not be
+//! shipped.
 //!
 //! Nothing here reads or forwards a client's environment.
 
@@ -23,6 +26,7 @@ pub mod job_exec;
 pub mod lines;
 pub mod log;
 pub mod meta;
+pub mod notify;
 mod options;
 pub mod pty;
 mod runner;
@@ -34,5 +38,5 @@ pub use error::{Error, Result};
 pub use lines::{FrozenLines, FrozenReader};
 pub use log::MAX_LOG_BYTES;
 pub use meta::{JobMeta, JobStatus};
-pub use runner::{JobScope, Runner};
+pub use runner::{JobScope, Runner, StoredJob};
 pub use views::Views;
