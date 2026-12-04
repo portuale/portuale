@@ -2055,6 +2055,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "portuale-agent"
+version = "300.83.0"
+dependencies = [
+ "portuale-agent-proto",
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "portuale-agent-proto"
 version = "300.83.0"
 dependencies = [
