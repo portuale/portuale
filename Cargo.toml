@@ -48,6 +48,8 @@ default-members = [
     "crates/required-use-harness",
     "crates/portuale",
     "crates/sestante",
+    "crates/portuale-agent-proto",
+    "crates/portuale-agent",
 ]
 # Vendored upstream checkouts carry their own Cargo.toml files; they are
 # not workspace members.
