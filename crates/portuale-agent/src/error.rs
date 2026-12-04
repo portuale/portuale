@@ -20,6 +20,8 @@ pub enum Error {
     JobNotRunning(JobId),
     /// The runner stopped before the job reached a terminal state.
     RunnerStopped,
+    /// A job has no frozen line with this index.
+    NoSuchLine(u64),
 }
 
 impl fmt::Display for Error {
@@ -31,6 +33,7 @@ impl fmt::Display for Error {
             Self::UnknownJob(job) => write!(formatter, "unknown job {job}"),
             Self::JobNotRunning(job) => write!(formatter, "job {job} is not running"),
             Self::RunnerStopped => write!(formatter, "the job runner stopped"),
+            Self::NoSuchLine(index) => write!(formatter, "no frozen line {index}"),
         }
     }
 }
@@ -43,7 +46,8 @@ impl std::error::Error for Error {
             Self::EmptyArgv
             | Self::UnknownJob(_)
             | Self::JobNotRunning(_)
-            | Self::RunnerStopped => None,
+            | Self::RunnerStopped
+            | Self::NoSuchLine(_) => None,
         }
     }
 }

@@ -21,6 +21,12 @@ pub const STATUS_FILE: &str = "status.json";
 /// The file holding the job's raw PTY stream, inside its directory.
 pub const PTY_FILE: &str = "pty.raw";
 
+/// The file holding the job's frozen terminal rows, inside its directory.
+pub const LINES_FILE: &str = "lines.dat";
+
+/// The file holding the byte offset of every frozen row in `lines.dat`.
+pub const LINES_INDEX_FILE: &str = "lines.idx";
+
 /// Everything the agent records about one job.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobMeta {
@@ -64,6 +70,10 @@ pub struct JobMeta {
     /// Why the job failed or could not be started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// How many lines the job produced: frozen rows plus the non-empty rows
+    /// left on screen when it ended.
+    #[serde(default)]
+    pub total_lines: u64,
     /// A short description of the last state change, for the UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_event: Option<String>,
@@ -93,6 +103,7 @@ impl JobMeta {
             exit: None,
             signal: None,
             reason: None,
+            total_lines: 0,
             last_event: Some("queued".to_owned()),
         }
     }
@@ -110,7 +121,7 @@ impl JobMeta {
             started_at_ms: self.started_at_ms,
             ended_at_ms: self.ended_at_ms,
             exit: self.exit,
-            total_lines: 0,
+            total_lines: self.total_lines,
             last_event: self.last_event.clone(),
         }
     }
