@@ -1916,6 +1916,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "portage-emerge-args"
+version = "300.83.0"
+
+[[package]]
 name = "portage-fetch"
 version = "300.83.0"
 dependencies = [

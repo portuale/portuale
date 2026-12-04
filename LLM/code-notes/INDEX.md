@@ -41,6 +41,9 @@
 - [crates/portage-dep/src/lib.rs](portage-dep/lib.md) — Rust port of a deliberately narrowed subset of Portage's `portage.dep` (`Atom`, `match_from_list`, USE-dep evaluation, `extract_affecting_use`).
 - [crates/portage-dep/src/tests_grammar.rs](portage-dep/tests_grammar.md) — S2 grammar tests: the oracle battery plus focused EAPI/conditional/build-id pins.
 
+## portage-emerge-args
+- [crates/portage-emerge-args/src/lib.rs](portage-emerge-args/lib.md) — The shared `emerge` option table and tokeniser, with no dependency outside `std`.
+
 ## portage-fetch
 - [crates/portage-fetch/src/layout.rs](portage-fetch/layout.md) — Portage's distfiles mirror layouts: the path math and `layout.conf` parsing.
 - [crates/portage-fetch/src/lib.rs](portage-fetch/lib.md) — Portage SRC_URI flattening, Manifest digest parsing, and content-digest verification.
