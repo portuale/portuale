@@ -442,6 +442,8 @@ pub fn merge_binpkg(
     })?;
 
     let installed_instance = installed_instance_pf(root, &category, &package, &main_slot);
+    // A signal waits for the copy and the published VDB entry.
+    let section = crate::ebuild_phases::merge_critical_section();
     let mut cfgfiledict = read_cfgfiledict(root);
     let mut contents = merge_tree(MergeTreeArgs {
         d: &image,
@@ -476,6 +478,7 @@ pub fn merge_binpkg(
         options,
         hooks: &hooks,
         listing: &mut listing,
+        section,
     })
 }
 
@@ -561,6 +564,8 @@ pub(crate) struct MergeBinpkgFinishArgs<'a> {
     pub(crate) options: &'a MergeOptions,
     pub(crate) hooks: &'a HookCtx<'a>,
     pub(crate) listing: &'a mut MergeListing,
+    /// Kept open through the published VDB entry.
+    pub(crate) section: crate::ebuild_phases::MergeCriticalSection,
 }
 
 /// Preserve, replace, publish, postinst and elog of a binary-package merge.
@@ -581,6 +586,7 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
         options,
         hooks,
         listing,
+        section,
     } = args;
     let mut preserve_paths = BTreeSet::new();
     if let Some((paths, old_contents_text)) =
@@ -647,6 +653,7 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
         preserve_paths: &preserve_paths,
         replaced: &replaced_same_slot,
     })?;
+    drop(section);
 
     // `pkg_postinst` runs after the vdb entry is live and every replaced
     // version is gone, before `env_update()`. A non-zero exit is logged,

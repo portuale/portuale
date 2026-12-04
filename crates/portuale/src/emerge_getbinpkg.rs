@@ -1279,6 +1279,9 @@ pub fn run_merge_plan(
         jobs,
         mode,
     } = args;
+    // `^C` / `SIGTERM` stop the phases and exit 128+N, like Portage.
+    let _exit_on_signal =
+        crate::ebuild_phases::ExitOnSignalGuard::install(|code| std::process::exit(code));
     // A source build always runs ebuild phases, so a binary that cannot find
     // the vendored runtime fails before anything is fetched. Binary merges are
     // not gated here (a hookless gpkg never spawns a shell).

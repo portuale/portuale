@@ -198,6 +198,8 @@ pub(crate) fn merge_after_install(
         repository: &repository,
     })?;
 
+    // A signal waits for the copy and the published VDB entry.
+    let section = ebuild_phases::merge_critical_section();
     let mut cfgfiledict = read_cfgfiledict(root);
     let mut contents = merge_tree(MergeTreeArgs {
         d: &env.d(),
@@ -286,6 +288,7 @@ pub(crate) fn merge_after_install(
         preserve_paths: &preserve_paths,
         replaced: &replaced,
     })?;
+    drop(section);
 
     // `postinst` runs, but its exit never gates what follows. `A` is
     // re-supplied (the filtered `${T}/environment` drops it); the target

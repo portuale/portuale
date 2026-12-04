@@ -6,6 +6,7 @@ What `SIGINT`/`SIGTERM` does to a running build and to a merge.
 - The gate exists because a merge copies a package into `$ROOT` in the emerge process with no live phase: a watcher that exits as soon as it sees the signal leaves the copy half done. The copy and the VDB publish must finish first (#980).
 - The gate tests are hermetic: a private `GateSync` (`Box::leak`) and a private `LiveMap::default()`, a thread calling `terminate_and_exit` directly, no `ExitOnSignalGuard` and no `libc::raise`. `cargo test -p portuale` runs every module in one process, and another module's `source_merge` test installs a guard whose watcher would act on a raised signal. The real handler-to-watcher wiring stays covered by the contract tests and by the existing direct `terminate_and_exit` test.
 - The signal tests hold `TEST_LOCK` for `EXIT_CODE` and the thread-local section depth, and each resets `EXIT_CODE`. A watcher is joined before the lock is released.
+- The handler is installed with `SA_RESTART`. The copy runs in the emerge process, so a signal must not turn an interrupted `read`/`copy_file_range`/`stat` into a merge error: that aborts the merge before the section can finish and leaves the half-copied package the gate exists to prevent. Python retries interrupted syscalls (PEP 475), so Portage's in-process merge behaves the same way.
 
 ## struct ExitOnSignalGuard
 - Holds the previous actions so `Drop` can restore them; `Drop` also stops and joins the watcher. The watcher polls `RECEIVED` every 50 ms and sets `SIG_IGN` for both signals before shutting down, so a second `^C` cannot interrupt the exit (Portage's handler does the same, `Scheduler.py:1433-1434`).
@@ -22,7 +23,7 @@ What `SIGINT`/`SIGTERM` does to a running build and to a merge.
 - Why no timeout: owner decision 2026-12-04 for #980. A long copy or a slow `pkg_prerm`/`pkg_postrm` of the replaced version must finish; a timeout would recreate the half-package this solves. A hung hook inside the section therefore keeps the run alive until the user sends `SIGKILL` (accepted, Review Focus 1).
 
 ## fn merge_critical_section
-- Product entry point: opens a section on the process-wide gate. It has no product caller until the merge paths hold it (#980 Task 3), hence the temporary `allow(dead_code)`.
+- Product entry point: opens a section on the process-wide gate. `merge_after_install` and `merge_binpkg` hold one from before `merge_tree` until `publish_merged_entry` returns; the binpkg path passes the guard by value into `merge_binpkg_finish` because the copy and the finish are separate calls on the same thread. Both run inside the guard `run_merge_plan` now installs for the binary drivers.
 
 ## fn open_critical_section
 - Fast path: depth > 0 increments it and returns without touching the gate.

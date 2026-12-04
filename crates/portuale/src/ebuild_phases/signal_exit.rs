@@ -71,8 +71,6 @@ fn lock_gate(state: &Mutex<Gate>) -> MutexGuard<'_, Gate> {
 ///
 /// Dropping it lowers the thread's section depth; at zero the process-wide
 /// `open` count goes down and the watcher is woken.
-// The merge path holds this; no product caller exists yet.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct MergeCriticalSection {
     gate: &'static GateSync,
     _not_send: PhantomData<*const ()>,
@@ -88,8 +86,6 @@ thread_local! {
 ///
 /// Blocks forever once a signal has been received (the watcher exits the
 /// process), unless this thread already holds a section.
-// The merge path calls this; no product caller exists yet.
-#[allow(dead_code)]
 pub(crate) fn merge_critical_section() -> MergeCriticalSection {
     open_critical_section(gate())
 }
@@ -98,7 +94,6 @@ pub(crate) fn merge_critical_section() -> MergeCriticalSection {
 ///
 /// A section nested inside another one on the same thread shares the thread's
 /// depth and returns without waiting.
-#[cfg_attr(not(test), allow(dead_code))]
 fn open_critical_section(gate: &'static GateSync) -> MergeCriticalSection {
     if SECTION_DEPTH.with(Cell::get) > 0 {
         SECTION_DEPTH.with(|depth| depth.set(depth.get() + 1));
@@ -168,6 +163,10 @@ impl ExitOnSignalGuard {
         let (old_int, old_term) = unsafe {
             let mut new: libc::sigaction = std::mem::zeroed();
             new.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as usize;
+            // An in-process copy must survive the signal that only the watcher
+            // acts on; without SA_RESTART an interrupted read fails the merge
+            // and leaves the package half copied.
+            new.sa_flags = libc::SA_RESTART;
             libc::sigemptyset(&mut new.sa_mask);
             let mut old_int: libc::sigaction = std::mem::zeroed();
             let mut old_term: libc::sigaction = std::mem::zeroed();
