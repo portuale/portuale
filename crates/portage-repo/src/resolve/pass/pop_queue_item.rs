@@ -7,7 +7,10 @@ use crate::resolve::pass::*;
 /// Each seed's whole subtree drains as one block, in seed order, so the last
 /// argument's subtree walks before the previous argument's deps are looked
 /// at. `Break` carries the empty queue.
-pub(crate) fn pop_queue_item(state: &mut PassState) -> ControlFlow<(), QueueItem> {
+pub(crate) fn pop_queue_item(
+    state: &mut PassState,
+    ctx: &ResolveCtx<'_>,
+) -> ControlFlow<(), QueueItem> {
     if let Some(n) = state.seed_split_at.take()
         && state.queue.len() > n
     {
@@ -22,6 +25,9 @@ pub(crate) fn pop_queue_item(state: &mut PassState) -> ControlFlow<(), QueueItem
     let Some(item) = state.queue.pop_front() else {
         return ControlFlow::Break(());
     };
+    if let Some(progress) = &ctx.progress {
+        progress.bump_deps();
+    }
     if state.seeds_left > 0 {
         state.seeds_left -= 1;
         state.seed_split_at = Some(state.queue.len());

@@ -19,6 +19,8 @@ members = [
     "crates/use-reduce-harness",
     "crates/required-use-harness",
     "crates/portuale",
+    "crates/portuale-agent-proto",
+    "crates/portuale-agent",
     "crates/sestante",
     "crates/experiment-tree-diagram",
 ]

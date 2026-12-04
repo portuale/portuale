@@ -1,0 +1,557 @@
+//! The Unix-socket server: socket activation, `--socket` binding, peer
+//! authorisation and v0 dispatch.
+//!
+//! One task serves each connection on a current-thread Tokio runtime. Work that
+//! touches the job directory, the view registry or `pty.raw` runs on
+//! `spawn_blocking`, so a positioned read on a cold disk never stalls the
+//! reactor. Views are pulled: a 10 ms ticker asks the runner for each of the
+//! connection's views and writes whatever changed, so a client that stops
+//! reading skips ticks instead of growing a queue.
+//!
+//! [`Validator`] is the `run` argv check. This slice ships
+//! [`PermissiveValidator`] only; the shared parser and the allowlist are #981
+//! (S2), so **this socket must not ship before S2 lands**.
+
+use std::fs::File;
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::net as std_net;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use portuale_agent_proto::{
+    FrameError, ProtocolError, Request, Response, ViewFrame, ViewId, ViewRequest, decode_json,
+    encode_json, read_frame, write_frame,
+};
+use tokio::io::AsyncWrite;
+use tokio::net::unix::OwnedWriteHalf;
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::Mutex as AsyncMutex;
+
+use crate::auth::{Authorizer, Validator};
+use crate::error::{Error, Result};
+use crate::ids::now_ms;
+use crate::runner::{Runner, StoredJob};
+
+/// How often a connection asks its views whether a frame is due. The view
+/// registry enforces each view's `max_fps`, so this is only the polling grain.
+pub const VIEW_TICK: Duration = Duration::from_millis(10);
+
+/// The most rows one view may ask for.
+pub const MAX_VIEW_ROWS: u16 = 200;
+
+/// The highest frame rate a view may ask for.
+pub const MAX_VIEW_FPS: u16 = 60;
+
+/// The most views one connection may hold open.
+pub const MAX_VIEWS_PER_CONNECTION: usize = 16;
+
+/// The per-connection caps, so a test can lower them.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// The most rows a `view` or `view_move` may ask for.
+    pub max_rows: u16,
+    /// The highest `max_fps` a `view` or `view_rate` may set.
+    pub max_fps: u16,
+    /// The most views one connection may hold open.
+    pub max_views: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_rows: MAX_VIEW_ROWS,
+            max_fps: MAX_VIEW_FPS,
+            max_views: MAX_VIEWS_PER_CONNECTION,
+        }
+    }
+}
+
+/// The descriptors socket activation handed the agent: the listening socket
+/// and any job PTY masters kept in the service manager's file descriptor store.
+pub struct Started {
+    /// The socket to accept clients on.
+    pub listener: std_net::UnixListener,
+    /// Job terminal masters carried over from before a restart, with the job
+    /// each belongs to.
+    pub stored: Vec<StoredJob>,
+}
+
+/// Take the listening socket from systemd, or bind `path` when one is given.
+///
+/// Without `path`, an inherited socket is required: `LISTEN_FDS` must name the
+/// descriptors socket activation passed and `LISTEN_PID` this process. The
+/// listening socket is the descriptor that reports `SO_ACCEPTCONN`; every other
+/// descriptor is matched to `LISTEN_FDNAMES` and becomes a [`StoredJob`] when
+/// its name is `job-<id>`.
+///
+/// Every inherited descriptor gets `FD_CLOEXEC`, and `LISTEN_FDS`,
+/// `LISTEN_PID` and `LISTEN_FDNAMES` are removed from the environment, so a job
+/// the agent starts never inherits any of them. **Call this before the runner
+/// starts its thread**: removing an environment variable is only safe while
+/// nothing else reads the environment.
+///
+/// The returned listener is non-blocking, ready for [`serve`].
+///
+/// # Errors
+///
+/// Returns [`Error::NoListeningSocket`] when socket activation is not in force,
+/// and the failing bind, permission, unlink or descriptor error otherwise.
+pub fn listening_socket(path: Option<&Path>) -> Result<Started> {
+    match path {
+        Some(path) => Ok(Started {
+            listener: listener_at(path)?,
+            stored: Vec::new(),
+        }),
+        None => inherited_sockets(),
+    }
+}
+
+/// Bind a listening socket at `path` for `--socket`.
+///
+/// A stale socket file is unlinked first; any other kind of file is refused
+/// rather than deleted. The socket is left mode 0660 (the unit sets the group)
+/// and close-on-exec.
+///
+/// # Errors
+///
+/// Returns the failing unlink, bind, chmod or descriptor error, or an error
+/// when `path` exists and is not a socket.
+pub fn listener_at(path: &Path) -> Result<std_net::UnixListener> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_socket() => {
+            std::fs::remove_file(path)?;
+        }
+        Ok(_) => {
+            return Err(Error::Io(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} exists and is not a socket", path.display()),
+            )));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(Error::Io(error)),
+    }
+    let listener = std_net::UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))?;
+    rustix::io::fcntl_setfd(listener.as_fd(), rustix::io::FdFlags::CLOEXEC)?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+/// Take the listening socket and the stored job masters from socket
+/// activation.
+fn inherited_sockets() -> Result<Started> {
+    let count = std::env::var("LISTEN_FDS")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok());
+    let pid = std::env::var("LISTEN_PID")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok());
+    let Some(count) = count.filter(|count| *count > 0) else {
+        return Err(Error::NoListeningSocket);
+    };
+    if pid != Some(std::process::id()) {
+        return Err(Error::NoListeningSocket);
+    }
+    let names: Vec<String> = std::env::var("LISTEN_FDNAMES")
+        .map(|names| names.split(':').map(str::to_owned).collect())
+        .unwrap_or_default();
+    let mut listener = None;
+    let mut stored = Vec::new();
+    for index in 0..count {
+        let raw = 3 + index as i32;
+        let name = names.get(index as usize).map(String::as_str);
+        if accepts_connections(raw) {
+            let socket = std_net::UnixListener::from(take(raw)?);
+            socket.set_nonblocking(true)?;
+            if listener.replace(socket).is_some() {
+                eprintln!("portuale-agent: ignoring a second inherited listening socket");
+            }
+            continue;
+        }
+        match name.and_then(crate::notify::parse_fd_name) {
+            Some(job) => {
+                let descriptor = take(raw)?;
+                // SAFETY: `take` set close-on-exec on the inherited descriptor
+                // and this process owns it from here on.
+                stored.push(StoredJob {
+                    job,
+                    master: File::from(descriptor),
+                });
+            }
+            None => {
+                // Not an activation descriptor this agent understands.
+                // SAFETY: the descriptor is inherited and still open.
+                unsafe { libc::close(raw) };
+            }
+        }
+    }
+    // SAFETY: this runs before the runner thread and the runtime are created,
+    // so no other thread reads the environment concurrently.
+    unsafe {
+        std::env::remove_var("LISTEN_FDS");
+        std::env::remove_var("LISTEN_PID");
+        std::env::remove_var("LISTEN_FDNAMES");
+    }
+    match listener {
+        Some(listener) => Ok(Started { listener, stored }),
+        None => Err(Error::NoListeningSocket),
+    }
+}
+
+/// Take ownership of one inherited descriptor and make it close-on-exec.
+fn take(raw: i32) -> Result<OwnedFd> {
+    // SAFETY: `raw` is an inherited descriptor that is open in this process.
+    let borrowed = unsafe { BorrowedFd::borrow_raw(raw) };
+    rustix::io::fcntl_setfd(borrowed, rustix::io::FdFlags::CLOEXEC)?;
+    // SAFETY: the descriptor is open and this process now owns it.
+    Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+}
+
+/// Whether an inherited descriptor is a listening socket.
+fn accepts_connections(raw: i32) -> bool {
+    let mut value: libc::c_int = 0;
+    let mut length = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: the option value and its length point at live locals of the
+    // right type for `SO_ACCEPTCONN`.
+    let result = unsafe {
+        libc::getsockopt(
+            raw,
+            libc::SOL_SOCKET,
+            libc::SO_ACCEPTCONN,
+            std::ptr::addr_of_mut!(value).cast::<std::ffi::c_void>(),
+            &mut length,
+        )
+    };
+    result == 0 && value != 0
+}
+
+/// Accept connections until the process ends.
+///
+/// Each connection is one task. A refused peer gets one error frame and is
+/// closed without reading anything. An accept failure is logged and retried.
+///
+/// # Errors
+///
+/// Never returns; the result type lets `main` use [`?`].
+pub async fn serve<A, V>(
+    listener: std_net::UnixListener,
+    runner: Arc<Runner>,
+    authorizer: Arc<A>,
+    validator: Arc<V>,
+    limits: Limits,
+) -> io::Result<()>
+where
+    A: Authorizer<Peer = UnixStream> + ?Sized,
+    V: Validator + ?Sized,
+{
+    let listener = UnixListener::from_std(listener)?;
+    loop {
+        match listener.accept().await {
+            Ok((stream, _address)) => {
+                if let Err(reason) = authorizer.authorize(&stream) {
+                    eprintln!("portuale-agent: refused a peer: {reason}");
+                    let mut stream = stream;
+                    let _ =
+                        write_one(&mut stream, &Response::Error(ProtocolError::NotAllowed)).await;
+                    continue;
+                }
+                let runner = Arc::clone(&runner);
+                let validator = Arc::clone(&validator);
+                tokio::spawn(async move {
+                    serve_connection(stream, runner, validator, limits).await;
+                });
+            }
+            Err(error) => {
+                eprintln!("portuale-agent: accept failed: {error}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+}
+
+/// Serve one admitted connection: read requests, answer them, and push frames
+/// for its views until the peer goes away.
+async fn serve_connection<V>(
+    stream: UnixStream,
+    runner: Arc<Runner>,
+    validator: Arc<V>,
+    limits: Limits,
+) where
+    V: Validator + ?Sized,
+{
+    let (mut reader, writer) = stream.into_split();
+    let writer = Arc::new(AsyncMutex::new(writer));
+    let views: Arc<Mutex<Vec<ViewId>>> = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let ticker = tokio::spawn(view_ticker(
+        Arc::clone(&runner),
+        Arc::clone(&writer),
+        Arc::clone(&views),
+        Arc::clone(&stop),
+    ));
+
+    loop {
+        let payload = match read_frame(&mut reader).await {
+            Ok(payload) => payload,
+            Err(_error) => break,
+        };
+        let request: Request = match decode_json(&payload) {
+            Ok(request) => request,
+            Err(_error) => {
+                let error = Response::Error(ProtocolError::Invalid);
+                if write_response(&writer, &error).await.is_err() {
+                    break;
+                }
+                continue;
+            }
+        };
+        let runner = Arc::clone(&runner);
+        let validator = Arc::clone(&validator);
+        let views = Arc::clone(&views);
+        let dispatched = tokio::task::spawn_blocking(move || {
+            dispatch(request, &runner, validator.as_ref(), limits, &views)
+        })
+        .await;
+        let Ok(responses) = dispatched else {
+            break;
+        };
+        let mut failed = false;
+        for response in responses {
+            if write_response(&writer, &response).await.is_err() {
+                failed = true;
+                break;
+            }
+        }
+        if failed {
+            break;
+        }
+    }
+
+    stop.store(true, Ordering::SeqCst);
+    ticker.abort();
+    let _ = ticker.await;
+    let ids: Vec<ViewId> = lock(&views).clone();
+    if !ids.is_empty() {
+        let runner = Arc::clone(&runner);
+        let _ = tokio::task::spawn_blocking(move || {
+            let registry = runner.views();
+            for id in ids {
+                let _ = registry.close(id);
+            }
+        })
+        .await;
+    }
+}
+
+/// Push any frame a view is due, once per [`VIEW_TICK`].
+async fn view_ticker(
+    runner: Arc<Runner>,
+    writer: Arc<AsyncMutex<OwnedWriteHalf>>,
+    views: Arc<Mutex<Vec<ViewId>>>,
+    stop: Arc<AtomicBool>,
+) {
+    let mut interval = tokio::time::interval(VIEW_TICK);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        interval.tick().await;
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        let ids = lock(&views).clone();
+        if ids.is_empty() {
+            continue;
+        }
+        let runner = Arc::clone(&runner);
+        let produced = tokio::task::spawn_blocking(move || {
+            let registry = runner.views();
+            let now = now_ms();
+            ids.into_iter()
+                .filter_map(|id| registry.frame(id, now).ok().flatten())
+                .collect::<Vec<ViewFrame>>()
+        })
+        .await;
+        let Ok(frames) = produced else {
+            continue;
+        };
+        for frame in frames {
+            if write_response(&writer, &Response::ViewFrame(frame))
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
+}
+
+/// Apply one request. Runs on a blocking thread because every arm touches the
+/// job directory or a job's files.
+fn dispatch<V>(
+    request: Request,
+    runner: &Runner,
+    validator: &V,
+    limits: Limits,
+    views: &Mutex<Vec<ViewId>>,
+) -> Vec<Response>
+where
+    V: Validator + ?Sized,
+{
+    match request {
+        Request::Run(request) => match validator.validate(&request) {
+            Err(argument) => vec![Response::Error(ProtocolError::InvalidArg(argument))],
+            Ok(()) => match runner.submit(request) {
+                Ok(info) => vec![Response::Run { job: info.job }],
+                Err(_error) => vec![invalid()],
+            },
+        },
+        Request::List => match runner.list() {
+            Ok(jobs) => vec![Response::List { jobs }],
+            Err(_error) => vec![invalid()],
+        },
+        Request::Get { job } => match runner.get(&job) {
+            Ok(job) => vec![Response::Get { job }],
+            Err(_error) => vec![invalid()],
+        },
+        Request::Cancel { job } => match runner.cancel(&job) {
+            Ok(()) => match runner.get(&job) {
+                Ok(info) => vec![Response::Cancel {
+                    job: info.job,
+                    state: info.state,
+                }],
+                Err(_error) => vec![invalid()],
+            },
+            Err(_error) => vec![invalid()],
+        },
+        Request::View(request) => open_view(runner, limits, views, request),
+        Request::ViewMove(request) => move_view(runner, limits, views, request),
+        Request::ViewRate(request) => {
+            if request.max_fps > limits.max_fps || !owns(views, request.view) {
+                return vec![invalid()];
+            }
+            match runner.views().set_rate(request.view, request.max_fps) {
+                Ok(()) => vec![Response::ViewRate],
+                Err(_error) => vec![invalid()],
+            }
+        }
+        Request::ViewClose { view } => {
+            if !owns(views, view) {
+                return vec![invalid()];
+            }
+            match runner.views().close(view) {
+                Ok(()) => {
+                    lock(views).retain(|open| *open != view);
+                    vec![Response::ViewClose]
+                }
+                Err(_error) => vec![invalid()],
+            }
+        }
+        Request::Log(request) => match runner.log(&request) {
+            Ok(response) => vec![Response::Log(response)],
+            Err(_error) => vec![invalid()],
+        },
+    }
+}
+
+/// Open a view, send its identifier, and produce its complete first frame.
+fn open_view(
+    runner: &Runner,
+    limits: Limits,
+    views: &Mutex<Vec<ViewId>>,
+    request: ViewRequest,
+) -> Vec<Response> {
+    if request.rows == 0 || request.rows > limits.max_rows || request.max_fps > limits.max_fps {
+        return vec![invalid()];
+    }
+    if lock(views).len() >= limits.max_views {
+        return vec![invalid()];
+    }
+    let registry = runner.views();
+    let Ok(view) = registry.open(&request.job, request.anchor, request.rows, request.max_fps)
+    else {
+        return vec![invalid()];
+    };
+    match registry.force_frame(view, now_ms()) {
+        Ok(frame) => {
+            lock(views).push(view);
+            let mut responses = vec![Response::View { view }];
+            if let Some(frame) = frame {
+                responses.push(Response::ViewFrame(frame));
+            }
+            responses
+        }
+        Err(_error) => {
+            let _ = registry.close(view);
+            vec![invalid()]
+        }
+    }
+}
+
+/// Move an open view and redraw it at once, whatever its rate.
+fn move_view(
+    runner: &Runner,
+    limits: Limits,
+    views: &Mutex<Vec<ViewId>>,
+    request: portuale_agent_proto::ViewMoveRequest,
+) -> Vec<Response> {
+    if request.rows == 0 || request.rows > limits.max_rows || !owns(views, request.view) {
+        return vec![invalid()];
+    }
+    let registry = runner.views();
+    if registry
+        .move_view(request.view, request.anchor, request.rows)
+        .is_err()
+    {
+        return vec![invalid()];
+    }
+    let mut responses = vec![Response::ViewMove];
+    match registry.force_frame(request.view, now_ms()) {
+        Ok(Some(frame)) => responses.push(Response::ViewFrame(frame)),
+        Ok(None) => {}
+        Err(_error) => return vec![invalid()],
+    }
+    responses
+}
+
+/// Whether this connection opened `view`.
+fn owns(views: &Mutex<Vec<ViewId>>, view: ViewId) -> bool {
+    lock(views).contains(&view)
+}
+
+/// The one error a v0 client can act on: an unknown job or view, or a bad
+/// request. `NotAllowed` is reserved for the argv allowlist S2 will add.
+fn invalid() -> Response {
+    Response::Error(ProtocolError::Invalid)
+}
+
+/// Serialise and write one response behind the connection's writer lock.
+async fn write_response(
+    writer: &AsyncMutex<OwnedWriteHalf>,
+    response: &Response,
+) -> std::result::Result<(), FrameError> {
+    let payload = match encode_json(response) {
+        Ok(payload) => payload,
+        Err(_error) => return Ok(()),
+    };
+    let mut writer = writer.lock().await;
+    write_frame(&mut *writer, &payload).await
+}
+
+/// Write one response to a stream that has no writer lock yet.
+async fn write_one<W>(writer: &mut W, response: &Response) -> std::result::Result<(), FrameError>
+where
+    W: AsyncWrite + Unpin,
+{
+    let payload = match encode_json(response) {
+        Ok(payload) => payload,
+        Err(_error) => return Ok(()),
+    };
+    write_frame(writer, &payload).await
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}

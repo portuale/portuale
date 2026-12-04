@@ -17,3 +17,6 @@ Adds the chosen candidate to the graph, with its autounmask suggestions.
 - Track X Slice B (#242): the node carries its resolving root -- Portage `Package.root_config` / `pkg.root`.
 - #346 S2: the `--autounmask-keep-keywords` gate reads the effective KEYWORDS (`effective_keywords`); the recorded suggestion token itself still comes from the raw metadata (`suggested_keyword`), as no capture covers that shape.
 - Backlog #462: the mask-change record carries `mask_entry: provenance.mask_entry.clone()` (the stacked entry that matched) so the renderer can print Portage's `# <file>:` + comment lines. Only mask changes set it; keyword/license/USE sites record `None`.
+
+## progress counter (#977 S2)
+- `push_graph_entry` bumps `nodes` just before the entry push, the S0-measured site. Guarded by `ctx.progress`, so an uncounted run pays one `Option` test.

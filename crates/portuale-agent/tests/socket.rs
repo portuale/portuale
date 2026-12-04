@@ -1,0 +1,577 @@
+//! The socket server: `--socket`, socket activation, peer refusal, dispatch,
+//! view frames and the per-connection caps.
+//!
+//! The in-process server is the library function with an injected authoriser,
+//! so the refusal path can be exercised without a `ponte` group. The binary
+//! tests start the real executable, which uses [`UnixPeerAuthorizer`]; they
+//! pass the test user's gid as `--peer-group` because the host has no `ponte`
+//! group.
+
+use std::fs;
+use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use portuale_agent::Runner;
+use portuale_agent::auth::{Authorizer, PermissiveValidator, UnixPeerAuthorizer};
+use portuale_agent::server::{self, Limits};
+use portuale_agent_proto::{
+    Anchor, JobId, JobInfo, JobState, LogRequest, ProtocolError, Request, Response, RunRequest,
+    ViewRequest, decode_json, encode_json, read_frame, write_frame,
+};
+use tokio::net::UnixStream;
+
+/// A scratch directory removed when the test ends.
+struct TestDir {
+    path: PathBuf,
+}
+
+impl TestDir {
+    fn new(name: &str) -> Self {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "portuale-agent-socket-{}-{name}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).unwrap();
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// An in-process agent on a fresh runtime, with an injected authoriser.
+struct Agent {
+    runtime: tokio::runtime::Runtime,
+    task: tokio::task::JoinHandle<std::io::Result<()>>,
+    _dir: TestDir,
+    socket: PathBuf,
+    jobs: PathBuf,
+}
+
+impl Agent {
+    fn start(authorizer: Arc<dyn Authorizer<Peer = UnixStream>>) -> Self {
+        let dir = TestDir::new("in-process");
+        let socket = dir.path().join("agent.sock");
+        let jobs = dir.path().join("jobs");
+        let listener = server::listener_at(&socket).unwrap();
+        let runner = Arc::new(
+            Runner::with_executable(jobs.clone(), env!("CARGO_BIN_EXE_portuale-agent")).unwrap(),
+        );
+        let runtime = runtime();
+        let task = runtime.spawn(server::serve(
+            listener,
+            runner,
+            authorizer,
+            Arc::new(PermissiveValidator),
+            Limits::default(),
+        ));
+        Self {
+            runtime,
+            task,
+            _dir: dir,
+            socket,
+            jobs,
+        }
+    }
+
+    fn block_on<F: std::future::Future>(&self, future: F) -> F::Output {
+        self.runtime.block_on(future)
+    }
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Admits every peer.
+struct AllowAll;
+
+impl Authorizer for AllowAll {
+    type Peer = UnixStream;
+
+    fn authorize(&self, _peer: &UnixStream) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Refuses every peer.
+struct RefuseAll;
+
+impl Authorizer for RefuseAll {
+    type Peer = UnixStream;
+
+    fn authorize(&self, _peer: &UnixStream) -> Result<(), String> {
+        Err("not in the test group".to_owned())
+    }
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// This test process's primary gid, which the binary tests admit.
+fn own_gid() -> u32 {
+    // SAFETY: `getgid` only reads this process's credentials.
+    unsafe { libc::getgid() }
+}
+
+/// This test process's user id, so a root-run test knows it is root.
+fn own_uid() -> u32 {
+    // SAFETY: `getuid` only reads this process's credentials.
+    unsafe { libc::getuid() }
+}
+
+async fn connect(path: &Path) -> UnixStream {
+    UnixStream::connect(path)
+        .await
+        .expect("connect to the agent")
+}
+
+async fn send(stream: &mut UnixStream, request: &Request) {
+    let payload = encode_json(request).unwrap();
+    write_frame(stream, &payload).await.unwrap();
+}
+
+async fn recv(stream: &mut UnixStream) -> Response {
+    let payload = read_frame(stream).await.unwrap();
+    decode_json(&payload).unwrap()
+}
+
+fn sh(script: &str) -> Request {
+    Request::Run(RunRequest {
+        argv: vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
+        user_extra: None,
+        cols: 160,
+        rows: 48,
+        env_allow: None,
+    })
+}
+
+fn view(job: &JobId, anchor: Anchor, rows: u16, max_fps: u16) -> Request {
+    Request::View(ViewRequest {
+        job: job.clone(),
+        anchor,
+        rows,
+        max_fps,
+    })
+}
+
+async fn wait_done(client: &mut UnixStream, job: &JobId) -> JobInfo {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        send(client, &Request::Get { job: job.clone() }).await;
+        match recv(client).await {
+            Response::Get { job: info } => match info.state {
+                JobState::Done | JobState::Failed | JobState::Cancelled => return info,
+                JobState::Queued | JobState::Running | JobState::Orphaned => {}
+            },
+            other => panic!("expected the job record, got {other:?}"),
+        }
+        assert!(Instant::now() < deadline, "job {job} never finished");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A child process that is killed when it is dropped.
+struct ChildGuard {
+    child: Child,
+}
+
+impl ChildGuard {
+    fn new(child: Child) -> Self {
+        Self { child }
+    }
+
+    fn terminate(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Wait until something listens on `socket`, failing early if the child died.
+fn wait_for_socket(socket: &Path, child: &mut ChildGuard) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if std::os::unix::net::UnixStream::connect(socket).is_ok() {
+            return;
+        }
+        if let Some(status) = child.child.try_wait().unwrap() {
+            panic!("the agent exited before listening: {status}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("no listener on {} after 10 s", socket.display());
+}
+
+#[test]
+fn the_binary_serves_run_list_get_view_and_log_over_socket_flag() {
+    let dir = TestDir::new("binary-socket");
+    let jobs = dir.path().join("jobs");
+    let socket = dir.path().join("agent.sock");
+    let mut child = ChildGuard::new(
+        Command::new(env!("CARGO_BIN_EXE_portuale-agent"))
+            .arg("--jobs-dir")
+            .arg(&jobs)
+            .arg("--socket")
+            .arg(&socket)
+            .arg("--peer-group")
+            .arg(own_gid().to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for_socket(&socket, &mut child);
+
+    runtime().block_on(async {
+        let mut client = connect(&socket).await;
+        send(&mut client, &sh("printf 'hello agent\\n'; exit 0")).await;
+        let job = match recv(&mut client).await {
+            Response::Run { job } => job,
+            other => panic!("run was refused: {other:?}"),
+        };
+
+        let info = wait_done(&mut client, &job).await;
+        assert_eq!(info.state, JobState::Done, "{info:?}");
+
+        send(&mut client, &Request::Get { job: job.clone() }).await;
+        match recv(&mut client).await {
+            Response::Get { job: info } => assert_eq!(info.state, JobState::Done),
+            other => panic!("get returned {other:?}"),
+        }
+
+        send(&mut client, &Request::List).await;
+        match recv(&mut client).await {
+            Response::List { jobs } => {
+                assert!(jobs.iter().any(|info| info.job == job), "{jobs:?}");
+            }
+            other => panic!("list returned {other:?}"),
+        }
+
+        send(&mut client, &view(&job, Anchor::Tail, 10, 0)).await;
+        let view_id = match recv(&mut client).await {
+            Response::View { view } => view,
+            other => panic!("view returned {other:?}"),
+        };
+        let frame = match recv(&mut client).await {
+            Response::ViewFrame(frame) => frame,
+            other => panic!("no first frame: {other:?}"),
+        };
+        assert_eq!(frame.view, view_id);
+        assert!(
+            frame
+                .lines
+                .iter()
+                .any(|(_, line)| line.text.contains("hello agent")),
+            "{frame:?}"
+        );
+
+        send(
+            &mut client,
+            &Request::Log(LogRequest {
+                job: job.clone(),
+                from_byte: 0,
+                len: 4096,
+            }),
+        )
+        .await;
+        let log = match recv(&mut client).await {
+            Response::Log(log) => log,
+            other => panic!("log returned {other:?}"),
+        };
+        assert!(log.total_bytes > 0);
+        assert!(
+            log.data
+                .windows(b"hello agent".len())
+                .any(|window| window == b"hello agent"),
+            "{:?}",
+            String::from_utf8_lossy(&log.data)
+        );
+    });
+
+    child.terminate();
+}
+
+#[test]
+fn the_binary_takes_an_inherited_listening_socket() {
+    let dir = TestDir::new("activation");
+    let jobs = dir.path().join("jobs");
+    let socket = dir.path().join("activated.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let fd = listener.as_raw_fd();
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg("LISTEN_PID=$$ exec \"$AGENT_BIN\" --jobs-dir \"$AGENT_JOBS\" --peer-group \"$AGENT_GID\"")
+        .env("LISTEN_FDS", "1")
+        .env_remove("LISTEN_PID")
+        .env("AGENT_BIN", env!("CARGO_BIN_EXE_portuale-agent"))
+        .env("AGENT_JOBS", &jobs)
+        .env("AGENT_GID", own_gid().to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    // SAFETY: the closure runs in the forked child before `exec`; it only
+    // duplicates an inherited descriptor and clears its close-on-exec bit.
+    unsafe {
+        command.pre_exec(move || {
+            if fd != 3 && libc::dup2(fd, 3) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::fcntl(3, libc::F_SETFD, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = ChildGuard::new(command.spawn().unwrap());
+    drop(listener);
+    wait_for_socket(&socket, &mut child);
+
+    runtime().block_on(async {
+        let mut client = connect(&socket).await;
+        send(&mut client, &Request::List).await;
+        match recv(&mut client).await {
+            Response::List { jobs } => assert!(jobs.is_empty(), "{jobs:?}"),
+            other => panic!("list returned {other:?}"),
+        }
+    });
+
+    child.terminate();
+}
+
+#[test]
+fn garbage_json_gets_an_error_and_the_agent_keeps_serving() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut client = connect(&agent.socket).await;
+        write_frame(&mut client, b"this is not a request")
+            .await
+            .unwrap();
+        match recv(&mut client).await {
+            Response::Error(ProtocolError::Invalid) => {}
+            other => panic!("garbage got {other:?}"),
+        }
+
+        // The frame was consumed whole, so the same connection stays usable.
+        send(&mut client, &Request::List).await;
+        assert!(matches!(recv(&mut client).await, Response::List { .. }));
+
+        // And an independent client is served.
+        let mut second = connect(&agent.socket).await;
+        send(&mut second, &Request::List).await;
+        assert!(matches!(recv(&mut second).await, Response::List { .. }));
+    });
+}
+
+#[test]
+fn a_refused_peer_gets_one_error_frame_and_no_job() {
+    let agent = Agent::start(Arc::new(RefuseAll));
+    agent.block_on(async {
+        let mut client = connect(&agent.socket).await;
+        match recv(&mut client).await {
+            Response::Error(ProtocolError::NotAllowed) => {}
+            other => panic!("the refused peer got {other:?}"),
+        }
+        // The connection is closed without reading a request.
+        assert!(read_frame(&mut client).await.is_err());
+    });
+    assert_eq!(fs::read_dir(&agent.jobs).unwrap().count(), 0);
+}
+
+#[test]
+fn the_rows_rate_and_view_caps_are_enforced() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut client = connect(&agent.socket).await;
+        send(&mut client, &sh("printf 'cap\\n'; exit 0")).await;
+        let job = match recv(&mut client).await {
+            Response::Run { job } => job,
+            other => panic!("run was refused: {other:?}"),
+        };
+        assert_eq!(wait_done(&mut client, &job).await.state, JobState::Done);
+
+        send(&mut client, &view(&job, Anchor::Tail, 0, 0)).await;
+        assert!(matches!(
+            recv(&mut client).await,
+            Response::Error(ProtocolError::Invalid)
+        ));
+        send(&mut client, &view(&job, Anchor::Tail, 201, 0)).await;
+        assert!(matches!(
+            recv(&mut client).await,
+            Response::Error(ProtocolError::Invalid)
+        ));
+        send(&mut client, &view(&job, Anchor::Tail, 10, 61)).await;
+        assert!(matches!(
+            recv(&mut client).await,
+            Response::Error(ProtocolError::Invalid)
+        ));
+
+        let mut first = None;
+        for _ in 0..16 {
+            send(&mut client, &view(&job, Anchor::Tail, 5, 0)).await;
+            let view = match recv(&mut client).await {
+                Response::View { view } => view,
+                other => panic!("view returned {other:?}"),
+            };
+            assert!(matches!(recv(&mut client).await, Response::ViewFrame(_)));
+            first.get_or_insert(view);
+        }
+        send(&mut client, &view(&job, Anchor::Tail, 5, 0)).await;
+        assert!(matches!(
+            recv(&mut client).await,
+            Response::Error(ProtocolError::Invalid)
+        ));
+
+        // The per-view caps are checked on move and rate too.
+        let view = first.unwrap();
+        send(
+            &mut client,
+            &Request::ViewRate(portuale_agent_proto::ViewRateRequest { view, max_fps: 61 }),
+        )
+        .await;
+        assert!(matches!(
+            recv(&mut client).await,
+            Response::Error(ProtocolError::Invalid)
+        ));
+        send(
+            &mut client,
+            &Request::ViewMove(portuale_agent_proto::ViewMoveRequest {
+                view,
+                anchor: Anchor::Line(0),
+                rows: 201,
+            }),
+        )
+        .await;
+        assert!(matches!(
+            recv(&mut client).await,
+            Response::Error(ProtocolError::Invalid)
+        ));
+    });
+}
+
+#[test]
+fn the_unix_authoriser_admits_root_and_the_ponte_gid() {
+    runtime().block_on(async {
+        let (peer, _other) = UnixStream::pair().unwrap();
+        let gid = own_gid();
+        assert!(
+            UnixPeerAuthorizer::new(&gid.to_string())
+                .authorize(&peer)
+                .is_ok(),
+            "the peer's own effective gid must be admitted"
+        );
+        if own_uid() != 0 {
+            // A non-root peer with another effective gid is still refused.
+            assert!(
+                UnixPeerAuthorizer::new(&gid.wrapping_add(1).to_string())
+                    .authorize(&peer)
+                    .is_err()
+            );
+            let missing = UnixPeerAuthorizer::new("portuale-agent-no-such-group");
+            assert!(
+                missing.authorize(&peer).is_err(),
+                "without a ponte group only root may connect"
+            );
+        }
+    });
+
+    // A real root peer over a socket, when `sudo -n` is available: SO_PEERCRED
+    // must report uid 0, which the authorizer has to admit whatever its group.
+    let dir = TestDir::new("root-peer");
+    let path = dir.path().join("root.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let executable = std::env::current_exe().unwrap();
+    let mut child = match Command::new("sudo")
+        .arg("-n")
+        .arg("env")
+        .arg(format!("PORTUALE_AGENT_ROOT_PEER={}", path.display()))
+        .arg(&executable)
+        .arg("--exact")
+        .arg("root_peer_connect_helper")
+        .arg("--ignored")
+        .arg("--nocapture")
+        .stdin(Stdio::null())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            eprintln!("cannot start sudo ({error}); the root-peer probe was skipped");
+            return;
+        }
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => panic!("accept failed: {error}"),
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            eprintln!("the root probe helper exited with {status}; probe skipped");
+            return;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            eprintln!("the root probe timed out; probe skipped");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    stream.set_nonblocking(true).unwrap();
+    // `from_std` registers the stream with a reactor, so it needs a runtime.
+    let peer = runtime()
+        .block_on(async { UnixStream::from_std(stream) })
+        .unwrap();
+    let authorizer = UnixPeerAuthorizer::new(&own_gid().wrapping_add(1).to_string());
+    assert!(
+        authorizer.authorize(&peer).is_ok(),
+        "root must be admitted whatever its effective gid"
+    );
+    drop(peer);
+    let _ = child.wait();
+}
+
+/// The root side of [`the_unix_authoriser_admits_root_and_the_ponte_gid`],
+/// started with `sudo -n`; outside that probe it does nothing.
+#[test]
+#[ignore = "helper for the root-peer probe"]
+fn root_peer_connect_helper() {
+    let Some(path) = std::env::var_os("PORTUALE_AGENT_ROOT_PEER") else {
+        eprintln!("no PORTUALE_AGENT_ROOT_PEER; the helper was not run by the probe");
+        return;
+    };
+    let stream = std::os::unix::net::UnixStream::connect(path).expect("connect to the probe");
+    std::thread::sleep(Duration::from_millis(300));
+    drop(stream);
+}

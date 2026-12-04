@@ -162,6 +162,10 @@ pub struct ResolveRequest {
     /// graphs, so the second reuses the first's tree-mode verdicts. `None`
     /// gives each resolve its own.
     pub tree_sim_memo: Option<std::rc::Rc<TreeSimMemo>>,
+    /// The progress counters of the run, when `PORTUALE_EVENT_FD` is set: the
+    /// resolver only bumps them, never reads them, so they cannot steer a
+    /// decision. `None` leaves the increment sites as an `Option` branch.
+    pub progress: Option<std::sync::Arc<portage_util::ProgressCounters>>,
     /// Portuale-only `--solver=` selection (see [`SolverKind`]).
     pub solver: SolverKind,
 }
@@ -244,6 +248,7 @@ impl ResolveRequest {
             set_args: std::collections::HashSet::new(),
             categories: None,
             tree_sim_memo: None,
+            progress: None,
             solver: SolverKind::Portage,
         }
     }

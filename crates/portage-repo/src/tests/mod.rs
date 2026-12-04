@@ -727,6 +727,7 @@ fn graph_onlydeps(
         set_args: std::collections::HashSet::new(),
         categories: None,
         tree_sim_memo: None,
+        progress: None,
         solver: SolverKind::Portage,
     };
     active_resolver()
@@ -1718,6 +1719,7 @@ fn ctx_161<'a>(
         // unless a leg stages some).
         local_binpkg: build_local_binpkg_index(config),
         tree_sim_memo: Default::default(),
+        progress: None,
         pool_memo: Default::default(),
         slot_conflict_seen: Default::default(),
         installed_meta_memo: Default::default(),
@@ -3842,6 +3844,7 @@ mod tests_p826;
 mod tests_p838;
 mod tests_p844;
 mod tests_printed_count;
+mod tests_progress_counters;
 mod tests_unwalked_consumer;
 mod unsat_probe;
 mod updates;

@@ -1,0 +1,1329 @@
+//! The FIFO job runner: one job at a time, each in its own PTY.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::fd::AsFd;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use portuale_agent_proto::{JobId, JobInfo, JobState, LogRequest, LogResponse, RunRequest};
+
+use crate::emulator::Emulator;
+use crate::error::{Error, Result};
+use crate::ids::{new_job_id, now_ms};
+use crate::lines;
+use crate::log;
+use crate::meta::{self, JobMeta, JobStatus};
+use crate::notify;
+use crate::options;
+use crate::pty;
+use crate::views::Views;
+
+/// The interrupt character a terminal sends for `^C`, written to the running
+/// job's master.
+const INTERRUPT: u8 = 0x03;
+
+/// The exit status a shell conventionally uses for a command stopped by
+/// `SIGINT`.
+const CANCELLED_EXIT: i32 = 128 + libc::SIGINT;
+
+/// The terminal the agent gives every job, whatever the agent's own is.
+const FORCED_TERM: &str = "xterm-256color";
+
+/// How long the output pump waits between empty reads.
+const POLL_INTERVAL: Duration = Duration::from_millis(5);
+
+/// How long the pump keeps reading after the wrapper exits and the master goes
+/// quiet, so buffered output is kept.
+const IDLE_GRACE: Duration = Duration::from_millis(100);
+
+/// The longest the pump keeps draining after the wrapper exits, even if a
+/// leaked descriptor keeps producing output.
+const DRAIN_CAP: Duration = Duration::from_millis(500);
+
+/// How long a reattached job waits for its wrapper's `status.json` after the
+/// PTY closes, so a wrapper still writing it is not mistaken for a crash.
+const STATUS_GRACE: Duration = Duration::from_secs(5);
+
+/// How often an orphaned job checks whether its wrapper wrote a status.
+const ORPHAN_POLL: Duration = Duration::from_millis(200);
+
+/// Why a job whose terminal was lost is marked orphaned.
+const ORPHAN_REASON: &str =
+    "the agent restarted without the job's terminal, so its output from that point is lost";
+
+/// A PTY master carried over from systemd's file descriptor store and the job
+/// it belongs to.
+pub struct StoredJob {
+    /// The job the master feeds.
+    pub job: JobId,
+    /// The agent's end of the job's terminal.
+    pub master: File,
+}
+
+/// One unit of work for the worker thread.
+enum Work {
+    /// A job that has not started yet.
+    Fresh(JobId),
+    /// A job that was already running when this agent started.
+    Adopted(StoredJob),
+}
+
+/// Where a job's wrapper process runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JobScope {
+    /// The wrapper is a direct child of the agent.
+    #[default]
+    None,
+    /// The wrapper runs in a transient systemd scope named after the job, so
+    /// the service's own control group cannot take it down.
+    Systemd,
+}
+
+/// The runner owns the job queue and the one worker that drains it.
+pub struct Runner {
+    jobs_dir: PathBuf,
+    shared: Arc<Shared>,
+    views: Views,
+    worker: Option<JoinHandle<()>>,
+    /// One thread per orphaned job that waits for the wrapper's status.
+    orphan_watchers: Vec<JoinHandle<()>>,
+}
+
+/// State shared with the worker thread and with the view registry.
+pub(crate) struct Shared {
+    pub(crate) jobs_dir: PathBuf,
+    executable: PathBuf,
+    scope: JobScope,
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+/// The queue and the results, under one lock.
+#[derive(Default)]
+struct State {
+    known: HashSet<JobId>,
+    queue: VecDeque<Work>,
+    running: Option<JobId>,
+    /// The master of the running job, kept so `cancel` can type into it.
+    master: Option<Arc<File>>,
+    /// The emulator of the running job, kept so a client can read its line
+    /// count while it runs.
+    emulator: Option<Arc<Mutex<Emulator>>>,
+    /// The job a client asked to cancel; its end is recorded as cancelled.
+    cancel_requested: Option<JobId>,
+    finished: HashMap<JobId, JobInfo>,
+    shutdown: bool,
+}
+
+/// What one attempt at running a job produced.
+struct Outcome {
+    status: JobStatus,
+    /// Whether a cancel was requested before the job ended.
+    cancelled: bool,
+    /// A problem with recording the output, if any.
+    note: Option<String>,
+    /// Frozen rows plus the non-empty rows left on screen at the end.
+    total_lines: u64,
+}
+
+impl Runner {
+    /// Start a runner on `jobs_dir`, the directory that holds one subdirectory
+    /// per job. The wrapper is this process's own executable and runs directly,
+    /// without a systemd scope. Jobs recorded as running by an earlier agent
+    /// are recovered as far as the directory allows.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the directory cannot be created, the current
+    /// executable cannot be found or the startup scan fails to read it.
+    pub fn new(jobs_dir: impl Into<PathBuf>) -> Result<Self> {
+        Self::new_with_scope(jobs_dir, JobScope::None)
+    }
+
+    /// Start a runner with the wrapper in `scope`.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::new`].
+    pub fn new_with_scope(jobs_dir: impl Into<PathBuf>, scope: JobScope) -> Result<Self> {
+        Self::adopt(jobs_dir, std::env::current_exe()?, scope, Vec::new())
+    }
+
+    /// Start a runner whose wrapper is `executable`, running directly.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the directory cannot be created, the startup scan
+    /// fails to read it or the worker thread cannot be started.
+    pub fn with_executable(
+        jobs_dir: impl Into<PathBuf>,
+        executable: impl Into<PathBuf>,
+    ) -> Result<Self> {
+        Self::adopt(jobs_dir, executable, JobScope::None, Vec::new())
+    }
+
+    /// Start a runner whose wrapper is `executable`, running in `scope`.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::with_executable`].
+    pub fn with_executable_and_scope(
+        jobs_dir: impl Into<PathBuf>,
+        executable: impl Into<PathBuf>,
+        scope: JobScope,
+    ) -> Result<Self> {
+        Self::adopt(jobs_dir, executable, scope, Vec::new())
+    }
+
+    /// Start a runner, reattaching the stored job terminal and classifying the
+    /// records an earlier agent left behind.
+    ///
+    /// Each `stored` master belongs to a job whose record says it is running.
+    /// Its emulator is rebuilt from `pty.raw` and the master is drained again,
+    /// so the view keeps working across the restart. A running record with no
+    /// stored master is closed from its `status.json` when that exists, and is
+    /// otherwise marked [`JobState::Orphaned`] until the status appears.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the directory cannot be created or read, or a
+    /// recoverable record cannot be written.
+    pub fn adopt(
+        jobs_dir: impl Into<PathBuf>,
+        executable: impl Into<PathBuf>,
+        scope: JobScope,
+        stored: Vec<StoredJob>,
+    ) -> Result<Self> {
+        let jobs_dir = jobs_dir.into();
+        fs::create_dir_all(&jobs_dir)?;
+        let shared = Arc::new(Shared {
+            jobs_dir: jobs_dir.clone(),
+            executable: executable.into(),
+            scope,
+            state: Mutex::new(State::default()),
+            changed: Condvar::new(),
+        });
+        let startup = scan_startup(&shared, stored)?;
+        let orphans = startup.orphans.clone();
+        {
+            let mut state = lock(&shared.state);
+            state.known = startup.known;
+            state.finished = startup.finished;
+            state.queue = startup.work.into();
+        }
+        let worker = {
+            let shared = Arc::clone(&shared);
+            std::thread::Builder::new()
+                .name("job-runner".to_owned())
+                .spawn(move || dispatch(&shared))?
+        };
+        let orphan_watchers = orphans
+            .into_iter()
+            .filter_map(|job| {
+                let shared = Arc::clone(&shared);
+                std::thread::Builder::new()
+                    .name(format!("job-orphan-{}", job.as_str()))
+                    .spawn(move || watch_orphan(shared, job))
+                    .ok()
+            })
+            .collect();
+        Ok(Self {
+            jobs_dir,
+            views: Views::new(Arc::clone(&shared)),
+            shared,
+            worker: Some(worker),
+            orphan_watchers,
+        })
+    }
+
+    /// The directory holding the job subdirectories.
+    pub fn jobs_dir(&self) -> &Path {
+        &self.jobs_dir
+    }
+
+    /// The open terminal views, which the socket layer answers `view`,
+    /// `view_move`, `view_rate` and `view_close` from.
+    pub fn views(&self) -> &Views {
+        &self.views
+    }
+
+    /// The directory holding one job's files.
+    pub fn job_dir(&self, job: &JobId) -> PathBuf {
+        meta::job_dir(&self.jobs_dir, job)
+    }
+
+    /// Accept a job. It is queued and starts when the running job ends.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the job's directory or record cannot be created,
+    /// or when `request` names no command.
+    pub fn submit(&self, mut request: RunRequest) -> Result<JobInfo> {
+        if request.argv.is_empty() {
+            return Err(Error::EmptyArgv);
+        }
+        let added = options::add_default_options(&mut request.argv, &mut request.user_extra);
+        let job = new_job_id();
+        let dir = self.job_dir(&job);
+        fs::create_dir_all(&dir)?;
+        File::create(dir.join(meta::PTY_FILE))?;
+        File::create(dir.join(meta::LINES_FILE))?;
+        File::create(dir.join(meta::LINES_INDEX_FILE))?;
+        let record = JobMeta::queued(job.clone(), request, added, now_ms());
+        record.save(&dir)?;
+        let info = record.info();
+        {
+            let mut state = lock(&self.shared.state);
+            state.known.insert(job.clone());
+            state.queue.push_back(Work::Fresh(job));
+            self.shared.changed.notify_all();
+        }
+        Ok(info)
+    }
+
+    /// Wait until `job` reaches a terminal state and return its final record.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the runner does not know the job, or stops before
+    /// the job ends.
+    pub fn wait(&self, job: &JobId) -> Result<JobInfo> {
+        let mut state = lock(&self.shared.state);
+        if !state.known.contains(job) {
+            return Err(Error::UnknownJob(job.clone()));
+        }
+        loop {
+            if let Some(info) = state.finished.get(job) {
+                return Ok(info.clone());
+            }
+            if state.shutdown {
+                return Err(Error::RunnerStopped);
+            }
+            state = wait_changed(&self.shared.changed, state);
+        }
+    }
+
+    /// Read a job's record from disk, in whatever state it is now.
+    ///
+    /// While the job runs, `total_lines` comes from its live emulator, not
+    /// from the record written when it started.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the record is missing or cannot be decoded.
+    pub fn info(&self, job: &JobId) -> Result<JobInfo> {
+        let mut info = JobMeta::load(&self.job_dir(job))?.info();
+        let state = lock(&self.shared.state);
+        if state.running.as_ref() == Some(job)
+            && let Some(emulator) = &state.emulator
+        {
+            info.total_lines = lock(emulator).total_lines();
+        }
+        Ok(info)
+    }
+
+    /// One job's record, after checking the identifier names a job this agent
+    /// serves.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownJob`] for a malformed identifier or a job with
+    /// no record, and the failing read error otherwise.
+    pub fn get(&self, job: &JobId) -> Result<JobInfo> {
+        self.shared.check_job(job)?;
+        self.info(job)
+    }
+
+    /// Every job under the job root, newest first.
+    ///
+    /// A directory that is not a plain job name, or whose record cannot be
+    /// read, is left out instead of failing the whole listing.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failing directory read error.
+    pub fn list(&self) -> Result<Vec<JobInfo>> {
+        let mut jobs = Vec::new();
+        for entry in fs::read_dir(&self.jobs_dir)? {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if !file_type.is_dir() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let job = JobId::from(name);
+            if !meta::valid_job_id(&job) {
+                continue;
+            }
+            if let Ok(info) = self.info(&job) {
+                jobs.push(info);
+            }
+        }
+        jobs.sort_by(|left, right| right.job.cmp(&left.job));
+        Ok(jobs)
+    }
+
+    /// How many of `job`'s rows are frozen in `lines.dat`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the index cannot be read.
+    pub fn frozen_lines(&self, job: &JobId) -> Result<u64> {
+        {
+            let state = lock(&self.shared.state);
+            if state.running.as_ref() == Some(job)
+                && let Some(emulator) = &state.emulator
+            {
+                return Ok(lock(emulator).frozen_lines());
+            }
+        }
+        lines::frozen_count(&self.job_dir(job))
+    }
+
+    /// Read a byte range of `job`'s raw PTY output.
+    ///
+    /// `len` is capped at [`crate::log::MAX_LOG_BYTES`] so the JSON answer fits
+    /// in one protocol frame; the client asks again from the end of the bytes
+    /// it got.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownJob`] for an identifier this agent cannot have
+    /// minted or a job with no record, and the failing file error otherwise.
+    pub fn log(&self, request: &LogRequest) -> Result<LogResponse> {
+        self.shared.check_job(&request.job)?;
+        log::read(&self.job_dir(&request.job), request)
+    }
+
+    /// Ask `job` to stop by typing the terminal's interrupt character into its
+    /// master, exactly as a person at a terminal would.
+    ///
+    /// The job's foreground process group receives `SIGINT`; nothing else
+    /// happens. A command that ignores the signal keeps running, and a command
+    /// that traps it decides how to end. A job that ends because of the
+    /// interrupt (`SIGINT`, or the conventional exit status 130) is recorded as
+    /// `Cancelled`; one that ends any other way is recorded by its own
+    /// outcome, with the request mentioned in its last event.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownJob`] for a job this runner never accepted, and
+    /// [`Error::JobNotRunning`] for a known job that is not the running one.
+    /// Returns [`Error::Io`] when the interrupt cannot be written.
+    pub fn cancel(&self, job: &JobId) -> Result<()> {
+        let mut state = lock(&self.shared.state);
+        if !state.known.contains(job) {
+            return Err(Error::UnknownJob(job.clone()));
+        }
+        if state.running.as_ref() != Some(job) {
+            return Err(Error::JobNotRunning(job.clone()));
+        }
+        let master = state
+            .master
+            .as_ref()
+            .ok_or_else(|| Error::JobNotRunning(job.clone()))?;
+        match write_interrupt(master) {
+            Ok(()) => {}
+            // No slave is left: the command ended between the check above and
+            // the write, so the job is no longer running.
+            Err(Error::Io(error))
+                if error.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) =>
+            {
+                return Err(Error::JobNotRunning(job.clone()));
+            }
+            Err(error) => return Err(error),
+        }
+        state.cancel_requested = Some(job.clone());
+        Ok(())
+    }
+}
+
+impl Drop for Runner {
+    fn drop(&mut self) {
+        {
+            let mut state = lock(&self.shared.state);
+            state.shutdown = true;
+            self.shared.changed.notify_all();
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+        for watcher in self.orphan_watchers.drain(..) {
+            let _ = watcher.join();
+        }
+    }
+}
+
+impl Shared {
+    /// Whether `job` names a directory this agent serves.
+    ///
+    /// An identifier this agent minted is a plain name, so one with a path
+    /// separator is refused before it is joined to the job root.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownJob`] for a malformed identifier or a job with
+    /// no record.
+    pub(crate) fn check_job(&self, job: &JobId) -> Result<()> {
+        if !meta::valid_job_id(job)
+            || !self
+                .jobs_dir
+                .join(job.as_str())
+                .join(meta::META_FILE)
+                .is_file()
+        {
+            return Err(Error::UnknownJob(job.clone()));
+        }
+        Ok(())
+    }
+
+    /// The running job's emulator, when `job` is the one running now.
+    pub(crate) fn running_emulator(&self, job: &JobId) -> Option<Arc<Mutex<Emulator>>> {
+        let state = lock(&self.state);
+        if state.running.as_ref() == Some(job) {
+            state.emulator.clone()
+        } else {
+            None
+        }
+    }
+
+    /// The directory holding one job's files.
+    pub(crate) fn job_dir(&self, job: &JobId) -> PathBuf {
+        self.jobs_dir.join(job.as_str())
+    }
+}
+
+/// Write one interrupt character to the master of `job`'s terminal.
+fn write_interrupt(master: &File) -> Result<()> {
+    let mut writer = master;
+    let deadline = Instant::now() + Duration::from_millis(100);
+    loop {
+        match writer.write(&[INTERRUPT]) {
+            Ok(1) => return Ok(()),
+            Ok(_) => return Err(Error::Io(io::ErrorKind::WriteZero.into())),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(Error::Io(error));
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => return Err(Error::Io(error)),
+        }
+    }
+}
+
+/// What the startup scan found in the job root.
+#[derive(Default)]
+struct Startup {
+    /// Every job record the scan could read, so a cancel reaches a reattached
+    /// job and `wait` knows the job.
+    known: HashSet<JobId>,
+    /// Jobs the scan closed before the worker started.
+    finished: HashMap<JobId, JobInfo>,
+    /// The adopted running job first, then every job still queued.
+    work: Vec<Work>,
+    /// Jobs with no terminal whose wrapper may still write a status.
+    orphans: Vec<JobId>,
+}
+
+/// Classify every job record left by an earlier agent and reattach the one
+/// running job whose PTY master the fd store handed back.
+fn scan_startup(shared: &Shared, stored: Vec<StoredJob>) -> Result<Startup> {
+    let mut stored: HashMap<JobId, File> = stored
+        .into_iter()
+        .map(|stored| (stored.job, stored.master))
+        .collect();
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(&shared.jobs_dir)? {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !meta::valid_job_id(&JobId::from(name.as_str())) {
+            continue;
+        }
+        entries.push((name.clone(), shared.jobs_dir.join(name)));
+    }
+    entries.sort();
+
+    let mut startup = Startup::default();
+    let mut adopted = Vec::new();
+    let mut queued = Vec::new();
+    for (name, dir) in entries {
+        let job = JobId::from(name);
+        let Some(version) = declared_format_version(&dir)? else {
+            continue;
+        };
+        startup.known.insert(job.clone());
+        if version > meta::FORMAT_VERSION {
+            let reason = format!(
+                "the job record was written by a newer agent (format version {version}); \
+                 this agent reads up to {}",
+                meta::FORMAT_VERSION
+            );
+            if let Err(error) = mark_newer_orphan(&dir, &reason) {
+                eprintln!("portuale-agent: cannot mark job {job} orphaned: {error}");
+            }
+            continue;
+        }
+        let Ok(mut record) = JobMeta::load(&dir) else {
+            continue;
+        };
+        if record.state == JobState::Orphaned {
+            match JobStatus::load(&dir) {
+                Ok(status) => {
+                    apply_status(&dir, &mut record, status, true);
+                    startup.finished.insert(job, record.info());
+                }
+                Err(_) => startup.orphans.push(job),
+            }
+            continue;
+        }
+        if matches!(
+            record.state,
+            JobState::Done | JobState::Failed | JobState::Cancelled
+        ) {
+            continue;
+        }
+        if record.state == JobState::Running {
+            match stored.remove(&job) {
+                Some(master) if adopted.is_empty() => {
+                    adopted.push(Work::Adopted(StoredJob { job, master }));
+                }
+                Some(_) => {
+                    let reason = "another job was already running when the agent restarted";
+                    let _ = notify::remove_master(&job);
+                    mark_orphaned(&dir, record, reason);
+                    startup.orphans.push(job);
+                }
+                None => match JobStatus::load(&dir) {
+                    Ok(status) => {
+                        apply_status(&dir, &mut record, status, false);
+                        startup.finished.insert(job, record.info());
+                    }
+                    Err(_) => {
+                        record.state = JobState::Orphaned;
+                        record.reason = Some(ORPHAN_REASON.to_owned());
+                        record.last_event = Some(ORPHAN_REASON.to_owned());
+                        if let Err(error) = record.save(&dir) {
+                            eprintln!("portuale-agent: cannot mark job {job} orphaned: {error}");
+                        }
+                        startup.orphans.push(job);
+                    }
+                },
+            }
+            continue;
+        }
+        if let Ok(status) = JobStatus::load(&dir) {
+            apply_status(&dir, &mut record, status, false);
+            startup.finished.insert(job, record.info());
+            continue;
+        }
+        if record.state == JobState::Queued {
+            queued.push(Work::Fresh(job));
+        }
+    }
+    // A descriptor nobody reattached is useless here, and leaving it in the
+    // store would fill the service's bounded store over many restarts.
+    for (job, _master) in stored {
+        let _ = notify::remove_master(&job);
+    }
+    startup.work = adopted;
+    startup.work.extend(queued);
+    Ok(startup)
+}
+
+/// The `format_version` a record declares, without requiring this agent to
+/// understand the rest of it.
+fn declared_format_version(dir: &Path) -> Result<Option<u32>> {
+    let bytes = match fs::read(dir.join(meta::META_FILE)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::Io(error)),
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Ok(None);
+    };
+    Ok(value
+        .get("format_version")
+        .and_then(serde_json::Value::as_u64)
+        .map(|version| version as u32))
+}
+
+/// Mark a record from a newer agent orphaned, preserving the fields this agent
+/// does not understand.
+fn mark_newer_orphan(dir: &Path, reason: &str) -> Result<()> {
+    let path = dir.join(meta::META_FILE);
+    let bytes = fs::read(&path)?;
+    let mut value: serde_json::Value = serde_json::from_slice(&bytes)?;
+    value["state"] = serde_json::Value::String("orphaned".to_owned());
+    value["reason"] = serde_json::Value::String(reason.to_owned());
+    value["last_event"] = serde_json::Value::String(reason.to_owned());
+    meta::write_atomic(&path, &serde_json::to_vec_pretty(&value)?)
+}
+
+/// Close a record with the status its wrapper wrote.
+fn apply_status(dir: &Path, record: &mut JobMeta, status: JobStatus, output_lost: bool) {
+    let frozen = lines::frozen_count(dir).unwrap_or(record.total_lines);
+    let total_lines = match lines::read_screen(dir) {
+        Ok(screen) => frozen + screen.len() as u64,
+        Err(_) => frozen,
+    };
+    finish(
+        record,
+        Outcome {
+            status,
+            cancelled: false,
+            note: None,
+            total_lines,
+        },
+    );
+    if output_lost && let Some(event) = record.last_event.as_mut() {
+        event.push_str(" (output lost after an agent restart)");
+    }
+    if let Err(error) = record.save(dir) {
+        eprintln!("portuale-agent: cannot record a closed job: {error}");
+    }
+}
+
+/// Wait while an orphaned job still runs, and close it when its wrapper writes
+/// the status file.
+fn watch_orphan(shared: Arc<Shared>, job: JobId) {
+    let dir = shared.job_dir(&job);
+    loop {
+        if let Ok(status) = JobStatus::load(&dir) {
+            close_orphan(&shared, &job, status);
+            return;
+        }
+        let state = lock(&shared.state);
+        if state.shutdown {
+            return;
+        }
+        let (state, _timeout) = shared
+            .changed
+            .wait_timeout(state, ORPHAN_POLL)
+            .unwrap_or_else(|poison| poison.into_inner());
+        if state.shutdown {
+            return;
+        }
+    }
+}
+
+/// Close an orphaned record with the status its wrapper wrote after the agent
+/// lost the job's terminal.
+fn close_orphan(shared: &Shared, job: &JobId, status: JobStatus) {
+    let dir = shared.job_dir(job);
+    let Ok(mut record) = JobMeta::load(&dir) else {
+        return;
+    };
+    if record.state != JobState::Orphaned {
+        return;
+    }
+    apply_status(&dir, &mut record, status, true);
+    let info = record.info();
+    let mut state = lock(&shared.state);
+    state.finished.insert(job.clone(), info);
+    shared.changed.notify_all();
+}
+
+/// The worker: take the oldest queued job, run it to its end, repeat.
+fn dispatch(shared: &Arc<Shared>) {
+    loop {
+        let work = {
+            let mut state = lock(&shared.state);
+            loop {
+                if state.shutdown {
+                    return;
+                }
+                if let Some(work) = state.queue.pop_front() {
+                    let job = match &work {
+                        Work::Fresh(job) | Work::Adopted(StoredJob { job, .. }) => job.clone(),
+                    };
+                    state.running = Some(job);
+                    break work;
+                }
+                state = wait_changed(&shared.changed, state);
+            }
+        };
+        let job = match &work {
+            Work::Fresh(job) | Work::Adopted(StoredJob { job, .. }) => job.clone(),
+        };
+        let info = match work {
+            Work::Fresh(job) => run_job(shared, &job),
+            Work::Adopted(stored) => run_adopted(shared, stored),
+        };
+        if let Err(error) = notify::remove_master(&job) {
+            eprintln!("portuale-agent: cannot drop job {job}'s stored terminal: {error}");
+        }
+        {
+            let mut state = lock(&shared.state);
+            state.running = None;
+            state.master = None;
+            state.emulator = None;
+            state.cancel_requested = None;
+            state.finished.insert(job, info);
+            shared.changed.notify_all();
+        }
+    }
+}
+
+/// Run one job to its end and return its final record. A failure in the agent
+/// itself becomes a `failed` job, so the queue always moves on.
+fn run_job(shared: &Shared, job: &JobId) -> JobInfo {
+    let dir = meta::job_dir(&shared.jobs_dir, job);
+    let mut record = match JobMeta::load(&dir) {
+        Ok(record) => record,
+        Err(_) => return lost_record(job),
+    };
+    match attempt(shared, job, &dir, &mut record) {
+        Ok(outcome) => finish(&mut record, outcome),
+        Err(error) => {
+            record.state = JobState::Failed;
+            record.ended_at_ms = Some(now_ms());
+            record.reason = Some(error.to_string());
+            record.last_event = record.reason.clone();
+        }
+    }
+    if let Err(error) = record.save(&dir) {
+        eprintln!("portuale-agent: cannot record job {job}: {error}");
+    }
+    record.info()
+}
+
+/// Run a job that was already running when this agent started: rebuild its
+/// emulator from `pty.raw`, drain its stored master, and close the record when
+/// the wrapper's `status.json` appears.
+///
+/// The wrapper is not this process's child, so its recorded status, not a
+/// `wait`, decides how the job ended.
+fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
+    let StoredJob { job, master } = stored;
+    let dir = meta::job_dir(&shared.jobs_dir, &job);
+    let mut record = match JobMeta::load(&dir) {
+        Ok(record) => record,
+        Err(_) => return lost_record(&job),
+    };
+    let emulator = match reattach(&dir, &record) {
+        Ok(emulator) => Arc::new(Mutex::new(emulator)),
+        Err(reason) => return mark_orphaned(&dir, record, &reason),
+    };
+    if let Err(error) = rustix::io::ioctl_fionbio(&master, true) {
+        return mark_orphaned(
+            &dir,
+            record,
+            &format!("cannot read the job's terminal again: {error}"),
+        );
+    }
+    let master = Arc::new(master);
+    {
+        let mut state = lock(&shared.state);
+        state.master = Some(Arc::clone(&master));
+        state.emulator = Some(Arc::clone(&emulator));
+        state.cancel_requested = None;
+    }
+    record.last_event = Some("reattached after an agent restart".to_owned());
+    if let Err(error) = record.save(&dir) {
+        eprintln!("portuale-agent: cannot record job {job} as reattached: {error}");
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let reader = {
+        let master = Arc::clone(&master);
+        let stop = Arc::clone(&stop);
+        let emulator = Arc::clone(&emulator);
+        let pty_path = dir.join(meta::PTY_FILE);
+        let status_path = dir.join(meta::STATUS_FILE);
+        std::thread::Builder::new()
+            .name("job-pty".to_owned())
+            .spawn(move || pump(master, &pty_path, &stop, &emulator, Some(&status_path)))
+    };
+    let reader = match reader {
+        Ok(reader) => reader,
+        Err(error) => {
+            return mark_orphaned(
+                &dir,
+                record,
+                &format!("cannot read the job's terminal again: {error}"),
+            );
+        }
+    };
+    let note = reader
+        .join()
+        .unwrap_or_else(|_| Some("the output thread panicked".to_owned()));
+    let cancelled = {
+        let mut state = lock(&shared.state);
+        // The master stays reachable until the pump has ended, so `cancel` can
+        // type the interrupt for the whole life of an adopted job.
+        state.master = None;
+        state.cancel_requested.take().as_ref() == Some(&job)
+    };
+    let status = wait_for_status(&dir).unwrap_or_else(|| JobStatus {
+        error: Some(
+            "the job ended without recording its status after the agent restarted".to_owned(),
+        ),
+        ended_at_ms: now_ms(),
+        ..JobStatus::default()
+    });
+    let outcome = output_outcome(&dir, &emulator, status, cancelled, note);
+    finish(&mut record, outcome);
+    if let Err(error) = record.save(&dir) {
+        eprintln!("portuale-agent: cannot record job {job}: {error}");
+    }
+    record.info()
+}
+
+/// Rebuild a running job's emulator from the bytes already in `pty.raw`,
+/// without appending the rows its `lines.idx` already holds.
+fn reattach(dir: &Path, record: &JobMeta) -> std::result::Result<Emulator, String> {
+    let mut emulator = Emulator::replay(dir, record.rows, record.cols)
+        .map_err(|error| format!("cannot reopen the job's frozen rows: {error}"))?;
+    let mut raw = File::open(dir.join(meta::PTY_FILE))
+        .map_err(|error| format!("cannot reopen the job's raw output: {error}"))?;
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = raw
+            .read(&mut buffer)
+            .map_err(|error| format!("cannot read the job's raw output: {error}"))?;
+        if read == 0 {
+            break;
+        }
+        emulator.process(&buffer[..read]);
+    }
+    match emulator.take_error() {
+        Some(error) => Err(error),
+        None => Ok(emulator),
+    }
+}
+
+/// Wait for the wrapper's status after the PTY closed.
+fn wait_for_status(dir: &Path) -> Option<JobStatus> {
+    let deadline = Instant::now() + STATUS_GRACE;
+    loop {
+        if let Ok(status) = JobStatus::load(dir) {
+            return Some(status);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Mark a job orphaned and record why, then return its record.
+fn mark_orphaned(dir: &Path, mut record: JobMeta, reason: &str) -> JobInfo {
+    record.state = JobState::Orphaned;
+    record.reason = Some(reason.to_owned());
+    record.last_event = Some(reason.to_owned());
+    if let Err(error) = record.save(dir) {
+        eprintln!("portuale-agent: cannot mark a job orphaned: {error}");
+    }
+    record.info()
+}
+
+/// The outcome of a job whose output pump has stopped: the last screen, the
+/// total line count and the wrapper's status.
+fn output_outcome(
+    dir: &Path,
+    emulator: &Mutex<Emulator>,
+    status: JobStatus,
+    cancelled: bool,
+    note: Option<String>,
+) -> Outcome {
+    // The last screen lives in the emulator only; keep it beside the frozen
+    // rows so a short job that froze nothing is still viewable after it ends.
+    let (total_lines, screen) = {
+        let emulator = lock(emulator);
+        let screen = emulator.screen_lines();
+        (emulator.frozen_lines() + screen.len() as u64, screen)
+    };
+    let note = match lines::write_screen(dir, &screen) {
+        Ok(()) => note,
+        Err(error) => Some(format!("cannot record the final screen: {error}")),
+    };
+    Outcome {
+        status,
+        cancelled,
+        note,
+        total_lines,
+    }
+}
+
+/// Start the wrapper on a fresh PTY, copy its output, and read the status the
+/// wrapper wrote once everything it started is gone.
+fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Result<Outcome> {
+    // The freeze files are made before anything runs, so a failure here cannot
+    // leave a command with no one reading its terminal.
+    let emulator = Arc::new(Mutex::new(Emulator::create(dir, record.rows, record.cols)?));
+    let pair = pty::open(record.rows, record.cols)?;
+    // A grandchild that leaks the slave must not keep the pump blocked after
+    // the wrapper is gone, so the master never waits in `read`.
+    rustix::io::ioctl_fionbio(&pair.master, true)?;
+    let master = Arc::new(pair.master);
+    let mut wrapper = wrapper_command(shared.scope, &shared.executable, job, dir, &record.argv);
+    let mut child = pty::spawn_in_new_session(&mut wrapper, &pair.slave)?;
+    // The command keeps its own copies of the slave's descriptors; drop them
+    // and ours, or the master never reports the job's end.
+    drop(wrapper);
+    drop(pair.slave);
+
+    let pty_path = dir.join(meta::PTY_FILE);
+    let stop = Arc::new(AtomicBool::new(false));
+    let reader = {
+        let master = Arc::clone(&master);
+        let stop = Arc::clone(&stop);
+        let emulator = Arc::clone(&emulator);
+        std::thread::Builder::new()
+            .name("job-pty".to_owned())
+            .spawn(move || pump(master, &pty_path, &stop, &emulator, None))?
+    };
+
+    // Register the master and the emulator before the record says the job is
+    // running, so a client that sees `running` on disk can cancel it and read
+    // its line count.
+    {
+        let mut state = lock(&shared.state);
+        state.master = Some(Arc::clone(&master));
+        state.emulator = Some(Arc::clone(&emulator));
+    }
+
+    record.state = JobState::Running;
+    record.started_at_ms = Some(now_ms());
+    record.wrapper_pid = Some(child.id());
+    record.last_event = Some("running".to_owned());
+    if let Err(error) = record.save(dir) {
+        stop.store(true, Ordering::SeqCst);
+        let _ = reader.join();
+        return Err(error);
+    }
+    // After the record says running, so a crash in between leaves an orphan
+    // the next start can classify, never a queued record with a live terminal.
+    if let Err(error) = notify::store_master(job, master.as_fd()) {
+        eprintln!("portuale-agent: cannot keep job {job}'s terminal for a restart: {error}");
+    }
+
+    let wrapper_end = child.wait();
+    let cancelled = {
+        let mut state = lock(&shared.state);
+        state.master = None;
+        state.cancel_requested.take().as_ref() == Some(job)
+    };
+    stop.store(true, Ordering::SeqCst);
+    let note = reader
+        .join()
+        .unwrap_or_else(|_| Some("the output thread panicked".to_owned()));
+    let wrapper_end = wrapper_end?;
+    let status = JobStatus::load(dir).unwrap_or_else(|_| JobStatus {
+        error: Some(format!(
+            "the job wrapper exited with {wrapper_end} without recording the job's status"
+        )),
+        ended_at_ms: now_ms(),
+        ..JobStatus::default()
+    });
+    Ok(output_outcome(dir, &emulator, status, cancelled, note))
+}
+
+/// The command that starts the wrapper, directly or through a systemd scope.
+fn wrapper_command(
+    scope: JobScope,
+    executable: &Path,
+    job: &JobId,
+    dir: &Path,
+    argv: &[String],
+) -> Command {
+    let mut command = match scope {
+        JobScope::None => {
+            let mut command = Command::new(executable);
+            command.arg("job-exec").arg(dir).arg("--").args(argv);
+            command
+        }
+        JobScope::Systemd => {
+            let mut command = Command::new("systemd-run");
+            command
+                .arg("--quiet")
+                .arg("--scope")
+                .arg("--collect")
+                .arg(format!("--unit=portuale-job-{job}.scope"))
+                .arg("--")
+                .arg(executable)
+                .arg("job-exec")
+                .arg(dir)
+                .arg("--")
+                .args(argv);
+            command
+        }
+    };
+    command.env("TERM", FORCED_TERM);
+    command
+}
+
+/// Copy the master side of the PTY into `pty.raw` and feed the same bytes to
+/// the emulator until the last slave closes, or until the wrapper has exited
+/// and the buffered output is drained.
+///
+/// `end_marker` is a file whose appearance also begins the drain, for a job
+/// reattached after a restart, where no child of this process can be waited
+/// on. A read error other than the hangup an emptied PTY reports is returned
+/// as a short note, so the job's record says the output is incomplete. A
+/// failure to freeze a row becomes a note the same way.
+fn pump(
+    master: Arc<File>,
+    path: &Path,
+    stop: &AtomicBool,
+    emulator: &Mutex<Emulator>,
+    end_marker: Option<&Path>,
+) -> Option<String> {
+    let read_note = pump_bytes(&master, path, stop, emulator, end_marker);
+    let freeze_note = lock(emulator).take_error();
+    freeze_note.or(read_note)
+}
+
+/// The reading half of [`pump`], so its early returns still reach the
+/// emulator's own error.
+fn pump_bytes(
+    mut master: &File,
+    path: &Path,
+    stop: &AtomicBool,
+    emulator: &Mutex<Emulator>,
+    end_marker: Option<&Path>,
+) -> Option<String> {
+    let mut sink = match OpenOptions::new().create(true).append(true).open(path) {
+        Ok(sink) => sink,
+        Err(error) => return Some(format!("cannot create {}: {error}", path.display())),
+    };
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut drain_started: Option<Instant> = None;
+    let mut last_data = Instant::now();
+    loop {
+        match master.read(&mut buffer) {
+            Ok(0) => return None,
+            Ok(read) => {
+                last_data = Instant::now();
+                if let Err(error) = sink.write_all(&buffer[..read]) {
+                    return Some(format!("cannot write {}: {error}", path.display()));
+                }
+                lock(emulator).process(&buffer[..read]);
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                let ended = stop.load(Ordering::SeqCst)
+                    || end_marker.is_some_and(|marker| marker.is_file());
+                if ended {
+                    let started = *drain_started.get_or_insert_with(Instant::now);
+                    if started.elapsed() >= DRAIN_CAP || last_data.elapsed() >= IDLE_GRACE {
+                        return None;
+                    }
+                }
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            Err(error) if error.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) => {
+                return None;
+            }
+            Err(error) => return Some(format!("cannot read the job's terminal: {error}")),
+        }
+    }
+}
+
+/// Fill the record's final fields from the wrapper's status and the output
+/// note.
+///
+/// A cancel request alone does not make a job cancelled: the command must also
+/// have ended because of the interrupt, by `SIGINT` or with the conventional
+/// exit status 130. A command that ignored the interrupt ends by its own
+/// outcome and the request is only mentioned in `last_event`.
+fn finish(record: &mut JobMeta, outcome: Outcome) {
+    let Outcome {
+        status,
+        cancelled,
+        note,
+        total_lines,
+    } = outcome;
+    record.total_lines = total_lines;
+    let reason = status
+        .error
+        .clone()
+        .or(note)
+        .or_else(|| {
+            status
+                .signal
+                .map(|signal| format!("the command was killed by signal {signal}"))
+        })
+        .or_else(|| {
+            (status.exit.is_none() && status.signal.is_none())
+                .then(|| "the job wrapper recorded no exit status".to_owned())
+        });
+    let ended_by_interrupt =
+        cancelled && (status.signal == Some(libc::SIGINT) || status.exit == Some(CANCELLED_EXIT));
+    record.exit = status.exit;
+    record.signal = status.signal;
+    record.ended_at_ms = Some(status.ended_at_ms);
+    if ended_by_interrupt {
+        record.state = JobState::Cancelled;
+        record.last_event = Some(match record.exit {
+            Some(code) => format!("cancelled (exit {code})"),
+            None => "cancelled".to_owned(),
+        });
+        record.reason = reason;
+        return;
+    }
+    record.state = if reason.is_none() && status.exit == Some(0) {
+        JobState::Done
+    } else {
+        JobState::Failed
+    };
+    let mut event = match &reason {
+        Some(reason) => reason.clone(),
+        None => match status.exit {
+            Some(code) => format!("exit {code}"),
+            None => "ended".to_owned(),
+        },
+    };
+    if cancelled {
+        event.push_str(" after a cancel request");
+    }
+    record.last_event = Some(event);
+    record.reason = reason;
+}
+
+/// A record for a job whose own record could not be read at all.
+fn lost_record(job: &JobId) -> JobInfo {
+    JobInfo {
+        job: job.clone(),
+        state: JobState::Failed,
+        argv: Vec::new(),
+        user_extra: None,
+        cols: 0,
+        rows: 0,
+        created_at_ms: 0,
+        started_at_ms: None,
+        ended_at_ms: None,
+        exit: None,
+        total_lines: 0,
+        last_event: Some("the job's record could not be read".to_owned()),
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn wait_changed<'a, T>(changed: &Condvar, state: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
+    changed
+        .wait(state)
+        .unwrap_or_else(|poison| poison.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job() -> JobId {
+        JobId::new("1796350930472-3311241-000000")
+    }
+
+    fn dir() -> PathBuf {
+        PathBuf::from("/var/lib/portuale-agent/jobs").join(job().as_str())
+    }
+
+    fn argv() -> Vec<String> {
+        vec!["/usr/bin/emerge".to_owned(), "-p".to_owned()]
+    }
+
+    #[test]
+    fn the_systemd_scope_wraps_the_wrapper() {
+        let command = wrapper_command(
+            JobScope::Systemd,
+            Path::new("/usr/bin/portuale-agent"),
+            &job(),
+            &dir(),
+            &argv(),
+        );
+        assert_eq!(command.get_program(), "systemd-run");
+        let args: Vec<&str> = command
+            .get_args()
+            .map(|argument| argument.to_str().unwrap())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "--quiet",
+                "--scope",
+                "--collect",
+                "--unit=portuale-job-1796350930472-3311241-000000.scope",
+                "--",
+                "/usr/bin/portuale-agent",
+                "job-exec",
+                "/var/lib/portuale-agent/jobs/1796350930472-3311241-000000",
+                "--",
+                "/usr/bin/emerge",
+                "-p",
+            ]
+        );
+    }
+
+    #[test]
+    fn no_scope_runs_the_wrapper_directly() {
+        let command = wrapper_command(
+            JobScope::None,
+            Path::new("/usr/bin/portuale-agent"),
+            &job(),
+            &dir(),
+            &argv(),
+        );
+        assert_eq!(command.get_program(), "/usr/bin/portuale-agent");
+        let args: Vec<&str> = command
+            .get_args()
+            .map(|argument| argument.to_str().unwrap())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "job-exec",
+                "/var/lib/portuale-agent/jobs/1796350930472-3311241-000000",
+                "--",
+                "/usr/bin/emerge",
+                "-p",
+            ]
+        );
+    }
+
+    #[test]
+    fn both_scopes_force_the_terminal_type() {
+        for scope in [JobScope::None, JobScope::Systemd] {
+            let command = wrapper_command(
+                scope,
+                Path::new("/usr/bin/portuale-agent"),
+                &job(),
+                &dir(),
+                &argv(),
+            );
+            let mut environment = command.get_envs();
+            let (name, value) = environment.next().expect("the forced TERM");
+            assert_eq!(name, std::ffi::OsStr::new("TERM"), "scope {scope:?}");
+            assert_eq!(
+                value,
+                Some(std::ffi::OsStr::new(FORCED_TERM)),
+                "scope {scope:?}"
+            );
+            assert!(environment.next().is_none(), "scope {scope:?}");
+        }
+    }
+}

@@ -82,3 +82,6 @@ The per-run resolver context: BFS request fields plus the derived required-set c
 
 ## (see source)
 - Backlog numbers removed from the comment (original text): The required sets' installed closure for the complete-graph missed-update parents (#573): the complete pass uses `complete_seed_atoms`, a plain pass only has the blocker seeds (the CLI fills those on every phase). Read by nothing but the report-only parent scan, so it cannot move a merge.
+
+## field progress
+- #977 S2: a clone of `ResolveRequest::progress` (`Option<Arc<ProgressCounters>>`), shared by every pass and the result's assembly. The counters are written there, never read by resolver logic; `run_pass`, the entry-push sites, the queue pop and the driver's restart arms are the only readers of the field (each an `Option` branch).

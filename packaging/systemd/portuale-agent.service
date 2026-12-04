@@ -1,0 +1,31 @@
+[Unit]
+Description=portuale agent (root job runner for ponte)
+Documentation=https://github.com/portuale/portuale
+Requires=portuale-agent.socket
+After=portuale-agent.socket
+
+[Service]
+# The service is started by portuale-agent.socket and takes the listening
+# socket from socket activation (LISTEN_FDS); no --socket argument. The job
+# wrappers run in their own transient scopes, so they are not in this unit's
+# control group and a restart does not signal them.
+# `ponte` must exist before the unit starts: the group is the socket's owner
+# group here and the group the agent admits peers from (see the socket unit).
+ExecStart=/usr/bin/portuale-agent --job-scope systemd
+# systemd sets HOME only for units with User=; the agent is root and a root
+# shell would have HOME=/root, so the job environment gets it from here.
+Environment=HOME=/root
+# LANG is not set here: the manager's environment supplies it from
+# /etc/locale.conf, as it does for every service.
+Restart=on-failure
+# The running job's PTY master is kept in the service manager's descriptor
+# store, so a restart or a crash hands it back to the new agent (see the S6b
+# evidence). `NotifyAccess=main` admits the agent's own FDSTORE datagrams
+# without Type=notify. `FileDescriptorStorePreserve=yes` also keeps the store
+# across an explicit `stop`; it requires systemd 254 or newer.
+FileDescriptorStoreMax=64
+FileDescriptorStorePreserve=yes
+NotifyAccess=main
+
+[Install]
+WantedBy=multi-user.target

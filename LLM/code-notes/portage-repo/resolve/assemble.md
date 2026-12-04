@@ -3,6 +3,7 @@ Assembling the final result.
 
 ## fn assemble_result::backtrack_restarts
 - Backlog #59 S2: the search's restart count (`passes - 1` inside `backtracking_resolve`'s loop).
+- #977 S2: the result's counts are stored into the run's `ProgressCounters` as the result is built (`set_restarts(backtrack_restarts)`, `set_max_restarts(ctx.backtrack_max)`), so the snapshot carries the same `backtrack: N/M` the text line prints. A later assembly of the same search overwrites them.
 - Backlog numbers removed from the comment (original text): A slot-operator rebuild joins the walk as a parentless root, so no edge says why it is in the plan: name the provider whose new sub-slot caused it (#713).
 
 ## fn assemble_result abi-rebuild fallback
@@ -26,6 +27,7 @@ Assembling the final result.
 
 ## fn assemble_result merge-order sort
 - Backlog #278: Portage `get_cycles` iterates digraph insertion order.
+- #977 S2: the sort is where `Phase::Order` is stored (`topological_merge_order` is the merge order's only producer; `crates/portuale` renders the already-sorted entries). `run_pass` resets the phase to `Resolve` at the next pass start.
 
 ## fn build_cycle_display (buildpkgonly check)
 - Portage `depgraph.py:5706-5717` (see `GraphResult::buildpkgonly_deps_unsatisfied`). Backlog #72 B3.

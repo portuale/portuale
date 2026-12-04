@@ -770,6 +770,7 @@ pub(crate) struct PushUnresolvedEntryArgs<'a> {
     pub(crate) use_suggestion: Option<(String, Vec<(String, bool)>)>,
     pub(crate) parent_use_suggestion: Option<ParentUseSuggestion>,
     pub(crate) item_targets_running_root: bool,
+    pub(crate) ctx: &'a ResolveCtx<'a>,
     pub(crate) state: &'a mut PassState,
 }
 
@@ -783,8 +784,12 @@ pub(crate) fn push_unresolved_entry(args: PushUnresolvedEntryArgs<'_>) {
         use_suggestion,
         parent_use_suggestion,
         item_targets_running_root,
+        ctx,
         state,
     } = args;
+    if let Some(progress) = &ctx.progress {
+        progress.bump_nodes();
+    }
     state.entries.push(GraphEntry {
         bootstrap: None,
         discovery: 0,
@@ -919,6 +924,7 @@ pub(crate) fn record_unresolved_dep(args: RecordUnresolvedDepArgs<'_>) {
         use_suggestion,
         parent_use_suggestion,
         item_targets_running_root,
+        ctx,
         state: &mut *state,
     });
 }

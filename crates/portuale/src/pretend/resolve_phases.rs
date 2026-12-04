@@ -89,6 +89,8 @@ pub(crate) struct RunResolvePhasesArgs<'a> {
     pub(crate) color: &'a Colorizer,
     /// The run-shared allow-list, built once by the caller.
     pub(crate) categories: std::rc::Rc<portage_repo::Categories>,
+    /// The run's progress counters, when the event sink exists.
+    pub(crate) progress: Option<std::sync::Arc<portage_util::ProgressCounters>>,
 }
 
 /// The values [`resolve_once`] reads from its caller.
@@ -111,6 +113,9 @@ pub(crate) struct ResolveOnceArgs<'a> {
     pub(crate) categories: std::rc::Rc<portage_repo::Categories>,
     /// Shared by the passes of one run: they walk the same graphs.
     pub(crate) tree_sim_memo: std::rc::Rc<portage_repo::TreeSimMemo>,
+    /// The run's progress counters, when the event sink exists: only the walk
+    /// whose result is reported carries them.
+    pub(crate) progress: Option<std::sync::Arc<portage_util::ProgressCounters>>,
 }
 
 /// One resolver run: the request built from the plan and the options.
@@ -131,6 +136,7 @@ pub(crate) fn resolve_once(args: ResolveOnceArgs<'_>) -> Result<GraphResult, por
         seed_masks,
         categories,
         tree_sim_memo,
+        progress,
     } = args;
     let &ResolvePlan {
         ref complete_seed_atoms,
@@ -275,6 +281,7 @@ pub(crate) fn resolve_once(args: ResolveOnceArgs<'_>) -> Result<GraphResult, por
         solver,
         categories: Some(categories),
         tree_sim_memo: Some(tree_sim_memo),
+        progress,
     };
     let _span = portage_util::profile::span(format!("resolve_once complete={complete}"));
     active_resolver_for(solver).resolve(&req)
@@ -294,7 +301,11 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
         repos,
         color,
         categories,
+        progress,
     } = args;
+    if let Some(progress) = &progress {
+        progress.set_phase(portage_util::Phase::Resolve);
+    }
     let tree_sim_memo = std::rc::Rc::<portage_repo::TreeSimMemo>::default();
     let &ResolvePlan {
         ref root_deps_running_root,
@@ -333,6 +344,7 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
             seed_masks,
             categories: std::rc::Rc::clone(&categories),
             tree_sim_memo: std::rc::Rc::clone(&tree_sim_memo),
+            progress: progress.clone(),
         })
     };
     let handle = |r: Result<portage_repo::GraphResult, crate::error::Error>| match r {
@@ -441,6 +453,10 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
                     seed_masks: &portage_repo::SettledMasks::default(),
                     categories,
                     tree_sim_memo: std::rc::Rc::default(),
+                    // A throwaway duplicate of phase 1's walk running beside
+                    // it: counting it would double `nodes`/`deps` and reset
+                    // the shared `restarts` mid-run.
+                    progress: None,
                 })
             })
         });
@@ -654,6 +670,14 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
         if let portage_repo::ResolveOutcome::Aborted { partial, .. } = &mut result.outcome {
             portage_repo::repaint_running_root_entry_displays(gate, partial, running, running_cfg);
         }
+    }
+    // The text line prints this result's numbers, not the last walk's: a
+    // complete pass or a `--rebuild-if-*` carry can move either. The merge
+    // order is settled, so the run is in its order phase from here on.
+    if let Some(progress) = &progress {
+        progress.set_restarts(result.backtrack_restarts);
+        progress.set_max_restarts(u64::from(result.backtrack_max));
+        progress.set_phase(portage_util::Phase::Order);
     }
     Ok(result)
 }

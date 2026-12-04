@@ -13,3 +13,6 @@ One resolver pass (BFS walk) over the dependency graph.
 
 ## fn run_pass (stale-positive drop, backlog #652 leg A)
 - The pass-constant `union_constraints` map goes through `drop_stale_positives` (see `backtrack_params.md`) before the walk: one hook, all readers re-resolve post-skip. No stored state changes (branch-local filtering only); the #650 withhold and #651 skip-if-masked paths read masks, not positives, and stay byte-identical where the trigger is absent.
+
+## progress phase (#977 S2)
+- `run_pass` stores `Phase::Resolve` at the top, so a previous pass's assembly leaving `Phase::Order` does not stick into the search.

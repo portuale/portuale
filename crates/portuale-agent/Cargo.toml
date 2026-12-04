@@ -1,0 +1,18 @@
+[package]
+name = "portuale-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Root job runner for ponte: one command at a time in its own PTY."
+
+[dependencies]
+portuale-agent-proto = { path = "../portuale-agent-proto" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rustix = { version = "1", features = ["process", "pty", "termios"] }
+tokio = { version = "1", features = ["rt", "net", "time", "io-util", "sync"] }
+vt100 = "=0.18.1"
+
+[lints]
+workspace = true

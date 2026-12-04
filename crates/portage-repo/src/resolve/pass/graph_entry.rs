@@ -241,6 +241,9 @@ pub(crate) fn push_graph_entry(args: PushGraphEntryArgs<'_>) -> PushGraphEntryOu
         _ => Vec::new(),
     };
     oldbest.sort_by(|a, b| vercmp_ordering(&a.version, &b.version));
+    if let Some(progress) = &ctx.progress {
+        progress.bump_nodes();
+    }
     state.entries.push(GraphEntry {
         bootstrap: None,
         discovery: 0,

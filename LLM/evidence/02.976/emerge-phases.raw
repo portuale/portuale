@@ -1,0 +1,53 @@
+Script started on 2026-12-04 01:27:47+00:00 [COMMAND="emerge -1 porttest/phases" <not executed on terminal>]
+
+[33;01m * IMPORTANT:[39;49;00m 15 news items need reading for repository 'gentoo'.
+[33;01m *[39;49;00m Use [32;01meselect news read[39;49;00m to view new items.
+
+Calculating dependencies [?25l-\|/-\Calculating dependencies ... done![K
+[?25hDependency resolution took [32m0.49[39;49;00m s (backtrack: 0/20).
+
+[?25h!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+
+>>> Verifying ebuild manifests
+
+>>> Running pre-merge checks for [32mporttest/phases-1.0[39;49;00m
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+Unable to unshare: EPERM (for FEATURES="pid-sandbox")
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+Unable to unshare: EPERM (for FEATURES="ipc-sandbox network-sandbox pid-sandbox")
+
+>>> Emerging ([33;01m1[39;49;00m of [33;01m1[39;49;00m) [32mporttest/phases-1.0::porttest[39;49;00m
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+Unable to unshare: EPERM (for FEATURES="ipc-sandbox network-sandbox pid-sandbox")
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+Unable to unshare: EPERM (for FEATURES="pid-sandbox")
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+Unable to unshare: EPERM (for FEATURES="ipc-sandbox network-sandbox pid-sandbox")
+
+>>> Install porttest/phases-1.0 into /var/tmp/portage/porttest/phases-1.0/image
+>>> Completed installing porttest/phases-1.0 into /var/tmp/portage/porttest/phases-1.0/image
+
+ [32m*[0m Final size of build directory: 1 KiB
+ [32m*[0m Final size of installed tree:  5 KiB
+
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+
+>>> Installing ([33;01m1[39;49;00m of [33;01m1[39;49;00m) [32mporttest/phases-1.0::porttest[39;49;00m
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+Unable to unshare: EPERM (for FEATURES="ipc-sandbox network-sandbox pid-sandbox")
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+!!! cgroup: cannot create base cgroup /sys/fs/cgroup/portage: [Errno 30] Read-only file system: '/sys/fs/cgroup/portage'
+Unable to unshare: EPERM (for FEATURES="ipc-sandbox network-sandbox pid-sandbox")
+
+>>> Completed ([33;01m1[39;49;00m of [33;01m1[39;49;00m) [32mporttest/phases-1.0::porttest[39;49;00m
+
+[33;01m * IMPORTANT:[39;49;00m 15 news items need reading for repository 'gentoo'.
+[33;01m *[39;49;00m Use [32;01meselect news read[39;49;00m to view new items.
+
+
+Script done on 2026-12-04 01:27:49+00:00 [COMMAND_EXIT_CODE="0"]
