@@ -43,6 +43,7 @@ mod portageq;
 mod preserved_libs;
 mod pretend;
 mod privileges;
+mod progress;
 mod regen;
 mod remote;
 mod remote_bundle;
@@ -224,7 +225,7 @@ fn exit_quietly_on_broken_pipe() {
 pub fn run() -> ExitCode {
     // First statement: take the progress descriptor before any thread exists,
     // strip the variable from the environment and keep the sink for the run.
-    let _event_sink = portage_util::EventSink::from_env();
+    progress::install(portage_util::EventSink::from_env());
     exit_quietly_on_broken_pipe();
     // The helper entry runs first, from `args_os()` (raw filenames may not
     // be UTF-8), before anything else: no config, no extraction, no atexit.
