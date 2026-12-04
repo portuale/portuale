@@ -1,0 +1,19 @@
+Script started on 2026-12-04 01:28:01+00:00 [COMMAND="emerge -1 --ask porttest/docs" <not executed on terminal>]
+
+[33;01m * IMPORTANT:[39;49;00m 15 news items need reading for repository 'gentoo'.
+[33;01m *[39;49;00m Use [32;01meselect news read[39;49;00m to view new items.
+
+
+[32mThese are the packages that would be merged, in order:[39;49;00m
+
+Calculating dependencies [?25l-\|/Calculating dependencies ... done![K
+[?25hDependency resolution took [32m0.37[39;49;00m s (backtrack: 0/20).
+
+[[32mebuild[39;49;00m  [32;01mN[39;49;00m     ] [32mporttest/docs-1.0[39;49;00m 
+
+[01mWould you like to merge these packages?[39;49;00m [[32;01mYes[39;49;00m/[31;01mNo[39;49;00m] n
+
+Quitting.
+
+[?25h
+Script done on 2026-12-04 01:28:04+00:00 [COMMAND_EXIT_CODE="130"]
