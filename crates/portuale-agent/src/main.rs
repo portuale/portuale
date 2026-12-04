@@ -1,22 +1,38 @@
-//! Command-line entry point: the hidden `job-exec` wrapper and a one-job `run`.
+//! Command-line entry point: the socket server, the hidden `job-exec` wrapper
+//! and a one-job `run`.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
+use portuale_agent::auth::{PermissiveValidator, UnixPeerAuthorizer};
+use portuale_agent::server::{Limits, listening_socket, serve};
 use portuale_agent::{JobScope, Runner, job_exec};
 use portuale_agent_proto::{JobState, RunRequest};
 
 const DEFAULT_JOBS_DIR: &str = "/var/lib/portuale-agent/jobs";
 
+/// The group whose members may talk to the socket.
+const DEFAULT_PEER_GROUP: &str = "ponte";
+
 const USAGE: &str = "\
 usage:
+  portuale-agent [--jobs-dir PATH] [--job-scope none|systemd]
+                 [--socket PATH] [--peer-group NAME|GID]
   portuale-agent [--jobs-dir PATH] [--job-scope none|systemd] run [--rows N] [--cols N] -- <command> [args...]
   portuale-agent job-exec <job-dir> -- <command> [args...]
 
+With no subcommand the agent serves the Unix socket. Under systemd it takes
+the listening socket from socket activation (`LISTEN_FDS`, fd 3); with
+`--socket` it binds that path itself, for tests and hand runs.
+
 --jobs-dir    the directory holding one subdirectory per job
               (default /var/lib/portuale-agent/jobs)
---job-scope   where the job runs: directly under the agent (`none`, the
-              default) or in a transient systemd scope (`systemd`)
+--job-scope   where a job runs: directly under the agent (`none`, the default)
+              or in a transient systemd scope (`systemd`)
+--socket      bind this path instead of taking a socket from systemd
+--peer-group  the group a Unix peer must have (default ponte); a numeric value
+              is used as a gid, which the tests do
 --rows        the job terminal's height (default 48)
 --cols        the job terminal's width (default 160)
 
@@ -37,6 +53,8 @@ fn main() -> ExitCode {
 fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
     let mut jobs_dir = PathBuf::from(DEFAULT_JOBS_DIR);
     let mut scope = JobScope::None;
+    let mut socket = None;
+    let mut peer_group = DEFAULT_PEER_GROUP.to_owned();
     let mut index = 0;
     while index < args.len() {
         let argument = &args[index];
@@ -45,6 +63,9 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
         }
         if argument == "job-exec" {
             return job_exec_command(args.split_off(index + 1));
+        }
+        if argument == "serve" {
+            return serve_command(jobs_dir, scope, socket, peer_group);
         }
         if argument == "--help" || argument == "-h" {
             println!("{USAGE}");
@@ -57,6 +78,16 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
         }
         if let Some(value) = argument.strip_prefix("--job-scope=") {
             scope = parse_scope(value)?;
+            index += 1;
+            continue;
+        }
+        if let Some(value) = argument.strip_prefix("--socket=") {
+            socket = Some(PathBuf::from(value));
+            index += 1;
+            continue;
+        }
+        if let Some(value) = argument.strip_prefix("--peer-group=") {
+            peer_group = value.to_owned();
             index += 1;
             continue;
         }
@@ -73,10 +104,23 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
                 scope = parse_scope(args.get(index + 1).ok_or("--job-scope needs a value")?)?;
                 index += 2;
             }
+            "--socket" => {
+                socket = Some(PathBuf::from(
+                    args.get(index + 1).ok_or("--socket needs a path")?.clone(),
+                ));
+                index += 2;
+            }
+            "--peer-group" => {
+                peer_group = args
+                    .get(index + 1)
+                    .ok_or("--peer-group needs a group name or gid")?
+                    .clone();
+                index += 2;
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    Err("no command".to_owned())
+    serve_command(jobs_dir, scope, socket, peer_group)
 }
 
 /// Read the `--job-scope` value.
@@ -86,6 +130,34 @@ fn parse_scope(value: &str) -> Result<JobScope, String> {
         "systemd" => Ok(JobScope::Systemd),
         other => Err(format!("--job-scope is none or systemd, not {other}")),
     }
+}
+
+/// Serve the Unix socket until the process is stopped.
+fn serve_command(
+    jobs_dir: PathBuf,
+    scope: JobScope,
+    socket: Option<PathBuf>,
+    peer_group: String,
+) -> Result<ExitCode, String> {
+    // The listening socket comes first: socket activation strips its variables
+    // from the environment, which is only safe before the runner starts its
+    // worker thread.
+    let listener = listening_socket(socket.as_deref()).map_err(|error| error.to_string())?;
+    let runner = Runner::new_with_scope(jobs_dir, scope).map_err(|error| error.to_string())?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+    runtime
+        .block_on(serve(
+            listener,
+            Arc::new(runner),
+            Arc::new(UnixPeerAuthorizer::new(&peer_group)),
+            Arc::new(PermissiveValidator),
+            Limits::default(),
+        ))
+        .map_err(|error| error.to_string())?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Run one job to its end and print its final record as JSON.

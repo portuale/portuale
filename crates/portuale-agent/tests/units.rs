@@ -1,0 +1,102 @@
+//! The systemd units: their activation and environment settings, and a syntax
+//! check with `systemd-analyze verify` when the tool is available.
+//!
+//! `systemd-analyze verify` is run on copies with the two host-specific values
+//! replaced (`SocketGroup=ponte` with a group that exists, and the
+//! `ExecStart` binary with `/bin/true`), because this test host has neither the
+//! `ponte` group nor `/usr/bin/portuale-agent`. That checks the unit syntax;
+//! when the tool is missing the structural checks below are the only check and
+//! the test says so.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const SOCKET_UNIT: &str = "portuale-agent.socket";
+const SERVICE_UNIT: &str = "portuale-agent.service";
+
+fn unit_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/systemd")
+}
+
+fn read_unit(name: &str) -> String {
+    fs::read_to_string(unit_dir().join(name)).unwrap()
+}
+
+fn assert_directive(unit: &str, directive: &str) {
+    assert!(
+        unit.lines().any(|line| line.trim() == directive),
+        "missing `{directive}`"
+    );
+}
+
+#[test]
+fn the_socket_unit_listens_for_the_ponte_group() {
+    let unit = read_unit(SOCKET_UNIT);
+    assert_directive(&unit, "[Socket]");
+    assert_directive(&unit, "ListenStream=/run/portuale/agent.sock");
+    assert_directive(&unit, "SocketMode=0660");
+    assert_directive(&unit, "SocketGroup=ponte");
+}
+
+#[test]
+fn the_service_unit_activates_the_socket_and_sets_the_job_environment() {
+    let unit = read_unit(SERVICE_UNIT);
+    assert_directive(&unit, "[Service]");
+    assert_directive(&unit, "RuntimeDirectory=portuale");
+    assert_directive(&unit, "ExecStart=/usr/bin/portuale-agent");
+    assert_directive(&unit, "Restart=on-failure");
+    assert_directive(&unit, "Environment=HOME=/root");
+    assert!(
+        unit.contains("locale.conf") && unit.contains("LANG"),
+        "the unit must say where LANG comes from"
+    );
+    assert!(
+        unit.contains("ponte") && unit.contains("group"),
+        "the unit must say the ponte group is a prerequisite"
+    );
+    assert!(
+        !unit.contains("FileDescriptorStoreMax"),
+        "the fd store belongs to S6b, not this slice"
+    );
+}
+
+#[test]
+fn systemd_analyze_accepts_the_units_when_available() {
+    if Command::new("systemd-analyze")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("systemd-analyze is missing; only the structural checks ran");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("portuale-agent-units-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let socket = read_unit(SOCKET_UNIT).replace("SocketGroup=ponte", "SocketGroup=root");
+    let service = read_unit(SERVICE_UNIT)
+        .replace("ExecStart=/usr/bin/portuale-agent", "ExecStart=/bin/true")
+        .replace(
+            "RuntimeDirectory=portuale",
+            "RuntimeDirectory=portuale-check",
+        );
+    fs::write(dir.join(SOCKET_UNIT), socket).unwrap();
+    fs::write(dir.join(SERVICE_UNIT), service).unwrap();
+
+    let output = Command::new("systemd-analyze")
+        .arg("verify")
+        .arg("--man=no")
+        .arg(dir.join(SOCKET_UNIT))
+        .arg(dir.join(SERVICE_UNIT))
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        output.status.success(),
+        "systemd-analyze verify failed:\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

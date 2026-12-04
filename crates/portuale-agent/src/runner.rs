@@ -256,6 +256,53 @@ impl Runner {
         Ok(info)
     }
 
+    /// One job's record, after checking the identifier names a job this agent
+    /// serves.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownJob`] for a malformed identifier or a job with
+    /// no record, and the failing read error otherwise.
+    pub fn get(&self, job: &JobId) -> Result<JobInfo> {
+        self.shared.check_job(job)?;
+        self.info(job)
+    }
+
+    /// Every job under the job root, newest first.
+    ///
+    /// A directory that is not a plain job name, or whose record cannot be
+    /// read, is left out instead of failing the whole listing.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failing directory read error.
+    pub fn list(&self) -> Result<Vec<JobInfo>> {
+        let mut jobs = Vec::new();
+        for entry in fs::read_dir(&self.jobs_dir)? {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if !file_type.is_dir() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let job = JobId::from(name);
+            if !meta::valid_job_id(&job) {
+                continue;
+            }
+            if let Ok(info) = self.info(&job) {
+                jobs.push(info);
+            }
+        }
+        jobs.sort_by(|left, right| right.job.cmp(&left.job));
+        Ok(jobs)
+    }
+
     /// How many of `job`'s rows are frozen in `lines.dat`.
     ///
     /// # Errors
