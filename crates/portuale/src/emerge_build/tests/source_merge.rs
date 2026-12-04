@@ -888,6 +888,130 @@ fn run_merge_loop_keep_going_skips_the_failed_packages_transitive_dependents() {
     assert_eq!(err.message, "dep boom");
 }
 
+/// A real `@world` plan holds every installed package the deep walk touched, so
+/// `required_by` chains run through rows that are not part of the merge. A failed
+/// upgrade must drop only the packages that themselves merge *and* depend on it
+/// (directly or through other merging rows); an installed row that depends on it
+/// keeps its old, working copy and drags nothing else down.
+///
+/// Field case, run 2026-12-04T10:00:07: `openmp` failed, its installed parents
+/// (`portage-utils`, `llama-cpp`, ...) pulled in 2066 of 2229 rows, and every
+/// independent merging package (`noto`, `xapian`, `firefox`, ...) was dropped.
+fn installed_row(package: &str, required_by: &[&str]) -> GraphEntry {
+    let mut entry = source_entry(
+        package,
+        PretendOutcome::AlreadyInstalled {
+            version: "1".into(),
+        },
+    );
+    entry.required_by = required_by
+        .iter()
+        .map(|p| ("dev-libs".to_string(), (*p).to_string()))
+        .collect();
+    entry
+}
+
+#[test]
+fn run_merge_loop_keep_going_does_not_drop_through_an_installed_row() {
+    // bad <- installed (already satisfied, not merging) <- unrelated (merging).
+    // `unrelated` needs `installed`, which keeps its old copy: it must merge.
+    let mut bad = source_entry(
+        "bad",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    bad.required_by = vec![("dev-libs".into(), "installed".into())];
+    let installed = installed_row("installed", &["unrelated"]);
+    let unrelated = source_entry(
+        "unrelated",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+
+    let mut merged: Vec<String> = Vec::new();
+    let root = tempdir();
+    let no_paths = |_: &GraphEntry| None;
+    let report = FailReport {
+        root: &root,
+        source_paths: &no_paths,
+        features: String::new(),
+        quiet: false,
+        background: false,
+        quiet_fail: false,
+    };
+    let _ = run_merge_loop(&[bad, installed, unrelated], true, &report, |_, e, _| {
+        if e.package == "bad" {
+            return Err("bad boom".into());
+        }
+        merged.push(e.package.clone());
+        Ok(())
+    });
+
+    assert!(
+        merged.contains(&"unrelated".to_string()),
+        "`unrelated` only depends on an installed row and must still merge; merged: {merged:?}"
+    );
+}
+
+#[test]
+fn run_build_scheduler_keep_going_does_not_drop_through_an_installed_row() {
+    // Same shape through the parallel scheduler: schedbad fails, its installed
+    // parent `schedinstalled` is satisfied, and `schedok` (which only needs the
+    // installed row) must still build and merge.
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let root = tempdir();
+    let distdir = tempdir();
+    let portage_tmpdir = tempdir();
+
+    let mut bad = source_entry(
+        "schedbad",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    bad.required_by = vec![("dev-libs".into(), "schedinstalled".into())];
+    let installed = installed_row("schedinstalled", &["schedok"]);
+    let ok = source_entry(
+        "schedok",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    let entries = vec![bad, installed, ok];
+
+    let options = ebuild_merge::MergeOptions {
+        distdir: distdir.path().to_path_buf(),
+        config_root: config_root.clone(),
+        ..ebuild_merge::MergeOptions::default()
+    };
+    let _ = run_source_merge(RunSourceMergeArgs {
+        entries: &entries,
+        repos: &repos,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        options: &options,
+        keep_going: true,
+        buildpkg: None,
+        buildpkg_exclude: &[],
+        jobs: 2,
+        load_average: None,
+        capture_log: false,
+        mode: StatusMode::for_tests(),
+    })
+    .expect_err("the failed schedbad must still fail the run");
+
+    assert!(
+        root.join("var/db/pkg/dev-libs/schedok-1.0/CONTENTS")
+            .is_file(),
+        "schedok only depends on an installed row and must still merge"
+    );
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&portage_tmpdir);
+}
+
 #[test]
 fn run_merge_loop_keep_going_restarts_the_progress_counter() {
     // bad <- top; `good` is independent. After `bad` fails and `top` is dropped,
