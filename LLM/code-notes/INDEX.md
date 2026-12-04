@@ -407,6 +407,7 @@
 - [crates/portuale/src/ebuild_phases/runtime_paths.rs](portuale/ebuild_phases/runtime_paths.md) — Where the phase runtime (`bin/`, `pym/`) and the repository live; the embedded runtime.
 - [crates/portuale/src/ebuild_phases/sandbox.rs](portuale/ebuild_phases/sandbox.md) — The phase shell backend, the calling-environment filter, and sandbox/isolation.
 - [crates/portuale/src/ebuild_phases/scheduler_registry.rs](portuale/ebuild_phases/scheduler_registry.md) — Child processes registered for the build scheduler to kill.
+- [crates/portuale/src/ebuild_phases/signal_exit.rs](portuale/ebuild_phases/signal_exit.md) — What `SIGINT`/`SIGTERM` does to a running build and to a merge.
 - [crates/portuale/src/ebuild_phases/single_phase.rs](portuale/ebuild_phases/single_phase.md) — Single phases, clean, instprep, and phases run from a saved environment.
 - [crates/portuale/src/ebuild_phases/stamp_skip.rs](portuale/ebuild_phases/stamp_skip.md) — Portage's short-circuit lines around the phase chain (S5, #351 351-STAMP).
 - [crates/portuale/src/ebuild_phases/standalone_config.rs](portuale/ebuild_phases/standalone_config.md) — Configuration for standalone `ebuild` phases and unmerge.
