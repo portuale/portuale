@@ -241,6 +241,15 @@ where
         })
         .collect();
     let cp_of = |e: &GraphEntry| (e.category.clone(), e.package.clone());
+    // Only merging rows can be dropped or pass a failure on: an installed row
+    // keeps its old copy (see `scheduler_skip_dependents`).
+    let merging: HashSet<(String, String)> = entries
+        .iter()
+        .filter(|e| entry_counts_toward_progress(e))
+        .map(cp_of)
+        .collect();
+    let by_cp: HashMap<(String, String), &GraphEntry> =
+        entries.iter().map(|e| (cp_of(e), e)).collect();
 
     let mut ledger = Ledger::default();
     let mut unreported: Vec<String> = Vec::new();
@@ -286,7 +295,11 @@ where
             gone.insert(cp_of(entry));
             while let Some(x) = queue.pop() {
                 for p in dependents.get(&x).into_iter().flatten() {
-                    if gone.insert(p.clone()) {
+                    let met = by_cp
+                        .get(p)
+                        .zip(by_cp.get(&x))
+                        .is_some_and(|(dep, failed)| met_by_installed_copy(dep, failed));
+                    if merging.contains(p) && !met && gone.insert(p.clone()) {
                         dropped_cps.insert(p.clone());
                         queue.push(p.clone());
                     }

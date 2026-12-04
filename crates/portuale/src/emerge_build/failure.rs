@@ -554,6 +554,26 @@ pub(crate) fn atoms_requiring(dependent: &GraphEntry, cp: &(String, String)) -> 
     atoms
 }
 
+/// Whether every atom `dependent` has on `failed` is met by the copy of `failed` that
+/// stays installed when its merge fails (an upgrade, downgrade or reinstall leaves the
+/// old one; a new package leaves nothing). Such a dependent is not dropped: only an
+/// atom the installed copy cannot satisfy makes it unbuildable. An atom that does not
+/// parse counts as unmet. Only the version is compared; slot and USE deps are not.
+// Portage: depgraph.py, _resume_depgraph (`_select_pkg_from_installed` on the atom)
+pub(crate) fn met_by_installed_copy(dependent: &GraphEntry, failed: &GraphEntry) -> bool {
+    let installed = match &failed.outcome {
+        PretendOutcome::Upgrade { from, .. } | PretendOutcome::Downgrade { from, .. } => from,
+        PretendOutcome::Reinstall { version, .. } => version,
+        _ => return false,
+    };
+    let candidate = format!("{}/{}-{installed}", failed.category, failed.package);
+    let cp = (failed.category.clone(), failed.package.clone());
+    atoms_requiring(dependent, &cp).iter().all(|atom| {
+        portage_dep::parse_match_atom(atom)
+            .is_some_and(|a| portage_dep::match_atom_matches_candidate(&a, &candidate, None))
+    })
+}
+
 /// One line per boot row whose reduced build is still the installed one:
 /// the entry's VDB `USE` lacks the flag the boot build removed, so the run
 /// stopped before the definitive row replaced it.
