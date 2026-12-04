@@ -1,0 +1,50 @@
+//! Wire types and framing shared by the portuale agent and its clients.
+//!
+//! The protocol has two layers: control messages ([`Request`], [`Response`])
+//! and terminal view frames ([`ViewFrame`]) carried as [`line`] encodings.
+//! Control messages are JSON; the frames' exact byte form is fixed in a later
+//! slice, and nothing here assumes it. Both travel as `u32` length-prefixed
+//! frames over any byte stream ([`frame`]), so nothing here assumes a Unix
+//! socket either.
+//!
+//! Only the v0 commands are modelled: `run`, `list`, `get`, `cancel`, `view`,
+//! `view_move`, `view_rate`, `view_close` and `log`. `input`, `answer`,
+//! `resize`, `attach` and `subscribe_events` are out of v0.
+
+pub mod frame;
+pub mod job;
+pub mod line;
+pub mod message;
+pub mod view;
+
+pub use frame::{
+    DEFAULT_MAX_FRAME_BYTES, FrameError, read_frame, read_frame_with_cap, write_frame,
+    write_frame_with_cap,
+};
+pub use job::{JobId, JobInfo, JobState, LogRequest, LogResponse, RunRequest};
+pub use line::{Attrs, Color, Line, StyleRun};
+pub use message::{InvalidArg, ProtocolError, Request, Response};
+pub use view::{
+    Anchor, Cursor, ViewFrame, ViewId, ViewMode, ViewMoveRequest, ViewRateRequest, ViewRequest,
+};
+
+use serde::{Deserialize, Serialize};
+
+/// Serialise one control message as the payload of a frame.
+///
+/// # Errors
+///
+/// Returns the serializer's error when the value cannot be represented as
+/// JSON (it never can for the types in this crate).
+pub fn encode_json<T: Serialize>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
+    serde_json::to_vec(value)
+}
+
+/// Parse one control message from a frame payload.
+///
+/// # Errors
+///
+/// Returns the parser's error when the payload is not valid JSON for `T`.
+pub fn decode_json<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, serde_json::Error> {
+    serde_json::from_slice(bytes)
+}
