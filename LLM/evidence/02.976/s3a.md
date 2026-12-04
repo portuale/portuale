@@ -13,7 +13,7 @@ S3 (first paragraph, lifetime bullets, job environment); PTY facts from
 ## Provenance (2026-12-04)
 
 - Worktree `/home/vivo/repo/PORTUALE/.worktrees/ponte-976-977-review/portuale`,
-  branch `ponte/976-977-review`, HEAD `e7870b60` ("Add the agent protocol crate
+  branch `ponte/976-977-review`, HEAD `18e83b6c` ("Add the agent protocol crate
   and its framing (#976 S1)"). rustc/cargo 1.99.0 `(b940084d7 2026-09-28)`.
 - 977 S2 is editing `crates/portage-repo`, `crates/portage-util` and
   `crates/portuale/src/pretend/` in the same worktree. None of those files was
