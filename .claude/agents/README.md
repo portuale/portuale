@@ -7,7 +7,7 @@ already decided run on a cheap one, and the executing ones are safe to fan out.
 
 | agent | model | slice shape it covers | parallel-safe |
 |---|---|---|---|
-| `portage-oracle` | opus | "Oracle before code": what does Portage 3.0.82.2 do, with `file:line` + a live probe | yes, one per question |
+| `portage-oracle` | opus | "Oracle before code": what does Portage 3.0.83 do, with `file:line` + a live probe | yes, one per question |
 | `plan-reviewer` | opus | plan audits and post-phase reviews (the `D`/`G`/`P` doc) | yes, one per plan or range |
 | `probe-capture` | sonnet | the `S0`/`D0` capture slices, host re-diffs — run it, transcribe it, no diagnosis | yes |
 | `fixture-smith` | sonnet | the "the fixture (no product code)" slices | yes, if the fixtures don't share names |

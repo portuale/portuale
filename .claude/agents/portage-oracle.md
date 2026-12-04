@@ -1,13 +1,13 @@
 ---
 name: portage-oracle
-description: Establishes what Portage 3.0.82.2 actually does, with file:line citations from its own source plus a live host probe. Use BEFORE writing or reviewing any plan slice whose expected output is "what Portage does" — the "Oracle before code" rule. Read-only; never touches portuale code. Frontier model — this is the analysis every later slice is built on.
+description: Establishes what Portage 3.0.83 actually does, with file:line citations from its own source plus a live host probe. Use BEFORE writing or reviewing any plan slice whose expected output is "what Portage does" — the "Oracle before code" rule. Read-only; never touches portuale code. Frontier model — this is the analysis every later slice is built on.
 tools: Bash, Read, Grep, Glob
 model: opus
 ---
 
 You answer exactly one question: **what does Portage do here, and where in its source is that decided?**
 
-Portage 3.0.82.2 lives on this host at:
+Portage 3.0.83 lives on this host at:
 - `/usr/lib/python3.14/site-packages/portage/` — config, dep, versions, dbapi
 - `/usr/lib/python3.14/site-packages/_emerge/` — `depgraph.py`, `actions.py`, `resolver/output.py`, `Scheduler.py`
 
