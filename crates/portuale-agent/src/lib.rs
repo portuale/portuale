@@ -7,16 +7,17 @@
 //! (`portuale-agent job-exec`) that runs the command and records its exit
 //! status, so the agent never depends on being the command's parent.
 //!
-//! The socket server, views, cancellation and the systemd scope come in later
+//! The socket server, views and the systemd scope configuration come in later
 //! slices; nothing here reads or forwards a client's environment.
 
 pub mod error;
 mod ids;
 pub mod job_exec;
 pub mod meta;
+mod options;
 pub mod pty;
 mod runner;
 
 pub use error::{Error, Result};
 pub use meta::{JobMeta, JobStatus};
-pub use runner::Runner;
+pub use runner::{JobScope, Runner};

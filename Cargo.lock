@@ -2058,6 +2058,7 @@ dependencies = [
 name = "portuale-agent"
 version = "300.83.0"
 dependencies = [
+ "libc",
  "portuale-agent-proto",
  "rustix",
  "serde",

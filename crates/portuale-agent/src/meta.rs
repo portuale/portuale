@@ -71,14 +71,19 @@ pub struct JobMeta {
 
 impl JobMeta {
     /// The `queued` record for a freshly accepted request.
-    pub fn queued(job: JobId, request: RunRequest, created_at_ms: u64) -> Self {
+    pub fn queued(
+        job: JobId,
+        request: RunRequest,
+        added_options: Vec<String>,
+        created_at_ms: u64,
+    ) -> Self {
         Self {
             format_version: FORMAT_VERSION,
             job,
             state: JobState::Queued,
             argv: request.argv,
             user_extra: request.user_extra,
-            added_options: Vec::new(),
+            added_options,
             cols: request.cols,
             rows: request.rows,
             created_at_ms,

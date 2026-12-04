@@ -3,20 +3,22 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use portuale_agent::{Runner, job_exec};
+use portuale_agent::{JobScope, Runner, job_exec};
 use portuale_agent_proto::{JobState, RunRequest};
 
 const DEFAULT_JOBS_DIR: &str = "/var/lib/portuale-agent/jobs";
 
 const USAGE: &str = "\
 usage:
-  portuale-agent [--jobs-dir PATH] run [--rows N] [--cols N] -- <command> [args...]
+  portuale-agent [--jobs-dir PATH] [--job-scope none|systemd] run [--rows N] [--cols N] -- <command> [args...]
   portuale-agent job-exec <job-dir> -- <command> [args...]
 
---jobs-dir   the directory holding one subdirectory per job
-             (default /var/lib/portuale-agent/jobs)
---rows       the job terminal's height (default 48)
---cols       the job terminal's width (default 160)
+--jobs-dir    the directory holding one subdirectory per job
+              (default /var/lib/portuale-agent/jobs)
+--job-scope   where the job runs: directly under the agent (`none`, the
+              default) or in a transient systemd scope (`systemd`)
+--rows        the job terminal's height (default 48)
+--cols        the job terminal's width (default 160)
 
 `job-exec` is the wrapper the runner starts for each job. It exists so the
 job's exit status is recorded in the job directory, and is not meant to be run
@@ -34,11 +36,12 @@ fn main() -> ExitCode {
 
 fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
     let mut jobs_dir = PathBuf::from(DEFAULT_JOBS_DIR);
+    let mut scope = JobScope::None;
     let mut index = 0;
     while index < args.len() {
         let argument = &args[index];
         if argument == "run" {
-            return run_command(jobs_dir, args.split_off(index + 1));
+            return run_command(jobs_dir, scope, args.split_off(index + 1));
         }
         if argument == "job-exec" {
             return job_exec_command(args.split_off(index + 1));
@@ -52,6 +55,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
             index += 1;
             continue;
         }
+        if let Some(value) = argument.strip_prefix("--job-scope=") {
+            scope = parse_scope(value)?;
+            index += 1;
+            continue;
+        }
         match argument.as_str() {
             "--jobs-dir" => {
                 jobs_dir = PathBuf::from(
@@ -61,14 +69,31 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
                 );
                 index += 2;
             }
+            "--job-scope" => {
+                scope = parse_scope(args.get(index + 1).ok_or("--job-scope needs a value")?)?;
+                index += 2;
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
     Err("no command".to_owned())
 }
 
+/// Read the `--job-scope` value.
+fn parse_scope(value: &str) -> Result<JobScope, String> {
+    match value {
+        "none" => Ok(JobScope::None),
+        "systemd" => Ok(JobScope::Systemd),
+        other => Err(format!("--job-scope is none or systemd, not {other}")),
+    }
+}
+
 /// Run one job to its end and print its final record as JSON.
-fn run_command(jobs_dir: PathBuf, mut args: Vec<String>) -> Result<ExitCode, String> {
+fn run_command(
+    jobs_dir: PathBuf,
+    scope: JobScope,
+    mut args: Vec<String>,
+) -> Result<ExitCode, String> {
     let mut rows = 48u16;
     let mut cols = 160u16;
     let mut index = 0;
@@ -100,7 +125,7 @@ fn run_command(jobs_dir: PathBuf, mut args: Vec<String>) -> Result<ExitCode, Str
         rows,
         env_allow: None,
     };
-    let runner = Runner::new(jobs_dir).map_err(|error| error.to_string())?;
+    let runner = Runner::new_with_scope(jobs_dir, scope).map_err(|error| error.to_string())?;
     let info = runner.submit(request).map_err(|error| error.to_string())?;
     println!("job {}", info.job);
     let info = runner.wait(&info.job).map_err(|error| error.to_string())?;
