@@ -284,11 +284,17 @@ Network:
   `--symlinks` (`FetchTask.py:528-613`).
 - `--fetch-log-dir` receives the merged wget output per file and is removed on
   success.
-- `RESTRICT=fetch` drops every URI without `fetch+`/`mirror+`; `RESTRICT=fetch`
-  or `mirror` drops `mirror://` URIs unless `mirror+` or the mirror name is in
-  `--restrict-mirror-exemptions` (`FetchIterator.py:190-217`). `use_reduce`'s
-  `matchnone` nuance is approximated by evaluating conditionals against USE with
-  missing flags unset; a file with nothing left to fetch is skipped silently.
+- `RESTRICT` is read as `use_reduce(flat=True, matchnone=True)`
+  (`FetchIterator.py:168-176`): every `flag? ( ... )` and `!flag? ( ... )`
+  group is dropped, nested groups included, without consulting `USE`; a plain
+  `mirror`/`fetch` token still applies. An unbalanced string skips every
+  distfile of the cpv and writes `<cpv>\t\tuse_reduce exception <msg>` to the
+  failure log (`restrict_unconditional`; capture
+  `LLM/evidence/09.968/t4-restrict.txt`). `RESTRICT=fetch` drops every URI
+  without `fetch+`/`mirror+`; `RESTRICT=fetch` or `mirror` drops `mirror://`
+  URIs unless `mirror+` or the mirror name is in `--restrict-mirror-exemptions`
+  (`FetchIterator.py:190-217`); a file with nothing left to fetch is skipped
+  silently.
 - `-j` fetches on that many threads (`std::thread::scope`); `--load-average`
   over `/proc/loadavg` drops to one. Results are applied in job order, so rows
   and logs do not depend on the thread count. Each thread has its own
@@ -331,7 +337,5 @@ Network:
 - `--tries` is a prefix of the candidate list (see above).
 - The repository default rule no longer prefers `[DEFAULT] main-repo`; it is the
   original's one-repository rule.
-- `RESTRICT` conditionals are evaluated with unset flags false, not
-  `use_reduce(matchnone=True)`.
 - The parallel check default remains one thread (a check reads a whole file
   into memory), a decided difference already recorded under S2.

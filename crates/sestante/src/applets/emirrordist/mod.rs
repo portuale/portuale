@@ -154,6 +154,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
     }
     let mut counters = Counters::default();
+    let mut cpv_failures = Vec::new();
     if let Err(e) = fetch_missing(
         FetchInput {
             rows: &mut rows,
@@ -165,6 +166,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         },
         err,
         &mut counters,
+        &mut cpv_failures,
     ) {
         let _ = writeln!(err, "emirrordist: {e}");
         return crate::EXIT_ERROR;
@@ -254,6 +256,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             ok_names: &ok_names,
             deleted: &deleted,
             counters: &counters,
+            cpv_failures: &cpv_failures,
             distfiles_db: distfiles_db.as_ref(),
             dir: &dir,
         },
@@ -385,6 +388,8 @@ struct Report<'a> {
     ok_names: &'a [String],
     deleted: &'a [String],
     counters: &'a Counters,
+    /// Whole-cpv failure lines (empty file column), already formatted.
+    cpv_failures: &'a [String],
     distfiles_db: Option<&'a Db>,
     dir: &'a Path,
 }
@@ -403,17 +408,22 @@ fn write_reports(r: Report<'_>, err: &mut dyn Write) -> bool {
                 .map(str::to_string)
         };
         let failure_lines: Vec<String> = r
-            .rows
+            .cpv_failures
             .iter()
-            .filter(|row| matches!(row.status, "missing" | "bad"))
-            .map(|row| {
-                let msg = if row.detail.is_empty() {
-                    row.status
-                } else {
-                    &row.detail
-                };
-                log_line(cpv_of(&row.name).as_deref(), &row.name, msg)
-            })
+            .cloned()
+            .chain(
+                r.rows
+                    .iter()
+                    .filter(|row| matches!(row.status, "missing" | "bad"))
+                    .map(|row| {
+                        let msg = if row.detail.is_empty() {
+                            row.status
+                        } else {
+                            &row.detail
+                        };
+                        log_line(cpv_of(&row.name).as_deref(), &row.name, msg)
+                    }),
+            )
             .collect();
         let success_lines: Vec<String> = r
             .ok_names
@@ -567,6 +577,7 @@ fn fetch_missing(
     input: FetchInput<'_>,
     err: &mut dyn Write,
     counters: &mut Counters,
+    cpv_failures: &mut Vec<String>,
 ) -> Result<(), String> {
     let FetchInput {
         rows,
@@ -589,6 +600,7 @@ fn fetch_missing(
     let seed = o.seed.unwrap_or(o.now as u64);
     let mut rng = Lcg::new(seed);
     let mut jobs = Vec::new();
+    let mut failed_cpvs: std::collections::HashSet<String> = Default::default();
     for r in rows.iter() {
         if !matches!(r.status, "missing" | "bad") {
             continue;
@@ -596,16 +608,25 @@ fn fetch_missing(
         let Some(dist) = dists.get(&r.name) else {
             continue;
         };
-        let Some(mut p) = fetch::plan(dist, &dist.meta, o, &mut |n| rng.pick(n)) else {
-            continue;
-        };
-        p.dest = layouts[0].path(dir, &r.name, &dist.hashes);
-        p.links = layouts[1..]
-            .iter()
-            .map(|l| l.path(dir, &r.name, &dist.hashes))
-            .collect();
-        jobs.push(p);
+        match fetch::plan(dist, &dist.meta, o, &mut |n| rng.pick(n)) {
+            Ok(Some(mut p)) => {
+                p.dest = layouts[0].path(dir, &r.name, &dist.hashes);
+                p.links = layouts[1..]
+                    .iter()
+                    .map(|l| l.path(dir, &r.name, &dist.hashes))
+                    .collect();
+                jobs.push(p);
+            }
+            Ok(None) => {}
+            Err(e) => {
+                if failed_cpvs.insert(dist.cpv.clone()) {
+                    cpv_failures.push(format!("{}\t\tuse_reduce exception {e}\n", dist.cpv));
+                }
+            }
+        }
     }
+    // Portage reads RESTRICT once per cpv, before any fetch task is made.
+    jobs.retain(|p| !failed_cpvs.contains(&p.cpv));
     jobs.sort_by(|a, b| a.name.cmp(&b.name));
     let results = fetch_all(&jobs, o);
     let by_name: std::collections::BTreeMap<&str, &Result<Counters, String>> =

@@ -1970,6 +1970,52 @@ fn restrict_mirror_needs_an_exemption() {
     assert_eq!(fs::read_to_string(dist.join("f.tar")).unwrap(), "hello");
 }
 
+/// An unbalanced `RESTRICT` skips every distfile of the cpv and logs the
+/// exception; it does not fall back to an empty `RESTRICT`.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchIterator.py:168-176`.
+#[test]
+fn unbalanced_restrict_skips_the_package_and_logs() {
+    let (root, dist, src) = fetch_root(
+        "emd-fetch-restrict-unbalanced",
+        "https://x/f.tar https://x/g.tar",
+        "test? ( fetch",
+        &[("f.tar", b"hello"), ("g.tar", b"world")],
+    );
+    let stub = root.join("stub");
+    stub_wget(&stub, "ok");
+    let log = root.join("wget.log");
+    let failure = root.join("failure.log");
+    let markers = root.join("markers");
+    fs::create_dir_all(&markers).unwrap();
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--distfiles",
+            &d(&dist),
+            "--failure-log",
+            failure.to_str().unwrap(),
+        ],
+        &stub,
+        &log,
+        &src,
+        "ok",
+        &markers,
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        !log.exists(),
+        "a distfile of the restricted cpv was fetched"
+    );
+    assert!(!dist.join("f.tar").exists() && !dist.join("g.tar").exists());
+    assert_eq!(
+        fs::read_to_string(&failure).unwrap(),
+        "app-misc/pkg-1.0\t\tuse_reduce exception Missing ')' at end of string\n"
+    );
+}
+
 /// The per-file transcript stays after a failure and is removed on success.
 ///
 /// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:51-58,163-168`.

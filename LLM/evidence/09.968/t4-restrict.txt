@@ -1,0 +1,152 @@
+Capture of the host emirrordist 3.0.83 on 2026-12-05, for backlog #972:
+whether RESTRICT conditionals are evaluated, and what an unbalanced
+RESTRICT does. Original recipe from plan LLM/09.968-gemato-emirrordist-residues.opus.md.
+
+## Fixture
+
+One repository per case, built the same way:
+
+  repo/profiles/repo_name           -> "t"
+  repo/profiles/categories          -> "app-misc"
+  repo/metadata/layout.conf         -> empty
+  repo/app-misc/pkg/pkg-1.0.ebuild  -> EAPI=8, IUSE=test,
+                                       SRC_URI="http://127.0.0.1:18760/f.tar"
+  repo/metadata/md5-cache/app-misc/pkg-1.0 -> the same metadata plus a real _md5_/_mtime_
+  repo/app-misc/pkg/Manifest        -> DIST f.tar 5 SHA256 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+  src/f.tar                         -> "hello" (5 bytes), served by
+                                       python3 -m http.server on 127.0.0.1:18760
+
+The distfiles directory starts empty, so a file that is NOT restricted is
+fetched, and the HTTP server records a GET. A file skipped by RESTRICT
+produces no fetch log and no GET. The host profile is read (config_root
+defaults to /); its `!!! Unable to parse profile` lines are stripped here.
+
+Command (same for every case):
+
+  emirrordist \
+    --repositories-configuration "$(printf '[DEFAULT]\nmain-repo = t\n[t]\nlocation = %s\n' <repo>)" \
+    --repo t --distfiles <dist> --mirror \
+    --failure-log <log> --fetch-log-dir <dir>
+
+################################################################
+## negated_conditional_is_inactive: RESTRICT="!test? ( mirror )" USE=""
+################################################################
+rc=0
+--- stdout
+--- stderr (^!!! lines stripped)
+--- failure log
+(empty)
+--- fetch-log-dir
+(empty)
+--- http requests
+GET /f.tar
+--- dist
+total 4
+-rw-r--r-- 1 vivo users 5  5 dic 17.18 f.tar
+
+################################################################
+## positive_conditional_is_inactive: RESTRICT="test? ( fetch )" USE="test"
+################################################################
+rc=0
+--- stdout
+--- stderr (^!!! lines stripped)
+--- failure log
+(empty)
+--- fetch-log-dir
+(empty)
+--- http requests
+GET /f.tar
+--- dist
+total 4
+-rw-r--r-- 1 vivo users 5  5 dic 17.18 f.tar
+
+################################################################
+## plain_restrict_still_applies: RESTRICT="mirror" USE=""
+################################################################
+rc=0
+--- stdout
+--- stderr (^!!! lines stripped)
+--- failure log
+(empty)
+--- fetch-log-dir
+(empty)
+--- http requests
+(none)
+--- dist
+total 0
+
+################################################################
+## unbalanced: RESTRICT="test? ( fetch" USE=""
+################################################################
+rc=0
+--- stdout
+--- stderr (^!!! lines stripped)
+--- failure log
+app-misc/pkg-1.0		use_reduce exception Missing ')' at end of string
+--- fetch-log-dir
+(empty)
+--- http requests
+(none)
+--- dist
+total 0
+
+################################################################
+## What the port does on the same four fixtures
+################################################################
+
+Built binary: target/release/sestante, same command with `sestante emirrordist`
+in place of `emirrordist`:
+
+  negated_conditional_is_inactive
+  rc=0
+  --- stdout
+  fetched f.tar
+  0 ok, 0 missing, 0 bad, 0 unused
+  --- failure log
+  (empty)
+  --- http requests
+  GET /f.tar
+  --- dist
+  f.tar (5 bytes)
+
+  positive_conditional_is_inactive (USE=test)
+  rc=0
+  --- stdout
+  fetched f.tar
+  0 ok, 0 missing, 0 bad, 0 unused
+  --- failure log
+  (empty)
+  --- http requests
+  GET /f.tar
+  --- dist
+  f.tar (5 bytes)
+
+  plain_restrict_still_applies
+  rc=0
+  --- stdout
+  skipped f.tar
+  0 ok, 0 missing, 0 bad, 0 unused
+  --- failure log
+  (empty)
+  --- http requests
+  (none)
+  --- dist
+  (empty)
+
+  unbalanced
+  rc=0
+  --- stdout
+  skipped f.tar
+  0 ok, 0 missing, 0 bad, 0 unused
+  --- failure log
+  app-misc/pkg-1.0		use_reduce exception Missing ')' at end of string
+  --- http requests
+  (none)
+  --- dist
+  (empty)
+
+The two conditional groups are dropped, so both files are mirrored; a plain
+`mirror` token still blocks the URI; the unbalanced string skips the file and
+writes the same cpv-level failure line as the original. The port also prints a
+`skipped` row for a file RESTRICT leaves nothing to fetch (an existing
+difference in reporting, not in what is fetched).

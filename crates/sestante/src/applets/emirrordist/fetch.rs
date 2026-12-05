@@ -22,6 +22,7 @@ pub(super) const FETCHCOMMAND: &str = concat!(
 /// One file to fetch: the ordered candidates and where it belongs.
 pub(super) struct FetchPlan {
     pub name: String,
+    pub cpv: String,
     pub uris: Vec<String>,
     pub dest: PathBuf,
     pub links: Vec<PathBuf>,
@@ -31,17 +32,20 @@ pub(super) struct FetchPlan {
 
 /// The candidates for `entry`, filesystem mirrors excluded (the caller
 /// tries those first). `rng(n)` picks an index below `n`; tests inject it.
+///
+/// # Errors
+/// The entry's `RESTRICT` is unbalanced.
 pub(super) fn plan(
     entry: &Dist,
     meta: &HashMap<String, String>,
     opts: &Opts,
     rng: &mut dyn FnMut(usize) -> usize,
-) -> Option<FetchPlan> {
+) -> Result<Option<FetchPlan>, String> {
     let use_set: HashSet<String> = meta
         .get("USE")
         .map(|u| u.split_whitespace().map(str::to_string).collect())
         .unwrap_or_default();
-    let restrict = expand_flags(meta.get("RESTRICT").map_or("", String::as_str), &use_set);
+    let restrict = restrict_unconditional(meta.get("RESTRICT").map_or("", String::as_str))?;
     let restrict_fetch = restrict.iter().any(|r| r == "fetch");
     let restrict_mirror = restrict_fetch || restrict.iter().any(|r| r == "mirror");
 
@@ -95,16 +99,17 @@ pub(super) fn plan(
         uris.extend(candidates);
     }
     if uris.is_empty() {
-        return None;
+        return Ok(None);
     }
-    Some(FetchPlan {
+    Ok(Some(FetchPlan {
         name: entry.name.clone(),
+        cpv: entry.cpv.clone(),
         uris,
         dest: PathBuf::new(),
         links: Vec::new(),
         size: entry.size,
         hashes: entry.hashes.clone(),
-    })
+    }))
 }
 
 /// The digests `verify_digests` wants for this plan.
@@ -115,37 +120,50 @@ fn digests_of(plan: &FetchPlan) -> DistfileDigests {
     }
 }
 
-/// `RESTRICT` tokens with USE conditionals resolved (Portage `use_reduce(
-/// flat=True)`; the flags that are not set are dropped).
-fn expand_flags(text: &str, use_set: &HashSet<String>) -> Vec<String> {
-    fn parse(tokens: &[&str], pos: &mut usize, use_set: &HashSet<String>) -> Vec<String> {
+/// `RESTRICT` tokens with every `flag? ( ... )` and `!flag? ( ... )` group
+/// dropped, nested groups included (Portage `use_reduce(flat=True,
+/// matchnone=True)`); the flags are not evaluated.
+///
+/// # Errors
+/// A group is unbalanced.
+fn restrict_unconditional(text: &str) -> Result<Vec<String>, String> {
+    fn parse(tokens: &[&str], pos: &mut usize) -> Result<Vec<String>, String> {
         let mut out = Vec::new();
-        while *pos < tokens.len() && tokens[*pos] != ")" {
+        while *pos < tokens.len() {
             let tok = tokens[*pos];
+            if tok == ")" {
+                return Ok(out);
+            }
             *pos += 1;
-            if let Some(flag) = tok.strip_suffix('?') {
-                let negated = flag.starts_with('!');
-                let flag = flag.trim_start_matches('!');
-                if tokens.get(*pos) == Some(&"(") {
-                    *pos += 1;
-                    let inner = parse(tokens, pos, use_set);
-                    *pos += 1;
-                    let set = use_set.contains(flag);
-                    if set != negated {
-                        out.extend(inner);
-                    }
+            if tok.strip_suffix('?').is_some() {
+                if tokens.get(*pos) != Some(&"(") {
+                    return Err(format!("expected '(', got {:?}", tokens.get(*pos)));
                 }
-            } else if tok != "(" && tok != ")" {
+                *pos += 1;
+                parse(tokens, pos)?;
+                if tokens.get(*pos) != Some(&")") {
+                    return Err("Missing ')' at end of string".to_string());
+                }
+                *pos += 1;
+            } else if tok == "(" {
+                out.extend(parse(tokens, pos)?);
+                if tokens.get(*pos) != Some(&")") {
+                    return Err("Missing ')' at end of string".to_string());
+                }
+                *pos += 1;
+            } else {
                 out.push(tok.to_string());
             }
         }
-        out
+        Ok(out)
     }
-    parse(
-        &text.split_whitespace().collect::<Vec<_>>(),
-        &mut 0,
-        use_set,
-    )
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    let mut pos = 0;
+    let out = parse(&tokens, &mut pos)?;
+    if pos < tokens.len() {
+        return Err("no matching '(' for ')'".to_string());
+    }
+    Ok(out)
 }
 
 /// Fetches one file: filesystem mirrors, then up to `--tries` candidates.
@@ -336,7 +354,7 @@ mod tests {
         let mut meta = Map::new();
         meta.insert("SRC_URI".to_string(), "mirror://gentoo/f.tar".to_string());
         let mut rng = |_: usize| order;
-        plan(&dist, &meta, &opts, &mut rng).unwrap().uris
+        plan(&dist, &meta, &opts, &mut rng).unwrap().unwrap().uris
     }
 
     #[test]
@@ -369,6 +387,90 @@ mod tests {
         meta.insert("SRC_URI".to_string(), "https://x/f.tar".to_string());
         meta.insert("RESTRICT".to_string(), "fetch".to_string());
         let mut rng = |n: usize| n.saturating_sub(1);
-        assert!(plan(&dist, &meta, &opts, &mut rng).is_none());
+        assert!(plan(&dist, &meta, &opts, &mut rng).unwrap().is_none());
+    }
+
+    /// A plan for a plain HTTPS URI under `restrict` and `use_flags`, with no
+    /// I/O beyond the scratch repository directory.
+    fn restrict_plan(
+        tag: &str,
+        restrict: &str,
+        use_flags: &str,
+    ) -> Result<Option<FetchPlan>, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "sestante-fetch-restrict-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("repo/profiles")).unwrap();
+        let opts = crate::applets::emirrordist::opts::test_opts(&dir.join("repo"));
+        let dist = Dist {
+            name: "f.tar".to_string(),
+            size: 1,
+            hashes: Vec::new(),
+            cpv: "app-misc/x-1".to_string(),
+            meta: Map::new(),
+        };
+        let mut meta = Map::new();
+        meta.insert("SRC_URI".to_string(), "https://x/f.tar".to_string());
+        meta.insert("RESTRICT".to_string(), restrict.to_string());
+        if !use_flags.is_empty() {
+            meta.insert("USE".to_string(), use_flags.to_string());
+        }
+        let mut rng = |n: usize| n.saturating_sub(1);
+        plan(&dist, &meta, &opts, &mut rng)
+    }
+
+    #[test]
+    fn restrict_unconditional_drops_every_conditional_group() {
+        assert_eq!(restrict_unconditional("").unwrap(), Vec::<String>::new());
+        assert_eq!(
+            restrict_unconditional("fetch mirror").unwrap(),
+            ["fetch", "mirror"]
+        );
+        assert_eq!(
+            restrict_unconditional("a? ( fetch ) mirror").unwrap(),
+            ["mirror"]
+        );
+        assert_eq!(
+            restrict_unconditional("!a? ( fetch ) mirror").unwrap(),
+            ["mirror"]
+        );
+        assert_eq!(
+            restrict_unconditional("a? ( b? ( fetch ) mirror ) keep").unwrap(),
+            ["keep"]
+        );
+        assert_eq!(
+            restrict_unconditional("|| ( fetch mirror )").unwrap(),
+            ["||", "fetch", "mirror"]
+        );
+    }
+
+    #[test]
+    fn restrict_unconditional_rejects_unbalanced_groups() {
+        for text in ["test? ( fetch", "fetch )", "a? ( b? ( fetch )"] {
+            assert!(restrict_unconditional(text).is_err(), "{text}");
+        }
+        assert_eq!(
+            restrict_unconditional("test? ( fetch").unwrap_err(),
+            "Missing ')' at end of string"
+        );
+    }
+
+    #[test]
+    fn negated_conditional_is_inactive() {
+        let plan = restrict_plan("negated", "!test? ( mirror )", "").unwrap();
+        assert!(plan.is_some(), "a negated conditional restricted a fetch");
+    }
+
+    #[test]
+    fn positive_conditional_is_inactive() {
+        let plan = restrict_plan("positive", "test? ( fetch )", "test").unwrap();
+        assert!(plan.is_some(), "a positive conditional restricted a fetch");
+    }
+
+    #[test]
+    fn plain_restrict_still_applies() {
+        assert!(restrict_plan("plain", "mirror", "").unwrap().is_none());
     }
 }
