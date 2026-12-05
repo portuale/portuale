@@ -328,11 +328,10 @@ fn osdir_links(root: &Path, t: &Target) -> Result<(), String> {
 fn verify(step: &Step, root: &Path, t: &Target) -> Result<(), String> {
     let tuple = &t.tuple;
     let need = |rel: String| -> Result<(), String> {
-        let path = inside_root_path(root, &rel);
-        if path.is_file() {
-            Ok(())
-        } else {
-            Err(format!("{}: missing after {}", path.display(), step.path))
+        match inside_root_path(root, &rel) {
+            Some(path) if path.is_file() => Ok(()),
+            Some(path) => Err(format!("{}: missing after {}", path.display(), step.path)),
+            None => Err(format!("{rel}: unresolved link after {}", step.path)),
         }
     };
     match step.name {
@@ -349,13 +348,13 @@ fn verify(step: &Step, root: &Path, t: &Target) -> Result<(), String> {
                 return Ok(());
             }
             let libs = ["lib", "lib64"]
-                .map(|d| inside_root_path(root, &format!("usr/{tuple}/{d}/libc.so.6")));
-            if libs.iter().any(|p| p.is_file()) {
+                .into_iter()
+                .filter_map(|d| inside_root_path(root, &format!("usr/{tuple}/{d}/libc.so.6")));
+            if libs.into_iter().any(|p| p.is_file()) {
                 Ok(())
             } else {
                 Err(format!(
-                    "{}: missing after {}",
-                    libs[1].display(),
+                    "usr/{tuple}/{{lib,lib64}}/libc.so.6: missing after {}",
                     step.path
                 ))
             }
@@ -366,26 +365,49 @@ fn verify(step: &Step, root: &Path, t: &Target) -> Result<(), String> {
 
 /// The path a check reads for `rel` under `root`. A root-absolute symlink
 /// (eselect writes `/usr/libexec/...`) is resolved inside the root, not on the
-/// host, where it would dangle.
-pub(super) fn inside_root_path(root: &Path, rel: &str) -> PathBuf {
-    let mut path = root.join(rel.trim_start_matches('/'));
+/// host, where it would dangle. `None` when a chain does not settle in eight
+/// hops.
+pub(super) fn inside_root_path(root: &Path, rel: &str) -> Option<PathBuf> {
+    let mut path = lexically_under(root, root, Path::new(rel.trim_start_matches('/')));
     for _ in 0..8 {
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            return path;
-        };
+        let meta = fs::symlink_metadata(&path).ok()?;
         if !meta.file_type().is_symlink() {
-            return path;
+            return Some(path);
         }
-        let Ok(target) = fs::read_link(&path) else {
-            return path;
-        };
-        path = if target.is_absolute() {
-            root.join(target.to_string_lossy().trim_start_matches('/'))
+        let target = fs::read_link(&path).ok()?;
+        let base = if target.is_absolute() {
+            root.to_path_buf()
         } else {
-            path.parent().unwrap_or(root).join(target)
+            path.parent()?.to_path_buf()
         };
+        path = lexically_under(root, &base, &target);
     }
-    path
+    // Eight traversals are enough; the final path may itself be settled.
+    fs::symlink_metadata(&path)
+        .ok()
+        .filter(|meta| !meta.file_type().is_symlink())
+        .map(|_| path)
+}
+
+/// Joins `target` onto `base` with chroot semantics: `..` at the root stops
+/// there, so a link can never name a host file outside `--root`.
+fn lexically_under(root: &Path, base: &Path, target: &Path) -> PathBuf {
+    let mut out = base.to_path_buf();
+    for component in target.components() {
+        match component {
+            std::path::Component::Prefix(_) | std::path::Component::RootDir => {
+                out = root.to_path_buf();
+            }
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if out != root {
+                    out.pop();
+                }
+            }
+            std::path::Component::Normal(name) => out.push(name),
+        }
+    }
+    out
 }
 
 /// The package name of an atom, with any `=` and version selector removed.
@@ -443,5 +465,32 @@ mod tests {
         osdir_links(&root, &t("x86_64-pc-linux-gnu")).unwrap();
         assert!(!root.join("usr/x86_64-pc-linux-gnu").exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_link_chain_and_a_dotdot_escape_stay_inside_the_root() {
+        let tmp = portage_util::TempDir::new("crossdev-inside-root");
+        fs::create_dir_all(tmp.join("usr/bin")).unwrap();
+        fs::create_dir_all(tmp.join("usr/libexec")).unwrap();
+        fs::write(tmp.join("usr/libexec/ld"), "").unwrap();
+        std::os::unix::fs::symlink("/usr/libexec/ld", tmp.join("usr/bin/x-ld")).unwrap();
+        assert!(inside_root_path(&tmp, "usr/bin/x-ld").is_some_and(|p| p.is_file()));
+
+        std::os::unix::fs::symlink("../../usr/libexec/ld", tmp.join("usr/bin/y-ld")).unwrap();
+        assert!(inside_root_path(&tmp, "usr/bin/y-ld").is_some_and(|p| p.is_file()));
+
+        // `..` stops at the root: the host's /etc/passwd is never proof.
+        fs::create_dir_all(tmp.join("etc")).unwrap();
+        fs::write(tmp.join("etc/passwd"), "").unwrap();
+        std::os::unix::fs::symlink("../../../../etc/passwd", tmp.join("usr/bin/escape")).unwrap();
+        assert_eq!(
+            inside_root_path(&tmp, "usr/bin/escape"),
+            Some(tmp.join("etc/passwd"))
+        );
+        // With no in-root target the host's /etc/passwd is still not proof.
+        fs::remove_file(tmp.join("etc/passwd")).unwrap();
+        assert!(!inside_root_path(&tmp, "usr/bin/escape").is_some_and(|p| p.is_file()));
+        assert!(inside_root_path(&tmp, "usr/bin/missing").is_none());
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

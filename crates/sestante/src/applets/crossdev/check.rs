@@ -20,14 +20,17 @@ pub(super) fn check(common: &Common, target: &Target, out: &mut dyn Write) -> u8
     check_packages(common, target, out, &mut failed);
     check_links(common, target, out, &mut failed);
     let gcc = super::exec::inside_root_path(&common.root, &format!("usr/bin/{}-gcc", target.tuple));
-    let present = gcc.is_file();
-    if present {
-        let _ = writeln!(out, "ok {}: exists", gcc.display());
+    let shown = gcc.as_deref().map_or_else(
+        || format!("usr/bin/{}-gcc", target.tuple),
+        |path| path.display().to_string(),
+    );
+    if gcc.as_ref().is_some_and(|path| path.is_file()) {
+        let _ = writeln!(out, "ok {shown}: exists");
     } else {
         failed = true;
-        let _ = writeln!(out, "missing {}: not found", gcc.display());
+        let _ = writeln!(out, "missing {shown}: not found");
     }
-    check_dumpmachine(target, &gcc, present, out, &mut failed);
+    check_dumpmachine(target, gcc.as_deref(), out, &mut failed);
     u8::from(failed)
 }
 
@@ -131,18 +134,16 @@ fn check_links(common: &Common, target: &Target, out: &mut dyn Write, failed: &m
 
 /// `<tuple>-gcc -dumpmachine` names the tuple; a compiler that cannot start
 /// is skipped, because the kernel or the host may not run the target's ELF.
-fn check_dumpmachine(
-    target: &Target,
-    gcc: &Path,
-    present: bool,
-    out: &mut dyn Write,
-    failed: &mut bool,
-) {
-    let subject = format!("{} -dumpmachine", gcc.display());
-    if !present {
-        let _ = writeln!(out, "skipped {subject}: the compiler is missing");
+fn check_dumpmachine(target: &Target, gcc: Option<&Path>, out: &mut dyn Write, failed: &mut bool) {
+    let Some(gcc) = gcc else {
+        let _ = writeln!(
+            out,
+            "skipped {}-gcc -dumpmachine: the compiler path does not resolve inside the root",
+            target.tuple
+        );
         return;
-    }
+    };
+    let subject = format!("{} -dumpmachine", gcc.display());
     match Command::new(gcc).arg("-dumpmachine").output() {
         Ok(o) if o.status.success() => {
             let got = String::from_utf8_lossy(&o.stdout).trim().to_string();
