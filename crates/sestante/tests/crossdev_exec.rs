@@ -1,4 +1,5 @@
-//! `crossdev --execute` drives a fake `portuale`; nothing is built.
+//! `crossdev --execute` and `--clean` drive a fake `portuale`; nothing is
+//! built.
 
 mod support;
 
@@ -11,7 +12,8 @@ const TUPLE: &str = "riscv64-unknown-linux-gnu";
 
 /// A scratch root with a fake `portuale` that logs its argv and environment,
 /// refuses to run before the configuration is there, and creates the files
-/// `verify` expects.
+/// `verify` expects. The root also carries the Portage settings `--clean`
+/// reads its host `CHOST` from.
 struct Fixture {
     root: PathBuf,
     fake: PathBuf,
@@ -22,6 +24,24 @@ fn fixture(name: &str) -> Fixture {
     let root = support::scratch(name);
     let fake = root.join("fake-portuale");
     let log = root.join("fake.log");
+    let repo = root.join("var/db/repos/scratch");
+    fs::create_dir_all(repo.join("profiles")).unwrap();
+    fs::write(repo.join("profiles/repo_name"), "scratch\n").unwrap();
+    let conf = root.join("etc/portage/repos.conf");
+    fs::create_dir_all(&conf).unwrap();
+    fs::write(
+        conf.join("scratch.conf"),
+        format!(
+            "[DEFAULT]\nmain-repo = scratch\n\n[scratch]\nlocation = {}\n",
+            repo.display()
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("etc/portage/make.conf"),
+        "CHOST=\"x86_64-pc-linux-gnu\"\n",
+    )
+    .unwrap();
     fs::write(
         &fake,
         format!(
@@ -81,7 +101,9 @@ impl Fixture {
             cmd.arg("--root").arg(&self.root);
         }
         cmd.args(args);
-        cmd.env("PORTUALE", &self.fake).env_remove("ROOT");
+        cmd.env("PORTUALE", &self.fake)
+            .env_remove("ROOT")
+            .env_remove("CHOST");
         let o = cmd.output().unwrap();
         (
             o.status.code().unwrap_or(-1) as u8,
@@ -335,4 +357,168 @@ fn execute_verify_failure_stops_the_run() {
     assert!(err.contains("run --execute again"), "{err}");
     assert_eq!(f.calls().len(), 1, "{:?}", f.calls());
     assert!(!marker(&f).exists(), "a failed step was recorded as done");
+}
+
+/// The `--unmerge` atoms the fake saw, in order.
+fn unmerges(f: &Fixture) -> Vec<String> {
+    f.calls()
+        .iter()
+        .filter(|c| c.iter().any(|a| a == "--unmerge"))
+        .map(|c| f.atom(c).to_string())
+        .collect()
+}
+
+#[test]
+fn clean_without_yes_only_lists() {
+    let f = fixture("crossdev-clean-list");
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    let built = f.calls().len();
+
+    let (rc, out, err) = f.run(&["-C", TUPLE], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    for pn in ["gcc", "glibc", "linux-headers", "binutils"] {
+        assert!(
+            out.contains(&format!("cross-{TUPLE}/{pn}")),
+            "{pn} is not listed: {out}"
+        );
+    }
+    assert!(out.contains("unmerge"), "{out}");
+    assert!(out.contains("repos.conf/crossdev.conf"), "{out}");
+    assert!(marker(&f).exists(), "the marker went without --yes");
+    assert!(
+        f.root
+            .join("etc/portage/repos.conf/crossdev.conf")
+            .is_file(),
+        "the config went without --yes"
+    );
+    assert_eq!(f.calls().len(), built, "the fake was called without --yes");
+}
+
+#[test]
+fn clean_never_touches_native_packages() {
+    let f = fixture("crossdev-clean-native");
+    let native = f.root.join("var/db/pkg/sys-devel/binutils-2.42");
+    fs::create_dir_all(&native).unwrap();
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+
+    let (rc, out, err) = f.run(&["-C", TUPLE, "--yes"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    let atoms = unmerges(&f);
+    assert!(!atoms.is_empty(), "nothing was unmerged: {out}{err}");
+    for atom in &atoms {
+        assert!(
+            atom.starts_with(&format!("cross-{TUPLE}/")),
+            "{atom} is not a cross atom"
+        );
+    }
+    assert!(native.is_dir(), "a native package was removed");
+    assert!(!marker(&f).exists(), "the marker was not removed");
+    assert!(
+        !f.root.join("etc/portage/repos.conf/crossdev.conf").exists(),
+        "the config was not removed"
+    );
+}
+
+#[test]
+fn clean_of_a_target_never_built_says_nothing_to_remove() {
+    let f = fixture("crossdev-clean-empty");
+    let (rc, out, err) = f.run(&["-C", TUPLE, "--yes"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        out.to_lowercase().contains("nothing to remove"),
+        "unexpected output: {out}"
+    );
+    assert!(!f.log.exists(), "the fake was called: {err}");
+}
+
+#[test]
+fn clean_refuses_the_host_tuple() {
+    let f = fixture("crossdev-clean-host");
+    fs::write(
+        f.root.join("etc/portage/make.conf"),
+        format!("CHOST=\"{TUPLE}\"\n"),
+    )
+    .unwrap();
+    let categories = f.root.join("var/db/repos/crossdev/profiles/categories");
+    fs::create_dir_all(categories.parent().unwrap()).unwrap();
+    fs::write(&categories, format!("cross-{TUPLE}\n")).unwrap();
+
+    let (rc, out, err) = f.run(&["-C", TUPLE, "--yes"], true);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(
+        err.contains(&format!(
+            "refusing to remove the host's own toolchain ({TUPLE})"
+        )),
+        "the refusal is not the host-tuple one: {err}"
+    );
+    assert!(!f.log.exists(), "the fake was called: {err}");
+    assert_eq!(
+        fs::read_to_string(&categories).unwrap(),
+        format!("cross-{TUPLE}\n"),
+        "a refused clean changed the overlay"
+    );
+}
+
+#[test]
+fn clean_takes_the_tuple_as_its_value() {
+    let f = fixture("crossdev-clean-value");
+    let attached = format!("-C{TUPLE}");
+    let long_attached = format!("--clean={TUPLE}");
+    for args in [
+        vec!["-C", TUPLE],
+        vec!["--clean", TUPLE],
+        vec![attached.as_str()],
+        vec![long_attached.as_str()],
+    ] {
+        let (rc, out, err) = f.run(&args, true);
+        assert_eq!(rc, 0, "{args:?}: {out}{err}");
+        assert!(
+            out.to_lowercase().contains("nothing to remove"),
+            "{args:?}: {out}"
+        );
+    }
+    let (rc, _, err) = f.run(&["-t", TUPLE, "-C", TUPLE], true);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("not both") || err.contains("either"), "{err}");
+}
+
+#[test]
+fn clean_json_lists_one_object_per_removal() {
+    let f = fixture("crossdev-clean-json");
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+
+    let (rc, out, err) = f.run(&["--json", "-C", TUPLE], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    let mut kinds = Vec::new();
+    for line in out.lines() {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| {
+            panic!("not one JSON object per line: {line}: {e}");
+        });
+        let kind = v["kind"].as_str().unwrap_or_default().to_string();
+        match kind.as_str() {
+            "unmerge" => assert!(v["atom"].as_str().is_some(), "{line}"),
+            "remove" => assert!(v["path"].as_str().is_some(), "{line}"),
+            "drop" => {
+                assert!(v["line"].as_str().is_some(), "{line}");
+                assert!(v["path"].as_str().is_some(), "{line}");
+            }
+            other => panic!("unexpected clean object: {other}: {line}"),
+        }
+        kinds.push(kind);
+    }
+    assert!(kinds.iter().any(|k| k == "unmerge"), "{out}");
+    assert!(kinds.iter().any(|k| k == "remove"), "{out}");
+    assert!(marker(&f).exists(), "the JSON list removed something");
+
+    let empty = fixture("crossdev-clean-json-empty");
+    let (rc, out, err) = empty.run(&["--json", "-C", TUPLE, "--yes"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(
+        out.trim(),
+        r#"{"kind":"clean","result":"nothing to remove"}"#,
+        "{out}"
+    );
 }

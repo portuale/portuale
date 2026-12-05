@@ -11,10 +11,17 @@ use super::overlay::{inside, write_new};
 use super::plan::Step;
 use super::tuple::{Libc, Target, parse_tuple};
 
-/// Where the steps write and which `portuale` runs them.
+/// Where the steps write and which `portuale` runs them, plus what `--clean`
+/// needs: the plan's emerge steps, the overlay and the output form.
 pub(super) struct ExecEnv {
     pub(super) root: PathBuf,
     pub(super) portuale: PathBuf,
+    /// The plan's emerge steps as `(step name, atom)`, in build order.
+    pub(super) emerge: Vec<(String, String)>,
+    /// The overlay directory, in-system.
+    pub(super) overlay: String,
+    /// `--json`.
+    pub(super) json: bool,
 }
 
 /// The step that stopped the run; `status` is the child's exit code, if it ran.
@@ -204,13 +211,13 @@ fn target_of(steps: &[Step]) -> Option<Target> {
 }
 
 /// The progress marker of a target: one finished step name per line.
-fn marker(root: &Path, tuple: &str) -> PathBuf {
+pub(super) fn marker(root: &Path, tuple: &str) -> PathBuf {
     root.join("var/lib/sestante/crossdev")
         .join(format!("{tuple}.done"))
 }
 
 /// The step names the marker already lists; a missing marker is empty.
-fn read_marker(root: &Path, tuple: &str) -> Result<Vec<String>, String> {
+pub(super) fn read_marker(root: &Path, tuple: &str) -> Result<Vec<String>, String> {
     let path = marker(root, tuple);
     match fs::read_to_string(&path) {
         Ok(text) => Ok(text
@@ -334,7 +341,7 @@ fn verify(step: &Step, root: &Path, t: &Target) -> Result<(), String> {
 }
 
 /// The package name of an atom, with any `=` and version selector removed.
-fn package_of(atom: &str) -> &str {
+pub(super) fn package_of(atom: &str) -> &str {
     let atom = atom.strip_prefix('=').unwrap_or(atom);
     let Some((_, rest)) = atom.split_once('/') else {
         return atom;
