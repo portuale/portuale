@@ -595,6 +595,7 @@
 - [crates/portuale/src/vdb_view.rs](portuale/vdb_view.md) — The read-only filesystem view of an installed-package database for `vdb mount`.
 
 ## portuale-agent
+- [crates/portuale-agent/src/allowlist_file.rs](portuale-agent/allowlist_file.md) — The optional file that may only remove built-in rules and narrow a rule's options.
 - [crates/portuale-agent/src/auth.rs](portuale-agent/auth.md) — The peer authorizer and the argv validator.
 - [crates/portuale-agent/src/main.rs](portuale-agent/main.md) — The command-line entry point: the socket server, the hidden `job-exec` wrapper and a one-job `run`.
 - [crates/portuale-agent/src/retention.rs](portuale-agent/retention.md) — Pruning the job directories of jobs that ended long ago.

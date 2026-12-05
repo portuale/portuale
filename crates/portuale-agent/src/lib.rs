@@ -23,6 +23,7 @@
 //!
 //! Nothing here reads or forwards a client's environment.
 
+pub mod allowlist_file;
 pub mod auth;
 pub mod emulator;
 pub mod error;

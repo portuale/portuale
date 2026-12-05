@@ -27,7 +27,10 @@ pub use job::{JobId, JobInfo, JobState, LogRequest, LogResponse, RunRequest};
 pub use line::{Attrs, Color, Line, StyleRun};
 pub use message::{InvalidArg, ProtocolError, Request, Response};
 pub use split::split_user_extra;
-pub use validate::{ALLOWED, ALLOWLIST_EXAMPLES, JobClass, Validated, validate_argv};
+pub use validate::{
+    ALLOWED, ALLOWLIST_EXAMPLES, JobClass, RULES, Validated, ValidatedOption, rule_name,
+    rule_options, validate_argv,
+};
 pub use view::{
     Anchor, Cursor, ViewFrame, ViewId, ViewMode, ViewMoveRequest, ViewRateRequest, ViewRequest,
 };

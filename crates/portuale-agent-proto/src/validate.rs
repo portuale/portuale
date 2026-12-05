@@ -37,6 +37,17 @@ pub struct Validated {
     pub class: JobClass,
     /// The positional words, in order.
     pub positionals: Vec<String>,
+    /// Every option word the request used, in the order it appeared.
+    pub options: Vec<ValidatedOption>,
+}
+
+/// One option word a request used, as the validator read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedOption {
+    /// The shared table's long spelling for the option.
+    pub long: String,
+    /// The option word's index in the words after the program.
+    pub index: usize,
 }
 
 /// Accepted long option names per emerge class.
@@ -119,6 +130,47 @@ pub const ALLOWLIST_EXAMPLES: &[(&str, &[&str])] = &[
     ("qcheck", &["-q", "sys-apps/portage"]),
 ];
 
+/// Every rule an allowlist file may keep, one per class the validator returns.
+pub const RULES: &[&str] = &[
+    "emerge update",
+    "emerge unmerge",
+    "emerge depclean",
+    "emerge sync",
+    "emerge select",
+    "emerge deselect",
+    "revdep-rebuild",
+    "qcheck",
+];
+
+/// The rule name for `class`.
+pub fn rule_name(class: JobClass) -> &'static str {
+    match class {
+        JobClass::Update => "emerge update",
+        JobClass::Unmerge => "emerge unmerge",
+        JobClass::Depclean => "emerge depclean",
+        JobClass::Sync => "emerge sync",
+        JobClass::Select => "emerge select",
+        JobClass::Deselect => "emerge deselect",
+        JobClass::Sestante(applet) => applet,
+    }
+}
+
+/// The long option names `rule` accepts; empty for an unknown rule.
+pub fn rule_options(rule: &str) -> Vec<&'static str> {
+    match rule {
+        "revdep-rebuild" => REVDEP_REBUILD_OPTIONS
+            .iter()
+            .map(|option| option.long)
+            .collect(),
+        "qcheck" => QCHECK_OPTIONS.iter().map(|option| option.long).collect(),
+        _ => ALLOWED
+            .iter()
+            .find(|(class, _)| rule_name(*class) == rule)
+            .map(|(_, names)| names.to_vec())
+            .unwrap_or_default(),
+    }
+}
+
 const REASON_SET_BY_AGENT: &str = "set by the agent";
 const REASON_MOVES_TARGET: &str = "moves the target system";
 const REASON_ABOVE_MAX: &str = "above the agent's maximum";
@@ -171,6 +223,7 @@ fn validate_emerge(args: &[String], user_extra: &[usize]) -> Result<Validated, I
     };
     let class = detect_class(&tokens, user_extra);
     let mut positionals = Vec::new();
+    let mut options = Vec::new();
     for token in &tokens {
         match token {
             Token::Positional { text, index } => {
@@ -194,10 +247,20 @@ fn validate_emerge(args: &[String], user_extra: &[usize]) -> Result<Validated, I
                     value_index: *value_index,
                     class,
                 })?;
+                if !class_actions(class).contains(&spec.long) {
+                    options.push(ValidatedOption {
+                        long: spec.long.to_owned(),
+                        index: *index,
+                    });
+                }
             }
         }
     }
-    Ok(Validated { class, positionals })
+    Ok(Validated {
+        class,
+        positionals,
+        options,
+    })
 }
 
 /// Reads the class from the action options the agent itself supplied.
@@ -597,6 +660,7 @@ fn validate_revdep_rebuild(
 ) -> Result<Validated, InvalidArg> {
     let mut pretend = false;
     let mut help = false;
+    let mut options = Vec::new();
     // Scan every word: a leading `--help` must not hide a refused tail that
     // the applet would still receive.
     for (index, word) in args.iter().enumerate() {
@@ -612,6 +676,10 @@ fn validate_revdep_rebuild(
         if user_extra.contains(&index) && changes_command("revdep-rebuild", option.long) {
             return Err(refusal(args, index, REASON_CHANGES_COMMAND));
         }
+        options.push(ValidatedOption {
+            long: option.long.to_owned(),
+            index,
+        });
         match option.long {
             "--pretend" => pretend = true,
             "--help" => help = true,
@@ -631,6 +699,7 @@ fn validate_revdep_rebuild(
     Ok(Validated {
         class,
         positionals: Vec::new(),
+        options,
     })
 }
 
@@ -642,6 +711,7 @@ fn validate_qcheck(
     changes_command: fn(&str, &str) -> bool,
 ) -> Result<Validated, InvalidArg> {
     let mut positionals = Vec::new();
+    let mut options = Vec::new();
     let mut index = 0;
     while index < args.len() {
         let word = args[index].as_str();
@@ -655,6 +725,10 @@ fn validate_qcheck(
             if user_extra.contains(&index) && changes_command("qcheck", option.long) {
                 return Err(refusal(args, index, REASON_CHANGES_COMMAND));
             }
+            options.push(ValidatedOption {
+                long: option.long.to_owned(),
+                index,
+            });
             if option.value {
                 if args.get(index + 1).is_none() {
                     return Err(refusal(args, index, REASON_MISSING_VALUE));
@@ -669,5 +743,9 @@ fn validate_qcheck(
             index += 1;
         }
     }
-    Ok(Validated { class, positionals })
+    Ok(Validated {
+        class,
+        positionals,
+        options,
+    })
 }

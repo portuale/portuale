@@ -13,6 +13,8 @@ After=portuale-agent.socket
 # group here and the group the agent admits peers from (see the socket unit).
 # Finished jobs older than 30 days are pruned, but at least the newest 200 are
 # kept; change the rule with --keep-days and --keep-jobs.
+# An optional /etc/portuale-agent/allowlist can only remove a class or narrow a
+# class's options; it never adds one, and --allow-root-shell is never in it.
 ExecStart=/usr/bin/portuale-agent --job-scope systemd
 # systemd sets HOME only for units with User=; the agent is root and a root
 # shell would have HOME=/root, so the job environment gets it from here.

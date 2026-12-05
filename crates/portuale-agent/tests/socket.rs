@@ -345,6 +345,39 @@ fn the_binary_serves_run_list_get_view_and_log_over_socket_flag() {
     child.terminate();
 }
 
+/// The agent is root on a real host; a rule file owned by the test user is not
+/// root's, so startup refuses and names it.
+#[test]
+fn a_non_root_allowlist_file_refuses_to_start() {
+    if own_uid() == 0 {
+        eprintln!("running as root; a rule file owned by another user cannot be made here");
+        return;
+    }
+    let dir = TestDir::new("allowlist-owner");
+    let file = dir.path().join("allowlist");
+    fs::write(&file, "qcheck\n").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_portuale-agent"))
+        .arg("--allowlist")
+        .arg(&file)
+        .arg("--jobs-dir")
+        .arg(dir.path().join("jobs"))
+        .arg("--socket")
+        .arg(dir.path().join("agent.sock"))
+        .arg("--peer-group")
+        .arg(own_gid().to_string())
+        .env("EPREFIX", dir.path().join("prefix"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&file.display().to_string()),
+        "the error must name the file: {stderr}"
+    );
+}
+
 #[test]
 fn the_binary_takes_an_inherited_listening_socket() {
     let dir = TestDir::new("activation");

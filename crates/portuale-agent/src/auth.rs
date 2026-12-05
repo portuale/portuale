@@ -22,8 +22,13 @@
 use std::ffi::{CString, OsStr};
 use std::path::PathBuf;
 
-use portuale_agent_proto::{InvalidArg, RunRequest, validate_argv};
+use portuale_agent_proto::{InvalidArg, RunRequest, Validated, rule_name, validate_argv};
 use tokio::net::UnixStream;
+
+use crate::allowlist_file::RuleSet;
+
+/// The refusal for a class or option the allowlist file removed.
+const REASON_DISABLED_BY_FILE: &str = "disabled by the allowlist file";
 
 /// Decides whether a newly accepted peer may send requests.
 ///
@@ -63,6 +68,8 @@ pub struct AllowlistValidator {
     /// The lexically normalised trusted bin directory, or `""` if it cannot
     /// be one.
     bin_dir: String,
+    /// The rows and options the built-in allowlist keeps.
+    rules: RuleSet,
 }
 
 impl Default for AllowlistValidator {
@@ -92,7 +99,47 @@ impl AllowlistValidator {
         let text = bin_dir.into().to_string_lossy().into_owned();
         Self {
             bin_dir: lexical_normalize(&text).unwrap_or_default(),
+            rules: RuleSet::built_in(),
         }
+    }
+
+    /// Keep only `rules`, which a file may have narrowed.
+    #[must_use]
+    pub fn with_rules(mut self, rules: RuleSet) -> Self {
+        self.rules = rules;
+        self
+    }
+
+    /// Apply the kept rows and the options each row keeps.
+    fn check_rules(
+        &self,
+        request: &RunRequest,
+        validated: &Validated,
+        program_words: usize,
+    ) -> Result<(), InvalidArg> {
+        let rule = rule_name(validated.class);
+        if !self.rules.keeps(rule) {
+            return Err(InvalidArg {
+                index: 0,
+                token: request.argv.first().cloned().unwrap_or_default(),
+                reason: REASON_DISABLED_BY_FILE.to_owned(),
+            });
+        }
+        for option in &validated.options {
+            if self.rules.keeps_option(rule, &option.long) == Some(false) {
+                let index = option.index + program_words;
+                return Err(InvalidArg {
+                    index,
+                    token: request
+                        .argv
+                        .get(index)
+                        .cloned()
+                        .unwrap_or_else(|| option.long.clone()),
+                    reason: REASON_DISABLED_BY_FILE.to_owned(),
+                });
+            }
+        }
+        Ok(())
     }
 }
 
@@ -129,13 +176,17 @@ impl Validator for AllowlistValidator {
             .filter_map(|index| index.checked_sub(program_words))
             .filter(|index| *index < args.len())
             .collect();
-        validate_argv(applet, args, &user_extra).map_err(|mut refused| {
-            let last = request.argv.len().saturating_sub(1);
-            refused.index = (refused.index + program_words).min(last);
-            refused
-        })?;
-        Ok(())
+        validate_argv(applet, args, &user_extra)
+            .map_err(|refused| shifted(refused, program_words, request.argv.len()))
+            .and_then(|validated| self.check_rules(request, &validated, program_words))
     }
+}
+
+/// Move a refusal from the words after the program to the request's `argv`.
+fn shifted(mut refused: InvalidArg, program_words: usize, argv_len: usize) -> InvalidArg {
+    let last = argv_len.saturating_sub(1);
+    refused.index = (refused.index + program_words).min(last);
+    refused
 }
 
 /// The applet name and the number of program words at the front of `argv`.
@@ -320,11 +371,45 @@ mod tests {
     use super::{AllowlistValidator, Validator, admitted, checked_eprefix, lexical_normalize};
 
     use std::ffi::OsStr;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
     use portuale_agent_proto::RunRequest;
 
+    use crate::allowlist_file::{self, RuleSet};
+
     const PONTE: u32 = 556;
+
+    /// A short-lived rule file with the test user as owner.
+    struct RuleFile {
+        path: PathBuf,
+    }
+
+    impl RuleFile {
+        fn new(name: &str, text: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "portuale-agent-auth-rules-{}-{name}",
+                std::process::id()
+            ));
+            let mut file = std::fs::File::create(&path).unwrap();
+            file.write_all(text.as_bytes()).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for RuleFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    fn rules(name: &str, text: &str) -> RuleSet {
+        let file = RuleFile::new(name, text);
+        // SAFETY: `geteuid` takes no arguments and always succeeds.
+        allowlist_file::load(&file.path, unsafe { libc::geteuid() }).unwrap()
+    }
 
     fn validator() -> AllowlistValidator {
         AllowlistValidator::with_bin_dir("/usr/bin")
@@ -469,6 +554,59 @@ mod tests {
         validator()
             .validate(&request(&["/usr/bin/emerge", "-p", "@world"], None))
             .unwrap();
+    }
+
+    /// The file can remove a whole row, and a class it removes is refused at
+    /// the program word.
+    #[test]
+    fn file_narrows_the_table() {
+        let narrowed = validator().with_rules(rules("file-narrows", "emerge update\n"));
+        let refused = narrowed
+            .validate(&request(
+                &["/usr/bin/emerge", "--depclean", "sys-apps/portage"],
+                None,
+            ))
+            .unwrap_err();
+        assert_eq!(refused.index, 0);
+        assert_eq!(refused.token, "/usr/bin/emerge");
+        assert_eq!(refused.reason, "disabled by the allowlist file");
+        narrowed
+            .validate(&request(
+                &["/usr/bin/emerge", "-p", "sys-apps/portage"],
+                None,
+            ))
+            .unwrap();
+    }
+
+    /// An option the row lists is kept, including its short spelling.
+    #[test]
+    fn option_narrowing_keeps_a_listed_option() {
+        let narrowed =
+            validator().with_rules(rules("option-keeps", "emerge update --pretend --verbose\n"));
+        narrowed
+            .validate(&request(
+                &["/usr/bin/emerge", "-pv", "sys-apps/portage"],
+                None,
+            ))
+            .unwrap();
+    }
+
+    /// An option the row does not list is refused at its own word.
+    #[test]
+    fn option_narrowing_refuses_an_unlisted_option() {
+        let narrowed = validator().with_rules(rules(
+            "option-refuses",
+            "emerge update --pretend --verbose\n",
+        ));
+        let refused = narrowed
+            .validate(&request(
+                &["/usr/bin/emerge", "-p", "--deep", "sys-apps/portage"],
+                None,
+            ))
+            .unwrap_err();
+        assert_eq!(refused.index, 2);
+        assert_eq!(refused.token, "--deep");
+        assert_eq!(refused.reason, "disabled by the allowlist file");
     }
 
     #[test]

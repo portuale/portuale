@@ -6,7 +6,9 @@
 
 use crate::split_user_extra;
 use crate::validate::{QCHECK_OPTIONS, sestante_changes_command, validate_sestante_with};
-use crate::{ALLOWED, ALLOWLIST_EXAMPLES, InvalidArg, JobClass, Validated, validate_argv};
+use crate::{
+    ALLOWED, ALLOWLIST_EXAMPLES, InvalidArg, JobClass, Validated, ValidatedOption, validate_argv,
+};
 
 fn argv(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
@@ -436,6 +438,54 @@ fn short_and_long_forms_both_accepted() {
             "{short} vs {long}"
         );
     }
+}
+
+/// A request reports every option it used, with its index, and never the
+/// class's own action word.
+#[test]
+fn validate_argv_reports_the_accepted_options() {
+    let validated = accepts("emerge", &["--pretend", "--verbose", "sys-apps/portage"]);
+    assert_eq!(
+        validated.options,
+        [
+            ValidatedOption {
+                long: "--pretend".to_owned(),
+                index: 0,
+            },
+            ValidatedOption {
+                long: "--verbose".to_owned(),
+                index: 1,
+            },
+        ]
+    );
+
+    let action = accepts("emerge", &["--unmerge", "-p", "sys-apps/portage"]);
+    assert_eq!(action.class, JobClass::Unmerge);
+    assert_eq!(
+        action.options,
+        [ValidatedOption {
+            long: "--pretend".to_owned(),
+            index: 1,
+        }]
+    );
+
+    let qcheck = accepts("qcheck", &["-q", "sys-apps/portage"]);
+    assert_eq!(
+        qcheck.options,
+        [ValidatedOption {
+            long: "--quiet".to_owned(),
+            index: 0,
+        }]
+    );
+
+    let revdep = accepts("revdep-rebuild", &["--pretend"]);
+    assert_eq!(
+        revdep.options,
+        [ValidatedOption {
+            long: "--pretend".to_owned(),
+            index: 0,
+        }]
+    );
 }
 
 /// A bundle is read letter by letter, and one bad letter refuses the whole

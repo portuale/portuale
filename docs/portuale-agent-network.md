@@ -96,6 +96,45 @@ The sestante applets still ignore `user_extra`; that residue is #1000, plan
 refused. The three pins are in
 [`../crates/portuale-agent-proto/src/tests/allowlist_pins.rs`](../crates/portuale-agent-proto/src/tests/allowlist_pins.rs).
 
+## The narrowing allowlist file
+
+The built-in allowlist above is the ceiling. An administrator may place a file
+at `/etc/portuale-agent/allowlist`, or name one with `--allowlist PATH`, to
+narrow it further. The file can only **remove a rule** and **keep a subset of
+a rule's options**; it can never add a class, an option or a program. In
+particular `--allow-root-shell` is not an option of any rule and can never
+appear in the file.
+
+One rule per line, followed by the long option names the rule keeps:
+
+```text
+# Keep every update option, but only pretend and verbose for unmerge.
+emerge update
+emerge unmerge --pretend --verbose
+qcheck --quiet
+```
+
+A rule is one of `emerge update`, `emerge unmerge`, `emerge depclean`,
+`emerge sync`, `emerge select`, `emerge deselect`, `revdep-rebuild` and
+`qcheck`. With no options the rule keeps all of its built-in options; with
+options it keeps only those, so `emerge update --pretend --verbose` admits
+`-p`/`--pretend` and `-v`/`--verbose` and refuses `--deep`. Blank lines and
+`#` comments are ignored.
+
+The file is read once at startup with a fail-closed rule of its own: it must be
+a regular file (not a symlink), owned by root, and have no group or other write
+bit (`0644` is accepted, `0664` is not). An unknown rule, a rule listed twice,
+an option the rule does not accept, a symlink, another owner or a writable
+file stops the agent before it binds a socket, with an error naming the file
+and, for a grammar error, the line. An explicit `--allowlist` that does not
+exist refuses to start; a missing `/etc/portuale-agent/allowlist` keeps the
+built-in table.
+
+A request for a removed class is refused at the program word, and a request
+for an option its rule no longer keeps is refused at that option's word, both
+as `InvalidArg` with the reason `disabled by the allowlist file`. That is the
+same protocol error as every other allowlist refusal.
+
 ## Job retention
 
 A finished job keeps its directory (`meta.json`, `pty.raw`, the frozen rows)
