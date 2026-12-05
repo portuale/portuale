@@ -26,8 +26,7 @@ use portuale_agent_proto::{
     FrameError, ProtocolError, Request, Response, ViewFrame, ViewId, ViewRequest, decode_json,
     encode_json, read_frame, write_frame,
 };
-use tokio::io::AsyncWrite;
-use tokio::net::unix::OwnedWriteHalf;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -275,15 +274,19 @@ where
 
 /// Serve one admitted connection: read requests, answer them, and push frames
 /// for its views until the peer goes away.
-async fn serve_connection<V>(
-    stream: UnixStream,
+///
+/// Any byte-stream that can be split into a read half and a write half is
+/// served, so the caller decides how the peer is admitted.
+pub(crate) async fn serve_connection<S, V>(
+    stream: S,
     runner: Arc<Runner>,
     validator: Arc<V>,
     limits: Limits,
 ) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     V: Validator + ?Sized,
 {
-    let (mut reader, writer) = stream.into_split();
+    let (mut reader, writer) = tokio::io::split(stream);
     let writer = Arc::new(AsyncMutex::new(writer));
     let views: Arc<Mutex<Vec<ViewId>>> = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
@@ -348,12 +351,14 @@ async fn serve_connection<V>(
 }
 
 /// Push any frame a view is due, once per [`VIEW_TICK`].
-async fn view_ticker(
+async fn view_ticker<W>(
     runner: Arc<Runner>,
-    writer: Arc<AsyncMutex<OwnedWriteHalf>>,
+    writer: Arc<AsyncMutex<W>>,
     views: Arc<Mutex<Vec<ViewId>>>,
     stop: Arc<AtomicBool>,
-) {
+) where
+    W: AsyncWrite + Unpin + Send + 'static,
+{
     let mut interval = tokio::time::interval(VIEW_TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -528,10 +533,13 @@ fn invalid() -> Response {
 }
 
 /// Serialise and write one response behind the connection's writer lock.
-async fn write_response(
-    writer: &AsyncMutex<OwnedWriteHalf>,
+async fn write_response<W>(
+    writer: &AsyncMutex<W>,
     response: &Response,
-) -> std::result::Result<(), FrameError> {
+) -> std::result::Result<(), FrameError>
+where
+    W: AsyncWrite + Unpin,
+{
     let payload = match encode_json(response) {
         Ok(payload) => payload,
         Err(_error) => return Ok(()),
@@ -554,4 +562,77 @@ where
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// Accepts every argv; this test serves a request, it does not check it.
+    struct AcceptEveryArgv;
+
+    impl Validator for AcceptEveryArgv {
+        fn validate(
+            &self,
+            _request: &portuale_agent_proto::RunRequest,
+        ) -> std::result::Result<(), portuale_agent_proto::InvalidArg> {
+            Ok(())
+        }
+    }
+
+    /// A jobs directory that is removed when the test ends.
+    struct JobsDir {
+        path: PathBuf,
+    }
+
+    impl JobsDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "portuale-agent-server-{}-{name}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for JobsDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[test]
+    fn a_duplex_stream_is_served() {
+        let jobs = JobsDir::new("duplex");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (server_end, mut client) = tokio::io::duplex(64 * 1024);
+            let runner = Arc::new(Runner::new(&jobs.path).unwrap());
+            let task = tokio::spawn(serve_connection(
+                server_end,
+                runner,
+                Arc::new(AcceptEveryArgv),
+                Limits::default(),
+            ));
+
+            let payload = encode_json(&Request::List).unwrap();
+            write_frame(&mut client, &payload).await.unwrap();
+            let reply = read_frame(&mut client).await.unwrap();
+            match decode_json::<Response>(&reply).unwrap() {
+                Response::List { jobs } => assert!(jobs.is_empty(), "{jobs:?}"),
+                other => panic!("list returned {other:?}"),
+            }
+
+            drop(client);
+            tokio::time::timeout(Duration::from_secs(10), task)
+                .await
+                .expect("the connection ended when the client went away")
+                .expect("the connection task finished");
+        });
+    }
 }
