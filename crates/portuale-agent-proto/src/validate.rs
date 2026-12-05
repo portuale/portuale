@@ -153,8 +153,8 @@ pub fn validate_argv(
 ) -> Result<Validated, InvalidArg> {
     match applet {
         "emerge" => validate_emerge(args, user_extra),
-        "revdep-rebuild" => validate_sestante("revdep-rebuild", args),
-        "qcheck" => validate_sestante("qcheck", args),
+        "revdep-rebuild" => validate_sestante("revdep-rebuild", args, user_extra),
+        "qcheck" => validate_sestante("qcheck", args, user_extra),
         _ => Err(InvalidArg {
             index: 0,
             token: applet.to_owned(),
@@ -466,6 +466,20 @@ pub(crate) struct SestanteOption {
     pub(crate) value: bool,
 }
 
+/// The options `revdep-rebuild` may run with; both are read-only.
+pub(crate) static REVDEP_REBUILD_OPTIONS: &[SestanteOption] = &[
+    SestanteOption {
+        short: "-p",
+        long: "--pretend",
+        value: false,
+    },
+    SestanteOption {
+        short: "-h",
+        long: "--help",
+        value: false,
+    },
+];
+
 /// The options `qcheck` may run with; `--root`, `--color` and `-u` are absent.
 pub(crate) static QCHECK_OPTIONS: &[SestanteOption] = &[
     SestanteOption {
@@ -536,11 +550,36 @@ pub(crate) static QCHECK_OPTIONS: &[SestanteOption] = &[
 ];
 
 /// Checks a sestante applet's words with its own exact-match table.
-fn validate_sestante(applet: &'static str, args: &[String]) -> Result<Validated, InvalidArg> {
+fn validate_sestante(
+    applet: &'static str,
+    args: &[String],
+    user_extra: &[usize],
+) -> Result<Validated, InvalidArg> {
+    validate_sestante_with(applet, args, user_extra, sestante_changes_command)
+}
+
+/// Whether an option of `applet` changes which command runs.
+///
+/// Every option of both applets is read-only today; a new applet or option
+/// must decide here, and a test pins today's answer.
+pub(crate) fn sestante_changes_command(_applet: &str, _long: &str) -> bool {
+    false
+}
+
+/// Checks a sestante applet's words with an injected command-change predicate.
+///
+/// The predicate is a parameter so a unit test can exercise the refusal branch
+/// for an option that today's table does not have.
+pub(crate) fn validate_sestante_with(
+    applet: &'static str,
+    args: &[String],
+    user_extra: &[usize],
+    changes_command: fn(&str, &str) -> bool,
+) -> Result<Validated, InvalidArg> {
     let class = JobClass::Sestante(applet);
     match applet {
-        "revdep-rebuild" => validate_revdep_rebuild(args, class),
-        "qcheck" => validate_qcheck(args, class),
+        "revdep-rebuild" => validate_revdep_rebuild(args, user_extra, class, changes_command),
+        "qcheck" => validate_qcheck(args, user_extra, class, changes_command),
         _ => Err(InvalidArg {
             index: 0,
             token: applet.to_owned(),
@@ -550,19 +589,33 @@ fn validate_sestante(applet: &'static str, args: &[String]) -> Result<Validated,
 }
 
 /// `revdep-rebuild` is read-only only with `--pretend`.
-fn validate_revdep_rebuild(args: &[String], class: JobClass) -> Result<Validated, InvalidArg> {
+fn validate_revdep_rebuild(
+    args: &[String],
+    user_extra: &[usize],
+    class: JobClass,
+    changes_command: fn(&str, &str) -> bool,
+) -> Result<Validated, InvalidArg> {
     let mut pretend = false;
     let mut help = false;
     // Scan every word: a leading `--help` must not hide a refused tail that
     // the applet would still receive.
     for (index, word) in args.iter().enumerate() {
-        match word.as_str() {
-            "-p" | "--pretend" => pretend = true,
-            "-h" | "--help" => help = true,
-            _ if word.starts_with('-') => {
-                return Err(refusal(args, index, REASON_NOT_ALLOWED));
-            }
-            _ => return Err(refusal(args, index, REASON_POSITIONAL)),
+        if !word.starts_with('-') {
+            return Err(refusal(args, index, REASON_POSITIONAL));
+        }
+        let Some(option) = REVDEP_REBUILD_OPTIONS
+            .iter()
+            .find(|option| option.short == word || option.long == word)
+        else {
+            return Err(refusal(args, index, REASON_NOT_ALLOWED));
+        };
+        if user_extra.contains(&index) && changes_command("revdep-rebuild", option.long) {
+            return Err(refusal(args, index, REASON_CHANGES_COMMAND));
+        }
+        match option.long {
+            "--pretend" => pretend = true,
+            "--help" => help = true,
+            _ => {}
         }
     }
     if !help && !pretend {
@@ -582,7 +635,12 @@ fn validate_revdep_rebuild(args: &[String], class: JobClass) -> Result<Validated
 }
 
 /// `qcheck` takes its exact options and package atoms, never a bundle.
-fn validate_qcheck(args: &[String], class: JobClass) -> Result<Validated, InvalidArg> {
+fn validate_qcheck(
+    args: &[String],
+    user_extra: &[usize],
+    class: JobClass,
+    changes_command: fn(&str, &str) -> bool,
+) -> Result<Validated, InvalidArg> {
     let mut positionals = Vec::new();
     let mut index = 0;
     while index < args.len() {
@@ -594,6 +652,9 @@ fn validate_qcheck(args: &[String], class: JobClass) -> Result<Validated, Invali
             else {
                 return Err(refusal(args, index, REASON_NOT_ALLOWED));
             };
+            if user_extra.contains(&index) && changes_command("qcheck", option.long) {
+                return Err(refusal(args, index, REASON_CHANGES_COMMAND));
+            }
             if option.value {
                 if args.get(index + 1).is_none() {
                     return Err(refusal(args, index, REASON_MISSING_VALUE));

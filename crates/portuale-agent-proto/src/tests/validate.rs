@@ -5,6 +5,7 @@
 //! only for the shape of an option (an action, an optional value).
 
 use crate::split_user_extra;
+use crate::validate::{QCHECK_OPTIONS, sestante_changes_command, validate_sestante_with};
 use crate::{ALLOWED, ALLOWLIST_EXAMPLES, InvalidArg, JobClass, Validated, validate_argv};
 
 fn argv(words: &[&str]) -> Vec<String> {
@@ -549,6 +550,107 @@ fn revdep_help_does_not_hide_refused_words() {
     );
     accepts("revdep-rebuild", &["-p", "-h"]);
     accepts("revdep-rebuild", &["-h"]);
+}
+
+/// A typed option of a sestante applet is admitted exactly like an agent one.
+///
+/// The applet rows are the owner's decision (ponte `docs/architecture.md`
+/// §2.1); a typed word is a word the user wrote, and only a command-changing
+/// option of the applet's table may not ride in the job.
+#[test]
+fn sestante_typed_option_is_accepted() {
+    for (applet, words, typed) in [
+        ("revdep-rebuild", &["--pretend"][..], &[0][..]),
+        ("qcheck", &["-v", "sys-apps/portage"][..], &[0, 1][..]),
+    ] {
+        let with_typed = validate_argv(applet, &argv(words), typed)
+            .unwrap_or_else(|error| panic!("{applet} {words:?}: {error:?}"));
+        let without_typed = accepts(applet, words);
+        assert_eq!(with_typed, without_typed, "{applet} {words:?}");
+    }
+}
+
+/// A typed option the applet's table does not know is refused as before.
+///
+/// The refusal must not depend on which side of the request typed the word;
+/// ponte `docs/architecture.md` §2.1 (a closed set per applet).
+#[test]
+fn sestante_typed_unknown_option_is_refused() {
+    assert_eq!(
+        refuses("qcheck", &["--bogus"], &[0]),
+        InvalidArg {
+            index: 0,
+            token: "--bogus".to_owned(),
+            reason: "not allowed for this job".to_owned(),
+        }
+    );
+    assert_eq!(
+        refuses("revdep-rebuild", &["--pretend", "x"], &[1]),
+        InvalidArg {
+            index: 1,
+            token: "x".to_owned(),
+            reason: "not a valid atom for this job".to_owned(),
+        }
+    );
+}
+
+/// No option of today's sestante applets changes the command.
+///
+/// A future applet or option must decide in the helper, so widening it breaks
+/// this test and the decision is revisited.
+#[test]
+fn sestante_changes_command_is_empty_today() {
+    for option in QCHECK_OPTIONS {
+        assert!(
+            !sestante_changes_command("qcheck", option.long),
+            "{}",
+            option.long
+        );
+    }
+    for long in ["--pretend", "--help"] {
+        assert!(!sestante_changes_command("revdep-rebuild", long), "{long}");
+    }
+}
+
+/// A typed option that the applet's table marks as changing the command is
+/// refused at its own index.
+///
+/// The predicate is a parameter so this test can stand in for a future applet
+/// without adding one to the public table.
+#[test]
+fn sestante_typed_option_that_changes_the_command_is_refused() {
+    fn quiet_changes_command(applet: &str, long: &str) -> bool {
+        applet == "qcheck" && long == "--quiet"
+    }
+    assert_eq!(
+        validate_sestante_with("qcheck", &argv(&["--quiet"]), &[0], quiet_changes_command),
+        Err(InvalidArg {
+            index: 0,
+            token: "--quiet".to_owned(),
+            reason: "changes the command".to_owned(),
+        })
+    );
+    // The same word untyped stays accepted: only a typed option is judged by
+    // the predicate.
+    validate_sestante_with("qcheck", &argv(&["--quiet"]), &[], quiet_changes_command)
+        .expect("an untyped option is not checked against the predicate");
+
+    fn pretend_changes_command(applet: &str, long: &str) -> bool {
+        applet == "revdep-rebuild" && long == "--pretend"
+    }
+    assert_eq!(
+        validate_sestante_with(
+            "revdep-rebuild",
+            &argv(&["--pretend"]),
+            &[0],
+            pretend_changes_command
+        ),
+        Err(InvalidArg {
+            index: 0,
+            token: "--pretend".to_owned(),
+            reason: "changes the command".to_owned(),
+        })
+    );
 }
 
 /// The examples ponte copies are all accepted by this validator.
