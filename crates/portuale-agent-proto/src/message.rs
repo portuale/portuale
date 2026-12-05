@@ -51,6 +51,18 @@ pub enum Request {
         /// New width in columns.
         cols: u16,
     },
+    /// Attach this connection to a running job's terminal.
+    Attach {
+        /// The job to attach to.
+        job: JobId,
+    },
+    /// Type raw bytes into the attached job's terminal.
+    AttachInput {
+        /// The bytes to write, base64-encoded.
+        data: String,
+    },
+    /// Stop the attachment this connection holds.
+    Detach,
     /// Ask for a stream of job-state events on this connection.
     SubscribeEvents {
         /// Only this job's events; every job's when absent.
@@ -126,6 +138,27 @@ pub enum Response {
         /// Its new width in columns.
         cols: u16,
     },
+    /// The terminal is attached; the current screen follows.
+    Attach {
+        /// The terminal's height in rows.
+        rows: u16,
+        /// The terminal's width in columns.
+        cols: u16,
+        /// The screen as formatted text, so the client starts correct.
+        screen: String,
+    },
+    /// Raw terminal output pushed to an attached client.
+    AttachData {
+        /// The output bytes, base64-encoded.
+        data: String,
+    },
+    /// The attached job ended; the attachment is over.
+    AttachEnd {
+        /// The job's final state.
+        state: JobState,
+    },
+    /// The attachment was released.
+    Detach,
     /// The event stream is open; [`Response::Event`] frames follow.
     SubscribeEvents,
     /// The event stream is closed.
@@ -187,6 +220,9 @@ pub enum ProtocolError {
         /// Why the agent refused, for the person who asked.
         reason: String,
     },
+    /// Another client holds this job's exclusive write slot, or the job is
+    /// already attached.
+    Busy,
 }
 
 /// The token that broke a `run` request.

@@ -8,9 +8,9 @@
 //! socket either.
 //!
 //! Only the commands modelled so far are named here: `run`, `list`, `get`,
-//! `cancel`, `kill`, `input`, `answer`, `resize`, `subscribe_events`,
-//! `unsubscribe_events`, `view`, `view_move`, `view_rate`, `view_close` and
-//! `log`. `attach` is out of v0.
+//! `cancel`, `kill`, `input`, `answer`, `resize`, `attach`, `attach_input`,
+//! `detach`, `subscribe_events`, `unsubscribe_events`, `view`, `view_move`,
+//! `view_rate`, `view_close` and `log`.
 
 pub mod base64;
 pub mod frame;

@@ -620,9 +620,13 @@ where
                 Err(_error) => vec![invalid()],
             }
         }
-        // The connection loop is the only place that starts or stops a
-        // subscription, because it owns the forwarding task.
+        // The connection loop starts and stops a subscription, because it owns
+        // the forwarding task.
         Request::SubscribeEvents { .. } | Request::UnsubscribeEvents => vec![invalid()],
+        // An attachment is handled in the connection loop for the same reason:
+        // it owns the per-connection forwarder, and `attach_input` names no job
+        // of its own.
+        Request::Attach { .. } | Request::AttachInput { .. } | Request::Detach => vec![invalid()],
         Request::View(request) => open_view(runner, limits, views, request),
         Request::ViewMove(request) => move_view(runner, limits, views, request),
         Request::ViewRate(request) => {

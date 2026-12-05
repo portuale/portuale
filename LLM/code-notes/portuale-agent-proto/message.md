@@ -17,3 +17,8 @@ Requests, responses and the error shapes of the control protocol.
 - `JobEvent` is internally tagged with `event`, and `Response::Event` is a newtype variant of an internally tagged enum. The inner tag is not decoration: serde cannot serialise a unit variant inside an internally tagged outer enum without one, so `Lagged` needs `{"event":"lagged"}` merged into `{"result":"event",…}`. The resulting frames are flat maps: `{"result":"event","event":"state","job":"…","state":"running"}` and `{"result":"event","event":"lagged"}`.
 - The stream carries job-state events only. Portuale's structured events and view frames stay on their own channels; carrying them here is a residue filed at close-out.
 - All four variants are additive, so ponte's wildcard `Response` match keeps compiling.
+
+## Request::Attach / AttachInput / Detach and their responses
+- `attach` names a job; `attach_input` carries no job because it always belongs to the connection's one attachment; `detach` is a unit. `data` is base64 of raw bytes, like `input`.
+- `Response::Attach` carries the current rows, columns and formatted screen, so a full-screen client starts correct; `AttachData` carries one chunk; `AttachEnd` carries the job's final state; `Detach` acknowledges the release.
+- `ProtocolError::Busy` is the one new error: another client holds the job's attachment, or the job is attached so `input`/`answer` are refused. It is additive; ponte's wildcard `Response` match keeps compiling.

@@ -145,6 +145,13 @@ fn every_request_round_trips() {
         Request::Kill {
             job: job_id("01JOB"),
         },
+        Request::Attach {
+            job: job_id("01JOB"),
+        },
+        Request::AttachInput {
+            data: "aGkK".into(),
+        },
+        Request::Detach,
         Request::SubscribeEvents { job: None },
         Request::SubscribeEvents {
             job: Some(job_id("01JOB")),
@@ -205,6 +212,18 @@ fn every_response_round_trips() {
             job: job_id("01JOB"),
             state: JobState::Cancelled,
         },
+        Response::Attach {
+            rows: 24,
+            cols: 80,
+            screen: "root # ".into(),
+        },
+        Response::AttachData {
+            data: "cmF3IGJ5dGVz".into(),
+        },
+        Response::AttachEnd {
+            state: JobState::Done,
+        },
+        Response::Detach,
         Response::SubscribeEvents,
         Response::UnsubscribeEvents,
         Response::Event(JobEvent::State {
@@ -333,6 +352,77 @@ fn input_answer_resize_roundtrip() {
         br#"{"result":"resize","job":"01JOB","rows":24,"cols":80}"#.to_vec()
     );
     roundtrip(&resize);
+}
+
+#[test]
+fn attach_messages_roundtrip() {
+    let attach = Request::Attach {
+        job: job_id("01JOB"),
+    };
+    assert_eq!(
+        encode_json(&attach).unwrap(),
+        br#"{"type":"attach","job":"01JOB"}"#.to_vec()
+    );
+    roundtrip(&attach);
+
+    let input = Request::AttachInput {
+        data: "aGkK".into(),
+    };
+    assert_eq!(
+        encode_json(&input).unwrap(),
+        br#"{"type":"attach_input","data":"aGkK"}"#.to_vec()
+    );
+    roundtrip(&input);
+
+    let detach = Request::Detach;
+    assert_eq!(
+        encode_json(&detach).unwrap(),
+        br#"{"type":"detach"}"#.to_vec()
+    );
+    roundtrip(&detach);
+
+    let attached = Response::Attach {
+        rows: 24,
+        cols: 80,
+        screen: "root # ".into(),
+    };
+    assert_eq!(
+        encode_json(&attached).unwrap(),
+        br#"{"result":"attach","rows":24,"cols":80,"screen":"root # "}"#.to_vec()
+    );
+    roundtrip(&attached);
+
+    let data = Response::AttachData {
+        data: "cmF3IGJ5dGVz".into(),
+    };
+    assert_eq!(
+        encode_json(&data).unwrap(),
+        br#"{"result":"attach_data","data":"cmF3IGJ5dGVz"}"#.to_vec()
+    );
+    roundtrip(&data);
+
+    let end = Response::AttachEnd {
+        state: JobState::Done,
+    };
+    assert_eq!(
+        encode_json(&end).unwrap(),
+        br#"{"result":"attach_end","state":"done"}"#.to_vec()
+    );
+    roundtrip(&end);
+
+    let detached = Response::Detach;
+    assert_eq!(
+        encode_json(&detached).unwrap(),
+        br#"{"result":"detach"}"#.to_vec()
+    );
+    roundtrip(&detached);
+
+    let busy = Response::Error(ProtocolError::Busy);
+    assert_eq!(
+        encode_json(&busy).unwrap(),
+        br#"{"result":"error","error":"busy"}"#.to_vec()
+    );
+    roundtrip(&busy);
 }
 
 #[test]
