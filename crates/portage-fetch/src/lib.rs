@@ -612,6 +612,48 @@ fn plan_fetch_command(args: PlanFetchCommandArgs<'_>) -> Result<PlannedFetch, St
         file_param_warning,
     })
 }
+
+/// How often a running download's destination is measured.
+const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The size of a download reported while the child runs.
+///
+/// The bytes are read from the destination file, never from the child's
+/// output: a `FETCHCOMMAND` may be any command, and wget's progress bar
+/// depends on its version, locale and flags.
+pub type FetchProgress<'a> = &'a (dyn Fn(u64) + Sync);
+
+/// The size of `path`, or 0 when it does not exist yet.
+fn size_of(path: &Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |metadata| metadata.len())
+}
+
+/// Waits for `child`, reporting the size of `dest` every [`PROGRESS_INTERVAL`]
+/// and once more after it exits. Without a callback this is a plain wait.
+///
+/// The reported size never decreases: a truncated or removed destination keeps
+/// the largest size seen, because the last line a caller writes must not step
+/// backwards.
+fn wait_reporting(
+    child: &mut std::process::Child,
+    dest: &Path,
+    progress: Option<FetchProgress<'_>>,
+) -> std::io::Result<std::process::ExitStatus> {
+    let Some(progress) = progress else {
+        return child.wait();
+    };
+    let mut largest = 0;
+    loop {
+        let running = child.try_wait()?;
+        largest = size_of(dest).max(largest);
+        progress(largest);
+        if let Some(status) = running {
+            return Ok(status);
+        }
+        std::thread::sleep(PROGRESS_INTERVAL);
+    }
+}
+
 /// Arguments of [`download_with_commands`].
 pub struct DownloadWithCommandsArgs<'a> {
     pub uri: &'a str,
@@ -620,6 +662,9 @@ pub struct DownloadWithCommandsArgs<'a> {
     pub distdir: &'a Path,
     pub vars: FetchCommandVars<'a>,
     pub commands: &'a FetchCommands,
+    /// Reports the size of `dest` while the fetch command runs; `None` waits
+    /// without polling.
+    pub progress: Option<FetchProgress<'a>>,
 }
 
 pub fn download_with_commands(args: DownloadWithCommandsArgs<'_>) -> Result<(), String> {
@@ -630,6 +675,7 @@ pub fn download_with_commands(args: DownloadWithCommandsArgs<'_>) -> Result<(), 
         distdir,
         vars,
         commands,
+        progress,
     } = args;
     let planned = plan_fetch_command(PlanFetchCommandArgs {
         uri,
@@ -645,9 +691,11 @@ pub fn download_with_commands(args: DownloadWithCommandsArgs<'_>) -> Result<(), 
         // stderr.
         eprint!("{warning}");
     }
-    let status = std::process::Command::new(&planned.prog)
+    let mut child = std::process::Command::new(&planned.prog)
         .args(&planned.args)
-        .status()
+        .spawn()
+        .map_err(|e| format!("failed to spawn {}: {e}", planned.prog))?;
+    let status = wait_reporting(&mut child, dest, progress)
         .map_err(|e| format!("failed to spawn {}: {e}", planned.prog))?;
     if !status.success() {
         if !resume {
@@ -675,6 +723,7 @@ pub fn download_with_commands_stdout(args: DownloadWithCommandsArgs<'_>) -> Resu
         distdir,
         vars,
         commands,
+        progress,
     } = args;
     let planned = plan_fetch_command(PlanFetchCommandArgs {
         uri,
@@ -692,10 +741,12 @@ pub fn download_with_commands_stdout(args: DownloadWithCommandsArgs<'_>) -> Resu
         .as_fd()
         .try_clone_to_owned()
         .map_err(|e| format!("stdout: {e}"))?;
-    let status = std::process::Command::new(&planned.prog)
+    let mut child = std::process::Command::new(&planned.prog)
         .args(&planned.args)
         .stderr(std::process::Stdio::from(out))
-        .status()
+        .spawn()
+        .map_err(|e| format!("failed to spawn {}: {e}", planned.prog))?;
+    let status = wait_reporting(&mut child, dest, progress)
         .map_err(|e| format!("failed to spawn {}: {e}", planned.prog))?;
     if !status.success() {
         if !resume {
@@ -729,6 +780,9 @@ pub struct DownloadWithCommandsQuietArgs<'a> {
     /// Extra arguments appended to the expanded command (e.g. a conditional
     /// `--header=If-Modified-Since: ...`).
     pub extra_args: &'a [String],
+    /// Reports the final size of `dest`, after the command exits; `None`
+    /// reports nothing.
+    pub progress: Option<FetchProgress<'a>>,
 }
 
 /// The capturing sibling of [`download_with_commands`]: the same command
@@ -747,6 +801,7 @@ pub fn download_with_commands_quiet(
         vars,
         commands,
         extra_args,
+        progress,
     } = args;
     let planned = plan_fetch_command(PlanFetchCommandArgs {
         uri,
@@ -770,6 +825,13 @@ pub fn download_with_commands_quiet(
             summary: format!("failed to spawn {}: {e}", planned.prog),
             stderr: planned.file_param_warning.clone().unwrap_or_default(),
         })?;
+    // `output()` consumes the child and drains both pipes, so polling for the
+    // size while it runs would need a reader thread to keep a full stderr pipe
+    // from deadlocking the child. These callers only need the final size, so
+    // the one call after the wait is enough.
+    if let Some(progress) = progress {
+        progress(size_of(dest));
+    }
     if !output.status.success() {
         if !resume {
             let _ = std::fs::remove_file(dest);
@@ -792,6 +854,16 @@ pub fn download_with_commands_quiet(
 /// variables. Shared by the `portuale` fetch path and the `mrg-director`
 /// `Fetcher` seam so the transport is never duplicated per caller.
 pub fn download_via_wget(uri: &str, dest: &Path, resume: bool) -> Result<(), String> {
+    download_via_wget_with_progress(uri, dest, resume, None)
+}
+
+/// [`download_via_wget`] reporting the destination's size while it downloads.
+pub fn download_via_wget_with_progress(
+    uri: &str,
+    dest: &Path,
+    resume: bool,
+    progress: Option<FetchProgress<'_>>,
+) -> Result<(), String> {
     let distdir = dest.parent().unwrap_or_else(|| Path::new("."));
     download_with_commands(DownloadWithCommandsArgs {
         uri,
@@ -800,6 +872,7 @@ pub fn download_via_wget(uri: &str, dest: &Path, resume: bool) -> Result<(), Str
         distdir,
         vars: FetchCommandVars::default(),
         commands: &FetchCommands::default(),
+        progress,
     })
 }
 
@@ -819,6 +892,16 @@ pub fn download_via_wget_quiet_with(
     dest: &Path,
     extra_args: &[String],
 ) -> Result<(), QuietFetchError> {
+    download_via_wget_quiet_with_progress(uri, dest, extra_args, None)
+}
+
+/// [`download_via_wget_quiet_with`] reporting the destination's final size.
+pub fn download_via_wget_quiet_with_progress(
+    uri: &str,
+    dest: &Path,
+    extra_args: &[String],
+    progress: Option<FetchProgress<'_>>,
+) -> Result<(), QuietFetchError> {
     let distdir = dest.parent().unwrap_or_else(|| Path::new("."));
     download_with_commands_quiet(DownloadWithCommandsQuietArgs {
         uri,
@@ -828,6 +911,7 @@ pub fn download_via_wget_quiet_with(
         vars: FetchCommandVars::default(),
         commands: &FetchCommands::default(),
         extra_args,
+        progress,
     })
 }
 
@@ -1265,6 +1349,7 @@ mod tests {
         distdir: &'a std::path::Path,
         vars: FetchCommandVars<'a>,
         commands: &'a FetchCommands,
+        progress: Option<FetchProgress<'a>>,
     }
 
     /// The only way these tests spawn a stub: [`download_with_commands`]
@@ -1277,6 +1362,7 @@ mod tests {
             distdir,
             vars,
             commands,
+            progress,
         } = args;
         let _guard = spawn_guard();
         download_with_commands(DownloadWithCommandsArgs {
@@ -1286,6 +1372,7 @@ mod tests {
             distdir,
             vars,
             commands,
+            progress,
         })
     }
 
@@ -1311,6 +1398,7 @@ mod tests {
             distdir: &dir,
             vars: FetchCommandVars::default(),
             commands: &commands,
+            progress: None,
         })
         .unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"payload");
@@ -1325,6 +1413,7 @@ mod tests {
             distdir: &dir,
             vars: FetchCommandVars::default(),
             commands: &commands,
+            progress: None,
         })
         .unwrap_err();
         assert!(
@@ -1349,6 +1438,7 @@ mod tests {
             distdir: &dir,
             vars: FetchCommandVars::default(),
             commands: &commands,
+            progress: None,
         })
         .unwrap();
         assert!(dest2.exists());
@@ -1388,6 +1478,7 @@ mod tests {
             distdir: &dldir,
             vars: FetchCommandVars::default(),
             commands: &commands,
+            progress: None,
         })
         .unwrap();
         assert!(marker.is_file(), "the ${{FILE}}-less command ran");
@@ -1404,6 +1495,7 @@ mod tests {
             distdir: &dldir,
             vars: FetchCommandVars::default(),
             commands: &commands,
+            progress: None,
         })
         .unwrap_err();
         assert!(
@@ -1428,6 +1520,7 @@ mod tests {
             distdir: &dldir,
             vars: FetchCommandVars::default(),
             commands: &commands,
+            progress: None,
         })
         .unwrap_err();
         assert!(
@@ -1457,6 +1550,7 @@ mod tests {
             distdir: &dir,
             vars: FetchCommandVars::default(),
             commands: &commands,
+            progress: None,
         })
         .unwrap_err();
         assert!(!dest.exists(), "a failed fresh fetch removes the partial");
@@ -1467,12 +1561,114 @@ mod tests {
             distdir: &dir,
             vars: FetchCommandVars::default(),
             commands: &commands,
+            progress: None,
         })
         .unwrap_err();
         assert!(
             dest.exists(),
             "a failed resume keeps it for the next candidate"
         );
+    }
+
+    /// The stub writes `$DISTDIR/$FILE` in three steps, so the polling thread
+    /// sees it grow while the child runs.
+    #[test]
+    fn progress_follows_the_file_while_the_command_runs() {
+        let dir = tempdir();
+        let dest = dir.join("slow.tar.gz");
+        let script = stub_fetch_script(
+            &dir,
+            "slow.sh",
+            "printf a >> \"$1\"; sleep 0.3; printf b >> \"$1\"; sleep 0.3; \
+             printf c >> \"$1\"",
+        );
+        let commands = FetchCommands {
+            fetchcommand: Some(format!(
+                "{} \"${{DISTDIR}}/${{FILE}}\" \"${{URI}}\"",
+                script.display()
+            )),
+            ..FetchCommands::default()
+        };
+        let seen = std::sync::Mutex::new(Vec::new());
+        let record = |bytes: u64| seen.lock().unwrap().push(bytes);
+        download_serialized(DownloadSerializedArgs {
+            uri: "file:///unused",
+            dest: &dest,
+            resume: false,
+            distdir: &dir,
+            vars: FetchCommandVars::default(),
+            commands: &commands,
+            progress: Some(&record),
+        })
+        .unwrap();
+        let sizes = seen.into_inner().unwrap();
+        assert!(
+            sizes.len() >= 2,
+            "the poll must report more than once: {sizes:?}"
+        );
+        assert!(
+            sizes.windows(2).all(|pair| pair[0] <= pair[1]),
+            "the reported size must never decrease: {sizes:?}"
+        );
+        assert_eq!(
+            sizes.last(),
+            Some(&3),
+            "the last call carries the final size: {sizes:?}"
+        );
+        assert_eq!(fs::read(&dest).unwrap(), b"abc");
+    }
+
+    /// Without a callback the wait is a plain `Child::wait`: the same result
+    /// and exit status, and the same partial removal.
+    #[test]
+    fn no_progress_keeps_the_plain_wait() {
+        let dir = tempdir();
+        let dest = dir.join("dest.tar.gz");
+        let fail = stub_fetch_script(&dir, "fail.sh", "echo partial > \"$1\"; exit 1");
+        let mut commands = FetchCommands {
+            fetchcommand: Some(format!(
+                "{} \"${{DISTDIR}}/${{FILE}}\" \"${{URI}}\"",
+                fail.display()
+            )),
+            ..FetchCommands::default()
+        };
+        commands.resumecommand = commands.fetchcommand.clone();
+        let err = download_serialized(DownloadSerializedArgs {
+            uri: "file:///nonexistent",
+            dest: &dest,
+            resume: false,
+            distdir: &dir,
+            vars: FetchCommandVars::default(),
+            commands: &commands,
+            progress: None,
+        })
+        .unwrap_err();
+        assert!(err.contains("failed to fetch"), "{err}");
+        assert!(err.contains("exit status: 1"), "{err}");
+        assert!(!dest.exists(), "a failed fresh fetch removes the partial");
+
+        let source = dir.join("source.tar.gz");
+        fs::write(&source, b"payload").unwrap();
+        let copy = stub_fetch_script(&dir, "copy.sh", "cp \"${2#file://}\" \"$1\"");
+        let commands = FetchCommands {
+            fetchcommand: Some(format!(
+                "{} \"${{DISTDIR}}/${{FILE}}\" \"${{URI}}\"",
+                copy.display()
+            )),
+            ..FetchCommands::default()
+        };
+        let uri = format!("file://{}", source.display());
+        download_serialized(DownloadSerializedArgs {
+            uri: &uri,
+            dest: &dest,
+            resume: false,
+            distdir: &dir,
+            vars: FetchCommandVars::default(),
+            commands: &commands,
+            progress: None,
+        })
+        .unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"payload");
     }
 
     #[test]

@@ -234,6 +234,7 @@ pub(crate) fn fetch_options_for(args: FetchOptionsForArgs<'_>) -> FetchOptions {
         all_uri: false,
         verify_digests: true,
         fetch_commands: fetch_config.as_ref().map(fetch::fetch_commands_from_config),
+        cpv: Some(format!("{}/{}", env.category, env.split.pf)),
         portage_ssh_opts: fetch_config
             .as_ref()
             .and_then(fetch::portage_ssh_opts_from_config),

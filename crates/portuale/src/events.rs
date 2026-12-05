@@ -14,16 +14,31 @@ use std::sync::OnceLock;
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use portage_util::EventSink;
 use portage_util::{EventValue, format_event};
 
+/// The minimum spacing of two `fetch` lines for the same file.
+const FETCH_THROTTLE: Duration = Duration::from_millis(250);
+
 /// The start of each package's work, keyed by `category/package-version`, for
 /// `pkg_done.duration_ms`. A second start for the same key replaces the first:
 /// the duration measures the latest start.
 static STARTED: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+
+/// The last line written for each `(cpv, file)`, so a growing download writes
+/// at most one line per [`FETCH_THROTTLE`] plus its final one.
+static FETCHES: OnceLock<Mutex<HashMap<(String, String), FetchState>>> = OnceLock::new();
+
+/// What [`fetch`] remembers between calls for one file.
+struct FetchState {
+    /// When the last line was written.
+    at: Instant,
+    /// The largest size reported so far, so a line never reports less.
+    bytes: u64,
+}
 
 /// Counts `format_event` calls in unit tests, proving a sink-less run formats
 /// nothing.
@@ -42,6 +57,16 @@ fn started() -> &'static Mutex<HashMap<String, Instant>> {
 /// a test panic must not stop the events of a run.
 fn lock_started() -> std::sync::MutexGuard<'static, HashMap<String, Instant>> {
     started()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn fetches() -> &'static Mutex<HashMap<(String, String), FetchState>> {
+    FETCHES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_fetches() -> std::sync::MutexGuard<'static, HashMap<(String, String), FetchState>> {
+    fetches()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -186,6 +211,76 @@ pub(crate) fn news(unread: u64) {
     emit("news", &[("unread", EventValue::Int(unread))]);
 }
 
+/// One `fetch` line for `bytes` of `file` downloaded for `cpv`.
+///
+/// The line is written when the first size arrives, at most once per
+/// [`FETCH_THROTTLE`] after that, and always for `last`, which also forgets the
+/// file. `total` is the Manifest or Packages size when known.
+pub(crate) fn fetch(cpv: &str, file: &str, bytes: u64, total: Option<u64>, last: bool) {
+    if !crate::progress::has_sink() {
+        return;
+    }
+    let report = FetchReport {
+        cpv,
+        file,
+        bytes,
+        total,
+    };
+    fetch_at(Instant::now(), report, last, |line| {
+        crate::progress::emit(line)
+    });
+}
+
+/// One size report for a file, before the throttle decides to write it.
+struct FetchReport<'a> {
+    cpv: &'a str,
+    file: &'a str,
+    bytes: u64,
+    total: Option<u64>,
+}
+
+/// The throttle rule, with the clock supplied by the caller so a test needs no
+/// sleep. A skipped call still records the newer size for the next line.
+fn fetch_at(now: Instant, report: FetchReport<'_>, last: bool, write: impl FnOnce(&str)) {
+    let key = (report.cpv.to_string(), report.file.to_string());
+    let mut map = lock_fetches();
+    let previous = map.remove(&key);
+    // Never report less than an earlier call for the same file.
+    let bytes = previous
+        .as_ref()
+        .map_or(report.bytes, |state| report.bytes.max(state.bytes));
+    let due = previous
+        .as_ref()
+        .is_none_or(|state| now.saturating_duration_since(state.at) >= FETCH_THROTTLE);
+    if !last {
+        let at = if due {
+            now
+        } else {
+            previous.as_ref().map_or(now, |state| state.at)
+        };
+        map.insert(key, FetchState { at, bytes });
+    }
+    drop(map);
+    if due || last {
+        write(&fetch_line(FetchReport { bytes, ..report }));
+    }
+}
+
+fn fetch_line(report: FetchReport<'_>) -> String {
+    formatted(
+        "fetch",
+        &[
+            ("cpv", EventValue::Str(report.cpv)),
+            ("file", EventValue::Str(report.file)),
+            ("bytes", EventValue::Int(report.bytes)),
+            (
+                "total",
+                report.total.map_or(EventValue::Null, EventValue::Int),
+            ),
+        ],
+    )
+}
+
 /// Writes one event line to an explicit sink: the unit tests' path, so the
 /// process-wide sink stays the one production uses.
 #[cfg(test)]
@@ -259,6 +354,16 @@ fn news_with(sink: Option<&EventSink>, unread: u64) {
 }
 
 #[cfg(test)]
+fn fetch_with(sink: Option<&EventSink>, now: Instant, report: FetchReport<'_>, last: bool) {
+    let Some(sink) = sink else {
+        return;
+    };
+    fetch_at(now, report, last, |line| {
+        sink.write_line(line);
+    });
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::fd::RawFd;
@@ -301,26 +406,6 @@ mod tests {
             .to_string()
     }
 
-    /// At least `expected` newline-terminated lines already written to the
-    /// pipe, newlines kept; polls until they arrive.
-    fn read_lines(read_fd: RawFd, expected: usize) -> String {
-        let mut out = String::new();
-        while out.matches('\n').count() < expected {
-            let mut buf = vec![0u8; 4096];
-            let mut polled = libc::pollfd {
-                fd: read_fd,
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            let ready = unsafe { libc::poll(&mut polled, 1, 2_000) };
-            assert!(ready > 0, "expected {expected} line(s), got {out:?}");
-            let n = unsafe { libc::read(read_fd, buf.as_mut_ptr().cast(), buf.len()) };
-            assert!(n > 0, "expected {expected} line(s), got {out:?}");
-            out.push_str(std::str::from_utf8(&buf[..n as usize]).expect("event lines are UTF-8"));
-        }
-        out
-    }
-
     /// The decimal value of `"name":<number>` in one line.
     fn number(line: &str, name: &str) -> u64 {
         let needle = format!("\"{name}\":");
@@ -333,6 +418,25 @@ mod tests {
             .collect::<String>()
             .parse()
             .unwrap_or_else(|_| panic!("{name} is not a number in {line:?}"))
+    }
+
+    /// `want` whole lines from the pipe.
+    fn read_lines(read_fd: RawFd, want: usize) -> Vec<String> {
+        let mut text = String::new();
+        let mut buf = vec![0u8; 4096];
+        while text.lines().count() < want {
+            let mut polled = libc::pollfd {
+                fd: read_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let ready = unsafe { libc::poll(&mut polled, 1, 2_000) };
+            assert!(ready > 0, "the event must have written {want} lines");
+            let n = unsafe { libc::read(read_fd, buf.as_mut_ptr().cast(), buf.len()) };
+            assert!(n > 0, "the event must have written {want} lines");
+            text.push_str(std::str::from_utf8(&buf[..n as usize]).expect("UTF-8 lines"));
+        }
+        text.lines().map(str::to_string).collect()
     }
 
     #[test]
@@ -405,12 +509,10 @@ mod tests {
         let cpv = "dev-libs/flagged-1.0";
         elog_with(Some(sink), cpv, "info", "an informational line");
         elog_with(Some(sink), cpv, "warn", "first line\nsecond line");
-        let written = read_lines(read_fd, 2);
+        let lines = read_lines(read_fd, 2);
         close(read_fd);
         close(write_fd);
-        assert!(written.ends_with('\n'), "each line ends: {written:?}");
-        let lines: Vec<&str> = written.strip_suffix('\n').unwrap().split('\n').collect();
-        assert_eq!(lines.len(), 2, "one line per message: {written:?}");
+        assert_eq!(lines.len(), 2, "one line per message: {lines:?}");
         assert_eq!(
             lines[0],
             r#"{"ev":"elog","cpv":"dev-libs/flagged-1.0","level":"info","msg":"an informational line"}"#
@@ -435,6 +537,17 @@ mod tests {
         elog_with(None, "dev-libs/unformatted-1.0", "warn", "unformatted");
         prompt_with(None, "Unformatted?", &["Yes", "No"]);
         news_with(None, 1);
+        fetch_with(
+            None,
+            Instant::now(),
+            FetchReport {
+                cpv: "dev-libs/unformatted-1.0",
+                file: "unformatted-1.0.tar.gz",
+                bytes: 1,
+                total: Some(2),
+            },
+            true,
+        );
         assert_eq!(
             FORMATTED.load(Ordering::Relaxed),
             before,
@@ -489,5 +602,78 @@ mod tests {
         close(write_fd);
         assert_eq!(line, "{\"ev\":\"news\",\"unread\":3}");
         assert!(!line.contains('\n'), "one line only: {line:?}");
+    }
+
+    #[test]
+    fn throttle_keeps_first_and_last() {
+        let _guard = crate::progress::EVENT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (read_fd, write_fd) = pipe();
+        let sink = sink_on(write_fd);
+        let cpv = "dev-libs/throttled-1.0";
+        let file = "throttled-1.0.tar.gz";
+        let base = Instant::now();
+        let report = |bytes| FetchReport {
+            cpv,
+            file,
+            bytes,
+            total: Some(100),
+        };
+        fetch_with(Some(sink), base, report(10), false);
+        // Inside the window: no line, but the newer size is kept.
+        fetch_with(
+            Some(sink),
+            base + Duration::from_millis(100),
+            report(40),
+            false,
+        );
+        // The final call is always written, with the newest size.
+        fetch_with(
+            Some(sink),
+            base + Duration::from_millis(120),
+            report(60),
+            true,
+        );
+        let lines = read_lines(read_fd, 2);
+        close(read_fd);
+        close(write_fd);
+        assert_eq!(lines.len(), 2, "one first line and one last line");
+        for line in &lines {
+            assert!(line.starts_with("{\"ev\":\"fetch\","), "{line}");
+            assert!(line.contains(&format!("\"cpv\":\"{cpv}\"")), "{line}");
+            assert!(line.contains(&format!("\"file\":\"{file}\"")), "{line}");
+            assert!(line.contains("\"total\":100"), "{line}");
+        }
+        assert_eq!(number(&lines[0], "bytes"), 10, "{}", lines[0]);
+        assert_eq!(number(&lines[1], "bytes"), 60, "{}", lines[1]);
+    }
+
+    #[test]
+    fn unknown_total_is_null() {
+        let _guard = crate::progress::EVENT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (read_fd, write_fd) = pipe();
+        let sink = sink_on(write_fd);
+        fetch_with(
+            Some(sink),
+            Instant::now(),
+            FetchReport {
+                cpv: "dev-libs/unknown-1.0",
+                file: "x.tar.gz",
+                bytes: 1024,
+                total: None,
+            },
+            false,
+        );
+        let line = read_line(read_fd);
+        close(read_fd);
+        close(write_fd);
+        assert_eq!(
+            line,
+            "{\"ev\":\"fetch\",\"cpv\":\"dev-libs/unknown-1.0\",\"file\":\"x.tar.gz\",\"bytes\":1024,\"total\":null}",
+            "the exact contract line"
+        );
     }
 }

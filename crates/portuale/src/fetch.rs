@@ -77,6 +77,9 @@ pub struct FetchOptions {
     /// The resolved `FETCHCOMMAND`/`RESUMECOMMAND` family; `None` keeps the
     /// `make.globals` defaults. Built via [`fetch_commands_from_config`].
     pub fetch_commands: Option<portage_fetch::FetchCommands>,
+    /// The package this fetch runs for, `category/package-version`, when it is
+    /// part of an emerge run. It keys the `fetch` events; `None` elsewhere.
+    pub cpv: Option<String>,
     /// Portage's `PORTAGE_RO_DISTDIRS` (existing dirs only): a verified file is
     /// symlinked into a writable DISTDIR, never copied.
     pub ro_distdirs: Vec<std::path::PathBuf>,
@@ -102,6 +105,7 @@ impl Default for FetchOptions {
             mirror_cache_now: None,
             checksum_failure_max_tries: 5,
             fetch_commands: None,
+            cpv: None,
             ro_distdirs: Vec::new(),
             portage_ssh_opts: None,
         }
@@ -457,6 +461,28 @@ fn has_enough_space(distdir: &Path, bytes: u64) -> bool {
     available_bytes >= bytes
 }
 
+/// Runs one download, reporting its progress when the run has an event sink.
+///
+/// `run` receives the size callback the transport polls while its child runs;
+/// after it returns, `dest`'s final size is emitted as the last line for the
+/// file, whether the download succeeded or not.
+fn with_fetch_events<T>(
+    cpv: Option<&str>,
+    file: &str,
+    total: Option<u64>,
+    dest: &Path,
+    run: impl FnOnce(Option<portage_fetch::FetchProgress<'_>>) -> T,
+) -> T {
+    let Some(cpv) = cpv.filter(|_| crate::progress::has_sink()) else {
+        return run(None);
+    };
+    let report = |bytes: u64| crate::events::fetch(cpv, file, bytes, total, false);
+    let result = run(Some(&report));
+    let final_size = std::fs::metadata(dest).map_or(0, |metadata| metadata.len());
+    crate::events::fetch(cpv, file, final_size, total, true);
+    result
+}
+
 /// Fetch every file `src_uri` names for the current USE set into
 /// `options.distdir`, unless a Manifest-verified copy is already there.
 /// `flag?` groups reduce against `options.use_flags`. Returns the filename
@@ -648,17 +674,28 @@ pub fn fetch_src_uri(
                 let has_partial = std::fs::metadata(&dest)
                     .map(|m| m.len() > 0)
                     .unwrap_or(false);
-                let attempt = fetcher.fetch(&FetchRequest {
-                    filename: entry.filename.as_str(),
-                    uri: candidate,
-                    dest: &dest,
-                    resume: has_partial,
-                    commands: options.fetch_commands.as_ref(),
-                    vars: portage_fetch::FetchCommandVars {
-                        digests: Some(&digests_var),
-                        portage_ssh_opts: options.portage_ssh_opts.as_deref(),
+                let attempt = with_fetch_events(
+                    options.cpv.as_deref(),
+                    &entry.filename,
+                    Some(digests.size),
+                    &dest,
+                    |progress| {
+                        fetcher.fetch_with_progress(
+                            &FetchRequest {
+                                filename: entry.filename.as_str(),
+                                uri: candidate,
+                                dest: &dest,
+                                resume: has_partial,
+                                commands: options.fetch_commands.as_ref(),
+                                vars: portage_fetch::FetchCommandVars {
+                                    digests: Some(&digests_var),
+                                    portage_ssh_opts: options.portage_ssh_opts.as_deref(),
+                                },
+                            },
+                            progress,
+                        )
                     },
-                });
+                );
                 match attempt {
                     Ok(()) => match verify_digests(&dest, digests) {
                         Ok(()) => {
@@ -739,6 +776,9 @@ pub fn fetch_unverified(
     let custommirrors = parse_thirdpartymirrors(&options.config_root.join("etc/portage/mirrors"))
         .unwrap_or_default();
     let no_digests = std::collections::HashMap::new();
+    // Sizes still come from an existing Manifest (a `--skip-manifest` run has
+    // one; `digest` does not yet) without verifying anything against it.
+    let manifest = parse_manifest(&pkg_dir.join("Manifest")).unwrap_or_default();
     let cache_path =
         distdir_writable(&options.distdir).then(|| options.distdir.join(".mirror-cache.json"));
     let now = options.mirror_cache_now.unwrap_or_else(|| {
@@ -778,17 +818,28 @@ pub fn fetch_unverified(
             };
             println!(">>> Downloading '{uri}'");
             let resume = std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0);
-            let attempt = (WgetFetcher).fetch(&FetchRequest {
-                filename: &name,
-                uri: &uri,
-                dest: &dest,
-                resume,
-                commands: options.fetch_commands.as_ref(),
-                vars: portage_fetch::FetchCommandVars {
-                    digests: None,
-                    portage_ssh_opts: options.portage_ssh_opts.as_deref(),
+            let attempt = with_fetch_events(
+                options.cpv.as_deref(),
+                &name,
+                manifest.get(&name).map(|digests| digests.size),
+                &dest,
+                |progress| {
+                    (WgetFetcher).fetch_with_progress(
+                        &FetchRequest {
+                            filename: &name,
+                            uri: &uri,
+                            dest: &dest,
+                            resume,
+                            commands: options.fetch_commands.as_ref(),
+                            vars: portage_fetch::FetchCommandVars {
+                                digests: None,
+                                portage_ssh_opts: options.portage_ssh_opts.as_deref(),
+                            },
+                        },
+                        progress,
+                    )
                 },
-            });
+            );
             match attempt {
                 Ok(()) if is_nonempty_file(&dest) => {
                     fetched = true;
