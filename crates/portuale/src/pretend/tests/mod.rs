@@ -417,6 +417,7 @@ fn true_spelling_matches_bare(flag_eq_true: &str, flag_bare: &str, atom: &str, e
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .envs(env.clone())
+            .env("PORTUALE_DETERMINISTIC", "1")
             .output()
             .expect("portuale emerge spawns")
     };

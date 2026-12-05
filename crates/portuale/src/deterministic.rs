@@ -22,7 +22,6 @@ pub(crate) fn enabled() -> bool {
 }
 
 /// The value to print for `real` seconds.
-#[allow(dead_code)]
 pub(crate) fn seconds(real: f64) -> f64 {
     seconds_with(enabled(), real)
 }

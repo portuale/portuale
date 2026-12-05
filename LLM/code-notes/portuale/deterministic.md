@@ -29,8 +29,7 @@ The variable is read here only. `grep -rn PORTUALE_DETERMINISTIC crates/`
 
 - `0.0`, the value the timing lines print in the mode (owner question 1 (b) of
   the plan: a fixed `0.00`, not the old cut form, so the same `format!` runs
-  in both modes). The first caller is `pretend::merge_list::timing_line`
-  (plan Task 3), not this task.
+  in both modes). The caller is `pretend::merge_list::timing_line_since`.
 
 ## fn seconds
 
@@ -38,9 +37,8 @@ The variable is read here only. `grep -rn PORTUALE_DETERMINISTIC crates/`
   outside it. `seconds_with(enabled, real)` is the injectable form the tests
   use, so `seconds_passes_the_real_value_through_when_off` never reads the
   environment either.
-- No caller yet (portuale Task 1 has no behaviour change); the
-  `#[allow(dead_code)]` is temporary and Task 3 removes it when `timing_line`
-  calls it.
+- Called by `pretend::merge_list::timing_line_since` (plan Task 3), the only
+  timing source; the `#[allow(dead_code)]` of Task 1 is gone.
 
 ## Inventory: `is_terminal()` sites (2026-12-05, at `2e45972a`)
 
@@ -53,6 +51,10 @@ Command: `grep -rn "is_terminal()" crates/portuale/src --include=*.rs | grep
 | `title.rs:42` | Sets and restores the terminal title on stderr; stderr must be a tty, `$TERM` must match and `FEATURES` must lack `notitles`. Follows the terminal. | `feature` |
 | `ebuild_merge/from_binpkg.rs:895` | `merge_term_columns`: runs `stty size` only when stdout is a tty, else width 80. Follows the terminal. | `feature` |
 | `pretend/merge_list.rs:406` | `timing_line`: measured seconds printed only when stdout is a tty; everywhere else the value is cut (`took (backtrack: B/M).` / `took .`). This is the known cut. | `mode` |
+
+Backlog #989 removed that check: `timing_line` now always prints the value,
+fixed by the switch, so `pretend/merge_list.rs` has no `is_terminal()` call
+left. The other three `mode` rows are Task 4's.
 
 ## Inventory: clock sites (2026-12-05, at `2e45972a`)
 

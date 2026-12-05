@@ -284,11 +284,13 @@ fn top_level_all_masked_abort_prints_the_notice_on_and_off_pretend() {
 #[test]
 fn abort_preamble_opens_with_the_banner_blank_line() {
     let plain = Colorizer::new(false);
+    // The clock is unset in the test process, so the always-present value
+    // prints as `0.00`.
     assert_eq!(
         abort_preamble(false, false, 0, 20, &plain),
         "\nThese are the packages that would be merged, in order:\n\n\
          Calculating dependencies ... done!\n\
-         Dependency resolution took (backtrack: 0/20).\n\n"
+         Dependency resolution took 0.00 s (backtrack: 0/20).\n\n"
     );
     // Under `--quiet` Portage prints no resolution display at
     // all -- `_start_resolution_display` skips the banner
@@ -298,16 +300,14 @@ fn abort_preamble_opens_with_the_banner_blank_line() {
     // Portage 3.0.83 `--pretend --quiet dev-libs/missingdep` on the
     // fixture tree: empty stdout, rc 1.
     assert_eq!(abort_preamble(true, false, 0, 20, &plain), "");
-    // A: with colour on, the banner is `darkgreen` and the cut
-    // seconds keep Portage's empty escape pair (determinism: the seconds
-    // themselves are still omitted). Oracle: the `--color=y` pipe capture
-    // of `--pretend dev-libs/maskedpkg`.
+    // A: with colour on, the banner is `darkgreen` and the value sits inside
+    // the same `darkgreen` codes.
     let colour = Colorizer::new(true);
     assert_eq!(
         abort_preamble(false, false, 0, 20, &colour),
         "\n\x1b[32mThese are the packages that would be merged, in order:\x1b[39;49;00m\n\n\
          Calculating dependencies ... done!\n\
-         Dependency resolution took \x1b[32m\x1b[39;49;00m s (backtrack: 0/20).\n\n"
+         Dependency resolution took \x1b[32m0.00\x1b[39;49;00m s (backtrack: 0/20).\n\n"
     );
     // `--debug` sets PORTAGE_DEBUG=1, which puts the spinner in
     // QUIET mode; neither the notice completion nor the report is printed,
@@ -318,33 +318,61 @@ fn abort_preamble_opens_with_the_banner_blank_line() {
     );
 }
 
-/// On a terminal the timing line carries the real seconds
-/// (`took 1.33 s`) instead of the cut `took  s` that read as broken; the cut
-/// forms stay for non-terminal runs (the contract suite).
+/// The timing line prints the seconds it is handed, both with and without
+/// the backtrack suffix.
 #[test]
 fn timing_line_prints_seconds_when_given() {
     let plain = Colorizer::new(false);
     let colour = Colorizer::new(true);
     assert_eq!(
-        timing_line_with(&plain, Some((2, 20)), Some(1.334)),
+        timing_line_with(&plain, Some((2, 20)), 1.334),
         "Dependency resolution took 1.33 s (backtrack: 2/20).\n\n"
     );
     assert_eq!(
-        timing_line_with(&plain, None, Some(0.5)),
+        timing_line_with(&plain, None, 0.5),
         "Dependency resolution took 0.50 s.\n\n"
     );
     assert_eq!(
-        timing_line_with(&colour, Some((0, 20)), Some(1.33)),
+        timing_line_with(&colour, Some((0, 20)), 1.33),
         "Dependency resolution took \x1b[32m1.33\x1b[39;49;00m s (backtrack: 0/20).\n\n"
     );
-    // No seconds (not a terminal): the byte-stable cut forms.
+}
+
+/// The `N.NN` token a timing line prints, or `None` when the value is missing.
+fn printed_seconds(text: &str) -> Option<&str> {
+    let (_, rest) = text.split_once("Dependency resolution took ")?;
+    let (value, _) = rest.split_once(" s")?;
+    let (int, frac) = value.split_once('.')?;
+    (int.bytes().all(|b| b.is_ascii_digit())
+        && !int.is_empty()
+        && frac.len() == 2
+        && frac.bytes().all(|b| b.is_ascii_digit()))
+    .then_some(value)
+}
+
+/// There is no cut form: the seconds print whether or not stdout is a
+/// terminal, and with or without the backtrack suffix.
+#[test]
+fn timing_line_never_prints_the_cut_form() {
+    let plain = Colorizer::new(false);
+    for backtrack in [None, Some((0, 20))] {
+        let line = timing_line(&plain, backtrack);
+        assert!(printed_seconds(&line).is_some(), "no value in {line:?}");
+    }
+}
+
+/// The value keeps the `darkgreen` codes in both the fixed and the measured
+/// case.
+#[test]
+fn timing_value_is_coloured_in_both_modes() {
+    let colour = Colorizer::new(true);
     assert_eq!(
-        timing_line_with(&plain, Some((2, 20)), None),
-        "Dependency resolution took (backtrack: 2/20).\n\n"
+        timing_line_with(&colour, Some((0, 20)), 0.0),
+        "Dependency resolution took \x1b[32m0.00\x1b[39;49;00m s (backtrack: 0/20).\n\n"
     );
     assert_eq!(
-        timing_line_with(&plain, None, None),
-        "Dependency resolution took .\n\n"
+        timing_line_with(&colour, Some((0, 20)), 1.33),
+        "Dependency resolution took \x1b[32m1.33\x1b[39;49;00m s (backtrack: 0/20).\n\n"
     );
 }
 

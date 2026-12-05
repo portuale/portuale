@@ -155,6 +155,9 @@ pub(crate) struct Ledger {
     rows: Vec<String>,
     elog: Vec<ElogItem>,
     reported: bool,
+    /// When the last failure was recorded, so a resume banner measures its
+    /// own pass instead of the whole process.
+    failed_at: Option<std::time::Instant>,
 }
 
 /// The chunks `textwrap.wrap` breaks between: whitespace runs, and words split
@@ -321,6 +324,7 @@ impl Ledger {
         let Some(version) = entry_version(entry) else {
             return false;
         };
+        self.failed_at = Some(std::time::Instant::now());
         let cpv = format!("{}/{}-{version}", entry.category, entry.package);
         let cpv_slot = label_cpv_slot(entry, version);
         let color = progress_color();
@@ -408,13 +412,20 @@ impl Ledger {
     /// still has packages left.
     // Portage: Scheduler.py, _merge (resume loop); depgraph.py, backtrack_depgraph
     pub(crate) fn resuming(&self, quiet: bool) {
-        let color = progress_color();
-        println!("{}", color.c("GOOD", "*** Resuming merge..."));
+        print!("{}", self.resuming_text(quiet, &progress_color()));
+    }
+
+    /// The text [`Ledger::resuming`] prints. The timing line measures this
+    /// pass from the last recorded failure.
+    fn resuming_text(&self, quiet: bool, color: &crate::color::Colorizer) -> String {
+        let mut out = format!("{}\n", color.c("GOOD", "*** Resuming merge..."));
         if quiet {
-            return;
+            return out;
         }
-        println!("Calculating dependencies ... done!");
-        print!("{}", crate::pretend::timing_line(&color, None));
+        out.push_str("Calculating dependencies ... done!\n");
+        let start = self.failed_at.unwrap_or_else(std::time::Instant::now);
+        out.push_str(&crate::pretend::timing_line_since(color, None, start));
+        out
     }
 
     /// A package the resumed pass can no longer build: the `dropped because` notice
@@ -734,5 +745,30 @@ mod tests {
             failed_pkg_label(&binary, &label_cpv_slot(&binary, "1"), Path::new("/")),
             " (dev-util/f459-postinstfail-1-1:0/0::testrepo, binary scheduled for merge to '/')"
         );
+    }
+
+    /// The resume banner measures its pass from the failure and always prints
+    /// a value, never the empty `Dependency resolution took .`.
+    #[test]
+    fn resume_banner_has_a_value() {
+        let plain = crate::color::Colorizer::new(false);
+        let ledger = Ledger {
+            failed_at: Some(std::time::Instant::now()),
+            ..Ledger::default()
+        };
+        let text = ledger.resuming_text(false, &plain);
+        let (_, rest) = text
+            .split_once("Dependency resolution took ")
+            .unwrap_or_else(|| panic!("no timing line in {text:?}"));
+        let (value, tail) = rest
+            .split_once(" s.")
+            .unwrap_or_else(|| panic!("no ` s.` after the value in {text:?}"));
+        let (int, frac) = value
+            .split_once('.')
+            .unwrap_or_else(|| panic!("no decimal value in {text:?}"));
+        assert!(!int.is_empty() && int.bytes().all(|b| b.is_ascii_digit()));
+        assert_eq!(frac.len(), 2);
+        assert!(frac.bytes().all(|b| b.is_ascii_digit()));
+        assert_eq!(tail, "\n\n");
     }
 }
