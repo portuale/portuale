@@ -2178,6 +2178,7 @@ dependencies = [
  "libc",
  "portuale-agent-proto",
  "rcgen",
+ "ring",
  "rustix",
  "rustls",
  "rustls-pki-types",

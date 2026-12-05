@@ -12,6 +12,7 @@
 //! [`AllowlistValidator`](crate::auth::AllowlistValidator); tests inject their
 //! own.
 
+use std::fmt;
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
@@ -69,6 +70,34 @@ impl Default for Limits {
             max_rows: MAX_VIEW_ROWS,
             max_fps: MAX_VIEW_FPS,
             max_views: MAX_VIEWS_PER_CONNECTION,
+        }
+    }
+}
+
+/// What an authenticated transport knows about its peer.
+///
+/// The audit line names a root shell's starter with the Unix uid or, over TCP,
+/// the SHA-256 of the client's end-entity certificate. The TLS verifier checks
+/// the chain but no name, so the fingerprint is the certificate's identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConnectionPeer {
+    /// A Unix-socket peer, named by its effective uid.
+    Unix {
+        /// The peer's effective uid from `SO_PEERCRED`.
+        uid: u32,
+    },
+    /// A mutual-TLS peer, named by its certificate's lowercase hex SHA-256.
+    Tls {
+        /// The lowercase hex SHA-256 of the client's end-entity certificate.
+        fingerprint: String,
+    },
+}
+
+impl fmt::Display for ConnectionPeer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unix { uid } => write!(formatter, "{uid}"),
+            Self::Tls { fingerprint } => formatter.write_str(fingerprint),
         }
     }
 }
@@ -333,6 +362,20 @@ where
     loop {
         match listener.accept().await {
             Ok((stream, _address)) => {
+                let peer = match stream.peer_cred() {
+                    Ok(credentials) => ConnectionPeer::Unix {
+                        uid: credentials.uid(),
+                    },
+                    Err(error) => {
+                        eprintln!(
+                            "portuale-agent: refused a peer: cannot read its credentials: {error}"
+                        );
+                        let mut stream = stream;
+                        let _ = write_one(&mut stream, &Response::Error(ProtocolError::NotAllowed))
+                            .await;
+                        continue;
+                    }
+                };
                 if let Err(reason) = authorizer.authorize(&stream) {
                     eprintln!("portuale-agent: refused a peer: {reason}");
                     let mut stream = stream;
@@ -343,7 +386,7 @@ where
                 let runner = Arc::clone(&runner);
                 let validator = Arc::clone(&validator);
                 tokio::spawn(async move {
-                    serve_connection(stream, runner, validator, limits).await;
+                    serve_connection(stream, runner, validator, limits, peer).await;
                 });
             }
             Err(error) => {
@@ -358,12 +401,15 @@ where
 /// for its views until the peer goes away.
 ///
 /// Any byte-stream that can be split into a read half and a write half is
-/// served, so the caller decides how the peer is admitted.
+/// served, so the caller decides how the peer is admitted. `peer` is the
+/// authenticated identity the transport observed, named in the audit line if
+/// this connection starts a root shell.
 pub(crate) async fn serve_connection<S, V>(
     stream: S,
     runner: Arc<Runner>,
     validator: Arc<V>,
     limits: Limits,
+    peer: ConnectionPeer,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     V: Validator + ?Sized,
@@ -546,8 +592,18 @@ pub(crate) async fn serve_connection<S, V>(
         let runner = Arc::clone(&runner);
         let validator = Arc::clone(&validator);
         let views = Arc::clone(&views);
+        let peer = peer.clone();
         let dispatched = tokio::task::spawn_blocking(move || {
-            dispatch(request, &runner, validator.as_ref(), limits, &views)
+            dispatch(
+                request,
+                &runner,
+                validator.as_ref(),
+                DispatchContext {
+                    limits,
+                    views: views.as_ref(),
+                    peer: &peer,
+                },
+            )
         })
         .await;
         let Ok(responses) = dispatched else {
@@ -686,24 +742,47 @@ async fn view_ticker<W>(
 
 /// Apply one request. Runs on a blocking thread because every arm touches the
 /// job directory or a job's files.
+/// The per-connection state one dispatched request may touch.
+struct DispatchContext<'a> {
+    limits: Limits,
+    views: &'a Mutex<Vec<ViewId>>,
+    /// The authenticated peer, named in the root-shell audit line.
+    peer: &'a ConnectionPeer,
+}
+
 fn dispatch<V>(
     request: Request,
     runner: &Runner,
     validator: &V,
-    limits: Limits,
-    views: &Mutex<Vec<ViewId>>,
+    connection: DispatchContext<'_>,
 ) -> Vec<Response>
 where
     V: Validator + ?Sized,
 {
+    let DispatchContext {
+        limits,
+        views,
+        peer,
+    } = connection;
     match request {
-        Request::Run(request) => match validator.validate(&request) {
-            Err(argument) => vec![Response::Error(ProtocolError::InvalidArg(argument))],
-            Ok(()) => match runner.submit(request) {
-                Ok(info) => vec![Response::Run { job: info.job }],
-                Err(_error) => vec![invalid()],
-            },
-        },
+        Request::Run(request) => {
+            // The audit line is written only after the validator and the
+            // runner both accepted the job, so a refused request leaves no
+            // trace that it tried to start a shell.
+            let root_shell = validator.is_root_shell(&request);
+            match validator.validate(&request) {
+                Err(argument) => vec![Response::Error(ProtocolError::InvalidArg(argument))],
+                Ok(()) => match runner.submit(request) {
+                    Ok(info) => {
+                        if root_shell {
+                            eprintln!("portuale-agent: root shell started by {peer}");
+                        }
+                        vec![Response::Run { job: info.job }]
+                    }
+                    Err(_error) => vec![invalid()],
+                },
+            }
+        }
         Request::List => match runner.list() {
             Ok(jobs) => vec![Response::List { jobs }],
             Err(_error) => vec![invalid()],
@@ -1027,6 +1106,7 @@ mod tests {
                 runner,
                 Arc::new(AcceptEveryArgv),
                 Limits::default(),
+                ConnectionPeer::Unix { uid: 0 },
             ));
 
             let payload = encode_json(&Request::List).unwrap();

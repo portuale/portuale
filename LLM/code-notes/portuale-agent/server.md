@@ -16,6 +16,10 @@ The connection server: socket activation, the Unix accept loop, peer authorizati
 - `serve` is the Unix accept loop; a refused peer gets one `NotAllowed` frame and is closed without reading a request. `serve_connection` is generic over any split-able `AsyncRead + AsyncWrite`; the TLS listener uses the same handler.
 - `write_response` serializes behind the connection's `AsyncMutex` because the view ticker and request answers share the write half.
 
+## enum ConnectionPeer / the root-shell audit line
+- `serve` reads `SO_PEERCRED` once at accept and builds `ConnectionPeer::Unix { uid }` before the authorizer runs; a peer whose credentials cannot be read gets the same one `NotAllowed` frame as a refused one. The TLS loop builds `ConnectionPeer::Tls { fingerprint }` after the handshake. `serve_connection` carries the value and clones it into each `dispatch` call. `Display` is exactly the uid or the lowercase hex digest, because the line is `portuale-agent: root shell started by <peer>`.
+- `dispatch`'s `run` arm asks `validator.is_root_shell` before `validate` and `submit` consume the request, then writes the line only after `runner.submit` returned a job. An invalid argv, an error from the runner and the refusal path all leave no line, and no word from the request is ever printed: the uid and the fingerprint are transport facts.
+
 ## fn dispatch (the kill arm)
 - `Request::Kill` is shaped like `Cancel`, except that `Error::KillRefusedInMerge` becomes `ProtocolError::Refused { reason: "job is merging a package; use cancel" }` rather than the one `Invalid` every other runner error uses. The refusal is valid-but-declined, so a client can show the reason instead of a parse error. Every other error from `Runner::kill` stays `Invalid`, exactly like `cancel`.
 

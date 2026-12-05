@@ -18,12 +18,14 @@
 //!
 //! [`Authorizer`]: crate::auth::Authorizer
 
+use std::fmt::Write as _;
 use std::io;
 use std::net::TcpListener as StdTcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use ring::digest::{SHA256, digest};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{RootCertStore, ServerConfig};
@@ -33,7 +35,7 @@ use tokio_rustls::TlsAcceptor;
 
 use crate::auth::Validator;
 use crate::runner::Runner;
-use crate::server::{Limits, serve_connection};
+use crate::server::{ConnectionPeer, Limits, serve_connection};
 
 /// The most time a peer has to finish the TLS handshake.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -188,6 +190,19 @@ fn read_certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>, String
     Ok(certificates)
 }
 
+/// The lowercase hex SHA-256 of a certificate's DER bytes.
+///
+/// The audit line names a TCP peer by this digest, so no certificate text is
+/// exported to the log.
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = digest(&SHA256, bytes);
+    let mut text = String::with_capacity(digest.as_ref().len() * 2);
+    for byte in digest.as_ref() {
+        write!(text, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    text
+}
+
 /// Accept mutually authenticated TLS connections until the process ends.
 ///
 /// The listener may be blocking when passed in; it is made non-blocking here.
@@ -240,7 +255,21 @@ pub async fn serve_tls<V: Validator + ?Sized>(
                     let Ok(Ok(stream)) = handshake else {
                         return;
                     };
-                    serve_connection(stream, runner, validator, limits).await;
+                    // The verifier admitted this peer, so it presented a
+                    // certificate. The first one is the end entity the client
+                    // signed; the rest of the chain is not its identity.
+                    let Some(certificate) = stream
+                        .get_ref()
+                        .1
+                        .peer_certificates()
+                        .and_then(|chain| chain.first())
+                    else {
+                        return;
+                    };
+                    let peer = ConnectionPeer::Tls {
+                        fingerprint: sha256_hex(certificate.as_ref()),
+                    };
+                    serve_connection(stream, runner, validator, limits, peer).await;
                 });
             }
             Err(error) => {

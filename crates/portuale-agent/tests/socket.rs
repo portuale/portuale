@@ -62,6 +62,7 @@ struct Agent {
     _dir: TestDir,
     socket: PathBuf,
     jobs: PathBuf,
+    runner: Arc<Runner>,
 }
 
 impl Agent {
@@ -76,7 +77,7 @@ impl Agent {
         let runtime = runtime();
         let task = runtime.spawn(server::serve(
             listener,
-            runner,
+            Arc::clone(&runner),
             authorizer,
             Arc::new(AcceptEveryArgv),
             Limits::default(),
@@ -87,6 +88,7 @@ impl Agent {
             _dir: dir,
             socket,
             jobs,
+            runner,
         }
     }
 
@@ -1422,4 +1424,167 @@ fn root_shell_queues_like_any_job() {
     });
 
     child.terminate();
+}
+
+/// Read the job's raw terminal output until it holds `needle`, so a test that
+/// checks the initial attachment screen waits for the program to print first.
+async fn wait_log_contains(stream: &mut UnixStream, job: &JobId, needle: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        send(
+            stream,
+            &Request::Log(LogRequest {
+                job: job.clone(),
+                from_byte: 0,
+                len: 64 * 1024,
+            }),
+        )
+        .await;
+        match recv(stream).await {
+            Response::Log(log) => {
+                if log
+                    .data
+                    .windows(needle.len())
+                    .any(|window| window == needle.as_bytes())
+                {
+                    return;
+                }
+            }
+            other => panic!("log returned {other:?}"),
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the job never printed {needle:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A root shell accepted over the Unix socket leaves one audit line naming the
+/// peer's uid on stderr.
+#[test]
+fn root_shell_start_is_logged_with_the_peer() {
+    let dir = TestDir::new("root-shell-audit");
+    let jobs = dir.path().join("jobs");
+    let socket = dir.path().join("agent.sock");
+    let prefix = dir.path().join("prefix");
+    let shell = prefix.join("bin/bash");
+    fs::create_dir_all(shell.parent().unwrap()).unwrap();
+    fs::write(&shell, "#!/bin/sh\nprintf 'root shell ran\\n'; exit 0\n").unwrap();
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_portuale-agent"));
+    command
+        .arg("--jobs-dir")
+        .arg(&jobs)
+        .arg("--socket")
+        .arg(&socket)
+        .arg("--peer-group")
+        .arg(own_gid().to_string())
+        .arg("--allow-root-shell")
+        .env("EPREFIX", &prefix)
+        .stdin(Stdio::null())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::piped());
+    let mut child = ChildGuard::new(command.spawn().unwrap());
+    let stderr = child.child.stderr.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        let mut stderr = stderr;
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut stderr, &mut text).expect("read the agent's stderr");
+        text
+    });
+    wait_for_socket(&socket, &mut child);
+
+    runtime().block_on(async {
+        let mut client = connect(&socket).await;
+        send(
+            &mut client,
+            &Request::Run(RunRequest {
+                argv: vec![shell.display().to_string(), "-l".to_owned()],
+                user_extra: None,
+                cols: 160,
+                rows: 48,
+                env_allow: None,
+            }),
+        )
+        .await;
+        match recv(&mut client).await {
+            Response::Run { job } => {
+                assert_eq!(wait_done(&mut client, &job).await.state, JobState::Done);
+            }
+            other => panic!("the root shell was refused: {other:?}"),
+        }
+    });
+
+    child.terminate();
+    let text = reader.join().expect("the stderr reader finished");
+    // SAFETY: `geteuid` takes no arguments and always succeeds.
+    let uid = unsafe { libc::geteuid() };
+    let line = format!("portuale-agent: root shell started by {uid}");
+    assert!(
+        text.lines().any(|written| written == line),
+        "no audit line {line:?} on stderr: {text:?}"
+    );
+}
+
+/// Closing the connection of an attached shell leaves the shell running, and a
+/// new connection may attach to it and see its screen again.
+#[test]
+fn reattach_to_a_running_shell() {
+    let dir = TestDir::new("reattach");
+    let prompt = "stand-in-prompt>";
+    let shell = dir.path().join("bash");
+    fs::write(
+        &shell,
+        "#!/bin/sh\nprintf 'stand-in-prompt> '\nexec /bin/cat\n",
+    )
+    .unwrap();
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut owner = connect(&agent.socket).await;
+        send(
+            &mut owner,
+            &Request::Run(RunRequest {
+                argv: vec![shell.display().to_string(), "-l".to_owned()],
+                user_extra: None,
+                cols: 160,
+                rows: 48,
+                env_allow: None,
+            }),
+        )
+        .await;
+        let job = match recv(&mut owner).await {
+            Response::Run { job } => job,
+            other => panic!("the shell was refused: {other:?}"),
+        };
+        wait_running(&mut owner, &job).await;
+        wait_log_contains(&mut owner, &job, prompt).await;
+
+        let (_, _, screen) = attach(&mut owner, &job).await;
+        assert!(screen.contains(prompt), "first screen: {screen:?}");
+
+        // Closing the connection detaches; the job keeps running.
+        drop(owner);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while agent.runner.is_attached(&job) {
+            assert!(
+                Instant::now() < deadline,
+                "the first attachment was never released"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        let mut again = connect(&agent.socket).await;
+        let (_, _, screen) = attach(&mut again, &job).await;
+        assert!(screen.contains(prompt), "second screen: {screen:?}");
+
+        send(&mut again, &Request::Cancel { job }).await;
+        assert!(matches!(
+            recv_serving(&mut again).await,
+            Response::Cancel { .. }
+        ));
+    });
 }

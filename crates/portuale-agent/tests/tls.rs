@@ -9,13 +9,15 @@
 use std::fs;
 use std::io;
 use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use portuale_agent::Runner;
-use portuale_agent::auth::Validator;
+use portuale_agent::auth::{AllowlistValidator, Validator};
 use portuale_agent::server::Limits;
 use portuale_agent::tls::{
     HANDSHAKE_TIMEOUT, MAX_TCP_CONNECTIONS, TlsFiles, serve_tls, server_config,
@@ -238,6 +240,10 @@ struct Harness {
 
 impl Harness {
     fn start(files: &TlsFiles, jobs: &Path) -> Self {
+        Self::start_with(files, jobs, Arc::new(AcceptEveryArgv))
+    }
+
+    fn start_with<V: Validator + ?Sized>(files: &TlsFiles, jobs: &Path, validator: Arc<V>) -> Self {
         let config = server_config(files).unwrap();
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let addr = listener.local_addr().unwrap();
@@ -249,7 +255,7 @@ impl Harness {
             listener,
             config,
             runner,
-            Arc::new(AcceptEveryArgv),
+            validator,
             Limits::default(),
         ));
         Self { addr, task }
@@ -471,4 +477,83 @@ async fn seventeenth_connection_is_closed() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(served, "a freed connection slot is reused");
+}
+
+/// The flag admits the root shell over mutual TLS too, and the audit line names
+/// the peer by its end-entity certificate's SHA-256.
+#[test]
+fn root_shell_over_tcp_is_allowed() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .arg("--exact")
+        .arg("tcp_root_shell_probe")
+        .arg("--ignored")
+        .arg("--nocapture")
+        .env("PORTUALE_AGENT_TCP_ROOT_SHELL_PROBE", "1")
+        .stdin(Stdio::null())
+        .output()
+        .expect("run the TCP root-shell probe");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "the TCP probe failed: {stderr}");
+    let fingerprint = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("fingerprint "))
+        .unwrap_or_else(|| {
+            panic!("the probe printed no fingerprint; stdout={stdout} stderr={stderr}")
+        });
+    let line = format!("portuale-agent: root shell started by {fingerprint}");
+    assert!(
+        stderr.lines().any(|written| written == line),
+        "no audit line {line:?} on stderr: {stderr:?}"
+    );
+}
+
+/// The peer side of [`root_shell_over_tcp_is_allowed`]: it starts the real
+/// listener in-process, runs the root shell over an admitted TLS connection and
+/// prints the client certificate's fingerprint for the parent to compare.
+#[tokio::test]
+#[ignore = "helper for root_shell_over_tcp_is_allowed"]
+async fn tcp_root_shell_probe() {
+    if std::env::var_os("PORTUALE_AGENT_TCP_ROOT_SHELL_PROBE").is_none() {
+        eprintln!("no PORTUALE_AGENT_TCP_ROOT_SHELL_PROBE; the helper was not run by the probe");
+        return;
+    }
+    let fixture = Fixture::new();
+    let prefix = fixture.dir.path().join("prefix");
+    let shell = prefix.join("bin/bash");
+    fs::create_dir_all(shell.parent().unwrap()).unwrap();
+    fs::write(
+        &shell,
+        "#!/bin/sh\nprintf 'root shell over tcp\\n'; exit 0\n",
+    )
+    .unwrap();
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+    let validator = Arc::new(AllowlistValidator::with_prefix(&prefix).with_root_shell(true));
+    let harness = Harness::start_with(&fixture.tls, &fixture.jobs(), validator);
+
+    let mut stream = connect(harness.addr, fixture.client_config(Some(&fixture.trusted)))
+        .await
+        .unwrap();
+    let payload = encode_json(&Request::Run(RunRequest {
+        argv: vec![shell.display().to_string(), "-l".to_owned()],
+        user_extra: None,
+        cols: 160,
+        rows: 48,
+        env_allow: None,
+    }))
+    .unwrap();
+    write_frame(&mut stream, &payload).await.unwrap();
+    let reply = read_frame(&mut stream).await.unwrap();
+    match decode_json::<Response>(&reply).unwrap() {
+        Response::Run { .. } => {}
+        other => panic!("the root shell was refused over TCP: {other:?}"),
+    }
+
+    let digest = ring::digest::digest(&ring::digest::SHA256, fixture.trusted.cert.der().as_ref());
+    let fingerprint: String = digest
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    println!("fingerprint {fingerprint}");
 }
