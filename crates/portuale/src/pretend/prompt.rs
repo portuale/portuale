@@ -42,6 +42,9 @@ pub(crate) fn ask_yes_no(color: &Colorizer, question: &str) -> Option<bool> {
     // Installed before the first print, so a ^C typed the moment the
     // prompt exists is already handled.
     let _sigint = PromptSigintGuard::install();
+    // A prompt that reaches the user is already interruptible when its event
+    // is written.
+    crate::events::prompt(question, &["Yes", "No"]);
     print!("\n{} ", color.c("bold", question));
     loop {
         print!(

@@ -12,7 +12,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 #[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 #[cfg(test)]
@@ -28,6 +29,10 @@ static STARTED: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
 /// nothing.
 #[cfg(test)]
 static FORMATTED: AtomicUsize = AtomicUsize::new(0);
+
+/// The process-wide prompt counter: the first prompt emitted in this process
+/// is `"1"`, whatever its question text.
+static PROMPT_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn started() -> &'static Mutex<HashMap<String, Instant>> {
     STARTED.get_or_init(|| Mutex::new(HashMap::new()))
@@ -62,6 +67,11 @@ fn take_duration(cpv: &str) -> u64 {
         .remove(cpv)
         .map(|started| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
+}
+
+/// The id of the next prompt this process emits, starting at `"1"`.
+fn next_prompt_id() -> String {
+    (PROMPT_SEQ.fetch_add(1, Ordering::Relaxed) + 1).to_string()
 }
 
 fn pkg_start_fields(
@@ -154,6 +164,28 @@ pub(crate) fn elog(cpv: &str, level: &str, msg: &str) {
     emit("elog", &elog_fields(cpv, level, msg));
 }
 
+/// An interactive prompt is about to be shown: its process-wide id, the
+/// question and the choices offered. The answer stays on stdin.
+pub(crate) fn prompt(question: &str, choices: &[&str]) {
+    if !crate::progress::has_sink() {
+        return;
+    }
+    let id = next_prompt_id();
+    emit(
+        "prompt",
+        &[
+            ("id", EventValue::Str(&id)),
+            ("question", EventValue::Str(question)),
+            ("choices", EventValue::StrList(choices)),
+        ],
+    );
+}
+
+/// Unread news summed over the repositories the notice covers.
+pub(crate) fn news(unread: u64) {
+    emit("news", &[("unread", EventValue::Int(unread))]);
+}
+
 /// Writes one event line to an explicit sink: the unit tests' path, so the
 /// process-wide sink stays the one production uses.
 #[cfg(test)]
@@ -202,6 +234,28 @@ fn pkg_done_with(sink: Option<&EventSink>, cpv: &str, ok: bool) {
 #[cfg(test)]
 fn elog_with(sink: Option<&EventSink>, cpv: &str, level: &str, msg: &str) {
     write_with(sink, "elog", &elog_fields(cpv, level, msg));
+}
+
+#[cfg(test)]
+fn prompt_with(sink: Option<&EventSink>, question: &str, choices: &[&str]) {
+    if sink.is_none() {
+        return;
+    }
+    let id = next_prompt_id();
+    write_with(
+        sink,
+        "prompt",
+        &[
+            ("id", EventValue::Str(&id)),
+            ("question", EventValue::Str(question)),
+            ("choices", EventValue::StrList(choices)),
+        ],
+    );
+}
+
+#[cfg(test)]
+fn news_with(sink: Option<&EventSink>, unread: u64) {
+    write_with(sink, "news", &[("unread", EventValue::Int(unread))]);
 }
 
 #[cfg(test)]
@@ -379,10 +433,61 @@ mod tests {
         task_started_with(None, "dev-libs/unformatted-1.0");
         pkg_done_with(None, "dev-libs/unformatted-1.0", true);
         elog_with(None, "dev-libs/unformatted-1.0", "warn", "unformatted");
+        prompt_with(None, "Unformatted?", &["Yes", "No"]);
+        news_with(None, 1);
         assert_eq!(
             FORMATTED.load(Ordering::Relaxed),
             before,
             "a run without a sink must not format a line"
         );
+    }
+
+    #[test]
+    fn prompt_ids_count_from_one() {
+        // The counter is process-wide; the event lock keeps other event tests
+        // out, and this is the only test in the binary that emits a prompt.
+        let _guard = crate::progress::EVENT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (read_fd, write_fd) = pipe();
+        let sink = sink_on(write_fd);
+        prompt_with(
+            Some(sink),
+            "Would you like to merge these packages?",
+            &["Yes", "No"],
+        );
+        let first = read_line(read_fd);
+        prompt_with(Some(sink), "Continue?", &["Yes", "No"]);
+        let second = read_line(read_fd);
+        close(read_fd);
+        close(write_fd);
+        assert_eq!(
+            first,
+            "{\"ev\":\"prompt\",\"id\":\"1\",\"question\":\"Would you like to merge these packages?\",\"choices\":[\"Yes\",\"No\"]}"
+        );
+        assert_eq!(
+            second,
+            "{\"ev\":\"prompt\",\"id\":\"2\",\"question\":\"Continue?\",\"choices\":[\"Yes\",\"No\"]}"
+        );
+    }
+
+    #[test]
+    fn news_line_shape() {
+        let _guard = crate::progress::EVENT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (read_fd, write_fd) = pipe();
+        let sink = sink_on(write_fd);
+        let per_repo = [
+            ("gentoo".to_string(), 2usize),
+            ("local".to_string(), 1usize),
+        ];
+        let total: u64 = per_repo.iter().map(|(_, count)| *count as u64).sum();
+        news_with(Some(sink), total);
+        let line = read_line(read_fd);
+        close(read_fd);
+        close(write_fd);
+        assert_eq!(line, "{\"ev\":\"news\",\"unread\":3}");
+        assert!(!line.contains('\n'), "one line only: {line:?}");
     }
 }

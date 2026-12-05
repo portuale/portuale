@@ -221,8 +221,22 @@ pub(crate) fn unread_news_counts(
 /// line per repo with a nonzero count, then the `eselect news read` hint.
 /// An all-zero map prints nothing at all. Shared by `--check-news` and the
 /// count notice so the two can never drift apart.
+///
+/// `notice` is `true` for the GLEP 42 notice and `false` for the
+/// `--check-news` listing: only the notice emits a `news` event, once, with
+/// the total over the repositories that have unread items.
 /// Portage: portage/news.py, display_news_notifications
-pub(crate) fn print_news_notifications(per_repo: &[(String, usize)], color: &Colorizer) -> bool {
+pub(crate) fn print_news_notifications(
+    per_repo: &[(String, usize)],
+    color: &Colorizer,
+    notice: bool,
+) -> bool {
+    if notice {
+        let total: u64 = per_repo.iter().map(|(_, count)| *count as u64).sum();
+        if total > 0 {
+            crate::events::news(total);
+        }
+    }
     let mut first = true;
     for (repo, count) in per_repo {
         if *count > 0 {
@@ -269,7 +283,7 @@ pub(crate) fn display_news_notice_if_any(
     }
     let context = news_context(repos, &config_root_from_env(), config);
     let per_repo = unread_news_counts(repos, root, &context);
-    print_news_notifications(&per_repo, color)
+    print_news_notifications(&per_repo, color, true)
 }
 
 /// Arguments of [`offer_news_reading`].
@@ -369,8 +383,9 @@ pub(crate) fn run_check_news(args: RunCheckNewsArgs<'_>) -> ExitCode {
     let any = per_repo.iter().any(|(_, count)| *count > 0);
 
     if any {
-        // Real `display_news_notifications`.
-        print_news_notifications(&per_repo, color);
+        // Real `display_news_notifications`; the listing is not the notice
+        // block, so it emits no `news` event.
+        print_news_notifications(&per_repo, color, false);
     } else if !quiet {
         // Real `print("", colorize("GOOD", "*"), "No news items were found.")`.
         println!(" {} No news items were found.", color.c("GOOD", "*"));
