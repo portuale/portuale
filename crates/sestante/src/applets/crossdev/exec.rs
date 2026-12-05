@@ -114,7 +114,12 @@ fn write_config(root: &Path, steps: &[Step]) -> Result<(), String> {
             path = Some(root.join(step.path.trim_start_matches('/')));
         }
         if let Some(path) = path {
-            let old = std::fs::read_to_string(&path).unwrap_or_default();
+            // Read only under a parent that stays inside the root; the
+            // preflight below refuses the write when it does not.
+            let old = match inside(root, path.parent().unwrap_or(root)) {
+                Ok(()) => fs::read_to_string(&path).unwrap_or_default(),
+                Err(_) => String::new(),
+            };
             let mut text = old.clone();
             if !old.lines().any(|l| l.trim() == cat) {
                 if !text.is_empty() && !text.ends_with('\n') {
@@ -166,6 +171,9 @@ fn set_use(root: &Path, cat: &str, pn: &str, use_line: Option<&str>) -> Result<(
     if let Some(dir) = path.parent() {
         inside(root, dir)?;
     }
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{}: is a symlink", path.display()));
+    }
     if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
         return Err(format!("{}: is a directory", path.display()));
     }
@@ -189,12 +197,10 @@ fn set_use(root: &Path, cat: &str, pn: &str, use_line: Option<&str>) -> Result<(
 
 /// The category the plan targets, from its first emerge or overlay link.
 fn plan_category(steps: &[Step]) -> Option<String> {
-    if let Some(cat) = steps
-        .iter()
-        .find(|s| s.kind == "emerge")
-        .and_then(|s| s.path.split('/').next())
-    {
-        return Some(cat.to_string());
+    if let Some(step) = steps.iter().find(|s| s.kind == "emerge") {
+        // A pinned atom starts with `=`, which is not part of the category.
+        let atom = step.path.strip_prefix('=').unwrap_or(&step.path);
+        return atom.split('/').next().map(str::to_string);
     }
     steps
         .iter()

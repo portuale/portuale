@@ -4,8 +4,8 @@
 mod support;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TUPLE: &str = "riscv64-unknown-linux-gnu";
@@ -48,18 +48,31 @@ fn fixture(name: &str) -> Fixture {
             r#"#!/bin/sh
 log='{log}'
 cfg="${{PORTAGE_CONFIGROOT:?}}"
-if [ ! -f "$cfg/etc/portage/repos.conf/crossdev.conf" ]; then
-    printf 'config-missing\n' >> "$log"
-    exit 9
-fi
-printf 'root=%s\n' "${{ROOT-}}" >> "$log"
-printf 'configroot=%s\n' "${{PORTAGE_CONFIGROOT-}}" >> "$log"
-for a in "$@"; do printf 'arg=%s\n' "$a" >> "$log"; done
 atom=""
 for a in "$@"; do atom="$a"; done
 cat="${{atom%%/*}}"
 cat="${{cat#=}}"
 t="${{cat#cross-}}"
+if [ ! -f "$cfg/etc/portage/repos.conf/crossdev.conf" ]; then
+    printf 'config-missing\n' >> "$log"
+    exit 9
+fi
+if [ -e "$ROOT/fake-check-config" ]; then
+    for f in "repos.conf/crossdev.conf" "package.accept_keywords/$cat" \
+        "package.mask/$cat" "package.use/$cat"; do
+        if [ ! -f "$cfg/etc/portage/$f" ]; then
+            printf 'config-missing=%s\n' "$f" >> "$log"
+            exit 9
+        fi
+    done
+    if ! grep -qx "$cat" "$ROOT/var/db/repos/crossdev/profiles/categories"; then
+        printf 'categories-missing\n' >> "$log"
+        exit 9
+    fi
+fi
+printf 'root=%s\n' "${{ROOT-}}" >> "$log"
+printf 'configroot=%s\n' "${{PORTAGE_CONFIGROOT-}}" >> "$log"
+for a in "$@"; do printf 'arg=%s\n' "$a" >> "$log"; done
 if [ -f "$cfg/etc/portage/package.use/$cat" ]; then
     printf 'use=%s\n' "$(tr '\n' '|' < "$cfg/etc/portage/package.use/$cat")" >> "$log"
 fi
@@ -76,7 +89,9 @@ esac
 mkdir -p "$ROOT/usr/bin" "$ROOT/usr/$t/usr/include/linux" \
     "$ROOT/usr/$t/lib64" "$ROOT/usr/$t/lib"
 : > "$ROOT/usr/bin/$t-ld"
-: > "$ROOT/usr/bin/$t-gcc"
+if [ ! -e "$ROOT/fake-no-gcc-bin" ]; then
+    : > "$ROOT/usr/bin/$t-gcc"
+fi
 : > "$ROOT/usr/bin/$t-gdb"
 : > "$ROOT/usr/$t/usr/include/stdio.h"
 : > "$ROOT/usr/$t/usr/include/linux/version.h"
@@ -163,20 +178,160 @@ fn execute_refuses_the_live_root_without_the_flag() {
 #[test]
 fn execute_writes_the_config_before_the_first_merge() {
     let f = fixture("crossdev-exec-config");
-    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
+    // The fake refuses its first call unless every Focus 6 file is there.
+    fs::write(f.root.join("fake-check-config"), "").unwrap();
+    let cat = format!("cross-{TUPLE}");
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute", "--gcc", "13.2.0"], true);
     assert_eq!(rc, 0, "{out}{err}");
     let log = fs::read_to_string(&f.log).unwrap();
     assert!(!log.contains("config-missing"), "{log}");
+    assert!(!log.contains("categories-missing"), "{log}");
+    for rel in [
+        "repos.conf/crossdev.conf".to_string(),
+        format!("package.accept_keywords/{cat}"),
+        format!("package.mask/{cat}"),
+        format!("package.use/{cat}"),
+    ] {
+        assert!(
+            f.root.join("etc/portage").join(&rel).is_file(),
+            "{rel} is missing after the run"
+        );
+    }
     let categories = f.root.join("var/db/repos/crossdev/profiles/categories");
+    assert_eq!(fs::read_to_string(categories).unwrap(), format!("{cat}\n"));
+}
+
+/// A run whose configuration path leaves the root fails before any fake call
+/// and leaves the outside directory untouched.
+fn refused_config_escape(f: &Fixture, outside: &Path) {
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
+    assert_eq!(rc, 1, "{out}{err}");
+    assert!(
+        err.contains("leaves the root"),
+        "the refusal is not the root-escape one: {err}"
+    );
+    assert!(!f.log.exists(), "the fake was called: {err}");
     assert_eq!(
-        fs::read_to_string(categories).unwrap(),
-        "cross-riscv64-unknown-linux-gnu\n"
+        fs::read_dir(outside).unwrap().count(),
+        0,
+        "something was written outside the root"
+    );
+}
+
+#[test]
+fn execute_refuses_a_config_path_outside_the_root() {
+    // A symlinked `etc/portage` covers the config write sites.
+    let f = fixture("crossdev-exec-config-escape");
+    let outside = support::scratch("crossdev-exec-config-outside");
+    fs::remove_dir_all(f.root.join("etc/portage")).unwrap();
+    symlink(&outside, f.root.join("etc/portage")).unwrap();
+    refused_config_escape(&f, &outside);
+
+    // A symlinked overlay covers the `profiles/categories` read.
+    let f = fixture("crossdev-exec-categories-escape");
+    let outside = support::scratch("crossdev-exec-categories-outside");
+    assert!(f.root.join("var/db/repos").is_dir());
+    symlink(&outside, f.root.join("var/db/repos/crossdev")).unwrap();
+    refused_config_escape(&f, &outside);
+}
+
+#[test]
+fn execute_refuses_a_symlinked_package_use() {
+    let f = fixture("crossdev-exec-use-symlink");
+    let outside = support::scratch("crossdev-exec-use-outside");
+    let use_dir = f.root.join("etc/portage/package.use");
+    fs::create_dir_all(&use_dir).unwrap();
+    symlink(&outside, use_dir.join(format!("cross-{TUPLE}"))).unwrap();
+
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
+    assert_eq!(rc, 1, "{out}{err}");
+    assert!(err.contains("is a symlink"), "{err}");
+    assert!(!f.log.exists(), "the fake was called: {err}");
+    assert_eq!(
+        fs::read_dir(&outside).unwrap().count(),
+        0,
+        "something was written outside the root"
+    );
+}
+
+#[test]
+fn use_rewrite_keeps_other_packages() {
+    let f = fixture("crossdev-exec-use-keep");
+    let cat = format!("cross-{TUPLE}");
+    let use_dir = f.root.join("etc/portage/package.use");
+    fs::create_dir_all(&use_dir).unwrap();
+    fs::write(use_dir.join(&cat), "other/pkg foo\n").unwrap();
+
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute", "-s0"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    let text = fs::read_to_string(use_dir.join(&cat)).unwrap();
+    assert!(text.contains("other/pkg foo"), "{text}");
+    let log = fs::read_to_string(&f.log).unwrap();
+    assert!(
+        f.calls()
+            .iter()
+            .any(|c| f.atom(c) == format!("{cat}/binutils")),
+        "the binutils call is missing: {log}"
     );
     assert!(
-        f.root
-            .join("etc/portage/repos.conf/crossdev.conf")
-            .is_file()
+        log.contains("use=other/pkg foo|"),
+        "the binutils call did not see the kept line: {log}"
     );
+}
+
+#[test]
+fn execute_accepts_a_pinned_binutils() {
+    let f = fixture("crossdev-exec-pinned-binutils");
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--binutils", "2.40", "--execute"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        f.calls()
+            .iter()
+            .any(|c| f.atom(c) == "=cross-riscv64-unknown-linux-gnu/binutils-2.40*"),
+        "the pinned atom did not reach the fake: {:?}",
+        f.calls()
+    );
+}
+
+#[test]
+fn execute_nodeps_only_on_the_libc_headers_call() {
+    let f = fixture("crossdev-exec-nodeps");
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute", "-s1", "--with-headers"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    let calls = f.calls();
+    let atoms: Vec<String> = calls.iter().map(|c| f.atom(c).to_string()).collect();
+    assert_eq!(
+        atoms,
+        [
+            "cross-riscv64-unknown-linux-gnu/binutils",
+            "cross-riscv64-unknown-linux-gnu/linux-headers",
+            "cross-riscv64-unknown-linux-gnu/glibc",
+            "cross-riscv64-unknown-linux-gnu/gcc",
+        ]
+    );
+    let nodeps: Vec<&Vec<String>> = calls
+        .iter()
+        .filter(|c| c.iter().any(|a| a == "--nodeps"))
+        .collect();
+    assert_eq!(nodeps.len(), 1, "{calls:?}");
+    assert_eq!(
+        f.atom(nodeps[0]),
+        "cross-riscv64-unknown-linux-gnu/glibc",
+        "{:?}",
+        nodeps[0]
+    );
+}
+
+#[test]
+fn execute_verify_checks_the_gcc_binary() {
+    let f = fixture("crossdev-exec-verify-gcc");
+    fs::write(f.root.join("fake-no-gcc-bin"), "").unwrap();
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
+    assert_eq!(rc, 1, "{out}{err}");
+    assert!(err.contains("step gcc-stage1 failed"), "{err}");
+    assert!(err.contains(&format!("usr/bin/{TUPLE}-gcc")), "{err}");
+    assert_eq!(fs::read_to_string(marker(&f)).unwrap(), "binutils\n");
+    assert!(!f.root.join(format!("usr/bin/{TUPLE}-gcc")).exists());
 }
 
 #[test]
