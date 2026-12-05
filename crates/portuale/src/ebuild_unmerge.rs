@@ -1241,6 +1241,7 @@ pub fn run_unmerge(
         ));
     }
 
+    let merge = crate::events::MergeBracket::start(&format!("{}/{}", env.category, env.split.pf));
     let prerm_status = ebuild_phases::run_single_phase(ebuild_phases::RunSinglePhaseArgs {
         ebuild_path,
         phase: "prerm",
@@ -1289,6 +1290,7 @@ pub fn run_unmerge(
     }
 
     retire_entry(root, &env.category, &env.split.pf, retire)?;
+    merge.finish();
     Ok(0)
 }
 

@@ -175,6 +175,7 @@ pub(crate) fn merge_after_install(
     // replaced same-slot version is unmerged; `pkg_postinst` runs last.
     // `run_single_phase` since neither hook is in the `install` chain.
     create_vdb_tmp(root, &env.category, &env.split.pf)?;
+    let merge = crate::events::MergeBracket::start(&format!("{}/{}", env.category, env.split.pf));
     let preinst_status = ebuild_phases::run_single_phase(ebuild_phases::RunSinglePhaseArgs {
         ebuild_path,
         phase: "preinst",
@@ -292,6 +293,7 @@ pub(crate) fn merge_after_install(
         preserve_paths: &preserve_paths,
         replaced: &replaced,
     })?;
+    merge.finish();
     // The world record lands before the section drops, so a signal that
     // arrives as the section closes cannot win the exit ahead of it.
     let world_added = options.record_merged_world(&env.category, &env.split.pn, Some(main_slot));
@@ -753,6 +755,8 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
         })
     };
 
+    let merge = (deferred_delete.is_none() && !is_replacement)
+        .then(|| crate::events::MergeBracket::start(&format!("{category}/{pf}")));
     let prerm_status = run_hook("prerm")?;
     if prerm_status != 0 {
         eprintln!("{category}/{pf}: FAILED prerm ({prerm_status}) -- unmerge continues");
@@ -785,6 +789,9 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
     }
     if deferred_delete.is_none() {
         crate::ebuild_unmerge::retire_entry(root, category, pf, retire)?;
+    }
+    if let Some(merge) = merge {
+        merge.finish();
     }
     Ok(())
 }

@@ -429,6 +429,7 @@ pub fn merge_binpkg(
     // renamed into place after every replaced version is unmerged,
     // identical to `merge_after_install`.
     create_vdb_tmp(root, &category, &pf)?;
+    let merge = crate::events::MergeBracket::start(&format!("{category}/{pf}"));
     let preinst_status = hooks.run_hook("preinst")?;
     if preinst_status != 0 {
         return Ok(MergeOutcome {
@@ -484,6 +485,7 @@ pub fn merge_binpkg(
         hooks: &hooks,
         listing: &mut listing,
         section,
+        merge,
     })
 }
 
@@ -571,6 +573,8 @@ pub(crate) struct MergeBinpkgFinishArgs<'a> {
     pub(crate) listing: &'a mut MergeListing,
     /// Kept open through the published VDB entry.
     pub(crate) section: crate::ebuild_phases::MergeCriticalSection,
+    /// The `merge_start` bracket opened before `pkg_preinst`.
+    pub(crate) merge: crate::events::MergeBracket,
 }
 
 /// Preserve, replace, publish, postinst and elog of a binary-package merge.
@@ -592,6 +596,7 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
         hooks,
         listing,
         section,
+        merge,
     } = args;
     let mut preserve_paths = BTreeSet::new();
     if let Some((paths, old_contents_text)) =
@@ -658,6 +663,7 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
         preserve_paths: &preserve_paths,
         replaced: &replaced_same_slot,
     })?;
+    merge.finish();
     // The world record lands before the section drops, so a signal that
     // arrives as the section closes cannot win the exit ahead of it.
     let world_added = options.record_merged_world(category, package, Some(main_slot));

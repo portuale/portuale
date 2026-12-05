@@ -453,6 +453,7 @@
 - [crates/portuale/src/emerge_build/tests/status.rs](portuale/emerge_build/tests/status.md) — Progress-line and scheduler-display unit tests.
 - [crates/portuale/src/emerge_getbinpkg.rs](portuale/emerge_getbinpkg.md) — `emerge --getbinpkg` / `--getbinpkgonly` execution: binhost index refresh, resolve, per-entry merge.
 - [crates/portuale/src/env_update.rs](portuale/env_update.md) — Portage's `env_update()`: regenerate shell/systemd/ld.so state from `/etc/env.d` after a merge.
+- [crates/portuale/src/events.rs](portuale/events.md) — The structured events the emerge flow emits beside its text output; `merge_start`/`merge_done` bracket a package's file and VDB writes.
 - [crates/portuale/src/fetch.rs](portuale/fetch.md) — Network fetch of a package's distfiles via `wget` (locking, mirrors, resume, digest verification).
 - [future_options.rs](portuale/future_options.md) — 
 - [crates/portuale/src/global_updates/binpkg.rs](portuale/global_updates/binpkg.md) — The binpkg half of `_do_global_updates` (backlog #576): `move_ent` /

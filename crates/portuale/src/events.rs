@@ -143,6 +143,10 @@ fn phase_fields<'a>(cpv: &'a str, phase: &'a str) -> [(&'static str, EventValue<
     ]
 }
 
+fn merge_fields(cpv: &str) -> [(&'static str, EventValue<'_>); 1] {
+    [("cpv", EventValue::Str(cpv))]
+}
+
 /// The final merge list once per run, before it is displayed.
 ///
 /// `entries_json` is the same array `--json` prints, so the two cannot drift.
@@ -179,6 +183,56 @@ pub(crate) fn pkg_done(cpv: &str, ok: bool) {
         return;
     }
     emit("pkg_done", &pkg_done_fields(cpv, ok, take_duration(cpv)));
+}
+
+/// A package started writing files into `$ROOT`: emitted before
+/// `pkg_preinst` and, for an unmerge, before `pkg_prerm`.
+pub(crate) fn merge_start(cpv: &str) {
+    emit("merge_start", &merge_fields(cpv));
+}
+
+/// The package's files and VDB entry are in place (removed, for an
+/// unmerge): emitted before `pkg_postinst` and after `pkg_postrm`.
+pub(crate) fn merge_done(cpv: &str) {
+    emit("merge_done", &merge_fields(cpv));
+}
+
+/// An open [`merge_start`] bracket.
+///
+/// [`finish`](Self::finish) closes a successful merge. Dropping the bracket
+/// closes it too, so a merge that fails halfway does not leave its cpv
+/// looking like it is still writing files.
+pub(crate) struct MergeBracket {
+    /// The cpv still to close, or `None` when the run has no event sink.
+    cpv: Option<String>,
+}
+
+impl MergeBracket {
+    /// Emits [`merge_start`] for `cpv` and opens the bracket.
+    pub(crate) fn start(cpv: &str) -> Self {
+        let cpv = crate::progress::has_sink().then(|| {
+            merge_start(cpv);
+            cpv.to_string()
+        });
+        Self { cpv }
+    }
+
+    /// Emits [`merge_done`]: the merge wrote every file and its VDB entry.
+    pub(crate) fn finish(mut self) {
+        self.close();
+    }
+
+    fn close(&mut self) {
+        if let Some(cpv) = self.cpv.take() {
+            merge_done(&cpv);
+        }
+    }
+}
+
+impl Drop for MergeBracket {
+    fn drop(&mut self) {
+        self.close();
+    }
 }
 
 /// One elog message beside the `Messages for package` block.
@@ -304,6 +358,16 @@ fn pkg_start_with(sink: Option<&EventSink>, n: usize, of: usize, cpv: &str, bina
 #[cfg(test)]
 fn phase_with(sink: Option<&EventSink>, cpv: &str, phase: &str) {
     write_with(sink, "phase", &phase_fields(cpv, phase));
+}
+
+#[cfg(test)]
+fn merge_start_with(sink: Option<&EventSink>, cpv: &str) {
+    write_with(sink, "merge_start", &merge_fields(cpv));
+}
+
+#[cfg(test)]
+fn merge_done_with(sink: Option<&EventSink>, cpv: &str) {
+    write_with(sink, "merge_done", &merge_fields(cpv));
 }
 
 #[cfg(test)]
@@ -532,6 +596,8 @@ mod tests {
         plan_with(None, "[]");
         pkg_start_with(None, 1, 1, "dev-libs/unformatted-1.0", false);
         phase_with(None, "dev-libs/unformatted-1.0", "compile");
+        merge_start_with(None, "dev-libs/unformatted-1.0");
+        merge_done_with(None, "dev-libs/unformatted-1.0");
         task_started_with(None, "dev-libs/unformatted-1.0");
         pkg_done_with(None, "dev-libs/unformatted-1.0", true);
         elog_with(None, "dev-libs/unformatted-1.0", "warn", "unformatted");
@@ -552,6 +618,27 @@ mod tests {
             FORMATTED.load(Ordering::Relaxed),
             before,
             "a run without a sink must not format a line"
+        );
+    }
+
+    #[test]
+    fn merge_boundary_line_shapes() {
+        let _guard = crate::progress::EVENT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (read_fd, write_fd) = pipe();
+        let sink = sink_on(write_fd);
+        merge_start_with(Some(sink), "dev-libs/merged-1.0");
+        merge_done_with(Some(sink), "dev-libs/merged-1.0");
+        let lines = read_lines(read_fd, 2);
+        close(read_fd);
+        close(write_fd);
+        assert_eq!(
+            lines,
+            [
+                r#"{"ev":"merge_start","cpv":"dev-libs/merged-1.0"}"#,
+                r#"{"ev":"merge_done","cpv":"dev-libs/merged-1.0"}"#,
+            ]
         );
     }
 
