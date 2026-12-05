@@ -1321,3 +1321,105 @@ fn attach_streams_output_and_accepts_input() {
         assert_eq!(ended, Some(JobState::Cancelled));
     });
 }
+
+/// The root shell waits behind a running job like any other job: the flag
+/// admits one fixed argv, it does not open a second queue.
+#[test]
+fn root_shell_queues_like_any_job() {
+    let dir = TestDir::new("root-shell-queue");
+    let jobs = dir.path().join("jobs");
+    let socket = dir.path().join("agent.sock");
+    let prefix = dir.path().join("prefix");
+    let mut child = ChildGuard::new(
+        Command::new(env!("CARGO_BIN_EXE_portuale-agent"))
+            .arg("--jobs-dir")
+            .arg(&jobs)
+            .arg("--socket")
+            .arg(&socket)
+            .arg("--peer-group")
+            .arg(own_gid().to_string())
+            .arg("--allow-root-shell")
+            .env("EPREFIX", &prefix)
+            .stdin(Stdio::null())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for_socket(&socket, &mut child);
+
+    // A stand-in allowed applet runs long enough for the shell to queue.
+    let first = prefix.join("usr/bin/qcheck");
+    fs::create_dir_all(first.parent().unwrap()).unwrap();
+    fs::write(&first, "#!/bin/sh\nprintf 'first job\\n'; exec sleep 30\n").unwrap();
+    fs::set_permissions(&first, fs::Permissions::from_mode(0o755)).unwrap();
+    // The root shell is `<EPREFIX>/bin/bash`, not the bin directory's bash.
+    let shell = prefix.join("bin/bash");
+    fs::create_dir_all(shell.parent().unwrap()).unwrap();
+    fs::write(&shell, "#!/bin/sh\nprintf 'root shell\\n'; exit 0\n").unwrap();
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+
+    runtime().block_on(async {
+        let mut client = connect(&socket).await;
+        send(
+            &mut client,
+            &Request::Run(RunRequest {
+                argv: vec![first.display().to_string(), "sys-apps/portage".to_owned()],
+                user_extra: None,
+                cols: 160,
+                rows: 48,
+                env_allow: None,
+            }),
+        )
+        .await;
+        let running = match recv(&mut client).await {
+            Response::Run { job } => job,
+            other => panic!("the first run was refused: {other:?}"),
+        };
+        wait_running(&mut client, &running).await;
+
+        send(
+            &mut client,
+            &Request::Run(RunRequest {
+                argv: vec![shell.display().to_string(), "-l".to_owned()],
+                user_extra: None,
+                cols: 160,
+                rows: 48,
+                env_allow: None,
+            }),
+        )
+        .await;
+        let queued = match recv(&mut client).await {
+            Response::Run { job } => job,
+            other => panic!("the root shell was refused: {other:?}"),
+        };
+        send(
+            &mut client,
+            &Request::Get {
+                job: queued.clone(),
+            },
+        )
+        .await;
+        match recv(&mut client).await {
+            Response::Get { job: info } => assert_eq!(info.state, JobState::Queued, "{info:?}"),
+            other => panic!("get returned {other:?}"),
+        }
+
+        send(
+            &mut client,
+            &Request::Cancel {
+                job: running.clone(),
+            },
+        )
+        .await;
+        assert!(matches!(recv(&mut client).await, Response::Cancel { .. }));
+        assert_eq!(
+            wait_done(&mut client, &running).await.state,
+            JobState::Cancelled
+        );
+        let info = wait_done(&mut client, &queued).await;
+        assert_eq!(info.state, JobState::Done, "{info:?}");
+    });
+
+    child.terminate();
+}

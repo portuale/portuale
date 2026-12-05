@@ -17,10 +17,11 @@
 //! [`Validator`] is the argv check for `run`. [`AllowlistValidator`] parses
 //! the request with the shared `emerge` parser and applies a closed allowlist
 //! per applet and job class, so an admitted peer can only ask for the command
-//! the agent was built to run.
+//! the agent was built to run. When the administrator enables it, the same
+//! validator also admits one root-shell vector, `<EPREFIX>/bin/bash -l`.
 
 use std::ffi::{CString, OsStr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use portuale_agent_proto::{InvalidArg, RunRequest, Validated, rule_name, validate_argv};
 use tokio::net::UnixStream;
@@ -55,6 +56,14 @@ pub trait Validator: Send + Sync + 'static {
     fn is_allowlist(&self) -> bool {
         false
     }
+
+    /// Whether the request is the administrator's root shell.
+    ///
+    /// Defaults to false, so validators that never admit a root shell need no
+    /// method of their own. The server uses it for the audit line.
+    fn is_root_shell(&self, _request: &RunRequest) -> bool {
+        false
+    }
 }
 
 /// Checks a request with the shared parser and the closed allowlist.
@@ -68,6 +77,11 @@ pub struct AllowlistValidator {
     /// The lexically normalised trusted bin directory, or `""` if it cannot
     /// be one.
     bin_dir: String,
+    /// The root shell program `<EPREFIX>/bin/bash`, or `None` when the
+    /// validator was built without a checked prefix.
+    root_shell_program: Option<String>,
+    /// Whether the root shell was enabled on the command line.
+    root_shell: bool,
     /// The rows and options the built-in allowlist keeps.
     rules: RuleSet,
 }
@@ -88,19 +102,46 @@ impl AllowlistValidator {
     /// Returns the [`checked_eprefix`] error when `EPREFIX` is relative.
     pub fn from_env() -> Result<Self, String> {
         let prefix = checked_eprefix(std::env::var_os("EPREFIX").as_deref())?;
-        Ok(Self::with_bin_dir(prefix.join("usr/bin")))
+        Ok(Self::with_prefix(prefix))
+    }
+
+    /// Build a validator for a checked `EPREFIX`.
+    ///
+    /// The trusted programs live in `<prefix>/usr/bin`; the root shell, when
+    /// enabled, is `<prefix>/bin/bash`. The prefix is kept apart from the bin
+    /// directory because the root shell is not in it.
+    #[must_use]
+    pub fn with_prefix(prefix: impl AsRef<Path>) -> Self {
+        let prefix = prefix.as_ref();
+        let mut validator = Self::with_bin_dir(prefix.join("usr/bin"));
+        validator.root_shell_program =
+            lexical_normalize(&prefix.join("bin/bash").to_string_lossy());
+        validator
     }
 
     /// Build a validator whose trusted programs live in `bin_dir`.
     ///
     /// Tests use this to model an `EPREFIX` tree; the default reads the
-    /// agent's own environment.
+    /// agent's own environment. A validator built this way has no root shell
+    /// path, so enabling one there still refuses every program.
     pub fn with_bin_dir(bin_dir: impl Into<PathBuf>) -> Self {
         let text = bin_dir.into().to_string_lossy().into_owned();
         Self {
             bin_dir: lexical_normalize(&text).unwrap_or_default(),
+            root_shell_program: None,
+            root_shell: false,
             rules: RuleSet::built_in(),
         }
+    }
+
+    /// Admit the one root-shell vector, `<EPREFIX>/bin/bash -l`.
+    ///
+    /// The flag is the only consent: the allowlist file cannot turn it on, and
+    /// the request cannot add a word.
+    #[must_use]
+    pub fn with_root_shell(mut self, enabled: bool) -> Self {
+        self.root_shell = enabled;
+        self
     }
 
     /// Keep only `rules`, which a file may have narrowed.
@@ -165,7 +206,24 @@ impl Validator for AllowlistValidator {
         true
     }
 
+    fn is_root_shell(&self, request: &RunRequest) -> bool {
+        self.root_shell
+            && self
+                .root_shell_program
+                .as_deref()
+                .is_some_and(|program| is_root_shell_argv(request, program))
+    }
+
     fn validate(&self, request: &RunRequest) -> Result<(), InvalidArg> {
+        // The fixed vector is checked before `split_program`: the root shell is
+        // not in the trusted bin directory, so the normal path would refuse it
+        // at the program word even when the administrator asked for it.
+        if self.root_shell
+            && let Some(program) = self.root_shell_program.as_deref()
+            && names_program(request, program)
+        {
+            return check_root_shell_argv(request, program);
+        }
         let (applet, program_words) = split_program(&request.argv, &self.bin_dir)?;
         let args = &request.argv[program_words..];
         let user_extra: Vec<usize> = request
@@ -179,6 +237,36 @@ impl Validator for AllowlistValidator {
         validate_argv(applet, args, &user_extra)
             .map_err(|refused| shifted(refused, program_words, request.argv.len()))
             .and_then(|validated| self.check_rules(request, &validated, program_words))
+    }
+}
+
+/// Whether the request's program word is `program`, compared lexically.
+fn names_program(request: &RunRequest, program: &str) -> bool {
+    let word = request.argv.first().map(String::as_str).unwrap_or("");
+    lexical_normalize(word).as_deref() == Some(program)
+}
+
+/// Whether the request is exactly the root shell vector `[program, "-l"]`.
+fn is_root_shell_argv(request: &RunRequest, program: &str) -> bool {
+    request.argv.len() == 2 && request.argv[1] == "-l" && names_program(request, program)
+}
+
+/// Accept exactly `[program, "-l"]`; refuse every other word at its index.
+fn check_root_shell_argv(request: &RunRequest, program: &str) -> Result<(), InvalidArg> {
+    let refused = |index: usize| InvalidArg {
+        index,
+        token: request
+            .argv
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| program.to_owned()),
+        reason: "the root shell takes only -l".to_owned(),
+    };
+    match request.argv.get(1).map(String::as_str) {
+        None => Err(refused(0)),
+        Some("-l") if request.argv.len() == 2 => Ok(()),
+        Some("-l") => Err(refused(2)),
+        Some(_) => Err(refused(1)),
     }
 }
 
@@ -537,6 +625,46 @@ mod tests {
             .validate(&request(&["/usr/bin/emerge", "-p", "@world"], None))
             .unwrap_err();
         assert_eq!(refused.reason, "program not allowed");
+    }
+
+    /// The root shell is off by default: its fixed vector is refused at the
+    /// program word like any other unknown path.
+    #[test]
+    fn root_shell_without_the_flag_is_not_allowed() {
+        let validator = AllowlistValidator::with_prefix("/prefix");
+        let shell = request(&["/prefix/bin/bash", "-l"], None);
+        assert!(!validator.is_root_shell(&shell));
+        let refused = validator.validate(&shell).unwrap_err();
+        assert_eq!(refused.index, 0);
+        assert_eq!(refused.token, "/prefix/bin/bash");
+        assert_eq!(refused.reason, "program not allowed");
+    }
+
+    /// With the flag the root shell is one fixed vector; every other word is
+    /// refused at its own index.
+    #[test]
+    fn root_shell_argv_is_fixed() {
+        let validator = AllowlistValidator::with_prefix("/prefix").with_root_shell(true);
+        let shell = request(&["/prefix/bin/bash", "-l"], None);
+        validator.validate(&shell).unwrap();
+        assert!(validator.is_root_shell(&shell));
+        assert!(!validator.is_root_shell(&request(&["/prefix/bin/bash", "-c", "id"], None)));
+
+        // The trusted path is compared lexically, like every program path.
+        validator
+            .validate(&request(&["//prefix//bin/bash", "-l"], None))
+            .unwrap();
+
+        for (argv, index) in [
+            (vec!["/prefix/bin/bash", "-c", "id"], 1),
+            (vec!["/prefix/bin/sh", "-l"], 0),
+            (vec!["/prefix/bin/bash", "-l", "x"], 2),
+            (vec!["/prefix/bin/bash"], 0),
+        ] {
+            let refused = validator.validate(&request(&argv, None)).unwrap_err();
+            assert_eq!(refused.index, index, "{argv:?}");
+            assert_eq!(refused.token, argv[index], "{argv:?}");
+        }
     }
 
     /// The allowed forms pass through the real entry point.

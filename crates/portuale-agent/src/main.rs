@@ -29,7 +29,7 @@ usage:
                  [--keep-jobs N] [--keep-days D]
                  [--socket PATH] [--peer-group NAME|GID]
                  [--tls-cert PATH] [--tls-key PATH] [--client-ca PATH]
-                 [--allowlist PATH]
+                 [--allowlist PATH] [--allow-root-shell]
   portuale-agent [--jobs-dir PATH] [--job-scope none|systemd] run [--rows N] [--cols N] -- <command> [args...]
   portuale-agent job-exec <job-dir> -- <command> [args...]
 
@@ -54,6 +54,9 @@ the listening socket from socket activation (`LISTEN_FDS`, fd 3); with
 --allowlist   narrow the built-in rules to this file (default
               /etc/portuale-agent/allowlist when it exists); the file can
               only remove a class or an option, never add one
+--allow-root-shell
+              admit one root shell job, exactly `<EPREFIX>/bin/bash -l`;
+              off unless this flag is given, and never in the allowlist file
 --rows        the job terminal's height (default 48)
 --cols        the job terminal's width (default 160)
 
@@ -88,6 +91,7 @@ struct ServeArgs {
     tls_key: Option<PathBuf>,
     client_ca: Option<PathBuf>,
     allowlist: Option<PathBuf>,
+    allow_root_shell: bool,
 }
 
 fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
@@ -102,6 +106,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
         tls_key: None,
         client_ca: None,
         allowlist: None,
+        allow_root_shell: false,
     };
     let mut index = 0;
     while index < args.len() {
@@ -245,6 +250,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
                 ));
                 index += 2;
             }
+            "--allow-root-shell" => {
+                serve_args.allow_root_shell = true;
+                index += 1;
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -278,7 +287,7 @@ fn parse_days(value: &str, flag: &str) -> Result<u64, String> {
 /// the process is stopped.
 fn serve_command(args: ServeArgs) -> Result<ExitCode, String> {
     // Refuse a bad EPREFIX before taking or binding any socket.
-    let validator = AllowlistValidator::from_env()?;
+    let validator = AllowlistValidator::from_env()?.with_root_shell(args.allow_root_shell);
     // Load the rules before taking a socket. A bad file refuses startup, with
     // its own owner and mode rule (a regular file, root-owned, not writable by
     // group or others).

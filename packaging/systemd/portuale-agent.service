@@ -15,6 +15,13 @@ After=portuale-agent.socket
 # kept; change the rule with --keep-days and --keep-jobs.
 # An optional /etc/portuale-agent/allowlist can only remove a class or narrow a
 # class's options; it never adds one, and --allow-root-shell is never in it.
+# The root shell job (`<EPREFIX>/bin/bash -l`) is off unless the administrator
+# adds --allow-root-shell. That flag belongs in a drop-in, not in this unit and
+# not in the allowlist file, for example
+# /etc/systemd/system/portuale-agent.service.d/20-root-shell.conf:
+#   [Service]
+#   ExecStart=
+#   ExecStart=/usr/bin/portuale-agent --job-scope systemd --allow-root-shell
 ExecStart=/usr/bin/portuale-agent --job-scope systemd
 # systemd sets HOME only for units with User=; the agent is root and a root
 # shell would have HOME=/root, so the job environment gets it from here.
