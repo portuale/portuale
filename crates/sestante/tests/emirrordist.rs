@@ -1712,15 +1712,17 @@ fn recycle_dir_copy_before_network() {
     assert!(!log.exists(), "the network was used");
 }
 
-/// `mirror://` candidates are tried in the injected (seeded) order.
+/// `mirror://` candidates are tried in the injected (seeded) order and a
+/// mirror group comes before the primaries.
 ///
-/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:241-252`
-/// (random pop); the seed is ours so the test is deterministic.
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:230-252`
+/// (reversed stacks, random pop); the seed is ours so the test is
+/// deterministic.
 #[test]
 fn mirror_uris_are_tried_in_the_injected_random_order() {
     let (root, dist, src) = fetch_root(
         "emd-fetch-mirror",
-        "mirror://gentoo/f.tar",
+        "mirror://gentoo/f.tar https://primary/f.tar",
         "",
         &[("f.tar", b"hello")],
     );
@@ -1743,7 +1745,7 @@ fn mirror_uris_are_tried_in_the_injected_random_order() {
                 "--seed",
                 "7",
                 "--tries",
-                "2",
+                "3",
                 "--distfiles",
                 &d(&dist),
             ],
@@ -1767,30 +1769,49 @@ fn mirror_uris_are_tried_in_the_injected_random_order() {
     run();
     let second = uris(&log);
     assert_eq!(first, second, "the seeded order changed between runs");
-    assert_eq!(first.len(), 2, "{first:?}");
+    assert_eq!(first.len(), 3, "{first:?}");
     assert!(
-        first.iter().any(|l| l.ends_with("https://one/f.tar"))
-            && first.iter().any(|l| l.ends_with("https://two/f.tar")),
+        first[..2].iter().any(|l| l.ends_with("https://one/f.tar"))
+            && first[..2].iter().any(|l| l.ends_with("https://two/f.tar")),
         "{first:?}"
     );
+    assert!(first[2].ends_with("https://primary/f.tar"), "{first:?}");
 }
 
-/// `--tries` bounds the number of URIs attempted for one file.
+/// The attempt order equals the captured `_next_uri` one, and `--tries 0`
+/// stays unlimited as a decided difference.
 ///
-/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:274-296`.
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:274-296`;
+/// capture `LLM/evidence/09.968/t5-tries.txt`, quirk Q37.
 #[test]
 fn tries_limit_stops_the_loop() {
     let (root, dist, src) = fetch_root(
         "emd-fetch-tries",
-        "https://a/f.tar https://b/f.tar https://c/f.tar",
+        "http://127.0.0.1:9/p1/f.tar mirror://g1/f.tar \
+         http://127.0.0.1:9/p2/f.tar mirror://g2/f.tar",
         "",
         &[("f.tar", b"hello")],
     );
+    fs::write(
+        root.join("var/db/repos/gentoo/profiles/thirdpartymirrors"),
+        "g1 http://127.0.0.1:9/g1/\ng2 http://127.0.0.1:9/g2/\n",
+    )
+    .unwrap();
     let stub = root.join("stub");
     stub_wget(&stub, "fail");
     let markers = root.join("markers");
     fs::create_dir_all(&markers).unwrap();
-    for (tries, want) in [("1", 1), ("2", 2)] {
+    let g1 = "http://127.0.0.1:9/g1/f.tar";
+    let g2 = "http://127.0.0.1:9/g2/f.tar";
+    let p1 = "http://127.0.0.1:9/p1/f.tar";
+    let p2 = "http://127.0.0.1:9/p2/f.tar";
+    for (tries, want) in [
+        ("1", vec![g1, p1, p2]),
+        ("2", vec![g1, p1, p2]),
+        ("3", vec![g1, g2, p1, p2]),
+        ("10", vec![g1, g2, p1, p2]),
+        ("0", vec![g1, g2, p1, p2]),
+    ] {
         let log = root.join(format!("wget-{tries}.log"));
         let (rc, out, err) = with_stub(
             &root,
@@ -1809,11 +1830,12 @@ fn tries_limit_stops_the_loop() {
             &markers,
         );
         assert_eq!(rc, 0, "{out}{err}");
-        assert_eq!(
-            fs::read_to_string(&log).unwrap().lines().count(),
-            want,
-            "tries={tries}"
-        );
+        let text = fs::read_to_string(&log).unwrap();
+        let got: Vec<&str> = text
+            .lines()
+            .map(|l| l.rsplit(' ').next().unwrap())
+            .collect();
+        assert_eq!(got, want, "tries={tries}");
     }
 }
 

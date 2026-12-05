@@ -1,0 +1,105 @@
+Capture of the host emirrordist 3.0.83 on 2026-12-05, for backlog #971:
+the order in which `_next_uri` picks the URIs of one distfile, and what
+`--tries` changes. Recipe from plan LLM/09.968-gemato-emirrordist-residues.opus.md.
+
+The fixture has two `mirror://` groups with ONE mirror each, so
+`random.randint` has nothing to reorder, and an SRC_URI that interleaves
+two plain URIs with two `mirror://` URIs:
+
+  profiles/thirdpartymirrors:
+    g1 http://127.0.0.1:9/g1/
+    g2 http://127.0.0.1:9/g2/
+  SRC_URI:
+    http://127.0.0.1:9/p1/f.tar mirror://g1/f.tar \
+    http://127.0.0.1:9/p2/f.tar mirror://g2/f.tar
+
+All hosts are 127.0.0.1:9 (discard); every attempt fails at once with
+"Connection refused", which wget leaves as an empty file, so the digester
+then reports a bad SHA256. Neither affects the attempt order.
+
+  repo/profiles/repo_name           -> "t"
+  repo/profiles/categories          -> "app-misc"
+  repo/metadata/layout.conf         -> empty
+  repo/app-misc/pkg/pkg-1.0.ebuild  -> EAPI=8, SLOT=0, SRC_URI=<above>,
+                                       RESTRICT=""
+  repo/metadata/md5-cache/app-misc/pkg-1.0 -> the same metadata plus a real
+                                       _md5_/_mtime_
+  repo/app-misc/pkg/Manifest        -> DIST f.tar 5 SHA256 2cf24dba...
+  dist/                             -> empty
+
+Command (same for every tries value):
+
+  emirrordist \
+    --repositories-configuration "$(printf '[DEFAULT]\nmain-repo = t\n[t]\nlocation = %s\n' <repo>)" \
+    --repo t --distfiles <dist> --mirror --tries <tries> \
+    --failure-log <log> --fetch-log-dir <dir>
+
+Every case ends rc=0 with
+`app-misc/pkg-1.0\tf.tar\tall uris failed` in the failure log. The attempts
+below are the `--<date>--  <url>` lines of `<fetch-log-dir>/f.tar.log`.
+
+## The original
+
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tries=1
+  http://127.0.0.1:9/g1/f.tar
+  http://127.0.0.1:9/p1/f.tar
+  http://127.0.0.1:9/p2/f.tar
+
+tries=2
+  http://127.0.0.1:9/g1/f.tar
+  http://127.0.0.1:9/p1/f.tar
+  http://127.0.0.1:9/p2/f.tar
+
+tries=3
+  http://127.0.0.1:9/g1/f.tar
+  http://127.0.0.1:9/g2/f.tar
+  http://127.0.0.1:9/p1/f.tar
+  http://127.0.0.1:9/p2/f.tar
+
+tries=10 (default)
+  http://127.0.0.1:9/g1/f.tar
+  http://127.0.0.1:9/g2/f.tar
+  http://127.0.0.1:9/p1/f.tar
+  http://127.0.0.1:9/p2/f.tar
+
+tries=0
+  http://127.0.0.1:9/p1/f.tar
+  http://127.0.0.1:9/p2/f.tar
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+What the sequence says (`FetchTask.py:274-296`):
+
+- With budget left above half (`remaining > tries // 2`) all mirror groups
+  are tried in SRC_URI order, whatever position the `mirror://` entries have
+  in SRC_URI.
+- Once at most half the budget is left (`remaining <= tries // 2`), the
+  primaries are tried, in SRC_URI order.
+- The primaries are always tried, even past the budget. `tries=1` and
+  `tries=2` both make three attempts: g1, p1, p2.
+- At `tries=2`, after p1 and p2, the gate
+  `remaining > 0 or primary_stack` is false, so the second mirror group is
+  never reached even though it is still queued.
+- `--tries 0`: the help says "0 means unlimited", but `remaining` starts at
+  0, so only the primary branch runs and no mirror is ever tried. With a
+  `mirror://`-only file the same run reports "no fetchable uris". Recorded
+  as Q37 in LLM/portage-quirks.md.
+
+## What the port does on the same fixture
+
+Built binary `target/release/sestante`, same arguments with a stub `wget`
+first on PATH that logs its last argument and exits 1:
+
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tries=1   g1, p1, p2
+tries=2   g1, p1, p2
+tries=3   g1, g2, p1, p2
+tries=10  g1, g2, p1, p2
+tries=0   g1, g2, p1, p2
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+`tries=1|2|3|10` equal the original line for line. `tries=0` differs by
+decision 6: the port keeps "0 means unlimited", so every mirror group and
+then the primaries are tried. Pinned by
+`emirrordist::fetch::tests::next_uri_*`, `tries_limit_stops_the_loop` and
+`mirror_uris_are_tried_in_the_injected_random_order`.

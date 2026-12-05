@@ -275,9 +275,12 @@ Network:
   `wget -c -v -t 1 --passive-ftp --no-check-certificate --timeout=60 -U "Portage (Gentoo, gentoo.org) emirrordist" -O "${DISTDIR}/${FILE}" "${URI}"`.
   It is expanded with `portage_fetch::expand_and_split` and spawned directly (no
   shell), stdin from `/dev/null`, stdout+stderr captured.
-- `--tries` (default 10, 0 unlimited) bounds the candidate list; a decided
-  simplification of `_next_uri`'s half-budget switch: the ordered list already
-  has the random mirror order, so the port takes its prefix.
+- `--tries` (default 10, 0 unlimited) drives `next_uri`, a line-for-line port
+  of `_next_uri` (`FetchTask.py:274-296`): mirror groups in `SRC_URI` order
+  before the primaries while more than half the budget is left, the primaries
+  always tried, even past the budget (capture
+  `LLM/evidence/09.968/t5-tries.txt`). `--tries 0` stays unlimited as a
+  decided difference (Q37 in `LLM/portage-quirks.md`).
 - A bad size/digest deletes the temp file and tries the next URI; a good one is
   renamed to the primary layout path (`ensure_dirs` + `fs::rename`, copy
   fallback), then the secondary layouts get hardlinks, or relative symlinks with
@@ -334,7 +337,8 @@ Network:
   Such a Manifest contradicts itself, so reporting the mismatch (rather than
   silently picking either line) is the decided difference, pinned by
   `strict_manifests_duplicate_name`.
-- `--tries` is a prefix of the candidate list (see above).
+- `--tries 0` is unlimited; the original then tries primaries only and never
+  a mirror (Q37), pinned by `next_uri_tries_zero_is_unlimited`.
 - The repository default rule no longer prefers `[DEFAULT] main-repo`; it is the
   original's one-repository rule.
 - The parallel check default remains one thread (a check reads a whole file
