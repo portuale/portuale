@@ -200,8 +200,8 @@ assert_pretend_ok \
 capture emerge_pretend dev-libs/hardmaskedpkg
 assert_rc \
     "emerge --pretend hides a package.mask-ed package inside the scratch container" \
-    1 'All ebuilds that could satisfy "dev-libs/hardmaskedpkg" have been masked' \
-    'masked by: package.mask'
+    1 'All ebuilds that could satisfy "dev-libs/hardmaskedpkg"' \
+    'have been masked' 'masked by: package.mask'
 
 capture emerge_pretend dev-libs/maskedandunmaskedpkg
 assert_pretend_ok \
