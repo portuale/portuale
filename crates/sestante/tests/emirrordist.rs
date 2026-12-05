@@ -1159,8 +1159,13 @@ fn recycle_dir_move_expires_after_recycle_deletion_delay() {
 
 /// `--distfiles-db` records the cpv that owns each distfile.
 ///
+/// The port fills the map during the Manifest scan, before any fetch, where
+/// the original writes a name only when its fetch starts. The scan already
+/// knows the owner and writing it earlier loses nothing, so it is a decided
+/// difference: the map and the logs are complete even for files never fetched.
+///
 /// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:60-67`
-/// (`distfiles_db[distfile] = str(cpv)`).
+/// (`distfiles_db[distfile] = str(cpv)` inside `_start`).
 #[test]
 fn distfiles_db_maps_each_name_to_its_cpv() {
     let (root, dist) = clean_setup("emd-distfiles-db");
@@ -1368,6 +1373,38 @@ fn failure_log_lines_carry_the_cpv() {
     );
     assert_eq!(rc, 0, "{out}{err}");
     assert_eq!(fs::read_to_string(&bare).unwrap(), "f.tar\n");
+}
+
+/// Without `--distfiles-db` the success and deletion logs keep the bare file
+/// name, one per line, instead of the original's tab-delimited row.
+///
+/// The original always writes `cpv<TAB>file<TAB>msg` (`Config.py:122-143`;
+/// `FetchTask.py:159` for success, `DeletionTask.py:128` for deletion), because
+/// both tasks hold the cpv. The port has it only when the user asks for
+/// `--distfiles-db`, so without one it writes the name alone rather than
+/// inventing a database or a cpv: a decided difference.
+#[test]
+fn success_and_deletion_logs_without_a_db_carry_bare_names() {
+    let (root, dist) = setup("emd-logs-bare");
+    let ok_log = root.join("ok.log");
+    let del_log = root.join("del.log");
+    let (rc, out, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--delete",
+            "--success-log",
+            ok_log.to_str().unwrap(),
+            "--deletion-log",
+            del_log.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(fs::read_to_string(&ok_log).unwrap(), "good.tar\n");
+    assert_eq!(fs::read_to_string(&del_log).unwrap(), "stray.tar\n");
 }
 
 /// `-v` adds stderr detail and `-vv` more; stdout does not change.

@@ -210,7 +210,8 @@ Values per database:
 - `--distfiles-db` gets a `name -> cpv` row from the Manifest scan (the scan
   already knows the owner), not only from the fetch path. The original writes it
   in `FetchTask._start`; doing it earlier keeps the cpv available to the T9 logs
-  even before any fetch, a decided difference recorded here.
+  even before any fetch, a decided difference recorded here and pinned by
+  `distfiles_db_maps_each_name_to_its_cpv`.
 - `--scheduled-deletion-log` (`MirrorDistTask.py:139-176`) groups the remaining
   rows by `max(row_time + delay, now)` formatted `%Y-%m-%d` (UTC), writes a date
   line then `\t<name>\t<cpv>` (cpv from the distfiles db, else `unknown`), using
@@ -326,7 +327,17 @@ Network:
 
 - A stray positional word (and an unknown option) is refused; the original's
   `parse_known_args` ignores both, pinned by `stray_positional_is_refused`.
-- Success/deletion logs without `--distfiles-db` stay bare names.
+- Success, deletion and failure logs without `--distfiles-db` stay bare
+  names. The original always writes `cpv<TAB>file<TAB>msg`
+  (`Config.py:122-143`; `FetchTask.py:159`, `DeletionTask.py:128`) because its
+  fetch and deletion tasks hold the cpv; the port has one only when the user
+  asks for the database, so it does not invent one. Pinned by
+  `success_and_deletion_logs_without_a_db_carry_bare_names` and
+  `failure_log_lines_carry_the_cpv`.
+- `--distfiles-db` is filled during the Manifest scan, before any fetch; the
+  original writes a name only when its fetch starts (`FetchTask.py:60-67`).
+  The scan already knows the owner, so the earlier write is a decided
+  difference, pinned by `distfiles_db_maps_each_name_to_its_cpv`.
 - `--strict-manifests`: under `y` the port refuses a malformed DIST line or an
   unknown digest name (rc 2, naming the Manifest); the original applies no such
   check while mirroring and reports the file as a failed fetch instead
