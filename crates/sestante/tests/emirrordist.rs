@@ -333,6 +333,56 @@ fn jobs_parallel_check_matches_serial_output() {
     assert_eq!(out1, out4, "parallel check changed the rows");
 }
 
+/// A large distfile is checked without holding it in memory: the check streams
+/// it through the 64 KiB verifier.
+#[test]
+fn check_streams_a_large_file() {
+    const SIZE: u64 = 512 * 1024 * 1024;
+    const SHA256_OF_ZEROS: &str =
+        "9acca8e8c22201155389f65abbf6bc9723edc7384ead80503839f49dcc56d767";
+    if !Path::new("/usr/bin/time").is_file() {
+        eprintln!("skip check_streams_a_large_file: /usr/bin/time is not installed");
+        return;
+    }
+    let root = support::scratch("emd-stream");
+    let repo = support::repo(&root, "gentoo");
+    support::ebuild(&repo, "app-misc", "pkg-1.0", &[("SLOT", "0")]);
+    let dist = root.join("mirror");
+    fs::create_dir_all(&dist).unwrap();
+    let file = fs::File::create(dist.join("big.tar")).unwrap();
+    file.set_len(SIZE).unwrap();
+    drop(file);
+    fs::write(
+        repo.join("app-misc/pkg/Manifest"),
+        format!("DIST big.tar {SIZE} SHA256 {SHA256_OF_ZEROS}\n"),
+    )
+    .unwrap();
+    let run = std::process::Command::new("/usr/bin/time")
+        .arg("-f")
+        .arg("%M")
+        .arg(env!("CARGO_BIN_EXE_sestante"))
+        .arg("emirrordist")
+        .arg("--root")
+        .arg(&root)
+        .arg("--mirror")
+        .arg("--dry-run")
+        .arg("--distfiles")
+        .arg(&dist)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&run.stdout);
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{out}{err}");
+    assert!(out.contains("1 ok"), "{out}{err}");
+    let peak_kib: u64 = err
+        .lines()
+        .rev()
+        .find_map(|l| l.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no peak RSS from /usr/bin/time: {err}"));
+    eprintln!("check_streams_a_large_file peak RSS: {peak_kib} KiB");
+    assert!(peak_kib < 128 * 1024, "the check used {peak_kib} KiB");
+}
+
 /// A `--jobs` value that is not a positive integer is a usage error.
 ///
 /// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:47-51`

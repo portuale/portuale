@@ -6,6 +6,7 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use portage_binpkg::bytes_hex_digest;
+use portage_fetch::DistfileDigests;
 
 use super::Layout;
 use super::content::ContentDb;
@@ -125,29 +126,44 @@ pub(super) enum Check {
 
 /// Looks for `name` in every layout and compares the first file found with the Manifest.
 fn check(dir: &Path, layouts: &[Layout], name: &str, dist: &Dist) -> Check {
-    let Some(path) = layouts
+    let Some((path, len)) = layouts
         .iter()
         .map(|l| l.path(dir, name, &dist.hashes))
-        .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file()))
+        .find_map(|p| {
+            fs::metadata(&p)
+                .ok()
+                .filter(|m| m.is_file())
+                .map(|m| (p, m.len()))
+        })
     else {
         return Check::Missing;
     };
-    let bytes = match fs::read(&path) {
-        Ok(b) => b,
-        Err(e) => return Check::Bad(path, format!("cannot read: {e}")),
-    };
-    if bytes.len() as u64 != dist.size {
-        let why = format!("size {} but the Manifest says {}", bytes.len(), dist.size);
+    if len != dist.size {
+        let why = format!("size {len} but the Manifest says {}", dist.size);
         return Check::Bad(path, why);
     }
-    for (algo, want) in &dist.hashes {
-        if let Some(got) = bytes_hex_digest(&bytes, algo)
-            && !got.eq_ignore_ascii_case(want)
-        {
-            return Check::Bad(path, format!("{algo} differs from the Manifest"));
+    let file = match fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) => return Check::Bad(path, format!("cannot read: {e}")),
+    };
+    let digests = DistfileDigests {
+        size: dist.size,
+        hashes: dist.hashes.iter().cloned().collect(),
+    };
+    match portage_fetch::verify_digests_reader(&path.to_string_lossy(), file, &digests) {
+        Ok(()) => Check::Ok,
+        Err(portage_fetch::Error::HashMismatch { algo, .. }) => {
+            Check::Bad(path, format!("{algo} differs from the Manifest"))
         }
+        Err(portage_fetch::Error::SizeMismatch { got, .. }) => Check::Bad(
+            path,
+            format!("size {got} but the Manifest says {}", dist.size),
+        ),
+        Err(portage_fetch::Error::Io { source, .. }) => {
+            Check::Bad(path, format!("cannot read: {source}"))
+        }
+        Err(e) => Check::Bad(path, e.to_string()),
     }
-    Check::Ok
 }
 
 /// Checks every named distfile, on `jobs` threads when that helps; the
@@ -467,6 +483,24 @@ fn parse_size_time(value: &str) -> Option<(u64, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use portage_fetch::DistfileDigests;
+
+    fn dist(name: &str, size: u64, hashes: Vec<(String, String)>) -> Dist {
+        Dist {
+            name: name.to_string(),
+            size,
+            hashes,
+            cpv: "app-misc/pkg-1".to_string(),
+            meta: std::collections::HashMap::new(),
+        }
+    }
+
+    fn sha256(bytes: &[u8]) -> (String, String) {
+        (
+            "SHA256".to_string(),
+            bytes_hex_digest(bytes, "SHA256").unwrap(),
+        )
+    }
 
     #[test]
     fn names_must_be_one_plain_component() {
@@ -474,5 +508,57 @@ mod tests {
         assert!(!safe_name("../a"));
         assert!(!safe_name("a/b"));
         assert!(!safe_name(".hidden"));
+    }
+
+    /// The verifier reads in 64 KiB chunks; a verdict either side of that
+    /// boundary must agree with the whole-file path.
+    #[test]
+    fn check_digest_boundaries() {
+        for size in [0usize, 64 * 1024 - 1, 64 * 1024, 64 * 1024 + 1] {
+            let dir = portage_util::TempDir::new(&format!("sestante-emd-check-{size}"));
+            let name = "f.tar";
+            let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            let path = dir.path().join(name);
+            fs::write(&path, &bytes).unwrap();
+            for (want, hashes) in [
+                ("ok", vec![sha256(&bytes)]),
+                ("bad", vec![sha256(b"not these bytes")]),
+            ] {
+                let whole = DistfileDigests {
+                    size: size as u64,
+                    hashes: hashes.clone().into_iter().collect(),
+                };
+                let whole_ok = portage_fetch::verify_digests(&path, &whole).is_ok();
+                let checked = check(
+                    dir.path(),
+                    &[Layout::Flat],
+                    name,
+                    &dist(name, size as u64, hashes),
+                );
+                assert_eq!(
+                    whole_ok,
+                    matches!(checked, Check::Ok),
+                    "size {size}, expected {want}"
+                );
+                if let Check::Bad(_, why) = checked {
+                    assert_eq!(why, "SHA256 differs from the Manifest");
+                }
+            }
+        }
+    }
+
+    /// A wrong size is reported before any hashing, even when the digest would
+    /// also be wrong.
+    #[test]
+    fn check_reports_size_before_hashing() {
+        let dir = portage_util::TempDir::new("sestante-emd-check-size");
+        let name = "f.tar";
+        fs::write(dir.path().join(name), b"good").unwrap();
+        for hashes in [vec![sha256(b"good")], vec![sha256(b"not these bytes")]] {
+            match check(dir.path(), &[Layout::Flat], name, &dist(name, 5, hashes)) {
+                Check::Bad(_, why) => assert_eq!(why, "size 4 but the Manifest says 5"),
+                _ => panic!("the size mismatch was not reported"),
+            }
+        }
     }
 }

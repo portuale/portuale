@@ -123,12 +123,20 @@ pub(super) fn plan(
     }))
 }
 
-/// The digests `verify_digests` wants for this plan.
+/// The digests the Manifest verifier wants for this plan.
 fn digests_of(plan: &FetchPlan) -> DistfileDigests {
     DistfileDigests {
         size: plan.size,
         hashes: plan.hashes.iter().cloned().collect(),
     }
+}
+
+/// Streams `path` through the Manifest verifier so a large distfile is never
+/// held in memory.
+fn verified(path: &Path, digests: &DistfileDigests) -> bool {
+    fs::File::open(path).is_ok_and(|f| {
+        portage_fetch::verify_digests_reader(&path.to_string_lossy(), f, digests).is_ok()
+    })
 }
 
 /// `RESTRICT` tokens with every `flag? ( ... )` and `!flag? ( ... )` group
@@ -189,9 +197,7 @@ pub(super) fn fetch_one(plan: &FetchPlan, opts: &Opts, c: &mut Counters) -> Resu
         .flatten()
     {
         let src = dir.join(&plan.name);
-        if fs::metadata(&src).is_ok_and(|m| m.is_file())
-            && portage_fetch::verify_digests(&src, &digests).is_ok()
-        {
+        if fs::metadata(&src).is_ok_and(|m| m.is_file()) && verified(&src, &digests) {
             install(&src, plan, opts)?;
             c.added += 1;
             c.bytes += plan.size;
@@ -244,7 +250,7 @@ pub(super) fn fetch_one(plan: &FetchPlan, opts: &Opts, c: &mut Counters) -> Resu
         transcript.push_str(&noise);
         if out.status.success()
             && fs::metadata(&tmp).is_ok_and(|m| m.is_file())
-            && portage_fetch::verify_digests(&tmp, &digests).is_ok()
+            && verified(&tmp, &digests)
         {
             install(&tmp, plan, opts)?;
             c.added += 1;
