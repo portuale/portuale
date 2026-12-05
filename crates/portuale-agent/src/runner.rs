@@ -16,6 +16,7 @@ use portuale_agent_proto::{
 };
 use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, Signal, kill_process_group, pidfd_open};
+use tokio::sync::mpsc::{self, Receiver, Sender, error::TrySendError};
 
 use crate::emulator::Emulator;
 use crate::error::{Error, Result};
@@ -62,6 +63,9 @@ const STATUS_GRACE: Duration = Duration::from_secs(5);
 /// How often an orphaned job checks whether its wrapper wrote a status.
 const ORPHAN_POLL: Duration = Duration::from_millis(200);
 
+/// The most raw output chunks one attachment may queue before it is cut off.
+const ATTACH_CAPACITY: usize = 256;
+
 /// Why a job whose terminal was lost is marked orphaned.
 const ORPHAN_REASON: &str =
     "the agent restarted without the job's terminal, so its output from that point is lost";
@@ -81,6 +85,168 @@ enum Work {
     Fresh(JobId),
     /// A job that was already running when this agent started.
     Adopted(StoredJob),
+}
+
+/// One frame of a job's raw terminal output for its attached client.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttachEvent {
+    /// Bytes the job wrote to its terminal, in order.
+    Data(Vec<u8>),
+    /// The job ended in `state`; no more output follows.
+    End(JobState),
+    /// The client stopped reading, so output was dropped rather than buffered
+    /// without bound; no more output follows.
+    Dropped,
+}
+
+/// One connection's attachment to a running job's terminal.
+pub struct Attachment {
+    /// The terminal's height in rows.
+    pub rows: u16,
+    /// The terminal's width in columns.
+    pub cols: u16,
+    /// The screen as formatted text, so the client starts correct.
+    pub screen: String,
+    events: Receiver<AttachEvent>,
+    /// Set by the runner when it cut the stream short, so the client learns
+    /// why the stream ended.
+    dropped: Arc<AtomicBool>,
+    /// Present while this attachment holds the job's one writer slot.
+    release: Option<AttachRelease>,
+}
+
+impl Attachment {
+    /// Whether this attachment holds the job's writer slot. A job that was
+    /// not running answers `false`: its stream is only the end state.
+    pub fn is_attached(&self) -> bool {
+        self.release.is_some()
+    }
+
+    /// The next frame, [`AttachEvent::Dropped`] once at the end of a stream
+    /// cut short, or `None` when the stream is over.
+    pub async fn recv(&mut self) -> Option<AttachEvent> {
+        match self.events.recv().await {
+            Some(event) => Some(event),
+            None => self.finish(),
+        }
+    }
+
+    /// A blocking [`Self::recv`], for tests and other threads with no runtime.
+    pub fn blocking_recv(&mut self) -> Option<AttachEvent> {
+        match self.events.blocking_recv() {
+            Some(event) => Some(event),
+            None => self.finish(),
+        }
+    }
+
+    /// Report a cut stream once.
+    fn finish(&mut self) -> Option<AttachEvent> {
+        self.dropped
+            .swap(false, Ordering::SeqCst)
+            .then_some(AttachEvent::Dropped)
+    }
+
+    /// An attachment to a job that is not running: its first frame is the
+    /// job's end, and there is no screen.
+    fn ended(rows: u16, cols: u16, state: JobState) -> Self {
+        let (sender, events) = mpsc::channel(1);
+        let _ = sender.try_send(AttachEvent::End(state));
+        Self {
+            rows,
+            cols,
+            screen: String::new(),
+            events,
+            dropped: Arc::new(AtomicBool::new(false)),
+            release: None,
+        }
+    }
+}
+
+impl Drop for Attachment {
+    fn drop(&mut self) {
+        if let Some(release) = self.release.take() {
+            release.feed.release(release.generation);
+        }
+    }
+}
+
+/// The writer slot one [`Attachment`] holds, released when it is dropped.
+struct AttachRelease {
+    feed: Arc<AttachFeed>,
+    generation: u64,
+}
+
+/// One job's raw output, offered to its one attached client.
+#[derive(Default)]
+struct AttachFeed {
+    inner: Mutex<FeedState>,
+}
+
+#[derive(Default)]
+struct FeedState {
+    sender: Option<Sender<AttachEvent>>,
+    /// Read by the receiver once its queue is drained.
+    dropped: Arc<AtomicBool>,
+    generation: u64,
+}
+
+impl AttachFeed {
+    /// Install `sender` as the job's attachment, unless one is live.
+    ///
+    /// The caller holds the emulator lock, so the screen it snapshots and the
+    /// first chunk offered to `sender` share one byte boundary.
+    fn install(&self, sender: Sender<AttachEvent>) -> Option<(u64, Arc<AtomicBool>)> {
+        let mut inner = lock(&self.inner);
+        if inner.sender.is_some() {
+            return None;
+        }
+        inner.generation += 1;
+        inner.sender = Some(sender);
+        let dropped = Arc::new(AtomicBool::new(false));
+        inner.dropped = Arc::clone(&dropped);
+        Some((inner.generation, dropped))
+    }
+
+    /// Give `bytes` to the attached client, or cut it off when its queue is
+    /// full. Never blocks.
+    fn push(&self, bytes: &[u8]) {
+        let mut inner = lock(&self.inner);
+        let Some(sender) = &inner.sender else {
+            return;
+        };
+        match sender.try_send(AttachEvent::Data(bytes.to_vec())) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                inner.dropped.store(true, Ordering::SeqCst);
+                inner.sender = None;
+            }
+            Err(TrySendError::Closed(_)) => inner.sender = None,
+        }
+    }
+
+    /// Send the job's final state and end the stream.
+    fn end(&self, state: JobState) {
+        let mut inner = lock(&self.inner);
+        let Some(sender) = inner.sender.take() else {
+            return;
+        };
+        if let Err(TrySendError::Full(_)) = sender.try_send(AttachEvent::End(state)) {
+            inner.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Whether a client currently holds the job's writer slot.
+    fn is_attached(&self) -> bool {
+        lock(&self.inner).sender.is_some()
+    }
+
+    /// Release `generation`'s slot if it is still the live one.
+    fn release(&self, generation: u64) {
+        let mut inner = lock(&self.inner);
+        if inner.generation == generation {
+            inner.sender = None;
+        }
+    }
 }
 
 /// Where a job's wrapper process runs.
@@ -211,6 +377,8 @@ struct State {
     emulator: Option<Arc<Mutex<Emulator>>>,
     /// The running job's event pipe, so a forced kill can see a merge.
     merge: Option<Arc<MergeWatch>>,
+    /// The running job's raw output, offered to its one attached client.
+    attach: Option<Arc<AttachFeed>>,
     /// The running wrapper, under [`JobScope::None`].
     wrapper: Option<Wrapper>,
     /// The job a client asked to cancel; its end is recorded as cancelled.
@@ -396,6 +564,65 @@ impl Runner {
     /// events and the receiver then reports [`JobEvent::Lagged`] once and ends.
     pub fn subscribe(&self, job: Option<JobId>) -> Subscription {
         self.shared.publishers.subscribe(job)
+    }
+
+    /// Attach this connection to `job`'s terminal.
+    ///
+    /// Only a running job can be attached, and only one connection at a time:
+    /// a second call while the first is live returns [`Error::AttachBusy`].
+    /// Attaching to a job that is not running returns an [`Attachment`] whose
+    /// first frame is [`AttachEvent::End`] and whose screen is empty, so the
+    /// client learns the state at once instead of polling.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownJob`] for an identifier this agent cannot have
+    /// minted or a job with no record, [`Error::AttachBusy`] while another
+    /// connection holds the slot, and the failing read error when the record
+    /// cannot be read.
+    pub fn attach(&self, job: &JobId) -> Result<Attachment> {
+        self.shared.check_job(job)?;
+        let state = lock(&self.shared.state);
+        if state.running.as_ref() != Some(job) {
+            drop(state);
+            let info = self.info(job)?;
+            return Ok(Attachment::ended(info.cols, info.rows, info.state));
+        }
+        let feed = state
+            .attach
+            .clone()
+            .ok_or_else(|| Error::JobNotRunning(job.clone()))?;
+        let emulator = state
+            .emulator
+            .clone()
+            .ok_or_else(|| Error::JobNotRunning(job.clone()))?;
+        // The record carries the size the job was last resized to; the screen
+        // is formatted at that size under the emulator lock.
+        let record = JobMeta::load(&self.job_dir(job))?;
+        let (sender, events) = mpsc::channel(ATTACH_CAPACITY);
+        let (generation, dropped, screen) = {
+            let emulator = lock(&emulator);
+            let Some((generation, dropped)) = feed.install(sender) else {
+                return Err(Error::AttachBusy(job.clone()));
+            };
+            (generation, dropped, emulator.screen_contents_formatted())
+        };
+        drop(state);
+        Ok(Attachment {
+            rows: record.rows,
+            cols: record.cols,
+            screen,
+            events,
+            dropped,
+            release: Some(AttachRelease { feed, generation }),
+        })
+    }
+
+    /// Whether a client currently holds `job`'s attachment slot.
+    pub fn is_attached(&self, job: &JobId) -> bool {
+        let state = lock(&self.shared.state);
+        state.running.as_ref() == Some(job)
+            && state.attach.as_ref().is_some_and(|feed| feed.is_attached())
     }
 
     /// The directory holding one job's files.
@@ -1291,11 +1518,15 @@ fn dispatch(shared: &Arc<Shared>, views: &Views) {
             state.master = None;
             state.emulator = None;
             state.merge = None;
+            let attach = state.attach.take();
             state.wrapper = None;
             state.cancel_requested = None;
             state.kill_requested = None;
             let final_state = info.state;
             state.finished.insert(job.clone(), info);
+            if let Some(feed) = attach {
+                feed.end(final_state);
+            }
             shared.publish(&job, final_state);
             shared.changed.notify_all();
             prune_finished(shared, &mut state, &open.jobs());
@@ -1391,10 +1622,12 @@ fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
         );
     }
     let master = Arc::new(master);
+    let attach = Arc::new(AttachFeed::default());
     {
         let mut state = lock(&shared.state);
         state.master = Some(Arc::clone(&master));
         state.emulator = Some(Arc::clone(&emulator));
+        state.attach = Some(Arc::clone(&attach));
         state.cancel_requested = None;
         state.kill_requested = None;
         shared.publish(&job, JobState::Running);
@@ -1409,11 +1642,23 @@ fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
         let master = Arc::clone(&master);
         let stop = Arc::clone(&stop);
         let emulator = Arc::clone(&emulator);
+        let attach = Arc::clone(&attach);
         let pty_path = dir.join(meta::PTY_FILE);
         let status_path = dir.join(meta::STATUS_FILE);
         std::thread::Builder::new()
             .name("job-pty".to_owned())
-            .spawn(move || pump(master, &pty_path, &stop, &emulator, Some(&status_path)))
+            .spawn(move || {
+                pump(
+                    master,
+                    PumpTarget {
+                        path: &pty_path,
+                        stop: &stop,
+                        emulator: &emulator,
+                        attach: &attach,
+                        end_marker: Some(&status_path),
+                    },
+                )
+            })
     };
     let reader = match reader {
         Ok(reader) => reader,
@@ -1551,6 +1796,7 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
     // The freeze files are made before anything runs, so a failure here cannot
     // leave a command with no one reading its terminal.
     let emulator = Arc::new(Mutex::new(Emulator::create(dir, record.rows, record.cols)?));
+    let attach = Arc::new(AttachFeed::default());
     let pair = pty::open(record.rows, record.cols)?;
     // A grandchild that leaks the slave must not keep the pump blocked after
     // the wrapper is gone, so the master never waits in `read`.
@@ -1608,9 +1854,21 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
         let master = Arc::clone(&master);
         let stop = Arc::clone(&stop);
         let emulator = Arc::clone(&emulator);
+        let attach = Arc::clone(&attach);
         std::thread::Builder::new()
             .name("job-pty".to_owned())
-            .spawn(move || pump(master, &pty_path, &stop, &emulator, None))?
+            .spawn(move || {
+                pump(
+                    master,
+                    PumpTarget {
+                        path: &pty_path,
+                        stop: &stop,
+                        emulator: &emulator,
+                        attach: &attach,
+                        end_marker: None,
+                    },
+                )
+            })?
     };
 
     // Register the master, the emulator and the event watcher before the
@@ -1623,6 +1881,7 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
         state.master = Some(Arc::clone(&master));
         state.emulator = Some(Arc::clone(&emulator));
         state.merge = Some(watch);
+        state.attach = Some(attach);
         state.wrapper = wrapper;
         state.kill_requested = None;
 
@@ -1722,27 +1981,37 @@ fn wrapper_command(
 /// on. A read error other than the hangup an emptied PTY reports is returned
 /// as a short note, so the job's record says the output is incomplete. A
 /// failure to freeze a row becomes a note the same way.
-fn pump(
-    master: Arc<File>,
-    path: &Path,
-    stop: &AtomicBool,
-    emulator: &Mutex<Emulator>,
-    end_marker: Option<&Path>,
-) -> Option<String> {
-    let read_note = pump_bytes(&master, path, stop, emulator, end_marker);
+fn pump(master: Arc<File>, target: PumpTarget<'_>) -> Option<String> {
+    let emulator = target.emulator;
+    let read_note = pump_bytes(&master, target);
     let freeze_note = lock(emulator).take_error();
     freeze_note.or(read_note)
 }
 
+/// The files and handles one output pump works with.
+struct PumpTarget<'a> {
+    /// Where the raw output is copied.
+    path: &'a Path,
+    /// Set when the job ends, so a quiet master is drained and closed.
+    stop: &'a AtomicBool,
+    /// The screen the same bytes feed.
+    emulator: &'a Mutex<Emulator>,
+    /// The one client that may also receive the bytes.
+    attach: &'a AttachFeed,
+    /// A file whose appearance also begins the drain, for a reattached job.
+    end_marker: Option<&'a Path>,
+}
+
 /// The reading half of [`pump`], so its early returns still reach the
 /// emulator's own error.
-fn pump_bytes(
-    mut master: &File,
-    path: &Path,
-    stop: &AtomicBool,
-    emulator: &Mutex<Emulator>,
-    end_marker: Option<&Path>,
-) -> Option<String> {
+fn pump_bytes(mut master: &File, target: PumpTarget<'_>) -> Option<String> {
+    let PumpTarget {
+        path,
+        stop,
+        emulator,
+        attach,
+        end_marker,
+    } = target;
     let mut sink = match OpenOptions::new().create(true).append(true).open(path) {
         Ok(sink) => sink,
         Err(error) => return Some(format!("cannot create {}: {error}", path.display())),
@@ -1758,7 +2027,12 @@ fn pump_bytes(
                 if let Err(error) = sink.write_all(&buffer[..read]) {
                     return Some(format!("cannot write {}: {error}", path.display()));
                 }
-                lock(emulator).process(&buffer[..read]);
+                // The emulator lock holds the byte boundary an attach
+                // snapshots the screen at; the same bytes then go to the
+                // attachment, so no output is lost or repeated.
+                let mut emulator = lock(emulator);
+                emulator.process(&buffer[..read]);
+                attach.push(&buffer[..read]);
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 let ended = stop.load(Ordering::SeqCst)

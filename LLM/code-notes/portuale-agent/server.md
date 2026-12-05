@@ -27,3 +27,12 @@ The connection server: socket activation, the Unix accept loop, peer authorizati
 - `subscribe_events` and `unsubscribe_events` are handled in the connection loop, not in `dispatch`: the subscription's forwarding task belongs to the connection, and only the loop can start it after the acknowledgement is written and abort it on unsubscribe. `dispatch` keeps a defensive `Invalid` arm because its `match` over `Request` must stay exhaustive.
 - One live subscription per connection: a second `subscribe_events` answers `Invalid`. A forwarder that already ended (it returned `Lagged`, or its write failed) is not live, so a client that resynced with `list` may subscribe again on the same connection.
 - `forward_events` writes `Response::Event` through the same `AsyncMutex` as the request answers and `view_ticker`, then returns when the subscription ends; the connection itself keeps serving. The acknowledgement is written before the task is spawned, so a client never sees an event for a stream it does not know is open.
+
+## serve_connection / fn forward_attach (attach)
+- `attach`, `attach_input` and `detach` are handled in the connection loop, like the event subscription, not in `dispatch`: the forwarder task belongs to the connection, the `attach` acknowledgement must be written before the task starts, and `attach_input` carries no job of its own, so only the loop knows which job the connection is attached to. `dispatch` keeps a defensive `Invalid` arm for the three.
+- `Response::Input { job }` acknowledges `attach_input`; the protocol has no separate acknowledgement variant, and the frame already means the bytes reached the job.
+- The forwarder writes through the same `AsyncMutex` as the view ticker and the request answers. `AttachData` is base64 of one raw chunk. `AttachEnd` ends the task; `Dropped` ends it silently, and the connection keeps serving.
+- One live attachment per connection: a second `attach` while the forwarder runs answers `Busy`; a forwarder that already ended (the job ended, or its queue dropped) is not live, so another `attach` may start.
+
+## fn dispatch (input, answer) — the Busy rule
+- While a job is attached, `input` and `answer` from any connection answer `ProtocolError::Busy`: the attached client is the one writer. `resize` is not a keystroke and stays open to every admitted connection. `attach_input` goes through the same `write_input` path, so the 4096-byte decoded cap and the running-job check are shared.

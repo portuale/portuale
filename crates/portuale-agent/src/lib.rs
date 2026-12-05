@@ -11,8 +11,8 @@
 //! [`server`] takes the listening socket from systemd (`LISTEN_FDS`/fd 3) or
 //! binds one with `--socket`, admits a Unix peer by its uid or group, and
 //! answers `run`/`list`/`get`/`cancel`/`kill`/`input`/`answer`/`resize`/
-//! `subscribe_events`/`unsubscribe_events`/`view`/`view_move`/`view_rate`/
-//! `view_close`/`log`. A job's PTY master is kept in the service manager's
+//! `attach`/`attach_input`/`detach`/`subscribe_events`/`unsubscribe_events`/
+//! `view`/`view_move`/`view_rate`/`view_close`/`log`. A job's PTY master is kept in the service manager's
 //! descriptor store, so a restart or a crash hands it back and the new agent
 //! resumes the job instead of losing its output. The binary checks every `run`
 //! argv with [`auth::AllowlistValidator`].
@@ -48,5 +48,5 @@ pub use lines::{FrozenLines, FrozenReader};
 pub use log::MAX_LOG_BYTES;
 pub use meta::{JobMeta, JobStatus};
 pub use retention::Retention;
-pub use runner::{JobScope, Runner, StoredJob};
+pub use runner::{AttachEvent, Attachment, JobScope, Runner, StoredJob};
 pub use views::Views;

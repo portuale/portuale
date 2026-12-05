@@ -23,8 +23,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use portuale_agent_proto::{
-    FrameError, MAX_INPUT_BYTES, ProtocolError, Request, Response, ViewFrame, ViewId, ViewRequest,
-    base64, decode_json, encode_json, read_frame, write_frame,
+    FrameError, JobId, MAX_INPUT_BYTES, ProtocolError, Request, Response, ViewFrame, ViewId,
+    ViewRequest, base64, decode_json, encode_json, read_frame, write_frame,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
@@ -34,7 +34,7 @@ use crate::auth::{Authorizer, Validator};
 use crate::error::{Error, Result};
 use crate::events::Subscription;
 use crate::ids::now_ms;
-use crate::runner::{Runner, StoredJob};
+use crate::runner::{AttachEvent, Attachment, Runner, StoredJob};
 
 /// How often a connection asks its views whether a frame is due. The view
 /// registry enforces each view's `max_fps`, so this is only the polling grain.
@@ -379,6 +379,7 @@ pub(crate) async fn serve_connection<S, V>(
         Arc::clone(&stop),
     ));
     let mut subscription: Option<tokio::task::JoinHandle<()>> = None;
+    let mut attached: Option<ConnectedAttachment> = None;
 
     loop {
         let payload = match read_frame(&mut reader).await {
@@ -431,6 +432,115 @@ pub(crate) async fn serve_connection<S, V>(
                 }
                 continue;
             }
+            // An attachment belongs to the connection too: only this loop can
+            // start the forwarder after the acknowledgement is written, and
+            // answer the frames that name the connection's one attachment.
+            Request::Attach { job } => {
+                if attached
+                    .as_ref()
+                    .is_some_and(|live| !live.forwarder.is_finished())
+                {
+                    if write_response(&writer, &busy()).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                if let Some(finished) = attached.take() {
+                    let _ = finished.forwarder.await;
+                }
+                let runner = Arc::clone(&runner);
+                let wanted = job.clone();
+                let attached_job =
+                    tokio::task::spawn_blocking(move || runner.attach(&wanted)).await;
+                let attachment = match attached_job {
+                    Ok(Ok(attachment)) => attachment,
+                    Ok(Err(Error::AttachBusy(_))) => {
+                        if write_response(&writer, &busy()).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    Ok(Err(_)) | Err(_) => {
+                        if write_response(&writer, &invalid()).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                };
+                if attachment.is_attached() {
+                    let response = Response::Attach {
+                        rows: attachment.rows,
+                        cols: attachment.cols,
+                        screen: attachment.screen.clone(),
+                    };
+                    if write_response(&writer, &response).await.is_err() {
+                        break;
+                    }
+                    let forwarder = tokio::spawn(forward_attach(attachment, Arc::clone(&writer)));
+                    attached = Some(ConnectedAttachment { job, forwarder });
+                } else {
+                    // Not running: the attachment holds only the end state.
+                    let mut attachment = attachment;
+                    let response = match attachment.recv().await {
+                        Some(AttachEvent::End(state)) => Response::AttachEnd { state },
+                        _ => invalid(),
+                    };
+                    if write_response(&writer, &response).await.is_err() {
+                        break;
+                    }
+                }
+                continue;
+            }
+            Request::AttachInput { data } => {
+                let job = attached
+                    .as_ref()
+                    .filter(|live| !live.forwarder.is_finished())
+                    .map(|live| live.job.clone());
+                let Some(job) = job else {
+                    if write_response(&writer, &invalid()).await.is_err() {
+                        break;
+                    }
+                    continue;
+                };
+                let Ok(bytes) = base64::decode(&data) else {
+                    if write_response(&writer, &invalid()).await.is_err() {
+                        break;
+                    }
+                    continue;
+                };
+                if bytes.len() > MAX_INPUT_BYTES {
+                    if write_response(&writer, &invalid()).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                let asked = job.clone();
+                let runner = Arc::clone(&runner);
+                let written =
+                    tokio::task::spawn_blocking(move || runner.write_input(&asked, &bytes)).await;
+                let response = match written {
+                    Ok(Ok(())) => Response::Input { job },
+                    _ => invalid(),
+                };
+                if write_response(&writer, &response).await.is_err() {
+                    break;
+                }
+                continue;
+            }
+            Request::Detach => {
+                let response = match attached.take() {
+                    Some(live) => {
+                        live.forwarder.abort();
+                        let _ = live.forwarder.await;
+                        Response::Detach
+                    }
+                    None => invalid(),
+                };
+                if write_response(&writer, &response).await.is_err() {
+                    break;
+                }
+                continue;
+            }
             other => other,
         };
         let runner = Arc::clone(&runner);
@@ -461,6 +571,10 @@ pub(crate) async fn serve_connection<S, V>(
     if let Some(forwarder) = subscription.take() {
         forwarder.abort();
     }
+    if let Some(live) = attached.take() {
+        live.forwarder.abort();
+        let _ = live.forwarder.await;
+    }
     let ids: Vec<ViewId> = lock(&views).clone();
     if !ids.is_empty() {
         let runner = Arc::clone(&runner);
@@ -488,6 +602,41 @@ where
             .is_err()
         {
             return;
+        }
+    }
+}
+
+/// The job one connection is attached to, and the task that streams it.
+struct ConnectedAttachment {
+    job: JobId,
+    forwarder: tokio::task::JoinHandle<()>,
+}
+
+/// Forward one attachment's raw output until the job ends or the client falls
+/// behind.
+///
+/// A dropped stream stops the forwarding: the client is gone or too slow, and
+/// the connection stays open for every other request.
+async fn forward_attach<W>(mut attachment: Attachment, writer: Arc<AsyncMutex<W>>)
+where
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    while let Some(event) = attachment.recv().await {
+        match event {
+            AttachEvent::Data(bytes) => {
+                let data = base64::encode(&bytes);
+                if write_response(&writer, &Response::AttachData { data })
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            AttachEvent::End(state) => {
+                let _ = write_response(&writer, &Response::AttachEnd { state }).await;
+                return;
+            }
+            AttachEvent::Dropped => return,
         }
     }
 }
@@ -589,6 +738,9 @@ where
             Err(_error) => vec![invalid()],
         },
         Request::Input { job, data } => {
+            if runner.is_attached(&job) {
+                return vec![busy()];
+            }
             let Ok(bytes) = base64::decode(&data) else {
                 return vec![invalid()];
             };
@@ -601,6 +753,9 @@ where
             }
         }
         Request::Answer { job, text } => {
+            if runner.is_attached(&job) {
+                return vec![busy()];
+            }
             if text.len() > MAX_INPUT_BYTES - 1 {
                 return vec![invalid()];
             }
@@ -726,6 +881,11 @@ fn owns(views: &Mutex<Vec<ViewId>>, view: ViewId) -> bool {
 /// request. `NotAllowed` is reserved for the argv allowlist S2 will add.
 fn invalid() -> Response {
     Response::Error(ProtocolError::Invalid)
+}
+
+/// The job is already attached, so this connection may not write to it.
+fn busy() -> Response {
+    Response::Error(ProtocolError::Busy)
 }
 
 /// Serialise and write one response behind the connection's writer lock.

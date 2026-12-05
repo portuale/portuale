@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use portuale_agent::meta::{JobMeta, LINES_FILE, LINES_INDEX_FILE, PTY_FILE, STATUS_FILE};
-use portuale_agent::{Error, JobScope, Retention, Runner, StoredJob};
+use portuale_agent::{AttachEvent, Error, JobScope, Retention, Runner, StoredJob};
 use portuale_agent_proto::{JobEvent, JobId, JobState, RunRequest};
 
 /// A scratch directory removed when the test ends.
@@ -1060,4 +1060,56 @@ fn slow_subscriber_is_cut_not_buffered() {
     }
     assert_eq!(events.blocking_recv(), Some(JobEvent::Lagged));
     assert_eq!(events.blocking_recv(), None, "the stream did not end");
+}
+
+#[test]
+fn slow_attacher_is_dropped_not_buffered() {
+    let dir = TestDir::new("attach-slow");
+    let runner = start_runner(&dir);
+    // One tiny write per read, so the attachment sees more than the 256 chunks
+    // its queue holds: 600 chunks over about three seconds.
+    let job = runner
+        .submit(sh("i=0\n\
+             while [ $i -lt 600 ]; do printf x; sleep 0.005; i=$((i+1)); done\n"))
+        .unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+    // The attachment is never read: its queue overflows, and the job must not
+    // wait for it.
+    let mut attachment = runner.attach(&job.job).unwrap();
+    assert!(attachment.is_attached());
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Done, "{info:?}");
+
+    let mut chunks = 0;
+    loop {
+        match attachment.blocking_recv() {
+            Some(AttachEvent::Data(_)) => chunks += 1,
+            Some(AttachEvent::Dropped) => break,
+            Some(AttachEvent::End(state)) => {
+                panic!("the stream ended at {state:?} after {chunks} chunks")
+            }
+            None => panic!("the stream ended after {chunks} chunks without reporting a drop"),
+        }
+    }
+    assert!(chunks > 0, "no output reached the attachment");
+    assert!(chunks <= 256, "the queue buffered {chunks} chunks");
+    assert_eq!(read_meta(&runner, &job.job).state, JobState::Done);
+}
+
+#[test]
+fn attach_after_exit_ends_at_once() {
+    let dir = TestDir::new("attach-exited");
+    let runner = start_runner(&dir);
+    let job = runner.submit(sh("printf 'bye\\n'")).unwrap();
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Done, "{info:?}");
+
+    let mut attachment = runner.attach(&job.job).unwrap();
+    assert!(!attachment.is_attached());
+    assert_eq!(
+        attachment.blocking_recv(),
+        Some(AttachEvent::End(JobState::Done))
+    );
+    assert_eq!(attachment.blocking_recv(), None);
 }

@@ -188,6 +188,26 @@ async fn recv_event(stream: &mut UnixStream) -> JobEvent {
     }
 }
 
+/// Read the next frame that is not pushed terminal output.
+async fn recv_serving(stream: &mut UnixStream) -> Response {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(15), recv(stream)).await {
+            Ok(Response::AttachData { .. } | Response::Event(_)) => {}
+            Ok(response) => return response,
+            Err(_) => panic!("no answer arrived"),
+        }
+    }
+}
+
+/// Send `attach` and return the terminal it reports.
+async fn attach(stream: &mut UnixStream, job: &JobId) -> (u16, u16, String) {
+    send(stream, &Request::Attach { job: job.clone() }).await;
+    match recv_serving(stream).await {
+        Response::Attach { rows, cols, screen } => (rows, cols, screen),
+        other => panic!("attach returned {other:?}"),
+    }
+}
+
 /// Subscribe and wait for the acknowledgement.
 async fn subscribe(stream: &mut UnixStream, job: Option<JobId>) {
     send(stream, &Request::SubscribeEvents { job }).await;
@@ -1070,5 +1090,234 @@ fn unfiltered_subscription_sees_every_job() {
             }
         }
         assert_eq!(done.len(), jobs.len());
+    });
+}
+
+#[test]
+fn second_attach_is_busy() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut first = connect(&agent.socket).await;
+        send(&mut first, &sh("sleep 60")).await;
+        let job = match recv(&mut first).await {
+            Response::Run { job } => job,
+            other => panic!("run returned {other:?}"),
+        };
+        wait_running(&mut first, &job).await;
+        let (rows, cols, _screen) = attach(&mut first, &job).await;
+        assert_eq!((rows, cols), (48, 160));
+
+        let mut second = connect(&agent.socket).await;
+        send(&mut second, &Request::Attach { job: job.clone() }).await;
+        assert!(
+            matches!(
+                recv(&mut second).await,
+                Response::Error(ProtocolError::Busy)
+            ),
+            "a second attachment was accepted"
+        );
+
+        // The first attachment is untouched and its connection keeps serving.
+        send(&mut first, &Request::Get { job: job.clone() }).await;
+        match recv_serving(&mut first).await {
+            Response::Get { job: info } => assert_eq!(info.state, JobState::Running),
+            other => panic!("get on the attached connection returned {other:?}"),
+        }
+
+        send(&mut first, &Request::Cancel { job }).await;
+        assert!(matches!(
+            recv_serving(&mut first).await,
+            Response::Cancel { .. }
+        ));
+    });
+}
+
+#[test]
+fn input_while_attached_is_busy() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut owner = connect(&agent.socket).await;
+        send(&mut owner, &sh("sleep 60")).await;
+        let job = match recv(&mut owner).await {
+            Response::Run { job } => job,
+            other => panic!("run returned {other:?}"),
+        };
+        wait_running(&mut owner, &job).await;
+        attach(&mut owner, &job).await;
+
+        let mut other = connect(&agent.socket).await;
+        send(
+            &mut other,
+            &Request::Input {
+                job: job.clone(),
+                data: base64::encode(b"hi\n"),
+            },
+        )
+        .await;
+        assert!(
+            matches!(recv(&mut other).await, Response::Error(ProtocolError::Busy)),
+            "input was accepted while the job was attached"
+        );
+        send(
+            &mut other,
+            &Request::Answer {
+                job: job.clone(),
+                text: "yes".to_owned(),
+            },
+        )
+        .await;
+        assert!(
+            matches!(recv(&mut other).await, Response::Error(ProtocolError::Busy)),
+            "an answer was accepted while the job was attached"
+        );
+
+        // The attachment's own input is the way to type now.
+        send(
+            &mut owner,
+            &Request::AttachInput {
+                data: base64::encode(b"hi\n"),
+            },
+        )
+        .await;
+        match recv_serving(&mut owner).await {
+            Response::Input { job: acked } => assert_eq!(acked, job),
+            other => panic!("attach_input returned {other:?}"),
+        }
+
+        send(&mut owner, &Request::Cancel { job }).await;
+        assert!(matches!(
+            recv_serving(&mut owner).await,
+            Response::Cancel { .. }
+        ));
+    });
+}
+
+#[test]
+fn resize_while_attached_is_allowed() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut owner = connect(&agent.socket).await;
+        send(&mut owner, &sh("sleep 60")).await;
+        let job = match recv(&mut owner).await {
+            Response::Run { job } => job,
+            other => panic!("run returned {other:?}"),
+        };
+        wait_running(&mut owner, &job).await;
+        attach(&mut owner, &job).await;
+
+        // A resize is not a keystroke, so any admitted connection may send it.
+        let mut other = connect(&agent.socket).await;
+        send(
+            &mut other,
+            &Request::Resize {
+                job: job.clone(),
+                rows: 30,
+                cols: 100,
+            },
+        )
+        .await;
+        match recv(&mut other).await {
+            Response::Resize {
+                job: resized,
+                rows,
+                cols,
+            } => {
+                assert_eq!(resized, job);
+                assert_eq!((rows, cols), (30, 100));
+            }
+            other => panic!("resize while attached returned {other:?}"),
+        }
+
+        send(&mut owner, &Request::Cancel { job }).await;
+        assert!(matches!(
+            recv_serving(&mut owner).await,
+            Response::Cancel { .. }
+        ));
+    });
+}
+
+#[test]
+fn attach_streams_output_and_accepts_input() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut client = connect(&agent.socket).await;
+        send(
+            &mut client,
+            &Request::Run(RunRequest {
+                argv: vec!["/bin/cat".to_owned()],
+                user_extra: None,
+                cols: 80,
+                rows: 24,
+                env_allow: None,
+            }),
+        )
+        .await;
+        let job = match recv(&mut client).await {
+            Response::Run { job } => job,
+            other => panic!("run returned {other:?}"),
+        };
+        wait_running(&mut client, &job).await;
+        let (rows, cols, _screen) = attach(&mut client, &job).await;
+        assert_eq!((rows, cols), (24, 80));
+
+        send(
+            &mut client,
+            &Request::AttachInput {
+                data: base64::encode(b"hi\n"),
+            },
+        )
+        .await;
+
+        // The keystroke is acknowledged, and the terminal streams it back
+        // (cat echoes its input through the PTY).
+        let mut streamed = Vec::new();
+        let mut acked = false;
+        let mut ended = None;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while ended.is_none() {
+            assert!(
+                Instant::now() < deadline,
+                "no attachment stream after the input grant"
+            );
+            match tokio::time::timeout(Duration::from_secs(2), recv(&mut client)).await {
+                Ok(Response::Input { job: input }) => {
+                    assert_eq!(input, job);
+                    acked = true;
+                }
+                Ok(Response::AttachData { data }) => {
+                    streamed.extend(base64::decode(&data).unwrap());
+                }
+                Ok(Response::AttachEnd { state }) => ended = Some(state),
+                Ok(other) => panic!("attach stream returned {other:?}"),
+                Err(_) => panic!("no attachment frame arrived"),
+            }
+            if acked && streamed.windows(b"hi".len()).any(|window| window == b"hi") {
+                break;
+            }
+        }
+        assert!(acked, "attach_input was not acknowledged");
+        assert!(
+            streamed.windows(b"hi".len()).any(|window| window == b"hi"),
+            "the attachment saw {:?}",
+            String::from_utf8_lossy(&streamed)
+        );
+
+        send(&mut client, &Request::Cancel { job }).await;
+        let mut cancelled = false;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while ended.is_none() || !cancelled {
+            assert!(
+                Instant::now() < deadline,
+                "the attachment never ended after the cancel"
+            );
+            match tokio::time::timeout(Duration::from_secs(2), recv(&mut client)).await {
+                Ok(Response::Cancel { .. }) => cancelled = true,
+                Ok(Response::AttachData { .. }) => {}
+                Ok(Response::AttachEnd { state }) => ended = Some(state),
+                Ok(other) => panic!("attach stream returned {other:?}"),
+                Err(_) => panic!("no answer arrived"),
+            }
+        }
+        assert_eq!(ended, Some(JobState::Cancelled));
     });
 }
