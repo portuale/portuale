@@ -9,6 +9,7 @@
 use portage_binpkg as binpkg;
 mod check_world;
 mod color;
+mod deterministic;
 mod difflib;
 mod ebuild;
 mod ebuild_cli;

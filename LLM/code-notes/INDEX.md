@@ -362,6 +362,7 @@
 ## portuale
 - [crates/portuale/build.rs](portuale/build.md) — Context moved out of the code comments.
 - [crates/portuale/src/color.rs](portuale/color.md) — ANSI colour for `emerge --pretend` output.
+- [crates/portuale/src/deterministic.rs](portuale/deterministic.md) — The single switch behind backlog #989: `PORTUALE_DETERMINISTIC=1` is the only
 - [crates/portuale/src/difflib.rs](portuale/difflib.md) — Minimal `difflib.SequenceMatcher` port for `emerge --search` fuzzy matching.
 - [crates/portuale/src/ebuild.rs](portuale/ebuild.md) — The `ebuild <file> <command>` CLI: option/command recognition plus real execution.
 - [crates/portuale/src/ebuild_cli.rs](portuale/ebuild_cli.md) — The pure part of `ebuild`: parsing, `Route`, and the refusals made before any command runs (#863 S1).
