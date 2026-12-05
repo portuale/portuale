@@ -59,9 +59,14 @@ fn removals(env: &ExecEnv, target: &Target) -> Result<Vec<Work>, String> {
     let root = &env.root;
     let cat = target.category();
     let done = read_marker(root, &target.tuple)?;
-    let vdb = root.join("var/db/pkg").join(&cat);
-    let installed = vdb_packages(&vdb);
-    let have_vdb = vdb.is_dir();
+    let db = portage_vdb::for_root(root);
+    let installed: Vec<String> = db
+        .category_entries(&cat)
+        .unwrap_or_default()
+        .iter()
+        .map(|pf| package_name(pf).to_string())
+        .collect();
+    let have_vdb = !installed.is_empty();
     let mut work = Vec::new();
 
     // A finished marker or a VDB category says the target was built; only then
@@ -159,18 +164,6 @@ fn removals(env: &ExecEnv, target: &Target) -> Result<Vec<Work>, String> {
         work.push(Work::Remove(done_file));
     }
     Ok(work)
-}
-
-/// The package names of the installed package directories under `dir`.
-fn vdb_packages(dir: &Path) -> Vec<String> {
-    let mut names = Vec::new();
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let pf = entry.file_name().to_string_lossy().into_owned();
-            names.push(package_name(&pf).to_string());
-        }
-    }
-    names
 }
 
 /// The package name of a `PF` (`binutils-2.42` -> `binutils`).
