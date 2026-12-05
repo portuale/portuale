@@ -31,7 +31,7 @@ pub(super) fn init_overlay(
     ];
     let links: Vec<(PathBuf, String, PathBuf)> = packages(t, o)
         .iter()
-        .map(|(pn, c, n, _)| {
+        .map(|(pn, c, n)| {
             (
                 ov.join(&cat).join(pn),
                 format!("{MAIN_TREE}/{c}/{n}"),

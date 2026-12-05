@@ -38,6 +38,8 @@ pub(super) struct Opts {
     pub(super) overlay: String,
     /// `(package name, version)` selectors, e.g. `("gcc", "13.2.0")`.
     pub(super) versions: Vec<(&'static str, String)>,
+    /// `--init-target`: config and overlay only, no emerge steps.
+    pub(super) init_target: bool,
 }
 
 impl Opts {
@@ -50,27 +52,17 @@ impl Opts {
 }
 
 /// The toolchain packages of a target: `(pn in the overlay, main-tree category,
-/// main-tree name, stage that first needs it)`.
-pub(super) fn packages(t: &Target, o: &Opts) -> Vec<(String, &'static str, String, u8)> {
+/// main-tree name)`.
+pub(super) fn packages(t: &Target, o: &Opts) -> Vec<(String, &'static str, String)> {
     let (lcat, lpn) = t.libc.package();
-    let mut v = vec![(
-        "binutils".to_string(),
-        "sys-devel",
-        "binutils".to_string(),
-        1,
-    )];
+    let mut v = vec![("binutils".to_string(), "sys-devel", "binutils".to_string())];
     if t.linux {
-        v.push((
-            "linux-headers".into(),
-            "sys-kernel",
-            "linux-headers".into(),
-            1,
-        ));
+        v.push(("linux-headers".into(), "sys-kernel", "linux-headers".into()));
     }
-    v.push(("gcc".into(), "sys-devel", "gcc".into(), 2));
-    v.push((lpn.to_string(), lcat, lpn.to_string(), 3));
+    v.push(("gcc".into(), "sys-devel", "gcc".into()));
+    v.push((lpn.to_string(), lcat, lpn.to_string()));
     if o.ex_gdb {
-        v.push(("gdb".into(), "sys-devel", "gdb".into(), 4));
+        v.push(("gdb".into(), "sys-devel", "gdb".into()));
     }
     v
 }
@@ -110,7 +102,7 @@ pub(super) fn plan(t: &Target, o: &Opts) -> Vec<Step> {
             &format!("{cat} (added to the list; not written by --init-overlay)"),
         ),
     ];
-    for (pn, c, n, _) in &pk {
+    for (pn, c, n) in &pk {
         s.push(Step::new(
             "overlay-link",
             0,
@@ -160,44 +152,48 @@ pub(super) fn plan(t: &Target, o: &Opts) -> Vec<Step> {
             ));
         }
     }
+    if o.init_target {
+        return s;
+    }
     let extra = match (&o.portage, o.verbose) {
         (Some(x), true) => format!(" --verbose {x}"),
         (Some(x), false) => format!(" {x}"),
         (None, true) => " --verbose".to_string(),
         (None, false) => String::new(),
     };
-    let note = |pn: &str, stage: u8| -> &'static str {
-        match (pn, stage) {
-            ("gcc", _) => "C compiler only, no libc yet",
-            (_, 3) => "the C library",
-            _ => "",
-        }
-    };
-    for (pn, _, _, stage) in &pk {
-        s.push(Step::new(
+    let emerge = |stage: u8, pn: &str, flags: &str, comment: &str| -> Step {
+        let a = atom(t, o, pn);
+        let note = if comment.is_empty() {
+            String::new()
+        } else {
+            format!("  # {comment}")
+        };
+        Step::new(
             "emerge",
-            *stage,
-            &atom(t, o, pn),
-            &format!(
-                "emerge --oneshot{extra} {}{}",
-                atom(t, o, pn),
-                match note(pn, *stage) {
-                    "" => String::new(),
-                    n => format!("  # {n}"),
-                }
-            ),
+            stage,
+            &a,
+            &format!("emerge --oneshot{flags}{extra} {a}{note}"),
+        )
+    };
+    s.push(emerge(0, "binutils", "", ""));
+    if t.linux {
+        s.push(emerge(1, "linux-headers", "", ""));
+        s.push(emerge(
+            1,
+            t.libc.package().1,
+            " --nodeps",
+            "USE=headers-only",
         ));
     }
-    // The compiler is built again once the libc is there.
-    s.push(Step::new(
-        "emerge",
-        4,
-        &atom(t, o, "gcc"),
-        &format!(
-            "emerge --oneshot{extra} {}  # final compiler with the libc",
-            atom(t, o, "gcc")
-        ),
-    ));
+    s.push(emerge(1, "gcc", "", "C compiler only, no libc yet"));
+    if t.linux {
+        s.push(emerge(2, "linux-headers", "", ""));
+    }
+    s.push(emerge(3, t.libc.package().1, "", "the C library"));
+    s.push(emerge(4, "gcc", "", "final compiler with the libc"));
+    if o.ex_gdb {
+        s.push(emerge(4, "gdb", "", ""));
+    }
     s.sort_by_key(|x| (x.kind == "emerge", x.stage));
     s
 }

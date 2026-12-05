@@ -141,10 +141,7 @@ fn options(p: &args::Parsed) -> Result<Opts, String> {
     if p.has(&["s"]) && digit.is_none() {
         return Err("-s needs a stage digit, as in -s4".to_string());
     }
-    let mut stage = digit.map_or(4, |d| d.parse().unwrap_or(4));
-    if p.has(&["init-target"]) {
-        stage = 0;
-    }
+    let stage = digit.map_or(4, |d| d.parse().unwrap_or(4));
     let mut versions = Vec::new();
     for (opt, pn) in [
         ("binutils", "binutils"),
@@ -189,5 +186,6 @@ fn options(p: &args::Parsed) -> Result<Opts, String> {
         portage: p.value(&["P", "portage"]).map(str::to_string),
         overlay: overlay.trim_end_matches('/').to_string(),
         versions,
+        init_target: p.has(&["init-target"]),
     })
 }
