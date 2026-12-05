@@ -24,6 +24,9 @@ pub(crate) fn enabled() -> bool {
     *ENABLED.get_or_init(|| parse(std::env::var("PORTUALE_DETERMINISTIC").ok().as_deref()))
 }
 
+/// The IPC socket path a diagnostic prints in the deterministic mode.
+pub(crate) const PLACEHOLDER_SOCKET_PATH: &str = "/tmp/portuale-vdb-ipc-0-0/s";
+
 /// The value to print for `real` seconds.
 pub(crate) fn seconds(real: f64) -> f64 {
     seconds_with(enabled(), real)

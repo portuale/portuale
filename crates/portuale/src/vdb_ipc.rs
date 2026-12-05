@@ -159,7 +159,7 @@ impl Server {
                 std::io::ErrorKind::InvalidInput,
                 format!(
                     "socket path {} is too long for a Unix socket",
-                    socket.display()
+                    shown_socket(&socket)
                 ),
             ));
         }
@@ -487,7 +487,7 @@ pub(crate) fn follow_pointer(redb_path: &Path, eroot: &Path) -> PointerOutcome {
         Err(e) => PointerOutcome::Refused(format!(
             "the socket pointer {} is stale: its socket {} cannot be reached ({})",
             pointer.display(),
-            socket.display(),
+            shown_socket(&socket),
             e.to_string().replace('\n', " ")
         )),
     }
@@ -872,18 +872,20 @@ pub(crate) type FileAllEntries = Vec<(portage_vdb::EntryKey, Option<Vec<u8>>)>;
 /// Send one request and read its reply. Every failure (cannot connect,
 /// timeout, `err` reply, malformed reply) is an `Err` naming the cause.
 pub(crate) fn request(socket: &Path, fields: &[&str]) -> Result<Reply, String> {
+    request_with(crate::deterministic::enabled(), socket, fields)
+}
+
+/// [`request`] with the deterministic mode supplied, so the tests can run both.
+fn request_with(deterministic: bool, socket: &Path, fields: &[&str]) -> Result<Reply, String> {
     if fields.iter().any(|f| f.contains(['\t', '\n'])) {
         return Err("a query field holds a TAB or a newline".into());
     }
-    let mut stream = UnixStream::connect(socket).map_err(|e| {
-        format!(
-            "cannot reach the parent mrg over {IPC_VAR}={}: {e}",
-            socket.display()
-        )
-    })?;
+    let shown = shown_socket_with(deterministic, socket);
+    let mut stream = UnixStream::connect(socket)
+        .map_err(|e| format!("cannot reach the parent mrg over {IPC_VAR}={shown}: {e}"))?;
     let _ = stream.set_read_timeout(Some(CLIENT_IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CLIENT_IO_TIMEOUT));
-    let io = |e: std::io::Error| format!("query over {IPC_VAR}={} failed: {e}", socket.display());
+    let io = |e: std::io::Error| format!("query over {IPC_VAR}={shown} failed: {e}");
     stream
         .write_all(format!("{}\n", fields.join("\t")).as_bytes())
         .map_err(io)?;
@@ -897,8 +899,7 @@ pub(crate) fn request(socket: &Path, fields: &[&str]) -> Result<Reply, String> {
         .and_then(|l| std::str::from_utf8(l).ok())
     else {
         return Err(format!(
-            "malformed or truncated reply over {IPC_VAR}={}",
-            socket.display()
+            "malformed or truncated reply over {IPC_VAR}={shown}"
         ));
     };
     if text == "none" {
@@ -908,11 +909,23 @@ pub(crate) fn request(socket: &Path, fields: &[&str]) -> Result<Reply, String> {
     } else if let Some(msg) = text.strip_prefix("err\t") {
         Err(format!("the parent mrg refused the query: {msg}"))
     } else {
-        Err(format!(
-            "malformed reply over {IPC_VAR}={}: {text:?}",
-            socket.display()
-        ))
+        Err(format!("malformed reply over {IPC_VAR}={shown}: {text:?}"))
     }
+}
+
+/// The socket path a diagnostic prints: the real path, or the fixed
+/// placeholder in the deterministic mode.
+fn shown_socket_with(deterministic: bool, socket: &Path) -> String {
+    if deterministic {
+        crate::deterministic::PLACEHOLDER_SOCKET_PATH.to_string()
+    } else {
+        socket.display().to_string()
+    }
+}
+
+/// [`shown_socket_with`] at the process's mode.
+fn shown_socket(socket: &Path) -> String {
+    shown_socket_with(crate::deterministic::enabled(), socket)
 }
 
 /// `best_installed_match` in the parent. `implicit_iuse` is only called
@@ -943,7 +956,7 @@ pub(crate) fn query_match(
         Reply::Ok(v) if !v.is_empty() => Ok(Some(v)),
         Reply::Ok(_) => Err(format!(
             "malformed reply over {IPC_VAR}={}: empty version",
-            socket.display()
+            shown_socket(socket)
         )),
         Reply::None => Ok(None),
     }
@@ -960,7 +973,7 @@ pub(crate) fn query_categories(
         Reply::Ok(v) => Ok(v.split_whitespace().map(str::to_string).collect()),
         Reply::None => Err(format!(
             "malformed reply over {IPC_VAR}={}: none",
-            socket.display()
+            shown_socket(socket)
         )),
     }
 }
@@ -980,7 +993,7 @@ fn request_values(socket: &Path, fields: &[&str]) -> Result<Vec<String>, String>
         Reply::Ok(v) => v.split('\t').map(unesc).collect(),
         Reply::None => Err(format!(
             "malformed reply over {IPC_VAR}={}: none",
-            socket.display()
+            shown_socket(socket)
         )),
     }
 }
@@ -1007,7 +1020,7 @@ fn request_groups(socket: &Path, fields: &[&str]) -> Result<Vec<(String, Vec<Str
         Reply::Ok(v) => v.split('\t').map(split_group).collect(),
         Reply::None => Err(format!(
             "malformed reply over {IPC_VAR}={}: none",
-            socket.display()
+            shown_socket(socket)
         )),
     }
 }
@@ -1073,7 +1086,7 @@ fn parse_generation(op: &str, socket: &Path, v: &str) -> Result<u64, String> {
     v.parse::<u64>().map_err(|_| {
         format!(
             "malformed {op} reply over {IPC_VAR}={}: {v:?}",
-            socket.display()
+            shown_socket(socket)
         )
     })
 }
@@ -1089,7 +1102,7 @@ pub(crate) fn query_category_generation(
     let [v] = values.as_slice() else {
         return Err(format!(
             "malformed catgen reply over {IPC_VAR}={}: {} values",
-            socket.display(),
+            shown_socket(socket),
             values.len()
         ));
     };
@@ -1104,7 +1117,7 @@ pub(crate) fn query_generation(socket: &Path, eroot: &Path) -> Result<u64, Strin
     let [v] = values.as_slice() else {
         return Err(format!(
             "malformed generation reply over {IPC_VAR}={}: {} values",
-            socket.display(),
+            shown_socket(socket),
             values.len()
         ));
     };
@@ -1120,7 +1133,7 @@ pub(crate) fn query_has_entry(socket: &Path, eroot: &Path, cpv: &str) -> Result<
         [v] if v == "0" => Ok(false),
         _ => Err(format!(
             "malformed hasentry reply over {IPC_VAR}={}: {values:?}",
-            socket.display()
+            shown_socket(socket)
         )),
     }
 }
@@ -1155,7 +1168,7 @@ pub(crate) fn query_read_file_all(
         let Some((category, pf)) = cpv.split_once('/') else {
             return Err(format!(
                 "malformed readfileall reply over {IPC_VAR}={}: {cpv:?}",
-                socket.display()
+                shown_socket(socket)
             ));
         };
         let bytes = match files.as_slice() {
@@ -1165,7 +1178,7 @@ pub(crate) fn query_read_file_all(
             _ => {
                 return Err(format!(
                     "malformed readfileall reply over {IPC_VAR}={}: {cpv:?}",
-                    socket.display()
+                    shown_socket(socket)
                 ));
             }
         };
@@ -1225,6 +1238,24 @@ mod cleanup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_errors_differ_only_in_the_socket_path_between_the_modes() {
+        let tmp = portage_util::TempDir::new("vdb_ipc_request_err");
+        let missing = tmp.join("absent").join("s");
+        let fields = ["match", "/", "dev-libs/missing", "", ""];
+        let off = request_with(false, &missing, &fields).unwrap_err();
+        let on = request_with(true, &missing, &fields).unwrap_err();
+        assert!(off.contains(missing.to_str().unwrap()), "{off}");
+        assert!(
+            on.contains(crate::deterministic::PLACEHOLDER_SOCKET_PATH),
+            "{on}"
+        );
+        assert_eq!(
+            off.replace(missing.to_str().unwrap(), "<socket>"),
+            on.replace(crate::deterministic::PLACEHOLDER_SOCKET_PATH, "<socket>")
+        );
+    }
 
     #[cfg(feature = "vdb-redb")]
     fn fixtures() -> PathBuf {
