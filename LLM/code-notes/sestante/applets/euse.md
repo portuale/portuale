@@ -83,6 +83,10 @@ in-root link stays a link):
    original's `scrub_use_flag` greps `pkg(-ver)?` as a substring and does
    match it. Same digit rule in `Settings::package_flag` (`useflags.rs`).
 
+Every completed `atomic_write` reports `file_changed` for the path it renamed
+onto (`events.md`); the `--pretend` branches return before the write and report
+nothing, and `clean_package_use`'s removals are not writes and report nothing.
+
 Residue #903 (fixed 2026-12-03): `edit_global` used to warn on stderr
 that a `make.conf/` *directory* was invisible to the profile reader. The
 reader now accepts the directory shape: `portage-profile`

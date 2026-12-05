@@ -427,7 +427,9 @@ fn atomic_write(root: &Path, path: &Path, text: &str) -> Result<(), String> {
     done.map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("{}: {e}", target.display())
-    })
+    })?;
+    crate::events::file_changed(&target);
+    Ok(())
 }
 
 /// One edited flag, for `--json`: `{"action": "enable", "flag": "nls",

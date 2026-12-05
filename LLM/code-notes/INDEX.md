@@ -321,7 +321,7 @@
 - [crates/portage-use-reduce/src/lib.rs](portage-use-reduce/lib.md) — Port of Portage's `portage.dep.use_reduce`, restricted to `flat=True` mode.
 
 ## portage-util
-- [crates/portage-util/src/event.rs](portage-util/event.md) — Opt-in resolver progress events on an inherited descriptor, plus the counters
+- [crates/portage-util/src/event.rs](portage-util/event.md) — Opt-in structured events on an inherited descriptor: the one line formatter,
 - [crates/portage-util/src/lib.rs](portage-util/lib.md) — Filesystem helpers shared by the portage-* crates.
 - [crates/portage-util/src/profile.rs](portage-util/profile.md) — Context moved out of the code comments.
 - [crates/portage-util/src/temp_dir.rs](portage-util/temp_dir.md) — A scratch directory that removes itself, plus a process-level stale sweep.
@@ -677,6 +677,7 @@
 - [crates/sestante/src/applets/useflags.rs](sestante/applets/useflags.md) — The USE-flag reader shared by `euse` and `equery uses`: repository descriptions and the make.globals/profile/make.conf/package.use layers.
 - [crates/sestante/src/common.rs](sestante/common.md) — The options every applet shares, taken off the command line before the applet sees it (#857, plan `09.857-sestante-multicall.opus.md` §1.3 and §2).
 - [crates/sestante/src/ctx.rs](sestante/ctx.md) — The read-only database handle every applet gets (#857, S0).
+- [crates/sestante/src/events.rs](sestante/events.md) — 
 - [crates/sestante/src/host.rs](sestante/host.md) — `--host=NAME`: run the applet over SSH and relay its answer, never falling back to a local query.
 - [crates/sestante/src/json.rs](sestante/json.md) — The few JSON writers the applets need; no dependency for them (plan `09.857-sestante-multicall.opus.md` §2).
 - [crates/sestante/src/lib.rs](sestante/lib.md) — The multicall front end: choose the applet, take off the shared options and the remote host, run it (#857, plan `09.857-sestante-multicall.opus.md` §1.1 and §2).
