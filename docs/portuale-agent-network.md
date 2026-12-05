@@ -48,7 +48,7 @@ The connection cap below limits clients, not jobs.
 | Anyone who can reach the port | Connect and send protocol frames | The handshake fails without a client certificate; the connection is closed before a request is read | Nothing reaches the request parser |
 | A client with a certificate from another CA, or an expired one | Complete the handshake | The verifier trusts only the configured CA and checks the validity period | A certificate from the configured CA that is still valid is accepted, whoever it names |
 | A plain-TCP probe, or a TLS 1.2 client | Find out what the port speaks | TLS 1.3 only, with ALPN `portuale-agent/0`; a non-TLS peer gets no response byte | The port's existence is visible to a port scan |
-| A stolen client key | Run jobs and read or cancel other clients' jobs | Nothing at the handshake: the certificate stays valid until it expires or the CA is rotated; the allowlist bounds the commands | Everything an ordinary authenticated client can do, until the CA is rotated (there is no revocation list) |
+| A stolen client key | Run jobs and read or cancel other clients' jobs | Nothing at the handshake: the certificate stays valid until it expires or the CA is rotated, and the agent checks no CRL or OCSP; the allowlist bounds the commands | Everything an ordinary authenticated client can do, until the certificate expires (at most 30 days) or the CA is rotated |
 | A compromised ponte (or any holder of a valid client certificate) | Use the agent as a root executor | The handshake proves the certificate; the allowlist bounds the commands | Installation, unmerge and depclean of packages from the configured repository, and reading or cancelling every job; see "Out of scope" |
 | A peer that opens a connection and stalls the handshake | Hold resources without authenticating | The handshake has a 10 s timeout; the connection is dropped and its slot freed | It can occupy a slot for up to 10 s per attempt |
 | A peer that opens many connections | Exhaust the listener | At most 16 concurrent TCP connections; further connections are accepted and closed at once | A valid client can hold all 16 slots and starve other clients; there is no per-client quota |
@@ -205,8 +205,9 @@ printf '%s\n' \
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
   -days 825 -sha256 -extfile server.ext -out server.crt
 
-# One client certificate per ponte instance. Use a real name in a comment
-# beside the certificate; the agent does not read it.
+# One client certificate per ponte instance, short-lived by design: 30 days,
+# renewed on a timer (see "Out of scope and known residues"). Use a real name
+# in a comment beside the certificate; the agent does not read it.
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out client.key
 openssl req -new -key client.key -subj "/CN=ponte" -out client.csr
 printf '%s\n' \
@@ -214,7 +215,7 @@ printf '%s\n' \
   'keyUsage=critical,digitalSignature' \
   'extendedKeyUsage=clientAuth' > client.ext
 openssl x509 -req -in client.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
-  -days 825 -sha256 -extfile client.ext -out client.crt
+  -days 30 -sha256 -extfile client.ext -out client.crt
 
 rm -f server.csr client.csr server.ext client.ext
 chown root:root ca.key server.key client.key
@@ -298,10 +299,16 @@ residue), not part of this repository.
 
 ## Out of scope and known residues
 
-- **No revocation list.** A certificate signed by the CA is valid until it
-  expires or the CA is rotated. To revoke one client, create a new CA, issue a
-  new server certificate and new client certificates, restart the agent with
-  the new `--client-ca`, and destroy the old CA key.
+- **No revocation list; short-lived client certificates instead.** The agent
+  checks no CRL and does no OCSP lookup, and it enforces no maximum validity: a
+  certificate signed by the CA works until it expires. The policy is to issue
+  each client certificate for at most 30 days (`-days 30` above) and renew it
+  with a cron job or a systemd timer on the client host before it expires, so a
+  lost or stolen key stops working within one renewal period. For an emergency,
+  rotate the client CA: create a new CA, issue a new server certificate and new
+  client certificates, restart the agent with the new `--client-ca`, and
+  destroy the old CA key. Rotation also invalidates every other client, so it
+  is the last resort rather than the routine renewal.
 - **No rate limit beyond the connection cap.** There is a 16-connection cap
   and a 10 s handshake timeout, but no per-client quota, no limit on how many
   jobs one client queues, and no idle timeout after a successful handshake. A
