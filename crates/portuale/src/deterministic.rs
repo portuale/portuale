@@ -10,6 +10,9 @@ use std::sync::OnceLock;
 /// The seconds a timing line prints in the deterministic mode.
 pub(crate) const PLACEHOLDER_SECONDS: f64 = 0.0;
 
+/// The build-log stamp the deterministic mode prints.
+pub(crate) const PLACEHOLDER_STAMP: &str = "00000000-000000";
+
 /// The only accepted value of `PORTUALE_DETERMINISTIC`.
 const ENABLING_VALUE: &str = "1";
 

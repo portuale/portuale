@@ -98,14 +98,23 @@ does not occur among the clock sites.
 | `vdb_ipc.rs:216` | `publish_pointer`'s temp file name (pid + nanos); not printed. | `no output` |
 | `vdb_ipc.rs:281` | `make_private_dir`'s directory/socket name `portuale-vdb-ipc-<pid>-<nanos>`; the path is printed in the IPC error texts (`cannot reach the parent mrg over …`, `names no socket`, `is stale: its socket …`). Only those diagnostics vary. | `mode` |
 
-## Task 4 candidates
+## Task 4 (applied 2026-12-05)
 
-- `pretend/merge_list.rs` is handled by Task 3, not Task 4.
-- The inventory adds three conditional `mode` sites, all printing only on a
-  failure/diagnostic path: the build-log path in `emerge_build/logs.rs` (on
-  stdout, when `PORTAGE_LOGDIR` is set and elog messages are echoed), the
-  clock-skew line in `remote/preflight.rs` (stderr), and the private
-  directory/socket path in `vdb_ipc.rs` (stderr). Task 4 should confirm with
-  the owner that these belong to the mode; no existing pin reads them.
+- `pretend/merge_list.rs` was handled by Task 3, not Task 4.
+- The three conditional `mode` sites now route their value through the switch,
+  each with a both-mode test:
+  - `emerge_build/logs.rs`: the build-log stamp (`PLACEHOLDER_STAMP`,
+    `00000000-000000`) inside `* Log file: <logdir>/…<stamp>.log`
+    (`the_log_file_stamp_is_fixed_only_in_the_deterministic_mode`).
+  - `remote/preflight.rs`: the clock-skew line prints `max_skew + 1` in the
+    mode, so it still reads as a failure
+    (`the_clock_skew_line_differs_only_in_the_value_between_the_modes`).
+  - `vdb_ipc.rs`: the printed socket path (`PLACEHOLDER_SOCKET_PATH`,
+    `/tmp/portuale-vdb-ipc-0-0/s`); directory creation and the pointer file
+    keep the real path
+    (`request_errors_differ_only_in_the_socket_path_between_the_modes`).
+- No pmtest pin embeds any of the three values (`grep` for `clocks differ`,
+  `portuale-vdb-ipc`, and the `Log file:` stamp finds only globs/regexes that
+  accept the placeholder), so Task 4 changed no pmtest file.
 - No other clock site prints a time, pid or temporary path, so Task 4 has
   nothing else from this inventory.

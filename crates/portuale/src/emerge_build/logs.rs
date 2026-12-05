@@ -68,6 +68,15 @@ pub(crate) struct EnsurePortageLogdirSymlinkArgs<'a> {
 /// and reused afterwards, so every phase of one build shares a timestamp.
 // Portage: prepare_build_dirs.py, prepare_build_dirs
 pub(crate) fn ensure_portage_logdir_symlink(args: EnsurePortageLogdirSymlinkArgs<'_>) {
+    ensure_portage_logdir_symlink_with(crate::deterministic::enabled(), args);
+}
+
+/// [`ensure_portage_logdir_symlink`] with the deterministic mode supplied, so
+/// the tests can run both.
+pub(crate) fn ensure_portage_logdir_symlink_with(
+    deterministic: bool,
+    args: EnsurePortageLogdirSymlinkArgs<'_>,
+) {
     let EnsurePortageLogdirSymlinkArgs {
         tmpdir_log_path,
         builddir,
@@ -94,7 +103,7 @@ pub(crate) fn ensure_portage_logdir_symlink(args: EnsurePortageLogdirSymlinkArgs
             std::fs::metadata(&logid_path)?.modified()
         })
         .unwrap_or_else(|_| std::time::SystemTime::now());
-    let stamp = crate::elog::utc_stamp_at(logid_time);
+    let stamp = build_log_stamp(logid_time, deterministic);
 
     // The `.gz` goes on the log file name itself, in both layouts.
     let ext = if compress { ".log.gz" } else { ".log" };
@@ -120,6 +129,16 @@ pub(crate) fn ensure_portage_logdir_symlink(args: EnsurePortageLogdirSymlinkArgs
         }
         let _ = std::fs::remove_file(tmpdir_log_path);
         let _ = std::os::unix::fs::symlink(&real_log, tmpdir_log_path);
+    }
+}
+
+/// The build log's stamp: the `.logid` mtime outside the deterministic mode,
+/// the fixed placeholder inside it, so the printed path stays the same.
+fn build_log_stamp(logid_time: std::time::SystemTime, deterministic: bool) -> String {
+    if deterministic {
+        crate::deterministic::PLACEHOLDER_STAMP.to_string()
+    } else {
+        crate::elog::utc_stamp_at(logid_time)
     }
 }
 
