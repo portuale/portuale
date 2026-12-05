@@ -101,6 +101,13 @@ fn elog_fields<'a>(
     ]
 }
 
+fn phase_fields<'a>(cpv: &'a str, phase: &'a str) -> [(&'static str, EventValue<'a>); 2] {
+    [
+        ("cpv", EventValue::Str(cpv)),
+        ("phase", EventValue::Str(phase)),
+    ]
+}
+
 /// The final merge list once per run, before it is displayed.
 ///
 /// `entries_json` is the same array `--json` prints, so the two cannot drift.
@@ -112,6 +119,12 @@ pub(crate) fn plan(entries_json: &str) {
 /// from source or a binary package.
 pub(crate) fn pkg_start(n: usize, of: usize, cpv: &str, binary: bool) {
     emit("pkg_start", &pkg_start_fields(n, of, cpv, binary));
+}
+
+/// A package starts a build phase, named as the build runs it (`compile`,
+/// not `src_compile`). Emitted for each phase that actually runs.
+pub(crate) fn phase(cpv: &str, phase: &str) {
+    emit("phase", &phase_fields(cpv, phase));
 }
 
 /// Records the clock for [`pkg_done`]'s `duration_ms`.
@@ -159,6 +172,11 @@ fn plan_with(sink: Option<&EventSink>, entries_json: &str) {
 #[cfg(test)]
 fn pkg_start_with(sink: Option<&EventSink>, n: usize, of: usize, cpv: &str, binary: bool) {
     write_with(sink, "pkg_start", &pkg_start_fields(n, of, cpv, binary));
+}
+
+#[cfg(test)]
+fn phase_with(sink: Option<&EventSink>, cpv: &str, phase: &str) {
+    write_with(sink, "phase", &phase_fields(cpv, phase));
 }
 
 #[cfg(test)]
@@ -264,6 +282,23 @@ mod tests {
     }
 
     #[test]
+    fn phase_line_shape() {
+        let _guard = crate::progress::EVENT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (read_fd, write_fd) = pipe();
+        let sink = sink_on(write_fd);
+        phase_with(Some(sink), "dev-libs/foo-1.0", "compile");
+        let line = read_line(read_fd);
+        close(read_fd);
+        close(write_fd);
+        assert_eq!(
+            line,
+            "{\"ev\":\"phase\",\"cpv\":\"dev-libs/foo-1.0\",\"phase\":\"compile\"}"
+        );
+    }
+
+    #[test]
     fn pkg_done_measures_from_task_started() {
         let _guard = crate::progress::EVENT_TEST_LOCK
             .lock()
@@ -340,6 +375,7 @@ mod tests {
         let before = FORMATTED.load(Ordering::Relaxed);
         plan_with(None, "[]");
         pkg_start_with(None, 1, 1, "dev-libs/unformatted-1.0", false);
+        phase_with(None, "dev-libs/unformatted-1.0", "compile");
         task_started_with(None, "dev-libs/unformatted-1.0");
         pkg_done_with(None, "dev-libs/unformatted-1.0", true);
         elog_with(None, "dev-libs/unformatted-1.0", "warn", "unformatted");
