@@ -306,10 +306,10 @@ original's.
 
 | # | Hypothesis | Capture: argv, original rows, port rows | Verdict |
 |---|---|---|---|
-| 1 | Defaults and `auto` | Live tree, read-only, `imlate -m auto app-portage/gentoolkit`; host `ACCEPT_KEYWORDS = amd64 ~amd64`. Original: main `amd64`, target `~amd64`, rows `<none>` (`0 Stable and 0 Keyword(~) candidates for 'gentoo' on 'amd64'`). Port: `-m auto` exits 2, `imlate: invalid MAIN ARCH defined!` | decided difference (defaults are decided; accepting `auto` is Task 3's question). Test `imlate_auto_is_a_decided_difference` |
+| 1 | Defaults and `auto` | Live tree, read-only, `imlate -m auto app-portage/gentoolkit`; host `ACCEPT_KEYWORDS = amd64 ~amd64`. Original: main `amd64`, target `~amd64`, rows `<none>` (`0 Stable and 0 Keyword(~) candidates for 'gentoo' on 'amd64'`). Port: `-m auto` exits 2, `imlate: invalid MAIN ARCH defined!` | defaults are decided as `amd64`/`x86`; the owner's 2026-12-05 answer accepts `auto`, so the refusal is a **bug** to fix. Test `imlate_auto_is_a_decided_difference` pins today's refusal until its slice flips it |
 | 2 | Arch whitelist | `unused_arch`, `-m sparc -t x86`: original `cat-a/~nokw 1`; port `cat-a/~nokw 1`. `main_testing`, `-m ~amd64 -t x86`: original exits 0, rows `<none>`; port exits 2, `imlate: invalid MAIN ARCH defined!` | same for an arch in `arch.list` that no ebuild uses; **bug** for `~MAIN`. Tests `imlate_unused_arch_matches_the_original`, `imlate_main_testing_matches_the_original` (`bug: main-arch-testing`) |
 | 3 | Invalid arch | `bad_arch`, `-m mips -t x86`: original exits 1 with a `ValueError("invalid MAIN ARCH defined!")` traceback and empty stdout; port exits 2 with `imlate: invalid MAIN ARCH defined!` | decided difference (a message instead of a traceback). Test `imlate_bad_arch_is_a_decided_difference` |
-| 4 | Visibility and configuration | `masks`, `-m amd64 -t x86`: original `cat-a/plain 1 2`, `cat-a/user-masked 1 2`; port `cat-a/plain 1 2`. The repository mask hides `repo-masked-2` in both; only the port honours `<root>/etc/portage/package.mask` | decided difference (the port follows the user's mask). Test `imlate_masks_is_a_decided_difference`; `masked_versions_are_left_out_by_the_repository_and_the_user` stays unchanged |
+| 4 | Visibility and configuration | `masks`, `-m amd64 -t x86`: original `cat-a/plain 1 2`, `cat-a/user-masked 1 2`; port `cat-a/plain 1 2`. The repository mask hides `repo-masked-2` in both; only the port honours `<root>/etc/portage/package.mask` | **bug** (owner parity decision of 2026-12-05: the port must ignore the user mask). `imlate_masks_is_a_decided_difference` and the user half of `masked_versions_are_left_out_by_the_repository_and_the_user` pin the old behaviour until the slice flips them |
 | 5 | Repositories | `overlay` (main `gentoo` plus `overlay`), `-m amd64 -t x86`: original rows `<none>`; port `cat-b/over 1` | decided difference (the port reads every configured repository). Test `imlate_overlay_is_a_decided_difference` |
 | 6 | Slot and sub-slot | `slots`: original and port both `cat-a/slotted:1 1 2`. `subslot`, same argv: original `cat-a/sub:1/2 1`, `cat-a/sub:1/3 2`, `cat-a/zero:0/1 1`; port `cat-a/sub:1 2`, `cat-a/zero 1` | same for plain slots; **bug** for sub-slots. Tests `imlate_slots_matches_the_original`, `imlate_subslot_matches_the_original` (`bug: subslot-groups`) |
 | 7 | "Our version" | `slots` and `masks` give the same "our version" under `-m amd64`; `main_testing` shows the original counting the `~amd64` version as ours (hence no row) | same under a plain `-m`; the `~MAIN` part is the arch-whitelist bug above. Test `imlate_slots_matches_the_original` |
@@ -327,3 +327,61 @@ The ignored set is exactly the three `bug` rows: `bug: main-arch-testing`,
 `bug: subslot-groups`, `bug: empty-category`. `cargo test --release -p
 sestante --test imlate` passes with those three ignored; `-- --ignored` makes
 exactly those three fail.
+
+## What matters
+
+Owner answers of 2026-12-05, given after the captures:
+
+1. Fix all three bugs: accept every `portage.archlist` name and its `~` form
+   for `-m` (`-m ~amd64`); group and label by the full `SLOT` including
+   sub-slots (`:1/2`, `:0/1`); validate `-C` against `profiles/categories` so a
+   category with no ebuild is accepted.
+2. Accept `-m/-t auto`, resolving main and target from `ACCEPT_KEYWORDS` like
+   the original. The defaults stay `amd64`/`x86` (the earlier decision).
+3. User-mask parity with the original: the port must ignore
+   `<root>/etc/portage/package.mask`, as gentoolkit's `local_config=False`
+   does. This turns the user-mask test into a bug slice.
+
+### Bugs to fix
+
+- **`-m ~amd64`** (`bug: main-arch-testing`): a maintainer used to the
+  original's archlist (which carries each `~` form) gets `invalid MAIN ARCH
+  defined!`; likely for anyone copying an original invocation; small fix
+  (accept the `~` form, strip it for classification, keep the `~MAIN` "our
+  version" rule).
+- **Sub-slots** (`bug: subslot-groups`): a maintainer asking "what is late on
+  amd64" loses the older sub-slot's candidate and sees `:1` instead of
+  `:1/2`/`:0/1`; likely whenever a package uses sub-slots; medium fix (key and
+  label by the full `SLOT`, and stop treating only the exact `0` as empty).
+- **`-C` with an ebuild-less category** (`bug: empty-category`): a script or
+  maintainer selecting a category listed in `profiles/categories` gets exit 2
+  instead of an empty report; rare (needs a category present in the file with
+  no ebuilds); small fix (validate against the repositories'
+  `profiles/categories`).
+- **User `package.mask`** (owner answer 3): a user who masked a package still
+  gets it in the port's report; common for anyone using `package.mask`;
+  small-to-medium fix, but it touches visibility, so Task 4 must name every
+  `Vis` caller and its tests.
+- **`-m/-t auto`** (owner answer 2): a user passing `auto` gets exit 2; likely
+  for anyone copying the original's default; small-to-medium fix (resolve main
+  and target from the profile and `ACCEPT_KEYWORDS`, defaulting to
+  `amd64`/`x86` when unset).
+
+The three `#[ignore]`d bug tests plus the user-mask test
+(`imlate_masks_is_a_decided_difference`, and the user half of
+`masked_versions_are_left_out_by_the_repository_and_the_user`) are the
+follow-up fix slices; accepting `auto` flips
+`imlate_auto_is_a_decided_difference` in its own slice. Task 4 writes that
+plan.
+
+### Decided differences (not worse off)
+
+- **Invalid arch** (hypothesis 3): the port prints one line and exits 2 where
+  the original raises a `ValueError` traceback and exits 1; a message is
+  kinder, so no user is worse off.
+- **Repositories** (hypothesis 5): the port reads every repository in
+  `repos.conf`, so an overlay package is reported instead of silently missed;
+  more useful, not worse.
+- **Column widths** (hypothesis 9): the port pads the helper line to the
+  headings where the original's columns run together; the header text, the
+  timestamp and the row order agree, so the difference is cosmetic.
