@@ -2901,6 +2901,7 @@ mod tests {
                 .env("ROOT", &sys)
                 .env("DISTDIR", fixtures.join("distfiles"))
                 .env("PORTAGE_TMPDIR", tmp.join("pt"))
+                .env("PORTUALE_DETERMINISTIC", "1")
                 .env_remove("PORTUALE_VDB_BACKEND")
                 .env_remove("PORTUALE_VDB_PATH")
                 .output()
