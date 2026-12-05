@@ -25,6 +25,7 @@ mod emerge_build;
 mod emerge_getbinpkg;
 mod env_update;
 mod error;
+mod events;
 mod fetch;
 mod future_options;
 mod global_updates;

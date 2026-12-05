@@ -1484,6 +1484,7 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
     // The per-package `Emerging binary (N of M) cpv::repo` line: the `>>> Merging
     // binary package ...` line's shape.
     let color = crate::emerge_build::progress_color();
+    crate::events::pkg_start(progress.cur, progress.max, &format!("{cp}-{version}"), true);
     display.status(&crate::emerge_build::emerging_line(
         entry, &version, progress, root, &color,
     ));

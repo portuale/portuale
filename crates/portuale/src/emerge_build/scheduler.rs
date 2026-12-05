@@ -65,6 +65,12 @@ pub(crate) fn build_one_source_entry(args: BuildOneSourceEntryArgs<'_>) -> Resul
     let path = ebuild_path(&candidate, &entry.category, &entry.package, &version);
     // The build half prints the per-package line when the build starts.
     let color = progress_color();
+    crate::events::pkg_start(
+        progress.cur,
+        progress.max,
+        &format!("{cp}-{version}"),
+        false,
+    );
     display.status(&emerging_line(entry, &version, progress, root, &color));
     let entry_tmpdir = entry_portage_tmpdir(options, entry, &version, portage_tmpdir)?;
     let portage_tmpdir = entry_tmpdir.as_path();
@@ -628,7 +634,7 @@ fn land_built_entry(args: LandBuiltEntryArgs<'_>) -> Option<(String, bool)> {
         // The build slot is already free, so only the `failed` event
         // fires here.
         display.job_failed();
-        observe_task_done(&entries[idx]);
+        observe_task_done(&entries[idx], false, true);
     }
     err.map(|e| {
         let postinst = is_postinst_failure(&e);
@@ -714,7 +720,7 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
                 crate::mtimedb::remove_merged_entry(root, &cpv);
             }
             display.merge_finished();
-            observe_task_done(&entries[idx]);
+            observe_task_done(&entries[idx], true, true);
         }
         Some((e, postinst)) => {
             if postinst {
@@ -1179,7 +1185,7 @@ pub(crate) fn run_build_scheduler(
                     let registry = registry.clone();
                     // An `IDEPEND` dep builds and merges in the running root.
                     let entry_root = entry_merge_root(entry, root);
-                    observe_task_started(entry, &entry_root, false);
+                    observe_task_started(entry, &entry_root, false, true);
                     scope.spawn(move || {
                         let root = entry_root.as_path();
                         // Registers every subprocess this worker spawns into
@@ -1253,7 +1259,7 @@ pub(crate) fn run_build_scheduler(
                     Err(e) => {
                         display.job_failed();
                         display.build_finished();
-                        observe_task_done(&entries[idx]);
+                        observe_task_done(&entries[idx], false, true);
                         (Some((e, false)), false)
                     }
                 };

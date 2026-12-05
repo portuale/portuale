@@ -159,7 +159,7 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
             // these are the serial-background `>>> Jobs:` events around
             // the same halves the `-jN` scheduler runs.
             display.job_started();
-            observe_task_started(entry, root, false);
+            observe_task_started(entry, root, false, true);
             let path = match build_one_source_entry(BuildOneSourceEntryArgs {
                 entry,
                 repos,
@@ -182,7 +182,7 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
                 Err(e) => {
                     display.job_failed();
                     display.build_finished();
-                    observe_task_done(entry);
+                    observe_task_done(entry, false, true);
                     return Err(e);
                 }
             };
@@ -197,16 +197,39 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
                 display: &display,
             }) {
                 display.job_failed();
-                observe_task_done(entry);
+                observe_task_done(entry, false, true);
                 return Err(e);
             }
             display.merge_finished();
-            observe_task_done(entry);
+            observe_task_done(entry, true, true);
             Ok(())
         } else {
-            engine.merge_entry(entry, entry_progress)
+            merge_serial_entry(&engine, entry, entry_progress)
         }
     })
+}
+
+/// One entry through the director's source engine, with the `pkg_start` /
+/// `pkg_done` pair around it.
+///
+/// The fused serial loop has no `ObservedRun`; the getbinpkg loop that calls
+/// the same engine supplies the pair through its own `ObservedRun`, so the
+/// pair cannot live inside the engine.
+fn merge_serial_entry(
+    engine: &crate::merge_engines::SourceEngine<'_>,
+    entry: &GraphEntry,
+    progress: mrg_director::MergeProgress,
+) -> Result<(), String> {
+    if !scheduler_needs_build(entry) {
+        return engine.merge_entry(entry, progress);
+    }
+    let Some(cpv) = event_cpv(entry) else {
+        return engine.merge_entry(entry, progress);
+    };
+    crate::events::task_started(&cpv);
+    let result = engine.merge_entry(entry, progress);
+    crate::events::pkg_done(&cpv, result.is_ok());
+    result
 }
 
 /// The shared per-entry loop for `run_source_merge` /
@@ -431,6 +454,12 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
 
     // The per-package line.
     let color = progress_color();
+    crate::events::pkg_start(
+        progress.cur,
+        progress.max,
+        &format!("{cp}-{version}"),
+        false,
+    );
     display.status(&emerging_line(entry, &version, progress, root, &color));
     if buildpkg.is_some() {
         println!(">>> Building package for {cp}-{version}...");

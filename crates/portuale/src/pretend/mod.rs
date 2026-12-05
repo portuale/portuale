@@ -801,6 +801,16 @@ pub(crate) fn show_resolution_report(args: ShowResolutionReportArgs<'_>) {
         config_root,
         categories,
     } = args;
+    // The final merge list, once per run and before any of it is displayed.
+    // A `--fetchonly` list is not a plan to merge, so that run emits none.
+    if !opts.fetchonly && crate::progress::has_sink() {
+        crate::events::plan(&entries_json(
+            display_entries,
+            top_level_pkgs,
+            opts.verbose,
+            plan.root_deps_running_root.as_deref(),
+        ));
+    }
     // Blocker lines collect while walking and print as one group afterwards.
     let mut blocker_lines: Vec<String> = Vec::new();
     // Abort-path unsatisfied lines held back until after the slot-conflict block.

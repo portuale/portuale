@@ -31,6 +31,12 @@ static SINK: OnceLock<Option<EventSink>> = OnceLock::new();
 #[cfg(test)]
 static TIMER_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Serialises the tests that touch process-wide event state: the variable
+/// `EventSink::from_env` consumes, and the formatting count the events tests
+/// read.
+#[cfg(test)]
+pub(crate) static EVENT_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 /// Installs the run's event sink; called first thing in `run()`.
 pub(crate) fn install(sink: Option<EventSink>) {
     let _ = SINK.set(sink);
@@ -43,17 +49,11 @@ fn sink() -> Option<&'static EventSink> {
 
 /// Whether this run has an event sink: the gate every event site checks
 /// before it formats a line.
-///
-/// Unwired until the first event site lands; the `allow` goes away with it.
-#[allow(dead_code)]
 pub(crate) fn has_sink() -> bool {
     sink().is_some()
 }
 
 /// Writes one already-formatted event line, or nothing without a sink.
-///
-/// Unwired until the first event site lands; the `allow` goes away with it.
-#[allow(dead_code)]
 pub(crate) fn emit(line: &str) {
     if let Some(sink) = sink() {
         sink.write_line(line);
@@ -308,6 +308,9 @@ mod tests {
     /// One test, so the thread counter has a single observer.
     #[test]
     fn only_a_sink_starts_one_thread_and_finish_writes_the_final_line() {
+        let _guard = EVENT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         // No sink: no thread, and nothing to finish.
         let before = timer_threads();
         let counters = Arc::new(ProgressCounters::new(20));
