@@ -89,6 +89,18 @@ fn pkg_done_fields(cpv: &str, ok: bool, duration_ms: u64) -> [(&'static str, Eve
     ]
 }
 
+fn elog_fields<'a>(
+    cpv: &'a str,
+    level: &'a str,
+    msg: &'a str,
+) -> [(&'static str, EventValue<'a>); 3] {
+    [
+        ("cpv", EventValue::Str(cpv)),
+        ("level", EventValue::Str(level)),
+        ("msg", EventValue::Str(msg)),
+    ]
+}
+
 /// The final merge list once per run, before it is displayed.
 ///
 /// `entries_json` is the same array `--json` prints, so the two cannot drift.
@@ -119,6 +131,14 @@ pub(crate) fn pkg_done(cpv: &str, ok: bool) {
         return;
     }
     emit("pkg_done", &pkg_done_fields(cpv, ok, take_duration(cpv)));
+}
+
+/// One elog message beside the `Messages for package` block.
+///
+/// `level` is the message class lower-cased. `msg` is the whole text: the
+/// formatter escapes its newlines, so a multi-line message stays one event.
+pub(crate) fn elog(cpv: &str, level: &str, msg: &str) {
+    emit("elog", &elog_fields(cpv, level, msg));
 }
 
 /// Writes one event line to an explicit sink: the unit tests' path, so the
@@ -162,6 +182,11 @@ fn pkg_done_with(sink: Option<&EventSink>, cpv: &str, ok: bool) {
 }
 
 #[cfg(test)]
+fn elog_with(sink: Option<&EventSink>, cpv: &str, level: &str, msg: &str) {
+    write_with(sink, "elog", &elog_fields(cpv, level, msg));
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::fd::RawFd;
@@ -202,6 +227,26 @@ mod tests {
             .expect("event lines are UTF-8")
             .trim_end_matches('\n')
             .to_string()
+    }
+
+    /// At least `expected` newline-terminated lines already written to the
+    /// pipe, newlines kept; polls until they arrive.
+    fn read_lines(read_fd: RawFd, expected: usize) -> String {
+        let mut out = String::new();
+        while out.matches('\n').count() < expected {
+            let mut buf = vec![0u8; 4096];
+            let mut polled = libc::pollfd {
+                fd: read_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let ready = unsafe { libc::poll(&mut polled, 1, 2_000) };
+            assert!(ready > 0, "expected {expected} line(s), got {out:?}");
+            let n = unsafe { libc::read(read_fd, buf.as_mut_ptr().cast(), buf.len()) };
+            assert!(n > 0, "expected {expected} line(s), got {out:?}");
+            out.push_str(std::str::from_utf8(&buf[..n as usize]).expect("event lines are UTF-8"));
+        }
+        out
     }
 
     /// The decimal value of `"name":<number>` in one line.
@@ -262,6 +307,32 @@ mod tests {
     }
 
     #[test]
+    fn elog_one_line_per_message() {
+        let _guard = crate::progress::EVENT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (read_fd, write_fd) = pipe();
+        let sink = sink_on(write_fd);
+        let cpv = "dev-libs/flagged-1.0";
+        elog_with(Some(sink), cpv, "info", "an informational line");
+        elog_with(Some(sink), cpv, "warn", "first line\nsecond line");
+        let written = read_lines(read_fd, 2);
+        close(read_fd);
+        close(write_fd);
+        assert!(written.ends_with('\n'), "each line ends: {written:?}");
+        let lines: Vec<&str> = written.strip_suffix('\n').unwrap().split('\n').collect();
+        assert_eq!(lines.len(), 2, "one line per message: {written:?}");
+        assert_eq!(
+            lines[0],
+            r#"{"ev":"elog","cpv":"dev-libs/flagged-1.0","level":"info","msg":"an informational line"}"#
+        );
+        assert_eq!(
+            lines[1],
+            r#"{"ev":"elog","cpv":"dev-libs/flagged-1.0","level":"warn","msg":"first line\nsecond line"}"#
+        );
+    }
+
+    #[test]
     fn no_sink_formats_nothing() {
         let _guard = crate::progress::EVENT_TEST_LOCK
             .lock()
@@ -271,6 +342,7 @@ mod tests {
         pkg_start_with(None, 1, 1, "dev-libs/unformatted-1.0", false);
         task_started_with(None, "dev-libs/unformatted-1.0");
         pkg_done_with(None, "dev-libs/unformatted-1.0", true);
+        elog_with(None, "dev-libs/unformatted-1.0", "warn", "unformatted");
         assert_eq!(
             FORMATTED.load(Ordering::Relaxed),
             before,

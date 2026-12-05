@@ -87,8 +87,8 @@ pub(crate) fn feature_enabled(options: &MergeOptions, token: &str) -> bool {
 }
 
 /// Hand this package's `${T}/logging/<phase>` files to every configured
-/// elog module. Runs per-package, before the post-merge clean removes
-/// `${T}`.
+/// elog module, and emit one `elog` event per message the echo block shows.
+/// Runs per-package, before the post-merge clean removes `${T}`.
 ///
 /// `run_merge`/`run_qmerge` (through `merge_after_install`) and
 /// `merge_binpkg` each call it once on their success path.
@@ -98,6 +98,11 @@ pub(crate) fn process_merge_elog(
     options: &MergeOptions,
 ) {
     let cpv = format!("{}/{}", env.category, env.split.pf);
+    if crate::progress::has_sink() {
+        for message in crate::elog::collect(&env.t(), None) {
+            crate::events::elog(&cpv, &message.level.to_ascii_lowercase(), &message.text);
+        }
+    }
     crate::elog::process_batch(
         crate::elog::ProcessBatchArgs { logdir: &crate::elog::logdir(root), root_display: &root.display().to_string(), items: &[(cpv, env.t())], phases: None, color: &crate::color::Colorizer::new(crate::color::resolve_havecolor(None)), split_elog: // The merge's resolved list when set; else the raw env.
         feature_enabled(options, "split-elog") },
