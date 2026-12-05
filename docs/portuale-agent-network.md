@@ -67,6 +67,35 @@ Two honest limits of the table:
   job, not only the jobs it submitted. The agent has no per-client job
   ownership or isolation.
 
+## What the agent admits
+
+The per-class lists are closed, and widening one is a deliberate edit that
+breaks a test. Four points are worth stating plainly.
+
+`--select` and `--deselect` jobs are admitted, although portuale itself reports
+`--select` as a Portage option it does not implement
+([`../crates/portage-emerge-args/src/table.rs`](../crates/portage-emerge-args/src/table.rs),
+`implemented: false`). The agent runs whatever `<EPREFIX>/usr/bin/emerge` is
+installed: with Portage the job writes only the `world` file and works, while
+portuale stops it with `option "--select" is a Portage emerge option, but is
+not yet implemented in portuale`. Neither class admits more than `--pretend`,
+`--verbose` and `--quiet`.
+
+`qcheck` already admits `-s REGEX`/`--skip REGEX` and
+`-F FORMAT`/`--format FORMAT`, together with
+`-A -B -H -T -P -p -v -q -C -h -V`: 13 options, each with a short and a long
+spelling (26 spellings). Bundles such as `-qv` are refused.
+
+`revdep-rebuild` accepts only `-p` in sestante, so the agent admits
+`-p`/`--pretend` and `-h`/`--help`, needs one of them, and refuses every other
+word. A non-pretend `revdep-rebuild` would mean admitting gentoolkit's program,
+which runs `emerge` as root with its own options; it is not admitted.
+
+The sestante applets still ignore `user_extra`; that residue is #1000, plan
+`02.997` Task 2, and is safe while every sestante word that starts with `-` is
+refused. The three pins are in
+[`../crates/portuale-agent-proto/src/tests/allowlist_pins.rs`](../crates/portuale-agent-proto/src/tests/allowlist_pins.rs).
+
 ## Administrator requirements
 
 ### A dedicated client CA

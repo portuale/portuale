@@ -460,14 +460,14 @@ fn is_repository_name(text: &str) -> bool {
 }
 
 /// One exact option of a sestante applet's table.
-struct SestanteOption {
-    short: &'static str,
-    long: &'static str,
-    value: bool,
+pub(crate) struct SestanteOption {
+    pub(crate) short: &'static str,
+    pub(crate) long: &'static str,
+    pub(crate) value: bool,
 }
 
 /// The options `qcheck` may run with; `--root`, `--color` and `-u` are absent.
-static QCHECK_OPTIONS: &[SestanteOption] = &[
+pub(crate) static QCHECK_OPTIONS: &[SestanteOption] = &[
     SestanteOption {
         short: "-A",
         long: "--noafk",
