@@ -834,43 +834,108 @@ fn config_root_and_repositories_configuration() {
     assert_eq!(rc2, 0, "{out2}{err2}");
 }
 
-/// `--strict-manifests y` refuses a Manifest line this port cannot read.
+/// Runs the dry-run mirror with `--strict-manifests <flag>`, or without the
+/// option for `None`.
+fn run_strict(root: &Path, dist: &Path, flag: Option<&str>) -> (u8, String, String) {
+    let dir = d(dist);
+    let mut args = vec!["emirrordist", "--mirror", "--dry-run"];
+    if let Some(f) = flag {
+        args.extend(["--strict-manifests", f]);
+    }
+    args.extend(["--distfiles", dir.as_str()]);
+    support::on(root, &args)
+}
+
+/// `--strict-manifests y` refuses a DIST line with an unknown digest name;
+/// `n` (and the default) keeps the line and the absent file is reported
+/// missing.
 ///
 /// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:75-80,437-441`
-/// (the `strict` feature).
+/// (the `strict` feature). The original never consults it while mirroring: it
+/// keeps `NOSUCHHASH` and writes `app-misc/pkg-1.0<TAB>broken.tar<TAB>incomplete
+/// digests: NOSUCHHASH size` to the failure log, rc 0, under both `y` and `n`
+/// (`LLM/evidence/09.968/t3-strict.txt`). Refusing the line is a decided
+/// difference: the digest cannot be checked, so the port will not mirror it.
 #[test]
-fn strict_manifests_fails_on_a_bad_manifest() {
-    let (root, dist) = setup("emd-strict");
+fn strict_manifests_unknown_digest() {
+    let (root, dist) = setup("emd-strict-unknown");
     let manifest = root.join("var/db/repos/gentoo/app-misc/pkg/Manifest");
     let mut text = fs::read_to_string(&manifest).unwrap();
-    text.push_str("DIST broken.tar 2 NOSUCHHASH deadbeef\n");
+    text.push_str("DIST broken.tar 1 NOSUCHHASH deadbeef\n");
     fs::write(&manifest, text).unwrap();
-    let (rc, out, err) = support::on(
-        &root,
-        &[
-            "emirrordist",
-            "--mirror",
-            "--dry-run",
-            "--distfiles",
-            &d(&dist),
-        ],
-    );
-    assert_eq!(rc, 0, "non-strict must keep reading: {out}{err}");
-    let (rc, _, err) = support::on(
-        &root,
-        &[
-            "emirrordist",
-            "--mirror",
-            "--dry-run",
-            "--strict-manifests",
-            "y",
-            "--distfiles",
-            &d(&dist),
-        ],
-    );
+    for flag in [None, Some("n")] {
+        let (rc, out, err) = run_strict(&root, &dist, flag);
+        assert_eq!(rc, 0, "{flag:?}: {out}{err}");
+        assert!(out.contains("missing broken.tar"), "{flag:?}: {out}");
+        assert!(out.contains("1 ok, 2 missing, 1 bad, 1 unused"), "{out}");
+    }
+    let (rc, _, err) = run_strict(&root, &dist, Some("y"));
     assert_eq!(rc, 2, "{err}");
-    assert!(err.contains("Manifest"), "{err}");
-    assert!(err.contains("NOSUCHHASH"), "{err}");
+    assert!(err.contains("unknown digest NOSUCHHASH"), "{err}");
+    assert!(err.contains("(strict manifests)"), "{err}");
+}
+
+/// `--strict-manifests y` refuses a DIST line whose size is not a number;
+/// `n` (and the default) drops the line and the file is reported missing.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:75-80,437-441`
+/// (the `strict` feature). The original's Manifest parser's regex does not
+/// match the line at all, so the run reports `digest entry missing` in the
+/// failure log, rc 0, under both `y` and `n`
+/// (`LLM/evidence/09.968/t3-strict.txt`). Refusing the line is a decided
+/// difference: the port cannot tell which file the line meant. Without the
+/// option the port drops the line and never learns the name (it reads names
+/// from the Manifest, not `SRC_URI`), so nothing is reported for `broken.tar`.
+#[test]
+fn strict_manifests_malformed_line() {
+    let (root, dist) = setup("emd-strict-malformed");
+    let manifest = root.join("var/db/repos/gentoo/app-misc/pkg/Manifest");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str("DIST broken.tar SHA256 deadbeef\n");
+    fs::write(&manifest, text).unwrap();
+    for flag in [None, Some("n")] {
+        let (rc, out, err) = run_strict(&root, &dist, flag);
+        assert_eq!(rc, 0, "{flag:?}: {out}{err}");
+        assert!(!out.contains("broken.tar"), "{flag:?}: {out}");
+        assert!(out.contains("1 ok, 1 missing, 1 bad, 1 unused"), "{out}");
+    }
+    let (rc, _, err) = run_strict(&root, &dist, Some("y"));
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("unreadable DIST line"), "{err}");
+    assert!(err.contains("(strict manifests)"), "{err}");
+}
+
+/// A name listed twice with different sizes uses the first line here.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:75-80,437-441`
+/// (the `strict` feature). The original's parser merges the two lines, the
+/// last size and digest winning, so it accepts `dup.tar`; `y` and `n` behave
+/// identically (`LLM/evidence/09.968/t3-strict.txt`). The port keeps the first
+/// line and reports the size mismatch: a Manifest that contradicts itself is
+/// invalid, and reporting it is safer than silently choosing either line
+/// (decided difference, `emirrordist.md`).
+#[test]
+fn strict_manifests_duplicate_name() {
+    let (root, dist) = setup("emd-strict-duplicate");
+    let manifest = root.join("var/db/repos/gentoo/app-misc/pkg/Manifest");
+    let sum = |b: &[u8]| bytes_hex_digest(b, "SHA256").unwrap();
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str(&format!(
+        "DIST dup.tar 2 SHA256 {}\nDIST dup.tar 3 SHA256 {}\n",
+        sum(b"aa"),
+        sum(b"bbb")
+    ));
+    fs::write(&manifest, text).unwrap();
+    fs::write(dist.join("dup.tar"), "bbb").unwrap();
+    for flag in [None, Some("n"), Some("y")] {
+        let (rc, out, err) = run_strict(&root, &dist, flag);
+        assert_eq!(rc, 0, "{flag:?}: {out}{err}");
+        assert!(
+            out.contains("bad dup.tar: size 3 but the Manifest says 2"),
+            "{flag:?}: {out}"
+        );
+        assert!(out.contains("1 ok, 1 missing, 2 bad, 1 unused"), "{out}");
+    }
 }
 
 /// `--whitelist-from` takes a directory and reads every file below it.

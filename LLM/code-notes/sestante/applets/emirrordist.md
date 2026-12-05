@@ -157,8 +157,13 @@ edit (`mod emirrordist;` resolves both shapes).
 - `--strict-manifests y|n` (`main.py:75-80,437-441`) is applied while the
   Manifest is read: under `y`, a malformed DIST line, an odd digest list or an
   unknown digest name is an error naming the Manifest; otherwise the line is
-  skipped (a decided difference: Portage hands such input to its own Manifest
-  reader, which may be stricter).
+  skipped. The original only puts `strict` into `settings.features`; the mirror
+  path never reads it, so `y` and `n` behave identically there
+  (`LLM/evidence/09.968/t3-strict.txt`): a malformed line is silently dropped
+  and the `SRC_URI` name reports `digest entry missing`, an unknown digest is
+  kept and the file reports `incomplete digests`, and a name listed twice is
+  merged with the last line winning. The port's refusals are decided
+  differences, kept so a line it cannot read or verify is never used.
 - `--whitelist-from` takes a file or a directory; the directory is walked
   depth-first with one ascending sort per directory, skipping dot files, `~`
   backups and VCS directories (`_recursive_file_list`, `main.py:415-435`).
@@ -313,8 +318,16 @@ Network:
 - A stray positional word (and an unknown option) is refused; the original's
   `parse_known_args` ignores both, pinned by `stray_positional_is_refused`.
 - Success/deletion logs without `--distfiles-db` stay bare names.
-- `--strict-manifests` interpretation is ours (a malformed/unknown-digest DIST
-  line is the error); Portage defers to its Manifest reader.
+- `--strict-manifests`: under `y` the port refuses a malformed DIST line or an
+  unknown digest name (rc 2, naming the Manifest); the original applies no such
+  check while mirroring and reports the file as a failed fetch instead
+  (`incomplete digests`, `digest entry missing`; `LLM/evidence/09.968/t3-strict.txt`).
+  Pinned by `strict_manifests_unknown_digest` and `strict_manifests_malformed_line`.
+- A name listed twice in one Manifest with different sizes uses the **first**
+  line; the original merges the lines and lets the last size and digest win.
+  Such a Manifest contradicts itself, so reporting the mismatch (rather than
+  silently picking either line) is the decided difference, pinned by
+  `strict_manifests_duplicate_name`.
 - `--tries` is a prefix of the candidate list (see above).
 - The repository default rule no longer prefers `[DEFAULT] main-repo`; it is the
   original's one-repository rule.
