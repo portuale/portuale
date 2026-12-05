@@ -1522,9 +1522,10 @@ fn root_shell_start_is_logged_with_the_peer() {
     // SAFETY: `geteuid` takes no arguments and always succeeds.
     let uid = unsafe { libc::geteuid() };
     let line = format!("portuale-agent: root shell started by {uid}");
-    assert!(
-        text.lines().any(|written| written == line),
-        "no audit line {line:?} on stderr: {text:?}"
+    assert_eq!(
+        text.lines().filter(|written| *written == line).count(),
+        1,
+        "exactly one audit line {line:?} on stderr: {text:?}"
     );
 }
 

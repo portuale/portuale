@@ -264,6 +264,7 @@ pub async fn serve_tls<V: Validator + ?Sized>(
                         .peer_certificates()
                         .and_then(|chain| chain.first())
                     else {
+                        eprintln!("portuale-agent: refused a peer: no client certificate");
                         return;
                     };
                     let peer = ConnectionPeer::Tls {

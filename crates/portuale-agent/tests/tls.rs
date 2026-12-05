@@ -502,9 +502,10 @@ fn root_shell_over_tcp_is_allowed() {
             panic!("the probe printed no fingerprint; stdout={stdout} stderr={stderr}")
         });
     let line = format!("portuale-agent: root shell started by {fingerprint}");
-    assert!(
-        stderr.lines().any(|written| written == line),
-        "no audit line {line:?} on stderr: {stderr:?}"
+    assert_eq!(
+        stderr.lines().filter(|written| *written == line).count(),
+        1,
+        "exactly one audit line {line:?} on stderr: {stderr:?}"
     );
 }
 

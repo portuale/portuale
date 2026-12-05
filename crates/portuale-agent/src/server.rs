@@ -769,18 +769,20 @@ where
             // The audit line is written only after the validator and the
             // runner both accepted the job, so a refused request leaves no
             // trace that it tried to start a shell.
-            let root_shell = validator.is_root_shell(&request);
             match validator.validate(&request) {
                 Err(argument) => vec![Response::Error(ProtocolError::InvalidArg(argument))],
-                Ok(()) => match runner.submit(request) {
-                    Ok(info) => {
-                        if root_shell {
-                            eprintln!("portuale-agent: root shell started by {peer}");
+                Ok(()) => {
+                    let root_shell = validator.is_root_shell(&request);
+                    match runner.submit(request) {
+                        Ok(info) => {
+                            if root_shell {
+                                eprintln!("portuale-agent: root shell started by {peer}");
+                            }
+                            vec![Response::Run { job: info.job }]
                         }
-                        vec![Response::Run { job: info.job }]
+                        Err(_error) => vec![invalid()],
                     }
-                    Err(_error) => vec![invalid()],
-                },
+                }
             }
         }
         Request::List => match runner.list() {
