@@ -353,6 +353,14 @@ actual=$("${ENGINE}" run --rm --entrypoint /bin/required-use-harness "${IMAGE}" 
 check "required-use-harness check via explicit entrypoint" \
     test "${actual}" = "false"
 
+# portuale-agent: runs in scratch (static) and refuses without a socket.
+capture "${ENGINE}" run --rm --entrypoint /bin/portuale-agent "${IMAGE}" --help
+assert_rc "portuale-agent runs in the scratch image and prints its usage" 0 \
+    'usage:' 'portuale-agent job-exec <job-dir>'
+capture "${ENGINE}" run --rm --entrypoint /bin/portuale-agent "${IMAGE}"
+assert_rc "portuale-agent without socket activation refuses cleanly" 2 \
+    'no listening socket'
+
 echo
 if [ "${fail}" -eq 0 ]; then
     echo "musl smoke test: PASS (image ${IMAGE})"
