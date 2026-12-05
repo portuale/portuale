@@ -1,0 +1,15 @@
+$ ROOT=/var/tmp/opencode/880-s0/fakeroot PORTAGE_TMPDIR=... portuale ebuild --shell brush /var/tmp/opencode/880-s0/probe/repo/cross-riscv64-unknown-linux-gnu/gcc/gcc-1.ebuild clean compile
+>>> Configuring source in /var/tmp/opencode/880-s0/tmp/portage/cross-riscv64-unknown-linux-gnu/gcc-1/work ...
+>>> Source configured.
+chgrp: changing group of '/var/tmp/opencode/880-s0/tmp/portage/cross-riscv64-unknown-linux-gnu/gcc-1/temp/environment': Invalid argument
+>>> Compiling source in /var/tmp/opencode/880-s0/tmp/portage/cross-riscv64-unknown-linux-gnu/gcc-1/work ...
+>>> Source compiled.
+chgrp: changing group of '/var/tmp/opencode/880-s0/tmp/portage/cross-riscv64-unknown-linux-gnu/gcc-1/temp/environment': Invalid argument
+--- probe output
+X=[-O3 -pipe -Wno-foo]
+SYSROOT=[]
+ESYSROOT=[]
+CATEGORY=[cross-riscv64-unknown-linux-gnu]
+CHOST=[x86_64-pc-linux-gnu]
+ROOT=[/var/tmp/opencode/880-s0/fakeroot]
+EROOT=[/var/tmp/opencode/880-s0/fakeroot]

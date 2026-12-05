@@ -1,0 +1,18 @@
+$ PORTAGE_TMPDIR=/var/tmp/opencode/880-s0/tmp /home/vivo/repo/PORTUALE/portuale-880/target/release/portuale ebuild --shell brush /var/tmp/opencode/880-s0/probe/repo/dev-libs/probe/probe-1.ebuild clean compile
+>>> Unpacking source...
+>>> Source unpacked in /var/tmp/opencode/880-s0/tmp/portage/dev-libs/probe-1/work
+>>> Preparing source in /var/tmp/opencode/880-s0/tmp/portage/dev-libs/probe-1/work ...
+>>> Source prepared.
+>>> Configuring source in /var/tmp/opencode/880-s0/tmp/portage/dev-libs/probe-1/work ...
+>>> Source configured.
+>>> Compiling source in /var/tmp/opencode/880-s0/tmp/portage/dev-libs/probe-1/work ...
+>>> Source compiled.
+exit=0
+--- probe output (/var/tmp/opencode/880-s0/probe/repo/dev-libs/probe/probe-1.ebuild)
+X=[-O3 -pipe -Wno-foo]
+SYSROOT=[]
+ESYSROOT=[]
+CATEGORY=[dev-libs]
+CHOST=[]
+ROOT=[]
+EROOT=[]
