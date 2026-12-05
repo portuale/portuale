@@ -50,7 +50,8 @@ pub(super) fn run_steps(
             "the plan names no target tuple".to_string(),
         ));
     };
-    write_config(&env.root, steps).map_err(|e| failure("config", e))?;
+    write_config(&env.root, &env.overlay, steps).map_err(|e| failure("config", e))?;
+    let live = super::is_live_root(&env.root);
     let cat = target.category();
     let done = read_marker(&env.root, &target.tuple).map_err(|e| failure("progress marker", e))?;
     for step in steps
@@ -68,7 +69,13 @@ pub(super) fn run_steps(
         )
         .map_err(|e| failure(step.name, e))?;
         let mut cmd = Command::new(&env.portuale);
-        cmd.arg("emerge").arg("--oneshot").args(&step.eopts);
+        cmd.arg("emerge").arg("--oneshot");
+        // A disposable root's VDB is empty, so without `--nodeps` the child
+        // resolves and merges the host's build-dependency tree there.
+        if !live && !step.eopts.iter().any(|o| o == "--nodeps") {
+            cmd.arg("--nodeps");
+        }
+        cmd.args(&step.eopts);
         cmd.arg(&step.path);
         cmd.env("ROOT", &env.root)
             .env("PORTAGE_CONFIGROOT", &env.root)
@@ -103,7 +110,7 @@ fn failure(step: &str, detail: String) -> StepFailure {
 
 /// Writes the `config` steps and the overlay's `profiles/categories` under
 /// `root`, refusing any path that resolves outside it.
-fn write_config(root: &Path, steps: &[Step]) -> Result<(), String> {
+fn write_config(root: &Path, overlay: &str, steps: &[Step]) -> Result<(), String> {
     let mut files: Vec<(PathBuf, String)> = Vec::new();
     if let Some(cat) = plan_category(steps) {
         let mut path = None;
@@ -133,7 +140,18 @@ fn write_config(root: &Path, steps: &[Step]) -> Result<(), String> {
     }
     for step in steps.iter().filter(|s| s.kind == "config") {
         let path = root.join(step.path.trim_start_matches('/'));
-        let line = step.text.trim_end();
+        let mut line = step.text.trim_end().to_string();
+        // A repo `location` is a host-absolute path, not config-root relative
+        // (`config_root.join` of an absolute path keeps it), and the overlay
+        // lives under the root here.
+        if step.path.ends_with("/repos.conf/crossdev.conf") {
+            let host = root.join(overlay.trim_start_matches('/'));
+            line = line.replace(
+                &format!("location = {overlay}"),
+                &format!("location = {}", host.display()),
+            );
+        }
+        let line = line.as_str();
         match files.iter_mut().find(|(p, _)| *p == path) {
             Some((_, text)) => {
                 if !text.ends_with('\n') {

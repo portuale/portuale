@@ -199,6 +199,14 @@ fn execute_writes_the_config_before_the_first_merge() {
     }
     let categories = f.root.join("var/db/repos/crossdev/profiles/categories");
     assert_eq!(fs::read_to_string(categories).unwrap(), format!("{cat}\n"));
+    // The child reads this file on the host, and a repo `location` is
+    // host-absolute, so it must name the overlay under the root.
+    let repos = fs::read_to_string(f.root.join("etc/portage/repos.conf/crossdev.conf")).unwrap();
+    let overlay = f.root.join("var/db/repos/crossdev");
+    assert!(
+        repos.contains(&format!("location = {}", overlay.display())),
+        "the repos.conf location does not name the root's overlay: {repos}"
+    );
 }
 
 /// A run whose configuration path leaves the root fails before any fake call
@@ -294,31 +302,39 @@ fn execute_accepts_a_pinned_binutils() {
 }
 
 #[test]
-fn execute_nodeps_only_on_the_libc_headers_call() {
+fn execute_uses_nodeps_in_a_disposable_root() {
     let f = fixture("crossdev-exec-nodeps");
     let (rc, out, err) = f.run(&["-t", TUPLE, "--execute", "-s1", "--with-headers"], true);
     assert_eq!(rc, 0, "{out}{err}");
     let calls = f.calls();
-    let atoms: Vec<String> = calls.iter().map(|c| f.atom(c).to_string()).collect();
-    assert_eq!(
-        atoms,
-        [
-            "cross-riscv64-unknown-linux-gnu/binutils",
-            "cross-riscv64-unknown-linux-gnu/linux-headers",
-            "cross-riscv64-unknown-linux-gnu/glibc",
-            "cross-riscv64-unknown-linux-gnu/gcc",
-        ]
-    );
-    let nodeps: Vec<&Vec<String>> = calls
+    let log = fs::read_to_string(&f.log).unwrap();
+    // The original runs on `/`, where the build dependencies are already
+    // installed; a disposable root's VDB is empty, so every child needs
+    // `--nodeps` or it would merge the host's dependency tree there.
+    for call in &calls {
+        assert_eq!(
+            call.get(1).map(String::as_str),
+            Some("--oneshot"),
+            "{call:?}"
+        );
+        assert_eq!(
+            call.iter().filter(|a| *a == "--nodeps").count(),
+            1,
+            "not exactly one --nodeps before the step's own options: {call:?}"
+        );
+        assert_eq!(
+            call.get(2).map(String::as_str),
+            Some("--nodeps"),
+            "{call:?}"
+        );
+    }
+    let binutils = calls
         .iter()
-        .filter(|c| c.iter().any(|a| a == "--nodeps"))
-        .collect();
-    assert_eq!(nodeps.len(), 1, "{calls:?}");
-    assert_eq!(
-        f.atom(nodeps[0]),
-        "cross-riscv64-unknown-linux-gnu/glibc",
-        "{:?}",
-        nodeps[0]
+        .find(|c| f.atom(c) == "cross-riscv64-unknown-linux-gnu/binutils")
+        .unwrap_or_else(|| panic!("the binutils call is missing: {log}"));
+    assert!(
+        binutils.iter().any(|a| a == "--nodeps"),
+        "the binutils call has no --nodeps: {binutils:?}"
     );
 }
 
