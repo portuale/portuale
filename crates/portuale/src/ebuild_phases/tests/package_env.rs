@@ -1,5 +1,60 @@
 use super::*;
 
+/// The overlay repo of a scratch `main`/`overlay` pair whose
+/// `overlay/cat-a/pkg` is a symlink to `main/cat-b/pkg`, with one real
+/// md5-cache entry per repo so both the repository and the category are
+/// observable from the lookup result.
+fn symlinked_package_overlay(tmp: &Path) -> PathBuf {
+    use md5::Digest as _;
+    let main = tmp.join("main");
+    let target = main.join("cat-b/pkg");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::create_dir_all(main.join("profiles")).unwrap();
+    std::fs::write(main.join("profiles/repo_name"), "main\n").unwrap();
+    let ebuild_text = "EAPI=8\nSLOT=\"0\"\n";
+    std::fs::write(target.join("pkg-1.ebuild"), ebuild_text).unwrap();
+    let digest = portage_util::hex_lower(&md5::Md5::digest(ebuild_text.as_bytes()));
+    let main_cache = main.join("metadata/md5-cache/cat-b");
+    std::fs::create_dir_all(&main_cache).unwrap();
+    std::fs::write(
+        main_cache.join("pkg-1"),
+        format!("EAPI=8\nKEYWORDS=amd64\nSLOT=0\n_md5_={digest}\n"),
+    )
+    .unwrap();
+
+    let overlay = tmp.join("overlay");
+    std::fs::create_dir_all(overlay.join("profiles")).unwrap();
+    std::fs::create_dir_all(overlay.join("cat-a")).unwrap();
+    std::fs::write(overlay.join("profiles/repo_name"), "overlay\n").unwrap();
+    std::os::unix::fs::symlink("../../main/cat-b/pkg", overlay.join("cat-a/pkg")).unwrap();
+    let overlay_cache = overlay.join("metadata/md5-cache/cat-a");
+    std::fs::create_dir_all(&overlay_cache).unwrap();
+    std::fs::write(
+        overlay_cache.join("pkg-1"),
+        format!("EAPI=8\nKEYWORDS=amd64\nSLOT=0\n_md5_={digest}\n"),
+    )
+    .unwrap();
+    overlay
+}
+
+/// The standalone `ebuild <file>` identity is the lexical package path, so
+/// a symlinked package directory keeps the overlay's category.
+#[test]
+fn standalone_lookup_keeps_the_overlay_category_for_a_symlinked_package() {
+    let tmp = TempDir::new("ebuild-phases-test-standalone-symlinked-package");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let overlay = symlinked_package_overlay(&tmp);
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let (_, cpv_slot) = standalone_package_env_lookup(
+        &overlay.join("cat-a/pkg/pkg-1.ebuild"),
+        &fixtures,
+        &fixtures,
+    )
+    .expect("the symlinked package resolves");
+    assert_eq!(cpv_slot, "cat-a/pkg-1:0/0");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// Every non-`USE` key is accepted unless blacklisted, filtered,
 /// profile-only, or portuale-computed; see notes for the matrix source.
 #[test]
