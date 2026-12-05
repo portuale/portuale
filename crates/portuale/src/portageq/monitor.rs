@@ -507,7 +507,6 @@ impl Monitor {
 
     /// Publish the resolver's counters while it runs. Only the resolve-time
     /// monitor calls this; a merge snapshot keeps no `resolve` key.
-    #[allow(dead_code)] // Wired to the resolver's timer by the next step.
     fn publish_resolve(&self, snapshot: ProgressSnapshot) {
         if let Some(live) = self.live.as_ref() {
             live.shared.change(|state| state.resolve = Some(snapshot));
@@ -545,12 +544,16 @@ impl Drop for Monitor {
 /// The monitor a run publishes through while it resolves. It wraps a quietly
 /// started [`Monitor`] and closes before the merge's own monitor takes the
 /// same pid-qualified names.
-#[allow(dead_code)] // Wired to the resolver's timer by the next step.
 pub(crate) struct ResolveMonitor {
     inner: Mutex<Option<Monitor>>,
 }
 
-#[allow(dead_code)] // Wired to the resolver's timer by the next step.
+/// The process's resolve monitor while one runs, so the progress timer can
+/// publish through it without carrying a handle through its signature. A
+/// weak handle: dropping the caller's `Arc` still lets `Monitor::drop` clean
+/// up if nobody closed it.
+static RESOLVE_ACTIVE: Mutex<Option<std::sync::Weak<ResolveMonitor>>> = Mutex::new(None);
+
 impl ResolveMonitor {
     /// `None` without `observability`; `None`, silently, when the run
     /// directory is unusable.
@@ -559,7 +562,25 @@ impl ResolveMonitor {
             .resolved_incremental("FEATURES")
             .map(|tokens| tokens.join(" "))
             .unwrap_or_else(|| std::env::var("FEATURES").unwrap_or_default());
-        Self::start_when(&features, &run_dir())
+        let monitor = Self::start_when(&features, &run_dir())?;
+        *RESOLVE_ACTIVE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::downgrade(&monitor));
+        Some(monitor)
+    }
+
+    /// The resolve monitor of this process, while its owner keeps it alive.
+    pub(crate) fn active() -> Option<Arc<Self>> {
+        RESOLVE_ACTIVE
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+    }
+
+    /// A resolve monitor under `run_dir`, for the timer's tests.
+    #[cfg(test)]
+    pub(crate) fn start_for_test(run_dir: &Path) -> Arc<Self> {
+        Self::start_when("observability", run_dir)
+            .expect("a scratch run dir enables the resolve monitor")
     }
 
     fn start_when(features: &str, run_dir: &Path) -> Option<Arc<Self>> {

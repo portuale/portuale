@@ -94,6 +94,15 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   are gone before the merge monitor binds the same pid-qualified names. A
   second `close` finds `None` and is a no-op; dropping the whole handle without
   `close` still cleans up through `Monitor::drop`.
+- The process's running resolve monitor is also reachable through a private
+  `Weak` cell (`ResolveMonitor::active`), which the progress timer reads to
+  publish its ticks. It is weak on purpose: if the caller drops the handle
+  without `close`, `Monitor::drop` still removes the files. Only the production
+  `start` registers; the `#[cfg(test)] start_for_test(run_dir)` constructor
+  used by the timer's test deliberately leaves the cell alone.
+- The merge path's process-wide `ACTIVE` is a different cell: merge task
+  reports never reach the resolve snapshot, and the resolve monitor never
+  displaces the merge monitor that follows it.
 
 ## fn start_for_merge
 - Disabled (no warning) when `observability` is absent: the default when the

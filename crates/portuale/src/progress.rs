@@ -60,27 +60,39 @@ pub(crate) fn emit(line: &str) {
     }
 }
 
-/// One counter set for this run, only when the sink exists: a run without the
-/// variable allocates nothing.
-pub(crate) fn counters(max_restarts: u32) -> Option<Arc<ProgressCounters>> {
-    sink().map(|_| Arc::new(ProgressCounters::new(u64::from(max_restarts))))
+/// One counter set for this run, when the event sink or the resolved
+/// `observability` feature asks for it: a run with neither allocates nothing.
+pub(crate) fn counters(max_restarts: u32, observability: bool) -> Option<Arc<ProgressCounters>> {
+    (sink().is_some() || observability)
+        .then(|| Arc::new(ProgressCounters::new(u64::from(max_restarts))))
 }
 
-/// Starts the timer when the run has a sink; `None` spawns no thread.
-pub(crate) fn start(counters: Arc<ProgressCounters>) -> Option<Emitter> {
-    start_with(counters, sink(), TICK)
+/// Starts the timer when the run has an output (a sink or `observability`);
+/// `None` spawns no thread.
+pub(crate) fn start(counters: Arc<ProgressCounters>, observability: bool) -> Option<Emitter> {
+    let monitor = observability
+        .then(crate::portageq::ResolveMonitor::active)
+        .flatten();
+    start_with(counters, observability, sink(), monitor, TICK)
 }
 
-/// The injectable form of [`start`]: the sink and the interval are parameters,
-/// so tests need neither the process-wide cell nor a 250 ms wait.
+/// The injectable form of [`start`]: the opt-ins, the sink, the monitor and
+/// the interval are parameters, so tests need neither the process-wide cell
+/// nor a 250 ms wait.
 fn start_with(
     counters: Arc<ProgressCounters>,
+    observability: bool,
     sink: Option<&'static EventSink>,
+    monitor: Option<Arc<crate::portageq::ResolveMonitor>>,
     interval: Duration,
 ) -> Option<Emitter> {
+    if sink.is_none() && !observability {
+        return None;
+    }
     let state = TimerState {
         counters,
-        sink: sink?,
+        sink,
+        monitor,
         start: Instant::now(),
         interval,
         ticker: Arc::new(Mutex::new(Ticker::default())),
@@ -106,7 +118,11 @@ fn start_with(
 #[derive(Clone)]
 struct TimerState {
     counters: Arc<ProgressCounters>,
-    sink: &'static EventSink,
+    /// `None` in an observability-only run with no usable run dir.
+    sink: Option<&'static EventSink>,
+    /// The resolve-time monitor, when the run publishes one; `None` without
+    /// `observability` or when its run dir is unusable.
+    monitor: Option<Arc<crate::portageq::ResolveMonitor>>,
     start: Instant,
     interval: Duration,
     ticker: Arc<Mutex<Ticker>>,
@@ -114,12 +130,13 @@ struct TimerState {
     dead: Arc<AtomicBool>,
 }
 
-/// The timer body: wait for the next tick or a stop, then write one line when
-/// the snapshot changed.
+/// The timer body: wait for the next tick or a stop, then publish one changed
+/// snapshot to the sink and the monitor.
 fn tick_loop(state: TimerState) {
     let TimerState {
         counters,
         sink,
+        monitor,
         start,
         interval,
         ticker,
@@ -148,7 +165,16 @@ fn tick_loop(state: TimerState) {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .should_write(snapshot, elapsed_ms);
-        if due && !sink.write_line(&format_progress_line(&snapshot, elapsed_ms)) {
+        if !due {
+            continue;
+        }
+        if let Some(monitor) = monitor.as_ref() {
+            monitor.update(snapshot);
+        }
+        let Some(sink) = sink else {
+            continue;
+        };
+        if !sink.write_line(&format_progress_line(&snapshot, elapsed_ms)) {
             // The reader is gone: stop for the rest of the run and never fail
             // the emerge.
             dead.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -190,15 +216,21 @@ pub(crate) struct Emitter {
 }
 
 impl Emitter {
-    /// Stops the thread and writes one final line when the last written
-    /// snapshot is not the current one.
+    /// Stops the thread, publishes the last snapshot to the resolve monitor
+    /// once, and writes a final line when there is a sink and the snapshot is
+    /// new.
     pub(crate) fn finish(mut self) {
         self.stop_thread();
+        let snapshot = self.state.counters.snapshot();
+        // The last update does not depend on the sink: it closes the resolve
+        // snapshot at the counters' final values, changed or not.
+        if let Some(monitor) = self.state.monitor.as_ref() {
+            monitor.update(snapshot);
+        }
         // A dead channel already ended the run's events; do not try again.
         if self.state.dead.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
-        let snapshot = self.state.counters.snapshot();
         let elapsed_ms = elapsed_ms(self.state.start);
         let due = self
             .state
@@ -206,10 +238,8 @@ impl Emitter {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .should_write(snapshot, elapsed_ms);
-        if due {
-            self.state
-                .sink
-                .write_line(&format_progress_line(&snapshot, elapsed_ms));
+        if due && let Some(sink) = self.state.sink {
+            sink.write_line(&format_progress_line(&snapshot, elapsed_ms));
         }
     }
 
@@ -240,6 +270,7 @@ impl Drop for Emitter {
 mod tests {
     use super::*;
     use std::os::fd::RawFd;
+    use std::path::Path;
 
     fn snap(phase: portage_util::Phase, nodes: u64, deps: u64, restarts: u64) -> ProgressSnapshot {
         ProgressSnapshot {
@@ -282,6 +313,104 @@ mod tests {
         String::from_utf8(buf[..n as usize].to_vec()).expect("lines are UTF-8")
     }
 
+    /// The `observability` feature alone asks for the counters and the timer,
+    /// even with no event sink.
+    #[test]
+    fn observability_alone_creates_counters() {
+        let _guard = EVENT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let before = timer_threads();
+        let counters = counters(20, true).expect("observability must ask for the counters");
+        let emitter =
+            start(Arc::clone(&counters), true).expect("observability must start the timer");
+        assert_eq!(
+            timer_threads(),
+            before + 1,
+            "observability alone spawns the one timer"
+        );
+        emitter.finish();
+    }
+
+    /// Without either opt-in a run pays nothing: no counters and no thread.
+    #[test]
+    fn no_sink_no_observability_creates_nothing() {
+        let _guard = EVENT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let before = timer_threads();
+        assert!(
+            counters(20, false).is_none(),
+            "no sink and no observability must not allocate counters"
+        );
+        let counters = Arc::new(ProgressCounters::new(20));
+        assert!(
+            start(counters, false).is_none(),
+            "no sink and no observability must not start a timer"
+        );
+        assert_eq!(timer_threads(), before, "nothing may spawn a thread");
+    }
+
+    /// A changed tick publishes the resolver counters through the monitor; an
+    /// unchanged tick rewrites nothing.
+    #[test]
+    fn a_changed_tick_updates_the_monitor() {
+        let _guard = EVENT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let dir = portage_util::TempDir::new_in(Path::new("/tmp/opencode"), "progress-monitor");
+        let run_dir = dir.join("run/portage");
+        let monitor = crate::portageq::ResolveMonitor::start_for_test(&run_dir);
+        let json_path = run_dir.join(format!("emerge-{}.json", std::process::id()));
+        let counters = Arc::new(ProgressCounters::new(20));
+        let emitter = start_with(
+            Arc::clone(&counters),
+            true,
+            None,
+            Some(Arc::clone(&monitor)),
+            Duration::from_millis(5),
+        )
+        .expect("observability starts the timer without a sink");
+
+        let initial =
+            std::fs::read_to_string(&json_path).expect("the monitor writes its first snapshot");
+        assert!(
+            !initial.contains("\"resolve\""),
+            "a fresh monitor has no resolver counters: {initial}"
+        );
+
+        counters.bump_nodes();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let text = std::fs::read_to_string(&json_path).unwrap_or_default();
+            if text.contains("\"nodes\": 1") {
+                assert!(
+                    text.contains("\"resolve\""),
+                    "the tick publishes the resolve object: {text}"
+                );
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "a changed tick must publish its snapshot: {text}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // The timestamp moves on every rewrite, so identical bytes prove the
+        // tick wrote nothing after the change was published.
+        let settled = std::fs::read_to_string(&json_path).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(
+            std::fs::read_to_string(&json_path).unwrap(),
+            settled,
+            "an unchanged tick must not rewrite the snapshot"
+        );
+
+        emitter.finish();
+        monitor.close();
+    }
+
     #[test]
     fn a_tick_writes_only_when_a_field_other_than_elapsed_moved() {
         let mut ticker = Ticker::default();
@@ -315,7 +444,7 @@ mod tests {
         let before = timer_threads();
         let counters = Arc::new(ProgressCounters::new(20));
         assert!(
-            start_with(Arc::clone(&counters), None, TICK).is_none(),
+            start_with(Arc::clone(&counters), false, None, None, TICK).is_none(),
             "no sink must not start a timer"
         );
         assert_eq!(timer_threads(), before, "no sink spawns no thread");
@@ -325,8 +454,14 @@ mod tests {
         let (read_fd, write_fd) = pipe();
         let sink = sink_on(write_fd);
         let counters = Arc::new(ProgressCounters::new(20));
-        let emitter = start_with(Arc::clone(&counters), Some(sink), Duration::from_secs(60))
-            .expect("a sink starts the timer");
+        let emitter = start_with(
+            Arc::clone(&counters),
+            false,
+            Some(sink),
+            None,
+            Duration::from_secs(60),
+        )
+        .expect("a sink starts the timer");
         assert_eq!(timer_threads(), before + 1, "exactly one timer thread");
         emitter.finish();
         let text = read_line(read_fd);
@@ -359,8 +494,14 @@ mod tests {
         close(read_fd);
         let sink = sink_on(write_fd);
         let counters = Arc::new(ProgressCounters::new(20));
-        let emitter = start_with(Arc::clone(&counters), Some(sink), Duration::from_millis(1))
-            .expect("a sink starts the timer");
+        let emitter = start_with(
+            Arc::clone(&counters),
+            false,
+            Some(sink),
+            None,
+            Duration::from_millis(1),
+        )
+        .expect("a sink starts the timer");
         let deadline = Instant::now() + Duration::from_secs(5);
         while !emitter.died_on_dead_channel() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));

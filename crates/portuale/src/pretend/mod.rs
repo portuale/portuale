@@ -400,14 +400,24 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     drop(_plan_span);
     let _resolve_span = portage_util::profile::span("run_resolve_phases");
-    // The counters exist only with the opt-in sink: a run without
-    // `PORTUALE_EVENT_FD` allocates nothing and starts no thread. The resolver
-    // sets the phases itself (index while it builds its context, resolve for
-    // the walk, order once the merge order is sorted).
-    let progress = crate::progress::counters(opts.backtrack_max);
-    let emitter = progress
-        .as_ref()
-        .and_then(|counters| crate::progress::start(std::sync::Arc::clone(counters)));
+    // The counters and timer exist for the event sink or for the resolved
+    // `observability` feature; a run with neither allocates nothing and
+    // starts no thread. The resolver sets the phases itself (index while it
+    // builds its context, resolve for the walk, order once the merge order is
+    // sorted).
+    let observability = config
+        .resolved_incremental("FEATURES")
+        .map(|tokens| tokens.join(" "))
+        .unwrap_or_else(|| std::env::var("FEATURES").unwrap_or_default())
+        .split_whitespace()
+        .any(|token| token == "observability");
+    // The resolve monitor publishes the timer's ticks until resolution ends;
+    // the merge's own monitor starts later under the same pid-qualified names.
+    let resolve_monitor = crate::portageq::ResolveMonitor::start(&config);
+    let progress = crate::progress::counters(opts.backtrack_max, observability);
+    let emitter = progress.as_ref().and_then(|counters| {
+        crate::progress::start(std::sync::Arc::clone(counters), observability)
+    });
     let resolved = run_resolve_phases(RunResolvePhasesArgs {
         plan: &plan,
         opts: &opts,
@@ -423,9 +433,13 @@ pub fn run(args: &[String]) -> ExitCode {
         progress: progress.clone(),
     });
     // The merge order is built when `run_resolve_phases` returns: stop the
-    // timer and flush the final line, whatever the outcome.
+    // timer and flush the final line, then close the resolve monitor before
+    // any merge monitor binds the same names, whatever the outcome.
     if let Some(emitter) = emitter {
         emitter.finish();
+    }
+    if let Some(monitor) = resolve_monitor {
+        monitor.close();
     }
     let result = match resolved {
         Ok(out) => out,

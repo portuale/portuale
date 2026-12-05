@@ -41,7 +41,6 @@ use portage_vdb::BackendKind;
 pub(crate) use jobs::run_status;
 #[cfg(test)]
 pub(crate) use monitor::TEST_ACTIVE;
-#[allow(unused_imports)] // ResolveMonitor is wired in by the next step.
 pub(crate) use monitor::{
     JobCounts, Monitor, ResolveMonitor, TaskStart, counts_changed, set_max_jobs, task_built,
     task_done, task_phase, task_started, task_waiting,
