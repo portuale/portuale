@@ -1,5 +1,213 @@
 use super::*;
 
+use std::collections::HashSet;
+
+/// One dependent of `dev-libs/bad` with a single `RDEPEND` edge: `atom` is the
+/// text the ebuild wrote, `evaluated` the same token with its conditionals
+/// already resolved against the dependent's own `USE`.
+fn dep_on_bad(atom: &str, evaluated: &str) -> GraphEntry {
+    let mut entry = source_entry(
+        "dependent",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    entry.deps = vec![portage_repo::DepEdge {
+        atom: atom.into(),
+        evaluated: evaluated.into(),
+        category: "dev-libs".into(),
+        package: "bad".into(),
+        priority: portage_repo::DepPriority {
+            runtime: true,
+            ..portage_repo::DepPriority::default()
+        },
+        disjunctive: false,
+        alt: None,
+        key: 0,
+        walk_chosen: false,
+    }];
+    entry
+}
+
+/// One installed `dev-libs/bad-<version>` vdb entry under `root`, merged from
+/// `gentoo` with no enabled `USE` flags.
+fn install_bad(root: &Path, version: &str, slot: &str, iuse: &str) {
+    let dir = root
+        .join("var/db/pkg/dev-libs")
+        .join(format!("bad-{version}"));
+    fs::create_dir_all(&dir).unwrap();
+    for (name, value) in [
+        ("SLOT", slot),
+        ("repository", "gentoo"),
+        ("USE", ""),
+        ("IUSE", iuse),
+    ] {
+        fs::write(dir.join(name), value).unwrap();
+    }
+}
+
+fn bad_cp() -> (String, String) {
+    ("dev-libs".to_string(), "bad".to_string())
+}
+
+#[test]
+fn sub_slot_mismatch_is_not_met() {
+    // The dependent asks for the new sub-slot `0/2`; the installed copy is
+    // `0/1`, so the resume cannot serve it.
+    let root = tempdir();
+    install_bad(&root, "1", "0/1", "");
+    let dependent = dep_on_bad("dev-libs/bad:0/2", "dev-libs/bad:0/2");
+    assert!(!met_by_installed_copy(
+        &dependent,
+        &bad_cp(),
+        &root,
+        &HashSet::new()
+    ));
+}
+
+#[test]
+fn use_dep_unmet_is_not_met() {
+    // `[flag]` against an installed copy that does not declare the flag at
+    // all: the atom names a flag the installed IUSE lacks.
+    let root = tempdir();
+    install_bad(&root, "1", "0/1", "");
+    let dependent = dep_on_bad("dev-libs/bad[flag]", "dev-libs/bad[flag]");
+    assert!(!met_by_installed_copy(
+        &dependent,
+        &bad_cp(),
+        &root,
+        &HashSet::new()
+    ));
+}
+
+#[test]
+fn use_dep_default_is_honoured() {
+    // `[flag(+)]`: the installed copy lacks `flag` in IUSE, so the `(+)`
+    // default supplies it and the atom is met.
+    let root = tempdir();
+    install_bad(&root, "1", "0/1", "");
+    let dependent = dep_on_bad("dev-libs/bad[flag(+)]", "dev-libs/bad[flag(+)]");
+    assert!(met_by_installed_copy(
+        &dependent,
+        &bad_cp(),
+        &root,
+        &HashSet::new()
+    ));
+}
+
+#[test]
+fn conditional_use_dep_uses_the_dependents_use() {
+    // Same installed copy both times (it declares `flag` but has it off).
+    // With the dependent's `flag` on, the edge evaluates to `[flag]` and is
+    // unmet; with it off, the conditional contributes nothing beyond the
+    // IUSE gate and the atom is met.
+    let root = tempdir();
+    install_bad(&root, "1", "0/1", "flag");
+    let on = dep_on_bad("dev-libs/bad[flag?]", "dev-libs/bad[flag]");
+    assert!(!met_by_installed_copy(
+        &on,
+        &bad_cp(),
+        &root,
+        &HashSet::new()
+    ));
+    let off = dep_on_bad("dev-libs/bad[flag?]", "dev-libs/bad");
+    assert!(met_by_installed_copy(
+        &off,
+        &bad_cp(),
+        &root,
+        &HashSet::new()
+    ));
+}
+
+#[test]
+fn repo_mismatch_is_not_met() {
+    // The installed copy comes from `gentoo`; the dependent pins another
+    // repository.
+    let root = tempdir();
+    install_bad(&root, "1", "0/1", "");
+    let dependent = dep_on_bad("dev-libs/bad::otherrepo", "dev-libs/bad::otherrepo");
+    assert!(!met_by_installed_copy(
+        &dependent,
+        &bad_cp(),
+        &root,
+        &HashSet::new()
+    ));
+}
+
+#[test]
+fn plain_version_atom_still_met() {
+    // The everyday shape: `>=dev-libs/bad-1` is met by the installed
+    // version, `>=dev-libs/bad-2` is not.
+    let root = tempdir();
+    install_bad(&root, "1", "0/1", "");
+    let met = dep_on_bad(">=dev-libs/bad-1", ">=dev-libs/bad-1");
+    assert!(met_by_installed_copy(
+        &met,
+        &bad_cp(),
+        &root,
+        &HashSet::new()
+    ));
+    let unmet = dep_on_bad(">=dev-libs/bad-2", ">=dev-libs/bad-2");
+    assert!(!met_by_installed_copy(
+        &unmet,
+        &bad_cp(),
+        &root,
+        &HashSet::new()
+    ));
+}
+
+#[test]
+fn any_installed_slot_may_meet() {
+    // An atom without a slot is met by an installed copy in any slot, even
+    // when the failed entry was a new package in a different one.
+    let root = tempdir();
+    install_bad(&root, "1", "1", "");
+    let dependent = dep_on_bad("dev-libs/bad", "dev-libs/bad");
+    assert!(met_by_installed_copy(
+        &dependent,
+        &bad_cp(),
+        &root,
+        &HashSet::new()
+    ));
+}
+
+#[test]
+fn other_slot_does_not_meet_slotted_atom() {
+    // The installed copy lives in slot 1; `:0/2` and `:2` both name another
+    // slot, so neither is met.
+    let root = tempdir();
+    install_bad(&root, "1", "1", "");
+    for atom in ["dev-libs/bad:0/2", "dev-libs/bad:2"] {
+        let dependent = dep_on_bad(atom, atom);
+        assert!(
+            !met_by_installed_copy(&dependent, &bad_cp(), &root, &HashSet::new()),
+            "{atom} must not be met by slot 1"
+        );
+    }
+}
+
+#[test]
+fn no_installed_copy_is_not_met() {
+    // No VDB entry at all, then an atom that does not parse: both count as
+    // unmet.
+    let root = tempdir();
+    let dependent = dep_on_bad("dev-libs/bad", "dev-libs/bad");
+    assert!(!met_by_installed_copy(
+        &dependent,
+        &bad_cp(),
+        &root,
+        &HashSet::new()
+    ));
+    install_bad(&root, "1", "0/1", "");
+    let broken = dep_on_bad("dev-libs/bad[", "dev-libs/bad[");
+    assert!(!met_by_installed_copy(
+        &broken,
+        &bad_cp(),
+        &root,
+        &HashSet::new()
+    ));
+}
+
 #[test]
 fn resume_cpv_maps_source_and_binary_and_skips_non_merges() {
     // The up-front resume save records every entry that will actually
@@ -244,6 +452,7 @@ fn run_merge_loop_shrinks_the_saved_resume_list_per_successful_merge() {
         quiet: false,
         background: false,
         quiet_fail: false,
+        implicit_iuse: Default::default(),
     };
     run_merge_loop(&entries, false, &report, |_, entry, _| {
         // By the time this entry's own merge runs, every earlier entry

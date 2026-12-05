@@ -70,6 +70,7 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
             quiet: false,
             background: mode.background,
             quiet_fail: false,
+            implicit_iuse: profile_implicit_iuse(&pretend_options),
         };
         let failures = {
             let stdout = std::io::stdout();

@@ -5,6 +5,8 @@
 
 use crate::emerge_build::*;
 
+use std::collections::HashSet;
+
 /// The error text of a failure whose output is already printed: the CLI
 /// boundary exits 1 without adding an `emerge:` line.
 pub(crate) const REPORTED_FAILURE: &str = "failed packages already reported";
@@ -91,6 +93,18 @@ pub(crate) struct FailReport<'a> {
     pub(crate) background: bool,
     /// `--quiet-fail`: no whole-log dump.
     pub(crate) quiet_fail: bool,
+    /// The profile's implicit `IUSE`, for the installed-copy USE check on a resume.
+    pub(crate) implicit_iuse: HashSet<String>,
+}
+
+/// The profile's implicit `IUSE` from the run's resolved config; empty when no
+/// config is in scope.
+pub(crate) fn profile_implicit_iuse(options: &ebuild_merge::MergeOptions) -> HashSet<String> {
+    options
+        .resolved_config
+        .as_deref()
+        .map(|config| config.iuse_effective.clone())
+        .unwrap_or_default()
 }
 
 /// The `${T}/build.log` and `${T}` of `entry` under `portage_tmpdir`,
@@ -554,24 +568,29 @@ pub(crate) fn atoms_requiring(dependent: &GraphEntry, cp: &(String, String)) -> 
     atoms
 }
 
-/// Whether every atom `dependent` has on `failed` is met by the copy of `failed` that
-/// stays installed when its merge fails (an upgrade, downgrade or reinstall leaves the
-/// old one; a new package leaves nothing). Such a dependent is not dropped: only an
-/// atom the installed copy cannot satisfy makes it unbuildable. An atom that does not
-/// parse counts as unmet. Only the version is compared; slot and USE deps are not.
-// Portage: depgraph.py, _resume_depgraph (`_select_pkg_from_installed` on the atom)
-pub(crate) fn met_by_installed_copy(dependent: &GraphEntry, failed: &GraphEntry) -> bool {
-    let installed = match &failed.outcome {
-        PretendOutcome::Upgrade { from, .. } | PretendOutcome::Downgrade { from, .. } => from,
-        PretendOutcome::Reinstall { version, .. } => version,
-        _ => return false,
-    };
-    let candidate = format!("{}/{}-{installed}", failed.category, failed.package);
-    let cp = (failed.category.clone(), failed.package.clone());
-    atoms_requiring(dependent, &cp).iter().all(|atom| {
-        portage_dep::parse_match_atom(atom)
-            .is_some_and(|a| portage_dep::match_atom_matches_candidate(&a, &candidate, None))
-    })
+/// Whether every atom `dependent` has on `failed_cp` is met by an installed
+/// copy under `root`: version, slot and sub-slot, USE deps (with the profile's
+/// implicit IUSE) and repository. A dependent that records no atom on the
+/// package counts as unmet, as does an unparsable atom or a missing entry.
+// Portage: depgraph.py, _resume_depgraph (_select_pkg_from_installed)
+pub(crate) fn met_by_installed_copy(
+    dependent: &GraphEntry,
+    failed_cp: &(String, String),
+    root: &Path,
+    implicit_iuse: &HashSet<String>,
+) -> bool {
+    let mut edges = dependent
+        .deps
+        .iter()
+        .filter(|d| d.category == failed_cp.0 && d.package == failed_cp.1)
+        .peekable();
+    edges.peek().is_some()
+        && edges.all(|edge| {
+            portage_repo::best_installed_match(root, &edge.evaluated, Some(&edge.atom), &|| {
+                implicit_iuse.clone()
+            })
+            .is_some()
+        })
 }
 
 /// One line per boot row whose reduced build is still the installed one:
@@ -658,6 +677,7 @@ mod tests {
             quiet: false,
             background: false,
             quiet_fail: false,
+            implicit_iuse: Default::default(),
         };
         let mut ledger = Ledger::default();
         ledger.dropped(&report, &entry, &["dev-util/bad".into()]);

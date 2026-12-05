@@ -301,6 +301,16 @@ pub(crate) fn merge_one_built_entry(args: MergeOneBuiltEntryArgs<'_>) -> Result<
     Ok(())
 }
 
+/// Arguments of [`scheduler_skip_dependents`].
+pub(crate) struct SchedulerSkipDependentsArgs<'a, 'b> {
+    pub(crate) idx: usize,
+    pub(crate) entries: &'a [GraphEntry],
+    pub(crate) cp_to_idx: &'a std::collections::HashMap<(String, String), usize>,
+    pub(crate) report: &'a FailReport<'b>,
+    pub(crate) skip: &'a mut std::collections::HashSet<usize>,
+    pub(crate) skipped: &'a mut Vec<String>,
+}
+
 /// Marks every (transitive) dependent of `idx` as skipped.
 ///
 /// Only rows that merge are followed. A plan from `@world` also holds every
@@ -309,19 +319,27 @@ pub(crate) fn merge_one_built_entry(args: MergeOneBuiltEntryArgs<'_>) -> Result<
 /// through them one failed `openmp` reached 2066 of 2229 rows). A dependent
 /// whose atoms the failed package's installed copy still meets stays too.
 // Portage: Scheduler.py, _calc_resume_list
-pub(crate) fn scheduler_skip_dependents(
-    idx: usize,
-    entries: &[GraphEntry],
-    cp_to_idx: &std::collections::HashMap<(String, String), usize>,
-    skip: &mut std::collections::HashSet<usize>,
-    skipped: &mut Vec<String>,
-) {
+pub(crate) fn scheduler_skip_dependents(args: SchedulerSkipDependentsArgs<'_, '_>) {
+    let SchedulerSkipDependentsArgs {
+        idx,
+        entries,
+        cp_to_idx,
+        report,
+        skip,
+        skipped,
+    } = args;
     let mut queue = vec![idx];
     while let Some(x) = queue.pop() {
+        let failed_cp = (entries[x].category.clone(), entries[x].package.clone());
         for r_cp in &entries[x].required_by {
             if let Some(&r_idx) = cp_to_idx.get(r_cp)
                 && entry_counts_toward_progress(&entries[r_idx])
-                && !met_by_installed_copy(&entries[r_idx], &entries[x])
+                && !met_by_installed_copy(
+                    &entries[r_idx],
+                    &failed_cp,
+                    report.root,
+                    &report.implicit_iuse,
+                )
                 && skip.insert(r_idx)
             {
                 skipped.push(format!(
@@ -768,7 +786,14 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
             if !postinst {
                 gone.insert(idx);
                 let mut skipped = Vec::new();
-                scheduler_skip_dependents(idx, entries, cp_to_idx, skip, &mut skipped);
+                scheduler_skip_dependents(SchedulerSkipDependentsArgs {
+                    idx,
+                    entries,
+                    cp_to_idx,
+                    report,
+                    skip,
+                    skipped: &mut skipped,
+                });
             }
         }
     }
@@ -1028,6 +1053,7 @@ pub(crate) fn run_build_scheduler(
         quiet: options.quiet,
         background: display.mode.background,
         quiet_fail: options.quiet_fail,
+        implicit_iuse: profile_implicit_iuse(options),
     };
     // One registry for this call only, shared with the worker threads it
     // spawns (never process-wide, so another test thread's subprocess is

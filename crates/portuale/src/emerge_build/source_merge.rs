@@ -101,6 +101,7 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
         quiet: options.quiet,
         background: mode.background,
         quiet_fail: options.quiet_fail,
+        implicit_iuse: profile_implicit_iuse(options),
     };
     // The up-front `pkg_pretend` pass runs even at `-j1`, one entry at a
     // time with each block replayed before the next starts, before any
@@ -318,10 +319,9 @@ where
             gone.insert(cp_of(entry));
             while let Some(x) = queue.pop() {
                 for p in dependents.get(&x).into_iter().flatten() {
-                    let met = by_cp
-                        .get(p)
-                        .zip(by_cp.get(&x))
-                        .is_some_and(|(dep, failed)| met_by_installed_copy(dep, failed));
+                    let met = by_cp.get(p).is_some_and(|dep| {
+                        met_by_installed_copy(dep, &x, report.root, &report.implicit_iuse)
+                    });
                     if merging.contains(p) && !met && gone.insert(p.clone()) {
                         dropped_cps.insert(p.clone());
                         queue.push(p.clone());

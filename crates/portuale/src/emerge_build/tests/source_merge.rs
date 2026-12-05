@@ -818,6 +818,7 @@ fn run_merge_loop_without_keep_going_stops_at_the_first_failure() {
         quiet: false,
         background: false,
         quiet_fail: false,
+        implicit_iuse: Default::default(),
     };
     let err = run_merge_loop(&[a, b], false, &report, |_, e, _| {
         seen.push(e.package.clone());
@@ -872,6 +873,7 @@ fn run_merge_loop_keep_going_skips_the_failed_packages_transitive_dependents() {
         quiet: false,
         background: false,
         quiet_fail: false,
+        implicit_iuse: Default::default(),
     };
     let err = run_merge_loop(&[dep, mid, top, other], true, &report, |_, e, _| {
         if e.package == "dep" {
@@ -940,6 +942,7 @@ fn run_merge_loop_keep_going_does_not_drop_through_an_installed_row() {
         quiet: false,
         background: false,
         quiet_fail: false,
+        implicit_iuse: Default::default(),
     };
     let _ = run_merge_loop(&[bad, installed, unrelated], true, &report, |_, e, _| {
         if e.package == "bad" {
@@ -1003,6 +1006,18 @@ fn run_merge_loop_keep_going_drops_only_dependents_the_installed_copy_cannot_ser
 
     let mut merged: Vec<String> = Vec::new();
     let root = tempdir();
+    // The resume consults the vdb, so the root must hold the `1` copy the
+    // failed upgrade would have replaced.
+    let vdb = root.join("var/db/pkg/dev-libs/bad-1");
+    fs::create_dir_all(&vdb).unwrap();
+    for (name, value) in [
+        ("SLOT", "0/1"),
+        ("repository", "testrepo"),
+        ("USE", ""),
+        ("IUSE", ""),
+    ] {
+        fs::write(vdb.join(name), value).unwrap();
+    }
     let no_paths = |_: &GraphEntry| None;
     let report = FailReport {
         root: &root,
@@ -1011,6 +1026,7 @@ fn run_merge_loop_keep_going_drops_only_dependents_the_installed_copy_cannot_ser
         quiet: false,
         background: false,
         quiet_fail: false,
+        implicit_iuse: Default::default(),
     };
     let _ = run_merge_loop(&[bad, served, needsnew], true, &report, |_, e, _| {
         if e.package == "bad" {
@@ -1116,6 +1132,7 @@ fn run_merge_loop_keep_going_restarts_the_progress_counter() {
         quiet: false,
         background: false,
         quiet_fail: false,
+        implicit_iuse: Default::default(),
     };
     let mut seen: Vec<(String, usize, usize)> = Vec::new();
     let _ = run_merge_loop(&[bad, good, top], true, &report, |_, e, p| {

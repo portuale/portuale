@@ -1318,6 +1318,7 @@ pub fn run_merge_plan(
         quiet: merge_options.quiet,
         background: mode.background,
         quiet_fail: merge_options.quiet_fail,
+        implicit_iuse: crate::emerge_build::profile_implicit_iuse(merge_options),
     };
     // The up-front `pkg_pretend` pass runs before any merge, its outputs
     // replayed in merge-list order; a failure aborts before anything merges.
