@@ -17,6 +17,19 @@ fn clock_gate_bounds_skew_and_disables_at_zero() {
 }
 
 #[test]
+fn the_clock_skew_line_differs_only_in_the_value_between_the_modes() {
+    let off = clock_gate_with(false, Some("100"), 5000, 900).unwrap();
+    let on = clock_gate_with(true, Some("100"), 5000, 900).unwrap();
+    assert_eq!(off, "client/server clocks differ by 4900s (limit 900s)");
+    // The mode reports the smallest skew the gate rejects, so the line still
+    // reads as a failure and only the number moves.
+    assert_eq!(on, "client/server clocks differ by 901s (limit 900s)");
+    assert_eq!(on.replace("901", "<skew>"), off.replace("4900", "<skew>"));
+    // Under the limit neither mode reports anything.
+    assert_eq!(clock_gate_with(true, Some("1000"), 1000, 900), None);
+}
+
+#[test]
 fn preflight_gates_catch_old_bash_missing_tools_and_roots() {
     let mut ok = HashMap::new();
     for (k, v) in [
