@@ -1,15 +1,18 @@
 //! Who may talk to the agent, and what a `run` request may execute.
 //!
-//! [`Authorizer`] is the peer check. Its associated [`Authorizer::Peer`] is
-//! whatever a transport can observe about a connection before reading a
-//! request, so the Unix implementation here (`SO_PEERCRED`) can be replaced by
-//! one for #979's network transport (mutual TLS or a token) without touching
-//! the server. v0 admits a Unix peer when its **uid is 0** or its **effective
-//! gid is `ponte`**, resolved once at start. `SO_PEERCRED` exposes only the
-//! peer's effective gid, not its supplementary groups, so a non-root client
-//! must have `ponte` as its effective gid (the ponte service's `User=` and
-//! `Group=`, or `sg ponte`). When the group cannot be resolved only root is
+//! [`Authorizer`] is the peer check for the Unix socket. Its associated
+//! [`Authorizer::Peer`] is whatever the transport can observe about a
+//! connection before reading a request; [`UnixPeerAuthorizer`] uses
+//! `SO_PEERCRED`. v0 admits a Unix peer when its **uid is 0** or its
+//! **effective gid is `ponte`**, resolved once at start. `SO_PEERCRED` exposes
+//! only the peer's effective gid, not its supplementary groups, so a non-root
+//! client must have `ponte` as its effective gid (the ponte service's `User=`
+//! and `Group=`, or `sg ponte`). When the group cannot be resolved only root is
 //! admitted.
+//!
+//! The TCP transport has no `Authorizer`: the mutual-TLS handshake is the
+//! authorization. A peer without a client certificate signed by the configured
+//! CA never gets past the handshake, so no request from it is read.
 //!
 //! [`Validator`] is the argv check for `run`. [`AllowlistValidator`] parses
 //! the request with the shared `emerge` parser and applies a closed allowlist
@@ -24,9 +27,9 @@ use tokio::net::UnixStream;
 
 /// Decides whether a newly accepted peer may send requests.
 ///
-/// `Peer` is the transport's view of the connection. The Unix server uses
-/// [`UnixStream`]; a network transport implements the trait for its own peer
-/// type and its own server.
+/// `Peer` is the transport's view of the connection. Only the Unix server uses
+/// this trait, with [`UnixStream`]; the TLS server is authorized by its
+/// handshake and has no `Authorizer`.
 pub trait Authorizer: Send + Sync + 'static {
     /// What the transport knows about the peer when the connection is accepted.
     type Peer;

@@ -596,6 +596,7 @@
 
 ## portuale-agent
 - [crates/portuale-agent/src/auth.rs](portuale-agent/auth.md) — The peer authorizer and the argv validator.
+- [crates/portuale-agent/src/tls.rs](portuale-agent/tls.md) — The TCP listener: mutual TLS, then the same connection handler as the Unix socket.
 
 ## portuale-agent-proto
 - [crates/portuale-agent-proto/src/split.rs](portuale-agent-proto/split.md) — The word splitter for the client's free-text field.

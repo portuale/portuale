@@ -2,7 +2,7 @@
 The peer authorizer and the argv validator.
 
 ## module
-- Two independent checks. `UnixPeerAuthorizer` admits a peer whose effective uid is 0 or whose effective gid is `ponte` (`SO_PEERCRED` exposes only the effective gid, so a non-root client is expected to run with `ponte` as its effective group). `AllowlistValidator` is the second check and decides what the admitted peer may run. A network transport supplies its own `Authorizer`; v0 is the Unix socket.
+- Two independent checks. `UnixPeerAuthorizer` admits a peer whose effective uid is 0 or whose effective gid is `ponte` (`SO_PEERCRED` exposes only the effective gid, so a non-root client is expected to run with `ponte` as its effective group). `AllowlistValidator` is the second check and decides what the admitted peer may run. `Authorizer` belongs to the Unix socket only: the TCP transport is authorized by its mutual-TLS handshake and has no `Authorizer`.
 - `Validator` is deliberately independent of the transport: `validate(&RunRequest) -> Result<(), InvalidArg>` returns the first refused word, and the server calls it before `Runner::submit` adds the agent's own `--ignore-default-opts`. That order is what keeps the agent's token out of the allowlist and a client-supplied `--ignore-default-opts` in it.
 - `PermissiveValidator` is test-only (`#[cfg(test)]`). Integration tests compile the library without `cfg(test)`, so the socket tests define their own `AcceptEveryArgv`; the real-binary test exercises `AllowlistValidator` end to end.
 

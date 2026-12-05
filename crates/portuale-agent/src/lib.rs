@@ -1,5 +1,6 @@
 //! The portuale agent: a root job runner that runs one command at a time, each
-//! in its own PTY, and serves the v0 protocol on a Unix socket.
+//! in its own PTY, and serves the v0 protocol on a Unix socket or, when the
+//! administrator enables it, over mutual TLS on TCP.
 //!
 //! This library is the job-runner core and its server. A job is a request from
 //! [`portuale_agent_proto`], a directory under `<jobs>/<id>/` holding
@@ -16,6 +17,10 @@
 //! instead of losing its output. The binary checks every `run` argv with
 //! [`auth::AllowlistValidator`].
 //!
+//! [`tls`] serves the same handler on TCP after a mutual-TLS handshake: a peer
+//! without a client certificate signed by the configured CA never gets a
+//! protocol byte.
+//!
 //! Nothing here reads or forwards a client's environment.
 
 pub mod auth;
@@ -31,6 +36,7 @@ mod options;
 pub mod pty;
 mod runner;
 pub mod server;
+pub mod tls;
 pub mod views;
 
 pub use emulator::Emulator;
