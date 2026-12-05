@@ -770,3 +770,134 @@ fn clean_json_lists_one_object_per_removal() {
         "{out}"
     );
 }
+
+/// Writes a spec file into `root` and returns its path.
+fn spec_file(root: &Path, name: &str, text: &str) -> PathBuf {
+    let path = root.join(name);
+    fs::write(&path, text).unwrap();
+    path
+}
+
+#[test]
+fn spec_sets_target_and_versions() {
+    let root = support::scratch("crossdev-spec-set");
+    let spec = spec_file(
+        &root,
+        "board.spec",
+        &format!(
+            "# a board\n\nTARGET={TUPLE}\nBINUTILS=2.40\nGCC=13.2.0\nLIBC=2.38\n\
+             KERNEL=6.6\nGDB=14.1\nSTAGE=1\n"
+        ),
+    );
+    let sp = spec.to_str().unwrap();
+
+    // `TARGET` supplies the tuple and `STAGE=1` the default stage.
+    let (rc, out, err) = support::on(&root, &["crossdev", "--spec", sp, "--with-headers"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    for atom in [
+        "binutils-2.40*",
+        "linux-headers-6.6*",
+        "glibc-2.38*",
+        "gcc-13.2.0*",
+    ] {
+        assert!(
+            out.contains(&format!("=cross-{TUPLE}/{atom}")),
+            "{atom} is missing: {out}"
+        );
+    }
+    for stage in ["stage 2:", "stage 3:", "stage 4:"] {
+        assert!(!out.contains(stage), "{stage} ran past STAGE=1: {out}");
+    }
+
+    // The gdb selector applies once its step is planned.
+    let (rc, out, err) = support::on(&root, &["crossdev", "--spec", sp, "-s4", "--ex-gdb"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        out.contains(&format!("=cross-{TUPLE}/gdb-14.1*")),
+        "GDB from the spec is missing: {out}"
+    );
+}
+
+#[test]
+fn spec_unknown_key_is_refused() {
+    let root = support::scratch("crossdev-spec-unknown");
+    let spec = spec_file(
+        &root,
+        "board.spec",
+        &format!("TARGET={TUPLE}\nHOSTCC=gcc\n"),
+    );
+    let (rc, out, err) = support::on(&root, &["crossdev", "--spec", spec.to_str().unwrap()]);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(err.contains("line 2"), "the line is not named: {err}");
+    assert!(err.contains("HOSTCC"), "{err}");
+}
+
+#[test]
+fn spec_repeated_key_is_refused() {
+    let root = support::scratch("crossdev-spec-repeat");
+    let spec = spec_file(
+        &root,
+        "board.spec",
+        &format!("TARGET={TUPLE}\nGCC=14\nGCC=15\n"),
+    );
+    let (rc, out, err) = support::on(&root, &["crossdev", "--spec", spec.to_str().unwrap()]);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(err.contains("line 3"), "the line is not named: {err}");
+    assert!(err.contains("GCC"), "{err}");
+}
+
+#[test]
+fn cli_flag_overrides_the_spec() {
+    let root = support::scratch("crossdev-spec-override");
+    let spec = spec_file(
+        &root,
+        "board.spec",
+        &format!("TARGET={TUPLE}\nGCC=14\nBINUTILS=2.40\nSTAGE=0\n"),
+    );
+    let (rc, out, err) = support::on(
+        &root,
+        &[
+            "crossdev",
+            "--spec",
+            spec.to_str().unwrap(),
+            "--gcc",
+            "15",
+            "-s1",
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        out.contains(&format!("=cross-{TUPLE}/gcc-15*")),
+        "--gcc 15 is missing: {out}"
+    );
+    assert!(
+        !out.contains(&format!("=cross-{TUPLE}/gcc-14*")),
+        "the spec's GCC=14 was used: {out}"
+    );
+    assert!(
+        out.contains(&format!("=cross-{TUPLE}/binutils-2.40*")),
+        "the spec's BINUTILS was dropped: {out}"
+    );
+    assert!(out.contains("stage 1:"), "-s1 did not beat STAGE=0: {out}");
+    assert!(!out.contains("stage 2:"), "-s1 did not beat STAGE=0: {out}");
+}
+
+#[test]
+fn spec_target_is_validated_like_t() {
+    let root = support::scratch("crossdev-spec-bad-target");
+    let spec = spec_file(&root, "board.spec", "TARGET=foo-unknown-linux-gnu\n");
+    let (rc, out, err) = support::on(&root, &["crossdev", "--spec", spec.to_str().unwrap()]);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(
+        err.contains("unknown architecture 'foo'"),
+        "not the -t refusal: {err}"
+    );
+    assert!(err.contains("line 1"), "the line is not named: {err}");
+
+    let (rc, out, direct) = support::on(&root, &["crossdev", "-t", "foo-unknown-linux-gnu"]);
+    assert_eq!(rc, 2, "{out}{direct}");
+    assert!(
+        direct.contains("unknown architecture 'foo'"),
+        "the CLI refusal moved: {direct}"
+    );
+}

@@ -8,6 +8,7 @@ mod clean;
 mod exec;
 mod overlay;
 mod plan;
+mod spec;
 mod tuple;
 
 use std::io::Write;
@@ -21,12 +22,13 @@ use clean::clean;
 use exec::{ExecEnv, run_steps};
 use overlay::init_overlay;
 use plan::{Opts, Step, plan, render, show_cfg};
+use spec::Spec;
 use tuple::parse_tuple;
 
 const USAGE: &str = "usage: crossdev -t TUPLE [-S] [-v] [-P OPTS] [-s0..-s4] [--init-target] \
      [--show-target-cfg] [--ex-gcc] [--ex-gdb] [--binutils V] [--gcc V] [--libc V] [--kernel V] \
-     [--gdb V] [-O DIR] [--init-overlay] [--execute] [--check] [--with-headers] \
-     [--i-know-this-writes-the-live-system]\n\
+     [--gdb V] [-O DIR] [--init-overlay] [--execute] [--check] [--spec PATH] \
+     [--with-headers] [--i-know-this-writes-the-live-system]\n\
      crossdev -C TUPLE [--yes] [-O DIR] [--i-know-this-writes-the-live-system]";
 const WITH_VALUE: &[&str] = &[
     "t",
@@ -42,6 +44,7 @@ const WITH_VALUE: &[&str] = &[
     "libc",
     "kernel",
     "gdb",
+    "spec",
 ];
 const KNOWN: &[&str] = &[
     "t",
@@ -80,6 +83,7 @@ const KNOWN: &[&str] = &[
     "init-overlay",
     "execute",
     "check",
+    "spec",
     "yes",
     "with-headers",
     "i-know-this-writes-the-live-system",
@@ -121,6 +125,10 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     }
     let execute = p.has(&["execute"]);
     let cleaning = p.has(&["C", "clean"]);
+    let spec = match read_spec(&p) {
+        Ok(s) => s,
+        Err(e) => return fail(err, &e),
+    };
     if (execute || cleaning)
         && is_live_root(&common.root)
         && !p.has(&["i-know-this-writes-the-live-system"])
@@ -134,17 +142,18 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     let Some(tuple) = p
         .value(&["t", "target"])
         .or_else(|| p.value(&["C", "clean"]))
+        .or_else(|| spec.as_ref().and_then(|s| s.target.as_deref()))
     else {
         return fail(
             err,
-            &format!("a target is needed (-t TUPLE or -C TUPLE)\n{USAGE}"),
+            &format!("a target is needed (-t TUPLE, -C TUPLE or a spec's TARGET)\n{USAGE}"),
         );
     };
     let target = match parse_tuple(tuple) {
         Ok(t) => t,
         Err(e) => return fail(err, &e),
     };
-    let opts = match options(&p) {
+    let opts = match options(&p, spec.as_ref()) {
         Ok(o) => o,
         Err(e) => return fail(err, &e),
     };
@@ -267,15 +276,37 @@ fn is_live_root(root: &Path) -> bool {
     root == Path::new("/") || std::fs::canonicalize(root).is_ok_and(|p| p == Path::new("/"))
 }
 
-/// Reads the stage, selectors, overlay directory and flags.
-fn options(p: &args::Parsed) -> Result<Opts, String> {
+/// Reads and parses the file `--spec` names, if the option was given.
+fn read_spec(p: &args::Parsed) -> Result<Option<Spec>, String> {
+    let Some(path) = p.value(&["spec"]) else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    spec::parse(&text)
+        .map(Some)
+        .map_err(|e| format!("{path}: {e}"))
+}
+
+/// True for a version selector the CLI accepts.
+fn version_ok(v: &str) -> bool {
+    !v.is_empty()
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+}
+
+/// Reads the stage, selectors, overlay directory and flags. A flag the user
+/// passed wins over the spec file; an absent flag leaves the spec's value.
+fn options(p: &args::Parsed, spec: Option<&Spec>) -> Result<Opts, String> {
     let digit = ["0", "1", "2", "3", "4"]
         .into_iter()
         .rfind(|d| p.has(&[d, &format!("stage{d}")]));
     if p.has(&["s"]) && digit.is_none() {
         return Err("-s needs a stage digit, as in -s4".to_string());
     }
-    let stage = digit.map_or(4, |d| d.parse().unwrap_or(4));
+    let stage = digit
+        .map(|d| d.parse().unwrap_or(4))
+        .or_else(|| spec.and_then(|s| s.stage))
+        .unwrap_or(4);
     let mut versions = Vec::new();
     for (opt, pn) in [
         ("binutils", "binutils"),
@@ -284,14 +315,16 @@ fn options(p: &args::Parsed) -> Result<Opts, String> {
         ("kernel", "linux-headers"),
         ("gdb", "gdb"),
     ] {
-        if let Some(v) = p.value(&[opt]) {
+        let value = if p.has(&[opt]) {
+            p.value(&[opt])
+        } else {
+            spec.and_then(|s| s.version(pn))
+        };
+        if let Some(v) = value {
             if v == "latest" {
                 continue;
             }
-            let fine = !v.is_empty()
-                && v.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-');
-            if !fine {
+            if !version_ok(v) {
                 return Err(format!("--{opt} {v}: not a version"));
             }
             versions.push((pn, v.to_string()));
