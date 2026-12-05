@@ -2100,6 +2100,7 @@ name = "portage-util"
 version = "300.83.0"
 dependencies = [
  "libc",
+ "serde_json",
 ]
 
 [[package]]

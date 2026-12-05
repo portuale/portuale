@@ -27,6 +27,18 @@ The process-wide event sink cell and the resolver progress timer thread.
 - `sink()` only exposes it: no counter is read here, and nothing in this
   module fetches state to make a resolver decision.
 
+## fn has_sink / fn emit
+- `has_sink` is the gate every event site checks before it formats a line:
+  without `PORTUALE_EVENT_FD` an event costs no allocation and produces no
+  string, which is what keeps stdout/stderr byte-identical and a run without
+  the variable free of event work.
+- `emit` writes one already-formatted line through the same sink the timer
+  uses, so both paths share `write_line`'s lock, dead flag and long-line
+  deadline. It reports nothing: a dead or absent channel is not an emerge
+  error, and the caller has no recovery to attempt.
+- Both are unwired until the first per-event call site lands; the
+  `allow(dead_code)` goes away with it.
+
 ## fn counters
 - One `Arc<ProgressCounters>` per run, built only when the sink exists. The
   `max_restarts` seed comes from the parsed CLI (`opts.backtrack_max`) so a

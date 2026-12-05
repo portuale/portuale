@@ -41,6 +41,25 @@ fn sink() -> Option<&'static EventSink> {
     SINK.get().and_then(Option::as_ref)
 }
 
+/// Whether this run has an event sink: the gate every event site checks
+/// before it formats a line.
+///
+/// Unwired until the first event site lands; the `allow` goes away with it.
+#[allow(dead_code)]
+pub(crate) fn has_sink() -> bool {
+    sink().is_some()
+}
+
+/// Writes one already-formatted event line, or nothing without a sink.
+///
+/// Unwired until the first event site lands; the `allow` goes away with it.
+#[allow(dead_code)]
+pub(crate) fn emit(line: &str) {
+    if let Some(sink) = sink() {
+        sink.write_line(line);
+    }
+}
+
 /// One counter set for this run, only when the sink exists: a run without the
 /// variable allocates nothing.
 pub(crate) fn counters(max_restarts: u32) -> Option<Arc<ProgressCounters>> {

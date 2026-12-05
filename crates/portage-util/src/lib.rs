@@ -12,7 +12,10 @@ mod event;
 pub mod profile;
 mod temp_dir;
 mod varexpand;
-pub use event::{EventSink, Phase, ProgressCounters, ProgressSnapshot, format_progress_line};
+pub use event::{
+    EventSink, EventValue, Phase, ProgressCounters, ProgressSnapshot, format_event,
+    format_progress_line,
+};
 pub use temp_dir::{TEMP_DIR_PREFIX, TempDir};
 pub use varexpand::varexpand;
 
