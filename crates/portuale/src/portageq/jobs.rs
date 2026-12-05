@@ -401,6 +401,17 @@ pub(super) fn format_snapshots(snapshots: &[Json]) -> String {
             count(jobs, "total"),
             count(jobs, "failed")
         ));
+        // Older snapshots carry no `resolve` object and print as before.
+        if let Some(resolve) = s.get("resolve").filter(|v| matches!(v, Json::Obj(_))) {
+            let phase = resolve.get("phase").and_then(Json::as_str).unwrap_or("?");
+            lines.push(format!(
+                "  resolving: {phase}, {} packages, {} dependencies, backtrack {}/{}",
+                count(Some(resolve), "nodes"),
+                count(Some(resolve), "deps"),
+                count(Some(resolve), "restarts"),
+                count(Some(resolve), "max_restarts"),
+            ));
+        }
         let Some(Json::Arr(tasks)) = s.get("tasks") else {
             continue;
         };
@@ -468,4 +479,39 @@ fn observability_on() -> bool {
         .ok()
         .and_then(|c| c.resolved_incremental("FEATURES"))
         .is_some_and(|f| f.iter().any(|t| t == "observability"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(text: &str) -> Json {
+        parse_json(text).expect("the pinned snapshot parses")
+    }
+
+    /// A resolve-time snapshot gets one more line under the emerge line.
+    #[test]
+    fn jobs_prints_the_resolving_line() {
+        let s = snapshot(
+            r#"{"emerge_pid": 4242, "jobs": {"completed": 0, "failed": 0, "running": 0, "total": 0}, "resolve": {"deps": 3870, "max_restarts": 20, "nodes": 1240, "phase": "resolve", "restarts": 2}, "tasks": []}"#,
+        );
+        assert_eq!(
+            format_snapshots(&[s]),
+            "emerge[4242]: 0 running, 0/0 done, 0 failed\n  \
+             resolving: resolve, 1240 packages, 3870 dependencies, backtrack 2/20\n"
+        );
+    }
+
+    /// A snapshot from an older portuale has no `resolve` key and prints
+    /// exactly as before.
+    #[test]
+    fn jobs_without_resolve_key_prints_as_before() {
+        let s = snapshot(
+            r#"{"emerge_pid": 4242, "jobs": {"completed": 3, "failed": 0, "running": 1, "total": 5}, "tasks": []}"#,
+        );
+        assert_eq!(
+            format_snapshots(&[s]),
+            "emerge[4242]: 1 running, 3/5 done, 0 failed\n"
+        );
+    }
 }

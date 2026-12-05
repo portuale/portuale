@@ -9,6 +9,14 @@
 ## writer
 - The writer is `portageq/monitor.rs` (`Monitor`: file and socket together, socket-first reader untouched), hooked from `pretend/merge_run.rs`; counters, task rows and phase are reported by the scheduler and the phase runner (see `monitor.md`).
 
+## resolve-time line
+- `format_snapshots` prints one more line under `emerge[<pid>]: ...` when the
+  snapshot has a `resolve` object:
+  `  resolving: <phase>, <nodes> packages, <deps> dependencies, backtrack <restarts>/<max_restarts>`.
+  A snapshot without the key (an older portuale, or a merge-time snapshot)
+  prints exactly as before. The counts go through the same `count` helper as
+  the job counters; `phase` is the string the writer put there.
+
 ## fn run_status
 - S1 wiring for `emerge --status` (backlog #930): the viewer half of the S7 reader. Nothing read and no `observability` in this configuration's FEATURES means empty stdout, the hint on stderr, exit 1; otherwise the table (or the `--json` list) on stdout, exit 0. Oracle: `LLM/evidence/02.930/S0-host-emerge-status.md` (idle capture: empty `status-idle.stdout`, the 126-byte hint line in `status-idle.stderr` with its newline included, rc 1) and its cited source (`lib/_emerge/main.py:1294-1314`, the hint branch; `lib/_emerge/_observability.py:399-417`, the hint rule; `:365-367`, the empty-table text). The reader rule (`jobs`: exit 0 always, stdout never empty under `--json`) is untouched; the exit-1-on-hint ruling lives only here.
 

@@ -74,6 +74,26 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
 - Returns `(pretty, line)`: the file bytes and the socket line. Structural
   newlines are the only raw ones (`Json::dumps` escapes newlines inside
   strings), so stripping them cannot corrupt a value.
+- `State.resolve` is `Option<ProgressSnapshot>`. When `Some`, the snapshot
+  gains one additive top-level object `resolve`
+  (`deps`, `max_restarts`, `nodes`, `phase`, `restarts`, sorted by key);
+  `schema` stays `1`. When `None` the snapshot is byte-identical to the
+  earlier schema, so a merge-time reader never sees the key. The reader
+  renders it as the `resolving:` line (`jobs.md`).
+
+## resolve-time monitor
+- `ResolveMonitor` wraps a `Monitor` started with `quiet = true`; `Monitor::start`
+  never registers the process-wide `ACTIVE` handle (only `start_when`, the
+  merge path, does), so the resolve monitor cannot displace the merge monitor
+  that follows it.
+- `start(config)` gates on the config's resolved `FEATURES` (env fallback) and
+  returns `None` without `observability`; an unusable run dir disables the
+  inner monitor silently and `start` then also returns `None`.
+- `update` rewrites the snapshot with the resolver counters; `close` takes the
+  inner monitor out of a `Mutex<Option<Monitor>>` and stops it, so both files
+  are gone before the merge monitor binds the same pid-qualified names. A
+  second `close` finds `None` and is a no-op; dropping the whole handle without
+  `close` still cleans up through `Monitor::drop`.
 
 ## fn start_for_merge
 - Disabled (no warning) when `observability` is absent: the default when the
@@ -105,6 +125,18 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   still returns the socket row.
 - `a_task_row_follows_build_then_merge_then_goes`: build with phase, merge,
   merge-wait, gone.
+- `resolve_object_rendered_only_while_resolving`: exact pretty and one-line
+  `resolve` blocks with all five fields; with `None` the key is absent and
+  every other value (clock aside) is unchanged.
+- `resolve_monitor_rebinds_a_stale_socket`: a planted `emerge-<pid>.sock`
+  file is unlinked and rebound.
+- `resolve_monitor_closes_before_merge_monitor_starts`: close removes both
+  files, then a plain `Monitor` binds the same names and its snapshot has no
+  `resolve` key.
+- `quiet_start_prints_nothing_on_an_unwritable_dir`: `warn_once` is
+  process-global, so each half re-executes the test binary (`--exact`,
+  `--nocapture`); the quiet child's stderr is empty, the loud child prints
+  exactly one warning.
 
 ## gate test
 - `emerge_build::tests::source_merge::source_merge_plan_publishes_a_socket_row_and_cleans_up`
