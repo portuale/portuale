@@ -145,11 +145,7 @@ fn write_config(root: &Path, overlay: &str, steps: &[Step]) -> Result<(), String
         // (`config_root.join` of an absolute path keeps it), and the overlay
         // lives under the root here.
         if step.path.ends_with("/repos.conf/crossdev.conf") {
-            let host = root.join(overlay.trim_start_matches('/'));
-            line = line.replace(
-                &format!("location = {overlay}"),
-                &format!("location = {}", host.display()),
-            );
+            line = rewrite_location(&line, &overlay_location(root, overlay)).unwrap_or(line);
         }
         let line = line.as_str();
         match files.iter_mut().find(|(p, _)| *p == path) {
@@ -211,6 +207,31 @@ fn set_use(root: &Path, cat: &str, pn: &str, use_line: Option<&str>) -> Result<(
         text.push('\n');
     }
     write_new(&path, &text)
+}
+
+/// The overlay directory as the child must name it: host-absolute, under the
+/// root.
+pub(super) fn overlay_location(root: &Path, overlay: &str) -> PathBuf {
+    root.join(overlay.trim_start_matches('/'))
+}
+
+/// Rewrites a `location = ...` line's value; `None` when the text has no such
+/// line (the caller keeps it unchanged).
+fn rewrite_location(text: &str, location: &Path) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut found = false;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("location")
+            && let Some((_, _value)) = rest.split_once('=')
+        {
+            out.push_str(&format!("location = {}", location.display()));
+            found = true;
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    found.then_some(out)
 }
 
 /// The category the plan targets, from its first emerge or overlay link.

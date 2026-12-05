@@ -62,7 +62,7 @@ fn removals(env: &ExecEnv, target: &Target) -> Result<Vec<Work>, String> {
     let db = portage_vdb::for_root(root);
     let installed: Vec<String> = db
         .category_entries(&cat)
-        .unwrap_or_default()
+        .map_err(|e| format!("{cat}: {e}"))?
         .iter()
         .map(|pf| package_name(pf).to_string())
         .collect();
@@ -150,7 +150,7 @@ fn removals(env: &ExecEnv, target: &Target) -> Result<Vec<Work>, String> {
         let conf = root.join("etc/portage/repos.conf/crossdev.conf");
         // The location is host-absolute and names the overlay under the root
         // (matching what `--execute` writes).
-        let overlay = root.join(env.overlay.trim_start_matches('/'));
+        let overlay = super::exec::overlay_location(root, &env.overlay);
         if fs::read_to_string(&conf)
             .is_ok_and(|t| t.contains(&format!("location = {}", overlay.display())))
         {
