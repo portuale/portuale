@@ -56,7 +56,8 @@ fn gemato_as(args: &[&str], envs: &[(&str, &str)]) -> (u8, String, String) {
 }
 
 /// Runs `gemato` as a child with `stdin` piped in. The in-process runner
-/// cannot feed standard input.
+/// cannot feed standard input. A child that exits before reading its input is
+/// not an error.
 fn gemato_piped(args: &[&str], stdin: &[u8]) -> (u8, String, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_sestante"))
         .arg("gemato")
@@ -66,7 +67,11 @@ fn gemato_piped(args: &[&str], stdin: &[u8]) -> (u8, String, String) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    match child.stdin.take().unwrap().write_all(stdin) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+        Err(e) => panic!("{e}"),
+    }
     let o = child.wait_with_output().unwrap();
     (
         o.status.code().unwrap_or(255) as u8,
@@ -385,6 +390,20 @@ fn hash_requires_hashes() {
     put(&t, "f", "abc");
     let f = t.join("f");
     let (rc, out, err) = gemato(&["hash", f.to_str().unwrap()]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(
+        err, "gemato: the following arguments are required: -H/--hashes\n",
+        "{out}{err}"
+    );
+}
+
+/// A child that exits before reading its input closes the pipe, so the write
+/// fails with `BrokenPipe`; that is the child's answer, not a test failure.
+#[test]
+fn piped_child_that_exits_early_is_not_a_panic() {
+    let payload = vec![b'x'; 8 << 20];
+    let (rc, out, err) = gemato_piped(&["hash"], &payload);
     assert_eq!(rc, 2, "{err}");
     assert!(out.is_empty(), "{out}");
     assert_eq!(
