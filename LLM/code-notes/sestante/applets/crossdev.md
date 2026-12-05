@@ -63,6 +63,8 @@ Merge order: read and parse the spec first, then resolve the tuple from `-t`, el
   - `<root>/var/lib/sestante/crossdev/<tuple>.done` last; then every directory the clean emptied is removed with `remove_dir` (empty only): the category dir, `metadata`, `profiles`, the overlay, the marker's directory and its parent.
 - Not removed (owner decision 2(a), the original removes them in the sysroot steps): the sysroot trees under `<root>/usr/<tuple>`, `/usr/lib/gcc{,-lib}/<tuple>`, the `<tuple>-*` tools in `/usr/bin`, `/var/db/pkg/cross-<tuple>` by hand, and `/etc/env.d` files. The child unmerge owns the packages; the sysroot is the original's `[y/N]` step this plan leaves out.
 
+- Root-absolute links: eselect writes `/usr/bin/<tuple>-ld` as a link to `/usr/libexec/gcc/<tuple>/ld`; on a non-`/` root that target is inside the root, not on the host. `exec::inside_root_path` resolves such a link (absolute target prefixed with the root, relative against its parent, bounded) and `verify`/`--check` read the resolved path.
+
 ## fn check
 `check(common, target, out)` is the read-only health report behind `--check`, after `plan()`/`packages()` knows what should exist. It opens the installed-package database once through `ReadDb::open(common)` and never writes, creates or removes anything; it works on the live root. One line per check, `ok` or `missing`/`broken` (plus `skipped` for the one that cannot run), and exit 0 only when nothing is missing or broken.
 

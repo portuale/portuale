@@ -19,10 +19,7 @@ pub(super) fn check(common: &Common, target: &Target, out: &mut dyn Write) -> u8
     let mut failed = false;
     check_packages(common, target, out, &mut failed);
     check_links(common, target, out, &mut failed);
-    let gcc = common
-        .root
-        .join("usr/bin")
-        .join(format!("{}-gcc", target.tuple));
+    let gcc = super::exec::inside_root_path(&common.root, &format!("usr/bin/{}-gcc", target.tuple));
     let present = gcc.is_file();
     if present {
         let _ = writeln!(out, "ok {}: exists", gcc.display());

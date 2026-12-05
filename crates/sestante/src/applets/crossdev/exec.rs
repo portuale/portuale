@@ -327,7 +327,8 @@ fn osdir_links(root: &Path, t: &Target) -> Result<(), String> {
 /// Checks the files the step should have left under `root`.
 fn verify(step: &Step, root: &Path, t: &Target) -> Result<(), String> {
     let tuple = &t.tuple;
-    let need = |path: PathBuf| -> Result<(), String> {
+    let need = |rel: String| -> Result<(), String> {
+        let path = inside_root_path(root, &rel);
         if path.is_file() {
             Ok(())
         } else {
@@ -335,21 +336,20 @@ fn verify(step: &Step, root: &Path, t: &Target) -> Result<(), String> {
         }
     };
     match step.name {
-        "binutils" => need(root.join(format!("usr/bin/{tuple}-ld"))),
+        "binutils" => need(format!("usr/bin/{tuple}-ld")),
         "linux-headers" | "linux-headers-stage1" => {
-            need(root.join(format!("usr/{tuple}/usr/include/linux/version.h")))
+            need(format!("usr/{tuple}/usr/include/linux/version.h"))
         }
-        "libc-headers" => need(root.join(format!("usr/{tuple}/usr/include/stdio.h"))),
-        "gcc-stage1" | "gcc-stage2" | "gcc-extra" => {
-            need(root.join(format!("usr/bin/{tuple}-gcc")))
-        }
-        "gdb" => need(root.join(format!("usr/bin/{tuple}-gdb"))),
+        "libc-headers" => need(format!("usr/{tuple}/usr/include/stdio.h")),
+        "gcc-stage1" | "gcc-stage2" | "gcc-extra" => need(format!("usr/bin/{tuple}-gcc")),
+        "gdb" => need(format!("usr/bin/{tuple}-gdb")),
         "libc" => {
-            need(root.join(format!("usr/{tuple}/usr/include/stdio.h")))?;
+            need(format!("usr/{tuple}/usr/include/stdio.h"))?;
             if t.libc != Libc::Glibc {
                 return Ok(());
             }
-            let libs = ["lib", "lib64"].map(|d| root.join(format!("usr/{tuple}/{d}/libc.so.6")));
+            let libs = ["lib", "lib64"]
+                .map(|d| inside_root_path(root, &format!("usr/{tuple}/{d}/libc.so.6")));
             if libs.iter().any(|p| p.is_file()) {
                 Ok(())
             } else {
@@ -362,6 +362,30 @@ fn verify(step: &Step, root: &Path, t: &Target) -> Result<(), String> {
         }
         _ => Ok(()),
     }
+}
+
+/// The path a check reads for `rel` under `root`. A root-absolute symlink
+/// (eselect writes `/usr/libexec/...`) is resolved inside the root, not on the
+/// host, where it would dangle.
+pub(super) fn inside_root_path(root: &Path, rel: &str) -> PathBuf {
+    let mut path = root.join(rel.trim_start_matches('/'));
+    for _ in 0..8 {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            return path;
+        };
+        if !meta.file_type().is_symlink() {
+            return path;
+        }
+        let Ok(target) = fs::read_link(&path) else {
+            return path;
+        };
+        path = if target.is_absolute() {
+            root.join(target.to_string_lossy().trim_start_matches('/'))
+        } else {
+            path.parent().unwrap_or(root).join(target)
+        };
+    }
+    path
 }
 
 /// The package name of an atom, with any `=` and version selector removed.
