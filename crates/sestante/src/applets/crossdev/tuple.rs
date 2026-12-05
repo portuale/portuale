@@ -155,5 +155,7 @@ mod tests {
         assert!(parse_tuple("x86_64-w64-mingw32").is_err());
         assert!(parse_tuple("x86_64").is_err());
         assert!(parse_tuple("X86_64-pc-linux-gnu").is_err());
+        assert!(parse_tuple("riscv64-unknown-linux-gnu-").is_err());
+        assert!(parse_tuple("riscv64-unknown-linux-gnu;rm").is_err());
     }
 }

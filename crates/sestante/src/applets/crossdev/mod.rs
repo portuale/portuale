@@ -1,7 +1,8 @@
-//! `crossdev`: validate a target tuple and plan a cross toolchain. Nothing is
-//! built: the plan is printed, and only `--init-overlay` writes the overlay
-//! skeleton under `--root`.
+//! `crossdev`: validate a target tuple, plan a cross toolchain, and with
+//! `--execute` build it by calling `portuale` once per step. `--init-overlay`
+//! writes the overlay skeleton under `--root`.
 
+mod exec;
 mod overlay;
 mod plan;
 mod tuple;
@@ -10,14 +11,17 @@ use std::io::Write;
 use std::path::{Component, Path};
 
 use super::args;
+use super::common::portuale_binary;
 use crate::common::{Common, Output};
+use exec::{ExecEnv, run_steps};
 use overlay::init_overlay;
 use plan::{Opts, plan, render, show_cfg};
 use tuple::parse_tuple;
 
 const USAGE: &str = "usage: crossdev -t TUPLE [-S] [-v] [-P OPTS] [-s0..-s4] [--init-target] \
      [--show-target-cfg] [--ex-gcc] [--ex-gdb] [--binutils V] [--gcc V] [--libc V] [--kernel V] \
-     [--gdb V] [-O DIR] [--init-overlay]";
+     [--gdb V] [-O DIR] [--init-overlay] [--execute] \
+     [--i-know-this-writes-the-live-system]";
 const WITH_VALUE: &[&str] = &[
     "t",
     "target",
@@ -67,6 +71,7 @@ const KNOWN: &[&str] = &[
     "ov-output",
     "init-overlay",
     "execute",
+    "i-know-this-writes-the-live-system",
     "h",
     "help",
 ];
@@ -99,10 +104,12 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     if p.has(&["C", "clean"]) {
         return fail(err, "-C (clean) is not done: nothing is removed");
     }
-    if p.has(&["execute"]) {
+    let execute = p.has(&["execute"]);
+    if execute && is_live_root(&common.root) && !p.has(&["i-know-this-writes-the-live-system"]) {
         return fail(
             err,
-            "building the toolchain is not done: crossdev here only plans",
+            "refusing to write the live system: give --root (or ROOT), or pass \
+             --i-know-this-writes-the-live-system",
         );
     }
     let Some(tuple) = p.value(&["t", "target"]) else {
@@ -122,15 +129,51 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         return 0;
     }
     let steps = plan(&target, &opts);
-    for s in &steps {
-        if s.stage <= opts.stage {
-            let _ = writeln!(out, "{}", render(s, json_out));
+    if !execute {
+        for s in &steps {
+            if s.stage <= opts.stage {
+                let _ = writeln!(out, "{}", render(s, json_out));
+            }
         }
     }
     if p.has(&["init-overlay"]) {
-        return init_overlay(common, &target, &opts, out, err);
+        let rc = init_overlay(common, &target, &opts, out, err);
+        if rc != 0 {
+            return rc;
+        }
+    }
+    if execute {
+        let Some(portuale) = portuale_binary() else {
+            return fail(
+                err,
+                "no portuale binary found (set PORTUALE or put portuale in PATH)",
+            );
+        };
+        let env = ExecEnv {
+            root: common.root.clone(),
+            portuale,
+        };
+        return match run_steps(&env, &steps, opts.stage, out) {
+            Ok(()) => 0,
+            Err(f) => {
+                match f.status {
+                    Some(n) => {
+                        let _ = writeln!(err, "crossdev: step {} failed (status {n})", f.step);
+                    }
+                    None => {
+                        let _ = writeln!(err, "crossdev: step {} failed", f.step);
+                    }
+                }
+                1
+            }
+        };
     }
     0
+}
+
+/// True when `root` is the live system.
+fn is_live_root(root: &Path) -> bool {
+    root == Path::new("/") || std::fs::canonicalize(root).is_ok_and(|p| p == Path::new("/"))
 }
 
 /// Reads the stage, selectors, overlay directory and flags.

@@ -13,6 +13,7 @@ mod catalyst_setup;
 mod catalyst_snapshot;
 mod catalyst_spec;
 mod cfgprotect;
+mod common;
 mod crossdev;
 mod deps;
 mod dispatch_conf;

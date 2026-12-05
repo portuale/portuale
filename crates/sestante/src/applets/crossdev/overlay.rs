@@ -134,7 +134,7 @@ pub(super) fn init_overlay(
 }
 
 /// Refuses `dir` when its deepest existing part resolves outside `root`.
-fn inside(root: &Path, dir: &Path) -> Result<(), String> {
+pub(super) fn inside(root: &Path, dir: &Path) -> Result<(), String> {
     let mut at = dir;
     while fs::symlink_metadata(at).is_err() {
         at = match at.parent() {
@@ -155,9 +155,8 @@ fn inside(root: &Path, dir: &Path) -> Result<(), String> {
     }
 }
 
-/// Writes a file that is not there yet: a temporary file next to it, then one
-/// rename.
-fn write_new(path: &Path, text: &str) -> Result<(), String> {
+/// Writes a file through a temporary file next to it, then one rename.
+pub(super) fn write_new(path: &Path, text: &str) -> Result<(), String> {
     let dir = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut name = path.file_name().unwrap_or_default().to_os_string();

@@ -8,12 +8,14 @@ use crate::json;
 
 /// One thing crossdev would do.
 pub(super) struct Step {
-    kind: &'static str,
+    pub(super) kind: &'static str,
     /// The stage that first needs an emerge step; 0 for the rest.
     pub(super) stage: u8,
     /// A path inside the system, or an atom.
-    path: String,
-    text: String,
+    pub(super) path: String,
+    pub(super) text: String,
+    /// The options of an emerge step, after `--oneshot` and before the atom.
+    pub(super) eopts: Vec<String>,
 }
 
 impl Step {
@@ -23,6 +25,7 @@ impl Step {
             stage,
             path: path.to_string(),
             text: text.to_string(),
+            eopts: Vec::new(),
         }
     }
 }
@@ -99,7 +102,7 @@ pub(super) fn plan(t: &Target, o: &Opts) -> Vec<Step> {
             "overlay-file",
             0,
             &format!("{ov}/profiles/categories"),
-            &format!("{cat} (added to the list; not written by --init-overlay)"),
+            &cat,
         ),
     ];
     for (pn, c, n) in &pk {
@@ -115,7 +118,7 @@ pub(super) fn plan(t: &Target, o: &Opts) -> Vec<Step> {
         0,
         "/etc/portage/repos.conf/crossdev.conf",
         &format!(
-            "[{OVERLAY_NAME}] location = {ov}, masters = gentoo, priority = 10, auto-sync = no"
+            "[{OVERLAY_NAME}]\nlocation = {ov}\nmasters = gentoo\npriority = 10\nauto-sync = no"
         ),
     ));
     if !o.stable {
@@ -155,44 +158,54 @@ pub(super) fn plan(t: &Target, o: &Opts) -> Vec<Step> {
     if o.init_target {
         return s;
     }
-    let extra = match (&o.portage, o.verbose) {
-        (Some(x), true) => format!(" --verbose {x}"),
-        (Some(x), false) => format!(" {x}"),
-        (None, true) => " --verbose".to_string(),
-        (None, false) => String::new(),
-    };
-    let emerge = |stage: u8, pn: &str, flags: &str, comment: &str| -> Step {
+    let mut common: Vec<String> = Vec::new();
+    if o.verbose {
+        common.push("--verbose".to_string());
+    }
+    if let Some(x) = &o.portage {
+        common.extend(x.split_whitespace().map(str::to_string));
+    }
+    let emerge = |stage: u8, pn: &str, flags: &[&str], comment: &str| -> Step {
         let a = atom(t, o, pn);
+        let mut eopts: Vec<String> = flags.iter().map(|f| f.to_string()).collect();
+        eopts.extend(common.iter().cloned());
+        let printed = if eopts.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", eopts.join(" "))
+        };
         let note = if comment.is_empty() {
             String::new()
         } else {
             format!("  # {comment}")
         };
-        Step::new(
+        let mut step = Step::new(
             "emerge",
             stage,
             &a,
-            &format!("emerge --oneshot{flags}{extra} {a}{note}"),
-        )
+            &format!("emerge --oneshot{printed} {a}{note}"),
+        );
+        step.eopts = eopts;
+        step
     };
-    s.push(emerge(0, "binutils", "", ""));
+    s.push(emerge(0, "binutils", &[], ""));
     if t.linux {
-        s.push(emerge(1, "linux-headers", "", ""));
+        s.push(emerge(1, "linux-headers", &[], ""));
         s.push(emerge(
             1,
             t.libc.package().1,
-            " --nodeps",
+            &["--nodeps"],
             "USE=headers-only",
         ));
     }
-    s.push(emerge(1, "gcc", "", "C compiler only, no libc yet"));
+    s.push(emerge(1, "gcc", &[], "C compiler only, no libc yet"));
     if t.linux {
-        s.push(emerge(2, "linux-headers", "", ""));
+        s.push(emerge(2, "linux-headers", &[], ""));
     }
-    s.push(emerge(3, t.libc.package().1, "", "the C library"));
-    s.push(emerge(4, "gcc", "", "final compiler with the libc"));
+    s.push(emerge(3, t.libc.package().1, &[], "the C library"));
+    s.push(emerge(4, "gcc", &[], "final compiler with the libc"));
     if o.ex_gdb {
-        s.push(emerge(4, "gdb", "", ""));
+        s.push(emerge(4, "gdb", &[], ""));
     }
     s.sort_by_key(|x| (x.kind == "emerge", x.stage));
     s

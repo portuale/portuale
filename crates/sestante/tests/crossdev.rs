@@ -198,7 +198,7 @@ fn plan_s1_includes_libc_headers_and_gcc_stage1() {
 #[test]
 fn refused_actions_exit_2() {
     let root = tree("crossdev-refuse");
-    for a in ["-C", "--clean", "--execute"] {
+    for a in ["-C", "--clean"] {
         let (rc, out, err) = support::on(&root, &["crossdev", "-t", "x86_64-pc-linux-gnu", a]);
         assert_eq!((rc, out.as_str()), (2, ""), "{a}");
         assert!(err.contains("not done"), "{err}");

@@ -1,0 +1,187 @@
+//! `crossdev --execute` drives a fake `portuale`; nothing is built.
+
+mod support;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::Command;
+
+const TUPLE: &str = "riscv64-unknown-linux-gnu";
+
+/// A scratch root with a fake `portuale` that logs its argv and environment,
+/// refuses to run before the configuration is there, and creates the files
+/// `verify` expects.
+struct Fixture {
+    root: PathBuf,
+    fake: PathBuf,
+    log: PathBuf,
+}
+
+fn fixture(name: &str) -> Fixture {
+    let root = support::scratch(name);
+    let fake = root.join("fake-portuale");
+    let log = root.join("fake.log");
+    fs::write(
+        &fake,
+        format!(
+            r#"#!/bin/sh
+log='{log}'
+cfg="${{PORTAGE_CONFIGROOT:?}}"
+if [ ! -f "$cfg/etc/portage/repos.conf/crossdev.conf" ]; then
+    printf 'config-missing\n' >> "$log"
+    exit 9
+fi
+printf 'root=%s\n' "${{ROOT-}}" >> "$log"
+printf 'configroot=%s\n' "${{PORTAGE_CONFIGROOT-}}" >> "$log"
+for a in "$@"; do printf 'arg=%s\n' "$a" >> "$log"; done
+printf -- '--\n' >> "$log"
+atom=""
+for a in "$@"; do atom="$a"; done
+cat="${{atom%%/*}}"
+cat="${{cat#=}}"
+t="${{cat#cross-}}"
+mkdir -p "$ROOT/usr/bin" "$ROOT/usr/$t/usr/include/linux" \
+    "$ROOT/usr/$t/lib64" "$ROOT/usr/$t/lib"
+: > "$ROOT/usr/bin/$t-ld"
+: > "$ROOT/usr/bin/$t-gcc"
+: > "$ROOT/usr/bin/$t-gdb"
+: > "$ROOT/usr/$t/usr/include/stdio.h"
+: > "$ROOT/usr/$t/usr/include/linux/version.h"
+: > "$ROOT/usr/$t/lib64/libc.so.6"
+: > "$ROOT/usr/$t/lib/libc.so.6"
+exit 0
+"#,
+            log = log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    Fixture { root, fake, log }
+}
+
+impl Fixture {
+    /// Spawns the real binary so `PORTUALE` and a missing `ROOT` reach it.
+    fn run(&self, args: &[&str], with_root: bool) -> (u8, String, String) {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_sestante"));
+        cmd.arg("crossdev");
+        if with_root {
+            cmd.arg("--root").arg(&self.root);
+        }
+        cmd.args(args);
+        cmd.env("PORTUALE", &self.fake).env_remove("ROOT");
+        let o = cmd.output().unwrap();
+        (
+            o.status.code().unwrap_or(-1) as u8,
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    }
+
+    /// The blocks the fake logged, one per call: its argv.
+    fn calls(&self) -> Vec<Vec<String>> {
+        let text = fs::read_to_string(&self.log).unwrap_or_default();
+        text.split("--\n")
+            .filter(|b| !b.trim().is_empty())
+            .map(|b| {
+                b.lines()
+                    .filter_map(|l| l.strip_prefix("arg="))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn atom<'a>(&self, call: &'a [String]) -> &'a str {
+        call.last().map(String::as_str).unwrap_or("")
+    }
+}
+
+#[test]
+fn execute_honours_the_stage_limit() {
+    let f = fixture("crossdev-exec-stage");
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute", "-s1"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    let atoms: Vec<String> = f.calls().iter().map(|c| f.atom(c).to_string()).collect();
+    assert_eq!(
+        atoms,
+        [
+            "cross-riscv64-unknown-linux-gnu/binutils",
+            "cross-riscv64-unknown-linux-gnu/linux-headers",
+            "cross-riscv64-unknown-linux-gnu/glibc",
+            "cross-riscv64-unknown-linux-gnu/gcc",
+        ]
+    );
+}
+
+#[test]
+fn execute_refuses_the_live_root_without_the_flag() {
+    let f = fixture("crossdev-exec-live");
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], false);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(
+        err.contains("--i-know-this-writes-the-live-system"),
+        "{err}"
+    );
+    assert!(!f.log.exists(), "the fake was called: {err}");
+}
+
+#[test]
+fn execute_writes_the_config_before_the_first_merge() {
+    let f = fixture("crossdev-exec-config");
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    let log = fs::read_to_string(&f.log).unwrap();
+    assert!(!log.contains("config-missing"), "{log}");
+    let categories = f.root.join("var/db/repos/crossdev/profiles/categories");
+    assert_eq!(
+        fs::read_to_string(categories).unwrap(),
+        "cross-riscv64-unknown-linux-gnu\n"
+    );
+    assert!(
+        f.root
+            .join("etc/portage/repos.conf/crossdev.conf")
+            .is_file()
+    );
+}
+
+#[test]
+fn execute_passes_root_and_configroot_to_portuale() {
+    let f = fixture("crossdev-exec-env");
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute", "--gcc", "13.2.0"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    let log = fs::read_to_string(&f.log).unwrap();
+    let root = f.root.display().to_string();
+    assert!(log.lines().any(|l| l == format!("root={root}")), "{log}");
+    assert!(
+        log.lines().any(|l| l == format!("configroot={root}")),
+        "{log}"
+    );
+    let calls = f.calls();
+    let first = &calls[0];
+    assert_eq!(
+        first.first().map(String::as_str),
+        Some("emerge"),
+        "{first:?}"
+    );
+    assert_eq!(
+        first.get(1).map(String::as_str),
+        Some("--oneshot"),
+        "{first:?}"
+    );
+    assert!(
+        calls.iter().any(|c| c
+            .iter()
+            .any(|a| a == "=cross-riscv64-unknown-linux-gnu/gcc-13.2.0*")),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn execute_refuses_a_bad_tuple() {
+    let f = fixture("crossdev-exec-bad");
+    let (rc, out, err) = f.run(&["-t", "foo-unknown-linux-gnu", "--execute"], true);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(err.contains("unknown architecture 'foo'"), "{err}");
+    assert!(!f.log.exists());
+}
