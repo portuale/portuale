@@ -20,22 +20,16 @@ pub struct Network {
     /// An HTTP proxy for WKD and gpg.
     pub proxy: Option<String>,
     /// The WKD request timeout, in seconds.
-    pub timeout: Option<u64>,
+    pub timeout: Option<f64>,
 }
 
 /// Reads the refresh options of a verifying command. `keyfile_given` is
 /// whether `-K` was passed: without it nothing is refreshed.
 ///
 /// # Errors
-/// `--timeout` is not a whole number of seconds.
+/// `--timeout` is not a plain decimal number above zero.
 pub fn network(p: &args::Parsed, keyfile_given: bool) -> Result<Network, String> {
-    let timeout = match p.value(&["timeout"]) {
-        Some(v) => Some(
-            v.parse::<u64>()
-                .map_err(|_| format!("argument --timeout: invalid value: '{v}'"))?,
-        ),
-        None => None,
-    };
+    let timeout = p.value(&["timeout"]).map(timeout_arg).transpose()?;
     Ok(Network {
         refresh: keyfile_given && !p.has(&["R"]),
         wkd: !p.has(&["W"]),
@@ -43,6 +37,42 @@ pub fn network(p: &args::Parsed, keyfile_given: bool) -> Result<Network, String>
         proxy: p.value(&["proxy"]).map(str::to_string),
         timeout,
     })
+}
+
+/// Parses `--timeout`: digits with at most one inner dot, and above zero.
+///
+/// gemato uses Python `float()`, which also takes `inf`, `nan`, `1e1`, `.5`,
+/// `5.`, `+3` and `2_5`; the strict grammar is a decided difference, because
+/// those either crash there or only fail later in `curl`.
+///
+/// # Errors
+/// The text has any other shape or is not a finite number above zero.
+pub fn timeout_arg(v: &str) -> Result<f64, String> {
+    let bad = || format!("argument --timeout: invalid value: '{v}'");
+    let (whole, frac) = match v.split_once('.') {
+        Some((w, f)) if !f.contains('.') => (w, Some(f)),
+        Some(_) => return Err(bad()),
+        None => (v, None),
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(whole) || frac.is_some_and(|f| !digits(f)) {
+        return Err(bad());
+    }
+    let mut value = whole
+        .bytes()
+        .fold(0.0, |n, b| n * 10.0 + f64::from(b - b'0'));
+    if let Some(f) = frac {
+        let n = f.bytes().fold(0.0, |n, b| n * 10.0 + f64::from(b - b'0'));
+        let scale = 10f64.powi(i32::try_from(f.len()).map_err(|_| bad())?);
+        if !scale.is_finite() {
+            return Err(bad());
+        }
+        value += n / scale;
+    }
+    if !value.is_finite() || value <= 0.0 {
+        return Err(bad());
+    }
+    Ok(value)
 }
 
 /// The WKD URL of an email address, or `None` when it has no `@`.

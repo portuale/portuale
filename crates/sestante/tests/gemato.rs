@@ -2339,3 +2339,145 @@ fn create_refuses_dash_r() {
         );
     }
 }
+
+/// `--timeout` takes a fractional number on every command that has the
+/// option (`cli.py:117-122`, `type=float`). gemato 20.15 accepts `2.5` on
+/// all six; with a missing key it then fails on the key (rc 1, capture in
+/// `LLM/evidence/09.968/t1-timeout.txt`), while sestante keeps its own exit
+/// 2 for that I/O error. What this pins is that `--timeout 2.5` changes
+/// nothing else: the run ends exactly as the same command without it.
+#[test]
+fn gemato_accepts_a_fractional_timeout() {
+    let c = repo_tree("gm-t7-timeout-create");
+    let u = repo_tree("gm-t7-timeout-update");
+    assert_eq!(write_cmd("create", &u, &["-H", "SHA512"]).0, 0);
+    let file = support::scratch("gm-t7-timeout-file").join("f");
+    fs::write(&file, "x\n").unwrap();
+    let file = path_str(&file);
+    let cases: [(&str, &[&str]); 6] = [
+        ("verify", &[file]),
+        ("openpgp-verify", &[file]),
+        ("openpgp-verify-detached", &[file, file]),
+        ("gpg-wrap", &["-K", "/nonexistent/keys", "--", "true"]),
+        ("create", &["-H", "SHA512", path_str(&c)]),
+        ("update", &["-H", "SHA512", path_str(&u)]),
+    ];
+    for (cmd, base) in cases {
+        let mut plain = vec![cmd];
+        plain.extend(base);
+        let (want, _, _) = gemato(&plain);
+        let mut a = vec![cmd, "--timeout", "2.5"];
+        a.extend(base);
+        let (rc, out, err) = gemato(&a);
+        assert_eq!(rc, want, "{cmd}: {out}{err}");
+        assert!(!err.contains("--timeout"), "{cmd}: {out}{err}");
+    }
+}
+
+/// gemato 20.15 parses `--timeout` with Python `float()`, so `inf`, `nan`,
+/// `1e1`, `.5`, `5.`, `+3`, `2_5` and surrounding spaces are all accepted
+/// there and fail later (some with a traceback; capture in
+/// `LLM/evidence/09.968/t1-timeout.txt`). This is a decided difference: the
+/// port takes a plain decimal greater than zero and refuses the rest up
+/// front, because a traceback or a `curl --max-time` refusal serves nobody.
+#[test]
+fn gemato_refuses_a_bad_timeout() {
+    let r = repo_tree("gm-t7-timeout-refuse");
+    let c = repo_tree("gm-t7-timeout-ok-create");
+    let u = repo_tree("gm-t7-timeout-ok-update");
+    assert_eq!(write_cmd("create", &u, &["-H", "SHA512"]).0, 0);
+    let file = support::scratch("gm-t7-timeout-ok-file").join("f");
+    fs::write(&file, "x\n").unwrap();
+    let file = path_str(&file);
+    let cases: [(&str, &[&str]); 6] = [
+        ("verify", &[file]),
+        ("openpgp-verify", &[file]),
+        ("openpgp-verify-detached", &[file, file]),
+        ("gpg-wrap", &["-K", "/nonexistent/keys", "--", "true"]),
+        ("create", &["-H", "SHA512", path_str(&r)]),
+        ("update", &["-H", "SHA512", path_str(&r)]),
+    ];
+    for (cmd, base) in cases {
+        for v in [
+            "abc", "inf", "nan", "0", "-1", "2_5", " 3", "3 ", "1e1", ".5", "5.", "+3",
+        ] {
+            let mut a = vec![cmd, "--timeout", v];
+            a.extend(base);
+            let (rc, out, err) = gemato(&a);
+            assert_eq!(rc, 2, "{cmd} {v:?}: {out}{err}");
+            assert!(out.is_empty(), "{cmd} {v:?}: {out}{err}");
+            assert_eq!(
+                err,
+                format!("gemato: argument --timeout: invalid value: '{v}'\n"),
+                "{cmd} {v:?}"
+            );
+        }
+    }
+    assert!(
+        !r.join("Manifest").exists(),
+        "a refused create wrote a Manifest"
+    );
+    for (cmd, base) in [
+        ("create", ["-H", "SHA512", path_str(&c)]),
+        ("update", ["-H", "SHA512", path_str(&u)]),
+    ] {
+        for v in ["2.5", "3"] {
+            let mut a = vec![cmd, "--timeout", v];
+            a.extend(base);
+            let (rc, out, err) = gemato(&a);
+            assert_eq!(rc, 0, "{cmd} {v}: {out}{err}");
+            assert!(!err.contains("--timeout"), "{cmd} {v}: {out}{err}");
+        }
+    }
+}
+
+/// The WKD request gets `curl --max-time` with the value as given, without
+/// trailing zeros (`2.5`, `180`), and the isolated keyring's `dirmngr.conf`
+/// carries `math.ceil` of it (`openpgp.py:609-615`); without `--timeout`
+/// the default 180 is used and nothing is written for dirmngr.
+#[test]
+fn gemato_wkd_max_time_keeps_the_fraction() {
+    for (i, value) in [Some("2.5"), None].into_iter().enumerate() {
+        let tools = stub_tools(&format!("timeout-fraction-{i}"));
+        let work = support::scratch(&format!("gm-t7-timeout-fraction-{i}"));
+        let log = work.join("log");
+        let keys = work.join("keys");
+        fs::write(&keys, key_listing(&[(FPR1, "Joe <joe@example.org>")])).unwrap();
+        let import = work.join("import");
+        fs::write(&import, "").unwrap();
+        let refresh = work.join("refresh");
+        fs::write(&refresh, format!("{FPR1}\n")).unwrap();
+        let keyfile = work.join("keys.asc");
+        fs::write(&keyfile, "keys").unwrap();
+        let dirmngr = work.join("dirmngr.conf");
+        let t = tree(&format!("gm-t7-timeout-fraction-tree-{i}"));
+        let mut a = vec!["verify"];
+        if let Some(v) = value {
+            a.extend(["--timeout", v]);
+        }
+        a.extend(["-K", keyfile.to_str().unwrap(), path_str(&t)]);
+        let (rc, out, err) = run_stub(
+            &a,
+            &tools,
+            &[
+                ("GEMATO_STUB_LOG", log.to_str().unwrap().into()),
+                ("GEMATO_STUB_KEYS", keys.to_str().unwrap().into()),
+                ("GEMATO_STUB_IMPORT_OK", import.to_str().unwrap().into()),
+                ("GEMATO_STUB_REFRESH_OK", refresh.to_str().unwrap().into()),
+                ("GEMATO_STUB_DIRMNGR", dirmngr.to_str().unwrap().into()),
+            ],
+        );
+        assert_eq!(rc, 0, "{value:?}: {out}{err}");
+        let log = log_text(&log);
+        let want = value.unwrap_or("180");
+        assert!(log.contains(&format!("--max-time {want} ")), "{log}");
+        match value {
+            Some(_) => {
+                let conf = fs::read_to_string(&dirmngr).unwrap_or_default();
+                assert!(conf.contains("resolver-timeout 3\n"), "{conf}");
+                assert!(conf.contains("connect-timeout 3\n"), "{conf}");
+            }
+            None => assert!(!dirmngr.exists(), "{}", dirmngr.display()),
+        }
+    }
+}
