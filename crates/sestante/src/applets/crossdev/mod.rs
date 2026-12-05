@@ -1,8 +1,9 @@
 //! `crossdev`: validate a target tuple, plan a cross toolchain, and with
 //! `--execute` build it by calling `portuale` once per step. `--init-overlay`
 //! writes the overlay skeleton under `--root`; `--clean` removes what the
-//! build left.
+//! build left; `--check` reports whether it is healthy.
 
+mod check;
 mod clean;
 mod exec;
 mod overlay;
@@ -15,6 +16,7 @@ use std::path::{Component, Path};
 use super::args;
 use super::common::portuale_binary;
 use crate::common::{Common, Output};
+use check::check;
 use clean::clean;
 use exec::{ExecEnv, run_steps};
 use overlay::init_overlay;
@@ -23,7 +25,7 @@ use tuple::parse_tuple;
 
 const USAGE: &str = "usage: crossdev -t TUPLE [-S] [-v] [-P OPTS] [-s0..-s4] [--init-target] \
      [--show-target-cfg] [--ex-gcc] [--ex-gdb] [--binutils V] [--gcc V] [--libc V] [--kernel V] \
-     [--gdb V] [-O DIR] [--init-overlay] [--execute] [--with-headers] \
+     [--gdb V] [-O DIR] [--init-overlay] [--execute] [--check] [--with-headers] \
      [--i-know-this-writes-the-live-system]\n\
      crossdev -C TUPLE [--yes] [-O DIR] [--i-know-this-writes-the-live-system]";
 const WITH_VALUE: &[&str] = &[
@@ -77,6 +79,7 @@ const KNOWN: &[&str] = &[
     "ov-output",
     "init-overlay",
     "execute",
+    "check",
     "yes",
     "with-headers",
     "i-know-this-writes-the-live-system",
@@ -88,9 +91,9 @@ const OVERLAY_NAME: &str = "crossdev";
 const MAIN_TREE: &str = "/var/db/repos/gentoo";
 const LAYOUT_CONF: &str = "masters = gentoo\nthin-manifests = true\n";
 
-/// Runs `crossdev`; 0 on a plan (or a finished `--init-overlay`, `--execute`
-/// or `--clean`), 1 when a write, step or removal fails, 2 for usage errors,
-/// refusals and the host's own tuple.
+/// Runs `crossdev`; 0 on a plan (or a finished `--init-overlay`, `--execute`,
+/// `--check` or `--clean`), 1 when a write, step, check or removal fails, 2 for
+/// usage errors, refusals and the host's own tuple.
 pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let fail = |err: &mut dyn Write, msg: &str| {
         let _ = writeln!(err, "crossdev: {msg}");
@@ -146,6 +149,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         Err(e) => return fail(err, &e),
     };
     let json_out = common.output == Output::Json;
+    if p.has(&["check"]) {
+        return check(common, &target, out);
+    }
     if p.has(&["show-target-cfg"]) {
         show_cfg(&target, &opts, json_out, out);
         return 0;

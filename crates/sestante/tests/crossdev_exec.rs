@@ -639,6 +639,99 @@ fn clean_takes_the_tuple_as_its_value() {
     assert!(err.contains("not both") || err.contains("either"), "{err}");
 }
 
+/// A root a healthy `--check` accepts: the plan's packages in the VDB, the
+/// sysroot links the libc step writes and a compiler that answers
+/// `-dumpmachine`.
+fn healthy(name: &str) -> PathBuf {
+    let root = support::scratch(name);
+    let cat = format!("cross-{TUPLE}");
+    for (pn, ver) in [
+        ("binutils", "2.42"),
+        ("linux-headers", "6.6"),
+        ("gcc", "13.2.0"),
+        ("glibc", "2.38"),
+    ] {
+        support::entry(&root, &cat, &format!("{pn}-{ver}"), "0", "", &[]);
+    }
+    let sysroot = root.join("usr").join(TUPLE);
+    for dir in ["lib64", "usr/lib64"] {
+        fs::create_dir_all(sysroot.join(dir)).unwrap();
+        symlink(".", sysroot.join(dir).join("lp64d")).unwrap();
+    }
+    let bin = root.join("usr/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let gcc = bin.join(format!("{TUPLE}-gcc"));
+    fs::write(&gcc, format!("#!/bin/sh\necho {TUPLE}\n")).unwrap();
+    fs::set_permissions(&gcc, fs::Permissions::from_mode(0o755)).unwrap();
+    root
+}
+
+#[test]
+fn check_reports_a_healthy_toolchain() {
+    let root = healthy("crossdev-check-healthy");
+    let (rc, out, err) = support::on(&root, &["crossdev", "-t", TUPLE, "--check"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    for line in out.lines() {
+        assert!(line.starts_with("ok "), "unexpected check line: {line}");
+    }
+    assert!(
+        out.contains(&format!("cross-{TUPLE}/")),
+        "the packages are not reported: {out}"
+    );
+    assert!(
+        out.contains(&format!("usr/bin/{TUPLE}-gcc")),
+        "the compiler is not reported: {out}"
+    );
+}
+
+#[test]
+fn check_reports_a_removed_sysroot_link() {
+    let root = healthy("crossdev-check-link");
+    let link = root.join("usr").join(TUPLE).join("usr/lib64/lp64d");
+    fs::remove_file(&link).unwrap();
+    let (rc, out, err) = support::on(&root, &["crossdev", "-t", TUPLE, "--check"]);
+    assert_eq!(rc, 1, "{out}{err}");
+    let path = format!("usr/{TUPLE}/usr/lib64/lp64d");
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("missing ") && l.contains(&path)),
+        "the removed link is not reported: {out}"
+    );
+}
+
+#[test]
+fn check_reports_a_missing_compiler() {
+    let root = healthy("crossdev-check-gcc");
+    fs::remove_file(root.join("usr/bin").join(format!("{TUPLE}-gcc"))).unwrap();
+    let (rc, out, err) = support::on(&root, &["crossdev", "-t", TUPLE, "--check"]);
+    assert_eq!(rc, 1, "{out}{err}");
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("missing ") && l.contains(&format!("usr/bin/{TUPLE}-gcc"))),
+        "the missing compiler is not reported: {out}"
+    );
+    assert!(
+        out.contains("skipped"),
+        "the -dumpmachine run is not noted as skipped: {out}"
+    );
+}
+
+#[test]
+fn check_reports_no_cross_packages() {
+    let root = support::scratch("crossdev-check-empty");
+    let (rc, out, err) = support::on(&root, &["crossdev", "-t", TUPLE, "--check"]);
+    assert_eq!(rc, 1, "{out}{err}");
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("missing ") && l.contains("not installed")),
+        "no package is reported as not installed: {out}"
+    );
+    assert!(
+        out.contains(&format!("cross-{TUPLE}/binutils")),
+        "the package name is not reported: {out}"
+    );
+}
+
 #[test]
 fn clean_json_lists_one_object_per_removal() {
     let f = fixture("crossdev-clean-json");
