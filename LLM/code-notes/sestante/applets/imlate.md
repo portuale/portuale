@@ -1,5 +1,5 @@
 # crates/sestante/src/applets/imlate.rs
-gentoolkit's `imlate` (#858). The host's copy crashes without a Portage settings object, so the behaviour comes from the source only; no host comparison was possible.
+gentoolkit's `imlate` (#858). On Portage 3.0.83 the host's copy dies in `get_settings` (`portdbapi` has no `porttree_root`), so the oracle is a scratch patched copy: one `sed` line swaps the dead attribute for `porttrees[0]`, and the copy is never committed (gentoolkit is GPL-2). The captures, the recipe (`PORTDIR` + `PORTAGE_CONFIGROOT`) and the settings caveat are in `LLM/evidence/09.877/imlate-findings.md`; the follow-up slices are plan `09.1009-sestante-imlate-slices.opus.md`.
 
 ## fn late
 - Per slot, the best version the target arch can see (`-t`; a plain name means stable only, `~name` also testing; masked versions excluded, by `Vis`: the repositories, the profile chain and the user's `package.mask`/`package.unmask`). If MAIN is stable or `-arch` there it is skipped; `-*` without MAIN skipped; `~MAIN` is a "stable candidate" when the ebuild file is at least `--mtime` days old (default 30); no keyword is a "keyword candidate" (shown as `~name`). Dropped when an equal or newer stable version of MAIN exists (any slot when the slot is `0`).
