@@ -358,7 +358,7 @@ mod tests {
         let _guard = EVENT_TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let dir = portage_util::TempDir::new_in(Path::new("/tmp/opencode"), "progress-monitor");
+        let dir = portage_util::TempDir::new_in(Path::new("/tmp/opencode"), "promon");
         let run_dir = dir.join("run/portage");
         let monitor = crate::portageq::ResolveMonitor::start_for_test(&run_dir);
         let json_path = run_dir.join(format!("emerge-{}.json", std::process::id()));

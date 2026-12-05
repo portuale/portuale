@@ -714,7 +714,7 @@ mod tests {
     /// directory and the status file stay readable by another user.
     #[test]
     fn socket_mode_is_0600() {
-        let dir = scratch_run_dir("monitor-sock-mode");
+        let dir = scratch_run_dir("msockmode");
         let run_dir = dir.join("run/portage");
         let monitor = Monitor::start(&run_dir, false);
         assert!(
@@ -729,7 +729,7 @@ mod tests {
     /// depends on.
     #[test]
     fn json_mode_is_0644_and_dir_0755() {
-        let dir = scratch_run_dir("monitor-file-modes");
+        let dir = scratch_run_dir("mfilemodes");
         let run_dir = dir.join("run/portage");
         let monitor = Monitor::start(&run_dir, false);
         assert!(
@@ -745,7 +745,7 @@ mod tests {
     /// the merge monitor.
     #[test]
     fn resolve_monitor_uses_the_same_modes() {
-        let dir = scratch_run_dir("resolve-modes");
+        let dir = scratch_run_dir("rmodes");
         let run_dir = dir.join("run/portage");
         let monitor = ResolveMonitor::start_when("observability", &run_dir)
             .expect("a scratch run dir enables the resolve monitor");
@@ -760,7 +760,7 @@ mod tests {
     /// that runs the monitor.
     #[test]
     fn no_owner_is_changed() {
-        let dir = scratch_run_dir("monitor-owner");
+        let dir = scratch_run_dir("mowner");
         let run_dir = dir.join("run/portage");
         let monitor = Monitor::start(&run_dir, false);
         assert!(
@@ -988,7 +988,7 @@ mod tests {
     /// A stale socket left by a crashed run with this pid is replaced.
     #[test]
     fn resolve_monitor_rebinds_a_stale_socket() {
-        let dir = scratch_run_dir("resolve-rebind");
+        let dir = scratch_run_dir("rrebind");
         let run_dir = dir.join("run/portage");
         std::fs::create_dir_all(&run_dir).unwrap();
         let sock_path = run_dir.join(format!("emerge-{}.sock", std::process::id()));
@@ -1004,7 +1004,7 @@ mod tests {
     /// the same names.
     #[test]
     fn resolve_monitor_closes_before_merge_monitor_starts() {
-        let dir = scratch_run_dir("resolve-then-merge");
+        let dir = scratch_run_dir("rmerge");
         let run_dir = dir.join("run/portage");
         let monitor = ResolveMonitor::start_when("observability", &run_dir)
             .expect("a scratch run dir enables the resolve monitor");
@@ -1042,7 +1042,7 @@ mod tests {
     #[test]
     fn quiet_start_prints_nothing_on_an_unwritable_dir() {
         if let Ok(mode) = std::env::var(WARN_CHILD_ENV) {
-            let dir = scratch_run_dir(&format!("monitor-warn-{mode}"));
+            let dir = scratch_run_dir(&format!("mwarn-{mode}"));
             let blocker = dir.join("blocker");
             std::fs::write(&blocker, "not a directory").unwrap();
             let run_dir = blocker.join("run/portage");
