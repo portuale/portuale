@@ -309,6 +309,20 @@ residue), not part of this repository.
   identity to jobs or logs.
 - **No per-client job isolation.** Every authenticated client sees and can
   cancel every job.
+- **A forced kill is refused while a job is merging a package.** `kill` answers
+  `Refused` with `job is merging a package; use cancel`; `cancel` stays
+  available and avoids a half-merged package. The agent knows this from the
+  `merge_start`/`merge_done` boundaries `portuale` writes on the job's event
+  pipe. A job whose merge state is unknown (an adopted job, or a program that
+  has never written an event) is refused when its program can merge
+  (`portuale`, `mrg`, `emerge`, `sestante`) and allowed otherwise; an adopted
+  job under `--job-scope none` has no pidfd, so a kill that passes the merge
+  check still answers `JobNotRunning`. Two windows remain: a process that
+  called `setsid` has left the job's session and is not reached under
+  `--job-scope none`, and a replaced same-slot instance is unmerged without a
+  bracket of its own (a bracket for a same-version reinstall would nest for the
+  same cpv). The replace loop runs inside the new package's bracket, so it is
+  covered there; a cleanup that unmerges after a failed merge is not.
 - **No sandbox around a job.** An accepted `emerge` runs as root and does what
   the allowlist permits; the TLS layer does not narrow that.
 - **TCP is opt-in and off by default.** Nothing listens on a network address

@@ -15,3 +15,6 @@ The connection server: socket activation, the Unix accept loop, peer authorizati
 ## fn serve / fn serve_connection
 - `serve` is the Unix accept loop; a refused peer gets one `NotAllowed` frame and is closed without reading a request. `serve_connection` is generic over any split-able `AsyncRead + AsyncWrite`; the TLS listener uses the same handler.
 - `write_response` serializes behind the connection's `AsyncMutex` because the view ticker and request answers share the write half.
+
+## fn dispatch (the kill arm)
+- `Request::Kill` is shaped like `Cancel`, except that `Error::KillRefusedInMerge` becomes `ProtocolError::Refused { reason: "job is merging a package; use cancel" }` rather than the one `Invalid` every other runner error uses. The refusal is valid-but-declined, so a client can show the reason instead of a parse error. Every other error from `Runner::kill` stays `Invalid`, exactly like `cancel`.

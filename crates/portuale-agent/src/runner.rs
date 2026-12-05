@@ -2,8 +2,8 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::os::fd::AsFd;
+use std::io::{self, BufRead, Read, Write};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +12,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use portuale_agent_proto::{JobId, JobInfo, JobState, LogRequest, LogResponse, RunRequest};
+use rustix::io::Errno;
+use rustix::process::{Pid, PidfdFlags, Signal, kill_process_group, pidfd_open};
 
 use crate::emulator::Emulator;
 use crate::error::{Error, Result};
@@ -86,6 +88,87 @@ pub enum JobScope {
     Systemd,
 }
 
+/// What a job's event stream says about a package being written into `$ROOT`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MergeState {
+    /// A cpv is between `merge_start` and its `merge_done`.
+    InMerge,
+    /// The stream is healthy and no bracket is open.
+    NotInMerge,
+    /// There is no pipe, or no event line has ever been parsed.
+    Unknown,
+}
+
+/// The merge boundaries a job has reported on its event pipe.
+///
+/// The reader thread updates this under its own lock, never the runner's, so a
+/// slow event stream never delays the queue.
+#[derive(Default)]
+struct MergeWatch {
+    inner: Mutex<WatchInner>,
+}
+
+#[derive(Default)]
+struct WatchInner {
+    /// Whether a complete event line has ever been parsed.
+    seen_event: bool,
+    /// The cpvs whose `merge_start` is still open.
+    merging: HashSet<String>,
+}
+
+impl MergeWatch {
+    /// The state the parsed lines support so far.
+    fn state(&self) -> MergeState {
+        let inner = lock(&self.inner);
+        if !inner.seen_event {
+            return MergeState::Unknown;
+        }
+        if inner.merging.is_empty() {
+            MergeState::NotInMerge
+        } else {
+            MergeState::InMerge
+        }
+    }
+
+    /// Apply one line from the job's event pipe. A line that is not a JSON
+    /// event leaves the state untouched, as does an event outside the merge
+    /// vocabulary.
+    fn observe(&self, line: &str) {
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+            return;
+        };
+        let Some(kind) = event.get("ev").and_then(serde_json::Value::as_str) else {
+            return;
+        };
+        let cpv = event.get("cpv").and_then(serde_json::Value::as_str);
+        let mut inner = lock(&self.inner);
+        match kind {
+            "merge_start" => {
+                if let Some(cpv) = cpv {
+                    inner.merging.insert(cpv.to_owned());
+                }
+            }
+            "merge_done" => {
+                if let Some(cpv) = cpv {
+                    inner.merging.remove(cpv);
+                }
+            }
+            _ => {}
+        }
+        inner.seen_event = true;
+    }
+}
+
+/// The running wrapper under [`JobScope::None`], held so a forced kill can
+/// reach the job's processes without trusting a bare pid.
+struct Wrapper {
+    /// The wrapper's process id, which is also the job session's id.
+    pid: Pid,
+    /// Identity-safe handle: a pidfd still names the original process after
+    /// the pid has been recycled.
+    pidfd: OwnedFd,
+}
+
 /// The runner owns the job queue and the one worker that drains it.
 pub struct Runner {
     jobs_dir: PathBuf,
@@ -118,8 +201,14 @@ struct State {
     /// The emulator of the running job, kept so a client can read its line
     /// count while it runs.
     emulator: Option<Arc<Mutex<Emulator>>>,
+    /// The running job's event pipe, so a forced kill can see a merge.
+    merge: Option<Arc<MergeWatch>>,
+    /// The running wrapper, under [`JobScope::None`].
+    wrapper: Option<Wrapper>,
     /// The job a client asked to cancel; its end is recorded as cancelled.
     cancel_requested: Option<JobId>,
+    /// The job a client asked to force-kill; its end is recorded as killed.
+    kill_requested: Option<JobId>,
     finished: HashMap<JobId, JobInfo>,
     shutdown: bool,
 }
@@ -129,10 +218,21 @@ struct Outcome {
     status: JobStatus,
     /// Whether a cancel was requested before the job ended.
     cancelled: bool,
+    /// Whether a forced kill was requested before the job ended.
+    killed: bool,
     /// A problem with recording the output, if any.
     note: Option<String>,
     /// Frozen rows plus the non-empty rows left on screen at the end.
     total_lines: u64,
+}
+
+/// The requests a client made against the running job.
+#[derive(Clone, Copy, Default)]
+struct Requests {
+    /// A cancel was requested.
+    cancelled: bool,
+    /// A forced kill was requested.
+    killed: bool,
 }
 
 impl Runner {
@@ -473,6 +573,93 @@ impl Runner {
         state.cancel_requested = Some(job.clone());
         Ok(())
     }
+
+    /// Force `job` to stop by killing the processes it started.
+    ///
+    /// Under [`JobScope::None`] every process group in the wrapper's session is
+    /// sent `SIGKILL`, except the wrapper's own group: the wrapper survives to
+    /// write the job's status. A process that called `setsid` has left the
+    /// job's session and is not reached. Under [`JobScope::Systemd`] the job's
+    /// scope is killed, wrapper included. A job that ends after the request is
+    /// recorded [`JobState::Cancelled`] with `last_event` `killed`, whatever
+    /// its exit status, and keeps the wrapper's error as its reason.
+    ///
+    /// A forced kill is refused while the job is writing a package into
+    /// `$ROOT`: a half-merged or half-removed package is worse than a job only
+    /// `cancel` can stop. A job whose merge state is unknown is refused when
+    /// its program can merge packages, and allowed otherwise. Nothing is
+    /// signalled and no kill is recorded on a refusal.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownJob`] and [`Error::JobNotRunning`] exactly as
+    /// [`Self::cancel`], [`Error::KillRefusedInMerge`] for the refusal above,
+    /// and [`Error::Io`] when the signal cannot be sent.
+    pub fn kill(&self, job: &JobId) -> Result<()> {
+        {
+            let state = lock(&self.shared.state);
+            if !state.known.contains(job) {
+                return Err(Error::UnknownJob(job.clone()));
+            }
+        }
+        // The record names the program, which decides whether an unknown merge
+        // state is safe. It is read only for a job the runner knows, so no
+        // client-supplied path is joined to the job root.
+        let argv = JobMeta::load(&self.job_dir(job))
+            .map(|record| record.argv)
+            .unwrap_or_default();
+        let mut state = lock(&self.shared.state);
+        if state.running.as_ref() != Some(job) {
+            return Err(Error::JobNotRunning(job.clone()));
+        }
+        let merge = state
+            .merge
+            .as_ref()
+            .map_or(MergeState::Unknown, |watch| watch.state());
+        if merge == MergeState::InMerge || (merge == MergeState::Unknown && merges_packages(&argv))
+        {
+            return Err(Error::KillRefusedInMerge);
+        }
+        match self.shared.scope {
+            JobScope::Systemd => {
+                // The scope name cannot be recycled, so this path needs no pid.
+                state.kill_requested = Some(job.clone());
+                drop(state);
+                self.kill_scope(job)
+            }
+            JobScope::None => {
+                let pid = {
+                    let wrapper = state
+                        .wrapper
+                        .as_ref()
+                        .ok_or_else(|| Error::JobNotRunning(job.clone()))?;
+                    if !wrapper_is_alive(&wrapper.pidfd)? {
+                        return Err(Error::JobNotRunning(job.clone()));
+                    }
+                    wrapper.pid
+                };
+                state.kill_requested = Some(job.clone());
+                drop(state);
+                kill_session_process_groups(pid)
+            }
+        }
+    }
+
+    /// Kill a job's systemd scope and wait for `systemctl` to finish.
+    fn kill_scope(&self, job: &JobId) -> Result<()> {
+        match scope_kill_command(job).status() {
+            Ok(_status) => Ok(()),
+            Err(error) => {
+                // No signal was sent, so undo the request: the job must not be
+                // recorded as killed because `systemctl` could not run.
+                let mut state = lock(&self.shared.state);
+                if state.kill_requested.as_ref() == Some(job) {
+                    state.kill_requested = None;
+                }
+                Err(Error::Io(error))
+            }
+        }
+    }
 }
 
 impl Drop for Runner {
@@ -547,6 +734,150 @@ fn write_interrupt(master: &File) -> Result<()> {
             Err(error) => return Err(Error::Io(error)),
         }
     }
+}
+
+/// Whether `argv` names a program that can write a package into `$ROOT`.
+///
+/// These are the programs the allowlist admits that can install, remove or
+/// merge packages. A job whose program is one of them and whose merge state is
+/// unknown is refused a forced kill; any other program cannot merge, so an
+/// unknown state is safe.
+fn merges_packages(argv: &[String]) -> bool {
+    let Some(program) = argv.first() else {
+        return false;
+    };
+    let Some(name) = Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+    else {
+        return false;
+    };
+    matches!(name, "portuale" | "mrg" | "emerge" | "sestante")
+}
+
+/// The command that kills a job's systemd scope.
+///
+/// The argv is built as an array, so the job id can never be read as a shell
+/// word.
+fn scope_kill_command(job: &JobId) -> Command {
+    let mut command = Command::new("systemctl");
+    command
+        .arg("kill")
+        .arg("--signal=SIGKILL")
+        .arg(format!("portuale-job-{job}.scope"));
+    command
+}
+
+/// Open the event pipe: the agent reads the first descriptor, the job writes
+/// the second. Both are close-on-exec in this process; the child keeps its own
+/// copy at [`pty::EVENT_FD`].
+fn event_pipe() -> Result<(File, File)> {
+    let mut fds = [0; 2];
+    // SAFETY: `fds` has room for two descriptors; `pipe2` only writes into it.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(Error::Io(io::Error::last_os_error()));
+    }
+    // SAFETY: `pipe2` returned two fresh descriptors this process owns.
+    Ok(unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) })
+}
+
+/// Parse the job's event lines until the pipe closes.
+fn read_events(read: File, watch: Arc<MergeWatch>) {
+    let mut reader = io::BufReader::new(read);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => return,
+            Ok(_) => watch.observe(line.trim_end()),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return,
+        }
+    }
+}
+
+/// Whether the process a pidfd names still exists.
+///
+/// The pidfd keeps the identity across a pid recycle, so this is safe where
+/// `kill(pid, 0)` would be not.
+fn wrapper_is_alive(pidfd: &OwnedFd) -> Result<bool> {
+    // SAFETY: `pidfd` is open and signal 0 sends nothing; the siginfo pointer
+    // is allowed to be null.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            pidfd.as_raw_fd(),
+            0,
+            std::ptr::null::<libc::siginfo_t>(),
+            0u32,
+        )
+    };
+    if result == 0 {
+        return Ok(true);
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ESRCH) {
+        return Ok(false);
+    }
+    Err(Error::Io(error))
+}
+
+/// Send `SIGKILL` to every process group in `session`, except the group led by
+/// the session leader itself (the job wrapper), which must survive to record
+/// the job's status.
+///
+/// A group that ended between the scan and the signal is ignored.
+fn kill_session_process_groups(session: Pid) -> Result<()> {
+    for group in session_process_groups(session)? {
+        match kill_process_group(group, Signal::KILL) {
+            Ok(()) => {}
+            Err(error) if error == Errno::SRCH => {}
+            Err(error) => return Err(Error::Io(error.into())),
+        }
+    }
+    Ok(())
+}
+
+/// The process groups of every process in `session`, read from `/proc`.
+fn session_process_groups(session: Pid) -> Result<Vec<Pid>> {
+    let session = session.as_raw_nonzero().get();
+    let mut groups = HashSet::new();
+    for entry in fs::read_dir("/proc")? {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            continue;
+        };
+        let Some((group, owner)) = stat_group_and_session(&stat) else {
+            continue;
+        };
+        if owner == session && group != session {
+            groups.insert(group);
+        }
+    }
+    Ok(groups.into_iter().filter_map(Pid::from_raw).collect())
+}
+
+/// The process group id and session id of a `/proc/<pid>/stat` line.
+///
+/// After the parenthesised command name the fields are state, parent, process
+/// group and session, so the two wanted values are the third and fourth.
+fn stat_group_and_session(stat: &str) -> Option<(i32, i32)> {
+    let (_, after_name) = stat.rsplit_once(')')?;
+    let mut fields = after_name.split_whitespace();
+    let _state = fields.next()?;
+    let _parent = fields.next()?;
+    let group = fields.next()?.parse().ok()?;
+    let session = fields.next()?.parse().ok()?;
+    Some((group, session))
 }
 
 /// What the startup scan found in the job root.
@@ -719,6 +1050,7 @@ fn apply_status(dir: &Path, record: &mut JobMeta, status: JobStatus, output_lost
         Outcome {
             status,
             cancelled: false,
+            killed: false,
             note: None,
             total_lines,
         },
@@ -806,7 +1138,10 @@ fn dispatch(shared: &Arc<Shared>, views: &Views) {
             state.running = None;
             state.master = None;
             state.emulator = None;
+            state.merge = None;
+            state.wrapper = None;
             state.cancel_requested = None;
+            state.kill_requested = None;
             state.finished.insert(job, info);
             shared.changed.notify_all();
             prune_finished(shared, &mut state, &open.jobs());
@@ -896,6 +1231,7 @@ fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
         state.master = Some(Arc::clone(&master));
         state.emulator = Some(Arc::clone(&emulator));
         state.cancel_requested = None;
+        state.kill_requested = None;
     }
     record.last_event = Some("reattached after an agent restart".to_owned());
     if let Err(error) = record.save(&dir) {
@@ -926,12 +1262,15 @@ fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
     let note = reader
         .join()
         .unwrap_or_else(|_| Some("the output thread panicked".to_owned()));
-    let cancelled = {
+    let (cancelled, killed) = {
         let mut state = lock(&shared.state);
         // The master stays reachable until the pump has ended, so `cancel` can
         // type the interrupt for the whole life of an adopted job.
         state.master = None;
-        state.cancel_requested.take().as_ref() == Some(&job)
+        (
+            state.cancel_requested.take().as_ref() == Some(&job),
+            state.kill_requested.take().as_ref() == Some(&job),
+        )
     };
     let status = wait_for_status(&dir).unwrap_or_else(|| JobStatus {
         error: Some(
@@ -940,7 +1279,13 @@ fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
         ended_at_ms: now_ms(),
         ..JobStatus::default()
     });
-    let outcome = output_outcome(&dir, &emulator, status, cancelled, note);
+    let outcome = output_outcome(
+        &dir,
+        &emulator,
+        status,
+        Requests { cancelled, killed },
+        note,
+    );
     finish(&mut record, outcome);
     if let Err(error) = record.save(&dir) {
         eprintln!("portuale-agent: cannot record job {job}: {error}");
@@ -1002,7 +1347,7 @@ fn output_outcome(
     dir: &Path,
     emulator: &Mutex<Emulator>,
     status: JobStatus,
-    cancelled: bool,
+    requests: Requests,
     note: Option<String>,
 ) -> Outcome {
     // The last screen lives in the emulator only; keep it beside the frozen
@@ -1018,7 +1363,8 @@ fn output_outcome(
     };
     Outcome {
         status,
-        cancelled,
+        cancelled: requests.cancelled,
+        killed: requests.killed,
         note,
         total_lines,
     }
@@ -1035,11 +1381,50 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
     // the wrapper is gone, so the master never waits in `read`.
     rustix::io::ioctl_fionbio(&pair.master, true)?;
     let master = Arc::new(pair.master);
-    let mut wrapper = wrapper_command(shared.scope, &shared.executable, job, dir, &record.argv);
-    let mut child = pty::spawn_in_new_session(&mut wrapper, &pair.slave)?;
+    let (event_read, event_write) = event_pipe()?;
+    let watch = Arc::new(MergeWatch::default());
+    // A watcher that cannot start must not fail the job: without a reader the
+    // job's write would raise SIGPIPE, so the pipe is dropped whole and the
+    // merge state stays unknown.
+    let event_write = {
+        let watch = Arc::clone(&watch);
+        match std::thread::Builder::new()
+            .name("job-events".to_owned())
+            .spawn(move || read_events(event_read, watch))
+        {
+            Ok(_) => Some(event_write),
+            Err(error) => {
+                eprintln!("portuale-agent: cannot watch job {job}'s merge events: {error}");
+                drop(event_write);
+                None
+            }
+        }
+    };
+    let mut command = wrapper_command(shared.scope, &shared.executable, job, dir, &record.argv);
+    if event_write.is_some() {
+        command.env("PORTUALE_EVENT_FD", pty::EVENT_FD.to_string());
+    }
+    let mut child =
+        pty::spawn_in_new_session_with_event(&mut command, &pair.slave, event_write.as_ref())?;
+    // The child holds its own copy at `EVENT_FD`; the parent's write end must
+    // close or the pipe never reports the end of the job tree.
+    drop(event_write);
+    let wrapper = match shared.scope {
+        JobScope::None => {
+            let pid = Pid::from_raw(child.id() as i32)
+                .ok_or_else(|| Error::Io(io::Error::other("the wrapper has no pid")))?;
+            Some(Wrapper {
+                pid,
+                pidfd: pidfd_open(pid, PidfdFlags::empty())?,
+            })
+        }
+        // The spawned process is `systemd-run`; the scope path never reads a
+        // pid.
+        JobScope::Systemd => None,
+    };
     // The command keeps its own copies of the slave's descriptors; drop them
     // and ours, or the master never reports the job's end.
-    drop(wrapper);
+    drop(command);
     drop(pair.slave);
 
     let pty_path = dir.join(meta::PTY_FILE);
@@ -1053,13 +1438,16 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
             .spawn(move || pump(master, &pty_path, &stop, &emulator, None))?
     };
 
-    // Register the master and the emulator before the record says the job is
-    // running, so a client that sees `running` on disk can cancel it and read
-    // its line count.
+    // Register the master, the emulator and the event watcher before the
+    // record says the job is running, so a client that sees `running` on disk
+    // can cancel or kill it and read its line count.
     {
         let mut state = lock(&shared.state);
         state.master = Some(Arc::clone(&master));
         state.emulator = Some(Arc::clone(&emulator));
+        state.merge = Some(watch);
+        state.wrapper = wrapper;
+        state.kill_requested = None;
     }
 
     record.state = JobState::Running;
@@ -1078,10 +1466,15 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
     }
 
     let wrapper_end = child.wait();
-    let cancelled = {
+    let (cancelled, killed) = {
         let mut state = lock(&shared.state);
         state.master = None;
-        state.cancel_requested.take().as_ref() == Some(job)
+        state.wrapper = None;
+        state.merge = None;
+        (
+            state.cancel_requested.take().as_ref() == Some(job),
+            state.kill_requested.take().as_ref() == Some(job),
+        )
     };
     stop.store(true, Ordering::SeqCst);
     let note = reader
@@ -1095,7 +1488,13 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
         ended_at_ms: now_ms(),
         ..JobStatus::default()
     });
-    Ok(output_outcome(dir, &emulator, status, cancelled, note))
+    Ok(output_outcome(
+        dir,
+        &emulator,
+        status,
+        Requests { cancelled, killed },
+        note,
+    ))
 }
 
 /// The command that starts the wrapper, directly or through a systemd scope.
@@ -1201,14 +1600,18 @@ fn pump_bytes(
 /// Fill the record's final fields from the wrapper's status and the output
 /// note.
 ///
-/// A cancel request alone does not make a job cancelled: the command must also
-/// have ended because of the interrupt, by `SIGINT` or with the conventional
-/// exit status 130. A command that ignored the interrupt ends by its own
-/// outcome and the request is only mentioned in `last_event`.
+/// A forced kill is recorded as `Cancelled` with the last event `killed`,
+/// whatever the wrapper reported, because the job ended on the agent's request
+/// rather than by its own outcome. A cancel request alone does not make a job
+/// cancelled: the command must also have ended because of the interrupt, by
+/// `SIGINT` or with the conventional exit status 130. A command that ignored
+/// the interrupt ends by its own outcome and the request is only mentioned in
+/// `last_event`.
 fn finish(record: &mut JobMeta, outcome: Outcome) {
     let Outcome {
         status,
         cancelled,
+        killed,
         note,
         total_lines,
     } = outcome;
@@ -1231,6 +1634,12 @@ fn finish(record: &mut JobMeta, outcome: Outcome) {
     record.exit = status.exit;
     record.signal = status.signal;
     record.ended_at_ms = Some(status.ended_at_ms);
+    if killed {
+        record.state = JobState::Cancelled;
+        record.last_event = Some("killed".to_owned());
+        record.reason = reason;
+        return;
+    }
     if ended_by_interrupt {
         record.state = JobState::Cancelled;
         record.last_event = Some(match record.exit {
@@ -1359,6 +1768,46 @@ mod tests {
                 "-p",
             ]
         );
+    }
+
+    #[test]
+    fn kill_command_names_the_scope() {
+        let command = scope_kill_command(&job());
+        assert_eq!(command.get_program(), "systemctl");
+        let args: Vec<&str> = command
+            .get_args()
+            .map(|argument| argument.to_str().unwrap())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "kill",
+                "--signal=SIGKILL",
+                "portuale-job-1796350930472-3311241-000000.scope",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_a_merger_program_makes_an_unknown_state_unsafe() {
+        for program in [
+            "/usr/bin/emerge",
+            "/usr/bin/portuale",
+            "/usr/bin/mrg",
+            "/usr/bin/sestante",
+        ] {
+            assert!(
+                merges_packages(&[program.to_owned()]),
+                "{program} can merge"
+            );
+        }
+        for program in ["/bin/sh", "/bin/sleep", "/usr/bin/qcheck"] {
+            assert!(
+                !merges_packages(&[program.to_owned()]),
+                "{program} cannot merge"
+            );
+        }
+        assert!(!merges_packages(&[]));
     }
 
     #[test]

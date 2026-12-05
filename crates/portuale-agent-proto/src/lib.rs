@@ -7,8 +7,8 @@
 //! frames over any byte stream ([`frame`]), so nothing here assumes a Unix
 //! socket either.
 //!
-//! Only the v0 commands are modelled: `run`, `list`, `get`, `cancel`, `view`,
-//! `view_move`, `view_rate`, `view_close` and `log`. `input`, `answer`,
+//! Only the v0 commands are modelled: `run`, `list`, `get`, `cancel`, `kill`,
+//! `view`, `view_move`, `view_rate`, `view_close` and `log`. `input`, `answer`,
 //! `resize`, `attach` and `subscribe_events` are out of v0.
 
 pub mod frame;

@@ -20,6 +20,9 @@ pub enum Error {
     UnknownView(ViewId),
     /// The runner knows the job but it is not the one running now.
     JobNotRunning(JobId),
+    /// A forced kill was refused because the job is writing a package into
+    /// `$ROOT`.
+    KillRefusedInMerge,
     /// The runner stopped before the job reached a terminal state.
     RunnerStopped,
     /// A job has no frozen line with this index.
@@ -37,6 +40,7 @@ impl fmt::Display for Error {
             Self::UnknownJob(job) => write!(formatter, "unknown job {job}"),
             Self::UnknownView(view) => write!(formatter, "unknown view {view}"),
             Self::JobNotRunning(job) => write!(formatter, "job {job} is not running"),
+            Self::KillRefusedInMerge => write!(formatter, "job is merging a package; use cancel"),
             Self::RunnerStopped => write!(formatter, "the job runner stopped"),
             Self::NoSuchLine(index) => write!(formatter, "no frozen line {index}"),
             Self::NoListeningSocket => write!(
@@ -56,6 +60,7 @@ impl std::error::Error for Error {
             | Self::UnknownJob(_)
             | Self::UnknownView(_)
             | Self::JobNotRunning(_)
+            | Self::KillRefusedInMerge
             | Self::RunnerStopped
             | Self::NoSuchLine(_)
             | Self::NoListeningSocket => None,

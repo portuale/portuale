@@ -201,6 +201,23 @@ async fn wait_done(client: &mut UnixStream, job: &JobId) -> JobInfo {
     }
 }
 
+async fn wait_running(client: &mut UnixStream, job: &JobId) -> JobInfo {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        send(client, &Request::Get { job: job.clone() }).await;
+        match recv(client).await {
+            Response::Get { job: info } => match info.state {
+                JobState::Running => return info,
+                JobState::Queued => {}
+                other => panic!("job {job} reached {other:?} before it ran"),
+            },
+            other => panic!("expected the job record, got {other:?}"),
+        }
+        assert!(Instant::now() < deadline, "job {job} never ran");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// A child process that is killed when it is dropped.
 struct ChildGuard {
     child: Child,
@@ -447,6 +464,55 @@ fn garbage_json_gets_an_error_and_the_agent_keeps_serving() {
         let mut second = connect(&agent.socket).await;
         send(&mut second, &Request::List).await;
         assert!(matches!(recv(&mut second).await, Response::List { .. }));
+    });
+}
+
+#[test]
+fn kill_refusal_reaches_the_client() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    let ready = agent._dir.path().join("ready");
+    let script = format!(
+        "eval \"exec 3>&$PORTUALE_EVENT_FD\"\n\
+         printf '%s\\n' '{{\"ev\":\"merge_start\",\"cpv\":\"dev-libs/fixture-1\"}}' >&3\n\
+         echo ready > \"{}\"\n\
+         sleep 60\n",
+        ready.display()
+    );
+    agent.block_on(async {
+        let mut client = connect(&agent.socket).await;
+        send(&mut client, &sh(&script)).await;
+        let job = match recv(&mut client).await {
+            Response::Run { job } => job,
+            other => panic!("run was refused: {other:?}"),
+        };
+        wait_running(&mut client, &job).await;
+        // The event reader parses the merge boundary on its own thread.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        send(&mut client, &Request::Kill { job: job.clone() }).await;
+        let response = recv(&mut client).await;
+        match &response {
+            Response::Error(ProtocolError::Refused { reason }) => {
+                assert_eq!(reason, "job is merging a package; use cancel");
+            }
+            other => panic!("kill during a merge got {other:?}"),
+        }
+        let payload = encode_json(&response).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(value["result"], "error");
+        assert_eq!(value["error"], "refused");
+        assert_eq!(value["reason"], "job is merging a package; use cancel");
+
+        // The refusal killed nothing and the connection keeps serving.
+        send(&mut client, &Request::Get { job: job.clone() }).await;
+        match recv(&mut client).await {
+            Response::Get { job: info } => assert_eq!(info.state, JobState::Running),
+            other => panic!("get after the refusal returned {other:?}"),
+        }
+
+        // Cancel is still the way to stop a merging job.
+        send(&mut client, &Request::Cancel { job: job.clone() }).await;
+        assert!(matches!(recv(&mut client).await, Response::Cancel { .. }));
     });
 }
 

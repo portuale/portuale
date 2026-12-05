@@ -23,6 +23,11 @@ pub enum Request {
         /// The job to interrupt.
         job: JobId,
     },
+    /// Kill a running job and every process it started.
+    Kill {
+        /// The job to kill.
+        job: JobId,
+    },
     /// Open a terminal view.
     View(ViewRequest),
     /// Scroll an open view.
@@ -64,6 +69,13 @@ pub enum Response {
         /// Its state right after the interrupt.
         state: JobState,
     },
+    /// The kill was requested and the job is ending.
+    Kill {
+        /// The job that was killed.
+        job: JobId,
+        /// Its state right after the request.
+        state: JobState,
+    },
     /// A view is open; a full [`ViewFrame`] follows.
     View {
         /// The new view.
@@ -94,6 +106,12 @@ pub enum ProtocolError {
     /// One argv token was refused; the client shows the reason under that
     /// token of the free-text field.
     InvalidArg(InvalidArg),
+    /// The request was valid but the agent will not carry it out; `reason`
+    /// says why, in a sentence a person can read.
+    Refused {
+        /// Why the agent refused, for the person who asked.
+        reason: String,
+    },
 }
 
 /// The token that broke a `run` request.

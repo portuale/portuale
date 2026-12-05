@@ -606,6 +606,7 @@
 - [crates/portuale-agent/src/views.rs](portuale-agent/views.md) — Terminal views: windows over a job's frozen rows and its active screen.
 
 ## portuale-agent-proto
+- [crates/portuale-agent-proto/src/message.rs](portuale-agent-proto/message.md) — Requests, responses and the error shapes of the control protocol.
 - [crates/portuale-agent-proto/src/split.rs](portuale-agent-proto/split.md) — The word splitter for the client's free-text field.
 - [crates/portuale-agent-proto/src/validate.rs](portuale-agent-proto/validate.md) — The closed allowlist applied to an agent job's `emerge` argv.
 

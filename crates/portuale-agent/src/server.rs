@@ -509,6 +509,21 @@ where
             },
             Err(_error) => vec![invalid()],
         },
+        Request::Kill { job } => match runner.kill(&job) {
+            Ok(()) => match runner.get(&job) {
+                Ok(info) => vec![Response::Kill {
+                    job: info.job,
+                    state: info.state,
+                }],
+                Err(_error) => vec![invalid()],
+            },
+            Err(error @ Error::KillRefusedInMerge) => {
+                vec![Response::Error(ProtocolError::Refused {
+                    reason: error.to_string(),
+                })]
+            }
+            Err(_error) => vec![invalid()],
+        },
         Request::View(request) => open_view(runner, limits, views, request),
         Request::ViewMove(request) => move_view(runner, limits, views, request),
         Request::ViewRate(request) => {

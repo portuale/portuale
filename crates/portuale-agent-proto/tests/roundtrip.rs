@@ -142,6 +142,9 @@ fn every_request_round_trips() {
         Request::Cancel {
             job: job_id("01JOB"),
         },
+        Request::Kill {
+            job: job_id("01JOB"),
+        },
         Request::View(ViewRequest {
             job: job_id("01JOB"),
             anchor: Anchor::Tail,
@@ -193,6 +196,10 @@ fn every_response_round_trips() {
             job: job_id("01JOB"),
             state: JobState::Cancelled,
         },
+        Response::Kill {
+            job: job_id("01JOB"),
+            state: JobState::Cancelled,
+        },
         Response::View {
             view: ViewId::new(7),
         },
@@ -212,10 +219,45 @@ fn every_response_round_trips() {
             token: "--sync".into(),
             reason: "changes the command class".into(),
         })),
+        Response::Error(ProtocolError::Refused {
+            reason: "job is merging a package; use cancel".into(),
+        }),
     ];
     for response in &responses {
         roundtrip(response);
     }
+}
+
+#[test]
+fn kill_messages_roundtrip() {
+    let request = Request::Kill {
+        job: job_id("01JOB"),
+    };
+    assert_eq!(
+        encode_json(&request).unwrap(),
+        br#"{"type":"kill","job":"01JOB"}"#.to_vec()
+    );
+    roundtrip(&request);
+
+    let response = Response::Kill {
+        job: job_id("01JOB"),
+        state: JobState::Cancelled,
+    };
+    assert_eq!(
+        encode_json(&response).unwrap(),
+        br#"{"result":"kill","job":"01JOB","state":"cancelled"}"#.to_vec()
+    );
+    roundtrip(&response);
+
+    let refused = Response::Error(ProtocolError::Refused {
+        reason: "job is merging a package; use cancel".into(),
+    });
+    assert_eq!(
+        encode_json(&refused).unwrap(),
+        br#"{"result":"error","error":"refused","reason":"job is merging a package; use cancel"}"#
+            .to_vec()
+    );
+    roundtrip(&refused);
 }
 
 #[test]
