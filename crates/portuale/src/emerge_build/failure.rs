@@ -662,6 +662,26 @@ mod tests {
     }
 
     #[test]
+    fn profile_implicit_iuse_follows_the_resolved_config() {
+        // No config in scope: empty. A resolved config hands over its
+        // `IUSE_EFFECTIVE` set unchanged.
+        let none = ebuild_merge::MergeOptions::default();
+        assert!(profile_implicit_iuse(&none).is_empty());
+        let config = portage_profile::Config {
+            iuse_effective: HashSet::from(["flag".to_string()]),
+            ..portage_profile::Config::default()
+        };
+        let some = ebuild_merge::MergeOptions {
+            resolved_config: Some(std::sync::Arc::new(config)),
+            ..ebuild_merge::MergeOptions::default()
+        };
+        assert_eq!(
+            profile_implicit_iuse(&some),
+            HashSet::from(["flag".to_string()])
+        );
+    }
+
+    #[test]
     fn dropped_notice_carries_portages_trailing_slash_on_a_non_root() {
         // Portage `Scheduler.py:2743-2749` prints `pkg.root`, which always
         // carries exactly one trailing slash (`set_root_override`,

@@ -96,6 +96,32 @@ fn use_dep_default_is_honoured() {
 }
 
 #[test]
+fn implicit_iuse_flips_met_by_installed_copy() {
+    // `[flag(+)]` against a copy whose `IUSE` and `USE` both lack `flag`.
+    // With an empty implicit set the `(+)` default excuses the missing flag,
+    // so the atom is met; the profile's implicit `IUSE` counts as declared,
+    // the default stops applying and the atom needs the (disabled) flag, so
+    // it is unmet. A plain `[flag]` is unmet both ways, so the `(+)` shape is
+    // what makes the set load-bearing.
+    let root = tempdir();
+    install_bad(&root, "1", "0/1", "");
+    let dependent = dep_on_bad("dev-libs/bad[flag(+)]", "dev-libs/bad[flag(+)]");
+    assert!(met_by_installed_copy(
+        &dependent,
+        &bad_cp(),
+        &root,
+        &HashSet::new()
+    ));
+    let implicit: HashSet<String> = ["flag".to_string()].into_iter().collect();
+    assert!(!met_by_installed_copy(
+        &dependent,
+        &bad_cp(),
+        &root,
+        &implicit
+    ));
+}
+
+#[test]
 fn conditional_use_dep_uses_the_dependents_use() {
     // Same installed copy both times (it declares `flag` but has it off).
     // With the dependent's `flag` on, the edge evaluates to `[flag]` and is
