@@ -98,6 +98,84 @@ pub fn server_config(files: &TlsFiles) -> Result<Arc<ServerConfig>, String> {
     Ok(Arc::new(config))
 }
 
+/// Check that a private key file is a regular file owned by `expected_uid`
+/// and inaccessible to group and others.
+///
+/// # Errors
+///
+/// Returns a message naming the file and the first rule it breaks: not a
+/// regular file, another owner, or mode bits beyond `0600`.
+pub fn check_key_file(path: &Path, expected_uid: u32) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata =
+        std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(format!("{}: not a regular file", path.display()));
+    }
+    if metadata.uid() != expected_uid {
+        return Err(format!(
+            "{}: owned by uid {}, expected uid {expected_uid}",
+            path.display(),
+            metadata.uid()
+        ));
+    }
+    let mode = metadata.mode() & 0o777;
+    if mode & 0o077 != 0 {
+        return Err(format!(
+            "{}: mode {mode:04o} is accessible by group or others (use 0600)",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse to serve TCP with a validator that is not the argv allowlist.
+///
+/// # Errors
+///
+/// Returns a message when `validator` does not apply the allowlist.
+pub fn ensure_allowlist<V: Validator + ?Sized>(validator: &V) -> Result<(), String> {
+    if validator.is_allowlist() {
+        Ok(())
+    } else {
+        Err("the TCP listener needs the argv allowlist validator".to_owned())
+    }
+}
+
+/// Build the TLS configuration for an inherited TCP listener.
+///
+/// Returns `None` when no `tcp` descriptor was inherited; the three flags are
+/// ignored in that case. When one was, every flag is required, the key must
+/// pass [`check_key_file`] with `expected_uid`, and the three PEM files must
+/// form a working mutual-TLS configuration.
+///
+/// # Errors
+///
+/// Returns the first missing flag by name, the failing key rule, or the
+/// certificate error from [`server_config`].
+pub fn tcp_server_config(
+    tcp: bool,
+    cert: Option<&Path>,
+    key: Option<&Path>,
+    client_ca: Option<&Path>,
+    expected_uid: u32,
+) -> Result<Option<Arc<ServerConfig>>, String> {
+    if !tcp {
+        return Ok(None);
+    }
+    let cert = cert.ok_or_else(|| "a tcp socket needs --tls-cert PATH".to_owned())?;
+    let key = key.ok_or_else(|| "a tcp socket needs --tls-key PATH".to_owned())?;
+    let client_ca = client_ca.ok_or_else(|| "a tcp socket needs --client-ca PATH".to_owned())?;
+    check_key_file(key, expected_uid)?;
+    server_config(&TlsFiles {
+        cert: cert.to_owned(),
+        key: key.to_owned(),
+        client_ca: client_ca.to_owned(),
+    })
+    .map(Some)
+}
+
 /// Read every PEM certificate in `path`, keeping the order they appear in.
 fn read_certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>, String> {
     let certificates = CertificateDer::pem_file_iter(path)
@@ -170,5 +248,113 @@ pub async fn serve_tls<V: Validator + ?Sized>(
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    use crate::auth::{AllowlistValidator, PermissiveValidator, Validator};
+
+    use super::{check_key_file, ensure_allowlist, tcp_server_config};
+
+    /// A short-lived key file with the given mode and the test user as owner.
+    struct KeyFile {
+        path: PathBuf,
+    }
+
+    impl KeyFile {
+        fn new(name: &str, mode: u32) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("portuale-agent-key-{}-{name}", std::process::id()));
+            let mut file = std::fs::File::create(&path).unwrap();
+            file.write_all(b"test key").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for KeyFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    fn own_uid() -> u32 {
+        // SAFETY: `geteuid` takes no arguments and always succeeds.
+        unsafe { libc::geteuid() }
+    }
+
+    #[test]
+    fn tcp_fd_without_tls_files_refuses_to_start() {
+        let error = tcp_server_config(true, None, None, None, 0).unwrap_err();
+        assert!(error.contains("--tls-cert"), "{error}");
+
+        let cert = Path::new("/tmp/server.crt");
+        let error = tcp_server_config(true, Some(cert), None, None, 0).unwrap_err();
+        assert!(error.contains("--tls-key"), "{error}");
+
+        let key = Path::new("/tmp/server.key");
+        let error = tcp_server_config(true, Some(cert), Some(key), None, 0).unwrap_err();
+        assert!(error.contains("--client-ca"), "{error}");
+
+        assert!(
+            tcp_server_config(false, None, None, None, 0)
+                .unwrap()
+                .is_none(),
+            "the TLS flags are ignored without a tcp descriptor"
+        );
+    }
+
+    #[test]
+    fn refuses_a_readable_key() {
+        let key = KeyFile::new("readable", 0o640);
+        let error = check_key_file(key.path(), own_uid()).unwrap_err();
+        assert!(
+            error.contains(&key.path().display().to_string()),
+            "the error must name the file: {error}"
+        );
+        assert!(
+            error.contains("0640") || error.contains("group"),
+            "the error must name the mode rule: {error}"
+        );
+
+        std::fs::set_permissions(key.path(), std::fs::Permissions::from_mode(0o600)).unwrap();
+        check_key_file(key.path(), own_uid()).unwrap();
+    }
+
+    #[test]
+    fn refuses_a_key_not_owned_by_root() {
+        let uid = own_uid();
+        if uid == 0 {
+            eprintln!("running as root; a key owned by another user cannot be made here");
+            return;
+        }
+        let key = KeyFile::new("not-root", 0o600);
+        let error = check_key_file(key.path(), 0).unwrap_err();
+        assert!(
+            error.contains(&key.path().display().to_string()),
+            "the error must name the file: {error}"
+        );
+        assert!(
+            error.contains(&uid.to_string()),
+            "the error must name the owner: {error}"
+        );
+    }
+
+    #[test]
+    fn tcp_needs_the_allowlist_validator() {
+        assert!(ensure_allowlist(&AllowlistValidator::default()).is_ok());
+        let error = ensure_allowlist(&PermissiveValidator).unwrap_err();
+        assert!(error.contains("allowlist"), "{error}");
+        assert!(AllowlistValidator::default().is_allowlist());
+        assert!(!PermissiveValidator.is_allowlist());
     }
 }

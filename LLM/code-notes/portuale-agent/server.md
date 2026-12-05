@@ -1,0 +1,17 @@
+# crates/portuale-agent/src/server.rs
+The connection server: socket activation, the Unix accept loop, peer authorization and v0 dispatch.
+
+## module
+- One task serves each connection on a current-thread Tokio runtime. Job-directory, view-registry and `pty.raw` work runs on `spawn_blocking`, so a positioned read never stalls the reactor. Views are pulled by a 10 ms ticker.
+- `Inherited sockets` carries both listening sockets: `Started.listener` is always the Unix listener, `Started.tcp` is `Some` only when socket activation passed a descriptor named `tcp`. Binding with `--socket` sets `tcp: None`, so a hand-run agent never opens TCP.
+
+## fn inherited_sockets / fn select_sockets
+- `inherited_sockets` reads `LISTEN_FDS`, checks `LISTEN_PID`, and turns `LISTEN_FDNAMES` into one `(raw fd, name)` entry per descriptor before calling `select_sockets`. It removes the three variables before returning, on the error path too, so no job inherits them. This still runs before the runner thread exists.
+- `select_sockets` identifies a listening descriptor by name, never by position: `unix` is the Unix socket, `tcp` the TCP socket. A second listener for the same transport, a listener with any other name, and every non-listener whose name is not `job-<id>` are closed; the first is kept and the duplicate is reported on stderr.
+- An unnamed listener is the Unix socket, which keeps the older single-fd unit working. libsystemd reports a descriptor without `FileDescriptorName=` as `unknown`, so `inherited_sockets` maps both `unknown` and the empty name to `None` before selection. With two unnamed listeners only the first becomes the Unix socket; the second is closed, because a TCP socket must be named `tcp`.
+- Taking a descriptor sets `FD_CLOEXEC` and, for the listening sockets, `O_NONBLOCK`; the selection test relies on that same ownership path.
+- `fd_names_decide_the_listener` passes real bound descriptors straight to `select_sockets`, so it never installs fds 3/4 or mutates the process environment. It runs both arrival orders and asserts the Unix path and the TCP port each land in the right field, then covers the unnamed single descriptor.
+
+## fn serve / fn serve_connection
+- `serve` is the Unix accept loop; a refused peer gets one `NotAllowed` frame and is closed without reading a request. `serve_connection` is generic over any split-able `AsyncRead + AsyncWrite`; the TLS listener uses the same handler.
+- `write_response` serializes behind the connection's `AsyncMutex` because the view ticker and request answers share the write half.

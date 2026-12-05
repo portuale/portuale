@@ -596,6 +596,8 @@
 
 ## portuale-agent
 - [crates/portuale-agent/src/auth.rs](portuale-agent/auth.md) — The peer authorizer and the argv validator.
+- [crates/portuale-agent/src/main.rs](portuale-agent/main.md) — The command-line entry point: the socket server, the hidden `job-exec` wrapper and a one-job `run`.
+- [crates/portuale-agent/src/server.rs](portuale-agent/server.md) — The connection server: socket activation, the Unix accept loop, peer authorization and v0 dispatch.
 - [crates/portuale-agent/src/tls.rs](portuale-agent/tls.md) — The TCP listener: mutual TLS, then the same connection handler as the Unix socket.
 
 ## portuale-agent-proto

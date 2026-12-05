@@ -1,0 +1,20 @@
+[Unit]
+Description=portuale agent TCP socket
+Documentation=https://github.com/portuale/portuale
+
+[Socket]
+# The descriptor reaches the service as LISTEN_FDNAMES=tcp, whatever its
+# position beside the Unix socket. Nothing listens on TCP until a drop-in adds
+# an address; systemd refuses to enable the unit without one:
+#
+#   [Socket]
+#   ListenStream=0.0.0.0:7443
+#
+# Put the address in /etc/systemd/system/portuale-agent-tcp.socket.d/ and
+# enable the unit. The shipped service starts without the three TLS flags, so
+# it also needs a drop-in adding --tls-cert, --tls-key and --client-ca.
+Service=portuale-agent.service
+FileDescriptorName=tcp
+
+[Install]
+WantedBy=sockets.target

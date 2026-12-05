@@ -72,8 +72,10 @@ impl Default for Limits {
 /// The descriptors socket activation handed the agent: the listening socket
 /// and any job PTY masters kept in the service manager's file descriptor store.
 pub struct Started {
-    /// The socket to accept clients on.
+    /// The socket to accept Unix clients on.
     pub listener: std_net::UnixListener,
+    /// The TCP listener when socket activation passed one named `tcp`.
+    pub tcp: Option<std::net::TcpListener>,
     /// Job terminal masters carried over from before a restart, with the job
     /// each belongs to.
     pub stored: Vec<StoredJob>,
@@ -82,10 +84,12 @@ pub struct Started {
 /// Take the listening socket from systemd, or bind `path` when one is given.
 ///
 /// Without `path`, an inherited socket is required: `LISTEN_FDS` must name the
-/// descriptors socket activation passed and `LISTEN_PID` this process. The
-/// listening socket is the descriptor that reports `SO_ACCEPTCONN`; every other
-/// descriptor is matched to `LISTEN_FDNAMES` and becomes a [`StoredJob`] when
-/// its name is `job-<id>`.
+/// descriptors socket activation passed and `LISTEN_PID` this process. A
+/// listening socket is identified by its `LISTEN_FDNAMES` entry, never by
+/// position: `unix` is the Unix listener, `tcp` the TCP listener, and an
+/// unnamed listener is the Unix socket so the single-fd unit keeps working.
+/// Every other descriptor is matched to its name and becomes a [`StoredJob`]
+/// when the name is `job-<id>`.
 ///
 /// Every inherited descriptor gets `FD_CLOEXEC`, and `LISTEN_FDS`,
 /// `LISTEN_PID` and `LISTEN_FDNAMES` are removed from the environment, so a job
@@ -103,6 +107,7 @@ pub fn listening_socket(path: Option<&Path>) -> Result<Started> {
     match path {
         Some(path) => Ok(Started {
             listener: listener_at(path)?,
+            tcp: None,
             stored: Vec::new(),
         }),
         None => inherited_sockets(),
@@ -155,23 +160,88 @@ fn inherited_sockets() -> Result<Started> {
     if pid != Some(std::process::id()) {
         return Err(Error::NoListeningSocket);
     }
-    let names: Vec<String> = std::env::var("LISTEN_FDNAMES")
-        .map(|names| names.split(':').map(str::to_owned).collect())
+    // libsystemd reports a descriptor with no `FileDescriptorName=` as
+    // `unknown`; both that and an empty entry are the unnamed case, which keeps
+    // the older single-fd unit working.
+    let names: Vec<Option<String>> = std::env::var("LISTEN_FDNAMES")
+        .map(|names| {
+            names
+                .split(':')
+                .map(|name| match name {
+                    "" | "unknown" => None,
+                    other => Some(other.to_owned()),
+                })
+                .collect()
+        })
         .unwrap_or_default();
+    let entries: Vec<(i32, Option<String>)> = (0..count)
+        .map(|index| {
+            let raw = 3 + index as i32;
+            (raw, names.get(index as usize).cloned().flatten())
+        })
+        .collect();
+    let selected = select_sockets(entries);
+    // SAFETY: this runs before the runner thread and the runtime are created,
+    // so no other thread reads the environment concurrently.
+    unsafe {
+        std::env::remove_var("LISTEN_FDS");
+        std::env::remove_var("LISTEN_PID");
+        std::env::remove_var("LISTEN_FDNAMES");
+    }
+    selected
+}
+
+/// Sort inherited descriptors into the Unix listener, the optional TCP
+/// listener and the stored job masters.
+///
+/// A listening descriptor named `unix` is the Unix socket, one named `tcp` is
+/// the TCP socket, and an unnamed one is the Unix socket so a single-fd unit
+/// without `FileDescriptorName=` still starts. Names are matched, not
+/// positions, so the two sockets may arrive in either order. A second listener
+/// for the same transport, a listener with an unknown name and every
+/// non-listener whose name is not `job-<id>` are closed.
+fn select_sockets(entries: Vec<(i32, Option<String>)>) -> Result<Started> {
     let mut listener = None;
+    let mut tcp = None;
+    let mut unnamed = Vec::new();
     let mut stored = Vec::new();
-    for index in 0..count {
-        let raw = 3 + index as i32;
-        let name = names.get(index as usize).map(String::as_str);
+    for (raw, name) in entries {
         if accepts_connections(raw) {
-            let socket = std_net::UnixListener::from(take(raw)?);
-            socket.set_nonblocking(true)?;
-            if listener.replace(socket).is_some() {
-                eprintln!("portuale-agent: ignoring a second inherited listening socket");
+            match name.as_deref() {
+                Some("unix") => {
+                    if listener.is_some() {
+                        eprintln!("portuale-agent: ignoring a second inherited Unix socket");
+                        // SAFETY: the descriptor is inherited and not taken.
+                        unsafe { libc::close(raw) };
+                    } else {
+                        let socket = std_net::UnixListener::from(take(raw)?);
+                        socket.set_nonblocking(true)?;
+                        listener = Some(socket);
+                    }
+                }
+                Some("tcp") => {
+                    if tcp.is_some() {
+                        eprintln!("portuale-agent: ignoring a second inherited TCP socket");
+                        // SAFETY: the descriptor is inherited and not taken.
+                        unsafe { libc::close(raw) };
+                    } else {
+                        let socket = std::net::TcpListener::from(take(raw)?);
+                        socket.set_nonblocking(true)?;
+                        tcp = Some(socket);
+                    }
+                }
+                Some(other) => {
+                    eprintln!(
+                        "portuale-agent: closing a listening socket named {other:?}, which is not unix or tcp"
+                    );
+                    // SAFETY: the descriptor is inherited and not taken.
+                    unsafe { libc::close(raw) };
+                }
+                None => unnamed.push(raw),
             }
             continue;
         }
-        match name.and_then(crate::notify::parse_fd_name) {
+        match name.as_deref().and_then(crate::notify::parse_fd_name) {
             Some(job) => {
                 let descriptor = take(raw)?;
                 // SAFETY: `take` set close-on-exec on the inherited descriptor
@@ -188,15 +258,23 @@ fn inherited_sockets() -> Result<Started> {
             }
         }
     }
-    // SAFETY: this runs before the runner thread and the runtime are created,
-    // so no other thread reads the environment concurrently.
-    unsafe {
-        std::env::remove_var("LISTEN_FDS");
-        std::env::remove_var("LISTEN_PID");
-        std::env::remove_var("LISTEN_FDNAMES");
+    for raw in unnamed {
+        if listener.is_some() {
+            eprintln!("portuale-agent: ignoring an extra unnamed inherited listening socket");
+            // SAFETY: the descriptor is inherited and not taken.
+            unsafe { libc::close(raw) };
+        } else {
+            let socket = std_net::UnixListener::from(take(raw)?);
+            socket.set_nonblocking(true)?;
+            listener = Some(socket);
+        }
     }
     match listener {
-        Some(listener) => Ok(Started { listener, stored }),
+        Some(listener) => Ok(Started {
+            listener,
+            tcp,
+            stored,
+        }),
         None => Err(Error::NoListeningSocket),
     }
 }
@@ -601,6 +679,59 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.path);
         }
+    }
+
+    /// The selection step takes real descriptors, so the test never touches fd
+    /// 3 or the process environment. Both arrival orders must name the same
+    /// sockets.
+    #[test]
+    fn fd_names_decide_the_listener() {
+        use std::os::fd::IntoRawFd;
+
+        for tcp_first in [false, true] {
+            let name = if tcp_first {
+                "fd-names-tcp-first"
+            } else {
+                "fd-names-unix-first"
+            };
+            let dir = JobsDir::new(name);
+            let unix_path = dir.path.join("inherited.sock");
+            let unix = std_net::UnixListener::bind(&unix_path).unwrap();
+            let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let tcp_port = tcp.local_addr().unwrap().port();
+            let unix_entry = (unix.into_raw_fd(), Some("unix".to_owned()));
+            let tcp_entry = (tcp.into_raw_fd(), Some("tcp".to_owned()));
+            let entries = if tcp_first {
+                vec![tcp_entry, unix_entry]
+            } else {
+                vec![unix_entry, tcp_entry]
+            };
+
+            let started = select_sockets(entries).unwrap();
+            assert_eq!(
+                started.listener.local_addr().unwrap().as_pathname(),
+                Some(unix_path.as_path()),
+                "{name}: the unix name selects the Unix listener"
+            );
+            let tcp = started.tcp.expect("the tcp name selects the TCP listener");
+            assert_eq!(
+                tcp.local_addr().unwrap().port(),
+                tcp_port,
+                "{name}: the tcp name selects the TCP listener"
+            );
+        }
+
+        // A descriptor with no name is the Unix socket, for the single-fd unit.
+        let dir = JobsDir::new("fd-names-unnamed");
+        let unix_path = dir.path.join("unnamed.sock");
+        let unix = std_net::UnixListener::bind(&unix_path).unwrap();
+        let entries = vec![(unix.into_raw_fd(), None)];
+        let started = select_sockets(entries).unwrap();
+        assert_eq!(
+            started.listener.local_addr().unwrap().as_pathname(),
+            Some(unix_path.as_path())
+        );
+        assert!(started.tcp.is_none());
     }
 
     #[test]

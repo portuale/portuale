@@ -42,6 +42,14 @@ pub trait Authorizer: Send + Sync + 'static {
 pub trait Validator: Send + Sync + 'static {
     /// Accept the request, or name the token the allowlist refuses.
     fn validate(&self, request: &RunRequest) -> Result<(), InvalidArg>;
+
+    /// Whether this validator applies the closed argv allowlist.
+    ///
+    /// The TCP listener refuses to start unless this is true, so a validator
+    /// that accepts every request can never back a network listener.
+    fn is_allowlist(&self) -> bool {
+        false
+    }
 }
 
 /// Checks a request with the shared parser and the closed allowlist.
@@ -85,6 +93,10 @@ fn default_bin_dir() -> PathBuf {
 }
 
 impl Validator for AllowlistValidator {
+    fn is_allowlist(&self) -> bool {
+        true
+    }
+
     fn validate(&self, request: &RunRequest) -> Result<(), InvalidArg> {
         let (applet, program_words) = split_program(&request.argv, &self.bin_dir)?;
         let args = &request.argv[program_words..];
@@ -182,6 +194,10 @@ pub struct PermissiveValidator;
 
 #[cfg(test)]
 impl Validator for PermissiveValidator {
+    fn is_allowlist(&self) -> bool {
+        false
+    }
+
     fn validate(&self, _request: &RunRequest) -> Result<(), InvalidArg> {
         Ok(())
     }

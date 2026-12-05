@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use portuale_agent::auth::{AllowlistValidator, UnixPeerAuthorizer};
 use portuale_agent::server::{Limits, listening_socket, serve};
+use portuale_agent::tls::{self, serve_tls};
 use portuale_agent::{JobScope, Runner, job_exec};
 use portuale_agent_proto::{JobState, RunRequest};
 
@@ -19,6 +20,7 @@ const USAGE: &str = "\
 usage:
   portuale-agent [--jobs-dir PATH] [--job-scope none|systemd]
                  [--socket PATH] [--peer-group NAME|GID]
+                 [--tls-cert PATH] [--tls-key PATH] [--client-ca PATH]
   portuale-agent [--jobs-dir PATH] [--job-scope none|systemd] run [--rows N] [--cols N] -- <command> [args...]
   portuale-agent job-exec <job-dir> -- <command> [args...]
 
@@ -34,8 +36,15 @@ the listening socket from socket activation (`LISTEN_FDS`, fd 3); with
 --peer-group  the effective group a non-root Unix peer must have (default
               ponte); root is admitted too, and a numeric value is used as a
               gid, which the tests do
+--tls-cert    the server certificate for the TCP socket
+--tls-key     the server private key for the TCP socket (root-owned, 0600)
+--client-ca   the CA a TCP client certificate must chain to
 --rows        the job terminal's height (default 48)
 --cols        the job terminal's width (default 160)
+
+The three TLS flags are required only when socket activation passes a
+descriptor named tcp; without one they are ignored. A tcp descriptor starts a
+second, mutually authenticated TLS listener beside the Unix socket.
 
 `job-exec` is the wrapper the runner starts for each job. It exists so the
 job's exit status is recorded in the job directory, and is not meant to be run
@@ -51,50 +60,86 @@ fn main() -> ExitCode {
     }
 }
 
+/// Everything the serve path needs, so `dispatch` and `serve_command` pass one
+/// value instead of a long argument list.
+struct ServeArgs {
+    jobs_dir: PathBuf,
+    scope: JobScope,
+    socket: Option<PathBuf>,
+    peer_group: String,
+    tls_cert: Option<PathBuf>,
+    tls_key: Option<PathBuf>,
+    client_ca: Option<PathBuf>,
+}
+
 fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
-    let mut jobs_dir = PathBuf::from(DEFAULT_JOBS_DIR);
-    let mut scope = JobScope::None;
-    let mut socket = None;
-    let mut peer_group = DEFAULT_PEER_GROUP.to_owned();
+    let mut serve_args = ServeArgs {
+        jobs_dir: PathBuf::from(DEFAULT_JOBS_DIR),
+        scope: JobScope::None,
+        socket: None,
+        peer_group: DEFAULT_PEER_GROUP.to_owned(),
+        tls_cert: None,
+        tls_key: None,
+        client_ca: None,
+    };
     let mut index = 0;
     while index < args.len() {
         let argument = &args[index];
         if argument == "run" {
-            return run_command(jobs_dir, scope, args.split_off(index + 1));
+            return run_command(
+                serve_args.jobs_dir,
+                serve_args.scope,
+                args.split_off(index + 1),
+            );
         }
         if argument == "job-exec" {
             return job_exec_command(args.split_off(index + 1));
         }
         if argument == "serve" {
-            return serve_command(jobs_dir, scope, socket, peer_group);
+            return serve_command(serve_args);
         }
         if argument == "--help" || argument == "-h" {
             println!("{USAGE}");
             return Ok(ExitCode::SUCCESS);
         }
         if let Some(value) = argument.strip_prefix("--jobs-dir=") {
-            jobs_dir = PathBuf::from(value);
+            serve_args.jobs_dir = PathBuf::from(value);
             index += 1;
             continue;
         }
         if let Some(value) = argument.strip_prefix("--job-scope=") {
-            scope = parse_scope(value)?;
+            serve_args.scope = parse_scope(value)?;
             index += 1;
             continue;
         }
         if let Some(value) = argument.strip_prefix("--socket=") {
-            socket = Some(PathBuf::from(value));
+            serve_args.socket = Some(PathBuf::from(value));
             index += 1;
             continue;
         }
         if let Some(value) = argument.strip_prefix("--peer-group=") {
-            peer_group = value.to_owned();
+            serve_args.peer_group = value.to_owned();
+            index += 1;
+            continue;
+        }
+        if let Some(value) = argument.strip_prefix("--tls-cert=") {
+            serve_args.tls_cert = Some(PathBuf::from(value));
+            index += 1;
+            continue;
+        }
+        if let Some(value) = argument.strip_prefix("--tls-key=") {
+            serve_args.tls_key = Some(PathBuf::from(value));
+            index += 1;
+            continue;
+        }
+        if let Some(value) = argument.strip_prefix("--client-ca=") {
+            serve_args.client_ca = Some(PathBuf::from(value));
             index += 1;
             continue;
         }
         match argument.as_str() {
             "--jobs-dir" => {
-                jobs_dir = PathBuf::from(
+                serve_args.jobs_dir = PathBuf::from(
                     args.get(index + 1)
                         .ok_or("--jobs-dir needs a path")?
                         .clone(),
@@ -102,26 +147,49 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
                 index += 2;
             }
             "--job-scope" => {
-                scope = parse_scope(args.get(index + 1).ok_or("--job-scope needs a value")?)?;
+                serve_args.scope =
+                    parse_scope(args.get(index + 1).ok_or("--job-scope needs a value")?)?;
                 index += 2;
             }
             "--socket" => {
-                socket = Some(PathBuf::from(
+                serve_args.socket = Some(PathBuf::from(
                     args.get(index + 1).ok_or("--socket needs a path")?.clone(),
                 ));
                 index += 2;
             }
             "--peer-group" => {
-                peer_group = args
+                serve_args.peer_group = args
                     .get(index + 1)
                     .ok_or("--peer-group needs a group name or gid")?
                     .clone();
                 index += 2;
             }
+            "--tls-cert" => {
+                serve_args.tls_cert = Some(PathBuf::from(
+                    args.get(index + 1)
+                        .ok_or("--tls-cert needs a path")?
+                        .clone(),
+                ));
+                index += 2;
+            }
+            "--tls-key" => {
+                serve_args.tls_key = Some(PathBuf::from(
+                    args.get(index + 1).ok_or("--tls-key needs a path")?.clone(),
+                ));
+                index += 2;
+            }
+            "--client-ca" => {
+                serve_args.client_ca = Some(PathBuf::from(
+                    args.get(index + 1)
+                        .ok_or("--client-ca needs a path")?
+                        .clone(),
+                ));
+                index += 2;
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    serve_command(jobs_dir, scope, socket, peer_group)
+    serve_command(serve_args)
 }
 
 /// Read the `--job-scope` value.
@@ -133,34 +201,55 @@ fn parse_scope(value: &str) -> Result<JobScope, String> {
     }
 }
 
-/// Serve the Unix socket until the process is stopped.
-fn serve_command(
-    jobs_dir: PathBuf,
-    scope: JobScope,
-    socket: Option<PathBuf>,
-    peer_group: String,
-) -> Result<ExitCode, String> {
+/// Serve the Unix socket, and the TCP socket when systemd passed one, until
+/// the process is stopped.
+fn serve_command(args: ServeArgs) -> Result<ExitCode, String> {
     // The listening socket comes first: socket activation strips its variables
     // from the environment, which is only safe before the runner starts its
     // worker thread.
-    let started = listening_socket(socket.as_deref()).map_err(|error| error.to_string())?;
-    let runner = Runner::adopt(
-        jobs_dir,
-        std::env::current_exe().map_err(|error| error.to_string())?,
-        scope,
-        started.stored,
-    )
-    .map_err(|error| error.to_string())?;
+    let started = listening_socket(args.socket.as_deref()).map_err(|error| error.to_string())?;
+    let tcp = started.tcp;
+    // The key is root-owned on a real host; the unit tests pass their own uid
+    // through `check_key_file` directly.
+    let tls_config = tls::tcp_server_config(
+        tcp.is_some(),
+        args.tls_cert.as_deref(),
+        args.tls_key.as_deref(),
+        args.client_ca.as_deref(),
+        0,
+    )?;
+    let runner = Arc::new(
+        Runner::adopt(
+            args.jobs_dir,
+            std::env::current_exe().map_err(|error| error.to_string())?,
+            args.scope,
+            started.stored,
+        )
+        .map_err(|error| error.to_string())?,
+    );
+    let validator = Arc::new(AllowlistValidator::default());
+    if tcp.is_some() {
+        tls::ensure_allowlist(validator.as_ref())?;
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
+    if let (Some(tcp), Some(config)) = (tcp, tls_config) {
+        let runner = Arc::clone(&runner);
+        let validator = Arc::clone(&validator);
+        runtime.spawn(async move {
+            if let Err(error) = serve_tls(tcp, config, runner, validator, Limits::default()).await {
+                eprintln!("portuale-agent: TCP listener stopped: {error}");
+            }
+        });
+    }
     runtime
         .block_on(serve(
             started.listener,
-            Arc::new(runner),
-            Arc::new(UnixPeerAuthorizer::new(&peer_group)),
-            Arc::new(AllowlistValidator::default()),
+            runner,
+            Arc::new(UnixPeerAuthorizer::new(&args.peer_group)),
+            validator,
             Limits::default(),
         ))
         .map_err(|error| error.to_string())?;

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const SOCKET_UNIT: &str = "portuale-agent.socket";
+const TCP_SOCKET_UNIT: &str = "portuale-agent-tcp.socket";
 const SERVICE_UNIT: &str = "portuale-agent.service";
 
 fn unit_dir() -> PathBuf {
@@ -38,6 +39,28 @@ fn the_socket_unit_listens_for_the_ponte_group() {
     assert_directive(&unit, "RuntimeDirectory=portuale");
     assert_directive(&unit, "SocketMode=0660");
     assert_directive(&unit, "SocketGroup=ponte");
+    assert_directive(&unit, "FileDescriptorName=unix");
+}
+
+#[test]
+fn the_tcp_socket_unit_is_opt_in_and_named_tcp() {
+    let unit = read_unit(TCP_SOCKET_UNIT);
+    assert_directive(&unit, "[Unit]");
+    assert_directive(&unit, "[Socket]");
+    assert_directive(&unit, "Service=portuale-agent.service");
+    assert_directive(&unit, "FileDescriptorName=tcp");
+    assert_directive(&unit, "[Install]");
+    assert_directive(&unit, "WantedBy=sockets.target");
+    assert!(
+        !unit
+            .lines()
+            .any(|line| line.trim_start().starts_with("ListenStream=")),
+        "the shipped tcp socket must not listen until a drop-in gives it an address"
+    );
+    assert!(
+        unit.lines().any(|line| line.contains("ListenStream=")),
+        "a comment must say a drop-in adds ListenStream="
+    );
 }
 
 #[test]
@@ -98,13 +121,22 @@ fn systemd_analyze_accepts_the_units_when_available() {
         );
     let service =
         read_unit(SERVICE_UNIT).replace("ExecStart=/usr/bin/portuale-agent", "ExecStart=/bin/true");
+    // The shipped TCP unit has no ListenStream= on purpose, and systemd refuses
+    // to verify a socket without one, so the checked copy gets a test address.
+    let tcp_socket = read_unit(TCP_SOCKET_UNIT).replacen(
+        "[Socket]\n",
+        "[Socket]\nListenStream=127.0.0.1:7443\n",
+        1,
+    );
     fs::write(dir.join(SOCKET_UNIT), socket).unwrap();
+    fs::write(dir.join(TCP_SOCKET_UNIT), tcp_socket).unwrap();
     fs::write(dir.join(SERVICE_UNIT), service).unwrap();
 
     let output = Command::new("systemd-analyze")
         .arg("verify")
         .arg("--man=no")
         .arg(dir.join(SOCKET_UNIT))
+        .arg(dir.join(TCP_SOCKET_UNIT))
         .arg(dir.join(SERVICE_UNIT))
         .output()
         .unwrap();

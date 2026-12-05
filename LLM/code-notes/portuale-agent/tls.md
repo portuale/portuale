@@ -15,8 +15,19 @@ The TCP listener: mutual TLS, then the same connection handler as the Unix socke
 - The listener is made non-blocking before `TcpListener::from_std`, so a std listener from systemd or a test needs no extra setup.
 
 ## fn server_config
-- The three PEM files are read in the order the crate needs them: server chain, server key, client CA roots. `read_certificates` keeps every certificate in file order (a chain may have intermediates); a file with none is an error. `RootCertStore::add_parsable_certificates` counts the anchors, and zero usable anchors is an error naming the CA file. The returned `String` errors always name the file, as Task 4's startup refusal relies on.
+- The three PEM files are read in the order the crate needs them: server chain, server key, client CA roots. `read_certificates` keeps every certificate in file order (a chain may have intermediates); a file with none is an error. `RootCertStore::add_parsable_certificates` counts the anchors, and zero usable anchors is an error naming the CA file. The returned `String` errors always name the file, as the startup refusal relies on.
 - `with_single_cert` is where a mismatched key or chain shows up; its error names both files.
+
+## fn check_key_file
+- Three rules in order, each error naming the file: a regular file, owner equal to `expected_uid`, and no bits outside the owner's read/write (`mode() & 0o077 == 0`). The binary passes 0 because the service is root; the unit tests pass the test user's uid for the accepted case, so no test needs root. A mode such as 0640 is refused even when the owner is right, because group readability exposes the server key.
+
+## fn tcp_server_config
+- Called with whether a `tcp` descriptor was inherited. Without one it returns `Ok(None)` and the three flags are ignored; with one, each missing flag is an error naming it. The key check runs before `server_config`, so a readable or foreign-owned key is reported before any PEM parsing.
+- Keeping the decision in the library lets `tcp_fd_without_tls_files_refuses_to_start` exercise the real startup rule without a subprocess or a systemd environment.
+
+## fn ensure_allowlist / Validator::is_allowlist
+- The TCP accept loop must never be backed by a validator that accepts everything; the network listener is the one place where the argv allowlist is the only check after the handshake. `Validator` gained a default `is_allowlist() -> bool` returning false; `AllowlistValidator` overrides it to true and the test-only `PermissiveValidator` says false. `ensure_allowlist` is the guard `main` calls before spawning `serve_tls`.
+- This is an interface addition, not a type-name check or a downcast: a validator from another crate can opt in only by implementing the method. The Unix path does not call it.
 
 ## Tests
 - `good_client_lists_jobs` pins TLS 1.3, ALPN `portuale-agent/0` and a served `list`.
@@ -25,3 +36,7 @@ The TCP listener: mutual TLS, then the same connection handler as the Unix socke
 - `tls12_client_refused` builds a TLS 1.2-only client and requires the handshake to fail, then serves a TLS 1.3 client.
 - `stalled_handshake_times_out` uses paused time, advances past `HANDSHAKE_TIMEOUT` without writing, requires EOF, then reuses the freed slot.
 - `seventeenth_connection_is_closed` holds `MAX_TCP_CONNECTIONS` admitted clients, requires the next raw connection to close with no bytes, then frees one slot and requires a new client to be served.
+- `tcp_fd_without_tls_files_refuses_to_start` names each missing flag and pins that the flags are ignored without a TCP descriptor.
+- `refuses_a_readable_key` pins the 0640 refusal, that the error names the file, and that 0600 with the expected owner is accepted.
+- `refuses_a_key_not_owned_by_root` passes uid 0 for a test-user file and requires an error naming the file and owner (skipped when the suite itself runs as root).
+- `tcp_needs_the_allowlist_validator` pins the true/false split between `AllowlistValidator` and `PermissiveValidator` and the refusal message.
