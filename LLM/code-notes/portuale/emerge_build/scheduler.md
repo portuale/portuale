@@ -23,8 +23,9 @@ The parallel build scheduler (`--jobs`): concurrent `install` builds, serialized
 - Prints Portage's `PackageMerge._install_exit` `Completed (N of M) cpv::repo` line (backlog #177) where portuale used to print its own `merged.` line.
 - A postinst failure (#444) prints `Completed` anyway and returns the `postinst failed` marker (see `merge_one_source_entry`); the world record and the post-merge clean below are both skipped for it. Post-merge clean ports Portage's `dblink.merge()` tail (`dbapi/vartree.py:6183-6198`) -- which also never cleans after a postinst failure (bug #704866 rule) -- so the clean gate reads `outcome.status == 0`, not the marker.
 
-## fn scheduler_skip_dependents
-- Ports Portage's `Scheduler._calc_resume_list` after a failed build under `--keep-going`.
+## fn scheduler_skip_dependents (#987)
+- Ports Portage's `Scheduler._calc_resume_list` after a failed build under `--keep-going`. A dependent is skipped only when `met_by_installed_copy` finds no installed copy that meets the atom the dependent records on the failed cp (version, slot and sub-slot, USE deps with the implicit IUSE, repository); the old #986 rule compared the version only. See `failure.md`. A dependent with no recorded edge on the failed cp counts as unmet.
+- It takes `SchedulerSkipDependentsArgs` (index, entries, cp map, the `FailReport`, the skip set and the skipped names) because the report carries the target root and the profile's implicit IUSE, so this call site and `run_merge_loop` ask the same matcher with the same inputs.
 
 ## fn run_build_scheduler, fn system_loadavg_1min
 - Ports Portage's `_emerge/Scheduler.py` core. Portage merges one package at a time to avoid `collision-protect` / `CONTENTS` races. Bare `--jobs`/`-j` maps to `usize::MAX` (Portage's `max_jobs is True`).
