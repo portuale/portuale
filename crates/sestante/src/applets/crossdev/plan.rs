@@ -2,20 +2,30 @@
 
 use std::io::Write;
 
-use super::tuple::Target;
+use super::tuple::{Libc, Target};
 use super::{LAYOUT_CONF, MAIN_TREE, OVERLAY_NAME};
 use crate::json;
+
+/// The flags the original always disables for a cross gcc (`crossdev:979`).
+const GUSE_DISABLE_STAGE_1: &str =
+    "-objc -objc++ -objc-gc -vtv -fortran -d -go -jit -cxx -openmp -sanitize -zstd -zlib";
+/// The flags it disables for the stage 2 gcc; `sanitize` needs a libc.
+const GUSE_DISABLE_STAGE_2: &str = "-objc -objc++ -objc-gc -vtv -sanitize";
 
 /// One thing crossdev would do.
 pub(super) struct Step {
     pub(super) kind: &'static str,
     /// The stage that first needs an emerge step; 0 for the rest.
     pub(super) stage: u8,
+    /// A stable name for an emerge step; also the name in the progress marker.
+    pub(super) name: &'static str,
     /// A path inside the system, or an atom.
     pub(super) path: String,
     pub(super) text: String,
     /// The options of an emerge step, after `--oneshot` and before the atom.
     pub(super) eopts: Vec<String>,
+    /// The `USE` line this step rewrites into `package.use` first.
+    pub(super) use_line: Option<String>,
 }
 
 impl Step {
@@ -23,9 +33,11 @@ impl Step {
         Step {
             kind,
             stage,
+            name: "",
             path: path.to_string(),
             text: text.to_string(),
             eopts: Vec::new(),
+            use_line: None,
         }
     }
 }
@@ -70,6 +82,57 @@ pub(super) fn packages(t: &Target, o: &Opts) -> Vec<(String, &'static str, Strin
         v.push(("gdb".into(), "sys-devel", "gdb".into()));
     }
     v
+}
+
+/// The `GUSE` additions the original makes for a target: asan and vtv only
+/// work on a whitelisted glibc target (`crossdev:484-595`).
+fn guse(t: &Target) -> String {
+    let a = t.arch.as_str();
+    let x86 = a == "x86_64" || matches!(a, "i386" | "i486" | "i586" | "i686");
+    let gnu = t.libc == Libc::Glibc;
+    let arm = a.starts_with("arm") || a.starts_with("aarch64");
+    let sanitize = gnu && (x86 || arm || a.starts_with("powerpc"));
+    let vtv = gnu && (x86 || arm);
+    let mut s = String::new();
+    if !sanitize {
+        s.push_str(" -sanitize");
+    }
+    if !vtv {
+        s.push_str(" -vtv");
+    }
+    s.trim_start().to_string()
+}
+
+/// The `USE` line the original rewrites into `package.use` before a step
+/// (`crossdev:1918-2074`); `None` when the step clears the line instead.
+fn step_use(t: &Target, name: &str) -> Option<String> {
+    let libc = if t.libc == Libc::Glibc {
+        "static-libs -libraries"
+    } else {
+        "-libraries"
+    };
+    let guse = guse(t);
+    let stage_1 = join(&guse, GUSE_DISABLE_STAGE_1);
+    let stage_2 = join(&guse, GUSE_DISABLE_STAGE_2);
+    let line = match name {
+        "linux-headers" | "linux-headers-stage1" => "headers-only".to_string(),
+        "libc-headers" => format!("{libc} headers-only"),
+        "libc" => libc.to_string(),
+        "gcc-stage1" => stage_1,
+        "gcc-stage2" => stage_2,
+        "gcc-extra" => guse,
+        _ => return None,
+    };
+    Some(line).filter(|l| !l.is_empty())
+}
+
+/// Joins two flag lists with one space, skipping an empty part.
+fn join(a: &str, b: &str) -> String {
+    match (a.is_empty(), b.is_empty()) {
+        (true, _) => b.to_string(),
+        (_, true) => a.to_string(),
+        _ => format!("{a} {b}"),
+    }
 }
 
 /// The atom for `pn` in the target's category, narrowed by a version selector.
@@ -133,14 +196,6 @@ pub(super) fn plan(t: &Target, o: &Opts) -> Vec<Step> {
             ));
         }
     }
-    if !o.ex_gcc {
-        s.push(Step::new(
-            "config",
-            0,
-            &format!("/etc/portage/package.use/{cat}"),
-            &format!("{cat}/gcc -fortran -go -sanitize"),
-        ));
-    }
     for (key, v) in &o.versions {
         // Selecting a version masks the newer ones of the same package.
         let pn = if *key == "libc" {
@@ -167,8 +222,9 @@ pub(super) fn plan(t: &Target, o: &Opts) -> Vec<Step> {
     if let Some(x) = &o.portage {
         common.extend(x.split_whitespace().map(str::to_string));
     }
-    let emerge = |stage: u8, pn: &str, flags: &[&str], comment: &str| -> Step {
+    let emerge = |name: &'static str, stage: u8, pn: &str, flags: &[&str], comment: &str| -> Step {
         let a = atom(t, o, pn);
+        let use_line = step_use(t, name);
         let mut eopts: Vec<String> = flags.iter().map(|f| f.to_string()).collect();
         eopts.extend(common.iter().cloned());
         let printed = if eopts.is_empty() {
@@ -176,10 +232,11 @@ pub(super) fn plan(t: &Target, o: &Opts) -> Vec<Step> {
         } else {
             format!(" {}", eopts.join(" "))
         };
-        let note = if comment.is_empty() {
-            String::new()
-        } else {
-            format!("  # {comment}")
+        let note = match (use_line.as_deref(), comment.is_empty()) {
+            (Some(u), true) => format!("  # USE={u}"),
+            (Some(u), false) => format!("  # USE={u}; {comment}"),
+            (None, true) => String::new(),
+            (None, false) => format!("  # {comment}"),
         };
         let mut step = Step::new(
             "emerge",
@@ -187,27 +244,45 @@ pub(super) fn plan(t: &Target, o: &Opts) -> Vec<Step> {
             &a,
             &format!("emerge --oneshot{printed} {a}{note}"),
         );
+        step.name = name;
         step.eopts = eopts;
+        step.use_line = use_line;
         step
     };
-    s.push(emerge(0, "binutils", &[], ""));
+    s.push(emerge("binutils", 0, "binutils", &[], ""));
     if t.linux && o.with_headers {
-        s.push(emerge(1, "linux-headers", &[], ""));
+        s.push(emerge("linux-headers", 1, "linux-headers", &[], ""));
         s.push(emerge(
+            "libc-headers",
             1,
             t.libc.package().1,
             &["--nodeps"],
-            "USE=headers-only",
+            "",
         ));
     }
-    s.push(emerge(1, "gcc", &[], "C compiler only, no libc yet"));
+    s.push(emerge(
+        "gcc-stage1",
+        1,
+        "gcc",
+        &[],
+        "C compiler only, no libc yet",
+    ));
     if t.linux {
-        s.push(emerge(2, "linux-headers", &[], ""));
+        s.push(emerge("linux-headers-stage1", 2, "linux-headers", &[], ""));
     }
-    s.push(emerge(3, t.libc.package().1, &[], "the C library"));
-    s.push(emerge(4, "gcc", &[], "final compiler with the libc"));
+    s.push(emerge("libc", 3, t.libc.package().1, &[], "the C library"));
+    s.push(emerge(
+        "gcc-stage2",
+        4,
+        "gcc",
+        &[],
+        "final compiler with the libc",
+    ));
+    if o.ex_gcc {
+        s.push(emerge("gcc-extra", 4, "gcc", &[], "full language set"));
+    }
     if o.ex_gdb {
-        s.push(emerge(4, "gdb", &[], ""));
+        s.push(emerge("gdb", 4, "gdb", &[], ""));
     }
     s.sort_by_key(|x| (x.kind == "emerge", x.stage));
     s

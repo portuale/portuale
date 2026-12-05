@@ -141,17 +141,17 @@ fn plan_orders_the_stages_and_writes_nothing() {
         emerges,
         [
             "stage 0: emerge --oneshot cross-x86_64-pc-linux-gnu/binutils",
-            "stage 1: emerge --oneshot cross-x86_64-pc-linux-gnu/linux-headers",
-            "stage 1: emerge --oneshot --nodeps cross-x86_64-pc-linux-gnu/glibc  # USE=headers-only",
-            "stage 1: emerge --oneshot =cross-x86_64-pc-linux-gnu/gcc-13.2.0*  # C compiler only, no libc yet",
-            "stage 2: emerge --oneshot cross-x86_64-pc-linux-gnu/linux-headers",
-            "stage 3: emerge --oneshot cross-x86_64-pc-linux-gnu/glibc  # the C library",
-            "stage 4: emerge --oneshot =cross-x86_64-pc-linux-gnu/gcc-13.2.0*  # final compiler with the libc",
+            "stage 1: emerge --oneshot cross-x86_64-pc-linux-gnu/linux-headers  # USE=headers-only",
+            "stage 1: emerge --oneshot --nodeps cross-x86_64-pc-linux-gnu/glibc  # USE=static-libs -libraries headers-only",
+            "stage 1: emerge --oneshot =cross-x86_64-pc-linux-gnu/gcc-13.2.0*  # USE=-objc -objc++ -objc-gc -vtv -fortran -d -go -jit -cxx -openmp -sanitize -zstd -zlib; C compiler only, no libc yet",
+            "stage 2: emerge --oneshot cross-x86_64-pc-linux-gnu/linux-headers  # USE=headers-only",
+            "stage 3: emerge --oneshot cross-x86_64-pc-linux-gnu/glibc  # USE=static-libs -libraries; the C library",
+            "stage 4: emerge --oneshot =cross-x86_64-pc-linux-gnu/gcc-13.2.0*  # USE=-objc -objc++ -objc-gc -vtv -sanitize; final compiler with the libc",
         ]
     );
     assert!(out.contains("overlay-link /var/db/repos/crossdev/cross-x86_64-pc-linux-gnu/gcc -> /var/db/repos/gentoo/sys-devel/gcc"));
     assert!(out.contains("config /etc/portage/package.mask/cross-x86_64-pc-linux-gnu: >cross-x86_64-pc-linux-gnu/gcc-13.2.0"));
-    assert!(out.contains("package.use/cross-x86_64-pc-linux-gnu: cross-x86_64-pc-linux-gnu/gcc -fortran -go -sanitize"));
+    assert!(!out.contains("package.use/cross-x86_64-pc-linux-gnu:"));
     assert!(out.contains(
         "package.accept_keywords/cross-x86_64-pc-linux-gnu: cross-x86_64-pc-linux-gnu/gcc ~*"
     ));
@@ -195,13 +195,14 @@ fn plan_default_skips_the_s1_header_steps() {
         emerges,
         [
             "stage 0: emerge --oneshot cross-x86_64-pc-linux-gnu/binutils",
-            "stage 1: emerge --oneshot cross-x86_64-pc-linux-gnu/gcc  # C compiler only, no libc yet",
-            "stage 2: emerge --oneshot cross-x86_64-pc-linux-gnu/linux-headers",
-            "stage 3: emerge --oneshot cross-x86_64-pc-linux-gnu/glibc  # the C library",
-            "stage 4: emerge --oneshot cross-x86_64-pc-linux-gnu/gcc  # final compiler with the libc",
+            "stage 1: emerge --oneshot cross-x86_64-pc-linux-gnu/gcc  # USE=-objc -objc++ -objc-gc -vtv -fortran -d -go -jit -cxx -openmp -sanitize -zstd -zlib; C compiler only, no libc yet",
+            "stage 2: emerge --oneshot cross-x86_64-pc-linux-gnu/linux-headers  # USE=headers-only",
+            "stage 3: emerge --oneshot cross-x86_64-pc-linux-gnu/glibc  # USE=static-libs -libraries; the C library",
+            "stage 4: emerge --oneshot cross-x86_64-pc-linux-gnu/gcc  # USE=-objc -objc++ -objc-gc -vtv -sanitize; final compiler with the libc",
         ]
     );
-    assert!(!out.contains("--nodeps") && !out.contains("USE=headers-only"));
+    assert!(!out.contains("--nodeps"));
+    assert!(!out.contains("stage 1: emerge --oneshot cross-x86_64-pc-linux-gnu/linux-headers"));
 }
 
 #[test]
@@ -223,9 +224,9 @@ fn plan_s1_includes_libc_headers_and_gcc_stage1() {
         emerges,
         [
             "stage 0: emerge --oneshot cross-x86_64-pc-linux-gnu/binutils",
-            "stage 1: emerge --oneshot cross-x86_64-pc-linux-gnu/linux-headers",
-            "stage 1: emerge --oneshot --nodeps cross-x86_64-pc-linux-gnu/glibc  # USE=headers-only",
-            "stage 1: emerge --oneshot cross-x86_64-pc-linux-gnu/gcc  # C compiler only, no libc yet",
+            "stage 1: emerge --oneshot cross-x86_64-pc-linux-gnu/linux-headers  # USE=headers-only",
+            "stage 1: emerge --oneshot --nodeps cross-x86_64-pc-linux-gnu/glibc  # USE=static-libs -libraries headers-only",
+            "stage 1: emerge --oneshot cross-x86_64-pc-linux-gnu/gcc  # USE=-objc -objc++ -objc-gc -vtv -fortran -d -go -jit -cxx -openmp -sanitize -zstd -zlib; C compiler only, no libc yet",
         ]
     );
 }

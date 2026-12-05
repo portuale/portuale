@@ -1,7 +1,9 @@
 //! Running the plan: the configuration under the root, then one `portuale
 //! emerge` per step, verified before the next one starts.
 
+use std::fs;
 use std::io::Write;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -19,10 +21,12 @@ pub(super) struct ExecEnv {
 pub(super) struct StepFailure {
     pub(super) step: String,
     pub(super) status: Option<i32>,
+    /// Why a step failed without an exit code, as a verify or config message.
+    pub(super) detail: String,
 }
 
 /// Writes the configuration, then merges every emerge step up to `upto`,
-/// verifying each one.
+/// verifying each one and recording the finished ones in a progress marker.
 ///
 /// # Errors
 /// A configuration file cannot be written, `portuale` cannot run, a step exits
@@ -33,17 +37,29 @@ pub(super) fn run_steps(
     upto: u8,
     _out: &mut dyn Write,
 ) -> Result<(), StepFailure> {
-    write_config(&env.root, steps).map_err(|e| StepFailure {
-        step: format!("config: {e}"),
-        status: None,
-    })?;
     let Some(target) = target_of(steps) else {
-        return Ok(());
+        return Err(failure(
+            "plan",
+            "the plan names no target tuple".to_string(),
+        ));
     };
+    write_config(&env.root, steps).map_err(|e| failure("config", e))?;
+    let cat = target.category();
+    let done = read_marker(&env.root, &target.tuple).map_err(|e| failure("progress marker", e))?;
     for step in steps
         .iter()
         .filter(|s| s.kind == "emerge" && s.stage <= upto)
     {
+        if done.iter().any(|d| d == step.name) {
+            continue;
+        }
+        set_use(
+            &env.root,
+            &cat,
+            package_of(&step.path),
+            step.use_line.as_deref(),
+        )
+        .map_err(|e| failure(step.name, e))?;
         let mut cmd = Command::new(&env.portuale);
         cmd.arg("emerge").arg("--oneshot").args(&step.eopts);
         cmd.arg(&step.path);
@@ -51,22 +67,31 @@ pub(super) fn run_steps(
             .env("PORTAGE_CONFIGROOT", &env.root)
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
-        let status = cmd.status().map_err(|e| StepFailure {
-            step: format!("{}: {e}", step.path),
-            status: None,
-        })?;
+        let status = cmd
+            .status()
+            .map_err(|e| failure(step.name, format!("{}: {e}", env.portuale.display())))?;
         if !status.success() {
             return Err(StepFailure {
-                step: step.path.clone(),
+                step: step.name.to_string(),
                 status: status.code(),
+                detail: String::new(),
             });
         }
-        verify(step, &env.root, &target).map_err(|e| StepFailure {
-            step: e,
-            status: None,
-        })?;
+        verify(step, &env.root, &target).map_err(|e| failure(step.name, e))?;
+        if step.name == "libc" {
+            osdir_links(&env.root, &target).map_err(|e| failure(step.name, e))?;
+        }
+        mark_done(&env.root, &target.tuple, step.name).map_err(|e| failure(step.name, e))?;
     }
     Ok(())
+}
+
+fn failure(step: &str, detail: String) -> StepFailure {
+    StepFailure {
+        step: step.to_string(),
+        status: None,
+        detail,
+    }
 }
 
 /// Writes the `config` steps and the overlay's `profiles/categories` under
@@ -127,6 +152,34 @@ fn write_config(root: &Path, steps: &[Step]) -> Result<(), String> {
     Ok(())
 }
 
+/// Rewrites the target's `package.use` file for one step: its line replaces
+/// any earlier one, and every other package's line is kept.
+fn set_use(root: &Path, cat: &str, pn: &str, use_line: Option<&str>) -> Result<(), String> {
+    let path = root.join("etc/portage/package.use").join(cat);
+    if let Some(dir) = path.parent() {
+        inside(root, dir)?;
+    }
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+        return Err(format!("{}: is a directory", path.display()));
+    }
+    let key = format!("{cat}/{pn}");
+    let mut text = String::new();
+    for line in fs::read_to_string(&path).unwrap_or_default().lines() {
+        if line.split_whitespace().next() == Some(key.as_str()) {
+            continue;
+        }
+        text.push_str(line);
+        text.push('\n');
+    }
+    if let Some(u) = use_line {
+        text.push_str(&key);
+        text.push(' ');
+        text.push_str(u);
+        text.push('\n');
+    }
+    write_new(&path, &text)
+}
+
 /// The category the plan targets, from its first emerge or overlay link.
 fn plan_category(steps: &[Step]) -> Option<String> {
     if let Some(cat) = steps
@@ -150,9 +203,98 @@ fn target_of(steps: &[Step]) -> Option<Target> {
     parse_tuple(tuple).ok()
 }
 
+/// The progress marker of a target: one finished step name per line.
+fn marker(root: &Path, tuple: &str) -> PathBuf {
+    root.join("var/lib/sestante/crossdev")
+        .join(format!("{tuple}.done"))
+}
+
+/// The step names the marker already lists; a missing marker is empty.
+fn read_marker(root: &Path, tuple: &str) -> Result<Vec<String>, String> {
+    let path = marker(root, tuple);
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Adds a finished step to the marker in one rename.
+fn mark_done(root: &Path, tuple: &str, name: &str) -> Result<(), String> {
+    let path = marker(root, tuple);
+    if let Some(dir) = path.parent() {
+        inside(root, dir)?;
+    }
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+        return Err(format!("{}: is a directory", path.display()));
+    }
+    let mut names = read_marker(root, tuple)?;
+    if !names.iter().any(|n| n == name) {
+        names.push(name.to_string());
+    }
+    let mut text = names.join("\n");
+    text.push('\n');
+    write_new(&path, &text)
+}
+
+/// Creates the osdir compatibility links the original's sysroot layout has
+/// (`crossdev:1763-1783`); only the riscv targets need one.
+fn osdir_links(root: &Path, t: &Target) -> Result<(), String> {
+    let (dir, abi, to) = match (t.linux, t.arch.as_str()) {
+        (true, "riscv64") => ("lib64", "lp64d", "."),
+        (true, "riscv32") => ("lib32", "ilp32d", "../lib"),
+        _ => return Ok(()),
+    };
+    let sysroot = root.join("usr").join(&t.tuple);
+    let mut problems = Vec::new();
+    for base in [sysroot.clone(), sysroot.join("usr")] {
+        let parent = base.join(dir);
+        let path = parent.join(abi);
+        if let Err(e) = inside(root, &parent) {
+            problems.push(e);
+            continue;
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_symlink() => {
+                if fs::read_link(&path).is_ok_and(|p| p == Path::new(to)) {
+                    continue;
+                }
+                problems.push(format!(
+                    "{}: a link to another target, want {to}",
+                    path.display()
+                ));
+                continue;
+            }
+            Ok(m) if m.is_dir() => {
+                if let Err(e) = fs::remove_dir(&path) {
+                    problems.push(format!("{}: {e}", path.display()));
+                    continue;
+                }
+            }
+            Ok(_) => {
+                problems.push(format!("{}: exists and is not a link", path.display()));
+                continue;
+            }
+            Err(_) => {}
+        }
+        if let Err(e) = fs::create_dir_all(&parent).and_then(|()| symlink(to, &path)) {
+            problems.push(format!("{}: {e}", path.display()));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("; "))
+    }
+}
+
 /// Checks the files the step should have left under `root`.
 fn verify(step: &Step, root: &Path, t: &Target) -> Result<(), String> {
-    let pn = package_of(&step.path);
     let tuple = &t.tuple;
     let need = |path: PathBuf| -> Result<(), String> {
         if path.is_file() {
@@ -161,15 +303,19 @@ fn verify(step: &Step, root: &Path, t: &Target) -> Result<(), String> {
             Err(format!("{}: missing after {}", path.display(), step.path))
         }
     };
-    match pn {
+    match step.name {
         "binutils" => need(root.join(format!("usr/bin/{tuple}-ld"))),
-        "linux-headers" => need(root.join(format!("usr/{tuple}/usr/include/linux/version.h"))),
-        "gcc" => need(root.join(format!("usr/bin/{tuple}-gcc"))),
+        "linux-headers" | "linux-headers-stage1" => {
+            need(root.join(format!("usr/{tuple}/usr/include/linux/version.h")))
+        }
+        "libc-headers" => need(root.join(format!("usr/{tuple}/usr/include/stdio.h"))),
+        "gcc-stage1" | "gcc-stage2" | "gcc-extra" => {
+            need(root.join(format!("usr/bin/{tuple}-gcc")))
+        }
         "gdb" => need(root.join(format!("usr/bin/{tuple}-gdb"))),
-        pn if pn == t.libc.package().1 => {
+        "libc" => {
             need(root.join(format!("usr/{tuple}/usr/include/stdio.h")))?;
-            let headers = step.eopts.iter().any(|o| o == "--nodeps");
-            if headers || t.libc != Libc::Glibc {
+            if t.libc != Libc::Glibc {
                 return Ok(());
             }
             let libs = ["lib", "lib64"].map(|d| root.join(format!("usr/{tuple}/{d}/libc.so.6")));
@@ -213,5 +359,34 @@ mod tests {
         assert_eq!(package_of("cross-x/linux-headers"), "linux-headers");
         assert_eq!(package_of("=cross-x/gcc-13.2.0*"), "gcc");
         assert_eq!(package_of("=cross-x/uclibc-ng-1.0*"), "uclibc-ng");
+    }
+
+    #[test]
+    fn osdir_links_follow_the_riscv_layout() {
+        let root = std::env::temp_dir().join(format!("sestante-osdir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let t = |tuple: &str| parse_tuple(tuple).unwrap();
+
+        osdir_links(&root, &t("riscv32-unknown-linux-gnu")).unwrap();
+        let base = root.join("usr/riscv32-unknown-linux-gnu");
+        for p in ["lib32/ilp32d", "usr/lib32/ilp32d"] {
+            assert_eq!(
+                fs::read_link(base.join(p)).unwrap(),
+                Path::new("../lib"),
+                "{p}"
+            );
+        }
+
+        let base = root.join("usr/riscv64-unknown-linux-gnu");
+        fs::create_dir_all(base.join("lib64/lp64d")).unwrap();
+        osdir_links(&root, &t("riscv64-unknown-linux-gnu")).unwrap();
+        for p in ["lib64/lp64d", "usr/lib64/lp64d"] {
+            assert_eq!(fs::read_link(base.join(p)).unwrap(), Path::new("."), "{p}");
+        }
+
+        osdir_links(&root, &t("x86_64-pc-linux-gnu")).unwrap();
+        assert!(!root.join("usr/x86_64-pc-linux-gnu").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -157,12 +157,27 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         return match run_steps(&env, &steps, opts.stage, out) {
             Ok(()) => 0,
             Err(f) => {
-                match f.status {
-                    Some(n) => {
-                        let _ = writeln!(err, "crossdev: step {} failed (status {n})", f.step);
+                match (f.status, f.detail.is_empty()) {
+                    (Some(n), _) => {
+                        let _ = writeln!(
+                            err,
+                            "crossdev: step {} failed (status {n}); fix it and run --execute again",
+                            f.step
+                        );
                     }
-                    None => {
-                        let _ = writeln!(err, "crossdev: step {} failed", f.step);
+                    (None, false) => {
+                        let _ = writeln!(
+                            err,
+                            "crossdev: step {} failed: {}; fix it and run --execute again",
+                            f.step, f.detail
+                        );
+                    }
+                    (None, true) => {
+                        let _ = writeln!(
+                            err,
+                            "crossdev: step {} failed; fix it and run --execute again",
+                            f.step
+                        );
                     }
                 }
                 1
