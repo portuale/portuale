@@ -104,6 +104,13 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
 - The merge path's process-wide `ACTIVE` is a different cell: merge task
   reports never reach the resolve snapshot, and the resolve monitor never
   displaces the merge monitor that follows it.
+- Divergences from Portage's snapshot, all deliberate: the `resolve` object
+  is additive (`schema` stays `1`, a reader that does not know the key still
+  parses the object); Portage's monitor lives inside the merge `Scheduler`, so
+  a pretend run publishes nothing, while this one publishes during pretend
+  (that is the point of the feature); and an unusable run directory is
+  silent here, while Portage warns and disables its monitor (S0,
+  `LLM/evidence/02.978/s0.md` lines 18-22).
 
 ## fn start
 - Modes are Portage's (`lib/_emerge/_observability.py`, `_ensure_server` :622):
