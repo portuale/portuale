@@ -19,7 +19,7 @@
 //! per applet and job class, so an admitted peer can only ask for the command
 //! the agent was built to run.
 
-use std::ffi::CString;
+use std::ffi::{CString, OsStr};
 use std::path::PathBuf;
 
 use portuale_agent_proto::{InvalidArg, RunRequest, validate_argv};
@@ -66,12 +66,24 @@ pub struct AllowlistValidator {
 }
 
 impl Default for AllowlistValidator {
+    /// Refuse every job when `EPREFIX` is bad, so a test or a caller that did
+    /// not go through the startup check cannot run against a relative prefix.
     fn default() -> Self {
-        Self::with_bin_dir(default_bin_dir())
+        Self::from_env().unwrap_or_else(|_| Self::with_bin_dir(""))
     }
 }
 
 impl AllowlistValidator {
+    /// Build the validator from the agent's `EPREFIX`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`checked_eprefix`] error when `EPREFIX` is relative.
+    pub fn from_env() -> Result<Self, String> {
+        let prefix = checked_eprefix(std::env::var_os("EPREFIX").as_deref())?;
+        Ok(Self::with_bin_dir(prefix.join("usr/bin")))
+    }
+
     /// Build a validator whose trusted programs live in `bin_dir`.
     ///
     /// Tests use this to model an `EPREFIX` tree; the default reads the
@@ -84,12 +96,21 @@ impl AllowlistValidator {
     }
 }
 
-/// The agent's trusted bin directory: `$EPREFIX/usr/bin` or `/usr/bin`.
-fn default_bin_dir() -> PathBuf {
-    match std::env::var_os("EPREFIX") {
-        Some(prefix) if !prefix.is_empty() => PathBuf::from(prefix).join("usr/bin"),
-        _ => PathBuf::from("/usr/bin"),
-    }
+/// The trusted `EPREFIX` root: `/` when unset or empty, and the lexically
+/// normalised absolute path otherwise.
+///
+/// # Errors
+///
+/// A relative prefix is refused, naming `EPREFIX`: it would resolve against
+/// the directory a job runs in instead of naming the agent's own tree.
+pub fn checked_eprefix(eprefix: Option<&OsStr>) -> Result<PathBuf, String> {
+    let Some(prefix) = eprefix.filter(|value| !value.is_empty()) else {
+        return Ok(PathBuf::from("/"));
+    };
+    let text = prefix.to_string_lossy();
+    lexical_normalize(&text)
+        .map(PathBuf::from)
+        .ok_or_else(|| format!("EPREFIX must be an absolute path, not {text}"))
 }
 
 impl Validator for AllowlistValidator {
@@ -296,7 +317,10 @@ fn group_gid(name: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AllowlistValidator, Validator, admitted, lexical_normalize};
+    use super::{AllowlistValidator, Validator, admitted, checked_eprefix, lexical_normalize};
+
+    use std::ffi::OsStr;
+    use std::path::PathBuf;
 
     use portuale_agent_proto::RunRequest;
 
@@ -466,5 +490,36 @@ mod tests {
     fn a_non_root_peer_with_another_gid_is_refused() {
         assert!(!admitted(1000, 100, Some(PONTE)));
         assert!(!admitted(1000, PONTE, None), "no group means only root");
+    }
+
+    /// A relative prefix would resolve against the job's working directory, so
+    /// it must stop the agent instead of silently refusing every job.
+    #[test]
+    fn relative_eprefix_refuses_to_start() {
+        let error = checked_eprefix(Some(OsStr::new("rel"))).unwrap_err();
+        assert!(error.contains("EPREFIX"), "{error}");
+    }
+
+    /// Unset and empty both mean the real root, so the bin directory is the
+    /// system one.
+    #[test]
+    fn empty_eprefix_is_root() {
+        for prefix in [None, Some(OsStr::new(""))] {
+            let root = checked_eprefix(prefix).unwrap();
+            assert_eq!(root, PathBuf::from("/"));
+            assert_eq!(root.join("usr/bin"), PathBuf::from("/usr/bin"));
+        }
+    }
+
+    /// An absolute prefix is kept, lexically normalised, and joined with the
+    /// agent's bin directory.
+    #[test]
+    fn absolute_eprefix_joins() {
+        let prefix = checked_eprefix(Some(OsStr::new("/opt/gentoo"))).unwrap();
+        assert_eq!(prefix, PathBuf::from("/opt/gentoo"));
+        assert_eq!(prefix.join("usr/bin"), PathBuf::from("/opt/gentoo/usr/bin"));
+
+        let prefix = checked_eprefix(Some(OsStr::new("/opt/gentoo/../g"))).unwrap();
+        assert_eq!(prefix, PathBuf::from("/opt/g"));
     }
 }

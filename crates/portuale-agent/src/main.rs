@@ -204,9 +204,10 @@ fn parse_scope(value: &str) -> Result<JobScope, String> {
 /// Serve the Unix socket, and the TCP socket when systemd passed one, until
 /// the process is stopped.
 fn serve_command(args: ServeArgs) -> Result<ExitCode, String> {
-    // The listening socket comes first: socket activation strips its variables
-    // from the environment, which is only safe before the runner starts its
-    // worker thread.
+    // Refuse a bad EPREFIX before taking or binding any socket.
+    let validator = Arc::new(AllowlistValidator::from_env()?);
+    // Take the listening socket before the runner's worker thread starts:
+    // socket activation strips its variables from the environment.
     let started = listening_socket(args.socket.as_deref()).map_err(|error| error.to_string())?;
     let tcp = started.tcp;
     // The key is root-owned on a real host; the unit tests pass their own uid
@@ -227,7 +228,6 @@ fn serve_command(args: ServeArgs) -> Result<ExitCode, String> {
         )
         .map_err(|error| error.to_string())?,
     );
-    let validator = Arc::new(AllowlistValidator::default());
     if tcp.is_some() {
         tls::ensure_allowlist(validator.as_ref())?;
     }
