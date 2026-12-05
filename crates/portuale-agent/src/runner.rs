@@ -20,7 +20,7 @@ use crate::error::{Error, Result};
 use crate::ids::{new_job_id, now_ms};
 use crate::lines;
 use crate::log;
-use crate::meta::{self, JobMeta, JobStatus};
+use crate::meta::{self, JobMeta, JobStatus, Resize};
 use crate::notify;
 use crate::options;
 use crate::pty;
@@ -30,6 +30,9 @@ use crate::views::Views;
 /// The interrupt character a terminal sends for `^C`, written to the running
 /// job's master.
 const INTERRUPT: u8 = 0x03;
+
+/// How long an input write waits for a full terminal buffer to drain.
+const INPUT_DEADLINE: Duration = Duration::from_secs(1);
 
 /// The exit status a shell conventionally uses for a command stopped by
 /// `SIGINT`.
@@ -574,6 +577,99 @@ impl Runner {
         Ok(())
     }
 
+    /// Type `bytes` into `job`'s terminal, as a person at a keyboard would.
+    ///
+    /// The bytes reach the PTY master unchanged: a `^C` is delivered to the
+    /// job's line discipline, which may send `SIGINT`, and the agent records
+    /// no cancel request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownJob`] and [`Error::JobNotRunning`] exactly as
+    /// [`Self::cancel`], including a job that ends mid-write, and
+    /// [`Error::Io`] when the bytes cannot be written before the deadline.
+    pub fn write_input(&self, job: &JobId, bytes: &[u8]) -> Result<()> {
+        let master = {
+            let state = lock(&self.shared.state);
+            if !state.known.contains(job) {
+                return Err(Error::UnknownJob(job.clone()));
+            }
+            if state.running.as_ref() != Some(job) {
+                return Err(Error::JobNotRunning(job.clone()));
+            }
+            state
+                .master
+                .as_ref()
+                .ok_or_else(|| Error::JobNotRunning(job.clone()))?
+                .clone()
+        };
+        write_bytes(job, &master, bytes)
+    }
+
+    /// Change the size of `job`'s terminal.
+    ///
+    /// The kernel signals the foreground process group with `SIGWINCH`. The
+    /// emulator takes the new width for the output that follows, and the size
+    /// is recorded so a restart replays the job at the size it ran at. The
+    /// record keeps the size the job started at; `info` reports the latest.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownJob`] and [`Error::JobNotRunning`] exactly as
+    /// [`Self::cancel`], and [`Error::Io`] when the size cannot be set or
+    /// recorded.
+    pub fn resize(&self, job: &JobId, rows: u16, cols: u16) -> Result<()> {
+        let state = lock(&self.shared.state);
+        if !state.known.contains(job) {
+            return Err(Error::UnknownJob(job.clone()));
+        }
+        if state.running.as_ref() != Some(job) {
+            return Err(Error::JobNotRunning(job.clone()));
+        }
+        let master = state
+            .master
+            .as_ref()
+            .ok_or_else(|| Error::JobNotRunning(job.clone()))?;
+        let emulator = state
+            .emulator
+            .as_ref()
+            .ok_or_else(|| Error::JobNotRunning(job.clone()))?;
+        let winsize = rustix::termios::Winsize {
+            ws_row: rows,
+            ws_col: cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        match rustix::termios::tcsetwinsize(master.as_fd(), winsize) {
+            Ok(()) => {}
+            // No slave is left: the job ended after the check above.
+            Err(Errno::IO) => return Err(Error::JobNotRunning(job.clone())),
+            Err(error) => return Err(error.into()),
+        }
+        let resize = {
+            // The lock fixes the byte the new width takes effect at; the pump
+            // cannot process output between the two calls.
+            let mut emulator = lock(emulator);
+            emulator.set_size(rows, cols);
+            Resize {
+                at_byte: emulator.processed_bytes(),
+                rows,
+                cols,
+            }
+        };
+        let dir = self.job_dir(job);
+        let mut record = JobMeta::load(&dir)?;
+        // The job can end between the state check above and this read: the
+        // final record is written before the runner drops the job, so a
+        // finished record means the size applies to nothing.
+        if record.state != JobState::Running {
+            return Err(Error::JobNotRunning(job.clone()));
+        }
+        record.resizes.push(resize);
+        record.save(&dir)?;
+        Ok(())
+    }
+
     /// Force `job` to stop by killing the processes it started.
     ///
     /// Under [`JobScope::None`] every process group in the wrapper's session is
@@ -734,6 +830,34 @@ fn write_interrupt(master: &File) -> Result<()> {
             Err(error) => return Err(Error::Io(error)),
         }
     }
+}
+
+/// Write `bytes` to a job's terminal, waiting out a full input buffer.
+///
+/// The master is non-blocking, so a write that fills the terminal's input
+/// queue returns `WouldBlock`; retrying until the job reads is what a person
+/// typing slowly gets from the kernel for free.
+fn write_bytes(job: &JobId, master: &File, bytes: &[u8]) -> Result<()> {
+    let mut writer = master;
+    let mut written = 0;
+    let deadline = Instant::now() + INPUT_DEADLINE;
+    while written < bytes.len() {
+        match writer.write(&bytes[written..]) {
+            Ok(0) => return Err(Error::Io(io::ErrorKind::WriteZero.into())),
+            Ok(count) => written += count,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(Error::Io(error));
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) if error.raw_os_error() == Some(Errno::IO.raw_os_error()) => {
+                return Err(Error::JobNotRunning(job.clone()));
+            }
+            Err(error) => return Err(Error::Io(error)),
+        }
+    }
+    Ok(())
 }
 
 /// Whether `argv` names a program that can write a package into `$ROOT`.
@@ -1195,8 +1319,18 @@ fn run_job(shared: &Shared, job: &JobId) -> JobInfo {
             record.last_event = record.reason.clone();
         }
     }
-    if let Err(error) = record.save(&dir) {
-        eprintln!("portuale-agent: cannot record job {job}: {error}");
+    {
+        // A client may have appended a resize to the record while the job ran;
+        // this record was loaded before the job started. The state lock keeps
+        // a concurrent resize out until the final record is written, so the
+        // resize is neither lost nor written over a stale state.
+        let _state = lock(&shared.state);
+        if let Ok(latest) = JobMeta::load(&dir) {
+            record.resizes = latest.resizes;
+        }
+        if let Err(error) = record.save(&dir) {
+            eprintln!("portuale-agent: cannot record job {job}: {error}");
+        }
     }
     record.info()
 }
@@ -1287,6 +1421,11 @@ fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
         note,
     );
     finish(&mut record, outcome);
+    // The record loaded when the job was adopted may predate a resize; the
+    // master is gone now, so no further resize can arrive.
+    if let Ok(latest) = JobMeta::load(&dir) {
+        record.resizes = latest.resizes;
+    }
     if let Err(error) = record.save(&dir) {
         eprintln!("portuale-agent: cannot record job {job}: {error}");
     }
@@ -1296,8 +1435,9 @@ fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
 /// Rebuild a running job's emulator from the bytes already in `pty.raw`,
 /// without appending the rows its `lines.idx` already holds.
 fn reattach(dir: &Path, record: &JobMeta) -> std::result::Result<Emulator, String> {
-    let mut emulator = Emulator::replay(dir, record.rows, record.cols)
-        .map_err(|error| format!("cannot reopen the job's frozen rows: {error}"))?;
+    let mut emulator =
+        Emulator::replay_with_resizes(dir, record.rows, record.cols, &record.resizes)
+            .map_err(|error| format!("cannot reopen the job's frozen rows: {error}"))?;
     let mut raw = File::open(dir.join(meta::PTY_FILE))
         .map_err(|error| format!("cannot reopen the job's raw output: {error}"))?;
     let mut buffer = vec![0u8; 64 * 1024];
@@ -1310,6 +1450,7 @@ fn reattach(dir: &Path, record: &JobMeta) -> std::result::Result<Emulator, Strin
         }
         emulator.process(&buffer[..read]);
     }
+    emulator.settle_resizes();
     match emulator.take_error() {
         Some(error) => Err(error),
         None => Ok(emulator),
@@ -1440,7 +1581,9 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
 
     // Register the master, the emulator and the event watcher before the
     // record says the job is running, so a client that sees `running` on disk
-    // can cancel or kill it and read its line count.
+    // can cancel or kill it and read its line count. The state lock is held
+    // across the running record's save too, so a resize that arrives now
+    // cannot append to the queued record and be overwritten by this save.
     {
         let mut state = lock(&shared.state);
         state.master = Some(Arc::clone(&master));
@@ -1448,16 +1591,18 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
         state.merge = Some(watch);
         state.wrapper = wrapper;
         state.kill_requested = None;
-    }
 
-    record.state = JobState::Running;
-    record.started_at_ms = Some(now_ms());
-    record.wrapper_pid = Some(child.id());
-    record.last_event = Some("running".to_owned());
-    if let Err(error) = record.save(dir) {
-        stop.store(true, Ordering::SeqCst);
-        let _ = reader.join();
-        return Err(error);
+        record.state = JobState::Running;
+        record.started_at_ms = Some(now_ms());
+        record.wrapper_pid = Some(child.id());
+        record.last_event = Some("running".to_owned());
+        let saved = record.save(dir);
+        drop(state);
+        if let Err(error) = saved {
+            stop.store(true, Ordering::SeqCst);
+            let _ = reader.join();
+            return Err(error);
+        }
     }
     // After the record says running, so a crash in between leaves an orphan
     // the next start can classify, never a queued record with a live terminal.

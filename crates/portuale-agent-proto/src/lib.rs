@@ -7,10 +7,12 @@
 //! frames over any byte stream ([`frame`]), so nothing here assumes a Unix
 //! socket either.
 //!
-//! Only the v0 commands are modelled: `run`, `list`, `get`, `cancel`, `kill`,
-//! `view`, `view_move`, `view_rate`, `view_close` and `log`. `input`, `answer`,
-//! `resize`, `attach` and `subscribe_events` are out of v0.
+//! Only the commands modelled so far are named here: `run`, `list`, `get`,
+//! `cancel`, `kill`, `input`, `answer`, `resize`, `view`, `view_move`,
+//! `view_rate`, `view_close` and `log`. `attach` and `subscribe_events` are out
+//! of v0.
 
+pub mod base64;
 pub mod frame;
 pub mod job;
 pub mod line;
@@ -18,6 +20,9 @@ pub mod message;
 pub mod split;
 pub mod validate;
 pub mod view;
+
+/// The most decoded bytes one `input` request may carry.
+pub const MAX_INPUT_BYTES: usize = 4096;
 
 pub use frame::{
     DEFAULT_MAX_FRAME_BYTES, FrameError, read_frame, read_frame_with_cap, write_frame,

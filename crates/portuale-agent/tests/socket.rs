@@ -21,8 +21,9 @@ use portuale_agent::Runner;
 use portuale_agent::auth::{Authorizer, UnixPeerAuthorizer, Validator};
 use portuale_agent::server::{self, Limits};
 use portuale_agent_proto::{
-    Anchor, InvalidArg, JobId, JobInfo, JobState, LogRequest, ProtocolError, Request, Response,
-    RunRequest, ViewRequest, decode_json, encode_json, read_frame, write_frame,
+    Anchor, InvalidArg, JobId, JobInfo, JobState, LogRequest, MAX_INPUT_BYTES, ProtocolError,
+    Request, Response, RunRequest, ViewRequest, base64, decode_json, encode_json, read_frame,
+    write_frame,
 };
 use tokio::net::UnixStream;
 
@@ -699,4 +700,208 @@ fn root_peer_connect_helper() {
     let stream = std::os::unix::net::UnixStream::connect(path).expect("connect to the probe");
     std::thread::sleep(Duration::from_millis(300));
     drop(stream);
+}
+
+/// A job that stays up long enough to be typed into and resized, but ends on
+/// its own so a failed assertion cannot leave the agent waiting for it.
+fn busy(ticks: u32) -> Request {
+    sh(&format!(
+        "i=0; while [ $i -lt {ticks} ]; do i=$((i+1)); sleep 0.01; done"
+    ))
+}
+
+#[test]
+fn answer_is_read_by_a_prompting_job() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut client = connect(&agent.socket).await;
+        send(&mut client, &sh("read -r x; echo got:$x")).await;
+        let job = match recv(&mut client).await {
+            Response::Run { job } => job,
+            other => panic!("run was refused: {other:?}"),
+        };
+        wait_running(&mut client, &job).await;
+
+        send(
+            &mut client,
+            &Request::Answer {
+                job: job.clone(),
+                text: "yes".into(),
+            },
+        )
+        .await;
+        match recv(&mut client).await {
+            Response::Answer { job: answered } => assert_eq!(answered, job),
+            other => panic!("answer got {other:?}"),
+        }
+
+        let info = wait_done(&mut client, &job).await;
+        assert_eq!(info.state, JobState::Done, "{info:?}");
+        let raw = fs::read(
+            agent
+                .jobs
+                .join(job.as_str())
+                .join(portuale_agent::meta::PTY_FILE),
+        )
+        .unwrap();
+        let raw = String::from_utf8(raw).unwrap();
+        assert!(raw.contains("got:yes"), "{raw:?}");
+    });
+}
+
+#[test]
+fn input_over_limit_is_invalid() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut client = connect(&agent.socket).await;
+        send(&mut client, &sh("cat > /dev/null")).await;
+        let job = match recv(&mut client).await {
+            Response::Run { job } => job,
+            other => panic!("run was refused: {other:?}"),
+        };
+        wait_running(&mut client, &job).await;
+
+        let exact = "a\n".repeat(MAX_INPUT_BYTES / 2).into_bytes();
+        assert_eq!(exact.len(), MAX_INPUT_BYTES);
+        let mut over = exact.clone();
+        over.push(b'a');
+
+        send(
+            &mut client,
+            &Request::Input {
+                job: job.clone(),
+                data: base64::encode(&over),
+            },
+        )
+        .await;
+        assert!(matches!(
+            recv(&mut client).await,
+            Response::Error(ProtocolError::Invalid)
+        ));
+
+        // Bad base64 is malformed on its own.
+        send(
+            &mut client,
+            &Request::Input {
+                job: job.clone(),
+                data: "Zg=".into(),
+            },
+        )
+        .await;
+        assert!(matches!(
+            recv(&mut client).await,
+            Response::Error(ProtocolError::Invalid)
+        ));
+
+        send(
+            &mut client,
+            &Request::Input {
+                job: job.clone(),
+                data: base64::encode(&exact),
+            },
+        )
+        .await;
+        match recv(&mut client).await {
+            Response::Input { job: typed } => assert_eq!(typed, job),
+            other => panic!("input at the limit got {other:?}"),
+        }
+
+        send(&mut client, &Request::Cancel { job: job.clone() }).await;
+        assert!(matches!(recv(&mut client).await, Response::Cancel { .. }));
+        wait_done(&mut client, &job).await;
+    });
+}
+
+#[test]
+fn resize_zero_is_invalid() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut client = connect(&agent.socket).await;
+        send(&mut client, &busy(300)).await;
+        let job = match recv(&mut client).await {
+            Response::Run { job } => job,
+            other => panic!("run was refused: {other:?}"),
+        };
+        wait_running(&mut client, &job).await;
+
+        for (rows, cols) in [(0, 0), (0, 24), (24, 0), (201, 24), (24, 501)] {
+            send(
+                &mut client,
+                &Request::Resize {
+                    job: job.clone(),
+                    rows,
+                    cols,
+                },
+            )
+            .await;
+            assert!(
+                matches!(
+                    recv(&mut client).await,
+                    Response::Error(ProtocolError::Invalid)
+                ),
+                "resize to {rows}x{cols} was accepted"
+            );
+        }
+
+        // The last legal size on each axis is accepted.
+        send(
+            &mut client,
+            &Request::Resize {
+                job: job.clone(),
+                rows: 200,
+                cols: 500,
+            },
+        )
+        .await;
+        match recv(&mut client).await {
+            Response::Resize { job: resized, .. } => assert_eq!(resized, job),
+            other => panic!("the limit resize got {other:?}"),
+        }
+
+        send(&mut client, &Request::Cancel { job: job.clone() }).await;
+        assert!(matches!(recv(&mut client).await, Response::Cancel { .. }));
+        wait_done(&mut client, &job).await;
+    });
+}
+
+#[test]
+fn resize_from_another_connection_is_allowed() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut first = connect(&agent.socket).await;
+        send(&mut first, &busy(300)).await;
+        let job = match recv(&mut first).await {
+            Response::Run { job } => job,
+            other => panic!("run was refused: {other:?}"),
+        };
+        wait_running(&mut first, &job).await;
+
+        // A job outlives the connection that started it, so any authenticated
+        // client may resize it.
+        let mut second = connect(&agent.socket).await;
+        send(
+            &mut second,
+            &Request::Resize {
+                job: job.clone(),
+                rows: 30,
+                cols: 100,
+            },
+        )
+        .await;
+        match recv(&mut second).await {
+            Response::Resize {
+                job: resized,
+                rows,
+                cols,
+            } => {
+                assert_eq!(resized, job);
+                assert_eq!((rows, cols), (30, 100));
+            }
+            other => panic!("the second connection got {other:?}"),
+        }
+
+        send(&mut first, &Request::Cancel { job: job.clone() }).await;
+        assert!(matches!(recv(&mut first).await, Response::Cancel { .. }));
+        wait_done(&mut first, &job).await;
+    });
 }

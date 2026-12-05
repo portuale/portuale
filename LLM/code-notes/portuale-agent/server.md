@@ -18,3 +18,7 @@ The connection server: socket activation, the Unix accept loop, peer authorizati
 
 ## fn dispatch (the kill arm)
 - `Request::Kill` is shaped like `Cancel`, except that `Error::KillRefusedInMerge` becomes `ProtocolError::Refused { reason: "job is merging a package; use cancel" }` rather than the one `Invalid` every other runner error uses. The refusal is valid-but-declined, so a client can show the reason instead of a parse error. Every other error from `Runner::kill` stays `Invalid`, exactly like `cancel`.
+
+## fn dispatch (input, answer, resize)
+- `Input.data` is decoded with the shared codec and capped at `MAX_INPUT_BYTES` decoded bytes; `Answer.text` is capped at one byte less, because the newline is added here. A bad string, an over-limit payload and a runner error all answer `Invalid`.
+- `Resize` is checked against the same row cap as a view plus `MAX_TERMINAL_COLS` (500) before the runner sees it; a zero on either axis is refused. Any authenticated connection may resize, because a job outlives the connection that started it and the runner cannot tell who started it.

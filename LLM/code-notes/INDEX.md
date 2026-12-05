@@ -598,7 +598,9 @@
 ## portuale-agent
 - [crates/portuale-agent/src/allowlist_file.rs](portuale-agent/allowlist_file.md) — The optional file that may only remove built-in rules and narrow a rule's options.
 - [crates/portuale-agent/src/auth.rs](portuale-agent/auth.md) — The peer authorizer and the argv validator.
+- [crates/portuale-agent/src/emulator.rs](portuale-agent/emulator.md) — The `vt100` emulator that freezes rows as they scroll off the screen.
 - [crates/portuale-agent/src/main.rs](portuale-agent/main.md) — The command-line entry point: the socket server, the hidden `job-exec` wrapper and a one-job `run`.
+- [crates/portuale-agent/src/meta.rs](portuale-agent/meta.md) — The per-job `meta.json` and `status.json` files.
 - [crates/portuale-agent/src/retention.rs](portuale-agent/retention.md) — Pruning the job directories of jobs that ended long ago.
 - [crates/portuale-agent/src/runner.rs](portuale-agent/runner.md) — The FIFO job runner: one job at a time, each in its own PTY.
 - [crates/portuale-agent/src/server.rs](portuale-agent/server.md) — The connection server: socket activation, the Unix accept loop, peer authorization and v0 dispatch.
@@ -606,6 +608,7 @@
 - [crates/portuale-agent/src/views.rs](portuale-agent/views.md) — Terminal views: windows over a job's frozen rows and its active screen.
 
 ## portuale-agent-proto
+- [crates/portuale-agent-proto/src/base64.rs](portuale-agent-proto/base64.md) — A small RFC 4648 base64 codec for the protocol's byte payloads.
 - [crates/portuale-agent-proto/src/message.rs](portuale-agent-proto/message.md) — Requests, responses and the error shapes of the control protocol.
 - [crates/portuale-agent-proto/src/split.rs](portuale-agent-proto/split.md) — The word splitter for the client's free-text field.
 - [crates/portuale-agent-proto/src/validate.rs](portuale-agent-proto/validate.md) — The closed allowlist applied to an agent job's `emerge` argv.

@@ -28,6 +28,29 @@ pub enum Request {
         /// The job to kill.
         job: JobId,
     },
+    /// Type bytes into a running job's terminal.
+    Input {
+        /// The job to type into.
+        job: JobId,
+        /// The bytes to write, base64-encoded.
+        data: String,
+    },
+    /// Answer a running job's prompt with one line of text.
+    Answer {
+        /// The job to answer.
+        job: JobId,
+        /// The line to write, without its newline.
+        text: String,
+    },
+    /// Change a running job's terminal size.
+    Resize {
+        /// The job whose terminal to resize.
+        job: JobId,
+        /// New height in rows.
+        rows: u16,
+        /// New width in columns.
+        cols: u16,
+    },
     /// Open a terminal view.
     View(ViewRequest),
     /// Scroll an open view.
@@ -75,6 +98,25 @@ pub enum Response {
         job: JobId,
         /// Its state right after the request.
         state: JobState,
+    },
+    /// The input was written to the job's terminal.
+    Input {
+        /// The job that received it.
+        job: JobId,
+    },
+    /// The answer was written to the job's terminal.
+    Answer {
+        /// The job that received it.
+        job: JobId,
+    },
+    /// The terminal's new size.
+    Resize {
+        /// The job that was resized.
+        job: JobId,
+        /// Its new height in rows.
+        rows: u16,
+        /// Its new width in columns.
+        cols: u16,
     },
     /// A view is open; a full [`ViewFrame`] follows.
     View {

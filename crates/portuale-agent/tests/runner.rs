@@ -8,9 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use portuale_agent::meta::{
-    FORMAT_VERSION, JobMeta, LINES_FILE, LINES_INDEX_FILE, PTY_FILE, STATUS_FILE,
-};
+use portuale_agent::meta::{JobMeta, LINES_FILE, LINES_INDEX_FILE, PTY_FILE, STATUS_FILE};
 use portuale_agent::{Error, JobScope, Retention, Runner, StoredJob};
 use portuale_agent_proto::{JobId, JobState, RunRequest};
 
@@ -274,7 +272,8 @@ fn meta_records_argv_user_extra_state_times_and_size() {
     assert_eq!(info.state, JobState::Done, "{info:?}");
 
     let meta = read_meta(&runner, &job.job);
-    assert_eq!(meta.format_version, FORMAT_VERSION);
+    // A job that was never resized keeps the older layout.
+    assert_eq!(meta.format_version, 1);
     assert_eq!(
         meta.argv.iter().map(String::as_str).collect::<Vec<_>>(),
         ["/bin/sh", "-c", "stty size; sleep 0.05"]
@@ -968,5 +967,42 @@ fn total_lines_counts_frozen_and_screen_rows_while_output_arrives() {
         info.total_lines >= 79,
         "{} lines for 80 written",
         info.total_lines
+    );
+}
+
+#[test]
+fn write_input_reaches_a_prompting_job() {
+    let dir = TestDir::new("input-prompt");
+    let runner = start_runner(&dir);
+    let job = runner.submit(sh("read -r x; echo got:$x")).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+
+    runner.write_input(&job.job, b"yes\n").unwrap();
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Done, "{info:?}");
+    let raw = String::from_utf8(read_pty(&runner, &job.job)).unwrap();
+    assert!(raw.contains("got:yes"), "{raw:?}");
+}
+
+#[test]
+fn input_ctrl_c_is_just_bytes() {
+    let dir = TestDir::new("input-ctrl-c");
+    let runner = start_runner(&dir);
+    let job = runner.submit(sh("sleep 60")).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+    // The wrapper hands the terminal over just after the record says running.
+    thread::sleep(Duration::from_millis(100));
+
+    // The agent writes the bytes; the line discipline, not the agent, turns
+    // this one into `SIGINT`.
+    runner.write_input(&job.job, b"\x03").unwrap();
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Failed, "{info:?}");
+    let meta = read_meta(&runner, &job.job);
+    assert!(
+        !meta.last_event.as_deref().unwrap_or("").contains("cancel"),
+        "the agent treated ^C as a cancel request: {meta:?}"
     );
 }

@@ -23,8 +23,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use portuale_agent_proto::{
-    FrameError, ProtocolError, Request, Response, ViewFrame, ViewId, ViewRequest, decode_json,
-    encode_json, read_frame, write_frame,
+    FrameError, MAX_INPUT_BYTES, ProtocolError, Request, Response, ViewFrame, ViewId, ViewRequest,
+    base64, decode_json, encode_json, read_frame, write_frame,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
@@ -41,6 +41,9 @@ pub const VIEW_TICK: Duration = Duration::from_millis(10);
 
 /// The most rows one view may ask for.
 pub const MAX_VIEW_ROWS: u16 = 200;
+
+/// The widest terminal a client may ask for.
+pub const MAX_TERMINAL_COLS: u16 = 500;
 
 /// The highest frame rate a view may ask for.
 pub const MAX_VIEW_FPS: u16 = 60;
@@ -524,6 +527,38 @@ where
             }
             Err(_error) => vec![invalid()],
         },
+        Request::Input { job, data } => {
+            let Ok(bytes) = base64::decode(&data) else {
+                return vec![invalid()];
+            };
+            if bytes.len() > MAX_INPUT_BYTES {
+                return vec![invalid()];
+            }
+            match runner.write_input(&job, &bytes) {
+                Ok(()) => vec![Response::Input { job }],
+                Err(_error) => vec![invalid()],
+            }
+        }
+        Request::Answer { job, text } => {
+            if text.len() > MAX_INPUT_BYTES - 1 {
+                return vec![invalid()];
+            }
+            let mut bytes = text.into_bytes();
+            bytes.push(b'\n');
+            match runner.write_input(&job, &bytes) {
+                Ok(()) => vec![Response::Answer { job }],
+                Err(_error) => vec![invalid()],
+            }
+        }
+        Request::Resize { job, rows, cols } => {
+            if rows == 0 || rows > MAX_VIEW_ROWS || cols == 0 || cols > MAX_TERMINAL_COLS {
+                return vec![invalid()];
+            }
+            match runner.resize(&job, rows, cols) {
+                Ok(()) => vec![Response::Resize { job, rows, cols }],
+                Err(_error) => vec![invalid()],
+            }
+        }
         Request::View(request) => open_view(runner, limits, views, request),
         Request::ViewMove(request) => move_view(runner, limits, views, request),
         Request::ViewRate(request) => {

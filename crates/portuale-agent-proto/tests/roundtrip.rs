@@ -261,6 +261,69 @@ fn kill_messages_roundtrip() {
 }
 
 #[test]
+fn input_answer_resize_roundtrip() {
+    let input = Request::Input {
+        job: job_id("01JOB"),
+        data: "eWVzCg==".into(),
+    };
+    assert_eq!(
+        encode_json(&input).unwrap(),
+        br#"{"type":"input","job":"01JOB","data":"eWVzCg=="}"#.to_vec()
+    );
+    roundtrip(&input);
+
+    let answer = Request::Answer {
+        job: job_id("01JOB"),
+        text: "yes".into(),
+    };
+    assert_eq!(
+        encode_json(&answer).unwrap(),
+        br#"{"type":"answer","job":"01JOB","text":"yes"}"#.to_vec()
+    );
+    roundtrip(&answer);
+
+    let resize = Request::Resize {
+        job: job_id("01JOB"),
+        rows: 24,
+        cols: 80,
+    };
+    assert_eq!(
+        encode_json(&resize).unwrap(),
+        br#"{"type":"resize","job":"01JOB","rows":24,"cols":80}"#.to_vec()
+    );
+    roundtrip(&resize);
+
+    let input = Response::Input {
+        job: job_id("01JOB"),
+    };
+    assert_eq!(
+        encode_json(&input).unwrap(),
+        br#"{"result":"input","job":"01JOB"}"#.to_vec()
+    );
+    roundtrip(&input);
+
+    let answer = Response::Answer {
+        job: job_id("01JOB"),
+    };
+    assert_eq!(
+        encode_json(&answer).unwrap(),
+        br#"{"result":"answer","job":"01JOB"}"#.to_vec()
+    );
+    roundtrip(&answer);
+
+    let resize = Response::Resize {
+        job: job_id("01JOB"),
+        rows: 24,
+        cols: 80,
+    };
+    assert_eq!(
+        encode_json(&resize).unwrap(),
+        br#"{"result":"resize","job":"01JOB","rows":24,"cols":80}"#.to_vec()
+    );
+    roundtrip(&resize);
+}
+
+#[test]
 fn every_job_state_round_trips_and_keeps_its_name() {
     let states = [
         (JobState::Queued, "queued"),
