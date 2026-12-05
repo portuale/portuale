@@ -1,0 +1,41 @@
+Capture of the host emirrordist 3.0.83 on 2026-12-05, for backlog #969:
+whether a command without --mirror is a usage error, and the text it prints.
+Repository: a scratch repo t with one package, app-misc/pkg-1.0, whose
+Manifest names f.tar (present and matching in --distfiles). The host
+profile is read (config_root defaults to /) and prints harmless
+'!!! Unable to parse profile' lines; those are stripped here.
+Repositories configuration: "[DEFAULT] main-repo = t; [t] location = <repo>".
+
+=== no action
+$ emirrordist --repositories-configuration <repos.conf> --repo t --distfiles <dist>
+rc=2
+--- stdout
+--- stderr (^!!! lines stripped)
+usage: emirrordist [options] <action>
+emirrordist: error: No action specified
+
+=== --mirror (dry run)
+$ emirrordist --repositories-configuration <repos.conf> --repo t --distfiles <dist> --mirror --dry-run
+rc=0
+--- stdout
+--- stderr (^!!! lines stripped)
+
+=== --version
+$ emirrordist --version
+rc=0
+--- stdout
+Portage 3.0.83
+--- stderr (^!!! lines stripped)
+
+=== --mirror stray-word
+$ emirrordist --repositories-configuration <repos.conf> --repo t --distfiles <dist> --mirror --dry-run stray-word
+rc=0
+--- stdout
+--- stderr (^!!! lines stripped)
+
+=== --mirror --no-such-option
+$ emirrordist --repositories-configuration <repos.conf> --repo t --distfiles <dist> --mirror --dry-run --no-such-option
+rc=0
+--- stdout
+--- stderr (^!!! lines stripped)
+

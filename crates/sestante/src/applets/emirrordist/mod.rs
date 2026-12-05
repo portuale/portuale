@@ -1,6 +1,6 @@
-//! `emirrordist`: compare a distfiles directory with what the repository's
-//! Manifests name. Nothing is ever fetched: a missing or damaged distfile is
-//! reported, and a real run that would have to fetch stops with exit 2.
+//! `emirrordist`: mirror a repository's distfiles into a distfiles directory.
+//! Every Manifest name is checked, a missing or damaged distfile is fetched,
+//! and with `--delete` an unused one is removed.
 
 mod check;
 mod content;
@@ -68,9 +68,9 @@ impl Layout {
     }
 }
 
-/// Runs `emirrordist`; 0 when the directory holds what the Manifests name,
-/// 1 when a dry run found a missing or bad distfile, 2 for a usage error, an
-/// I/O error, an unsupported layout, or a real run that would need a fetch.
+/// Runs `emirrordist`; 0 when the check and any fetch or deletion completed,
+/// 2 for a usage error, an I/O error, an unsupported layout, or a command
+/// without `--mirror`.
 pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let fail = |err: &mut dyn Write, msg: &str| {
         let _ = writeln!(err, "emirrordist: {msg}");
@@ -100,9 +100,13 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     };
     o.repo_name = repo_name;
     o.repo_location = repo_location;
+    // The original has one action and rejects a command without one, after
+    // the option checks; the usage is part of that error there too.
+    if !o.mirror {
+        return fail(err, &format!("No action specified\n{USAGE}"));
+    }
     let dir = o.distfiles.clone();
     let dry = o.dry_run;
-    let delete = o.delete;
     let layouts = match load_layouts(&dir, o.layout_conf.as_deref()) {
         Ok(l) => l,
         Err(e) => return fail(err, &e),
@@ -120,10 +124,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         Some(Ok(db)) => Some(db),
         Some(Err(e)) => return fail(err, &e),
     };
-    if content_db.is_none()
-        && layouts.iter().any(|l| matches!(l, Layout::Content { .. }))
-        && (delete || o.mirror)
-    {
+    if content_db.is_none() && layouts.iter().any(|l| matches!(l, Layout::Content { .. })) {
         return fail(
             err,
             "content-hash layout requires --content-db to be specified",
@@ -153,28 +154,21 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
     }
     let mut counters = Counters::default();
-    if o.mirror
-        && let Err(e) = fetch_missing(
-            FetchInput {
-                rows: &mut rows,
-                dists: &dists,
-                opts: &o,
-                layouts: &layouts,
-                dir: &dir,
-                content: content_db.as_mut(),
-            },
-            err,
-            &mut counters,
-        )
-    {
+    if let Err(e) = fetch_missing(
+        FetchInput {
+            rows: &mut rows,
+            dists: &dists,
+            opts: &o,
+            layouts: &layouts,
+            dir: &dir,
+            content: content_db.as_mut(),
+        },
+        err,
+        &mut counters,
+    ) {
         let _ = writeln!(err, "emirrordist: {e}");
         return crate::EXIT_ERROR;
     }
-    let failed: Vec<String> = rows
-        .iter()
-        .filter(|r| matches!(r.status, "missing" | "bad"))
-        .map(|r| r.name.clone())
-        .collect();
     let (missing, bad) = (
         rows.iter().filter(|r| r.status == "missing").count(),
         rows.iter().filter(|r| r.status == "bad").count(),
@@ -188,16 +182,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         content: content_db.as_ref(),
     });
 
-    // A real run that has something to fetch stops before it touches anything.
-    let need_fetch = !failed.is_empty() && !dry && !o.mirror;
-    let mut rc = if o.mirror {
-        0
-    } else {
-        u8::from(!failed.is_empty() && dry)
-    };
-    if need_fetch {
-        rc = crate::EXIT_ERROR;
-    }
+    // The original's mirror action returns 0 across the run; a failed fetch is
+    // counted and logged, not reflected in the exit status.
+    let mut rc = 0;
 
     let mut deletion_db = match o.deletion_db.as_deref().map(|p| Db::open(p, dry)) {
         None => None,
@@ -235,7 +222,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             dir: &dir,
             o: &o,
             dry,
-            need_fetch,
             deletion_db: &mut deletion_db,
             recycle_db: &mut recycle_db,
             distfiles_db: distfiles_db.as_ref(),
@@ -260,9 +246,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
 
     counters.deleted = deleted.len() as u64;
     counters.scheduled = scheduled as u64;
-    if !o.mirror {
-        counters.failed = failed.len() as u64;
-    }
     if write_reports(
         Report {
             o: &o,
@@ -270,11 +253,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
             rows: &rows,
             ok_names: &ok_names,
             deleted: &deleted,
-            failed: &failed,
             counters: &counters,
             distfiles_db: distfiles_db.as_ref(),
             dir: &dir,
-            need_fetch,
         },
         err,
     ) {
@@ -290,7 +271,6 @@ struct DeletionPhase<'a> {
     dir: &'a Path,
     o: &'a opts::Opts,
     dry: bool,
-    need_fetch: bool,
     deletion_db: &'a mut Option<Db>,
     recycle_db: &'a mut Option<Db>,
     distfiles_db: Option<&'a Db>,
@@ -311,7 +291,6 @@ fn run_deletion(phase: DeletionPhase<'_>, err: &mut dyn Write) -> DeletionOutcom
         dir,
         o,
         dry,
-        need_fetch,
         deletion_db,
         recycle_db,
         distfiles_db,
@@ -322,28 +301,26 @@ fn run_deletion(phase: DeletionPhase<'_>, err: &mut dyn Write) -> DeletionOutcom
         scheduled: 0,
         failed: false,
     };
-    if !need_fetch {
-        match delete_unused(
-            DeleteArgs {
-                dir,
-                unused,
-                dry,
-                delete: o.delete,
-                recycle_dir: o.recycle_dir.as_deref(),
-                now: o.now,
-                delay: o.deletion_delay,
-            },
-            deletion_db.as_mut(),
-        ) {
-            Ok(done) => {
-                rows.extend(done.rows);
-                out.deleted = done.deleted;
-                out.scheduled = done.scheduled;
-            }
-            Err(e) => {
-                let _ = writeln!(err, "emirrordist: {e}");
-                out.failed = true;
-            }
+    match delete_unused(
+        DeleteArgs {
+            dir,
+            unused,
+            dry,
+            delete: o.delete,
+            recycle_dir: o.recycle_dir.as_deref(),
+            now: o.now,
+            delay: o.deletion_delay,
+        },
+        deletion_db.as_mut(),
+    ) {
+        Ok(done) => {
+            rows.extend(done.rows);
+            out.deleted = done.deleted;
+            out.scheduled = done.scheduled;
+        }
+        Err(e) => {
+            let _ = writeln!(err, "emirrordist: {e}");
+            out.failed = true;
         }
     }
     if let (Some(rd), Some(db)) = (o.recycle_dir.as_deref(), recycle_db.as_mut())
@@ -407,15 +384,12 @@ struct Report<'a> {
     rows: &'a [logs::Row],
     ok_names: &'a [String],
     deleted: &'a [String],
-    failed: &'a [String],
     counters: &'a Counters,
     distfiles_db: Option<&'a Db>,
     dir: &'a Path,
-    need_fetch: bool,
 }
 
-/// The log files, the `-v` detail and the fetch-needed note; true on a
-/// write error.
+/// The log files and the `-v` detail; true on a write error.
 fn write_reports(r: Report<'_>, err: &mut dyn Write) -> bool {
     let mut failed = false;
     if r.dry {
@@ -478,14 +452,6 @@ fn write_reports(r: Report<'_>, err: &mut dyn Write) -> bool {
             let _ = writeln!(err, "emirrordist: distfiles {}", r.dir.display());
             let _ = writeln!(err, "emirrordist: repository {}", r.o.repo_name);
         }
-    }
-    if r.need_fetch {
-        let _ = writeln!(
-            err,
-            "emirrordist: {} distfile(s) would have to be fetched; fetching is not done by sestante, \
-             nothing was removed",
-            r.failed.len()
-        );
     }
     failed
 }
