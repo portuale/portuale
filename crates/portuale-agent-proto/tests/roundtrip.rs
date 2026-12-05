@@ -4,7 +4,7 @@
 use std::fmt::Debug;
 
 use portuale_agent_proto::{
-    Anchor, Attrs, Color, Cursor, InvalidArg, JobId, JobInfo, JobState, Line, LogRequest,
+    Anchor, Attrs, Color, Cursor, InvalidArg, JobEvent, JobId, JobInfo, JobState, Line, LogRequest,
     LogResponse, ProtocolError, Request, Response, RunRequest, StyleRun, ViewFrame, ViewId,
     ViewMode, ViewMoveRequest, ViewRateRequest, ViewRequest, decode_json, encode_json,
 };
@@ -145,6 +145,11 @@ fn every_request_round_trips() {
         Request::Kill {
             job: job_id("01JOB"),
         },
+        Request::SubscribeEvents { job: None },
+        Request::SubscribeEvents {
+            job: Some(job_id("01JOB")),
+        },
+        Request::UnsubscribeEvents,
         Request::View(ViewRequest {
             job: job_id("01JOB"),
             anchor: Anchor::Tail,
@@ -200,6 +205,13 @@ fn every_response_round_trips() {
             job: job_id("01JOB"),
             state: JobState::Cancelled,
         },
+        Response::SubscribeEvents,
+        Response::UnsubscribeEvents,
+        Response::Event(JobEvent::State {
+            job: job_id("01JOB"),
+            state: JobState::Done,
+        }),
+        Response::Event(JobEvent::Lagged),
         Response::View {
             view: ViewId::new(7),
         },
@@ -321,6 +333,63 @@ fn input_answer_resize_roundtrip() {
         br#"{"result":"resize","job":"01JOB","rows":24,"cols":80}"#.to_vec()
     );
     roundtrip(&resize);
+}
+
+#[test]
+fn event_messages_roundtrip() {
+    let unfiltered = Request::SubscribeEvents { job: None };
+    assert_eq!(
+        encode_json(&unfiltered).unwrap(),
+        br#"{"type":"subscribe_events"}"#.to_vec()
+    );
+    roundtrip(&unfiltered);
+
+    let filtered = Request::SubscribeEvents {
+        job: Some(job_id("01JOB")),
+    };
+    assert_eq!(
+        encode_json(&filtered).unwrap(),
+        br#"{"type":"subscribe_events","job":"01JOB"}"#.to_vec()
+    );
+    roundtrip(&filtered);
+
+    let unsubscribe = Request::UnsubscribeEvents;
+    assert_eq!(
+        encode_json(&unsubscribe).unwrap(),
+        br#"{"type":"unsubscribe_events"}"#.to_vec()
+    );
+    roundtrip(&unsubscribe);
+
+    let subscribed = Response::SubscribeEvents;
+    assert_eq!(
+        encode_json(&subscribed).unwrap(),
+        br#"{"result":"subscribe_events"}"#.to_vec()
+    );
+    roundtrip(&subscribed);
+
+    let unsubscribed = Response::UnsubscribeEvents;
+    assert_eq!(
+        encode_json(&unsubscribed).unwrap(),
+        br#"{"result":"unsubscribe_events"}"#.to_vec()
+    );
+    roundtrip(&unsubscribed);
+
+    let state = Response::Event(JobEvent::State {
+        job: job_id("01JOB"),
+        state: JobState::Running,
+    });
+    assert_eq!(
+        encode_json(&state).unwrap(),
+        br#"{"result":"event","event":"state","job":"01JOB","state":"running"}"#.to_vec()
+    );
+    roundtrip(&state);
+
+    let lagged = Response::Event(JobEvent::Lagged);
+    assert_eq!(
+        encode_json(&lagged).unwrap(),
+        br#"{"result":"event","event":"lagged"}"#.to_vec()
+    );
+    roundtrip(&lagged);
 }
 
 #[test]

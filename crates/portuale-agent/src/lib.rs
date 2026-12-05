@@ -10,12 +10,12 @@
 //!
 //! [`server`] takes the listening socket from systemd (`LISTEN_FDS`/fd 3) or
 //! binds one with `--socket`, admits a Unix peer by its uid or group, and
-//! answers
-//! `run`/`list`/`get`/`cancel`/`view`/`view_move`/`view_rate`/`view_close`/
-//! `log`. A job's PTY master is kept in the service manager's descriptor store,
-//! so a restart or a crash hands it back and the new agent resumes the job
-//! instead of losing its output. The binary checks every `run` argv with
-//! [`auth::AllowlistValidator`].
+//! answers `run`/`list`/`get`/`cancel`/`kill`/`input`/`answer`/`resize`/
+//! `subscribe_events`/`unsubscribe_events`/`view`/`view_move`/`view_rate`/
+//! `view_close`/`log`. A job's PTY master is kept in the service manager's
+//! descriptor store, so a restart or a crash hands it back and the new agent
+//! resumes the job instead of losing its output. The binary checks every `run`
+//! argv with [`auth::AllowlistValidator`].
 //!
 //! [`tls`] serves the same handler on TCP after a mutual-TLS handshake: a peer
 //! without a client certificate signed by the configured CA never gets a
@@ -27,6 +27,7 @@ pub mod allowlist_file;
 pub mod auth;
 pub mod emulator;
 pub mod error;
+pub mod events;
 mod ids;
 pub mod job_exec;
 pub mod lines;

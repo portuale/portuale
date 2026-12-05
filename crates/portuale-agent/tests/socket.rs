@@ -21,9 +21,9 @@ use portuale_agent::Runner;
 use portuale_agent::auth::{Authorizer, UnixPeerAuthorizer, Validator};
 use portuale_agent::server::{self, Limits};
 use portuale_agent_proto::{
-    Anchor, InvalidArg, JobId, JobInfo, JobState, LogRequest, MAX_INPUT_BYTES, ProtocolError,
-    Request, Response, RunRequest, ViewRequest, base64, decode_json, encode_json, read_frame,
-    write_frame,
+    Anchor, InvalidArg, JobEvent, JobId, JobInfo, JobState, LogRequest, MAX_INPUT_BYTES,
+    ProtocolError, Request, Response, RunRequest, ViewRequest, base64, decode_json, encode_json,
+    read_frame, write_frame,
 };
 use tokio::net::UnixStream;
 
@@ -165,6 +165,62 @@ async fn send(stream: &mut UnixStream, request: &Request) {
 async fn recv(stream: &mut UnixStream) -> Response {
     let payload = read_frame(stream).await.unwrap();
     decode_json(&payload).unwrap()
+}
+
+/// Read until a response that is not a pushed event, so a subscribed
+/// connection's acknowledgements are still found.
+async fn recv_answer(stream: &mut UnixStream) -> Response {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(15), recv(stream)).await {
+            Ok(Response::Event(_)) => {}
+            Ok(response) => return response,
+            Err(_) => panic!("no answer arrived"),
+        }
+    }
+}
+
+/// Read the next pushed event, failing rather than hanging.
+async fn recv_event(stream: &mut UnixStream) -> JobEvent {
+    match tokio::time::timeout(Duration::from_secs(15), recv(stream)).await {
+        Ok(Response::Event(event)) => event,
+        Ok(other) => panic!("expected an event, got {other:?}"),
+        Err(_) => panic!("no event arrived"),
+    }
+}
+
+/// Subscribe and wait for the acknowledgement.
+async fn subscribe(stream: &mut UnixStream, job: Option<JobId>) {
+    send(stream, &Request::SubscribeEvents { job }).await;
+    match recv_answer(stream).await {
+        Response::SubscribeEvents => {}
+        other => panic!("subscribe returned {other:?}"),
+    }
+}
+
+/// Send `run` and collect any event that overtakes its acknowledgement, so a
+/// test that drains the stream afterwards does not lose one.
+async fn run_collecting(
+    stream: &mut UnixStream,
+    request: &Request,
+    events: &mut Vec<JobEvent>,
+) -> JobId {
+    send(stream, request).await;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(15), recv(stream)).await {
+            Ok(Response::Event(event)) => events.push(event),
+            Ok(Response::Run { job }) => return job,
+            Ok(other) => panic!("run returned {other:?}"),
+            Err(_) => panic!("no answer to a run request"),
+        }
+    }
+}
+
+/// The next event, from a buffer collected earlier or from the stream.
+async fn next_event(stream: &mut UnixStream, buffered: &mut Vec<JobEvent>) -> JobEvent {
+    match buffered.pop() {
+        Some(event) => event,
+        None => recv_event(stream).await,
+    }
 }
 
 fn sh(script: &str) -> Request {
@@ -903,5 +959,116 @@ fn resize_from_another_connection_is_allowed() {
         send(&mut first, &Request::Cancel { job: job.clone() }).await;
         assert!(matches!(recv(&mut first).await, Response::Cancel { .. }));
         wait_done(&mut first, &job).await;
+    });
+}
+
+#[test]
+fn unsubscribe_stops_events() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut client = connect(&agent.socket).await;
+        subscribe(&mut client, None).await;
+        send(&mut client, &Request::UnsubscribeEvents).await;
+        match recv(&mut client).await {
+            Response::UnsubscribeEvents => {}
+            other => panic!("unsubscribe returned {other:?}"),
+        }
+
+        // A job started after the unsubscribe produces no event frame.
+        send(&mut client, &sh("printf 'after\\n'; exit 0")).await;
+        match recv(&mut client).await {
+            Response::Run { .. } => {}
+            other => panic!("run returned {other:?}"),
+        }
+        match tokio::time::timeout(Duration::from_millis(500), recv(&mut client)).await {
+            Err(_) => {}
+            Ok(Response::Event(event)) => {
+                panic!("an unsubscribed connection got {event:?}")
+            }
+            Ok(other) => panic!("the connection sent {other:?}"),
+        }
+    });
+}
+
+#[test]
+fn a_second_subscription_on_one_connection_is_invalid() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut client = connect(&agent.socket).await;
+        subscribe(&mut client, None).await;
+        send(&mut client, &Request::SubscribeEvents { job: None }).await;
+        assert!(matches!(
+            recv(&mut client).await,
+            Response::Error(ProtocolError::Invalid)
+        ));
+        // The first subscription is still the connection's one.
+        send(&mut client, &Request::List).await;
+        assert!(matches!(recv(&mut client).await, Response::List { .. }));
+    });
+}
+
+#[test]
+fn filtered_subscription_sees_only_its_job() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut client = connect(&agent.socket).await;
+        send(&mut client, &busy(300)).await;
+        let first = match recv(&mut client).await {
+            Response::Run { job } => job,
+            other => panic!("run was refused: {other:?}"),
+        };
+        wait_running(&mut client, &first).await;
+
+        subscribe(&mut client, Some(first.clone())).await;
+        // The second job is queued behind the first, so its `queued` event is
+        // published now and must not reach this subscription.
+        let mut buffered = Vec::new();
+        let second = run_collecting(&mut client, &sh("printf 'second\\n'"), &mut buffered).await;
+
+        loop {
+            match next_event(&mut client, &mut buffered).await {
+                JobEvent::State {
+                    job: reported,
+                    state,
+                } => {
+                    assert_eq!(
+                        reported, first,
+                        "job {second}'s event leaked through the filter"
+                    );
+                    if state == JobState::Done {
+                        break;
+                    }
+                }
+                JobEvent::Lagged => panic!("the subscription lagged"),
+            }
+        }
+    });
+}
+
+#[test]
+fn unfiltered_subscription_sees_every_job() {
+    let agent = Agent::start(Arc::new(AllowAll));
+    agent.block_on(async {
+        let mut client = connect(&agent.socket).await;
+        subscribe(&mut client, None).await;
+
+        let mut buffered = Vec::new();
+        let first = run_collecting(&mut client, &sh("printf 'one\\n'"), &mut buffered).await;
+        let second = run_collecting(&mut client, &sh("printf 'two\\n'"), &mut buffered).await;
+        let jobs = [first, second];
+
+        let mut done = std::collections::HashSet::new();
+        while done.len() < jobs.len() {
+            match next_event(&mut client, &mut buffered).await {
+                JobEvent::State { job, state } => {
+                    assert!(jobs.contains(&job), "an unknown job appeared: {job}");
+                    if state == JobState::Done {
+                        done.insert(job);
+                    }
+                }
+                JobEvent::Lagged => panic!("the subscription lagged"),
+            }
+        }
+        assert_eq!(done.len(), jobs.len());
     });
 }

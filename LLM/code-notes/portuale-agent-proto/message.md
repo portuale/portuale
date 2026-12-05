@@ -11,3 +11,9 @@ Requests, responses and the error shapes of the control protocol.
 ## Request::Input / Request::Answer / Request::Resize
 - `input` carries raw bytes as base64 so JSON never has to hold them as numbers; `answer` is the same channel with a line of text and an added newline; `resize` carries the new rows and columns.
 - The three responses repeat only what the request needs to match: the job, and for `resize` the size the agent applied. They are additive, like `kill`.
+
+## Request::SubscribeEvents / Request::UnsubscribeEvents / Response::Event(JobEvent)
+- `subscribe_events` takes ponte's optional `job` filter; the field is skipped when absent, so the wire form without a filter is exactly `{"type":"subscribe_events"}`.
+- `JobEvent` is internally tagged with `event`, and `Response::Event` is a newtype variant of an internally tagged enum. The inner tag is not decoration: serde cannot serialise a unit variant inside an internally tagged outer enum without one, so `Lagged` needs `{"event":"lagged"}` merged into `{"result":"event",…}`. The resulting frames are flat maps: `{"result":"event","event":"state","job":"…","state":"running"}` and `{"result":"event","event":"lagged"}`.
+- The stream carries job-state events only. Portuale's structured events and view frames stay on their own channels; carrying them here is a residue filed at close-out.
+- All four variants are additive, so ponte's wildcard `Response` match keeps compiling.

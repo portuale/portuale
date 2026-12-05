@@ -8,9 +8,9 @@
 //! socket either.
 //!
 //! Only the commands modelled so far are named here: `run`, `list`, `get`,
-//! `cancel`, `kill`, `input`, `answer`, `resize`, `view`, `view_move`,
-//! `view_rate`, `view_close` and `log`. `attach` and `subscribe_events` are out
-//! of v0.
+//! `cancel`, `kill`, `input`, `answer`, `resize`, `subscribe_events`,
+//! `unsubscribe_events`, `view`, `view_move`, `view_rate`, `view_close` and
+//! `log`. `attach` is out of v0.
 
 pub mod base64;
 pub mod frame;
@@ -30,7 +30,7 @@ pub use frame::{
 };
 pub use job::{JobId, JobInfo, JobState, LogRequest, LogResponse, RunRequest};
 pub use line::{Attrs, Color, Line, StyleRun};
-pub use message::{InvalidArg, ProtocolError, Request, Response};
+pub use message::{InvalidArg, JobEvent, ProtocolError, Request, Response};
 pub use split::split_user_extra;
 pub use validate::{
     ALLOWED, ALLOWLIST_EXAMPLES, JobClass, RULES, Validated, ValidatedOption, rule_name,

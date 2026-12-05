@@ -599,6 +599,7 @@
 - [crates/portuale-agent/src/allowlist_file.rs](portuale-agent/allowlist_file.md) — The optional file that may only remove built-in rules and narrow a rule's options.
 - [crates/portuale-agent/src/auth.rs](portuale-agent/auth.md) — The peer authorizer and the argv validator.
 - [crates/portuale-agent/src/emulator.rs](portuale-agent/emulator.md) — The `vt100` emulator that freezes rows as they scroll off the screen.
+- [crates/portuale-agent/src/events.rs](portuale-agent/events.md) — Job-state events for the connections that subscribed to them.
 - [crates/portuale-agent/src/main.rs](portuale-agent/main.md) — The command-line entry point: the socket server, the hidden `job-exec` wrapper and a one-job `run`.
 - [crates/portuale-agent/src/meta.rs](portuale-agent/meta.md) — The per-job `meta.json` and `status.json` files.
 - [crates/portuale-agent/src/retention.rs](portuale-agent/retention.md) — Pruning the job directories of jobs that ended long ago.

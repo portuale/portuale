@@ -32,6 +32,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::auth::{Authorizer, Validator};
 use crate::error::{Error, Result};
+use crate::events::Subscription;
 use crate::ids::now_ms;
 use crate::runner::{Runner, StoredJob};
 
@@ -377,6 +378,7 @@ pub(crate) async fn serve_connection<S, V>(
         Arc::clone(&views),
         Arc::clone(&stop),
     ));
+    let mut subscription: Option<tokio::task::JoinHandle<()>> = None;
 
     loop {
         let payload = match read_frame(&mut reader).await {
@@ -392,6 +394,44 @@ pub(crate) async fn serve_connection<S, V>(
                 }
                 continue;
             }
+        };
+        // A subscription belongs to the connection, so it is started and
+        // stopped here; a second live one is refused.
+        let request = match request {
+            Request::SubscribeEvents { job } => {
+                if subscription
+                    .as_ref()
+                    .is_some_and(|forwarder| !forwarder.is_finished())
+                {
+                    if write_response(&writer, &invalid()).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                let events = runner.subscribe(job);
+                if write_response(&writer, &Response::SubscribeEvents)
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                subscription = Some(tokio::spawn(forward_events(events, Arc::clone(&writer))));
+                continue;
+            }
+            Request::UnsubscribeEvents => {
+                let response = match subscription.take() {
+                    Some(forwarder) => {
+                        forwarder.abort();
+                        Response::UnsubscribeEvents
+                    }
+                    None => invalid(),
+                };
+                if write_response(&writer, &response).await.is_err() {
+                    break;
+                }
+                continue;
+            }
+            other => other,
         };
         let runner = Arc::clone(&runner);
         let validator = Arc::clone(&validator);
@@ -418,6 +458,9 @@ pub(crate) async fn serve_connection<S, V>(
     stop.store(true, Ordering::SeqCst);
     ticker.abort();
     let _ = ticker.await;
+    if let Some(forwarder) = subscription.take() {
+        forwarder.abort();
+    }
     let ids: Vec<ViewId> = lock(&views).clone();
     if !ids.is_empty() {
         let runner = Arc::clone(&runner);
@@ -428,6 +471,24 @@ pub(crate) async fn serve_connection<S, V>(
             }
         })
         .await;
+    }
+}
+
+/// Forward this connection's job events until the subscription ends.
+///
+/// The stream ends after a [`JobEvent::Lagged`] or a failed write; the
+/// connection itself stays open.
+async fn forward_events<W>(mut subscription: Subscription, writer: Arc<AsyncMutex<W>>)
+where
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    while let Some(event) = subscription.recv().await {
+        if write_response(&writer, &Response::Event(event))
+            .await
+            .is_err()
+        {
+            return;
+        }
     }
 }
 
@@ -559,6 +620,9 @@ where
                 Err(_error) => vec![invalid()],
             }
         }
+        // The connection loop is the only place that starts or stops a
+        // subscription, because it owns the forwarding task.
+        Request::SubscribeEvents { .. } | Request::UnsubscribeEvents => vec![invalid()],
         Request::View(request) => open_view(runner, limits, views, request),
         Request::ViewMove(request) => move_view(runner, limits, views, request),
         Request::ViewRate(request) => {

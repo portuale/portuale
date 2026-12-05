@@ -51,6 +51,14 @@ pub enum Request {
         /// New width in columns.
         cols: u16,
     },
+    /// Ask for a stream of job-state events on this connection.
+    SubscribeEvents {
+        /// Only this job's events; every job's when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job: Option<JobId>,
+    },
+    /// Stop the event stream this connection subscribed to.
+    UnsubscribeEvents,
     /// Open a terminal view.
     View(ViewRequest),
     /// Scroll an open view.
@@ -118,6 +126,12 @@ pub enum Response {
         /// Its new width in columns.
         cols: u16,
     },
+    /// The event stream is open; [`Response::Event`] frames follow.
+    SubscribeEvents,
+    /// The event stream is closed.
+    UnsubscribeEvents,
+    /// One job-state event pushed to a subscribed client.
+    Event(JobEvent),
     /// A view is open; a full [`ViewFrame`] follows.
     View {
         /// The new view.
@@ -135,6 +149,25 @@ pub enum Response {
     Log(LogResponse),
     /// The request was refused.
     Error(ProtocolError),
+}
+
+/// One event pushed to a client that subscribed to job states.
+///
+/// The inner tag is required because [`Response`] is internally tagged and a
+/// unit variant could not be serialised inside it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum JobEvent {
+    /// A job reached `state`.
+    State {
+        /// The job that changed.
+        job: JobId,
+        /// Its new state.
+        state: JobState,
+    },
+    /// The subscription was cut because the client did not keep up; the
+    /// client resyncs with `list` and subscribes again.
+    Lagged,
 }
 
 /// Why the agent refused a request.

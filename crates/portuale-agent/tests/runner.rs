@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use portuale_agent::meta::{JobMeta, LINES_FILE, LINES_INDEX_FILE, PTY_FILE, STATUS_FILE};
 use portuale_agent::{Error, JobScope, Retention, Runner, StoredJob};
-use portuale_agent_proto::{JobId, JobState, RunRequest};
+use portuale_agent_proto::{JobEvent, JobId, JobState, RunRequest};
 
 /// A scratch directory removed when the test ends.
 struct TestDir {
@@ -1005,4 +1005,59 @@ fn input_ctrl_c_is_just_bytes() {
         !meta.last_event.as_deref().unwrap_or("").contains("cancel"),
         "the agent treated ^C as a cancel request: {meta:?}"
     );
+}
+
+#[test]
+fn events_follow_a_job_through_its_states() {
+    let dir = TestDir::new("events-states");
+    let runner = start_runner(&dir);
+    let mut events = runner.subscribe(None);
+    let job = runner.submit(sh("true")).unwrap();
+
+    let mut states = Vec::new();
+    for _ in 0..3 {
+        match events.blocking_recv() {
+            Some(JobEvent::State {
+                job: reported,
+                state,
+            }) => {
+                assert_eq!(reported, job.job);
+                states.push(state);
+            }
+            other => panic!("expected a state event, got {other:?}"),
+        }
+    }
+    assert_eq!(
+        states,
+        [JobState::Queued, JobState::Running, JobState::Done],
+        "the states arrived out of order"
+    );
+}
+
+#[test]
+fn slow_subscriber_is_cut_not_buffered() {
+    let dir = TestDir::new("events-lagged");
+    let runner = start_runner(&dir);
+    // This subscription is never read: its queue fills at 64 and the publisher
+    // cuts it off rather than buffering without bound.
+    let mut events = runner.subscribe(None);
+    for _ in 0..70 {
+        let job = runner.submit(sh("true")).unwrap();
+        let started = Instant::now();
+        runner.get(&job.job).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "an unread subscription delayed get by {:?}",
+            started.elapsed()
+        );
+    }
+
+    for index in 0..64 {
+        assert!(
+            matches!(events.blocking_recv(), Some(JobEvent::State { .. })),
+            "event {index} was not buffered"
+        );
+    }
+    assert_eq!(events.blocking_recv(), Some(JobEvent::Lagged));
+    assert_eq!(events.blocking_recv(), None, "the stream did not end");
 }

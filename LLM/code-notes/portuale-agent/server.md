@@ -22,3 +22,8 @@ The connection server: socket activation, the Unix accept loop, peer authorizati
 ## fn dispatch (input, answer, resize)
 - `Input.data` is decoded with the shared codec and capped at `MAX_INPUT_BYTES` decoded bytes; `Answer.text` is capped at one byte less, because the newline is added here. A bad string, an over-limit payload and a runner error all answer `Invalid`.
 - `Resize` is checked against the same row cap as a view plus `MAX_TERMINAL_COLS` (500) before the runner sees it; a zero on either axis is refused. Any authenticated connection may resize, because a job outlives the connection that started it and the runner cannot tell who started it.
+
+## fn serve_connection / fn forward_events (subscribe_events)
+- `subscribe_events` and `unsubscribe_events` are handled in the connection loop, not in `dispatch`: the subscription's forwarding task belongs to the connection, and only the loop can start it after the acknowledgement is written and abort it on unsubscribe. `dispatch` keeps a defensive `Invalid` arm because its `match` over `Request` must stay exhaustive.
+- One live subscription per connection: a second `subscribe_events` answers `Invalid`. A forwarder that already ended (it returned `Lagged`, or its write failed) is not live, so a client that resynced with `list` may subscribe again on the same connection.
+- `forward_events` writes `Response::Event` through the same `AsyncMutex` as the request answers and `view_ticker`, then returns when the subscription ends; the connection itself keeps serving. The acknowledgement is written before the task is spawned, so a client never sees an event for a stream it does not know is open.

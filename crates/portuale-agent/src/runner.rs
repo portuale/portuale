@@ -11,12 +11,15 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use portuale_agent_proto::{JobId, JobInfo, JobState, LogRequest, LogResponse, RunRequest};
+use portuale_agent_proto::{
+    JobEvent, JobId, JobInfo, JobState, LogRequest, LogResponse, RunRequest,
+};
 use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, Signal, kill_process_group, pidfd_open};
 
 use crate::emulator::Emulator;
 use crate::error::{Error, Result};
+use crate::events::{Publishers, Subscription};
 use crate::ids::{new_job_id, now_ms};
 use crate::lines;
 use crate::log;
@@ -191,6 +194,8 @@ pub(crate) struct Shared {
     changed: Condvar,
     /// The rule for removing finished jobs, when pruning is enabled.
     retention: Option<Retention>,
+    /// The connections' job-state subscriptions.
+    publishers: Publishers,
 }
 
 /// The queue and the results, under one lock.
@@ -332,6 +337,7 @@ impl Runner {
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
             retention,
+            publishers: Publishers::default(),
         });
         let views = Arc::new(Views::new(Arc::clone(&shared)));
         let startup = scan_startup(&shared, stored)?;
@@ -381,6 +387,17 @@ impl Runner {
         self.views.as_ref()
     }
 
+    /// Subscribe to job-state events, for `job` alone or for every job when
+    /// `None`.
+    ///
+    /// The publisher applies the filter before the subscription's queue, so only
+    /// the matching events count against its capacity. A client that stops
+    /// reading loses its subscription: the queue holds [`crate::events::SUBSCRIPTION_CAPACITY`]
+    /// events and the receiver then reports [`JobEvent::Lagged`] once and ends.
+    pub fn subscribe(&self, job: Option<JobId>) -> Subscription {
+        self.shared.publishers.subscribe(job)
+    }
+
     /// The directory holding one job's files.
     pub fn job_dir(&self, job: &JobId) -> PathBuf {
         meta::job_dir(&self.jobs_dir, job)
@@ -409,7 +426,8 @@ impl Runner {
         {
             let mut state = lock(&self.shared.state);
             state.known.insert(job.clone());
-            state.queue.push_back(Work::Fresh(job));
+            state.queue.push_back(Work::Fresh(job.clone()));
+            self.shared.publish(&job, JobState::Queued);
             self.shared.changed.notify_all();
         }
         Ok(info)
@@ -811,6 +829,14 @@ impl Shared {
     pub(crate) fn job_dir(&self, job: &JobId) -> PathBuf {
         self.jobs_dir.join(job.as_str())
     }
+
+    /// Tell every subscribed connection that `job` reached `state`.
+    fn publish(&self, job: &JobId, state: JobState) {
+        self.publishers.publish(&JobEvent::State {
+            job: job.clone(),
+            state,
+        });
+    }
 }
 
 /// Write one interrupt character to the master of `job`'s terminal.
@@ -1093,7 +1119,7 @@ fn scan_startup(shared: &Shared, stored: Vec<StoredJob>) -> Result<Startup> {
                 Some(_) => {
                     let reason = "another job was already running when the agent restarted";
                     let _ = notify::remove_master(&job);
-                    mark_orphaned(&dir, record, reason);
+                    mark_orphaned(shared, &dir, record, reason);
                     startup.orphans.push(job);
                 }
                 None => match JobStatus::load(&dir) {
@@ -1222,8 +1248,10 @@ fn close_orphan(shared: &Shared, job: &JobId, status: JobStatus) {
     }
     apply_status(&dir, &mut record, status, true);
     let info = record.info();
+    let final_state = info.state;
     let mut state = lock(&shared.state);
     state.finished.insert(job.clone(), info);
+    shared.publish(job, final_state);
     shared.changed.notify_all();
 }
 
@@ -1266,7 +1294,9 @@ fn dispatch(shared: &Arc<Shared>, views: &Views) {
             state.wrapper = None;
             state.cancel_requested = None;
             state.kill_requested = None;
-            state.finished.insert(job, info);
+            let final_state = info.state;
+            state.finished.insert(job.clone(), info);
+            shared.publish(&job, final_state);
             shared.changed.notify_all();
             prune_finished(shared, &mut state, &open.jobs());
         }
@@ -1350,10 +1380,11 @@ fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
     };
     let emulator = match reattach(&dir, &record) {
         Ok(emulator) => Arc::new(Mutex::new(emulator)),
-        Err(reason) => return mark_orphaned(&dir, record, &reason),
+        Err(reason) => return mark_orphaned(shared, &dir, record, &reason),
     };
     if let Err(error) = rustix::io::ioctl_fionbio(&master, true) {
         return mark_orphaned(
+            shared,
             &dir,
             record,
             &format!("cannot read the job's terminal again: {error}"),
@@ -1366,6 +1397,7 @@ fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
         state.emulator = Some(Arc::clone(&emulator));
         state.cancel_requested = None;
         state.kill_requested = None;
+        shared.publish(&job, JobState::Running);
     }
     record.last_event = Some("reattached after an agent restart".to_owned());
     if let Err(error) = record.save(&dir) {
@@ -1387,6 +1419,7 @@ fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
         Ok(reader) => reader,
         Err(error) => {
             return mark_orphaned(
+                shared,
                 &dir,
                 record,
                 &format!("cannot read the job's terminal again: {error}"),
@@ -1472,13 +1505,14 @@ fn wait_for_status(dir: &Path) -> Option<JobStatus> {
 }
 
 /// Mark a job orphaned and record why, then return its record.
-fn mark_orphaned(dir: &Path, mut record: JobMeta, reason: &str) -> JobInfo {
+fn mark_orphaned(shared: &Shared, dir: &Path, mut record: JobMeta, reason: &str) -> JobInfo {
     record.state = JobState::Orphaned;
     record.reason = Some(reason.to_owned());
     record.last_event = Some(reason.to_owned());
     if let Err(error) = record.save(dir) {
         eprintln!("portuale-agent: cannot mark a job orphaned: {error}");
     }
+    shared.publish(&record.job, JobState::Orphaned);
     record.info()
 }
 
@@ -1597,6 +1631,9 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
         record.wrapper_pid = Some(child.id());
         record.last_event = Some("running".to_owned());
         let saved = record.save(dir);
+        if saved.is_ok() {
+            shared.publish(job, JobState::Running);
+        }
         drop(state);
         if let Err(error) = saved {
             stop.store(true, Ordering::SeqCst);
