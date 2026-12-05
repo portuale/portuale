@@ -460,6 +460,13 @@ impl Monitor {
                 return Self { live: None };
             }
         };
+        // A bind leaves the socket at the umask's mode; only its owner needs
+        // to connect, so narrow it before the server accepts anything.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
+        }
         // One job at a time until a scheduler says otherwise.
         let state = State {
             max_jobs: Some(1),
@@ -617,6 +624,7 @@ impl ResolveMonitor {
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     use super::super::jobs::parse_json;
 
@@ -676,7 +684,6 @@ mod tests {
         assert!(snapshot.dumps().contains("\"running\": 1"), "{file}");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let dir_mode = std::fs::metadata(&run_dir).unwrap().permissions().mode() & 0o777;
             assert_eq!(dir_mode, 0o755, "the run dir stays world-readable");
             let file_mode = std::fs::metadata(&json_path).unwrap().permissions().mode() & 0o777;
@@ -697,6 +704,94 @@ mod tests {
             parse_json(&later_file),
             "file and socket stay in step"
         );
+    }
+
+    fn mode_of(path: &Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// A listener socket is owner-only, as Portage leaves it; the run
+    /// directory and the status file stay readable by another user.
+    #[test]
+    fn socket_mode_is_0600() {
+        let dir = scratch_run_dir("monitor-sock-mode");
+        let run_dir = dir.join("run/portage");
+        let monitor = Monitor::start(&run_dir, false);
+        assert!(
+            monitor.live.is_some(),
+            "a scratch run dir must enable the monitor"
+        );
+        let sock_path = run_dir.join(format!("emerge-{}.sock", std::process::id()));
+        assert_eq!(mode_of(&sock_path), 0o600);
+    }
+
+    /// The status file and its directory keep the modes the reader
+    /// depends on.
+    #[test]
+    fn json_mode_is_0644_and_dir_0755() {
+        let dir = scratch_run_dir("monitor-file-modes");
+        let run_dir = dir.join("run/portage");
+        let monitor = Monitor::start(&run_dir, false);
+        assert!(
+            monitor.live.is_some(),
+            "a scratch run dir must enable the monitor"
+        );
+        let json_path = run_dir.join(format!("emerge-{}.json", std::process::id()));
+        assert_eq!(mode_of(&run_dir), 0o755);
+        assert_eq!(mode_of(&json_path), 0o644);
+    }
+
+    /// The resolve-time monitor creates its files with the same modes as
+    /// the merge monitor.
+    #[test]
+    fn resolve_monitor_uses_the_same_modes() {
+        let dir = scratch_run_dir("resolve-modes");
+        let run_dir = dir.join("run/portage");
+        let monitor = ResolveMonitor::start_when("observability", &run_dir)
+            .expect("a scratch run dir enables the resolve monitor");
+        let pid = std::process::id();
+        assert_eq!(mode_of(&run_dir), 0o755);
+        assert_eq!(mode_of(&run_dir.join(format!("emerge-{pid}.json"))), 0o644);
+        assert_eq!(mode_of(&run_dir.join(format!("emerge-{pid}.sock"))), 0o600);
+        monitor.close();
+    }
+
+    /// The writer never changes owners: the files belong to the process
+    /// that runs the monitor.
+    #[test]
+    fn no_owner_is_changed() {
+        let dir = scratch_run_dir("monitor-owner");
+        let run_dir = dir.join("run/portage");
+        let monitor = Monitor::start(&run_dir, false);
+        assert!(
+            monitor.live.is_some(),
+            "a scratch run dir must enable the monitor"
+        );
+        let pid = std::process::id();
+        // SAFETY: `geteuid` and `getegid` have no preconditions.
+        let euid = unsafe { libc::geteuid() };
+        // SAFETY: as above.
+        let egid = unsafe { libc::getegid() };
+        let paths = [
+            run_dir.clone(),
+            run_dir.join(format!("emerge-{pid}.json")),
+            run_dir.join(format!("emerge-{pid}.sock")),
+        ];
+        for path in paths {
+            let meta = std::fs::metadata(&path).unwrap();
+            assert_eq!(
+                meta.uid(),
+                euid,
+                "{} keeps the writer's uid",
+                path.display()
+            );
+            assert_eq!(
+                meta.gid(),
+                egid,
+                "{} keeps the writer's gid",
+                path.display()
+            );
+        }
     }
 
     /// Closing removes both files, and starting over a stale socket (a

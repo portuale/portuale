@@ -13,8 +13,9 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   line, while the file keeps the indented form an operator can read. Both are
   rendered from one `jobs::Json` value, so the schema cannot drift between them.
 - Lifecycle: `start` creates the dir (0755), unlinks a stale socket left by a
-  crash, binds, writes the initial snapshot (0644), and spawns the server
-  thread; `close`/`Drop` stops the thread and removes both files. The accept
+  crash, binds, narrows the socket to (0600), writes the initial snapshot
+  (0644), and spawns the server thread; `close`/`Drop` stops the thread and
+  removes both files. The accept
   loop is nonblocking with a shutdown flag, plus a wake-connect in `shutdown`
   for a blocking `accept`. Any failure warns process-wide once (`WARNED`) and
   returns a disabled monitor whose `update` is a silent no-op.
@@ -104,6 +105,24 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   reports never reach the resolve snapshot, and the resolve monitor never
   displaces the merge monitor that follows it.
 
+## fn start
+- Modes are Portage's (`lib/_emerge/_observability.py`, `_ensure_server` :622):
+  the run directory is `0755`, the status file `0644`, the socket `0600`. A
+  bind gives the socket the umask's mode, so Portage `os.chmod`s it to `0600`
+  after `bind` and before `listen`; portuale does the same right after the
+  successful `bind`, and a failed chmod is ignored like the directory's (the
+  snapshot is still served). S0 (`LLM/evidence/02.978/s0.md`) observed exactly
+  those modes from Portage 3.0.83, written by the emerge process itself.
+- No owner is ever changed. The owner question's earlier answer (a) was to
+  leave the writer's privileges alone and `chown` every created file to
+  `portage` when running as root. It was dropped because a group-writable
+  `/run/portage` lets any phase-uid process (`FEATURES=userpriv`) plant a
+  symlink at `emerge-<pid>.json`, and a root write that follows it
+  (`std::fs::write` plus `set_permissions` plus `chown`) would rewrite,
+  re-mode and re-own the target, for example `/etc/shadow`. Keeping the
+  directory root-owned `0755` means a non-root run cannot publish at all;
+  that is the accepted behaviour.
+
 ## fn start_for_merge
 - Disabled (no warning) when `observability` is absent: the default when the
   feature is off is silence, matching the reader's hint behaviour.
@@ -146,6 +165,13 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   process-global, so each half re-executes the test binary (`--exact`,
   `--nocapture`); the quiet child's stderr is empty, the loud child prints
   exactly one warning.
+- `socket_mode_is_0600`: a started monitor's socket is `0600`.
+- `json_mode_is_0644_and_dir_0755`: the run directory is `0755` and the
+  status file `0644`.
+- `resolve_monitor_uses_the_same_modes`: the resolve-time monitor produces
+  the same three modes.
+- `no_owner_is_changed`: dir, `.json` and `.sock` carry the test process's
+  effective uid and gid.
 
 ## gate test
 - `emerge_build::tests::source_merge::source_merge_plan_publishes_a_socket_row_and_cleans_up`
