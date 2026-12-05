@@ -143,7 +143,10 @@ On DB backends old rows are deleted in the same commit as the publish.
 
 Invariants (the agent's reading): the merge is not transactional and no error
 path removes the pending entry or ROOT files (only a manual `vdb sweep`); a
-postinst failure keeps the merge and skips clean and the world-file update; a
+postinst failure keeps the merge and skips clean and the world-file update
+(nothing is added to `world`, as in Portage 3.0.83, whose
+`EbuildMerge._merge_exit` returns before `Scheduler._world_atom`; owner
+decision 2026-12-05, capture `LLM/evidence/02.990/s0.md`); a
 destination file is never opened for write, a temp sibling is renamed over it;
 the new image is written before the old instance is unmerged, with ownership
 read from the pending CONTENTS; hook failures in the replace loop are not

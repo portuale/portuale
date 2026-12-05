@@ -81,7 +81,7 @@
 - Backlog #197: Portage `Scheduler` owns one `JobStatusDisplay` per merge run.
 - The director seam executes every unit through the source/binary engines (Portage `MergeListItem._start`'s own `type_name` routing).
 - `failed_install_pkg_msg` (#444): the merge-phase half of `failed_pkg_msg` -- `>>> Failed to install <cpv>[ to <root>][, Log file:]` plus the `>>>  '<log>'` tail (Portage `Scheduler._failed_pkg_msg` with `install`/`to`, the postinst-failure wording).
-- `run_merge_plan` returns the merge-pass report (#444) so a source entry's postinst failure (reachable through the mixed plan) skips the world record downstream.
+- `run_merge_plan` returns the merge-pass report (#444) so a source entry's postinst failure (reachable through the mixed plan) skips the world record downstream. Parity with Portage 3.0.83 (`EbuildMerge._merge_exit` returns before `Scheduler._world_atom`); #990 owner decision 2026-12-05 (capture `LLM/evidence/02.990/s0.md`).
 - `^C`/`SIGTERM` guard (#980): installed at the top like `run_source_merge`, because every binary driver (`-K`, `-k`, `--getbinpkg`, a resumed binary list) reaches this function and its `Source` arm does not go through `run_source_merge`. The two installs cannot nest: `run_source_merge` never calls this function. The critical section itself is taken by `merge_after_install`/`merge_binpkg`; the guard is what makes a signal reach the watcher at all (Portage `Scheduler.py:1432-1438`, `sighandler`).
 
 ## fn merge_one_binary_entry
@@ -249,7 +249,7 @@ Backlog #428. Portage `BinRepoConfigLoader` gives a `location`-less binrepo `<EP
 Backlog #428. `bintree._get_digests` keys checksums uppercase and `size` lowercase; `BinpkgVerifier._display_success` prints `sorted(digests)`, so `MD5 SHA1 size`. Nothing is verified or printed without a parseable `SIZE` (`BinpkgVerifier._start`).
 
 ## fn merge_one_binary_entry (#459)
-- A postinst-failed binary merge prints `>>> Completed` and returns the shared `postinst_failed_error` marker (like `merge_one_source_entry`), so the loop skips the world record, keeps the resume entry, and merges dependents in a resumed pass. `per_entry.log_file` is set only in background mode (hooks capture to the build log); in the foreground they inherit the terminal like the source serial path. Ground truth: `LLM/evidence/2026-10-21-f459/`.
+- A postinst-failed binary merge prints `>>> Completed` and returns the shared `postinst_failed_error` marker (like `merge_one_source_entry`), so the loop skips the world record, keeps the resume entry, and merges dependents in a resumed pass. Nothing is recorded in `world`, as Portage 3.0.83 does (`EbuildMerge._merge_exit` returns before `Scheduler._world_atom`; #990 owner decision 2026-12-05, capture `LLM/evidence/02.990/s0.md`). `per_entry.log_file` is set only in background mode (hooks capture to the build log); in the foreground they inherit the terminal like the source serial path. Ground truth: `LLM/evidence/2026-10-21-f459/`.
 
 ## fn binrepo_gpkg_only
 Backlog #511. Portage 3.0.83's per-binrepo `gpkg_only` (`bintree._populate_remote`, `7e2dcd0bd`): `binpkg-request-signature in FEATURES or repo.verify_signature`. The per-repo (not global-any) derivation is the 3.0.83 change; pre-3.0.83 it was global. An absent `verify-signature` key counts as true via the shipped global `[DEFAULT]` (see `binrepo.md`).
