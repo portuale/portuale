@@ -1,4 +1,5 @@
-# crates/sestante/src/applets/crossdev.rs
+# crates/sestante/src/applets/crossdev/mod.rs
+Files: `mod.rs` (dispatch, options, constants), `tuple.rs` (`Libc`, `Target`, `gentoo_arch`, `parse_tuple`), `plan.rs` (`Step`, `Opts`, `packages`, `atom`, `plan`, `render`, `show_cfg`), `overlay.rs` (`init_overlay`, `inside`, `write_new`).
 `crossdev`: validates a target tuple and plans a cross toolchain. Owner decision 2026-11-30: in scope, low priority, start with target validation and overlay set-up planning (dry run). crossdev is not installed on this host and its source was not available: everything below is written from memory of its command line and is our own implementation. Points marked UNSURE are guesses to check against the real tool.
 
 ## fn run

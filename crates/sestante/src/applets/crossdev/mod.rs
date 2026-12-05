@@ -1,0 +1,193 @@
+//! `crossdev`: validate a target tuple and plan a cross toolchain. Nothing is
+//! built: the plan is printed, and only `--init-overlay` writes the overlay
+//! skeleton under `--root`.
+
+mod overlay;
+mod plan;
+mod tuple;
+
+use std::io::Write;
+use std::path::{Component, Path};
+
+use super::args;
+use crate::common::{Common, Output};
+use overlay::init_overlay;
+use plan::{Opts, plan, render, show_cfg};
+use tuple::parse_tuple;
+
+const USAGE: &str = "usage: crossdev -t TUPLE [-S] [-v] [-P OPTS] [-s0..-s4] [--init-target] \
+     [--show-target-cfg] [--ex-gcc] [--ex-gdb] [--binutils V] [--gcc V] [--libc V] [--kernel V] \
+     [--gdb V] [-O DIR] [--init-overlay]";
+const WITH_VALUE: &[&str] = &[
+    "t",
+    "target",
+    "P",
+    "portage",
+    "O",
+    "ov-output",
+    "binutils",
+    "gcc",
+    "libc",
+    "kernel",
+    "gdb",
+];
+const KNOWN: &[&str] = &[
+    "t",
+    "target",
+    "S",
+    "stable",
+    "v",
+    "verbose",
+    "P",
+    "portage",
+    "C",
+    "clean",
+    "s",
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "stage0",
+    "stage1",
+    "stage2",
+    "stage3",
+    "stage4",
+    "init-target",
+    "show-target-cfg",
+    "ex-gcc",
+    "ex-gdb",
+    "binutils",
+    "gcc",
+    "libc",
+    "kernel",
+    "gdb",
+    "o",
+    "O",
+    "ov-output",
+    "init-overlay",
+    "execute",
+    "h",
+    "help",
+];
+const DEFAULT_OVERLAY: &str = "/var/db/repos/crossdev";
+const OVERLAY_NAME: &str = "crossdev";
+const MAIN_TREE: &str = "/var/db/repos/gentoo";
+const LAYOUT_CONF: &str = "masters = gentoo\nthin-manifests = true\n";
+
+/// Runs `crossdev`; 0 on a plan (or a finished `--init-overlay`), 1 when the
+/// overlay could not be written, 2 for usage errors and refused actions.
+pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let fail = |err: &mut dyn Write, msg: &str| {
+        let _ = writeln!(err, "crossdev: {msg}");
+        crate::EXIT_ERROR
+    };
+    let p = match args::parse(argv, WITH_VALUE) {
+        Ok(p) => p,
+        Err(e) => return fail(err, &e),
+    };
+    if p.has(&["h", "help"]) {
+        let _ = writeln!(out, "{USAGE}");
+        return 0;
+    }
+    if let Some(bad) = p.unknown(KNOWN) {
+        return fail(err, &format!("{bad} is not an option of crossdev"));
+    }
+    if !p.pos.is_empty() {
+        return fail(err, &format!("unexpected argument {}\n{USAGE}", p.pos[0]));
+    }
+    if p.has(&["C", "clean"]) {
+        return fail(err, "-C (clean) is not done: nothing is removed");
+    }
+    if p.has(&["execute"]) {
+        return fail(
+            err,
+            "building the toolchain is not done: crossdev here only plans",
+        );
+    }
+    let Some(tuple) = p.value(&["t", "target"]) else {
+        return fail(err, &format!("a target is needed (-t TUPLE)\n{USAGE}"));
+    };
+    let target = match parse_tuple(tuple) {
+        Ok(t) => t,
+        Err(e) => return fail(err, &e),
+    };
+    let opts = match options(&p) {
+        Ok(o) => o,
+        Err(e) => return fail(err, &e),
+    };
+    let json_out = common.output == Output::Json;
+    if p.has(&["show-target-cfg"]) {
+        show_cfg(&target, &opts, json_out, out);
+        return 0;
+    }
+    let steps = plan(&target, &opts);
+    for s in &steps {
+        if s.stage <= opts.stage {
+            let _ = writeln!(out, "{}", render(s, json_out));
+        }
+    }
+    if p.has(&["init-overlay"]) {
+        return init_overlay(common, &target, &opts, out, err);
+    }
+    0
+}
+
+/// Reads the stage, selectors, overlay directory and flags.
+fn options(p: &args::Parsed) -> Result<Opts, String> {
+    let digit = ["0", "1", "2", "3", "4"]
+        .into_iter()
+        .rfind(|d| p.has(&[d, &format!("stage{d}")]));
+    if p.has(&["s"]) && digit.is_none() {
+        return Err("-s needs a stage digit, as in -s4".to_string());
+    }
+    let mut stage = digit.map_or(4, |d| d.parse().unwrap_or(4));
+    if p.has(&["init-target"]) {
+        stage = 0;
+    }
+    let mut versions = Vec::new();
+    for (opt, pn) in [
+        ("binutils", "binutils"),
+        ("gcc", "gcc"),
+        ("libc", "libc"),
+        ("kernel", "linux-headers"),
+        ("gdb", "gdb"),
+    ] {
+        if let Some(v) = p.value(&[opt]) {
+            if v == "latest" {
+                continue;
+            }
+            let fine = !v.is_empty()
+                && v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-');
+            if !fine {
+                return Err(format!("--{opt} {v}: not a version"));
+            }
+            versions.push((pn, v.to_string()));
+        }
+    }
+    let overlay = p
+        .value(&["O", "ov-output"])
+        .unwrap_or(DEFAULT_OVERLAY)
+        .to_string();
+    let path = Path::new(&overlay);
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        return Err(format!(
+            "{overlay}: the overlay directory must be an absolute path without . or .."
+        ));
+    }
+    Ok(Opts {
+        stage,
+        stable: p.has(&["S", "stable"]),
+        verbose: p.has(&["v", "verbose"]),
+        ex_gcc: p.has(&["ex-gcc"]),
+        ex_gdb: p.has(&["ex-gdb"]),
+        portage: p.value(&["P", "portage"]).map(str::to_string),
+        overlay: overlay.trim_end_matches('/').to_string(),
+        versions,
+    })
+}
