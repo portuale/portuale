@@ -3,7 +3,7 @@ The connection server: socket activation, the Unix accept loop, peer authorizati
 
 ## module
 - One task serves each connection on a current-thread Tokio runtime. Job-directory, view-registry and `pty.raw` work runs on `spawn_blocking`, so a positioned read never stalls the reactor. Views are pulled by a 10 ms ticker.
-- `Inherited sockets` carries both listening sockets: `Started.listener` is always the Unix listener, `Started.tcp` is `Some` only when socket activation passed a descriptor named `tcp`. Binding with `--socket` sets `tcp: None`, so a hand-run agent never opens TCP.
+- `Inherited sockets` carries both listening sockets: `Started.listener` is always the Unix listener, `Started.tcp` is `Some` only when socket activation passed a descriptor named `tcp`. Binding with `--socket` sets `tcp: None`, so a hand-run agent never opens TCP. The always-present Unix listener is a decision of 2026-12-05 (both sockets are enabled together in production, no TCP-only mode), not a gap.
 
 ## fn inherited_sockets / fn select_sockets
 - `inherited_sockets` reads `LISTEN_FDS`, checks `LISTEN_PID`, and turns `LISTEN_FDNAMES` into one `(raw fd, name)` entry per descriptor before calling `select_sockets`. It removes the three variables before returning, on the error path too, so no job inherits them. This still runs before the runner thread exists.

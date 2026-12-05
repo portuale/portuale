@@ -277,8 +277,10 @@ systemctl enable --now portuale-agent-tcp.socket
 systemctl status portuale-agent.service portuale-agent-tcp.socket
 ```
 
-Enabling the TCP socket also starts `portuale-agent.service`, which requires
-the Unix socket; both listeners then run in one process. A missing TLS file, a
+Both sockets are always enabled together in production: the Unix socket starts
+`portuale-agent.service` and always passes the Unix listener, and the TCP
+drop-in adds the second listener to that same process. There is no TCP-only
+mode; the agent never starts with the TCP socket alone. A missing TLS file, a
 readable key or a validator that is not the allowlist stops that whole process,
 including the Unix socket, so apply both drop-ins before enabling the TCP
 socket.
