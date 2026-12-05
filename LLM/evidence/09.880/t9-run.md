@@ -79,3 +79,37 @@ sestante crossdev -t riscv64-unknown-linux-gnu --init-overlay --execute --root "
 ls "$R/var/db/pkg"            # sys-devel/binutils-2.47, not cross-*/binutils
 ls "$R/usr/bin/riscv64-unknown-linux-gnu-ld"   # missing
 ```
+
+## Attempts after #1010 (2026-12-05, same design as 02.1010)
+
+With #1010 merged (`20dd1cb5`), the cross binutils installs as
+`cross-riscv64-unknown-linux-gnu/binutils-2.47` with the riscv target and
+`usr/bin/riscv64-unknown-linux-gnu-ld` exists (a root-absolute symlink;
+`verify`/`--check` now resolve it inside the root, `bb71f6b7`). Without
+`--with-headers` the s1 gcc stage 1 fails in `libgcc` configure
+(`cannot compute suffix of object files: cannot compile`): there are no
+target libc headers.
+
+With `--with-headers` (the original's six-step run), binutils, the s1
+kernel headers and the s1 libc headers are attempted; glibc's
+headers-only configure fails:
+
+```
+--host=i686-pc-linux-gnu
+--with-headers=/usr/riscv64-unknown-linux-gnu/usr/include
+```
+
+The host and header prefix are the host's, and the root's
+`usr/riscv64-unknown-linux-gnu/usr/include` is invisible: `--execute`
+never writes the per-package `package.env` / `env/cross-<tuple>/<pkg>.conf`
+file the original generates (evidence `crossdev-findings.md` §2.2:
+`SYMLINK_LIB=no`, `TARGET_ABI`, `TARGET_MULTILIB_ABIS`,
+`CHOST_<abi>`/`CTARGET_<abi>`, `ABI`, `DEFAULT_ABI`). `toolchain.eclass`
+then keeps the host `CHOST`/`ABI` and the glibc/gcc configure step targets
+the host. That is the next gap, filed as **#1012** (Tier 1); T9 and #880
+stay open behind it. Not attempted: putting the ebuild in a chroot or
+pre-seeding the env files by hand (that would mask the product gap).
+
+#1010 itself is proven by this run: the VDB key, the work directory and
+the phase category are `cross-…` and the riscv toolchain binaries are
+produced.
