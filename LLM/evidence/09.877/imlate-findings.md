@@ -277,7 +277,53 @@ That confirms three things the note records: the recipe runs, `%Z` prints
 together when no row has an "our version" (the two columns are sized from the
 data, `imlate.py:75-82`).
 
-## Gap list
+## Captures (Task 2)
 
-Task 2 fills this: one row per hypothesis in the plan's Review Focus, with the
-argv, the patched original's output, the port's output, and a verdict.
+The patched oracle (the scratch copy described above: gentoolkit 0.8.2,
+Portage 3.0.83, one-line patch, never committed) ran on 2026-12-05 against the
+scratch trees that `crates/sestante/tests/imlate.rs` builds. Every ebuild
+carries its metadata in the body and a cache entry with a real `_md5_`
+(`oracle_ebuild`); Portage re-sources an ebuild whose cache entry has no valid
+`_md5_`, and the port reads the cache directly.
+
+The original's own settings, probed beside every scratch run: `profiles = ()`
+(the host's `/etc/portage/make.profile` cannot be parsed against the scratch
+repo), `portage.archlist` is the scratch `profiles/arch.list` plus each name's
+`~` form, `mysettings['ACCEPT_KEYWORDS']` is `None`, and
+`mysettings.categories` is the host's category set plus the case's
+`profiles/categories`, so `cp_all()` still finds the case's categories. On the
+live tree the same probe gives the host profile chain and
+`ACCEPT_KEYWORDS = 'amd64 ~amd64'`, matching `emerge --info`.
+
+The saved stdout is in `crates/sestante/tests/data/imlate/<case>.original.txt`,
+with the `Generated on:` line removed. The tests compare rows: `original_rows()`
+puts a stand-in timestamp line back so the shared `rows()` drops the seven
+header lines and collapses whitespace. A decided difference asserts the port's
+rows and quotes the original's; a bug is `#[ignore]`d and asserts the
+original's.
+
+### Gap list
+
+| # | Hypothesis | Capture: argv, original rows, port rows | Verdict |
+|---|---|---|---|
+| 1 | Defaults and `auto` | Live tree, read-only, `imlate -m auto app-portage/gentoolkit`; host `ACCEPT_KEYWORDS = amd64 ~amd64`. Original: main `amd64`, target `~amd64`, rows `<none>` (`0 Stable and 0 Keyword(~) candidates for 'gentoo' on 'amd64'`). Port: `-m auto` exits 2, `imlate: invalid MAIN ARCH defined!` | decided difference (defaults are decided; accepting `auto` is Task 3's question). Test `imlate_auto_is_a_decided_difference` |
+| 2 | Arch whitelist | `unused_arch`, `-m sparc -t x86`: original `cat-a/~nokw 1`; port `cat-a/~nokw 1`. `main_testing`, `-m ~amd64 -t x86`: original exits 0, rows `<none>`; port exits 2, `imlate: invalid MAIN ARCH defined!` | same for an arch in `arch.list` that no ebuild uses; **bug** for `~MAIN`. Tests `imlate_unused_arch_matches_the_original`, `imlate_main_testing_matches_the_original` (`bug: main-arch-testing`) |
+| 3 | Invalid arch | `bad_arch`, `-m mips -t x86`: original exits 1 with a `ValueError("invalid MAIN ARCH defined!")` traceback and empty stdout; port exits 2 with `imlate: invalid MAIN ARCH defined!` | decided difference (a message instead of a traceback). Test `imlate_bad_arch_is_a_decided_difference` |
+| 4 | Visibility and configuration | `masks`, `-m amd64 -t x86`: original `cat-a/plain 1 2`, `cat-a/user-masked 1 2`; port `cat-a/plain 1 2`. The repository mask hides `repo-masked-2` in both; only the port honours `<root>/etc/portage/package.mask` | decided difference (the port follows the user's mask). Test `imlate_masks_is_a_decided_difference`; `masked_versions_are_left_out_by_the_repository_and_the_user` stays unchanged |
+| 5 | Repositories | `overlay` (main `gentoo` plus `overlay`), `-m amd64 -t x86`: original rows `<none>`; port `cat-b/over 1` | decided difference (the port reads every configured repository). Test `imlate_overlay_is_a_decided_difference` |
+| 6 | Slot and sub-slot | `slots`: original and port both `cat-a/slotted:1 1 2`. `subslot`, same argv: original `cat-a/sub:1/2 1`, `cat-a/sub:1/3 2`, `cat-a/zero:0/1 1`; port `cat-a/sub:1 2`, `cat-a/zero 1` | same for plain slots; **bug** for sub-slots. Tests `imlate_slots_matches_the_original`, `imlate_subslot_matches_the_original` (`bug: subslot-groups`) |
+| 7 | "Our version" | `slots` and `masks` give the same "our version" under `-m amd64`; `main_testing` shows the original counting the `~amd64` version as ours (hence no row) | same under a plain `-m`; the `~MAIN` part is the arch-whitelist bug above. Test `imlate_slots_matches_the_original` |
+| 8 | The mtime test | `mtime_boundary`, 29.9 and 30.1 days old, `-m amd64 -t x86`: original `cat-a/ripe 1`; port `cat-a/ripe 1`; the 29.9-day `cat-a/young` is dropped by both | same. Test `imlate_mtime_boundary_matches_the_original` |
+| 9 | Output | `header` (no row has an "our version"), `-m amd64 -t x86`: original helper `category/package[:SLOT])our versionbest version`; port `category/package[:SLOT]) our version best version`; both start `Generated on: ... GMT ...` | decided difference (column widths; the header text and the timestamp agree). Test `imlate_header_columns_are_a_decided_difference` |
+| 10 | `-C` validation | `empty_category`, `-C cat-empty -m amd64 -t x86` with `cat-empty` in `profiles/categories` and no ebuild: original exits 0, rows `<none>`; port exits 2, `imlate: invalid category for -C switch 'cat-empty'` | **bug**. Test `imlate_empty_category_matches_the_original` (`bug: empty-category`) |
+
+Supporting captures, all `-m amd64 -t x86` and all **same** (both sides
+`<none>`): `stable_both` (a package stable on both arches is never late),
+`star_keyword` (`-* x86` without a MAIN keyword is dropped), and `minus_amd64`
+(`-amd64` is dropped). They confirm the keyword classification that
+hypotheses 2 and 7 rely on.
+
+The ignored set is exactly the three `bug` rows: `bug: main-arch-testing`,
+`bug: subslot-groups`, `bug: empty-category`. `cargo test --release -p
+sestante --test imlate` passes with those three ignored; `-- --ignored` makes
+exactly those three fail.
