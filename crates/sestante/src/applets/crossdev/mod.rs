@@ -20,7 +20,7 @@ use tuple::parse_tuple;
 
 const USAGE: &str = "usage: crossdev -t TUPLE [-S] [-v] [-P OPTS] [-s0..-s4] [--init-target] \
      [--show-target-cfg] [--ex-gcc] [--ex-gdb] [--binutils V] [--gcc V] [--libc V] [--kernel V] \
-     [--gdb V] [-O DIR] [--init-overlay] [--execute] \
+     [--gdb V] [-O DIR] [--init-overlay] [--execute] [--with-headers] \
      [--i-know-this-writes-the-live-system]";
 const WITH_VALUE: &[&str] = &[
     "t",
@@ -71,6 +71,7 @@ const KNOWN: &[&str] = &[
     "ov-output",
     "init-overlay",
     "execute",
+    "with-headers",
     "i-know-this-writes-the-live-system",
     "h",
     "help",
@@ -230,5 +231,6 @@ fn options(p: &args::Parsed) -> Result<Opts, String> {
         overlay: overlay.trim_end_matches('/').to_string(),
         versions,
         init_target: p.has(&["init-target"]),
+        with_headers: p.has(&["with-headers"]),
     })
 }

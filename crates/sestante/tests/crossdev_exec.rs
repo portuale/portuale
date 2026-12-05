@@ -100,7 +100,7 @@ impl Fixture {
 #[test]
 fn execute_honours_the_stage_limit() {
     let f = fixture("crossdev-exec-stage");
-    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute", "-s1"], true);
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute", "-s1", "--with-headers"], true);
     assert_eq!(rc, 0, "{out}{err}");
     let atoms: Vec<String> = f.calls().iter().map(|c| f.atom(c).to_string()).collect();
     assert_eq!(

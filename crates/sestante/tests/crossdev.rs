@@ -126,7 +126,14 @@ fn plan_orders_the_stages_and_writes_nothing() {
     let before = snapshot(&root);
     let (rc, out, _) = support::on(
         &root,
-        &["crossdev", "-t", "x86_64-pc-linux-gnu", "--gcc", "13.2.0"],
+        &[
+            "crossdev",
+            "-t",
+            "x86_64-pc-linux-gnu",
+            "--gcc",
+            "13.2.0",
+            "--with-headers",
+        ],
     );
     assert_eq!(rc, 0);
     let emerges: Vec<&str> = out.lines().filter(|l| l.starts_with("stage ")).collect();
@@ -179,9 +186,37 @@ fn plan_s0_is_what_the_original_builds_at_s0() {
 }
 
 #[test]
+fn plan_default_skips_the_s1_header_steps() {
+    let root = tree("crossdev-plan-default");
+    let (rc, out, _) = support::on(&root, &["crossdev", "-t", "x86_64-pc-linux-gnu"]);
+    assert_eq!(rc, 0);
+    let emerges: Vec<&str> = out.lines().filter(|l| l.starts_with("stage ")).collect();
+    assert_eq!(
+        emerges,
+        [
+            "stage 0: emerge --oneshot cross-x86_64-pc-linux-gnu/binutils",
+            "stage 1: emerge --oneshot cross-x86_64-pc-linux-gnu/gcc  # C compiler only, no libc yet",
+            "stage 2: emerge --oneshot cross-x86_64-pc-linux-gnu/linux-headers",
+            "stage 3: emerge --oneshot cross-x86_64-pc-linux-gnu/glibc  # the C library",
+            "stage 4: emerge --oneshot cross-x86_64-pc-linux-gnu/gcc  # final compiler with the libc",
+        ]
+    );
+    assert!(!out.contains("--nodeps") && !out.contains("USE=headers-only"));
+}
+
+#[test]
 fn plan_s1_includes_libc_headers_and_gcc_stage1() {
     let root = tree("crossdev-plan-s1");
-    let (rc, out, _) = support::on(&root, &["crossdev", "-t", "x86_64-pc-linux-gnu", "-s1"]);
+    let (rc, out, _) = support::on(
+        &root,
+        &[
+            "crossdev",
+            "-t",
+            "x86_64-pc-linux-gnu",
+            "-s1",
+            "--with-headers",
+        ],
+    );
     assert_eq!(rc, 0);
     let emerges: Vec<&str> = out.lines().filter(|l| l.starts_with("stage ")).collect();
     assert_eq!(

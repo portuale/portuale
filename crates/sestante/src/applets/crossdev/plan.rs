@@ -43,6 +43,8 @@ pub(super) struct Opts {
     pub(super) versions: Vec<(&'static str, String)>,
     /// `--init-target`: config and overlay only, no emerge steps.
     pub(super) init_target: bool,
+    /// `--with-headers`: the s1 kernel- and libc-headers steps, off by default.
+    pub(super) with_headers: bool,
 }
 
 impl Opts {
@@ -189,7 +191,7 @@ pub(super) fn plan(t: &Target, o: &Opts) -> Vec<Step> {
         step
     };
     s.push(emerge(0, "binutils", &[], ""));
-    if t.linux {
+    if t.linux && o.with_headers {
         s.push(emerge(1, "linux-headers", &[], ""));
         s.push(emerge(
             1,
