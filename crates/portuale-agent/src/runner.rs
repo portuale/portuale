@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use portuale_agent_proto::{JobId, JobInfo, JobState, LogRequest, LogResponse, RunRequest};
 
@@ -22,6 +22,7 @@ use crate::meta::{self, JobMeta, JobStatus};
 use crate::notify;
 use crate::options;
 use crate::pty;
+use crate::retention::{self, Retention};
 use crate::views::Views;
 
 /// The interrupt character a terminal sends for `^C`, written to the running
@@ -89,7 +90,7 @@ pub enum JobScope {
 pub struct Runner {
     jobs_dir: PathBuf,
     shared: Arc<Shared>,
-    views: Views,
+    views: Arc<Views>,
     worker: Option<JoinHandle<()>>,
     /// One thread per orphaned job that waits for the wrapper's status.
     orphan_watchers: Vec<JoinHandle<()>>,
@@ -102,6 +103,8 @@ pub(crate) struct Shared {
     scope: JobScope,
     state: Mutex<State>,
     changed: Condvar,
+    /// The rule for removing finished jobs, when pruning is enabled.
+    retention: Option<Retention>,
 }
 
 /// The queue and the results, under one lock.
@@ -200,6 +203,23 @@ impl Runner {
         scope: JobScope,
         stored: Vec<StoredJob>,
     ) -> Result<Self> {
+        Self::adopt_with_retention(jobs_dir, executable, scope, stored, None)
+    }
+
+    /// Start a runner like [`Self::adopt`], removing finished jobs by `retention`.
+    ///
+    /// With `None` nothing is ever pruned.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::adopt`].
+    pub fn adopt_with_retention(
+        jobs_dir: impl Into<PathBuf>,
+        executable: impl Into<PathBuf>,
+        scope: JobScope,
+        stored: Vec<StoredJob>,
+        retention: Option<Retention>,
+    ) -> Result<Self> {
         let jobs_dir = jobs_dir.into();
         fs::create_dir_all(&jobs_dir)?;
         let shared = Arc::new(Shared {
@@ -208,20 +228,25 @@ impl Runner {
             scope,
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
+            retention,
         });
+        let views = Arc::new(Views::new(Arc::clone(&shared)));
         let startup = scan_startup(&shared, stored)?;
         let orphans = startup.orphans.clone();
         {
+            let open = views.open_jobs();
             let mut state = lock(&shared.state);
             state.known = startup.known;
             state.finished = startup.finished;
             state.queue = startup.work.into();
+            prune_finished(&shared, &mut state, &open.jobs());
         }
         let worker = {
             let shared = Arc::clone(&shared);
+            let views = Arc::clone(&views);
             std::thread::Builder::new()
                 .name("job-runner".to_owned())
-                .spawn(move || dispatch(&shared))?
+                .spawn(move || dispatch(&shared, views.as_ref()))?
         };
         let orphan_watchers = orphans
             .into_iter()
@@ -235,7 +260,7 @@ impl Runner {
             .collect();
         Ok(Self {
             jobs_dir,
-            views: Views::new(Arc::clone(&shared)),
+            views,
             shared,
             worker: Some(worker),
             orphan_watchers,
@@ -250,7 +275,7 @@ impl Runner {
     /// The open terminal views, which the socket layer answers `view`,
     /// `view_move`, `view_rate` and `view_close` from.
     pub fn views(&self) -> &Views {
-        &self.views
+        self.views.as_ref()
     }
 
     /// The directory holding one job's files.
@@ -747,7 +772,7 @@ fn close_orphan(shared: &Shared, job: &JobId, status: JobStatus) {
 }
 
 /// The worker: take the oldest queued job, run it to its end, repeat.
-fn dispatch(shared: &Arc<Shared>) {
+fn dispatch(shared: &Arc<Shared>, views: &Views) {
     loop {
         let work = {
             let mut state = lock(&shared.state);
@@ -776,6 +801,7 @@ fn dispatch(shared: &Arc<Shared>) {
             eprintln!("portuale-agent: cannot drop job {job}'s stored terminal: {error}");
         }
         {
+            let open = views.open_jobs();
             let mut state = lock(&shared.state);
             state.running = None;
             state.master = None;
@@ -783,7 +809,37 @@ fn dispatch(shared: &Arc<Shared>) {
             state.cancel_requested = None;
             state.finished.insert(job, info);
             shared.changed.notify_all();
+            prune_finished(shared, &mut state, &open.jobs());
         }
+    }
+}
+
+/// Remove the finished jobs the runner's rule no longer keeps.
+///
+/// The caller holds the state lock and the open-view set, so no job starts,
+/// ends or gains a view between the check and the removal.
+fn prune_finished(shared: &Shared, state: &mut State, open_views: &HashSet<JobId>) {
+    let Some(rule) = shared.retention else {
+        return;
+    };
+    let mut live = open_views.clone();
+    if let Some(job) = &state.running {
+        live.insert(job.clone());
+    }
+    for work in &state.queue {
+        let job = match work {
+            Work::Fresh(job) | Work::Adopted(StoredJob { job, .. }) => job,
+        };
+        live.insert(job.clone());
+    }
+    match retention::prune(&shared.jobs_dir, &live, SystemTime::now(), &rule) {
+        Ok(removed) => {
+            for job in removed {
+                state.known.remove(&job);
+                state.finished.remove(&job);
+            }
+        }
+        Err(error) => eprintln!("portuale-agent: cannot prune old jobs: {error}"),
     }
 }
 

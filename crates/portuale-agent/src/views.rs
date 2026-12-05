@@ -18,7 +18,7 @@
 //! from the live screen, or from `screen.dat` once the job has ended, so a line
 //! view of a queued or short job still shows what the screen held.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -204,6 +204,16 @@ impl Views {
             .ok_or(Error::UnknownView(id))
     }
 
+    /// The jobs with an open view, kept locked until the answer is dropped.
+    ///
+    /// Holding the table while a caller acts on the set means no view can open
+    /// on a job between that caller's check and its work.
+    pub(crate) fn open_jobs(&self) -> OpenJobs<'_> {
+        OpenJobs {
+            registry: lock(&self.registry),
+        }
+    }
+
     /// Build the window and decide whether it is worth a frame.
     fn produce(&self, view: &mut View, now_ms: u64) -> Result<Option<ViewFrame>> {
         let document = self.document(&view.job)?;
@@ -299,6 +309,22 @@ impl Views {
             screen,
             cursor: None,
         })
+    }
+}
+
+/// The set of jobs with an open view, and the table lock that keeps it true.
+pub(crate) struct OpenJobs<'a> {
+    registry: MutexGuard<'a, Registry>,
+}
+
+impl OpenJobs<'_> {
+    /// Every job an open view looks at.
+    pub(crate) fn jobs(&self) -> HashSet<JobId> {
+        self.registry
+            .views
+            .values()
+            .map(|view| view.job.clone())
+            .collect()
     }
 }
 

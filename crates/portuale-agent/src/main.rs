@@ -8,10 +8,16 @@ use std::sync::Arc;
 use portuale_agent::auth::{AllowlistValidator, UnixPeerAuthorizer};
 use portuale_agent::server::{Limits, listening_socket, serve};
 use portuale_agent::tls::{self, serve_tls};
-use portuale_agent::{JobScope, Runner, job_exec};
+use portuale_agent::{JobScope, Retention, Runner, job_exec};
 use portuale_agent_proto::{JobState, RunRequest};
 
 const DEFAULT_JOBS_DIR: &str = "/var/lib/portuale-agent/jobs";
+
+/// The number of finished jobs that are always kept.
+const DEFAULT_KEEP_JOBS: usize = 200;
+
+/// The age after which a finished job may be removed.
+const DEFAULT_KEEP_DAYS: u64 = 30;
 
 /// The group whose members may talk to the socket.
 const DEFAULT_PEER_GROUP: &str = "ponte";
@@ -19,6 +25,7 @@ const DEFAULT_PEER_GROUP: &str = "ponte";
 const USAGE: &str = "\
 usage:
   portuale-agent [--jobs-dir PATH] [--job-scope none|systemd]
+                 [--keep-jobs N] [--keep-days D]
                  [--socket PATH] [--peer-group NAME|GID]
                  [--tls-cert PATH] [--tls-key PATH] [--client-ca PATH]
   portuale-agent [--jobs-dir PATH] [--job-scope none|systemd] run [--rows N] [--cols N] -- <command> [args...]
@@ -32,6 +39,9 @@ the listening socket from socket activation (`LISTEN_FDS`, fd 3); with
               (default /var/lib/portuale-agent/jobs)
 --job-scope   where a job runs: directly under the agent (`none`, the default)
               or in a transient systemd scope (`systemd`)
+--keep-jobs   keep at least the newest N finished jobs (default 200)
+--keep-days   remove a finished job more than D days after it ended
+              (default 30); a running, queued or viewed job is never removed
 --socket      bind this path instead of taking a socket from systemd
 --peer-group  the effective group a non-root Unix peer must have (default
               ponte); root is admitted too, and a numeric value is used as a
@@ -65,6 +75,8 @@ fn main() -> ExitCode {
 struct ServeArgs {
     jobs_dir: PathBuf,
     scope: JobScope,
+    keep_jobs: usize,
+    keep_days: u64,
     socket: Option<PathBuf>,
     peer_group: String,
     tls_cert: Option<PathBuf>,
@@ -76,6 +88,8 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
     let mut serve_args = ServeArgs {
         jobs_dir: PathBuf::from(DEFAULT_JOBS_DIR),
         scope: JobScope::None,
+        keep_jobs: DEFAULT_KEEP_JOBS,
+        keep_days: DEFAULT_KEEP_DAYS,
         socket: None,
         peer_group: DEFAULT_PEER_GROUP.to_owned(),
         tls_cert: None,
@@ -109,6 +123,16 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
         }
         if let Some(value) = argument.strip_prefix("--job-scope=") {
             serve_args.scope = parse_scope(value)?;
+            index += 1;
+            continue;
+        }
+        if let Some(value) = argument.strip_prefix("--keep-jobs=") {
+            serve_args.keep_jobs = parse_count(value, "--keep-jobs")?;
+            index += 1;
+            continue;
+        }
+        if let Some(value) = argument.strip_prefix("--keep-days=") {
+            serve_args.keep_days = parse_days(value, "--keep-days")?;
             index += 1;
             continue;
         }
@@ -149,6 +173,21 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode, String> {
             "--job-scope" => {
                 serve_args.scope =
                     parse_scope(args.get(index + 1).ok_or("--job-scope needs a value")?)?;
+                index += 2;
+            }
+            "--keep-jobs" => {
+                serve_args.keep_jobs = parse_count(
+                    args.get(index + 1).ok_or("--keep-jobs needs a count")?,
+                    "--keep-jobs",
+                )?;
+                index += 2;
+            }
+            "--keep-days" => {
+                serve_args.keep_days = parse_days(
+                    args.get(index + 1)
+                        .ok_or("--keep-days needs a number of days")?,
+                    "--keep-days",
+                )?;
                 index += 2;
             }
             "--socket" => {
@@ -201,6 +240,20 @@ fn parse_scope(value: &str) -> Result<JobScope, String> {
     }
 }
 
+/// Read a `--keep-jobs` value.
+fn parse_count(value: &str, flag: &str) -> Result<usize, String> {
+    value
+        .parse()
+        .map_err(|_| format!("{flag} needs a whole number, not {value}"))
+}
+
+/// Read a `--keep-days` value.
+fn parse_days(value: &str, flag: &str) -> Result<u64, String> {
+    value
+        .parse()
+        .map_err(|_| format!("{flag} needs a whole number of days, not {value}"))
+}
+
 /// Serve the Unix socket, and the TCP socket when systemd passed one, until
 /// the process is stopped.
 fn serve_command(args: ServeArgs) -> Result<ExitCode, String> {
@@ -220,11 +273,15 @@ fn serve_command(args: ServeArgs) -> Result<ExitCode, String> {
         0,
     )?;
     let runner = Arc::new(
-        Runner::adopt(
+        Runner::adopt_with_retention(
             args.jobs_dir,
             std::env::current_exe().map_err(|error| error.to_string())?,
             args.scope,
             started.stored,
+            Some(Retention {
+                keep_jobs: args.keep_jobs,
+                keep_days: args.keep_days,
+            }),
         )
         .map_err(|error| error.to_string())?,
     );

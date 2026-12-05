@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use portuale_agent::meta::{FORMAT_VERSION, JobMeta, LINES_INDEX_FILE, PTY_FILE, STATUS_FILE};
-use portuale_agent::{Error, Runner};
+use portuale_agent::{Error, JobScope, Retention, Runner};
 use portuale_agent_proto::{JobId, JobState, RunRequest};
 
 /// A scratch directory removed when the test ends.
@@ -321,6 +321,39 @@ fn job_ids_sort_by_age() {
     for job in &jobs {
         runner.wait(job).unwrap();
     }
+}
+
+#[test]
+fn finished_jobs_are_pruned_after_a_run() {
+    let dir = TestDir::new("pruned");
+    let runner = Runner::adopt_with_retention(
+        dir.path(),
+        env!("CARGO_BIN_EXE_portuale-agent"),
+        JobScope::None,
+        Vec::new(),
+        Some(Retention {
+            keep_jobs: 1,
+            keep_days: 0,
+        }),
+    )
+    .unwrap();
+    let mut jobs = Vec::new();
+    for _ in 0..3 {
+        let job = runner.submit(sh("true")).unwrap().job;
+        runner.wait(&job).unwrap();
+        jobs.push(job);
+    }
+
+    let mut left = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    left.sort();
+    assert_eq!(
+        left,
+        vec![jobs[2].to_string()],
+        "kept jobs other than the newest"
+    );
 }
 
 #[test]

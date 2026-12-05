@@ -96,6 +96,27 @@ The sestante applets still ignore `user_extra`; that residue is #1000, plan
 refused. The three pins are in
 [`../crates/portuale-agent-proto/src/tests/allowlist_pins.rs`](../crates/portuale-agent-proto/src/tests/allowlist_pins.rs).
 
+## Job retention
+
+A finished job keeps its directory (`meta.json`, `pty.raw`, the frozen rows)
+until the agent prunes it. A directory is removed only when all of these hold:
+the job finished (`done`, `failed` or `cancelled`; an `orphaned` job may still
+be running and is never removed), it is not running or queued, no open view
+looks at it, it ended more than `--keep-days` days ago, and it is not among the
+newest `--keep-jobs` finished jobs. The defaults are 30 days and 200 jobs.
+
+Pruning runs once at startup and after each job ends. A directory whose name is
+not a plain job id, whose `meta.json` cannot be read, or that is a symlink is
+left in place, so a damaged or unusual entry never costs a job its files.
+
+Change the rule with a service drop-in:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/portuale-agent --job-scope systemd --keep-days 90 --keep-jobs 1000
+```
+
 ## Administrator requirements
 
 ### A dedicated client CA

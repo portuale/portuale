@@ -11,6 +11,8 @@ After=portuale-agent.socket
 # control group and a restart does not signal them.
 # `ponte` must exist before the unit starts: the group is the socket's owner
 # group here and the group the agent admits peers from (see the socket unit).
+# Finished jobs older than 30 days are pruned, but at least the newest 200 are
+# kept; change the rule with --keep-days and --keep-jobs.
 ExecStart=/usr/bin/portuale-agent --job-scope systemd
 # systemd sets HOME only for units with User=; the agent is root and a root
 # shell would have HOME=/root, so the job environment gets it from here.
