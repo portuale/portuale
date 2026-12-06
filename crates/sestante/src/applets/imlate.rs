@@ -99,7 +99,8 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     };
     let all = tree.ebuilds();
     let archs = arch_list(&all);
-    if !archs.contains(&main) {
+    let main_base = main.trim_start_matches('~');
+    if !archs.iter().any(|a| a == main_base) {
         return fail(err, "invalid MAIN ARCH defined!");
     }
     if !archs.iter().any(|a| a == target.trim_start_matches('~')) {
@@ -126,7 +127,8 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     let maint = p.value(&["M", "maintainer"]);
     let vis = Vis::load(&common.root, &all);
     let sel = Sel {
-        main: &main,
+        main: main_base,
+        main_testing: main.starts_with('~'),
         target: &target,
         mtime,
         vis: &vis,
@@ -187,7 +189,10 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
 }
 
 struct Sel<'a> {
+    /// The main architecture without a leading `~`.
     main: &'a str,
+    /// `-m ~ARCH`: the main architecture accepts testing keywords too.
+    main_testing: bool,
     target: &'a str,
     mtime: i64,
     vis: &'a Vis,
@@ -253,7 +258,14 @@ fn late(g: &[&Ebuild], s: &Sel) -> Vec<Late> {
         }
         let ours = info
             .iter()
-            .filter(|(_, k, sl)| k.written(s.main) == Kw::Stable && (slot == "0" || sl == slot))
+            .filter(|(_, k, sl)| {
+                let ours = match k.written(s.main) {
+                    Kw::Stable => true,
+                    Kw::Testing => s.main_testing,
+                    _ => false,
+                };
+                ours && (slot == "0" || sl == slot)
+            })
             .map(|(e, _, _)| e.pv.clone())
             .next_back()
             .unwrap_or_default();

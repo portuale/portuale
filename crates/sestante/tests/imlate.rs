@@ -483,10 +483,9 @@ fn imlate_unused_arch_matches_the_original() {
     assert_eq!((rc, rows(&out)), (0, original_rows("unused_arch")));
 }
 
-/// The original accepts `-m ~amd64` and prints no rows (our version is the
-/// testing one); the port refuses it as an invalid MAIN ARCH.
+/// The original accepts `-m ~amd64` and prints no rows: our version is the
+/// testing one.
 #[test]
-#[ignore = "bug: main-arch-testing"]
 fn imlate_main_testing_matches_the_original() {
     let r = case("main_testing");
     let (rc, out, _) = on(&r, &["imlate", "-m", "~amd64", "-t", "x86"]);
