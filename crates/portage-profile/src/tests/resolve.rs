@@ -678,6 +678,42 @@ fn package_mask_atom_removal_applies_across_repo_profile_and_user_sources() {
 }
 
 #[test]
+fn package_unmask_files_track_the_contributing_file_beside_the_plain_list() {
+    let root = TempDir::new("portage-profile-test-unmask-sources");
+    let repo = root.join("repo");
+    let repo_profiles = repo.join("profiles");
+    let portage_dir = root.join("etc/portage");
+    fs::create_dir_all(&repo_profiles).unwrap();
+    fs::create_dir_all(&portage_dir).unwrap();
+    fs::write(repo_profiles.join("package.unmask"), "dev-libs/a\n").unwrap();
+    fs::write(portage_dir.join("package.unmask"), "dev-libs/b\n").unwrap();
+    let config = resolve_config(ResolveConfigArgs {
+        config_root: &root,
+        main_repo_location: &repo,
+        overlay_repos: &[],
+        repo_aliases: &[],
+        main_repo_name: "testrepo",
+        repo_masters: &HashMap::new(),
+        eroot: &root,
+    })
+    .expect("config must resolve");
+    assert_eq!(
+        config.package_unmask,
+        vec!["dev-libs/a::testrepo".to_string(), "dev-libs/b".to_string()]
+    );
+    assert_eq!(
+        config.package_unmask_files,
+        vec![
+            (
+                "dev-libs/a::testrepo".to_string(),
+                repo_profiles.join("package.unmask")
+            ),
+            ("dev-libs/b".to_string(), portage_dir.join("package.unmask")),
+        ]
+    );
+}
+
+#[test]
 fn package_mask_files_track_the_contributing_fragment_for_getmaskingreason() {
     // The unmask block's `# <file>:` line and comment lines
     // replay Portage's `getmaskingreason` (fragment file + the `#` block

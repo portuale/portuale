@@ -132,6 +132,9 @@ pub struct Config {
     pub package_mask_files: Vec<(String, PathBuf)>,
     /// Raw atom or bounded-wildcard-atom strings from `package.unmask`.
     pub package_unmask: Vec<String>,
+    /// The stacked `package.unmask` entries paired with the file that
+    /// contributed each, same order and length as [`Config::package_unmask`].
+    pub package_unmask_files: Vec<(String, PathBuf)>,
     /// `(atom-or-wildcard, extra accepted keyword tokens)` pairs from
     /// `package.accept_keywords`. A `"**"` token means "accept any
     /// keyword".

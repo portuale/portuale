@@ -60,7 +60,7 @@ pub(crate) fn fold_package_masks_and_keywords(
         warnings,
     );
     let main_repo_mask_lines = sourced_line_text(&main_repo_mask_pairs);
-    let main_repo_unmask_lines = filter_atom_lines(
+    let main_repo_unmask_pairs = filter_atom_lines_with_sources(
         &read_config_lines_with_sources(&main_repo_location.join("profiles/package.unmask"))?,
         &main_rules,
         AtomLineKind::File {
@@ -76,10 +76,11 @@ pub(crate) fn fold_package_masks_and_keywords(
             &main_repo_mask_pairs,
             main_repo_name,
         )];
-    let mut unmask_sources: Vec<Vec<String>> = vec![scope_repo_mask_lines(
-        &main_repo_unmask_lines,
-        main_repo_name,
-    )];
+    let mut unmask_pair_sources: Vec<Vec<(String, PathBuf)>> =
+        vec![scope_repo_mask_lines_with_sources(
+            &main_repo_unmask_pairs,
+            main_repo_name,
+        )];
     for (repo_name, repo_location) in overlay_repos {
         // An overlay's package.mask stacks on its declared masters' masks
         // (default: the main repo alone), then gets `::repo`-scoped.
@@ -140,8 +141,8 @@ pub(crate) fn fold_package_masks_and_keywords(
         ));
         // package.unmask gets no masters treatment: Portage stacks only each
         // repo's own lines there. Portage: MaskManager.py package.unmask loop
-        unmask_sources.push(scope_repo_mask_lines(
-            &filter_atom_lines(
+        unmask_pair_sources.push(scope_repo_mask_lines_with_sources(
+            &filter_atom_lines_with_sources(
                 &read_config_lines_with_sources(&repo_location.join("profiles/package.unmask"))?,
                 &overlay_rules,
                 AtomLineKind::File {
@@ -166,7 +167,7 @@ pub(crate) fn fold_package_masks_and_keywords(
         );
         mask_sources.push(sourced_line_text(&level_mask_pairs));
         mask_pair_sources.push(level_mask_pairs);
-        unmask_sources.push(filter_atom_lines(
+        unmask_pair_sources.push(filter_atom_lines_with_sources(
             &read_config_lines_with_sources(&level.join("package.unmask"))?,
             &rules,
             AtomLineKind::File {
@@ -196,7 +197,7 @@ pub(crate) fn fold_package_masks_and_keywords(
         );
         mask_sources.push(sourced_line_text(&user_mask_pairs));
         mask_pair_sources.push(user_mask_pairs);
-        unmask_sources.push(filter_atom_lines(
+        unmask_pair_sources.push(filter_atom_lines_with_sources(
             &read_config_lines_with_sources(&user.path.join("package.unmask"))?,
             &user_profile_rules,
             AtomLineKind::File {
@@ -221,7 +222,7 @@ pub(crate) fn fold_package_masks_and_keywords(
     );
     mask_sources.push(sourced_line_text(&user_file_mask_pairs));
     mask_pair_sources.push(user_file_mask_pairs);
-    unmask_sources.push(filter_atom_lines(
+    unmask_pair_sources.push(filter_atom_lines_with_sources(
         &read_config_lines_with_sources(&config_root.join("etc/portage/package.unmask"))?,
         &user_mask_rules,
         AtomLineKind::File {
@@ -238,7 +239,8 @@ pub(crate) fn fold_package_masks_and_keywords(
         sourced_line_text(&config.package_mask_files),
         "the with-source mask stack must stay the plain stack",
     );
-    config.package_unmask = stack_mask_lines(&unmask_sources);
+    config.package_unmask_files = stack_mask_lines_with_sources(&unmask_pair_sources);
+    config.package_unmask = sourced_line_text(&config.package_unmask_files);
 
     // package.accept_keywords: profile-chain, then the user profile node,
     // then the user files, flat concatenation (no `-atom` removal exists

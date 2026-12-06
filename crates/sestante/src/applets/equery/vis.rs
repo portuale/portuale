@@ -62,6 +62,35 @@ impl Vis {
         Vis { arch, config }
     }
 
+    /// [`Vis::load`] without the user's `package.mask` and `package.unmask`
+    /// (the files under `<root>/etc/portage`): the view of a tool that, like
+    /// gentoolkit's `imlate`, reads the repositories and profiles only.
+    ///
+    /// A user `-atom` line that would have removed a repository mask has
+    /// already done so in the stacked list; that case is not undone.
+    pub fn load_repository_only(root: &Path, ebuilds: &[Ebuild]) -> Vis {
+        let mut vis = Vis::load(root, ebuilds);
+        let user = root.join("etc/portage");
+        let config = &mut vis.config;
+        config
+            .package_mask_files
+            .retain(|(_, file)| !file.starts_with(&user));
+        config.package_mask = config
+            .package_mask_files
+            .iter()
+            .map(|(a, _)| a.clone())
+            .collect();
+        config
+            .package_unmask_files
+            .retain(|(_, file)| !file.starts_with(&user));
+        config.package_unmask = config
+            .package_unmask_files
+            .iter()
+            .map(|(a, _)| a.clone())
+            .collect();
+        vis
+    }
+
     /// The keyword standing of `keywords` (the `KEYWORDS` words).
     pub fn kw(&self, keywords: &str) -> Kw {
         let testing = format!("~{}", self.arch);

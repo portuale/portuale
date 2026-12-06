@@ -14,3 +14,4 @@
 
 ## user `package.keywords` frame (#547)
 - The deprecation warning carries Portage's `warnings.warn` rendering (`KeywordsManager.py:89: UserWarning: ...` + `  warnings.warn(`), interpreter prefix left out like the profile `virtuals` frame (#513). Gate unchanged: fires on a non-empty read with `portage._internal_caller` semantics. Oracle: in-tree `LLM/evidence/2026-10-15-346-s0/k/k01-user-keywords-portage.stderr:17-18`.
+- Backlog #1009 (`package_unmask_files`): every `package.unmask` source is read with `filter_atom_lines_with_sources` and stacked with `stack_mask_lines_with_sources`, exactly like the mask side, and `Config::package_unmask` is now the entry text of that stack (same order and length, test `package_unmask_files_track_the_contributing_file_beside_the_plain_list`). Its only reader of the files is `sestante`'s `Vis::load_repository_only`, which drops the entries whose file is under `<root>/etc/portage`.

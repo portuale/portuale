@@ -126,7 +126,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
     }
     let maint = p.value(&["M", "maintainer"]);
-    let vis = Vis::load(&common.root, &all);
+    let vis = Vis::load_repository_only(&common.root, &all);
     let sel = Sel {
         main: main_base,
         main_testing: main.starts_with('~'),

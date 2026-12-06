@@ -381,7 +381,7 @@ fn packages_on_the_command_line_narrow_the_search() {
 }
 
 #[test]
-fn masked_versions_are_left_out_by_the_repository_and_the_user() {
+fn masked_versions_are_left_out_by_the_repository_only() {
     let r = tree("imlate-masks");
     let loc = r.join("var/db/repos/gentoo");
     fs::write(loc.join("profiles/package.mask"), "=cat-a/old-2\n").unwrap();
@@ -392,8 +392,12 @@ fn masked_versions_are_left_out_by_the_repository_and_the_user() {
     );
     fs::create_dir_all(r.join("etc/portage")).unwrap();
     fs::write(r.join("etc/portage/package.mask"), "cat-a/nokw\n").unwrap();
+    // The user's mask is not read, as with the original's `local_config=False`.
     let (_, out, _) = on(&r, &["imlate"]);
-    assert_eq!(rows(&out), ["cat-a/slotted:3 3"].map(String::from));
+    assert_eq!(
+        rows(&out),
+        ["cat-a/slotted:3 3", "cat-a/~nokw 1"].map(String::from)
+    );
 }
 
 // ---- The gap list: one case per hypothesis, captured from the patched
@@ -445,19 +449,13 @@ fn imlate_subslot_matches_the_original() {
 }
 
 /// The original ignores `/etc/portage/package.mask` (`local_config=False`)
-/// and prints `cat-a/plain 1 2` and `cat-a/user-masked 1 2`; the port honours
-/// the user mask and prints only the first.
+/// and prints `cat-a/plain 1 2` and `cat-a/user-masked 1 2`.
 #[test]
-fn imlate_masks_is_a_decided_difference() {
+fn imlate_masks_matches_the_original() {
     let r = case("masks");
     let (rc, out, _) = on(&r, &["imlate", "-m", "amd64", "-t", "x86"]);
-    assert_eq!(rc, 0);
-    assert_eq!(
-        rows(&out),
-        ["cat-a/plain 1 2"],
-        "original: {:?}",
-        original_rows("masks")
-    );
+    assert_eq!((rc, rows(&out)), (0, original_rows("masks")));
+    assert_eq!(rows(&out), ["cat-a/plain 1 2", "cat-a/user-masked 1 2"]);
 }
 
 /// The original reads the main repository only and prints no rows; the port
