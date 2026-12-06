@@ -29,6 +29,7 @@ use tokio::net::UnixStream;
 use crate::allowlist_file::RuleSet;
 
 /// The refusal for a class or option the allowlist file removed.
+const REASON_NEEDS_ROOT_SHELL: &str = "needs --allow-root-shell: its editor key is a root shell";
 const REASON_DISABLED_BY_FILE: &str = "disabled by the allowlist file";
 
 /// Decides whether a newly accepted peer may send requests.
@@ -184,6 +185,19 @@ impl AllowlistValidator {
     }
 }
 
+impl AllowlistValidator {
+    /// Whether the request is a `dispatch-conf` or `etc-update` job.
+    fn runs_config_update(&self, request: &RunRequest) -> bool {
+        split_program(&request.argv, &self.bin_dir)
+            .is_ok_and(|(applet, _)| is_config_update(applet))
+    }
+}
+
+/// Whether the applet is one of the two config-file update programs.
+fn is_config_update(applet: &str) -> bool {
+    matches!(applet, "dispatch-conf" | "etc-update")
+}
+
 /// The trusted `EPREFIX` root: `/` when unset or empty, and the lexically
 /// normalised absolute path otherwise.
 ///
@@ -208,10 +222,11 @@ impl Validator for AllowlistValidator {
 
     fn is_root_shell(&self, request: &RunRequest) -> bool {
         self.root_shell
-            && self
+            && (self
                 .root_shell_program
                 .as_deref()
                 .is_some_and(|program| is_root_shell_argv(request, program))
+                || self.runs_config_update(request))
     }
 
     fn validate(&self, request: &RunRequest) -> Result<(), InvalidArg> {
@@ -225,6 +240,13 @@ impl Validator for AllowlistValidator {
             return check_root_shell_argv(request, program);
         }
         let (applet, program_words) = split_program(&request.argv, &self.bin_dir)?;
+        if !self.root_shell && is_config_update(applet) {
+            return Err(InvalidArg {
+                index: 0,
+                token: request.argv.first().cloned().unwrap_or_default(),
+                reason: REASON_NEEDS_ROOT_SHELL.to_owned(),
+            });
+        }
         let args = &request.argv[program_words..];
         let user_extra: Vec<usize> = request
             .user_extra
@@ -695,7 +717,7 @@ mod tests {
     /// config directory.
     #[test]
     fn allowlist_validator_admits_the_config_update_applets() {
-        let validator = validator();
+        let validator = validator().with_root_shell(true);
         for argv in [
             ["/usr/bin/sestante", "dispatch-conf", "--auto"].as_slice(),
             &["/usr/bin/sestante", "dispatch-conf", "--answers", "u"],
@@ -712,6 +734,21 @@ mod tests {
             .unwrap_err();
         assert_eq!(refused.index, 2);
         assert_eq!(refused.token, "/etc/portage");
+    }
+
+    /// Without the flag the two applets are refused at the program word, and
+    /// with it they count as root-shell starts for the audit line.
+    #[test]
+    fn config_update_needs_the_root_shell_flag() {
+        let update = request(&["/usr/bin/sestante", "dispatch-conf", "--auto"], None);
+        let refused = validator().validate(&update).unwrap_err();
+        assert_eq!(refused.index, 0);
+        assert!(refused.reason.contains("--allow-root-shell"));
+        let allowed = validator().with_root_shell(true);
+        allowed.validate(&update).unwrap();
+        assert!(allowed.is_root_shell(&update));
+        let query = request(&["/usr/bin/sestante", "qcheck", "-q"], None);
+        assert!(!allowed.is_root_shell(&query));
     }
 
     /// The file can remove a whole row, and a class it removes is refused at

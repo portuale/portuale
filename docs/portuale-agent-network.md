@@ -100,9 +100,9 @@ Neither takes a positional word: a client-chosen scan list would widen the scan
 beyond the protected tree, so the whole tree is scanned. The values are the
 next word (`--answers=u` is refused). Their interactive menus start an editor
 (`dispatch-conf`'s `e` key, and the editor keys of the merge program), and an
-editor can start a shell, so the agent sets `EDITOR` and `VISUAL` to
-`/bin/false` in these jobs: the key returns with the file unchanged and the
-root shell stays behind `--allow-root-shell` and its audit line.
+editor can start a shell, so the two rows are refused unless the agent runs
+with `--allow-root-shell` (reason `needs --allow-root-shell`), and each start
+writes the same audit line as the root shell.
 
 The sestante applets still ignore `user_extra`; that residue is #1000, plan
 `02.997` Task 2, and is safe while every sestante word that starts with `-` is
@@ -230,13 +230,14 @@ other argv (`bash -c …`, `sh -l`, an extra word), the request is refused
 allowed` when the flag is off. Only jobs the allowlist let start can be
 attached to, so the shell is the one interactive job `attach` can reach beside
 an allowlisted emerge, or a `dispatch-conf` or `etc-update` config update
-(with the editor disabled, see "What the agent admits").
+(only with `--allow-root-shell`, see "What the agent admits").
 
 The shell is the whole machine: a login shell as root, over both the Unix
 socket and the mutual-TLS TCP socket. Every start writes one audit line to
 stderr (journald): `portuale-agent: root shell started by <peer>`, where
 `<peer>` is the Unix uid (`0` for root) or, over TLS, the SHA-256 fingerprint
-of the client's end-entity certificate.
+of the client's end-entity certificate. A `dispatch-conf` or `etc-update` job
+writes the same line, because its editor key is a root shell.
 
 ## Job retention
 

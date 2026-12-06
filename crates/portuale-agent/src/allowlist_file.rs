@@ -322,7 +322,9 @@ mod tests {
         ));
         let _ = std::fs::remove_file(&missing);
         let rules = load_for_startup(None, &missing, own_uid()).unwrap();
-        let validator = AllowlistValidator::with_bin_dir("/usr/bin").with_rules(rules);
+        let validator = AllowlistValidator::with_bin_dir("/usr/bin")
+            .with_rules(rules)
+            .with_root_shell(true);
         for (applet, words) in ALLOWLIST_EXAMPLES {
             let mut argv = vec![format!("/usr/bin/{applet}")];
             argv.extend(words.iter().map(|word| (*word).to_owned()));

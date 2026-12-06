@@ -2020,30 +2020,7 @@ fn wrapper_command(
         }
     };
     command.env("TERM", FORCED_TERM);
-    if runs_config_update(argv) {
-        // `dispatch-conf`'s edit key runs `$EDITOR` as the agent's user, and an
-        // editor can start a shell: that would be the root shell without its
-        // flag and its audit line. The edit key then returns with the file
-        // unchanged.
-        command
-            .env("EDITOR", "/bin/false")
-            .env("VISUAL", "/bin/false");
-    }
     command
-}
-
-/// Whether `argv` runs `dispatch-conf` or `etc-update`, directly or as an
-/// applet of `sestante`.
-fn runs_config_update(argv: &[String]) -> bool {
-    fn name(word: Option<&String>) -> Option<&str> {
-        word.and_then(|word| Path::new(word).file_name())
-            .and_then(std::ffi::OsStr::to_str)
-    }
-    let is_applet = |word: Option<&str>| matches!(word, Some("dispatch-conf" | "etc-update"));
-    match name(argv.first()) {
-        Some("sestante") => is_applet(argv.get(1).map(String::as_str)),
-        first => is_applet(first),
-    }
 }
 
 /// Copy the master side of the PTY into `pty.raw` and feed the same bytes to

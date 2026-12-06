@@ -829,40 +829,6 @@ fn kill_with_unknown_merge_state_follows_the_rule() {
     assert_eq!(info.state, JobState::Cancelled, "{info:?}");
 }
 
-/// An executable script `name` in `dir` that writes `$EDITOR $VISUAL` to `out`.
-fn editor_probe(dir: &TestDir, name: &str, out: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
-    let path = dir.path().join(name);
-    fs::write(
-        &path,
-        format!(
-            "#!/bin/sh\nprintf '%s %s' \"$EDITOR\" \"$VISUAL\" > '{}'\n",
-            out.display()
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    path
-}
-
-#[test]
-fn a_config_update_job_cannot_open_an_editor() {
-    let dir = TestDir::new("editor-forced");
-    let runner = start_runner(&dir);
-    let out = dir.path().join("editor-out");
-    let probe = editor_probe(&dir, "dispatch-conf", &out);
-    let job = runner.submit(request(&[probe.to_str().unwrap()])).unwrap();
-    runner.wait(&job.job).unwrap();
-    assert_eq!(fs::read_to_string(&out).unwrap(), "/bin/false /bin/false");
-
-    // Another program keeps the agent's own environment.
-    let other = editor_probe(&dir, "bash", &out);
-    let job = runner.submit(request(&[other.to_str().unwrap()])).unwrap();
-    runner.wait(&job.job).unwrap();
-    assert_ne!(fs::read_to_string(&out).unwrap(), "/bin/false /bin/false");
-}
-
 #[test]
 fn an_adopted_kill_refuses_a_foreign_pid() {
     let dir = TestDir::new("kill-foreign-pid");
