@@ -32,8 +32,34 @@ pub(super) struct StepFailure {
     pub(super) detail: String,
 }
 
+/// Writes `metadata/md5-cache` for the overlay's packages, so the steps do not
+/// each pay one `depend` phase per ebuild version. A failure only costs that
+/// time, so it is reported and the run goes on.
+fn write_md5_cache(env: &ExecEnv) {
+    let status = Command::new(&env.portuale)
+        .args(["emerge", "--regen"])
+        .env("ROOT", &env.root)
+        .env("PORTAGE_CONFIGROOT", &env.root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .status();
+    match status {
+        Ok(status) if status.success() => {}
+        Ok(status) => eprintln!(
+            "crossdev: emerge --regen failed ({status}); the steps will run the depend phase instead"
+        ),
+        Err(e) => eprintln!(
+            "crossdev: {}: {e}; the steps will run the depend phase instead",
+            env.portuale.display()
+        ),
+    }
+}
+
 /// Writes the configuration, then merges every emerge step up to `upto`,
 /// verifying each one and recording the finished ones in a progress marker.
+///
+/// Before the first merge it writes the overlay's `metadata/md5-cache` through
+/// `portuale emerge --regen`.
 ///
 /// # Errors
 /// A configuration file cannot be written, `portuale` cannot run, a step exits
@@ -54,6 +80,11 @@ pub(super) fn run_steps(
     let live = super::is_live_root(&env.root);
     let cat = target.category();
     let done = read_marker(&env.root, &target.tuple).map_err(|e| failure("progress marker", e))?;
+    let pending =
+        |s: &&Step| s.kind == "emerge" && s.stage <= upto && !done.iter().any(|d| d == s.name);
+    if steps.iter().any(|s| pending(&s)) {
+        write_md5_cache(env);
+    }
     for step in steps
         .iter()
         .filter(|s| s.kind == "emerge" && s.stage <= upto)

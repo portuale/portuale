@@ -50,6 +50,12 @@ log='{log}'
 cfg="${{PORTAGE_CONFIGROOT:?}}"
 atom=""
 for a in "$@"; do atom="$a"; done
+if [ "$atom" = "--regen" ]; then
+    printf 'regen root=%s configroot=%s config=%s\n' "${{ROOT-}}" "${{PORTAGE_CONFIGROOT-}}" \
+        "$([ -f "$cfg/etc/portage/repos.conf/crossdev.conf" ] && echo yes || echo no)" >> '{log}.regen'
+    [ -e "$ROOT/fake-fail-regen" ] && exit 1
+    exit 0
+fi
 cat="${{atom%%/*}}"
 cat="${{cat#=}}"
 t="${{cat#cross-}}"
@@ -161,6 +167,38 @@ fn execute_honours_the_stage_limit() {
             "cross-riscv64-unknown-linux-gnu/gcc",
         ]
     );
+}
+
+fn regen_log(f: &Fixture) -> Vec<String> {
+    let path = PathBuf::from(format!("{}.regen", f.log.display()));
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn execute_writes_the_md5_cache_once_before_the_first_merge() {
+    let f = fixture("exec-md5-cache");
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    let root = f.root.display();
+    assert_eq!(
+        regen_log(&f),
+        vec![format!("regen root={root} configroot={root} config=yes")],
+        "one regen, with the configuration already written"
+    );
+}
+
+#[test]
+fn a_failed_md5_cache_write_does_not_stop_the_steps() {
+    let f = fixture("exec-md5-cache-fails");
+    fs::write(f.root.join("fake-fail-regen"), "").unwrap();
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute", "-s0"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(err.contains("emerge --regen failed"), "{err}");
+    assert!(fs::read_to_string(&f.log).unwrap().contains("binutils"));
 }
 
 #[test]
