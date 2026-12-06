@@ -153,12 +153,9 @@ fn cfg_world(name: &str) -> PathBuf {
     root
 }
 
-/// The `CONFIG_PROTECT` environment a run needs, pointing at the root's `/etc`.
-fn protect_env(root: &Path) -> Vec<(String, String)> {
-    vec![(
-        "CONFIG_PROTECT".to_owned(),
-        root.join("etc").display().to_string(),
-    )]
+/// The `CONFIG_PROTECT` a run needs: directories are read below `--root`.
+fn protect_env(_root: &Path) -> Vec<(&'static str, String)> {
+    vec![("CONFIG_PROTECT", "/etc".to_owned())]
 }
 
 /// `dispatch-conf` reports the file it replaced, once.

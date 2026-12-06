@@ -15,6 +15,8 @@ New and old are equal after collapsing white space and dropping blank and `#` co
 ## fn install_keep
 Split out of `install` for `dispatch-conf` (review fix): the write half without the `discard`, so a merged (`._mrgNNNN_`) source can be installed through the engine instead of a local copy. Same mode/owner/`write_atomic` behaviour; `install` is `install_keep` plus `discard`, unchanged for `etc-update`.
 
+`install_keep` is the one place that reports `file_changed` (#1007): after the rename succeeded, once per replaced target, so `dispatch-conf` (all three replace paths, merged results included) and `etc-update` cannot drift; a discard-only or `same` run reports nothing. `write_atomic` stays silent because it also writes the archive and log files. A merge's own `/etc/portage` writes belong to portuale, not sestante: portuale owns the merge path and its own event stream, so sestante reports only what its applets write.
+
 ## fn write_atomic / install / discard
 Step 8 review, every write site of the engine:
 1. `write_atomic`: `<dest>.sestante-tmp` created with `create_new` (O_EXCL, so a pre-planted symlink fails), mode 0600, content, `sync_all`, best-effort `chown`, `set_permissions`, one `rename` over `dest`; the temp is removed on any failure. Used for the target (in the target's own directory) and for archive files.

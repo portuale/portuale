@@ -240,7 +240,8 @@ pub(super) fn write_atomic(
 /// Makes `new_cfg` the content of `target` without removing `new_cfg`: the
 /// target's mode and owner are kept (the update's when the target is new).
 /// `install` is this plus `discard`; `dispatch-conf` uses this directly
-/// when the source is a merged file, which `discard` refuses.
+/// when the source is a merged file, which `discard` refuses. Reports one
+/// `file_changed` event for `target` after the rename.
 ///
 /// # Errors
 /// The target turned into something else than a regular file or a missing
@@ -255,7 +256,9 @@ pub(super) fn install_keep(new_cfg: &Path, target: &Path) -> Result<(), String> 
             (m.mode(), Some((m.uid(), m.gid())))
         }
     };
-    write_atomic(target, &bytes, mode, owner)
+    write_atomic(target, &bytes, mode, owner)?;
+    crate::events::file_changed(target);
+    Ok(())
 }
 
 /// Makes `new_cfg` the content of `target`: the target's mode and owner are
