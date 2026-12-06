@@ -30,6 +30,8 @@ pub struct Mask {
 pub struct Vis {
     arch: String,
     config: portage_profile::Config,
+    /// `ACCEPT_KEYWORDS` was empty and `arch` stands in for it.
+    accept_defaulted: bool,
 }
 
 /// What is known about one ebuild.
@@ -56,10 +58,26 @@ impl Vis {
             Some(a) if !a.is_empty() => a.clone(),
             _ => host_arch().to_string(),
         };
-        if config.accept_keywords.is_empty() {
+        let accept_defaulted = config.accept_keywords.is_empty();
+        if accept_defaulted {
             config.accept_keywords.insert(arch.clone());
         }
-        Vis { arch, config }
+        Vis {
+            arch,
+            config,
+            accept_defaulted,
+        }
+    }
+
+    /// The `ACCEPT_KEYWORDS` the configuration sets, sorted; empty when it
+    /// sets none (the architecture default is not a setting).
+    pub fn accept_keywords(&self) -> Vec<String> {
+        if self.accept_defaulted {
+            return Vec::new();
+        }
+        let mut words: Vec<String> = self.config.accept_keywords.iter().cloned().collect();
+        words.sort();
+        words
     }
 
     /// [`Vis::load`] without the user's `package.mask` and `package.unmask`
@@ -301,6 +319,7 @@ mod tests {
         Vis {
             arch: "amd64".into(),
             config,
+            accept_defaulted: false,
         }
     }
 

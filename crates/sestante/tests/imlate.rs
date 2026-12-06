@@ -513,21 +513,47 @@ fn imlate_bad_arch_is_a_decided_difference() {
 }
 
 /// `-m auto` on this host (ACCEPT_KEYWORDS `amd64 ~amd64`) makes the original
-/// use main `amd64` and target `~amd64`; the port refuses `auto`. Accepting
-/// `auto` is Task 3's question.
+/// use main `amd64`; with no configuration the port's defaults are the same.
 #[test]
-fn imlate_auto_is_a_decided_difference() {
+fn imlate_auto_matches_the_original() {
     let r = case("auto");
     let (rc, out, err) = on(&r, &["imlate", "-m", "auto"]);
-    assert_eq!(rc, 2, "{err}");
-    assert!(err.contains("invalid MAIN ARCH defined!"), "{err}");
-    assert!(out.is_empty(), "{out}");
-    // The live capture proves `auto` resolved to main `amd64` on this host.
+    assert_eq!(rc, 0, "{err}");
+    assert!(out.contains("candidates for 'gentoo' on 'amd64'"), "{out}");
+    assert_eq!(rows(&out), original_rows("auto"));
+}
+
+/// With no `ACCEPT_KEYWORDS`, `auto` means the defaults: main `amd64`,
+/// target `x86` (so an `x86`-only newest version is a keyword candidate).
+#[test]
+fn imlate_auto_defaults_to_amd64_x86() {
+    let r = case("header");
+    let (rc, out, err) = on(&r, &["imlate", "-m", "auto", "-t", "auto"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(out.contains("on 'amd64'"), "{out}");
+    assert_eq!(rows(&out), original_rows("header"));
+}
+
+/// `ACCEPT_KEYWORDS="~arm64"` makes `-m auto` main `arm64` (the `~`
+/// stripped) and `-t auto` target `~arm64`.
+#[test]
+fn imlate_auto_resolves_from_accept_keywords() {
+    let r = scratch("imlate-auto-accept");
+    let loc = main_repo(&r, &["amd64", "arm64", "x86"], &["cat-a"]);
+    add(&loc, "cat-a", "late-1", "~arm64", "0", 60);
+    fs::create_dir_all(r.join("etc/portage")).unwrap();
+    fs::write(
+        r.join("etc/portage/make.conf"),
+        "ACCEPT_KEYWORDS=\"~arm64\"\n",
+    )
+    .unwrap();
+    let (rc, out, err) = on(&r, &["imlate", "-m", "auto", "-t", "auto"]);
+    assert_eq!(rc, 0, "{err}");
     assert!(
-        capture("auto").contains("candidates for 'gentoo' on 'amd64'"),
-        "{}",
-        capture("auto")
+        out.contains("1 Stable and 0 Keyword(~) candidates for 'gentoo' on 'arm64'"),
+        "{out}"
     );
+    assert_eq!(rows(&out), ["cat-a/late 1"].map(String::from));
 }
 
 /// The original's helper line glues the columns when no row has an "our

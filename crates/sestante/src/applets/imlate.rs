@@ -86,8 +86,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     if let Some(bad) = p.unknown(KNOWN) {
         return fail(err, &format!("{bad} is not an option of imlate"));
     }
-    let main = p.value(&["m", "main"]).unwrap_or("amd64").to_string();
-    let target = p.value(&["t", "target"]).unwrap_or("x86").to_string();
     let mtime: i64 = match p.value(&["mtime"]).map(str::parse) {
         Some(Ok(n)) => n,
         Some(Err(_)) => return fail(err, "--mtime needs a number of days"),
@@ -99,6 +97,12 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     };
     let all = tree.ebuilds();
     let archs = arch_list(&all);
+    let vis = Vis::load_repository_only(&common.root, &all);
+    let (main, target) = resolve_archs(
+        p.value(&["m", "main"]).unwrap_or("amd64"),
+        p.value(&["t", "target"]).unwrap_or("x86"),
+        &vis.accept_keywords(),
+    );
     let main_base = main.trim_start_matches('~');
     if !archs.iter().any(|a| a == main_base) {
         return fail(err, "invalid MAIN ARCH defined!");
@@ -126,7 +130,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
     }
     let maint = p.value(&["M", "maintainer"]);
-    let vis = Vis::load_repository_only(&common.root, &all);
     let sel = Sel {
         main: main_base,
         main_testing: main.starts_with('~'),
@@ -281,6 +284,28 @@ fn late(g: &[&Ebuild], s: &Sel) -> Vec<Late> {
         });
     }
     v
+}
+
+/// Replaces `auto` in `-m` and `-t`. Main is the first stable word of
+/// `accept` (else the first word without its `~`) and target is `~` and that
+/// main; with no `ACCEPT_KEYWORDS` they stay `amd64` and `x86`.
+fn resolve_archs(main: &str, target: &str, accept: &[String]) -> (String, String) {
+    let auto_main = accept
+        .iter()
+        .find(|w| !w.starts_with('~') && !w.starts_with('-'))
+        .or_else(|| accept.first())
+        .map(|w| w.trim_start_matches('~').to_string());
+    let main = match (main, &auto_main) {
+        ("auto", Some(m)) => m.clone(),
+        ("auto", None) => "amd64".to_string(),
+        (m, _) => m.to_string(),
+    };
+    let target = match (target, &auto_main) {
+        ("auto", Some(_)) => format!("~{}", main.trim_start_matches('~')),
+        ("auto", None) => "x86".to_string(),
+        (t, _) => t.to_string(),
+    };
+    (main, target)
 }
 
 /// The categories `-C` accepts: every repository's `profiles/categories`
