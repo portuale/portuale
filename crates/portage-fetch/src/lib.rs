@@ -65,6 +65,9 @@ pub enum Error {
         expected: String,
         actual: String,
     },
+    /// `{path}: incomplete digests: {algos}` -- the Manifest names hashes
+    /// but none of them is one this build can compute.
+    IncompleteDigests { path: String, algos: Vec<String> },
 }
 
 impl std::fmt::Display for Error {
@@ -98,6 +101,9 @@ impl std::fmt::Display for Error {
                 f,
                 "{path}: {algo} mismatch (expected {expected}, got {actual})"
             ),
+            Error::IncompleteDigests { path, algos } => {
+                write!(f, "{path}: incomplete digests: {}", algos.join(" "))
+            }
         }
     }
 }
@@ -1020,6 +1026,31 @@ pub(crate) fn digest_hex(canonical: &str, bytes: &[u8]) -> Option<String> {
     Some(hasher.finalize())
 }
 
+/// Checks that `digests` names at least one hash this build can compute.
+///
+/// A Manifest line with only unknown algorithms would otherwise pass on its
+/// size alone. A line with no hashes at all is left to the caller, and a
+/// line that mixes a known and an unknown name is usable through the known
+/// one.
+///
+/// # Errors
+///
+/// [`Error::IncompleteDigests`] naming the unusable algorithms, sorted.
+pub fn digests_usable(name: &str, digests: &DistfileDigests) -> Result<(), Error> {
+    let usable = |algo: &str| {
+        canonical_manifest_hash(algo).is_some_and(|c| ManifestHasher::new(c).is_some())
+    };
+    if digests.hashes.is_empty() || digests.hashes.keys().any(|a| usable(a)) {
+        return Ok(());
+    }
+    let mut algos: Vec<String> = digests.hashes.keys().cloned().collect();
+    algos.sort();
+    Err(Error::IncompleteDigests {
+        path: name.to_string(),
+        algos,
+    })
+}
+
 /// Portage digest verification: file size first (Portage `_check_distfile`'s
 /// cheap pre-check before hashing) plus every entry `digests` carries
 /// that names a [`MANIFEST_HASH_NAMES`] hash (see notes). Any other hash
@@ -1037,6 +1068,7 @@ pub fn verify_digests(path: &Path, digests: &DistfileDigests) -> Result<(), Erro
             got: bytes.len(),
         });
     }
+    digests_usable(&path.display().to_string(), digests)?;
     for (algo, expected) in &digests.hashes {
         let Some(canonical) = canonical_manifest_hash(algo) else {
             continue;
@@ -1097,6 +1129,7 @@ pub fn verify_digests_reader<R: std::io::Read>(
             got: size as usize,
         });
     }
+    digests_usable(name, digests)?;
     for (algo, expected, hasher) in wanted {
         let actual = hasher.finalize();
         if !actual.eq_ignore_ascii_case(&expected) {
@@ -1858,14 +1891,44 @@ mod tests {
     }
 
     #[test]
-    fn verify_digests_ignores_an_unrecognized_hash_name() {
+    fn verify_digests_ignores_an_unrecognized_hash_name_beside_a_known_one() {
         let dir = tempdir();
         let path = dir.join("hello.txt");
         fs::write(&path, b"hello world").unwrap();
         let mut hashes = HashMap::new();
         hashes.insert("FOO256".to_string(), "not-even-hex".to_string());
+        hashes.insert(
+            "BLAKE2B".to_string(),
+            digest_hex("BLAKE2B", b"hello world").unwrap(),
+        );
         let digests = DistfileDigests { size: 11, hashes };
         assert!(verify_digests(&path, &digests).is_ok());
+        assert!(verify_digests_reader("hello.txt", &b"hello world"[..], &digests).is_ok());
+    }
+
+    #[test]
+    fn verify_digests_refuses_unknown_algorithms_only() {
+        let dir = tempdir();
+        let path = dir.join("hello.txt");
+        fs::write(&path, b"hello world").unwrap();
+        let mut hashes = HashMap::new();
+        hashes.insert("NOSUCHHASH".to_string(), "00".to_string());
+        let digests = DistfileDigests { size: 11, hashes };
+        let err = verify_digests(&path, &digests).unwrap_err();
+        assert!(matches!(err, Error::IncompleteDigests { .. }), "{err}");
+        assert!(
+            err.to_string().ends_with("incomplete digests: NOSUCHHASH"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn verify_digests_reader_refuses_unknown_algorithms_only() {
+        let mut hashes = HashMap::new();
+        hashes.insert("NOSUCHHASH".to_string(), "00".to_string());
+        let digests = DistfileDigests { size: 11, hashes };
+        let err = verify_digests_reader("hello.txt", &b"hello world"[..], &digests).unwrap_err();
+        assert!(matches!(err, Error::IncompleteDigests { .. }), "{err}");
     }
 
     /// Every [`MANIFEST_HASH_NAMES`] entry verifies on both the file and

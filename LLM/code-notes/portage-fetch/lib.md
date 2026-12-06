@@ -68,6 +68,10 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
   and output keys stay uppercase-canonical; `ManifestHasher` holds one
   streaming hasher per name so a single pass feeds every requested hash.
 
+## fn digests_usable (#1013)
+- A Manifest line whose hashes are all unknown (or not computable here) is refused with `IncompleteDigests`, Portage 3.0.83's wording `incomplete digests: <NAMES>` (capture `LLM/evidence/09.968/t3-strict.txt`, Case 1); before, a size-only pass verified a file whose only digest was `NOSUCHHASH`. A line mixing a known and an unknown name still verifies through the known one; a line with no hashes at all is left to the caller. Both verifiers run it after the size check, so a size mismatch is still reported first.
+- `portuale/src/fetch.rs` also calls it once per file before the lock and every download, so the refusal is one error naming the algorithms, not a loop over mirrors that renames a good file to `._checksum_failure_N`. The gpkg Manifest parser already refuses a record without a supported checksum earlier (`carries no supported checksum`), pinned by a test beside it.
+
 ## fn verify_digests_reader
 - The bytes come from a reader -- the gpkg outer-container member stream (`#58` S5), so a large member is neither buffered in memory nor copied to a scratch file. `name` labels the member in the error messages (the `path` field the file variant fills with the on-disk path).
 

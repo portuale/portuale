@@ -35,6 +35,24 @@ fn verify_gpkg_manifest_rejects_a_size_mismatch_without_hashing() {
 }
 
 #[test]
+fn verify_gpkg_manifest_rejects_a_record_with_only_unknown_digests() {
+    let img: &[u8] = b"the real image bytes";
+    let manifest = format!(
+        "{}DATA image.tar {} NOSUCHHASH dead\n",
+        data_line("gpkg-1", b""),
+        img.len(),
+    );
+    let (_guard, g) = build_gpkg(
+        "foo-1.0",
+        &[("gpkg-1", b""), ("image.tar", img)],
+        Some(&manifest),
+    );
+    let err = verify_gpkg_manifest(&g, &GpgVerify::default()).unwrap_err();
+    // The Manifest parser refuses it before the digest check is reached.
+    assert!(err.contains("carries no supported checksum"), "{err}");
+}
+
+#[test]
 fn verify_gpkg_manifest_rejects_a_tampered_member() {
     let img: &[u8] = b"the real image bytes";
     // Manifest records the digests of different bytes.

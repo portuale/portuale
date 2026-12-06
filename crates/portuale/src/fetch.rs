@@ -543,6 +543,9 @@ pub fn fetch_src_uri(
                 entry.filename
             ));
         };
+        // A Manifest line with only unknown algorithms is refused here, once,
+        // before any lock, copy or download, so no good file is renamed aside.
+        portage_fetch::digests_usable(&entry.filename, digests).map_err(|e| e.to_string())?;
         let _lock = if options.distlocks {
             Some(PortageLockfile::acquire_new_lockfile(&dest)?)
         } else {
@@ -1389,6 +1392,36 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("no Manifest entry"), "{err}");
         assert!(!distdir.join("nowhere-1.0.tar.gz").exists());
+    }
+
+    #[test]
+    fn fetch_src_uri_refuses_a_manifest_with_only_unknown_algorithms_once() {
+        let pkg_dir = tempdir();
+        let distdir = tempdir();
+        fs::write(
+            pkg_dir.join("Manifest"),
+            "DIST odd-1.0.tar.gz 11 NOSUCHHASH 00\n",
+        )
+        .unwrap();
+        // A good file is already there: it must survive untouched.
+        fs::write(distdir.join("odd-1.0.tar.gz"), b"hello world").unwrap();
+        let err = fetch_src_uri(
+            &pkg_dir,
+            "https://192.0.2.1/odd-1.0.tar.gz",
+            &FetchOptions {
+                distdir: distdir.path().to_path_buf(),
+                gentoo_mirrors: vec![],
+                ..FetchOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("incomplete digests: NOSUCHHASH"), "{err}");
+        assert!(!err.contains("digest verification failed"), "{err}");
+        let names: Vec<String> = fs::read_dir(&*distdir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["odd-1.0.tar.gz"], "nothing renamed aside or added");
     }
 
     #[test]
