@@ -1,0 +1,1 @@
+/var/tmp/993-root/var/db/pkg/dev-libs/p980kill-1.0

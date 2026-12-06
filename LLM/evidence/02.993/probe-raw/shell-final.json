@@ -1,0 +1,1 @@
+{"result": "get", "job": {"job": "1796517621866-0000118-000003", "state": "cancelled", "argv": ["/bin/bash", "-l"], "cols": 160, "rows": 48, "created_at_ms": 1796517621866, "started_at_ms": 1796517621866, "ended_at_ms": 1796517623996, "total_lines": 1, "last_event": "killed"}}

@@ -1,0 +1,6 @@
+attached rows=48 cols=160
+[?25h[m[H[Jroot@pa-a:/# id
+uid=0(root) gid=0(root) groups=0(root)
+root@pa-a:/# echo unix-reattach-ok
+[?2004lunix-reattach-ok
+[?2004hroot@pa-a:/# 

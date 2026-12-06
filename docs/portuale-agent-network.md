@@ -63,9 +63,9 @@ Two honest limits of the table:
   authenticated client can install or remove packages and run the ebuilds of
   the configured repository as root. That trust in the repository is the same
   trust the agent already requires on the Unix socket.
-- Any authenticated client can `list`, `get`, `cancel`, `view` and `log` every
-  job, not only the jobs it submitted. The agent has no per-client job
-  ownership or isolation.
+- Any authenticated client can `list`, `get`, `cancel`, `kill`, `input`,
+  `answer`, `resize`, `attach`, `view` and `log` every job, not only the jobs
+  it submitted. The agent has no per-client job ownership or isolation.
 
 ## What the agent admits
 
@@ -134,6 +134,94 @@ A request for a removed class is refused at the program word, and a request
 for an option its rule no longer keeps is refused at that option's word, both
 as `InvalidArg` with the reason `disabled by the allowlist file`. That is the
 same protocol error as every other allowlist refusal.
+
+## Driving a running job: kill, input, resize, attach, events
+
+Besides `run`, `list`, `get` and `cancel`, an authenticated client can drive
+the one running job with five more requests. Like `cancel`, they all name the
+running job and are answered `Invalid` when no job runs; like everything else,
+any authenticated client may use them on any job (see "No per-client job
+isolation" below).
+
+### Forced kill
+
+`{"type":"kill","job":"…"}` kills the whole job with `SIGKILL`: under
+`--job-scope systemd` the agent kills the job's scope, otherwise every process
+group of the job's session except the wrapper. The answer names the job and
+its state right after the request, and the job is recorded `cancelled` with
+`last_event "killed"`. A normal `cancel` stays `^C` only.
+
+A kill that arrives while the job is merging a package is refused:
+`{"result":"error","error":"refused","reason":"job is merging a package; use
+cancel"}`. The job keeps running, and `cancel` still works, so a forced stop
+never leaves a half-merged package. The agent knows the merge state from the
+`merge_start`/`merge_done` boundaries `portuale` writes on the job's event
+pipe. A job whose merge state is unknown (an adopted job, or a program that
+never wrote an event) is refused when its program can merge (`portuale`,
+`mrg`, `emerge`, `sestante`) and allowed otherwise; an adopted job under
+`--job-scope none` has no pidfd, so a kill that passes the merge check still
+answers `JobNotRunning`.
+
+### Input, answer, resize
+
+`input {job, data}` types raw bytes into the job's terminal (`data` is
+base64, at most 4096 decoded bytes); `answer {job, text}` types one line of
+text with a newline added. The bytes reach the PTY master unchanged: typing
+`\x03` is just bytes, and a job that dies of the resulting `SIGINT` is
+recorded `failed`, not `cancelled`. `resize {job, rows, cols}` changes the
+terminal size (1–200 rows, 1–500 columns); the kernel winsize changes, the
+emulator rewraps later output, and the new size is recorded so a replay after
+a restart shows the same screen. Any authenticated connection may resize any
+job; while a job is attached (below), `input`/`answer` from another connection
+are refused `busy`, and `resize` stays open.
+
+### Attach and detach
+
+`attach {job}` connects this connection to the running job's terminal: the
+answer carries the current rows, columns and formatted screen, then every
+chunk of PTY output arrives as `attach_data {data}` (base64) and
+`attach_input {data}` types raw bytes (same 4096-byte cap as `input`). The
+connection keeps serving every other request while attached. One connection
+holds at most one attachment, and one job has at most one writer: a second
+`attach` to the same job, like `input`/`answer` from elsewhere while attached,
+answers `busy`. A client that stops reading is dropped (its output is
+discarded, never buffered without bound) and the job keeps running. `detach`
+ends the attachment, and so does closing the connection; when the job ends the
+agent sends `attach_end` with its final state. Attaching to a job that is not
+running answers `attach_end` at once: a finished job has no live terminal, and
+`view` serves its recorded rows.
+
+### Event subscriptions
+
+`subscribe_events` (with an optional `job` filter, applied server-side)
+streams `{"result":"event","event":"state","job":"…","state":"…"}` frames as
+jobs move through their states. The per-connection queue holds 64 events; a
+subscriber that does not keep up is cut — it drains what is buffered, then
+gets one `lagged` event and the subscription closes, and it resyncs with
+`list`. `unsubscribe_events` stops the stream, and one connection holds at
+most one subscription. The stream carries job-state events only: portuale's
+structured events and view frames are not forwarded (residue #1014).
+
+## The opt-in root shell
+
+The agent runs one fixed root shell, and only when the administrator opts in
+with `--allow-root-shell` on the agent's command line (a systemd drop-in,
+never the narrowing allowlist file). With the flag, `run
+["<EPREFIX>/bin/bash", "-l"]` validates and queues like any other job
+(behind a running job, never preempting it); without the flag, and for any
+other argv (`bash -c …`, `sh -l`, an extra word), the request is refused
+`InvalidArg` at the offending word — index 0 with reason `program not
+allowed` when the flag is off. Only jobs the allowlist let start can be
+attached to, so the shell is the one interactive job `attach` can reach beside
+an allowlisted emerge; a `dispatch-conf` or `etc-update` job cannot run
+through the agent at all (the validator admits only `emerge`,
+`revdep-rebuild` and `qcheck`), which is filed as residue #1016.
+
+The shell is the whole machine: a login shell as root, over both the Unix
+socket and the mutual-TLS TCP socket. Every start writes one audit line to
+stderr (journald): `portuale-agent: root shell started by <peer>`, where
+`<peer>` is the Unix uid (`0` for root) or, over TLS, the SHA-256 fingerprint
+of the client's end-entity certificate.
 
 ## Job retention
 
@@ -314,10 +402,12 @@ residue), not part of this repository.
   jobs one client queues, and no idle timeout after a successful handshake. A
   valid client can hold all 16 slots.
 - **No client-name check.** Subject, SAN and EKU are not read, so
-  certificates cannot be told apart by name and the agent exports no client
-  identity to jobs or logs.
+  certificates cannot be told apart by name. The one exception is the root
+  shell's audit line: starting one writes `portuale-agent: root shell
+  started by <peer>` to stderr, with the Unix uid or the TLS client
+  certificate's SHA-256 fingerprint.
 - **No per-client job isolation.** Every authenticated client sees and can
-  cancel every job.
+  kill, type into, resize, attach to and cancel every job.
 - **A forced kill is refused while a job is merging a package.** `kill` answers
   `Refused` with `job is merging a package; use cancel`; `cancel` stays
   available and avoids a half-merged package. The agent knows this from the

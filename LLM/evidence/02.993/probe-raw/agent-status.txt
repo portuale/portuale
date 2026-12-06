@@ -1,0 +1,18 @@
+● portuale-agent.service - portuale agent (root job runner for ponte)
+     Loaded: loaded (/etc/systemd/system/portuale-agent.service; disabled; preset: enabled)
+    Drop-In: /etc/systemd/system/portuale-agent.service.d
+             └─10-probe.conf
+     Active: active (running) since Sun 2026-12-06 00:37:43 UTC; 2min 17s ago
+ Invocation: 36728a4904914c6d94968105936c1a32
+TriggeredBy: ● portuale-agent.socket
+       Docs: https://github.com/portuale/portuale
+   Main PID: 118 (portuale-agent)
+      Tasks: 2 (limit: 307)
+   FD Store: 0 (limit: 64)
+     Memory: 2.5M (peak: 4.9M)
+        CPU: 76ms
+     CGroup: /system.slice/portuale-agent.service
+             └─118 /usr/bin/portuale-agent --job-scope systemd --allow-root-shell
+MainPID=118
+ExecStart={ path=/usr/bin/portuale-agent ; argv[]=/usr/bin/portuale-agent --job-scope systemd --allow-root-shell ; ignore_errors=no ; start_time=[Sun 2026-12-06 00:37:43 UTC] ; stop_time=[n/a] ; pid=118 ; code=(null) ; status=0/0 }
+Environment=HOME=/root PORTAGE_CONFIGROOT=/pmtest ROOT=/var/tmp/993-root PORTAGE_TMPDIR=/var/tmp/993-tmp DISTDIR=/pmtest/distfiles EMERGE_DEFAULT_OPTS=
