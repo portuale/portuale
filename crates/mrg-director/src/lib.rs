@@ -121,6 +121,18 @@ pub trait Fetcher {
     /// Download `request.uri` to `request.dest` (resume when
     /// `request.resume` is set); digest verification is the caller's.
     fn fetch(&self, request: &FetchRequest<'_>) -> Result<(), String>;
+
+    /// [`Fetcher::fetch`] reporting the size of `request.dest` while the
+    /// download runs. The default implementation ignores `progress`, so a
+    /// fetcher that cannot report keeps compiling unchanged.
+    fn fetch_with_progress(
+        &self,
+        request: &FetchRequest<'_>,
+        progress: Option<portage_fetch::FetchProgress<'_>>,
+    ) -> Result<(), String> {
+        let _ = progress;
+        self.fetch(request)
+    }
 }
 
 /// One resolved candidate download for a [`Fetcher`]: the URI, the local
@@ -729,6 +741,14 @@ impl RepoCache for VolatileCache {
 pub struct WgetFetcher;
 impl Fetcher for WgetFetcher {
     fn fetch(&self, request: &FetchRequest<'_>) -> Result<(), String> {
+        self.fetch_with_progress(request, None)
+    }
+
+    fn fetch_with_progress(
+        &self,
+        request: &FetchRequest<'_>,
+        progress: Option<portage_fetch::FetchProgress<'_>>,
+    ) -> Result<(), String> {
         let distdir = request.dest.parent().unwrap_or_else(|| Path::new("."));
         portage_fetch::download_with_commands(portage_fetch::DownloadWithCommandsArgs {
             uri: request.uri,
@@ -739,6 +759,7 @@ impl Fetcher for WgetFetcher {
             commands: request
                 .commands
                 .unwrap_or_else(|| portage_fetch::default_commands()),
+            progress,
         })
     }
 }

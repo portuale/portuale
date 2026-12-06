@@ -1,0 +1,7 @@
+============================================================
+0 Stable and 1 Keyword(~) candidates for 'gentoo' on 'sparc'
+============================================================
+
+category/package[:SLOT])our versionbest version
+-----------------------------------------------
+cat-a/~nokw  1

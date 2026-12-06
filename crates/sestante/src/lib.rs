@@ -10,6 +10,7 @@ pub mod common;
 pub mod ctx;
 #[doc(hidden)]
 pub mod elog_viewer;
+mod events;
 mod gzip;
 mod host;
 mod json;
@@ -25,6 +26,9 @@ pub const EXIT_ERROR: u8 = 2;
 
 /// Runs the applet named by `argv`; `argv[0]` is the program name.
 pub fn run(argv: Vec<OsString>) -> ExitCode {
+    // First statement: take the event descriptor before any thread exists,
+    // strip the variable from the environment and keep the sink for the run.
+    events::install(portage_util::EventSink::from_env());
     let mut out = std::io::stdout().lock();
     let mut err = std::io::stderr().lock();
     ExitCode::from(run_with(&argv, &mut out, &mut err))

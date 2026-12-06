@@ -5,10 +5,11 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use super::common::portuale_binary;
 use crate::tree::Ebuild;
 
 /// Fills the entries of `metas` (one per ebuild) that are empty or stale by
@@ -29,7 +30,7 @@ pub fn fill(
     if todo.is_empty() {
         return;
     }
-    let Some(exe) = portuale() else {
+    let Some(exe) = portuale_binary() else {
         let _ = writeln!(
             warn,
             "eix-update: warning: no portuale binary found; {} ebuilds without a usable cache entry keep what the cache says",
@@ -83,25 +84,6 @@ fn stale(e: &Ebuild, meta: &HashMap<String, String>) -> bool {
         .map(|b| format!("{b:02x}"))
         .collect();
     &have != want
-}
-
-/// Where the `portuale` binary is: `$PORTUALE`, beside this executable, or in `PATH`.
-fn portuale() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("PORTUALE") {
-        return Some(PathBuf::from(p));
-    }
-    let beside = std::env::current_exe()
-        .ok()?
-        .ancestors()
-        .skip(1)
-        .take(2)
-        .map(|d| d.join("portuale"))
-        .find(|p| p.is_file());
-    beside.or_else(|| {
-        std::env::split_paths(&std::env::var_os("PATH")?)
-            .map(|d| d.join("portuale"))
-            .find(|p| p.is_file())
-    })
 }
 
 /// Builds the scratch tree and runs `portuale emerge --regen` on it.

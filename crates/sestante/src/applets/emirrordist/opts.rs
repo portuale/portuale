@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use crate::applets::args;
 
-pub(super) const USAGE: &str = "usage: emirrordist --distfiles DIR [--repo NAME] [--dry-run] [--delete] \
-     [--recycle-dir DIR] [--layout-conf FILE] [--whitelist-from FILE] \
+pub(super) const USAGE: &str = "usage: emirrordist --mirror --distfiles DIR [--repo NAME] [--dry-run] \
+     [--delete] [--recycle-dir DIR] [--layout-conf FILE] [--whitelist-from FILE] \
      [--success-log F] [--failure-log F] [--deletion-log F]";
 pub(super) const WITH_VALUE: &[&str] = &[
     "repo",
@@ -66,6 +66,7 @@ pub(super) struct Opts {
     pub version: bool,
     pub dry_run: bool,
     pub delete: bool,
+    /// The only action; without it the run is a usage error.
     pub mirror: bool,
     pub verbose: u8,
     pub jobs: usize,

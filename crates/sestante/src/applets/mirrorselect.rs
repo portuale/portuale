@@ -653,7 +653,9 @@ fn replace_file(path: &Path, text: &str) -> Result<(), String> {
     done.map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("{}: {e}", path.display())
-    })
+    })?;
+    crate::events::file_changed(path);
+    Ok(())
 }
 
 #[cfg(test)]

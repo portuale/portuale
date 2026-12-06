@@ -4,7 +4,7 @@
 use std::fmt::Debug;
 
 use portuale_agent_proto::{
-    Anchor, Attrs, Color, Cursor, InvalidArg, JobId, JobInfo, JobState, Line, LogRequest,
+    Anchor, Attrs, Color, Cursor, InvalidArg, JobEvent, JobId, JobInfo, JobState, Line, LogRequest,
     LogResponse, ProtocolError, Request, Response, RunRequest, StyleRun, ViewFrame, ViewId,
     ViewMode, ViewMoveRequest, ViewRateRequest, ViewRequest, decode_json, encode_json,
 };
@@ -142,6 +142,21 @@ fn every_request_round_trips() {
         Request::Cancel {
             job: job_id("01JOB"),
         },
+        Request::Kill {
+            job: job_id("01JOB"),
+        },
+        Request::Attach {
+            job: job_id("01JOB"),
+        },
+        Request::AttachInput {
+            data: "aGkK".into(),
+        },
+        Request::Detach,
+        Request::SubscribeEvents { job: None },
+        Request::SubscribeEvents {
+            job: Some(job_id("01JOB")),
+        },
+        Request::UnsubscribeEvents,
         Request::View(ViewRequest {
             job: job_id("01JOB"),
             anchor: Anchor::Tail,
@@ -193,6 +208,29 @@ fn every_response_round_trips() {
             job: job_id("01JOB"),
             state: JobState::Cancelled,
         },
+        Response::Kill {
+            job: job_id("01JOB"),
+            state: JobState::Cancelled,
+        },
+        Response::Attach {
+            rows: 24,
+            cols: 80,
+            screen: "root # ".into(),
+        },
+        Response::AttachData {
+            data: "cmF3IGJ5dGVz".into(),
+        },
+        Response::AttachEnd {
+            state: JobState::Done,
+        },
+        Response::Detach,
+        Response::SubscribeEvents,
+        Response::UnsubscribeEvents,
+        Response::Event(JobEvent::State {
+            job: job_id("01JOB"),
+            state: JobState::Done,
+        }),
+        Response::Event(JobEvent::Lagged),
         Response::View {
             view: ViewId::new(7),
         },
@@ -212,10 +250,236 @@ fn every_response_round_trips() {
             token: "--sync".into(),
             reason: "changes the command class".into(),
         })),
+        Response::Error(ProtocolError::Refused {
+            reason: "job is merging a package; use cancel".into(),
+        }),
     ];
     for response in &responses {
         roundtrip(response);
     }
+}
+
+#[test]
+fn kill_messages_roundtrip() {
+    let request = Request::Kill {
+        job: job_id("01JOB"),
+    };
+    assert_eq!(
+        encode_json(&request).unwrap(),
+        br#"{"type":"kill","job":"01JOB"}"#.to_vec()
+    );
+    roundtrip(&request);
+
+    let response = Response::Kill {
+        job: job_id("01JOB"),
+        state: JobState::Cancelled,
+    };
+    assert_eq!(
+        encode_json(&response).unwrap(),
+        br#"{"result":"kill","job":"01JOB","state":"cancelled"}"#.to_vec()
+    );
+    roundtrip(&response);
+
+    let refused = Response::Error(ProtocolError::Refused {
+        reason: "job is merging a package; use cancel".into(),
+    });
+    assert_eq!(
+        encode_json(&refused).unwrap(),
+        br#"{"result":"error","error":"refused","reason":"job is merging a package; use cancel"}"#
+            .to_vec()
+    );
+    roundtrip(&refused);
+}
+
+#[test]
+fn input_answer_resize_roundtrip() {
+    let input = Request::Input {
+        job: job_id("01JOB"),
+        data: "eWVzCg==".into(),
+    };
+    assert_eq!(
+        encode_json(&input).unwrap(),
+        br#"{"type":"input","job":"01JOB","data":"eWVzCg=="}"#.to_vec()
+    );
+    roundtrip(&input);
+
+    let answer = Request::Answer {
+        job: job_id("01JOB"),
+        text: "yes".into(),
+    };
+    assert_eq!(
+        encode_json(&answer).unwrap(),
+        br#"{"type":"answer","job":"01JOB","text":"yes"}"#.to_vec()
+    );
+    roundtrip(&answer);
+
+    let resize = Request::Resize {
+        job: job_id("01JOB"),
+        rows: 24,
+        cols: 80,
+    };
+    assert_eq!(
+        encode_json(&resize).unwrap(),
+        br#"{"type":"resize","job":"01JOB","rows":24,"cols":80}"#.to_vec()
+    );
+    roundtrip(&resize);
+
+    let input = Response::Input {
+        job: job_id("01JOB"),
+    };
+    assert_eq!(
+        encode_json(&input).unwrap(),
+        br#"{"result":"input","job":"01JOB"}"#.to_vec()
+    );
+    roundtrip(&input);
+
+    let answer = Response::Answer {
+        job: job_id("01JOB"),
+    };
+    assert_eq!(
+        encode_json(&answer).unwrap(),
+        br#"{"result":"answer","job":"01JOB"}"#.to_vec()
+    );
+    roundtrip(&answer);
+
+    let resize = Response::Resize {
+        job: job_id("01JOB"),
+        rows: 24,
+        cols: 80,
+    };
+    assert_eq!(
+        encode_json(&resize).unwrap(),
+        br#"{"result":"resize","job":"01JOB","rows":24,"cols":80}"#.to_vec()
+    );
+    roundtrip(&resize);
+}
+
+#[test]
+fn attach_messages_roundtrip() {
+    let attach = Request::Attach {
+        job: job_id("01JOB"),
+    };
+    assert_eq!(
+        encode_json(&attach).unwrap(),
+        br#"{"type":"attach","job":"01JOB"}"#.to_vec()
+    );
+    roundtrip(&attach);
+
+    let input = Request::AttachInput {
+        data: "aGkK".into(),
+    };
+    assert_eq!(
+        encode_json(&input).unwrap(),
+        br#"{"type":"attach_input","data":"aGkK"}"#.to_vec()
+    );
+    roundtrip(&input);
+
+    let detach = Request::Detach;
+    assert_eq!(
+        encode_json(&detach).unwrap(),
+        br#"{"type":"detach"}"#.to_vec()
+    );
+    roundtrip(&detach);
+
+    let attached = Response::Attach {
+        rows: 24,
+        cols: 80,
+        screen: "root # ".into(),
+    };
+    assert_eq!(
+        encode_json(&attached).unwrap(),
+        br#"{"result":"attach","rows":24,"cols":80,"screen":"root # "}"#.to_vec()
+    );
+    roundtrip(&attached);
+
+    let data = Response::AttachData {
+        data: "cmF3IGJ5dGVz".into(),
+    };
+    assert_eq!(
+        encode_json(&data).unwrap(),
+        br#"{"result":"attach_data","data":"cmF3IGJ5dGVz"}"#.to_vec()
+    );
+    roundtrip(&data);
+
+    let end = Response::AttachEnd {
+        state: JobState::Done,
+    };
+    assert_eq!(
+        encode_json(&end).unwrap(),
+        br#"{"result":"attach_end","state":"done"}"#.to_vec()
+    );
+    roundtrip(&end);
+
+    let detached = Response::Detach;
+    assert_eq!(
+        encode_json(&detached).unwrap(),
+        br#"{"result":"detach"}"#.to_vec()
+    );
+    roundtrip(&detached);
+
+    let busy = Response::Error(ProtocolError::Busy);
+    assert_eq!(
+        encode_json(&busy).unwrap(),
+        br#"{"result":"error","error":"busy"}"#.to_vec()
+    );
+    roundtrip(&busy);
+}
+
+#[test]
+fn event_messages_roundtrip() {
+    let unfiltered = Request::SubscribeEvents { job: None };
+    assert_eq!(
+        encode_json(&unfiltered).unwrap(),
+        br#"{"type":"subscribe_events"}"#.to_vec()
+    );
+    roundtrip(&unfiltered);
+
+    let filtered = Request::SubscribeEvents {
+        job: Some(job_id("01JOB")),
+    };
+    assert_eq!(
+        encode_json(&filtered).unwrap(),
+        br#"{"type":"subscribe_events","job":"01JOB"}"#.to_vec()
+    );
+    roundtrip(&filtered);
+
+    let unsubscribe = Request::UnsubscribeEvents;
+    assert_eq!(
+        encode_json(&unsubscribe).unwrap(),
+        br#"{"type":"unsubscribe_events"}"#.to_vec()
+    );
+    roundtrip(&unsubscribe);
+
+    let subscribed = Response::SubscribeEvents;
+    assert_eq!(
+        encode_json(&subscribed).unwrap(),
+        br#"{"result":"subscribe_events"}"#.to_vec()
+    );
+    roundtrip(&subscribed);
+
+    let unsubscribed = Response::UnsubscribeEvents;
+    assert_eq!(
+        encode_json(&unsubscribed).unwrap(),
+        br#"{"result":"unsubscribe_events"}"#.to_vec()
+    );
+    roundtrip(&unsubscribed);
+
+    let state = Response::Event(JobEvent::State {
+        job: job_id("01JOB"),
+        state: JobState::Running,
+    });
+    assert_eq!(
+        encode_json(&state).unwrap(),
+        br#"{"result":"event","event":"state","job":"01JOB","state":"running"}"#.to_vec()
+    );
+    roundtrip(&state);
+
+    let lagged = Response::Event(JobEvent::Lagged);
+    assert_eq!(
+        encode_json(&lagged).unwrap(),
+        br#"{"result":"event","event":"lagged"}"#.to_vec()
+    );
+    roundtrip(&lagged);
 }
 
 #[test]

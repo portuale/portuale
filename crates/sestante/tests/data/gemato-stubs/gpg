@@ -8,6 +8,10 @@ log=${GEMATO_STUB_LOG:?}
     printf '|GNUPGHOME=%s|http_proxy=%s\n' "${GNUPGHOME-}" "${http_proxy-}"
 } >> "$log"
 
+if [ -n "${GEMATO_STUB_DIRMNGR-}" ] && [ -f "${GNUPGHOME-}/dirmngr.conf" ]; then
+    cp "$GNUPGHOME/dirmngr.conf" "$GEMATO_STUB_DIRMNGR"
+fi
+
 mode=other
 status_fd=0
 for a in "$@"; do

@@ -17,6 +17,8 @@ use std::sync::{
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use portage_util::ProgressSnapshot;
+
 use super::jobs::Json;
 
 /// Counters for one published snapshot. The reader prints all four, so an
@@ -58,6 +60,8 @@ struct State {
     counts: JobCounts,
     max_jobs: Option<u64>,
     tasks: Vec<Task>,
+    /// The resolver's counters while it runs; absent once resolution ends.
+    resolve: Option<ProgressSnapshot>,
 }
 
 /// Seconds since the epoch.
@@ -140,6 +144,26 @@ fn render_snapshot(pid: u32, state: &State) -> (String, String) {
     let mut snapshot = BTreeMap::new();
     snapshot.insert("emerge_pid".to_string(), Json::Num(pid.to_string()));
     snapshot.insert("jobs".to_string(), Json::Obj(jobs));
+    // Additive schema key: a merge snapshot has no resolver counters and stays
+    // byte-identical to the earlier schema.
+    if let Some(resolve) = state.resolve {
+        let mut object = BTreeMap::new();
+        object.insert("deps".to_string(), Json::Num(resolve.deps.to_string()));
+        object.insert(
+            "max_restarts".to_string(),
+            Json::Num(resolve.max_restarts.to_string()),
+        );
+        object.insert("nodes".to_string(), Json::Num(resolve.nodes.to_string()));
+        object.insert(
+            "phase".to_string(),
+            Json::Str(resolve.phase.as_str().to_string()),
+        );
+        object.insert(
+            "restarts".to_string(),
+            Json::Num(resolve.restarts.to_string()),
+        );
+        snapshot.insert("resolve".to_string(), Json::Obj(object));
+    }
     snapshot.insert("schema".to_string(), Json::Num("1".to_string()));
     snapshot.insert(
         "tasks".to_string(),
@@ -382,7 +406,7 @@ impl Monitor {
     /// tests of the callers that report to it.
     #[cfg(test)]
     pub(crate) fn start_registered_for_test(run_dir: &Path) -> Self {
-        let monitor = Self::start(run_dir);
+        let monitor = Self::start(run_dir, false);
         if let Some(live) = monitor.live.as_ref() {
             *ACTIVE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(&live.shared));
         }
@@ -393,7 +417,7 @@ impl Monitor {
         if !features.split_whitespace().any(|t| t == "observability") {
             return Self { live: None };
         }
-        let monitor = Self::start(&run_dir());
+        let monitor = Self::start(&run_dir(), false);
         if let Some(live) = monitor.live.as_ref() {
             *ACTIVE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(&live.shared));
         }
@@ -403,11 +427,18 @@ impl Monitor {
     /// Publish under `run_dir` as `emerge-<pid>.json` + `.sock` for this
     /// process. Any failure (an uncreatable directory, an unbindable
     /// socket) warns once and returns a disabled monitor; every `update`
-    /// on it is a silent no-op.
-    pub(crate) fn start(run_dir: &Path) -> Self {
+    /// on it is a silent no-op. `quiet` suppresses that warning; it never
+    /// registers the process-wide handle, which only [`Self::start_when`]
+    /// does for the merge path.
+    pub(crate) fn start(run_dir: &Path, quiet: bool) -> Self {
+        let warn = |detail: String| {
+            if !quiet {
+                warn_once(&detail);
+            }
+        };
         let pid = std::process::id();
         if let Err(e) = std::fs::create_dir_all(run_dir) {
-            warn_once(&format!("cannot create {}: {e}", run_dir.display()));
+            warn(format!("cannot create {}: {e}", run_dir.display()));
             return Self { live: None };
         }
         #[cfg(unix)]
@@ -425,10 +456,17 @@ impl Monitor {
         let listener = match UnixListener::bind(&sock_path) {
             Ok(listener) => listener,
             Err(e) => {
-                warn_once(&format!("cannot bind {}: {e}", sock_path.display()));
+                warn(format!("cannot bind {}: {e}", sock_path.display()));
                 return Self { live: None };
             }
         };
+        // A bind leaves the socket at the umask's mode; only its owner needs
+        // to connect, so narrow it before the server accepts anything.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
+        }
         // One job at a time until a scheduler says otherwise.
         let state = State {
             max_jobs: Some(1),
@@ -437,7 +475,7 @@ impl Monitor {
         let (pretty, line) = render_snapshot(pid, &state);
         let current = Arc::new(Mutex::new(line));
         if let Err(e) = write_snapshot(&json_path, &pretty) {
-            warn_once(&format!("cannot write {}: {e}", json_path.display()));
+            warn(format!("cannot write {}: {e}", json_path.display()));
             let _ = std::fs::remove_file(&sock_path);
             return Self { live: None };
         }
@@ -445,7 +483,7 @@ impl Monitor {
         let thread = match serve(listener, Arc::clone(&current), Arc::clone(&shutdown)) {
             Ok(thread) => thread,
             Err(e) => {
-                warn_once(&format!("cannot serve {}: {e}", sock_path.display()));
+                warn(format!("cannot serve {}: {e}", sock_path.display()));
                 let _ = std::fs::remove_file(&json_path);
                 let _ = std::fs::remove_file(&sock_path);
                 return Self { live: None };
@@ -471,6 +509,14 @@ impl Monitor {
     pub(crate) fn update(&self, counts: JobCounts) {
         if let Some(live) = self.live.as_ref() {
             live.shared.change(|state| state.counts = counts);
+        }
+    }
+
+    /// Publish the resolver's counters while it runs. Only the resolve-time
+    /// monitor calls this; a merge snapshot keeps no `resolve` key.
+    fn publish_resolve(&self, snapshot: ProgressSnapshot) {
+        if let Some(live) = self.live.as_ref() {
+            live.shared.change(|state| state.resolve = Some(snapshot));
         }
     }
 
@@ -502,10 +548,83 @@ impl Drop for Monitor {
     }
 }
 
+/// The monitor a run publishes through while it resolves. It wraps a quietly
+/// started [`Monitor`] and closes before the merge's own monitor takes the
+/// same pid-qualified names.
+pub(crate) struct ResolveMonitor {
+    inner: Mutex<Option<Monitor>>,
+}
+
+/// The process's resolve monitor while one runs, so the progress timer can
+/// publish through it without carrying a handle through its signature. A
+/// weak handle: dropping the caller's `Arc` still lets `Monitor::drop` clean
+/// up if nobody closed it.
+static RESOLVE_ACTIVE: Mutex<Option<std::sync::Weak<ResolveMonitor>>> = Mutex::new(None);
+
+impl ResolveMonitor {
+    /// `None` without `observability`; `None`, silently, when the run
+    /// directory is unusable.
+    pub(crate) fn start(config: &portage_profile::Config) -> Option<Arc<Self>> {
+        let features = config
+            .resolved_incremental("FEATURES")
+            .map(|tokens| tokens.join(" "))
+            .unwrap_or_else(|| std::env::var("FEATURES").unwrap_or_default());
+        let monitor = Self::start_when(&features, &run_dir())?;
+        *RESOLVE_ACTIVE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::downgrade(&monitor));
+        Some(monitor)
+    }
+
+    /// The resolve monitor of this process, while its owner keeps it alive.
+    pub(crate) fn active() -> Option<Arc<Self>> {
+        RESOLVE_ACTIVE
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+    }
+
+    /// A resolve monitor under `run_dir`, for the timer's tests.
+    #[cfg(test)]
+    pub(crate) fn start_for_test(run_dir: &Path) -> Arc<Self> {
+        Self::start_when("observability", run_dir)
+            .expect("a scratch run dir enables the resolve monitor")
+    }
+
+    fn start_when(features: &str, run_dir: &Path) -> Option<Arc<Self>> {
+        if !features.split_whitespace().any(|t| t == "observability") {
+            return None;
+        }
+        let monitor = Monitor::start(run_dir, true);
+        // A disabled monitor already warned or stayed silent; either way there
+        // is nothing to publish and no files to clean up.
+        monitor.live.as_ref()?;
+        Some(Arc::new(Self {
+            inner: Mutex::new(Some(monitor)),
+        }))
+    }
+
+    /// Publish the resolver's counters in the snapshot.
+    pub(crate) fn update(&self, snapshot: ProgressSnapshot) {
+        let guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(monitor) = guard.as_ref() {
+            monitor.publish_resolve(snapshot);
+        }
+    }
+
+    /// Stop serving and remove both files. A second call is a no-op.
+    pub(crate) fn close(&self) {
+        let monitor = self.inner.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(mut monitor) = monitor {
+            monitor.stop();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     use super::super::jobs::parse_json;
 
@@ -529,7 +648,7 @@ mod tests {
     fn sock_serves_one_snapshot_per_connection() {
         let dir = scratch_run_dir("monitor-sock");
         let run_dir = dir.join("run/portage");
-        let monitor = Monitor::start(&run_dir);
+        let monitor = Monitor::start(&run_dir, false);
         assert!(
             monitor.live.is_some(),
             "a scratch run dir must enable the monitor"
@@ -565,7 +684,6 @@ mod tests {
         assert!(snapshot.dumps().contains("\"running\": 1"), "{file}");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let dir_mode = std::fs::metadata(&run_dir).unwrap().permissions().mode() & 0o777;
             assert_eq!(dir_mode, 0o755, "the run dir stays world-readable");
             let file_mode = std::fs::metadata(&json_path).unwrap().permissions().mode() & 0o777;
@@ -588,6 +706,94 @@ mod tests {
         );
     }
 
+    fn mode_of(path: &Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// A listener socket is owner-only, as Portage leaves it; the run
+    /// directory and the status file stay readable by another user.
+    #[test]
+    fn socket_mode_is_0600() {
+        let dir = scratch_run_dir("msockmode");
+        let run_dir = dir.join("run/portage");
+        let monitor = Monitor::start(&run_dir, false);
+        assert!(
+            monitor.live.is_some(),
+            "a scratch run dir must enable the monitor"
+        );
+        let sock_path = run_dir.join(format!("emerge-{}.sock", std::process::id()));
+        assert_eq!(mode_of(&sock_path), 0o600);
+    }
+
+    /// The status file and its directory keep the modes the reader
+    /// depends on.
+    #[test]
+    fn json_mode_is_0644_and_dir_0755() {
+        let dir = scratch_run_dir("mfilemodes");
+        let run_dir = dir.join("run/portage");
+        let monitor = Monitor::start(&run_dir, false);
+        assert!(
+            monitor.live.is_some(),
+            "a scratch run dir must enable the monitor"
+        );
+        let json_path = run_dir.join(format!("emerge-{}.json", std::process::id()));
+        assert_eq!(mode_of(&run_dir), 0o755);
+        assert_eq!(mode_of(&json_path), 0o644);
+    }
+
+    /// The resolve-time monitor creates its files with the same modes as
+    /// the merge monitor.
+    #[test]
+    fn resolve_monitor_uses_the_same_modes() {
+        let dir = scratch_run_dir("rmodes");
+        let run_dir = dir.join("run/portage");
+        let monitor = ResolveMonitor::start_when("observability", &run_dir)
+            .expect("a scratch run dir enables the resolve monitor");
+        let pid = std::process::id();
+        assert_eq!(mode_of(&run_dir), 0o755);
+        assert_eq!(mode_of(&run_dir.join(format!("emerge-{pid}.json"))), 0o644);
+        assert_eq!(mode_of(&run_dir.join(format!("emerge-{pid}.sock"))), 0o600);
+        monitor.close();
+    }
+
+    /// The writer never changes owners: the files belong to the process
+    /// that runs the monitor.
+    #[test]
+    fn no_owner_is_changed() {
+        let dir = scratch_run_dir("mowner");
+        let run_dir = dir.join("run/portage");
+        let monitor = Monitor::start(&run_dir, false);
+        assert!(
+            monitor.live.is_some(),
+            "a scratch run dir must enable the monitor"
+        );
+        let pid = std::process::id();
+        // SAFETY: `geteuid` and `getegid` have no preconditions.
+        let euid = unsafe { libc::geteuid() };
+        // SAFETY: as above.
+        let egid = unsafe { libc::getegid() };
+        let paths = [
+            run_dir.clone(),
+            run_dir.join(format!("emerge-{pid}.json")),
+            run_dir.join(format!("emerge-{pid}.sock")),
+        ];
+        for path in paths {
+            let meta = std::fs::metadata(&path).unwrap();
+            assert_eq!(
+                meta.uid(),
+                euid,
+                "{} keeps the writer's uid",
+                path.display()
+            );
+            assert_eq!(
+                meta.gid(),
+                egid,
+                "{} keeps the writer's gid",
+                path.display()
+            );
+        }
+    }
+
     /// Closing removes both files, and starting over a stale socket (a
     /// previous crash's) replaces it instead of failing.
     #[test]
@@ -599,7 +805,7 @@ mod tests {
         let json_path = run_dir.join(format!("emerge-{pid}.json"));
         let sock_path = run_dir.join(format!("emerge-{pid}.sock"));
         std::fs::write(&sock_path, "stale").expect("planting the stale socket");
-        let monitor = Monitor::start(&run_dir);
+        let monitor = Monitor::start(&run_dir, false);
         assert!(
             monitor.live.is_some(),
             "a stale socket must be replaced, not fatal"
@@ -619,7 +825,7 @@ mod tests {
         let blocker = dir.join("blocker");
         std::fs::write(&blocker, "not a directory").unwrap();
         let run_dir = blocker.join("run/portage");
-        let monitor = Monitor::start(&run_dir);
+        let monitor = Monitor::start(&run_dir, false);
         assert!(
             monitor.live.is_none(),
             "an uncreatable run dir disables the monitor"
@@ -640,7 +846,7 @@ mod tests {
     fn jobs_reads_the_socket_row_while_the_file_is_missing() {
         let dir = scratch_run_dir("monitor-live");
         let run_dir = dir.join("run/portage");
-        let monitor = Monitor::start(&run_dir);
+        let monitor = Monitor::start(&run_dir, false);
         assert!(
             monitor.live.is_some(),
             "a scratch run dir must enable the monitor"
@@ -672,7 +878,7 @@ mod tests {
     fn a_task_row_follows_build_then_merge_then_goes() {
         let dir = scratch_run_dir("monitor-task");
         let run_dir = dir.join("run/portage");
-        let monitor = Monitor::start(&run_dir);
+        let monitor = Monitor::start(&run_dir, false);
         let live = monitor.live.as_ref().expect("a scratch run dir enables it");
         let json_path = run_dir.join(format!("emerge-{}.json", std::process::id()));
         let snapshot = || parse_json(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
@@ -710,5 +916,177 @@ mod tests {
         assert_eq!(status_dir(""), Path::new("/run/portage"));
         assert_eq!(status_dir("/"), Path::new("/run/portage"));
         assert_eq!(status_dir("/p/"), Path::new("/p/run/portage"));
+    }
+
+    fn resolve_snapshot() -> ProgressSnapshot {
+        ProgressSnapshot {
+            phase: portage_util::Phase::Resolve,
+            nodes: 1240,
+            deps: 3870,
+            restarts: 2,
+            max_restarts: 20,
+        }
+    }
+
+    /// The `resolve` object is additive: present only while resolving, and
+    /// its absence leaves every other key byte-identical.
+    #[test]
+    fn resolve_object_rendered_only_while_resolving() {
+        let state = State {
+            resolve: Some(resolve_snapshot()),
+            ..State::default()
+        };
+        let (pretty, line) = render_snapshot(7, &state);
+        let expected_pretty = concat!(
+            "  \"resolve\": {\n",
+            "    \"deps\": 3870,\n",
+            "    \"max_restarts\": 20,\n",
+            "    \"nodes\": 1240,\n",
+            "    \"phase\": \"resolve\",\n",
+            "    \"restarts\": 2\n",
+            "  },\n",
+        );
+        assert!(pretty.contains(expected_pretty), "{pretty}");
+        let expected_line = concat!(
+            "  \"resolve\": {",
+            "    \"deps\": 3870,",
+            "    \"max_restarts\": 20,",
+            "    \"nodes\": 1240,",
+            "    \"phase\": \"resolve\",",
+            "    \"restarts\": 2",
+            "  },",
+        );
+        assert!(line.contains(expected_line), "{line}");
+
+        let (plain, plain_line) = render_snapshot(7, &State::default());
+        assert!(!plain.contains("\"resolve\""), "{plain}");
+        assert!(!plain_line.contains("\"resolve\""), "{plain_line}");
+        let keys = |text: &str| match parse_json(text).expect("the snapshot renders JSON") {
+            Json::Obj(map) => map.keys().cloned().collect::<Vec<_>>(),
+            other => panic!("the snapshot is an object: {other:?}"),
+        };
+        assert_eq!(
+            keys(&plain),
+            ["emerge_pid", "jobs", "schema", "tasks", "timestamp", "type"]
+        );
+        // The clock moves between renders; every other value must match.
+        let rest = |text: &str| match parse_json(text).expect("the snapshot renders JSON") {
+            Json::Obj(mut map) => {
+                map.remove("timestamp");
+                map.remove("resolve");
+                Json::Obj(map)
+            }
+            other => panic!("the snapshot is an object: {other:?}"),
+        };
+        assert_eq!(
+            rest(&pretty),
+            rest(&plain),
+            "adding the resolve key must leave the rest unchanged"
+        );
+    }
+
+    /// A stale socket left by a crashed run with this pid is replaced.
+    #[test]
+    fn resolve_monitor_rebinds_a_stale_socket() {
+        let dir = scratch_run_dir("rrebind");
+        let run_dir = dir.join("run/portage");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let sock_path = run_dir.join(format!("emerge-{}.sock", std::process::id()));
+        std::fs::write(&sock_path, "stale").expect("planting the stale socket");
+        let monitor = ResolveMonitor::start_when("observability", &run_dir)
+            .expect("a stale socket must be replaced, not fatal");
+        let line = read_line(&sock_path);
+        assert!(parse_json(&line).is_some(), "the replaced socket serves");
+        monitor.close();
+    }
+
+    /// The resolve monitor's files are gone before the merge monitor binds
+    /// the same names.
+    #[test]
+    fn resolve_monitor_closes_before_merge_monitor_starts() {
+        let dir = scratch_run_dir("rmerge");
+        let run_dir = dir.join("run/portage");
+        let monitor = ResolveMonitor::start_when("observability", &run_dir)
+            .expect("a scratch run dir enables the resolve monitor");
+        monitor.update(resolve_snapshot());
+        let pid = std::process::id();
+        let json_path = run_dir.join(format!("emerge-{pid}.json"));
+        let sock_path = run_dir.join(format!("emerge-{pid}.sock"));
+        assert!(json_path.exists(), "the resolve monitor publishes");
+        monitor.close();
+        assert!(!json_path.exists(), "close removes the status file");
+        assert!(!sock_path.exists(), "close removes the socket");
+
+        let merge = Monitor::start(&run_dir, false);
+        assert!(
+            merge.live.is_some(),
+            "the merge monitor binds the freed name"
+        );
+        let line = read_line(&sock_path);
+        let snapshot = parse_json(&line).expect("the merge monitor serves");
+        let Json::Obj(map) = &snapshot else {
+            panic!("the merge snapshot is an object: {snapshot:?}");
+        };
+        assert!(
+            !map.contains_key("resolve"),
+            "a merge snapshot has no resolve key"
+        );
+        merge.close();
+    }
+
+    const WARN_CHILD_ENV: &str = "PORTUALE_MONITOR_WARN_CHILD";
+
+    /// A quiet start is silent even when the run dir is unusable; the loud
+    /// path keeps today's single warning. `warn_once` is process-global, so
+    /// each half runs in its own child.
+    #[test]
+    fn quiet_start_prints_nothing_on_an_unwritable_dir() {
+        if let Ok(mode) = std::env::var(WARN_CHILD_ENV) {
+            let dir = scratch_run_dir(&format!("mwarn-{mode}"));
+            let blocker = dir.join("blocker");
+            std::fs::write(&blocker, "not a directory").unwrap();
+            let run_dir = blocker.join("run/portage");
+            let monitor = Monitor::start(&run_dir, mode == "quiet");
+            assert!(
+                monitor.live.is_none(),
+                "an uncreatable run dir disables the monitor"
+            );
+            return;
+        }
+        let run = |mode: &str| {
+            std::process::Command::new(std::env::current_exe().expect("current test exe"))
+                .args([
+                    "--exact",
+                    "portageq::monitor::tests::quiet_start_prints_nothing_on_an_unwritable_dir",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(WARN_CHILD_ENV, mode)
+                .output()
+                .expect("the warn child spawns")
+        };
+        let quiet = run("quiet");
+        assert!(
+            quiet.status.success(),
+            "the quiet child failed: {}",
+            String::from_utf8_lossy(&quiet.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&quiet.stderr),
+            "",
+            "the quiet start must print nothing"
+        );
+        let loud = run("loud");
+        assert!(
+            loud.status.success(),
+            "the loud child failed: {}",
+            String::from_utf8_lossy(&loud.stderr)
+        );
+        let err = String::from_utf8_lossy(&loud.stderr);
+        let warnings: Vec<&str> = err
+            .lines()
+            .filter(|line| line.contains("observability disabled"))
+            .collect();
+        assert_eq!(warnings.len(), 1, "the loud path warns once: {err:?}");
     }
 }

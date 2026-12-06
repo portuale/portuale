@@ -91,3 +91,17 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 - `parse_thirdpartymirrors_reads_a_real_grabdict_style_file`: `bare-name-no-urls` pins the `empty=0` skip.
 - `resolve_mirror_candidates_tries_custommirrors_before_thirdpartymirrors`: Portage's "Try user-defined mirrors first".
 - `shell_split`: inside double quotes only `\"`/`\\` lose the backslash; `\$`, `` \` ``, `\ ` keep it (fetch commands run through `shlex.split`, not a shell).
+
+## type FetchProgress
+- The progress callback is `&(dyn Fn(u64) + Sync)`: the size of the destination file as the child writes it. It is `Sync` because it crosses into the poll loop; it is not `Send` because that loop runs on the waiting thread.
+- The size comes from the file, never from the child's output. `FETCHCOMMAND` is a user setting, so the child may be any program, and wget's own progress bar depends on its version, locale and flags (`--quiet`, `-nv`, `-q`); parsing it would tie the events to one transport. A file that the command writes is the one observable every transport shares.
+
+## fn wait_reporting
+- Portage waits for the fetch child and shows no structured progress; the size of `dest` every `PROGRESS_INTERVAL` (250 ms) is portuale's own observation, selected by the owner on 2026-12-04 (review B2). One call also happens after the child exits, so the last report is the finished file.
+- The reported size is clamped to the largest seen: a fresh command truncates the destination and a failed fresh fetch removes it, and a progress line must not step backwards. A destination removed before the last poll therefore reports the largest size observed, not 0.
+- The callback runs on the waiting thread, never a timer thread, so it cannot outlive the download or race a later file.
+- `download_with_commands` and `download_with_commands_stdout` inherit or redirect the child's stderr, so polling their `try_wait` cannot deadlock on a full pipe. `download_with_commands_quiet` captures stderr with `Command::output`, which consumes the child and drains the pipe itself; polling there would need a reader thread, so that variant reports the final size once after the wait (its callers are index/`layout.conf` refreshes, not package fetches).
+
+## mod tests (progress)
+- `progress_follows_the_file_while_the_command_runs`: the stub appends to `${DISTDIR}/${FILE}` in three steps 0.3 s apart, so a 250 ms poll necessarily observes growth; the assertions are the contract (non-decreasing, at least two calls, final call equals the file size) rather than a fixed call count, which the scheduler controls.
+- `no_progress_keeps_the_plain_wait`: `progress: None` takes `Child::wait` directly -- same result, same exit status, same partial removal as before the callback existed.

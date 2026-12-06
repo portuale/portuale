@@ -71,6 +71,7 @@ fn dry_run_reports_and_writes_nothing() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--delete",
             "--deletion-log",
@@ -79,24 +80,11 @@ fn dry_run_reports_and_writes_nothing() {
             &d(&dist),
         ],
     );
-    assert_eq!(rc, 1, "{out}{err}");
+    assert_eq!(rc, 0, "{out}{err}");
     assert!(out.contains("missing gone.tar"), "{out}");
     assert!(out.contains("bad bad.tar: SHA256 differs"), "{out}");
     assert!(out.contains("unused stray.tar"), "{out}");
     assert!(out.contains("1 ok, 1 missing, 1 bad, 1 unused"), "{out}");
-    assert_eq!(snapshot(&root), before);
-}
-
-#[test]
-fn real_run_with_a_fetch_needed_stops_and_removes_nothing() {
-    let (root, dist) = setup("emd-fetch");
-    let before = snapshot(&root);
-    let (rc, _, err) = support::on(
-        &root,
-        &["emirrordist", "--delete", "--distfiles", &d(&dist)],
-    );
-    assert_eq!(rc, 2);
-    assert!(err.contains("fetching is not done"), "{err}");
     assert_eq!(snapshot(&root), before);
 }
 
@@ -113,6 +101,7 @@ fn delete_removes_only_unused_plain_files_and_keeps_the_whitelist() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--delete",
             "--distfiles",
             &d(&dist),
@@ -145,7 +134,10 @@ fn without_delete_nothing_is_removed() {
     fs::write(dist.join("gone.tar"), "zz").unwrap();
     fs::write(dist.join("bad.tar"), "bad").unwrap();
     let before = snapshot(&root);
-    let (rc, out, _) = support::on(&root, &["emirrordist", "--distfiles", &d(&dist)]);
+    let (rc, out, _) = support::on(
+        &root,
+        &["emirrordist", "--mirror", "--distfiles", &d(&dist)],
+    );
     assert_eq!(rc, 0);
     assert!(out.contains("unused stray.tar"), "{out}");
     assert_eq!(snapshot(&root), before);
@@ -162,6 +154,7 @@ fn recycle_dir_receives_the_file_instead_of_deletion() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--delete",
             "--recycle-dir",
             rec.to_str().unwrap(),
@@ -187,7 +180,13 @@ fn links_never_leave_the_directory() {
     std::os::unix::fs::symlink(&outside, dist.join("ab")).unwrap();
     let (rc, out, _) = support::on(
         &root,
-        &["emirrordist", "--delete", "--distfiles", &d(&dist)],
+        &[
+            "emirrordist",
+            "--mirror",
+            "--delete",
+            "--distfiles",
+            &d(&dist),
+        ],
     );
     assert_eq!(rc, 0, "{out}");
     assert!(
@@ -224,7 +223,13 @@ fn hashed_layout_is_read_and_cleaned() {
     fs::write(dist.join("top.tar"), "t").unwrap();
     let (rc, out, err) = support::on(
         &root,
-        &["emirrordist", "--delete", "--distfiles", &d(&dist)],
+        &[
+            "emirrordist",
+            "--mirror",
+            "--delete",
+            "--distfiles",
+            &d(&dist),
+        ],
     );
     assert_eq!(rc, 0, "{out}{err}");
     assert!(out.contains("3 ok, 0 missing, 0 bad, 1 unused"), "{out}");
@@ -244,7 +249,13 @@ fn unsupported_layout_is_refused() {
     let before = snapshot(&root);
     let (rc, _, err) = support::on(
         &root,
-        &["emirrordist", "--dry-run", "--distfiles", &d(&dist)],
+        &[
+            "emirrordist",
+            "--mirror",
+            "--dry-run",
+            "--distfiles",
+            &d(&dist),
+        ],
     );
     assert_eq!(rc, 2);
     assert!(err.contains("not supported"), "{err}");
@@ -258,13 +269,14 @@ fn json_rows_and_usage_errors() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--json",
             "--dry-run",
             "--distfiles",
             &d(&dist),
         ],
     );
-    assert_eq!(rc, 1);
+    assert_eq!(rc, 0, "{out}");
     assert!(
         out.contains(r#""status":"missing","name":"gone.tar""#),
         "{out}"
@@ -297,6 +309,7 @@ fn jobs_parallel_check_matches_serial_output() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--jobs",
             "1",
@@ -308,6 +321,7 @@ fn jobs_parallel_check_matches_serial_output() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "-j",
             "4",
@@ -315,8 +329,58 @@ fn jobs_parallel_check_matches_serial_output() {
             &d(&dist),
         ],
     );
-    assert_eq!((rc1, rc4), (1, 1), "{out1}{out4}");
+    assert_eq!((rc1, rc4), (0, 0), "{out1}{out4}");
     assert_eq!(out1, out4, "parallel check changed the rows");
+}
+
+/// A large distfile is checked without holding it in memory: the check streams
+/// it through the 64 KiB verifier.
+#[test]
+fn check_streams_a_large_file() {
+    const SIZE: u64 = 512 * 1024 * 1024;
+    const SHA256_OF_ZEROS: &str =
+        "9acca8e8c22201155389f65abbf6bc9723edc7384ead80503839f49dcc56d767";
+    if !Path::new("/usr/bin/time").is_file() {
+        eprintln!("skip check_streams_a_large_file: /usr/bin/time is not installed");
+        return;
+    }
+    let root = support::scratch("emd-stream");
+    let repo = support::repo(&root, "gentoo");
+    support::ebuild(&repo, "app-misc", "pkg-1.0", &[("SLOT", "0")]);
+    let dist = root.join("mirror");
+    fs::create_dir_all(&dist).unwrap();
+    let file = fs::File::create(dist.join("big.tar")).unwrap();
+    file.set_len(SIZE).unwrap();
+    drop(file);
+    fs::write(
+        repo.join("app-misc/pkg/Manifest"),
+        format!("DIST big.tar {SIZE} SHA256 {SHA256_OF_ZEROS}\n"),
+    )
+    .unwrap();
+    let run = std::process::Command::new("/usr/bin/time")
+        .arg("-f")
+        .arg("%M")
+        .arg(env!("CARGO_BIN_EXE_sestante"))
+        .arg("emirrordist")
+        .arg("--root")
+        .arg(&root)
+        .arg("--mirror")
+        .arg("--dry-run")
+        .arg("--distfiles")
+        .arg(&dist)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&run.stdout);
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{out}{err}");
+    assert!(out.contains("1 ok"), "{out}{err}");
+    let peak_kib: u64 = err
+        .lines()
+        .rev()
+        .find_map(|l| l.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no peak RSS from /usr/bin/time: {err}"));
+    eprintln!("check_streams_a_large_file peak RSS: {peak_kib} KiB");
+    assert!(peak_kib < 128 * 1024, "the check used {peak_kib} KiB");
 }
 
 /// A `--jobs` value that is not a positive integer is a usage error.
@@ -334,6 +398,7 @@ fn bad_jobs_value_is_a_usage_error() {
             &root,
             &[
                 "emirrordist",
+                "--mirror",
                 "--dry-run",
                 "--jobs",
                 jobs,
@@ -360,6 +425,7 @@ fn tries_and_load_average_are_validated_but_change_no_output() {
             &root,
             &[
                 "emirrordist",
+                "--mirror",
                 "--dry-run",
                 bad.0,
                 bad.1,
@@ -371,12 +437,19 @@ fn tries_and_load_average_are_validated_but_change_no_output() {
     }
     let (rc, out_plain, _) = support::on(
         &root,
-        &["emirrordist", "--dry-run", "--distfiles", &d(&dist)],
+        &[
+            "emirrordist",
+            "--mirror",
+            "--dry-run",
+            "--distfiles",
+            &d(&dist),
+        ],
     );
     let (rc2, out_tuned, _) = support::on(
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--tries",
             "3",
@@ -386,7 +459,7 @@ fn tries_and_load_average_are_validated_but_change_no_output() {
             &d(&dist),
         ],
     );
-    assert_eq!((rc, rc2), (1, 1));
+    assert_eq!((rc, rc2), (0, 0));
     assert_eq!(
         out_plain, out_tuned,
         "tries/load-average changed a read-only run"
@@ -410,6 +483,7 @@ fn fetch_log_dir_and_temp_dir_must_be_writable_dirs() {
             &root,
             &[
                 "emirrordist",
+                "--mirror",
                 "--dry-run",
                 opt,
                 missing.to_str().unwrap(),
@@ -426,6 +500,7 @@ fn fetch_log_dir_and_temp_dir_must_be_writable_dirs() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--temp-dir",
             file.to_str().unwrap(),
@@ -442,6 +517,7 @@ fn fetch_log_dir_and_temp_dir_must_be_writable_dirs() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--fetch-log-dir",
             fetch_dir.to_str().unwrap(),
@@ -451,7 +527,7 @@ fn fetch_log_dir_and_temp_dir_must_be_writable_dirs() {
             &d(&dist),
         ],
     );
-    assert_eq!(rc, 1, "{out}{err}");
+    assert_eq!(rc, 0, "{out}{err}");
     assert!(out.contains("1 ok, 1 missing, 1 bad, 1 unused"), "{out}");
 }
 
@@ -473,6 +549,7 @@ fn readonly_dir_is_refused() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--temp-dir",
             ro.to_str().unwrap(),
@@ -505,6 +582,7 @@ fn distfiles_local_exempts_from_unused_and_delete() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--delete",
             "--distfiles-local",
             local.to_str().unwrap(),
@@ -521,6 +599,7 @@ fn distfiles_local_exempts_from_unused_and_delete() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--distfiles-local",
             root.join("no-such-local").to_str().unwrap(),
@@ -551,11 +630,27 @@ fn on_bin(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> (u8, String, Str
     )
 }
 
-/// `--mirror` is the original's action; without it this port keeps the
-/// comparison run (decided difference), so existing invocations still work.
+/// Without `--mirror` (and without `--version`/`--help`) the run is a usage
+/// error, like the original's `No action specified`.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:457-459`
+/// (`parser.error("No action specified")`, after the option validation);
+/// capture `LLM/evidence/09.968/t2-action.txt`.
+#[test]
+fn no_action_is_a_usage_error() {
+    let (root, dist) = setup("emd-no-action");
+    let (rc, out, err) = support::on(&root, &["emirrordist", "--distfiles", &d(&dist)]);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(err.contains("No action specified"), "{err}");
+    assert!(err.contains("usage: emirrordist"), "{err}");
+}
+
+/// `--mirror` is the original's only action; without it the run is a usage
+/// error, as `main.py:457-459` raises `No action specified` after the option
+/// validation.
 ///
 /// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:210-216`
-/// (the action), `:457` (required) and plan 09.889 T7.
+/// (the action), `:457-459` (required).
 #[test]
 fn mirror_is_the_only_action() {
     let (root, dist) = setup("emd-mirror-action");
@@ -573,6 +668,31 @@ fn mirror_is_the_only_action() {
     assert_eq!(rc, 0, "{out}{err}");
     assert!(out.contains("missing gone.tar"), "{out}");
     assert!(!err.contains("is not an option"), "{err}");
+}
+
+/// A stray positional word is refused, though the original ignores one
+/// (`parse_known_args`). Decided difference: a word the port cannot place is
+/// more likely a mistake than an option the user meant to be ignored.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:229`
+/// (`parse_known_args`); capture `LLM/evidence/09.968/t2-action.txt`
+/// (`--mirror stray-word` exits 0 there).
+#[test]
+fn stray_positional_is_refused() {
+    let (root, dist) = setup("emd-stray-word");
+    let (rc, _, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--dry-run",
+            "--distfiles",
+            &d(&dist),
+            "stray-word",
+        ],
+    );
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("no arguments are taken"), "{err}");
 }
 
 /// `--version` answers in the port's own banner, like `eix --version`.
@@ -599,16 +719,18 @@ fn default_opts_env_and_ignore() {
     let before = snapshot(&root);
     let (rc, out, err) = on_bin(
         &root,
-        &["emirrordist", "--distfiles", &d(&dist)],
+        &["emirrordist", "--mirror", "--distfiles", &d(&dist)],
         &[("EMIRRORDIST_DEFAULT_OPTS", "--dry-run")],
     );
-    assert_eq!(rc, 1, "env default opts were not applied: {out}{err}");
+    assert_eq!(rc, 0, "env default opts were not applied: {out}{err}");
+    assert!(err.contains("dry-run: fetch 'gone.tar'"), "{err}");
     assert!(out.contains("1 ok, 1 missing, 1 bad, 1 unused"), "{out}");
     assert_eq!(snapshot(&root), before, "a dry run wrote something");
-    let (rc, _, err) = on_bin(
+    let (rc, out, err) = on_bin(
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--ignore-default-opts",
             "--distfiles",
             &d(&dist),
@@ -616,10 +738,11 @@ fn default_opts_env_and_ignore() {
         &[("EMIRRORDIST_DEFAULT_OPTS", "--dry-run")],
     );
     assert_eq!(
-        rc, 2,
-        "env default opts survived --ignore-default-opts: {err}"
+        rc, 0,
+        "env default opts survived --ignore-default-opts: {out}{err}"
     );
-    assert!(err.contains("fetching is not done"), "{err}");
+    assert!(!err.contains("dry-run:"), "{err}");
+    assert!(out.contains("skipped gone.tar"), "{out}");
 }
 
 /// `--distfiles` must be a writable directory, with the original's message.
@@ -632,7 +755,13 @@ fn distfiles_must_be_writable() {
     fs::set_permissions(&dist, fs::Permissions::from_mode(0o555)).unwrap();
     let (rc, _, err) = support::on(
         &root,
-        &["emirrordist", "--dry-run", "--distfiles", &d(&dist)],
+        &[
+            "emirrordist",
+            "--mirror",
+            "--dry-run",
+            "--distfiles",
+            &d(&dist),
+        ],
     );
     fs::set_permissions(&dist, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(rc, 2, "{err}");
@@ -647,6 +776,7 @@ fn distfiles_must_be_writable() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--distfiles",
             "/no/such/distfiles",
@@ -667,7 +797,13 @@ fn two_repos_need_an_explicit_repo() {
     support::repo(&root, "other");
     let (rc, _, err) = support::on(
         &root,
-        &["emirrordist", "--dry-run", "--distfiles", &d(&dist)],
+        &[
+            "emirrordist",
+            "--mirror",
+            "--dry-run",
+            "--distfiles",
+            &d(&dist),
+        ],
     );
     assert_eq!(rc, 2, "{err}");
     assert!(err.contains("--repo option is required"), "{err}");
@@ -675,6 +811,7 @@ fn two_repos_need_an_explicit_repo() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--repo",
             "nope",
@@ -691,6 +828,7 @@ fn two_repos_need_an_explicit_repo() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--repo",
             "gentoo",
@@ -698,7 +836,7 @@ fn two_repos_need_an_explicit_repo() {
             &d(&dist),
         ],
     );
-    assert_eq!(rc, 1, "{out}{err}");
+    assert_eq!(rc, 0, "{out}{err}");
     assert!(out.contains("missing gone.tar"), "{out}");
 }
 
@@ -718,6 +856,7 @@ fn config_root_and_repositories_configuration() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--config-root",
             conf.to_str().unwrap(),
@@ -727,13 +866,14 @@ fn config_root_and_repositories_configuration() {
             &d(&dist),
         ],
     );
-    assert_eq!(rc, 1, "{out}{err}");
+    assert_eq!(rc, 0, "{out}{err}");
     assert!(out.contains("missing gone.tar"), "{out}");
     // --config-root alone reads that root's repos.conf.
     let (rc2, out2, err2) = support::on(
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--config-root",
             root.to_str().unwrap(),
@@ -741,39 +881,111 @@ fn config_root_and_repositories_configuration() {
             &d(&dist),
         ],
     );
-    assert_eq!(rc2, 1, "{out2}{err2}");
+    assert_eq!(rc2, 0, "{out2}{err2}");
 }
 
-/// `--strict-manifests y` refuses a Manifest line this port cannot read.
+/// Runs the dry-run mirror with `--strict-manifests <flag>`, or without the
+/// option for `None`.
+fn run_strict(root: &Path, dist: &Path, flag: Option<&str>) -> (u8, String, String) {
+    let dir = d(dist);
+    let mut args = vec!["emirrordist", "--mirror", "--dry-run"];
+    if let Some(f) = flag {
+        args.extend(["--strict-manifests", f]);
+    }
+    args.extend(["--distfiles", dir.as_str()]);
+    support::on(root, &args)
+}
+
+/// `--strict-manifests y` refuses a DIST line with an unknown digest name;
+/// `n` (and the default) keeps the line and the absent file is reported
+/// missing.
 ///
 /// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:75-80,437-441`
-/// (the `strict` feature).
+/// (the `strict` feature). The original never consults it while mirroring: it
+/// keeps `NOSUCHHASH` and writes `app-misc/pkg-1.0<TAB>broken.tar<TAB>incomplete
+/// digests: NOSUCHHASH size` to the failure log, rc 0, under both `y` and `n`
+/// (`LLM/evidence/09.968/t3-strict.txt`). Refusing the line is a decided
+/// difference: the digest cannot be checked, so the port will not mirror it.
 #[test]
-fn strict_manifests_fails_on_a_bad_manifest() {
-    let (root, dist) = setup("emd-strict");
+fn strict_manifests_unknown_digest() {
+    let (root, dist) = setup("emd-strict-unknown");
     let manifest = root.join("var/db/repos/gentoo/app-misc/pkg/Manifest");
     let mut text = fs::read_to_string(&manifest).unwrap();
-    text.push_str("DIST broken.tar 2 NOSUCHHASH deadbeef\n");
+    text.push_str("DIST broken.tar 1 NOSUCHHASH deadbeef\n");
     fs::write(&manifest, text).unwrap();
-    let (rc, out, err) = support::on(
-        &root,
-        &["emirrordist", "--dry-run", "--distfiles", &d(&dist)],
-    );
-    assert_eq!(rc, 1, "non-strict must keep reading: {out}{err}");
-    let (rc, _, err) = support::on(
-        &root,
-        &[
-            "emirrordist",
-            "--dry-run",
-            "--strict-manifests",
-            "y",
-            "--distfiles",
-            &d(&dist),
-        ],
-    );
+    for flag in [None, Some("n")] {
+        let (rc, out, err) = run_strict(&root, &dist, flag);
+        assert_eq!(rc, 0, "{flag:?}: {out}{err}");
+        assert!(out.contains("missing broken.tar"), "{flag:?}: {out}");
+        assert!(out.contains("1 ok, 2 missing, 1 bad, 1 unused"), "{out}");
+    }
+    let (rc, _, err) = run_strict(&root, &dist, Some("y"));
     assert_eq!(rc, 2, "{err}");
-    assert!(err.contains("Manifest"), "{err}");
-    assert!(err.contains("NOSUCHHASH"), "{err}");
+    assert!(err.contains("unknown digest NOSUCHHASH"), "{err}");
+    assert!(err.contains("(strict manifests)"), "{err}");
+}
+
+/// `--strict-manifests y` refuses a DIST line whose size is not a number;
+/// `n` (and the default) drops the line and the file is reported missing.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:75-80,437-441`
+/// (the `strict` feature). The original's Manifest parser's regex does not
+/// match the line at all, so the run reports `digest entry missing` in the
+/// failure log, rc 0, under both `y` and `n`
+/// (`LLM/evidence/09.968/t3-strict.txt`). Refusing the line is a decided
+/// difference: the port cannot tell which file the line meant. Without the
+/// option the port drops the line and never learns the name (it reads names
+/// from the Manifest, not `SRC_URI`), so nothing is reported for `broken.tar`.
+#[test]
+fn strict_manifests_malformed_line() {
+    let (root, dist) = setup("emd-strict-malformed");
+    let manifest = root.join("var/db/repos/gentoo/app-misc/pkg/Manifest");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str("DIST broken.tar SHA256 deadbeef\n");
+    fs::write(&manifest, text).unwrap();
+    for flag in [None, Some("n")] {
+        let (rc, out, err) = run_strict(&root, &dist, flag);
+        assert_eq!(rc, 0, "{flag:?}: {out}{err}");
+        assert!(!out.contains("broken.tar"), "{flag:?}: {out}");
+        assert!(out.contains("1 ok, 1 missing, 1 bad, 1 unused"), "{out}");
+    }
+    let (rc, _, err) = run_strict(&root, &dist, Some("y"));
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("unreadable DIST line"), "{err}");
+    assert!(err.contains("(strict manifests)"), "{err}");
+}
+
+/// A name listed twice with different sizes uses the first line here.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/main.py:75-80,437-441`
+/// (the `strict` feature). The original's parser merges the two lines, the
+/// last size and digest winning, so it accepts `dup.tar`; `y` and `n` behave
+/// identically (`LLM/evidence/09.968/t3-strict.txt`). The port keeps the first
+/// line and reports the size mismatch: a Manifest that contradicts itself is
+/// invalid, and reporting it is safer than silently choosing either line
+/// (decided difference, `emirrordist.md`).
+#[test]
+fn strict_manifests_duplicate_name() {
+    let (root, dist) = setup("emd-strict-duplicate");
+    let manifest = root.join("var/db/repos/gentoo/app-misc/pkg/Manifest");
+    let sum = |b: &[u8]| bytes_hex_digest(b, "SHA256").unwrap();
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str(&format!(
+        "DIST dup.tar 2 SHA256 {}\nDIST dup.tar 3 SHA256 {}\n",
+        sum(b"aa"),
+        sum(b"bbb")
+    ));
+    fs::write(&manifest, text).unwrap();
+    fs::write(dist.join("dup.tar"), "bbb").unwrap();
+    for flag in [None, Some("n"), Some("y")] {
+        let (rc, out, err) = run_strict(&root, &dist, flag);
+        assert_eq!(rc, 0, "{flag:?}: {out}{err}");
+        assert!(
+            out.contains("bad dup.tar: size 3 but the Manifest says 2"),
+            "{flag:?}: {out}"
+        );
+        assert!(out.contains("1 ok, 1 missing, 2 bad, 1 unused"), "{out}");
+    }
 }
 
 /// `--whitelist-from` takes a directory and reads every file below it.
@@ -793,6 +1005,7 @@ fn whitelist_from_directory_form() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--distfiles",
             &d(&dist),
@@ -849,7 +1062,13 @@ fn deletion_db_and_delay_are_required_together() {
         ),
     ] {
         let dist_s = d(&dist);
-        let mut v = vec!["emirrordist", "--dry-run", "--distfiles", &dist_s];
+        let mut v = vec![
+            "emirrordist",
+            "--mirror",
+            "--dry-run",
+            "--distfiles",
+            &dist_s,
+        ];
         v.extend(args);
         let (rc, _, err) = support::on(&root, &v);
         assert_eq!(rc, 2, "{needle}: {err}");
@@ -870,6 +1089,7 @@ fn unused_file_is_scheduled_then_deleted_after_the_delay() {
             &root,
             &[
                 "emirrordist",
+                "--mirror",
                 "--delete",
                 "--deletion-db",
                 db.to_str().unwrap(),
@@ -914,6 +1134,7 @@ fn a_file_that_is_wanted_again_leaves_the_db() {
     let db = root.join("deletion.db");
     let base = [
         "emirrordist",
+        "--mirror",
         "--delete",
         "--deletion-db",
         db.to_str().unwrap(),
@@ -957,6 +1178,7 @@ fn recycle_dir_move_expires_after_recycle_deletion_delay() {
             &root,
             &[
                 "emirrordist",
+                "--mirror",
                 "--recycle-dir",
                 rec.to_str().unwrap(),
                 "--recycle-db",
@@ -987,8 +1209,13 @@ fn recycle_dir_move_expires_after_recycle_deletion_delay() {
 
 /// `--distfiles-db` records the cpv that owns each distfile.
 ///
+/// The port fills the map during the Manifest scan, before any fetch, where
+/// the original writes a name only when its fetch starts. The scan already
+/// knows the owner and writing it earlier loses nothing, so it is a decided
+/// difference: the map and the logs are complete even for files never fetched.
+///
 /// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:60-67`
-/// (`distfiles_db[distfile] = str(cpv)`).
+/// (`distfiles_db[distfile] = str(cpv)` inside `_start`).
 #[test]
 fn distfiles_db_maps_each_name_to_its_cpv() {
     let (root, dist) = clean_setup("emd-distfiles-db");
@@ -997,6 +1224,7 @@ fn distfiles_db_maps_each_name_to_its_cpv() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--distfiles-db",
             db.to_str().unwrap(),
             "--distfiles",
@@ -1025,6 +1253,7 @@ fn scheduled_deletion_log_is_atomic() {
     let distfiles_db = root.join("distfiles.db");
     let args = [
         "emirrordist",
+        "--mirror",
         "--delete",
         "--deletion-db",
         db.to_str().unwrap(),
@@ -1063,6 +1292,7 @@ fn dry_run_never_writes_the_db() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--delete",
             "--deletion-db",
@@ -1084,6 +1314,7 @@ fn dry_run_never_writes_the_db() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--delete",
             "--deletion-db",
@@ -1114,6 +1345,7 @@ fn db_refuses_a_foreign_file() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--delete",
             "--deletion-db",
             db.to_str().unwrap(),
@@ -1136,17 +1368,22 @@ fn db_refuses_a_foreign_file() {
 /// With a distfiles database the failure log is `cpv<TAB>file<TAB>msg`;
 /// without one it keeps the bare-name form (a decided difference).
 ///
+/// The line comes from a fetch that failed; a file with no fetchable URI is
+/// skipped silently, as the original's `FetchIterator` does, and leaves no
+/// line.
+///
 /// Source: Portage 3.0.83 `lib/portage/_emirrordist/Config.py:122-143`
 /// (`_open_log`, tab-delimited) and `FetchTask.py:77,269`.
 #[test]
 fn failure_log_lines_carry_the_cpv() {
-    let (root, dist) = setup("emd-failure-log");
+    let (root, dist, src, stub, wget_log) = one_file("emd-failure-log", "https://x/f.tar", "fail");
     let with_db = root.join("fail-cpv.log");
     let db = root.join("distfiles.db");
-    let (rc, _, err) = support::on(
+    let (rc, out, err) = with_stub(
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--failure-log",
             with_db.to_str().unwrap(),
             "--distfiles-db",
@@ -1154,26 +1391,70 @@ fn failure_log_lines_carry_the_cpv() {
             "--distfiles",
             &d(&dist),
         ],
+        &stub,
+        &wget_log,
+        &src,
+        "fail",
+        &root.join("markers"),
     );
-    assert_eq!(rc, 2, "{err}");
+    assert_eq!(rc, 0, "{out}{err}");
     assert_eq!(
         fs::read_to_string(&with_db).unwrap(),
-        "app-misc/pkg-1.0\tbad.tar\tSHA256 differs from the Manifest\n\
-         app-misc/pkg-1.0\tgone.tar\tmissing\n"
+        "app-misc/pkg-1.0\tf.tar\tfetch failed: all uris failed\n"
     );
+    let (root, dist, src, stub, wget_log) =
+        one_file("emd-failure-log-bare", "https://x/f.tar", "fail");
     let bare = root.join("fail-bare.log");
-    let (rc, _, err) = support::on(
+    let (rc, out, err) = with_stub(
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--failure-log",
             bare.to_str().unwrap(),
             "--distfiles",
             &d(&dist),
         ],
+        &stub,
+        &wget_log,
+        &src,
+        "fail",
+        &root.join("markers"),
     );
-    assert_eq!(rc, 2, "{err}");
-    assert_eq!(fs::read_to_string(&bare).unwrap(), "bad.tar\ngone.tar\n");
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(fs::read_to_string(&bare).unwrap(), "f.tar\n");
+}
+
+/// Without `--distfiles-db` the success and deletion logs keep the bare file
+/// name, one per line, instead of the original's tab-delimited row.
+///
+/// The original always writes `cpv<TAB>file<TAB>msg` (`Config.py:122-143`;
+/// `FetchTask.py:159` for success, `DeletionTask.py:128` for deletion), because
+/// both tasks hold the cpv. The port has it only when the user asks for
+/// `--distfiles-db`, so without one it writes the name alone rather than
+/// inventing a database or a cpv: a decided difference.
+#[test]
+fn success_and_deletion_logs_without_a_db_carry_bare_names() {
+    let (root, dist) = setup("emd-logs-bare");
+    let ok_log = root.join("ok.log");
+    let del_log = root.join("del.log");
+    let (rc, out, err) = support::on(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--delete",
+            "--success-log",
+            ok_log.to_str().unwrap(),
+            "--deletion-log",
+            del_log.to_str().unwrap(),
+            "--distfiles",
+            &d(&dist),
+        ],
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(fs::read_to_string(&ok_log).unwrap(), "good.tar\n");
+    assert_eq!(fs::read_to_string(&del_log).unwrap(), "stray.tar\n");
 }
 
 /// `-v` adds stderr detail and `-vv` more; stdout does not change.
@@ -1185,15 +1466,35 @@ fn v_levels_on_stderr() {
     let (root, dist) = setup("emd-verbose");
     let plain = support::on(
         &root,
-        &["emirrordist", "--dry-run", "--distfiles", &d(&dist)],
+        &[
+            "emirrordist",
+            "--mirror",
+            "--dry-run",
+            "--distfiles",
+            &d(&dist),
+        ],
     );
     let v1 = support::on(
         &root,
-        &["emirrordist", "-v", "--dry-run", "--distfiles", &d(&dist)],
+        &[
+            "emirrordist",
+            "--mirror",
+            "-v",
+            "--dry-run",
+            "--distfiles",
+            &d(&dist),
+        ],
     );
     let v2 = support::on(
         &root,
-        &["emirrordist", "-vv", "--dry-run", "--distfiles", &d(&dist)],
+        &[
+            "emirrordist",
+            "--mirror",
+            "-vv",
+            "--dry-run",
+            "--distfiles",
+            &d(&dist),
+        ],
     );
     assert_eq!(plain.1, v1.1, "stdout changed at -v");
     assert_eq!(plain.1, v2.1, "stdout changed at -vv");
@@ -1211,6 +1512,7 @@ fn summary_counters_match_the_original() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "-v",
             "--delete",
             "--now",
@@ -1241,19 +1543,26 @@ fn verify_existing_digest_is_accepted_and_always_done() {
     let (root, dist) = setup("emd-verify-existing");
     let plain = support::on(
         &root,
-        &["emirrordist", "--dry-run", "--distfiles", &d(&dist)],
+        &[
+            "emirrordist",
+            "--mirror",
+            "--dry-run",
+            "--distfiles",
+            &d(&dist),
+        ],
     );
     let flagged = support::on(
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--verify-existing-digest",
             "--distfiles",
             &d(&dist),
         ],
     );
-    assert_eq!((plain.0, flagged.0), (1, 1));
+    assert_eq!((plain.0, flagged.0), (0, 0));
     assert_eq!(plain.1, flagged.1);
     assert!(
         flagged.1.contains("bad bad.tar: SHA256 differs"),
@@ -1490,15 +1799,17 @@ fn recycle_dir_copy_before_network() {
     assert!(!log.exists(), "the network was used");
 }
 
-/// `mirror://` candidates are tried in the injected (seeded) order.
+/// `mirror://` candidates are tried in the injected (seeded) order and a
+/// mirror group comes before the primaries.
 ///
-/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:241-252`
-/// (random pop); the seed is ours so the test is deterministic.
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:230-252`
+/// (reversed stacks, random pop); the seed is ours so the test is
+/// deterministic.
 #[test]
 fn mirror_uris_are_tried_in_the_injected_random_order() {
     let (root, dist, src) = fetch_root(
         "emd-fetch-mirror",
-        "mirror://gentoo/f.tar",
+        "mirror://gentoo/f.tar https://primary/f.tar",
         "",
         &[("f.tar", b"hello")],
     );
@@ -1521,7 +1832,7 @@ fn mirror_uris_are_tried_in_the_injected_random_order() {
                 "--seed",
                 "7",
                 "--tries",
-                "2",
+                "3",
                 "--distfiles",
                 &d(&dist),
             ],
@@ -1545,30 +1856,49 @@ fn mirror_uris_are_tried_in_the_injected_random_order() {
     run();
     let second = uris(&log);
     assert_eq!(first, second, "the seeded order changed between runs");
-    assert_eq!(first.len(), 2, "{first:?}");
+    assert_eq!(first.len(), 3, "{first:?}");
     assert!(
-        first.iter().any(|l| l.ends_with("https://one/f.tar"))
-            && first.iter().any(|l| l.ends_with("https://two/f.tar")),
+        first[..2].iter().any(|l| l.ends_with("https://one/f.tar"))
+            && first[..2].iter().any(|l| l.ends_with("https://two/f.tar")),
         "{first:?}"
     );
+    assert!(first[2].ends_with("https://primary/f.tar"), "{first:?}");
 }
 
-/// `--tries` bounds the number of URIs attempted for one file.
+/// The attempt order equals the captured `_next_uri` one, and `--tries 0`
+/// stays unlimited as a decided difference.
 ///
-/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:274-296`.
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchTask.py:274-296`;
+/// capture `LLM/evidence/09.968/t5-tries.txt`, quirk Q37.
 #[test]
 fn tries_limit_stops_the_loop() {
     let (root, dist, src) = fetch_root(
         "emd-fetch-tries",
-        "https://a/f.tar https://b/f.tar https://c/f.tar",
+        "http://127.0.0.1:9/p1/f.tar mirror://g1/f.tar \
+         http://127.0.0.1:9/p2/f.tar mirror://g2/f.tar",
         "",
         &[("f.tar", b"hello")],
     );
+    fs::write(
+        root.join("var/db/repos/gentoo/profiles/thirdpartymirrors"),
+        "g1 http://127.0.0.1:9/g1/\ng2 http://127.0.0.1:9/g2/\n",
+    )
+    .unwrap();
     let stub = root.join("stub");
     stub_wget(&stub, "fail");
     let markers = root.join("markers");
     fs::create_dir_all(&markers).unwrap();
-    for (tries, want) in [("1", 1), ("2", 2)] {
+    let g1 = "http://127.0.0.1:9/g1/f.tar";
+    let g2 = "http://127.0.0.1:9/g2/f.tar";
+    let p1 = "http://127.0.0.1:9/p1/f.tar";
+    let p2 = "http://127.0.0.1:9/p2/f.tar";
+    for (tries, want) in [
+        ("1", vec![g1, p1, p2]),
+        ("2", vec![g1, p1, p2]),
+        ("3", vec![g1, g2, p1, p2]),
+        ("10", vec![g1, g2, p1, p2]),
+        ("0", vec![g1, g2, p1, p2]),
+    ] {
         let log = root.join(format!("wget-{tries}.log"));
         let (rc, out, err) = with_stub(
             &root,
@@ -1587,11 +1917,12 @@ fn tries_limit_stops_the_loop() {
             &markers,
         );
         assert_eq!(rc, 0, "{out}{err}");
-        assert_eq!(
-            fs::read_to_string(&log).unwrap().lines().count(),
-            want,
-            "tries={tries}"
-        );
+        let text = fs::read_to_string(&log).unwrap();
+        let got: Vec<&str> = text
+            .lines()
+            .map(|l| l.rsplit(' ').next().unwrap())
+            .collect();
+        assert_eq!(got, want, "tries={tries}");
     }
 }
 
@@ -1746,6 +2077,52 @@ fn restrict_mirror_needs_an_exemption() {
     assert_eq!(rc, 0, "{out}{err}");
     assert!(log.exists(), "the exempted mirror was not used");
     assert_eq!(fs::read_to_string(dist.join("f.tar")).unwrap(), "hello");
+}
+
+/// An unbalanced `RESTRICT` skips every distfile of the cpv and logs the
+/// exception; it does not fall back to an empty `RESTRICT`.
+///
+/// Source: Portage 3.0.83 `lib/portage/_emirrordist/FetchIterator.py:168-176`.
+#[test]
+fn unbalanced_restrict_skips_the_package_and_logs() {
+    let (root, dist, src) = fetch_root(
+        "emd-fetch-restrict-unbalanced",
+        "https://x/f.tar https://x/g.tar",
+        "test? ( fetch",
+        &[("f.tar", b"hello"), ("g.tar", b"world")],
+    );
+    let stub = root.join("stub");
+    stub_wget(&stub, "ok");
+    let log = root.join("wget.log");
+    let failure = root.join("failure.log");
+    let markers = root.join("markers");
+    fs::create_dir_all(&markers).unwrap();
+    let (rc, out, err) = with_stub(
+        &root,
+        &[
+            "emirrordist",
+            "--mirror",
+            "--distfiles",
+            &d(&dist),
+            "--failure-log",
+            failure.to_str().unwrap(),
+        ],
+        &stub,
+        &log,
+        &src,
+        "ok",
+        &markers,
+    );
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        !log.exists(),
+        "a distfile of the restricted cpv was fetched"
+    );
+    assert!(!dist.join("f.tar").exists() && !dist.join("g.tar").exists());
+    assert_eq!(
+        fs::read_to_string(&failure).unwrap(),
+        "app-misc/pkg-1.0\t\tuse_reduce exception Missing ')' at end of string\n"
+    );
 }
 
 /// The per-file transcript stays after a failure and is removed on success.
@@ -1977,6 +2354,7 @@ fn content_hash_layout_conf_is_parsed() {
         &root,
         &[
             "emirrordist",
+            "--mirror",
             "--dry-run",
             "--content-db",
             db.to_str().unwrap(),
@@ -2001,7 +2379,13 @@ fn content_hash_without_content_db_is_an_error() {
     .unwrap();
     let (rc, _, err) = support::on(
         &root,
-        &["emirrordist", "--delete", "--distfiles", &d(&dist)],
+        &[
+            "emirrordist",
+            "--mirror",
+            "--delete",
+            "--distfiles",
+            &d(&dist),
+        ],
     );
     assert_eq!(rc, 2, "{err}");
     assert!(

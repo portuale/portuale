@@ -7,15 +7,22 @@
 //! frames over any byte stream ([`frame`]), so nothing here assumes a Unix
 //! socket either.
 //!
-//! Only the v0 commands are modelled: `run`, `list`, `get`, `cancel`, `view`,
-//! `view_move`, `view_rate`, `view_close` and `log`. `input`, `answer`,
-//! `resize`, `attach` and `subscribe_events` are out of v0.
+//! Only the commands modelled so far are named here: `run`, `list`, `get`,
+//! `cancel`, `kill`, `input`, `answer`, `resize`, `attach`, `attach_input`,
+//! `detach`, `subscribe_events`, `unsubscribe_events`, `view`, `view_move`,
+//! `view_rate`, `view_close` and `log`.
 
+pub mod base64;
 pub mod frame;
 pub mod job;
 pub mod line;
 pub mod message;
+pub mod split;
+pub mod validate;
 pub mod view;
+
+/// The most decoded bytes one `input` request may carry.
+pub const MAX_INPUT_BYTES: usize = 4096;
 
 pub use frame::{
     DEFAULT_MAX_FRAME_BYTES, FrameError, read_frame, read_frame_with_cap, write_frame,
@@ -23,10 +30,18 @@ pub use frame::{
 };
 pub use job::{JobId, JobInfo, JobState, LogRequest, LogResponse, RunRequest};
 pub use line::{Attrs, Color, Line, StyleRun};
-pub use message::{InvalidArg, ProtocolError, Request, Response};
+pub use message::{InvalidArg, JobEvent, ProtocolError, Request, Response};
+pub use split::split_user_extra;
+pub use validate::{
+    ALLOWED, ALLOWLIST_EXAMPLES, JobClass, RULES, Validated, ValidatedOption, rule_name,
+    rule_options, validate_argv,
+};
 pub use view::{
     Anchor, Cursor, ViewFrame, ViewId, ViewMode, ViewMoveRequest, ViewRateRequest, ViewRequest,
 };
+
+#[cfg(test)]
+mod tests;
 
 use serde::{Deserialize, Serialize};
 

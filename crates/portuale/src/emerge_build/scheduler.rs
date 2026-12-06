@@ -65,6 +65,12 @@ pub(crate) fn build_one_source_entry(args: BuildOneSourceEntryArgs<'_>) -> Resul
     let path = ebuild_path(&candidate, &entry.category, &entry.package, &version);
     // The build half prints the per-package line when the build starts.
     let color = progress_color();
+    crate::events::pkg_start(
+        progress.cur,
+        progress.max,
+        &format!("{cp}-{version}"),
+        false,
+    );
     display.status(&emerging_line(entry, &version, progress, root, &color));
     let entry_tmpdir = entry_portage_tmpdir(options, entry, &version, portage_tmpdir)?;
     let portage_tmpdir = entry_tmpdir.as_path();
@@ -288,28 +294,52 @@ pub(crate) fn merge_one_built_entry(args: MergeOneBuiltEntryArgs<'_>) -> Result<
         })?;
     }
     // The `Completed (N of M) cpv::repo` line.
-    if let Some(record) = &per_entry.world_recorder {
-        for line in record(entry) {
-            display.status(&line);
-        }
+    for line in &outcome.world_lines {
+        display.status(line);
     }
     display.status(&completed_line(entry, &version, progress, root, &color));
     Ok(())
 }
 
+/// Arguments of [`scheduler_skip_dependents`].
+pub(crate) struct SchedulerSkipDependentsArgs<'a, 'b> {
+    pub(crate) idx: usize,
+    pub(crate) entries: &'a [GraphEntry],
+    pub(crate) cp_to_idx: &'a std::collections::HashMap<(String, String), usize>,
+    pub(crate) report: &'a FailReport<'b>,
+    pub(crate) skip: &'a mut std::collections::HashSet<usize>,
+    pub(crate) skipped: &'a mut Vec<String>,
+}
+
 /// Marks every (transitive) dependent of `idx` as skipped.
+///
+/// Only rows that merge are followed. A plan from `@world` also holds every
+/// installed package the deep walk touched; they keep their old copy, so they
+/// neither drop nor pass the failure on (field case 2026-12-04T10:00:07:
+/// through them one failed `openmp` reached 2066 of 2229 rows). A dependent
+/// whose atoms the failed package's installed copy still meets stays too.
 // Portage: Scheduler.py, _calc_resume_list
-pub(crate) fn scheduler_skip_dependents(
-    idx: usize,
-    entries: &[GraphEntry],
-    cp_to_idx: &std::collections::HashMap<(String, String), usize>,
-    skip: &mut std::collections::HashSet<usize>,
-    skipped: &mut Vec<String>,
-) {
+pub(crate) fn scheduler_skip_dependents(args: SchedulerSkipDependentsArgs<'_, '_>) {
+    let SchedulerSkipDependentsArgs {
+        idx,
+        entries,
+        cp_to_idx,
+        report,
+        skip,
+        skipped,
+    } = args;
     let mut queue = vec![idx];
     while let Some(x) = queue.pop() {
+        let failed_cp = (entries[x].category.clone(), entries[x].package.clone());
         for r_cp in &entries[x].required_by {
             if let Some(&r_idx) = cp_to_idx.get(r_cp)
+                && entry_counts_toward_progress(&entries[r_idx])
+                && !met_by_installed_copy(
+                    &entries[r_idx],
+                    &failed_cp,
+                    report.root,
+                    &report.implicit_iuse,
+                )
                 && skip.insert(r_idx)
             {
                 skipped.push(format!(
@@ -622,7 +652,7 @@ fn land_built_entry(args: LandBuiltEntryArgs<'_>) -> Option<(String, bool)> {
         // The build slot is already free, so only the `failed` event
         // fires here.
         display.job_failed();
-        observe_task_done(&entries[idx]);
+        observe_task_done(&entries[idx], false, true);
     }
     err.map(|e| {
         let postinst = is_postinst_failure(&e);
@@ -708,7 +738,7 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
                 crate::mtimedb::remove_merged_entry(root, &cpv);
             }
             display.merge_finished();
-            observe_task_done(&entries[idx]);
+            observe_task_done(&entries[idx], true, true);
         }
         Some((e, postinst)) => {
             if postinst {
@@ -756,7 +786,14 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
             if !postinst {
                 gone.insert(idx);
                 let mut skipped = Vec::new();
-                scheduler_skip_dependents(idx, entries, cp_to_idx, skip, &mut skipped);
+                scheduler_skip_dependents(SchedulerSkipDependentsArgs {
+                    idx,
+                    entries,
+                    cp_to_idx,
+                    report,
+                    skip,
+                    skipped: &mut skipped,
+                });
             }
         }
     }
@@ -1016,6 +1053,7 @@ pub(crate) fn run_build_scheduler(
         quiet: options.quiet,
         background: display.mode.background,
         quiet_fail: options.quiet_fail,
+        implicit_iuse: profile_implicit_iuse(options),
     };
     // One registry for this call only, shared with the worker threads it
     // spawns (never process-wide, so another test thread's subprocess is
@@ -1173,7 +1211,7 @@ pub(crate) fn run_build_scheduler(
                     let registry = registry.clone();
                     // An `IDEPEND` dep builds and merges in the running root.
                     let entry_root = entry_merge_root(entry, root);
-                    observe_task_started(entry, &entry_root, false);
+                    observe_task_started(entry, &entry_root, false, true);
                     scope.spawn(move || {
                         let root = entry_root.as_path();
                         // Registers every subprocess this worker spawns into
@@ -1247,7 +1285,7 @@ pub(crate) fn run_build_scheduler(
                     Err(e) => {
                         display.job_failed();
                         display.build_finished();
-                        observe_task_done(&entries[idx]);
+                        observe_task_done(&entries[idx], false, true);
                         (Some((e, false)), false)
                     }
                 };

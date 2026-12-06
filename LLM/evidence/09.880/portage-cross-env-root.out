@@ -1,0 +1,17 @@
+$ ROOT=/var/tmp/opencode/880-s0/fakeroot PORTAGE_TMPDIR=... ebuild /var/tmp/opencode/880-s0/probe/repo/cross-riscv64-unknown-linux-gnu/gcc/gcc-1.ebuild clean compile
+>>> Unpacking source...
+>>> Source unpacked in /var/tmp/opencode/880-s0/tmp-portage/portage/cross-riscv64-unknown-linux-gnu/gcc-1/work
+>>> Preparing source in /var/tmp/opencode/880-s0/tmp-portage/portage/cross-riscv64-unknown-linux-gnu/gcc-1/work ...
+>>> Source prepared.
+>>> Configuring source in /var/tmp/opencode/880-s0/tmp-portage/portage/cross-riscv64-unknown-linux-gnu/gcc-1/work ...
+>>> Source configured.
+>>> Compiling source in /var/tmp/opencode/880-s0/tmp-portage/portage/cross-riscv64-unknown-linux-gnu/gcc-1/work ...
+>>> Source compiled.
+--- probe output
+X=[-O3 -pipe -Wno-foo]
+SYSROOT=[]
+ESYSROOT=[]
+CATEGORY=[cross-riscv64-unknown-linux-gnu]
+CHOST=[x86_64-pc-linux-gnu]
+ROOT=[/var/tmp/opencode/880-s0/fakeroot]
+EROOT=[/var/tmp/opencode/880-s0/fakeroot]

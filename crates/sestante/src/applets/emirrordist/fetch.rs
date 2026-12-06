@@ -20,9 +20,15 @@ pub(super) const FETCHCOMMAND: &str = concat!(
 );
 
 /// One file to fetch: the ordered candidates and where it belongs.
+///
+/// `mirrors` holds one group per `SRC_URI` `mirror://` entry, each in the
+/// order the injected `rng` shuffled it. `primary` holds the other URIs in
+/// `SRC_URI` order.
 pub(super) struct FetchPlan {
     pub name: String,
-    pub uris: Vec<String>,
+    pub cpv: String,
+    pub mirrors: Vec<Vec<String>>,
+    pub primary: Vec<String>,
     pub dest: PathBuf,
     pub links: Vec<PathBuf>,
     pub size: u64,
@@ -31,17 +37,20 @@ pub(super) struct FetchPlan {
 
 /// The candidates for `entry`, filesystem mirrors excluded (the caller
 /// tries those first). `rng(n)` picks an index below `n`; tests inject it.
+///
+/// # Errors
+/// The entry's `RESTRICT` is unbalanced.
 pub(super) fn plan(
     entry: &Dist,
     meta: &HashMap<String, String>,
     opts: &Opts,
     rng: &mut dyn FnMut(usize) -> usize,
-) -> Option<FetchPlan> {
+) -> Result<Option<FetchPlan>, String> {
     let use_set: HashSet<String> = meta
         .get("USE")
         .map(|u| u.split_whitespace().map(str::to_string).collect())
         .unwrap_or_default();
-    let restrict = expand_flags(meta.get("RESTRICT").map_or("", String::as_str), &use_set);
+    let restrict = restrict_unconditional(meta.get("RESTRICT").map_or("", String::as_str))?;
     let restrict_fetch = restrict.iter().any(|r| r == "fetch");
     let restrict_mirror = restrict_fetch || restrict.iter().any(|r| r == "mirror");
 
@@ -65,7 +74,8 @@ pub(super) fn plan(
     })
     .unwrap_or_default();
 
-    let mut uris = Vec::new();
+    let mut mirrors = Vec::new();
+    let mut primary = Vec::new();
     for e in entries {
         if e.filename != entry.name {
             continue;
@@ -91,23 +101,29 @@ pub(super) fn plan(
                 let j = rng(i + 1).min(i);
                 candidates.swap(i, j);
             }
+            if !candidates.is_empty() {
+                mirrors.push(candidates);
+            }
+        } else {
+            primary.extend(candidates);
         }
-        uris.extend(candidates);
     }
-    if uris.is_empty() {
-        return None;
+    if mirrors.is_empty() && primary.is_empty() {
+        return Ok(None);
     }
-    Some(FetchPlan {
+    Ok(Some(FetchPlan {
         name: entry.name.clone(),
-        uris,
+        cpv: entry.cpv.clone(),
+        mirrors,
+        primary,
         dest: PathBuf::new(),
         links: Vec::new(),
         size: entry.size,
         hashes: entry.hashes.clone(),
-    })
+    }))
 }
 
-/// The digests `verify_digests` wants for this plan.
+/// The digests the Manifest verifier wants for this plan.
 fn digests_of(plan: &FetchPlan) -> DistfileDigests {
     DistfileDigests {
         size: plan.size,
@@ -115,40 +131,62 @@ fn digests_of(plan: &FetchPlan) -> DistfileDigests {
     }
 }
 
-/// `RESTRICT` tokens with USE conditionals resolved (Portage `use_reduce(
-/// flat=True)`; the flags that are not set are dropped).
-fn expand_flags(text: &str, use_set: &HashSet<String>) -> Vec<String> {
-    fn parse(tokens: &[&str], pos: &mut usize, use_set: &HashSet<String>) -> Vec<String> {
+/// Streams `path` through the Manifest verifier so a large distfile is never
+/// held in memory.
+fn verified(path: &Path, digests: &DistfileDigests) -> bool {
+    fs::File::open(path).is_ok_and(|f| {
+        portage_fetch::verify_digests_reader(&path.to_string_lossy(), f, digests).is_ok()
+    })
+}
+
+/// `RESTRICT` tokens with every `flag? ( ... )` and `!flag? ( ... )` group
+/// dropped, nested groups included (Portage `use_reduce(flat=True,
+/// matchnone=True)`); the flags are not evaluated.
+///
+/// # Errors
+/// A group is unbalanced.
+fn restrict_unconditional(text: &str) -> Result<Vec<String>, String> {
+    fn parse(tokens: &[&str], pos: &mut usize) -> Result<Vec<String>, String> {
         let mut out = Vec::new();
-        while *pos < tokens.len() && tokens[*pos] != ")" {
+        while *pos < tokens.len() {
             let tok = tokens[*pos];
+            if tok == ")" {
+                return Ok(out);
+            }
             *pos += 1;
-            if let Some(flag) = tok.strip_suffix('?') {
-                let negated = flag.starts_with('!');
-                let flag = flag.trim_start_matches('!');
-                if tokens.get(*pos) == Some(&"(") {
-                    *pos += 1;
-                    let inner = parse(tokens, pos, use_set);
-                    *pos += 1;
-                    let set = use_set.contains(flag);
-                    if set != negated {
-                        out.extend(inner);
-                    }
+            if tok.strip_suffix('?').is_some() {
+                if tokens.get(*pos) != Some(&"(") {
+                    return Err(format!("expected '(', got {:?}", tokens.get(*pos)));
                 }
-            } else if tok != "(" && tok != ")" {
+                *pos += 1;
+                parse(tokens, pos)?;
+                if tokens.get(*pos) != Some(&")") {
+                    return Err("Missing ')' at end of string".to_string());
+                }
+                *pos += 1;
+            } else if tok == "(" {
+                out.extend(parse(tokens, pos)?);
+                if tokens.get(*pos) != Some(&")") {
+                    return Err("Missing ')' at end of string".to_string());
+                }
+                *pos += 1;
+            } else {
                 out.push(tok.to_string());
             }
         }
-        out
+        Ok(out)
     }
-    parse(
-        &text.split_whitespace().collect::<Vec<_>>(),
-        &mut 0,
-        use_set,
-    )
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    let mut pos = 0;
+    let out = parse(&tokens, &mut pos)?;
+    if pos < tokens.len() {
+        return Err("no matching '(' for ')'".to_string());
+    }
+    Ok(out)
 }
 
-/// Fetches one file: filesystem mirrors, then up to `--tries` candidates.
+/// Fetches one file: filesystem mirrors, then [`next_uri`]'s order over the
+/// planned candidates.
 ///
 /// # Errors
 /// Every source failed, or no URI was fetchable.
@@ -159,9 +197,7 @@ pub(super) fn fetch_one(plan: &FetchPlan, opts: &Opts, c: &mut Counters) -> Resu
         .flatten()
     {
         let src = dir.join(&plan.name);
-        if fs::metadata(&src).is_ok_and(|m| m.is_file())
-            && portage_fetch::verify_digests(&src, &digests).is_ok()
-        {
+        if fs::metadata(&src).is_ok_and(|m| m.is_file()) && verified(&src, &digests) {
             install(&src, plan, opts)?;
             c.added += 1;
             c.bytes += plan.size;
@@ -174,16 +210,17 @@ pub(super) fn fetch_one(plan: &FetchPlan, opts: &Opts, c: &mut Counters) -> Resu
         .fetch_log_dir
         .as_deref()
         .map(|d| d.join(format!("{}.log", plan.name)));
-    let limit = if opts.tries == 0 {
-        plan.uris.len()
-    } else {
-        (opts.tries as usize).min(plan.uris.len())
-    };
-    if limit == 0 {
-        return Err("no fetchable uris".to_string());
-    }
+    let mut mirrors: Vec<std::vec::IntoIter<String>> = plan
+        .mirrors
+        .iter()
+        .rev()
+        .map(|group| group.clone().into_iter())
+        .collect();
+    let mut primary: Vec<String> = plan.primary.iter().rev().cloned().collect();
+    let mut tried: HashSet<String> = HashSet::new();
     let mut transcript = String::new();
-    for uri in plan.uris.iter().take(limit) {
+    while let Some(uri) = next_uri(&tried, opts.tries, &mut mirrors, &mut primary) {
+        tried.insert(uri.clone());
         let tmp = temp_path(dir);
         let vars = HashMap::from([
             ("DISTDIR".to_string(), dir.display().to_string()),
@@ -213,7 +250,7 @@ pub(super) fn fetch_one(plan: &FetchPlan, opts: &Opts, c: &mut Counters) -> Resu
         transcript.push_str(&noise);
         if out.status.success()
             && fs::metadata(&tmp).is_ok_and(|m| m.is_file())
-            && portage_fetch::verify_digests(&tmp, &digests).is_ok()
+            && verified(&tmp, &digests)
         {
             install(&tmp, plan, opts)?;
             c.added += 1;
@@ -224,6 +261,9 @@ pub(super) fn fetch_one(plan: &FetchPlan, opts: &Opts, c: &mut Counters) -> Resu
             return Ok(());
         }
         let _ = fs::remove_file(&tmp);
+    }
+    if tried.is_empty() {
+        return Err("no fetchable uris".to_string());
     }
     if let Some(log) = &log {
         let _ = append(log, &transcript);
@@ -307,22 +347,71 @@ fn append(path: &Path, text: &str) -> std::io::Result<()> {
     f.write_all(text.as_bytes())
 }
 
+/// The next URI to try, or `None` once every budget rule has been spent.
+///
+/// A line-for-line port of Portage's `FetchTask._next_uri`: primaries come
+/// first while at most half the budget is left, otherwise every mirror group
+/// in `SRC_URI` order and then the primaries. `--tries 0` is unlimited here
+/// (a decided difference: the original then never reaches a mirror).
+fn next_uri(
+    tried: &HashSet<String>,
+    tries: i64,
+    mirrors: &mut Vec<std::vec::IntoIter<String>>,
+    primary: &mut Vec<String>,
+) -> Option<String> {
+    // Portage: lib/portage/_emirrordist/FetchTask.py, _next_uri
+    let tries = if tries == 0 { i64::MAX } else { tries };
+    let remaining = tries - tried.len() as i64;
+    if remaining > 0 || !primary.is_empty() {
+        if remaining <= tries.div_euclid(2) {
+            while let Some(uri) = primary.pop() {
+                if !tried.contains(&uri) {
+                    return Some(uri);
+                }
+            }
+        }
+        while let Some(group) = mirrors.last_mut() {
+            match group.next() {
+                Some(uri) => {
+                    if !tried.contains(&uri) {
+                        return Some(uri);
+                    }
+                }
+                None => {
+                    mirrors.pop();
+                }
+            }
+        }
+        while let Some(uri) = primary.pop() {
+            if !tried.contains(&uri) {
+                return Some(uri);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashMap as Map;
 
-    /// A plan for a `mirror://` SRC_URI over two roots, with no I/O.
-    fn mirror_plan(order: usize) -> Vec<String> {
+    /// A plan for `src_uri` over `thirdpartymirrors`, with no I/O.
+    fn plan_for(
+        tag: &str,
+        src_uri: &str,
+        thirdpartymirrors: &str,
+        order: usize,
+    ) -> Option<FetchPlan> {
         let dir = std::env::temp_dir().join(format!(
-            "sestante-fetch-plan-{}-{order}",
+            "sestante-fetch-plan-{tag}-{}-{order}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("repo/profiles")).unwrap();
         fs::write(
             dir.join("repo/profiles/thirdpartymirrors"),
-            "gentoo https://one/ https://two/\n",
+            thirdpartymirrors,
         )
         .unwrap();
         let opts = crate::applets::emirrordist::opts::test_opts(&dir.join("repo"));
@@ -334,20 +423,57 @@ mod tests {
             meta: Map::new(),
         };
         let mut meta = Map::new();
-        meta.insert("SRC_URI".to_string(), "mirror://gentoo/f.tar".to_string());
+        meta.insert("SRC_URI".to_string(), src_uri.to_string());
         let mut rng = |_: usize| order;
-        plan(&dist, &meta, &opts, &mut rng).unwrap().uris
+        plan(&dist, &meta, &opts, &mut rng).unwrap()
+    }
+
+    /// A plan for a `mirror://` SRC_URI over two roots, with no I/O.
+    fn mirror_plan(order: usize) -> FetchPlan {
+        plan_for(
+            "mirror",
+            "mirror://gentoo/f.tar",
+            "gentoo https://one/ https://two/\n",
+            order,
+        )
+        .unwrap()
     }
 
     #[test]
     fn mirror_order_comes_from_the_injected_rng() {
         assert_eq!(
-            mirror_plan(0),
-            vec!["https://two/f.tar", "https://one/f.tar"]
+            mirror_plan(0).mirrors,
+            vec![vec!["https://two/f.tar", "https://one/f.tar"]]
         );
         assert_eq!(
-            mirror_plan(1),
-            vec!["https://one/f.tar", "https://two/f.tar"]
+            mirror_plan(1).mirrors,
+            vec![vec!["https://one/f.tar", "https://two/f.tar"]]
+        );
+    }
+
+    /// One group per `mirror://` entry, kept apart from the primaries.
+    #[test]
+    fn plan_keeps_mirror_groups_and_primaries_apart() {
+        let plan = plan_for(
+            "groups",
+            "https://p1/f.tar mirror://g1/f.tar https://p2/f.tar mirror://g2/f.tar",
+            "g1 https://one/\ng2 https://two/\n",
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            plan.mirrors,
+            vec![
+                vec!["https://one/f.tar".to_string()],
+                vec!["https://two/f.tar".to_string()],
+            ]
+        );
+        assert_eq!(
+            plan.primary,
+            vec![
+                "https://p1/f.tar".to_string(),
+                "https://p2/f.tar".to_string()
+            ]
         );
     }
 
@@ -369,6 +495,209 @@ mod tests {
         meta.insert("SRC_URI".to_string(), "https://x/f.tar".to_string());
         meta.insert("RESTRICT".to_string(), "fetch".to_string());
         let mut rng = |n: usize| n.saturating_sub(1);
-        assert!(plan(&dist, &meta, &opts, &mut rng).is_none());
+        assert!(plan(&dist, &meta, &opts, &mut rng).unwrap().is_none());
+    }
+
+    /// A plan for a plain HTTPS URI under `restrict` and `use_flags`, with no
+    /// I/O beyond the scratch repository directory.
+    fn restrict_plan(
+        tag: &str,
+        restrict: &str,
+        use_flags: &str,
+    ) -> Result<Option<FetchPlan>, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "sestante-fetch-restrict-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("repo/profiles")).unwrap();
+        let opts = crate::applets::emirrordist::opts::test_opts(&dir.join("repo"));
+        let dist = Dist {
+            name: "f.tar".to_string(),
+            size: 1,
+            hashes: Vec::new(),
+            cpv: "app-misc/x-1".to_string(),
+            meta: Map::new(),
+        };
+        let mut meta = Map::new();
+        meta.insert("SRC_URI".to_string(), "https://x/f.tar".to_string());
+        meta.insert("RESTRICT".to_string(), restrict.to_string());
+        if !use_flags.is_empty() {
+            meta.insert("USE".to_string(), use_flags.to_string());
+        }
+        let mut rng = |n: usize| n.saturating_sub(1);
+        plan(&dist, &meta, &opts, &mut rng)
+    }
+
+    #[test]
+    fn restrict_unconditional_drops_every_conditional_group() {
+        assert_eq!(restrict_unconditional("").unwrap(), Vec::<String>::new());
+        assert_eq!(
+            restrict_unconditional("fetch mirror").unwrap(),
+            ["fetch", "mirror"]
+        );
+        assert_eq!(
+            restrict_unconditional("a? ( fetch ) mirror").unwrap(),
+            ["mirror"]
+        );
+        assert_eq!(
+            restrict_unconditional("!a? ( fetch ) mirror").unwrap(),
+            ["mirror"]
+        );
+        assert_eq!(
+            restrict_unconditional("a? ( b? ( fetch ) mirror ) keep").unwrap(),
+            ["keep"]
+        );
+        assert_eq!(
+            restrict_unconditional("|| ( fetch mirror )").unwrap(),
+            ["||", "fetch", "mirror"]
+        );
+    }
+
+    #[test]
+    fn restrict_unconditional_rejects_unbalanced_groups() {
+        for text in ["test? ( fetch", "fetch )", "a? ( b? ( fetch )"] {
+            assert!(restrict_unconditional(text).is_err(), "{text}");
+        }
+        assert_eq!(
+            restrict_unconditional("test? ( fetch").unwrap_err(),
+            "Missing ')' at end of string"
+        );
+    }
+
+    #[test]
+    fn negated_conditional_is_inactive() {
+        let plan = restrict_plan("negated", "!test? ( mirror )", "").unwrap();
+        assert!(plan.is_some(), "a negated conditional restricted a fetch");
+    }
+
+    #[test]
+    fn positive_conditional_is_inactive() {
+        let plan = restrict_plan("positive", "test? ( fetch )", "test").unwrap();
+        assert!(plan.is_some(), "a positive conditional restricted a fetch");
+    }
+
+    #[test]
+    fn plain_restrict_still_applies() {
+        assert!(restrict_plan("plain", "mirror", "").unwrap().is_none());
+    }
+
+    /// The stacks for `SRC_URI="p1 mirror://g1 p2 mirror://g2"` with one
+    /// mirror per group, assembled as `_start_fetch` does: groups and
+    /// primaries are pushed in reverse `SRC_URI` order and popped.
+    fn captured_stacks() -> (Vec<std::vec::IntoIter<String>>, Vec<String>) {
+        let mirrors = vec![
+            vec!["http://127.0.0.1:9/g1/f.tar".to_string()],
+            vec!["http://127.0.0.1:9/g2/f.tar".to_string()],
+        ]
+        .into_iter()
+        .rev()
+        .map(|g| g.into_iter())
+        .collect();
+        let primary = vec![
+            "http://127.0.0.1:9/p1/f.tar".to_string(),
+            "http://127.0.0.1:9/p2/f.tar".to_string(),
+        ]
+        .into_iter()
+        .rev()
+        .collect();
+        (mirrors, primary)
+    }
+
+    fn attempts(tries: i64) -> Vec<String> {
+        attempts_after(tries, &[])
+    }
+
+    fn attempts_after(tries: i64, tried: &[&str]) -> Vec<String> {
+        let (mut mirrors, mut primary) = captured_stacks();
+        let mut tried: HashSet<String> = tried.iter().map(|s| (*s).to_string()).collect();
+        let mut out = Vec::new();
+        while let Some(uri) = next_uri(&tried, tries, &mut mirrors, &mut primary) {
+            tried.insert(uri.clone());
+            out.push(uri);
+        }
+        out
+    }
+
+    fn uri(host: &str, file: &str) -> String {
+        format!("http://127.0.0.1:9/{host}/{file}")
+    }
+
+    /// The attempt order captured from the host emirrordist 3.0.83 in
+    /// `LLM/evidence/09.968/t5-tries.txt`.
+    #[test]
+    fn next_uri_matches_the_captured_attempt_order() {
+        for (tries, want) in [
+            (
+                1,
+                vec![uri("g1", "f.tar"), uri("p1", "f.tar"), uri("p2", "f.tar")],
+            ),
+            (
+                2,
+                vec![uri("g1", "f.tar"), uri("p1", "f.tar"), uri("p2", "f.tar")],
+            ),
+            (
+                3,
+                vec![
+                    uri("g1", "f.tar"),
+                    uri("g2", "f.tar"),
+                    uri("p1", "f.tar"),
+                    uri("p2", "f.tar"),
+                ],
+            ),
+            (
+                10,
+                vec![
+                    uri("g1", "f.tar"),
+                    uri("g2", "f.tar"),
+                    uri("p1", "f.tar"),
+                    uri("p2", "f.tar"),
+                ],
+            ),
+        ] {
+            assert_eq!(attempts(tries), want, "tries={tries}");
+        }
+    }
+
+    /// `--tries 0` is unlimited here; the original tries the primaries only.
+    #[test]
+    fn next_uri_tries_zero_is_unlimited() {
+        assert_eq!(
+            attempts(0),
+            vec![
+                uri("g1", "f.tar"),
+                uri("g2", "f.tar"),
+                uri("p1", "f.tar"),
+                uri("p2", "f.tar"),
+            ]
+        );
+    }
+
+    /// A negative budget leaves only the primaries, and none without them.
+    #[test]
+    fn next_uri_negative_tries_is_primaries_only() {
+        for tries in [-1, -2] {
+            assert_eq!(
+                attempts(tries),
+                vec![uri("p1", "f.tar"), uri("p2", "f.tar")],
+                "tries={tries}"
+            );
+        }
+        let (mut mirrors, mut primary) = (Vec::new(), Vec::new());
+        assert_eq!(
+            next_uri(&HashSet::new(), -1, &mut mirrors, &mut primary),
+            None
+        );
+    }
+
+    #[test]
+    fn next_uri_skips_tried_uris() {
+        assert_eq!(
+            attempts_after(
+                10,
+                &["http://127.0.0.1:9/g1/f.tar", "http://127.0.0.1:9/p1/f.tar",]
+            ),
+            vec![uri("g2", "f.tar"), uri("p2", "f.tar")]
+        );
     }
 }

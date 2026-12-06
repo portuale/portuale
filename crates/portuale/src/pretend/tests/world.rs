@@ -400,6 +400,46 @@ fn world_file_additions_qualifies_a_bare_name_target() {
 }
 
 #[test]
+fn record_world_for_merged_skips_deps_and_oneshot() {
+    // Portage `Scheduler._world_atom` (`lib/_emerge/Scheduler.py:2770`):
+    // only a directly-requested target records, never a dependency, and
+    // `--oneshot`/`--onlydeps` suppress the record entirely.
+    let tmp = TempDir::new("portuale-world-merged");
+    let root = tmp.join("root");
+    std::fs::create_dir_all(root.join("var/lib/portage")).unwrap();
+    let record = |category: &str, package: &str, oneshot: bool, onlydeps: bool| {
+        record_world_for_merged(RecordWorldForMergedArgs {
+            root: &root,
+            target_atoms: &["dev-libs/wanted"],
+            system_atoms: &[],
+            repos: &[],
+            oneshot,
+            onlydeps,
+            category,
+            package,
+            slot: Some("0"),
+        })
+        .unwrap()
+    };
+    assert!(record("dev-libs", "dep", false, false).is_empty());
+    assert!(record("dev-libs", "wanted", true, false).is_empty());
+    assert!(record("dev-libs", "wanted", false, true).is_empty());
+    assert_eq!(
+        record("dev-libs", "wanted", false, false),
+        vec!["dev-libs/wanted".to_string()]
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("var/lib/portage/world")).unwrap(),
+        "dev-libs/wanted\n"
+    );
+    assert!(
+        record("dev-libs", "wanted", false, false).is_empty(),
+        "already recorded"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn record_world_atoms_qualifies_a_bare_name_per_entry() {
     // The per-entry recorder sees one entry at a time: the target's own entry
     // records it, a dependency's entry records nothing.

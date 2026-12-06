@@ -1,0 +1,751 @@
+//! The closed allowlist on top of the shared `emerge` parser.
+//!
+//! The class comes from the agent's own action options; every other word is
+//! checked against that class's closed set of accepted options and its
+//! positional kind. The lists are the owner's 2026-12-04 decision, written in
+//! ponte's `docs/architecture.md` §2.1. Portage's `_emerge/main.py` is cited
+//! only for the shape of an option.
+
+use portage_dep::parse_atom;
+use portage_emerge_args::{Kind, Token, lookup_long, lookup_short, parse_recognized};
+
+use crate::InvalidArg;
+
+/// The command a `run` request asks the agent to perform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum JobClass {
+    /// An ordinary merge or update.
+    Update,
+    /// Removing atoms.
+    Unmerge,
+    /// Removing packages that nothing needs.
+    Depclean,
+    /// Syncing a repository.
+    Sync,
+    /// Adding atoms to the world set.
+    Select,
+    /// Removing atoms from the world set.
+    Deselect,
+    /// A sestante applet.
+    Sestante(&'static str),
+}
+
+/// A request that passed the allowlist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Validated {
+    /// The class the request belongs to.
+    pub class: JobClass,
+    /// The positional words, in order.
+    pub positionals: Vec<String>,
+    /// Every option word the request used, in the order it appeared.
+    pub options: Vec<ValidatedOption>,
+}
+
+/// One option word a request used, as the validator read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedOption {
+    /// The shared table's long spelling for the option.
+    pub long: String,
+    /// The option word's index in the words after the program.
+    pub index: usize,
+}
+
+/// Accepted long option names per emerge class.
+///
+/// Every short form and every spelling of the same option is accepted through
+/// the shared table; a name here only needs to be a row of that table.
+pub static ALLOWED: &[(JobClass, &[&str])] = &[
+    (
+        JobClass::Update,
+        &[
+            "--pretend",
+            "--verbose",
+            "--quiet",
+            "--update",
+            "--deep",
+            "--newuse",
+            "--changed-use",
+            "--changed-deps",
+            "--with-bdeps",
+            "--oneshot",
+            "--noreplace",
+            "--emptytree",
+            "--onlydeps",
+            "--usepkg",
+            "--usepkgonly",
+            "--getbinpkg",
+            "--getbinpkgonly",
+            "--buildpkg",
+            "--buildpkgonly",
+            "--binpkg-respect-use",
+            "--keep-going",
+            "--jobs",
+            "--load-average",
+            "--backtrack",
+            "--exclude",
+            "--tree",
+            "--columns",
+            "--nospinner",
+            "--quiet-build",
+            "--fetchonly",
+            "--fetch-all-uri",
+            "--autounmask",
+        ],
+    ),
+    (
+        JobClass::Unmerge,
+        &["--pretend", "--verbose", "--quiet", "--nospinner"],
+    ),
+    (
+        JobClass::Depclean,
+        &[
+            "--pretend",
+            "--verbose",
+            "--quiet",
+            "--nospinner",
+            "--exclude",
+            "--with-bdeps",
+        ],
+    ),
+    (JobClass::Sync, &["--quiet", "--verbose"]),
+    (JobClass::Select, &["--pretend", "--verbose", "--quiet"]),
+    (JobClass::Deselect, &["--pretend", "--verbose", "--quiet"]),
+];
+
+/// The forms ponte copies into a job, and the agreement test's input.
+pub const ALLOWLIST_EXAMPLES: &[(&str, &[&str])] = &[
+    ("emerge", &["-p", "-v", "sys-apps/portage"]),
+    ("emerge", &["-puDN", "@world"]),
+    ("emerge", &["--update", "--deep", "@world"]),
+    ("emerge", &["--getbinpkg", "sys-apps/portage"]),
+    ("emerge", &["-g", "sys-apps/portage"]),
+    ("emerge", &["--getbinpkg=y", "sys-apps/portage"]),
+    ("emerge", &["--getbinpkgonly", "sys-apps/portage"]),
+    ("emerge", &["-G", "sys-apps/portage"]),
+    ("emerge", &["-C", "sys-apps/portage"]),
+    ("emerge", &["--depclean", "sys-apps/portage"]),
+    ("emerge", &["--sync", "gentoo"]),
+    ("emerge", &["--deselect", "sys-apps/portage"]),
+    ("revdep-rebuild", &["-p"]),
+    ("qcheck", &["-q", "sys-apps/portage"]),
+];
+
+/// Every rule an allowlist file may keep, one per class the validator returns.
+pub const RULES: &[&str] = &[
+    "emerge update",
+    "emerge unmerge",
+    "emerge depclean",
+    "emerge sync",
+    "emerge select",
+    "emerge deselect",
+    "revdep-rebuild",
+    "qcheck",
+];
+
+/// The rule name for `class`.
+pub fn rule_name(class: JobClass) -> &'static str {
+    match class {
+        JobClass::Update => "emerge update",
+        JobClass::Unmerge => "emerge unmerge",
+        JobClass::Depclean => "emerge depclean",
+        JobClass::Sync => "emerge sync",
+        JobClass::Select => "emerge select",
+        JobClass::Deselect => "emerge deselect",
+        JobClass::Sestante(applet) => applet,
+    }
+}
+
+/// The long option names `rule` accepts; empty for an unknown rule.
+pub fn rule_options(rule: &str) -> Vec<&'static str> {
+    match rule {
+        "revdep-rebuild" => REVDEP_REBUILD_OPTIONS
+            .iter()
+            .map(|option| option.long)
+            .collect(),
+        "qcheck" => QCHECK_OPTIONS.iter().map(|option| option.long).collect(),
+        _ => ALLOWED
+            .iter()
+            .find(|(class, _)| rule_name(*class) == rule)
+            .map(|(_, names)| names.to_vec())
+            .unwrap_or_default(),
+    }
+}
+
+const REASON_SET_BY_AGENT: &str = "set by the agent";
+const REASON_MOVES_TARGET: &str = "moves the target system";
+const REASON_ABOVE_MAX: &str = "above the agent's maximum";
+const REASON_NOT_ALLOWED: &str = "not allowed for this job";
+const REASON_UNKNOWN_OPTION: &str = "unknown option";
+const REASON_PROGRAM: &str = "program not allowed";
+const REASON_CHANGES_COMMAND: &str = "changes the command";
+const REASON_ENV_ASSIGNMENT: &str = "environment assignment";
+const REASON_PATH: &str = "path argument not allowed";
+const REASON_POSITIONAL: &str = "not a valid atom for this job";
+const REASON_REPOSITORY: &str = "not a repository name";
+const REASON_MISSING_VALUE: &str = "missing value";
+const REASON_PRETEND: &str = "needs --pretend";
+
+/// The highest accepted `--jobs` value.
+const MAX_JOBS: u64 = 16;
+/// The highest accepted `--backtrack` value.
+const MAX_BACKTRACK: u64 = 100;
+
+/// Checks `args` against the allowlist for `applet`.
+///
+/// `applet` is `"emerge"` or a sestante applet name; `args` are the words after
+/// the program. `user_extra` and [`InvalidArg::index`] are indexes into `args`.
+///
+/// # Errors
+///
+/// Returns the first word the allowlist refuses.
+pub fn validate_argv(
+    applet: &str,
+    args: &[String],
+    user_extra: &[usize],
+) -> Result<Validated, InvalidArg> {
+    match applet {
+        "emerge" => validate_emerge(args, user_extra),
+        "revdep-rebuild" => validate_sestante("revdep-rebuild", args, user_extra),
+        "qcheck" => validate_sestante("qcheck", args, user_extra),
+        _ => Err(InvalidArg {
+            index: 0,
+            token: applet.to_owned(),
+            reason: REASON_PROGRAM.to_owned(),
+        }),
+    }
+}
+
+/// Checks an `emerge` argv.
+fn validate_emerge(args: &[String], user_extra: &[usize]) -> Result<Validated, InvalidArg> {
+    let tokens = match parse_recognized(args) {
+        Ok(tokens) => tokens,
+        Err(error) => return Err(refuse_parse_error(args, error)),
+    };
+    let class = detect_class(&tokens, user_extra);
+    let mut positionals = Vec::new();
+    let mut options = Vec::new();
+    for token in &tokens {
+        match token {
+            Token::Positional { text, index } => {
+                check_positional(*index, text, class, args)?;
+                positionals.push((*text).to_owned());
+            }
+            Token::Opt {
+                spec,
+                value,
+                index,
+                value_index,
+            } => {
+                if user_extra.contains(index) && changes_command(spec.long) {
+                    return Err(refusal(args, *index, REASON_CHANGES_COMMAND));
+                }
+                check_option(OptionCheck {
+                    args,
+                    long: spec.long,
+                    value: *value,
+                    index: *index,
+                    value_index: *value_index,
+                    class,
+                })?;
+                if !class_actions(class).contains(&spec.long) {
+                    options.push(ValidatedOption {
+                        long: spec.long.to_owned(),
+                        index: *index,
+                    });
+                }
+            }
+        }
+    }
+    Ok(Validated {
+        class,
+        positionals,
+        options,
+    })
+}
+
+/// Reads the class from the action options the agent itself supplied.
+fn detect_class(tokens: &[Token<'_>], user_extra: &[usize]) -> JobClass {
+    let mut class = None;
+    for token in tokens {
+        let Token::Opt {
+            spec, value, index, ..
+        } = token
+        else {
+            continue;
+        };
+        if user_extra.contains(index) {
+            continue;
+        }
+        let Some(action) = action_class(spec.long) else {
+            continue;
+        };
+        if matches!(action, JobClass::Select | JobClass::Deselect) && matches!(value, Some("n")) {
+            continue;
+        }
+        if class.is_none() {
+            class = Some(action);
+        }
+    }
+    class.unwrap_or(JobClass::Update)
+}
+
+/// The class an action option selects, when the allowlist supports it.
+fn action_class(long: &str) -> Option<JobClass> {
+    match long {
+        "--unmerge" | "--rage-clean" => Some(JobClass::Unmerge),
+        "--depclean" | "--prune" => Some(JobClass::Depclean),
+        "--sync" => Some(JobClass::Sync),
+        "--select" => Some(JobClass::Select),
+        "--deselect" => Some(JobClass::Deselect),
+        _ => None,
+    }
+}
+
+/// Whether a word changes which command runs.
+fn changes_command(long: &str) -> bool {
+    matches!(
+        long,
+        "--select" | "--deselect" | "--unmerge" | "--rage-clean" | "--depclean" | "--prune"
+    ) || lookup_long(long).is_some_and(|spec| spec.kind == Kind::Action)
+}
+
+/// The action names the class itself admits.
+fn class_actions(class: JobClass) -> &'static [&'static str] {
+    match class {
+        JobClass::Unmerge => &["--unmerge", "--rage-clean"],
+        JobClass::Depclean => &["--depclean", "--prune"],
+        JobClass::Sync => &["--sync"],
+        JobClass::Select => &["--select"],
+        JobClass::Deselect => &["--deselect"],
+        JobClass::Update | JobClass::Sestante(_) => &[],
+    }
+}
+
+/// One option token being checked.
+struct OptionCheck<'a> {
+    /// The request's words, for the refused token's exact text.
+    args: &'a [String],
+    /// The table's long name for the option.
+    long: &'a str,
+    /// The value, if the option has one.
+    value: Option<&'a str>,
+    /// The word the option was read from.
+    index: usize,
+    /// The separate value word, when the value came from its own word.
+    value_index: Option<usize>,
+    /// The class the whole request belongs to.
+    class: JobClass,
+}
+
+/// Checks one option token against the always-refused set and its class.
+fn check_option(check: OptionCheck<'_>) -> Result<(), InvalidArg> {
+    let OptionCheck {
+        args,
+        long,
+        value,
+        index,
+        value_index,
+        class,
+    } = check;
+    let value_at = value_index.unwrap_or(index);
+    match long {
+        "--ask" | "--color" | "--ignore-default-opts" => {
+            return Err(refusal(args, index, REASON_SET_BY_AGENT));
+        }
+        "--root" | "--config-root" | "--sysroot" | "--prefix" => {
+            return Err(refusal(args, index, REASON_MOVES_TARGET));
+        }
+        "--jobs" => {
+            let Some(value) = value else {
+                return Err(refusal(args, index, REASON_ABOVE_MAX));
+            };
+            match value.parse::<u64>() {
+                Ok(jobs) if (1..=MAX_JOBS).contains(&jobs) => {}
+                _ => return Err(refusal(args, value_at, REASON_ABOVE_MAX)),
+            }
+        }
+        "--backtrack" => {
+            if let Some(value) = value {
+                match value.parse::<u64>() {
+                    Ok(backtrack) if backtrack <= MAX_BACKTRACK => {}
+                    _ => return Err(refusal(args, value_at, REASON_ABOVE_MAX)),
+                }
+            }
+        }
+        "--autounmask" => match value {
+            None | Some("n") => {}
+            _ => return Err(refusal(args, value_at, REASON_NOT_ALLOWED)),
+        },
+        _ => {}
+    }
+    if class_actions(class).contains(&long) {
+        return Ok(());
+    }
+    let accepted = ALLOWED
+        .iter()
+        .find(|(allowed, _)| *allowed == class)
+        .map(|(_, names)| *names)
+        .unwrap_or(&[]);
+    if !accepted.contains(&long) {
+        return Err(refusal(args, index, REASON_NOT_ALLOWED));
+    }
+    Ok(())
+}
+
+/// Checks one positional word against the class's kind.
+fn check_positional(
+    index: usize,
+    text: &str,
+    class: JobClass,
+    args: &[String],
+) -> Result<(), InvalidArg> {
+    if is_env_assignment(text) {
+        return Err(refusal(args, index, REASON_ENV_ASSIGNMENT));
+    }
+    if is_path(text) {
+        return Err(refusal(args, index, REASON_PATH));
+    }
+    let ok = match class {
+        JobClass::Sync => is_repository_name(text),
+        JobClass::Unmerge => parse_atom(text).is_some(),
+        JobClass::Update | JobClass::Depclean | JobClass::Select | JobClass::Deselect => {
+            is_set(text) || parse_atom(text).is_some()
+        }
+        JobClass::Sestante(_) => parse_atom(text).is_some(),
+    };
+    if ok {
+        Ok(())
+    } else if class == JobClass::Sync {
+        Err(refusal(args, index, REASON_REPOSITORY))
+    } else {
+        Err(refusal(args, index, REASON_POSITIONAL))
+    }
+}
+
+/// Turns a tokeniser error into the allowlist's reason for that word.
+fn refuse_parse_error(args: &[String], error: portage_emerge_args::ParseError) -> InvalidArg {
+    use portage_emerge_args::ParseError;
+    match error {
+        ParseError::Unknown { index, shown } => {
+            let reason = known_option_reason(&shown).unwrap_or(REASON_UNKNOWN_OPTION);
+            refusal(args, index, reason)
+        }
+        ParseError::MissingValue { index, long } => {
+            let reason = refused_reason(long).unwrap_or(REASON_MISSING_VALUE);
+            refusal(args, index, reason)
+        }
+        ParseError::InvalidChoice { index, long, .. } => {
+            let reason = refused_reason(long).unwrap_or(REASON_NOT_ALLOWED);
+            refusal(args, index, reason)
+        }
+    }
+}
+
+/// The reason a word the tokeniser did not claim is still known.
+fn known_option_reason(shown: &str) -> Option<&'static str> {
+    let long = if let Some(rest) = shown.strip_prefix("--") {
+        rest.split('=').next().unwrap_or(rest)
+    } else {
+        let letters = shown.strip_prefix('-')?;
+        let letter = letters.chars().next()?;
+        let spec = lookup_short(letter)?;
+        return Some(if matches!(spec.long, "--jobs" | "--backtrack") {
+            REASON_ABOVE_MAX
+        } else {
+            REASON_NOT_ALLOWED
+        });
+    };
+    let spec = lookup_long(long)?;
+    Some(if matches!(spec.long, "--jobs" | "--backtrack") {
+        REASON_ABOVE_MAX
+    } else {
+        REASON_NOT_ALLOWED
+    })
+}
+
+/// The always-refused reason for a known long option, if it has one.
+fn refused_reason(long: &str) -> Option<&'static str> {
+    match long {
+        "--ask" | "--color" | "--ignore-default-opts" => Some(REASON_SET_BY_AGENT),
+        "--root" | "--config-root" | "--sysroot" | "--prefix" => Some(REASON_MOVES_TARGET),
+        _ => None,
+    }
+}
+
+/// A refusal naming the word at `index` exactly as the client sent it.
+fn refusal(args: &[String], index: usize, reason: &str) -> InvalidArg {
+    InvalidArg {
+        index,
+        token: args.get(index).cloned().unwrap_or_default(),
+        reason: reason.to_owned(),
+    }
+}
+
+/// `NAME=value` with an uppercase environment-variable name.
+fn is_env_assignment(text: &str) -> bool {
+    let Some((name, _)) = text.split_once('=') else {
+        return false;
+    };
+    let mut characters = name.chars();
+    let Some(first) = characters.next() else {
+        return false;
+    };
+    (first.is_ascii_uppercase() || first == '_')
+        && characters.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// A path that could name an ebuild or a binary package.
+fn is_path(text: &str) -> bool {
+    text.starts_with('/')
+        || text.starts_with('.')
+        || [".ebuild", ".tbz2", ".xpak", ".gpkg.tar"]
+            .iter()
+            .any(|suffix| text.ends_with(suffix))
+}
+
+/// A set name such as `@world`.
+fn is_set(text: &str) -> bool {
+    let Some(name) = text.strip_prefix('@') else {
+        return false;
+    };
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// A repository name as `--sync` takes it.
+fn is_repository_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+/// One exact option of a sestante applet's table.
+pub(crate) struct SestanteOption {
+    pub(crate) short: &'static str,
+    pub(crate) long: &'static str,
+    pub(crate) value: bool,
+}
+
+/// The options `revdep-rebuild` may run with; both are read-only.
+pub(crate) static REVDEP_REBUILD_OPTIONS: &[SestanteOption] = &[
+    SestanteOption {
+        short: "-p",
+        long: "--pretend",
+        value: false,
+    },
+    SestanteOption {
+        short: "-h",
+        long: "--help",
+        value: false,
+    },
+];
+
+/// The options `qcheck` may run with; `--root`, `--color` and `-u` are absent.
+pub(crate) static QCHECK_OPTIONS: &[SestanteOption] = &[
+    SestanteOption {
+        short: "-A",
+        long: "--noafk",
+        value: false,
+    },
+    SestanteOption {
+        short: "-B",
+        long: "--badonly",
+        value: false,
+    },
+    SestanteOption {
+        short: "-H",
+        long: "--nohash",
+        value: false,
+    },
+    SestanteOption {
+        short: "-T",
+        long: "--nomtime",
+        value: false,
+    },
+    SestanteOption {
+        short: "-P",
+        long: "--skip-protected",
+        value: false,
+    },
+    SestanteOption {
+        short: "-p",
+        long: "--prelink",
+        value: false,
+    },
+    SestanteOption {
+        short: "-v",
+        long: "--verbose",
+        value: false,
+    },
+    SestanteOption {
+        short: "-q",
+        long: "--quiet",
+        value: false,
+    },
+    SestanteOption {
+        short: "-C",
+        long: "--nocolor",
+        value: false,
+    },
+    SestanteOption {
+        short: "-h",
+        long: "--help",
+        value: false,
+    },
+    SestanteOption {
+        short: "-V",
+        long: "--version",
+        value: false,
+    },
+    SestanteOption {
+        short: "-F",
+        long: "--format",
+        value: true,
+    },
+    SestanteOption {
+        short: "-s",
+        long: "--skip",
+        value: true,
+    },
+];
+
+/// Checks a sestante applet's words with its own exact-match table.
+fn validate_sestante(
+    applet: &'static str,
+    args: &[String],
+    user_extra: &[usize],
+) -> Result<Validated, InvalidArg> {
+    validate_sestante_with(applet, args, user_extra, sestante_changes_command)
+}
+
+/// Whether an option of `applet` changes which command runs.
+///
+/// Every option of both applets is read-only today; a new applet or option
+/// must decide here, and a test pins today's answer.
+pub(crate) fn sestante_changes_command(_applet: &str, _long: &str) -> bool {
+    false
+}
+
+/// Checks a sestante applet's words with an injected command-change predicate.
+///
+/// The predicate is a parameter so a unit test can exercise the refusal branch
+/// for an option that today's table does not have.
+pub(crate) fn validate_sestante_with(
+    applet: &'static str,
+    args: &[String],
+    user_extra: &[usize],
+    changes_command: fn(&str, &str) -> bool,
+) -> Result<Validated, InvalidArg> {
+    let class = JobClass::Sestante(applet);
+    match applet {
+        "revdep-rebuild" => validate_revdep_rebuild(args, user_extra, class, changes_command),
+        "qcheck" => validate_qcheck(args, user_extra, class, changes_command),
+        _ => Err(InvalidArg {
+            index: 0,
+            token: applet.to_owned(),
+            reason: REASON_PROGRAM.to_owned(),
+        }),
+    }
+}
+
+/// `revdep-rebuild` is read-only only with `--pretend`.
+fn validate_revdep_rebuild(
+    args: &[String],
+    user_extra: &[usize],
+    class: JobClass,
+    changes_command: fn(&str, &str) -> bool,
+) -> Result<Validated, InvalidArg> {
+    let mut pretend = false;
+    let mut help = false;
+    let mut options = Vec::new();
+    // Scan every word: a leading `--help` must not hide a refused tail that
+    // the applet would still receive.
+    for (index, word) in args.iter().enumerate() {
+        if !word.starts_with('-') {
+            return Err(refusal(args, index, REASON_POSITIONAL));
+        }
+        let Some(option) = REVDEP_REBUILD_OPTIONS
+            .iter()
+            .find(|option| option.short == word || option.long == word)
+        else {
+            return Err(refusal(args, index, REASON_NOT_ALLOWED));
+        };
+        if user_extra.contains(&index) && changes_command("revdep-rebuild", option.long) {
+            return Err(refusal(args, index, REASON_CHANGES_COMMAND));
+        }
+        options.push(ValidatedOption {
+            long: option.long.to_owned(),
+            index,
+        });
+        match option.long {
+            "--pretend" => pretend = true,
+            "--help" => help = true,
+            _ => {}
+        }
+    }
+    if !help && !pretend {
+        return Err(InvalidArg {
+            index: 0,
+            token: args
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "revdep-rebuild".to_owned()),
+            reason: REASON_PRETEND.to_owned(),
+        });
+    }
+    Ok(Validated {
+        class,
+        positionals: Vec::new(),
+        options,
+    })
+}
+
+/// `qcheck` takes its exact options and package atoms, never a bundle.
+fn validate_qcheck(
+    args: &[String],
+    user_extra: &[usize],
+    class: JobClass,
+    changes_command: fn(&str, &str) -> bool,
+) -> Result<Validated, InvalidArg> {
+    let mut positionals = Vec::new();
+    let mut options = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        let word = args[index].as_str();
+        if word.starts_with('-') {
+            let Some(option) = QCHECK_OPTIONS
+                .iter()
+                .find(|option| option.short == word || option.long == word)
+            else {
+                return Err(refusal(args, index, REASON_NOT_ALLOWED));
+            };
+            if user_extra.contains(&index) && changes_command("qcheck", option.long) {
+                return Err(refusal(args, index, REASON_CHANGES_COMMAND));
+            }
+            options.push(ValidatedOption {
+                long: option.long.to_owned(),
+                index,
+            });
+            if option.value {
+                if args.get(index + 1).is_none() {
+                    return Err(refusal(args, index, REASON_MISSING_VALUE));
+                }
+                index += 2;
+            } else {
+                index += 1;
+            }
+        } else {
+            check_positional(index, word, class, args)?;
+            positionals.push(word.to_owned());
+            index += 1;
+        }
+    }
+    Ok(Validated {
+        class,
+        positionals,
+        options,
+    })
+}

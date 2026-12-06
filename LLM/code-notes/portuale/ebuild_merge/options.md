@@ -23,6 +23,9 @@ Env-var-sourced merge options for `run_merge` plus the `movefile` xattr policy.
 - `config_root`: Deliberately an explicit field, not an ambient env read inside this module -- the same "explicit parameter, not an ambient env read inside library code" reasoning `portage_fetch::FetchOptions::gentoo_mirrors` already established.
 - `log_file`: the same-slot-replace/binary-merge `prerm`/`postrm`/`setup` hooks are reached through `unmerge_one_installed`/`run_binary_merge`'s own `run_hook` closures; they printed straight to the terminal even under `-jN`/`--quiet-build`.
 
+## impl MergeOptions::record_merged_world
+- The merge-side entry point for the per-entry world record (#980): calls the run's `world_recorder` with the just-merged `(category, package, slot)` triple and returns the added atoms. Empty outside `emerge` runs (`world_recorder` is `None` there). Called after `publish_merged_entry`, still inside the merge's critical section, in both `merge_after_install` and `merge_binpkg_finish`.
+
 ## impl MergeOptions::from_env
 - Portage's `settings`-derived merge configuration via the shortcut every real-execution CLI boundary in portuale takes (`PORTAGE_TMPDIR`/`PKGDIR`/..., no full profile+`make.conf` resolution): `CONFIG_PROTECT`/`CONFIG_PROTECT_MASK`, `DISTDIR`, the `FEATURES` tokens, `NOCONFMEM` presence, `PORTAGE_CONFIGROOT` (default `"/"`). Shared by `ebuild <file> merge`/`qmerge` (`ebuild.rs`) and `emerge <atom>` (`emerge_build::run_source_merge`).
 - `install_mask`/`install_mask_prunes_usr_share`: the `emerge <atom>` production path overrides both fields from the resolved `Config` (`make.conf` `INSTALL_MASK`/`FEATURES`) right after this; the env read is the `ebuild <file> merge`/`qmerge` fallback, matching every other var here.

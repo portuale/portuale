@@ -559,6 +559,23 @@ pub(crate) struct PrintJsonArgs<'a> {
     pub(crate) candidate_options: CandidateOptions,
 }
 
+/// The `entries` array of the `--json` document: one object per entry, in
+/// merge order, brackets included. `--json` and the `plan` event share it, so
+/// the two cannot drift.
+pub(crate) fn entries_json(
+    entries: &[GraphEntry],
+    top_level_pkgs: &HashSet<(String, String)>,
+    verbose: bool,
+    running_root: Option<&Path>,
+) -> String {
+    let objects: Vec<String> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| entry_to_json(e, i, top_level_pkgs, verbose, running_root))
+        .collect();
+    format!("[{}]", objects.join(","))
+}
+
 /// The whole `--json` output as one line, no pretty-printing (a
 /// portuale-specific convenience format, not a stable schema). With
 /// `verbose` it ends with `kept` (see [`kept_packages`]), `request` (the
@@ -586,11 +603,7 @@ pub(crate) fn print_json(args: PrintJsonArgs<'_>) {
         request,
         candidate_options,
     } = args;
-    let entries_json: Vec<String> = entries
-        .iter()
-        .enumerate()
-        .map(|(i, e)| entry_to_json(e, i, top_level_pkgs, verbose, running_root))
-        .collect();
+    let entries_json = entries_json(entries, top_level_pkgs, verbose, running_root);
     let conflicts_json: Vec<String> = slot_conflicts.iter().map(slot_conflict_to_json).collect();
     let changed_deps_report_json: Vec<String> = changed_deps_report
         .iter()
@@ -661,8 +674,8 @@ pub(crate) fn print_json(args: PrintJsonArgs<'_>) {
         String::new()
     };
     println!(
-        "{{\"entries\":[{}],\"backtrack\":{{\"restarts\":{},\"max\":{}}},\"slot_conflicts\":[{}],\"changed_deps_report\":[{}],\"autounmask_keyword_changes\":[{}],\"autounmask_use_changes\":[{}],\"autounmask_license_changes\":[{}],\"autounmask_mask_changes\":[{}],\"abi_rebuilds\":[{}]{},\"aborted\":{}{}}}",
-        entries_json.join(","),
+        "{{\"entries\":{},\"backtrack\":{{\"restarts\":{},\"max\":{}}},\"slot_conflicts\":[{}],\"changed_deps_report\":[{}],\"autounmask_keyword_changes\":[{}],\"autounmask_use_changes\":[{}],\"autounmask_license_changes\":[{}],\"autounmask_mask_changes\":[{}],\"abi_rebuilds\":[{}]{},\"aborted\":{}{}}}",
+        entries_json,
         backtrack_restarts,
         backtrack_max,
         conflicts_json.join(","),

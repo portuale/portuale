@@ -1,9 +1,9 @@
 # crates/sestante/src/applets/emirrordist/mod.rs
 Files: `mod.rs` (dispatch, repo selection, layout math, fetch/deletion orchestration), `opts.rs` (option table, env defaults, validations), `check.rs` (Manifest scan, per-file check, unused walk, deletion), `logs.rs` (rows, summary, log files), `db.rs` (line-oriented database), `fetch.rs` (network and filesystem fetch), `content.rs` (content-hash database).
-`emirrordist`: Portage's distfiles mirroring tool; without `--mirror` it keeps the comparison-only action described below.
+`emirrordist`: Portage's distfiles mirroring tool; `--mirror` is its only action, and a run without it is a usage error.
 ## fn run
-Own implementation of the dry-run half of Portage's `emirrordist` (read for behaviour only). Owner decision
-2026-11-30: in scope, low priority, no network ever. The applet compares `--distfiles DIR` with the `DIST` lines of
+Own implementation of Portage's `emirrordist` (read for behaviour only). Owner decision
+2026-11-30: in scope. The applet checks `--distfiles DIR` against the `DIST` lines of
 the Manifests of the chosen repository (`--repo NAME`; else the only configured repository — the
 `main-repo`/all-repositories fallback was replaced by the original's one-repository rule, see "module split").
 One row per finding: `missing` (named, not in DIR), `bad` (size or any supported Manifest hash differs; checked on
@@ -12,10 +12,8 @@ in RAM: acceptable for this slice, streaming would need a new digest entry point
 names), then a summary line. `--json`: one object per row plus `{"status":"summary",...}`.
 - Distfile names come from every Manifest of every ebuild of the repository, not from SRC_URI evaluated under USE
   (so `--ignore-use` is the only behaviour; the flag is accepted and ignored).
-- Exit codes (comparison action): 0 consistent (unused files alone do not matter), 1 a dry run found missing or
-  bad files, 2 usage, I/O, unsupported layout, or a real run that would have to fetch. A real run with missing or
-  bad files stops before it removes anything and writes only the success and failure logs. A `--mirror` run
-  fetches instead and returns 0 even when a fetch failed (see "fetching").
+- Exit codes: 0 when the mirror run completed, even when a fetch failed (see "fetching"); 2 for usage
+  (including a run without `--mirror`), I/O, or an unsupported layout. There is no exit 1.
 - What used to be accepted and ignored is now implemented in the sections below: `--fetch-log-dir`,
   `--temp-dir`, `--distfiles-db`, `--restrict-mirror-exemptions`, `--mirror`, `--scheduled-deletion-log`,
   `--deletion-db`, `--recycle-db`, `--distfiles-local`, `--tries`, `-j`, `--load-average`, and the content-hash
@@ -122,11 +120,19 @@ edit (`mod emirrordist;` resolves both shapes).
 ## fn run — action and option parity (T7)
 
 - `--mirror` is the original's only action (`main.py:210-216`, required at
-  `:457`). Without it this port keeps the comparison run: a decided difference,
-  so existing invocations (and the earlier S2 behaviour) keep working
-  (`run` branches on `Opts::mirror`). A mirror run checks every Manifest name,
-  fetches what is missing/bad, then runs the deletion phase; the comparison run
-  still stops before touching anything when a fetch would be needed.
+  `:457-459`). A run without it, and without `--version`/`--help`, prints the
+  usage and exits 2 after the option validation, the point where the original
+  raises `No action specified` (capture `LLM/evidence/09.968/t2-action.txt`).
+  A mirror run checks every Manifest name, fetches what is missing/bad, then
+  runs the deletion phase. The comparison-only `need_fetch` path is gone: a
+  file with nothing to fetch stays `skipped`, as the original's
+  `FetchIterator` does.
+- A stray positional word is refused (`no arguments are taken`). The original
+  passes it through `parse_known_args` (`main.py:229`) and ignores it; the same
+  capture shows `--mirror stray-word` and `--mirror --no-such-option` both exit
+  0 there. Refusing both is a decided difference, pinned by
+  `stray_positional_is_refused` and `json_rows_and_usage_errors`: a word the
+  port cannot place is more likely a mistake than something to ignore.
 - `--version` prints `emirrordist (sestante) <CARGO_PKG_VERSION>` (the applet
   banner convention, `eix`); the original prints `Portage <version>`, a decided
   difference.
@@ -151,8 +157,13 @@ edit (`mod emirrordist;` resolves both shapes).
 - `--strict-manifests y|n` (`main.py:75-80,437-441`) is applied while the
   Manifest is read: under `y`, a malformed DIST line, an odd digest list or an
   unknown digest name is an error naming the Manifest; otherwise the line is
-  skipped (a decided difference: Portage hands such input to its own Manifest
-  reader, which may be stricter).
+  skipped. The original only puts `strict` into `settings.features`; the mirror
+  path never reads it, so `y` and `n` behave identically there
+  (`LLM/evidence/09.968/t3-strict.txt`): a malformed line is silently dropped
+  and the `SRC_URI` name reports `digest entry missing`, an unknown digest is
+  kept and the file reports `incomplete digests`, and a name listed twice is
+  merged with the last line winning. The port's refusals are decided
+  differences, kept so a line it cannot read or verify is never used.
 - `--whitelist-from` takes a file or a directory; the directory is walked
   depth-first with one ascending sort per directory, skipping dot files, `~`
   backups and VCS directories (`_recursive_file_list`, `main.py:415-435`).
@@ -199,7 +210,8 @@ Values per database:
 - `--distfiles-db` gets a `name -> cpv` row from the Manifest scan (the scan
   already knows the owner), not only from the fetch path. The original writes it
   in `FetchTask._start`; doing it earlier keeps the cpv available to the T9 logs
-  in comparison mode, a decided difference recorded here.
+  even before any fetch, a decided difference recorded here and pinned by
+  `distfiles_db_maps_each_name_to_its_cpv`.
 - `--scheduled-deletion-log` (`MirrorDistTask.py:139-176`) groups the remaining
   rows by `max(row_time + delay, now)` formatted `%Y-%m-%d` (UTC), writes a date
   line then `\t<name>\t<cpv>` (cpv from the distfiles db, else `unknown`), using
@@ -264,20 +276,29 @@ Network:
   `wget -c -v -t 1 --passive-ftp --no-check-certificate --timeout=60 -U "Portage (Gentoo, gentoo.org) emirrordist" -O "${DISTDIR}/${FILE}" "${URI}"`.
   It is expanded with `portage_fetch::expand_and_split` and spawned directly (no
   shell), stdin from `/dev/null`, stdout+stderr captured.
-- `--tries` (default 10, 0 unlimited) bounds the candidate list; a decided
-  simplification of `_next_uri`'s half-budget switch: the ordered list already
-  has the random mirror order, so the port takes its prefix.
+- `--tries` (default 10, 0 unlimited) drives `next_uri`, a line-for-line port
+  of `_next_uri` (`FetchTask.py:274-296`): mirror groups in `SRC_URI` order
+  before the primaries while more than half the budget is left, the primaries
+  always tried, even past the budget (capture
+  `LLM/evidence/09.968/t5-tries.txt`). `--tries 0` stays unlimited as a
+  decided difference (Q37 in `LLM/portage-quirks.md`).
 - A bad size/digest deletes the temp file and tries the next URI; a good one is
   renamed to the primary layout path (`ensure_dirs` + `fs::rename`, copy
   fallback), then the secondary layouts get hardlinks, or relative symlinks with
   `--symlinks` (`FetchTask.py:528-613`).
 - `--fetch-log-dir` receives the merged wget output per file and is removed on
   success.
-- `RESTRICT=fetch` drops every URI without `fetch+`/`mirror+`; `RESTRICT=fetch`
-  or `mirror` drops `mirror://` URIs unless `mirror+` or the mirror name is in
-  `--restrict-mirror-exemptions` (`FetchIterator.py:190-217`). `use_reduce`'s
-  `matchnone` nuance is approximated by evaluating conditionals against USE with
-  missing flags unset; a file with nothing left to fetch is skipped silently.
+- `RESTRICT` is read as `use_reduce(flat=True, matchnone=True)`
+  (`FetchIterator.py:168-176`): every `flag? ( ... )` and `!flag? ( ... )`
+  group is dropped, nested groups included, without consulting `USE`; a plain
+  `mirror`/`fetch` token still applies. An unbalanced string skips every
+  distfile of the cpv and writes `<cpv>\t\tuse_reduce exception <msg>` to the
+  failure log (`restrict_unconditional`; capture
+  `LLM/evidence/09.968/t4-restrict.txt`). `RESTRICT=fetch` drops every URI
+  without `fetch+`/`mirror+`; `RESTRICT=fetch` or `mirror` drops `mirror://`
+  URIs unless `mirror+` or the mirror name is in `--restrict-mirror-exemptions`
+  (`FetchIterator.py:190-217`); a file with nothing left to fetch is skipped
+  silently.
 - `-j` fetches on that many threads (`std::thread::scope`); `--load-average`
   over `/proc/loadavg` drops to one. Results are applied in job order, so rows
   and logs do not depend on the thread count. Each thread has its own
@@ -302,17 +323,38 @@ Network:
   distfile name through this database before applying the whitelist and
   `file_owners` checks.
 
-## residues and decided differences (no backlog numbers)
+## decided differences (no backlog numbers)
 
-- The comparison action (`--mirror` absent) is kept; the original has only the
-  mirror action.
-- Success/deletion logs without `--distfiles-db` stay bare names.
-- `--strict-manifests` interpretation is ours (a malformed/unknown-digest DIST
-  line is the error); Portage defers to its Manifest reader.
-- `--tries` is a prefix of the candidate list (see above).
+- A stray positional word (and an unknown option) is refused; the original's
+  `parse_known_args` ignores both, pinned by `stray_positional_is_refused`.
+- Success, deletion and failure logs without `--distfiles-db` stay bare
+  names. The original always writes `cpv<TAB>file<TAB>msg`
+  (`Config.py:122-143`; `FetchTask.py:159`, `DeletionTask.py:128`) because its
+  fetch and deletion tasks hold the cpv; the port has one only when the user
+  asks for the database, so it does not invent one. Pinned by
+  `success_and_deletion_logs_without_a_db_carry_bare_names` and
+  `failure_log_lines_carry_the_cpv`.
+- `--distfiles-db` is filled during the Manifest scan, before any fetch; the
+  original writes a name only when its fetch starts (`FetchTask.py:60-67`).
+  The scan already knows the owner, so the earlier write is a decided
+  difference, pinned by `distfiles_db_maps_each_name_to_its_cpv`.
+- `--strict-manifests`: under `y` the port refuses a malformed DIST line or an
+  unknown digest name (rc 2, naming the Manifest); the original applies no such
+  check while mirroring and reports the file as a failed fetch instead
+  (`incomplete digests`, `digest entry missing`; `LLM/evidence/09.968/t3-strict.txt`).
+  Pinned by `strict_manifests_unknown_digest` and `strict_manifests_malformed_line`.
+- A name listed twice in one Manifest with different sizes uses the **first**
+  line; the original merges the lines and lets the last size and digest win.
+  Such a Manifest contradicts itself, so reporting the mismatch (rather than
+  silently picking either line) is the decided difference, pinned by
+  `strict_manifests_duplicate_name`.
+- `--tries 0` is unlimited; the original then tries primaries only and never
+  a mirror (Q37), pinned by `next_uri_tries_zero_is_unlimited`.
 - The repository default rule no longer prefers `[DEFAULT] main-repo`; it is the
   original's one-repository rule.
-- `RESTRICT` conditionals are evaluated with unset flags false, not
-  `use_reduce(matchnone=True)`.
-- The comparison's parallel check default remains one thread (a check reads a
-  whole file into memory), a decided difference already recorded under S2.
+- The check streams each file through `portage_fetch::verify_digests_reader`
+  (64 KiB) instead of reading it whole into memory, pinned by
+  `check_streams_a_large_file` (512 MiB sparse file, peak RSS 7328 KiB where
+  the whole-file read peaked at 531312 KiB) and the `check_digest_boundaries`
+  unit test; `-j` parallelism is unchanged (the phase was already parallel,
+  #975 only bounded the memory).

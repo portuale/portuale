@@ -154,14 +154,36 @@ pub(crate) fn clock_gate(
     server_time: u64,
     max_skew: u64,
 ) -> Option<String> {
+    clock_gate_with(
+        crate::deterministic::enabled(),
+        client_time,
+        server_time,
+        max_skew,
+    )
+}
+
+/// [`clock_gate`] with the deterministic mode supplied, so the tests can run
+/// both. The mode replaces the measured skew with the smallest value the gate
+/// rejects, so the line still reads as a failure.
+pub(crate) fn clock_gate_with(
+    deterministic: bool,
+    client_time: Option<&str>,
+    server_time: u64,
+    max_skew: u64,
+) -> Option<String> {
     if max_skew == 0 {
         return None;
     }
     let client: u64 = client_time?.parse().ok()?;
     let skew = server_time.abs_diff(client);
     if skew > max_skew {
+        let shown = if deterministic {
+            max_skew.saturating_add(1)
+        } else {
+            skew
+        };
         Some(format!(
-            "client/server clocks differ by {skew}s (limit {max_skew}s)"
+            "client/server clocks differ by {shown}s (limit {max_skew}s)"
         ))
     } else {
         None

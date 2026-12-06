@@ -8,6 +8,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use portuale_agent::lines::{FrozenLines, write_screen};
 use portuale_agent::meta::{LINES_FILE, LINES_INDEX_FILE, META_FILE, PTY_FILE, SCREEN_FILE};
@@ -481,4 +482,58 @@ fn a_tail_view_follows_a_running_job_and_keeps_its_count() {
     assert!(all.contains("ready"), "{all:?}");
     assert!(all.contains("done"), "{all:?}");
     assert_eq!(frame.total_lines, info.total_lines);
+}
+
+/// Poll the record until the job reaches `wanted`, or fail after ten seconds.
+fn wait_for_state(runner: &Runner, job: &JobId, wanted: JobState) {
+    let started = Instant::now();
+    loop {
+        let info = runner.info(job).unwrap();
+        if info.state == wanted {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "job {job} stayed {:?}, wanted {wanted:?}",
+            info.state
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn resize_rewraps_later_output() {
+    let dir = TestDir::new("resize-rewrap");
+    let runner = start_runner(&dir);
+    let job = runner
+        .submit(RunRequest {
+            argv: vec![
+                "/bin/sh".to_owned(),
+                "-c".to_owned(),
+                "read -r _; printf 'x%.0s' $(seq 100); echo".to_owned(),
+            ],
+            user_extra: None,
+            cols: 80,
+            rows: 24,
+            env_allow: None,
+        })
+        .unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+
+    // The job writes nothing until the input arrives, and vt100 does not
+    // reflow rows already drawn, so all 100 characters are laid out at the
+    // width the terminal has when they arrive.
+    runner.resize(&job.job, 24, 40).unwrap();
+    runner.write_input(&job.job, b"\n").unwrap();
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Done, "{info:?}");
+    assert_eq!((info.rows, info.cols), (24, 40), "{info:?}");
+
+    let view = runner.views().open(&job.job, Anchor::Tail, 10, 10).unwrap();
+    let frame = runner.views().frame(view, 0).unwrap().unwrap();
+    assert_eq!(
+        texts(&frame),
+        ["x".repeat(40), "x".repeat(40), "x".repeat(20)]
+    );
 }

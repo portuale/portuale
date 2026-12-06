@@ -23,6 +23,54 @@ pub enum Request {
         /// The job to interrupt.
         job: JobId,
     },
+    /// Kill a running job and every process it started.
+    Kill {
+        /// The job to kill.
+        job: JobId,
+    },
+    /// Type bytes into a running job's terminal.
+    Input {
+        /// The job to type into.
+        job: JobId,
+        /// The bytes to write, base64-encoded.
+        data: String,
+    },
+    /// Answer a running job's prompt with one line of text.
+    Answer {
+        /// The job to answer.
+        job: JobId,
+        /// The line to write, without its newline.
+        text: String,
+    },
+    /// Change a running job's terminal size.
+    Resize {
+        /// The job whose terminal to resize.
+        job: JobId,
+        /// New height in rows.
+        rows: u16,
+        /// New width in columns.
+        cols: u16,
+    },
+    /// Attach this connection to a running job's terminal.
+    Attach {
+        /// The job to attach to.
+        job: JobId,
+    },
+    /// Type raw bytes into the attached job's terminal.
+    AttachInput {
+        /// The bytes to write, base64-encoded.
+        data: String,
+    },
+    /// Stop the attachment this connection holds.
+    Detach,
+    /// Ask for a stream of job-state events on this connection.
+    SubscribeEvents {
+        /// Only this job's events; every job's when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job: Option<JobId>,
+    },
+    /// Stop the event stream this connection subscribed to.
+    UnsubscribeEvents,
     /// Open a terminal view.
     View(ViewRequest),
     /// Scroll an open view.
@@ -64,6 +112,59 @@ pub enum Response {
         /// Its state right after the interrupt.
         state: JobState,
     },
+    /// The kill was requested and the job is ending.
+    Kill {
+        /// The job that was killed.
+        job: JobId,
+        /// Its state right after the request.
+        state: JobState,
+    },
+    /// The input was written to the job's terminal.
+    Input {
+        /// The job that received it.
+        job: JobId,
+    },
+    /// The answer was written to the job's terminal.
+    Answer {
+        /// The job that received it.
+        job: JobId,
+    },
+    /// The terminal's new size.
+    Resize {
+        /// The job that was resized.
+        job: JobId,
+        /// Its new height in rows.
+        rows: u16,
+        /// Its new width in columns.
+        cols: u16,
+    },
+    /// The terminal is attached; the current screen follows.
+    Attach {
+        /// The terminal's height in rows.
+        rows: u16,
+        /// The terminal's width in columns.
+        cols: u16,
+        /// The screen as formatted text, so the client starts correct.
+        screen: String,
+    },
+    /// Raw terminal output pushed to an attached client.
+    AttachData {
+        /// The output bytes, base64-encoded.
+        data: String,
+    },
+    /// The attached job ended; the attachment is over.
+    AttachEnd {
+        /// The job's final state.
+        state: JobState,
+    },
+    /// The attachment was released.
+    Detach,
+    /// The event stream is open; [`Response::Event`] frames follow.
+    SubscribeEvents,
+    /// The event stream is closed.
+    UnsubscribeEvents,
+    /// One job-state event pushed to a subscribed client.
+    Event(JobEvent),
     /// A view is open; a full [`ViewFrame`] follows.
     View {
         /// The new view.
@@ -83,6 +184,25 @@ pub enum Response {
     Error(ProtocolError),
 }
 
+/// One event pushed to a client that subscribed to job states.
+///
+/// The inner tag is required because [`Response`] is internally tagged and a
+/// unit variant could not be serialised inside it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum JobEvent {
+    /// A job reached `state`.
+    State {
+        /// The job that changed.
+        job: JobId,
+        /// Its new state.
+        state: JobState,
+    },
+    /// The subscription was cut because the client did not keep up; the
+    /// client resyncs with `list` and subscribes again.
+    Lagged,
+}
+
 /// Why the agent refused a request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "snake_case")]
@@ -94,6 +214,15 @@ pub enum ProtocolError {
     /// One argv token was refused; the client shows the reason under that
     /// token of the free-text field.
     InvalidArg(InvalidArg),
+    /// The request was valid but the agent will not carry it out; `reason`
+    /// says why, in a sentence a person can read.
+    Refused {
+        /// Why the agent refused, for the person who asked.
+        reason: String,
+    },
+    /// Another client holds this job's exclusive write slot, or the job is
+    /// already attached.
+    Busy,
 }
 
 /// The token that broke a `run` request.

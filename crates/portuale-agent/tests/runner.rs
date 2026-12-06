@@ -3,13 +3,14 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use portuale_agent::meta::{FORMAT_VERSION, JobMeta, LINES_INDEX_FILE, PTY_FILE, STATUS_FILE};
-use portuale_agent::{Error, Runner};
-use portuale_agent_proto::{JobId, JobState, RunRequest};
+use portuale_agent::meta::{JobMeta, LINES_FILE, LINES_INDEX_FILE, PTY_FILE, STATUS_FILE};
+use portuale_agent::{AttachEvent, Error, JobScope, Retention, Runner, StoredJob};
+use portuale_agent_proto::{JobEvent, JobId, JobState, RunRequest};
 
 /// A scratch directory removed when the test ends.
 struct TestDir {
@@ -97,8 +98,9 @@ fn wait_for_state(runner: &Runner, job: &JobId, wanted: JobState) {
         }
         assert!(
             started.elapsed() < Duration::from_secs(10),
-            "job {job} stayed {:?}, wanted {wanted:?}",
-            info.state
+            "job {job} stayed {:?}, wanted {wanted:?}: {:?}",
+            info.state,
+            JobMeta::load(&runner.job_dir(job)).ok()
         );
         thread::sleep(Duration::from_millis(10));
     }
@@ -270,7 +272,8 @@ fn meta_records_argv_user_extra_state_times_and_size() {
     assert_eq!(info.state, JobState::Done, "{info:?}");
 
     let meta = read_meta(&runner, &job.job);
-    assert_eq!(meta.format_version, FORMAT_VERSION);
+    // A job that was never resized keeps the older layout.
+    assert_eq!(meta.format_version, 1);
     assert_eq!(
         meta.argv.iter().map(String::as_str).collect::<Vec<_>>(),
         ["/bin/sh", "-c", "stty size; sleep 0.05"]
@@ -321,6 +324,39 @@ fn job_ids_sort_by_age() {
     for job in &jobs {
         runner.wait(job).unwrap();
     }
+}
+
+#[test]
+fn finished_jobs_are_pruned_after_a_run() {
+    let dir = TestDir::new("pruned");
+    let runner = Runner::adopt_with_retention(
+        dir.path(),
+        env!("CARGO_BIN_EXE_portuale-agent"),
+        JobScope::None,
+        Vec::new(),
+        Some(Retention {
+            keep_jobs: 1,
+            keep_days: 0,
+        }),
+    )
+    .unwrap();
+    let mut jobs = Vec::new();
+    for _ in 0..3 {
+        let job = runner.submit(sh("true")).unwrap().job;
+        runner.wait(&job).unwrap();
+        jobs.push(job);
+    }
+
+    let mut left = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    left.sort();
+    assert_eq!(
+        left,
+        vec![jobs[2].to_string()],
+        "kept jobs other than the newest"
+    );
 }
 
 #[test]
@@ -608,6 +644,278 @@ fn a_leaked_slave_does_not_block_the_output_pump() {
 }
 
 #[test]
+fn kill_ends_a_job_that_ignores_sigint() {
+    let dir = TestDir::new("kill-int");
+    let runner = start_runner(&dir);
+    let ready = dir.path().join("ready");
+    // The shell's ignored `SIGINT` is inherited by the sleep it starts, so the
+    // interrupt cannot end the job.
+    let script = format!(
+        "trap '' INT\necho ready > \"{}\"\nsleep 60\n",
+        ready.display()
+    );
+    let job = runner.submit(sh(&script)).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+    wait_for_path(&ready);
+
+    runner.cancel(&job.job).unwrap();
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        runner.info(&job.job).unwrap().state,
+        JobState::Running,
+        "the interrupt ended a job that ignores it"
+    );
+
+    runner.kill(&job.job).unwrap();
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Cancelled, "{info:?}");
+    assert_eq!(info.exit, None, "{info:?}");
+    let meta = read_meta(&runner, &job.job);
+    assert_eq!(meta.last_event.as_deref(), Some("killed"), "{meta:?}");
+    assert_eq!(meta.signal, Some(libc::SIGKILL), "{meta:?}");
+
+    // The queue moves on.
+    let next = runner.submit(sh("echo next")).unwrap();
+    assert_eq!(runner.wait(&next.job).unwrap().state, JobState::Done);
+}
+
+#[test]
+fn kill_reaches_every_process_group_of_the_job() {
+    let dir = TestDir::new("kill-groups");
+    let runner = start_runner(&dir);
+    let pid_file = dir.path().join("pid");
+    // `set -m` puts the background sleep in its own process group, so reaching
+    // only the shell's group would leave it running.
+    let script = format!(
+        "set -m\ntrap '' INT\nsleep 60 &\necho $! > \"{}\"\nwait\n",
+        pid_file.display()
+    );
+    let job = runner.submit(sh(&script)).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+    wait_for_path(&pid_file);
+    let pid = fs::read_to_string(&pid_file).unwrap().trim().to_owned();
+
+    runner.kill(&job.job).unwrap();
+
+    let proc_dir = PathBuf::from(format!("/proc/{pid}"));
+    let started = Instant::now();
+    while proc_dir.exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the background process {pid} survived the kill"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Cancelled, "{info:?}");
+}
+
+#[test]
+fn kill_after_exit_is_job_not_running() {
+    let dir = TestDir::new("kill-errors");
+    let runner = start_runner(&dir);
+    let job = runner.submit(sh("true")).unwrap();
+    runner.wait(&job.job).unwrap();
+    assert!(matches!(
+        runner.kill(&job.job).unwrap_err(),
+        Error::JobNotRunning(_)
+    ));
+    assert!(matches!(
+        runner.kill(&JobId::new("not-a-job")).unwrap_err(),
+        Error::UnknownJob(_)
+    ));
+}
+
+#[test]
+fn kill_during_merge_is_refused() {
+    let dir = TestDir::new("kill-in-merge");
+    let runner = start_runner(&dir);
+    let ready = dir.path().join("ready");
+    let script = event_script(
+        &[r#"{"ev":"merge_start","cpv":"dev-libs/fixture-1"}"#],
+        &format!("echo ready > \"{}\"\nsleep 60\n", ready.display()),
+    );
+    let job = runner.submit(sh(&script)).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+    wait_for_path(&ready);
+    // The event reader parses the line on its own thread.
+    thread::sleep(Duration::from_millis(200));
+
+    let error = runner.kill(&job.job).unwrap_err();
+    assert!(matches!(error, Error::KillRefusedInMerge), "{error:?}");
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        runner.info(&job.job).unwrap().state,
+        JobState::Running,
+        "the refusal still killed the job"
+    );
+
+    // Cancel stays the way to stop a job that is merging.
+    runner.cancel(&job.job).unwrap();
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Cancelled, "{info:?}");
+}
+
+#[test]
+fn kill_between_merges_is_allowed() {
+    let dir = TestDir::new("kill-between-merges");
+    let runner = start_runner(&dir);
+    let ready = dir.path().join("ready");
+    let script = event_script(
+        &[
+            r#"{"ev":"merge_start","cpv":"dev-libs/fixture-1"}"#,
+            r#"{"ev":"merge_done","cpv":"dev-libs/fixture-1"}"#,
+            r#"{"ev":"pkg_done","cpv":"dev-libs/fixture-1","ok":true,"duration_ms":1}"#,
+        ],
+        &format!("echo ready > \"{}\"\nsleep 60\n", ready.display()),
+    );
+    let job = runner.submit(sh(&script)).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+    wait_for_path(&ready);
+    thread::sleep(Duration::from_millis(200));
+
+    runner.kill(&job.job).unwrap();
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Cancelled, "{info:?}");
+    assert_eq!(
+        read_meta(&runner, &job.job).last_event.as_deref(),
+        Some("killed")
+    );
+}
+
+#[test]
+fn kill_with_unknown_merge_state_follows_the_rule() {
+    // An adopted job has no event pipe, so its merge state is unknown. A
+    // program that can merge is refused; one that cannot is allowed past the
+    // merge check and only fails because an adopted job under `JobScope::None`
+    // has no pidfd.
+    let dir = TestDir::new("kill-unknown-merger");
+    let portuale = sleeping_script(&dir, "portuale");
+    let (job, stored, child) = adopted_running_job(
+        &dir,
+        &[
+            portuale.to_str().unwrap(),
+            "emerge",
+            "-1",
+            "dev-libs/fixture",
+        ],
+    );
+    let runner = Runner::adopt(
+        dir.path(),
+        env!("CARGO_BIN_EXE_portuale-agent"),
+        JobScope::None,
+        vec![stored],
+    )
+    .unwrap();
+    let _guard = ChildGuard(child);
+    wait_reattached(&runner, &job);
+    let error = runner.kill(&job).unwrap_err();
+    assert!(matches!(error, Error::KillRefusedInMerge), "{error:?}");
+
+    let dir = TestDir::new("kill-unknown-sleep");
+    let (job, stored, child) = adopted_running_job(&dir, &["/bin/sleep", "60"]);
+    let runner = Runner::adopt(
+        dir.path(),
+        env!("CARGO_BIN_EXE_portuale-agent"),
+        JobScope::None,
+        vec![stored],
+    )
+    .unwrap();
+    let _guard = ChildGuard(child);
+    wait_reattached(&runner, &job);
+    let error = runner.kill(&job).unwrap_err();
+    assert!(matches!(error, Error::JobNotRunning(_)), "{error:?}");
+}
+
+/// A shell script that reports `events` on the job's event pipe, then runs
+/// `tail`.
+fn event_script(events: &[&str], tail: &str) -> String {
+    let mut script = String::from("eval \"exec 3>&$PORTUALE_EVENT_FD\"\n");
+    for event in events {
+        script.push_str(&format!("printf '%s\\n' '{event}' >&3\n"));
+    }
+    script.push_str(tail);
+    script
+}
+
+/// An executable `/bin/sh` script named `name` that sleeps until it is killed.
+fn sleeping_script(dir: &TestDir, name: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = dir.path().join(name);
+    fs::write(&path, b"#!/bin/sh\nsleep 60\n").unwrap();
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&path, permissions).unwrap();
+    path
+}
+
+/// A child process that is killed when the guard is dropped.
+struct ChildGuard(std::process::Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A running job for the runner to adopt, on a fresh PTY: the record, the
+/// wrapper running `argv`, and the terminal master the runner inherits.
+fn adopted_running_job(dir: &TestDir, argv: &[&str]) -> (JobId, StoredJob, std::process::Child) {
+    let job = JobId::new("1796350930472-3311241-000000");
+    let job_dir = dir.path().join(job.as_str());
+    fs::create_dir_all(&job_dir).unwrap();
+    for file in [PTY_FILE, LINES_FILE, LINES_INDEX_FILE] {
+        fs::write(job_dir.join(file), b"").unwrap();
+    }
+    let request = RunRequest {
+        argv: argv.iter().map(|token| (*token).to_owned()).collect(),
+        user_extra: None,
+        cols: 40,
+        rows: 6,
+        env_allow: None,
+    };
+    let mut record = JobMeta::queued(job.clone(), request, Vec::new(), 1);
+    record.state = JobState::Running;
+    record.started_at_ms = Some(2);
+    record.last_event = Some("running".to_owned());
+    record.save(&job_dir).unwrap();
+
+    let pair = portuale_agent::pty::open(6, 40).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_portuale-agent"));
+    command.arg("job-exec").arg(&job_dir).arg("--").args(argv);
+    let child = portuale_agent::pty::spawn_in_new_session(&mut command, &pair.slave).unwrap();
+    drop(pair.slave);
+    (
+        job.clone(),
+        StoredJob {
+            job,
+            master: pair.master,
+        },
+        child,
+    )
+}
+
+/// Wait until the runner has reattached the adopted job as the running one.
+fn wait_reattached(runner: &Runner, job: &JobId) {
+    let started = Instant::now();
+    loop {
+        let info = runner.info(job).unwrap();
+        if info.last_event.as_deref() == Some("reattached after an agent restart") {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "job {job} was never reattached: {info:?}"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
 fn total_lines_counts_frozen_and_screen_rows_while_output_arrives() {
     let dir = TestDir::new("total-lines");
     let runner = start_runner(&dir);
@@ -660,4 +968,148 @@ fn total_lines_counts_frozen_and_screen_rows_while_output_arrives() {
         "{} lines for 80 written",
         info.total_lines
     );
+}
+
+#[test]
+fn write_input_reaches_a_prompting_job() {
+    let dir = TestDir::new("input-prompt");
+    let runner = start_runner(&dir);
+    let job = runner.submit(sh("read -r x; echo got:$x")).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+
+    runner.write_input(&job.job, b"yes\n").unwrap();
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Done, "{info:?}");
+    let raw = String::from_utf8(read_pty(&runner, &job.job)).unwrap();
+    assert!(raw.contains("got:yes"), "{raw:?}");
+}
+
+#[test]
+fn input_ctrl_c_is_just_bytes() {
+    let dir = TestDir::new("input-ctrl-c");
+    let runner = start_runner(&dir);
+    let job = runner.submit(sh("sleep 60")).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+    // The wrapper hands the terminal over just after the record says running.
+    thread::sleep(Duration::from_millis(100));
+
+    // The agent writes the bytes; the line discipline, not the agent, turns
+    // this one into `SIGINT`.
+    runner.write_input(&job.job, b"\x03").unwrap();
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Failed, "{info:?}");
+    let meta = read_meta(&runner, &job.job);
+    assert!(
+        !meta.last_event.as_deref().unwrap_or("").contains("cancel"),
+        "the agent treated ^C as a cancel request: {meta:?}"
+    );
+}
+
+#[test]
+fn events_follow_a_job_through_its_states() {
+    let dir = TestDir::new("events-states");
+    let runner = start_runner(&dir);
+    let mut events = runner.subscribe(None);
+    let job = runner.submit(sh("true")).unwrap();
+
+    let mut states = Vec::new();
+    for _ in 0..3 {
+        match events.blocking_recv() {
+            Some(JobEvent::State {
+                job: reported,
+                state,
+            }) => {
+                assert_eq!(reported, job.job);
+                states.push(state);
+            }
+            other => panic!("expected a state event, got {other:?}"),
+        }
+    }
+    assert_eq!(
+        states,
+        [JobState::Queued, JobState::Running, JobState::Done],
+        "the states arrived out of order"
+    );
+}
+
+#[test]
+fn slow_subscriber_is_cut_not_buffered() {
+    let dir = TestDir::new("events-lagged");
+    let runner = start_runner(&dir);
+    // This subscription is never read: its queue fills at 64 and the publisher
+    // cuts it off rather than buffering without bound.
+    let mut events = runner.subscribe(None);
+    for _ in 0..70 {
+        let job = runner.submit(sh("true")).unwrap();
+        let started = Instant::now();
+        runner.get(&job.job).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "an unread subscription delayed get by {:?}",
+            started.elapsed()
+        );
+    }
+
+    for index in 0..64 {
+        assert!(
+            matches!(events.blocking_recv(), Some(JobEvent::State { .. })),
+            "event {index} was not buffered"
+        );
+    }
+    assert_eq!(events.blocking_recv(), Some(JobEvent::Lagged));
+    assert_eq!(events.blocking_recv(), None, "the stream did not end");
+}
+
+#[test]
+fn slow_attacher_is_dropped_not_buffered() {
+    let dir = TestDir::new("attach-slow");
+    let runner = start_runner(&dir);
+    // One tiny write per read, so the attachment sees more than the 256 chunks
+    // its queue holds: 600 chunks over about three seconds.
+    let job = runner
+        .submit(sh("i=0\n\
+             while [ $i -lt 600 ]; do printf x; sleep 0.005; i=$((i+1)); done\n"))
+        .unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+    // The attachment is never read: its queue overflows, and the job must not
+    // wait for it.
+    let mut attachment = runner.attach(&job.job).unwrap();
+    assert!(attachment.is_attached());
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Done, "{info:?}");
+
+    let mut chunks = 0;
+    loop {
+        match attachment.blocking_recv() {
+            Some(AttachEvent::Data(_)) => chunks += 1,
+            Some(AttachEvent::Dropped) => break,
+            Some(AttachEvent::End(state)) => {
+                panic!("the stream ended at {state:?} after {chunks} chunks")
+            }
+            None => panic!("the stream ended after {chunks} chunks without reporting a drop"),
+        }
+    }
+    assert!(chunks > 0, "no output reached the attachment");
+    assert!(chunks <= 256, "the queue buffered {chunks} chunks");
+    assert_eq!(read_meta(&runner, &job.job).state, JobState::Done);
+}
+
+#[test]
+fn attach_after_exit_ends_at_once() {
+    let dir = TestDir::new("attach-exited");
+    let runner = start_runner(&dir);
+    let job = runner.submit(sh("printf 'bye\\n'")).unwrap();
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Done, "{info:?}");
+
+    let mut attachment = runner.attach(&job.job).unwrap();
+    assert!(!attachment.is_attached());
+    assert_eq!(
+        attachment.blocking_recv(),
+        Some(AttachEvent::End(JobState::Done))
+    );
+    assert_eq!(attachment.blocking_recv(), None);
 }

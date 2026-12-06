@@ -8,7 +8,7 @@ use super::*;
 /// `package.unmask` changes block with the `# required by` chain, and the
 /// `--autounmask-keep-masks` NOTE. the header
 /// (`These are the packages…` / `Calculating…` / `Dependency resolution
-/// took…`, wall-clock seconds cut per the determinism convention) prints
+/// took…`, wall-clock seconds fixed to 0.00 by `PORTUALE_DETERMINISTIC`) prints
 /// before the rows, and the unmask block carries Portage's
 /// `getmaskingreason` lines (`# <file>:` + the file's comment block).
 /// Oracle: `LLM/evidence/2026-10-21-f462/portage.txt` cell c1.
@@ -31,6 +31,7 @@ fn autounmask_proposes_unmask_for_masked_dep() {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .envs(env.clone())
+            .env("PORTUALE_DETERMINISTIC", "1")
             .output()
             .expect("portuale emerge spawns")
     };
@@ -52,7 +53,7 @@ fn autounmask_proposes_unmask_for_masked_dep() {
              These are the packages that would be merged, in order:\n\
              \n\
              Calculating dependencies ... done!\n\
-             Dependency resolution took (backtrack: 0/20).\n\
+             Dependency resolution took 0.00 s (backtrack: 0/20).\n\
              \n\
              [ebuild  N    #] dev-libs/maskeddep-1.0 to {}\n\
              [ebuild  N     ] dev-libs/maskneedpkg-1.0 to {}\n",

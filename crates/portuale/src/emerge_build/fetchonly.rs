@@ -190,7 +190,8 @@ pub fn run_fetchonly(args: RunFetchonlyArgs<'_>) -> i32 {
     let color = progress_color();
     // The real fetches publish a task row; a listing (`--pretend`) and a
     // remote binary do not.
-    let observed = ObservedRun::new(entries.iter().filter(|e| scheduler_needs_build(e)).count());
+    let observed =
+        ObservedRun::new_silent(entries.iter().filter(|e| scheduler_needs_build(e)).count());
     let mut failed = false;
     // `(cpv:slot/sub::repo, ebuild scheduled for merge to 'root')` of every fetch failure.
     let mut failed_pkgs: Vec<String> = Vec::new();

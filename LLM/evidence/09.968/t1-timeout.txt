@@ -1,0 +1,51 @@
+# T1 — gemato 20.15 `--timeout`, captured on this host 2026-12-05
+
+Source: `/usr/bin/gemato` (20.15), Python 3.14. The option is `--timeout`
+with `type=float`, default 180 (`cli.py:117-122`); the value reaches
+`requests.get(..., timeout=...)` for WKD (`openpgp.py:729`) and `math.ceil`
+into `dirmngr.conf` (`openpgp.py:609-615`). `create`/`update` parse it but
+never refresh (`cli.py:326`, `:394`, `:478`).
+
+Method: for every V below, with a fresh scratch directory each time,
+
+    /usr/bin/gemato verify --timeout V -K /nonexistent .
+    /usr/bin/gemato gpg-wrap --timeout V -K /nonexistent -- true
+    /usr/bin/gemato create --timeout V -H SHA512 <scratch>
+
+and the rc plus the last stderr line were kept. Standard output for the
+accepted `create` rows ends with `INFO     scratch updated in 0.01 seconds`;
+its stderr is empty. The tracebacks for `inf`/`nan` are on stderr; only the
+last line is shown.
+
+| V        | verify rc | verify last stderr                                  | gpg-wrap rc | gpg-wrap last stderr                                | create rc |
+|----------|-----------|-----------------------------------------------------|-------------|-----------------------------------------------------|-----------|
+| `2.5`    | 1         | `FileNotFoundError: [Errno 2] ... '/nonexistent'`   | 1           | `FileNotFoundError: [Errno 2] ... '/nonexistent'`    | 0         |
+| `3`      | 1         | `FileNotFoundError: [Errno 2] ... '/nonexistent'`   | 1           | `FileNotFoundError: [Errno 2] ... '/nonexistent'`    | 0         |
+| `0`      | 1         | `FileNotFoundError: [Errno 2] ... '/nonexistent'`   | 1           | `FileNotFoundError: [Errno 2] ... '/nonexistent'`    | 0         |
+| `-1`     | 1         | `FileNotFoundError: [Errno 2] ... '/nonexistent'`   | 1           | `FileNotFoundError: [Errno 2] ... '/nonexistent'`    | 0         |
+| `abc`    | 2         | `... error: argument --timeout: invalid float value: 'abc'` | 2 | `... error: argument --timeout: invalid float value: 'abc'` | 2 |
+| `inf`    | 1         | `OverflowError: cannot convert float infinity to integer` | 1      | `OverflowError: cannot convert float infinity to integer` | 0   |
+| `nan`    | 1         | `ValueError: cannot convert float NaN to integer`   | 1           | `ValueError: cannot convert float NaN to integer`     | 0         |
+| `2_5`    | 1         | `FileNotFoundError: [Errno 2] ... '/nonexistent'`   | 1           | `FileNotFoundError: [Errno 2] ... '/nonexistent'`    | 0         |
+| ` 3`     | 1         | `FileNotFoundError: [Errno 2] ... '/nonexistent'`   | 1           | `FileNotFoundError: [Errno 2] ... '/nonexistent'`    | 0         |
+| `3 `     | 1         | `FileNotFoundError: [Errno 2] ... '/nonexistent'`   | 1           | `FileNotFoundError: [Errno 2] ... '/nonexistent'`    | 0         |
+| `1e1`    | 1         | `FileNotFoundError: [Errno 2] ... '/nonexistent'`   | 1           | `FileNotFoundError: [Errno 2] ... '/nonexistent'`    | 0         |
+| `.5`     | 1         | `FileNotFoundError: [Errno 2] ... '/nonexistent'`   | 1           | `FileNotFoundError: [Errno 2] ... '/nonexistent'`    | 0         |
+| `5.`     | 1         | `FileNotFoundError: [Errno 2] ... '/nonexistent'`   | 1           | `FileNotFoundError: [Errno 2] ... '/nonexistent'`    | 0         |
+| `+3`     | 1         | `FileNotFoundError: [Errno 2] ... '/nonexistent'`   | 1           | `FileNotFoundError: [Errno 2] ... '/nonexistent'`    | 0         |
+
+`create abc` fails in argparse before the scratch is touched: rc 2, stderr
+`/usr/lib/python-exec/python3.14/gemato create: error: argument --timeout:
+invalid float value: 'abc'`. For all accepted `create` rows stderr is empty.
+
+Reading the rows: Python `float()` accepts `2.5`, `0`, `-1`, `2_5`, both
+space forms, `1e1`, `.5`, `5.` and `+3`; `0` and the negatives only fail
+later where a number is needed, `inf`/`nan` crash with a traceback when
+`math.ceil` is reached, and the WKD request would receive a value `curl`
+then rejects. The port deliberately refuses all of them except plain
+decimals above zero (`2.5`, `3`): a decided difference from Python
+`float()`, recorded in `LLM/code-notes/sestante/applets/gemato.md`.
+
+The port's rc for the same missing `-K` is 2 (I/O is a usage-class error
+there), not the original's 1; that difference predates this task and is
+kept (`gemato.md`, "output and exit status").

@@ -148,6 +148,18 @@ impl Env {
         self.home.as_deref()
     }
 
+    /// Writes the dirmngr timeouts gemato gives the isolated home
+    /// (`openpgp.py:609-615`); gpg takes whole seconds, so the value is
+    /// rounded up.
+    fn write_dirmngr_timeout(&self, timeout: f64) {
+        let Some(home) = &self.home else {
+            return;
+        };
+        let secs = timeout.ceil();
+        let text = format!("resolver-timeout {secs}\nconnect-timeout {secs}\n");
+        let _ = fs::write(home.join("dirmngr.conf"), text);
+    }
+
     /// A clear-signed copy of `text`, made by this environment's `gpg`.
     ///
     /// # Errors
@@ -182,6 +194,9 @@ impl Env {
     /// # Errors
     /// The keyserver fails, injects a key, or misses one.
     pub fn refresh(&self, net: &Network) -> Result<(), String> {
+        if let Some(t) = net.timeout {
+            self.write_dirmngr_timeout(t);
+        }
         let listing = self.gpg(
             &["--batch", "--with-colons", "--fingerprint", "--list-keys"],
             &[],
@@ -216,7 +231,7 @@ impl Env {
             }
             addrs.extend(k.emails.iter().cloned());
         }
-        let timeout = net.timeout.unwrap_or(180).to_string();
+        let timeout = net.timeout.unwrap_or(180.0).to_string();
         let mut data = Vec::new();
         for a in addrs {
             let Some(url) = refresh::wkd_url(&a) else {

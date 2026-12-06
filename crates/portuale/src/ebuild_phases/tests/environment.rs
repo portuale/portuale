@@ -1,5 +1,90 @@
 use super::*;
 
+/// A scratch `main` repo whose `cat-b/pkg` is the target of
+/// `overlay/cat-a/pkg`, a symlinked package directory, with one real
+/// md5-cache entry per repo. The entries disagree on `EAPI`, so the phase
+/// value proves which repository the auxiliary lookup read.
+fn symlinked_package_repos(tmp: &Path) -> PathBuf {
+    use md5::Digest as _;
+    let main = tmp.join("main");
+    let target = main.join("cat-b/pkg");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::create_dir_all(main.join("profiles")).unwrap();
+    std::fs::write(main.join("profiles/repo_name"), "main\n").unwrap();
+    let ebuild_text = "EAPI=8\nSLOT=\"0\"\n# read through the package-dir link\n";
+    std::fs::write(target.join("pkg-1.ebuild"), ebuild_text).unwrap();
+    let digest = portage_util::hex_lower(&md5::Md5::digest(ebuild_text.as_bytes()));
+    let main_cache = main.join("metadata/md5-cache/cat-b");
+    std::fs::create_dir_all(&main_cache).unwrap();
+    std::fs::write(
+        main_cache.join("pkg-1"),
+        format!("EAPI=8\nKEYWORDS=amd64\nSLOT=0\n_md5_={digest}\n"),
+    )
+    .unwrap();
+
+    let overlay = tmp.join("overlay");
+    std::fs::create_dir_all(overlay.join("profiles")).unwrap();
+    std::fs::create_dir_all(overlay.join("cat-a")).unwrap();
+    std::fs::write(overlay.join("profiles/repo_name"), "overlay\n").unwrap();
+    std::os::unix::fs::symlink("../../main/cat-b/pkg", overlay.join("cat-a/pkg")).unwrap();
+    let overlay_cache = overlay.join("metadata/md5-cache/cat-a");
+    std::fs::create_dir_all(&overlay_cache).unwrap();
+    std::fs::write(
+        overlay_cache.join("pkg-1"),
+        format!("EAPI=7\nKEYWORDS=amd64\nSLOT=0\n_md5_={digest}\n"),
+    )
+    .unwrap();
+    overlay
+}
+
+/// A package directory may be a symlink; the category is still the link's
+/// parent (`cat-a`), not the target's (`cat-b`). The ebuild bytes follow the
+/// link, so only the identity is lexical.
+#[test]
+fn compute_environment_keeps_the_overlay_category_for_a_symlinked_package_dir() {
+    let tmp = TempDir::new("ebuild-phases-test-symlinked-package-dir");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let overlay = symlinked_package_repos(&tmp);
+    let portage_tmp = tmp.join("ptmp");
+    let ebuild = overlay.join("cat-a/pkg/pkg-1.ebuild");
+    let env = compute_environment(&ebuild, &portage_tmp).expect("symlinked ebuild parses");
+
+    assert_eq!(env.category, "cat-a");
+    assert!(
+        env.portage_builddir().ends_with("portage/cat-a/pkg-1"),
+        "builddir: {}",
+        env.portage_builddir().display()
+    );
+    assert!(
+        env.workdir().ends_with("portage/cat-a/pkg-1/work"),
+        "workdir: {}",
+        env.workdir().display()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&env.ebuild_abs).unwrap(),
+        "EAPI=8\nSLOT=\"0\"\n# read through the package-dir link\n",
+        "the ebuild text is still read through the link"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Auxiliary metadata belongs to the repository that owns the lexical
+/// package path (the overlay), not to the symlink target's repository.
+#[test]
+fn compute_environment_reads_aux_metadata_from_the_overlay_repo() {
+    let tmp = TempDir::new("ebuild-phases-test-symlinked-aux-repo");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let overlay = symlinked_package_repos(&tmp);
+    let env = compute_environment(&overlay.join("cat-a/pkg/pkg-1.ebuild"), &tmp.join("ptmp"))
+        .expect("symlinked ebuild parses");
+
+    assert_eq!(
+        env.eapi, "7",
+        "the overlay cache entry (EAPI=7) must win over the target repo's (EAPI=8)"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 #[test]
 fn restrict_and_properties_reads_and_use_reduces_the_real_md5_cache_entry() {
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/repo");

@@ -5,6 +5,8 @@
 
 use crate::emerge_build::*;
 
+use std::collections::HashSet;
+
 /// The error text of a failure whose output is already printed: the CLI
 /// boundary exits 1 without adding an `emerge:` line.
 pub(crate) const REPORTED_FAILURE: &str = "failed packages already reported";
@@ -91,6 +93,18 @@ pub(crate) struct FailReport<'a> {
     pub(crate) background: bool,
     /// `--quiet-fail`: no whole-log dump.
     pub(crate) quiet_fail: bool,
+    /// The profile's implicit `IUSE`, for the installed-copy USE check on a resume.
+    pub(crate) implicit_iuse: HashSet<String>,
+}
+
+/// The profile's implicit `IUSE` from the run's resolved config; empty when no
+/// config is in scope.
+pub(crate) fn profile_implicit_iuse(options: &ebuild_merge::MergeOptions) -> HashSet<String> {
+    options
+        .resolved_config
+        .as_deref()
+        .map(|config| config.iuse_effective.clone())
+        .unwrap_or_default()
 }
 
 /// The `${T}/build.log` and `${T}` of `entry` under `portage_tmpdir`,
@@ -141,6 +155,9 @@ pub(crate) struct Ledger {
     rows: Vec<String>,
     elog: Vec<ElogItem>,
     reported: bool,
+    /// When the last failure was recorded, so a resume banner measures its
+    /// own pass instead of the whole process.
+    failed_at: Option<std::time::Instant>,
 }
 
 /// The chunks `textwrap.wrap` breaks between: whitespace runs, and words split
@@ -307,6 +324,7 @@ impl Ledger {
         let Some(version) = entry_version(entry) else {
             return false;
         };
+        self.failed_at = Some(std::time::Instant::now());
         let cpv = format!("{}/{}-{version}", entry.category, entry.package);
         let cpv_slot = label_cpv_slot(entry, version);
         let color = progress_color();
@@ -394,13 +412,20 @@ impl Ledger {
     /// still has packages left.
     // Portage: Scheduler.py, _merge (resume loop); depgraph.py, backtrack_depgraph
     pub(crate) fn resuming(&self, quiet: bool) {
-        let color = progress_color();
-        println!("{}", color.c("GOOD", "*** Resuming merge..."));
+        print!("{}", self.resuming_text(quiet, &progress_color()));
+    }
+
+    /// The text [`Ledger::resuming`] prints. The timing line measures this
+    /// pass from the last recorded failure.
+    fn resuming_text(&self, quiet: bool, color: &crate::color::Colorizer) -> String {
+        let mut out = format!("{}\n", color.c("GOOD", "*** Resuming merge..."));
         if quiet {
-            return;
+            return out;
         }
-        println!("Calculating dependencies ... done!");
-        print!("{}", crate::pretend::timing_line(&color, None));
+        out.push_str("Calculating dependencies ... done!\n");
+        let start = self.failed_at.unwrap_or_else(std::time::Instant::now);
+        out.push_str(&crate::pretend::timing_line_since(color, None, start));
+        out
     }
 
     /// A package the resumed pass can no longer build: the `dropped because` notice
@@ -554,6 +579,31 @@ pub(crate) fn atoms_requiring(dependent: &GraphEntry, cp: &(String, String)) -> 
     atoms
 }
 
+/// Whether every atom `dependent` has on `failed_cp` is met by an installed
+/// copy under `root`: version, slot and sub-slot, USE deps (with the profile's
+/// implicit IUSE) and repository. A dependent that records no atom on the
+/// package counts as unmet, as does an unparsable atom or a missing entry.
+// Portage: depgraph.py, _resume_depgraph (_select_pkg_from_installed)
+pub(crate) fn met_by_installed_copy(
+    dependent: &GraphEntry,
+    failed_cp: &(String, String),
+    root: &Path,
+    implicit_iuse: &HashSet<String>,
+) -> bool {
+    let mut edges = dependent
+        .deps
+        .iter()
+        .filter(|d| d.category == failed_cp.0 && d.package == failed_cp.1)
+        .peekable();
+    edges.peek().is_some()
+        && edges.all(|edge| {
+            portage_repo::best_installed_match(root, &edge.evaluated, Some(&edge.atom), &|| {
+                implicit_iuse.clone()
+            })
+            .is_some()
+        })
+}
+
 /// One line per boot row whose reduced build is still the installed one:
 /// the entry's VDB `USE` lacks the flag the boot build removed, so the run
 /// stopped before the definitive row replaced it.
@@ -623,6 +673,26 @@ mod tests {
     }
 
     #[test]
+    fn profile_implicit_iuse_follows_the_resolved_config() {
+        // No config in scope: empty. A resolved config hands over its
+        // `IUSE_EFFECTIVE` set unchanged.
+        let none = ebuild_merge::MergeOptions::default();
+        assert!(profile_implicit_iuse(&none).is_empty());
+        let config = portage_profile::Config {
+            iuse_effective: HashSet::from(["flag".to_string()]),
+            ..portage_profile::Config::default()
+        };
+        let some = ebuild_merge::MergeOptions {
+            resolved_config: Some(std::sync::Arc::new(config)),
+            ..ebuild_merge::MergeOptions::default()
+        };
+        assert_eq!(
+            profile_implicit_iuse(&some),
+            HashSet::from(["flag".to_string()])
+        );
+    }
+
+    #[test]
     fn dropped_notice_carries_portages_trailing_slash_on_a_non_root() {
         // Portage `Scheduler.py:2743-2749` prints `pkg.root`, which always
         // carries exactly one trailing slash (`set_root_override`,
@@ -638,6 +708,7 @@ mod tests {
             quiet: false,
             background: false,
             quiet_fail: false,
+            implicit_iuse: Default::default(),
         };
         let mut ledger = Ledger::default();
         ledger.dropped(&report, &entry, &["dev-util/bad".into()]);
@@ -674,5 +745,30 @@ mod tests {
             failed_pkg_label(&binary, &label_cpv_slot(&binary, "1"), Path::new("/")),
             " (dev-util/f459-postinstfail-1-1:0/0::testrepo, binary scheduled for merge to '/')"
         );
+    }
+
+    /// The resume banner measures its pass from the failure and always prints
+    /// a value, never the empty `Dependency resolution took .`.
+    #[test]
+    fn resume_banner_has_a_value() {
+        let plain = crate::color::Colorizer::new(false);
+        let ledger = Ledger {
+            failed_at: Some(std::time::Instant::now()),
+            ..Ledger::default()
+        };
+        let text = ledger.resuming_text(false, &plain);
+        let (_, rest) = text
+            .split_once("Dependency resolution took ")
+            .unwrap_or_else(|| panic!("no timing line in {text:?}"));
+        let (value, tail) = rest
+            .split_once(" s.")
+            .unwrap_or_else(|| panic!("no ` s.` after the value in {text:?}"));
+        let (int, frac) = value
+            .split_once('.')
+            .unwrap_or_else(|| panic!("no decimal value in {text:?}"));
+        assert!(!int.is_empty() && int.bytes().all(|b| b.is_ascii_digit()));
+        assert_eq!(frac.len(), 2);
+        assert!(frac.bytes().all(|b| b.is_ascii_digit()));
+        assert_eq!(tail, "\n\n");
     }
 }

@@ -87,8 +87,8 @@ pub(crate) fn feature_enabled(options: &MergeOptions, token: &str) -> bool {
 }
 
 /// Hand this package's `${T}/logging/<phase>` files to every configured
-/// elog module. Runs per-package, before the post-merge clean removes
-/// `${T}`.
+/// elog module, and emit one `elog` event per message the echo block shows.
+/// Runs per-package, before the post-merge clean removes `${T}`.
 ///
 /// `run_merge`/`run_qmerge` (through `merge_after_install`) and
 /// `merge_binpkg` each call it once on their success path.
@@ -98,6 +98,11 @@ pub(crate) fn process_merge_elog(
     options: &MergeOptions,
 ) {
     let cpv = format!("{}/{}", env.category, env.split.pf);
+    if crate::progress::has_sink() {
+        for message in crate::elog::collect(&env.t(), None) {
+            crate::events::elog(&cpv, &message.level.to_ascii_lowercase(), &message.text);
+        }
+    }
     crate::elog::process_batch(
         crate::elog::ProcessBatchArgs { logdir: &crate::elog::logdir(root), root_display: &root.display().to_string(), items: &[(cpv, env.t())], phases: None, color: &crate::color::Colorizer::new(crate::color::resolve_havecolor(None)), split_elog: // The merge's resolved list when set; else the raw env.
         feature_enabled(options, "split-elog") },
@@ -150,11 +155,17 @@ pub struct RunMergeWithHookArgs<'a> {
 /// postinst failure still merges (files and vdb entry land, like Portage's
 /// `_postinst_failure`), so the caller prints `>>> Completed` anyway and
 /// reports the `Failed to install` endgame instead of `Failed to emerge`.
+/// `world_lines` carries the `>>> Recording ...` status lines for the
+/// world atoms this merge added inside its critical section (empty when
+/// the run records nothing, or when `pkg_postinst` failed and the added
+/// atoms were dropped again); the caller prints them between `Installing`
+/// and `Completed`.
 // Portage: vartree.py, dblink.merge (`RETURNCODE_POSTINST_FAILURE`)
 #[derive(Debug)]
 pub struct MergeOutcome {
     pub status: i32,
     pub postinst_failed: bool,
+    pub world_lines: Vec<String>,
 }
 
 /// [`run_merge`], with a hook fired between the two halves: after the
@@ -204,6 +215,7 @@ pub fn run_merge_with_hook(args: RunMergeWithHookArgs<'_>) -> Result<MergeOutcom
         return Ok(MergeOutcome {
             status,
             postinst_failed: false,
+            world_lines: Vec::new(),
         });
     }
     if let Some(package_options) = buildpkg {
@@ -240,6 +252,7 @@ pub fn run_merge_with_hook(args: RunMergeWithHookArgs<'_>) -> Result<MergeOutcom
             return Ok(MergeOutcome {
                 status,
                 postinst_failed: false,
+                world_lines: Vec::new(),
             });
         }
     }

@@ -1206,7 +1206,7 @@ pub(crate) fn action_selected(matches: &ArgMatches) -> Option<&'static str> {
 /// with their value (`--long=<value>`); the rest go BARE so `pretend::run`
 /// names them honestly instead of rejecting a `--long=value` form it never
 /// saw. The list is keyed to the parse-loop sections in `pretend.rs` and the
-/// `lib/_emerge/main.py` option table that `emerge_options.rs` pins.
+/// `lib/_emerge/main.py` option table that `portage_emerge_args::OPTIONS` records.
 fn emerge_handles(long: &str) -> bool {
     matches!(
         long,
@@ -2638,15 +2638,22 @@ mod tests {
         assert_eq!(to_emerge_argv(&plain), to_emerge_argv(&with));
         assert!(!emerge_handles("--vdb-backend"));
         assert!(!emerge_handles("--vdb-path"));
-        for (name, _) in crate::emerge_options::BOOLEAN_OPTIONS
+        for spec in portage_emerge_args::OPTIONS {
+            assert!(
+                !spec.long.contains("vdb"),
+                "emerge option table gained {}",
+                spec.long
+            );
+        }
+        for (name, _) in portage_emerge_args::BOOLEAN_OPTIONS
             .iter()
-            .chain(crate::emerge_options::VALUE_OPTIONS)
-            .chain(crate::emerge_options::ACTIONS)
+            .chain(portage_emerge_args::VALUE_OPTIONS)
+            .chain(portage_emerge_args::ACTIONS)
         {
             assert!(!name.contains("vdb"), "emerge option table gained {name}");
         }
-        assert!(crate::emerge_options::lookup("--vdb-backend").is_none());
-        assert!(crate::emerge_options::lookup("--vdb-path").is_none());
+        assert!(portage_emerge_args::lookup_reported("--vdb-backend").is_none());
+        assert!(portage_emerge_args::lookup_reported("--vdb-path").is_none());
         // Bad backend name is a clap usage error.
         assert!(parse(&["--vdb-backend=mysql"]).is_err());
         // mrg's help names the options and the default.
@@ -2894,6 +2901,7 @@ mod tests {
                 .env("ROOT", &sys)
                 .env("DISTDIR", fixtures.join("distfiles"))
                 .env("PORTAGE_TMPDIR", tmp.join("pt"))
+                .env("PORTUALE_DETERMINISTIC", "1")
                 .env_remove("PORTUALE_VDB_BACKEND")
                 .env_remove("PORTUALE_VDB_PATH")
                 .output()

@@ -77,6 +77,54 @@ fn ensure_portage_logdir_symlink_points_t_build_log_at_the_real_logdir() {
     assert_eq!(fs::read_link(&log_path).unwrap(), before);
 }
 
+/// The `Log file:` path is the same in both modes except for its stamp: the
+/// `.logid` mtime off, a fixed placeholder on.
+#[test]
+fn the_log_file_stamp_is_fixed_only_in_the_deterministic_mode() {
+    let tmp = tempdir();
+    let logdir = tmp.join("logdir");
+    let mut names = Vec::new();
+    for (n, deterministic) in [(0, false), (1, true)] {
+        let builddir = tmp.join(format!("build{n}"));
+        let t_dir = builddir.join("temp");
+        fs::create_dir_all(&t_dir).unwrap();
+        let log_path = t_dir.join("build.log");
+        ensure_portage_logdir_symlink_with(
+            deterministic,
+            EnsurePortageLogdirSymlinkArgs {
+                tmpdir_log_path: &log_path,
+                builddir: &builddir,
+                category: "dev-libs",
+                pf: "foo-1.0",
+                logdir: Some(&logdir),
+                sep: ":",
+                split_log: false,
+                compress: false,
+            },
+        );
+        let target = fs::read_link(&log_path).expect("build.log must be a symlink");
+        names.push(target.file_name().unwrap().to_str().unwrap().to_string());
+    }
+    let (off, on) = (&names[0], &names[1]);
+    assert_eq!(
+        on,
+        &format!(
+            "dev-libs:foo-1.0:{}.log",
+            crate::deterministic::PLACEHOLDER_STAMP
+        )
+    );
+    // Off still carries a real `<CATEGORY>:<PF>:<stamp>.log` name; only the
+    // stamp differs from the deterministic one.
+    let head = "dev-libs:foo-1.0:";
+    assert!(off.starts_with(head), "{off}");
+    let stamp = off
+        .strip_prefix(head)
+        .and_then(|name| name.strip_suffix(".log"))
+        .expect("dev-libs:foo-1.0:<stamp>.log");
+    assert_eq!(stamp.len(), 15, "{stamp}");
+    assert_eq!(stamp.as_bytes()[8], b'-', "{stamp}");
+}
+
 #[test]
 fn ensure_portage_logdir_symlink_honors_split_log_and_the_separator() {
     let tmp = tempdir();

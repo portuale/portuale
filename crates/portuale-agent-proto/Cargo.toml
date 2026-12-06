@@ -6,6 +6,9 @@ rust-version.workspace = true
 description = "Wire types and length-prefixed framing for the portuale agent protocol."
 
 [dependencies]
+# The shared emerge option table and parser, and its atom parser.
+portage-dep = { path = "../portage-dep" }
+portage-emerge-args = { path = "../portage-emerge-args" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["io-util"] }

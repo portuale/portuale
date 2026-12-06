@@ -41,6 +41,10 @@
 - [crates/portage-dep/src/lib.rs](portage-dep/lib.md) — Rust port of a deliberately narrowed subset of Portage's `portage.dep` (`Atom`, `match_from_list`, USE-dep evaluation, `extract_affecting_use`).
 - [crates/portage-dep/src/tests_grammar.rs](portage-dep/tests_grammar.md) — S2 grammar tests: the oracle battery plus focused EAPI/conditional/build-id pins.
 
+## portage-emerge-args
+- [crates/portage-emerge-args/src/lib.rs](portage-emerge-args/lib.md) — The shared `emerge` option table and tokeniser, with no dependency outside `std`.
+- [crates/portage-emerge-args/src/reported.rs](portage-emerge-args/reported.md) — The three tables that decide the caller's "recognized, but not yet implemented" message.
+
 ## portage-fetch
 - [crates/portage-fetch/src/layout.rs](portage-fetch/layout.md) — Portage's distfiles mirror layouts: the path math and `layout.conf` parsing.
 - [crates/portage-fetch/src/lib.rs](portage-fetch/lib.md) — Portage SRC_URI flattening, Manifest digest parsing, and content-digest verification.
@@ -317,7 +321,7 @@
 - [crates/portage-use-reduce/src/lib.rs](portage-use-reduce/lib.md) — Port of Portage's `portage.dep.use_reduce`, restricted to `flat=True` mode.
 
 ## portage-util
-- [crates/portage-util/src/event.rs](portage-util/event.md) — Opt-in resolver progress events on an inherited descriptor, plus the counters
+- [crates/portage-util/src/event.rs](portage-util/event.md) — Opt-in structured events on an inherited descriptor: the one line formatter,
 - [crates/portage-util/src/lib.rs](portage-util/lib.md) — Filesystem helpers shared by the portage-* crates.
 - [crates/portage-util/src/profile.rs](portage-util/profile.md) — Context moved out of the code comments.
 - [crates/portage-util/src/temp_dir.rs](portage-util/temp_dir.md) — A scratch directory that removes itself, plus a process-level stale sweep.
@@ -358,6 +362,7 @@
 ## portuale
 - [crates/portuale/build.rs](portuale/build.md) — Context moved out of the code comments.
 - [crates/portuale/src/color.rs](portuale/color.md) — ANSI colour for `emerge --pretend` output.
+- [crates/portuale/src/deterministic.rs](portuale/deterministic.md) — The single switch behind backlog #989: `PORTUALE_DETERMINISTIC=1` is the only
 - [crates/portuale/src/difflib.rs](portuale/difflib.md) — Minimal `difflib.SequenceMatcher` port for `emerge --search` fuzzy matching.
 - [crates/portuale/src/ebuild.rs](portuale/ebuild.md) — The `ebuild <file> <command>` CLI: option/command recognition plus real execution.
 - [crates/portuale/src/ebuild_cli.rs](portuale/ebuild_cli.md) — The pure part of `ebuild`: parsing, `Route`, and the refusals made before any command runs (#863 S1).
@@ -407,6 +412,7 @@
 - [crates/portuale/src/ebuild_phases/runtime_paths.rs](portuale/ebuild_phases/runtime_paths.md) — Where the phase runtime (`bin/`, `pym/`) and the repository live; the embedded runtime.
 - [crates/portuale/src/ebuild_phases/sandbox.rs](portuale/ebuild_phases/sandbox.md) — The phase shell backend, the calling-environment filter, and sandbox/isolation.
 - [crates/portuale/src/ebuild_phases/scheduler_registry.rs](portuale/ebuild_phases/scheduler_registry.md) — Child processes registered for the build scheduler to kill.
+- [crates/portuale/src/ebuild_phases/signal_exit.rs](portuale/ebuild_phases/signal_exit.md) — What `SIGINT`/`SIGTERM` does to a running build and to a merge.
 - [crates/portuale/src/ebuild_phases/single_phase.rs](portuale/ebuild_phases/single_phase.md) — Single phases, clean, instprep, and phases run from a saved environment.
 - [crates/portuale/src/ebuild_phases/stamp_skip.rs](portuale/ebuild_phases/stamp_skip.md) — Portage's short-circuit lines around the phase chain (S5, #351 351-STAMP).
 - [crates/portuale/src/ebuild_phases/standalone_config.rs](portuale/ebuild_phases/standalone_config.md) — Configuration for standalone `ebuild` phases and unmerge.
@@ -447,8 +453,8 @@
 - [crates/portuale/src/emerge_build/tests/source_merge.rs](portuale/emerge_build/tests/source_merge.md) — Source-merge loop tests (serial, parallel, keep-going, and kill behavior).
 - [crates/portuale/src/emerge_build/tests/status.rs](portuale/emerge_build/tests/status.md) — Progress-line and scheduler-display unit tests.
 - [crates/portuale/src/emerge_getbinpkg.rs](portuale/emerge_getbinpkg.md) — `emerge --getbinpkg` / `--getbinpkgonly` execution: binhost index refresh, resolve, per-entry merge.
-- [crates/portuale/src/emerge_options.rs](portuale/emerge_options.md) — Recognition tables for Portage's full `emerge` CLI option surface; every implemented flag is excluded and handled by the caller.
 - [crates/portuale/src/env_update.rs](portuale/env_update.md) — Portage's `env_update()`: regenerate shell/systemd/ld.so state from `/etc/env.d` after a merge.
+- [crates/portuale/src/events.rs](portuale/events.md) — The structured events the emerge flow emits beside its text output; `merge_start`/`merge_done` bracket a package's file and VDB writes.
 - [crates/portuale/src/fetch.rs](portuale/fetch.md) — Network fetch of a package's distfiles via `wget` (locking, mirrors, resume, digest verification).
 - [future_options.rs](portuale/future_options.md) — 
 - [crates/portuale/src/global_updates/binpkg.rs](portuale/global_updates/binpkg.md) — The binpkg half of `_do_global_updates` (backlog #576): `move_ent` /
@@ -590,6 +596,25 @@
 - [crates/portuale/src/vdb_rw/ops.rs](portuale/vdb_rw/ops.md) — Test harness for `vdb_rw`: replay operation scripts through an `RwView` and a `files` directory.
 - [crates/portuale/src/vdb_view.rs](portuale/vdb_view.md) — The read-only filesystem view of an installed-package database for `vdb mount`.
 
+## portuale-agent
+- [crates/portuale-agent/src/allowlist_file.rs](portuale-agent/allowlist_file.md) — The optional file that may only remove built-in rules and narrow a rule's options.
+- [crates/portuale-agent/src/auth.rs](portuale-agent/auth.md) — The peer authorizer and the argv validator.
+- [crates/portuale-agent/src/emulator.rs](portuale-agent/emulator.md) — The `vt100` emulator that freezes rows as they scroll off the screen.
+- [crates/portuale-agent/src/events.rs](portuale-agent/events.md) — Job-state events for the connections that subscribed to them.
+- [crates/portuale-agent/src/main.rs](portuale-agent/main.md) — The command-line entry point: the socket server, the hidden `job-exec` wrapper and a one-job `run`.
+- [crates/portuale-agent/src/meta.rs](portuale-agent/meta.md) — The per-job `meta.json` and `status.json` files.
+- [crates/portuale-agent/src/retention.rs](portuale-agent/retention.md) — Pruning the job directories of jobs that ended long ago.
+- [crates/portuale-agent/src/runner.rs](portuale-agent/runner.md) — The FIFO job runner: one job at a time, each in its own PTY.
+- [crates/portuale-agent/src/server.rs](portuale-agent/server.md) — The connection server: socket activation, the Unix accept loop, peer authorization and v0 dispatch.
+- [crates/portuale-agent/src/tls.rs](portuale-agent/tls.md) — The TCP listener: mutual TLS, then the same connection handler as the Unix socket.
+- [crates/portuale-agent/src/views.rs](portuale-agent/views.md) — Terminal views: windows over a job's frozen rows and its active screen.
+
+## portuale-agent-proto
+- [crates/portuale-agent-proto/src/base64.rs](portuale-agent-proto/base64.md) — A small RFC 4648 base64 codec for the protocol's byte payloads.
+- [crates/portuale-agent-proto/src/message.rs](portuale-agent-proto/message.md) — Requests, responses and the error shapes of the control protocol.
+- [crates/portuale-agent-proto/src/split.rs](portuale-agent-proto/split.md) — The word splitter for the client's free-text field.
+- [crates/portuale-agent-proto/src/validate.rs](portuale-agent-proto/validate.md) — The closed allowlist applied to an agent job's `emerge` argv.
+
 ## required-use-harness
 - [crates/required-use-harness/src/main.rs](required-use-harness/main.md) — Neutral CLI test-harness binary for REQUIRED_USE checking.
 
@@ -598,7 +623,8 @@
 - [crates/sestante/src/applets/atom_split.rs](sestante/applets/atom_split.md) — Splits an atom or a `pf` into the named parts qatom prints, and writes an atom back (#857, #879).
 - [crates/sestante/src/applets/catalyst.rs](sestante/applets/catalyst.md) — `catalyst`, read-only apart from the snapshot (`-s`), after **catalyst 4.2.0** (the tree's `dev-util/catalyst`, GPL-2: behaviour only, nothing copied). Owner decision 2026-11-30: in scope, low priority; checking, showing, planning and explaining, no build driving. Before 2026-11-30 this applet followed catalyst 3 from memory and was wrong (backlog #881, plan `LLM/09.864-sestante-catalyst.opus.md` §1); the old notes are replaced, not appended, because they described code that no longer exists.
 - [crates/sestante/src/applets/cfgprotect.rs](sestante/applets/cfgprotect.md) — The config-protect engine shared by `etc-update` and `dispatch-conf` (plan 09.861 slice A). Behaviour read from the original `etc-update` script and Portage's `dispatch-conf`; no code copied.
-- [crates/sestante/src/applets/crossdev.rs](sestante/applets/crossdev.md) — `crossdev`: validates a target tuple and plans a cross toolchain. Owner decision 2026-11-30: in scope, low priority, start with target validation and overlay set-up planning (dry run). crossdev is not installed on this host and its source was not available: everything below is written from memory of its command line and is our own implementation. Points marked UNSURE are guesses to check against the real tool.
+- [crates/sestante/src/applets/common.rs](sestante/applets/common.md) — Helpers shared by several applets.
+- [crates/sestante/src/applets/crossdev/mod.rs](sestante/applets/crossdev.md) — Files: `mod.rs` (dispatch, options, constants), `tuple.rs` (`Libc`, `Target`, `gentoo_arch`, `parse_tuple`), `plan.rs` (`Step`, `Opts`, `packages`, `atom`, `guse`, `step_use`, `plan`, `render`, `show_cfg`), `overlay.rs` (`init_overlay`, `inside`, `write_new`), `exec.rs` (`ExecEnv`, `StepFailure`, `run_steps`, `write_config`, `set_use`, `marker`, `read_marker`, `mark_done`, `osdir_links`, `verify`), `clean.rs` (`clean`, `removals`, `preflight`, `report`, `apply`, `unmerge`, `remove_any`, `drop_line`, `prune`), `check.rs` (`check`, `check_packages`, `check_links`, `check_dumpmachine`, `sysroot_links`, `default_opts`), `spec.rs` (`Spec`, `parse`, `version`).
 - [crates/sestante/src/applets/deps.rs](sestante/applets/deps.md) — Dependency-string helpers for `qdepends` (#857, S2).
 - [crates/sestante/src/applets/dispatch_conf.rs](sestante/applets/dispatch_conf.md) — `dispatch-conf`: `--auto`, `--list` and the interactive walk (plan 09.861 slice A, interactive per owner decision). Engine in `cfgprotect.rs`.
 - [crates/sestante/src/applets/eclean.rs](sestante/applets/eclean.md) — `eclean-dist`/`eclean-pkg`: delete the distfiles and binary packages nothing needs, after gentoolkit's `eclean`; `-p` writes nothing.
@@ -638,7 +664,7 @@
 - [crates/sestante/src/applets/format.rs](sestante/applets/format.md) — The `-F` format strings of the q* applets (#857).
 - [crates/sestante/src/applets/gemato/mod.rs](sestante/applets/gemato.md) — `gemato` after `docs/gemato.md` (GLEP 74). Files: `mod.rs` (commands, `hash`, `openpgp-verify*`, `gpg-wrap` dispatch), `verify.rs` (tree check), `manifest.rs` (parser), `sig.rs` (system `gpg`, the isolated keyring, signing and refresh), `refresh.rs` (the network options and the WKD URL), `wrap.rs` (`gpg-wrap`), `create.rs`/`write.rs` (the writers).
 - [crates/sestante/src/applets/genlop.rs](sestante/applets/genlop.md) — `genlop`: merge, unmerge and sync history from `emerge.log`, after genlop 0.30.12, plus `-c`, `-i` and `-p`.
-- [crates/sestante/src/applets/imlate.rs](sestante/applets/imlate.md) — gentoolkit's `imlate` (#858). The host's copy crashes without a Portage settings object, so the behaviour comes from the source only; no host comparison was possible.
+- [crates/sestante/src/applets/imlate.rs](sestante/applets/imlate.md) — gentoolkit's `imlate` (#858). On Portage 3.0.83 the host's copy dies in `get_settings` (`portdbapi` has no `porttree_root`), so the oracle is a scratch patched copy: one `sed` line swaps the dead attribute for `porttrees[0]`, and the copy is never committed (gentoolkit is GPL-2). The captures, the recipe (`PORTDIR` + `PORTAGE_CONFIGROOT`) and the settings caveat are in `LLM/evidence/09.877/imlate-findings.md`; the follow-up slices are plan `09.1009-sestante-imlate-slices.opus.md`.
 - [crates/sestante/src/applets/mirrorselect.rs](sestante/applets/mirrorselect.md) — `mirrorselect`: ranks distfile mirrors and prints `GENTOO_MIRRORS="url url"`; with `-r` it ranks rsync mirrors and prints or stores (`-o`) the fastest as `sync-uri`. Owner decision 2026-11-30: in scope, low priority; only the legacy `/etc/make.*` files are out of scope, `/etc/portage/make.conf` is not; writes only with an explicit flag. The GPL original (mirrorselect 2.7.0) was read for behaviour only, nothing is copied.
 - [crates/sestante/src/applets/pkgmatch.rs](sestante/applets/pkgmatch.md) — Which installed packages a command-line name stands for, shared by the applets that take package names (#857, #879).
 - [crates/sestante/src/applets/qatom.rs](sestante/applets/qatom.md) — `qatom` (#857, S0): splits atoms, needs no database.
@@ -663,6 +689,7 @@
 - [crates/sestante/src/applets/useflags.rs](sestante/applets/useflags.md) — The USE-flag reader shared by `euse` and `equery uses`: repository descriptions and the make.globals/profile/make.conf/package.use layers.
 - [crates/sestante/src/common.rs](sestante/common.md) — The options every applet shares, taken off the command line before the applet sees it (#857, plan `09.857-sestante-multicall.opus.md` §1.3 and §2).
 - [crates/sestante/src/ctx.rs](sestante/ctx.md) — The read-only database handle every applet gets (#857, S0).
+- [crates/sestante/src/events.rs](sestante/events.md) — 
 - [crates/sestante/src/host.rs](sestante/host.md) — `--host=NAME`: run the applet over SSH and relay its answer, never falling back to a local query.
 - [crates/sestante/src/json.rs](sestante/json.md) — The few JSON writers the applets need; no dependency for them (plan `09.857-sestante-multicall.opus.md` §2).
 - [crates/sestante/src/lib.rs](sestante/lib.md) — The multicall front end: choose the applet, take off the shared options and the remote host, run it (#857, plan `09.857-sestante-multicall.opus.md` §1.1 and §2).

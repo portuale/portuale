@@ -313,6 +313,7 @@ pub fn merge_binpkg(
             return Ok(MergeOutcome {
                 status: pretend_status,
                 postinst_failed: false,
+                world_lines: Vec::new(),
             });
         }
     }
@@ -323,6 +324,7 @@ pub fn merge_binpkg(
         return Ok(MergeOutcome {
             status: setup_status,
             postinst_failed: false,
+            world_lines: Vec::new(),
         });
     }
 
@@ -351,6 +353,7 @@ pub fn merge_binpkg(
             return Ok(MergeOutcome {
                 status: 1,
                 postinst_failed: false,
+                world_lines: Vec::new(),
             });
         }
     }
@@ -370,6 +373,7 @@ pub fn merge_binpkg(
             return Ok(MergeOutcome {
                 status: 1,
                 postinst_failed: false,
+                world_lines: Vec::new(),
             });
         }
         return Err(lines.join("\n"));
@@ -425,11 +429,13 @@ pub fn merge_binpkg(
     // renamed into place after every replaced version is unmerged,
     // identical to `merge_after_install`.
     create_vdb_tmp(root, &category, &pf)?;
+    let merge = crate::events::MergeBracket::start(&format!("{category}/{pf}"));
     let preinst_status = hooks.run_hook("preinst")?;
     if preinst_status != 0 {
         return Ok(MergeOutcome {
             status: preinst_status,
             postinst_failed: false,
+            world_lines: Vec::new(),
         });
     }
     populate_vdb_tmp(PopulateVdbTmpArgs {
@@ -442,6 +448,8 @@ pub fn merge_binpkg(
     })?;
 
     let installed_instance = installed_instance_pf(root, &category, &package, &main_slot);
+    // A signal waits for the copy and the published VDB entry.
+    let section = crate::ebuild_phases::merge_critical_section();
     let mut cfgfiledict = read_cfgfiledict(root);
     let mut contents = merge_tree(MergeTreeArgs {
         d: &image,
@@ -476,6 +484,8 @@ pub fn merge_binpkg(
         options,
         hooks: &hooks,
         listing: &mut listing,
+        section,
+        merge,
     })
 }
 
@@ -561,6 +571,10 @@ pub(crate) struct MergeBinpkgFinishArgs<'a> {
     pub(crate) options: &'a MergeOptions,
     pub(crate) hooks: &'a HookCtx<'a>,
     pub(crate) listing: &'a mut MergeListing,
+    /// Kept open through the published VDB entry.
+    pub(crate) section: crate::ebuild_phases::MergeCriticalSection,
+    /// The `merge_start` bracket opened before `pkg_preinst`.
+    pub(crate) merge: crate::events::MergeBracket,
 }
 
 /// Preserve, replace, publish, postinst and elog of a binary-package merge.
@@ -581,6 +595,8 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
         options,
         hooks,
         listing,
+        section,
+        merge,
     } = args;
     let mut preserve_paths = BTreeSet::new();
     if let Some((paths, old_contents_text)) =
@@ -647,6 +663,11 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
         preserve_paths: &preserve_paths,
         replaced: &replaced_same_slot,
     })?;
+    merge.finish();
+    // The world record lands before the section drops, so a signal that
+    // arrives as the section closes cannot win the exit ahead of it.
+    let world_added = options.record_merged_world(category, package, Some(main_slot));
+    drop(section);
 
     // `pkg_postinst` runs after the vdb entry is live and every replaced
     // version is gone, before `env_update()`. A non-zero exit is logged,
@@ -729,9 +750,23 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
     if postinst_status == 0 {
         let _ = std::fs::remove_dir_all(builddir);
     }
+    // A failed `postinst` drops the atoms recorded inside the section, so
+    // the world file reads as if the record never happened.
+    let world_lines = if postinst_status == 0 {
+        world_added
+            .iter()
+            .map(|atom| crate::pretend::recording_line(atom))
+            .collect()
+    } else {
+        if let Err(e) = crate::pretend::remove_world_atoms(root, &world_added) {
+            eprintln!("emerge: {e}");
+        }
+        Vec::new()
+    };
     Ok(MergeOutcome {
         status: postinst_status,
         postinst_failed: postinst_status != 0,
+        world_lines,
     })
 }
 

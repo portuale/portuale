@@ -17,6 +17,7 @@
 //! scalar values). A fresh [`vt100::capture::BasicFormattedCaptureState`] per
 //! row keeps every row independent of the previous one.
 
+use std::collections::VecDeque;
 use std::num::NonZeroU16;
 use std::path::Path;
 
@@ -24,11 +25,16 @@ use portuale_agent_proto::{Attrs, Color, Line, StyleRun};
 
 use crate::error::Result;
 use crate::lines::FrozenLines;
+use crate::meta::Resize;
 
 /// One running job's terminal and its frozen history.
 pub struct Emulator {
     parser: vt100::Parser<Freeze>,
     cols: u16,
+    /// Output bytes fed to the parser so far.
+    processed_bytes: u64,
+    /// Recorded resizes still waiting for their byte, while a job is replayed.
+    pending_resizes: VecDeque<Resize>,
 }
 
 /// State shared with the parser's callbacks.
@@ -61,9 +67,26 @@ impl Emulator {
     ///
     /// Returns the failing file operation when the files cannot be opened.
     pub fn replay(dir: &Path, rows: u16, cols: u16) -> Result<Self> {
+        Self::replay_with_resizes(dir, rows, cols, &[])
+    }
+
+    /// Open a job's freeze files to replay its `pty.raw`, applying the sizes
+    /// the job had while its output was recorded.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failing file operation when the files cannot be opened.
+    pub fn replay_with_resizes(
+        dir: &Path,
+        rows: u16,
+        cols: u16,
+        resizes: &[Resize],
+    ) -> Result<Self> {
         let lines = FrozenLines::open(dir)?;
         let already_frozen = lines.count();
-        Ok(Self::with_lines(lines, already_frozen, rows, cols))
+        let mut emulator = Self::with_lines(lines, already_frozen, rows, cols);
+        emulator.pending_resizes = resizes.iter().copied().collect();
+        Ok(emulator)
     }
 
     fn with_lines(lines: FrozenLines, already_frozen: u64, rows: u16, cols: u16) -> Self {
@@ -78,12 +101,69 @@ impl Emulator {
         Self {
             parser: vt100::Parser::new_with_callbacks(rows, cols, 0, freeze),
             cols: cols.get(),
+            processed_bytes: 0,
+            pending_resizes: VecDeque::new(),
         }
     }
 
     /// Feed terminal output to the emulator, freezing every row it scrolls off.
+    ///
+    /// While replaying, a recorded resize takes effect exactly at its byte, so
+    /// the same bytes wrap the way they did while the job ran.
     pub fn process(&mut self, bytes: &[u8]) {
-        self.parser.process(bytes);
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            match self.pending_resizes.front().map(|resize| resize.at_byte) {
+                Some(at) if at <= self.processed_bytes => {
+                    let resize = self
+                        .pending_resizes
+                        .pop_front()
+                        .expect("a resize was just read from the front");
+                    self.apply_size(resize.rows, resize.cols);
+                }
+                Some(at) => {
+                    let take = usize::try_from(at - self.processed_bytes)
+                        .unwrap_or(usize::MAX)
+                        .min(rest.len());
+                    self.parser.process(&rest[..take]);
+                    self.processed_bytes += take as u64;
+                    rest = &rest[take..];
+                }
+                None => {
+                    self.parser.process(rest);
+                    self.processed_bytes += rest.len() as u64;
+                    rest = &[];
+                }
+            }
+        }
+    }
+
+    /// Apply every recorded resize the replay has not reached.
+    ///
+    /// The recorded byte can equal the length of `pty.raw`, when the job was
+    /// resized just as the agent stopped; the screen must still end at that
+    /// size.
+    pub fn settle_resizes(&mut self) {
+        while let Some(resize) = self.pending_resizes.pop_front() {
+            self.apply_size(resize.rows, resize.cols);
+        }
+    }
+
+    /// Change the size of the terminal this emulator mirrors.
+    pub fn set_size(&mut self, rows: u16, cols: u16) {
+        self.apply_size(rows, cols);
+    }
+
+    fn apply_size(&mut self, rows: u16, cols: u16) {
+        let rows = NonZeroU16::new(rows).unwrap_or(NonZeroU16::MIN);
+        let cols = NonZeroU16::new(cols).unwrap_or(NonZeroU16::MIN);
+        self.parser.set_size(rows, cols);
+        self.cols = cols.get();
+    }
+
+    /// How many output bytes this emulator has processed.
+    pub fn processed_bytes(&self) -> u64 {
+        self.processed_bytes
     }
 
     /// How many rows are frozen in `lines.dat`.

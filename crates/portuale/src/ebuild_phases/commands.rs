@@ -272,6 +272,7 @@ pub(crate) async fn run_commands_async(args: RunCommandsAsyncArgs<'_>) -> Result
                 }
                 continue;
             }
+            crate::events::phase(&format!("{}/{}", env.category, env.split.pf), phase);
             crate::portageq::task_phase(&format!("{}/{}", env.category, env.split.pf), phase);
             let status = run_one_phase(RunOnePhaseArgs {
                 env: &env,
@@ -1147,7 +1148,15 @@ pub(crate) fn spawn_bash_script(args: SpawnBashScriptArgs<'_>) -> Result<i32, St
                                 // SAFETY: at `pre_exec` time fds above 2 are
                                 // only std's CLOEXEC error pipe — stdio is 0,
                                 // 1, 2 and the grandchild keeps its own copies.
+                                #[cfg(target_env = "gnu")]
                                 let _ = libc::close_range(3, u32::MAX, 0);
+                                // musl's libc crate still has no close_range
+                                // binding (libc 0.2.191); the syscall number is
+                                // the same and the call is async-signal-safe.
+                                #[cfg(target_env = "musl")]
+                                // SAFETY: raw syscall with plain integer
+                                // arguments, as above.
+                                libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32);
                                 loop {
                                     // Forward every pending forward-set signal
                                     // (zero timeout: poll, never sleep here).

@@ -1279,6 +1279,9 @@ pub fn run_merge_plan(
         jobs,
         mode,
     } = args;
+    // `^C` / `SIGTERM` stop the phases and exit 128+N, like Portage.
+    let _exit_on_signal =
+        crate::ebuild_phases::ExitOnSignalGuard::install(|code| std::process::exit(code));
     // A source build always runs ebuild phases, so a binary that cannot find
     // the vendored runtime fails before anything is fetched. Binary merges are
     // not gated here (a hookless gpkg never spawns a shell).
@@ -1315,6 +1318,7 @@ pub fn run_merge_plan(
         quiet: merge_options.quiet,
         background: mode.background,
         quiet_fail: merge_options.quiet_fail,
+        implicit_iuse: crate::emerge_build::profile_implicit_iuse(merge_options),
     };
     // The up-front `pkg_pretend` pass runs before any merge, its outputs
     // replayed in merge-list order; a failure aborts before anything merges.
@@ -1481,6 +1485,7 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
     // The per-package `Emerging binary (N of M) cpv::repo` line: the `>>> Merging
     // binary package ...` line's shape.
     let color = crate::emerge_build::progress_color();
+    crate::events::pkg_start(progress.cur, progress.max, &format!("{cp}-{version}"), true);
     display.status(&crate::emerge_build::emerging_line(
         entry, &version, progress, root, &color,
     ));
@@ -1744,10 +1749,8 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
             outcome.status
         ));
     }
-    if let Some(record) = &merge_options.world_recorder {
-        for line in record(entry) {
-            display.status(&line);
-        }
+    for line in &outcome.world_lines {
+        display.status(line);
     }
     // The per-package `Completed (N of M) cpv::repo` line.
     display.status(&crate::emerge_build::completed_line(
@@ -2215,6 +2218,10 @@ pub(crate) struct FetchBinpkgBytesArgs<'a> {
     pub(crate) dest_dir: &'a Path,
     /// The resolved `FETCHCOMMAND` family and `PORTAGE_SSH_OPTS`, from the config.
     pub(crate) config: &'a portage_profile::Config,
+    /// The package the download serves, for its `fetch` event.
+    pub(crate) cpv: &'a str,
+    /// The index `SIZE`, the event's `total`; `None` when the record lacks it.
+    pub(crate) total: Option<u64>,
 }
 
 /// Copy/wget `<sync_uri>/<rel>` to `<dest_dir>/<rel>.partial` (resuming a
@@ -2229,6 +2236,8 @@ pub(crate) fn fetch_binpkg_bytes(
         rel,
         dest_dir,
         config,
+        cpv,
+        total,
     } = args;
     let final_dest = dest_dir.join(rel);
     if let Some(parent) = final_dest.parent() {
@@ -2261,17 +2270,29 @@ pub(crate) fn fetch_binpkg_bytes(
             }
         }
         let ssh_opts = crate::fetch::portage_ssh_opts_from_config(config);
-        portage_fetch::download_with_commands_stdout(portage_fetch::DownloadWithCommandsArgs {
-            uri: &uri,
-            dest: &dest,
-            resume,
-            distdir: dest.parent().unwrap_or(dest_dir),
-            vars: portage_fetch::FetchCommandVars {
-                digests: None,
-                portage_ssh_opts: ssh_opts.as_deref(),
-            },
-            commands: &commands,
-        })?;
+        let emit = crate::progress::has_sink();
+        let file = final_dest
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let report = |bytes: u64| crate::events::fetch(cpv, &file, bytes, total, false);
+        let outcome =
+            portage_fetch::download_with_commands_stdout(portage_fetch::DownloadWithCommandsArgs {
+                uri: &uri,
+                dest: &dest,
+                resume,
+                distdir: dest.parent().unwrap_or(dest_dir),
+                vars: portage_fetch::FetchCommandVars {
+                    digests: None,
+                    portage_ssh_opts: ssh_opts.as_deref(),
+                },
+                commands: &commands,
+                progress: emit.then_some(&report as &(dyn Fn(u64) + Sync)),
+            });
+        if emit {
+            let final_size = std::fs::metadata(&dest).map_or(0, |metadata| metadata.len());
+            crate::events::fetch(cpv, &file, final_size, total, true);
+        }
+        outcome?;
     }
     Ok(dest)
 }
@@ -2298,11 +2319,17 @@ pub(crate) fn download_and_verify(
         .cloned()
         .unwrap_or_else(|| default_binpkg_rel(category, package, version));
     let final_dest = pkgdir.join(&rel);
+    let cpv = format!("{category}/{package}-{version}");
+    let total = record
+        .get("SIZE")
+        .and_then(|size| size.trim().parse::<u64>().ok());
     let dest = fetch_binpkg_bytes(FetchBinpkgBytesArgs {
         sync_uri,
         rel: &rel,
         dest_dir: pkgdir,
         config,
+        cpv: &cpv,
+        total,
     })?;
 
     // A remote record needs both a SIZE and a checksum; one without leaves
@@ -2558,6 +2585,11 @@ pub(crate) fn fetch_remote_binpkg_for_pretend(
         rel: &rel,
         dest_dir: &target.dest_dir,
         config,
+        cpv: &cpv,
+        total: target
+            .record
+            .get("SIZE")
+            .and_then(|size| size.trim().parse::<u64>().ok()),
     })?;
     // A remote record needs both a SIZE and a checksum; one without leaves
     // nothing to compare against. Refused after the download, with the

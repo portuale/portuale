@@ -106,8 +106,6 @@ use crate::emerge_build;
 
 use crate::emerge_getbinpkg;
 
-use crate::emerge_options;
-
 use crate::needed_elf;
 
 use portage_dep::{
@@ -130,24 +128,55 @@ use std::process::ExitCode;
 /// otherwise handled -- shared by standalone tokens and short-flag bundle
 /// characters, so both produce identical messages.
 fn report_option(token: &str) -> ExitCode {
-    if let Some(found) = emerge_options::lookup(token) {
+    if let Some(found) = portage_emerge_args::lookup_reported(token) {
         // Reports and exits immediately, so this option's own value token needs
         // no skipping: nothing after this point is ever looked at.
-        let kind = if found.category == emerge_options::Category::Action {
+        let kind = if found.category == portage_emerge_args::Category::Action {
             "action"
         } else {
             "option"
         };
-        eprintln!(
+        parse_diag(&format!(
             "emerge: {kind} {:?} is a Portage emerge {kind}, but is not yet \
              implemented in portuale -- run \"emerge --help\" for the options \
-             and actions that are.",
+             and actions that are.\n",
             found.canonical
-        );
+        ));
     } else {
         return parser_error(&format!("unrecognized arguments: {token}"));
     }
     ExitCode::from(2)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Diagnostics captured for the golden parser test on the current thread.
+    static PARSE_DIAG_CAPTURE: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Writes one parser diagnostic to stderr; under `cfg(test)` it also records it
+/// for the golden parser test.
+pub(crate) fn parse_diag(text: &str) {
+    eprint!("{text}");
+    #[cfg(test)]
+    PARSE_DIAG_CAPTURE.with(|capture| {
+        if let Some(captured) = capture.borrow_mut().as_mut() {
+            captured.push_str(text);
+        }
+    });
+}
+
+/// Runs `parse` and returns its result with every diagnostic
+/// [`parse_diag`] printed on this thread.
+#[cfg(test)]
+pub(crate) fn capture_parse_diag<T>(parse: impl FnOnce() -> T) -> (T, String) {
+    PARSE_DIAG_CAPTURE.with(|capture| *capture.borrow_mut() = Some(String::new()));
+    let result = parse();
+    let text = PARSE_DIAG_CAPTURE
+        .with(|capture| capture.borrow_mut().take())
+        .unwrap_or_default();
+    (result, text)
 }
 
 /// Renders one Portage `_emerge/main.py` `parser.error(message)` line: the
@@ -174,9 +203,9 @@ pub(crate) fn parser_error(message: &str) -> ExitCode {
     // `invalid choice` error; the block's option order is hash-randomized per Portage process, so portuale prints the fixed
     // 3.0.83 capture instead (see `usage_text`, quirks Q4/Q6 analogue).
     if message.contains("invalid choice") {
-        eprint!("{PORTAGE_USAGE_TEXT}");
+        parse_diag(PORTAGE_USAGE_TEXT);
     }
-    eprint!("{}", parser_error_text(message));
+    parse_diag(&parser_error_text(message));
     ExitCode::from(2)
 }
 
@@ -371,14 +400,24 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     drop(_plan_span);
     let _resolve_span = portage_util::profile::span("run_resolve_phases");
-    // The counters exist only with the opt-in sink: a run without
-    // `PORTUALE_EVENT_FD` allocates nothing and starts no thread. The resolver
-    // sets the phases itself (index while it builds its context, resolve for
-    // the walk, order once the merge order is sorted).
-    let progress = crate::progress::counters(opts.backtrack_max);
-    let emitter = progress
-        .as_ref()
-        .and_then(|counters| crate::progress::start(std::sync::Arc::clone(counters)));
+    // The counters and timer exist for the event sink or for the resolved
+    // `observability` feature; a run with neither allocates nothing and
+    // starts no thread. The resolver sets the phases itself (index while it
+    // builds its context, resolve for the walk, order once the merge order is
+    // sorted).
+    let observability = config
+        .resolved_incremental("FEATURES")
+        .map(|tokens| tokens.join(" "))
+        .unwrap_or_else(|| std::env::var("FEATURES").unwrap_or_default())
+        .split_whitespace()
+        .any(|token| token == "observability");
+    // The resolve monitor publishes the timer's ticks until resolution ends;
+    // the merge's own monitor starts later under the same pid-qualified names.
+    let resolve_monitor = crate::portageq::ResolveMonitor::start(&config);
+    let progress = crate::progress::counters(opts.backtrack_max, observability);
+    let emitter = progress.as_ref().and_then(|counters| {
+        crate::progress::start(std::sync::Arc::clone(counters), observability)
+    });
     let resolved = run_resolve_phases(RunResolvePhasesArgs {
         plan: &plan,
         opts: &opts,
@@ -394,9 +433,13 @@ pub fn run(args: &[String]) -> ExitCode {
         progress: progress.clone(),
     });
     // The merge order is built when `run_resolve_phases` returns: stop the
-    // timer and flush the final line, whatever the outcome.
+    // timer and flush the final line, then close the resolve monitor before
+    // any merge monitor binds the same names, whatever the outcome.
     if let Some(emitter) = emitter {
         emitter.finish();
+    }
+    if let Some(monitor) = resolve_monitor {
+        monitor.close();
     }
     let result = match resolved {
         Ok(out) => out,
@@ -772,6 +815,16 @@ pub(crate) fn show_resolution_report(args: ShowResolutionReportArgs<'_>) {
         config_root,
         categories,
     } = args;
+    // The final merge list, once per run and before any of it is displayed.
+    // A `--fetchonly` list is not a plan to merge, so that run emits none.
+    if !opts.fetchonly && crate::progress::has_sink() {
+        crate::events::plan(&entries_json(
+            display_entries,
+            top_level_pkgs,
+            opts.verbose,
+            plan.root_deps_running_root.as_deref(),
+        ));
+    }
     // Blocker lines collect while walking and print as one group afterwards.
     let mut blocker_lines: Vec<String> = Vec::new();
     // Abort-path unsatisfied lines held back until after the slot-conflict block.

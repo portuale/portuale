@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use portuale_agent::lines::FrozenLines;
+use portuale_agent::lines::{FrozenLines, read_screen};
 use portuale_agent::meta::{
-    self, JobMeta, JobStatus, LINES_FILE, LINES_INDEX_FILE, PTY_FILE, STATUS_FILE,
+    self, JobMeta, JobStatus, LINES_FILE, LINES_INDEX_FILE, PTY_FILE, Resize, STATUS_FILE,
 };
 use portuale_agent::{Emulator, Runner, StoredJob};
 use portuale_agent_proto::{JobId, JobState, RunRequest};
@@ -403,4 +403,86 @@ fn a_queued_record_keeps_its_place() {
     wait_for_state(&runner, &job(), JobState::Done);
     let info = runner.info(&job()).unwrap();
     assert_eq!(info.state, JobState::Done);
+}
+
+#[test]
+fn a_resized_job_replays_at_its_recorded_sizes() {
+    let root = TestDir::new("resize-replay");
+    let dir = running_record(root.path());
+
+    // Three segments, each written at the width in force for it.
+    let first = b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\r\n";
+    let second = b"BBBBBBBBBBBBBBBBBBBB\r\n";
+    let third = b"CCCCCCCCCCCCCCCCCCCCCCCCC\r\n";
+    let at_second = first.len() as u64;
+    let at_third = (first.len() + second.len()) as u64;
+    let mut raw = Vec::new();
+    raw.extend_from_slice(first);
+    raw.extend_from_slice(second);
+    raw.extend_from_slice(third);
+
+    // What the live emulator showed: the same bytes with the sizes applied
+    // where the record says.
+    let expected = {
+        let scratch = TestDir::new("resize-reference");
+        let mut emulator = Emulator::create(scratch.path(), 6, 40).unwrap();
+        emulator.process(first);
+        emulator.set_size(6, 20);
+        emulator.process(second);
+        emulator.set_size(6, 10);
+        emulator.process(third);
+        emulator.screen_lines()
+    };
+
+    let mut record = JobMeta::load(&dir).unwrap();
+    record.resizes = vec![
+        Resize {
+            at_byte: at_second,
+            rows: 6,
+            cols: 20,
+        },
+        Resize {
+            at_byte: at_third,
+            rows: 6,
+            cols: 10,
+        },
+    ];
+    record.save(&dir).unwrap();
+    // A record that holds resizes is the newer layout.
+    assert_eq!(
+        JobMeta::load(&dir).unwrap().format_version,
+        meta::FORMAT_VERSION
+    );
+    fs::write(dir.join(PTY_FILE), &raw).unwrap();
+
+    // The command that is still running on the master we inherit writes
+    // nothing new, so the rebuilt screen is the replayed one.
+    let pair = portuale_agent::pty::open(6, 40).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_portuale-agent"));
+    command
+        .arg("job-exec")
+        .arg(&dir)
+        .arg("--")
+        .arg("/bin/sh")
+        .arg("-c")
+        .arg("sleep 0.2; exit 0");
+    let mut child = portuale_agent::pty::spawn_in_new_session(&mut command, &pair.slave).unwrap();
+    drop(pair.slave);
+
+    let runner = Runner::adopt(
+        root.path(),
+        env!("CARGO_BIN_EXE_portuale-agent"),
+        portuale_agent::JobScope::None,
+        vec![StoredJob {
+            job: job(),
+            master: pair.master,
+        }],
+    )
+    .unwrap();
+    wait_for_state(&runner, &job(), JobState::Done);
+
+    assert_eq!(read_screen(&dir).unwrap(), expected);
+    let info = runner.get(&job()).unwrap();
+    assert_eq!((info.rows, info.cols), (6, 10), "{info:?}");
+    child.wait().unwrap();
 }

@@ -187,6 +187,9 @@ pub fn unreadable_ebuilds(repos: &[RepoConfig], category: &str, package: &str) -
     let mut out = Vec::new();
     for repo in repos {
         let pkg_dir = repo.location.join(category).join(package);
+        if package_dir_leaves_repo_set(repo, &pkg_dir) {
+            continue;
+        }
         let Ok(entries) = portage_util::read_dir_entries(&pkg_dir) else {
             continue;
         };
@@ -211,6 +214,26 @@ pub fn unreadable_ebuilds(repos: &[RepoConfig], category: &str, package: &str) -
     out
 }
 
+/// Whether a package directory that is a symlink resolves outside the
+/// repository set it belongs to: the repo's own location plus its declared
+/// masters ([`RepoConfig::masters`]). A symlink that stays inside the set is
+/// accepted (crossdev's target lives in the main repo, a master); a plain
+/// directory never escapes. A dangling or unreadable link is not rejected
+/// here: discovery drops it either way.
+pub(crate) fn package_dir_leaves_repo_set(repo: &RepoConfig, pkg_dir: &Path) -> bool {
+    if !fs::symlink_metadata(pkg_dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return false;
+    }
+    let Ok(target) = pkg_dir.canonicalize() else {
+        return false;
+    };
+    let inside = |root: &Path| {
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        target.starts_with(root)
+    };
+    !inside(&repo.location) && !repo.masters.iter().any(|master| inside(master))
+}
+
 pub(crate) fn list_candidates_uncached(
     repos: &[RepoConfig],
     category: &str,
@@ -220,6 +243,18 @@ pub(crate) fn list_candidates_uncached(
     for repo in repos {
         let pkg_dir = repo.location.join(category).join(package);
         if !pkg_dir.is_dir() {
+            continue;
+        }
+        if package_dir_leaves_repo_set(repo, &pkg_dir) {
+            let target = fs::read_link(&pkg_dir)
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| "?".to_string());
+            eprintln!(
+                "!!! {category}/{package}: package directory '{}' resolves to '{target}', \
+                 outside repository '{}' and its masters; skipping",
+                pkg_dir.display(),
+                repo.name
+            );
             continue;
         }
         let entries = portage_util::read_dir_entries(&pkg_dir).map_err(|e| Error::ReadFile {

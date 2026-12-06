@@ -9,7 +9,7 @@ You execute probes and transcribe their output. You do **not** diagnose, do not
 propose fixes, and do not touch product code.
 
 Working dirs: `/home/vivo/repo/PORTUALE/portuale` (the PM), `../pmtest` (the
-test bed and fixtures). Portage 3.0.82.2 is this host's own `emerge`.
+test bed and fixtures). Portage 3.0.83 is this host's own `emerge`.
 
 ## Procedure
 

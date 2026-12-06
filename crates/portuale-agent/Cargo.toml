@@ -8,11 +8,19 @@ description = "Root job runner for ponte: one command at a time in its own PTY."
 [dependencies]
 portuale-agent-proto = { path = "../portuale-agent-proto" }
 libc = "0.2"
+ring = "0.17.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rustix = { version = "1", features = ["process", "pty", "termios"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { version = "1", features = ["std"] }
 tokio = { version = "1", features = ["rt", "net", "time", "io-util", "sync"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 vt100 = "=0.18.1"
+
+[dev-dependencies]
+rcgen = "0.14"
+tokio = { version = "1", features = ["macros", "rt", "net", "time", "io-util", "sync", "test-util"] }
 
 [lints]
 workspace = true

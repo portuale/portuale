@@ -531,3 +531,30 @@ when a claim turns out false.
 - **First seen**: Portage 3.0.83 (only this version checked).
 - **Status**: confirmed against the man page; not reported upstream.
 - **Portuale**: not copied. `user_package_use_tokens` (`crates/portage-repo/src/use_flags.rs:545-563`) sorts by atom specificity with a stable sort, so equal-specificity atoms keep file order and the last line wins, as the man page describes. Backlog #959 CLOSED on the owner decision of 2026-12-03; no code change.
+
+## Q37. `emirrordist --tries 0` is documented as unlimited but skips every mirror (suspect)
+
+- **What it does**: `--tries` help says "maximum number of tries per file, 0
+  means unlimited (default is 10)" (`lib/portage/_emirrordist/main.py:61-64`),
+  but `FetchTask._next_uri` (`lib/portage/_emirrordist/FetchTask.py:274-296`)
+  enters only when `remaining_tries > 0 or primaryuri_stack`, with
+  `remaining_tries = tries - len(tried_uris)`. At `tries = 0` the gate is
+  therefore true only while a primary URI is left, and the half-budget branch
+  `remaining_tries <= tries // 2` is already taken, so the primaries are popped
+  and no `mirror://` iterator is ever advanced. An SRC_URI with only `mirror://`
+  entries ends "no fetchable uris".
+- **Observed** (2026-12-05, Portage 3.0.83, host): on a scratch repository with
+  `SRC_URI="http://127.0.0.1:9/p1/f.tar mirror://g1/f.tar http://127.0.0.1:9/p2/f.tar mirror://g2/f.tar"`
+  and one mirror in each of `g1`/`g2`, `--tries 0` attempted `p1`, `p2` only;
+  `--tries 1` and `--tries 2` attempted `g1`, `p1`, `p2`, and `--tries 3`
+  attempted `g1`, `g2`, `p1`, `p2`. Capture:
+  `LLM/evidence/09.968/t5-tries.txt`.
+- **Why it looks wrong**: the option's own help promises unlimited tries, yet a
+  mirror-only distfile is reported as "no fetchable uris" although every mirror
+  is available and the same file is fetched with `--tries 1`.
+- **First seen**: Portage 3.0.83 (only this version checked).
+- **Status**: suspect, not reported upstream.
+- **Portuale**: not copied. `--tries 0` is unlimited: `next_uri` treats it as an
+  effectively infinite budget, so every mirror group and then the primaries are
+  tried. Pinned by `next_uri_tries_zero_is_unlimited` and the `tries=0` row of
+  `tries_limit_stops_the_loop`.

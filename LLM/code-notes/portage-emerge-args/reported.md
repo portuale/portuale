@@ -1,8 +1,9 @@
-# crates/portuale/src/emerge_options.rs
-Recognition tables for Portage's full `emerge` CLI option surface; every implemented flag is excluded and handled by the caller.
+# crates/portage-emerge-args/src/reported.rs
+The three tables that decide the caller's "recognized, but not yet implemented" message.
 
 ## module
-- Purpose: using any Portage flag portuale doesn't implement yet produces a clear "recognized, but not implemented" message, distinct from a genuinely unknown/misspelled flag. The implemented set is what `emerge --help` documents (`pretend/help.txt`). The contract suite pins the text each table produces.
+- Moved here from `portuale/emerge_options.rs`, whose tables and `lookup` are the same, row for row; the caller `pretend/mod.rs::report_option` now reaches them through this crate.
+- Purpose: using any Portage spelling the parser did not claim produces a clear "recognized, but not implemented" message, distinct from a genuinely unknown/misspelled flag. The tables are not `OPTIONS` filtered on `implemented`: they also name options portuale implements, because a spelling the parser rejects (`-V` standalone, `-pj`, `-pl`, `--root-deps=bogus`, `--skip-first=1`) must still be reported as recognized, while an implemented option whose illegal shape they omit (`--pretend=1`, `--ask=bogus`) stays "unrecognized arguments". `OPTIONS` and `implemented` are the parsing and allowlist view; this module is the reporting view. The contract suite pins the text each table produces.
 - Short-flag bundling (`-pv`) is supported: it is Portage `argparse`-native behaviour for plain boolean short options, not (as an earlier version of the code comment claimed) something `insert_optional_args` alone provides; verified empirically against Portage's `argparse` before relying on it. `insert_optional_args` is separate: it lets a handful of specific short options (`-v` among them) take an optional value, which argparse's own bundling can't express -- see pretend.rs for the `-v`-specific port. Algorithm documented in pretend.rs.
 - `Category::Value` marks which options take an argument (Portage's `argument_options` dict), for accurate enumeration, but the caller (`pretend.rs`) never parses or skips that argument: every lookup here reports and exits immediately, so nothing after a recognized-but-unimplemented option is looked at again in that invocation.
 

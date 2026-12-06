@@ -12,18 +12,20 @@
 #
 # Build stage uses Alpine (musl-based) purely for its `rust`/`cargo` apk
 # packages -- no rustup/target-add needed, since Alpine's own rustc targets
-# musl (x86_64-alpine-linux-musl) natively. 3.24.1 is the first stable
-# Alpine whose rustc (1.96.1) clears the workspace's 1.95 MSRV floor
-# (gentoo-interner / portage-atom*; see backlog #61).
+# musl (x86_64-alpine-linux-musl) natively. Alpine 3.25.0 ships rustc 1.100.x,
+# which clears the workspace's 1.98.1 floor (see AGENTS.md, "Supported Rust";
+# backlog #61).
 # .cargo/config.toml forces
 # relocation-model=static plus the trailing -Wl,-Bstatic that keeps gcc's
 # own -lc static, so the output has no dynamic section at all, not even a
 # reference to musl's own dynamic loader.
 #
 # Runtime stage is `FROM scratch`: the strictest possible check that the
-# binaries have zero runtime dependencies, not even a libc.
+# binaries have zero runtime dependencies, not even a libc. It ships the
+# four harnesses (versions, atom, use-reduce, required-use), `portuale`
+# under its `emerge`/`ebuild` applet names, and `portuale-agent`.
 
-FROM docker.io/library/alpine:3.24.1 AS builder
+FROM docker.io/library/alpine:3.25.0 AS builder
 RUN apk add --no-cache rust cargo
 WORKDIR /work
 COPY Cargo.toml Cargo.lock ./
@@ -38,7 +40,8 @@ COPY cnf/ cnf/
 RUN cargo build --release --target x86_64-alpine-linux-musl \
     --no-default-features \
     --package versions-harness --package atom-harness \
-    --package use-reduce-harness --package required-use-harness --package portuale
+    --package use-reduce-harness --package required-use-harness \
+    --package portuale --package portuale-agent
 
 FROM scratch AS runtime
 COPY --from=builder /work/target/x86_64-alpine-linux-musl/release/versions-harness /bin/versions-harness
@@ -54,6 +57,7 @@ COPY --from=builder /work/target/x86_64-alpine-linux-musl/release/required-use-h
 COPY --from=builder /work/target/x86_64-alpine-linux-musl/release/portuale /bin/portuale
 COPY --from=builder /work/target/x86_64-alpine-linux-musl/release/portuale /bin/emerge
 COPY --from=builder /work/target/x86_64-alpine-linux-musl/release/portuale /bin/ebuild
+COPY --from=builder /work/target/x86_64-alpine-linux-musl/release/portuale-agent /bin/portuale-agent
 # The synthetic repo/vdb tree emerge --pretend is exercised against inside
 # the container (see fixtures/ and crates/portage-repo).
 COPY fixtures/ /fixtures/

@@ -200,8 +200,8 @@ assert_pretend_ok \
 capture emerge_pretend dev-libs/hardmaskedpkg
 assert_rc \
     "emerge --pretend hides a package.mask-ed package inside the scratch container" \
-    1 'All ebuilds that could satisfy "dev-libs/hardmaskedpkg" have been masked' \
-    'masked by: package.mask'
+    1 'All ebuilds that could satisfy "dev-libs/hardmaskedpkg"' \
+    'have been masked' 'masked by: package.mask'
 
 capture emerge_pretend dev-libs/maskedandunmaskedpkg
 assert_pretend_ok \
@@ -352,6 +352,14 @@ actual=$("${ENGINE}" run --rm --entrypoint /bin/required-use-harness "${IMAGE}" 
     check foo foo,bar "foo?" "(" bar ")")
 check "required-use-harness check via explicit entrypoint" \
     test "${actual}" = "false"
+
+# portuale-agent: runs in scratch (static) and refuses without a socket.
+capture "${ENGINE}" run --rm --entrypoint /bin/portuale-agent "${IMAGE}" --help
+assert_rc "portuale-agent runs in the scratch image and prints its usage" 0 \
+    'usage:' 'portuale-agent job-exec <job-dir>'
+capture "${ENGINE}" run --rm --entrypoint /bin/portuale-agent "${IMAGE}"
+assert_rc "portuale-agent without socket activation refuses cleanly" 2 \
+    'no listening socket'
 
 echo
 if [ "${fail}" -eq 0 ]; then

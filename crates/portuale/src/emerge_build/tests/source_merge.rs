@@ -1,5 +1,137 @@
 use super::*;
 
+/// A scratch `main`/`overlay` pair whose `overlay/cat-a/pkg` is a symlink to
+/// `main/cat-b/pkg`, with one real md5-cache entry per repo. The overlay is
+/// thin, like a crossdev overlay, so the merge needs no tree Manifest.
+fn symlinked_package_repos(tmp: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    use md5::Digest as _;
+    let main = tmp.join("main");
+    let target = main.join("cat-b/pkg");
+    fs::create_dir_all(&target).unwrap();
+    fs::create_dir_all(main.join("profiles")).unwrap();
+    fs::write(main.join("profiles/repo_name"), "main\n").unwrap();
+    let ebuild_text = "EAPI=8\nDESCRIPTION=\"symlinked package\"\nSLOT=\"0\"\n\
+                       KEYWORDS=\"amd64\"\nS=\"${WORKDIR}\"\n\
+                       src_install() {\n\
+                       \t{ echo \"CATEGORY=${CATEGORY}\";\n\
+                       \t  echo \"PORTAGE_BUILDDIR=${PORTAGE_BUILDDIR}\";\n\
+                       \t  echo \"WORKDIR=${WORKDIR}\"; } > \"${T}/phase.txt\"\n\
+                       \tdodir /usr/share/pkg\n\
+                       \techo marker > \"${D}/usr/share/pkg/marker\"\n\
+                       }\n";
+    let ebuild = target.join("pkg-1.ebuild");
+    fs::write(&ebuild, ebuild_text).unwrap();
+    let digest = portage_util::hex_lower(&md5::Md5::digest(ebuild_text.as_bytes()));
+    let main_cache = main.join("metadata/md5-cache/cat-b");
+    fs::create_dir_all(&main_cache).unwrap();
+    fs::write(
+        main_cache.join("pkg-1"),
+        format!("EAPI=8\nKEYWORDS=amd64\nSLOT=0\n_md5_={digest}\n"),
+    )
+    .unwrap();
+
+    let overlay = tmp.join("overlay");
+    fs::create_dir_all(overlay.join("profiles")).unwrap();
+    fs::create_dir_all(overlay.join("metadata")).unwrap();
+    fs::create_dir_all(overlay.join("cat-a")).unwrap();
+    fs::write(overlay.join("profiles/repo_name"), "overlay\n").unwrap();
+    fs::write(
+        overlay.join("metadata/layout.conf"),
+        "masters = main\nthin-manifests = true\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("../../main/cat-b/pkg", overlay.join("cat-a/pkg")).unwrap();
+    let overlay_cache = overlay.join("metadata/md5-cache/cat-a");
+    fs::create_dir_all(&overlay_cache).unwrap();
+    fs::write(
+        overlay_cache.join("pkg-1"),
+        format!("EAPI=8\nKEYWORDS=amd64\nSLOT=0\n_md5_={digest}\n"),
+    )
+    .unwrap();
+    (main, overlay)
+}
+
+/// A source merge of a symlinked package directory builds and installs
+/// under the overlay category: phase `CATEGORY`, the work directory and the
+/// VDB key all say `cat-a`, and no `cat-b` entry appears.
+#[test]
+fn run_source_merge_installs_a_symlinked_package_under_the_overlay_category() {
+    let tmp = TempDir::new("emerge-build-test-symlinked-package");
+    let _ = fs::remove_dir_all(&tmp);
+    let (_main, overlay) = symlinked_package_repos(&tmp);
+    let repos = vec![RepoConfig {
+        name: "overlay".to_string(),
+        location: overlay.clone(),
+        priority: 1,
+        is_main: false,
+        masters: vec![tmp.join("main")],
+        eclass_overrides: Vec::new(),
+        profile_formats: vec![],
+        cache_formats: vec![],
+        aliases: vec![],
+        sync_type: None,
+        sync_uri: None,
+        volatile: false,
+        module_specific_options: vec![],
+    }];
+    let config_root = fixtures_root();
+    let root = tempdir();
+    let distdir = tempdir();
+    let portage_tmpdir = tempdir();
+    let mut entry = source_entry(
+        "pkg",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    entry.category = "cat-a".into();
+    entry.repo_name = Some("overlay".into());
+
+    let options = ebuild_merge::MergeOptions {
+        distdir: distdir.path().to_path_buf(),
+        config_root: config_root.clone(),
+        features: "noclean".to_string(),
+        ..ebuild_merge::MergeOptions::default()
+    };
+    run_source_merge(RunSourceMergeArgs {
+        entries: &[entry],
+        repos: &repos,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        options: &options,
+        keep_going: false,
+        buildpkg: None,
+        buildpkg_exclude: &[],
+        jobs: 1,
+        load_average: None,
+        capture_log: false,
+        mode: StatusMode::for_tests(),
+    })
+    .expect("the symlinked source merge succeeds");
+
+    let phase = fs::read_to_string(portage_tmpdir.join("portage/cat-a/pkg-1/temp/phase.txt"))
+        .expect("the phase file lives under the overlay category");
+    assert!(phase.contains("CATEGORY=cat-a"), "{phase}");
+    assert!(
+        phase.contains("PORTAGE_BUILDDIR=") && phase.contains("portage/cat-a/pkg-1"),
+        "{phase}"
+    );
+    assert!(
+        phase.contains("WORKDIR=") && phase.contains("portage/cat-a/pkg-1/work"),
+        "{phase}"
+    );
+    assert!(
+        root.join("var/db/pkg/cat-a/pkg-1").is_dir(),
+        "the VDB key must use the overlay category"
+    );
+    assert!(
+        !root.join("var/db/pkg/cat-b/pkg-1").exists(),
+        "no main-tree VDB key may be created"
+    );
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&portage_tmpdir);
+}
+
 /// A source merge with a resolved config threads the full effective `USE`, the
 /// resolved (folded) `FEATURES`, and the entry's `SLOT` into the phase, under
 /// **both** backends. Expected value from Portage source.
@@ -818,6 +950,7 @@ fn run_merge_loop_without_keep_going_stops_at_the_first_failure() {
         quiet: false,
         background: false,
         quiet_fail: false,
+        implicit_iuse: Default::default(),
     };
     let err = run_merge_loop(&[a, b], false, &report, |_, e, _| {
         seen.push(e.package.clone());
@@ -872,6 +1005,7 @@ fn run_merge_loop_keep_going_skips_the_failed_packages_transitive_dependents() {
         quiet: false,
         background: false,
         quiet_fail: false,
+        implicit_iuse: Default::default(),
     };
     let err = run_merge_loop(&[dep, mid, top, other], true, &report, |_, e, _| {
         if e.package == "dep" {
@@ -886,6 +1020,216 @@ fn run_merge_loop_keep_going_skips_the_failed_packages_transitive_dependents() {
     // The failure is not a phase failure, so it is returned for the `emerge:`
     // line; the dropped dependents are announced, not folded into the message.
     assert_eq!(err.message, "dep boom");
+}
+
+/// A real `@world` plan holds every installed package the deep walk touched, so
+/// `required_by` chains run through rows that are not part of the merge. A failed
+/// upgrade must drop only the packages that themselves merge *and* depend on it
+/// (directly or through other merging rows); an installed row that depends on it
+/// keeps its old, working copy and drags nothing else down.
+///
+/// Field case, run 2026-12-04T10:00:07: `openmp` failed, its installed parents
+/// (`portage-utils`, `llama-cpp`, ...) pulled in 2066 of 2229 rows, and every
+/// independent merging package (`noto`, `xapian`, `firefox`, ...) was dropped.
+fn installed_row(package: &str, required_by: &[&str]) -> GraphEntry {
+    let mut entry = source_entry(
+        package,
+        PretendOutcome::AlreadyInstalled {
+            version: "1".into(),
+        },
+    );
+    entry.required_by = required_by
+        .iter()
+        .map(|p| ("dev-libs".to_string(), (*p).to_string()))
+        .collect();
+    entry
+}
+
+#[test]
+fn run_merge_loop_keep_going_does_not_drop_through_an_installed_row() {
+    // bad <- installed (already satisfied, not merging) <- unrelated (merging).
+    // `unrelated` needs `installed`, which keeps its old copy: it must merge.
+    let mut bad = source_entry(
+        "bad",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    bad.required_by = vec![("dev-libs".into(), "installed".into())];
+    let installed = installed_row("installed", &["unrelated"]);
+    let unrelated = source_entry(
+        "unrelated",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+
+    let mut merged: Vec<String> = Vec::new();
+    let root = tempdir();
+    let no_paths = |_: &GraphEntry| None;
+    let report = FailReport {
+        root: &root,
+        source_paths: &no_paths,
+        features: String::new(),
+        quiet: false,
+        background: false,
+        quiet_fail: false,
+        implicit_iuse: Default::default(),
+    };
+    let _ = run_merge_loop(&[bad, installed, unrelated], true, &report, |_, e, _| {
+        if e.package == "bad" {
+            return Err("bad boom".into());
+        }
+        merged.push(e.package.clone());
+        Ok(())
+    });
+
+    assert!(
+        merged.contains(&"unrelated".to_string()),
+        "`unrelated` only depends on an installed row and must still merge; merged: {merged:?}"
+    );
+}
+
+#[test]
+fn run_merge_loop_keep_going_drops_only_dependents_the_installed_copy_cannot_serve() {
+    // `bad` is an upgrade 1 -> 2 that fails, so version 1 stays installed. Portage's
+    // resume (`_resume_depgraph`) keeps a dependent whose atom the installed copy
+    // meets and drops one that needs the new version. Observed in the field: `lldb`
+    // was kept and tried by Portage while `openmp` had failed.
+    let edge = |atom: &str| portage_repo::DepEdge {
+        atom: atom.into(),
+        evaluated: atom.into(),
+        category: "dev-libs".into(),
+        package: "bad".into(),
+        priority: portage_repo::DepPriority {
+            runtime: true,
+            ..portage_repo::DepPriority::default()
+        },
+        disjunctive: false,
+        alt: None,
+        key: 0,
+        walk_chosen: false,
+    };
+    let mut bad = source_entry(
+        "bad",
+        PretendOutcome::Upgrade {
+            from: "1".into(),
+            to: "2".into(),
+        },
+    );
+    bad.required_by = vec![
+        ("dev-libs".into(), "served".into()),
+        ("dev-libs".into(), "needsnew".into()),
+    ];
+    let mut served = source_entry(
+        "served",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    served.deps = vec![edge(">=dev-libs/bad-1")];
+    let mut needsnew = source_entry(
+        "needsnew",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    needsnew.deps = vec![edge(">=dev-libs/bad-2")];
+
+    let mut merged: Vec<String> = Vec::new();
+    let root = tempdir();
+    // The resume consults the vdb, so the root must hold the `1` copy the
+    // failed upgrade would have replaced.
+    let vdb = root.join("var/db/pkg/dev-libs/bad-1");
+    fs::create_dir_all(&vdb).unwrap();
+    for (name, value) in [
+        ("SLOT", "0/1"),
+        ("repository", "testrepo"),
+        ("USE", ""),
+        ("IUSE", ""),
+    ] {
+        fs::write(vdb.join(name), value).unwrap();
+    }
+    let no_paths = |_: &GraphEntry| None;
+    let report = FailReport {
+        root: &root,
+        source_paths: &no_paths,
+        features: String::new(),
+        quiet: false,
+        background: false,
+        quiet_fail: false,
+        implicit_iuse: Default::default(),
+    };
+    let _ = run_merge_loop(&[bad, served, needsnew], true, &report, |_, e, _| {
+        if e.package == "bad" {
+            return Err("bad boom".into());
+        }
+        merged.push(e.package.clone());
+        Ok(())
+    });
+
+    assert_eq!(
+        merged,
+        vec!["served".to_string()],
+        "needsnew must be dropped, served kept"
+    );
+}
+
+#[test]
+fn run_build_scheduler_keep_going_does_not_drop_through_an_installed_row() {
+    // Same shape through the parallel scheduler: schedbad fails, its installed
+    // parent `schedinstalled` is satisfied, and `schedok` (which only needs the
+    // installed row) must still build and merge.
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let root = tempdir();
+    let distdir = tempdir();
+    let portage_tmpdir = tempdir();
+
+    let mut bad = source_entry(
+        "schedbad",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    bad.required_by = vec![("dev-libs".into(), "schedinstalled".into())];
+    let installed = installed_row("schedinstalled", &["schedok"]);
+    let ok = source_entry(
+        "schedok",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    let entries = vec![bad, installed, ok];
+
+    let options = ebuild_merge::MergeOptions {
+        distdir: distdir.path().to_path_buf(),
+        config_root: config_root.clone(),
+        ..ebuild_merge::MergeOptions::default()
+    };
+    let _ = run_source_merge(RunSourceMergeArgs {
+        entries: &entries,
+        repos: &repos,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        options: &options,
+        keep_going: true,
+        buildpkg: None,
+        buildpkg_exclude: &[],
+        jobs: 2,
+        load_average: None,
+        capture_log: false,
+        mode: StatusMode::for_tests(),
+    })
+    .expect_err("the failed schedbad must still fail the run");
+
+    assert!(
+        root.join("var/db/pkg/dev-libs/schedok-1.0/CONTENTS")
+            .is_file(),
+        "schedok only depends on an installed row and must still merge"
+    );
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&portage_tmpdir);
 }
 
 #[test]
@@ -920,6 +1264,7 @@ fn run_merge_loop_keep_going_restarts_the_progress_counter() {
         quiet: false,
         background: false,
         quiet_fail: false,
+        implicit_iuse: Default::default(),
     };
     let mut seen: Vec<(String, usize, usize)> = Vec::new();
     let _ = run_merge_loop(&[bad, good, top], true, &report, |_, e, p| {

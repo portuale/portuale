@@ -32,6 +32,7 @@ evidence) lives in [`../LLM/`](../LLM/README.md).
 |---|---|
 | [`remote-merge.md`](remote-merge.md) | `mrg`: merging binary packages onto a remote host over SSH (design and options). |
 | [`remote_emerge_examples.md`](remote_emerge_examples.md) | Worked `mrg` examples. |
+| [`portuale-agent-network.md`](portuale-agent-network.md) | The agent's optional TCP listener: the threat model, mutual TLS, certificates and the systemd socket. |
 
 ## Dependencies and standards
 

@@ -1,0 +1,9 @@
+============================================================
+3 Stable and 0 Keyword(~) candidates for 'gentoo' on 'amd64'
+============================================================
+
+category/package[:SLOT])our versionbest version
+-----------------------------------------------
+cat-a/sub:1/2   1
+cat-a/sub:1/3   2
+cat-a/zero:0/1  1

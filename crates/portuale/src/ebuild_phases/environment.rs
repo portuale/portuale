@@ -22,14 +22,17 @@ pub(crate) fn compute_environment(
     ebuild_path: &Path,
     portage_tmpdir: &Path,
 ) -> Result<Environment, String> {
-    let ebuild_abs = ebuild_path
-        .canonicalize()
-        .map_err(|e| format!("{}: {e}", ebuild_path.display()))?;
+    // The identity comes from the lexical repository path: a symlinked
+    // package directory keeps its own category, while every read below still
+    // follows the link to the real bytes.
+    let ebuild_abs =
+        std::path::absolute(ebuild_path).map_err(|e| format!("{}: {e}", ebuild_path.display()))?;
     let pkg_dir = ebuild_abs
         .parent()
         .ok_or_else(|| format!("{}: has no parent directory", ebuild_abs.display()))?
         .to_path_buf();
-    // The category is the grandparent dir name (<category>/<package>/<pf>.ebuild).
+    // The category is the package dir's parent directory name
+    // (<category>/<package>/<pf>.ebuild), read lexically.
     // Portage: doebuild.py, doebuild_environment
     let category = pkg_dir
         .parent()

@@ -589,11 +589,25 @@ pub(crate) fn completed_line(
 /// counters move together.
 pub(crate) struct ObservedRun {
     counts: std::cell::Cell<crate::portageq::JobCounts>,
+    /// Whether this run also emits the package events. A fetch-only run keeps
+    /// the counters but prints no `Emerging` line, so it must not report a
+    /// `pkg_done` without a `pkg_start`.
+    events: bool,
 }
 
 impl ObservedRun {
     /// `total` entries will be handled.
     pub(crate) fn new(total: usize) -> Self {
+        Self::with_events(total, true)
+    }
+
+    /// A run that keeps the observability counters but emits no package
+    /// events, because it never starts one (fetch-only).
+    pub(crate) fn new_silent(total: usize) -> Self {
+        Self::with_events(total, false)
+    }
+
+    fn with_events(total: usize, events: bool) -> Self {
         let counts = crate::portageq::JobCounts {
             total: total as u64,
             ..crate::portageq::JobCounts::default()
@@ -601,12 +615,13 @@ impl ObservedRun {
         crate::portageq::counts_changed(counts);
         ObservedRun {
             counts: std::cell::Cell::new(counts),
+            events,
         }
     }
 
     /// The work on `entry` starts in `root`.
     pub(crate) fn start(&self, entry: &GraphEntry, root: &std::path::Path, binary: bool) {
-        observe_task_started(entry, root, binary);
+        observe_task_started(entry, root, binary, self.events);
         let before = self.counts.get();
         self.counts.set(crate::portageq::JobCounts {
             running: before.running + 1,
@@ -617,7 +632,7 @@ impl ObservedRun {
 
     /// The work on `entry` ended, well or not.
     pub(crate) fn finish(&self, entry: &GraphEntry, ok: bool) {
-        observe_task_done(entry);
+        observe_task_done(entry, ok, self.events);
         let before = self.counts.get();
         self.counts.set(crate::portageq::JobCounts {
             running: before.running.saturating_sub(1),
@@ -639,11 +654,26 @@ fn task_cpv(entry: &GraphEntry) -> Option<(String, String)> {
     ))
 }
 
-/// A build of `entry` starts in `root`.
-pub(crate) fn observe_task_started(entry: &GraphEntry, root: &std::path::Path, binary: bool) {
+/// The `category/package-version` key the events share, for a caller outside
+/// the observability start/done pair.
+pub(crate) fn event_cpv(entry: &GraphEntry) -> Option<String> {
+    task_cpv(entry).map(|(cpv, _)| cpv)
+}
+
+/// A build of `entry` starts in `root`; `events` is whether to emit the
+/// matching package event.
+pub(crate) fn observe_task_started(
+    entry: &GraphEntry,
+    root: &std::path::Path,
+    binary: bool,
+    events: bool,
+) {
     let Some((cpv, pf)) = task_cpv(entry) else {
         return;
     };
+    if events {
+        crate::events::task_started(&cpv);
+    }
     crate::portageq::task_started(crate::portageq::TaskStart {
         cpv,
         category: entry.category.clone(),
@@ -667,9 +697,13 @@ pub(crate) fn observe_task_waiting(entry: &GraphEntry, waiting: bool) {
     }
 }
 
-/// `entry` merged or failed.
-pub(crate) fn observe_task_done(entry: &GraphEntry) {
+/// `entry` merged or failed: `ok` is whether its work succeeded, `events`
+/// whether to emit the matching package event.
+pub(crate) fn observe_task_done(entry: &GraphEntry, ok: bool, events: bool) {
     if let Some((cpv, _)) = task_cpv(entry) {
+        if events {
+            crate::events::pkg_done(&cpv, ok);
+        }
         crate::portageq::task_done(&cpv);
     }
 }

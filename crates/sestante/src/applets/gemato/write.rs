@@ -66,6 +66,11 @@ pub fn run(
     if let Some(bad) = p.unknown(KNOWN) {
         return super::fail(err, &format!("{bad} is not an option of {word}"));
     }
+    if let Some(v) = p.value(&["timeout"])
+        && let Err(e) = super::refresh::timeout_arg(v)
+    {
+        return super::fail(err, &e);
+    }
     let cfg = match config(&p, update) {
         Ok(c) => c,
         Err(e) => return super::fail(err, &format!("{word}: {e}")),

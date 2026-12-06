@@ -4,6 +4,7 @@ Documentation=https://github.com/portuale/portuale
 
 [Socket]
 ListenStream=/run/portuale/agent.sock
+FileDescriptorName=unix
 # The socket's directory belongs to the socket unit: a service's
 # RuntimeDirectory is removed when the service stops, which would unlink the
 # listening socket during a restart.

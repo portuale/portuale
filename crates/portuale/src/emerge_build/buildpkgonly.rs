@@ -70,6 +70,7 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
             quiet: false,
             background: mode.background,
             quiet_fail: false,
+            implicit_iuse: profile_implicit_iuse(&pretend_options),
         };
         let failures = {
             let stdout = std::io::stdout();
@@ -125,6 +126,12 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
         // `Installing`/`Completed` line afterwards.
         let color = progress_color();
         let entry_progress = progress[idx];
+        crate::events::pkg_start(
+            entry_progress.cur,
+            entry_progress.max,
+            &format!("{}/{}-{version}", entry.category, entry.package),
+            false,
+        );
         display.status(&emerging_line(entry, version, entry_progress, root, &color));
         // `--buildpkgonly` carries no `MergeOptions`; match the same
         // `cat/pkg-ver:slot/sub` identity against `config` directly.

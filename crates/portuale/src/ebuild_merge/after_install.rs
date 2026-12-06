@@ -31,6 +31,7 @@ pub(crate) fn merge_after_install(
         return Ok(MergeOutcome {
             status: 1,
             postinst_failed: false,
+            world_lines: Vec::new(),
         });
     }
 
@@ -58,6 +59,7 @@ pub(crate) fn merge_after_install(
             return Ok(MergeOutcome {
                 status: 1,
                 postinst_failed: false,
+                world_lines: Vec::new(),
             });
         }
         let _ = std::fs::write(env.build_info().join("SLOT"), format!("{settings_slot}\n"));
@@ -110,6 +112,7 @@ pub(crate) fn merge_after_install(
             return Ok(MergeOutcome {
                 status: 1,
                 postinst_failed: false,
+                world_lines: Vec::new(),
             });
         }
         return Err(lines.join("\n"));
@@ -172,6 +175,7 @@ pub(crate) fn merge_after_install(
     // replaced same-slot version is unmerged; `pkg_postinst` runs last.
     // `run_single_phase` since neither hook is in the `install` chain.
     create_vdb_tmp(root, &env.category, &env.split.pf)?;
+    let merge = crate::events::MergeBracket::start(&format!("{}/{}", env.category, env.split.pf));
     let preinst_status = ebuild_phases::run_single_phase(ebuild_phases::RunSinglePhaseArgs {
         ebuild_path,
         phase: "preinst",
@@ -187,6 +191,7 @@ pub(crate) fn merge_after_install(
         return Ok(MergeOutcome {
             status: preinst_status,
             postinst_failed: false,
+            world_lines: Vec::new(),
         });
     }
     populate_vdb_tmp(PopulateVdbTmpArgs {
@@ -198,6 +203,8 @@ pub(crate) fn merge_after_install(
         repository: &repository,
     })?;
 
+    // A signal waits for the copy and the published VDB entry.
+    let section = ebuild_phases::merge_critical_section();
     let mut cfgfiledict = read_cfgfiledict(root);
     let mut contents = merge_tree(MergeTreeArgs {
         d: &env.d(),
@@ -286,6 +293,11 @@ pub(crate) fn merge_after_install(
         preserve_paths: &preserve_paths,
         replaced: &replaced,
     })?;
+    merge.finish();
+    // The world record lands before the section drops, so a signal that
+    // arrives as the section closes cannot win the exit ahead of it.
+    let world_added = options.record_merged_world(&env.category, &env.split.pn, Some(main_slot));
+    drop(section);
 
     // `postinst` runs, but its exit never gates what follows. `A` is
     // re-supplied (the filtered `${T}/environment` drops it); the target
@@ -302,6 +314,7 @@ pub(crate) fn merge_after_install(
         env,
         replacing_versions,
         listing: &mut listing,
+        world_added,
     })?;
     Ok(outcome)
 }
@@ -317,6 +330,8 @@ pub(crate) struct MergeAfterInstallFinishArgs<'a> {
     pub(crate) env: &'a ebuild_phases::Environment,
     pub(crate) replacing_versions: String,
     pub(crate) listing: &'a mut MergeListing,
+    /// The world atoms recorded inside the critical section.
+    pub(crate) world_added: Vec<String>,
 }
 
 pub(crate) fn merge_after_install_finish(
@@ -332,6 +347,7 @@ pub(crate) fn merge_after_install_finish(
         env,
         replacing_versions,
         listing,
+        world_added,
     } = args;
     let update_env = update_env_target(
         root,
@@ -406,9 +422,23 @@ pub(crate) fn merge_after_install_finish(
         process_merge_elog(env, root, options);
     }
 
+    // A failed `postinst` drops the atoms recorded inside the section, so
+    // the world file reads as if the record never happened.
+    let world_lines = if postinst_status == 0 {
+        world_added
+            .iter()
+            .map(|atom| crate::pretend::recording_line(atom))
+            .collect()
+    } else {
+        if let Err(e) = crate::pretend::remove_world_atoms(root, &world_added) {
+            eprintln!("emerge: {e}");
+        }
+        Vec::new()
+    };
     Ok(MergeOutcome {
         status: postinst_status,
         postinst_failed: postinst_status != 0,
+        world_lines,
     })
 }
 
@@ -725,6 +755,8 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
         })
     };
 
+    let merge = (deferred_delete.is_none() && !is_replacement)
+        .then(|| crate::events::MergeBracket::start(&format!("{category}/{pf}")));
     let prerm_status = run_hook("prerm")?;
     if prerm_status != 0 {
         eprintln!("{category}/{pf}: FAILED prerm ({prerm_status}) -- unmerge continues");
@@ -757,6 +789,9 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
     }
     if deferred_delete.is_none() {
         crate::ebuild_unmerge::retire_entry(root, category, pf, retire)?;
+    }
+    if let Some(merge) = merge {
+        merge.finish();
     }
     Ok(())
 }

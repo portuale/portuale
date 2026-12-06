@@ -1,0 +1,203 @@
+Capture of the host emirrordist 3.0.83 on 2026-12-05, for backlog #970:
+whether `--strict-manifests y|n` changes how three bad DIST lines are read.
+This is the original's recipe from plan `LLM/09.968-gemato-emirrordist-residues.opus.md`
+(`_emirrordist/main.py:75-80,437-441`), run on scratch repositories.
+
+## Fixtures
+
+One repository per case, all built the same way:
+
+  repo/profiles/repo_name            -> "t\n"
+  repo/profiles/categories           -> "app-misc\n"
+  repo/metadata/layout.conf          -> empty file
+  repo/app-misc/pkg/pkg-1.0.ebuild   -> EAPI=8, SRC_URI names good.tar and the
+                                        case's file; the rest of the metadata is
+                                        in the body
+  repo/metadata/md5-cache/app-misc/pkg-1.0 -> the metadata plus a real `_md5_`
+                                        (md5 of the ebuild) and `_mtime_`
+  repo/app-misc/pkg/Manifest         -> a good line plus the case's line(s)
+  dist/good.tar                      -> "good" (4 bytes), matching
+  dist/dup.tar (duplicate case)      -> "bbb" (3 bytes), matching the SECOND line
+
+The recipe in the plan does not mention `profiles/categories`; without it
+`settings.categories` is empty, `portdb.cp_all()` returns nothing and every
+case silently reports zero files. The file is required for this capture.
+
+Each Manifest starts with the same good line (SHA256 of "good"):
+
+  DIST good.tar 4 SHA256 770e607624d689265ca6c44884d0807d9b054d23c473c106c72be9de08b7376c
+
+The cases append:
+
+  unknown    DIST broken.tar 1 NOSUCHHASH deadbeef
+  malformed  DIST broken.tar SHA256 <sha256 of "x">        (no size)
+  duplicate  DIST dup.tar 2 SHA256 <sha256 of "aa">
+             DIST dup.tar 3 SHA256 <sha256 of "bbb">
+
+SRC_URI is `http://127.0.0.1:9/good.tar` plus the case's file, so the original
+creates a FetchTask for it. The host profile is read (config_root defaults to
+/); its `!!! Unable to parse profile` / `ParseError` lines are stripped here.
+
+Command (same for every case and both flags; `-v` is added so the redirected
+failure log is visible):
+
+  emirrordist \
+    --repositories-configuration "$(printf '[DEFAULT]\nmain-repo = t\n[t]\nlocation = %s\n' <repo>)" \
+    --repo t --distfiles <dist> --mirror --dry-run -v \
+    --strict-manifests <y|n> --failure-log <log>
+
+`--dry-run` redirects `--failure-log` to `logging.info`
+(`Config.py:123-127`), so the file is never written and the `[INFO] failure:`
+lines below are the failure log's content. stdout is empty in every run.
+
+### Result: `--strict-manifests` has no effect on the mirror path
+
+The `strict` feature is only added to `settings.features`; nothing in
+`_emirrordist` reads it, and `repo_config.load_manifest(...).getTypeDigests("DIST")`
+(`FetchIterator.py:233-235`) parses the Manifest without consulting it. All
+six runs therefore print the same thing for `y` and for `n`.
+
+## Case 1: unknown digest name
+
+### `--strict-manifests y`
+rc=0
+--- stdout
+(empty)
+--- stderr (^!!! lines stripped)
+[WARNING] dry-run: failure log redirected to logging.info
+[INFO] failure: app-misc/pkg-1.0	broken.tar	incomplete digests: NOSUCHHASH size
+[INFO] finished in 0 seconds
+[INFO] failed to fetch 1 files
+[INFO] deleted 0 files
+[INFO] deletion of 0 files scheduled
+[INFO] added 0 files
+[INFO] added 0 bytes total
+--- failure log
+(not written; the `[INFO] failure:` line above is its content)
+
+### `--strict-manifests n`
+rc=0
+--- stdout
+(empty)
+--- stderr (^!!! lines stripped)
+[WARNING] dry-run: failure log redirected to logging.info
+[INFO] failure: app-misc/pkg-1.0	broken.tar	incomplete digests: NOSUCHHASH size
+[INFO] finished in 0 seconds
+[INFO] failed to fetch 1 files
+[INFO] deleted 0 files
+[INFO] deletion of 0 files scheduled
+[INFO] added 0 files
+[INFO] added 0 bytes total
+--- failure log
+(not written; the `[INFO] failure:` line above is its content)
+
+The line is parsed with `NOSUCHHASH` as a hash name; `FetchTask._select_hash`
+finds no usable digest, so the file is refused with `incomplete digests`
+(`FetchTask.py:72-81,628-641`).
+
+## Case 2: malformed DIST line (missing size)
+
+### `--strict-manifests y`
+rc=0
+--- stdout
+(empty)
+--- stderr (^!!! lines stripped)
+[WARNING] dry-run: failure log redirected to logging.info
+[INFO] failure: app-misc/pkg-1.0	broken.tar	digest entry missing
+[INFO] finished in 0 seconds
+[INFO] failed to fetch 1 files
+[INFO] deleted 0 files
+[INFO] deletion of 0 files scheduled
+[INFO] added 0 files
+[INFO] added 0 bytes total
+--- failure log
+(not written; the `[INFO] failure:` line above is its content)
+
+### `--strict-manifests n`
+rc=0
+--- stdout
+(empty)
+--- stderr (^!!! lines stripped)
+[WARNING] dry-run: failure log redirected to logging.info
+[INFO] failure: app-misc/pkg-1.0	broken.tar	digest entry missing
+[INFO] finished in 0 seconds
+[INFO] failed to fetch 1 files
+[INFO] deleted 0 files
+[INFO] deletion of 0 files scheduled
+[INFO] added 0 files
+[INFO] added 0 bytes total
+--- failure log
+(not written; the `[INFO] failure:` line above is its content)
+
+`parseManifest2`'s regex (`manifest.py:20-22,60-74`) does not match the line,
+so the entry is absent; the SRC_URI name then has no digest entry
+(`FetchIterator.py:248,256`).
+
+## Case 3: one name listed twice with different sizes
+
+`dist/dup.tar` is "bbb": it matches the SECOND line (size 3, SHA256 of "bbb").
+
+### `--strict-manifests y`
+rc=0
+--- stdout
+(empty)
+--- stderr (^!!! lines stripped)
+[WARNING] dry-run: failure log redirected to logging.info
+[INFO] finished in 0 seconds
+[INFO] failed to fetch 0 files
+[INFO] deleted 0 files
+[INFO] deletion of 0 files scheduled
+[INFO] added 0 files
+[INFO] added 0 bytes total
+--- failure log
+(not written; empty in any case)
+
+### `--strict-manifests n`
+rc=0
+--- stdout
+(empty)
+--- stderr (^!!! lines stripped)
+[WARNING] dry-run: failure log redirected to logging.info
+[INFO] finished in 0 seconds
+[INFO] failed to fetch 0 files
+[INFO] deleted 0 files
+[INFO] deletion of 0 files scheduled
+[INFO] added 0 files
+[INFO] added 0 bytes total
+--- failure log
+(not written; empty in any case)
+
+The parser uses `setdefault(name, {})` then `.update(hashes)` for each line
+(`manifest.py:229-242`), so the later line wins per key. Control run with
+`dist/dup.tar` set to "aa" (matches the FIRST line) proves which entry is used:
+
+  --strict-manifests y, dist/dup.tar = "aa"
+  rc=0
+  [INFO] dry-run: delete 'dup.tar' with wrong size from distfiles
+  [INFO] dry-run: fetch 'dup.tar' from 'http://127.0.0.1:9/dup.tar'
+  [INFO] success: app-misc/pkg-1.0	dup.tar	added 3 bytes
+  ...
+  [INFO] added 1 files
+  [INFO] added 3 bytes total
+
+The original deleted the 2-byte file and fetched against the 3-byte entry,
+so the last line's size and digest win (and hashes from both lines are merged).
+
+## What the port does (for the three tests)
+
+The port reports names from the Manifest only and never consults `SRC_URI`, so
+the malformed line leaves no name behind.
+
+  unknown  y: rc 2, stderr `.../Manifest: unknown digest NOSUCHHASH in DIST
+              line "DIST broken.tar 1 NOSUCHHASH deadbeef" (strict manifests)`
+           n: rc 0, `missing broken.tar`; summary `1 ok, 2 missing, 1 bad, 1 unused`
+  malformed y: rc 2, stderr `.../Manifest: unreadable DIST line
+              "DIST broken.tar SHA256 deadbeef" (strict manifests)`
+            n: rc 0, `1 ok, 1 missing, 1 bad, 1 unused`; no line for broken.tar
+  duplicate y/n: rc 0, `bad dup.tar: size 3 but the Manifest says 2` (the port
+              keeps the FIRST line); summary `1 ok, 1 missing, 2 bad, 1 unused`
+
+Decided differences, recorded in `LLM/code-notes/sestante/applets/emirrordist.md`:
+the port's strict refusal of the first two cases, and keeping the first entry
+of a contradictory duplicate (a Manifest that lists a file twice with different
+sizes is invalid; warning about it is safer than silently accepting either).

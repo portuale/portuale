@@ -101,6 +101,7 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
         quiet: options.quiet,
         background: mode.background,
         quiet_fail: options.quiet_fail,
+        implicit_iuse: profile_implicit_iuse(options),
     };
     // The up-front `pkg_pretend` pass runs even at `-j1`, one entry at a
     // time with each block replayed before the next starts, before any
@@ -159,7 +160,7 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
             // these are the serial-background `>>> Jobs:` events around
             // the same halves the `-jN` scheduler runs.
             display.job_started();
-            observe_task_started(entry, root, false);
+            observe_task_started(entry, root, false, true);
             let path = match build_one_source_entry(BuildOneSourceEntryArgs {
                 entry,
                 repos,
@@ -182,7 +183,7 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
                 Err(e) => {
                     display.job_failed();
                     display.build_finished();
-                    observe_task_done(entry);
+                    observe_task_done(entry, false, true);
                     return Err(e);
                 }
             };
@@ -197,16 +198,39 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
                 display: &display,
             }) {
                 display.job_failed();
-                observe_task_done(entry);
+                observe_task_done(entry, false, true);
                 return Err(e);
             }
             display.merge_finished();
-            observe_task_done(entry);
+            observe_task_done(entry, true, true);
             Ok(())
         } else {
-            engine.merge_entry(entry, entry_progress)
+            merge_serial_entry(&engine, entry, entry_progress)
         }
     })
+}
+
+/// One entry through the director's source engine, with the `pkg_start` /
+/// `pkg_done` pair around it.
+///
+/// The fused serial loop has no `ObservedRun`; the getbinpkg loop that calls
+/// the same engine supplies the pair through its own `ObservedRun`, so the
+/// pair cannot live inside the engine.
+fn merge_serial_entry(
+    engine: &crate::merge_engines::SourceEngine<'_>,
+    entry: &GraphEntry,
+    progress: mrg_director::MergeProgress,
+) -> Result<(), String> {
+    if !scheduler_needs_build(entry) {
+        return engine.merge_entry(entry, progress);
+    }
+    let Some(cpv) = event_cpv(entry) else {
+        return engine.merge_entry(entry, progress);
+    };
+    crate::events::task_started(&cpv);
+    let result = engine.merge_entry(entry, progress);
+    crate::events::pkg_done(&cpv, result.is_ok());
+    result
 }
 
 /// The shared per-entry loop for `run_source_merge` /
@@ -241,6 +265,15 @@ where
         })
         .collect();
     let cp_of = |e: &GraphEntry| (e.category.clone(), e.package.clone());
+    // Only merging rows can be dropped or pass a failure on: an installed row
+    // keeps its old copy (see `scheduler_skip_dependents`).
+    let merging: HashSet<(String, String)> = entries
+        .iter()
+        .filter(|e| entry_counts_toward_progress(e))
+        .map(cp_of)
+        .collect();
+    let by_cp: HashMap<(String, String), &GraphEntry> =
+        entries.iter().map(|e| (cp_of(e), e)).collect();
 
     let mut ledger = Ledger::default();
     let mut unreported: Vec<String> = Vec::new();
@@ -286,7 +319,10 @@ where
             gone.insert(cp_of(entry));
             while let Some(x) = queue.pop() {
                 for p in dependents.get(&x).into_iter().flatten() {
-                    if gone.insert(p.clone()) {
+                    let met = by_cp.get(p).is_some_and(|dep| {
+                        met_by_installed_copy(dep, &x, report.root, &report.implicit_iuse)
+                    });
+                    if merging.contains(p) && !met && gone.insert(p.clone()) {
                         dropped_cps.insert(p.clone());
                         queue.push(p.clone());
                     }
@@ -418,6 +454,12 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
 
     // The per-package line.
     let color = progress_color();
+    crate::events::pkg_start(
+        progress.cur,
+        progress.max,
+        &format!("{cp}-{version}"),
+        false,
+    );
     display.status(&emerging_line(entry, &version, progress, root, &color));
     if buildpkg.is_some() {
         println!(">>> Building package for {cp}-{version}...");
@@ -506,10 +548,8 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
         return Err(format!("{cp}-{version}: merge failed ({})", outcome.status));
     }
     // The `Completed (N of M) cpv::repo` line.
-    if let Some(record) = &per_entry.world_recorder {
-        for line in record(entry) {
-            display.status(&line);
-        }
+    for line in &outcome.world_lines {
+        display.status(line);
     }
     display.status(&completed_line(entry, &version, progress, root, &color));
     Ok(())

@@ -81,3 +81,8 @@ The parent pipe (`PORTUALE_VDB_IPC`): installed-package lookups mid-merge.
   is never trusted, so it is named rather than silently ignored); an empty
   pointer with group/world writability used to read as `names no socket`
   and is now `Refused` as not trusted.
+
+## #989 deterministic mode: the printed socket path
+- `make_private_dir` keeps creating the real `$TMPDIR/portuale-vdb-ipc-<pid>-<nanos>` directory (the pid and nanos still make it unique, so two servers never collide and `sweep_stale` keeps working); `publish_pointer` still writes that real path into `<redb path>.ipc`, which operator shells need.
+- Only the diagnostics change. `shown_socket_with(deterministic, socket)` returns the real `socket.display()` outside the mode and `deterministic::PLACEHOLDER_SOCKET_PATH` (`/tmp/portuale-vdb-ipc-0-0/s`) inside it; `request_with(deterministic, …)` threads the flag through every reply error, and `shown_socket` covers `bind`'s too-long path, `follow_pointer`'s stale socket and the `query_*` malformed-reply arms, reading `deterministic::enabled()` once per call. The both-mode test `request_errors_differ_only_in_the_socket_path_between_the_modes` compares a missing-socket `request_with(false, …)` against `request_with(true, …)`.
+- Why: the path embeds the pid and a nanosecond clock (#989 Task 1 inventory, `vdb_ipc.rs:281`), so two otherwise identical runs could differ in that number; no pmtest pin reads it.

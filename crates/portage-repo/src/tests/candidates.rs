@@ -1,5 +1,98 @@
 use super::*;
 
+/// A scratch repo with one real md5-cache entry for `cat/pf`, so
+/// `list_candidates` sees the ebuild instead of dropping it for missing
+/// metadata. `cat` is the layout category, not the target's.
+fn write_cached_package(repo: &Path, cat: &str, pkg: &str) {
+    use md5::Digest as _;
+    let dir = repo.join(cat).join(pkg);
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "EAPI=8\nSLOT=\"0\"\nKEYWORDS=\"amd64\"\n";
+    std::fs::write(dir.join(format!("{pkg}-1.ebuild")), text).unwrap();
+    let digest = portage_util::hex_lower(&md5::Md5::digest(text.as_bytes()));
+    let cache = repo.join("metadata/md5-cache").join(cat);
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(
+        cache.join(format!("{pkg}-1")),
+        format!("EAPI=8\nKEYWORDS=amd64\nSLOT=0\n_md5_={digest}\n"),
+    )
+    .unwrap();
+}
+
+fn bare_repo(name: &str, location: PathBuf, masters: Vec<PathBuf>) -> RepoConfig {
+    RepoConfig {
+        name: name.to_string(),
+        location,
+        priority: 50,
+        is_main: false,
+        masters,
+        eclass_overrides: Vec::new(),
+        profile_formats: vec![],
+        cache_formats: vec![],
+        aliases: vec![],
+        sync_type: None,
+        sync_uri: None,
+        volatile: false,
+        module_specific_options: vec![],
+    }
+}
+
+/// A package-directory symlink resolves symmetrically to code, but
+/// discovery only admits one whose target stays inside the configured
+/// repository set (the repo itself plus its masters). A target elsewhere is
+/// skipped, so one repository cannot smuggle in another tree.
+#[test]
+fn package_dir_symlink_outside_the_repos_is_refused() {
+    let base = TempDir::new("portage-repo-1010-outside");
+    let main = base.join("main");
+    write_cached_package(&main, "cat-b", "pkg");
+    let outside = base.join("outside");
+    write_cached_package(&outside, "cat-c", "pkg");
+    let overlay = base.join("overlay");
+    std::fs::create_dir_all(overlay.join("cat-x")).unwrap();
+    std::os::unix::fs::symlink("../../outside/cat-c/pkg", overlay.join("cat-x/pkg")).unwrap();
+    write_cached_package(&overlay, "cat-x", "pkg");
+    let repos = vec![
+        bare_repo("main", main.clone(), vec![]),
+        bare_repo("overlay", overlay.clone(), vec![main]),
+    ];
+
+    let candidates = list_candidates(&repos, "cat-x", "pkg").expect("list_candidates");
+    assert!(
+        candidates.is_empty(),
+        "a target outside the repo set must be refused: {candidates:?}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The crossdev shape: the symlink target is the repository's declared
+/// master, so the package stays visible under the overlay category.
+#[test]
+fn package_dir_symlink_to_a_master_repo_is_accepted() {
+    let base = TempDir::new("portage-repo-1010-master");
+    let main = base.join("main");
+    write_cached_package(&main, "cat-b", "pkg");
+    let overlay = base.join("overlay");
+    std::fs::create_dir_all(overlay.join("cat-a")).unwrap();
+    std::os::unix::fs::symlink("../../main/cat-b/pkg", overlay.join("cat-a/pkg")).unwrap();
+    write_cached_package(&overlay, "cat-a", "pkg");
+    let repos = vec![
+        bare_repo("main", main.clone(), vec![]),
+        bare_repo("overlay", overlay.clone(), vec![main]),
+    ];
+
+    let candidates = list_candidates(&repos, "cat-a", "pkg").expect("list_candidates");
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|c| c.version.as_str())
+            .collect::<Vec<_>>(),
+        ["1"],
+        "a target inside a master is accepted"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The public splitter's advertised disambiguation, pinned
 /// for the first time -- a digit-led word belongs to the name
 /// (`foo-1bar-2.0` -> `foo-1bar`) and a `-r<digits>` word is not a

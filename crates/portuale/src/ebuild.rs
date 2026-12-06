@@ -126,11 +126,10 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
     // read it instead of re-resolving per lookup. `None` outside any
     // repo checkout: every reader keeps its calling-env-only fallback.
     // Portage: config.py (settings); doebuild.py, doebuild_environment
-    let canonical_pkg_dir = std::path::Path::new(ebuild_file)
-        .canonicalize()
+    let lexical_pkg_dir = std::path::absolute(ebuild_file)
         .ok()
         .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
-    let standalone_config = canonical_pkg_dir
+    let standalone_config = lexical_pkg_dir
         .as_deref()
         .and_then(|pkg_dir| ebuild_phases::resolve_standalone_config(pkg_dir, &config_root, &root));
     // `PORTAGE_TMPDIR`/`DISTDIR` from the resolved config, calling

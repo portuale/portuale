@@ -1,0 +1,8 @@
+# 02.981 ponte notes (for the ponte owner; ponte itself was not edited)
+
+- The shared parser crate is **`portage-emerge-args`** (not `<parser emerge>` as ponte's `architecture.md` §1.1/§7 placeholder says). It exposes `OPTIONS`, `parse`, `parse_recognized`, `lookup_long`/`lookup_short` and the recognition `lookup_reported`; it depends only on `std`.
+- `validate_argv(applet, args, user_extra)` takes a **third argument**: `applet` is `"emerge"`, `"revdep-rebuild"` or `"qcheck"`; `args` are the words after the program; `user_extra` and `InvalidArg.index` are indexes into `args`. `AllowlistValidator` (in the agent) splits the program words, shifts `user_extra`, calls it, and shifts the refused index back to the request's `argv`.
+- The program path must be **`<EPREFIX>/usr/bin/<emerge|portuale|sestante|revdep-rebuild|qcheck>`**, absolute and lexically normalised; `portuale` must be followed by `emerge`, `sestante` by one of the two applet names. A request naming any other path is `program not allowed` at index 0.
+- Per-class lists are in `crates/portuale-agent-proto/src/validate.rs` (`ALLOWED`, `ALLOWLIST_EXAMPLES`): `Update` admits `-g`/`--getbinpkg` and `-G`/`--getbinpkgonly` (owner decision 2026-12-04), `--jobs` 1-16 with a required value and `--backtrack` 0-100. `--select` is a `Select` class; `--select=n` is not a class and falls to `Update`, where it is refused. Sestante option rows are `revdep-rebuild -p/--pretend` (plus help) and `qcheck`'s read-only table.
+- `split_user_extra` is exported by `portuale-agent-proto`: quotes and backslashes group, but nothing is expanded (`$HOME`, `~`, `*`, `$(...)` stay text).
+- The real probe and its evidence are in `LLM/evidence/02.976/s7.md`; the agent v0 residues are #993-#1001 in `LLM/backlog-tasks.md`.

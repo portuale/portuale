@@ -822,6 +822,26 @@ fn version_row(
         },
     ))
 }
+/// `versions_for`'s work, from the run's point of view: one `dep` per
+/// dependency entry in the five classes of a row it hands the engine.
+fn count_version_deps(
+    progress: Option<&portage_util::ProgressCounters>,
+    versions: &portage_atom_pubgrub::PackageVersions,
+) {
+    let Some(progress) = progress else {
+        return;
+    };
+    let deps = &versions.deps;
+    let entries = deps.depend.len()
+        + deps.rdepend.len()
+        + deps.bdepend.len()
+        + deps.pdepend.len()
+        + deps.idepend.len();
+    for _ in 0..entries {
+        progress.bump_deps();
+    }
+}
+
 /// `(category, package, slot) -> installed versions`, plus the
 /// `(category, package)` occupancy check behind `new_slot`.
 struct InstalledView {
@@ -4180,6 +4200,9 @@ struct BridgeRepo {
     /// #34 S5 G5/G6: the current `||` reorder/drop pass. Pubgrub only, for
     /// the same reason as `installed`.
     or_overrides: OrChoiceOverrides,
+    /// The run's progress counters, when `PORTUALE_EVENT_FD` named a sink.
+    /// Only bumped here, never read: the engine cannot see them.
+    progress: Option<std::sync::Arc<portage_util::ProgressCounters>>,
 }
 
 impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
@@ -4191,6 +4214,9 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
         &self,
         cpn: &portage_solver::Cpn,
     ) -> Vec<(portage_solver::Cpv, portage_atom_pubgrub::PackageVersions)> {
+        if let Some(progress) = &self.progress {
+            progress.bump_nodes();
+        }
         let cp = format!("{cpn}");
         let versions = self.lazy.load_versions(&cp).unwrap_or_default();
         let mut out = Vec::new();
@@ -4267,6 +4293,7 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                 apply_or_overrides_to_classes(&stripped, &record.cpv(), &self.or_overrides)
             };
             if let Some(row) = version_row(record, deps) {
+                count_version_deps(self.progress.as_deref(), &row.1);
                 out.push(row);
             }
         }
@@ -4343,6 +4370,7 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                         )
                     },
                 ) {
+                    count_version_deps(self.progress.as_deref(), &row.1);
                     out.push(row);
                 }
             }
@@ -4436,6 +4464,7 @@ fn pubgrub_provider(
             kept: kept.clone(),
             installed: installed.to_vec(),
             or_overrides: overrides.clone(),
+            progress: req.progress.clone(),
         },
         seed_cpns.to_vec(),
     );
@@ -5799,6 +5828,9 @@ fn resolve_pubgrub_at(
         .chain(shallow.iter())
         .filter_map(|cp| portage_solver::Cpn::parse(cp).ok())
         .collect();
+    if let Some(progress) = &req.progress {
+        progress.set_phase(portage_util::Phase::Index);
+    }
     let lazy = LazyRepo::build_relaxed(req, repos, (&seeds, &shallow), opts)
         .map_err(|e| format!("reading repo facts: {e}"))?;
     // The kept/rebuild set is computed before the provider exists (deps are
@@ -5841,6 +5873,9 @@ fn resolve_pubgrub_at(
     let mut seen_override_sigs: HashSet<String> = HashSet::new();
     let mut previous: Option<SolvedRound> = None;
     let mut rounds = 0;
+    if let Some(progress) = &req.progress {
+        progress.set_phase(portage_util::Phase::Resolve);
+    }
     let (order, parents) = loop {
         rounds += 1;
         let mut provider = pubgrub_provider(req, &lazy, &kept, &installed, &seed_cpns, &overrides);
@@ -5858,6 +5893,9 @@ fn resolve_pubgrub_at(
             }
         };
         let mut order = Vec::new();
+        if let Some(progress) = &req.progress {
+            progress.set_phase(portage_util::Phase::Order);
+        }
         for (pkg, ver) in provider.install_order(&solution) {
             if let portage_atom_pubgrub::PortagePackage::Real { cpn, .. } = &pkg {
                 pg_trace(&mut std::io::stderr(), format_args!("pg-plan {cpn}-{ver}"));
@@ -6490,6 +6528,30 @@ mod tests {
         // Every kind yields a resolver; behaviour is pinned elsewhere.
         let _portage = active_resolver_for(SolverKind::Portage);
         let _pubgrub = active_resolver_for(SolverKind::PubGrub);
+    }
+
+    /// A pubgrub resolve wired to the run's counters reports the work the
+    /// bridge did, and never exceeds the engine's own restart budget.
+    #[test]
+    fn pubgrub_bumps_nodes_and_deps() {
+        let mut req = fixture_request(&["dev-libs/pg34-app"]);
+        req.solver = super::super::SolverKind::PubGrub;
+        req.with_bdeps = true;
+        let progress = std::sync::Arc::new(portage_util::ProgressCounters::new(20));
+        req.progress = Some(std::sync::Arc::clone(&progress));
+        active_resolver_for(super::super::SolverKind::PubGrub)
+            .resolve(&req)
+            .expect("pg34-app resolves");
+        let snapshot = progress.snapshot();
+        assert!(
+            snapshot.nodes > 0,
+            "no versions_for call was counted: {snapshot:?}"
+        );
+        assert!(snapshot.deps > 0, "no dependency was counted: {snapshot:?}");
+        assert!(
+            snapshot.restarts <= snapshot.max_restarts,
+            "the engine's restarts exceeded its budget: {snapshot:?}"
+        );
     }
 
     fn fixture_request(atoms: &[&str]) -> super::super::ResolveRequest {
@@ -7461,6 +7523,7 @@ mod tests {
             kept,
             installed: installed.to_vec(),
             or_overrides: super::OrChoiceOverrides::new(),
+            progress: None,
         };
         let cpv = portage_solver::Cpv::parse("dev-libs/pg34-ulib-1").expect("cpv parses");
         let use_config = bridge.desired_use(&cpv);
@@ -7490,6 +7553,7 @@ mod tests {
             kept,
             installed: installed.to_vec(),
             or_overrides: super::OrChoiceOverrides::new(),
+            progress: None,
         };
         let cpv = portage_solver::Cpv::parse("dev-libs/pg34-ulib-1").expect("cpv parses");
         let use_config = bridge.desired_use(&cpv);
@@ -7517,6 +7581,7 @@ mod tests {
             kept,
             installed: installed.to_vec(),
             or_overrides: super::OrChoiceOverrides::new(),
+            progress: None,
         };
         let cpn = portage_solver::Cpn::parse("dev-libs/pg34-gone").expect("cpn parses");
         let rows = bridge.versions_for(&cpn);
@@ -9796,6 +9861,7 @@ mod tests {
             kept,
             installed: installed.to_vec(),
             or_overrides: super::OrChoiceOverrides::new(),
+            progress: None,
         };
         let cpn = portage_solver::Cpn::parse("dev-libs/pg34-arg").expect("cpn parses");
         let rows = bridge.versions_for(&cpn);

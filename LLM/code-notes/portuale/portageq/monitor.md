@@ -13,8 +13,9 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   line, while the file keeps the indented form an operator can read. Both are
   rendered from one `jobs::Json` value, so the schema cannot drift between them.
 - Lifecycle: `start` creates the dir (0755), unlinks a stale socket left by a
-  crash, binds, writes the initial snapshot (0644), and spawns the server
-  thread; `close`/`Drop` stops the thread and removes both files. The accept
+  crash, binds, narrows the socket to (0600), writes the initial snapshot
+  (0644), and spawns the server thread; `close`/`Drop` stops the thread and
+  removes both files. The accept
   loop is nonblocking with a shutdown flag, plus a wake-connect in `shutdown`
   for a blocking `accept`. Any failure warns process-wide once (`WARNED`) and
   returns a disabled monitor whose `update` is a silent no-op.
@@ -74,6 +75,60 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
 - Returns `(pretty, line)`: the file bytes and the socket line. Structural
   newlines are the only raw ones (`Json::dumps` escapes newlines inside
   strings), so stripping them cannot corrupt a value.
+- `State.resolve` is `Option<ProgressSnapshot>`. When `Some`, the snapshot
+  gains one additive top-level object `resolve`
+  (`deps`, `max_restarts`, `nodes`, `phase`, `restarts`, sorted by key);
+  `schema` stays `1`. When `None` the snapshot is byte-identical to the
+  earlier schema, so a merge-time reader never sees the key. The reader
+  renders it as the `resolving:` line (`jobs.md`).
+
+## resolve-time monitor
+- `ResolveMonitor` wraps a `Monitor` started with `quiet = true`; `Monitor::start`
+  never registers the process-wide `ACTIVE` handle (only `start_when`, the
+  merge path, does), so the resolve monitor cannot displace the merge monitor
+  that follows it.
+- `start(config)` gates on the config's resolved `FEATURES` (env fallback) and
+  returns `None` without `observability`; an unusable run dir disables the
+  inner monitor silently and `start` then also returns `None`.
+- `update` rewrites the snapshot with the resolver counters; `close` takes the
+  inner monitor out of a `Mutex<Option<Monitor>>` and stops it, so both files
+  are gone before the merge monitor binds the same pid-qualified names. A
+  second `close` finds `None` and is a no-op; dropping the whole handle without
+  `close` still cleans up through `Monitor::drop`.
+- The process's running resolve monitor is also reachable through a private
+  `Weak` cell (`ResolveMonitor::active`), which the progress timer reads to
+  publish its ticks. It is weak on purpose: if the caller drops the handle
+  without `close`, `Monitor::drop` still removes the files. Only the production
+  `start` registers; the `#[cfg(test)] start_for_test(run_dir)` constructor
+  used by the timer's test deliberately leaves the cell alone.
+- The merge path's process-wide `ACTIVE` is a different cell: merge task
+  reports never reach the resolve snapshot, and the resolve monitor never
+  displaces the merge monitor that follows it.
+- Divergences from Portage's snapshot, all deliberate: the `resolve` object
+  is additive (`schema` stays `1`, a reader that does not know the key still
+  parses the object); Portage's monitor lives inside the merge `Scheduler`, so
+  a pretend run publishes nothing, while this one publishes during pretend
+  (that is the point of the feature); and an unusable run directory is
+  silent here, while Portage warns and disables its monitor (S0,
+  `LLM/evidence/02.978/s0.md` lines 18-22).
+
+## fn start
+- Modes are Portage's (`lib/_emerge/_observability.py`, `_ensure_server` :622):
+  the run directory is `0755`, the status file `0644`, the socket `0600`. A
+  bind gives the socket the umask's mode, so Portage `os.chmod`s it to `0600`
+  after `bind` and before `listen`; portuale does the same right after the
+  successful `bind`, and a failed chmod is ignored like the directory's (the
+  snapshot is still served). S0 (`LLM/evidence/02.978/s0.md`) observed exactly
+  those modes from Portage 3.0.83, written by the emerge process itself.
+- No owner is ever changed. The owner question's earlier answer (a) was to
+  leave the writer's privileges alone and `chown` every created file to
+  `portage` when running as root. It was dropped because a group-writable
+  `/run/portage` lets any phase-uid process (`FEATURES=userpriv`) plant a
+  symlink at `emerge-<pid>.json`, and a root write that follows it
+  (`std::fs::write` plus `set_permissions` plus `chown`) would rewrite,
+  re-mode and re-own the target, for example `/etc/shadow`. Keeping the
+  directory root-owned `0755` means a non-root run cannot publish at all;
+  that is the accepted behaviour.
 
 ## fn start_for_merge
 - Disabled (no warning) when `observability` is absent: the default when the
@@ -105,6 +160,25 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   still returns the socket row.
 - `a_task_row_follows_build_then_merge_then_goes`: build with phase, merge,
   merge-wait, gone.
+- `resolve_object_rendered_only_while_resolving`: exact pretty and one-line
+  `resolve` blocks with all five fields; with `None` the key is absent and
+  every other value (clock aside) is unchanged.
+- `resolve_monitor_rebinds_a_stale_socket`: a planted `emerge-<pid>.sock`
+  file is unlinked and rebound.
+- `resolve_monitor_closes_before_merge_monitor_starts`: close removes both
+  files, then a plain `Monitor` binds the same names and its snapshot has no
+  `resolve` key.
+- `quiet_start_prints_nothing_on_an_unwritable_dir`: `warn_once` is
+  process-global, so each half re-executes the test binary (`--exact`,
+  `--nocapture`); the quiet child's stderr is empty, the loud child prints
+  exactly one warning.
+- `socket_mode_is_0600`: a started monitor's socket is `0600`.
+- `json_mode_is_0644_and_dir_0755`: the run directory is `0755` and the
+  status file `0644`.
+- `resolve_monitor_uses_the_same_modes`: the resolve-time monitor produces
+  the same three modes.
+- `no_owner_is_changed`: dir, `.json` and `.sock` carry the test process's
+  effective uid and gid.
 
 ## gate test
 - `emerge_build::tests::source_merge::source_merge_plan_publishes_a_socket_row_and_cleans_up`

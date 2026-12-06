@@ -8,8 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 
-/// The layout version of `meta.json`.
-pub const FORMAT_VERSION: u32 = 1;
+/// The newest `meta.json` layout this agent reads.
+pub const FORMAT_VERSION: u32 = 2;
+
+/// The layout a record without terminal resizes keeps.
+const BASE_FORMAT_VERSION: u32 = 1;
 
 /// The file holding a job's record, inside its directory.
 pub const META_FILE: &str = "meta.json";
@@ -30,6 +33,17 @@ pub const LINES_INDEX_FILE: &str = "lines.idx";
 /// The file holding the rows still on screen when the job ended, encoded like
 /// `lines.dat`.
 pub const SCREEN_FILE: &str = "screen.dat";
+
+/// One terminal size a client asked for while the job ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resize {
+    /// How many output bytes the emulator had processed when the size changed.
+    pub at_byte: u64,
+    /// New height in rows.
+    pub rows: u16,
+    /// New width in columns.
+    pub cols: u16,
+}
 
 /// Everything the agent records about one job.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +67,10 @@ pub struct JobMeta {
     pub cols: u16,
     /// PTY height in rows.
     pub rows: u16,
+    /// The terminal sizes a client asked for while the job ran, in order, with
+    /// the output byte each took effect at. The starting size above is kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resizes: Vec<Resize>,
     /// When the agent accepted the job, in milliseconds since the Unix epoch.
     pub created_at_ms: u64,
     /// When the wrapper started the command, in milliseconds since the Unix
@@ -92,7 +110,7 @@ impl JobMeta {
         created_at_ms: u64,
     ) -> Self {
         Self {
-            format_version: FORMAT_VERSION,
+            format_version: BASE_FORMAT_VERSION,
             job,
             state: JobState::Queued,
             argv: request.argv,
@@ -100,6 +118,7 @@ impl JobMeta {
             added_options,
             cols: request.cols,
             rows: request.rows,
+            resizes: Vec::new(),
             created_at_ms,
             started_at_ms: None,
             ended_at_ms: None,
@@ -114,13 +133,19 @@ impl JobMeta {
 
     /// The view of this job the protocol returns.
     pub fn info(&self) -> JobInfo {
+        // The record keeps the size the job started at; a client asked for the
+        // current one, which is the last resize.
+        let (rows, cols) = self
+            .resizes
+            .last()
+            .map_or((self.rows, self.cols), |resize| (resize.rows, resize.cols));
         JobInfo {
             job: self.job.clone(),
             state: self.state,
             argv: self.argv.clone(),
             user_extra: self.user_extra.clone(),
-            cols: self.cols,
-            rows: self.rows,
+            cols,
+            rows,
             created_at_ms: self.created_at_ms,
             started_at_ms: self.started_at_ms,
             ended_at_ms: self.ended_at_ms,
@@ -137,8 +162,19 @@ impl JobMeta {
     }
 
     /// Write the record into a job directory, atomically.
+    ///
+    /// A record that holds a resize is written as version 2; one without keeps
+    /// version 1, so an older agent marks only the resized jobs as newer
+    /// instead of replaying them at the wrong size.
     pub fn save(&self, dir: &Path) -> Result<()> {
-        write_atomic(&dir.join(META_FILE), &serde_json::to_vec_pretty(self)?)
+        let version = if self.resizes.is_empty() {
+            BASE_FORMAT_VERSION
+        } else {
+            FORMAT_VERSION
+        };
+        let mut value = serde_json::to_value(self)?;
+        value["format_version"] = serde_json::Value::from(version);
+        write_atomic(&dir.join(META_FILE), &serde_json::to_vec_pretty(&value)?)
     }
 }
 

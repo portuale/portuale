@@ -1,0 +1,11 @@
+$ grep -rn "lib64\|osdir\|DEFAULT_ABI" crates/portuale/src/ebuild_merge crates/portuale/src/ebuild_phases --include=*.rs | grep -v tests
+
+$ grep -rn "link_abi_osdirs\|symlink" crates/sestante/src/applets/crossdev.rs
+7:use std::os::unix::fs::symlink;
+618:            Err(_) if fs::symlink_metadata(path).is_ok() => {
+625:        if fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+671:            .and_then(|()| symlink(to, path));
+684:    while fs::symlink_metadata(at).is_err() {
+
+$ grep -rn "fn merge_image\|copy.*D\b\|walkdir" crates/portuale/src/ebuild_merge/*.rs | head
+crates/portuale/src/ebuild_merge/line_endings.rs:22:pub(crate) fn image_paths_with_line_endings(image: &Path) -> Result<Vec<String>, String> {

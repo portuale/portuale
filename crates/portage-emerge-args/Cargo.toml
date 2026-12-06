@@ -1,0 +1,9 @@
+[package]
+name = "portage-emerge-args"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The emerge option table and a tokenising parser shared by portuale and its agent."
+
+[lints]
+workspace = true

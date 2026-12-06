@@ -28,6 +28,10 @@ The counts and summary lines under the merge list, and the redisplay before a me
 - The `--json` output, which replaces the merge list.
 - `has_autounmask_changes` is bound once next to the `--autounmask-only` re-show gate (backlog #271).
 - Backlog #62: the slot-conflict rule; `--fetchonly`/`--fetch-all-uri` carve-out (still portuale-unimplemented options, rc 2 before reaching here).
+
+## fn timing_line, fn timing_line_since, fn timing_line_with (#989)
+- `timing_line` always prints `N.NN s`, on a terminal or not, measured from `RESOLUTION_START` (`0.00` when the clock was never started) and passed through `deterministic::seconds`, so only `PORTUALE_DETERMINISTIC=1` fixes the value. `timing_line_since` takes the start of the interval (the `--keep-going` resume banner passes its failure mark); `timing_line_with` takes the seconds.
+- History: the line used to be cut to `took (backtrack: B/M).` / `took .` when stdout was not a terminal, so the contract suite stayed byte-identical. Backlog #989 removed the cut; the suite sets the deterministic switch instead (owner decisions of 2026-12-04/05).
 - Backlog #19 Slice 4: gated like the text path; the `Aborted` arm there fires first, so the `--json` arm only matters for `--json`.
 - Same non-zero-on-autounmask-changes contract as the text path below (a `--json` consumer's exit-code check must see the "config still needs editing" signal too). `--autounmask-only` stays exit 0 (its whole point is "just show the changes").
 - `--autounmask-only` is escape 1 (its whole point is "just show the changes", exit 0); backtracking disabled plus `--buildpkgonly`/`--nodeps` is escape 2 (`_accept_blocker_conflicts`). See the text-path gate for the full grounding and the `--fetchonly`/`--fetch-all-uri` carve-out.
