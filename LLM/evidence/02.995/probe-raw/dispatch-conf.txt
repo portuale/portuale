@@ -1,0 +1,1 @@
+attach_client: run refused: InvalidArg(InvalidArg { index: 0, token: "/usr/bin/portuale", reason: "program not allowed" })

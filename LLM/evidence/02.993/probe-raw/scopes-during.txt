@@ -1,0 +1,9 @@
+  UNIT                                            LOAD   ACTIVE SUB     DESCRIPTION
+  portuale-job-1796517600873-0000118-000002.scope loaded active running [systemd-run] /usr/bin/portuale-agent job-exec /var/lib/portuale-agent/jobs/1796517600873-0000118-000002 -- /usr/bin/portuale emerge --ignore-default-opts -1 =dev-libs/p980kill-1.0
+
+Legend: LOAD   → Reflects whether the unit definition was properly loaded.
+        ACTIVE → The high-level unit activation state, i.e. generalization of SUB.
+        SUB    → The low-level unit activation state, values depend on unit type.
+
+1 loaded units listed. Pass --all to see loaded but inactive units, too.
+To show all installed unit files use 'systemctl list-unit-files'.

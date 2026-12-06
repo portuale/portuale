@@ -1,0 +1,42 @@
+● portuale-agent.service - portuale agent (root job runner for ponte)
+     Loaded: loaded (/etc/systemd/system/portuale-agent.service; disabled; preset: enabled)
+    Drop-In: /etc/systemd/system/portuale-agent.service.d
+             └─10-probe.conf
+     Active: active (running) since Sun 2026-12-06 00:41:15 UTC; 11s ago
+ Invocation: 47d5d4c7810e4a6dbc13ba92adf6b413
+TriggeredBy: ● portuale-agent.socket
+             ● portuale-agent-tcp.socket
+       Docs: https://github.com/portuale/portuale
+   Main PID: 126 (portuale-agent)
+      Tasks: 2 (limit: 307)
+   FD Store: 0 (limit: 64)
+     Memory: 1.5M (peak: 2M)
+        CPU: 3ms
+     CGroup: /system.slice/portuale-agent.service
+             └─126 /usr/bin/portuale-agent --job-scope systemd --allow-root-shell --tls-cert /etc/portuale/tls/server.crt --tls-key /etc/portuale/tls/server.key --client-ca /etc/portuale/tls/ca.crt
+
+● portuale-agent.socket - portuale agent socket
+     Loaded: loaded (/etc/systemd/system/portuale-agent.socket; disabled; preset: enabled)
+     Active: active (running) since Sun 2026-12-06 00:41:15 UTC; 11s ago
+ Invocation: 737aec6a28fb4a23986cfc8f35da84e5
+   Triggers: ● portuale-agent.service
+       Docs: https://github.com/portuale/portuale
+     Listen: /run/portuale/agent.sock (Stream)
+      Tasks: 0 (limit: 307)
+     Memory: 0B (peak: 256K)
+        CPU: 364us
+     CGroup: /system.slice/portuale-agent.socket
+
+● portuale-agent-tcp.socket - portuale agent TCP socket
+     Loaded: loaded (/etc/systemd/system/portuale-agent-tcp.socket; enabled; preset: enabled)
+    Drop-In: /etc/systemd/system/portuale-agent-tcp.socket.d
+             └─10-listen.conf
+     Active: active (running) since Sun 2026-12-06 00:41:15 UTC; 11s ago
+ Invocation: 85f8cd0d732745659e0f549fb6b08384
+   Triggers: ● portuale-agent.service
+       Docs: https://github.com/portuale/portuale
+     Listen: 0.0.0.0:7443 (Stream)
+      Tasks: 0 (limit: 307)
+     Memory: 8K (peak: 256K)
+        CPU: 208us
+     CGroup: /system.slice/portuale-agent-tcp.socket

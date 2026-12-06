@@ -1,0 +1,6 @@
+[?25h[m[H[Jroot@pa-a:/# id
+uid=0(root) gid=0(root) groups=0(root)
+root@pa-a:/# attached rows=48 cols=160
+exit
+[?2004llogout
+
