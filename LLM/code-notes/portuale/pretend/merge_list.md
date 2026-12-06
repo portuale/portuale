@@ -27,6 +27,7 @@ The counts and summary lines under the merge list, and the redisplay before a me
 ## fn print_json_result
 - The `--json` output, which replaces the merge list.
 - `has_autounmask_changes` is bound once next to the `--autounmask-only` re-show gate (backlog #271).
+- Backlog #1008: a `--json` run emits the `plan` event too, built by `entries_json` from the same entries and flags as the printed `entries` array, once, before the document is printed; `--fetchonly` emits none, as in the text path. Emitted here rather than in `print_json`, so no `PrintJsonArgs` field is added. Pinned by pmtest `test_1008_json_run_emits_the_plan_event`.
 - Backlog #62: the slot-conflict rule; `--fetchonly`/`--fetch-all-uri` carve-out (still portuale-unimplemented options, rc 2 before reaching here).
 
 ## fn timing_line, fn timing_line_since, fn timing_line_with (#989)

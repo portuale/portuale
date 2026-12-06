@@ -828,6 +828,16 @@ pub(crate) fn print_json_result(args: PrintJsonResultArgs<'_>) -> Option<ExitCod
         ..
     } = opts;
     if json {
+        // The same once-per-run `plan` event as the text path; a
+        // `--fetchonly` list is not a plan to merge.
+        if !opts.fetchonly && crate::progress::has_sink() {
+            crate::events::plan(&entries_json(
+                display_entries,
+                top_level_pkgs,
+                verbose,
+                root_deps_running_root.as_deref(),
+            ));
+        }
         print_json(PrintJsonArgs {
             entries: display_entries,
             backtrack_restarts: result.backtrack_restarts,
