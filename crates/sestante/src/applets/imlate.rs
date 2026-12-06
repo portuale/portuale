@@ -7,7 +7,7 @@ use std::io::Write;
 use std::time::SystemTime;
 
 use super::args;
-use super::treekw::{Keywords, Kw, arch_list, groups, maintainers, read_xml, slot_of};
+use super::treekw::{Keywords, Kw, arch_list, groups, maintainers, read_xml};
 use crate::applets::equery::vis::Vis;
 use crate::common::Common;
 use crate::tree::{Ebuild, Tree};
@@ -228,7 +228,7 @@ fn late(g: &[&Ebuild], s: &Sel) -> Vec<Late> {
             (
                 *e,
                 Keywords::parse(m.get("KEYWORDS").map_or("", String::as_str)),
-                slot_of(&m),
+                full_slot(&m),
             )
         })
         .filter(|(e, _, _)| s.vis.status(e, &e.metadata()).mask.is_none())
@@ -280,6 +280,11 @@ fn late(g: &[&Ebuild], s: &Sel) -> Vec<Late> {
         });
     }
     v
+}
+
+/// The whole `SLOT` value, sub-slot included, `0` when the ebuild has none.
+fn full_slot(meta: &std::collections::HashMap<String, String>) -> String {
+    meta.get("SLOT").map_or("0", String::as_str).to_string()
 }
 
 /// Days since the ebuild file was last changed.

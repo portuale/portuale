@@ -435,10 +435,9 @@ fn imlate_slots_matches_the_original() {
 }
 
 /// The original prints `cat-a/sub:1/2 1`, `cat-a/sub:1/3 2` and
-/// `cat-a/zero:0/1 1`; the port groups both sub-slots of slot 1 into one
-/// row and omits the `0/1` label.
+/// `cat-a/zero:0/1 1`: one row per full `SLOT`, and only exactly `0` has no
+/// label.
 #[test]
-#[ignore = "bug: subslot-groups"]
 fn imlate_subslot_matches_the_original() {
     let r = case("subslot");
     let (rc, out, _) = on(&r, &["imlate", "-m", "amd64", "-t", "x86"]);
