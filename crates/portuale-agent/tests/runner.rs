@@ -1035,6 +1035,62 @@ fn events_follow_a_job_through_its_states() {
 }
 
 #[test]
+fn subscriber_sees_the_jobs_event_lines() {
+    let dir = TestDir::new("events-raw");
+    let runner = start_runner(&dir);
+    let mut events = runner.subscribe(None);
+    let lines = [
+        r#"{"ev":"phase","cpv":"a/b-1","phase":"compile"}"#,
+        r#"{"ev":"elog","cpv":"a/b-1","level":"log","msg":"hi"}"#,
+    ];
+    let job = runner.submit(sh(&event_script(&lines, "true"))).unwrap();
+
+    let mut raw = Vec::new();
+    let mut done = false;
+    while raw.len() < lines.len() || !done {
+        match events.blocking_recv() {
+            Some(JobEvent::Raw {
+                job: reported,
+                line,
+            }) => {
+                assert_eq!(reported, job.job);
+                raw.push(line);
+            }
+            Some(JobEvent::State { state, .. }) => done |= state == JobState::Done,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert_eq!(raw, lines, "the lines arrived changed or out of order");
+}
+
+#[test]
+fn a_raw_flood_cuts_a_slow_subscriber() {
+    let dir = TestDir::new("events-raw-flood");
+    let runner = start_runner(&dir);
+    // Never read: 100 event lines overflow the 64-slot queue.
+    let mut events = runner.subscribe(None);
+    let flood: Vec<String> = (0..100)
+        .map(|n| format!(r#"{{"ev":"phase","n":{n}}}"#))
+        .collect();
+    let refs: Vec<&str> = flood.iter().map(String::as_str).collect();
+    let job = runner.submit(sh(&event_script(&refs, "true"))).unwrap();
+    let started = Instant::now();
+    while runner.get(&job.job).unwrap().state != JobState::Done {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the job stalled"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    while let Some(event) = events.blocking_recv() {
+        if event == JobEvent::Lagged {
+            return;
+        }
+    }
+    panic!("the subscription was never cut");
+}
+
+#[test]
 fn slow_subscriber_is_cut_not_buffered() {
     let dir = TestDir::new("events-lagged");
     let runner = start_runner(&dir);

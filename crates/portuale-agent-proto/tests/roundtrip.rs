@@ -474,6 +474,16 @@ fn event_messages_roundtrip() {
     );
     roundtrip(&state);
 
+    let raw = Response::Event(JobEvent::Raw {
+        job: job_id("01JOB"),
+        line: r#"{"ev":"phase"}"#.to_owned(),
+    });
+    assert_eq!(
+        encode_json(&raw).unwrap(),
+        br#"{"result":"event","event":"raw","job":"01JOB","line":"{\"ev\":\"phase\"}"}"#.to_vec()
+    );
+    roundtrip(&raw);
+
     let lagged = Response::Event(JobEvent::Lagged);
     assert_eq!(
         encode_json(&lagged).unwrap(),

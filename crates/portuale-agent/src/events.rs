@@ -1,4 +1,4 @@
-//! Job-state events for the connections that subscribed to them.
+//! Job-state and event-line events for the connections that subscribed.
 //!
 //! A subscriber learns that a job changed state without polling. The runner's
 //! threads publish with a non-blocking send, so a client that stops reading
@@ -80,12 +80,12 @@ impl Publishers {
         Subscription { events, lagged }
     }
 
-    /// Offer `state` to every subscription whose filter accepts it.
+    /// Offer `event` to every subscription whose filter accepts it.
     ///
     /// The send never blocks. A subscription whose queue is full is dropped and
     /// marked lagged; one whose receiver is gone is dropped too.
     pub fn publish(&self, event: &JobEvent) {
-        let JobEvent::State { job, .. } = event else {
+        let (JobEvent::State { job, .. } | JobEvent::Raw { job, .. }) = event else {
             return;
         };
         let mut publishers = lock(&self.inner);

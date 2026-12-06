@@ -198,6 +198,15 @@ pub enum JobEvent {
         /// Its new state.
         state: JobState,
     },
+    /// One structured event line the job wrote to its event pipe, exactly as
+    /// written (`plan`, `pkg_start`, `phase`, …). View frames are not
+    /// forwarded: a client that needs the screen asks for `view`.
+    Raw {
+        /// The job that wrote the line.
+        job: JobId,
+        /// The line without its newline.
+        line: String,
+    },
     /// The subscription was cut because the client did not keep up; the
     /// client resyncs with `list` and subscribes again.
     Lagged,

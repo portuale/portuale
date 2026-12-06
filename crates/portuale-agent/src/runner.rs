@@ -361,7 +361,7 @@ pub(crate) struct Shared {
     /// The rule for removing finished jobs, when pruning is enabled.
     retention: Option<Retention>,
     /// The connections' job-state subscriptions.
-    publishers: Publishers,
+    publishers: Arc<Publishers>,
 }
 
 /// The queue and the results, under one lock.
@@ -505,7 +505,7 @@ impl Runner {
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
             retention,
-            publishers: Publishers::default(),
+            publishers: Arc::new(Publishers::default()),
         });
         let views = Arc::new(Views::new(Arc::clone(&shared)));
         let startup = scan_startup(&shared, stored)?;
@@ -1158,15 +1158,34 @@ fn event_pipe() -> Result<(File, File)> {
     Ok(unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) })
 }
 
-/// Parse the job's event lines until the pipe closes.
-fn read_events(read: File, watch: Arc<MergeWatch>) {
+/// Where a job's event lines go besides the merge watch.
+struct EventFeed {
+    publishers: Arc<Publishers>,
+    job: JobId,
+}
+
+/// Forward the job's event lines to the subscribers and the merge watch until
+/// the pipe closes.
+///
+/// A line is published before the watch sees it, so a subscriber never misses
+/// the line that explains a cut.
+fn read_events(read: File, watch: Arc<MergeWatch>, feed: EventFeed) {
     let mut reader = io::BufReader::new(read);
     let mut line = String::new();
     loop {
         line.clear();
         match reader.read_line(&mut line) {
             Ok(0) => return,
-            Ok(_) => watch.observe(line.trim_end()),
+            Ok(_) => {
+                let text = line.trim_end();
+                if !text.is_empty() {
+                    feed.publishers.publish(&JobEvent::Raw {
+                        job: feed.job.clone(),
+                        line: text.to_owned(),
+                    });
+                }
+                watch.observe(text);
+            }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => return,
         }
@@ -1809,9 +1828,13 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
     // merge state stays unknown.
     let event_write = {
         let watch = Arc::clone(&watch);
+        let feed = EventFeed {
+            publishers: Arc::clone(&shared.publishers),
+            job: job.clone(),
+        };
         match std::thread::Builder::new()
             .name("job-events".to_owned())
-            .spawn(move || read_events(event_read, watch))
+            .spawn(move || read_events(event_read, watch, feed))
         {
             Ok(_) => Some(event_write),
             Err(error) => {

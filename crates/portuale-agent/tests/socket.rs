@@ -1061,6 +1061,7 @@ fn filtered_subscription_sees_only_its_job() {
                         break;
                     }
                 }
+                JobEvent::Raw { .. } => {}
                 JobEvent::Lagged => panic!("the subscription lagged"),
             }
         }
@@ -1088,6 +1089,7 @@ fn unfiltered_subscription_sees_every_job() {
                         done.insert(job);
                     }
                 }
+                JobEvent::Raw { .. } => {}
                 JobEvent::Lagged => panic!("the subscription lagged"),
             }
         }

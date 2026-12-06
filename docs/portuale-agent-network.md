@@ -199,8 +199,11 @@ jobs move through their states. The per-connection queue holds 64 events; a
 subscriber that does not keep up is cut — it drains what is buffered, then
 gets one `lagged` event and the subscription closes, and it resyncs with
 `list`. `unsubscribe_events` stops the stream, and one connection holds at
-most one subscription. The stream carries job-state events only: portuale's
-structured events and view frames are not forwarded (residue #1014).
+most one subscription. Besides the state frames the stream carries each
+structured event line a job writes to its event pipe (`plan`, `pkg_start`,
+`phase`, …) as `{"result":"event","event":"raw","job":"…","line":"…"}`, the
+line exactly as written. View frames are not forwarded: they are bulk bytes,
+and a client that needs the screen asks for `view`.
 
 ## The opt-in root shell
 
