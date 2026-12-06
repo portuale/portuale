@@ -1,7 +1,7 @@
 //! `imlate`: packages whose newest version is not yet stable (or keyworded)
 //! on the main architecture although the target architecture has it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::time::SystemTime;
@@ -119,8 +119,9 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
                 .collect()
         })
         .unwrap_or_default();
+    let known = categories(&all);
     for c in &cats {
-        if !all.iter().any(|e| &e.category == c) {
+        if !known.contains(c) {
             return fail(err, &format!("invalid category for -C switch '{c}'"));
         }
     }
@@ -280,6 +281,23 @@ fn late(g: &[&Ebuild], s: &Sel) -> Vec<Late> {
         });
     }
     v
+}
+
+/// The categories `-C` accepts: every repository's `profiles/categories`
+/// and the categories the tree has ebuilds in.
+fn categories(all: &[Ebuild]) -> BTreeSet<String> {
+    let mut known: BTreeSet<String> = all.iter().map(|e| e.category.clone()).collect();
+    let locations: BTreeSet<&std::path::Path> = all.iter().map(|e| e.location.as_path()).collect();
+    for loc in locations {
+        let text = fs::read_to_string(loc.join("profiles/categories")).unwrap_or_default();
+        known.extend(
+            text.lines()
+                .map(|l| l.split('#').next().unwrap_or("").trim())
+                .filter(|w| !w.is_empty())
+                .map(str::to_string),
+        );
+    }
+    known
 }
 
 /// The whole `SLOT` value, sub-slot included, `0` when the ebuild has none.

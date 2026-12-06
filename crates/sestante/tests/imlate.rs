@@ -492,9 +492,8 @@ fn imlate_main_testing_matches_the_original() {
 }
 
 /// The original accepts a category from `profiles/categories` that no ebuild
-/// uses and prints an empty report; the port refuses it.
+/// uses and prints an empty report.
 #[test]
-#[ignore = "bug: empty-category"]
 fn imlate_empty_category_matches_the_original() {
     let r = case("empty_category");
     let (rc, out, _) = on(
