@@ -1615,6 +1615,32 @@ fn run_job(shared: &Shared, job: &JobId) -> JobInfo {
     record.info()
 }
 
+/// Find the wrapper of a job this agent did not start, so a forced kill can
+/// reach it under [`JobScope::None`].
+///
+/// The recorded pid is trusted only when the process it names is the job's own
+/// wrapper: its command line begins `<executable> job-exec <job dir>`. The
+/// pidfd is opened before the command line is read, so a pid recycled later
+/// cannot be the one held. Under a systemd scope, with no recorded pid, or when
+/// any check fails, the answer is `None` and the kill stays refused.
+fn adopted_wrapper(shared: &Shared, dir: &Path, record: &JobMeta) -> Option<Wrapper> {
+    if shared.scope != JobScope::None {
+        return None;
+    }
+    let pid = Pid::from_raw(i32::try_from(record.wrapper_pid?).ok()?)?;
+    let pidfd = pidfd_open(pid, PidfdFlags::empty()).ok()?;
+    let cmdline = fs::read(format!("/proc/{}/cmdline", pid.as_raw_nonzero())).ok()?;
+    let mut words = cmdline.split(|byte| *byte == 0).map(|word| {
+        use std::os::unix::ffi::OsStrExt;
+        Path::new(std::ffi::OsStr::from_bytes(word)).to_path_buf()
+    });
+    let is_wrapper = words.next()? == shared.executable
+        && words.next()? == Path::new("job-exec")
+        && words.next()? == dir;
+    // The process may have ended while its command line was read.
+    (is_wrapper && wrapper_is_alive(&pidfd).ok()?).then_some(Wrapper { pid, pidfd })
+}
+
 /// Run a job that was already running when this agent started: rebuild its
 /// emulator from `pty.raw`, drain its stored master, and close the record when
 /// the wrapper's `status.json` appears.
@@ -1642,8 +1668,10 @@ fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
     }
     let master = Arc::new(master);
     let attach = Arc::new(AttachFeed::default());
+    let wrapper = adopted_wrapper(shared, &dir, &record);
     {
         let mut state = lock(&shared.state);
+        state.wrapper = wrapper;
         state.master = Some(Arc::clone(&master));
         state.emulator = Some(Arc::clone(&emulator));
         state.attach = Some(Arc::clone(&attach));

@@ -789,8 +789,7 @@ fn kill_between_merges_is_allowed() {
 fn kill_with_unknown_merge_state_follows_the_rule() {
     // An adopted job has no event pipe, so its merge state is unknown. A
     // program that can merge is refused; one that cannot is allowed past the
-    // merge check and only fails because an adopted job under `JobScope::None`
-    // has no pidfd.
+    // merge check and is killed through the re-resolved wrapper.
     let dir = TestDir::new("kill-unknown-merger");
     let portuale = sleeping_script(&dir, "portuale");
     let (job, stored, child) = adopted_running_job(
@@ -825,8 +824,37 @@ fn kill_with_unknown_merge_state_follows_the_rule() {
     .unwrap();
     let _guard = ChildGuard(child);
     wait_reattached(&runner, &job);
+    runner.kill(&job).unwrap();
+    let info = runner.wait(&job).unwrap();
+    assert_eq!(info.state, JobState::Cancelled, "{info:?}");
+}
+
+#[test]
+fn an_adopted_kill_refuses_a_foreign_pid() {
+    let dir = TestDir::new("kill-foreign-pid");
+    let (job, stored, child) = adopted_running_job(&dir, &["/bin/sleep", "60"]);
+    // The record's wrapper pid now names a live process that is not the job's
+    // wrapper, as after a pid recycle.
+    let mut foreign = ChildGuard(Command::new("/bin/sleep").arg("60").spawn().unwrap());
+    let job_dir = dir.path().join(job.as_str());
+    let mut record = JobMeta::load(&job_dir).unwrap();
+    record.wrapper_pid = Some(foreign.0.id());
+    record.save(&job_dir).unwrap();
+    let runner = Runner::adopt(
+        dir.path(),
+        env!("CARGO_BIN_EXE_portuale-agent"),
+        JobScope::None,
+        vec![stored],
+    )
+    .unwrap();
+    let _guard = ChildGuard(child);
+    wait_reattached(&runner, &job);
     let error = runner.kill(&job).unwrap_err();
     assert!(matches!(error, Error::JobNotRunning(_)), "{error:?}");
+    assert!(
+        foreign.0.try_wait().unwrap().is_none(),
+        "the foreign process was killed"
+    );
 }
 
 /// A shell script that reports `events` on the job's event pipe, then runs
@@ -889,6 +917,10 @@ fn adopted_running_job(dir: &TestDir, argv: &[&str]) -> (JobId, StoredJob, std::
     command.arg("job-exec").arg(&job_dir).arg("--").args(argv);
     let child = portuale_agent::pty::spawn_in_new_session(&mut command, &pair.slave).unwrap();
     drop(pair.slave);
+    // The record the agent that started the job would have written.
+    let mut record = JobMeta::load(&job_dir).unwrap();
+    record.wrapper_pid = Some(child.id());
+    record.save(&job_dir).unwrap();
     (
         job.clone(),
         StoredJob {
