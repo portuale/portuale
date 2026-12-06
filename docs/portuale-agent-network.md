@@ -91,6 +91,19 @@ spelling (26 spellings). Bundles such as `-qv` are refused.
 word. A non-pretend `revdep-rebuild` would mean admitting gentoolkit's program,
 which runs `emerge` as root with its own options; it is not admitted.
 
+`dispatch-conf` and `etc-update` are admitted as config-update jobs, so a
+client can apply or discard the `._cfgNNNN_` updates a merge left, interactively
+through `attach`. `dispatch-conf` admits `-h/--help`, `--version`, `--list`,
+`--auto`, `--protect-mask DIR` and `--answers LETTERS`; `etc-update` admits
+`-p`, `-q`, `-v`, `-h`, `-V`, `--protect-mask DIR` and `--automode -3|-5|-7`.
+Neither takes a positional word: a client-chosen scan list would widen the scan
+beyond the protected tree, so the whole tree is scanned. The values are the
+next word (`--answers=u` is refused). Their interactive menus start an editor
+(`dispatch-conf`'s `e` key, and the editor keys of the merge program), and an
+editor can start a shell, so the agent sets `EDITOR` and `VISUAL` to
+`/bin/false` in these jobs: the key returns with the file unchanged and the
+root shell stays behind `--allow-root-shell` and its audit line.
+
 The sestante applets still ignore `user_extra`; that residue is #1000, plan
 `02.997` Task 2, and is safe while every sestante word that starts with `-` is
 refused. The three pins are in
@@ -115,8 +128,8 @@ qcheck --quiet
 ```
 
 A rule is one of `emerge update`, `emerge unmerge`, `emerge depclean`,
-`emerge sync`, `emerge select`, `emerge deselect`, `revdep-rebuild` and
-`qcheck`. With no options the rule keeps all of its built-in options; with
+`emerge sync`, `emerge select`, `emerge deselect`, `revdep-rebuild`, `qcheck`,
+`dispatch-conf` and `etc-update`. With no options the rule keeps all of its built-in options; with
 options it keeps only those, so `emerge update --pretend --verbose` admits
 `-p`/`--pretend` and `-v`/`--verbose` and refuses `--deep`. Blank lines and
 `#` comments are ignored.
@@ -216,9 +229,8 @@ other argv (`bash -c …`, `sh -l`, an extra word), the request is refused
 `InvalidArg` at the offending word — index 0 with reason `program not
 allowed` when the flag is off. Only jobs the allowlist let start can be
 attached to, so the shell is the one interactive job `attach` can reach beside
-an allowlisted emerge; a `dispatch-conf` or `etc-update` job cannot run
-through the agent at all (the validator admits only `emerge`,
-`revdep-rebuild` and `qcheck`), which is filed as residue #1016.
+an allowlisted emerge, or a `dispatch-conf` or `etc-update` config update
+(with the editor disabled, see "What the agent admits").
 
 The shell is the whole machine: a login shell as root, over both the Unix
 socket and the mutual-TLS TCP socket. Every start writes one audit line to

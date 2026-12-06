@@ -305,12 +305,18 @@ fn split_program(argv: &[String], bin_dir: &str) -> Result<(&'static str, usize)
         match argv.get(1).map(String::as_str) {
             Some("revdep-rebuild") => Ok(("revdep-rebuild", 2)),
             Some("qcheck") => Ok(("qcheck", 2)),
+            Some("dispatch-conf") => Ok(("dispatch-conf", 2)),
+            Some("etc-update") => Ok(("etc-update", 2)),
             _ => Err(refused()),
         }
     } else if normalized == at("revdep-rebuild") {
         Ok(("revdep-rebuild", 1))
     } else if normalized == at("qcheck") {
         Ok(("qcheck", 1))
+    } else if normalized == at("dispatch-conf") {
+        Ok(("dispatch-conf", 1))
+    } else if normalized == at("etc-update") {
+        Ok(("etc-update", 1))
     } else {
         Err(refused())
     }
@@ -682,6 +688,30 @@ mod tests {
         validator()
             .validate(&request(&["/usr/bin/emerge", "-p", "@world"], None))
             .unwrap();
+    }
+
+    /// The positive twin of the captured refusal in `LLM/evidence/02.995`:
+    /// config updates are admitted as `sestante` applets, and only without a
+    /// config directory.
+    #[test]
+    fn allowlist_validator_admits_the_config_update_applets() {
+        let validator = validator();
+        for argv in [
+            ["/usr/bin/sestante", "dispatch-conf", "--auto"].as_slice(),
+            &["/usr/bin/sestante", "dispatch-conf", "--answers", "u"],
+            &["/usr/bin/sestante", "etc-update", "--automode", "-5"],
+            &["/usr/bin/etc-update", "-p"],
+        ] {
+            validator.validate(&request(argv, None)).unwrap();
+        }
+        let refused = validator
+            .validate(&request(
+                &["/usr/bin/sestante", "dispatch-conf", "/etc/portage"],
+                None,
+            ))
+            .unwrap_err();
+        assert_eq!(refused.index, 2);
+        assert_eq!(refused.token, "/etc/portage");
     }
 
     /// The file can remove a whole row, and a class it removes is refused at

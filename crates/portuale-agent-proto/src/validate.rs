@@ -128,6 +128,8 @@ pub const ALLOWLIST_EXAMPLES: &[(&str, &[&str])] = &[
     ("emerge", &["--deselect", "sys-apps/portage"]),
     ("revdep-rebuild", &["-p"]),
     ("qcheck", &["-q", "sys-apps/portage"]),
+    ("dispatch-conf", &["--auto"]),
+    ("etc-update", &["-p"]),
 ];
 
 /// Every rule an allowlist file may keep, one per class the validator returns.
@@ -140,6 +142,8 @@ pub const RULES: &[&str] = &[
     "emerge deselect",
     "revdep-rebuild",
     "qcheck",
+    "dispatch-conf",
+    "etc-update",
 ];
 
 /// The rule name for `class`.
@@ -163,6 +167,14 @@ pub fn rule_options(rule: &str) -> Vec<&'static str> {
             .map(|option| option.long)
             .collect(),
         "qcheck" => QCHECK_OPTIONS.iter().map(|option| option.long).collect(),
+        "dispatch-conf" => DISPATCH_CONF_OPTIONS
+            .iter()
+            .map(|option| option.long)
+            .collect(),
+        "etc-update" => ETC_UPDATE_OPTIONS
+            .iter()
+            .map(|option| option.long)
+            .collect(),
         _ => ALLOWED
             .iter()
             .find(|(class, _)| rule_name(*class) == rule)
@@ -207,6 +219,8 @@ pub fn validate_argv(
         "emerge" => validate_emerge(args, user_extra),
         "revdep-rebuild" => validate_sestante("revdep-rebuild", args, user_extra),
         "qcheck" => validate_sestante("qcheck", args, user_extra),
+        "dispatch-conf" => validate_sestante("dispatch-conf", args, user_extra),
+        "etc-update" => validate_sestante("etc-update", args, user_extra),
         _ => Err(InvalidArg {
             index: 0,
             token: applet.to_owned(),
@@ -612,6 +626,80 @@ pub(crate) static QCHECK_OPTIONS: &[SestanteOption] = &[
     },
 ];
 
+/// The options `dispatch-conf` may run with; it takes no config directory.
+pub(crate) static DISPATCH_CONF_OPTIONS: &[SestanteOption] = &[
+    SestanteOption {
+        short: "-h",
+        long: "--help",
+        value: false,
+    },
+    SestanteOption {
+        short: "",
+        long: "--version",
+        value: false,
+    },
+    SestanteOption {
+        short: "",
+        long: "--list",
+        value: false,
+    },
+    SestanteOption {
+        short: "",
+        long: "--auto",
+        value: false,
+    },
+    SestanteOption {
+        short: "",
+        long: "--protect-mask",
+        value: true,
+    },
+    SestanteOption {
+        short: "",
+        long: "--answers",
+        value: true,
+    },
+];
+
+/// The options `etc-update` may run with; it takes no path to scan, and
+/// `--automode` takes `-3`, `-5` or `-7` only.
+pub(crate) static ETC_UPDATE_OPTIONS: &[SestanteOption] = &[
+    SestanteOption {
+        short: "-p",
+        long: "--preen",
+        value: false,
+    },
+    SestanteOption {
+        short: "-q",
+        long: "--quiet",
+        value: false,
+    },
+    SestanteOption {
+        short: "-v",
+        long: "--verbose",
+        value: false,
+    },
+    SestanteOption {
+        short: "-h",
+        long: "--help",
+        value: false,
+    },
+    SestanteOption {
+        short: "-V",
+        long: "--version",
+        value: false,
+    },
+    SestanteOption {
+        short: "",
+        long: "--automode",
+        value: true,
+    },
+    SestanteOption {
+        short: "",
+        long: "--protect-mask",
+        value: true,
+    },
+];
+
 /// Checks a sestante applet's words with its own exact-match table.
 fn validate_sestante(
     applet: &'static str,
@@ -643,6 +731,26 @@ pub(crate) fn validate_sestante_with(
     match applet {
         "revdep-rebuild" => validate_revdep_rebuild(args, user_extra, class, changes_command),
         "qcheck" => validate_qcheck(args, user_extra, class, changes_command),
+        "dispatch-conf" => validate_config_update(
+            args,
+            user_extra,
+            ConfigUpdate {
+                applet,
+                class,
+                table: DISPATCH_CONF_OPTIONS,
+            },
+            changes_command,
+        ),
+        "etc-update" => validate_config_update(
+            args,
+            user_extra,
+            ConfigUpdate {
+                applet,
+                class,
+                table: ETC_UPDATE_OPTIONS,
+            },
+            changes_command,
+        ),
         _ => Err(InvalidArg {
             index: 0,
             token: applet.to_owned(),
@@ -698,6 +806,58 @@ fn validate_revdep_rebuild(
     }
     Ok(Validated {
         class,
+        positionals: Vec::new(),
+        options,
+    })
+}
+
+/// The applet a config-update check is for, with its option table.
+struct ConfigUpdate {
+    applet: &'static str,
+    class: JobClass,
+    table: &'static [SestanteOption],
+}
+
+/// `dispatch-conf` and `etc-update` take their exact options, with a value as
+/// the next word, and never a positional: the whole protected tree is scanned.
+fn validate_config_update(
+    args: &[String],
+    user_extra: &[usize],
+    update: ConfigUpdate,
+    changes_command: fn(&str, &str) -> bool,
+) -> Result<Validated, InvalidArg> {
+    let mut options = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        let word = args[index].as_str();
+        if !word.starts_with('-') {
+            return Err(refusal(args, index, REASON_POSITIONAL));
+        }
+        let Some(option) = update.table.iter().find(|option| {
+            option.long == word || (!option.short.is_empty() && option.short == word)
+        }) else {
+            return Err(refusal(args, index, REASON_NOT_ALLOWED));
+        };
+        if user_extra.contains(&index) && changes_command(update.applet, option.long) {
+            return Err(refusal(args, index, REASON_CHANGES_COMMAND));
+        }
+        options.push(ValidatedOption {
+            long: option.long.to_owned(),
+            index,
+        });
+        index += 1;
+        if option.value {
+            let Some(value) = args.get(index) else {
+                return Err(refusal(args, index - 1, REASON_MISSING_VALUE));
+            };
+            if option.long == "--automode" && !matches!(value.as_str(), "-3" | "-5" | "-7") {
+                return Err(refusal(args, index, REASON_NOT_ALLOWED));
+            }
+            index += 1;
+        }
+    }
+    Ok(Validated {
+        class: update.class,
         positionals: Vec::new(),
         options,
     })

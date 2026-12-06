@@ -3,7 +3,7 @@
 //! These lists are a deliberate decision, not an accident of parsing: widening
 //! one must break a test here so the docs and the threat model are revisited.
 
-use crate::validate::QCHECK_OPTIONS;
+use crate::validate::{DISPATCH_CONF_OPTIONS, ETC_UPDATE_OPTIONS, QCHECK_OPTIONS};
 use crate::{ALLOWED, InvalidArg, JobClass, validate_argv};
 
 fn argv(words: &[&str]) -> Vec<String> {
@@ -104,6 +104,95 @@ fn qcheck_options_are_the_pinned_set() {
             }),
             "{word}"
         );
+    }
+}
+
+/// `dispatch-conf` admits exactly its six options and no config directory.
+#[test]
+fn dispatch_conf_options_are_exactly_the_applets_six() {
+    let pinned = [
+        ("-h", "--help", false),
+        ("", "--version", false),
+        ("", "--list", false),
+        ("", "--auto", false),
+        ("", "--protect-mask", true),
+        ("", "--answers", true),
+    ];
+    let actual: Vec<_> = DISPATCH_CONF_OPTIONS
+        .iter()
+        .map(|option| (option.short, option.long, option.value))
+        .collect();
+    assert_eq!(actual, pinned);
+    for (short, long, value) in pinned {
+        for spelling in [short, long].into_iter().filter(|word| !word.is_empty()) {
+            let mut words = vec![spelling];
+            if value {
+                words.push("value");
+            }
+            let validated = validate_argv("dispatch-conf", &argv(&words), &[])
+                .unwrap_or_else(|error| panic!("{spelling}: {error:?}"));
+            assert_eq!(validated.class, JobClass::Sestante("dispatch-conf"));
+        }
+    }
+}
+
+/// `etc-update` admits exactly its seven options and no scan path.
+#[test]
+fn etc_update_options_are_exactly_the_applets_seven() {
+    let pinned = [
+        ("-p", "--preen", false),
+        ("-q", "--quiet", false),
+        ("-v", "--verbose", false),
+        ("-h", "--help", false),
+        ("-V", "--version", false),
+        ("", "--automode", true),
+        ("", "--protect-mask", true),
+    ];
+    let actual: Vec<_> = ETC_UPDATE_OPTIONS
+        .iter()
+        .map(|option| (option.short, option.long, option.value))
+        .collect();
+    assert_eq!(actual, pinned);
+    for (short, long, value) in pinned {
+        for spelling in [short, long].into_iter().filter(|word| !word.is_empty()) {
+            let words = match (value, long) {
+                (false, _) => vec![spelling],
+                (true, "--automode") => vec![spelling, "-5"],
+                (true, _) => vec![spelling, "value"],
+            };
+            let validated = validate_argv("etc-update", &argv(&words), &[])
+                .unwrap_or_else(|error| panic!("{spelling}: {error:?}"));
+            assert_eq!(validated.class, JobClass::Sestante("etc-update"));
+        }
+    }
+    // `-9` asks for confirmation in the original; a word that is no mode is refused.
+    for mode in ["-9", "-1", "x"] {
+        let refused = validate_argv("etc-update", &argv(&["--automode", mode]), &[]).unwrap_err();
+        assert_eq!(refused.index, 1, "{mode}");
+    }
+}
+
+/// A config directory would widen the scan beyond the protected tree.
+#[test]
+fn a_positional_is_refused_for_both_config_applets() {
+    for applet in ["dispatch-conf", "etc-update"] {
+        assert_eq!(
+            validate_argv(applet, &argv(&["/etc/portage"]), &[]),
+            Err(InvalidArg {
+                index: 0,
+                token: "/etc/portage".to_owned(),
+                reason: "not a valid atom for this job".to_owned(),
+            }),
+            "{applet}"
+        );
+        // The `=` spelling and `--root` are not in the table.
+        for word in ["--answers=u", "--protect-mask=/etc", "--root"] {
+            let refused = validate_argv(applet, &argv(&[word]), &[]).unwrap_err();
+            assert_eq!(
+                refused.reason, "not allowed for this job",
+                "{applet} {word}"
+            );
+        }
     }
 }
 
