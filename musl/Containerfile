@@ -23,7 +23,7 @@
 # Runtime stage is `FROM scratch`: the strictest possible check that the
 # binaries have zero runtime dependencies, not even a libc. It ships the
 # four harnesses (versions, atom, use-reduce, required-use), `portuale`
-# under its `emerge`/`ebuild` applet names, and `portuale-agent`.
+# under its `emerge`/`ebuild` applet names, `portuale-agent` and `sestante`.
 
 FROM docker.io/library/alpine:3.25.0 AS builder
 RUN apk add --no-cache rust cargo
@@ -41,7 +41,7 @@ RUN cargo build --release --target x86_64-alpine-linux-musl \
     --no-default-features \
     --package versions-harness --package atom-harness \
     --package use-reduce-harness --package required-use-harness \
-    --package portuale --package portuale-agent
+    --package portuale --package portuale-agent --package sestante
 
 FROM scratch AS runtime
 COPY --from=builder /work/target/x86_64-alpine-linux-musl/release/versions-harness /bin/versions-harness
@@ -58,6 +58,7 @@ COPY --from=builder /work/target/x86_64-alpine-linux-musl/release/portuale /bin/
 COPY --from=builder /work/target/x86_64-alpine-linux-musl/release/portuale /bin/emerge
 COPY --from=builder /work/target/x86_64-alpine-linux-musl/release/portuale /bin/ebuild
 COPY --from=builder /work/target/x86_64-alpine-linux-musl/release/portuale-agent /bin/portuale-agent
+COPY --from=builder /work/target/x86_64-alpine-linux-musl/release/sestante /bin/sestante
 # The synthetic repo/vdb tree emerge --pretend is exercised against inside
 # the container (see fixtures/ and crates/portage-repo).
 COPY fixtures/ /fixtures/
