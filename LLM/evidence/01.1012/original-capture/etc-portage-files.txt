@@ -1,0 +1,10 @@
+env/cross-riscv64-unknown-linux-gnu/binutils.conf
+env/cross-riscv64-unknown-linux-gnu/gcc.conf
+env/cross-riscv64-unknown-linux-gnu/gdb.conf
+env/cross-riscv64-unknown-linux-gnu/glibc.conf
+env/cross-riscv64-unknown-linux-gnu/linux-headers.conf
+make.conf
+package.accept_keywords/cross-riscv64-unknown-linux-gnu
+package.env/cross-riscv64-unknown-linux-gnu
+package.env/cross-riscv64-unknown-linux-gnu
+package.use/cross-riscv64-unknown-linux-gnu

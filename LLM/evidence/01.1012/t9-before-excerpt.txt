@@ -1,0 +1,35 @@
+# glibc configure line (before the fix), paths shortened
+CC=x86_64-pc-linux-gnu-gcc CFLAGS=-O1 -pipe CPPFLAGS=-U_FORTIFY_SOURCE -D__riscv_xlen=64 -D__riscv_flen=64 -D__riscv_float_abi_double=1 -D__riscv_atomic=1 LDFLAGS= W/glibc-2.44/configure --disable-sanity-checks --enable-hacker-mode --disable-werror --enable-bind-now --build=x86_64-pc-linux-gnu --host=i686-pc-linux-gnu --with-headers=/usr/riscv64-unknown-linux-gnu/usr/include --prefix=/usr
+
+# configure error
+configure: error: GNU libc requires kernel header files from
+Linux 3.2.0 or later to be installed before configuring.
+The kernel header files are found usually in /usr/include/asm and
+/usr/include/linux; make sure these directories use files from
+Linux 3.2.0 or later.  This check uses <linux/version.h>, so
+make sure that file was built correctly when installing the kernel header
+files.  To use kernel headers not from /usr/include/linux, use the
+configure option --with-headers.
+ [31;01m*[0m ERROR: cross-riscv64-unknown-linux-gnu/glibc-2.44-r4::crossdev failed (configure phase):
+# tail
+ *   environment, line 1496:  Called do_src_configure
+ *   environment, line 1252:  Called glibc_headers_configure
+ *   environment, line 2065:  Called die
+ * The specific snippet of code:
+ *       CC=${headers_only_CC} CFLAGS=${headers_only_CFLAGS} CPPFLAGS=${headers_only_CPPFLAGS} LDFLAGS="" "$@" || die "failed to configure glibc"
+ * If you need support, post the output of `emerge --info '=cross-riscv64-unknown-linux-gnu/glibc-2.44-r4::crossdev'`,
+ * the complete build log and the output of `emerge -pqv '=cross-riscv64-unknown-linux-gnu/glibc-2.44-r4::crossdev'`.
+ * The complete build log is located at '/var/tmp/opencode/1012-tmp/portage/cross-riscv64-unknown-linux-gnu/glibc-2.44-r4/temp/build.log'.
+ * The ebuild environment file is located at '/var/tmp/opencode/1012-tmp/portage/cross-riscv64-unknown-linux-gnu/glibc-2.44-r4/temp/environment'.
+ * Working directory: '/var/tmp/opencode/1012-tmp/portage/cross-riscv64-unknown-linux-gnu/glibc-2.44-r4/work/build-default-riscv64-unknown-linux-gnu-headers'
+ * S: '/var/tmp/opencode/1012-tmp/portage/cross-riscv64-unknown-linux-gnu/glibc-2.44-r4/work/glibc-2.44'
+crossdev: step libc-headers failed (status 1); fix it and run --execute again
+
+# etc/portage files in the root afterwards
+/var/tmp/opencode/1012-root/etc/portage/make.conf
+/var/tmp/opencode/1012-root/etc/portage/package.accept_keywords/cross-riscv64-unknown-linux-gnu
+/var/tmp/opencode/1012-root/etc/portage/package.use/cross-riscv64-unknown-linux-gnu
+/var/tmp/opencode/1012-root/etc/portage/repos.conf/crossdev.conf
+/var/tmp/opencode/1012-root/etc/portage/repos.conf/gentoo.conf
+ls: cannot access '/var/tmp/opencode/1012-root/etc/portage/package.env': No such file or directory
+ls: cannot access '/var/tmp/opencode/1012-root/etc/portage/env': No such file or directory

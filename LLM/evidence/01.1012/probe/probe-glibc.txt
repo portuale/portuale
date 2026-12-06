@@ -1,0 +1,23 @@
+CHOST=<x86_64-pc-linux-gnu>
+CTARGET=<<UNSET>>
+CHOST_lp64d=<riscv64-unknown-linux-gnu>
+CTARGET_lp64d=<riscv64-unknown-linux-gnu>
+ABI=<lp64d>
+TARGET_ABI=<<UNSET>>
+MULTILIB_ABIS=<lp64d>
+DEFAULT_ABI=<lp64d>
+ESYSROOT=<>
+SYSROOT=<>
+ROOT=<>
+EPREFIX=<>
+SYMLINK_LIB=<no>
+COLLISION_IGNORE=<<UNSET>>
+CATEGORY=<cross-riscv64-unknown-linux-gnu>
+PN=<glibc>
+TARGET_MULTILIB_ABIS=<<UNSET>>
+TARGET_DEFAULT_ABI=<<UNSET>>
+CHOST_amd64=<x86_64-pc-linux-gnu>
+CHOST_default=<>
+CTARGET_default=<riscv64-unknown-linux-gnu>
+LIBDIR_lp64d=<lib64>
+CFLAGS_lp64d=<-mabi=lp64d -march=rv64gc>

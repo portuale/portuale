@@ -1,0 +1,25 @@
+--------------------------------------------------
+ * crossdev version:      20260623
+ * Host Portage ARCH:     amd64
+ * Host Portage System:   x86_64-pc-linux-gnu (i686-pc-linux-gnu x86_64-pc-linux-gnu)
+ * Target Portage ARCH:   riscv
+ * Target System:         riscv64-unknown-linux-gnu
+ * Stage:                 4 (C/C++ compiler)
+ * USE=multilib:          no
+ * Target ABIs:           lp64d
+
+ * binutils:              binutils-[latest]
+ * gcc:                   gcc-[latest]
+ * headers:               linux-headers-[latest]
+ * libc:                  glibc-[latest]
+ * libcxxabi:             libcxxabi-[latest]
+ * libcxx:                libcxx-[latest]
+
+ * CROSSDEV_OVERLAY:      /var/db/repos/crossdev
+ * PORT_LOGDIR:           /var/log/portage
+ * PORTAGE_CONFIGROOT:    /
+ * Portage flags:         
+  _  -  ~  -  _  -  ~  -  _  -  ~  -  _  -  ~  -  
+ * leaving metadata/layout.conf alone in /var/db/repos/crossdev
+  _  -  ~  -  _  -  ~  -  _  -  ~  -  _  -  ~  -  
+rc=0

@@ -1,0 +1,13 @@
+EAPI=8
+DESCRIPTION="env probe"
+SLOT="0"
+KEYWORDS="~riscv"
+S="${WORKDIR}"
+pkg_setup() {
+	{
+		for v in CHOST CTARGET CHOST_lp64d CTARGET_lp64d ABI TARGET_ABI MULTILIB_ABIS DEFAULT_ABI ESYSROOT SYSROOT ROOT EPREFIX SYMLINK_LIB COLLISION_IGNORE CATEGORY PN TARGET_MULTILIB_ABIS TARGET_DEFAULT_ABI CHOST_amd64 CHOST_default CTARGET_default LIBDIR_lp64d CFLAGS_lp64d; do
+			printf '%s=<%s>\n' "$v" "${!v-<UNSET>}"
+		done
+	} > /out/probe-${PN}.txt
+}
+src_install() { :; }
