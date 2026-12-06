@@ -5,6 +5,7 @@
 //! attach_client --socket PATH --run PROGRAM [ARG...]
 //! attach_client --socket PATH --job ID [--linger-ms MS]
 //! attach_client --server HOST:PORT --ca ca.crt [--cert client.crt --key client.key] --job ID
+//! attach_client --socket PATH --events
 //! ```
 //!
 //! `--run` prints `job=<id>` and exits; `--attach` streams the job's output to
@@ -13,6 +14,9 @@
 //! ends (a pipe, or `^D` on a soft-terminal) the client keeps reading for
 //! `--linger-ms` so the last output is not lost, then detaches; the job keeps
 //! running.
+//!
+//! `--events` subscribes to every job's events and prints each one as a JSON
+//! line until the connection ends or the process is stopped.
 //!
 //! The framing and the messages come from `portuale-agent-proto`, so this
 //! example exercises the same wire format as ponte.
@@ -57,6 +61,7 @@ ACTION is one of
   --run PROGRAM [ARG...]         submit one job and print `job=<id>`
   --job ID                       attach to a job: stdout is its terminal,
                                  stdin is typed into it
+  --events                       print every job's events as JSON lines
 
 options:
   --linger-ms MS                 after stdin ends, keep reading this long
@@ -86,6 +91,7 @@ struct Options {
 enum Action {
     Run(Vec<String>),
     Attach(JobId),
+    Events,
 }
 
 async fn run() -> Result<(), String> {
@@ -151,6 +157,7 @@ where
     let outcome = match &options.action {
         Action::Run(argv) => submit(&mut writer, &mut receiver, argv).await,
         Action::Attach(job) => attach(&mut writer, &mut receiver, job, options.linger).await,
+        Action::Events => events(&mut writer, &mut receiver).await,
     };
     reader_task.abort();
     outcome
@@ -181,6 +188,32 @@ where
         Some(Ok(other)) => Err(format!("unexpected response to run: {other:?}")),
         Some(Err(error)) => Err(error),
         None => Err("the agent closed the connection".to_owned()),
+    }
+}
+
+/// Subscribe to every job's events and print each as a JSON line.
+async fn events<W>(
+    writer: &mut W,
+    receiver: &mut mpsc::Receiver<Result<Response, String>>,
+) -> Result<(), String>
+where
+    W: AsyncWrite + Unpin,
+{
+    send_request(writer, &Request::SubscribeEvents { job: None }).await?;
+    loop {
+        match receiver.recv().await {
+            Some(Ok(Response::SubscribeEvents)) => eprintln!("subscribed"),
+            Some(Ok(Response::Event(event))) => {
+                let line = encode_json(&event).map_err(|error| error.to_string())?;
+                println!("{}", String::from_utf8_lossy(&line));
+            }
+            Some(Ok(Response::Error(error))) => {
+                return Err(format!("the agent refused a request: {error:?}"));
+            }
+            Some(Ok(other)) => return Err(format!("unexpected response: {other:?}")),
+            Some(Err(error)) => return Err(error),
+            None => return Ok(()),
+        }
     }
 }
 
@@ -379,6 +412,11 @@ fn parse_args(args: Vec<String>) -> Result<Options, String> {
             action = Some(Action::Run(argv));
             break;
         }
+        if argument == "--events" {
+            action = Some(Action::Events);
+            index += 1;
+            continue;
+        }
         let value = args
             .get(index + 1)
             .ok_or_else(|| format!("{argument} needs a value"))?
@@ -473,4 +511,20 @@ where
         .await
         .map_err(|error| format!("write: {error}"))?;
     writer.flush().await.map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn events_needs_no_value_and_a_transport() {
+        let options = parse_args(args(&["--socket", "/run/a.sock", "--events"])).unwrap();
+        assert!(matches!(options.action, Action::Events));
+        assert!(parse_args(args(&["--events"])).is_err());
+    }
 }

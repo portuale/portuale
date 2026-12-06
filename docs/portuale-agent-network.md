@@ -98,11 +98,15 @@ through `attach`. `dispatch-conf` admits `-h/--help`, `--version`, `--list`,
 `-p`, `-q`, `-v`, `-h`, `-V`, `--protect-mask DIR` and `--automode -3|-5|-7`.
 Neither takes a positional word: a client-chosen scan list would widen the scan
 beyond the protected tree, so the whole tree is scanned. The values are the
-next word (`--answers=u` is refused). Their interactive menus start an editor
-(`dispatch-conf`'s `e` key, and the editor keys of the merge program), and an
-editor can start a shell, so the two rows are refused unless the agent runs
-with `--allow-root-shell` (reason `needs --allow-root-shell`), and each start
-writes the same audit line as the root shell.
+next word (`--answers=u` is refused). Only `dispatch-conf` has an interactive
+menu: its `e` key starts `$EDITOR` (and `m` runs the configured merge command),
+and an editor can start a shell. The sestante `etc-update` runs its modes
+(`-p`, `--automode -3|-5|-7`) without a menu or an editor and needs no
+`attach`. The agent still gates the two rows together: both are refused unless
+the agent runs with `--allow-root-shell` (reason `needs --allow-root-shell: its
+editor key is a root shell`), and each start writes the same audit line as the
+root shell. A live run of `dispatch-conf` over `attach` is recorded in
+[`../LLM/evidence/02.995/probe-1019.md`](../LLM/evidence/02.995/probe-1019.md).
 
 The sestante applets still ignore `user_extra`; that residue is #1000, plan
 `02.997` Task 2, and is safe while every sestante word that starts with `-` is

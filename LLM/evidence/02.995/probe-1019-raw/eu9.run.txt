@@ -1,0 +1,2 @@
+attach_client: run refused: InvalidArg(InvalidArg { index: 3, token: "-9", reason: "not allowed for this job" })
+attach_client: run refused: InvalidArg(InvalidArg { index: 3, token: "-9", reason: "not allowed for this job" })

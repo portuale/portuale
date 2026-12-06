@@ -1,0 +1,4 @@
+after: a=2 b=1 
+ls: cannot access '/etc/._cfg*': No such file or directory
+/etc/config-archive/etc/probe1019.conf.dist
+/etc/config-archive/etc/probe1019.conf

@@ -1,0 +1,8 @@
+a=2 b=1 
+ls: cannot access '/etc/._cfg*': No such file or directory
+Dec 06 23:27:07 pa-a portuale-agent[153]: portuale-agent: root shell started by 0
+Dec 06 23:27:17 pa-a portuale-agent[153]: portuale-agent: root shell started by 0
+Dec 06 23:27:24 pa-a portuale-agent[153]: portuale-agent: root shell started by 0
+Dec 06 23:27:28 pa-a portuale-agent[153]: portuale-agent: root shell started by 0
+Dec 06 23:27:34 pa-a portuale-agent[153]: portuale-agent: root shell started by 0
+Dec 06 23:27:41 pa-a portuale-agent[153]: portuale-agent: root shell started by 82ef4b53f3d9f145eb61c109d2efbc95af0364f3bef9fbfa7e42f18d8626be35

@@ -1,0 +1,49 @@
+1796599627260-0000153-000000
+1796599637484-0000153-000001
+1796599644359-0000153-000002
+1796599648322-0000153-000003
+1796599654059-0000153-000004
+1796599661047-0000153-000005
+1796599666445-0000153-000006
+lines.dat
+lines.idx
+meta.json
+pty.raw
+screen.dat
+status.json
+== /var/lib/portuale-agent/jobs/1796599666445-0000153-000006/lines.dat
+
+== /var/lib/portuale-agent/jobs/1796599666445-0000153-000006/lines.idx
+
+== /var/lib/portuale-agent/jobs/1796599666445-0000153-000006/meta.json
+{
+  "added_options": [],
+  "argv": [
+    "/usr/bin/sestante",
+    "etc-update",
+    "-p"
+  ],
+  "cols": 160,
+  "created_at_ms": 1796599666445,
+  "ended_at_ms": 1796599666453,
+  "exit": 0,
+  "format_version": 1,
+  "job": "1796599666445-0000153-000006",
+  "last_event": "exit 0",
+  "rows": 48,
+  "started_at_ms": 1796599666445,
+  "state": "done",
+  "total_lines": 1,
+  "wrapper_pid": 310
+}
+== /var/lib/portuale-agent/jobs/1796599666445-0000153-000006/pty.raw
+pending: /etc/probe1019.conf: ._cfg0000_probe1019.conf
+
+== /var/lib/portuale-agent/jobs/1796599666445-0000153-000006/screen.dat
+{"text":"pending: /etc/probe1019.conf: ._cfg0000_probe1019.conf"}
+
+== /var/lib/portuale-agent/jobs/1796599666445-0000153-000006/status.json
+{
+  "exit": 0,
+  "ended_at_ms": 1796599666453
+}

@@ -71,7 +71,7 @@ attach_client: run refused: InvalidArg(InvalidArg { index: 0, token: "/usr/bin/p
 
 The attach mechanism itself is proven with the root shell above; the
 config-file update path needs an allowlist decision, filed as residue **#1016** at
-close-out. The plan's intent — an interactive job
+close-out. The positive twin (the applet allowed and run over `attach`) is in [`probe-1019.md`](probe-1019.md). The plan's intent — an interactive job
 answered through `attach` — is met by the shell.
 
 ## Gate

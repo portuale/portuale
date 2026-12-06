@@ -1,0 +1,1 @@
+attach_client: run refused: InvalidArg(InvalidArg { index: 0, token: "/usr/bin/sestante", reason: "needs --allow-root-shell: its editor key is a root shell" })

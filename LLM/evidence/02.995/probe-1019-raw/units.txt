@@ -1,0 +1,4 @@
+[Service]
+ExecStart=
+ExecStart=/usr/bin/portuale-agent --job-scope systemd --allow-root-shell --tls-cert /etc/portuale/tls/server.crt --tls-key /etc/portuale/tls/server.key --client-ca /etc/portuale/tls/ca.crt
+ExecStart={ path=/usr/bin/portuale-agent ; argv[]=/usr/bin/portuale-agent --job-scope systemd --allow-root-shell --tls-cert /etc/portuale/tls/server.crt --tls-key /etc/portuale/tls/server.key --client-ca /etc/portuale/tls/ca.crt ; ignore_errors=no ; start_time

@@ -1,0 +1,8 @@
+[?25h[m[H[J--- /etc/probe1019.conf
++++ /etc/._cfg0000_probe1019.conf
++a=2
+-a=1
+ b=1
+[u]se new, [z]ap new, [s]kip, [q]uit, [m]erge, [t]oggle, [l]ook-merge, [e]dit, [h]elp: u
+merged: /etc/probe1019.conf: 
+

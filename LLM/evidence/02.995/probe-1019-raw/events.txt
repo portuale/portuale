@@ -1,0 +1,5 @@
+{"event":"state","job":"1796599654059-0000153-000004","state":"queued"}
+{"event":"state","job":"1796599654059-0000153-000004","state":"running"}
+{"event":"raw","job":"1796599654059-0000153-000004","line":"{\"ev\":\"file_changed\",\"path\":\"/etc/probe1019.conf\"}"}
+{"event":"state","job":"1796599654059-0000153-000004","state":"done"}
+subscribed
