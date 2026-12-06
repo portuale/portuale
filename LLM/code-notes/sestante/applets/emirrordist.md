@@ -323,7 +323,7 @@ Network:
   distfile name through this database before applying the whitelist and
   `file_owners` checks.
 
-## residues and decided differences (no backlog numbers)
+## decided differences (no backlog numbers)
 
 - A stray positional word (and an unknown option) is refused; the original's
   `parse_known_args` ignores both, pinned by `stray_positional_is_refused`.
@@ -352,5 +352,9 @@ Network:
   a mirror (Q37), pinned by `next_uri_tries_zero_is_unlimited`.
 - The repository default rule no longer prefers `[DEFAULT] main-repo`; it is the
   original's one-repository rule.
-- The parallel check default remains one thread (a check reads a whole file
-  into memory), a decided difference already recorded under S2.
+- The check streams each file through `portage_fetch::verify_digests_reader`
+  (64 KiB) instead of reading it whole into memory, pinned by
+  `check_streams_a_large_file` (512 MiB sparse file, peak RSS 7328 KiB where
+  the whole-file read peaked at 531312 KiB) and the `check_digest_boundaries`
+  unit test; `-j` parallelism is unchanged (the phase was already parallel,
+  #975 only bounded the memory).
