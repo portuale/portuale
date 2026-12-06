@@ -1,0 +1,9 @@
+Scanning Configuration files...
+Replacing /var/tmp/opencode/1017-s0/pe3/etc/ssl/certs/b.pem with /var/tmp/opencode/1017-s0/pe3/etc/ssl/certs/._cfg0000_b.pem
+Replacing /var/tmp/opencode/1017-s0/pe3/etc/ssl/certs/c.pem with /var/tmp/opencode/1017-s0/pe3/etc/ssl/certs/._cfg0000_c.pem
+ Target is a symlink; replacing /var/tmp/opencode/1017-s0/pe3/usr/share/ca-certificates/c.crt
+Replacing /var/tmp/opencode/1017-s0/pe3/etc/ssl/certs/d.pem with /var/tmp/opencode/1017-s0/pe3/etc/ssl/certs/._cfg0000_d.pem
+Replacing /var/tmp/opencode/1017-s0/pe3/etc/ssl/certs/e.pem with /var/tmp/opencode/1017-s0/pe3/etc/ssl/certs/._cfg0000_e.pem
+Exiting: Nothing left to do; exiting. :)
+NOTE: 3 updates remaining
+rc=0

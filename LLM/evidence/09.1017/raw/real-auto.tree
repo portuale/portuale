@@ -1,0 +1,8 @@
+._cfg0000_0179095f.0 l /usr/share/ca-certificates/other.crt
+._cfg0000_062cdee6.0 f 
+._cfg0000_ca-certificates.crt l /usr/share/ca-certificates/bundle.crt
+._cfg0000_dnew.0 l /usr/share/ca-certificates/dnew.crt
+002c0b4f.0 l GlobalSign_Root_R46.pem
+0179095f.0 l BJCA_Global_Root_CA1.pem
+062cdee6.0 l GlobalSign_Root_CA_-_R3.pem
+ca-certificates.crt f 

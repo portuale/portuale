@@ -222,10 +222,19 @@ fn symlinks_are_not_followed() {
     w(&root, "etc/._cfg0000_viasym", "pwn\n");
     let before = snapshot(&outside);
     let (rc, out, err) = on(&root, &["etc-update", "--automode", "-3"]);
-    assert_eq!(rc, 1, "{out}");
-    assert!(err.contains("target is a symbolic link"), "{err}");
+    assert_eq!(rc, 0, "{out}");
+    assert!(!err.contains("symbolic link"), "{err}");
+    // the link itself is replaced; the file it pointed at is never written
     assert_eq!(snapshot(&outside), before);
-    assert!(root.join("etc/._cfg0000_viasym").exists());
+    assert!(
+        !fs::symlink_metadata(root.join("etc/viasym"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(r(&root, "etc/viasym"), "pwn\n");
+    assert_eq!(r(&outside, "evil/x"), "mine\n");
+    assert!(!root.join("etc/._cfg0000_viasym").exists());
     // a scan directory that is a link out of the root is ignored
     symlink(outside.join("evil"), root.join("link")).unwrap();
     let (rc, _, _) = on(&root, &["etc-update", "/link", "--automode", "-7"]);

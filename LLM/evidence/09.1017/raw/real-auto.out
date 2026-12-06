@@ -1,0 +1,6 @@
+removed: /etc/ssl/certs/002c0b4f.0: 
+pending: /etc/ssl/certs/0179095f.0: ._cfg0000_0179095f.0
+pending: /etc/ssl/certs/062cdee6.0: ._cfg0000_062cdee6.0
+pending: /etc/ssl/certs/ca-certificates.crt: ._cfg0000_ca-certificates.crt
+pending: /etc/ssl/certs/dnew.0: ._cfg0000_dnew.0
+rc=0

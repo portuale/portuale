@@ -3,9 +3,10 @@
 //! groups them by target, and replaces or removes them safely.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, lchown, symlink};
 use std::path::{Component, Path, PathBuf};
 
 use crate::common::Common;
@@ -22,6 +23,93 @@ pub(super) struct Pending {
     pub versions: Vec<(u32, PathBuf)>,
     /// The target is under `CONFIG_PROTECT_MASK`.
     pub masked: bool,
+}
+
+/// What a path holds, read without following links.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Node {
+    /// A regular file and its bytes.
+    File(Vec<u8>),
+    /// A symbolic link and its text.
+    Link(OsString),
+    /// Nothing there.
+    Missing,
+}
+
+impl Node {
+    /// True when `self` and `other` are the same kind with the same content.
+    pub(super) fn same(&self, other: &Node) -> bool {
+        self == other
+    }
+
+    /// True when the two differ only in blank lines, comments and white
+    /// space (files), or are the same link. A link and a file are never
+    /// trivially the same.
+    pub(super) fn trivially_same(&self, other: &Node) -> bool {
+        match (self, other) {
+            (Node::File(a), Node::File(b)) => trivially_same(a, b),
+            (Node::Link(a), Node::Link(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// The bytes of a regular file.
+    pub(super) fn bytes(&self) -> Option<&[u8]> {
+        match self {
+            Node::File(b) => Some(b),
+            _ => None,
+        }
+    }
+}
+
+/// Reads `path` as a [`Node`]: a link by its text, a regular file by its
+/// bytes, a missing path as `Missing`. The path is never followed.
+///
+/// # Errors
+/// The path is a directory, fifo or device, or an I/O error.
+pub(super) fn read_node(path: &Path) -> Result<Node, String> {
+    let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Node::Missing),
+        Err(e) => return Err(fail(e)),
+    };
+    if meta.file_type().is_symlink() {
+        Ok(Node::Link(
+            fs::read_link(path).map_err(fail)?.into_os_string(),
+        ))
+    } else if meta.is_file() {
+        Ok(Node::File(fs::read(path).map_err(fail)?))
+    } else {
+        Err(format!(
+            "{}: not a regular file or a symbolic link",
+            path.display()
+        ))
+    }
+}
+
+/// True when `path` is a regular file; a link, even to a file, is not.
+pub(super) fn is_regular(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// True when the relative link `text`, placed in `dir` below `root`, climbs
+/// above `root`. An absolute text is read in the root's own namespace.
+fn link_leaves_root(root: &Path, dir: &Path, text: &Path) -> bool {
+    let mut depth =
+        i64::try_from(dir.strip_prefix(root).map_or(0, |r| r.components().count())).unwrap_or(0);
+    for c in text.components() {
+        match c {
+            Component::RootDir | Component::Prefix(_) => return false,
+            Component::ParentDir => depth -= 1,
+            Component::Normal(_) => depth += 1,
+            Component::CurDir => {}
+        }
+        if depth < 0 {
+            return true;
+        }
+    }
+    false
 }
 
 /// What was found and what was left alone.
@@ -87,7 +175,7 @@ pub(super) fn scan(common: &Common, dirs: &[String], masks: &[String]) -> Result
         if !real.starts_with(&root) || !real.is_dir() {
             continue;
         }
-        walk(&real, &masks, &mut found, &mut skipped);
+        walk(&root, &real, &masks, &mut found, &mut skipped);
     }
     skipped.sort();
     skipped.dedup();
@@ -115,6 +203,7 @@ fn below(root: &Path, path: &str) -> PathBuf {
 }
 
 fn walk(
+    root: &Path,
     dir: &Path,
     masks: &[PathBuf],
     found: &mut BTreeMap<PathBuf, Pending>,
@@ -138,24 +227,26 @@ fn walk(
             if e.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
-            walk(&path, masks, found, skipped);
+            walk(root, &path, masks, found, skipped);
             continue;
         }
         let name = e.file_name().to_string_lossy().into_owned();
         let Some((num, target_name)) = parse_cfg_name(&name) else {
             continue;
         };
-        if !meta.is_file() {
+        if meta.file_type().is_symlink() {
+            let leaves = fs::read_link(&path).is_ok_and(|t| link_leaves_root(root, dir, &t));
+            if leaves {
+                skipped.push((path, "link leaves the root"));
+                continue;
+            }
+        } else if !meta.is_file() {
             skipped.push((path, "update is not a regular file"));
             continue;
         }
         let target = dir.join(target_name);
         match fs::symlink_metadata(&target) {
-            Ok(t) if t.file_type().is_symlink() => {
-                skipped.push((path, "target is a symbolic link"));
-                continue;
-            }
-            Ok(t) if !t.is_file() => {
+            Ok(t) if !t.file_type().is_symlink() && !t.is_file() => {
                 skipped.push((path, "target is not a regular file"));
                 continue;
             }
@@ -237,26 +328,72 @@ pub(super) fn write_atomic(
     })
 }
 
-/// Makes `new_cfg` the content of `target` without removing `new_cfg`: the
-/// target's mode and owner are kept (the update's when the target is new).
-/// `install` is this plus `discard`; `dispatch-conf` uses this directly
-/// when the source is a merged file, which `discard` refuses. Reports one
-/// `file_changed` event for `target` after the rename.
+/// Writes the link `text` at `dest` through a temporary link beside it and
+/// one rename, so a link or file already at `dest` is replaced and never
+/// followed. The new link is owned by `owner` (uid, gid) when given; a failed
+/// ownership change is ignored (not root).
 ///
 /// # Errors
-/// The target turned into something else than a regular file or a missing
-/// one, or an I/O error.
-pub(super) fn install_keep(new_cfg: &Path, target: &Path) -> Result<(), String> {
-    let bytes = fs::read(new_cfg).map_err(|e| format!("{}: {e}", new_cfg.display()))?;
-    let (mode, owner) = match fs::symlink_metadata(target) {
-        Ok(m) if m.is_file() => (m.mode(), Some((m.uid(), m.gid()))),
-        Ok(_) => return Err(format!("{}: not a regular file", target.display())),
-        Err(_) => {
-            let m = fs::metadata(new_cfg).map_err(|e| format!("{}: {e}", new_cfg.display()))?;
-            (m.mode(), Some((m.uid(), m.gid())))
+/// Any I/O error; the temporary link is removed first.
+pub(super) fn write_link_atomic(
+    dest: &Path,
+    text: &OsString,
+    owner: Option<(u32, u32)>,
+) -> Result<(), String> {
+    let tmp = tmp_path(dest);
+    let _ = fs::remove_file(&tmp);
+    let done = (|| -> std::io::Result<()> {
+        symlink(text, &tmp)?;
+        if let Some((u, g)) = owner {
+            let _ = lchown(&tmp, Some(u), Some(g));
         }
+        fs::rename(&tmp, dest)
+    })();
+    done.map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("{}: {e}", dest.display())
+    })
+}
+
+/// Makes `new_cfg` the content of `target` without removing `new_cfg`: the
+/// target's mode and owner are kept (the update's when the target is new or a
+/// link). A link update is installed as a link and a link target is replaced,
+/// never followed. `install` is this plus `discard`; `dispatch-conf` uses
+/// this directly when the source is a merged file, which `discard` refuses.
+/// Reports one `file_changed` event for `target` after the rename.
+///
+/// # Errors
+/// The target is a directory or another special file, or an I/O error.
+pub(super) fn install_keep(new_cfg: &Path, target: &Path) -> Result<(), String> {
+    let new = read_node(new_cfg)?;
+    let cur = fs::symlink_metadata(target).ok();
+    if cur
+        .as_ref()
+        .is_some_and(|m| !m.is_file() && !m.file_type().is_symlink())
+    {
+        return Err(format!("{}: not a regular file", target.display()));
+    }
+    let from_update = || -> Result<_, String> {
+        let m = fs::symlink_metadata(new_cfg).map_err(|e| format!("{}: {e}", new_cfg.display()))?;
+        Ok((m.mode(), Some((m.uid(), m.gid()))))
     };
-    write_atomic(target, &bytes, mode, owner)?;
+    match new {
+        Node::File(bytes) => {
+            let (mode, owner) = match &cur {
+                Some(m) if m.is_file() => (m.mode(), Some((m.uid(), m.gid()))),
+                _ => from_update()?,
+            };
+            write_atomic(target, &bytes, mode, owner)?;
+        }
+        Node::Link(text) => {
+            let owner = match &cur {
+                Some(m) => Some((m.uid(), m.gid())),
+                None => from_update()?.1,
+            };
+            write_link_atomic(target, &text, owner)?;
+        }
+        Node::Missing => return Err(format!("{}: no such update", new_cfg.display())),
+    }
     crate::events::file_changed(target);
     Ok(())
 }
@@ -265,8 +402,7 @@ pub(super) fn install_keep(new_cfg: &Path, target: &Path) -> Result<(), String> 
 /// kept (the update's when the target is new), then the update is removed.
 ///
 /// # Errors
-/// The target turned into something else than a regular file or a missing
-/// one, or an I/O error.
+/// As [`install_keep`], or the update cannot be removed.
 pub(super) fn install(new_cfg: &Path, target: &Path) -> Result<(), String> {
     install_keep(new_cfg, target)?;
     discard(new_cfg)

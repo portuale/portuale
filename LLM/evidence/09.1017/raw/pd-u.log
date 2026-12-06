@@ -1,0 +1,15 @@
+--- /tmp/tmp9fqlsg29/0	2026-12-06 23:30:05.820334244 -0000
++++ /tmp/tmp9fqlsg29/1	2026-12-06 23:30:05.820362757 -0000
+@@ -1 +1 @@
+-SYM: ROOT/etc/ssl/certs/b.pem -> ROOT/usr/share/ca-certificates/b.crt
++SYM: ROOT/etc/ssl/certs/b.pem -> ROOT/usr/share/ca-certificates/new.crt
+--- /tmp/tmp9en165sa/0	2026-12-06 23:30:06.526628315 -0000
++++ /tmp/tmp9en165sa/1	2026-12-06 23:30:06.526674010 -0000
+@@ -1 +1 @@
+-/dev/null
++SYM: ROOT/etc/ssl/certs/d.pem -> ROOT/usr/share/ca-certificates/new.crt
+--- ROOT/etc/ssl/certs/e.pem	2026-12-06 23:30:04.915816879 -0000
++++ /tmp/tmpmp2pgx9n/1	2026-12-06 23:30:07.233024465 -0000
+@@ -1 +1 @@
+-regular e
++SYM: ROOT/etc/ssl/certs/e.pem -> ROOT/usr/share/ca-certificates/e.crt

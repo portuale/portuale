@@ -1,0 +1,5 @@
+002c0b4f.0 l GlobalSign_Root_R46.pem
+0179095f.0 l /usr/share/ca-certificates/other.crt
+062cdee6.0 f 
+ca-certificates.crt l /usr/share/ca-certificates/bundle.crt
+dnew.0 l /usr/share/ca-certificates/dnew.crt

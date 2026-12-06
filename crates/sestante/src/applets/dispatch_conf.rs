@@ -12,7 +12,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::args;
-use super::cfgprotect::{self, Pending};
+use super::cfgprotect::{self, Node, Pending};
 use crate::common::{Common, Output};
 use crate::json;
 
@@ -355,7 +355,7 @@ fn remove_mrg(mrg: &Path) {
 /// prompts.
 // Portage: dispatch-conf, grind
 fn resume(update: &Path, mrg: &Path) -> PathBuf {
-    if !mrg.is_file() {
+    if !cfgprotect::is_regular(mrg) || !cfgprotect::is_regular(update) {
         return update.to_path_buf();
     }
     let Ok(merged) = fs::read(mrg) else {
@@ -417,25 +417,20 @@ fn process(ctx: &Ctx, pend: &Pending, io: &mut Io) -> Result<(&'static str, usiz
     let Some((_, update)) = pend.versions.last() else {
         return Ok(("removed", 0));
     };
-    let new = fs::read(update).map_err(|e| format!("{}: {e}", update.display()))?;
-    let current = fs::read(&pend.target).ok();
+    let new = cfgprotect::read_node(update)?;
+    let current = cfgprotect::read_node(&pend.target)?;
     let archive = archive_path(ctx.common, ctx.cfg, &pend.target);
-    let dist = fs::read(dist_path(&archive)).ok();
-    let unmodified = match (&current, &dist) {
-        (Some(c), Some(d)) => c == d,
-        _ => false,
-    };
-    let same = current.as_deref() == Some(new.as_slice());
-    if !same && ctx.cfg.ignore_previously_merged && dist.as_deref() == Some(new.as_slice()) {
+    let dist = cfgprotect::read_node(&dist_path(&archive)).unwrap_or(Node::Missing);
+    let unmodified = current != Node::Missing && current.same(&dist);
+    let same = current.same(&new);
+    if !same && ctx.cfg.ignore_previously_merged && dist.same(&new) {
         cfgprotect::discard(update)?;
         remove_mrg(&mrg_path(update));
         return Ok(("removed", 0));
     }
-    let same_cvs = ctx.cfg.replace_cvs && current.as_deref().is_some_and(|c| cvs_only(&new, c));
-    let trivial = ctx.cfg.auto_merge
-        && current
-            .as_deref()
-            .is_some_and(|c| cfgprotect::trivially_same(&new, c));
+    let same_cvs = ctx.cfg.replace_cvs
+        && matches!((&new, &current), (Node::File(n), Node::File(c)) if cvs_only(n, c));
+    let trivial = ctx.cfg.auto_merge && new.trivially_same(&current);
     let replace =
         !same && (pend.masked || trivial || same_cvs || (unmodified && ctx.cfg.replace_unmodified));
     if !same && !replace {
@@ -483,7 +478,7 @@ fn replace_one(
     update: &Path,
     io: &mut Io,
 ) -> Result<(), String> {
-    let installed = fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let installed = cfgprotect::read_node(src)?;
     // A merged file must keep the current file's label after the atomic
     // rewrite: the original's rename does that for free.
     let label = if src == update {
@@ -497,10 +492,10 @@ fn replace_one(
     let distributed = if src == update {
         installed.clone()
     } else {
-        fs::read(update).map_err(|e| format!("{}: {e}", update.display()))?
+        cfgprotect::read_node(update)?
     };
-    let current = fs::read(&pend.target).ok();
-    let same = current.as_deref() == Some(installed.as_slice());
+    let current = cfgprotect::read_node(&pend.target)?;
+    let same = current.same(&installed);
     // The log is opened (and so validated) before anything is written: a
     // refused log leaves the archive and the target untouched, like the
     // original's session-start open.
@@ -513,12 +508,7 @@ fn replace_one(
         }
     };
     let archive = archive_path(ctx.common, ctx.cfg, &pend.target);
-    if let Some(c) = &current {
-        let mode = fs::metadata(&pend.target)
-            .map(|m| m.mode())
-            .unwrap_or(0o644);
-        archive_write(ctx.common, &archive, c, mode)?;
-    }
+    archive_write(ctx.common, &archive, &current, mode_of(&pend.target))?;
     if same {
         cfgprotect::discard(update)?;
         remove_mrg(&mrg_path(update));
@@ -532,9 +522,10 @@ fn replace_one(
                 "--- {}\n+++ {}\n{}",
                 cfgprotect::shown(ctx.common, &pend.target),
                 cfgprotect::shown(ctx.common, update),
-                line_diff(
-                    &String::from_utf8_lossy(current.as_deref().unwrap_or(&[])),
-                    &String::from_utf8_lossy(&installed)
+                show_diff(
+                    &cfgprotect::shown(ctx.common, &pend.target),
+                    &current,
+                    &installed
                 )
             );
             f.write_all(entry.as_bytes())
@@ -544,10 +535,62 @@ fn replace_one(
         cfgprotect::discard(update)?;
         remove_mrg(&mrg_path(update));
     }
-    let mode = fs::metadata(&pend.target)
-        .map(|m| m.mode())
-        .unwrap_or(0o644);
-    archive_write(ctx.common, &dist_path(&archive), &distributed, mode)
+    archive_write(
+        ctx.common,
+        &dist_path(&archive),
+        &distributed,
+        mode_of(&pend.target),
+    )
+}
+
+/// The permission bits of `path` itself (a link is not followed), or 0644.
+fn mode_of(path: &Path) -> u32 {
+    fs::symlink_metadata(path).map_or(0o644, |m| m.mode())
+}
+
+/// What the prompt and the log show for a change of `target` from `old` to
+/// `new`: a line diff for two files, `SYM:` lines for links, and a `type:`
+/// line when the kind changes. A link is never read through.
+fn show_diff(target: &str, old: &Node, new: &Node) -> String {
+    let sym = |text: &std::ffi::OsString| format!("SYM: {target} -> {}\n", text.to_string_lossy());
+    let lines = |bytes: &[u8]| {
+        String::from_utf8_lossy(bytes)
+            .lines()
+            .take(5)
+            .map(|l| format!("+{l}\n"))
+            .collect::<String>()
+    };
+    match (old, new) {
+        (Node::File(o), Node::File(n)) => {
+            line_diff(&String::from_utf8_lossy(o), &String::from_utf8_lossy(n))
+        }
+        (Node::Missing, Node::File(n)) => line_diff("", &String::from_utf8_lossy(n)),
+        (Node::Missing, Node::Link(n)) => format!("+{}", sym(n)),
+        (Node::Link(o), Node::Link(n)) => format!("-{}+{}", sym(o), sym(n)),
+        (Node::File(o), Node::Link(n)) => format!(
+            "type: file -> symlink\n{}+{}",
+            line_diff(&String::from_utf8_lossy(o), "")
+                .lines()
+                .map(|l| format!("{l}\n"))
+                .collect::<String>(),
+            sym(n)
+        ),
+        (Node::Link(o), Node::File(n)) => format!("type: symlink -> file\n-{}{}", sym(o), lines(n)),
+        (_, Node::Missing) => String::new(),
+    }
+}
+
+/// Why `current` and `new` cannot be merged by `m`, when a link is involved.
+fn merge_refusal(current: &Node, new: &Node) -> Option<&'static str> {
+    match (current, new) {
+        (Node::Link(_), Node::Link(_)) => {
+            Some("both files are symlinks, so they will not be merged")
+        }
+        (Node::Link(_), _) | (_, Node::Link(_)) => {
+            Some("one of the files is a symlink, so they will not be merged")
+        }
+        _ => None,
+    }
 }
 
 /// Walks the updates of one target, asking for each. Returns the status to
@@ -571,25 +614,33 @@ fn ask_target(
         let mut show_merged = false;
         let mut edited = false;
         loop {
-            let current = fs::read(&pend.target).ok();
-            let new = match fs::read(&newconf) {
-                Ok(n) => n,
-                Err(_) if edited => {
+            let current = cfgprotect::read_node(&pend.target)?;
+            let new = match cfgprotect::read_node(&newconf) {
+                Ok(Node::Missing) | Err(_) if edited => {
                     // Edited away: the update is gone.
                     remove_mrg(&mrg);
                     break;
                 }
-                Err(e) => return Err(format!("{}: {e}", newconf.display())),
+                Ok(Node::Missing) => return Err(format!("{}: no such update", newconf.display())),
+                Ok(n) => n,
+                Err(e) => return Err(e),
             };
-            let same = current.as_deref() == Some(new.as_slice());
+            let same = current.same(&new);
+            let mergeable = cfgprotect::is_regular(update);
             if same {
                 replace_one(ctx, pend, &newconf, update, io)?;
                 break;
             }
             if show_merged {
                 show_merged = false;
-                let update_bytes = fs::read(update).unwrap_or_default();
-                let merged = fs::read(&mrg).unwrap_or_default();
+                let update_bytes = cfgprotect::read_node(update)
+                    .ok()
+                    .and_then(|n| n.bytes().map(<[u8]>::to_vec))
+                    .unwrap_or_default();
+                let merged = cfgprotect::read_node(&mrg)
+                    .ok()
+                    .and_then(|n| n.bytes().map(<[u8]>::to_vec))
+                    .unwrap_or_default();
                 let _ = writeln!(
                     io.out,
                     "--- {}\n+++ {}",
@@ -610,14 +661,7 @@ fn ask_target(
                     "--- {shown}\n+++ {}",
                     cfgprotect::shown(ctx.common, &newconf)
                 );
-                let _ = write!(
-                    io.out,
-                    "{}",
-                    line_diff(
-                        &String::from_utf8_lossy(current.as_deref().unwrap_or(&[])),
-                        &String::from_utf8_lossy(&new)
-                    )
-                );
+                let _ = write!(io.out, "{}", show_diff(&shown, &current, &new));
             }
             let _ = write!(
                 io.out,
@@ -643,23 +687,28 @@ fn ask_target(
                 "s" | "n" => return Ok(("pending", total - i, false)),
                 "q" => return Ok(("pending", total - i, true)),
                 "m" => {
-                    if run_merge(ctx.cfg, &pend.target, &newconf, &mrg, io)? {
+                    if let Some(why) = merge_refusal(&current, &new) {
+                        let _ = writeln!(io.out, "{why}");
+                    } else if run_merge(ctx.cfg, &pend.target, &newconf, &mrg, io)? {
                         newconf = mrg.clone();
                     }
                 }
                 "t" => {
                     if newconf == mrg {
                         newconf = update.clone();
-                    } else if mrg.is_file() {
+                    } else if mergeable && cfgprotect::is_regular(&mrg) {
                         newconf = mrg.clone();
                     }
                 }
                 "l" => {
-                    if mrg.is_file() {
+                    if mergeable && cfgprotect::is_regular(&mrg) {
                         show_merged = true;
                     } else {
                         let _ = writeln!(io.out, "there is no merged file yet");
                     }
+                }
+                "e" if matches!(new, Node::Link(_)) => {
+                    let _ = writeln!(io.out, "a symlink cannot be edited");
                 }
                 "e" => {
                     let editor = std::env::var("EDITOR").unwrap_or_else(|_| "nano".to_string());
@@ -764,7 +813,7 @@ fn run_merge(
         let _ = fs::remove_file(&tmp);
         return Err(format!("{}: {e}", mrg.display()));
     }
-    let meta = fs::metadata(input).map_err(|e| format!("{}: {e}", input.display()))?;
+    let meta = fs::symlink_metadata(input).map_err(|e| format!("{}: {e}", input.display()))?;
     let _ = std::os::unix::fs::chown(mrg, Some(meta.uid()), Some(meta.gid()));
     fs::set_permissions(mrg, fs::Permissions::from_mode(meta.mode() & 0o7777))
         .map_err(|e| format!("{}: {e}", mrg.display()))?;
@@ -885,11 +934,21 @@ fn ensure_below_root(common: &Common, what: &str, path: &Path) -> Result<(), Str
     fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))
 }
 
-/// Writes one archive file, replacing an older copy. The real directory
-/// must stay below the root.
-fn archive_write(common: &Common, path: &Path, bytes: &[u8], mode: u32) -> Result<(), String> {
-    ensure_below_root(common, "archive", path)?;
-    cfgprotect::write_atomic(path, bytes, mode, None)
+/// Writes one archive entry, replacing an older copy: a file as a file and
+/// a link as a link. A missing node writes nothing. The real directory must
+/// stay below the root.
+fn archive_write(common: &Common, path: &Path, node: &Node, mode: u32) -> Result<(), String> {
+    match node {
+        Node::Missing => Ok(()),
+        Node::File(bytes) => {
+            ensure_below_root(common, "archive", path)?;
+            cfgprotect::write_atomic(path, bytes, mode, None)
+        }
+        Node::Link(text) => {
+            ensure_below_root(common, "archive", path)?;
+            cfgprotect::write_link_atomic(path, text, None)
+        }
+    }
 }
 
 #[cfg(test)]

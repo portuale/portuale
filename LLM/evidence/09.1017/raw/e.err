@@ -1,0 +1,5 @@
+etc-update: skipping /etc/ssl/certs/._cfg0000_a.pem: update is not a regular file
+etc-update: skipping /etc/ssl/certs/._cfg0000_b.pem: update is not a regular file
+etc-update: skipping /etc/ssl/certs/._cfg0000_c.pem: target is a symbolic link
+etc-update: skipping /etc/ssl/certs/._cfg0000_d.pem: update is not a regular file
+etc-update: skipping /etc/ssl/certs/._cfg0000_e.pem: update is not a regular file

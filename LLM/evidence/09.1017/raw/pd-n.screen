@@ -1,0 +1,33 @@
+[H[2J--- /tmp/tmpy8p5_4tq/0	2026-12-06 23:30:02.760696448 -0000
++++ /tmp/tmpy8p5_4tq/1	2026-12-06 23:30:02.760722846 -0000
+@@ -1 +1 @@
+-SYM: /var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/b.pem -> /var/tmp/opencode/1017-s0/pd-n/usr/share/ca-certificates/b.crt
++SYM: /var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/b.pem -> /var/tmp/opencode/1017-s0/pd-n/usr/share/ca-certificates/new.crt
+
+>> (1 of 3) -- /var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/b.pem
+>> q quit, h help, n next, e edit-new, z zap-new, u use-new
+   m merge, t toggle-merge, l look-merge: 
+<<answer sent>>
+ 
+[H[2J--- /tmp/tmp8vil3pl7/0	2026-12-06 23:30:03.466706113 -0000
++++ /tmp/tmp8vil3pl7/1	2026-12-06 23:30:03.466745065 -0000
+@@ -1 +1 @@
+-/dev/null
++SYM: /var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/d.pem -> /var/tmp/opencode/1017-s0/pd-n/usr/share/ca-certificates/new.crt
+
+>> (2 of 3) -- /var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/d.pem
+>> q quit, h help, n next, e edit-new, z zap-new, u use-new
+   m merge, t toggle-merge, l look-merge: 
+<<answer sent>>
+ 
+[H[2J--- /var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/e.pem	2026-12-06 23:30:02.548379399 -0000
++++ /tmp/tmp0hy5tqu_/1	2026-12-06 23:30:04.173239687 -0000
+@@ -1 +1 @@
+-regular e
++SYM: /var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/e.pem -> /var/tmp/opencode/1017-s0/pd-n/usr/share/ca-certificates/e.crt
+
+>> (3 of 3) -- /var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/e.pem
+>> q quit, h help, n next, e edit-new, z zap-new, u use-new
+   m merge, t toggle-merge, l look-merge: 
+<<answer sent>>
+ 

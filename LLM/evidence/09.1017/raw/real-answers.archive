@@ -1,0 +1,9 @@
+etc/ssl/certs/002c0b4f.0 l GlobalSign_Root_R46.pem
+etc/ssl/certs/002c0b4f.0.dist l GlobalSign_Root_R46.pem
+etc/ssl/certs/0179095f.0 l BJCA_Global_Root_CA1.pem
+etc/ssl/certs/0179095f.0.dist l /usr/share/ca-certificates/other.crt
+etc/ssl/certs/062cdee6.0 l GlobalSign_Root_CA_-_R3.pem
+etc/ssl/certs/062cdee6.0.dist f 
+etc/ssl/certs/ca-certificates.crt f 
+etc/ssl/certs/ca-certificates.crt.dist l /usr/share/ca-certificates/bundle.crt
+etc/ssl/certs/dnew.0.dist l /usr/share/ca-certificates/dnew.crt

@@ -1,0 +1,14 @@
+ d 
+etc d 
+etc/portage d 
+etc/ssl d 
+etc/ssl/certs d 
+etc/ssl/certs/._cfg0000_b.pem l ROOT/usr/share/ca-certificates/new.crt
+etc/ssl/certs/._cfg0000_c.pem f 
+etc/ssl/certs/._cfg0000_d.pem l ROOT/usr/share/ca-certificates/new.crt
+etc/ssl/certs/._cfg0000_e.pem l ROOT/usr/share/ca-certificates/e.crt
+etc/ssl/certs/a.pem l ROOT/usr/share/ca-certificates/a.crt
+etc/ssl/certs/b.pem l ROOT/usr/share/ca-certificates/b.crt
+etc/ssl/certs/c.pem l ROOT/usr/share/ca-certificates/c.crt
+etc/ssl/certs/e.pem f 
+usr d 

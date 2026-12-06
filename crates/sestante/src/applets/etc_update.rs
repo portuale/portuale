@@ -161,7 +161,11 @@ fn report(common: &Common, pend: &Pending, mode: Mode, as_json: bool) -> Vec<Str
         Mode::List if pend.masked => "masked",
         Mode::List => "pending",
         Mode::Preen => {
-            let left = pend.versions.iter().filter(|(_, p)| p.exists()).count();
+            let left = pend
+                .versions
+                .iter()
+                .filter(|(_, p)| fs::symlink_metadata(p).is_ok())
+                .count();
             if left == 0 { "merged" } else { "pending" }
         }
         Mode::Merge => "merged",
@@ -191,14 +195,14 @@ fn apply(pend: &Pending, mode: Mode) -> Result<(), String> {
         Mode::Preen if pend.masked => merge_newest(pend),
         Mode::Preen => {
             for (_, cfg) in &pend.versions {
-                let new = fs::read(cfg).map_err(|e| format!("{}: {e}", cfg.display()))?;
-                let Ok(old) = fs::read(&pend.target) else {
+                let new = cfgprotect::read_node(cfg)?;
+                let Ok(old) = cfgprotect::read_node(&pend.target) else {
                     return Ok(());
                 };
-                if !cfgprotect::trivially_same(&new, &old) {
+                if old == cfgprotect::Node::Missing || !new.trivially_same(&old) {
                     return Ok(());
                 }
-                if new == old {
+                if new.same(&old) {
                     cfgprotect::discard(cfg)?;
                 } else {
                     cfgprotect::install(cfg, &pend.target)?;

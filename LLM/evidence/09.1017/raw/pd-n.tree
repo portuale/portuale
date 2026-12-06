@@ -1,0 +1,31 @@
+ d 
+ d 
+etc d 
+etc/portage d 
+etc/ssl d 
+etc/ssl/certs d 
+etc/ssl/certs/._cfg0000_b.pem l ROOT/usr/share/ca-certificates/new.crt
+etc/ssl/certs/._cfg0000_d.pem l ROOT/usr/share/ca-certificates/new.crt
+etc/ssl/certs/._cfg0000_e.pem l ROOT/usr/share/ca-certificates/e.crt
+etc/ssl/certs/a.pem l ROOT/usr/share/ca-certificates/a.crt
+etc/ssl/certs/b.pem l ROOT/usr/share/ca-certificates/b.crt
+etc/ssl/certs/c.pem l ROOT/usr/share/ca-certificates/c.crt
+etc/ssl/certs/e.pem f 
+usr d 
+var d 
+var/tmp d 
+var/tmp/opencode d 
+var/tmp/opencode/1017-s0 d 
+var/tmp/opencode/1017-s0/pd-n d 
+var/tmp/opencode/1017-s0/pd-n/etc d 
+var/tmp/opencode/1017-s0/pd-n/etc/ssl d 
+var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs d 
+var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/a.pem l ROOT/usr/share/ca-certificates/a.crt
+var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/a.pem.dist l ROOT/usr/share/ca-certificates/a.crt
+var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/b.pem l ROOT/usr/share/ca-certificates/b.crt
+var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/b.pem.dist.new l ROOT/usr/share/ca-certificates/new.crt
+var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/c.pem l ROOT/usr/share/ca-certificates/c.crt
+var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/c.pem.dist f 
+var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/d.pem.dist.new l ROOT/usr/share/ca-certificates/new.crt
+var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/e.pem f 
+var/tmp/opencode/1017-s0/pd-n/etc/ssl/certs/e.pem.dist.new l ROOT/usr/share/ca-certificates/e.crt
