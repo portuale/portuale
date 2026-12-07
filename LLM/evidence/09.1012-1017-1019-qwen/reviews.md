@@ -114,3 +114,6 @@ let unmodified = current != Node::Missing && current.same(&dist);
 **Why:** This checks if current is not missing AND equals dist. But the original logic was checking if both current and dist exist and are equal. The new logic is actually more correct: if current is Missing, it can't be unmodified (there's nothing to compare). If current equals dist (and dist might be Missing), then it's unmodified. However, if both are Missing, `current.same(&dist)` is true but `current != Node::Missing` is false, so unmodified is false. This seems intentional and correct.
 --secs 38 {'prompt_tokens': 7954, 'completion_tokens': 3000, 'total_tokens': 10954, 'prompt_tokens_details': {'cached_tokens': 0}, 'completion_tokens_details': {'reasoning_tokens': 2267}}
 ```
+
+## #1012 (diff: abi.rs excluded, exec.rs/mod.rs/clean.rs only)
+qwen4 answered `NO FINDINGS`. Caveat: the diff sent did not contain the untracked `abi.rs` and the new tests, so this is a weak review; the coordinator read `abi.rs`, `exec.rs` and `mod.rs` directly.

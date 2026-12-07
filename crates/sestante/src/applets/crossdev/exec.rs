@@ -7,6 +7,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use super::abi;
 use super::overlay::{inside, write_new};
 use super::plan::Step;
 use super::tuple::{Libc, Target, parse_tuple};
@@ -76,7 +77,7 @@ pub(super) fn run_steps(
             "the plan names no target tuple".to_string(),
         ));
     };
-    write_config(&env.root, &env.overlay, steps).map_err(|e| failure("config", e))?;
+    write_config(&env.root, &env.overlay, steps, &target).map_err(|e| failure("config", e))?;
     let live = super::is_live_root(&env.root);
     let cat = target.category();
     let done = read_marker(&env.root, &target.tuple).map_err(|e| failure("progress marker", e))?;
@@ -139,10 +140,12 @@ fn failure(step: &str, detail: String) -> StepFailure {
     }
 }
 
-/// Writes the `config` steps and the overlay's `profiles/categories` under
-/// `root`, refusing any path that resolves outside it.
-fn write_config(root: &Path, overlay: &str, steps: &[Step]) -> Result<(), String> {
+/// Writes the `config` steps, the overlay's `profiles/categories` and the
+/// target's per-package environment under `root`, refusing any path that
+/// resolves outside it.
+fn write_config(root: &Path, overlay: &str, steps: &[Step], target: &Target) -> Result<(), String> {
     let mut files: Vec<(PathBuf, String)> = Vec::new();
+    let mut plain: Vec<PathBuf> = Vec::new();
     if let Some(cat) = plan_category(steps) {
         let mut path = None;
         for step in steps
@@ -190,22 +193,85 @@ fn write_config(root: &Path, overlay: &str, steps: &[Step]) -> Result<(), String
             None => files.push((path, format!("{line}\n"))),
         }
     }
-    let mut problems = Vec::new();
+    let env_error = package_env(root, steps, target, &mut files, &mut plain).err();
+    let mut problems: Vec<String> = Vec::new();
+    for path in &plain {
+        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            problems.push(format!("{}: is a symlink", path.display()));
+        }
+    }
     for (path, _) in &files {
         let dir = path.parent().unwrap_or(root);
         if let Err(e) = inside(root, dir) {
             problems.push(e);
         }
+        if fs::metadata(dir).is_ok_and(|m| !m.is_dir()) {
+            problems.push(format!("{}: is not a directory", dir.display()));
+        }
         if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
             problems.push(format!("{}: is a directory", path.display()));
         }
     }
+    problems.extend(env_error);
     if !problems.is_empty() {
         return Err(problems.join("; "));
     }
     for (path, text) in &files {
         write_new(path, text)?;
     }
+    Ok(())
+}
+
+/// Adds the target's env files and its `package.env` mapping to `files`.
+/// The mapping file keeps lines of other packages and replaces this target's
+/// own, so a resumed run does not duplicate them; it goes into `plain` for the
+/// no-symlink check.
+fn package_env(
+    root: &Path,
+    steps: &[Step],
+    target: &Target,
+    files: &mut Vec<(PathBuf, String)>,
+    plain: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    let cat = target.category();
+    let mut pns: Vec<String> = Vec::new();
+    for step in steps.iter().filter(|s| s.kind == "overlay-link") {
+        if let Some(pn) = Path::new(&step.path).file_name() {
+            pns.push(pn.to_string_lossy().into_owned());
+        }
+    }
+    let host = super::host_chost(root)
+        .ok_or_else(|| "cannot read the host CHOST under --root".to_string())?;
+    let esysroot = (!super::is_live_root(root)).then_some(root);
+    let portage = root.join("etc/portage");
+    for (pn, text) in abi::env_files(target, &host, &pns, esysroot)? {
+        files.push((
+            portage.join("env").join(&cat).join(format!("{pn}.conf")),
+            text,
+        ));
+    }
+    let path = portage.join("package.env").join(&cat);
+    let old = match inside(root, path.parent().unwrap_or(root)) {
+        Ok(()) => fs::read_to_string(&path).unwrap_or_default(),
+        Err(_) => String::new(),
+    };
+    let ours = |line: &str| {
+        line.split_whitespace()
+            .next()
+            .and_then(|k| k.strip_prefix(cat.as_str()))
+            .and_then(|k| k.strip_prefix('/'))
+            .is_some_and(|pn| pns.iter().any(|p| p == pn))
+    };
+    let mut text: String = old
+        .lines()
+        .filter(|l| !ours(l))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    for pn in &pns {
+        text.push_str(&format!("{cat}/{pn} {cat}/{pn}.conf\n"));
+    }
+    plain.push(path.clone());
+    files.push((path, text));
     Ok(())
 }
 

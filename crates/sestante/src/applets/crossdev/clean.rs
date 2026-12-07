@@ -147,6 +147,28 @@ fn removals(env: &ExecEnv, target: &Target) -> Result<Vec<Work>, String> {
                 work.push(Work::Remove(path));
             }
         }
+        // The per-package environment: this target's mapping lines (the file
+        // may hold other lines) and its env directory.
+        let mapping = root.join("etc/portage/package.env").join(&cat);
+        if let Ok(text) = fs::read_to_string(&mapping) {
+            for line in text.lines().filter(|l| l.starts_with(&format!("{cat}/"))) {
+                work.push(Work::DropCategoryLine {
+                    path: mapping.clone(),
+                    line: line.trim().to_string(),
+                });
+            }
+        }
+        let env_dir = root.join("etc/portage/env").join(&cat);
+        if let Ok(entries) = fs::read_dir(&env_dir) {
+            let mut confs: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "conf"))
+                .collect();
+            confs.sort();
+            work.extend(confs.into_iter().map(Work::Remove));
+            work.push(Work::Remove(env_dir));
+        }
         let conf = root.join("etc/portage/repos.conf/crossdev.conf");
         // The location is host-absolute and names the overlay under the root
         // (matching what `--execute` writes).
@@ -329,7 +351,11 @@ fn prune(env: &ExecEnv, target: &Target) {
     let root = &env.root;
     let ov = root.join(env.overlay.trim_start_matches('/'));
     let done = marker(root, &target.tuple);
+    let portage = root.join("etc/portage");
     let mut dirs = vec![
+        portage.join("env").join(target.category()),
+        portage.join("env"),
+        portage.join("package.env"),
         ov.join(target.category()),
         ov.join("metadata"),
         ov.join("profiles"),

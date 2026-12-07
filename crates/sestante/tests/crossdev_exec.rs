@@ -76,6 +76,15 @@ if [ -e "$ROOT/fake-check-config" ]; then
         exit 9
     fi
 fi
+if [ -e "$ROOT/fake-check-env" ]; then
+    for pn in binutils linux-headers gcc glibc; do
+        if [ ! -f "$cfg/etc/portage/env/$cat/$pn.conf" ] \
+            || ! grep -qx "$cat/$pn $cat/$pn.conf" "$cfg/etc/portage/package.env/$cat"; then
+            printf 'env-missing=%s\n' "$pn" >> "$log"
+            exit 9
+        fi
+    done
+fi
 printf 'root=%s\n' "${{ROOT-}}" >> "$log"
 printf 'configroot=%s\n' "${{PORTAGE_CONFIGROOT-}}" >> "$log"
 for a in "$@"; do printf 'arg=%s\n' "$a" >> "$log"; done
@@ -384,7 +393,10 @@ fn execute_verify_checks_the_gcc_binary() {
     assert_eq!(rc, 1, "{out}{err}");
     assert!(err.contains("step gcc-stage1 failed"), "{err}");
     assert!(err.contains(&format!("usr/bin/{TUPLE}-gcc")), "{err}");
-    assert_eq!(fs::read_to_string(marker(&f)).unwrap(), "binutils\n");
+    assert_eq!(
+        fs::read_to_string(marker(&f)).unwrap(),
+        "binutils\nlinux-headers\nlibc-headers\n"
+    );
     assert!(!f.root.join(format!("usr/bin/{TUPLE}-gcc")).exists());
 }
 
@@ -447,7 +459,10 @@ fn execute_resumes_after_a_failed_step() {
         "{err}"
     );
     assert!(err.contains("run --execute again"), "{err}");
-    assert_eq!(fs::read_to_string(marker(&f)).unwrap(), "binutils\n");
+    assert_eq!(
+        fs::read_to_string(marker(&f)).unwrap(),
+        "binutils\nlinux-headers\nlibc-headers\n"
+    );
     let first = f.calls().len();
 
     let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
@@ -471,7 +486,7 @@ fn execute_resumes_after_a_failed_step() {
     );
     assert_eq!(
         fs::read_to_string(marker(&f)).unwrap(),
-        "binutils\ngcc-stage1\nlinux-headers-stage1\nlibc\ngcc-stage2\n"
+        "binutils\nlinux-headers\nlibc-headers\ngcc-stage1\nlinux-headers-stage1\nlibc\ngcc-stage2\n"
     );
 }
 
@@ -483,6 +498,8 @@ fn execute_builds_every_step_in_order() {
             &[][..],
             &[
                 "binutils",
+                "linux-headers",
+                "libc-headers",
                 "gcc-stage1",
                 "linux-headers-stage1",
                 "libc",
@@ -509,8 +526,10 @@ fn execute_builds_every_step_in_order() {
         let (rc, out, err) = f.run(&args, true);
         assert_eq!(rc, 0, "{name}: {out}{err}");
 
-        let mut planned_args = vec!["crossdev", "-t", TUPLE];
-        planned_args.extend(extra.iter().copied());
+        // A disposable root's run implies the header steps, so its plan is
+        // the one printed with the flag.
+        let mut planned_args = vec!["crossdev", "-t", TUPLE, "--with-headers"];
+        planned_args.extend(extra.iter().copied().filter(|a| *a != "--with-headers"));
         let (rc, plan, _) = support::on(&f.root, &planned_args);
         assert_eq!(rc, 0, "{name}: {plan}");
         let planned: Vec<&str> = plan
@@ -954,4 +973,170 @@ fn spec_target_is_validated_like_t() {
         direct.contains("unknown architecture 'foo'"),
         "the CLI refusal moved: {direct}"
     );
+}
+
+/// The text of a generated env file for `pn`.
+fn env_file(f: &Fixture, pn: &str) -> String {
+    let path = f
+        .root
+        .join(format!("etc/portage/env/cross-{TUPLE}/{pn}.conf"));
+    fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+#[test]
+fn execute_writes_per_package_env_before_first_merge() {
+    let f = fixture("crossdev-exec-env-files");
+    fs::write(f.root.join("fake-check-env"), "").unwrap();
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    let log = fs::read_to_string(&f.log).unwrap();
+    assert!(!log.contains("env-missing"), "{log}");
+
+    let binutils = env_file(&f, "binutils");
+    for want in [
+        "ABI='amd64'",
+        "MULTILIB_ABIS='amd64'",
+        "DEFAULT_ABI='amd64'",
+        "TARGET_ABI='lp64d'",
+        "CHOST_lp64d='riscv64-unknown-linux-gnu'",
+        "CTARGET_lp64d='riscv64-unknown-linux-gnu'",
+        "CHOST_amd64='x86_64-pc-linux-gnu'",
+        "SYMLINK_LIB=no",
+        "COLLISION_IGNORE=\"${COLLISION_IGNORE} /usr/lib/debug/.build-id\"",
+        &format!("ESYSROOT='{}'", f.root.display()),
+    ] {
+        assert!(
+            binutils.lines().any(|l| l == want),
+            "binutils.conf lacks {want}: {binutils}"
+        );
+    }
+    let glibc = env_file(&f, "glibc");
+    for want in [
+        "ABI='lp64d'",
+        "MULTILIB_ABIS='lp64d'",
+        "DEFAULT_ABI='lp64d'",
+    ] {
+        assert!(
+            glibc.lines().any(|l| l == want),
+            "glibc.conf lacks {want}: {glibc}"
+        );
+    }
+    assert!(!glibc.contains("TARGET_ABI"), "{glibc}");
+    // The role split: host tools keep the host ABI, target packages the target one.
+    assert!(env_file(&f, "gcc").contains("\nABI='amd64'\n"));
+    assert!(env_file(&f, "linux-headers").contains("\nABI='lp64d'\n"));
+    // gdb is not part of the plan, so it gets no file.
+    assert!(
+        !f.root
+            .join(format!("etc/portage/env/cross-{TUPLE}/gdb.conf"))
+            .exists()
+    );
+}
+
+#[test]
+fn a_second_execute_keeps_one_mapping_per_package() {
+    let f = fixture("crossdev-exec-env-resume");
+    let map = f
+        .root
+        .join(format!("etc/portage/package.env/cross-{TUPLE}"));
+    fs::create_dir_all(map.parent().unwrap()).unwrap();
+    fs::write(
+        &map,
+        format!("other/pkg other.conf\ncross-{TUPLE}/gcc stale.conf\n"),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let (rc, out, err) = f.run(&["-t", TUPLE, "--execute", "-s0"], true);
+        assert_eq!(rc, 0, "{out}{err}");
+    }
+    let text = fs::read_to_string(&map).unwrap();
+    assert!(text.lines().any(|l| l == "other/pkg other.conf"), "{text}");
+    assert!(!text.contains("stale.conf"), "{text}");
+    for pn in ["binutils", "linux-headers", "gcc", "glibc"] {
+        let key = format!("cross-{TUPLE}/{pn} cross-{TUPLE}/{pn}.conf");
+        assert_eq!(
+            text.lines().filter(|l| *l == key).count(),
+            1,
+            "{pn}: {text}"
+        );
+    }
+}
+
+#[test]
+fn execute_refuses_an_env_path_outside_the_root() {
+    for (name, rel) in [
+        ("crossdev-exec-env-link", "etc/portage/env"),
+        ("crossdev-exec-pkgenv-link", "etc/portage/package.env"),
+    ] {
+        let f = fixture(name);
+        let outside = support::scratch(&format!("{name}-outside"));
+        symlink(&outside, f.root.join(rel)).unwrap();
+        let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
+        assert_eq!(rc, 1, "{name}: {out}{err}");
+        assert!(err.contains("leaves the root"), "{name}: {err}");
+        assert!(!f.log.exists(), "{name}: the fake was called: {err}");
+        assert_eq!(
+            fs::read_dir(&outside).unwrap().count(),
+            0,
+            "{name}: something was written outside the root"
+        );
+    }
+}
+
+#[test]
+fn execute_implies_headers_only_in_a_disposable_root() {
+    let f = fixture("crossdev-exec-implied-headers");
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    let atoms: Vec<String> = f.calls().iter().map(|c| f.atom(c).to_string()).collect();
+    let cat = format!("cross-{TUPLE}");
+    assert_eq!(
+        atoms,
+        [
+            "binutils",
+            "linux-headers",
+            "glibc",
+            "gcc",
+            "linux-headers",
+            "glibc",
+            "gcc"
+        ]
+        .map(|pn| format!("{cat}/{pn}"))
+    );
+    // Stage 0 alone has no header steps to imply.
+    let g = fixture("crossdev-exec-implied-headers-s0");
+    let (rc, out, err) = g.run(&["-t", TUPLE, "--execute", "-s0"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(g.calls().len(), 1);
+    // A plan never implies them: the s1 header steps stay behind the flag.
+    let (rc, plan, _) = f.run(&["-t", TUPLE], false);
+    assert_eq!(rc, 0, "{plan}");
+    assert!(
+        !plan.contains("stage 1: emerge --oneshot cross-riscv64-unknown-linux-gnu/linux-headers"),
+        "{plan}"
+    );
+}
+
+#[test]
+fn clean_removes_only_this_targets_env() {
+    let f = fixture("crossdev-clean-env");
+    let (rc, out, err) = f.run(&["-t", TUPLE, "--execute"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    let other = "cross-aarch64-unknown-linux-gnu";
+    let portage = f.root.join("etc/portage");
+    fs::create_dir_all(portage.join("env").join(other)).unwrap();
+    fs::write(portage.join("env").join(other).join("gcc.conf"), "X=1\n").unwrap();
+    fs::write(portage.join("package.env").join(other), "a b\n").unwrap();
+
+    let (rc, out, err) = f.run(&["-C", TUPLE, "--yes"], true);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(!portage.join("env").join(format!("cross-{TUPLE}")).exists());
+    assert!(
+        !portage
+            .join("package.env")
+            .join(format!("cross-{TUPLE}"))
+            .exists()
+    );
+    assert!(portage.join("env").join(other).join("gcc.conf").is_file());
+    assert!(portage.join("package.env").join(other).is_file());
 }

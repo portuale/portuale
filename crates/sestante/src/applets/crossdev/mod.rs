@@ -3,6 +3,7 @@
 //! writes the overlay skeleton under `--root`; `--clean` removes what the
 //! build left; `--check` reports whether it is healthy.
 
+mod abi;
 mod check;
 mod clean;
 mod exec;
@@ -153,10 +154,15 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         Ok(t) => t,
         Err(e) => return fail(err, &e),
     };
-    let opts = match options(&p, spec.as_ref()) {
+    let mut opts = match options(&p, spec.as_ref()) {
         Ok(o) => o,
         Err(e) => return fail(err, &e),
     };
+    // A disposable root has no headers to build against, so its run builds
+    // them; a plan and the live root keep the explicit flag.
+    if execute && !is_live_root(&common.root) && opts.stage >= 1 {
+        opts.with_headers = true;
+    }
     let json_out = common.output == Output::Json;
     if p.has(&["check"]) {
         return check(common, &target, out);
