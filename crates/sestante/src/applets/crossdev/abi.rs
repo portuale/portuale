@@ -125,6 +125,15 @@ pub(super) fn env_files(
                     "ESYSROOT={}\n",
                     quote(&root.display().to_string())
                 ));
+                // The compiler's own sysroot names the host path; its build
+                // sysroot must point at the headers and libc inside the root.
+                if pn == "gcc" {
+                    let sysroot = root.join("usr").join(&t.tuple);
+                    text.push_str(&format!(
+                        "EXTRA_ECONF={}\n",
+                        quote(&format!("--with-build-sysroot={}", sysroot.display()))
+                    ));
+                }
             }
             (pn.clone(), text)
         })
@@ -167,6 +176,19 @@ mod tests {
         assert!(!get("glibc").contains("TARGET_ABI"));
         assert!(get("linux-headers").contains("\nDEFAULT_ABI='lp64d'\n"));
         assert!(get("glibc").contains("CTARGET_lp64d='riscv64-unknown-linux-gnu'\n"));
+    }
+
+    #[test]
+    fn a_scratch_root_points_the_compiler_at_its_own_sysroot() {
+        let pns = ["gcc", "glibc"].map(String::from);
+        let t = parse_tuple("riscv64-unknown-linux-gnu").unwrap();
+        let root = Path::new("/scratch/r");
+        let f = env_files(&t, "x86_64-pc-linux-gnu", &pns, Some(root)).unwrap();
+        let gcc = &f[0].1;
+        assert!(gcc.contains(
+            "EXTRA_ECONF='--with-build-sysroot=/scratch/r/usr/riscv64-unknown-linux-gnu'\n"
+        ));
+        assert!(!f[1].1.contains("EXTRA_ECONF"));
     }
 
     #[test]

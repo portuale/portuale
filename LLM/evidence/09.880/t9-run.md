@@ -113,3 +113,8 @@ pre-seeding the env files by hand (that would mask the product gap).
 #1010 itself is proven by this run: the VDB key, the work directory and
 the phase category are `cross-…` and the riscv toolchain binaries are
 produced.
+
+## After #1012 (2026-12-07)
+
+glibc now configures for riscv64 inside the scratch root; `gcc-stage1` is the new
+stopping point (residue #1020). See `LLM/evidence/01.1012/t9-after.md`.
