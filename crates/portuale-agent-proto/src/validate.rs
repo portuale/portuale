@@ -26,6 +26,8 @@ pub enum JobClass {
     Select,
     /// Removing atoms from the world set.
     Deselect,
+    /// A remote run through `mrg`.
+    Mrg,
     /// A sestante applet.
     Sestante(&'static str),
 }
@@ -144,6 +146,7 @@ pub const RULES: &[&str] = &[
     "qcheck",
     "dispatch-conf",
     "etc-update",
+    "mrg",
 ];
 
 /// The rule name for `class`.
@@ -155,6 +158,7 @@ pub fn rule_name(class: JobClass) -> &'static str {
         JobClass::Sync => "emerge sync",
         JobClass::Select => "emerge select",
         JobClass::Deselect => "emerge deselect",
+        JobClass::Mrg => "mrg",
         JobClass::Sestante(applet) => applet,
     }
 }
@@ -175,6 +179,7 @@ pub fn rule_options(rule: &str) -> Vec<&'static str> {
             .iter()
             .map(|option| option.long)
             .collect(),
+        "mrg" => MRG_OPTIONS.iter().map(|option| option.long).collect(),
         _ => ALLOWED
             .iter()
             .find(|(class, _)| rule_name(*class) == rule)
@@ -196,6 +201,8 @@ const REASON_POSITIONAL: &str = "not a valid atom for this job";
 const REASON_REPOSITORY: &str = "not a repository name";
 const REASON_MISSING_VALUE: &str = "missing value";
 const REASON_PRETEND: &str = "needs --pretend";
+const REASON_GETBINPKGONLY: &str = "needs --getbinpkgonly";
+const REASON_HOSTNAME: &str = "needs --remote-hostname";
 
 /// The highest accepted `--jobs` value.
 const MAX_JOBS: u64 = 16;
@@ -217,6 +224,7 @@ pub fn validate_argv(
 ) -> Result<Validated, InvalidArg> {
     match applet {
         "emerge" => validate_emerge(args, user_extra),
+        "mrg" => validate_mrg(args, user_extra),
         "revdep-rebuild" => validate_sestante("revdep-rebuild", args, user_extra),
         "qcheck" => validate_sestante("qcheck", args, user_extra),
         "dispatch-conf" => validate_sestante("dispatch-conf", args, user_extra),
@@ -331,7 +339,7 @@ fn class_actions(class: JobClass) -> &'static [&'static str] {
         JobClass::Sync => &["--sync"],
         JobClass::Select => &["--select"],
         JobClass::Deselect => &["--deselect"],
-        JobClass::Update | JobClass::Sestante(_) => &[],
+        JobClass::Update | JobClass::Mrg | JobClass::Sestante(_) => &[],
     }
 }
 
@@ -422,9 +430,11 @@ fn check_positional(
     let ok = match class {
         JobClass::Sync => is_repository_name(text),
         JobClass::Unmerge => parse_atom(text).is_some(),
-        JobClass::Update | JobClass::Depclean | JobClass::Select | JobClass::Deselect => {
-            is_set(text) || parse_atom(text).is_some()
-        }
+        JobClass::Update
+        | JobClass::Mrg
+        | JobClass::Depclean
+        | JobClass::Select
+        | JobClass::Deselect => is_set(text) || parse_atom(text).is_some(),
         JobClass::Sestante(_) => parse_atom(text).is_some(),
     };
     if ok {
@@ -534,6 +544,340 @@ fn is_repository_name(text: &str) -> bool {
         && text
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+/// One admitted option of the `mrg` class.
+///
+/// The longs mirror the remote block of `mrg.rs::OPTIONS` plus
+/// `--getbinpkgonly`; nothing else reaches the binary.
+struct MrgOption {
+    /// The only accepted spelling; short forms are refused.
+    long: &'static str,
+    /// Whether the option takes a value.
+    takes_value: bool,
+    /// How the value is checked; ignored for flags.
+    kind: MrgValue,
+}
+
+/// How an `mrg` option value is checked.
+enum MrgValue {
+    /// A client host name: non-empty, without shell syntax.
+    Hostname,
+    /// An SSH login name: a single non-empty token.
+    User,
+    /// A TCP port: 1-65535.
+    Port,
+    /// An absolute path.
+    AbsPath,
+    /// A non-negative integer.
+    Uint,
+    /// One free-text value, passed through without per-token checks.
+    FreeText,
+    /// One of a closed set.
+    Choice(&'static [&'static str]),
+    /// `server:<path>` or `client:<path>`; edb takes `server:` only.
+    Placement {
+        /// Whether `client:` is refused.
+        server_only: bool,
+    },
+    /// Whatever the runtime accepts today; the value must be present.
+    Loose,
+}
+
+/// The closed `mrg` set: `--getbinpkgonly` first, then every `remote_*`
+/// long in `mrg.rs::OPTIONS` order.
+static MRG_OPTIONS: &[MrgOption] = &[
+    MrgOption {
+        long: "--getbinpkgonly",
+        takes_value: false,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
+        long: "--remote-hostname",
+        takes_value: true,
+        kind: MrgValue::Hostname,
+    },
+    MrgOption {
+        long: "--remote-user",
+        takes_value: true,
+        kind: MrgValue::User,
+    },
+    MrgOption {
+        long: "--remote-port",
+        takes_value: true,
+        kind: MrgValue::Port,
+    },
+    MrgOption {
+        long: "--remote-key-file",
+        takes_value: true,
+        kind: MrgValue::AbsPath,
+    },
+    MrgOption {
+        long: "--remote-timeout",
+        takes_value: true,
+        kind: MrgValue::Uint,
+    },
+    MrgOption {
+        long: "--remote-ssh-args",
+        takes_value: true,
+        kind: MrgValue::FreeText,
+    },
+    MrgOption {
+        long: "--remote-strict-host-key-checking",
+        takes_value: true,
+        kind: MrgValue::Choice(&["accept-new", "yes", "no"]),
+    },
+    MrgOption {
+        long: "--remote-max-clock-skew",
+        takes_value: true,
+        kind: MrgValue::Uint,
+    },
+    MrgOption {
+        long: "--remote-root",
+        takes_value: true,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
+        long: "--remote-workdir",
+        takes_value: true,
+        kind: MrgValue::AbsPath,
+    },
+    MrgOption {
+        long: "--remote-transport",
+        takes_value: true,
+        kind: MrgValue::Choice(&["ssh", "local"]),
+    },
+    MrgOption {
+        long: "--remote-binpkg",
+        takes_value: true,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
+        long: "--remote-config-protect",
+        takes_value: true,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
+        long: "--remote-config-protect-mask",
+        takes_value: true,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
+        long: "--remote-etc-portage",
+        takes_value: true,
+        kind: MrgValue::Placement { server_only: false },
+    },
+    MrgOption {
+        long: "--remote-vdb",
+        takes_value: true,
+        kind: MrgValue::Placement { server_only: false },
+    },
+    MrgOption {
+        long: "--remote-edb",
+        takes_value: true,
+        kind: MrgValue::Placement { server_only: true },
+    },
+    MrgOption {
+        long: "--remote-ledger-dir",
+        takes_value: true,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
+        long: "--remote-require-ledger-match",
+        takes_value: false,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
+        long: "--remote-portuale-binary",
+        takes_value: true,
+        kind: MrgValue::AbsPath,
+    },
+    MrgOption {
+        long: "--remote-portuale-dir",
+        takes_value: true,
+        kind: MrgValue::AbsPath,
+    },
+];
+
+/// A user-typed word with one of these longs changes the command.
+static MRG_CHANGES_COMMAND: &[&str] = &[
+    "--remote-hostname",
+    "--remote-transport",
+    "--remote-binpkg",
+    "--vdb-backend",
+    "--vdb-path",
+    "--future-options",
+];
+
+/// Checks an `mrg` argv against the closed remote-run set.
+fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, InvalidArg> {
+    let mut positionals = Vec::new();
+    let mut options = Vec::new();
+    let mut getbinpkgonly = false;
+    let mut hostname = false;
+    let mut other_remote = false;
+    let mut index = 0;
+    while index < args.len() {
+        let word = args[index].as_str();
+        if !word.starts_with('-') {
+            check_positional(index, word, JobClass::Mrg, args)?;
+            positionals.push(word.to_owned());
+            index += 1;
+            continue;
+        }
+        let long = mrg_word_long(word);
+        if user_extra.contains(&index)
+            && long.is_some_and(|long| MRG_CHANGES_COMMAND.contains(&long))
+        {
+            return Err(refusal(args, index, REASON_CHANGES_COMMAND));
+        }
+        let Some(option) = long.and_then(|long| MRG_OPTIONS.iter().find(|row| row.long == long))
+        else {
+            return Err(refusal(args, index, REASON_NOT_ALLOWED));
+        };
+        if option.long == "--remote-hostname" {
+            hostname = true;
+        } else if option.long != "--getbinpkgonly" {
+            other_remote = true;
+        }
+        if !option.takes_value {
+            if word.contains('=') {
+                return Err(refusal(args, index, REASON_NOT_ALLOWED));
+            }
+            if option.long == "--getbinpkgonly" {
+                getbinpkgonly = true;
+            }
+            options.push(ValidatedOption {
+                long: option.long.to_owned(),
+                index,
+            });
+            index += 1;
+            continue;
+        }
+        let (value, value_at) = match word.split_once('=') {
+            Some((_, inline)) => (inline, index),
+            None => match args.get(index + 1) {
+                Some(next) => (next.as_str(), index + 1),
+                None => return Err(refusal(args, index, REASON_MISSING_VALUE)),
+            },
+        };
+        check_mrg_value(MrgValueArgs {
+            option,
+            value,
+            value_at,
+            args,
+        })?;
+        options.push(ValidatedOption {
+            long: option.long.to_owned(),
+            index,
+        });
+        index = value_at + 1;
+    }
+    if !getbinpkgonly {
+        return Err(InvalidArg {
+            index: 0,
+            token: args.first().cloned().unwrap_or_else(|| "mrg".to_owned()),
+            reason: REASON_GETBINPKGONLY.to_owned(),
+        });
+    }
+    if !hostname && other_remote {
+        return Err(InvalidArg {
+            index: 0,
+            token: args.first().cloned().unwrap_or_else(|| "mrg".to_owned()),
+            reason: REASON_HOSTNAME.to_owned(),
+        });
+    }
+    Ok(Validated {
+        class: JobClass::Mrg,
+        positionals,
+        options,
+    })
+}
+
+/// The table long a word claims, or `None` for a non-`--long` word.
+fn mrg_word_long(word: &str) -> Option<&str> {
+    let rest = word.strip_prefix("--")?;
+    if rest.is_empty() {
+        return None;
+    }
+    Some(match word.split_once('=') {
+        Some((long, _)) => long,
+        None => word,
+    })
+}
+
+/// One `mrg` option value being checked.
+struct MrgValueArgs<'a> {
+    /// The admitted option the value belongs to.
+    option: &'a MrgOption,
+    /// The value text, inline or from the next word.
+    value: &'a str,
+    /// The word the value was read from.
+    value_at: usize,
+    /// The request's words, for the refused token's exact text.
+    args: &'a [String],
+}
+
+/// Checks one `mrg` option value by its kind.
+fn check_mrg_value(check: MrgValueArgs<'_>) -> Result<(), InvalidArg> {
+    let MrgValueArgs {
+        option,
+        value,
+        value_at,
+        args,
+    } = check;
+    let ok = match &option.kind {
+        MrgValue::Hostname => is_mrg_hostname(value),
+        MrgValue::User => !value.is_empty() && !value.chars().any(|c| c.is_whitespace()),
+        MrgValue::Port => value.parse::<u16>().is_ok_and(|port| port > 0),
+        MrgValue::AbsPath => value.starts_with('/'),
+        MrgValue::Uint => value.parse::<u64>().is_ok(),
+        MrgValue::FreeText => !value.is_empty(),
+        MrgValue::Choice(choices) => choices.contains(&value),
+        MrgValue::Placement { server_only } => match value.split_once(':') {
+            Some(("server", path)) => !path.is_empty(),
+            Some(("client", path)) => !path.is_empty() && !server_only,
+            _ => false,
+        },
+        MrgValue::Loose => !value.is_empty(),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(refusal(args, value_at, REASON_NOT_ALLOWED))
+    }
+}
+
+/// A client host name without shell syntax.
+///
+/// A leading `-` is refused: the runtime passes the host name to ssh bare
+/// (no `--`), so such a value would be read as an ssh option.
+fn is_mrg_hostname(value: &str) -> bool {
+    !value.is_empty()
+        && !value.starts_with('-')
+        && !value.contains('@')
+        && !value.chars().any(|c| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    ';' | '|'
+                        | '&'
+                        | '$'
+                        | '`'
+                        | '"'
+                        | '\''
+                        | '('
+                        | ')'
+                        | '<'
+                        | '>'
+                        | '\\'
+                        | '!'
+                        | '*'
+                        | '?'
+                        | '~'
+                        | '#'
+                )
+        })
 }
 
 /// One exact option of a sestante applet's table.

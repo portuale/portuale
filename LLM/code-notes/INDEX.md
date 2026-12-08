@@ -613,7 +613,7 @@
 - [crates/portuale-agent-proto/src/base64.rs](portuale-agent-proto/base64.md) — A small RFC 4648 base64 codec for the protocol's byte payloads.
 - [crates/portuale-agent-proto/src/message.rs](portuale-agent-proto/message.md) — Requests, responses and the error shapes of the control protocol.
 - [crates/portuale-agent-proto/src/split.rs](portuale-agent-proto/split.md) — The word splitter for the client's free-text field.
-- [crates/portuale-agent-proto/src/validate.rs](portuale-agent-proto/validate.md) — The closed allowlist applied to an agent job's `emerge` argv.
+- [crates/portuale-agent-proto/src/validate.rs](portuale-agent-proto/validate.md) — The closed allowlist applied to an agent job's `emerge` and `mrg` argv.
 
 ## required-use-harness
 - [crates/required-use-harness/src/main.rs](required-use-harness/main.md) — Neutral CLI test-harness binary for REQUIRED_USE checking.

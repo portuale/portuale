@@ -88,3 +88,28 @@ by these names.
 - Exact final hashes: #1023 `6cec8b8a`, #1028 `67c0c3fa` (docs cite the
   pre-amend code hashes; those objects exist but are dangling — record the
   finals here; no more amends to closed items).
+
+## #1022 — the agent admits an `mrg` job class (IMPL-A muse-spark, REV-B ds-flash-ro)
+
+- Research (`research.md`): end-to-end wiring; 21 `remote_*` table (manager-verified
+  complete); `parse_recognized` uses the emerge table (dedicated mrg table needed,
+  never in `ALLOWED`); three `JobClass` exhaustive matches; `user_extra` rule;
+  `split_program` words; phantom doc rows correctly excluded. Owner Q1
+  target/behaviour, Q2 mirror-runtime, Q3 hostname-required; T-answers recorded.
+- T (`red.txt`): 12 tests (11 proto + 1 runner), all fail by assertion
+  (`program not allowed`).
+- C (`green.txt`): `JobClass::Mrg`, `validate_mrg` + `MRG_OPTIONS`, required
+  `--getbinpkgonly`, Q1 pre-table check, Q3 hostname gate, kind checks,
+  `split_program` arms, threat-model section, code note. Two green.txt OWNER
+  QUESTIONs (allowlist_file, wording) judged by review.
+- Review 1: BLOCK 0, FIX 5 (refusal coverage, auth test, Portage citation, Args
+  struct, attacker-table x-ref), NOTE 7. Fix 1: F1 (five already-covered +
+  honest record), F2 auth-crate test, F3, F4 `MrgValueArgs`, F5, N1 `=` form,
+  N2 leading-dash refusal (red-proven), N5 note accuracy. N3 pinned-shape kept;
+  N4 deferred to #1025 S0; N6 phantoms attached to #1025 docs.
+- Review 2: BLOCK 0, FIX 0, NOTE 5 — APPROVED.
+- Gate G x2: proto 59 passed; agent lib/runner green; workspace 1577 passed,
+  only baseline failures.
+- Mutation: 17 proto + runner FAIL without fix; F2 surgical (arms reverted,
+  test kept) FAILs by assertion; all green restored.
+- Exact final hashes: #1024 `1a0e6f17` (pmtest `69ac735`).

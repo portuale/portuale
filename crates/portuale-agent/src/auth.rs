@@ -317,9 +317,13 @@ fn split_program(argv: &[String], bin_dir: &str) -> Result<(&'static str, usize)
     let at = |name: &str| bin_program(bin_dir, name);
     if normalized == at("emerge") {
         Ok(("emerge", 1))
+    } else if normalized == at("mrg") {
+        Ok(("mrg", 1))
     } else if normalized == at("portuale") {
         if argv.get(1).map(String::as_str) == Some("emerge") {
             Ok(("emerge", 2))
+        } else if argv.get(1).map(String::as_str) == Some("mrg") {
+            Ok(("mrg", 2))
         } else {
             Err(refused())
         }
@@ -603,6 +607,31 @@ mod tests {
         ] {
             let refused = validator()
                 .validate(&request(&[program, "sys-apps/portage"], None))
+                .unwrap_err();
+            assert_eq!(refused.index, 0, "{program}");
+            assert_eq!(refused.token, program, "{program}");
+            assert_eq!(refused.reason, "program not allowed", "{program}");
+        }
+    }
+
+    /// The `mrg` program path is checked like `emerge`'s: only the agent's
+    /// own bin directory admits it.
+    #[test]
+    fn refuses_an_mrg_program_outside_the_trusted_bin_directory() {
+        validator()
+            .validate(&request(
+                &[
+                    "/usr/bin/mrg",
+                    "--getbinpkgonly",
+                    "--remote-hostname",
+                    "localtest",
+                ],
+                None,
+            ))
+            .unwrap();
+        for program in ["mrg", "./mrg", "/tmp/evil/mrg"] {
+            let refused = validator()
+                .validate(&request(&[program, "--getbinpkgonly"], None))
                 .unwrap_err();
             assert_eq!(refused.index, 0, "{program}");
             assert_eq!(refused.token, program, "{program}");

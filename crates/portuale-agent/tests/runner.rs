@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use portuale_agent::auth::{AllowlistValidator, Validator};
 use portuale_agent::meta::{JobMeta, LINES_FILE, LINES_INDEX_FILE, PTY_FILE, STATUS_FILE};
 use portuale_agent::{AttachEvent, Error, JobScope, Retention, Runner, StoredJob};
 use portuale_agent_proto::{JobEvent, JobId, JobState, RunRequest};
@@ -1200,4 +1201,115 @@ fn attach_after_exit_ends_at_once() {
         Some(AttachEvent::End(JobState::Done))
     );
     assert_eq!(attachment.blocking_recv(), None);
+}
+
+/// The agent runs a validated `portuale mrg` local-transport job to exit 0.
+///
+/// Portage has no remote mode; the oracle is `docs/portuale-agent-network.md`
+/// and the `mrg.rs` OPTIONS table.
+#[test]
+fn mrg_local_transport_job_runs_to_exit_zero() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TestDir::new("mrg-local");
+    let runner = start_runner(&dir);
+    // The release `portuale` binary beside the agent binary cargo built.
+    let release = PathBuf::from(env!("CARGO_BIN_EXE_portuale-agent"))
+        .parent()
+        .expect("the agent binary has a directory")
+        .to_path_buf();
+    let portuale = release.join("portuale");
+    assert!(
+        portuale.is_file(),
+        "run `cargo build --release` first: {} is missing",
+        portuale.display()
+    );
+    // A client tree mirroring the local-transport end-to-end setup: a client
+    // root, a workdir, a `--remote-portuale-dir` bin dir and a `server:`
+    // config with a test repository.
+    let root = dir.path().join("root");
+    let work = dir.path().join("work");
+    let bindir = dir.path().join("bin");
+    let clientetc = dir.path().join("clientetc");
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(root.join("var/db/pkg")).unwrap();
+    fs::create_dir_all(&work).unwrap();
+    fs::create_dir_all(&bindir).unwrap();
+    fs::create_dir_all(clientetc.join("etc/portage/repos.conf")).unwrap();
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(
+        clientetc.join("etc/portage/repos.conf/testrepo.conf"),
+        format!(
+            "[DEFAULT]\nmain-repo = testrepo\n\n[testrepo]\nlocation = {}\n",
+            repo.display()
+        ),
+    )
+    .unwrap();
+    fs::write(
+        clientetc.join("etc/portage/make.conf"),
+        "FEATURES=\"sandbox\"\n",
+    )
+    .unwrap();
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let binpkg = fixtures.join("pkgdir/dev-libs/binpkgrmpkg-1.0.tbz2");
+    assert!(
+        binpkg.is_file(),
+        "fixture binpkg missing: {}",
+        binpkg.display()
+    );
+    // A trusted `portuale` program word that sets the run's environment and
+    // then execs the built binary, so the job stays hermetic.
+    let agentbin = dir.path().join("agentbin");
+    fs::create_dir_all(&agentbin).unwrap();
+    let wrapper = agentbin.join("portuale");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nexport PORTAGE_CONFIGROOT=\"{}\"\nexport ROOT=\"{}\"\nexport DISTDIR=\"{}\"\nexport PORTAGE_TMPDIR=\"{}\"\nexport FEATURES=\"sandbox\"\nexec \"{}\" \"$@\"\n",
+            clientetc.display(),
+            root.display(),
+            fixtures.join("distfiles").display(),
+            dir.path().join("pt").display(),
+            portuale.display(),
+        ),
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&wrapper).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&wrapper, permissions).unwrap();
+    let request = RunRequest {
+        argv: [
+            wrapper.to_str().unwrap().to_owned(),
+            "mrg".to_owned(),
+            "--getbinpkgonly".to_owned(),
+            "--remote-hostname".to_owned(),
+            "localtest".to_owned(),
+            "--remote-transport".to_owned(),
+            "local".to_owned(),
+            "--remote-root".to_owned(),
+            root.to_str().unwrap().to_owned(),
+            "--remote-workdir".to_owned(),
+            work.to_str().unwrap().to_owned(),
+            "--remote-etc-portage".to_owned(),
+            format!("server:{}", clientetc.display()),
+            "--remote-portuale-dir".to_owned(),
+            bindir.to_str().unwrap().to_owned(),
+            "--remote-portuale-binary".to_owned(),
+            portuale.to_str().unwrap().to_owned(),
+            "--remote-binpkg".to_owned(),
+            binpkg.to_str().unwrap().to_owned(),
+        ]
+        .to_vec(),
+        user_extra: None,
+        cols: 160,
+        rows: 48,
+        env_allow: None,
+    };
+    AllowlistValidator::with_bin_dir(agentbin)
+        .validate(&request)
+        .expect("the mrg local-transport argv is allowlisted");
+    let job = runner.submit(request).unwrap();
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Done, "{info:?}");
+    assert_eq!(info.exit, Some(0), "{info:?}");
 }

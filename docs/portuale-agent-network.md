@@ -51,7 +51,7 @@ and certificate.
 | A client with a certificate from another CA, or an expired one | Complete the handshake | The verifier trusts only the configured CA and checks the validity period | A certificate from the configured CA that is still valid is accepted, whoever it names |
 | A plain-TCP probe, or a TLS 1.2 client | Find out what the port speaks | TLS 1.3 only, with ALPN `portuale-agent/0`; a non-TLS peer gets no response byte | The port's existence is visible to a port scan |
 | A stolen client key | Run jobs and read or cancel other clients' jobs | Nothing at the handshake: the certificate stays valid until it expires or the CA is rotated, and the agent checks no CRL or OCSP; the allowlist bounds the commands | Everything an ordinary authenticated client can do, until the certificate expires (at most 30 days) or the CA is rotated |
-| A compromised ponte (or any holder of a valid client certificate) | Use the agent as a root executor | The handshake proves the certificate; the allowlist bounds the commands | Installation, unmerge and depclean of packages from the configured repository, and reading or cancelling every job; see "Out of scope" |
+| A compromised ponte (or any holder of a valid client certificate) | Use the agent as a root executor | The handshake proves the certificate; the allowlist bounds the commands | Installation, unmerge and depclean of packages from the configured repository, reading or cancelling every job, and — through the `mrg` class — arbitrary ssh command execution, use of any key file the agent user can read, and shipment of any file the agent user can read (see "Threat model of the `mrg` class"); see "Out of scope" |
 | A peer that opens a connection and stalls the handshake | Hold resources without authenticating | The handshake has a 10 s timeout; the connection is dropped and its slot freed | It can occupy a slot for up to 10 s per attempt |
 | A peer that opens many connections | Exhaust the listener | At most 16 concurrent TCP connections; further connections are accepted and closed at once | A valid client can hold all 16 slots and starve other clients; there is no per-client quota |
 | A client that asks for a program or option outside the allowlist | Run something else as root | `AllowlistValidator` refuses the request and names the refused token and its index; the agent runs nothing | Nothing outside the allowlist |
@@ -115,6 +115,32 @@ The sestante applets still ignore `user_extra`; that residue is #1000, plan
 refused. The three pins are in
 [`../crates/portuale-agent-proto/src/tests/allowlist_pins.rs`](../crates/portuale-agent-proto/src/tests/allowlist_pins.rs).
 
+## Threat model of the `mrg` class
+
+The `mrg` class admits exactly the remote-run surface: `--getbinpkgonly`
+(which every job must carry) and the 21 `--remote-*` longs, each with a
+value check by kind. The class is deny-by-default: a word outside that set
+never reaches the command. Three of the admitted options hand a capability
+to whoever holds a client certificate, so they deserve plain words.
+
+`--remote-ssh-args` is one free-text value that is passed to ssh without
+being checked token by token. A client can therefore make the server run any
+command through ssh, for example with `-o ProxyCommand=...`. The validator
+deliberately does not parse the value: no token list separates a harmless
+flag from a command execution.
+
+`--remote-key-file` points ssh at any key file the agent user can read. A
+client cannot read the file through the agent, but it can make the server
+authenticate with that key.
+
+`--remote-portuale-binary` ships any file the agent user can read to the
+client. A client that names a readable file receives a copy of it.
+
+Keeping secrets away from the agent user is the installer's job. The
+allowlist bounds which words a client may send; it does not bound which
+files the agent user may read, and the three options above assume the
+installer placed the agent accordingly.
+
 ## The narrowing allowlist file
 
 The built-in allowlist above is the ceiling. An administrator may place a file
@@ -135,7 +161,7 @@ qcheck --quiet
 
 A rule is one of `emerge update`, `emerge unmerge`, `emerge depclean`,
 `emerge sync`, `emerge select`, `emerge deselect`, `revdep-rebuild`, `qcheck`,
-`dispatch-conf` and `etc-update`. With no options the rule keeps all of its built-in options; with
+`dispatch-conf`, `etc-update` and `mrg`. With no options the rule keeps all of its built-in options; with
 options it keeps only those, so `emerge update --pretend --verbose` admits
 `-p`/`--pretend` and `-v`/`--verbose` and refuses `--deep`. Blank lines and
 `#` comments are ignored.
@@ -445,7 +471,11 @@ residue), not part of this repository.
   same cpv). The replace loop runs inside the new package's bracket, so it is
   covered there; a cleanup that unmerges after a failed merge is not.
 - **No sandbox around a job.** An accepted `emerge` runs as root and does what
-  the allowlist permits; the TLS layer does not narrow that.
+  the allowlist permits; the TLS layer does not narrow that. The same holds
+  for an accepted `mrg` job: its `--remote-ssh-args`, `--remote-key-file` and
+  `--remote-portuale-binary` options allow arbitrary ssh command execution,
+  use of any key file the agent user can read, and shipment of any file the
+  agent user can read (see "Threat model of the `mrg` class").
 - **TCP is opt-in and off by default.** Nothing listens on a network address
   until the administrator adds `ListenStream=` and enables the socket.
 - **No non-TLS fallback.** There is no token, no plain-TCP mode and no way to
