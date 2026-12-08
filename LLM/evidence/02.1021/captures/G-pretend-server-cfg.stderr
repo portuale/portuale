@@ -1,2 +1,5 @@
 
 emerge: there are no binary packages to satisfy "dev-libs/binpkgrmpkg".
+
+emerge: searching for similar names...
+emerge: Maybe you meant any of these: dev-libs/builtbindpkg, dev-libs/infoenvpkg, dev-libs/pg34-arg?

@@ -26,7 +26,7 @@ rm -f "$BASE/serveretc/etc/portage/binrepos.conf"
 GBO=--getbinpkgonly
 run() { # name atom [extra args...]; env CFG = server config root, GBO = binary-only flag
   name=$1; atom=$2; shift 2
-  rm -rf "$BASE/work" "$BASE/pt" "$BASE/bin" "$BASE/binhostcache"; mkdir -p "$BASE/bin"
+  rm -rf "$BASE/work" "$BASE/pt" "$BASE/bin" "$BASE/binhostcache" "$BASE/root"; mkdir -p "$BASE/bin" "$BASE/root"; cp -a "$FIX/var" "$BASE/root/var"; touch "$BASE/stamp"
   env -i PATH="$PATH" HOME="$HOME" PORTAGE_CONFIGROOT="${CFG:-$BASE/clientetc}" ROOT="$BASE/root" \
     PORTAGE_RUNNING_ROOT="$BASE/root" DISTDIR="$FIX/distfiles" PORTAGE_TMPDIR="$BASE/pt" FEATURES=sandbox \
     "$BIN" mrg "$@" $GBO --remote-hostname localtest --remote-transport local \
@@ -35,7 +35,7 @@ run() { # name atom [extra args...]; env CFG = server config root, GBO = binary-
       </dev/null >"$OUT/$name.stdout" 2>"$OUT/$name.stderr"
   echo "rc=$?" > "$OUT/$name.rc"
   ls -A "$BASE/bin" | sort > "$OUT/$name.client-bin.txt"
-  find "$BASE/root" -newer "$BASE/binhost/Packages" -type f 2>/dev/null | sed "s#$BASE/##" | sort > "$OUT/$name.root-touched.txt"
+  find "$BASE/root" -newer "$BASE/stamp" -type f 2>/dev/null | sed "s#$BASE/##" | sort > "$OUT/$name.root-touched.txt"
 }
 run A-pretend-binary   dev-libs/binpkgrmpkg --pretend
 run B-real-binary      dev-libs/binpkgrmpkg

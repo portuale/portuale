@@ -27,8 +27,10 @@ Findings:
 - Pretend does write a local binhost index cache under the scratch root
   (`root/var/cache/edb/binhost/...Packages`, case A). That is the server-side `--getbinpkg` refresh
   Portage does for `--pretend` too; S2 must not treat it as a client mutation.
+- Files touched under the scratch root (each case starts from a fresh `root`): the two real merges (B, H) write 20
+  files (VDB entry, counter, ledger, binhost index); the pretend runs write at most the binhost index (A, C).
 - Harness traps found while capturing: the fixture `Packages` entry needs `MD5`/`SHA1` for a real run (the
   hermetic pretend test never needed them); a real run needs a writable binrepo `location`; the client
-  binary dir must be emptied between runs or `install-bin` leaks across cases.
+  binary dir and the scratch root must be reset between runs or `install-bin` and an installed package leak across cases.
 - Not captured: preflight failure and ledger mismatch under `--pretend` (nothing to capture: they never run
   today). S3 pins them.

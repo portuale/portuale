@@ -1,6 +1,6 @@
 >>> Remote preflight localtest: ok
 Calculating dependencies ... done!
-Dependency resolution took 0.18 s (backtrack: 0/20).
+Dependency resolution took 0.19 s (backtrack: 0/20).
 
 portuale-remote: install-bin 0
 >>> Remote bundle dev-libs/binpkgrmpkg-1.0: unpacked (419840 bytes, slot 0, repo testrepo)
