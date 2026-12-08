@@ -1,0 +1,17 @@
+===== MUTATION CHECK #1023 =====
+Production files reverted via: git apply -R /tmp/ponte-1023-prod.patch
+(ledger.rs + merge_flow.sh only; tests and docs kept)
+
+--- WITHOUT production change (expect: 3 new tests FAIL) ---
+test remote::tests::ledger::ledger_append_trims_an_existing_ten_line_file_only_when_over_fifty ... FAILED
+test remote::tests::ledger::ledger_append_keeps_the_last_fifty_lines ... FAILED
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 1571 filtered out; finished in 0.00s
+test remote::tests::merge_script::merge_flow_rotates_the_client_ledger_to_fifty_lines ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1572 filtered out; finished in 0.00s
+
+--- WITH production change restored (expect: 3 new tests PASS) ---
+test remote::tests::ledger::ledger_append_trims_an_existing_ten_line_file_only_when_over_fifty ... ok
+test remote::tests::ledger::ledger_append_keeps_the_last_fifty_lines ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1571 filtered out; finished in 0.00s
+test remote::tests::merge_script::merge_flow_rotates_the_client_ledger_to_fifty_lines ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1572 filtered out; finished in 0.00s

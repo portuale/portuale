@@ -1,0 +1,13 @@
+# Gate G round 1, #1023, date 2026-12-08, log /tmp/ponte-1023-gate.log (GATE_EXIT=101)
+cargo fmt --check: exit 0
+cargo clippy --release --all-targets: 0 warnings/errors
+cargo build --release: exit 0
+new tests: ledger_append_keeps_the_last_fifty_lines PASS,
+  ledger_append_trims_an_existing_ten_line_file_only_when_over_fifty PASS,
+  merge_flow_rotates_the_client_ledger_to_fifty_lines PASS
+workspace: 1567 passed (baseline 1565 + 2 net new), 2 failed, 4 ignored
+failures by name: helpers::xattr::tests::oracle_dump_argv,
+  helpers::xattr::tests::oracle_dump_two — identical to baseline-failures.txt (env xattr order)
+forbidden scan on added Rust lines: only test-module unwrap/let-_ (allowed); no backlog numbers
+Gate D: doc_status_check 106 violations (baseline count, no item named),
+  check_links 91 broken pre-existing, none in remote-merge.md

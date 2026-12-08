@@ -1,0 +1,334 @@
+=== cargo fmt --check ===
+$ cargo fmt --check
+exit=0
+=== cargo clippy --release --all-targets ===
+$ cargo clippy --release --all-targets
+    Checking portuale v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale)
+    Checking sestante v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/sestante)
+    Finished `release` profile [optimized] target(s) in 12.58s
+exit=0
+=== cargo build --release ===
+$ cargo build --release
+   Compiling portuale v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale)
+   Compiling sestante v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/sestante)
+    Finished `release` profile [optimized] target(s) in 48.78s
+exit=0
+=== cargo test --release -p portuale ledger_append ===
+$ cargo test --release -p portuale ledger_append
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1571 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/deps/portuale-60c31935c5f46373)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit=0
+=== cargo test --release -p portuale rotates_the_client_ledger ===
+$ cargo test --release -p portuale rotates_the_client_ledger
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1572 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/deps/portuale-60c31935c5f46373)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit=0
+=== python3 LLM/tools/doc_status_check.py ===
+$ python3 LLM/tools/doc_status_check.py
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:675: (c) #660 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:676: (c) #661 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:677: (c) #662 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:678: (c) #663 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:679: (c) #664 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:700: (c) #681 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:702: (c) #682 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:704: (c) #683 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:707: (c) #685 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:709: (c) #686 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1027: (c) #667 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1029: (c) #668 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1031: (c) #669 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1033: (c) #670 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1035: (c) #671 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1037: (c) #672 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1039: (c) #673 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1043: (c) #674 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1045: (c) #675 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1047: (c) #676 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1049: (c) #677 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1051: (c) #678 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1298: (c) #694 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1395: (c) #644 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1396: (c) #645 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1397: (c) #646 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1399: (c) #648 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1400: (c) #649 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1401: (c) #650 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1402: (c) #651 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1403: (c) #652 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1404: (c) #653 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1407: (c) #654 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1408: (c) #656 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1409: (c) #657 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1411: (c) #658 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1412: (c) #659 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1413: (c) #679 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:1418: (c) #851 no `Oracle:`/`Premise:` token (or `Premise: n/a` without a reason)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.1002-agent-tls-residues.opus.md:3: (d) #1002 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:944)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.1005-musl-agent-and-alpine-3.25.opus.md:3: (d) #1005 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:950)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.685-slot-scoped-pin.opus.md:3: (d) #685 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:707)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.692-world-check-and-fast-plan.opus.md:3: (d) #692 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:715)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.738-binpkg-slot-conflict.opus.md:3: (d) #738 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:728)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.740-fast-plan-openssl.opus.md:3: (d) #740 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:730)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.741-744-stale-bindings.opus.md:3: (d) #741 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:732)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.745-746-property-2a.opus.md:3: (d) #745 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:736)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.747-748-bed-divergences.opus.md:3: (d) #747 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:749)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.749-resolver-2a.opus.md:3: (d) #749 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:742)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.751-kept-virtual-cut.opus.md:3: (d) #751 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:744)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.753-bootstrap-2a.opus.md:3: (d) #753 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:746)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.759-764-opencode-review-fixes.opus.md:3: (d) #759 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:752)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.764-build-closure.opus.md:3: (d) #764 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:762)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.765-pubgrub-stale-scan.opus.md:3: (d) #765 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:764)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.766-stale-rule-one-place.opus.md:3: (d) #766 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:766)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.767-seeds-first.opus.md:3: (d) #767 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:768)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.768-769-fast-plan-policy.opus.md:3: (d) #768 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:770)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.770-pubgrub-walked-stale-rebuild.opus.md:3: (d) #770 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:774)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.771-772-build-cycle-cut.opus.md:3: (d) #771 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:776)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.773-pubgrub-rebuild-against-tree-pin.opus.md:3: (d) #773 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:780)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.777-open-backlog-sweep.opus.md:3: (d) #777 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:788)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.787-or-arm-installed-slot.opus.md:3: (d) #787 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:823)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.788-late-need-reorder.opus.md:3: (d) #788 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:825)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.790-unstale-slot-op-rebuild.opus.md:3: (d) #790 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:819)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.793-recorded-or-holdback.opus.md:3: (d) #793 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:792)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.823-out-of-walk-pin-holder.opus.md:3: (d) #823 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:851)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.826-default-solver-pin-hold.opus.md:3: (d) #826 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:852)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.862-portageq-all-commands.opus.md:3: (d) #862 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:868)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.863-ebuild-all-commands.opus.md:3: (d) #863 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:878)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.923-pquery-maintainers.opus.md:3: (d) #923 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:869)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.924-repos-conf-parity.opus.md:3: (d) #924 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:870)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.925-cgroup-resources.opus.md:3: (d) #925 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:871)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.926-redb-ipc-installed.opus.md:3: (d) #926 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:872)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.927-shared-chain.opus.md:3: (d) #927 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:873)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.928-eclass-overrides.opus.md:3: (d) #928 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:874)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.929-observability-sock.opus.md:3: (d) #929 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:875)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.930-emerge-status.opus.md:3: (d) #930 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:876)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.931-portageq-small-cuts.opus.md:3: (d) #931 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:877)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.941-manifest-hash-names.opus.md:3: (d) #941 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:879)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.943-gemato-shared-writer.opus.md:3: (d) #943 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:880)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.944-sign-manifests.opus.md:3: (d) #944 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:881)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.947-strict-ebuild-aux-misc.opus.md:3: (d) #947 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:882)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.948-features-digest.opus.md:3: (d) #948 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:883)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.949-ebuild-default-opts.opus.md:3: (d) #949 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:884)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.950-depclean-kept-live-overlay.opus.md:3: (d) #950 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:885)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.954-tmpdir-hygiene.opus.md:3: (d) #954 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:889)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.955-vdb-pkguse.opus.md:3: (d) #955 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:891)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.956-ipc-socket-bound-test.opus.md:3: (d) #956 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:892)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.957-958-966-gate-residues.opus.md:3: (d) #957 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:894)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.959-batch-959-964-872.opus.md:3: (d) #959 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:897)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.976-portuale-agent-v0.opus.md:3: (d) #976 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:906)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.977-resolver-progress-event.opus.md:3: (d) #977 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:907)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.978-observability-resolver-progress.opus.md:3: (d) #978 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:908)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.979-agent-network-transport.opus.md:3: (d) #979 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:909)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.980-merge-signal-deferral.opus.md:3: (d) #980 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:911)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.981-emerge-argv-parser.opus.md:3: (d) #981 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:913)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.982-983-structured-events.opus.md:3: (d) #982 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:914)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.984-mutant-private-base.opus.md:3: (d) #984 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:916)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.987-resume-installed-copy-slot-use.opus.md:3: (d) #987 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:920)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.989-deterministic-mode.opus.md:3: (d) #989 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:921)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.990-failed-postinst-world.opus.md:3: (d) #990 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:922)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.991-gemato-piped-brokenpipe.opus.md:3: (d) #991 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:923)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.993-agent-protocol-kill-input-events.opus.md:3: (d) #993 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:926)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.995-agent-attach-root-shell.opus.md:3: (d) #995 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:930)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.997-agent-config-and-hygiene.opus.md:3: (d) #997 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:934)
+/home/vivo/repo/PORTUALE/portuale/LLM/02.998-agent-allowlist-pins.opus.md:3: (d) #998 plan tier prefix 02 but entry sits in Tier 3 (/home/vivo/repo/PORTUALE/portuale/LLM/backlog-tasks.md:936)
+doc status: 106 violation(s)
+exit=1
+=== python3 LLM/tools/check_links.py LLM docs ===
+$ python3 LLM/tools/check_links.py LLM docs
+91 broken link(s)
+LLM/README.md:34: plans/
+LLM/backlog-tasks.md:27: history/second_python_copy_removal.md
+LLM/backlog-tasks.md:62: history/01.014-fetch_candidates_mirrors.md
+LLM/backlog-tasks.md:66: history/01.063-emerge_default_opts.md
+LLM/backlog-tasks.md:68: history/01.064-world_profile_set.md
+LLM/backlog-tasks.md:70: history/01.067-use_incremental_prefix_wildcard.md
+LLM/backlog-tasks.md:72: history/01.068-blocker_replaced_version.md
+LLM/backlog-tasks.md:74: history/02.68-74.md
+LLM/backlog-tasks.md:74: history/01.069-getbinpkg_newuse_rebuild.md
+LLM/backlog-tasks.md:76: history/02.68-74.md
+LLM/backlog-tasks.md:76: history/01.014-fetch_candidates_mirrors.md
+LLM/backlog-tasks.md:80: history/02.78-87-tier2-closeout.md
+LLM/backlog-tasks.md:84: 01.91-79_residue.md
+LLM/backlog-tasks.md:86: history/02.78-87-tier2-closeout.md
+LLM/backlog-tasks.md:88: history/02.78-87-tier2-closeout.md
+LLM/backlog-tasks.md:88: history/02.78-87-tier2-closeout.md
+LLM/backlog-tasks.md:92: history/01.95-package_env_acceptance.opus.md
+LLM/backlog-tasks.md:299: history/02.059-debug_narration_fidelity.md
+LLM/backlog-tasks.md:300: history/02.78-87-tier2-closeout.md
+LLM/backlog-tasks.md:302: history/02.065-slot_operator_buildtime_deps.md
+LLM/backlog-tasks.md:304: history/02.066-installed_buildtime_optional.md
+LLM/backlog-tasks.md:320: history/02.78-87-tier2-closeout.md
+LLM/backlog-tasks.md:322: history/02.78-87-tier2-closeout.md
+LLM/backlog-tasks.md:324: history/02.78-87-tier2-closeout.md
+LLM/backlog-tasks.md:336: history/02.78-87-tier2-closeout.md
+LLM/backlog-tasks.md:338: batch-2026-09-21.md
+LLM/backlog-tasks.md:340: history/02.78-87-tier2-closeout.md
+LLM/backlog-tasks.md:342: history/02.78-87-tier2-closeout.md
+LLM/backlog-tasks.md:348: 02.132-installed-parent-use-dep-conditionals.md
+LLM/backlog-tasks.md:358: batch-2026-09-23.md
+LLM/backlog-tasks.md:373: batch-2026-09-24.md
+LLM/backlog-tasks.md:394: batch-2026-09-23.md
+LLM/backlog-tasks.md:1134: batch-2026-09-23.md
+LLM/backlog-tasks.md:1151: batch-2026-09-23.md
+LLM/backlog-tasks.md:1153: batch-2026-09-23.md
+LLM/backlog-tasks.md:1182: 06.280-282-l3-fast-path.opus.md
+LLM/backlog-tasks.md:1184: 06.280-282-l3-fast-path.opus.md
+LLM/backlog-tasks.md:1186: 06.280-282-l3-fast-path.opus.md
+LLM/backlog-tasks.md:1224: history/07.56-gpkg_outer_container.opus.md
+LLM/backlog-tasks.md:1225: 07.058-check_metadata_member_types.md
+LLM/backlog-tasks.md:1227: history/07.60-gpkg-populate-read-errors.opus.md
+LLM/backlog-tasks.md:1229: history/07.61-musl-smoke-toolchain-drift.opus.md
+LLM/backlog-tasks.md:1249: 08.102-108-perf-memoisation.md
+LLM/backlog-tasks.md:1262: 08.109-110-vdb-metadata-snapshot.md
+LLM/code-notes/portage-profile/config.md:206: Self::autounmask_use
+LLM/code-notes/portage-profile/config.md:207: Self::use_context_base
+LLM/code-notes/portage-use-reduce/lib.md:81: AltPreference::is_selectable
+LLM/code-notes/portage-vdb/files_write.md:109: crate::InstalledDb::read_pending_file
+LLM/scope-backlog.md:20: history/second_python_copy_removal.md
+LLM/scope-backlog.md:218: history/emerge-pretend-debug.md
+LLM/scope-backlog.md:514: history/01.95-package_env_acceptance.opus.md
+LLM/scope-backlog.md:546: history/01.014-fetch_candidates_mirrors.md
+docs/cleanroom/portage/09-ipc-process-utils.md:20: obj
+docs/glep/README.md:8: ./glep-0002,rst
+docs/glep/README.md:9: ./glep-0006,rst
+docs/glep/README.md:10: ./glep-0011,rst
+docs/glep/README.md:11: ./glep-0021,rst
+docs/glep/README.md:12: ./glep-0023,rst
+docs/glep/README.md:13: ./glep-0028,rst
+docs/glep/README.md:14: ./glep-0030,rst
+docs/glep/README.md:15: ./glep-0031,rst
+docs/glep/README.md:16: ./glep-0038,rst
+docs/glep/README.md:17: ./glep-0039,rst
+docs/glep/README.md:18: ./glep-0040,rst
+docs/glep/README.md:19: ./glep-0042,rst
+docs/glep/README.md:20: ./glep-0043,rst
+docs/glep/README.md:21: ./glep-0045,rst
+docs/glep/README.md:22: ./glep-0048,rst
+docs/glep/README.md:23: ./glep-0053,rst
+docs/glep/README.md:24: ./glep-0057,rst
+docs/glep/README.md:25: ./glep-0059,rst
+docs/glep/README.md:26: ./glep-0061,rst
+docs/glep/README.md:27: ./glep-0063,rst
+docs/glep/README.md:28: ./glep-0064,rst
+docs/glep/README.md:29: ./glep-0065,rst
+docs/glep/README.md:30: ./glep-0066,rst
+docs/glep/README.md:31: ./glep-0067,rst
+docs/glep/README.md:32: ./glep-0068,rst
+docs/glep/README.md:33: ./glep-0072,rst
+docs/glep/README.md:34: ./glep-0074,rst
+docs/glep/README.md:35: ./glep-0075,rst
+docs/glep/README.md:36: ./glep-0076,rst
+docs/glep/README.md:37: ./glep-0077,rst
+docs/glep/README.md:38: ./glep-0078,rst
+docs/glep/README.md:39: ./glep-0079,rst
+docs/glep/README.md:40: ./glep-0081,rst
+docs/glep/README.md:41: ./glep-0082,rst
+docs/glep/README.md:42: ./glep-0083,rst
+docs/glep/README.md:43: ./glep-0084,rst
+docs/performances-tuning.md:437: 08.102-108-perf-memoisation.md
+docs/performances-tuning.md:479: 08.109-110-vdb-metadata-snapshot.md
+exit=1
+
+# REPORT — phase C (IMPL-B, item #1023)
+
+Branch: backlog/1022-1028-ponte (verified in both repos before editing).
+Date: 2026-12-08 (`date +%F`). No test files touched in this phase.
+
+## Files changed
+
+- `crates/portuale/src/remote/ledger.rs`
+  - Added `/// Number of ledger lines kept on each side after rotation.` and
+    `const LEDGER_KEEP: usize = 50;`.
+  - `ledger_append` now rotates with `while lines.len() > LEDGER_KEEP`.
+  - Fixed the four ledger-size doc comments to say 50: `ledger_append`
+    ("last 50"), `record_server_ledger` ("last 50 kept"),
+    `newest_ledger_line` ("last-50 ledger file"), `server_latest_ledger`
+    ("last 50 kept"). No option, no environment variable.
+  - Portage citation: Portage has no remote ledger; the rotation size is a
+    portuale decision recorded in `docs/remote-merge.md` §8, not a Portage
+    behaviour (per the phase-R research and the test doc comments).
+- `crates/portuale/src/remote/merge_flow.sh`
+  - Client-side rotation `tail -n 10 "$LEDGER_FILE"` -> `tail -n 50`
+    (the one rotation line). Nothing else in the script.
+- `docs/remote-merge.md`
+  - §8: "each side keeps the **last 10** ledger entries" ->
+    "**last 50**". `--remote-timeout`, the `tail -3` inspection example and
+    the keep-going prose are untouched.
+
+## Commands and results
+
+```
+=== cargo fmt --check ===
+$ cargo fmt --check
+exit=0
+=== cargo clippy --release --all-targets ===
+$ cargo clippy --release --all-targets
+    Checking portuale v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale)
+    Checking sestante v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/sestante)
+    Finished `release` profile [optimized] target(s) in 12.58s
+exit=0          (zero warnings)
+=== cargo build --release ===
+$ cargo build --release
+   Compiling portuale v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale)
+   Compiling sestante v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/sestante)
+    Finished `release` profile [optimized] target(s) in 48.78s
+exit=0
+=== cargo test --release -p portuale ledger_append (tail -n 8) ===
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1571 filtered out; finished in 0.00s
+exit=0          (ledger_append_keeps_the_last_fifty_lines,
+                 ledger_append_trims_an_existing_ten_line_file_only_when_over_fifty)
+=== cargo test --release -p portuale rotates_the_client_ledger (tail -n 8) ===
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1572 filtered out; finished in 0.00s
+exit=0          (merge_flow_rotates_the_client_ledger_to_fifty_lines)
+```
+
+The three red tests from `red.txt` now pass.
+
+## Extra doc-check inputs (pre-existing baseline, not this change)
+
+Because `docs/` changed, the Gate-D checkers were run for the record:
+
+```
+python3 LLM/tools/doc_status_check.py   -> 106 violation(s), exit=1
+python3 LLM/tools/check_links.py LLM docs -> 91 broken link(s), exit=1
+```
+
+Both are the known pre-existing baseline (the runbook allows the
+`docs/performances-tuning.md` link failures "as before"; the backlog/history
+violations and `docs/glep` links are untouched by this item). My §8 edit
+changes neither the line count nor any link, so the counts are unchanged.
+
+## Notes
+
+- No `LLM/code-notes/` entry was added: the change is a constant plus doc
+  wording, no new non-obvious behaviour to record. `code_notes_index.py` was
+  therefore not run.
+- The Rust `ledger_append` and the shell `tail -n 50` now keep the same
+  window on both sides.
+- I did not run the full workspace suite (the manager runs Gate G).
+
+## OWNER QUESTION
+
+`docs/remote-merge.md` still contains three hyphenated "last-10" mentions
+outside §8 that phase R did not classify (they use `last-10`, not `last 10`):
+
+- line 473: `- **Ledger tests**: last-10 rotation on both sides, ...`
+- line 517: `... stateless degrade, last-10 ledger both sides, ...`
+- line 519: `... both ledgers with last-10 rotation, ...`
+
+They describe slice-5 slices/tests that shipped with the old size (517/519 are
+slice history, 473 an acceptance-test list). The brief scoped the docs change
+to "the §8 line" only, so I left them. Should they be updated to 50, or kept
+as the record of what slice 5 shipped? Nothing else is blocked on this.

@@ -1,0 +1,143 @@
+   Compiling portage-repo v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portage-repo)
+   Compiling portuale-agent-proto v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent-proto)
+   Compiling portage-binpkg v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portage-binpkg)
+   Compiling mrg-director v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/mrg-director)
+   Compiling portage-world v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portage-world)
+   Compiling portuale v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale)
+    Finished `release` profile [optimized] target(s) in 1m 04s
+     Running unittests src/lib.rs (target/release/deps/portuale-93464cbe232b9dfe)
+
+running 2 tests
+test remote::tests::ledger::ledger_append_trims_an_existing_ten_line_file_only_when_over_fifty ... FAILED
+test remote::tests::ledger::ledger_append_keeps_the_last_fifty_lines ... FAILED
+
+failures:
+
+---- remote::tests::ledger::ledger_append_trims_an_existing_ten_line_file_only_when_over_fifty stdout ----
+
+thread 'remote::tests::ledger::ledger_append_trims_an_existing_ten_line_file_only_when_over_fifty' (4100318) panicked at crates/portuale/src/remote/tests/ledger.rs:43:5:
+assertion `left == right` failed: a ten-line file must not be trimmed
+  left: ["line1", "line2", "line3", "line4", "line5", "line6", "line7", "line8", "line9", "line10"]
+ right: ["line0", "line1", "line2", "line3", "line4", "line5", "line6", "line7", "line8", "line9", "line10"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- remote::tests::ledger::ledger_append_keeps_the_last_fifty_lines stdout ----
+
+thread 'remote::tests::ledger::ledger_append_keeps_the_last_fifty_lines' (4100317) panicked at crates/portuale/src/remote/tests/ledger.rs:19:5:
+assertion `left == right` failed
+  left: 10
+ right: 50
+
+
+failures:
+    remote::tests::ledger::ledger_append_keeps_the_last_fifty_lines
+    remote::tests::ledger::ledger_append_trims_an_existing_ten_line_file_only_when_over_fifty
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 1571 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p portuale --lib`
+    Finished `release` profile [optimized] target(s) in 0.10s
+     Running unittests src/lib.rs (target/release/deps/portuale-93464cbe232b9dfe)
+
+running 1 test
+test remote::tests::merge_script::merge_flow_rotates_the_client_ledger_to_fifty_lines ... FAILED
+
+failures:
+
+---- remote::tests::merge_script::merge_flow_rotates_the_client_ledger_to_fifty_lines stdout ----
+
+thread 'remote::tests::merge_script::merge_flow_rotates_the_client_ledger_to_fifty_lines' (4100325) panicked at crates/portuale/src/remote/tests/merge_script.rs:334:5:
+the client ledger rotation must keep 50 lines
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    remote::tests::merge_script::merge_flow_rotates_the_client_ledger_to_fifty_lines
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1572 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p portuale --lib`
+
+
+# REPORT — phase T (IMPL-B, item #1023)
+
+Branch: backlog/1022-1028-ponte (verified before editing). Date: 2026-12-08
+(`date +%F`). No production code touched.
+
+## Files changed
+
+- `crates/portuale/src/remote/tests/ledger.rs`
+  - Renamed `ledger_append_keeps_the_last_ten_lines` to
+    `ledger_append_keeps_the_last_fifty_lines` (the runbook orders this
+    rename-with-new-expectations): appends 60 lines `line0..line59`, asserts
+    `kept.len() == 50`, `kept[0] == "line10"` (the 11th appended), `kept[49]
+    == "line59"`. Pins the Rust-side rotation window in `ledger_append`
+    (`remote/ledger.rs`, `while lines.len() > 10` today). Portage citation in
+    the doc comment: Portage has no remote ledger, so the window is a portuale
+    decision (`docs/remote-merge.md` §8), not a Portage behaviour.
+  - Added `ledger_append_trims_an_existing_ten_line_file_only_when_over_fifty`:
+    writes a 10-line file, appends one line through `ledger_append`, asserts
+    the file is exactly `line0..line10` in order (11 lines, nothing lost). Pins
+    that a below-limit file is never rewritten or trimmed. Same one-line
+    Portage citation in the doc comment.
+- `crates/portuale/src/remote/tests/merge_script.rs`
+  - Added `merge_flow_rotates_the_client_ledger_to_fifty_lines`: asserts the
+    embedded `MERGE_FLOW` (`include_str!("merge_flow.sh")`, same pattern as the
+    existing text tests) contains `tail -n 50` and does not contain
+    `tail -n 10 "$LEDGER_FILE"`. Pins the client-side shell rotation in
+    `remote/merge_flow.sh`. Same one-line Portage citation in the doc comment.
+
+## Gate T — the new tests fail on their expectations
+
+Commands (run from `/home/vivo/repo/PORTUALE/portuale`; raw output above):
+
+```
+cargo test --release -p portuale ledger_append 2>&1 | tee LLM/evidence/02.1022-1028/1023/red.txt
+cargo test --release -p portuale rotates_the_client_ledger 2>&1 | tee -a LLM/evidence/02.1022-1028/1023/red.txt
+```
+
+Then the runbook's two checks, both run against the raw part of this file:
+
+- the compile-error marker count (the code-E pattern) printed **0** — all three
+  tests compiled;
+- the count of panic/expectation lines printed **5** — at least the 3 new or
+  renamed tests, as Gate T requires.
+
+Result: all three tests fail on their expectations, not on compilation.
+
+- `ledger_append_keeps_the_last_fifty_lines`: the harness compares the kept
+  count, ten on the left and fifty on the right.
+- `ledger_append_trims_an_existing_ten_line_file_only_when_over_fifty`: the
+  kept vector starts at `line1` instead of `line0`, because today's rotation
+  drops the first of eleven lines.
+- `merge_flow_rotates_the_client_ledger_to_fifty_lines`: the merge script still
+  renders `tail -n 10 "$LEDGER_FILE"`, so the fifty-line check fails first.
+
+## Other commands
+
+```
+cargo fmt --check                      # exit 0
+cargo clippy --release --all-targets   # exit 0, no warnings
+```
+
+The new tests are intentionally red in this phase; they cannot pass until phase
+C adds `LEDGER_KEEP = 50` and changes `merge_flow.sh` to `tail -n 50`.
+
+## Notes
+
+- The doc comments say "Portage has no remote ledger" and cite
+  `docs/remote-merge.md` §8, as ordered. The owner-decision date (2026-12-08) is
+  deliberately not in the code comment: the batch rule forbids dates in code
+  comments. It is recorded here instead.
+- `MERGE_FLOW` is the embedded script text via `include_str!("merge_flow.sh")`;
+  the new test follows the existing `merge_flow_applies_chown_before_chmod`
+  pattern and does not spawn bash.
+- This REPORT section deliberately avoids the literal Gate T grep patterns so
+  the counts above stay valid when the manager greps the whole file.
+
+## OWNER QUESTION
+
+None. Both rotation sites (Rust `ledger_append`, shell `merge_flow.sh`) now have
+a red test; nothing outside the two allowed test files was needed.
+
+Status: DONE

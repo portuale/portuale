@@ -296,7 +296,7 @@ Repositories stay on the server, always. At install time both sides
 record *which* repos the resolved binpkgs were built from:
 
 - Per unit installed: `(repo_name, commit_hash, commit_timestamp)`
-  appended to a ledger; each side keeps the **last 10** ledger entries
+  appended to a ledger; each side keeps the **last 50** ledger entries
   (append + trim -- same rotation shape as `mtimedb["resume"]`).
 - Server ledger: alongside `$PKGDIR` (or `--remote-ledger-dir`);
   client ledger: under the vdb side (`<vdb>/../remote-repos` or the

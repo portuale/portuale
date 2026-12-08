@@ -17,7 +17,10 @@ impl LedgerEntry {
     }
 }
 
-/// Append one line, keeping the last 10 (rotation both sides share).
+/// Number of ledger lines kept on each side after rotation.
+const LEDGER_KEEP: usize = 50;
+
+/// Append one line, keeping the last 50 (rotation both sides share).
 pub(crate) fn ledger_append(path: &std::path::Path, line: &str) -> Result<(), String> {
     use std::io::Write as _;
     let mut lines: Vec<String> = std::fs::read_to_string(path)
@@ -26,7 +29,7 @@ pub(crate) fn ledger_append(path: &std::path::Path, line: &str) -> Result<(), St
         .map(String::from)
         .collect();
     lines.push(line.to_string());
-    while lines.len() > 10 {
+    while lines.len() > LEDGER_KEEP {
         lines.remove(0);
     }
     if let Some(parent) = path.parent() {
@@ -54,7 +57,7 @@ pub(crate) fn sanitize_hostname(hostname: &str) -> String {
 }
 
 /// Server-side ledger record after one merged entry:
-/// `<pkgdir>/remote-ledger/<hostname>`, last 10 kept. Takes the ledger
+/// `<pkgdir>/remote-ledger/<hostname>`, last 50 kept. Takes the ledger
 /// *directory*; the hostname file hangs off it.
 pub(crate) fn record_server_ledger(
     ledger_dir: &std::path::Path,
@@ -70,7 +73,7 @@ pub(crate) fn client_ledger_file(ctx: &RemoteContext) -> String {
     format!("{}/var/db/remote-repos", ctx.root.trim_end_matches('/'))
 }
 
-/// The newest (last non-empty) line of a last-10 ledger file.
+/// The newest (last non-empty) line of a last-50 ledger file.
 /// `None` for an absent/empty ledger.
 pub(crate) fn newest_ledger_line(text: &str) -> Option<String> {
     text.lines()
@@ -80,7 +83,7 @@ pub(crate) fn newest_ledger_line(text: &str) -> Option<String> {
 }
 
 /// The server-side ledger record for one hostname:
-/// `<base>/<hostname>` (last 10 kept). `None` when absent/empty.
+/// `<base>/<hostname>` (last 50 kept). `None` when absent/empty.
 pub(crate) fn server_latest_ledger(base: &std::path::Path, hostname: &str) -> Option<String> {
     std::fs::read_to_string(base.join(sanitize_hostname(hostname)))
         .ok()

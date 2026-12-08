@@ -1,0 +1,9 @@
+# Baseline failures, branch backlog/1022-1028-ponte, commit 7e3d262c, date 2026-12-08
+# Command: cargo build --release && cargo test --release --workspace (log /tmp/ponte-base.log, BASELINE_EXIT=101)
+# portuale lib: 1565 passed; 2 failed; 4 ignored. All other crates green.
+# Both failures are xattr oracle ordering (getfattr prints user.one/user.two in
+# filesystem order, test pins one order): environment-dependent, unrelated to
+# any #1022-#1028 item. Later Gate G reports compare by THESE NAMES.
+
+helpers::xattr::tests::oracle_dump_argv
+helpers::xattr::tests::oracle_dump_two

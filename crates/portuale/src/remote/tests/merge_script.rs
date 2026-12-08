@@ -324,6 +324,23 @@ fn postinst_regen_script_matches_portage_shell_shape() {
     );
 }
 
+/// The embedded merge flow rotates the client ledger to fifty lines, so the
+/// shell and the Rust side keep the same window.
+///
+/// Portage has no remote ledger; the rotation size is a portuale decision
+/// (`docs/remote-merge.md` §8), not a Portage behaviour.
+#[test]
+fn merge_flow_rotates_the_client_ledger_to_fifty_lines() {
+    assert!(
+        MERGE_FLOW.contains("tail -n 50"),
+        "the client ledger rotation must keep 50 lines"
+    );
+    assert!(
+        !MERGE_FLOW.contains("tail -n 10 \"$LEDGER_FILE\""),
+        "the client ledger rotation must not keep only 10 lines"
+    );
+}
+
 /// The merge copy driver applies ownership before restoring the mode
 /// (`chown` then `chmod`), since `chown(2)` clears setuid/setgid even
 /// when owner and group are unchanged.
