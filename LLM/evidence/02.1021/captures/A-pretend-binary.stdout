@@ -1,0 +1,7 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took 1.73 s (backtrack: 0/20).
+
+[binary  N g   ] dev-libs/binpkgrmpkg-1.0-1 to /tmp/p1021.M0vMeO/root

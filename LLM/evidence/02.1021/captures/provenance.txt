@@ -1,0 +1,2 @@
+build: 0b816fc7 binary mtime: 2026-12-07 18:00:49.286094495 -0000
+fixtures: /home/vivo/repo/PORTUALE/pmtest/fixtures

@@ -1,0 +1,30 @@
+>>> Remote preflight localtest: ok
+Calculating dependencies ... done!
+Dependency resolution took 0.18 s (backtrack: 0/20).
+
+portuale-remote: install-bin 0
+>>> Remote bundle dev-libs/binpkgrmpkg-1.0: unpacked (419840 bytes, slot 0, repo testrepo)
+PHASE_setup=0
+PHASE_preinst=0
+>>> Remote phases dev-libs/binpkgrmpkg-1.0: setup ok, preinst ok
+MERGE_COPY=ok
+MERGE_VDB=ok
+MERGE_PRERM=skip:none-installed
+MERGE_REMOVE=skip:none-installed
+MERGE_POSTRM=skip:none-installed
+MERGE_ENVUPDATE=skip:ldconfig-failed
+MERGE_LEDGER=ok
+MERGE_DONE=ok
+STATUS=merged
+>>> Remote merge dev-libs/binpkgrmpkg-1.0: MERGE_PRERM=skip:none-installed
+>>> Remote merge dev-libs/binpkgrmpkg-1.0: MERGE_COPY=ok
+>>> Remote merge dev-libs/binpkgrmpkg-1.0: MERGE_VDB=ok
+>>> Remote merge dev-libs/binpkgrmpkg-1.0: MERGE_REMOVE=skip:none-installed
+>>> Remote merge dev-libs/binpkgrmpkg-1.0: MERGE_POSTRM=skip:none-installed
+>>> Remote merge dev-libs/binpkgrmpkg-1.0: MERGE_ENVUPDATE=skip:ldconfig-failed
+PHASE_postinst=0
+REGEN_ENV=ok
+>>> Remote postinst dev-libs/binpkgrmpkg-1.0: ok
+>>> Remote env-regen dev-libs/binpkgrmpkg-1.0: vdb environment.bz2 regenerated
+>>> Remote merged dev-libs/binpkgrmpkg-1.0
+>>> Remote summary: 1 merged, 0 failed, 0 skipped
