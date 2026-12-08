@@ -1,0 +1,42 @@
+===== MUTATION CHECK #1028 =====
+Production reverted via: git apply -R /tmp/ponte-1028-prod.patch
+(emerge_getbinpkg.rs only; tests, docs, notes kept)
+
+--- WITHOUT production change (expect: new tests FAIL) ---
+test remote::tests::two_hosts::a_second_download_reuses_the_verified_final_instead_of_refetching ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1575 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1575 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     20 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.00s
+      1 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.53s
+      1 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.52s
+     16 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.53s
+      1 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.54s
+      1 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.57s
+
+--- WITH production change restored (expect: all new tests PASS) ---
+test remote::tests::two_hosts::a_second_download_reuses_the_verified_final_instead_of_refetching ... ok
+test remote::tests::two_hosts::two_remote_runs_for_two_hosts_share_one_pkgdir ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1575 filtered out; finished in 0.61s
+test emerge_getbinpkg::tests::download_and_verify_names_the_uncreatable_destination_directory ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1576 filtered out; finished in 0.00s
+test emerge_getbinpkg::tests::pretend_fetch_reuses_a_verified_final_in_a_read_only_download_dir ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1576 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1577 filtered out; finished in 0.00s
+
+# NOTE on the two WITHOUT-fix blocks above
+- The first 20x block (all FAILED in 0.00s) hit the built-binary staleness
+  guard (`self_exe.rs`: source newer than binary after the revert), not the
+  race; it is kept as evidence of the guard working, then `cargo build
+  --release` rebuilt the UNFIXED binary.
+- The second 20x block (1 FAILED / 19 ok, 0.5s each) is the true mutation
+  result on the unfixed binary; the verbatim signature
+  (`two_hosts.rs:219: beta exited non-zero`, preflight ok) matches
+  `red.txt` iteration 9.
+- F2/F3 tests live in `emerge_getbinpkg.rs`' own test module, so a whole-file
+  revert removes them too (filters matched 0 tests above); their fail-before is
+  documented in `fix-1.md` (F2: `...portage_lockfile: Not a directory (os
+  error 20)` with the hunk removed; F3: `Permission denied (os error 13)`
+  pre-fix), and both are green above with the fix restored.

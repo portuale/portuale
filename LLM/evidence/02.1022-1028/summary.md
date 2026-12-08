@@ -28,3 +28,37 @@ by these names.
   test; (N2) `remote-merge.md:473,517,519` "last-10" stay as slice-5 history,
   code wins; (N3) loose `tail -n 50` match is runbook-exact, hardening optional.
 - Doc/code disagreements: N2 only, listed in review.
+
+## #1028 — two remote runs share one server (IMPL-B ds-flash, REV-A muse-spark-ro)
+
+- Research (`research.md`): `.partial` path shared (no hostname), binhost
+  `Packages` cache written in place, control dir shared but socket files per
+  remote host, ledger files per hostname, harness notes for the S0 test.
+- S0 experiment (`red.txt`): `two_remote_runs_for_two_hosts_share_one_pkgdir`
+  18/20 — race OBSERVED (loser: `downloaded size 18446744073709551615 != index
+  SIZE 5131`, winner renamed `.partial` away mid-verify).
+- S1 round 1 STOPped by manager: unique-temp breaks five tests pinning the
+  `<file>.partial` contract (runbook rule 4); manager chose the runbook's
+  second option (lock).
+- S1 round 2 (`green.txt`): `PortageLockfile::acquire_new_lockfile(&final_dest)`
+  across fetch+verify+rename in `download_and_verify` and
+  `fetch_remote_binpkg_for_pretend`, with reuse of a verified final; deterministic
+  second test (`a_second_download_reuses_the_verified_final...`, red-then-green);
+  S0 pin 20/20 (twice); five `.partial` tests green; docs line added.
+- Review round 1: BLOCK 0, FIX 3, NOTE 4 (`review-1.md`). Fix round (`fix-1.md`):
+  F1 rephrase, F2 deterministic `create_dir_all` error test, F3 EACCES-only
+  fallback to lock-free reuse + read-only test + code note.
+- Review round 2: BLOCK 0, FIX 0, NOTE 5 (`review-2.md`, incl. carried manager
+  notes N2 atomic-cache-write follow-up and N4 backlog stamp).
+- Gate G x2: 1569 then 1571 passed (+2+4 vs baseline), only the 2 baseline-named
+  failures (`gate.txt`).
+- Mutation (`mutation.txt`): reuse test deterministic FAIL without fix; S0 pin
+  1/20 FAIL with race signature on unfixed binary (first 20x block hit the
+  `self_exe` staleness guard, documented); F2/F3 reds in `fix-1.md`; all green
+  with fix restored.
+- Files: `emerge_getbinpkg.rs` (+lock, +reuse, +fallback, +2 tests),
+  `remote/tests/two_hosts.rs` (new: S0 pin + reuse test, `mod` line),
+  `docs/portuale-agent-network.md` (several-agents sentence),
+  `LLM/code-notes/portuale/emerge_getbinpkg.md` (decision record).
+- Carried: #1029 (atomic binhost `Packages` cache write, from review N2).
+- Doc/code disagreements: none (N2 explicitly deferred with rationale).

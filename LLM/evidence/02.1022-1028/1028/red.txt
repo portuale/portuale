@@ -1,0 +1,220 @@
+# #1028 phase T: the two-hosts/one-PKGDIR experiment
+
+## 20-run counts, command as specified by the brief
+
+    $ for i in $(seq 20); do cargo test --release -p portuale two_remote_runs_for_two_hosts 2>&1 | tail -n 3; done | sort | uniq -c
+
+```
+     38
+      2 error: test failed, to rerun pass `-p portuale --lib`
+      1 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1573 filtered out; finished in 0.34s
+      1 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1573 filtered out; finished in 0.53s
+     18 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Reading: 18 of 20 iterations passed, 2 of 20 failed (each failure prints
+`error: test failed` and a `FAILED` lib result). The `test result: ok. 0
+passed ...` lines are the trailing `src/main.rs` test binary; `tail -n 3`
+ends on it for a passing iteration, which hides the lib result. The next
+block makes the lib result explicit.
+
+## 20-run counts, lib test result line only (same command, `grep -m1`)
+
+    $ for i in $(seq 20); do cargo test --release -p portuale two_remote_runs_for_two_hosts 2>&1 | grep -m1 'test result:'; done | sort | uniq -c
+
+```
+      2 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1573 filtered out; finished in 0.52s
+     18 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1573 filtered out; finished in 0.53s
+```
+
+This second 20-run batch was 20/20 green; the failure is intermittent.
+
+## Failing run, verbatim (40-run loop, failed on iteration 9)
+
+    $ for i in $(seq 40); do cargo test --release -p portuale two_remote_runs_for_two_hosts -- --nocapture > /var/tmp/p1028-run.txt 2>&1 || { echo "FAILED on iteration $i"; cat /var/tmp/p1028-run.txt; break; }; done
+
+```
+FAILED on iteration 9
+    Finished `release` profile [optimized] target(s) in 0.09s
+     Running unittests src/lib.rs (target/release/deps/portuale-93464cbe232b9dfe)
+
+running 1 test
+
+thread 'remote::tests::two_hosts::two_remote_runs_for_two_hosts_share_one_pkgdir' (152280) panicked at crates/portuale/src/remote/tests/two_hosts.rs:216:9:
+assertion `left == right` failed: beta exited non-zero:
+stdout:
+>>> Remote preflight beta: ok
+
+Performing Global Updates
+(Could take a couple of minutes if you have a lot of binary packages.)
+  .='update pass'  *='binary update'  #='/var/db update'  @='/var/db move'
+  s='/var/db SLOT move'  %='binary move'  S='binary SLOT move'
+  p='update /etc/portage/package.*'
+/home/vivo/repo/PORTUALE/portuale/crates/portuale/../../fixtures/repo/profiles/updates/2Q-2024..
+/var/db/repos/gentoo/profiles/updates/1Q-2020.........
+/var/db/repos/gentoo/profiles/updates/1Q-2021.......
+/var/db/repos/gentoo/profiles/updates/1Q-2023.......................
+/var/db/repos/gentoo/profiles/updates/1Q-2024........................................................................................
+/var/db/repos/gentoo/profiles/updates/1Q-2025...........................
+/var/db/repos/gentoo/profiles/updates/1Q-2026...
+/var/db/repos/gentoo/profiles/updates/2Q-2020.........
+/var/db/repos/gentoo/profiles/updates/2Q-2021.......
+/var/db/repos/gentoo/profiles/updates/2Q-2022...........
+/var/db/repos/gentoo/profiles/updates/2Q-2023..............................
+/var/db/repos/gentoo/profiles/updates/2Q-2024...........
+/var/db/repos/gentoo/profiles/updates/2Q-2025......
+/var/db/repos/gentoo/profiles/updates/2Q-2026......
+/var/db/repos/gentoo/profiles/updates/3Q-2020..............
+/var/db/repos/gentoo/profiles/updates/3Q-2021...........
+/var/db/repos/gentoo/profiles/updates/3Q-2022.....................
+/var/db/repos/gentoo/profiles/updates/3Q-2023..................
+/var/db/repos/gentoo/profiles/updates/3Q-2024.............
+/var/db/repos/gentoo/profiles/updates/3Q-2025.......
+/var/db/repos/gentoo/profiles/updates/3Q-2026.
+/var/db/repos/gentoo/profiles/updates/4Q-2020.......
+/var/db/repos/gentoo/profiles/updates/4Q-2021.......................................................................
+/var/db/repos/gentoo/profiles/updates/4Q-2022........
+/var/db/repos/gentoo/profiles/updates/4Q-2023........................................
+/var/db/repos/gentoo/profiles/updates/4Q-2024...............................................................................
+/var/db/repos/gentoo/profiles/updates/4Q-2025...
+/var/db/repos/gentoo/profiles/updates/4Q-2026...
+
+
+Calculating dependencies ... done!
+Dependency resolution took 0.24 s (backtrack: 0/20).
+
+portuale-remote: install-bin 0
+!!! Remote dev-libs/binpkgrmpkg-1.0: failed: /tmp/portuale-td-portuale-remote-two-hosts-0-152278-1796729592992850087/pkgdir/dev-libs/binpkgrmpkg-1.0.tbz2.partial: downloaded size 18446744073709551615 != index SIZE 5131
+
+stderr:
+emerge: /tmp/portuale-td-portuale-remote-two-hosts-0-152278-1796729592992850087/pkgdir/dev-libs/binpkgrmpkg-1.0.tbz2.partial: downloaded size 18446744073709551615 != index SIZE 5131
+
+  left: Some(1)
+ right: Some(0)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test remote::tests::two_hosts::two_remote_runs_for_two_hosts_share_one_pkgdir ... FAILED
+
+failures:
+
+failures:
+    remote::tests::two_hosts::two_remote_runs_for_two_hosts_share_one_pkgdir
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1573 filtered out; finished in 0.53s
+
+error: test failed, to rerun pass `-p portuale --lib`
+```
+
+# REPORT
+
+## Files changed
+
+- `crates/portuale/src/remote/tests/two_hosts.rs` (new):
+  `two_remote_runs_for_two_hosts_share_one_pkgdir` plus the local helpers
+  (`copy_tree`, `TwoHostRun`, `run_host`, `partials_under`).
+- `crates/portuale/src/remote/tests/mod.rs`: one line, `mod two_hosts;`.
+- `LLM/evidence/02.1022-1028/1028/red.txt` (this file).
+
+No production code was touched. No existing test was edited, deleted or
+ignored.
+
+## What the test pins
+
+Two real (`--getbinpkgonly`, no `--pretend`) `mrg` runs on the local
+transport, started together through a `std::sync::Barrier`, for two
+different `--remote-hostname` values (`alpha`, `beta`), each with its own
+`--remote-root`, `--remote-workdir`, `--remote-portuale-dir` and
+`PORTAGE_TMPDIR`, sharing one config root and one `PKGDIR`. The shared
+`PKGDIR` is both the binrepo `location` (download dir) and the default
+server ledger base. Both runs install `dev-libs/binpkgrmpkg-1.0` from the
+same unsigned `file://` binhost (`MD5` + `SIZE` in `Packages`).
+
+Asserted:
+
+- both children exit 0;
+- each client root holds `<root>/var/db/pkg/dev-libs/binpkgrmpkg-1.0`;
+- each host has its own `<PKGDIR>/remote-ledger/<hostname>` file with
+  exactly one non-empty line naming the merged cpv;
+- the verified binpkg is renamed into `<PKGDIR>/dev-libs/binpkgrmpkg-1.0.tbz2`;
+- no `*.partial` file remains anywhere under the shared `PKGDIR`.
+
+Portage grounding: the same `.partial` path shape,
+`self.pkg_path = self.pkg_allocated_path + ".partial"`
+(`3rdparty/portage/lib/_emerge/BinpkgFetcher.py:48`), and its binhost
+cache read from
+`<EROOT>/var/cache/edb/binhost/<host>/<path>/Packages`
+(`3rdparty/portage/lib/portage/dbapi/bintree.py:1477`); the oracle for
+the expected files is what the two runs leave.
+
+## Commands and results
+
+1. `sh LLM/tools/check-work-space.sh` before the runs:
+   `/tmp` and `/var/tmp` both 99% free, "ok".
+
+2. `cargo build --release` (needed: the test spawns the built binary and
+   `self_exe` refuses a stale one):
+   `Finished release profile ... in 46.55s`.
+
+3. First single run, `cargo test --release -p portuale
+   two_remote_runs_for_two_hosts -- --nocapture`:
+   `test result: ok. 1 passed; 0 failed; ... finished in 0.57s`.
+
+4. 20-run loop (the brief's exact command): 18 passed, 2 failed
+   (block at the top of this file).
+
+5. 20-run loop counting the lib result line: 20/20 passed
+   (block above). The failure is intermittent.
+
+6. 40-run loop stopping at the first failure: failed on iteration 9
+   (verbatim block above).
+
+7. `cargo fmt --check`: first run showed one wrap diff in
+   `two_hosts.rs`; after `cargo fmt`, `cargo fmt --check` exits 0.
+
+8. `cargo clippy --release --all-targets`: `Finished release profile
+   ... in 12.43s`, no warnings (`CLIPPY_RC=0`).
+
+9. After the final test-only cleanup (the ignored `remove_file` Result
+   replaced with `.unwrap()`, so no `let _ =` remains), `cargo fmt
+   --check` exits 0 and `cargo clippy --release --all-targets` finishes
+   in 11.22s with no warnings; one more
+   `cargo test --release -p portuale
+   two_remote_runs_for_two_hosts` is green in 0.57s.
+
+## Observed failure (evidence, not a fix)
+
+The failing run is the race this entry was meant to look for. Both runs
+download the same record into the same path:
+
+- `crates/portuale/src/emerge_getbinpkg.rs:2249`: `partial` is
+  `<final_dest>.partial`, with `<final_dest>` a pure function of
+  `(binrepo download dir, index PATH)`; the hostname is not in it.
+- `crates/portuale/src/emerge_getbinpkg.rs:2255`: `file://` copies into
+  that shared `.partial`.
+- `crates/portuale/src/emerge_getbinpkg.rs:2369`: the winner renames
+  `.partial` to the final name.
+- The loser then verifies a path the winner already renamed away:
+  `std::fs::metadata` fails and `verify_binpkg_against_index` reports
+  `u64::MAX` (`18446744073709551615`) against index `SIZE 5131`
+  (`crates/portage-binpkg/src/digest.rs:158`, `:159`).
+
+The observed text is in the verbatim block above. No code was changed in
+response; whether this is S1 is the manager's decision.
+
+## OWNER QUESTION
+
+- The experiment observed the shared-`.partial` race (2/20 once, 0/20 the
+  next batch, 1 in 40 in the stop-on-first-failure loop). The runbook's
+  "20 of 20 green" close does not apply at face value; the manager must
+  decide S1 (a second test plus a unique temp name / lock) versus a
+  larger sample. This phase deliberately stops here.
+- A `LLM/code-notes/portuale/remote/tests/two_hosts.md` entry was not
+  created because this phase may edit only
+  `crates/portuale/src/remote/tests/` plus this evidence file. If the
+  test is kept, that note (and `code_notes_index.py`) belongs to the
+  phase that closes the item.
+- The brief's 20-run command ends with `tail -n 3`; for a passing
+  iteration those three lines are the trailing `src/main.rs` binary's
+  result, so the lib result is hidden. This file also carries the
+  `grep -m1 'test result:'` count so the pass/fail split is explicit.
+
+Status: DONE

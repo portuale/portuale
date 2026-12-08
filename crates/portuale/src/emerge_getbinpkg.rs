@@ -2323,6 +2323,25 @@ pub(crate) fn download_and_verify(
     let total = record
         .get("SIZE")
         .and_then(|size| size.trim().parse::<u64>().ok());
+    let filter = checksum_filter_from_config(config);
+    // The lock file lives beside the destination, so its directory must
+    // exist before the lock is taken.
+    if let Some(parent) = final_dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    // Hold the destination lock across fetch, verify and rename so two runs
+    // for the same file never read a half-written `.partial` or remove the
+    // winner's bytes.
+    let _lock = crate::portage_lock::PortageLockfile::acquire_new_lockfile(&final_dest)?;
+    // A verified file another run already renamed into place is reused
+    // rather than downloaded again.
+    if crate::binpkg::index_has_size_and_checksum(record)
+        && final_dest.is_file()
+        && crate::binpkg::verify_binpkg_against_index(&final_dest, record, filter.as_deref())
+            .is_ok()
+    {
+        return Ok(final_dest);
+    }
     let dest = fetch_binpkg_bytes(FetchBinpkgBytesArgs {
         sync_uri,
         rel: &rel,
@@ -2345,7 +2364,6 @@ pub(crate) fn download_and_verify(
     // carries that survives `PORTAGE_CHECKSUM_FILTER`. A mismatch removes
     // the `.partial` and fails.
     // Portage: _emerge/BinpkgVerifier.py, _start
-    let filter = checksum_filter_from_config(config);
     if let Err(mismatch) =
         crate::binpkg::verify_binpkg_against_index(&dest, record, filter.as_deref())
     {
@@ -2491,10 +2509,20 @@ pub(crate) struct FetchRemoteBinpkgArgs<'a> {
     pub(crate) merge_options: &'a MergeOptions,
 }
 
+/// Whether a lock-file error is the destination directory refusing the
+/// lock file itself (permission denied), not a genuinely broken lock.
+fn lock_dir_refuses_lockfile(error: &str) -> bool {
+    // The lock error carries the raw `io::Error`, which renders the errno
+    // as a trailing ` (os error N)`; EACCES is 13.
+    error.ends_with("(os error 13)")
+}
+
 /// Fetch and verify a remote binary for the up-front pretend pass, reusing
 /// an already-verified file the pass (or an earlier run) left in the
 /// binrepo download directory, so the hook pretends from the fetched
-/// bytes. The verifier's success line -- or, on failure, Portage's
+/// bytes. A read-only download directory admits no lock file (and no
+/// concurrent writer either), so its verified final is reused without the
+/// lock. The verifier's success line -- or, on failure, Portage's
 /// failure block with the `>>> Failed to emerge` tail -- is appended to
 /// the staging capture; a failure returns the silent sentinel the pass
 /// reports without a second tail.
@@ -2545,6 +2573,11 @@ pub(crate) fn fetch_remote_binpkg_for_pretend(
         }
     };
     let filter = checksum_filter_from_config(config);
+    // The lock file lives beside the destination, so its directory must
+    // exist before the lock is taken.
+    if let Some(parent) = target.dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
     let success_line = |dest: &Path| -> Result<(), String> {
         if portage_quiet_enabled(merge_options) {
             return Ok(());
@@ -2558,17 +2591,36 @@ pub(crate) fn fetch_remote_binpkg_for_pretend(
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         append_pretend_log(log_path, &crate::fetch::verified_names_line(&file, &names))
     };
+    let verified_final = || {
+        crate::binpkg::index_has_size_and_checksum(&target.record)
+            && target.dest.is_file()
+            && crate::binpkg::verify_binpkg_against_index(
+                &target.dest,
+                &target.record,
+                filter.as_deref(),
+            )
+            .is_ok()
+    };
+    // Serialize with the merge's own download of this destination: the
+    // fetch, verify and rename below must not race another run. A
+    // read-only destination directory admits no lock file and no
+    // concurrent writer either, so its verified final is reused without
+    // one; every other lock failure still surfaces.
+    let lock = crate::portage_lock::PortageLockfile::acquire_new_lockfile(&target.dest);
+    let _lock = match lock {
+        Ok(lock) => lock,
+        Err(e) if lock_dir_refuses_lockfile(&e) => {
+            if verified_final() {
+                success_line(&target.dest)?;
+                return Ok(target.dest);
+            }
+            return Err(e);
+        }
+        Err(e) => return Err(e),
+    };
     // A verified file the pass (or an earlier run) left behind is reused:
     // the merge finds the same file, so nothing is fetched twice.
-    if crate::binpkg::index_has_size_and_checksum(&target.record)
-        && target.dest.is_file()
-        && crate::binpkg::verify_binpkg_against_index(
-            &target.dest,
-            &target.record,
-            filter.as_deref(),
-        )
-        .is_ok()
-    {
+    if verified_final() {
         success_line(&target.dest)?;
         return Ok(target.dest);
     }
@@ -4253,6 +4305,124 @@ mod tests {
             std::fs::remove_file(&partial).unwrap();
         }
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn download_and_verify_names_the_uncreatable_destination_directory() {
+        // A regular file standing where the destination parent directory
+        // must be created makes `create_dir_all` fail even for root
+        // (ENOTDIR), so the error names that directory instead of the lock
+        // file the download never reaches.
+        let tmp = tempdir();
+        let pkgdir = tmp.join("pkgdir");
+        std::fs::write(&pkgdir, b"not a directory").unwrap();
+        let served = tmp.join("binhost");
+        std::fs::create_dir_all(served.join("dev-libs")).unwrap();
+        let body = b"payload";
+        std::fs::write(served.join("dev-libs/pkg-1.0.tbz2"), body).unwrap();
+        let digest = {
+            use md5::Digest as _;
+            portage_util::hex_lower(&md5::Md5::digest(body))
+        };
+        let record: HashMap<String, String> = [
+            ("SIZE", body.len().to_string()),
+            ("MD5", digest),
+            ("PATH", "dev-libs/pkg-1.0.tbz2".to_string()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let sync_uri = format!("file://{}", served.display());
+        let err = download_and_verify(DownloadAndVerifyArgs {
+            sync_uri: &sync_uri,
+            record: &record,
+            category: "dev-libs",
+            package: "pkg",
+            version: "1.0",
+            pkgdir: &pkgdir,
+            config: &Config::default(),
+        })
+        .expect_err("an uncreatable destination directory must fail");
+        let text = err.to_string();
+        let parent = pkgdir.join("dev-libs");
+        assert!(
+            text.starts_with(&format!("{}: ", parent.display())),
+            "the error names the uncreatable directory, got: {text}"
+        );
+        assert!(
+            !text.contains(".portage_lockfile"),
+            "the lock is never attempted before the directory exists: {text}"
+        );
+    }
+
+    #[test]
+    fn pretend_fetch_reuses_a_verified_final_in_a_read_only_download_dir() {
+        use std::os::unix::fs::PermissionsExt as _;
+        // A read-only download directory cannot host the lock file, yet it
+        // admits no concurrent writer either, so the pretend fetch reuses
+        // the verified final instead of failing on the lock.
+        let tmp = tempdir();
+        let served = tmp.join("binhost");
+        std::fs::create_dir_all(served.join("dev-libs")).unwrap();
+        let body = b"payload";
+        let source = served.join("dev-libs/pkg-1.0.tbz2");
+        std::fs::write(&source, body).unwrap();
+        let digest = {
+            use md5::Digest as _;
+            portage_util::hex_lower(&md5::Md5::digest(body))
+        };
+        std::fs::write(
+            served.join("Packages"),
+            format!(
+                "TIMESTAMP: 0\nVERSION: 0\nPACKAGES: 1\n\nCPV: dev-libs/pkg-1.0\nDEFINED_PHASES: -\nEAPI: 8\nMD5: {digest}\nPATH: dev-libs/pkg-1.0.tbz2\nREPO: testrepo\nSIZE: {}\nSLOT: 0\n",
+                body.len()
+            ),
+        )
+        .unwrap();
+        let pkgdir = tmp.join("pkgdir");
+        std::fs::create_dir_all(pkgdir.join("dev-libs")).unwrap();
+        let final_path = pkgdir.join("dev-libs/pkg-1.0.tbz2");
+        std::fs::write(&final_path, body).unwrap();
+        let config = Config {
+            binrepos: vec![BinRepo {
+                name: "test".into(),
+                sync_uri: format!("file://{}", served.display()),
+                location: Some(pkgdir.display().to_string()),
+                verify_signature: false,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut entry = graph_entry("pkg", CandidateSource::Binary, "1.0");
+        entry.remote_binary = true;
+        let log = tmp.join("pretend.log");
+        std::fs::write(&log, b"").unwrap();
+        // The binhost no longer serves the file, so only the reused final
+        // can satisfy the fetch. The destination's own directory is
+        // read-only, so no lock file can be created beside it.
+        std::fs::remove_file(&source).unwrap();
+        let dest_dir = pkgdir.join("dev-libs");
+        let original = std::fs::metadata(&dest_dir).unwrap().permissions().mode();
+        std::fs::set_permissions(&dest_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = fetch_remote_binpkg_for_pretend(FetchRemoteBinpkgArgs {
+            entry: &entry,
+            version: "1.0",
+            config: &config,
+            root: tmp.path(),
+            pkgdir: &pkgdir,
+            log_path: &log,
+            merge_options: &MergeOptions::default(),
+        });
+        std::fs::set_permissions(&dest_dir, std::fs::Permissions::from_mode(original)).unwrap();
+        let reused = result.expect("a read-only download dir reuses its verified final");
+        assert_eq!(reused, final_path);
+        assert_eq!(std::fs::read(&reused).unwrap(), body);
+        assert!(
+            !pkgdir
+                .join("dev-libs/.pkg-1.0.tbz2.portage_lockfile")
+                .exists(),
+            "the read-only directory holds no lock file"
+        );
     }
 
     #[test]

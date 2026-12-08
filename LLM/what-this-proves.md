@@ -1210,3 +1210,28 @@ A protected tree full of links (`/etc/ssl/certs/*.pem`) is now listed, shown, ac
 ## 02.1022-1028 #1023 — remote ledger keeps 50 lines per side
 
 Both sides of the remote position ledger now keep the newest fifty lines: the server side rotates in `ledger_append` (`crates/portuale/src/remote/ledger.rs`, one `LEDGER_KEEP: usize = 50` constant) and the client side in the merge script (`crates/portuale/src/remote/merge_flow.sh:212`, `tail -n 50`). `--remote-require-ledger-match` still compares only the newest line, so the wider window changes no gate. Red then green: `cargo test --release -p portuale --lib ledger_append` (`ledger_append_keeps_the_last_fifty_lines`: 60 appends, 50 kept, `line10`..`line59`; `ledger_append_trims_an_existing_ten_line_file_only_when_over_fifty`: 10+1 stays 11 in order) and `... rotates_the_client_ledger` (`merge_flow_rotates_the_client_ledger_to_fifty_lines`: embedded `MERGE_FLOW` carries `tail -n 50`, not `tail -n 10 "$LEDGER_FILE"`); mutation check reverts only the two production files and all three fail, restored all three pass. `docs/remote-merge.md` §8 says 50; the "last-10" lines in the plan-history section stay as the slice-5 record (code wins). Commit `4dd7a8d1` on `backlog/1022-1028-ponte`; workspace gate 1567 passed with only the two baseline xattr-order failures.
+
+## 02.1022-1028 #1028 — two `mrg` runs share one server through a lock
+
+S0 started two local-transport `mrg` runs at once (two `--remote-hostname`
+values, one shared `PKGDIR`, one binary) and observed a genuine race, 18/20:
+the loser reported `downloaded size 18446744073709551615 != index SIZE 5131`
+because the winner renamed `<file>.partial` to the final between the loser's
+copy and its metadata check (`LLM/evidence/02.1022-1028/1028/red.txt`). The
+unique-temp fix was STOPped (five existing tests pin the `<file>.partial`
+contract: `FETCHCOMMAND FILE=`, resume pre-seed, `MissingDigests`, leftovers),
+so both download paths now hold a destination `PortageLockfile`
+(`.{basename}.portage_lockfile`, blocking exclusive `flock`, unlinked on
+release) across fetch+verify+rename, reusing a verified final instead of
+downloading twice; a read-only destination falls back to lock-free reuse on
+`EACCES` only. Red then green: `cargo test --release -p portuale --lib
+two_hosts` (S0 pin 20/20 post-fix; reuse test deterministic red/green) plus the
+`create_dir_all`-message and read-only-reuse tests in `emerge_getbinpkg`;
+mutation reverts the production file and the reuse test fails deterministically
+while the S0 pin fails 1/20 with the same race signature. Ponte can now share
+one server user, `PKGDIR` and binhost cache between concurrent runs for
+different hostnames (`docs/portuale-agent-network.md`: run several agents, one
+per group of hosts). Left open: the in-place binhost `Packages` cache write can
+still tear under two concurrent writers (filed as #1029). Commit `56835acd` on
+`backlog/1022-1028-ponte`; workspace gates 1569 then 1571 passed with only the
+two baseline xattr-order failures.

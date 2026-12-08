@@ -1,0 +1,20 @@
+# Gate G round 1, #1028, date 2026-12-08, log /tmp/ponte-1028-gate.log
+cargo clippy --release --all-targets: 0 warnings/errors
+cargo build --release: exit 0
+new tests: two_remote_runs_for_two_hosts_share_one_pkgdir PASS,
+  a_second_download_reuses_the_verified_final_instead_of_refetching PASS
+module: emerge_getbinpkg 71 passed
+workspace: 1569 passed (baseline 1565 + 2 from #1023 + 2 from #1028), 2 failed, 4 ignored
+failures by name: helpers::xattr::tests::oracle_dump_argv,
+  helpers::xattr::tests::oracle_dump_two — identical to baseline-failures.txt (env xattr order)
+forbidden scan: no new unwrap/let-_/numbers in production hunks (test-file unwraps allowed);
+  no backlog numbers in new/changed files
+Gate D: doc_status 106 violations (baseline count, #1028 unnamed),
+  check_links 0 hits on remote-merge/portuale-agent-network
+
+# Gate G round 2 (after fix round 1), log /tmp/ponte-1028-gate2.log
+cargo clippy --release --all-targets: 0 warnings/errors
+cargo build --release: exit 0
+two_hosts: S0 pin + reuse test PASS; emerge_getbinpkg module 73 passed (+2: F2 + F3 tests)
+workspace: 1571 passed (baseline 1565 + 2 #1023 + 4 #1028), 2 failed, 4 ignored
+failures by name: oracle_dump_argv, oracle_dump_two — identical to baseline

@@ -159,6 +159,15 @@ see `emerge_build/pretend_pass.md`.
   `, Log file`: the pass has no build log, as in the S0 capture) into the
   staging capture, ahead of any hook output, and return the silent
   `binpkg_digest_failure` sentinel the pass reports without a second tail.
+- Takes the same destination lock as `download_and_verify` and holds it
+  across the reuse check, fetch, verify and rename, so the pass and the
+  merge never race one file: the merge waits, then reuses the verified
+  file instead of downloading it again.
+- A read-only download directory cannot host the lock file yet admits no
+  concurrent writer either, so a lock that fails with `EACCES` falls back
+  to lock-free reuse of an already-verified final (and only then: the
+  errno is matched, so a genuinely broken lock still surfaces; the lock
+  error is a `String`, hence the errno marker rather than a typed error).
 
 ## fn remote_binpkg_target
 - The download target shared by the pass and the merge (owning binrepo,
@@ -189,6 +198,7 @@ see `emerge_build/pretend_pass.md`.
 
 ## fn download_and_verify
 - Portage `bintree.gettbz2` / `_get_digests` + `digestCheck` (#578 rewrote the digest half): uses per-binrepo `fetchcommand`/`resumecommand` when set in `binrepos.conf` (backlog #436a), else `FETCHCOMMAND`/`RESUMECOMMAND` from config (backlog #428). After the missing-digests guard, the `.partial` is verified by the shared `verify_binpkg_against_index` -- `SIZE` first, then every digest the record carries that survives `PORTAGE_CHECKSUM_FILTER` (previously MD5/SHA1 only, untrimmed-`u64` size). A mismatch removes the file and fails, keeping the established (Portage-divergent) one-line text: `downloaded size {got} != index SIZE {expected}` for size, `{ALGO} mismatch (index {expected}, got {got})` for hashes (pinned in pmtest `test_mrg_remote_keep_going_*` and the Rust tests). A record without both `SIZE` and a checksum is refused first (see `enum DownloadError`, backlog #501).
+- The destination lock (`.{basename}.portage_lockfile` from `crate::portage_lock`) is held across fetch, verify and rename, so two runs that land the same file -- two `mrg` hosts sharing one `PKGDIR`, or the pretend pass and the merge -- serialize instead of racing a half-written `.partial` or deleting the winner's bytes. Under the lock a final file that still verifies against the record is reused and the download is skipped; a non-verifying final falls through to the unchanged fetch flow (so the `.partial` resume and every pinned leftover shape stay byte-identical). Portage's `BinpkgFetcher` holds the same distlock around the allocated path (`_emerge/BinpkgFetcher.py:77-79`).
 
 ## enum DownloadError
 - `MissingDigests { partial }` is the remote-record refusal (backlog #501): `download_and_verify` fetches into `<file>.partial` first, then refuses a record without a parseable `SIZE` *and* a checksum key (`index_has_size_and_checksum`), leaving the `.partial` in place. Portage: `BinpkgVerifier._start` runs after the download, so the fetch is attempted (oracle `LLM/evidence/2026-10-23-500-501/`, casts `s2-hb-*`: GET of the gpkg is logged, then rc 1). Callers: the merge path prints the block and the `>>> Failed to emerge` tail; `--fetchonly` prints the block; `remote/plan.rs` uses the one-line `Display` text (its output shape is not pinned against Portage).

@@ -1,0 +1,242 @@
+# #1028 phase S1 round 2 (IMPL-B): a lock around fetch+verify, not a unique temp name
+
+Branch `backlog/1022-1028-ponte`, 2026-12-08.
+
+## Raw: the new second test on the unfixed tree (must fail by assertion)
+
+```
+   Compiling portuale v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale)
+    Finished `release` profile [optimized] target(s) in 49.50s
+     Running unittests src/lib.rs (target/release/deps/portuale-93464cbe232b9dfe)
+
+running 1 test
+test remote::tests::two_hosts::a_second_download_reuses_the_verified_final_instead_of_refetching ... FAILED
+
+failures:
+
+---- remote::tests::two_hosts::a_second_download_reuses_the_verified_final_instead_of_refetching stdout ----
+
+thread 'remote::tests::two_hosts::a_second_download_reuses_the_verified_final_instead_of_refetching' (206112) panicked at crates/portuale/src/remote/tests/two_hosts.rs:312:29:
+the second download reuses the verified final: Other("/tmp/portuale-td-portuale-remote-two-hosts-reuse-0-206110-1796731336203581256/binhost/dev-libs/pkg-1.0.tbz2: No such file or directory (os error 2)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    remote::tests::two_hosts::a_second_download_reuses_the_verified_final_instead_of_refetching
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p portuale --lib`
+```
+
+## Raw: the same second test after the lock fix (must pass)
+
+```
+   Compiling portuale v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale)
+    Finished `release` profile [optimized] target(s) in 50.87s
+     Running unittests src/lib.rs (target/release/deps/portuale-93464cbe232b9dfe)
+
+running 1 test
+test remote::tests::two_hosts::a_second_download_reuses_the_verified_final_instead_of_refetching ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/deps/portuale-60c31935c5f46373)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+```
+
+## Raw: `cargo build --release` (fresh binary for the S0 pin and self_exe)
+
+```
+   Compiling portuale v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale)
+   Compiling sestante v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/sestante)
+    Finished `release` profile [optimized] target(s) in 47.71s
+```
+
+## Raw: the S0 pin `two_remote_runs_for_two_hosts` 20 times (expect 20/20)
+
+```
+     13 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.53s
+      4 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.54s
+      1 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.55s
+      2 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.57s
+```
+
+## Raw: the five pinned `.partial` contract tests (unedited), one at a time
+
+```
+$ cargo test --release -p portuale download_and_verify_runs_the_configured_fetchcommand_into_partial
+test emerge_getbinpkg::tests::download_and_verify_runs_the_configured_fetchcommand_into_partial ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+$ cargo test --release -p portuale binrepo_fetchcommand_and_resumecommand_override_global_config_and_equal_timestamp_notes_up_to_date
+test emerge_getbinpkg::tests::binrepo_fetchcommand_and_resumecommand_override_global_config_and_equal_timestamp_notes_up_to_date ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+$ cargo test --release -p portuale download_and_verify_refuses_a_record_without_size_and_checksum_after_the_fetch
+test emerge_getbinpkg::tests::download_and_verify_refuses_a_record_without_size_and_checksum_after_the_fetch ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+$ cargo test --release -p portuale run_merge_plan_refuses_a_remote_binpkg_whose_index_lacks_a_checksum
+test emerge_getbinpkg::tests::run_merge_plan_refuses_a_remote_binpkg_whose_index_lacks_a_checksum ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.06s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+$ cargo test --release -p portuale remote_binary_verify_failure_aborts_before_anything_merges
+test emerge_getbinpkg::tests::remote_binary_verify_failure_aborts_before_anything_merges ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.06s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+## Raw: the full `emerge_getbinpkg` module test set (unedited)
+
+```
+test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 1504 filtered out; finished in 2.16s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+## Raw: `cargo fmt --check` (after `cargo fmt`)
+
+```
+exit=0
+```
+
+## Raw: `cargo clippy --release --all-targets` (warning/error count must be 0)
+
+```
+    Checking portuale v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale)
+    Checking sestante v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/sestante)
+    Finished `release` profile [optimized] target(s) in 12.55s
+count of ^warning/^error lines: 0
+```
+
+## Raw: `cargo build --release`
+
+```
+   Compiling portuale v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale)
+   Compiling sestante v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/sestante)
+    Finished `release` profile [optimized] target(s) in 45.82s
+```
+
+## Raw: forbidden-pattern scan on added production lines (test unwraps allowed)
+
+```
+(no hits)
+```
+
+## Raw: final-tree re-run of the new test and the 20x S0 pin (after fmt/comment edits)
+
+```
+$ cargo test --release -p portuale a_second_download_reuses_the_verified_final_instead_of_refetching
+test remote::tests::two_hosts::a_second_download_reuses_the_verified_final_instead_of_refetching ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+$ the S0 pin 20 times
+     20 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out
+```
+
+## Raw: the remote suite and the fetch-only tests (the other `download_and_verify` callers)
+
+```
+$ cargo test --release -p portuale remote::
+test result: ok. 78 passed; 0 failed; 0 ignored; 0 measured; 1497 filtered out; finished in 0.69s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+$ cargo test --release -p portuale fetchonly
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 1570 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+# REPORT
+
+## Files changed
+
+- `crates/portuale/src/emerge_getbinpkg.rs` (production fix). `download_and_verify`
+  now creates the destination's parent directory, takes
+  `crate::portage_lock::PortageLockfile::acquire_new_lockfile(&final_dest)` and
+  holds it across fetch+verify+rename; once the lock is held, a final file that
+  still verifies against the index record is returned and the download skipped,
+  else the existing flow runs unchanged. `fetch_remote_binpkg_for_pretend` takes
+  the same sibling lock across its reuse check, fetch, verify and rename. The
+  `.partial` name, the `FETCHCOMMAND` `FILE=` contract, the
+  `MissingDigests { partial }` payload and every error text are byte-identical.
+- `crates/portuale/src/remote/tests/two_hosts.rs` (new second test). The round-1
+  unique-temp test `each_download_of_one_destination_uses_its_own_temporary_file`
+  (uncommitted work of this same item, never green) is replaced by the
+  deterministic reuse pin `a_second_download_reuses_the_verified_final_instead_of_refetching`.
+  The S0 pin `two_remote_runs_for_two_hosts_share_one_pkgdir` is unedited.
+- `crates/portuale/src/remote/tests/mod.rs` (unchanged here; the round-1
+  `mod two_hosts;` line).
+- `docs/portuale-agent-network.md`: after the "one job at a time" sentence, one
+  sentence on installing on several hosts at once (several agents, one per group
+  of hosts, each with its own socket and certificate).
+- `LLM/code-notes/portuale/emerge_getbinpkg.md`: extended `## fn
+  download_and_verify` and `## fn fetch_remote_binpkg_for_pretend` with why the
+  lock exists and what it spans; `python3 LLM/tools/code_notes_index.py` ran clean.
+
+## What each test pins, with Portage citation
+
+- `a_second_download_reuses_the_verified_final_instead_of_refetching`
+  (`crates/portuale/src/remote/tests/two_hosts.rs`): downloads once, deletes the
+  binhost source file, downloads again; the second call must still succeed from
+  the verified final, leave the bytes intact, leave no `.partial` and leave no
+  `.portage_lockfile` beside the destination. Before the fix the second call
+  re-downloads and fails with `No such file or directory` (captured red above).
+  Ground: Portage `_emerge/Binpkg.py` (`_verifier_exit` renames the verified
+  `.partial` into place), `_emerge/BinpkgFetcher.py:48`
+  (`self.pkg_path = self.pkg_allocated_path + ".partial"`) and
+  `_emerge/BinpkgFetcher.py:77-79` (`ensure_dirs` then `async_lock()` under
+  `distlocks` around that shared path); the lock's `.{basename}.portage_lockfile`
+  shape is `portage/locks.py:175` `lockfile(..., wantnewlockfile=...)`.
+- `two_remote_runs_for_two_hosts_share_one_pkgdir` (S0 pin, unedited): two `mrg`
+  runs for two `--remote-hostname` values share one `PKGDIR`; both exit 0, each
+  root has the package, each host has a one-line ledger, no `.partial` remains.
+  20/20 green after the fix (below).
+
+## Commands and results (in run order, above)
+
+- New test on the unfixed tree: FAILED by assertion/panic at
+  `two_hosts.rs:312` (`the second download reuses the verified final: ... No
+  such file or directory`). Red first, as required.
+- New test after the fix: ok.
+- `for i in $(seq 20); do cargo test --release -p portuale two_remote_runs_for_two_hosts ...; done`:
+  first pass 20/20 green (13+4+1+2 grouped by the varying finish time), final-tree
+  re-run 20/20 green.
+- Five pinned `.partial` contract tests, unedited: all ok
+  (`download_and_verify_runs_the_configured_fetchcommand_into_partial`,
+  `binrepo_fetchcommand_and_resumecommand_override_global_config_and_equal_timestamp_notes_up_to_date`,
+  `download_and_verify_refuses_a_record_without_size_and_checksum_after_the_fetch`,
+  `run_merge_plan_refuses_a_remote_binpkg_whose_index_lacks_a_checksum`,
+  `remote_binary_verify_failure_aborts_before_anything_merges`).
+- Full `emerge_getbinpkg` module: 71 passed, 0 failed.
+- Other `download_and_verify` callers to confirm no dependency on an
+  unconditional re-download: `remote::` 78 passed, `fetchonly` 5 passed. The
+  callers are `merge_one_binary_entry` (already pre-verifies and reuses),
+  `emerge_build/fetchonly.rs` (already reuses any existing `dest.is_file()`), and
+  `remote/plan.rs::run_one_remote_unit` (previously unconditional; now reuses a
+  verified final, which is the intended #1028 behaviour and is what the S0 pin
+  exercises).
+- `cargo fmt --check`: exit 0.
+- `cargo clippy --release --all-targets`: 0 warning/error lines.
+- `cargo build --release`: success.
+- Forbidden-pattern scan on added tracked `.rs` lines: no hits (the new test's
+  `.unwrap()` calls are inside `#[cfg(test)]`, which is allowed).
+
+I did not run the full workspace suite (not asked; the runbook runs it at the
+batch level). I did not edit any existing test, and I did not commit or stage.
+
+## OWNER QUESTION
+
+- The lock is taken unconditionally before the reuse check, as the brief orders
+  ("after acquiring the lock, if final_dest already exists and verifies ... reuse
+  it"). That means reusing an already-verified final also needs write permission
+  in the destination directory, because the lock file is created there. A
+  read-only download directory holding a previously verified file would now error
+  where the pretend pass alone could previously reuse it. Portage's
+  `BinpkgFetcher` takes the same distlock there (`BinpkgFetcher.py:77-79`), so the
+  behaviour matches Portage; flagging in case a read-only download directory must
+  keep working. Nothing else is unsettled from the Portage source.

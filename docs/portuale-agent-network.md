@@ -39,7 +39,9 @@ TCP has no uid, gid or process behind the socket. Over TCP, identity is exactly
 no name check on that certificate.
 
 The agent runs **one job at a time**, oldest first, whatever the transport.
-The connection cap below limits clients, not jobs.
+The connection cap below limits clients, not jobs. To install on several hosts
+at once, run several agents, one per group of hosts, each with its own socket
+and certificate.
 
 ## Attackers and what stops them
 
