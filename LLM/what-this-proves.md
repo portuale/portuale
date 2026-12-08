@@ -1239,3 +1239,25 @@ two baseline xattr-order failures.
 ## 02.1022-1028 #1024 — preflight per check, `--json`, exit 0/1/255
 
 The preflight-only run now prints one `mrg:   <name>: ok|fail <detail>` line per gate (six structured checks) before the unchanged `>>> Remote preflight H: ok` summary, prints the same report as one JSON object with `--json` (`{"host","ok","checks":[{"name","ok","detail"}],"unreachable"}`, stable key order, nothing else on stdout), and exits 0 on pass, 1 on a failed gate, 255 on an unreachable client (typed `PreflightError`, never message matching). The real-run paths keep exit 1 for unreachable. Red then green: `cargo test --release -p portuale --lib preflight` (13 passed: per-check lines, fail+1, bare-`--json` object with key order and `"`/`\` escaping, 255+JSON over a closed loopback port, and the real-run-keeps-1 guard); the pmtest half updates `test_mrg_remote_unreachable_client_is_exit_1` to exit 255 (owner-authorized, entry-mandated). Warn-only gates print a per-gate `fail` line without failing the run, and binary-gate failures report only through the summary (both documented in `docs/remote-merge.md`). Commits portuale `1a0e6f17` + pmtest `69ac735` on `backlog/1022-1028-ponte`; workspace gate 1577 passed with only the two baseline xattr-order failures.
+
+## 02.1022-1028 #1022 — the agent admits a deny-by-default `mrg` job class
+
+The agent allowlist refused `mrg`, so ponte could not start a remote install.
+It now admits a `JobClass::Mrg` class: `mrg` and `portuale mrg` program words
+from the trusted bin directory, a dedicated option table of exactly the 21
+`remote_*` longs plus required `--getbinpkgonly` (deny-by-default; the
+`emerge` table and its parser are untouched, and the two phantom doc rows are
+not admitted). Values are checked by kind (host name without leading dash,
+port 1-65535, absolute paths, `server:`/`client:` placements, closed choices);
+`--remote-ssh-args` stays one free-text value. A user-typed action or
+target/behaviour word is refused as changing the command; remote options
+without a hostname are refused. Red then green: 12 phase-T tests
+(`program not allowed` without the class) plus fix-round refusal tests,
+an auth-crate program test, and a real-agent local-transport run ending
+exit 0; mutation reverts the validator/auth arms and all fail. The new
+`docs/portuale-agent-network.md` section "Threat model of the `mrg` class"
+names the three admitted capabilities in plain words (arbitrary ssh command
+execution, use of any readable key file, shipment of any readable file) and
+says isolating the agent is the installer's job. Commit portuale `eb1d6970` on
+`backlog/1022-1028-ponte`; workspace gates green with only the two baseline
+xattr-order failures.
