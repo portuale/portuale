@@ -62,3 +62,29 @@ by these names.
   `LLM/code-notes/portuale/emerge_getbinpkg.md` (decision record).
 - Carried: #1029 (atomic binhost `Packages` cache write, from review N2).
 - Doc/code disagreements: none (N2 explicitly deferred with rationale).
+
+## #1024 — preflight per check, `--json`, exit 255 (IMPL-A muse-spark, REV-B ds-flash-ro)
+
+- Research (`research.md`): six gates, result type was `(failures, warnings)`
+  with no per-check structure; `is_transport_error` (ssh 255) flattened to
+  String; `--json` refused (exit 2) for preflight-only; pmtest pins text bytes.
+- T (`red.txt`): 5 new tests, 4 fail by assertion (a per-check lines, b fail+1,
+  c JSON object, d 255+JSON), (e) real-run-unreachable-keeps-1 green already.
+  serde_json dev-dep added (manager-authorized, `= "1"` like the workspace).
+- C (`green.txt`): structured checks, `PreflightJsonArgs`, typed
+  `PreflightError` (no message matching), 255 only preflight-only, `--json`
+  routed for preflight-only, docs (exit list, option row, preflight section).
+- Review 1: BLOCK 1 (guard bypass unpinned), FIX 4, NOTE 5. Fix 1: B1 bare
+  `--json` + guard-term mutation proof; F1 pretend exclusion; F2 help text; F3
+  key-order + escaping; F4 Args struct; N1/N2 docs sentences.
+- Review 2: BLOCK 0, FIX 0, NOTE 3 (N1 binary-gate line, N2 --pretend clause,
+  N3 --status exemption). Fix 2 (docs-only + help string).
+- Review 3: BLOCK 0, FIX 0, NOTE 1 (residual pre-existing help wording).
+- Gate G x3: 1576 then 1577 passed (+6 vs baseline), only baseline failures.
+- Mutation: full revert does not compile (F3 unit test calls the new API —
+  non-vacuous by construction); behavior non-vacuity via red.txt + B1 surgical
+  mutation; all green restored.
+- pmtest half FIRST: `69ac735` (unreachable test 1→255 + rename, owner-authorized).
+- Exact final hashes: #1023 `6cec8b8a`, #1028 `67c0c3fa` (docs cite the
+  pre-amend code hashes; those objects exist but are dangling — record the
+  finals here; no more amends to closed items).

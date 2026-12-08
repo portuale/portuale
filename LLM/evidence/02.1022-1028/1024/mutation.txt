@@ -1,0 +1,22 @@
+===== MUTATION CHECK #1024 =====
+Production reverted via: git apply -R /tmp/ponte-1024-prod.patch
+(preflight.rs + plan.rs + mrg.rs only; tests, Cargo, docs, notes kept)
+
+--- WITHOUT production change (expect: new tests FAIL) ---
+
+--- Full revert (above) does not compile: the F3 unit test calls the new
+    preflight_json(PreflightJsonArgs) API directly (3 x E0422/E0425).
+    Non-vacuity by construction for the unit test; behavior non-vacuity
+    is proven by (1) red.txt assertion failures on the pristine tree and
+    (2) the B1 surgical guard-term mutation (fix-1.md section 4).
+
+--- WITH production change restored (expect: all green) ---
+test remote::tests::preflight::preflight_gates_catch_old_bash_missing_tools_and_roots ... ok
+test remote::tests::preflight::preflight_json_escapes_quotes_and_backslashes ... ok
+test remote::tests::preflight::preflight_script_reports_candidates_dirs_and_uname ... ok
+test remote::tests::preflight::preflight_failing_check_prints_fail_and_exits_1 ... ok
+test remote::tests::preflight::preflight_ok_prints_one_line_per_check_before_the_ok_line ... ok
+test remote::tests::preflight::preflight_json_prints_one_object_and_nothing_else ... ok
+test remote::tests::preflight::real_run_against_unreachable_client_keeps_exit_1 ... ok
+test remote::tests::preflight::preflight_unreachable_client_exits_255_with_json_flag ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 1570 filtered out; finished in 0.08s

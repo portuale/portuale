@@ -7,17 +7,20 @@ use crate::remote::*;
 /// `--getbinpkgonly`). `--pretend` never reaches here (mrg routes it
 /// locally with the remote options dropped).
 pub fn run_remote_cli(matches: &ArgMatches, ctx: RemoteContext, argv: Vec<String>) -> ExitCode {
+    let json = matches.get_flag("json");
     if ctx.binpkg.is_some() {
         if matches.get_many::<String>("package").is_some() {
             eprintln!("mrg: --remote-binpkg cannot be combined with target atoms");
             return ExitCode::from(2);
         }
-        return run_remote(&ctx);
+        // The `--json` contract covers the preflight-only report; the
+        // trial path keeps text output even with the flag.
+        return run_remote(&ctx, false);
     }
     // No binpkg and no atoms: the slice-1 preflight-only run (no payload,
     // no resolve) -- `--getbinpkgonly` is only forced once targets exist.
     if matches.get_many::<String>("package").is_none() {
-        return run_remote(&ctx);
+        return run_remote(&ctx, json);
     }
     run_remote_resolve(matches, ctx, argv)
 }
@@ -80,14 +83,14 @@ pub fn run_remote_resolve(
     let control_dir = control_dir();
     let control = control_dir.as_deref();
     // Fail-early: client sanity before resolving.
-    let (values, bin) = match run_preflight_inner(&ctx, control) {
+    let (values, bin) = match run_preflight_inner(&ctx, control, false) {
         Ok(pair) => pair,
-        Err(message) => {
-            eprintln!("{message}");
+        Err(error) => {
+            eprintln!("{}", error.message());
             return ExitCode::from(1);
         }
     };
-    let (mut failures, mut warnings) = evaluate_preflight(&ctx, &values);
+    let mut outcome = evaluate_preflight(&ctx, &values);
     // Binary gates (read-only): the plan rides the handoff into
     // `run_remote_plan`, which installs only when units ship. Local
     // transport without the override skips the gates and keeps
@@ -97,9 +100,9 @@ pub fn run_remote_resolve(
             let override_given = ctx.portuale_dir.is_some();
             let (plan, mut bin_failures, bin_notes) =
                 evaluate_bin_gates(&values, &pre, override_given);
-            failures.append(&mut bin_failures);
+            outcome.failures.append(&mut bin_failures);
             for note in bin_notes {
-                warnings.push(note);
+                outcome.warnings.push(note);
             }
             ctx.bin_plan = plan;
         }
@@ -109,10 +112,24 @@ pub fn run_remote_resolve(
     }
     let first_contact =
         ctx.strict_host_key_checking == StrictHostKeyChecking::AcceptNew && is_first_contact(&ctx);
-    if !failures.is_empty() {
-        return print_preflight_report(&ctx, &failures, &warnings, first_contact);
+    if !outcome.failures.is_empty() {
+        return print_preflight_report(PrintPreflightReportArgs {
+            ctx: &ctx,
+            checks: &outcome.checks,
+            failures: &outcome.failures,
+            warnings: &outcome.warnings,
+            first_contact,
+            json: false,
+        });
     }
-    print_preflight_report(&ctx, &failures, &warnings, first_contact);
+    print_preflight_report(PrintPreflightReportArgs {
+        ctx: &ctx,
+        checks: &outcome.checks,
+        failures: &outcome.failures,
+        warnings: &outcome.warnings,
+        first_contact,
+        json: false,
+    });
     // Place etc-portage for the resolve; `_placed` stays alive across
     // it and its temp pull is removed best-effort on drop.
     let _placed = match place_config_root(&ctx, control) {
@@ -470,10 +487,16 @@ pub(crate) fn run_one_remote_unit(args: RunOneRemoteUnitArgs<'_>) -> Result<(), 
 }
 
 /// Entry point: connect, preflight, report. Exit 0 = every hard gate
-/// passed; 1 = a gate failed or the client is unreachable. With
-/// `--remote-binpkg`: preflight, then bundle, stream, unpack and verify
-/// one explicit binpkg file.
-pub fn run_remote(ctx: &RemoteContext) -> ExitCode {
+/// passed; 1 = a gate failed; 255 = the client is unreachable, but only on
+/// the preflight-only run (`ctx.binpkg.is_none()`). A real run
+/// (`--remote-binpkg`, resolve) keeps exit 1 on an unreachable client.
+/// With `--json` (preflight-only): the single preflight object on stdout,
+/// nothing else there. With `--remote-binpkg`: preflight, then bundle,
+/// stream, unpack and verify one explicit binpkg file.
+pub fn run_remote(ctx: &RemoteContext, json: bool) -> ExitCode {
+    // The `--json` contract covers the preflight-only report; the trial
+    // path keeps text output even with the flag.
+    let json = json && ctx.binpkg.is_none();
     // An explicit `--remote-binpkg` bundles the phase runtime into the
     // unit, so a binary with no runtime fails here, with one message,
     // before the first connection -- not after the preflight.
@@ -489,14 +512,33 @@ pub fn run_remote(ctx: &RemoteContext) -> ExitCode {
     // first contact, so this decision cannot be made later.
     let first_contact =
         ctx.strict_host_key_checking == StrictHostKeyChecking::AcceptNew && is_first_contact(ctx);
-    let (values, bin) = match run_preflight_inner(ctx, control) {
+    let (values, bin) = match run_preflight_inner(ctx, control, json) {
         Ok(pair) => pair,
-        Err(message) => {
+        Err(PreflightError::Unreachable(message)) => {
+            if ctx.binpkg.is_none() {
+                if json {
+                    println!(
+                        "{}",
+                        preflight_json(PreflightJsonArgs {
+                            hostname: &ctx.hostname,
+                            checks: &[],
+                            ok: false,
+                            unreachable: true,
+                        })
+                    );
+                }
+                eprintln!("{message}");
+                return ExitCode::from(255);
+            }
+            eprintln!("{message}");
+            return ExitCode::from(1);
+        }
+        Err(PreflightError::Failed(message)) => {
             eprintln!("{message}");
             return ExitCode::from(1);
         }
     };
-    let (mut failures, mut warnings) = evaluate_preflight(ctx, &values);
+    let mut outcome = evaluate_preflight(ctx, &values);
     // The trial path ships one unit, so it enforces the binary gates
     // like the resolve path; the preflight-only run ships nothing and
     // skips them (like `--pretend`, which installs nothing).
@@ -507,9 +549,9 @@ pub fn run_remote(ctx: &RemoteContext) -> ExitCode {
                 let override_given = ctx.portuale_dir.is_some();
                 let (plan, mut bin_failures, bin_notes) =
                     evaluate_bin_gates(&values, &pre, override_given);
-                failures.append(&mut bin_failures);
+                outcome.failures.append(&mut bin_failures);
                 for note in bin_notes {
-                    warnings.push(note);
+                    outcome.warnings.push(note);
                 }
                 ctx.bin_plan = plan;
             }
@@ -519,10 +561,24 @@ pub fn run_remote(ctx: &RemoteContext) -> ExitCode {
             }
         }
     }
-    if !failures.is_empty() {
-        return print_preflight_report(&ctx, &failures, &warnings, first_contact);
+    if !outcome.failures.is_empty() {
+        return print_preflight_report(PrintPreflightReportArgs {
+            ctx: &ctx,
+            checks: &outcome.checks,
+            failures: &outcome.failures,
+            warnings: &outcome.warnings,
+            first_contact,
+            json,
+        });
     }
-    print_preflight_report(&ctx, &failures, &warnings, first_contact);
+    print_preflight_report(PrintPreflightReportArgs {
+        ctx: &ctx,
+        checks: &outcome.checks,
+        failures: &outcome.failures,
+        warnings: &outcome.warnings,
+        first_contact,
+        json,
+    });
     match &ctx.binpkg {
         None => ExitCode::from(0),
         Some(path) => {

@@ -1,0 +1,23 @@
+# Gate G round 1, #1024, date 2026-12-08, log /tmp/ponte-1024-gate.log
+cargo clippy --release --all-targets: 0 warnings/errors
+cargo build --release: exit 0
+preflight tests: 12 passed (4 new + regression guard + 7 pre-existing)
+mrg tests: 34 passed
+workspace: 1576 passed (baseline 1565 + 2 #1023 + 4 #1028 + 5 #1024), 2 failed, 4 ignored
+failures by name: helpers::xattr::tests::oracle_dump_argv,
+  helpers::xattr::tests::oracle_dump_two — identical to baseline-failures.txt (env xattr order)
+pmtest half: 69ac735 (test_mrg_remote_unreachable_client_is_exit_1 -> ..._is_exit_255)
+
+# Gate G round 2 (after fix round 1), log /tmp/ponte-1024-gate2.log
+cargo clippy --release --all-targets: 0 warnings/errors
+cargo build --release: exit 0
+preflight tests: 13 passed; mrg tests: 34 passed
+workspace: 1577 passed (baseline 1565 + 2 #1023 + 4 #1028 + 6 #1024), 2 failed, 4 ignored
+failures by name: oracle_dump_argv, oracle_dump_two — identical to baseline
+
+# Gate G round 3 (after fix round 2, docs + help string), log /tmp/ponte-1024-gate3.log
+cargo fmt --check: exit 0
+cargo clippy --release --all-targets: 0 warnings/errors
+cargo build --release: exit 0
+preflight tests: 13 passed
+workspace: 1577 passed, 2 failed (baseline names only), 4 ignored

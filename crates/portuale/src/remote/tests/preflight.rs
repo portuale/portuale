@@ -395,3 +395,357 @@ fn unpack_then_merge_preserves_special_mode_bits() {
     }
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// Spawn `portuale mrg` preflight-only over the local transport: no binpkg
+/// and no atoms, so `run_remote` reports without shipping anything.
+fn preflight_only_run(
+    root: &std::path::Path,
+    work: &std::path::Path,
+    extra: &[&str],
+) -> std::process::Output {
+    let bin = s8_portuale_bin();
+    assert!(bin.is_file(), "run cargo build --release -p portuale first");
+    let mut args = vec![
+        "mrg",
+        "--remote-hostname",
+        "localtest",
+        "--remote-transport",
+        "local",
+        "--remote-root",
+        root.to_str().unwrap(),
+        "--remote-workdir",
+        work.to_str().unwrap(),
+    ];
+    args.extend(extra.iter().copied());
+    std::process::Command::new(&bin)
+        .args(&args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("portuale mrg spawns")
+}
+
+/// Spawn `portuale mrg` against a closed loopback port over ssh: the
+/// connection is refused, so the run is unreachable, never a gate failure.
+fn unreachable_run(extra: &[&str]) -> std::process::Output {
+    let tmp = TempDir::new("portuale-remote-unreachable");
+    let root = tmp.join("root");
+    let work = tmp.join("work");
+    std::fs::create_dir_all(root.join("var/db/pkg")).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    let bin = s8_portuale_bin();
+    assert!(bin.is_file(), "run cargo build --release -p portuale first");
+    let mut args = vec![
+        "mrg",
+        "--remote-hostname",
+        "127.0.0.1",
+        "--remote-transport",
+        "ssh",
+        "--remote-port",
+        "1",
+        "--remote-timeout",
+        "2",
+        "--remote-root",
+        root.to_str().unwrap(),
+        "--remote-workdir",
+        work.to_str().unwrap(),
+    ];
+    args.extend(extra.iter().copied());
+    let output = std::process::Command::new(&bin)
+        .args(&args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        // A fresh HOME keeps the developer's ssh config and known_hosts
+        // out of the run; refused-port fails before host keys anyway.
+        .env("HOME", tmp.as_os_str())
+        .output()
+        .expect("portuale mrg spawns");
+    let _ = std::fs::remove_dir_all(&tmp);
+    output
+}
+
+/// Passing preflight prints one per-check ok line before the final ok line.
+/// Portage has no remote mode; the oracle is the preflight section of
+/// docs/remote-merge.md.
+#[test]
+fn preflight_ok_prints_one_line_per_check_before_the_ok_line() {
+    let tree = S8Tree::fresh("preflight-ok-lines");
+    let output = preflight_only_run(&tree.root, &tree.work, &[]);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "passing preflight exits 0:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let ok_line = ">>> Remote preflight localtest: ok";
+    assert!(stdout.contains(ok_line), "final ok line missing:\n{stdout}");
+    let ok_pos = stdout.find(ok_line).unwrap();
+    let checks: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.starts_with("mrg:   ") && line.contains(": ok "))
+        .collect();
+    assert!(
+        checks.len() >= 6,
+        "one ok line per check before the ok line, got {checks:?}:\n{stdout}"
+    );
+    for line in &checks {
+        let pos = stdout.find(line).unwrap();
+        assert!(
+            pos < ok_pos,
+            "per-check line must precede the ok line:\n{line}\n{stdout}"
+        );
+    }
+}
+
+/// A failing gate prints one per-check fail line with its detail and exits 1.
+/// Portage has no remote mode; the oracle is the preflight section of
+/// docs/remote-merge.md.
+#[test]
+fn preflight_failing_check_prints_fail_and_exits_1() {
+    let tree = S8Tree::fresh("preflight-fail-line");
+    // A missing ROOT is unwritable on any uid, so the gate fails without
+    // touching permissions.
+    let missing = tree.tmp.join("no-such-root");
+    assert!(!missing.exists());
+    let output = preflight_only_run(&missing, &tree.work, &[]);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a failed gate exits 1:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let fails: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.starts_with("mrg:   ") && line.contains(": fail "))
+        .collect();
+    assert!(
+        !fails.is_empty(),
+        "a fail line per failing check, got none:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        fails.iter().any(|line| line.contains("not writable")),
+        "the fail line keeps the gate detail, got {fails:?}:\n{stderr}"
+    );
+}
+
+/// `--json` prints one object on stdout and nothing else on stdout.
+/// Portage has no remote mode; the oracle is the preflight section of
+/// docs/remote-merge.md.
+#[test]
+fn preflight_json_prints_one_object_and_nothing_else() {
+    let tree = S8Tree::fresh("preflight-json");
+    // Bare `--json` reaches the run only through the preflight-only
+    // admission: no `--status`, no check-world/plan-world.
+    let output = preflight_only_run(&tree.root, &tree.work, &["--json"]);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "passing JSON preflight exits 0:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(stdout.trim()).expect("stdout is one JSON object");
+    assert_eq!(
+        value.get("host").and_then(|host| host.as_str()),
+        Some("localtest"),
+        "host: {value}"
+    );
+    assert_eq!(
+        value.get("ok").and_then(|ok| ok.as_bool()),
+        Some(true),
+        "ok: {value}"
+    );
+    assert_eq!(
+        value.get("unreachable").and_then(|flag| flag.as_bool()),
+        Some(false),
+        "unreachable: {value}"
+    );
+    let checks = value
+        .get("checks")
+        .and_then(|checks| checks.as_array())
+        .expect("checks is an array");
+    assert!(!checks.is_empty(), "checks: {value}");
+    for check in checks {
+        assert!(
+            check.get("name").and_then(|name| name.as_str()).is_some(),
+            "name: {check}"
+        );
+        assert!(
+            check.get("ok").and_then(|ok| ok.as_bool()).is_some(),
+            "ok: {check}"
+        );
+        assert!(
+            check
+                .get("detail")
+                .and_then(|detail| detail.as_str())
+                .is_some(),
+            "detail: {check}"
+        );
+    }
+    assert_eq!(
+        stdout.lines().count(),
+        1,
+        "nothing else on stdout:\n{stdout}"
+    );
+    // Stable key order on the raw bytes (`serde_json::Value` keeps none).
+    let ok_pos = stdout.find(",\"ok\":").expect("top-level ok key");
+    let checks_pos = stdout.find(",\"checks\":").expect("checks key");
+    let unreachable_pos = stdout.find(",\"unreachable\":").expect("unreachable key");
+    assert!(
+        stdout.starts_with("{\"host\":") && ok_pos < checks_pos && checks_pos < unreachable_pos,
+        "stable key order host < ok < checks < unreachable:\n{stdout}"
+    );
+}
+
+/// `preflight_json` escapes `"` and `\` in hostnames and details: the raw
+/// object carries the escapes and parses back to the inputs, with the same
+/// stable key order. Portage has no remote mode; the oracle is the
+/// preflight section of docs/remote-merge.md.
+#[test]
+fn preflight_json_escapes_quotes_and_backslashes() {
+    let checks = vec![PreflightCheck {
+        name: "bash-version",
+        ok: true,
+        detail: "client bash is \"5.2\" \\ ready".to_string(),
+    }];
+    let object = preflight_json(PreflightJsonArgs {
+        hostname: "ho\"st\\x",
+        checks: &checks,
+        ok: true,
+        unreachable: false,
+    });
+    assert!(
+        object.contains("ho\\\"st\\\\x"),
+        "hostname escapes:\n{object}"
+    );
+    assert!(
+        object.contains("client bash is \\\"5.2\\\" \\\\ ready"),
+        "detail escapes:\n{object}"
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(&object).expect("the escaped object parses");
+    assert_eq!(
+        value.get("host").and_then(|host| host.as_str()),
+        Some("ho\"st\\x"),
+        "hostname round-trips: {value}"
+    );
+    assert_eq!(
+        value
+            .get("checks")
+            .and_then(|checks| checks.as_array())
+            .and_then(|checks| checks.first())
+            .and_then(|check| check.get("detail"))
+            .and_then(|detail| detail.as_str()),
+        Some("client bash is \"5.2\" \\ ready"),
+        "detail round-trips: {value}"
+    );
+}
+
+/// An unreachable client exits 255, and with `--json` reports it.
+/// Portage has no remote mode; the oracle is the preflight section of
+/// docs/remote-merge.md.
+#[test]
+fn preflight_unreachable_client_exits_255_with_json_flag() {
+    let output = unreachable_run(&[]);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(
+        output.status.code(),
+        Some(255),
+        "an unreachable client exits 255:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("unreachable"),
+        "the report names the cause:\n{stderr}"
+    );
+    let json_output = unreachable_run(&["--json"]);
+    let json_stdout = String::from_utf8_lossy(&json_output.stdout).into_owned();
+    let json_stderr = String::from_utf8_lossy(&json_output.stderr).into_owned();
+    assert_eq!(
+        json_output.status.code(),
+        Some(255),
+        "an unreachable client exits 255 with --json:\nstdout:\n{json_stdout}\nstderr:\n{json_stderr}"
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(json_stdout.trim()).expect("stdout is one JSON object");
+    assert_eq!(
+        value.get("unreachable").and_then(|flag| flag.as_bool()),
+        Some(true),
+        "unreachable: {value}"
+    );
+}
+
+/// A real run against an unreachable client keeps exit 1: only the
+/// preflight-only run reports 255.
+/// Portage has no remote mode; the oracle is the preflight section of
+/// docs/remote-merge.md.
+#[test]
+fn real_run_against_unreachable_client_keeps_exit_1() {
+    let tree = S8Tree::fresh("real-unreachable-keeps-1");
+    let binpkg = s8_fixtures().join("pkgdir/dev-libs/binpkgrmpkg-1.0.tbz2");
+    assert!(
+        binpkg.is_file(),
+        "fixture binpkg missing: {}",
+        binpkg.display()
+    );
+    let shipped = s8_portuale_bin();
+    assert!(
+        shipped.is_file(),
+        "run cargo build --release -p portuale first"
+    );
+    let etc = format!("server:{}", tree.clientetc.display());
+    let output = std::process::Command::new(&shipped)
+        .args([
+            "mrg",
+            "--getbinpkgonly",
+            "--remote-hostname",
+            "127.0.0.1",
+            "--remote-transport",
+            "ssh",
+            "--remote-port",
+            "1",
+            "--remote-timeout",
+            "2",
+            "--remote-root",
+            tree.root.to_str().unwrap(),
+            "--remote-workdir",
+            tree.work.to_str().unwrap(),
+            "--remote-etc-portage",
+            etc.as_str(),
+            "--remote-portuale-dir",
+            tree.bindir.to_str().unwrap(),
+            "--remote-portuale-binary",
+            shipped.to_str().unwrap(),
+            "--remote-binpkg",
+            binpkg.to_str().unwrap(),
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .env("PORTAGE_CONFIGROOT", &tree.clientetc)
+        .env("ROOT", &tree.root)
+        // A fresh HOME keeps the developer's ssh config and known_hosts
+        // out of the run; refused-port fails before host keys anyway.
+        .env("HOME", tree.tmp.as_os_str())
+        .env("DISTDIR", s8_fixtures().join("distfiles"))
+        .env("PORTAGE_TMPDIR", tree.tmp.join("pt"))
+        .env("FEATURES", "sandbox")
+        .output()
+        .expect("portuale mrg spawns");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a real run against an unreachable client exits 1:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("unreachable"),
+        "the report names the cause:\n{stderr}"
+    );
+}

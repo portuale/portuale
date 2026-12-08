@@ -186,6 +186,7 @@ vdb-redb = ["portage-vdb/vdb-redb"]
 vdb-fuse = ["dep:fuser"]
 
 [dev-dependencies]
+serde_json = "1"
 # Test-only: the agent's shared `emerge` parser and allowlist, so the golden
 # argv tests can prove preview and agent execution read a form the same way.
 portuale-agent-proto = { path = "../portuale-agent-proto" }

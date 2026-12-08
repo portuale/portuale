@@ -382,12 +382,31 @@ Required values are clap-required; unknown values exit 2 via clap.
 | `--remote-portuale-dir` | Value | first writable of `/opt/bin`, `/usr/local/bin` | absolute client directory holding the portuale binary: the same two names are searched there, and an install goes there. A non-root login needs this pointing at a directory it can write; without a writable directory and without the option, preflight fails. |
 | `--remote-transport` | Value `ssh\|local` | `ssh` | how driver scripts and files reach the client; `local` runs the identical generated driver against local paths (offline debugging, SSH-free driver tests). |
 | `--remote-binpkg` | Value | — | bundle, stream and unpack one explicit binpkg file, bypassing resolution (slices 2-4 trials; later an escape hatch). |
+| `--json` | Flag | off | with the preflight-only remote run (no atoms, no `--remote-binpkg`, no `--pretend`): print the preflight report as one JSON object on stdout instead of the text lines (see below). Refused without `--check-world`/`--plan-world` anywhere else except with `--status`. |
 
 `--getbinpkgonly` is **forced**: a remote run without it (or with a
 plan containing any non-`Binary` entry) is a usage error, exit 2 --
 "No source build on client" is enforced at the CLI layer, not
 discovered mid-merge. `--pretend` stays local and ignores `--remote-*`
 (prints the shared plan; documents what *would* ship).
+
+### Preflight report
+
+Every remote run prints one
+`mrg:   <name>: ok|fail <detail>` line per gate on stdout --
+`bash-version`, `tool-floor`, `root-writable`, `workdir-usable`,
+`vdb-present`, `clock-skew` -- before the final summary. A failing client-binary gate reports only through the failure summary, with no matching per-gate `fail` line. The summary
+lines are unchanged: `>>> Remote preflight <host>: ok` on stdout, or
+`mrg: remote preflight <host> failed:` plus one `mrg:   <detail>` line
+per failure on stderr. With `--json` the run prints a single object
+`{"host":..,"ok":..,"checks":[{"name":..,"ok":..,"detail":..}],"unreachable":..}`
+on stdout and nothing else there (the host-key receipt and warnings move
+to stderr). Exit codes: 0 when every hard gate passes, 1 when a gate
+fails, 255 when the client is unreachable (`vdb-present` warns only and
+never fails the run). A warn-only gate still prints its per-check `fail`
+line (and `ok:false` for that check under `--json`) while the overall
+report reads ok and the run exits 0. A real run (`--remote-binpkg`, or the resolve
+path) keeps exit 1 on an unreachable client.
 
 ### 5.5. Fail-early ordering (no partial mutation on predictable errors)
 
@@ -403,7 +422,9 @@ passes, and **nothing on the client changes before stage 3b**:
    binary digest/arch gates) passes. A dead host
    (rc 255), an old bash, an unwritable ROOT, >900s clock skew, an
    arch mismatch, or no writable binary directory aborts here --
-   zero client writes so far.
+   zero client writes so far. An unreachable client exits 255 on the
+   preflight-only run and 1 on a real run (see the preflight report in
+   §10).
 3. **Resolve + verify, still read-only**: `--getbinpkgonly` resolve
    against the pulled config; every `Binary` entry's tarball located
    (`$PKGDIR` or binhost) with `SIZE`+`MD5` verified; ledgers readable

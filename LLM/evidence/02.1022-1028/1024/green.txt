@@ -1,0 +1,108 @@
+===== cargo fmt --check =====
+exit=0
+===== cargo clippy --release --all-targets (warnings/errors count) =====
+0
+===== cargo build --release =====
+    Finished `release` profile [optimized] target(s) in 0.13s
+===== cargo test --release -p portuale remote::tests::preflight:: =====
+running 12 tests
+test remote::tests::preflight::clock_gate_bounds_skew_and_disables_at_zero ... ok
+test remote::tests::preflight::preflight_gates_catch_old_bash_missing_tools_and_roots ... ok
+test remote::tests::preflight::the_clock_skew_line_differs_only_in_the_value_between_the_modes ... ok
+test remote::tests::preflight::preflight_script_reports_candidates_dirs_and_uname ... ok
+test remote::tests::preflight::preflight_ok_prints_one_line_per_check_before_the_ok_line ... ok
+test remote::tests::preflight::preflight_failing_check_prints_fail_and_exits_1 ... ok
+test remote::tests::preflight::preflight_json_prints_one_object_and_nothing_else ... ok
+test remote::tests::preflight::unpack_script_rejects_a_truncated_bundle ... ok
+test remote::tests::preflight::real_run_against_unreachable_client_keeps_exit_1 ... ok
+test remote::tests::preflight::unpack_then_merge_preserves_special_mode_bits ... ok
+test remote::tests::preflight::remote_merge_masks_image_and_lands_aux_files_in_vdb ... ok
+test remote::tests::preflight::preflight_unreachable_client_exits_255_with_json_flag ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 1570 filtered out; finished in 0.07s
+
+     Running unittests src/main.rs (target/release/deps/portuale-0518b00b9a063e3b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+# REPORT (phase C, IMPL-A, 2026-12-08)
+Branch: backlog/1022-1028-ponte (portalue only; no pmtest change).
+
+## Files changed (production + docs only; no test files, no Cargo files)
+- crates/portuale/src/remote/preflight.rs:
+  structured checks + typed error + JSON printer + Args-struct report.
+- crates/portuale/src/remote/plan.rs:
+  preflight-only 255, real-run paths keep 1, json plumbing.
+- crates/portuale/src/mrg.rs:
+  `preflight_only_remote` helper + `--json` guard bypass for that shape.
+- docs/remote-merge.md:
+  `--json` option-table row, new "Preflight report" subsection, §5.5
+  255-vs-1 sentence.
+- LLM/code-notes/portuale/{remote/preflight.md, remote/plan.md, mrg.md}:
+  history for the new symbols; `python3 LLM/tools/code_notes_index.py`
+  run (no output, index unchanged).
+
+## Per-check design decisions
+- Gate names: `bash-version`, `tool-floor`, `root-writable`,
+  `workdir-usable`, `vdb-present`, `clock-skew` (the six research checks).
+- Tool floor: one ok line when all 18 tools are present, one failing
+  check per missing tool (same detail strings and order as the legacy
+  per-tool failures, so the stderr summary is byte-identical).
+- `vdb-present` warns only: missing vdb emits a check with `ok:false`
+  (honest gate state) that is excluded from `failures`, so the top-level
+  `ok` stays true and the exit stays 0. Documented in the code note.
+- Clock ok detail states the limit (`client/server clocks agree (limit
+  900s)`), or that the check is disabled at `0`.
+- JSON object built by hand with stable key order
+  (`host`, `ok`, `checks`, `unreachable`; per check `name`, `ok`,
+  `detail`), details escaped with the existing
+  `crate::pretend::json::json_string` (no new serializer, no new
+  dependency; `serde_json` stays dev-only for the phase-T tests).
+- Under `--json`: the object alone goes to stdout; TOFU receipt and
+  warnings move to stderr; the failure summary stays on stderr.
+  Text mode is byte-identical (per-check lines are new lines on stdout
+  before the summary; every legacy line kept).
+- Unreachability is the `PreflightError::Unreachable` variant, matched
+  on the variant, never on message text. Spawn/write/wait failures and
+  the local transport map to `Failed` (exit 1, as before).
+- `run_remote_cli` passes the CLI `--json` flag only on the
+  preflight-only branch; the `--remote-binpkg` branch passes `false`
+  (that path's swallowing predates this item and is unchanged), and
+  `run_remote` additionally narrows `json && ctx.binpkg.is_none()`.
+  `run_remote_resolve` always reports text and exits 1 on any error.
+
+## Commands and results
+- `sh LLM/tools/check-work-space.sh` -> exit 0 (before the run).
+- `cargo fmt --check` -> clean (one `cargo fmt -p portuale` pass for
+  the new code; no test file touched).
+- `cargo clippy --release --all-targets` -> `grep -c '^warning\|^error'`
+  = 0.
+- `cargo build --release` -> Finished, no errors.
+- `cargo test --release -p portuale remote::tests::preflight::` ->
+  12 passed, 0 failed (the 4 red phase-T tests now green, the
+  `real_run_against_unreachable_client_keeps_exit_1` guard still green,
+  7 pre-existing tests untouched and green).
+- Manual smoke (built binary, scratch dirs under /var/tmp, removed
+  after): plain preflight-only prints 6 `mrg:   <name>: ok ...` lines
+  then `>>> Remote preflight localtest: ok`, exit 0; the same with
+  `--json` (no `--status`) prints one JSON object with the stable key
+  order, exit 0; bare `mrg --json` still prints
+  `mrg: --json needs --check-world or --plan-world`, exit 2.
+- `python3 LLM/tools/code_notes_index.py` -> no output (index unchanged).
+- NOT run per the brief: full workspace suite, pmtest suite, merge-path
+  gate (no merge-path change; manager handles Gate G and the `:802`
+  update).
+
+## OWNER QUESTION
+- pmtest `test_mrg_remote_unreachable_client_is_exit_1` (`:802`) still
+  pins exit 1 for the preflight-only unreachable path, which this item
+  moves to 255: that expectation must be updated 1->255 (already decided
+  by the owner before phase C; restated so Gate G can proceed). The JSON
+  key order and stdout discipline above make that update trivially
+  correct, and the new `real_run_against_unreachable_client_keeps_exit_1`
+  Rust test pins exit 1 for the real run.
+- The `--json` help text in `mrg.rs` still names only
+  `--check-world`/`--plan-world`; left unchanged to avoid touching
+  help-text pins. Say the word if it should name the preflight-only run.

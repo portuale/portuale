@@ -51,6 +51,7 @@
 
 ## fn run
 - A value starting with `-` needs the `=` form for every other `Value` option too: clap never swallows a following flag-looking token.
+- `preflight_only_remote` (hostname, no atoms, no `--remote-binpkg`, no `--pretend`) bypasses the `--json` needs-check-world-or-plan-world refusal so the preflight-only remote run prints the preflight object; every other remote shape still hits the guard, and the resolve path never honors `--json`.
 - After the run, `portage_vdb::reset()` drops the registered backends: redb records a clean close only when its last handle drops, and the registry is a static that never would. Without this, the next read-only open (`--pretend`, `portuale vdb status`, a `portageq` outside mrg) refuses the file as "not closed cleanly" until a read-write open repairs it.
 
 ## --status wiring (#930)

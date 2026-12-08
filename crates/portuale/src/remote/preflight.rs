@@ -1,5 +1,6 @@
 //! Preflight gates checked before a remote merge.
 
+use crate::pretend::json::json_string;
 use crate::remote::*;
 
 // --- Preflight -------------------------------------------------------------
@@ -84,10 +85,35 @@ pub(crate) fn parse_kv(stdout: &str) -> HashMap<String, String> {
     map
 }
 
-/// Evaluate the preflight gates: `(failures, warnings)`. Hard gates fail
-/// the run; a missing vdb only warns (the placement matrix owns the
-/// degrade -- see docs/remote-merge.md §7).
-pub(crate) fn preflight_gates(values: &HashMap<String, String>) -> (Vec<String>, Vec<String>) {
+/// One preflight gate result. The six gate names are `bash-version`,
+/// `tool-floor`, `root-writable`, `workdir-usable`, `vdb-present` and
+/// `clock-skew`. The text report prints one
+/// `mrg:   <name>: ok|fail <detail>` line per check; `--json` carries the
+/// same triples. Failure details keep the legacy gate strings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PreflightCheck {
+    pub(crate) name: &'static str,
+    pub(crate) ok: bool,
+    pub(crate) detail: String,
+}
+
+/// Structured preflight outcome: per-check results plus the flat
+/// failure/warning lines the report prints (same strings, same order as
+/// the legacy pair, so the summary lines stay byte-identical).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PreflightOutcome {
+    pub(crate) checks: Vec<PreflightCheck>,
+    pub(crate) failures: Vec<String>,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// The read-only gates over parsed preflight values: hard gates fail the
+/// run; a missing vdb only warns (the placement matrix owns the degrade
+/// -- see docs/remote-merge.md §7). One check per gate, except the tool
+/// floor, which reports one check per missing tool and a single ok line
+/// when all 18 are present.
+fn grade_preflight(values: &HashMap<String, String>) -> PreflightOutcome {
+    let mut checks = Vec::new();
     let mut failures = Vec::new();
     let mut warnings = Vec::new();
     let major: u32 = values
@@ -99,10 +125,21 @@ pub(crate) fn preflight_gates(values: &HashMap<String, String>) -> (Vec<String>,
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
     if major < 5 || (major == 5 && minor < 3) {
-        failures.push(format!(
-            "client bash is {major}.{minor}, need 5.3 or better"
-        ));
+        let detail = format!("client bash is {major}.{minor}, need 5.3 or better");
+        checks.push(PreflightCheck {
+            name: "bash-version",
+            ok: false,
+            detail: detail.clone(),
+        });
+        failures.push(detail);
+    } else {
+        checks.push(PreflightCheck {
+            name: "bash-version",
+            ok: true,
+            detail: format!("client bash is {major}.{minor}"),
+        });
     }
+    let mut missing_tools = Vec::new();
     for tool in [
         "tar",
         "mkdir",
@@ -128,23 +165,96 @@ pub(crate) fn preflight_gates(values: &HashMap<String, String>) -> (Vec<String>,
             .map(String::as_str)
             != Some("yes")
         {
-            failures.push(format!("client is missing /bin/{tool}"));
+            missing_tools.push(tool);
         }
     }
+    if missing_tools.is_empty() {
+        checks.push(PreflightCheck {
+            name: "tool-floor",
+            ok: true,
+            detail: "all 18 client tools present".to_string(),
+        });
+    }
+    for tool in missing_tools {
+        let detail = format!("client is missing /bin/{tool}");
+        checks.push(PreflightCheck {
+            name: "tool-floor",
+            ok: false,
+            detail: detail.clone(),
+        });
+        failures.push(detail);
+    }
     if values.get("ROOT_WRITABLE").map(String::as_str) != Some("yes") {
-        failures.push("client target ROOT is not writable".to_string());
+        let detail = "client target ROOT is not writable".to_string();
+        checks.push(PreflightCheck {
+            name: "root-writable",
+            ok: false,
+            detail: detail.clone(),
+        });
+        failures.push(detail);
+    } else {
+        checks.push(PreflightCheck {
+            name: "root-writable",
+            ok: true,
+            detail: "client target ROOT is writable".to_string(),
+        });
     }
     match values.get("WORKDIR").map(String::as_str) {
-        Some("writable") | Some("creatable") => {}
-        Some(other) => failures.push(format!("client workdir is {other}")),
-        None => failures.push("client workdir check missing from preflight output".to_string()),
+        Some(state @ ("writable" | "creatable")) => checks.push(PreflightCheck {
+            name: "workdir-usable",
+            ok: true,
+            detail: format!("client workdir is {state}"),
+        }),
+        Some(other) => {
+            let detail = format!("client workdir is {other}");
+            checks.push(PreflightCheck {
+                name: "workdir-usable",
+                ok: false,
+                detail: detail.clone(),
+            });
+            failures.push(detail);
+        }
+        None => {
+            let detail = "client workdir check missing from preflight output".to_string();
+            checks.push(PreflightCheck {
+                name: "workdir-usable",
+                ok: false,
+                detail: detail.clone(),
+            });
+            failures.push(detail);
+        }
     }
     if values.get("VDB_DIR").map(String::as_str) != Some("yes") {
-        warnings.push(
-            "client vdb not found under the target ROOT (stateless degrade, slice 5)".to_string(),
-        );
+        let detail =
+            "client vdb not found under the target ROOT (stateless degrade, slice 5)".to_string();
+        checks.push(PreflightCheck {
+            name: "vdb-present",
+            ok: false,
+            detail: detail.clone(),
+        });
+        warnings.push(detail);
+    } else {
+        checks.push(PreflightCheck {
+            name: "vdb-present",
+            ok: true,
+            detail: "client vdb found under the target ROOT".to_string(),
+        });
     }
-    (failures, warnings)
+    PreflightOutcome {
+        checks,
+        failures,
+        warnings,
+    }
+}
+
+/// Evaluate the preflight gates: `(failures, warnings)`. Hard gates fail
+/// the run; a missing vdb only warns (the placement matrix owns the
+/// degrade -- see docs/remote-merge.md §7). Test-only shim over the
+/// structured grader; the report paths use [`evaluate_preflight`].
+#[cfg(test)]
+pub(crate) fn preflight_gates(values: &HashMap<String, String>) -> (Vec<String>, Vec<String>) {
+    let outcome = grade_preflight(values);
+    (outcome.failures, outcome.warnings)
 }
 
 /// Clock gate: `|server - client| <= max_skew` (`0` disables). Returns
@@ -190,28 +300,50 @@ pub(crate) fn clock_gate_with(
     }
 }
 
+/// How the preflight connection ended in failure: `Unreachable` is an ssh
+/// transport error (exit 255 or its fatal stderr signatures), `Failed` any
+/// other command failure. Carried typed so the exit-code decision never
+/// matches on message text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PreflightError {
+    Unreachable(String),
+    Failed(String),
+}
+
+impl PreflightError {
+    /// The `mrg: …`-prefixed report line, for either variant.
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::Unreachable(message) | Self::Failed(message) => message,
+        }
+    }
+}
+
 /// Connect and run the preflight script: parsed `KEY=VALUE` gates on
-/// success, `mrg: …`-prefixed message on transport or command failure.
-/// Human log lines (client stderr) print straight through on success.
-/// The binary facts (`bin_preflight`) are computed before the first
-/// connection, so an unreadable `--remote-portuale-binary` fails fast.
+/// success, a typed [`PreflightError`] on transport or command failure.
+/// Human log lines (client stderr) print straight through on success, to
+/// stdout in text mode and to stderr under `--json` (where stdout carries
+/// only the object). The binary facts (`bin_preflight`) are computed
+/// before the first connection, so an unreadable `--remote-portuale-binary`
+/// fails fast.
 /// Returns the parsed values plus the binary facts the client-binary
 /// gates decide on (`None` when the run skips those gates by design).
 pub(crate) fn run_preflight_inner(
     ctx: &RemoteContext,
     control: Option<&std::path::Path>,
-) -> Result<(HashMap<String, String>, Option<BinPreflight>), String> {
-    let bin = bin_preflight(ctx)?;
+    json: bool,
+) -> Result<(HashMap<String, String>, Option<BinPreflight>), PreflightError> {
+    let bin = bin_preflight(ctx).map_err(PreflightError::Failed)?;
     let script = match &bin {
         Some(pre) => preflight_script(&ctx.root, &ctx.workdir, Some((&pre.dirs, &pre.candidates))),
         None => preflight_script(&ctx.root, &ctx.workdir, None),
     };
     let output = run_script_stdin(ctx, control, &script).map_err(|message| {
-        if ctx.transport == RemoteTransport::Local {
+        PreflightError::Failed(if ctx.transport == RemoteTransport::Local {
             format!("mrg: local preflight command failed: {message}")
         } else {
             message
-        }
+        })
     })?;
     let code = output.status.code();
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -221,7 +353,7 @@ pub(crate) fn run_preflight_inner(
             for line in stderr.lines().take(5) {
                 message.push_str(&format!("\nmrg:   {line}"));
             }
-            return Err(message);
+            return Err(PreflightError::Unreachable(message));
         }
         let mut message = format!(
             "mrg: client preflight command failed (exit {}):",
@@ -230,50 +362,176 @@ pub(crate) fn run_preflight_inner(
         for line in stderr.lines().take(5) {
             message.push_str(&format!("\nmrg:   {line}"));
         }
-        return Err(message);
+        return Err(PreflightError::Failed(message));
     }
     for line in stderr.lines() {
-        println!("{line}");
+        if json {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
     }
     Ok((parse_kv(&String::from_utf8_lossy(&output.stdout)), bin))
 }
 
-/// Gates + clock over parsed preflight values. Pure (unit-tested).
+/// Gates + clock over parsed preflight values: one [`PreflightCheck`] per
+/// gate (the clock gate last), plus the flat failure/warning lines the
+/// report prints. Pure (unit-tested).
 pub(crate) fn evaluate_preflight(
     ctx: &RemoteContext,
     values: &HashMap<String, String>,
-) -> (Vec<String>, Vec<String>) {
-    let (mut failures, warnings) = preflight_gates(values);
+) -> PreflightOutcome {
+    let mut outcome = grade_preflight(values);
     let server_time = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    if let Some(message) = clock_gate(
+    match clock_gate(
         values.get("CLIENT_TIME").map(String::as_str),
         server_time,
         ctx.max_clock_skew_secs,
     ) {
-        failures.push(message);
+        Some(message) => {
+            outcome.checks.push(PreflightCheck {
+                name: "clock-skew",
+                ok: false,
+                detail: message.clone(),
+            });
+            outcome.failures.push(message);
+        }
+        None => outcome.checks.push(PreflightCheck {
+            name: "clock-skew",
+            ok: true,
+            detail: if ctx.max_clock_skew_secs == 0 {
+                "client/server clock check disabled".to_string()
+            } else {
+                format!(
+                    "client/server clocks agree (limit {}s)",
+                    ctx.max_clock_skew_secs
+                )
+            },
+        }),
     }
-    (failures, warnings)
+    outcome
 }
 
-/// TOFU receipt + warnings + ok/failed report. Returns the exit code.
-pub(crate) fn print_preflight_report(
-    ctx: &RemoteContext,
-    failures: &[String],
-    warnings: &[String],
-    first_contact: bool,
-) -> ExitCode {
+/// Arguments of [`preflight_json`]. `ok` stays explicit: a warn-only
+/// gate (missing vdb) reads `ok:false` per check while the top-level
+/// `ok` stays true, so it cannot be derived from the checks.
+pub(crate) struct PreflightJsonArgs<'a> {
+    pub(crate) hostname: &'a str,
+    pub(crate) checks: &'a [PreflightCheck],
+    pub(crate) ok: bool,
+    pub(crate) unreachable: bool,
+}
+
+/// One-line `--json` preflight object with stable key order (`host`, `ok`,
+/// `checks`, `unreachable`; per check `name`, `ok`, `detail`) and details
+/// escaped by the shared serializer. `ok` is false when any hard gate
+/// failed; `unreachable` only when no check ran.
+pub(crate) fn preflight_json(args: PreflightJsonArgs<'_>) -> String {
+    let PreflightJsonArgs {
+        hostname,
+        checks,
+        ok,
+        unreachable,
+    } = args;
+    let checks: Vec<String> = checks
+        .iter()
+        .map(|check| {
+            format!(
+                "{{\"name\":{},\"ok\":{},\"detail\":{}}}",
+                json_string(check.name),
+                check.ok,
+                json_string(&check.detail)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"host\":{},\"ok\":{},\"checks\":[{}],\"unreachable\":{unreachable}}}",
+        json_string(hostname),
+        ok,
+        checks.join(",")
+    )
+}
+
+/// Arguments of [`print_preflight_report`].
+pub(crate) struct PrintPreflightReportArgs<'a> {
+    pub(crate) ctx: &'a RemoteContext,
+    pub(crate) checks: &'a [PreflightCheck],
+    pub(crate) failures: &'a [String],
+    pub(crate) warnings: &'a [String],
+    pub(crate) first_contact: bool,
+    /// `--json` of the preflight-only remote run: the object alone goes to
+    /// stdout, the human lines (TOFU, warnings, failure summary) to stderr.
+    /// Text mode is unchanged.
+    pub(crate) json: bool,
+}
+
+/// TOFU receipt + per-check lines + warnings + ok/failed report. Returns
+/// the exit code. Text mode prints one `mrg:   <name>: ok|fail <detail>`
+/// line per check before the summary and keeps every legacy line
+/// byte-identical; `--json` prints only the object on stdout.
+pub(crate) fn print_preflight_report(args: PrintPreflightReportArgs<'_>) -> ExitCode {
+    let PrintPreflightReportArgs {
+        ctx,
+        checks,
+        failures,
+        warnings,
+        first_contact,
+        json,
+    } = args;
+    let ok = failures.is_empty();
+    let fingerprint = if first_contact && ctx.transport == RemoteTransport::Ssh {
+        connection_fingerprint(ctx)
+    } else {
+        None
+    };
+    if json {
+        println!(
+            "{}",
+            preflight_json(PreflightJsonArgs {
+                hostname: &ctx.hostname,
+                checks,
+                ok,
+                unreachable: false,
+            })
+        );
+        if let Some(lines) = &fingerprint {
+            eprintln!("mrg: added new host key for {}:", ctx.hostname);
+            for line in lines.lines() {
+                eprintln!("mrg:   {line}");
+            }
+        }
+        for warning in warnings {
+            eprintln!("mrg: warning: {warning}");
+        }
+        if !ok {
+            eprintln!("mrg: remote preflight {} failed:", ctx.hostname);
+            for failure in failures {
+                eprintln!("mrg:   {failure}");
+            }
+        }
+        return if ok {
+            ExitCode::from(0)
+        } else {
+            ExitCode::from(1)
+        };
+    }
+    for check in checks {
+        println!(
+            "mrg:   {}: {} {}",
+            check.name,
+            if check.ok { "ok" } else { "fail" },
+            check.detail
+        );
+    }
     // Trust-on-first-use receipt: the key was added during this very
     // connection -- print its fingerprint. SSH-only: local transport
     // never touches known_hosts.
-    if first_contact
-        && ctx.transport == RemoteTransport::Ssh
-        && let Some(fingerprint) = connection_fingerprint(ctx)
-    {
+    if let Some(lines) = &fingerprint {
         println!("mrg: added new host key for {}:", ctx.hostname);
-        for line in fingerprint.lines() {
+        for line in lines.lines() {
             println!("mrg:   {line}");
         }
     }

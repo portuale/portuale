@@ -1,0 +1,133 @@
+    Finished `release` profile [optimized] target(s) in 0.10s
+     Running unittests src/lib.rs (target/release/deps/portuale-2c8ccba7843b9c6f)
+
+running 12 tests
+test remote::tests::preflight::clock_gate_bounds_skew_and_disables_at_zero ... ok
+test remote::tests::preflight::preflight_gates_catch_old_bash_missing_tools_and_roots ... ok
+test remote::tests::preflight::the_clock_skew_line_differs_only_in_the_value_between_the_modes ... ok
+test remote::tests::preflight::preflight_script_reports_candidates_dirs_and_uname ... ok
+test remote::tests::preflight::preflight_ok_prints_one_line_per_check_before_the_ok_line ... FAILED
+test remote::tests::preflight::preflight_failing_check_prints_fail_and_exits_1 ... FAILED
+test remote::tests::preflight::preflight_json_prints_one_object_and_nothing_else ... FAILED
+test remote::tests::preflight::unpack_script_rejects_a_truncated_bundle ... ok
+test remote::tests::preflight::unpack_then_merge_preserves_special_mode_bits ... ok
+test remote::tests::preflight::preflight_unreachable_client_exits_255_with_json_flag ... FAILED
+test remote::tests::preflight::real_run_against_unreachable_client_keeps_exit_1 ... ok
+test remote::tests::preflight::remote_merge_masks_image_and_lands_aux_files_in_vdb ... ok
+
+failures:
+
+---- remote::tests::preflight::preflight_ok_prints_one_line_per_check_before_the_ok_line stdout ----
+
+thread 'remote::tests::preflight::preflight_ok_prints_one_line_per_check_before_the_ok_line' (685892) panicked at crates/portuale/src/remote/tests/preflight.rs:487:5:
+one ok line per check before the ok line, got []:
+>>> Remote preflight localtest: ok
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- remote::tests::preflight::preflight_failing_check_prints_fail_and_exits_1 stdout ----
+
+thread 'remote::tests::preflight::preflight_failing_check_prints_fail_and_exits_1' (685889) panicked at crates/portuale/src/remote/tests/preflight.rs:522:5:
+a fail line per failing check, got none:
+stdout:
+mrg: warning: client vdb not found under the target ROOT (stateless degrade, slice 5)
+
+stderr:
+mrg: remote preflight localtest failed:
+mrg:   client target ROOT is not writable
+
+
+---- remote::tests::preflight::preflight_json_prints_one_object_and_nothing_else stdout ----
+
+thread 'remote::tests::preflight::preflight_json_prints_one_object_and_nothing_else' (685891) panicked at crates/portuale/src/remote/tests/preflight.rs:548:45:
+stdout is one JSON object: Error("expected value", line: 1, column: 1)
+
+---- remote::tests::preflight::preflight_unreachable_client_exits_255_with_json_flag stdout ----
+
+thread 'remote::tests::preflight::preflight_unreachable_client_exits_255_with_json_flag' (685894) panicked at crates/portuale/src/remote/tests/preflight.rs:601:5:
+assertion `left == right` failed: an unreachable client exits 255:
+stdout:
+
+stderr:
+mrg: client 127.0.0.1 unreachable:
+mrg:   ssh: connect to host 127.0.0.1 port 1: Connection refused
+
+  left: Some(1)
+ right: Some(255)
+
+
+failures:
+    remote::tests::preflight::preflight_failing_check_prints_fail_and_exits_1
+    remote::tests::preflight::preflight_json_prints_one_object_and_nothing_else
+    remote::tests::preflight::preflight_ok_prints_one_line_per_check_before_the_ok_line
+    remote::tests::preflight::preflight_unreachable_client_exits_255_with_json_flag
+
+test result: FAILED. 8 passed; 4 failed; 0 ignored; 0 measured; 1570 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p portuale --lib`
+
+# REPORT (phase T, IMPL-A, 2026-12-08)
+Branch: backlog/1022-1028-ponte (portalue only; no pmtest change).
+
+## Files changed
+- crates/portuale/src/remote/tests/preflight.rs (+295 lines, test-only):
+  two helpers (`preflight_only_run`, `unreachable_run`) + five tests below.
+- crates/portuale/Cargo.toml (+1 line, manager-authorized): `serde_json = "1"`
+  in `[dev-dependencies]`, same spelling as crates/portage-util/Cargo.toml:11
+  and crates/sestante/Cargo.toml:38. Cargo.lock gains the matching edge
+  (portuale -> serde_json); `serde_json` was already locked in the workspace.
+- No production file touched.
+
+## What each test pins (Portage has no remote mode; oracle for all five is
+## the preflight section of docs/remote-merge.md -- one line, in each test's
+## doc comment)
+- (a) preflight_ok_prints_one_line_per_check_before_the_ok_line: a passing
+  local-transport run prints >= 6 `mrg:   <name>: ok <detail>` lines before the
+  final `>>> Remote preflight localtest: ok` line. RED today: stdout is only
+  the ok line, `got []`.
+- (b) preflight_failing_check_prints_fail_and_exits_1: a missing
+  `--remote-root` (unwritable on any uid) prints a `mrg:   <name>: fail ...`
+  line keeping `not writable` and exits 1. RED today: the fail line is absent
+  (failures still go to stderr as `mrg:   client target ROOT is not writable`);
+  exit code already 1.
+- (c) preflight_json_prints_one_object_and_nothing_else: with
+  `--status --json` (the `--status` flag bypasses today's `--json` refusal
+  guard at mrg.rs:1453 so the run is reached), stdout parses with serde_json
+  as `{"host","ok","checks":[{"name","ok","detail"}],"unreachable"}`, is a
+  single line, host `localtest`, ok true, unreachable false. RED today:
+  `expected value, line 1, column 1` (stdout is the plain ok line).
+- (d) preflight_unreachable_client_exits_255_with_json_flag: ssh to closed
+  127.0.0.1:1 with `--remote-timeout=2` exits 255 (plain) and, with
+  `--status --json`, exits 255 with `"unreachable":true` on stdout. RED today:
+  `left: Some(1), right: Some(255)`.
+- (e) real_run_against_unreachable_client_keeps_exit_1 (REGRESSION GUARD,
+  green before and after C): the same unreachable client with
+  `--remote-binpkg <fixture tbz2>` (s8_run shape) exits 1, not 255, with
+  `unreachable` on stderr. GREEN today as required.
+
+## Commands and results
+- `sh LLM/tools/check-work-space.sh` -> exit 0 (/tmp and /var/tmp 99% free).
+- `cargo build --release -p portuale` -> Finished in 44.82s, no errors.
+- `cargo fmt --check` -> clean (ran `cargo fmt -p portuale` once for the new
+  test code; `git diff --stat` shows only Cargo.lock, Cargo.toml,
+  preflight.rs).
+- `cargo test --release -p portuale remote::tests::preflight::` -> 8 passed,
+  4 failed (the (a)-(d) tests above), 8 pre-existing preflight tests untouched
+  and green. Gate T counts on red.txt: `error[E` = 0;
+  `panicked at|assertion` = 5 (>= 4).
+- `cargo clippy --release --all-targets` -> `grep -c '^warning\|^error'` = 0.
+- Fixture integrity: no new ebuild/binpkg (local transport + existing
+  `pkgdir/dev-libs/binpkgrmpkg-1.0.tbz2`); no md5-cache work.
+
+## Open doubts
+- Check names (`<name>` in the per-check lines and JSON `name`) are not fixed
+  by the runbook; phase C will choose them and these tests accept any names
+  (count/shape assertions only).
+- The `stdout.lines().count() == 1` assertion in (c) forces single-line JSON
+  in phase C; chosen deliberately so "nothing else on stdout" is checkable.
+
+## OWNER QUESTION
+- None for phase T. Standing conflict noted for phase C (from research): pmtest
+  `test_mrg_remote_unreachable_client_is_exit_1` pins exit 1 for the
+  preflight-only unreachable path that #1024 moves to 255; phase C cannot be
+  green without that expectation changing. Owner decision needed at phase C.

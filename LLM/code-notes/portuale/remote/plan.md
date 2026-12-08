@@ -7,6 +7,7 @@ The remote entry points: resolve, plan, and run each unit.
 ## fn run_remote_resolve
 - Fail-early stage 2 (plan §5.5): client sanity before resolving.
 - S8.1 binary gates (read-only): the plan rides the handoff into `run_remote_plan`, which installs only when units ship. Local transport without the override skips the gates and keeps `current_exe()` (#326 D5).
+- Always reports in text mode (`json: false`) and exits 1 on any preflight error, reachable or not: only the preflight-only run may exit 255.
 
 ## fn drop_dependents
 - The `run_merge_loop` `_calc_resume_list` policy.
@@ -25,3 +26,5 @@ The remote entry points: resolve, plan, and run each unit.
 ## fn run_remote
 - Slice-1 entry point; slice 2+ entry point with `--remote-binpkg`. Backlog #322: an explicit `--remote-binpkg` bundles the phase runtime into the unit.
 - The trial path enforces the S8.1 binary gates like the resolve path.
+- Takes the preflight-only `--json` flag and narrows it to the preflight-only shape (`json && ctx.binpkg.is_none()`): the trial path keeps text output. The `Err` arm matches on the `PreflightError` variant, never on message text: unreachable on the preflight-only run exits 255 (plain or JSON object with `"unreachable":true` on stdout), every other failure exits 1, and real runs keep exit 1 on an unreachable client.
+- The preflight-only call in `run_remote_cli` passes the CLI `--json` flag through; the trial call passes `false`.

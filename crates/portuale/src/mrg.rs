@@ -128,7 +128,8 @@ const OPTIONS: &[Opt] = &[
         help: "list the @world slots no visible ebuild satisfies (exit 1 if any)",
     },
     // Portuale-only: with `--check-world`, one JSON finding per line; with
-    // `--plan-world`, the plan in the `emerge --json` shape.
+    // `--plan-world`, the plan in the `emerge --json` shape; with the
+    // preflight-only remote run, the preflight object.
     Opt {
         id: "json",
         long: "--json",
@@ -137,7 +138,7 @@ const OPTIONS: &[Opt] = &[
         kind: Kind::Flag,
         choices: &[],
         missing: "",
-        help: "with --check-world: one JSON object per finding, then a summary; with --plan-world: the plan as an emerge --json document",
+        help: "with --check-world: one JSON object per finding, then a summary; with --plan-world: the plan as an emerge --json document; with the preflight-only remote run (no atoms, no --remote-binpkg, no --pretend): the preflight report as one JSON object; refused anywhere else",
     },
     // Portuale-only: what `-uDNp @world` would install, from `portage-world`
     // (see `plan_world`); `--sort` orders its rows.
@@ -1430,6 +1431,16 @@ fn join_optional_values(args: &[String]) -> Vec<String> {
     out
 }
 
+/// True for the preflight-only remote run: a hostname, no target atoms,
+/// no `--remote-binpkg`, no `--pretend`. Only this shape honors `--json`
+/// outside `--check-world`/`--plan-world`, printing the preflight object.
+fn preflight_only_remote(matches: &ArgMatches) -> bool {
+    matches.get_one::<String>("remote_hostname").is_some()
+        && matches.get_many::<String>("package").is_none()
+        && matches.get_one::<String>("remote_binpkg").is_none()
+        && !matches.get_flag("pretend")
+}
+
 /// `mrg`'s entry point, dispatched from main.rs's multicall `run`. Parses
 /// `args` (already stripped of the applet name) with the clap command, then
 /// either runs the remote preflight/executor (`--remote-hostname` present)
@@ -1450,7 +1461,11 @@ pub fn run(args: &[String]) -> ExitCode {
         {
             crate::plan_world::run(&matches)
         }
-        Ok(matches) if matches.get_flag("json") && !matches.get_flag("status") => {
+        Ok(matches)
+            if matches.get_flag("json")
+                && !matches.get_flag("status")
+                && !preflight_only_remote(&matches) =>
+        {
             eprintln!("mrg: --json needs --check-world or --plan-world");
             ExitCode::from(2)
         }
