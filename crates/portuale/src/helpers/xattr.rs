@@ -1398,7 +1398,11 @@ mod tests {
             Vec::new()
         };
         let want_out = bytes_replace(&want_out, b"<SCRATCH>", stage_str.as_bytes());
-        assert_eq!(out.stdout, want_out, "{case}: stdout bytes differ");
+        assert_eq!(
+            sort_attr_lines(&out.stdout),
+            sort_attr_lines(&want_out),
+            "{case}: stdout bytes differ"
+        );
         // stderr: every significant oracle line appears in order (only
         // the final `ExceptionType: message` line is pinned).
         let want_err = std::fs::read_to_string(case_dir.join("stderr.txt"))
@@ -1474,6 +1478,30 @@ mod tests {
         }
         eprintln!("oracle {case}: ok");
         true
+    }
+
+    /// Sorts the attribute lines inside each `# file:` section. The dump lists
+    /// attributes in the order the kernel returns them, which depends on the
+    /// filesystem, so only the set of lines can be compared with the oracle.
+    fn sort_attr_lines(dump: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut attrs: Vec<&[u8]> = Vec::new();
+        let flush = |out: &mut Vec<u8>, attrs: &mut Vec<&[u8]>| {
+            attrs.sort();
+            for line in attrs.drain(..) {
+                out.extend_from_slice(line);
+            }
+        };
+        for line in dump.split_inclusive(|b| *b == b'\n') {
+            if line.starts_with(b"# file: ") {
+                flush(&mut out, &mut attrs);
+                out.extend_from_slice(line);
+            } else {
+                attrs.push(line);
+            }
+        }
+        flush(&mut out, &mut attrs);
+        out
     }
 
     macro_rules! oracle_case {
