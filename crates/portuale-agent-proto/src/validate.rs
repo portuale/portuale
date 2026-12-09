@@ -724,9 +724,7 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
     let mut other_remote = false;
     // The listing is order-independent: a `--remote-binpkg` before the
     // flag is the same combination as one after it.
-    let listing = args
-        .iter()
-        .any(|word| mrg_word_long(word) == Some("--remote-list-installed"));
+    let listing = mrg_lists_installed(args);
     let mut index = 0;
     while index < args.len() {
         let word = args[index].as_str();
@@ -832,6 +830,29 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
         positionals,
         options,
     })
+}
+
+/// Whether `--remote-list-installed` is an option of the argv, not the value
+/// of another option (`--remote-ssh-args --remote-list-installed`).
+fn mrg_lists_installed(args: &[String]) -> bool {
+    let mut index = 0;
+    while index < args.len() {
+        let word = args[index].as_str();
+        let long = mrg_word_long(word);
+        if long == Some("--remote-list-installed") {
+            return true;
+        }
+        let takes_value = long
+            .and_then(|long| MRG_OPTIONS.iter().find(|row| row.long == long))
+            .is_some_and(|row| row.takes_value);
+        // A separate value word belongs to its option; `--opt=value` is one word.
+        index += if takes_value && !word.contains('=') {
+            2
+        } else {
+            1
+        };
+    }
+    false
 }
 
 /// The table long a word claims, or `None` for a non-`--long` word.

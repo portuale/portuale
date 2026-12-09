@@ -721,3 +721,19 @@ fn mrg_refuses_remote_list_installed_with_an_action() {
         }
     );
 }
+
+/// A value that merely spells `--remote-list-installed` is not the listing
+/// flag: the run still needs `--getbinpkgonly`.
+#[test]
+fn mrg_listing_flag_inside_an_option_value_is_not_the_listing() {
+    let error = refuses(
+        &[
+            "--remote-hostname",
+            "localtest",
+            "--remote-ssh-args",
+            "--remote-list-installed",
+        ],
+        &[],
+    );
+    assert_eq!(error.reason, "needs --getbinpkgonly");
+}

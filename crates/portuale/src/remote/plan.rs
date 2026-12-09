@@ -256,7 +256,7 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
             PretendOutcome::AlreadyInstalled { .. } | PretendOutcome::NoVisibleCandidate
         )
     }) {
-        crate::ebuild_phases::require_phase_runtime()?;
+        crate::ebuild_phases::require_phase_runtime().map_err(crate::events::remote_fail)?;
     }
     let control_dir = control_dir();
     let control = control_dir.as_deref();
@@ -566,7 +566,9 @@ pub fn run_remote(ctx: &RemoteContext, json: bool) -> ExitCode {
     if ctx.binpkg.is_some()
         && let Err(message) = crate::ebuild_phases::require_phase_runtime()
     {
-        eprintln!("mrg: {message}");
+        let message = format!("mrg: {message}");
+        crate::events::remote_error(crate::events::classify_remote_error(&message), &message);
+        eprintln!("{message}");
         return ExitCode::from(1);
     }
     let control_dir = control_dir();
