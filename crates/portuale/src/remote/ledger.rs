@@ -123,10 +123,16 @@ pub(crate) fn read_client_latest_ledger(
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
         if ctx.transport == RemoteTransport::Ssh && is_transport_error(code, &stderr) {
+            let reason = if crate::events::is_host_key_failure(&stderr) {
+                crate::events::RemoteErrorReason::HostKeyChanged
+            } else {
+                crate::events::RemoteErrorReason::Unreachable
+            };
             let mut message = format!("mrg: client {} unreachable:", ctx.hostname);
             for line in stderr.lines().take(5) {
                 message.push_str(&format!("\nmrg:   {line}"));
             }
+            crate::events::remote_error(reason, &message);
             return Err(message);
         }
         let mut message = format!(
@@ -136,6 +142,7 @@ pub(crate) fn read_client_latest_ledger(
         for line in stderr.lines().take(5) {
             message.push_str(&format!("\nmrg:   {line}"));
         }
+        crate::events::remote_error(crate::events::classify_remote_error(&message), &message);
         return Err(message);
     }
     Ok(newest_ledger_line(&String::from_utf8_lossy(&output.stdout)))
@@ -154,10 +161,12 @@ pub(crate) fn check_ledger_match(
         return Ok(());
     }
     let show = |line: Option<&str>| line.unwrap_or("(no ledger)").to_string();
-    Err(format!(
+    let message = format!(
         "mrg: --remote-require-ledger-match: the client ledger provenance disagrees with the server record for {}:\nmrg:   client: {}\nmrg:   server: {}",
         ctx.hostname,
         show(client.as_deref()),
         show(server.as_deref()),
-    ))
+    );
+    crate::events::remote_error(crate::events::RemoteErrorReason::LedgerMismatch, &message);
+    Err(message)
 }

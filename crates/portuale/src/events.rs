@@ -265,6 +265,130 @@ pub(crate) fn news(unread: u64) {
     emit("news", &[("unread", EventValue::Int(unread))]);
 }
 
+/// A closed reason for a `remote_error` event: every remote failure maps to
+/// one of these, never to an invented string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RemoteErrorReason {
+    /// The client is not reachable over ssh.
+    Unreachable,
+    /// The client and server clocks differ by more than the allowed skew.
+    ClockSkew,
+    /// The client and server ledger provenance disagree in strict mode.
+    LedgerMismatch,
+    /// No client directory may receive the portuale binary.
+    NoWritableBinaryDir,
+    /// The shipped binary was built for another architecture.
+    ArchMismatch,
+    /// The client's host key changed since it was first seen.
+    HostKeyChanged,
+    /// A failure with no closer reason; kept so nothing invents one.
+    Other,
+}
+
+impl RemoteErrorReason {
+    /// The `reason` spelling of the event line.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Unreachable => "unreachable",
+            Self::ClockSkew => "clock_skew",
+            Self::LedgerMismatch => "ledger_mismatch",
+            Self::NoWritableBinaryDir => "no_writable_binary_dir",
+            Self::ArchMismatch => "arch_mismatch",
+            Self::HostKeyChanged => "host_key_changed",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// Whether ssh stderr reports a changed host key: the two sentences ssh
+/// prints, matched with a plain `contains`.
+pub(crate) fn is_host_key_failure(stderr: &str) -> bool {
+    stderr.contains("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!")
+        && stderr.contains("Host key verification failed.")
+}
+
+/// The closed reason for a remote failure message: the host-key sentences
+/// first (they ride inside an `unreachable:`-shaped report), then the
+/// `unreachable:` marker the fallible transports already emit, then the
+/// gate strings, else `other`.
+pub(crate) fn classify_remote_error(message: &str) -> RemoteErrorReason {
+    if is_host_key_failure(message) {
+        RemoteErrorReason::HostKeyChanged
+    } else if message.contains("unreachable:") {
+        RemoteErrorReason::Unreachable
+    } else if message.contains("client/server clocks differ") {
+        RemoteErrorReason::ClockSkew
+    } else if message.contains("--remote-require-ledger-match") {
+        RemoteErrorReason::LedgerMismatch
+    } else if message.contains("--remote-portuale-dir")
+        || message.contains("no writable client directory")
+    {
+        RemoteErrorReason::NoWritableBinaryDir
+    } else if message.contains("client architecture is") {
+        RemoteErrorReason::ArchMismatch
+    } else {
+        RemoteErrorReason::Other
+    }
+}
+
+/// One preflight gate result beside the text report: the gate name, whether
+/// it passed, and the same detail the text line prints.
+pub(crate) fn remote_preflight(name: &str, ok: bool, detail: &str) {
+    emit(
+        "remote_preflight",
+        &[
+            ("name", EventValue::Str(name)),
+            ("ok", EventValue::Bool(ok)),
+            ("detail", EventValue::Str(detail)),
+        ],
+    );
+}
+
+/// One remote unit outcome beside the text trailer: `merged`, `failed`, or
+/// `skipped:<culprit cpv>`. The stage names the remote execution step.
+pub(crate) fn remote_unit(cpv: &str, stage: &str, outcome: &str) {
+    emit(
+        "remote_unit",
+        &[
+            ("cpv", EventValue::Str(cpv)),
+            ("stage", EventValue::Str(stage)),
+            ("outcome", EventValue::Str(outcome)),
+        ],
+    );
+}
+
+/// The closing counts of a remote resolve run: merged, failed and skipped
+/// units.
+pub(crate) fn remote_summary(merged: u64, failed: u64, skipped: u64) {
+    emit(
+        "remote_summary",
+        &[
+            ("merged", EventValue::Int(merged)),
+            ("failed", EventValue::Int(failed)),
+            ("skipped", EventValue::Int(skipped)),
+        ],
+    );
+}
+
+/// One remote failure beside the text report: the closed reason plus the
+/// same detail the text line prints. Never fails the run.
+pub(crate) fn remote_error(reason: RemoteErrorReason, detail: &str) {
+    emit(
+        "remote_error",
+        &[
+            ("reason", EventValue::Str(reason.as_str())),
+            ("detail", EventValue::Str(detail)),
+        ],
+    );
+}
+
+/// Emits the classified reason for `message` and returns it unchanged, so a
+/// fallible call site keeps its `?` shape.
+pub(crate) fn remote_fail(message: String) -> String {
+    remote_error(classify_remote_error(&message), &message);
+    message
+}
+
 /// One `fetch` line for `bytes` of `file` downloaded for `cpv`.
 ///
 /// The line is written when the first size arrives, at most once per

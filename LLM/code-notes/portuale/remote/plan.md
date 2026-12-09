@@ -35,3 +35,17 @@ The remote entry points: resolve, plan, and run each unit.
 
 ## fn run_list_installed
 - Read-only executor for the listing: placed-VDB read plus one JSON line on stdout (exit 0); a placement or read failure goes to stderr (exit 1).
+
+## fn run_remote_plan (remote events)
+- The loop emits `remote_unit` per unit (`merged`, `failed`,
+  `skipped:<culprit cpv>`) beside the text trailer, then `remote_summary`
+  with the closing counts; every unit failure also emits a classified
+  `remote_error`. The ledger gate keeps its `?` shape: the typed emission
+  lives inside `check_ledger_match`, and the shadow and client-binary
+  errors go through `remote_fail`.
+
+## fn run_remote and fn run_remote_resolve (remote events)
+- The `Unreachable` and `Failed` arms emit the classified reason before the
+  report. After the gates, every check emits `remote_preflight`; every
+  failure emits a classified `remote_error`. The trial path reuses the same
+  arms; its post-preflight stages live in `binpkg_flow.rs` and emit nothing.

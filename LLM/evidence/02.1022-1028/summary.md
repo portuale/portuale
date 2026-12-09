@@ -139,3 +139,27 @@ by these names.
   without (shared logic — reviewer ruled in round 2); all green restored
   (12 + 22; one staleness-guard false alarm documented and cleared).
 - Exact final hash: #1025 `9fb0e84c` (filled at commit).
+
+## #1027 — remote run events on `PORTUALE_EVENT_FD` (IMPL-A muse-spark, REV-B muse-spark-ro)
+
+- Research (`research.md`): all six reasons mapped with file:line + exact
+  messages; host_key_changed has NO detection (confirmed by grep) but stderr
+  IS available at failure points (no STOP); event style + no-op sink documented.
+- T (`red.txt`): 11 tests fail by assertion (missing remote_* lines); text
+  controls green. Two manager decisions recorded (failing-unit attempt,
+  harness duplication accepted).
+- C (`green.txt`): closed `RemoteErrorReason` enum + `other`, typed + marker
+  classification, four emitters, schema docs with examples. Failing-unit TRY:
+  real `failed`+`other` via forged SIZE under --keep-going; `skipped:` never
+  triggered (required_by empty → filed #1030). OWNER Q1-Q3 answered.
+- Review 1: BLOCK 0, FIX 2 (warn-path emission, stale entry), NOTE 4.
+  Fix 1: emission moved to fail-hard sites + red-first warn-path test
+  (hung once on test-drain bug, then assertion-red, then green).
+- Review 2: BLOCK 0, FIX 1 (manager-owned entry update), NOTE 4 — APPROVED.
+- Gate G x2: events 11→12, remote:: 107→108, workspace 1600→1601, only
+  baseline failures.
+- Mutation: full revert → compile errors (API coupling); surgical revert
+  (emissions only) → 11/12 fail by assertion (warn-path absence test passes
+  by design); restored 12/12 green (one self_exe staleness false alarm
+  cleared by rebuild).
+- Exact final hash: #1027 `________` (filled at commit).

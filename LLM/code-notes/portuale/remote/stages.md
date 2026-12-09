@@ -15,6 +15,13 @@ The merge, regen, old-hook and phase stages run against the client.
 
 ## fn pull_file
 - `Err` is the pull failure (the #171 regen warn path).
+- The ssh transport branch reports a transport failure with the same
+  `mrg: client <host> unreachable:` message shape the fail-hard sites
+  classify, but emits no event itself: the regen and old-hook callers
+  fold the error into a warning and the merge continues, so a succeeding
+  run carries no `remote_error`. The message keeps the ssh sentences
+  verbatim, so `classify_remote_error` still resolves `host_key_changed`
+  if one ever reaches a fail-hard site.
 
 ## fn bzip2_compress
 - The same level Portage's `PORTAGE_UPDATE_ENV` block uses (`-f9`).

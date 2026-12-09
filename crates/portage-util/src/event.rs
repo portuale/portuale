@@ -7,6 +7,30 @@
 //! failing the emerge. [`format_event`] is the one line formatter; the
 //! resolver's [`ProgressCounters`] and [`format_progress_line`] are one use of
 //! it. Nothing here reads a counter to make a decision.
+//!
+//! Remote run events (`mrg --remote-*`) share the same line format, one JSON
+//! object per line. The four schemas:
+//!
+//! - `remote_preflight`: one line per preflight gate, beside the text
+//!   report. `name` is the gate (`bash-version`, `tool-floor`,
+//!   `root-writable`, `workdir-usable`, `vdb-present`, `clock-skew`), `ok`
+//!   whether it passed, `detail` the same text the report prints.
+//! - `remote_unit`: one line per resolve-run unit, beside its trailer.
+//!   `stage` names the remote execution step (`merge`); `outcome` is
+//!   `merged`, `failed`, or `skipped:<culprit cpv>`.
+//! - `remote_summary`: the closing counts of a resolve run.
+//! - `remote_error`: one line per remote failure, beside its report. `reason`
+//!   is one of `unreachable`, `clock_skew`, `ledger_mismatch`,
+//!   `no_writable_binary_dir`, `arch_mismatch`, `host_key_changed` or
+//!   `other`; `detail` is the same text the report prints. An unknown
+//!   failure reports `other`, never an invented reason.
+//!
+//! ```text
+//! {"ev":"remote_preflight","name":"clock-skew","ok":true,"detail":"client/server clocks agree (limit 900s)"}
+//! {"ev":"remote_unit","cpv":"dev-libs/binpkgrmpkg-1.0","stage":"merge","outcome":"merged"}
+//! {"ev":"remote_summary","merged":1,"failed":0,"skipped":0}
+//! {"ev":"remote_error","reason":"unreachable","detail":"mrg: client 127.0.0.1 unreachable: ..."}
+//! ```
 
 use std::os::fd::RawFd;
 use std::sync::Mutex;

@@ -16,3 +16,13 @@ The server/client merge ledger: per-host provenance lines on both sides.
 
 ## fn read_client_latest_ledger
 - Plan §8's "provenance story".
+- The ssh transport branch emits a typed `remote_error` from `code` +
+  `stderr` (`host_key_changed` when the two ssh sentences are present,
+  else `unreachable`) with no message matching; the generic branch emits
+  the classified message (usually `other`). Both abort the plan.
+
+## fn check_ledger_match
+- Strict mode (`--remote-require-ledger-match`, plan §8): abort with no
+  client writes unless the client's and server's newest ledger line agree.
+- Emits a typed `remote_error` with `ledger_mismatch` before returning the
+  failure: the gate knows its own reason, so no message matching is needed.

@@ -1,0 +1,137 @@
+=== cargo fmt --check ===
+fmt-exit=0
+
+=== cargo clippy --release --all-targets ===
+    Finished `release` profile [optimized] target(s) in 0.17s
+
+warning-count=0
+
+=== cargo build --release ===
+    Finished `release` profile [optimized] target(s) in 0.13s
+
+=== cargo test --release -p portuale remote::tests::events ===
+
+running 11 tests
+test remote::tests::events::no_event_fd_writes_nothing_and_panics_nothing ... ok
+test remote::tests::events::remote_error_unreachable_for_a_refused_port ... ok
+test remote::tests::events::remote_error_host_key_changed_for_a_changed_host_key ... ok
+test remote::tests::events::remote_error_arch_mismatch_for_a_foreign_binary ... ok
+test remote::tests::events::remote_preflight_events_cover_each_check ... ok
+test remote::tests::events::remote_error_clock_skew_for_a_lying_client_clock ... ok
+test remote::tests::events::remote_error_no_writable_binary_dir_for_a_missing_dir ... ok
+test remote::tests::events::remote_error_ledger_mismatch_for_diverged_provenance ... ok
+test remote::tests::events::remote_summary_counts_the_resolve_run ... ok
+test remote::tests::events::remote_unit_merged_line_shape_and_outcome_vocabulary ... ok
+test remote::tests::events::text_output_is_byte_identical_with_and_without_the_event_fd ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 1595 filtered out; finished in 0.92s
+
+     Running unittests src/main.rs (target/release/deps/portuale-03f5e3921073edea)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+=== cargo test --release -p portuale remote:: (regression) ===
+test result: ok. 107 passed; 0 failed; 0 ignored; 0 measured; 1499 filtered out; finished in 1.14s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+=== cargo test --release -p portuale events:: ===
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 1585 filtered out; finished in 0.89s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+=== cargo test --release -p portage-util ===
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+# REPORT (phase C, IMPL-A, 2026-12-09)
+
+Files changed (no test files touched):
+- crates/portage-util/src/event.rs: module doc gains the four remote-event
+  schemas plus one example line each (```text blocks, no doctests).
+- crates/portuale/src/events.rs: `RemoteErrorReason` closed enum with
+  `as_str` (unreachable, clock_skew, ledger_mismatch,
+  no_writable_binary_dir, arch_mismatch, host_key_changed, other);
+  `is_host_key_failure` (plain contains on the two ssh sentences);
+  `classify_remote_error` (host-key first, then the `unreachable:` marker,
+  then the clock/ledger/bindir/arch gate strings, else `other`);
+  `remote_preflight`/`remote_unit`/`remote_summary`/`remote_error` emit
+  helpers through the existing sink (guard-then-format shape);
+  `remote_fail` passthrough keeping `?` sites one line.
+- crates/portuale/src/remote/plan.rs: preflight checks + per-failure errors
+  in `run_remote` (Unreachable/Failed arms, failures path) and
+  `run_remote_resolve` (Err arm, failures path); `remote_fail` on
+  `load_vdb_shadow`/`ensure_client_binary`/`place_config_root` errors and
+  the `NoVisibleCandidate` arm in `run_remote_plan`; `remote_unit`
+  merged/failed/skipped:<culprit> plus classified `remote_error` per unit
+  failure and `remote_summary` in the plan loop.
+- crates/portuale/src/remote/stages.rs: `pull_file` ssh-transport branch
+  emits typed host_key_changed/unreachable from code+stderr.
+- crates/portuale/src/remote/ledger.rs: `read_client_latest_ledger`
+  transport branch emits typed host_key_changed/unreachable, generic branch
+  emits the classified message; `check_ledger_match` emits typed
+  ledger_mismatch.
+- LLM/code-notes/portuale/{events,remote/{plan,stages,ledger}}.md: history
+  + per-site mapping choices; `python3 LLM/tools/code_notes_index.py` run
+  (no new note files, index unchanged).
+
+Per-site mapping choices (research section 8):
+- pull_file, read_client_latest_ledger: TYPED path (code+stderr at the
+  failure point, no message matching).
+- check_ledger_match: TYPED path (the gate knows its own reason).
+- send_bytes, client_file_digest, install_client_binary: MARKER path
+  (`unreachable:` they already emit), classified where their Err(String)
+  surfaces in plan.rs (ensure_client_binary via remote_fail).
+- clock_skew at the plan.rs failures path: MARKER path on the gate detail
+  string (the typed check lives in preflight.rs, outside this phase's file
+  list).
+- Trial-post-preflight failures inside run_binpkg_flow: NOT covered
+  (binpkg_flow.rs outside this phase's file list; see OWNER QUESTION).
+
+Failing-unit attempt outcome (existing fixtures only, no new ebuilds):
+- Ran a manual resolve flow with dev-libs/rmkga + rmkgb + rmkgc,
+  --keep-going, forged Packages SIZE for rmkga (scratch under
+  /var/tmp/ponte-1027-try, removed afterwards).
+- Result: exit 1; rmkga unit failed
+  ("downloaded size 3966 != index SIZE 3976"); events carried
+  remote_unit outcome failed for rmkga-1.0 and remote_error reason other;
+  rmkgc merged. So `failed` (+`other`) pins FOR REAL through the remote
+  flow.
+- Gap: `skipped:<reason>` did NOT trigger — the plan event showed
+  required_by=[] for all three entries, so drop_dependents had no edges
+  and rmkgb merged despite depending on rmkga. Populating required_by for
+  the binary plan is resolver work outside this phase's file list. The
+  shape pin (outcome vocabulary) stands; no fixture built.
+
+Commands and results (branch backlog/1022-1028-ponte):
+- sh LLM/tools/check-work-space.sh: ok before the runs.
+- cargo fmt --check: clean (exit 0; one `cargo fmt` pass applied).
+- cargo clippy --release --all-targets: warning-count 0.
+- cargo build --release: ok.
+- cargo test --release -p portuale remote::tests::events: 11 passed,
+  0 failed (all phase-T tests green).
+- cargo test --release -p portuale remote::: 107 passed, 0 failed.
+- cargo test --release -p portuale events::: 21 passed, 0 failed.
+- cargo test --release -p portage-util: 20+1+1 passed, 0 failed.
+- Full workspace suite NOT run (manager runs Gate G).
+
+Open doubts: none blocking. Text output is byte-identical by construction
+(events go only to the event fd; the byte-identical test passes).
+
+OWNER QUESTION:
+1. Trial-flow post-preflight failures (bundle/phases/merge inside
+   run_binpkg_flow in binpkg_flow.rs, e.g. a racy ensure_client_binary
+   failure after passing gates) emit no remote_error — binpkg_flow.rs is
+   outside this phase's file list. Acceptable gap, or should a later phase
+   add emission there (e.g. map run_binpkg_flow's Err through
+   classify_remote_error in run_bundle_stage, where cpv is unknown for the
+   unit line)?
+2. `send_bytes` failures on the warn-only paths (regen pull, old-hook
+   staging in stages.rs) emit nothing: the run continues, so no
+   remote_error is recorded. Is warn-path silence correct, or should a
+   swallowed transport error still emit?
+3. The skipped:<reason> gap above (required_by empty in the binary plan):
+   resolver work for another item, or out of scope for #1027?

@@ -1,0 +1,167 @@
+   Compiling portuale v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale)
+    Finished `release` profile [optimized] target(s) in 50.78s
+     Running unittests src/lib.rs (target/release/deps/portuale-2c8ccba7843b9c6f)
+
+running 11 tests
+test remote::tests::events::remote_error_arch_mismatch_for_a_foreign_binary ... FAILED
+test remote::tests::events::remote_preflight_events_cover_each_check ... FAILED
+test remote::tests::events::remote_error_clock_skew_for_a_lying_client_clock ... FAILED
+test remote::tests::events::no_event_fd_writes_nothing_and_panics_nothing ... FAILED
+test remote::tests::events::remote_error_unreachable_for_a_refused_port ... FAILED
+test remote::tests::events::remote_error_host_key_changed_for_a_changed_host_key ... FAILED
+test remote::tests::events::remote_error_no_writable_binary_dir_for_a_missing_dir ... FAILED
+test remote::tests::events::remote_error_ledger_mismatch_for_diverged_provenance ... FAILED
+test remote::tests::events::remote_summary_counts_the_resolve_run ... FAILED
+test remote::tests::events::remote_unit_merged_line_shape_and_outcome_vocabulary ... FAILED
+test remote::tests::events::text_output_is_byte_identical_with_and_without_the_event_fd ... FAILED
+
+failures:
+
+---- remote::tests::events::remote_error_arch_mismatch_for_a_foreign_binary stdout ----
+
+thread 'remote::tests::events::remote_error_arch_mismatch_for_a_foreign_binary' (2877208) panicked at crates/portuale/src/remote/tests/events.rs:742:5:
+one remote_error with reason arch_mismatch: ""
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- remote::tests::events::remote_preflight_events_cover_each_check stdout ----
+
+thread 'remote::tests::events::remote_preflight_events_cover_each_check' (2877214) panicked at crates/portuale/src/remote/tests/events.rs:354:5:
+one event per check, got 0: ""
+
+---- remote::tests::events::remote_error_clock_skew_for_a_lying_client_clock stdout ----
+
+thread 'remote::tests::events::remote_error_clock_skew_for_a_lying_client_clock' (2877209) panicked at crates/portuale/src/remote/tests/events.rs:567:5:
+one remote_error with reason clock_skew: ""
+
+---- remote::tests::events::no_event_fd_writes_nothing_and_panics_nothing stdout ----
+
+thread 'remote::tests::events::no_event_fd_writes_nothing_and_panics_nothing' (2877207) panicked at crates/portuale/src/remote/tests/events.rs:941:5:
+the control run emits beside the text: ""
+
+---- remote::tests::events::remote_error_unreachable_for_a_refused_port stdout ----
+
+thread 'remote::tests::events::remote_error_unreachable_for_a_refused_port' (2877213) panicked at crates/portuale/src/remote/tests/events.rs:524:5:
+one remote_error with reason unreachable: ""
+
+---- remote::tests::events::remote_error_host_key_changed_for_a_changed_host_key stdout ----
+
+thread 'remote::tests::events::remote_error_host_key_changed_for_a_changed_host_key' (2877210) panicked at crates/portuale/src/remote/tests/events.rs:808:5:
+one remote_error with reason host_key_changed: ""
+
+---- remote::tests::events::remote_error_no_writable_binary_dir_for_a_missing_dir stdout ----
+
+thread 'remote::tests::events::remote_error_no_writable_binary_dir_for_a_missing_dir' (2877212) panicked at crates/portuale/src/remote/tests/events.rs:673:5:
+one remote_error with reason no_writable_binary_dir: ""
+
+---- remote::tests::events::remote_error_ledger_mismatch_for_diverged_provenance stdout ----
+
+thread 'remote::tests::events::remote_error_ledger_mismatch_for_diverged_provenance' (2877211) panicked at crates/portuale/src/remote/tests/events.rs:611:5:
+one remote_error with reason ledger_mismatch: "{\"ev\":\"progress\",\"phase\":\"order\",\"nodes\":1,\"deps\":1,\"restarts\":0,\"max_restarts\":20,\"elapsed_ms\":6}\n{\"ev\":\"plan\",\"entries\":[{\"category\":\"dev-libs\",\"package\":\"binpkgrmpkg\",\"merge_order\":0,\"outcome\":\"new\",\"version\":\"1.0\",\"new_slot\":false,\"interactive\":false,\"fetch_restrict\":false,\"fetch_restrict_satisfied\":false,\"slot\":\"0\",\"source\":\"binary\",\"build_id\":\"1\",\"provenance\":{\"mask_entry\":null,\"unmask_entry\":null,\"keyword_entry\":null},\"requested\":true,\"required_by\":[],\"builds_against_running_root\":null,\"blockers\":[]}]}\n"
+
+---- remote::tests::events::remote_summary_counts_the_resolve_run stdout ----
+
+thread 'remote::tests::events::remote_summary_counts_the_resolve_run' (2877215) panicked at crates/portuale/src/remote/tests/events.rs:461:5:
+assertion `left == right` failed: one summary per run: "{\"ev\":\"progress\",\"phase\":\"order\",\"nodes\":1,\"deps\":1,\"restarts\":0,\"max_restarts\":20,\"elapsed_ms\":7}\n{\"ev\":\"plan\",\"entries\":[{\"category\":\"dev-libs\",\"package\":\"binpkgrmpkg\",\"merge_order\":0,\"outcome\":\"new\",\"version\":\"1.0\",\"new_slot\":false,\"interactive\":false,\"fetch_restrict\":false,\"fetch_restrict_satisfied\":false,\"slot\":\"0\",\"source\":\"binary\",\"build_id\":\"1\",\"provenance\":{\"mask_entry\":null,\"unmask_entry\":null,\"keyword_entry\":null},\"requested\":true,\"required_by\":[],\"builds_against_running_root\":null,\"blockers\":[]}]}\n"
+  left: 0
+ right: 1
+
+---- remote::tests::events::remote_unit_merged_line_shape_and_outcome_vocabulary stdout ----
+
+thread 'remote::tests::events::remote_unit_merged_line_shape_and_outcome_vocabulary' (2877216) panicked at crates/portuale/src/remote/tests/events.rs:408:5:
+one event per unit: "{\"ev\":\"progress\",\"phase\":\"order\",\"nodes\":1,\"deps\":1,\"restarts\":0,\"max_restarts\":20,\"elapsed_ms\":6}\n{\"ev\":\"plan\",\"entries\":[{\"category\":\"dev-libs\",\"package\":\"binpkgrmpkg\",\"merge_order\":0,\"outcome\":\"new\",\"version\":\"1.0\",\"new_slot\":false,\"interactive\":false,\"fetch_restrict\":false,\"fetch_restrict_satisfied\":false,\"slot\":\"0\",\"source\":\"binary\",\"build_id\":\"1\",\"provenance\":{\"mask_entry\":null,\"unmask_entry\":null,\"keyword_entry\":null},\"requested\":true,\"required_by\":[],\"builds_against_running_root\":null,\"blockers\":[]}]}\n"
+
+---- remote::tests::events::text_output_is_byte_identical_with_and_without_the_event_fd stdout ----
+
+thread 'remote::tests::events::text_output_is_byte_identical_with_and_without_the_event_fd' (2877217) panicked at crates/portuale/src/remote/tests/events.rs:881:5:
+the event run still emits beside the text: ""
+
+
+failures:
+    remote::tests::events::no_event_fd_writes_nothing_and_panics_nothing
+    remote::tests::events::remote_error_arch_mismatch_for_a_foreign_binary
+    remote::tests::events::remote_error_clock_skew_for_a_lying_client_clock
+    remote::tests::events::remote_error_host_key_changed_for_a_changed_host_key
+    remote::tests::events::remote_error_ledger_mismatch_for_diverged_provenance
+    remote::tests::events::remote_error_no_writable_binary_dir_for_a_missing_dir
+    remote::tests::events::remote_error_unreachable_for_a_refused_port
+    remote::tests::events::remote_preflight_events_cover_each_check
+    remote::tests::events::remote_summary_counts_the_resolve_run
+    remote::tests::events::remote_unit_merged_line_shape_and_outcome_vocabulary
+    remote::tests::events::text_output_is_byte_identical_with_and_without_the_event_fd
+
+test result: FAILED. 0 passed; 11 failed; 0 ignored; 0 measured; 1595 filtered out; finished in 0.98s
+
+error: test failed, to rerun pass `-p portuale --lib`
+
+# REPORT (phase T, IMPL-A, 2026-12-09)
+
+Files changed:
+- crates/portuale/src/remote/tests/events.rs (new, ~950 lines, 11 tests + harness)
+- crates/portuale/src/remote/tests/mod.rs (one line: `mod events;` in alpha order)
+
+What each test pins (oracle for all: Portage has no remote mode; the
+`progress` event shape in crates/portage-util/src/event.rs plus
+docs/remote-merge.md — one citation line per test docstring):
+- remote_preflight_events_cover_each_check: preflight-only local run;
+  >=6 remote_preflight lines, each with name:str, ok:bool, detail:str,
+  clock-skew present with ok true. Text control (exit 0 + ok line) passes.
+- remote_unit_merged_line_shape_and_outcome_vocabulary: resolve-flow
+  install of dev-libs/binpkgrmpkg; every remote_unit line has cpv:str,
+  non-empty stage:str, outcome matching merged|failed|skipped:*; one line
+  is the binpkgrmpkg merged unit. Text trailer control passes.
+- remote_summary_counts_the_resolve_run: exactly one remote_summary line
+  with merged 1, failed 0, skipped 0. Text summary control passes.
+- remote_error_unreachable_for_a_refused_port: ssh to closed port 1;
+  reason unreachable. Exit-255 + text controls pass.
+- remote_error_clock_skew_for_a_lying_client_clock: preflight-only local
+  run with a fake `date` on PATH printing 1; reason clock_skew. Exit-1 +
+  "client/server clocks differ" controls pass.
+- remote_error_ledger_mismatch_for_diverged_provenance: resolve flow with
+  --remote-require-ledger-match, client ledger "111 old 0 pkg" vs server
+  "222 new 1 pkg"; reason ledger_mismatch. Exit-1 + text controls pass.
+- remote_error_no_writable_binary_dir_for_a_missing_dir: single flow with
+  --remote-portuale-dir pointing at a missing dir; reason
+  no_writable_binary_dir. Exit-1 + text controls pass.
+- remote_error_arch_mismatch_for_a_foreign_binary: single flow with a
+  64-byte fake ELF (e_machine 183) as --remote-portuale-binary;
+  reason arch_mismatch. Exit-1 + "client architecture is" controls pass.
+- remote_error_host_key_changed_for_a_changed_host_key: ssh preflight
+  with a fake `ssh` printing the two host-key sentences, exit 255; reason
+  host_key_changed. Pins the future classification (no detection today,
+  research section 6); the text-keeps-ssh-sentences control passes.
+- text_output_is_byte_identical_with_and_without_the_event_fd: same
+  single install twice; stdout and stderr byte-equal (passes today) AND
+  the event run carries remote_preflight lines (fails today).
+- no_event_fd_writes_nothing_and_panics_nothing: no-fd run exits 0 with
+  no {"ev": lines in either stream (passes today); the same run with the
+  fd emits remote_preflight (fails today, proves the harness observes).
+
+Commands and results (branch backlog/1022-1028-ponte, binary rebuilt first):
+- cargo build --release -p portuale: ok (30.83 s, cached deps).
+- cargo test --release -p portuale remote::tests::events: 0 passed,
+  11 failed, 0 ignored; compile-error marker count 0; assertion/panic
+  marker count 11 panicked-at + 12 FAILED lines (>= 11). Every failure is
+  the missing remote_* event line; every text/exit-code control passed.
+- cargo fmt --check -p portuale: clean.
+- cargo clippy --release --all-targets -p portuale: 0 warnings.
+- sh LLM/tools/check-work-space.sh: ok before the run.
+
+Open doubts: none blocking. Two notes for phase C: (1) the resolve-flow
+runs emit progress + plan lines today, so fd plumbing is proven; only
+remote_* lines are missing. (2) The single---binpkg flow prints no
+`>>> Remote summary` line (resolve flow only) — verified empirically, so
+the summary test uses the resolve flow.
+
+OWNER QUESTION:
+1. remote_unit `failed` and `skipped:<reason>` outcomes are pinned only by
+   the outcome-vocabulary pattern; the red test observes `merged` alone.
+   No existing harness provokes a unit-level failure through either flow
+   (a corrupt binpkg fails at bundle build, before units run), so a
+   failing-unit scenario could not be built. Is the pattern pin enough, or
+   should phase C add a unit-failure fixture (e.g. a second resolve-flow
+   atom that fails at merge time under --keep-going)?
+2. ResolveTree in events.rs duplicates the binhost/clientetc setup of
+   remote/tests/two_hosts.rs (copy_tree + repos.conf rewrite + binrepos +
+   PKGDIR) because sibling helpers are private and only events.rs + mod.rs
+   are editable in this phase. Acceptable, or should a later phase extract
+   a shared helper (that would touch two_hosts.rs)?

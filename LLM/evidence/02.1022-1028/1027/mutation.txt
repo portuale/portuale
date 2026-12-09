@@ -1,0 +1,46 @@
+===== MUTATION CHECK #1027 =====
+Production reverted: events.rs + plan.rs + stages.rs + ledger.rs + portage-util/event.rs
+(tests, docs, notes, ssh.rs hook kept)
+
+--- WITHOUT production change (expect: new tests FAIL) ---
+error[E0433]: cannot find `RemoteErrorReason` in `events`
+error[E0425]: cannot find function `classify_remote_error` in module `crate::events`
+
+--- SURGICAL: API kept, emissions reverted (expect pipe tests FAIL) ---
+warning: function `remote_error` is never used
+375 | pub(crate) fn remote_error(reason: RemoteErrorReason, detail: &str) {
+test remote::tests::events::remote_error_arch_mismatch_for_a_foreign_binary ... FAILED
+test remote::tests::events::no_event_fd_writes_nothing_and_panics_nothing ... FAILED
+test remote::tests::events::remote_error_host_key_changed_for_a_changed_host_key ... FAILED
+test remote::tests::events::remote_error_unreachable_for_a_refused_port ... FAILED
+test remote::tests::events::text_output_is_byte_identical_with_and_without_the_event_fd ... FAILED
+test remote::tests::events::remote_preflight_events_cover_each_check ... FAILED
+test remote::tests::events::remote_error_no_writable_binary_dir_for_a_missing_dir ... FAILED
+test remote::tests::events::remote_summary_counts_the_resolve_run ... FAILED
+test remote::tests::events::remote_error_clock_skew_for_a_lying_client_clock ... FAILED
+test remote::tests::events::remote_unit_merged_line_shape_and_outcome_vocabulary ... FAILED
+test remote::tests::events::remote_error_ledger_mismatch_for_diverged_provenance ... FAILED
+test remote::tests::events::warn_path_pull_failure_emits_no_remote_error ... ok
+---- remote::tests::events::remote_error_arch_mismatch_for_a_foreign_binary stdout ----
+thread 'remote::tests::events::remote_error_arch_mismatch_for_a_foreign_binary' (3465393) panicked at crates/portuale/src/self_exe.rs:124:9:
+---- remote::tests::events::remote_error_host_key_changed_for_a_changed_host_key stdout ----
+thread 'remote::tests::events::remote_error_host_key_changed_for_a_changed_host_key' (3465395) panicked at crates/portuale/src/self_exe.rs:124:9:
+---- remote::tests::events::remote_error_unreachable_for_a_refused_port stdout ----
+thread 'remote::tests::events::remote_error_unreachable_for_a_refused_port' (3465398) panicked at crates/portuale/src/self_exe.rs:124:9:
+test remote::tests::events::remote_error_unreachable_for_a_refused_port ... FAILED
+test remote::tests::events::remote_error_host_key_changed_for_a_changed_host_key ... FAILED
+test remote::tests::events::remote_error_arch_mismatch_for_a_foreign_binary ... FAILED
+test remote::tests::events::remote_error_clock_skew_for_a_lying_client_clock ... FAILED
+test remote::tests::events::remote_preflight_events_cover_each_check ... FAILED
+test remote::tests::events::remote_error_no_writable_binary_dir_for_a_missing_dir ... FAILED
+test remote::tests::events::remote_error_ledger_mismatch_for_diverged_provenance ... FAILED
+test remote::tests::events::remote_unit_merged_line_shape_and_outcome_vocabulary ... FAILED
+test remote::tests::events::remote_summary_counts_the_resolve_run ... FAILED
+test remote::tests::events::no_event_fd_writes_nothing_and_panics_nothing ... FAILED
+test remote::tests::events::text_output_is_byte_identical_with_and_without_the_event_fd ... FAILED
+test remote::tests::events::warn_path_pull_failure_emits_no_remote_error ... ok
+test result: FAILED. 1 passed; 11 failed; 0 ignored; 0 measured; 1595 filtered out; finished in 2.01s
+
+11/12 fail by assertion with emissions reverted (warn-path absence test passes: nothing is emitted anywhere). Proves non-vacuity.
+
+--- WITH full production change restored (expect: all green) ---

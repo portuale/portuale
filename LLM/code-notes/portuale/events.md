@@ -68,3 +68,23 @@ A run without a sink allocates nothing extra: `start` checks
 
 No existing line changed: the added lines contain `merge_start`/`merge_done`
 and the same `cpv` spelling (`category/pf`) `pkg_start`/`pkg_done` use.
+
+## RemoteErrorReason and the remote_* emit helpers
+
+- The closed reason enum for `remote_error`: `unreachable`, `clock_skew`,
+  `ledger_mismatch`, `no_writable_binary_dir`, `arch_mismatch`,
+  `host_key_changed`, `other`, with the `as_str` spelling the line carries.
+  An unknown failure emits `other`, never an invented reason.
+- `classify_remote_error` order: the host-key sentences first (they ride
+  inside an `unreachable:`-shaped report), then the `unreachable:` marker,
+  then the clock, ledger, binary-dir and architecture gate strings, else
+  `other`.
+- Per-site mapping choices for the `Err(String)` producers: `pull_file` and
+  the ledger read classify from the typed `code` + `stderr` at the failure
+  point (no message matching); `send_bytes`, `client_file_digest` and
+  `install_client_binary` surface only as opaque strings in `plan.rs`, so
+  those sites match on the `unreachable:` marker the producers already
+  emit. The clock-skew reason matches on the gate's detail string because
+  the typed check lives in `preflight.rs`, outside this slice's file list.
+- `remote_fail` emits the classified reason and returns the message
+  unchanged, so fallible call sites keep their `?` shape.

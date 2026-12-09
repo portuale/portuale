@@ -776,6 +776,7 @@ mod binpkg_flow;
 mod client_binary;
 mod config_place;
 mod context;
+mod events;
 mod host_keys;
 mod ledger;
 mod list_installed;

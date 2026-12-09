@@ -1,0 +1,18 @@
+# Gate G round 1, #1027, date 2026-12-09, log /tmp/ponte-1027-gate.log
+cargo fmt --check: exit 0
+cargo clippy --release --all-targets: 0 warnings/errors
+cargo build --release: exit 0
+remote::tests::events: 11 passed
+remote:: (local transport suite): 107 passed
+workspace: 1600 passed (baseline 1565 + 2 #1023 + 4 #1028 + 6 #1024 + 12 #1025 + 11 #1027), 2 failed, 4 ignored
+failures by name: oracle_dump_argv, oracle_dump_two — identical to baseline
+manager decisions Q1 (gap accepted), Q2 (silence correct), Q3 (#1030 filed)
+
+# Gate G round 2 (after fix round 1: F1 emission moved to fail-hard sites),
+# log /tmp/ponte-1027-gate2.log
+cargo fmt --check: exit 0 (incl. untracked events.rs)
+cargo clippy --release --all-targets: 0 warnings/errors
+cargo build --release: exit 0
+remote::tests::events: 12 passed (11 + warn-path test)
+remote:: (local transport suite): 108 passed
+workspace: 1601 passed, 2 failed (baseline names only), 4 ignored

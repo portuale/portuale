@@ -121,6 +121,10 @@ pub fn run_remote_resolve(
     let (values, bin) = match run_preflight_inner(&ctx, control, false) {
         Ok(pair) => pair,
         Err(error) => {
+            crate::events::remote_error(
+                crate::events::classify_remote_error(error.message()),
+                error.message(),
+            );
             eprintln!("{}", error.message());
             return ExitCode::from(1);
         }
@@ -147,7 +151,13 @@ pub fn run_remote_resolve(
     }
     let first_contact =
         ctx.strict_host_key_checking == StrictHostKeyChecking::AcceptNew && is_first_contact(&ctx);
+    for check in &outcome.checks {
+        crate::events::remote_preflight(check.name, check.ok, &check.detail);
+    }
     if !outcome.failures.is_empty() {
+        for failure in &outcome.failures {
+            crate::events::remote_error(crate::events::classify_remote_error(failure), failure);
+        }
         return print_preflight_report(PrintPreflightReportArgs {
             ctx: &ctx,
             checks: &outcome.checks,
@@ -170,6 +180,7 @@ pub fn run_remote_resolve(
     let _placed = match place_config_root(&ctx, control) {
         Ok(placed) => placed,
         Err(message) => {
+            crate::events::remote_error(crate::events::classify_remote_error(&message), &message);
             eprintln!("{message}");
             return ExitCode::from(1);
         }
@@ -251,7 +262,7 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
     let control = control_dir.as_deref();
     // Vdb shadow for the pre-ship pre-check: pulled once for client
     // placement, read directly for server placement.
-    let shadow = load_vdb_shadow(ctx, control)?;
+    let shadow = load_vdb_shadow(ctx, control).map_err(crate::events::remote_fail)?;
     if matches!(ctx.vdb, ConfigPlacement::Server(_)) {
         println!(
             "mrg: note: --remote-vdb is server-side: client merges run stateless (no old hooks, fail-closed collisions)"
@@ -308,7 +319,7 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
         )
     });
     if ships {
-        ensure_client_binary(ctx, control)?;
+        ensure_client_binary(ctx, control).map_err(crate::events::remote_fail)?;
     }
     for entry in entries {
         let version = match &entry.outcome {
@@ -319,10 +330,15 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
             }
             PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } => to.clone(),
             PretendOutcome::NoVisibleCandidate => {
-                return Err(format!(
+                let message = format!(
                     "no binary package available for {}/{}",
                     entry.category, entry.package
-                ));
+                );
+                crate::events::remote_error(
+                    crate::events::classify_remote_error(&message),
+                    &message,
+                );
+                return Err(message);
             }
         };
         let cpv = format!("{}/{}-{version}", entry.category, entry.package);
@@ -330,6 +346,7 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
         if let Some(culprit) = skip.get(&cp) {
             skipped.push(cpv.clone());
             println!(">>> Remote {cpv}: skipped ({culprit} failed)");
+            crate::events::remote_unit(&cpv, "merge", &format!("skipped:{culprit}"));
             continue;
         }
         let unit = run_one_remote_unit(RunOneRemoteUnitArgs {
@@ -353,11 +370,17 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
             Ok(()) => {
                 // The flow's own `>>> Remote merged <cpv>` line is this
                 // unit's trailer; only failed/skipped need plan-level ones.
+                crate::events::remote_unit(&cpv, "merge", "merged");
                 merged += 1;
             }
             Err(message) => {
                 let short = message.lines().next().unwrap_or(&message).to_string();
                 println!("!!! Remote {cpv}: failed: {short}");
+                crate::events::remote_unit(&cpv, "merge", "failed");
+                crate::events::remote_error(
+                    crate::events::classify_remote_error(&message),
+                    &message,
+                );
                 if !keep_going {
                     return Err(message);
                 }
@@ -370,6 +393,11 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
         ">>> Remote summary: {merged} merged, {} failed, {} skipped",
         failures.len(),
         skipped.len()
+    );
+    crate::events::remote_summary(
+        u64::from(merged),
+        failures.len() as u64,
+        skipped.len() as u64,
     );
     let _ = portage_tmpdir;
     if failures.is_empty() {
@@ -550,6 +578,7 @@ pub fn run_remote(ctx: &RemoteContext, json: bool) -> ExitCode {
     let (values, bin) = match run_preflight_inner(ctx, control, json) {
         Ok(pair) => pair,
         Err(PreflightError::Unreachable(message)) => {
+            crate::events::remote_error(crate::events::classify_remote_error(&message), &message);
             if ctx.binpkg.is_none() {
                 if json {
                     println!(
@@ -569,6 +598,7 @@ pub fn run_remote(ctx: &RemoteContext, json: bool) -> ExitCode {
             return ExitCode::from(1);
         }
         Err(PreflightError::Failed(message)) => {
+            crate::events::remote_error(crate::events::classify_remote_error(&message), &message);
             eprintln!("{message}");
             return ExitCode::from(1);
         }
@@ -597,6 +627,12 @@ pub fn run_remote(ctx: &RemoteContext, json: bool) -> ExitCode {
         }
     }
     if !outcome.failures.is_empty() {
+        for check in &outcome.checks {
+            crate::events::remote_preflight(check.name, check.ok, &check.detail);
+        }
+        for failure in &outcome.failures {
+            crate::events::remote_error(crate::events::classify_remote_error(failure), failure);
+        }
         return print_preflight_report(PrintPreflightReportArgs {
             ctx: &ctx,
             checks: &outcome.checks,
@@ -605,6 +641,9 @@ pub fn run_remote(ctx: &RemoteContext, json: bool) -> ExitCode {
             first_contact,
             json,
         });
+    }
+    for check in &outcome.checks {
+        crate::events::remote_preflight(check.name, check.ok, &check.detail);
     }
     print_preflight_report(PrintPreflightReportArgs {
         ctx: &ctx,

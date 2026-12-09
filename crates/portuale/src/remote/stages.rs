@@ -200,6 +200,11 @@ pub(crate) fn pull_file(
             let code = output.status.code();
             let stderr = String::from_utf8_lossy(&output.stderr);
             if !output.status.success() && is_transport_error(code, &stderr) {
+                // No event here: every caller folds the pull failure into
+                // a warning and the merge continues, so there is no
+                // failure to report beside. The message keeps the ssh
+                // sentences and the `unreachable:` marker, so a fail-hard
+                // site still classifies it.
                 return Err(format!(
                     "mrg: client {} unreachable:\n{stderr}",
                     ctx.hostname
