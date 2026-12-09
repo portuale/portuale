@@ -1,0 +1,166 @@
+===== cargo fmt --check =====
+fmt exit=0
+===== cargo clippy --release --all-targets =====
+0
+clippy warning/error lines above (must be 0)
+===== cargo build --release =====
+   Compiling portuale-agent v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent)
+   Compiling sestante v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/sestante)
+    Finished `release` profile [optimized] target(s) in 50.01s
+===== cargo test --release -p portuale-agent-proto mrg =====
+running 22 tests
+test tests::mrg::mrg_accepts_remote_list_installed_without_getbinpkgonly ... ok
+test tests::mrg::mrg_options_are_the_pinned_set ... ok
+test tests::mrg::mrg_refuses_a_choice_outside_the_closed_set ... ok
+test tests::mrg::mrg_refuses_a_hostname_with_a_leading_dash ... ok
+test tests::mrg::mrg_refuses_a_hostname_with_shell_syntax ... ok
+test tests::mrg::mrg_refuses_a_non_numeric_uint ... ok
+test tests::mrg::mrg_refuses_a_placement_outside_server_or_client ... ok
+test tests::mrg::mrg_refuses_a_path_positional ... ok
+test tests::mrg::mrg_refuses_a_port_outside_1_to_65535 ... ok
+test tests::mrg::mrg_refuses_a_relative_path_for_an_abs_path_option ... ok
+test tests::mrg::mrg_refuses_a_relative_key_file ... ok
+test tests::mrg::mrg_refuses_a_run_without_getbinpkgonly ... ok
+test tests::mrg::mrg_refuses_a_user_typed_word_that_changes_the_command ... ok
+test tests::mrg::mrg_refuses_a_vdb_placement_outside_server_or_client ... ok
+test tests::mrg::mrg_refuses_an_option_without_its_value ... ok
+test tests::mrg::mrg_refuses_an_unknown_option ... ok
+test tests::mrg::mrg_refuses_remote_list_installed_with_an_action ... ok
+test tests::mrg::mrg_refuses_remote_list_installed_with_an_atom ... ok
+test tests::mrg::mrg_refuses_remote_list_installed_with_remote_binpkg ... ok
+test tests::mrg::mrg_refuses_remote_options_without_a_hostname ... ok
+test tests::mrg::mrg_refuses_remote_list_installed_without_a_hostname ... ok
+test tests::mrg::mrg_accepts_a_complete_remote_run ... ok
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+===== cargo test --release -p portuale remote::tests::list_installed =====
+running 11 tests
+test remote::tests::list_installed::list_installed_pulls_the_client_tree_once_and_reads_the_server_tree_directly ... ok
+test remote::tests::list_installed::remote_list_installed_with_an_action_is_refused ... ok
+test remote::tests::list_installed::remote_list_installed_with_remote_binpkg_is_refused ... ok
+test remote::tests::list_installed::remote_list_installed_with_an_atom_is_refused ... ok
+test remote::tests::list_installed::remote_list_installed_empty_client_prints_empty_array ... ok
+test remote::tests::list_installed::remote_list_installed_installs_no_client_binary ... ok
+test remote::tests::list_installed::remote_list_installed_missing_slot_defaults_to_zero ... ok
+test remote::tests::list_installed::remote_list_installed_missing_repository_is_null ... ok
+test remote::tests::list_installed::remote_list_installed_bad_build_time_is_null ... ok
+test remote::tests::list_installed::remote_list_installed_prints_sorted_json_array ... ok
+test remote::tests::list_installed::remote_list_installed_reads_a_server_side_vdb_tree ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 1583 filtered out; finished in 0.02s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+===== cargo test --release -p portuale mrg:: (unit regression) =====
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 1560 filtered out; finished in 5.95s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+===== cargo test --release -p portuale remote:: (full remote regression) =====
+test result: ok. 95 passed; 0 failed; 0 ignored; 0 measured; 1499 filtered out; finished in 0.73s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+===== cargo test --release -p portuale-agent-proto (full crate regression) =====
+test result: ok. 64 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+# REPORT — Item 5 #1025, phase C (code, IMPL-A), 2026-12-08
+
+## Files changed (production + docs + notes; no test file touched)
+- `crates/portuale/src/remote/binpkg_flow.rs` (+85): `InstalledListing`,
+  `listing_field`, `installed_list` (sorted rows, decision-3 defaults),
+  `load_installed_list` (Server direct / Client one `pull_dir`),
+  `installed_list_json` (one JSON line, `serde_json`).
+- `crates/portuale/src/remote/plan.rs` (+35): `run_remote_cli` listing
+  branch (atoms / `--remote-binpkg` / action refusals, exit 2, then
+  `run_list_installed`); `run_list_installed` (read-only: no preflight, no
+  config placement, no `record_server_ledger`, no `ensure_client_binary` —
+  verifiable by reading the branch: the only calls are `control_dir`,
+  `load_installed_list`, `installed_list_json`).
+- `crates/portuale/src/mrg.rs` (+10): `remote_list_installed` Opt, last in
+  the remote block (after `remote_portuale_dir`); skipped by
+  `to_emerge_argv` with the other `remote_*` ids automatically.
+- `crates/portuale/src/remote/mod.rs` (+1): `remote_list_installed` last in
+  `REMOTE_OPTION_IDS` (OPTIONS-table order).
+- `crates/portuale/src/remote/ssh.rs` (+2 mine; +18 phase-T scaffolding):
+  `#[cfg(test)]` `PULL_DIR_CALLS.fetch_add` at the top of `pull_dir`.
+  Test-only, compiled out of release builds. Authorized by manager
+  decision 2 (`research.md` § OWNER QUESTION decision 2); disclosed here
+  because the phase-C file list omits `ssh.rs`.
+- `crates/portuale-agent-proto/src/validate.rs` (+42): `MRG_OPTIONS` row
+  last (flag, `Loose`); `--remote-list-installed` appended to
+  `MRG_CHANGES_COMMAND`; `validate_mrg` listing exception (hostname still
+  required via `other_remote`; `--getbinpkgonly` gate skipped when the
+  flag is present; positionals / `--remote-binpkg` / shared-table
+  `Kind::Action` words refused with combination-naming reasons;
+  order-independent via pre-scan).
+- `crates/portuale/Cargo.toml` (+2/-1): `serde_json = "1"` moved from
+  `[dev-dependencies]` to `[dependencies]` (authorized consequence of the
+  always-JSON decision); comment names the printer.
+- `docs/remote-merge.md`: `--remote-list-installed` option-table row
+  (after `--remote-binpkg`); new `### Installed listing` section with one
+  verbatim example line (copied from a real local-transport run);
+  phantom rows `--remote-keep-workdir` and `--remote-jobs` deleted;
+  `:285` prose fixed (no flag mention); `:461` reworded ("if units ever
+  run in parallel"); `:546` slice-history left untouched.
+- `LLM/code-notes/portuale/{remote/{binpkg_flow,plan,mod,ssh}.md,mrg.md,../portuale-agent-proto/validate.md}`:
+  history sections appended; `python3 LLM/tools/code_notes_index.py` ran
+  clean (no output).
+
+## Field-set grounding (Portage citations)
+- `SLOT` raw text incl. `/subslot` (`lib/portage/versions.py:448-454`
+  `slot.split("/")`); missing → `"0"` (manager decision 3).
+- `repository` (`lib/portage/dbapi/vartree.py:103`
+  `_METADATA_FILE_FIELDS`); missing → `null`.
+- `BUILD_TIME` epoch seconds (`lib/portage/package/ebuild/doebuild.py:2762-2768`
+  writer, `dbapi/vartree.py:83` reader); missing/unparseable → `null`.
+- Host confirmation from research S0 (`/var/db/pkg/acct-group/adm-0-r3`).
+
+## Commands and results (all in green.txt above this section)
+- `cargo fmt --check` → exit 0 (one `cargo fmt` pass applied to the new
+  code first; `git diff --stat` of the two phase-T test files shows only
+  the phase-T additions — no test expectation touched).
+- `cargo clippy --release --all-targets` → `0` warning/error lines.
+- `cargo build --release` → ok.
+- `cargo test --release -p portuale-agent-proto mrg` → 22 passed, 0 failed
+  (16 old + 5 new listing tests + extended 23-long pin).
+- `cargo test --release -p portuale remote::tests::list_installed` →
+  11 passed, 0 failed.
+- Regressions: `cargo test --release -p portuale mrg::` → 34 passed;
+  `cargo test --release -p portuale remote::` → 95 passed;
+  `cargo test --release -p portuale-agent-proto` (full crate) →
+  64 + 9 + 14 passed. Zero failures everywhere.
+- Forbidden patterns on added Rust lines → none; `error[E` in green.txt
+  → 0; no backlog numbers in `.rs` comments.
+- Manual binary probes (local transport, scratch VDB, removed after):
+  sorted array exit 0 with
+  `[{"build_time":1700000000,"cpv":"dev-libs/alpha-1.2","repository":"gentoo","slot":"0/1"}]`;
+  atoms / `--remote-binpkg` / `--status` refusals exit 2 with the exact
+  confirmed strings. Docs example line is that verbatim output.
+
+## Open doubts
+- `serde_json` default map order renders keys alphabetically
+  (`build_time,cpv,repository,slot`), not the `cpv,slot,repository,build_time`
+  order of the runbook T example. The tests compare parsed values (order
+  irrelevant); the docs show the real line. If the owner wants display
+  order pinned, that needs `preserve_order` (a new decision, not taken).
+- `installed_list` returns `[]` when `entries()` fails (same leniency as
+  `VdbShadow::from_db`); a missing VDB dir on the client path still fails
+  earlier in `pull_dir` (exit 1), so silence only covers odd backends.
+
+## OWNER QUESTION
+1. `crates/portuale/src/remote/ssh.rs` needed a 2-line `#[cfg(test)]`
+   edit (the counter increment) although the phase-C file list omits it.
+   Manager decision 2 in `research.md` explicitly authorizes it
+   ("File list extended"). Kept minimal and test-only; reverting it
+   fails exactly the `..._once_and_reads_the_server_tree_directly` test.
+   Confirm the extension stands.
+2. Backlog entry #1025 (`LLM/backlog-tasks.md:1084`) still shows the
+   example `mrg --remote-hostname=H --remote-list-installed --json` and
+   would now mislead (no `--json` needed/used). Not in the editable file
+   list, so untouched — manager to update the entry example.
+3. `--remote-list-installed --getbinpkgonly` together is ACCEPTED
+   (manager decision: unnecessary, not forbidden) — pinned by the
+   per-long loop of the extended pin test. Confirm.
+
+Status: DONE

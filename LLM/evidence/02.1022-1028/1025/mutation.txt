@@ -1,0 +1,45 @@
+===== MUTATION CHECK #1025 =====
+Production reverted: binpkg_flow.rs + mrg.rs + plan.rs + remote/mod.rs + validate.rs
+(ssh.rs #[cfg(test)] hook, Cargo.toml, tests, docs, notes kept)
+
+--- WITHOUT production change (expect FAIL) ---
+test tests::mrg::mrg_refuses_a_choice_outside_the_closed_set ... ok
+test tests::mrg::mrg_refuses_a_hostname_with_a_leading_dash ... ok
+test tests::mrg::mrg_refuses_a_path_positional ... ok
+test tests::mrg::mrg_refuses_a_placement_outside_server_or_client ... ok
+test tests::mrg::mrg_refuses_a_port_outside_1_to_65535 ... ok
+test tests::mrg::mrg_refuses_a_hostname_with_shell_syntax ... ok
+test tests::mrg::mrg_refuses_a_non_numeric_uint ... ok
+test tests::mrg::mrg_refuses_a_relative_path_for_an_abs_path_option ... ok
+test tests::mrg::mrg_refuses_a_relative_key_file ... ok
+test tests::mrg::mrg_options_are_the_pinned_set ... FAILED
+test tests::mrg::mrg_accepts_remote_list_installed_without_getbinpkgonly ... FAILED
+test tests::mrg::mrg_refuses_a_run_without_getbinpkgonly ... ok
+test tests::mrg::mrg_refuses_a_user_typed_word_that_changes_the_command ... ok
+test tests::mrg::mrg_refuses_a_vdb_placement_outside_server_or_client ... ok
+test tests::mrg::mrg_refuses_an_option_without_its_value ... ok
+test tests::mrg::mrg_refuses_an_unknown_option ... ok
+test tests::mrg::mrg_refuses_remote_list_installed_with_an_action ... FAILED
+test tests::mrg::mrg_refuses_remote_list_installed_with_an_atom ... FAILED
+test tests::mrg::mrg_accepts_a_complete_remote_run ... ok
+test tests::mrg::mrg_refuses_remote_list_installed_with_remote_binpkg ... FAILED
+test tests::mrg::mrg_refuses_remote_list_installed_without_a_hostname ... FAILED
+test tests::mrg::mrg_refuses_remote_options_without_a_hostname ... ok
+test result: FAILED. 16 passed; 6 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+error[E0425]: cannot find function `load_installed_list` in this scope
+error[E0425]: cannot find function `load_installed_list` in this scope
+error: could not compile `portuale` (lib test) due to 2 previous errors
+
+NOTE on the 16 passing agent tests: validate.rs reverted to the #1022 state (class WITHOUT the listing row). The 6 listing tests + pin FAIL (they need the row). The 6 kind-refusal tests (F1: Choice/Uint/AbsPath/vdb/missing-value) PASS with and without #1025's diff: they pin shared kind-check logic, added per review-1 F1 for coverage. Review round 2 must rule whether that satisfies checklist 2 for them.
+
+--- WITH full production change restored (expect: all green) ---
+
+Restore note: /tmp/ponte-1025-prod.patch had the mod.rs hunk appended to it, so the separate mod.patch failed as already-applied. Tree verified fully restored above (all 5 production diffs present).
+
+--- WITH full production change restored (expect: all green) ---
+test result: FAILED. 0 passed; 12 failed; 0 ignored; 0 measured; 1583 filtered out; finished in 0.01s
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+
+CORRECTION to the block above: the 12 list_installed FAILED lines were the self_exe staleness guard (lib rebuilt before the release binary). After cargo build --release: 12 passed, 0 failed; agent-proto mrg: 22 passed. Tree fully green with the fix.

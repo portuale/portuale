@@ -113,3 +113,29 @@ by these names.
 - Mutation: 17 proto + runner FAIL without fix; F2 surgical (arms reverted,
   test kept) FAILs by assertion; all green restored.
 - Exact final hashes: #1024 `1a0e6f17` (pmtest `69ac735`).
+
+## #1025 — `--remote-list-installed` read-only listing (IMPL-A muse-spark, REV-B muse-spark-ro)
+
+- Research (`research.md`): VdbShadow lacks the fields; field files confirmed
+  on host VDB; refusal mechanism copied from plan.rs guards; server path reuse;
+  1-connection design; class exception option (b); phantom rows confirmed.
+  Manager decisions 1-5 recorded (InstalledDb reads, test hook in ssh.rs,
+  missing-field rules, agent exception, phantom cleanup).
+- T (`red.txt`): 11 binary + 5 agent tests + pin 22→23, all fail by assertion.
+  OWNER Qs answered (pin last, ACCEPT getbinpkgonly combo, refusal strings,
+  serde_json to [dependencies]).
+- C (`green.txt`): reader + printer, option + guards (exit 2), listing branch,
+  always-JSON, agent exception, phantom deletions, docs + example.
+- Gate G round 1: FAILED on temp_dir_keep_scan (new production `.keep()`).
+  Fix 1: guard returned instead. Round 2: FAILED on no_hand_built_vdb_paths
+  (open_vdb_dir call shape). Fix 2: bind `dir` first (allowlisted shape).
+  Round 3/4: green — 1589 passed, only baseline failures.
+- Review 1: BLOCK 1 (backlog numbers in new .rs — also: manager Gate G now
+  scans untracked files), FIX 2 (connection test target, exit-1 test), NOTE 4.
+  Fix round: B1 reword, F1 retarget (honest already-covered), F2 exit-1 test.
+- Review 2: BLOCK 0, FIX 0, NOTE 1 (manager-owned entry example) — APPROVED.
+- Mutation: listing agent tests + pin FAIL without the row; binary tests
+  compile-error without the reader (coupling); 6 kind tests pass with and
+  without (shared logic — reviewer ruled in round 2); all green restored
+  (12 + 22; one staleness-guard false alarm documented and cleared).
+- Exact final hash: #1025 `________` (filled at commit).

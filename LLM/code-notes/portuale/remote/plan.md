@@ -28,3 +28,10 @@ The remote entry points: resolve, plan, and run each unit.
 - The trial path enforces the S8.1 binary gates like the resolve path.
 - Takes the preflight-only `--json` flag and narrows it to the preflight-only shape (`json && ctx.binpkg.is_none()`): the trial path keeps text output. The `Err` arm matches on the `PreflightError` variant, never on message text: unreachable on the preflight-only run exits 255 (plain or JSON object with `"unreachable":true` on stdout), every other failure exits 1, and real runs keep exit 1 on an unreachable client.
 - The preflight-only call in `run_remote_cli` passes the CLI `--json` flag through; the trial call passes `false`.
+
+## fn run_remote_cli (listing branch)
+- `--remote-list-installed` is checked first: atoms, `--remote-binpkg` and actions are refused with combination-naming messages (exit 2, same shape as the binpkg+atoms guard and the action guard); `--getbinpkgonly` is neither required nor refused with the flag. The branch then runs `run_list_installed` directly: no preflight, no config placement, no client-binary install, no ledger, no `PKGDIR` write.
+- `action_selected` names the refused action (`--{action}`), so every action shares one message shape.
+
+## fn run_list_installed
+- Read-only executor for the listing: placed-VDB read plus one JSON line on stdout (exit 0); a placement or read failure goes to stderr (exit 1).

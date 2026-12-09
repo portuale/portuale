@@ -48,6 +48,9 @@ The closed allowlist applied to an agent job's `emerge` and `mrg` argv.
 - `allowlist_file.rs` needed no change: the single-word rule name `mrg` flows through the existing `split_rule`/`keeps_option` path via `RULES` and `rule_options`.
 - Docs: `docs/portuale-agent-network.md` gained the "Threat model of the `mrg` class" section (the three risky options in plain sentences) and `mrg` in the rule-names list.
 
+## validate_mrg (listing exception)
+- `--remote-list-installed` is the last `MRG_OPTIONS` row (a flag) and joins `MRG_CHANGES_COMMAND` (it changes what runs: read vs install). The `--getbinpkgonly` gate is skipped when the flag is present (required for installs, unnecessary for a read, accepted alongside it); the `--remote-hostname` gate still applies through the `other_remote` arm. Positionals, `--remote-binpkg` and shared-table `Kind::Action` words are refused with combination-naming reasons, order-independent via a pre-scan (a `--remote-binpkg` before the flag is the same combination as one after it).
+
 ## DISPATCH_CONF_OPTIONS / ETC_UPDATE_OPTIONS / validate_config_update (#1016)
 - Decision: config updates are a job class (`JobClass::Sestante("dispatch-conf" | "etc-update")`), with closed option tables, pinnable and removable by the allowlist file (`RULES` gained both rows). Rejected: keeping them out of the agent (the refusal captured in `LLM/evidence/02.995/probe.md` is the gap; `qcheck` already runs as a root job and these are its peer applets).
 - No positional word (the applets scan the whole protected tree; a client-supplied directory list is a widening for another day). `--answers` stays: it is the deterministic driver. `--automode` takes `-3`, `-5` or `-7` only (`-9` asks for confirmation, which sestante never does, and the applet refuses it too). Values are the next word; the `=` spelling is not in the table. Options without a short spelling use `""`, which never matches a word.

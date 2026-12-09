@@ -8,6 +8,23 @@ use crate::remote::*;
 /// locally with the remote options dropped).
 pub fn run_remote_cli(matches: &ArgMatches, ctx: RemoteContext, argv: Vec<String>) -> ExitCode {
     let json = matches.get_flag("json");
+    if matches.get_flag("remote_list_installed") {
+        if matches.get_many::<String>("package").is_some() {
+            eprintln!("mrg: --remote-list-installed cannot be combined with target atoms");
+            return ExitCode::from(2);
+        }
+        if ctx.binpkg.is_some() {
+            eprintln!("mrg: --remote-list-installed cannot be combined with --remote-binpkg");
+            return ExitCode::from(2);
+        }
+        if let Some(action) = crate::mrg::action_selected(matches) {
+            eprintln!(
+                "mrg: --remote-list-installed cannot be combined with --{action} (remote runs install, not actions)"
+            );
+            return ExitCode::from(2);
+        }
+        return run_list_installed(&ctx);
+    }
     if ctx.binpkg.is_some() {
         if matches.get_many::<String>("package").is_some() {
             eprintln!("mrg: --remote-binpkg cannot be combined with target atoms");
@@ -26,6 +43,24 @@ pub fn run_remote_cli(matches: &ArgMatches, ctx: RemoteContext, argv: Vec<String
 }
 
 // --- Resolve-path support ----------------------------------------------------------
+
+/// The installed listing: read the placed VDB (pulled once for the
+/// client, directly for a server tree) and print one JSON array. Reads
+/// only: no preflight, no client binary, no ledger, no `PKGDIR` write.
+fn run_list_installed(ctx: &RemoteContext) -> ExitCode {
+    let control_dir = control_dir();
+    let control = control_dir.as_deref();
+    match load_installed_list(ctx, control) {
+        Ok((list, _guard)) => {
+            println!("{}", installed_list_json(&list));
+            ExitCode::from(0)
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::from(1)
+        }
+    }
+}
 
 /// Repo position for one merged entry: `(repo name, commit hash)` from
 /// the repo checkout the entry resolved from (`unknown` when the repo is

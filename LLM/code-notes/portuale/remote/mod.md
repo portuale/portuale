@@ -26,3 +26,6 @@ Remote binary-package merge over SSH (`mrg --remote-*`): option validation and s
 
 ## fn check_remote (edb)
 - Informational (plan §7/§10): the client has no binhosts. Records intent for a future slice that threads it through.
+
+## const REMOTE_OPTION_IDS (listing)
+- `remote_list_installed` rides the remote block last (OPTIONS-table order), so the flag without `--remote-hostname` is the same usage error as every other companion option.

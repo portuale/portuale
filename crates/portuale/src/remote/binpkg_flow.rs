@@ -142,6 +142,99 @@ pub(crate) fn load_vdb_shadow(
     }
 }
 
+// --- Installed listing (`--remote-list-installed`) -----------------------------
+
+/// One installed package for the listing: the directory identity plus
+/// the three served fields, with missing values already defaulted.
+pub(crate) struct InstalledListing {
+    pub(crate) cpv: String,
+    pub(crate) slot: String,
+    pub(crate) repository: Option<String>,
+    pub(crate) build_time: Option<u64>,
+}
+
+/// One trimmed VDB file, `None` when missing, empty or non-UTF-8 (the
+/// caller defaults it: same leniency as the shadow's `CONTENTS` read).
+fn listing_field(
+    db: &dyn portage_vdb::InstalledDb,
+    key: &portage_vdb::EntryKey,
+    name: &str,
+) -> Option<String> {
+    match db.read_file(key, name) {
+        Ok(Some(bytes)) => String::from_utf8(bytes)
+            .ok()
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty()),
+        _ => None,
+    }
+}
+
+/// Every installed package off an already-placed database, sorted by
+/// `category/package-version`. Raw `SLOT` text (with any `/subslot`),
+/// `"0"` when missing; missing repository is `None`; missing or
+/// unparseable `BUILD_TIME` is `None`.
+pub(crate) fn installed_list(db: &dyn portage_vdb::InstalledDb) -> Vec<InstalledListing> {
+    let Ok(keys) = db.entries() else {
+        return Vec::new();
+    };
+    let mut out: Vec<InstalledListing> = keys
+        .iter()
+        .map(|key| InstalledListing {
+            cpv: format!("{}/{}", key.category, key.pf),
+            slot: listing_field(db, key, "SLOT").unwrap_or_else(|| "0".to_string()),
+            repository: listing_field(db, key, "repository"),
+            build_time: listing_field(db, key, "BUILD_TIME")
+                .and_then(|text| text.parse::<u64>().ok()),
+        })
+        .collect();
+    out.sort_by(|a, b| a.cpv.cmp(&b.cpv));
+    out
+}
+
+/// Load the listing for this run: read directly for `server:`
+/// placement, pull once for `client:` placement. Reads only.
+pub(crate) fn load_installed_list(
+    ctx: &RemoteContext,
+    control: Option<&std::path::Path>,
+) -> Result<(Vec<InstalledListing>, Option<TempDir>), String> {
+    match &ctx.vdb {
+        ConfigPlacement::Server(path) => {
+            let dir = std::path::Path::new(path);
+            Ok((
+                installed_list(&portage_vdb::FilesDb::open_vdb_dir(dir)),
+                None,
+            ))
+        }
+        ConfigPlacement::Client(path) => {
+            let tmp = TempDir::new("portuale-remote-vdb");
+            pull_dir(ctx, control, path, tmp.path())?;
+            let dir = tmp.path();
+            Ok((
+                installed_list(&portage_vdb::FilesDb::open_vdb_dir(dir)),
+                Some(tmp),
+            ))
+        }
+    }
+}
+
+/// The listing as one JSON line: one object per package, `null` where
+/// the VDB file was missing.
+// Portage: dbapi/vartree.py, the SLOT/repository/BUILD_TIME served fields
+pub(crate) fn installed_list_json(list: &[InstalledListing]) -> String {
+    let rows: Vec<serde_json::Value> = list
+        .iter()
+        .map(|entry| {
+            serde_json::json!({
+                "cpv": entry.cpv,
+                "slot": entry.slot,
+                "repository": entry.repository.as_deref(),
+                "build_time": entry.build_time,
+            })
+        })
+        .collect();
+    serde_json::to_string(&rows).unwrap_or_else(|_| "[]".to_string())
+}
+
 /// Every merge-bound entry must be `Binary` in a remote plan (the
 /// `--getbinpkgonly` resolve guarantees it); anything else is a usage
 /// error naming the offenders (exit 2 at the call site).

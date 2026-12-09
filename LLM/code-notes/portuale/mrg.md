@@ -33,6 +33,9 @@
 - `--solver` is portuale-only (Portage has no `--solver`).
 - The VDB backend options are mrg-only (feat#157, backlog #305 S3.1).
 
+## const OPTIONS (listing)
+- `remote_list_installed` is the last remote-block row (after `remote_portuale_dir`): a `Flag` printing the client installed packages as one JSON array, always JSON. Skipped by `to_emerge_argv` with the other `remote_*` ids; `preflight_only_remote` is unchanged (the listing branch ignores `--json`).
+
 ## fn emerge_handles
 - Whether the emerge codepath (`pretend::run`, the parse loop in `pretend.rs`) has a branch for `long`. Options it handles are forwarded with their value (`--long=<value>`); the rest go BARE so `pretend::run`'s `report_option` names them by their Portage spelling ("a Portage emerge action/option, but is not yet implemented in portuale") rather than rejecting a `--long=value` form it never saw.
 - The list is keyed to the parse-loop sections in `pretend.rs` (actions, flags, value options, optional-value numerics, append options) and the `lib/_emerge/main.py` option table that `emerge_options.rs` pins; section line numbers recorded there at the time of writing.

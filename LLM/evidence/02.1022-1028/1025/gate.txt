@@ -1,0 +1,24 @@
+# Gate G round 1: FAILED on temp_dir_keep_scan (new production .keep() in
+# load_installed_list) — real failure, fixed in fix round 1 (guard returned).
+# Gate G round 2 below.
+
+# Gate G round 2: FAILED on no_hand_built_vdb_paths (open_vdb_dir call shape
+# outside the blessed allowlist substring) — real failure, fixed in fix round 2
+# (bind dir first, same API). Gate G round 3 below.
+
+# Gate G round 3 (after fix round 2), log /tmp/ponte-1025-gate3.log
+cargo fmt --check: exit 0
+cargo clippy --release --all-targets: 0 warnings/errors
+cargo build --release: exit 0
+no_hand_built_vdb_paths: 1 passed; temp_dir_keep_scan: 1 passed
+list_installed: 11 passed; agent-proto mrg: 22 passed; remote:: 95 passed
+workspace: 1588 passed (baseline 1565 + 2 #1023 + 4 #1028 + 6 #1024 + 11 #1025), 2 failed, 4 ignored
+failures by name: oracle_dump_argv, oracle_dump_two — identical to baseline
+
+# Gate G round 4 (after fix round 1), log /tmp/ponte-1025-gate4.log
+cargo fmt --check: exit 0 (incl. untracked test file, scanned directly)
+cargo clippy --release --all-targets: 0 warnings/errors
+cargo build --release: exit 0
+list_installed: 12 passed
+workspace: 1589 passed (baseline 1565 + 2 #1023 + 4 #1028 + 6 #1024 + 12 #1025), 2 failed, 4 ignored
+failures by name: oracle_dump_argv, oracle_dump_two — identical to baseline

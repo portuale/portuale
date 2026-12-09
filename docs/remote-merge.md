@@ -282,7 +282,7 @@ the run; server-side files are read directly).
 | `/var/db/pkg` (vdb) | client | Required client-side whenever a same-slot replace can run another version's `pkg_prerm/postrm` (its env lives in the vdb). Server keeps a **shadow copy** (pulled at plan start) purely for the collision/ownership pre-check, so a doomed unit fails before shipping its tarball. |
 | `/var/cache/edb` (binhost `Packages` cache) | server | The client has no binhosts; the server resolves `--getbinpkgonly` against its own cache. Never shipped. |
 | target `${ROOT}` | client `/` | `--remote-root` overrides (default `/`). The driver prefixes every mutation; nothing ever touches the server's `/`. |
-| `${PORTAGE_TMPDIR}` work area | client `/var/tmp/portage-remote` | `--remote-workdir`; removed per unit unless `--remote-keep-workdir`. |
+| `${PORTAGE_TMPDIR}` work area | client `/var/tmp/portage-remote` | `--remote-workdir`; removed per unit after the run. |
 | repo position ledger | **both** | §8. |
 
 Mixed placements (e.g. vdb on server for a stateless client image) are
@@ -365,7 +365,6 @@ Required values are clap-required; unknown values exit 2 via clap.
 | `--remote-key-file` | Value | agent/defaults | private key (ansible `private_key_file`); `ssh-agent` recommended, same as Ansible's note. |
 | `--remote-root` | Value | `/` | client `${ROOT}`. |
 | `--remote-workdir` | Value | `/var/tmp/portage-remote` | client per-unit work area. |
-| `--remote-keep-workdir` | Flag | off | keep failed units' workdirs for forensics. |
 | `--remote-etc-portage` | Value | `client:/etc/portage` | `server:<path>` pulls from server instead (§7). |
 | `--remote-vdb` | Value | `client:/var/db/pkg` | `server:<path>` = stateless-client degrade (§7). |
 | `--remote-edb` | Value | `server:<edb-cache>` | informational; always server. |
@@ -373,7 +372,6 @@ Required values are clap-required; unknown values exit 2 via clap.
 | `--remote-max-clock-skew` | Value | `900` | abort if `|server - client|` clock differs by more seconds (`0` disables; §5.5). |
 | `--remote-ssh-args` | Value | `-o ControlMaster=auto -o ControlPersist=60s` | passthrough (ansible `ssh_args`). |
 | `--remote-strict-host-key-checking` | Value `accept-new\|yes\|no` | `accept-new` | TOFU by default (new key added + fingerprint printed, changed key aborts); `yes` for locked-down fleets, `no` only for throwaway labs (§9). |
-| `--remote-jobs` | Value | `1` | units in flight (v1: sequential only; the knob exists so the future parallel slice needs no CLI change). |
 | `--remote-config-protect` | Value | `/etc` | space-separated CONFIG_PROTECT list for the client merge (the placed config's own value wins unless flagged -- slice 6 derives it via `resolved_incremental`). |
 | `--remote-config-protect-mask` | Value | `/etc/env.d` | space-separated CONFIG_PROTECT_MASK list (same derivation rule). |
 | `--remote-ledger-dir` | Value | `<placed-PKGDIR>/remote-ledger` | server ledger directory override (slice 6). |
@@ -382,6 +380,7 @@ Required values are clap-required; unknown values exit 2 via clap.
 | `--remote-portuale-dir` | Value | first writable of `/opt/bin`, `/usr/local/bin` | absolute client directory holding the portuale binary: the same two names are searched there, and an install goes there. A non-root login needs this pointing at a directory it can write; without a writable directory and without the option, preflight fails. |
 | `--remote-transport` | Value `ssh\|local` | `ssh` | how driver scripts and files reach the client; `local` runs the identical generated driver against local paths (offline debugging, SSH-free driver tests). |
 | `--remote-binpkg` | Value | — | bundle, stream and unpack one explicit binpkg file, bypassing resolution (slices 2-4 trials; later an escape hatch). |
+| `--remote-list-installed` | Flag | off | print the client installed packages as one JSON array on stdout (always JSON; refused with atoms, `--remote-binpkg` or actions). See below. |
 | `--json` | Flag | off | with the preflight-only remote run (no atoms, no `--remote-binpkg`, no `--pretend`): print the preflight report as one JSON object on stdout instead of the text lines (see below). Refused without `--check-world`/`--plan-world` anywhere else except with `--status`. |
 
 `--getbinpkgonly` is **forced**: a remote run without it (or with a
@@ -389,6 +388,22 @@ plan containing any non-`Binary` entry) is a usage error, exit 2 --
 "No source build on client" is enforced at the CLI layer, not
 discovered mid-merge. `--pretend` stays local and ignores `--remote-*`
 (prints the shared plan; documents what *would* ship).
+
+### Installed listing
+
+`mrg --remote-hostname=H --remote-list-installed` prints the client
+installed packages as one JSON array on stdout, sorted by
+`category/package-version` -- always JSON, no `--json` needed:
+
+[{"build_time":1700000000,"cpv":"dev-libs/alpha-1.2","repository":"gentoo","slot":"0/1"}]
+
+One object per installed package: `cpv`, the raw `SLOT` text with any
+`/subslot` (`"0"` when missing), `repository` (`null` when missing),
+and `build_time` epoch seconds (`null` when missing or unparseable).
+The run is read-only: nothing is written on the client, in the ledger
+or in `PKGDIR`, and the client binary is not installed; with
+`--remote-vdb=server:<path>` the server-side tree is read directly.
+Refused with atoms, `--remote-binpkg` or actions (exit 2).
 
 ### Preflight report
 
@@ -457,8 +472,8 @@ disables -- only for labs with no NTP).
   `ssh` argv (one `bash -s` per stage-group; preflight separate so a
   failed gate never consumes a bundle).
 - **Client→server**: stdout = the merge log lines (`>>>`/`!!!`
-  family, prefixed per unit so interleaving stays readable when
-  `--remote-jobs` grows); stderr = status channel
+  family, prefixed per unit so interleaving stays readable if units
+  ever run in parallel); stderr = status channel
   (`portuale-remote: <stage> <rc|bytes>` + final
   `STATUS=merged|failed|skipped:<reason>`); exit code = unit fate
   (0/1; 255 reserved for ssh itself, §4). No structured RPC, no

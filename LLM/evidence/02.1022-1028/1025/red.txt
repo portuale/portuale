@@ -1,0 +1,399 @@
+   Compiling portuale-agent-proto v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent-proto)
+    Finished `release` profile [optimized] target(s) in 4.62s
+     Running unittests src/lib.rs (target/release/deps/portuale_agent_proto-79026af9e4ab8add)
+
+running 22 tests
+test tests::mrg::mrg_refuses_a_choice_outside_the_closed_set ... ok
+test tests::mrg::mrg_refuses_a_hostname_with_a_leading_dash ... ok
+test tests::mrg::mrg_refuses_a_non_numeric_uint ... ok
+test tests::mrg::mrg_refuses_a_hostname_with_shell_syntax ... ok
+test tests::mrg::mrg_refuses_a_port_outside_1_to_65535 ... ok
+test tests::mrg::mrg_refuses_a_placement_outside_server_or_client ... ok
+test tests::mrg::mrg_options_are_the_pinned_set ... FAILED
+test tests::mrg::mrg_accepts_remote_list_installed_without_getbinpkgonly ... FAILED
+test tests::mrg::mrg_refuses_a_path_positional ... ok
+test tests::mrg::mrg_refuses_a_relative_path_for_an_abs_path_option ... ok
+test tests::mrg::mrg_refuses_a_relative_key_file ... ok
+test tests::mrg::mrg_refuses_a_run_without_getbinpkgonly ... ok
+test tests::mrg::mrg_refuses_a_user_typed_word_that_changes_the_command ... ok
+test tests::mrg::mrg_refuses_a_vdb_placement_outside_server_or_client ... ok
+test tests::mrg::mrg_refuses_an_option_without_its_value ... ok
+test tests::mrg::mrg_refuses_an_unknown_option ... ok
+test tests::mrg::mrg_refuses_remote_list_installed_with_an_atom ... FAILED
+test tests::mrg::mrg_refuses_remote_list_installed_with_an_action ... FAILED
+test tests::mrg::mrg_refuses_remote_list_installed_with_remote_binpkg ... FAILED
+test tests::mrg::mrg_refuses_remote_options_without_a_hostname ... ok
+test tests::mrg::mrg_refuses_remote_list_installed_without_a_hostname ... FAILED
+test tests::mrg::mrg_accepts_a_complete_remote_run ... ok
+
+failures:
+
+---- tests::mrg::mrg_options_are_the_pinned_set stdout ----
+
+thread 'tests::mrg::mrg_options_are_the_pinned_set' (2072695) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:419:5:
+assertion `left == right` failed
+  left: ["--getbinpkgonly", "--remote-hostname", "--remote-user", "--remote-port", "--remote-key-file", "--remote-timeout", "--remote-ssh-args", "--remote-strict-host-key-checking", "--remote-max-clock-skew", "--remote-root", "--remote-workdir", "--remote-transport", "--remote-binpkg", "--remote-config-protect", "--remote-config-protect-mask", "--remote-etc-portage", "--remote-vdb", "--remote-edb", "--remote-ledger-dir", "--remote-require-ledger-match", "--remote-portuale-binary", "--remote-portuale-dir"]
+ right: ["--getbinpkgonly", "--remote-hostname", "--remote-user", "--remote-port", "--remote-key-file", "--remote-timeout", "--remote-ssh-args", "--remote-strict-host-key-checking", "--remote-max-clock-skew", "--remote-root", "--remote-workdir", "--remote-transport", "--remote-binpkg", "--remote-config-protect", "--remote-config-protect-mask", "--remote-etc-portage", "--remote-vdb", "--remote-edb", "--remote-ledger-dir", "--remote-require-ledger-match", "--remote-portuale-binary", "--remote-portuale-dir", "--remote-list-installed"]
+
+---- tests::mrg::mrg_accepts_remote_list_installed_without_getbinpkgonly stdout ----
+
+thread 'tests::mrg::mrg_accepts_remote_list_installed_without_getbinpkgonly' (2072694) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:14:68:
+["--remote-hostname", "localtest", "--remote-list-installed"]: InvalidArg { index: 2, token: "--remote-list-installed", reason: "not allowed for this job" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- tests::mrg::mrg_refuses_remote_list_installed_with_an_atom stdout ----
+
+thread 'tests::mrg::mrg_refuses_remote_list_installed_with_an_atom' (2072711) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:668:5:
+assertion `left == right` failed
+  left: InvalidArg { index: 2, token: "--remote-list-installed", reason: "not allowed for this job" }
+ right: InvalidArg { index: 3, token: "sys-apps/portage", reason: "--remote-list-installed cannot be combined with target atoms" }
+
+---- tests::mrg::mrg_refuses_remote_list_installed_with_an_action stdout ----
+
+thread 'tests::mrg::mrg_refuses_remote_list_installed_with_an_action' (2072710) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:715:5:
+assertion `left == right` failed
+  left: InvalidArg { index: 2, token: "--remote-list-installed", reason: "not allowed for this job" }
+ right: InvalidArg { index: 3, token: "--status", reason: "--remote-list-installed cannot be combined with --status (remote runs install, not actions)" }
+
+---- tests::mrg::mrg_refuses_remote_list_installed_with_remote_binpkg stdout ----
+
+thread 'tests::mrg::mrg_refuses_remote_list_installed_with_remote_binpkg' (2072712) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:692:5:
+assertion `left == right` failed
+  left: InvalidArg { index: 2, token: "--remote-list-installed", reason: "not allowed for this job" }
+ right: InvalidArg { index: 3, token: "--remote-binpkg", reason: "--remote-list-installed cannot be combined with --remote-binpkg" }
+
+---- tests::mrg::mrg_refuses_remote_list_installed_without_a_hostname stdout ----
+
+thread 'tests::mrg::mrg_refuses_remote_list_installed_without_a_hostname' (2072713) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:645:5:
+assertion `left == right` failed
+  left: InvalidArg { index: 0, token: "--remote-list-installed", reason: "not allowed for this job" }
+ right: InvalidArg { index: 0, token: "--remote-list-installed", reason: "needs --remote-hostname" }
+
+
+failures:
+    tests::mrg::mrg_accepts_remote_list_installed_without_getbinpkgonly
+    tests::mrg::mrg_options_are_the_pinned_set
+    tests::mrg::mrg_refuses_remote_list_installed_with_an_action
+    tests::mrg::mrg_refuses_remote_list_installed_with_an_atom
+    tests::mrg::mrg_refuses_remote_list_installed_with_remote_binpkg
+    tests::mrg::mrg_refuses_remote_list_installed_without_a_hostname
+
+test result: FAILED. 16 passed; 6 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p portuale-agent-proto --lib`
+================ PORTUALE LIST_INSTALLED ================
+   Compiling portuale-agent-proto v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent-proto)
+   Compiling portuale v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale)
+    Finished `release` profile [optimized] target(s) in 53.56s
+     Running unittests src/lib.rs (target/release/deps/portuale-2c8ccba7843b9c6f)
+
+running 11 tests
+test remote::tests::list_installed::list_installed_pulls_the_client_tree_once_and_reads_the_server_tree_directly ... FAILED
+test remote::tests::list_installed::remote_list_installed_empty_client_prints_empty_array ... FAILED
+test remote::tests::list_installed::remote_list_installed_missing_slot_defaults_to_zero ... FAILED
+test remote::tests::list_installed::remote_list_installed_with_an_action_is_refused ... FAILED
+test remote::tests::list_installed::remote_list_installed_with_remote_binpkg_is_refused ... FAILED
+test remote::tests::list_installed::remote_list_installed_prints_sorted_json_array ... FAILED
+test remote::tests::list_installed::remote_list_installed_reads_a_server_side_vdb_tree ... FAILED
+test remote::tests::list_installed::remote_list_installed_bad_build_time_is_null ... FAILED
+test remote::tests::list_installed::remote_list_installed_missing_repository_is_null ... FAILED
+test remote::tests::list_installed::remote_list_installed_with_an_atom_is_refused ... FAILED
+test remote::tests::list_installed::remote_list_installed_installs_no_client_binary ... FAILED
+
+failures:
+
+---- remote::tests::list_installed::list_installed_pulls_the_client_tree_once_and_reads_the_server_tree_directly stdout ----
+
+thread 'remote::tests::list_installed::list_installed_pulls_the_client_tree_once_and_reads_the_server_tree_directly' (2076371) panicked at crates/portuale/src/remote/tests/list_installed.rs:428:5:
+assertion `left == right` failed: the client placement pulls exactly once
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- remote::tests::list_installed::remote_list_installed_empty_client_prints_empty_array stdout ----
+
+thread 'remote::tests::list_installed::remote_list_installed_empty_client_prints_empty_array' (2076373) panicked at crates/portuale/src/remote/tests/list_installed.rs:185:5:
+assertion `left == right` failed: the listing exits 0:
+stdout:
+
+stderr:
+error: unexpected argument '--remote-list-installed' found
+
+  tip: a similar argument exists: '--remote-hostname'
+
+Usage: mrg --remote-hostname <remote_hostname> --remote-transport <remote_transport> --remote-root <remote_root> --remote-workdir <remote_workdir> [ATOM]...
+
+For more information, try '--help'.
+
+  left: Some(2)
+ right: Some(0)
+
+---- remote::tests::list_installed::remote_list_installed_missing_slot_defaults_to_zero stdout ----
+
+thread 'remote::tests::list_installed::remote_list_installed_missing_slot_defaults_to_zero' (2076376) panicked at crates/portuale/src/remote/tests/list_installed.rs:210:5:
+assertion `left == right` failed: the listing exits 0:
+stdout:
+
+stderr:
+error: unexpected argument '--remote-list-installed' found
+
+  tip: a similar argument exists: '--remote-hostname'
+
+Usage: mrg --remote-hostname <remote_hostname> --remote-transport <remote_transport> --remote-root <remote_root> --remote-workdir <remote_workdir> [ATOM]...
+
+For more information, try '--help'.
+
+  left: Some(2)
+ right: Some(0)
+
+---- remote::tests::list_installed::remote_list_installed_with_an_action_is_refused stdout ----
+
+thread 'remote::tests::list_installed::remote_list_installed_with_an_action_is_refused' (2076379) panicked at crates/portuale/src/remote/tests/list_installed.rs:331:5:
+the message names the combination:
+error: unexpected argument '--remote-list-installed' found
+
+  tip: a similar argument exists: '--remote-hostname'
+
+Usage: mrg --remote-hostname <remote_hostname> --remote-transport <remote_transport> --remote-root <remote_root> --remote-workdir <remote_workdir> [ATOM]...
+
+For more information, try '--help'.
+
+
+---- remote::tests::list_installed::remote_list_installed_with_remote_binpkg_is_refused stdout ----
+
+thread 'remote::tests::list_installed::remote_list_installed_with_remote_binpkg_is_refused' (2076381) panicked at crates/portuale/src/remote/tests/list_installed.rs:311:5:
+the message names the combination:
+error: unexpected argument '--remote-list-installed' found
+
+  tip: a similar argument exists: '--remote-hostname'
+
+Usage: mrg --remote-hostname <remote_hostname> --remote-transport <remote_transport> --remote-root <remote_root> --remote-workdir <remote_workdir> [ATOM]...
+
+For more information, try '--help'.
+
+
+---- remote::tests::list_installed::remote_list_installed_prints_sorted_json_array stdout ----
+
+thread 'remote::tests::list_installed::remote_list_installed_prints_sorted_json_array' (2076377) panicked at crates/portuale/src/remote/tests/list_installed.rs:127:5:
+assertion `left == right` failed: the listing exits 0:
+stdout:
+
+stderr:
+error: unexpected argument '--remote-list-installed' found
+
+  tip: a similar argument exists: '--remote-hostname'
+
+Usage: mrg --remote-hostname <remote_hostname> --remote-transport <remote_transport> --remote-root <remote_root> --remote-workdir <remote_workdir> [ATOM]...
+
+For more information, try '--help'.
+
+  left: Some(2)
+ right: Some(0)
+
+---- remote::tests::list_installed::remote_list_installed_reads_a_server_side_vdb_tree stdout ----
+
+thread 'remote::tests::list_installed::remote_list_installed_reads_a_server_side_vdb_tree' (2076378) panicked at crates/portuale/src/remote/tests/list_installed.rs:358:5:
+assertion `left == right` failed: the listing exits 0:
+stdout:
+
+stderr:
+error: unexpected argument '--remote-list-installed' found
+
+  tip: a similar argument exists: '--remote-hostname'
+
+Usage: mrg --remote-hostname <remote_hostname> --remote-transport <remote_transport> --remote-root <remote_root> --remote-workdir <remote_workdir> [ATOM]...
+
+For more information, try '--help'.
+
+  left: Some(2)
+ right: Some(0)
+
+---- remote::tests::list_installed::remote_list_installed_bad_build_time_is_null stdout ----
+
+thread 'remote::tests::list_installed::remote_list_installed_bad_build_time_is_null' (2076372) panicked at crates/portuale/src/remote/tests/list_installed.rs:252:5:
+assertion `left == right` failed: the listing exits 0:
+stdout:
+
+stderr:
+error: unexpected argument '--remote-list-installed' found
+
+  tip: a similar argument exists: '--remote-hostname'
+
+Usage: mrg --remote-hostname <remote_hostname> --remote-transport <remote_transport> --remote-root <remote_root> --remote-workdir <remote_workdir> [ATOM]...
+
+For more information, try '--help'.
+
+  left: Some(2)
+ right: Some(0)
+
+---- remote::tests::list_installed::remote_list_installed_missing_repository_is_null stdout ----
+
+thread 'remote::tests::list_installed::remote_list_installed_missing_repository_is_null' (2076375) panicked at crates/portuale/src/remote/tests/list_installed.rs:161:5:
+assertion `left == right` failed: the listing exits 0:
+stdout:
+
+stderr:
+error: unexpected argument '--remote-list-installed' found
+
+  tip: a similar argument exists: '--remote-hostname'
+
+Usage: mrg --remote-hostname <remote_hostname> --remote-transport <remote_transport> --remote-root <remote_root> --remote-workdir <remote_workdir> [ATOM]...
+
+For more information, try '--help'.
+
+  left: Some(2)
+ right: Some(0)
+
+---- remote::tests::list_installed::remote_list_installed_with_an_atom_is_refused stdout ----
+
+thread 'remote::tests::list_installed::remote_list_installed_with_an_atom_is_refused' (2076380) panicked at crates/portuale/src/remote/tests/list_installed.rs:291:5:
+the message names the combination:
+error: unexpected argument '--remote-list-installed' found
+
+  tip: a similar argument exists: '--remote-hostname'
+
+Usage: mrg --remote-hostname <remote_hostname> --remote-transport <remote_transport> --remote-root <remote_root> --remote-workdir <remote_workdir> [ATOM]...
+
+For more information, try '--help'.
+
+
+---- remote::tests::list_installed::remote_list_installed_installs_no_client_binary stdout ----
+
+thread 'remote::tests::list_installed::remote_list_installed_installs_no_client_binary' (2076374) panicked at crates/portuale/src/remote/tests/list_installed.rs:392:5:
+assertion `left == right` failed: the listing exits 0:
+stdout:
+
+stderr:
+error: unexpected argument '--remote-list-installed' found
+
+  tip: a similar argument exists: '--remote-hostname'
+
+Usage: mrg --remote-hostname <remote_hostname> --remote-transport <remote_transport> --remote-root <remote_root> --remote-workdir <remote_workdir> [ATOM]...
+
+For more information, try '--help'.
+
+  left: Some(2)
+ right: Some(0)
+
+
+failures:
+    remote::tests::list_installed::list_installed_pulls_the_client_tree_once_and_reads_the_server_tree_directly
+    remote::tests::list_installed::remote_list_installed_bad_build_time_is_null
+    remote::tests::list_installed::remote_list_installed_empty_client_prints_empty_array
+    remote::tests::list_installed::remote_list_installed_installs_no_client_binary
+    remote::tests::list_installed::remote_list_installed_missing_repository_is_null
+    remote::tests::list_installed::remote_list_installed_missing_slot_defaults_to_zero
+    remote::tests::list_installed::remote_list_installed_prints_sorted_json_array
+    remote::tests::list_installed::remote_list_installed_reads_a_server_side_vdb_tree
+    remote::tests::list_installed::remote_list_installed_with_an_action_is_refused
+    remote::tests::list_installed::remote_list_installed_with_an_atom_is_refused
+    remote::tests::list_installed::remote_list_installed_with_remote_binpkg_is_refused
+
+test result: FAILED. 0 passed; 11 failed; 0 ignored; 0 measured; 1583 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p portuale --lib`
+
+# REPORT — Item 5 #1025, phase T (red tests, IMPL-A), 2026-12-08
+
+## Files changed
+- `crates/portuale/src/remote/tests/list_installed.rs` (new, +~440 lines):
+  11 tests. `mod list_installed;` added in
+  `crates/portuale/src/remote/tests/mod.rs` (alphabetical slot after
+  `ledger`).
+- `crates/portuale/src/remote/ssh.rs` (test-only addition, production
+  code untouched): `#[cfg(test)]` static `PULL_DIR_CALLS` plus
+  `pull_dir_calls()` / `reset_pull_dir_calls()`. No increment yet —
+  phase C wires it into `pull_dir`.
+- `crates/portuale-agent-proto/src/tests/mrg.rs` (test-only): `PINNED`
+  22 → 23 (`--remote-list-installed` appended last), `mrg_value` gains a
+  `None` arm for the flag, 5 new listing tests appended.
+
+## What each test pins (Portage citation, one per test)
+Portage has no remote mode; every citation is field semantics, and each
+test docstring names it.
+- `remote_list_installed_prints_sorted_json_array`: sorted-by-cpv array
+  of `{cpv, slot, repository, build_time}`. Citation: `dbapi/vartree.py`
+  (`SLOT`, `repository`, `BUILD_TIME`) + `versions.py` slot split.
+- `remote_list_installed_missing_repository_is_null`: missing file →
+  `null`. Citation: `dbapi/vartree.py:103` (`repository` in
+  `_METADATA_FILE_FIELDS`).
+- `remote_list_installed_empty_client_prints_empty_array`: `[]`.
+  Citation: `dbapi/vartree.py` served-field set.
+- `remote_list_installed_missing_slot_defaults_to_zero`: missing `SLOT`
+  → `"0"`. Citation: `portage-vdb` `aux_get` invalid-slot default +
+  `versions.py:448-454` split.
+- `remote_list_installed_bad_build_time_is_null`: missing/unparseable
+  `BUILD_TIME` → `null`. Citation: `doebuild.py:2762-2768` (writer) +
+  `dbapi/vartree.py:83` (reader).
+- `..._with_an_atom_is_refused` / `..._with_remote_binpkg_is_refused` /
+  `..._with_an_action_is_refused`: exit 2 + message naming the
+  combination. Citation: `remote/plan.rs:11-15,67-82` refusal shape
+  (exit 2, `eprintln!`, names the combination).
+- `remote_list_installed_reads_a_server_side_vdb_tree`:
+  `--remote-vdb=server:<tmp>` reads that tree. Citation:
+  `load_vdb_shadow` `Server` arm (`binpkg_flow.rs:133-134`).
+- `remote_list_installed_installs_no_client_binary`: bindir absent after
+  a good listing (mirrors `s8_pretend_installs_nothing`).
+- `list_installed_pulls_the_client_tree_once_and_reads_the_server_tree_directly`:
+  client placement = 1 `pull_dir` spawn, server = 0. Citation: #1025
+  entry one-round-trip demand; pull is `ssh.rs` `pull_dir`.
+- `mrg_accepts_remote_list_installed_without_getbinpkgonly`: listing +
+  hostname, no `--getbinpkgonly` → accepted (manager decision 4).
+- `mrg_refuses_remote_list_installed_without_a_hostname`: refused,
+  reason `needs --remote-hostname` (mirrors `REMOTE_OPTION_IDS` rule).
+- `mrg_refuses_remote_list_installed_with_an_atom` /
+  `..._with_remote_binpkg` / `..._with_an_action`: refused, reason
+  names the `--remote-list-installed` combination.
+- Extended pin `mrg_options_are_the_pinned_set`: lists 23 longs incl.
+  `--remote-list-installed` (manager decision 4).
+
+## Commands and results
+- `cargo build --release` → ok (49 s).
+- `cargo fmt --check` → clean (one `cargo fmt` pass applied, touched
+  only the new/edited files).
+- `cargo clippy --release --all-targets` → `grep -c '^warning\|^error'`
+  prints `0`. (One finding fixed on the way: `too_many_arguments` on
+  the 6-arg VDB helper → `VdbEntryArgs` struct per repo rules; the
+  `PINNED [&str; 22]` length → 23.)
+- `cargo test --release -p portuale-agent-proto mrg` → 16 passed,
+  6 failed (5 new listing tests + the extended pinned-set test).
+- `cargo test --release -p portuale remote::tests::list_installed` →
+  0 passed, 11 failed.
+- Gate T on this file: `grep -c 'error\[E'` → `0`;
+  `grep -c 'panicked at\|assertion'` → `30` (>= 16 new tests).
+- Every failure is by assertion: binary tests see clap's
+  `unexpected argument '--remote-list-installed'` (exit 2) where the
+  specified behaviour wants exit 0 + JSON, or exit 2 with a
+  combination-naming message; the counter test sees `left: 0, right: 1`;
+  the agent tests see `not allowed for this job` / unknown-long where
+  the class exception is specified.
+- No existing test changed its expectation; the only existing test that
+  fails is `mrg_options_are_the_pinned_set`, by design (the pin lists
+  the new long while `MRG_OPTIONS` does not have it yet).
+- Scratch: `/tmp/portuale-td-portuale-remote-vdb-*` kept dir from the
+  counter test removed; all other scratch auto-removed by `TempDir`.
+
+## Open doubts
+- Parallel-safety of the counter test: it holds
+  `PLACED_CONFIG_ENV_LOCK`, which every known in-process `pull_dir`
+  caller also holds (config placements, merge stages). Verified by
+  grep; a future caller that pulls without the lock would flake the
+  `== 1` assert.
+- `serde_json` is a dev-dependency of the `portuale` crate today; phase
+  C's production JSON printer will need it as a main dependency.
+
+## OWNER QUESTION
+1. Pin-order coupling: the extended pin appends `--remote-list-installed`
+   last. Phase C must insert the `MRG_OPTIONS` row in the same position
+   (after `--remote-portuale-dir`) and add the long to
+   `MRG_CHANGES_COMMAND`; any other position breaks the pin on order.
+   Confirm the row goes last in the remote block.
+2. Listing + `--getbinpkgonly` together: the extended pin's per-long
+   loop accepts each long alongside `--getbinpkgonly`, so phase C must
+   ACCEPT (not refuse) that combination — the flag is unnecessary, not
+   forbidden. Confirm.
+3. Exact refusal strings are mine (mirroring `plan.rs` shapes):
+   `mrg: --remote-list-installed cannot be combined with target atoms`,
+   `... with --remote-binpkg`, `... with --status (remote runs install,
+   not actions)`. Confirm the wording, or give the strings phase C
+   must print.

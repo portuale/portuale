@@ -272,6 +272,7 @@ const REMOTE_OPTION_IDS: &[&str] = &[
     "remote_require_ledger_match",
     "remote_portuale_binary",
     "remote_portuale_dir",
+    "remote_list_installed",
 ];
 
 fn get(matches: &ArgMatches, id: &str) -> Option<String> {

@@ -697,6 +697,11 @@ static MRG_OPTIONS: &[MrgOption] = &[
         takes_value: true,
         kind: MrgValue::AbsPath,
     },
+    MrgOption {
+        long: "--remote-list-installed",
+        takes_value: false,
+        kind: MrgValue::Loose,
+    },
 ];
 
 /// A user-typed word with one of these longs changes the command.
@@ -707,6 +712,7 @@ static MRG_CHANGES_COMMAND: &[&str] = &[
     "--vdb-backend",
     "--vdb-path",
     "--future-options",
+    "--remote-list-installed",
 ];
 
 /// Checks an `mrg` argv against the closed remote-run set.
@@ -716,10 +722,22 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
     let mut getbinpkgonly = false;
     let mut hostname = false;
     let mut other_remote = false;
+    // The listing is order-independent: a `--remote-binpkg` before the
+    // flag is the same combination as one after it.
+    let listing = args
+        .iter()
+        .any(|word| mrg_word_long(word) == Some("--remote-list-installed"));
     let mut index = 0;
     while index < args.len() {
         let word = args[index].as_str();
         if !word.starts_with('-') {
+            if listing {
+                return Err(refusal(
+                    args,
+                    index,
+                    "--remote-list-installed cannot be combined with target atoms",
+                ));
+            }
             check_positional(index, word, JobClass::Mrg, args)?;
             positionals.push(word.to_owned());
             index += 1;
@@ -730,6 +748,19 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
             && long.is_some_and(|long| MRG_CHANGES_COMMAND.contains(&long))
         {
             return Err(refusal(args, index, REASON_CHANGES_COMMAND));
+        }
+        if listing
+            && long
+                .is_some_and(|long| lookup_long(long).is_some_and(|spec| spec.kind == Kind::Action))
+        {
+            let long = long.unwrap_or(word);
+            return Err(refusal(
+                args,
+                index,
+                &format!(
+                    "--remote-list-installed cannot be combined with {long} (remote runs install, not actions)"
+                ),
+            ));
         }
         let Some(option) = long.and_then(|long| MRG_OPTIONS.iter().find(|row| row.long == long))
         else {
@@ -754,6 +785,13 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
             index += 1;
             continue;
         }
+        if listing && option.long == "--remote-binpkg" {
+            return Err(refusal(
+                args,
+                index,
+                "--remote-list-installed cannot be combined with --remote-binpkg",
+            ));
+        }
         let (value, value_at) = match word.split_once('=') {
             Some((_, inline)) => (inline, index),
             None => match args.get(index + 1) {
@@ -773,7 +811,9 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
         });
         index = value_at + 1;
     }
-    if !getbinpkgonly {
+    // The listing reads, it installs nothing, so the install-semantics
+    // flag is unnecessary with it (but accepted alongside it).
+    if !getbinpkgonly && !listing {
         return Err(InvalidArg {
             index: 0,
             token: args.first().cloned().unwrap_or_else(|| "mrg".to_owned()),

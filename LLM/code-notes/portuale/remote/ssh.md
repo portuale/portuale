@@ -15,3 +15,6 @@ The ssh transport: argv, control sockets, running scripts, copying files.
 
 ## fn send_bytes
 - Carries bytes the server never wrote to disk: old-hook envs staged for the merge driver (backlog #171).
+
+## static PULL_DIR_CALLS (test-only)
+- Counts `pull_dir` spawns so the listing test proves the client tree crosses the connection exactly once (test-only counter, compiled out of release builds).

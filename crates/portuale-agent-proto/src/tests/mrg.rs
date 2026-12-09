@@ -65,7 +65,7 @@ const GOOD: &[&str] = &[
 ];
 
 /// Every long the class admits, in OPTIONS-table order.
-const PINNED: [&str; 22] = [
+const PINNED: [&str; 23] = [
     "--getbinpkgonly",
     "--remote-hostname",
     "--remote-user",
@@ -88,6 +88,7 @@ const PINNED: [&str; 22] = [
     "--remote-require-ledger-match",
     "--remote-portuale-binary",
     "--remote-portuale-dir",
+    "--remote-list-installed",
 ];
 
 /// One good value per value-taking long; `None` for the two flags.
@@ -114,6 +115,7 @@ fn mrg_value(long: &str) -> Option<&'static str> {
         "--remote-ledger-dir" => Some("/var/cache/remote-ledger"),
         "--remote-portuale-binary" => Some("/opt/portuale"),
         "--remote-portuale-dir" => Some("/opt/bin"),
+        "--remote-list-installed" => None,
         _ => panic!("no good value for {long}"),
     }
 }
@@ -611,6 +613,111 @@ fn mrg_refuses_a_hostname_with_a_leading_dash() {
             index: 1,
             token: "--remote-hostname=-oProxyCommand=curl".to_owned(),
             reason: "not allowed for this job".to_owned(),
+        }
+    );
+}
+
+/// `--remote-list-installed` with `--remote-hostname` and no
+/// `--getbinpkgonly` is accepted: the listing reads, it installs nothing.
+///
+/// Portage has no remote mode; the oracle is `docs/portuale-agent-network.md`
+/// and the `mrg.rs` OPTIONS table.
+#[test]
+fn mrg_accepts_remote_list_installed_without_getbinpkgonly() {
+    let validated = accepts(&["--remote-hostname", "localtest", "--remote-list-installed"]);
+    assert!(validated.positionals.is_empty(), "{validated:?}");
+    assert!(
+        validated
+            .options
+            .iter()
+            .any(|option| option.long == "--remote-list-installed"),
+        "{validated:?}"
+    );
+}
+
+/// `--remote-list-installed` without `--remote-hostname` is refused with a
+/// message that names it.
+///
+/// Portage has no remote mode; the oracle is `docs/portuale-agent-network.md`
+/// and the `mrg.rs` OPTIONS table.
+#[test]
+fn mrg_refuses_remote_list_installed_without_a_hostname() {
+    assert_eq!(
+        refuses(&["--remote-list-installed"], &[]),
+        InvalidArg {
+            index: 0,
+            token: "--remote-list-installed".to_owned(),
+            reason: "needs --remote-hostname".to_owned(),
+        }
+    );
+}
+
+/// The listing takes no atoms: the positional is refused with a message
+/// naming the combination.
+///
+/// Portage has no remote mode; the oracle is `docs/portuale-agent-network.md`
+/// and the `mrg.rs` OPTIONS table.
+#[test]
+fn mrg_refuses_remote_list_installed_with_an_atom() {
+    let words = [
+        "--remote-hostname",
+        "localtest",
+        "--remote-list-installed",
+        "sys-apps/portage",
+    ];
+    assert_eq!(
+        refuses(&words, &[]),
+        InvalidArg {
+            index: 3,
+            token: "sys-apps/portage".to_owned(),
+            reason: "--remote-list-installed cannot be combined with target atoms".to_owned(),
+        }
+    );
+}
+
+/// The listing takes no `--remote-binpkg`: refused with a message naming
+/// the combination.
+///
+/// Portage has no remote mode; the oracle is `docs/portuale-agent-network.md`
+/// and the `mrg.rs` OPTIONS table.
+#[test]
+fn mrg_refuses_remote_list_installed_with_remote_binpkg() {
+    let words = [
+        "--remote-hostname",
+        "localtest",
+        "--remote-list-installed",
+        "--remote-binpkg",
+        "/tmp/x.tbz2",
+    ];
+    assert_eq!(
+        refuses(&words, &[]),
+        InvalidArg {
+            index: 3,
+            token: "--remote-binpkg".to_owned(),
+            reason: "--remote-list-installed cannot be combined with --remote-binpkg".to_owned(),
+        }
+    );
+}
+
+/// The listing takes no action: refused with a message naming the
+/// combination.
+///
+/// Portage has no remote mode; the oracle is `docs/portuale-agent-network.md`
+/// and the `mrg.rs` OPTIONS table.
+#[test]
+fn mrg_refuses_remote_list_installed_with_an_action() {
+    let words = [
+        "--remote-hostname",
+        "localtest",
+        "--remote-list-installed",
+        "--status",
+    ];
+    assert_eq!(
+        refuses(&words, &[]),
+        InvalidArg {
+            index: 3,
+            token: "--status".to_owned(),
+            reason: "--remote-list-installed cannot be combined with --status (remote runs install, not actions)".to_owned(),
         }
     );
 }

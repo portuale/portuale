@@ -1100,6 +1100,16 @@ const OPTIONS: &[Opt] = &[
         missing: "",
         help: "absolute client directory holding the portuale binary (default: first writable of /opt/bin, /usr/local/bin); a non-root login needs this pointing at a directory it can write",
     },
+    Opt {
+        id: "remote_list_installed",
+        long: "--remote-list-installed",
+        alias: None,
+        short: None,
+        kind: Kind::Flag,
+        choices: &[],
+        missing: "",
+        help: "print the client installed packages as one JSON array (refused with atoms, --remote-binpkg or actions)",
+    },
     // mrg-only: which installed-package database backend the run reads.
     // Never reaches `to_emerge_argv` (ids start with `vdb_`) and is not an
     // `emerge` option.

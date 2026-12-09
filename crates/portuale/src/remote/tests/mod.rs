@@ -778,6 +778,7 @@ mod config_place;
 mod context;
 mod host_keys;
 mod ledger;
+mod list_installed;
 mod merge_script;
 mod plan;
 mod preflight;

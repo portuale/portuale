@@ -30,3 +30,8 @@ Checking the binary plan and running the binpkg flow: bundle, stream, unpack, ph
 ## fn run_bundle_stage
 - Backlog #171b: the trial path places and loads the client config like `run_remote_resolve` does (same shape as `run_remote_resolve`), then loads the same repos + resolved config `pretend::run` merges with (`load_repos_and_config`: one shared resolver call, no duplicate logic). The placed config's `INSTALL_MASK` (+ the `no{man,info,doc}` fold), resolved `FEATURES`, and `PORTAGE_BZIP2_COMMAND` feed `build_bundle` / the env regen exactly as `run_remote_plan`'s own values do. There is no config-less mode left here; a pull or resolve failure is a hard error like the resolve path's own.
 - The S8.2 install, like the resolve path.
+
+## fn installed_list / fn load_installed_list / fn installed_list_json
+- Read-only installed listing: one row per live entry off the already-placed database (`entries` listing order, then sorted by `category/package-version`), raw `SLOT` text with any `/subslot` (`"0"` when missing), `repository` as `None` when missing, `BUILD_TIME` parsed to `u64` (`None` when missing or unparseable). Reads via `read_file`, not `aux_get`: the listing keeps the raw slot text, which `aux_get` would collapse. Field semantics from Portage `lib/portage/dbapi/vartree.py:79-105` (the served field set) and `lib/portage/package/ebuild/doebuild.py:2762-2768` (the `BUILD_TIME` writer).
+- `load_installed_list` mirrors `load_vdb_shadow`'s placement arms (direct read for `server:`, one `pull_dir` for `client:`), so the listing costs one round trip on the default placement and zero on a server tree.
+- `installed_list_json` always renders the array (`serde_json` is a main dependency for this printer).
