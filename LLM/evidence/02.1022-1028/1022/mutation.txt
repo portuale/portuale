@@ -1,0 +1,40 @@
+===== MUTATION CHECK #1022 =====
+Production reverted via: git apply -R /tmp/ponte-1022-prod.patch
+(validate.rs + auth.rs only; tests, docs, notes kept)
+
+--- WITHOUT production change (expect: new tests FAIL) ---
+test tests::mrg::mrg_refuses_a_hostname_with_a_leading_dash ... FAILED
+test tests::mrg::mrg_options_are_the_pinned_set ... FAILED
+test tests::mrg::mrg_accepts_a_complete_remote_run ... FAILED
+test tests::mrg::mrg_refuses_a_path_positional ... FAILED
+test tests::mrg::mrg_refuses_a_non_numeric_uint ... FAILED
+test tests::mrg::mrg_refuses_a_hostname_with_shell_syntax ... FAILED
+test tests::mrg::mrg_refuses_a_choice_outside_the_closed_set ... FAILED
+test tests::mrg::mrg_refuses_a_port_outside_1_to_65535 ... FAILED
+test tests::mrg::mrg_refuses_a_relative_key_file ... FAILED
+test tests::mrg::mrg_refuses_a_placement_outside_server_or_client ... FAILED
+test tests::mrg::mrg_refuses_a_relative_path_for_an_abs_path_option ... FAILED
+test tests::mrg::mrg_refuses_a_run_without_getbinpkgonly ... FAILED
+test tests::mrg::mrg_refuses_a_user_typed_word_that_changes_the_command ... FAILED
+test tests::mrg::mrg_refuses_an_option_without_its_value ... FAILED
+test tests::mrg::mrg_refuses_a_vdb_placement_outside_server_or_client ... FAILED
+test tests::mrg::mrg_refuses_an_unknown_option ... FAILED
+test tests::mrg::mrg_refuses_remote_options_without_a_hostname ... FAILED
+test result: FAILED. 0 passed; 17 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+test mrg_local_transport_job_runs_to_exit_zero ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+
+--- F2 SURGICAL: auth prod arms reverted, F2 test kept (expect FAIL) ---
+test auth::tests::refuses_an_mrg_program_outside_the_trusted_bin_directory ... FAILED
+thread 'auth::tests::refuses_an_mrg_program_outside_the_trusted_bin_directory' (2054229) panicked at crates/portuale-agent/src/auth.rs:627:14:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+--- WITH full production change restored (expect: all green) ---
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+test mrg_local_transport_job_runs_to_exit_zero ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.29s

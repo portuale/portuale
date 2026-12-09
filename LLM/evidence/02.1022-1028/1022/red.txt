@@ -1,0 +1,242 @@
+===== COMMAND 1: cargo test --release -p portuale-agent-proto mrg =====
+   Compiling portuale-agent-proto v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent-proto)
+    Finished `release` profile [optimized] target(s) in 6.87s
+     Running unittests src/lib.rs (target/release/deps/portuale_agent_proto-79026af9e4ab8add)
+
+running 11 tests
+test tests::mrg::mrg_options_are_the_pinned_set ... FAILED
+test tests::mrg::mrg_refuses_a_placement_outside_server_or_client ... FAILED
+test tests::mrg::mrg_refuses_a_hostname_with_shell_syntax ... FAILED
+test tests::mrg::mrg_accepts_a_complete_remote_run ... FAILED
+test tests::mrg::mrg_refuses_a_path_positional ... FAILED
+test tests::mrg::mrg_refuses_a_user_typed_word_that_changes_the_command ... FAILED
+test tests::mrg::mrg_refuses_an_unknown_option ... FAILED
+test tests::mrg::mrg_refuses_a_port_outside_1_to_65535 ... FAILED
+test tests::mrg::mrg_refuses_remote_options_without_a_hostname ... FAILED
+test tests::mrg::mrg_refuses_a_run_without_getbinpkgonly ... FAILED
+test tests::mrg::mrg_refuses_a_relative_key_file ... FAILED
+
+failures:
+
+---- tests::mrg::mrg_options_are_the_pinned_set stdout ----
+
+thread 'tests::mrg::mrg_options_are_the_pinned_set' (1623693) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:418:5:
+assertion `left == right` failed
+  left: []
+ right: ["--getbinpkgonly", "--remote-hostname", "--remote-user", "--remote-port", "--remote-key-file", "--remote-timeout", "--remote-ssh-args", "--remote-strict-host-key-checking", "--remote-max-clock-skew", "--remote-root", "--remote-workdir", "--remote-transport", "--remote-binpkg", "--remote-config-protect", "--remote-config-protect-mask", "--remote-etc-portage", "--remote-vdb", "--remote-edb", "--remote-ledger-dir", "--remote-require-ledger-match", "--remote-portuale-binary", "--remote-portuale-dir"]
+
+---- tests::mrg::mrg_refuses_a_placement_outside_server_or_client stdout ----
+
+thread 'tests::mrg::mrg_refuses_a_placement_outside_server_or_client' (1623696) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:204:5:
+assertion `left == right` failed
+  left: InvalidArg { index: 0, token: "mrg", reason: "program not allowed" }
+ right: InvalidArg { index: 3, token: "--remote-etc-portage=elsewhere:/x", reason: "not allowed for this job" }
+
+---- tests::mrg::mrg_refuses_a_hostname_with_shell_syntax stdout ----
+
+thread 'tests::mrg::mrg_refuses_a_hostname_with_shell_syntax' (1623694) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:130:9:
+assertion `left == right` failed: "bad host"
+  left: InvalidArg { index: 0, token: "mrg", reason: "program not allowed" }
+ right: InvalidArg { index: 2, token: "bad host", reason: "not allowed for this job" }
+
+---- tests::mrg::mrg_accepts_a_complete_remote_run stdout ----
+
+thread 'tests::mrg::mrg_accepts_a_complete_remote_run' (1623692) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:14:68:
+["--getbinpkgonly", "--remote-hostname", "localtest", "--remote-user", "tester", "--remote-port", "2222", "--remote-key-file", "/run/client.key", "--remote-timeout", "10", "--remote-ssh-args", "-o StrictHostKeyChecking=no", "--remote-strict-host-key-checking", "accept-new", "--remote-max-clock-skew", "900", "--remote-root", "/", "--remote-workdir", "/var/tmp/portage-remote", "--remote-transport", "local", "--remote-binpkg", "/tmp/bin.pkg.tbz2", "--remote-config-protect", "/etc", "--remote-config-protect-mask", "/etc/env.d", "--remote-etc-portage", "server:/etc/portage", "--remote-vdb", "client:/var/db/pkg", "--remote-edb", "server:/var/cache/edb", "--remote-ledger-dir", "/var/cache/remote-ledger", "--remote-require-ledger-match", "--remote-portuale-binary", "/opt/portuale", "--remote-portuale-dir", "/opt/bin"]: InvalidArg { index: 0, token: "mrg", reason: "program not allowed" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- tests::mrg::mrg_refuses_a_path_positional stdout ----
+
+thread 'tests::mrg::mrg_refuses_a_path_positional' (1623695) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:316:9:
+assertion `left == right` failed: /x
+  left: InvalidArg { index: 0, token: "mrg", reason: "program not allowed" }
+ right: InvalidArg { index: 3, token: "/x", reason: "path argument not allowed" }
+
+---- tests::mrg::mrg_refuses_a_user_typed_word_that_changes_the_command stdout ----
+
+thread 'tests::mrg::mrg_refuses_a_user_typed_word_that_changes_the_command' (1623700) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:389:9:
+assertion `left == right` failed: ["--getbinpkgonly", "--remote-hostname", "localtest"]
+  left: InvalidArg { index: 0, token: "mrg", reason: "program not allowed" }
+ right: InvalidArg { index: 1, token: "--remote-hostname", reason: "changes the command" }
+
+---- tests::mrg::mrg_refuses_an_unknown_option stdout ----
+
+thread 'tests::mrg::mrg_refuses_an_unknown_option' (1623701) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:283:5:
+assertion `left == right` failed
+  left: InvalidArg { index: 0, token: "mrg", reason: "program not allowed" }
+ right: InvalidArg { index: 3, token: "--remote-nonsense", reason: "not allowed for this job" }
+
+---- tests::mrg::mrg_refuses_a_port_outside_1_to_65535 stdout ----
+
+thread 'tests::mrg::mrg_refuses_a_port_outside_1_to_65535' (1623697) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:156:9:
+assertion `left == right` failed: "0"
+  left: InvalidArg { index: 0, token: "mrg", reason: "program not allowed" }
+ right: InvalidArg { index: 4, token: "0", reason: "not allowed for this job" }
+
+---- tests::mrg::mrg_refuses_remote_options_without_a_hostname stdout ----
+
+thread 'tests::mrg::mrg_refuses_remote_options_without_a_hostname' (1623702) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:450:5:
+assertion `left == right` failed
+  left: InvalidArg { index: 0, token: "mrg", reason: "program not allowed" }
+ right: InvalidArg { index: 0, token: "--getbinpkgonly", reason: "needs --remote-hostname" }
+
+---- tests::mrg::mrg_refuses_a_run_without_getbinpkgonly stdout ----
+
+thread 'tests::mrg::mrg_refuses_a_run_without_getbinpkgonly' (1623699) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:260:5:
+assertion `left == right` failed
+  left: InvalidArg { index: 0, token: "mrg", reason: "program not allowed" }
+ right: InvalidArg { index: 0, token: "--remote-hostname", reason: "needs --getbinpkgonly" }
+
+---- tests::mrg::mrg_refuses_a_relative_key_file stdout ----
+
+thread 'tests::mrg::mrg_refuses_a_relative_key_file' (1623698) panicked at crates/portuale-agent-proto/src/tests/mrg.rs:181:5:
+assertion `left == right` failed
+  left: InvalidArg { index: 0, token: "mrg", reason: "program not allowed" }
+ right: InvalidArg { index: 4, token: "relative/key", reason: "not allowed for this job" }
+
+
+failures:
+    tests::mrg::mrg_accepts_a_complete_remote_run
+    tests::mrg::mrg_options_are_the_pinned_set
+    tests::mrg::mrg_refuses_a_hostname_with_shell_syntax
+    tests::mrg::mrg_refuses_a_path_positional
+    tests::mrg::mrg_refuses_a_placement_outside_server_or_client
+    tests::mrg::mrg_refuses_a_port_outside_1_to_65535
+    tests::mrg::mrg_refuses_a_relative_key_file
+    tests::mrg::mrg_refuses_a_run_without_getbinpkgonly
+    tests::mrg::mrg_refuses_a_user_typed_word_that_changes_the_command
+    tests::mrg::mrg_refuses_an_unknown_option
+    tests::mrg::mrg_refuses_remote_options_without_a_hostname
+
+test result: FAILED. 0 passed; 11 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p portuale-agent-proto --lib`
+
+===== COMMAND 2: cargo test --release -p portuale-agent --test runner mrg_local_transport =====
+   Compiling portuale-agent-proto v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent-proto)
+   Compiling portuale-agent v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent)
+    Finished `release` profile [optimized] target(s) in 9.25s
+     Running tests/runner.rs (target/release/deps/runner-f7fe95a75171c98c)
+
+running 1 test
+test mrg_local_transport_job_runs_to_exit_zero ... FAILED
+
+failures:
+
+---- mrg_local_transport_job_runs_to_exit_zero stdout ----
+
+thread 'mrg_local_transport_job_runs_to_exit_zero' (1624438) panicked at crates/portuale-agent/tests/runner.rs:1310:10:
+the mrg local-transport argv is allowlisted: InvalidArg { index: 0, token: "/tmp/portuale-agent-1624437-mrg-local-0/agentbin/portuale", reason: "program not allowed" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    mrg_local_transport_job_runs_to_exit_zero
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p portuale-agent --test runner`
+
+===== COMMAND 3: cargo clippy --release --all-targets -p portuale-agent-proto -p portuale-agent =====
+    Checking portuale-agent-proto v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent-proto)
+    Checking portuale-agent v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent)
+    Finished `release` profile [optimized] target(s) in 1.74s
+
+===== COMMAND 4: cargo fmt --check =====
+(exit 0, no output; verified FMT_OK before the test runs)
+# REPORT (phase T, IMPL-A, 2026-12-08)
+
+Files changed (additions only, no existing test touched):
+- crates/portuale-agent-proto/src/tests/mrg.rs (new): 11 tests, all calling
+  validate_argv("mrg", ...). No reference to JobClass::Mrg (the variant does
+  not exist yet; naming it would not compile), so every test fails today with
+  `program not allowed` at index 0 and passes only when the `mrg` arm lands.
+- crates/portuale-agent-proto/src/tests/mod.rs (+1 line): `mod mrg;`.
+- crates/portuale-agent/tests/runner.rs (+112 lines, 0 deletions): one import
+  line (`auth::{AllowlistValidator, Validator}`) and
+  `mrg_local_transport_job_runs_to_exit_zero`.
+
+What each test pins (oracle for all: Portage has no remote mode; oracle is
+docs/portuale-agent-network.md + the mrg.rs OPTIONS table — one line in each
+test's doc comment):
+1. mrg_refuses_a_hostname_with_shell_syntax: "bad host" and "bad;host" refused
+   at the value word (index 2), "not allowed for this job".
+2. mrg_refuses_a_port_outside_1_to_65535: "0" and "65536" refused at the value
+   word (index 4), "not allowed for this job" (grounds mrg.rs + remote/mod.rs
+   u16 range 1-65535).
+3. mrg_refuses_a_relative_key_file: "relative/key" refused at the value word
+   (index 4), "not allowed for this job".
+4. mrg_refuses_a_placement_outside_server_or_client:
+   "--remote-etc-portage=elsewhere:/x" refused at index 3 (grounds
+   ConfigPlacement::parse, remote/mod.rs); "--remote-edb client:/x" refused at
+   index 4 (client has no binhosts, remote/mod.rs).
+5. mrg_accepts_a_complete_remote_run: the full 22-word binpkg-flow argv (all
+   required + one value per kind, --getbinpkgonly present) is accepted with
+   empty positionals, non-empty options, every reported option inside the
+   pinned set; plus a resolve-flow argv with atom "sys-apps/portage" keeps its
+   positional.
+6. mrg_refuses_a_run_without_getbinpkgonly: GOOD minus the flag refused at
+   index 0 with reason "needs --getbinpkgonly" (mirrors "needs --pretend").
+7. mrg_refuses_an_unknown_option: "--remote-nonsense" refused at index 3, and
+   agent-typed "--vdb-backend sqlite" refused at index 3, both "not allowed
+   for this job" (vdb-backend is mrg-only but NOT admitted).
+8. mrg_refuses_a_path_positional: "/x", "./x", "x.ebuild" refused at index 3,
+   "path argument not allowed" (as in emerge).
+9. mrg_refuses_a_user_typed_word_that_changes_the_command: user-typed
+   --remote-hostname, --remote-transport, --remote-binpkg, --vdb-backend,
+   --vdb-path, --future-options each refused "changes the command" at its own
+   index (owner Q1 set); a user-typed --remote-user + value rides along and
+   validates identically to the untyped form.
+10. mrg_options_are_the_pinned_set: rule_options("mrg") equals exactly the 22
+    longs (21 remote_* in OPTIONS-table order + --getbinpkgonly first); every
+    pinned long validates in a minimal job; phantom doc rows
+    --remote-keep-workdir/--remote-jobs refused (not in mrg.rs::OPTIONS).
+11. mrg_refuses_remote_options_without_a_hostname (owner Q3, not in the 8
+    listed items — see OWNER QUESTION 1): ["--getbinpkgonly", "--remote-port",
+    "22"] refused at index 0, "needs --remote-hostname".
+12. mrg_local_transport_job_runs_to_exit_zero (runner.rs): validates the
+    s8-style binpkg-flow argv (host localtest, transport local, scratch client
+    root/workdir/bindir/clientetc, fixture binpkg) through
+    AllowlistValidator::with_bin_dir, submits it via Runner, and requires
+    Done + exit 0. The trusted program word is a scratch "portuale" wrapper
+    script that exports the s8 env and execs the release binary, so the job
+    stays hermetic without touching process env.
+
+Commands and results:
+- sh LLM/tools/check-work-space.sh -> exit 0 (/tmp and /var/tmp ok).
+- cargo fmt && cargo fmt --check -> clean (git diff shows only the files above).
+- cargo test --release -p portuale-agent-proto mrg -> 11 failed, 0 passed;
+  grep -c 'error[E' = 0; grep -c 'panicked at' = 11. Every failure is
+  left = program-not-allowed vs the specified right (assertion, not compile).
+- cargo test --release -p portuale-agent --test runner mrg_local_transport ->
+  1 failed (panics at runner.rs:1310 in .expect on the validator:
+  "program not allowed"); grep -c 'error[E' = 0.
+- cargo clippy --release --all-targets -p portuale-agent-proto
+  -p portuale-agent -> exit 0, 0 warnings/errors.
+- git diff --numstat: 1+/0- (mod.rs), 112+/0- (runner.rs); mrg.rs new. No
+  existing test edited, none deleted, none ignored.
+
+Open doubts:
+- Exact refusal strings/indices for the future validator are spec choices in
+  these tests (value kinds -> "not allowed for this job" at the value word;
+  missing flags -> "needs --X" at index 0; unknown/not-admitted ->
+  "not allowed for this job"; user_extra Q1 -> "changes the command"). Phase C
+  implements to match; any mismatch surfaces as a fix round, not a test edit.
+- Test 9 requires the Q1 user_extra check to run BEFORE table lookup for the
+  three non-admitted names (--vdb-backend/--vdb-path/--future-options).
+- The runner test's real execution (exit 0) is unverified on the unfixed tree
+  by construction; the argv/env mirror s8_run, whose flow passes in this
+  environment (baseline: 1565 portuale lib tests green, only 2 unrelated xattr
+  oracle-order failures). Its binary-freshness check asserts presence only,
+  not dep-info mtime; gates run `cargo build --release` first.
+
+OWNER QUESTION:
+1. Test 11 pins owner decision Q3 but was not in the 8 listed items. Keep it,
+   or drop it and leave Q3 untested?
+2. Confirm the pin reading: exactly 21 remote_* + --getbinpkgonly admitted;
+   --vdb-backend/--vdb-path/--future-options refused "not allowed for this
+   job" when agent-typed (test 7) yet "changes the command" when user-typed
+   (test 9, needs a pre-table Q1 check).
+3. Test 9 has no "action" case: no mrg action is in the admitted set, so there
+   is no admitted action a user could type. Is that the right reading of Q1,
+   or should a specific action word be covered?

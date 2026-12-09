@@ -1,0 +1,161 @@
+===== COMMAND 1: cargo fmt --check =====
+exit: 0
+
+===== COMMAND 2: cargo clippy --release --all-targets =====
+    Checking portuale-agent-proto v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent-proto)
+    Checking portuale-agent v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent)
+    Checking portuale v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale)
+    Finished `release` profile [optimized] target(s) in 13.53s
+exit: 0
+warning/error lines:
+0
+
+===== COMMAND 3: cargo build --release =====
+   Compiling portuale-agent-proto v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent-proto)
+   Compiling portuale-agent v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent)
+    Finished `release` profile [optimized] target(s) in 7.78s
+build exit: 0
+
+===== COMMAND 4: cargo test --release -p portuale-agent-proto mrg =====
+   Compiling portuale-agent-proto v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent-proto)
+    Finished `release` profile [optimized] target(s) in 6.95s
+     Running unittests src/lib.rs (target/release/deps/portuale_agent_proto-79026af9e4ab8add)
+
+running 11 tests
+test tests::mrg::mrg_options_are_the_pinned_set ... ok
+test tests::mrg::mrg_refuses_a_path_positional ... ok
+test tests::mrg::mrg_refuses_a_hostname_with_shell_syntax ... ok
+test tests::mrg::mrg_refuses_a_relative_key_file ... ok
+test tests::mrg::mrg_refuses_a_placement_outside_server_or_client ... ok
+test tests::mrg::mrg_refuses_a_port_outside_1_to_65535 ... ok
+test tests::mrg::mrg_refuses_an_unknown_option ... ok
+test tests::mrg::mrg_refuses_a_user_typed_word_that_changes_the_command ... ok
+test tests::mrg::mrg_refuses_remote_options_without_a_hostname ... ok
+test tests::mrg::mrg_refuses_a_run_without_getbinpkgonly ... ok
+test tests::mrg::mrg_accepts_a_complete_remote_run ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+
+     Running tests/framing.rs (target/release/deps/framing-efd688e930f955d6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+     Running tests/roundtrip.rs (target/release/deps/roundtrip-14bd60f52bf1e267)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+
+exit: 0
+
+===== COMMAND 5: cargo test --release -p portuale-agent --test runner mrg_local_transport =====
+   Compiling portuale-agent-proto v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent-proto)
+   Compiling portuale-agent v300.83.0 (/home/vivo/repo/PORTUALE/portuale/crates/portuale-agent)
+    Finished `release` profile [optimized] target(s) in 8.67s
+     Running tests/runner.rs (target/release/deps/runner-f7fe95a75171c98c)
+
+running 1 test
+test mrg_local_transport_job_runs_to_exit_zero ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.29s
+
+exit: 0
+# REPORT (phase C, IMPL-A)
+
+Date: see `date +%F` -> 2026-12-08. Branch `backlog/1022-1028-ponte` in both repos, no commits made.
+
+## Files changed (this phase only; phase-T test files untouched)
+
+- crates/portuale-agent-proto/src/validate.rs (+331/-? lines): `JobClass::Mrg`
+  variant; `validate_argv` `"mrg"` arm calling new `validate_mrg(args,
+  user_extra)`; dedicated `MRG_OPTIONS` exact table (22 rows:
+  `--getbinpkgonly` first, then the 21 `remote_*` longs in `mrg.rs::OPTIONS`
+  order); `MrgValue` kind enum with per-kind value checks; pre-table
+  `MRG_CHANGES_COMMAND` Q1 set; `--getbinpkgonly` REQUIRED gate
+  (`needs --getbinpkgonly`); `--remote-hostname` presence gate
+  (`needs --remote-hostname`); `RULES += "mrg"`; `rule_name(Mrg) => "mrg"`;
+  `rule_options("mrg")` returns the mrg longs; `class_actions(Mrg) => &[]`;
+  `check_positional(Mrg, ...)` atom-or-set arm shared with `Update`.
+  `ALLOWED` (the emerge table) NOT touched.
+- crates/portuale-agent/src/auth.rs (+4 lines): `split_program` gets
+  `at("mrg")` -> `("mrg", 1)` and `at("portuale")` + `mrg` -> `("mrg", 2)`.
+- docs/portuale-agent-network.md (+28/-? lines): new section "Threat model
+  of the `mrg` class" naming the three admitted risky options in plain
+  sentences; rule-names list gains `mrg`.
+- LLM/code-notes/portuale-agent-proto/validate.md (+11 lines): new
+  `## JobClass::Mrg / validate_mrg` history section; then
+  `python3 LLM/tools/code_notes_index.py` ran clean (exit 0, no index drift:
+  existing file edited, no new file).
+- crates/portuale-agent/src/allowlist_file.rs: NO CHANGE NEEDED. `RULES` and
+  `rule_options("mrg")` flow through the existing `split_rule` /
+  `keeps_option` path (single-word rule name); read `parse`/`split_rule`
+  (`allowlist_file.rs:122-178`) to confirm before deciding.
+
+## Per-decision grounding (Portage 3.0.83 source in portuale/3rdparty/portage;
+## oracle for the mrg surface is mrg.rs::OPTIONS + remote::check_remote, since
+## Portage has no remote mode)
+
+- Table membership: `crates/portuale/src/mrg.rs:889-1102` holds exactly the 21
+  `remote_*` rows, all `short: None`, `Kind::Value` except
+  `--remote-require-ledger-match` (`Kind::Flag`); `--getbinpkgonly` is
+  `Kind::Flag` (`mrg.rs:491-495`). Short spellings (e.g. `-G`) are refused:
+  deny-by-default, like the sestante applets.
+- Host name: non-empty, no `@` (`remote/mod.rs:301-306`), plus shell-syntax
+  refusal (space, `;`, other metacharacters).
+- Port: `u16` parse, `> 0` (`remote/mod.rs:307-312`).
+- Timeout / max-clock-skew: `u64` parse (`remote/mod.rs:313-324`).
+- Choices: strict-host-key-checking `accept-new|yes|no` (`mrg.rs:959`,
+  `remote/mod.rs:327-332`); transport `ssh|local` (`mrg.rs:999`,
+  `remote/mod.rs:333-337`).
+- Placements: `ConfigPlacement::parse` shape (`remote/mod.rs:120-132`) for
+  `--remote-etc-portage`/`--remote-vdb`; edb server-only
+  (`remote/mod.rs:345-356`).
+- Absolute paths: `--remote-key-file`, `--remote-portuale-binary`,
+  `--remote-portuale-dir` (backlog entry; runtime `remote/mod.rs:366-374`
+  for the dir), `--remote-workdir`; `--remote-ssh-args` one free-text value
+  with no per-token check (`remote/mod.rs:167,381`); `--remote-root`,
+  `--remote-binpkg`, `--remote-ledger-dir`, `--remote-config-protect(-mask)`
+  loose non-empty (mirror-the-runtime owner answer Q2).
+- `--getbinpkgonly` REQUIRED mirrors the `validate_revdep_rebuild`
+  `--pretend` gate shape (`validate.rs:797-806`); the remote run enforces it
+  anyway (`remote/plan.rs:67-70`).
+- Q1 pre-table check covers `--remote-hostname`, `--remote-transport`,
+  `--remote-binpkg`, `--vdb-backend`, `--vdb-path`, `--future-options`
+  (owner answer Q1); the last three are not admitted, so the check runs
+  BEFORE the table lookup (phase-T test 9 pins this). No mrg action is
+  admitted, so there is no admitted-action case (manager T-answer 3).
+- Q3: any other remote option without `--remote-hostname` is refused
+  (`needs --remote-hostname`), mirroring `REMOTE_OPTION_IDS`
+  (`remote/mod.rs:252-275`) and the binary's own refusal
+  (`remote/mod.rs:293-298`).
+
+## Commands and results
+
+- `sh LLM/tools/check-work-space.sh` -> exit 0 (`/tmp` 95% free, `/var/tmp`
+  99% free).
+- `cargo fmt --check` -> exit 0 (after one `cargo fmt` pass that reformatted
+  only the new `matches!` layout in validate.rs; `git diff --stat` shows only
+  the four listed files plus the two phase-T test files).
+- `cargo clippy --release --all-targets` -> exit 0; `grep -c '^warning\|^error'`
+  -> 0.
+- `cargo build --release` -> exit 0.
+- `cargo test --release -p portuale-agent-proto mrg` -> 11 passed, 0 failed.
+- `cargo test --release -p portuale-agent --test runner mrg_local_transport`
+  -> 1 passed, 0 failed (real local-transport `portuale mrg` job, exit 0).
+- Full workspace suite NOT run (manager runs Gate G per the task brief).
+
+## Open doubts
+
+- None blocking. The refusal strings/indices were fixed by the phase-T pins
+  and the implementation matches every one of them; any residual disagreement
+  is a fix-round matter, not a test edit.
+
+## OWNER QUESTION
+
+- allowlist_file.rs needed no change (single-word `mrg` rule flows through
+  the existing path). Confirm you agree no file edit is wanted there.
+- The docs threat-model section says the isolation of the agent is the
+  installer's job and that `--remote-ssh-args` is not checked token by token,
+  per the brief. Confirm the wording stands or hand back an edit.

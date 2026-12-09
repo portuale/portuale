@@ -1,0 +1,17 @@
+# Gate G round 1, #1022, date 2026-12-08, log /tmp/ponte-1022-gate.log
+cargo fmt --check: exit 0
+cargo clippy --release --all-targets: 0 warnings/errors
+cargo build --release: exit 0
+portuale-agent-proto: 53 passed (42 + 11 new mrg)
+portuale-agent runner: new real-agent mrg test passed (1 passed, 23 filtered out)
+workspace (portuale lib): 1577 passed, 2 failed, 4 ignored
+failures by name: helpers::xattr::tests::oracle_dump_argv,
+  helpers::xattr::tests::oracle_dump_two — identical to baseline-failures.txt (env xattr order)
+
+# Gate G round 2 (after fix round 1), log /tmp/ponte-1022-gate2.log
+cargo fmt --check: exit 0
+cargo clippy --release --all-targets: 0 warnings/errors
+cargo build --release: exit 0
+portuale-agent-proto: 59 passed (53 + 5 F1 + 1 N2)
+portuale-agent (lib + runner mrg test): green
+workspace (portuale lib): 1577 passed, 2 failed (baseline names only), 4 ignored
