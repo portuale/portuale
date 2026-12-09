@@ -163,3 +163,32 @@ by these names.
   by design); restored 12/12 green (one self_exe staleness false alarm
   cleared by rebuild).
 - Exact final hash: #1027 `5445f099` (filled at commit).
+
+## Batch close
+
+All six items DONE on branch `backlog/1022-1028-ponte` (no push, per grant).
+pmtest branch `backlog/1022-1028-ponte`: one commit `69ac735` (unpushed).
+
+Portuale commits (in order):
+- `6cec8b8a` #1023 ledger 50 (code+evidence+closeout amended in)
+- `67c0c3fa` #1028 lock (code+evidence+closeout amended in)
+- `1a0e6f17` #1024 preflight + `1b2a1fbe` close-out (hash-exact convention
+  from here on: backlog/proof cite final hashes, close-out committed forward)
+- `eb1d6970` #1022 agent class + `d9144965` close-out
+- `9fb0e84c` #1025 listing + `66a983e0` close-out
+- `5445f099` #1027 events + `1bf24b7b` close-out
+
+pmtest final suite (2026-12-09): 5229 passed, 3 failed — all three
+environmental/pre-existing, none reachable from this batch's diff:
+- `test_standalone_ebuild_package_applies_per_entry_binpkg_compress`:
+  EACCES on `/var/tmp/portage/dev-libs` (`portage:portage`-owned).
+- `test_ebuild_network_sandbox_gives_src_phases_a_fresh_network_namespace`:
+  host netns carries tunnel interfaces (`tunl0 gre0 …`), test expects `lo` only.
+- `test_pkgdir_scan_reads_a_multi_instance_xpak_from_the_cat_pn_subdir`:
+  passes in isolation; full-suite CorpusDrift flake under parallel load.
+
+Residues filed: #1029 (atomic binhost Packages cache write, from #1028 N2),
+#1030 (binary-plan required_by triage, from #1027 probe).
+Phantom doc rows (`--remote-keep-workdir`, `--remote-jobs`) removed in #1025.
+Convention change for this batch: Gate G forbidden scan covers untracked
+`.rs` files too (review-1 #1025 caught a miss).
