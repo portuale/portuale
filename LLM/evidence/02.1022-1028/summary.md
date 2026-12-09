@@ -162,4 +162,4 @@ by these names.
   (emissions only) → 11/12 fail by assertion (warn-path absence test passes
   by design); restored 12/12 green (one self_exe staleness false alarm
   cleared by rebuild).
-- Exact final hash: #1027 `________` (filled at commit).
+- Exact final hash: #1027 `5445f099` (filled at commit).
