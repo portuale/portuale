@@ -138,4 +138,4 @@ by these names.
   compile-error without the reader (coupling); 6 kind tests pass with and
   without (shared logic — reviewer ruled in round 2); all green restored
   (12 + 22; one staleness-guard false alarm documented and cleared).
-- Exact final hash: #1025 `________` (filled at commit).
+- Exact final hash: #1025 `9fb0e84c` (filled at commit).
