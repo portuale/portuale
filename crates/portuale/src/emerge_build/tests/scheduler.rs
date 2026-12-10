@@ -373,6 +373,48 @@ fn a_rebuild_trigger_does_not_make_the_dependency_wait_for_its_dependent() {
     let _ = std::fs::remove_dir_all(&portage_tmpdir);
 }
 
+/// A package whose `required_by` names itself (it builds with its installed
+/// version) must still be dispatched, not wait on itself forever.
+#[test]
+fn a_package_that_requires_itself_does_not_wait_on_itself() {
+    let mut selfish = source_entry(
+        "schedcyca",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    selfish.required_by = vec![("dev-libs".into(), "schedcyca".into())];
+    let entries = vec![selfish];
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let root = tempdir();
+    let distdir = tempdir();
+    let portage_tmpdir = tempdir();
+    let options = ebuild_merge::MergeOptions {
+        distdir: distdir.path().to_path_buf(),
+        config_root: config_root.clone(),
+        ..ebuild_merge::MergeOptions::default()
+    };
+    let display = scheduler_display(1);
+    let policy = mrg_director::LoadAwarePolicy::new(1, None);
+    run_build_scheduler(RunBuildSchedulerArgs {
+        entries: &entries,
+        repos: &repos,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        options: &options,
+        keep_going: true,
+        buildpkg: None,
+        buildpkg_exclude: &[],
+        policy: &policy,
+        display: &display,
+    })
+    .expect("the entry merges");
+    let _ = vdb_mtime(&root, "dev-libs/schedcyca-1.0");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&portage_tmpdir);
+}
+
 /// Each package's pretend block replays whole, in merge-list order.
 #[test]
 fn pkg_pretend_replays_in_merge_list_order() {

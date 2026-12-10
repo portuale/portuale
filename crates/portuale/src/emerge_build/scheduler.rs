@@ -944,6 +944,11 @@ pub(crate) fn run_build_scheduler(
                 };
                 if !narrowing {
                     if let Some(&last) = owners.last() {
+                        // A package that names itself (a Go or Rust toolchain
+                        // built by the installed version) never waits on itself.
+                        if last == d_idx {
+                            continue;
+                        }
                         // A rebuild parent (`required_by` with no `deps` record
                         // on the owner) of an entry that itself names the owner
                         // is the owner's rebuild trigger, not a dependency:
