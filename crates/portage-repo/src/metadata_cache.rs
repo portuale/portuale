@@ -120,11 +120,25 @@ pub fn depcache_aux_metadata(
     if !ebuild.is_file() {
         return Err(format!("{}: no ebuild", ebuild.display()));
     }
-    let masters = md5_dict::repo_masters_for_location(repo_location);
     let entry = depcache_entry_path(repo_location, category, pf);
-    match std::fs::read_to_string(&entry) {
-        Ok(text) if md5_dict::entry_is_valid(&text, &ebuild, repo_location, &masters, true) => {
-            Ok(parse_aux_entry(&text))
+    read_depcache_entry(&entry, &ebuild, repo_location)
+}
+
+/// Reads one depcachedir entry: it must be fresh for `ebuild` and carry a
+/// `SLOT`, which every ebuild sets, so an entry without one is torn.
+pub(crate) fn read_depcache_entry(
+    entry: &Path,
+    ebuild: &Path,
+    repo_location: &Path,
+) -> Result<HashMap<String, String>, String> {
+    let masters = md5_dict::repo_masters_for_location(repo_location);
+    match std::fs::read_to_string(entry) {
+        Ok(text) if md5_dict::entry_is_valid(&text, ebuild, repo_location, &masters, true) => {
+            let aux = parse_aux_entry(&text);
+            if aux.contains_key("SLOT") {
+                return Ok(aux);
+            }
+            Err(format!("{}: entry has no SLOT", entry.display()))
         }
         _ => Err(format!("{}: no fresh depcachedir entry", entry.display())),
     }

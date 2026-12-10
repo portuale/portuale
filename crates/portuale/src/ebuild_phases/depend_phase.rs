@@ -14,6 +14,18 @@ pub(crate) struct DependError {
     pub(crate) message: String,
 }
 
+/// The file that stands in for the metadata pipe of one `depend` run in `t`.
+/// Each call gets its own name: threads of one process can run the same ebuild.
+pub(crate) fn depend_metadata_path(t: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    t.join(format!(
+        ".depend-metadata.{}.{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
 pub(crate) fn run_depend_phase(
     env: &Environment,
     root: &Path,
@@ -32,9 +44,7 @@ pub(crate) fn run_depend_phase(
 
     // Per-process stand-in for Portage's private metadata pipe: a fixed name let
     // concurrent runs delete each other's metadata and lose the package.
-    let meta_path = env
-        .t()
-        .join(format!(".depend-metadata.{}", std::process::id()));
+    let meta_path = depend_metadata_path(&env.t());
     let _ = std::fs::remove_file(&meta_path);
 
     let mut vars = phase_env_vars(PhaseEnvVarsArgs {
@@ -152,6 +162,12 @@ pub(crate) fn depend_phase_metadata(
     let portage_tmpdir = portage_repo::portage_tmpdir_from_env();
     let env = compute_environment(&ebuild, &portage_tmpdir)?;
     let md = run_depend_phase(&env, &root, &config_root, false).map_err(|e| e.message)?;
+    if !md.contains_key("SLOT") {
+        return Err(format!(
+            "{}: the depend phase gave no SLOT",
+            ebuild.display()
+        ));
+    }
 
     // Portage: _write_cache — stamps the ebuild md5, then writes the entry.
     if let Ok(body) = crate::regen::render_entry(&md, &ebuild, repo_location, &masters, true)

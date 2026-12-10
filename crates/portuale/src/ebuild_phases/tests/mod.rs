@@ -16,6 +16,7 @@ fn portuale_exe() -> PathBuf {
 }
 
 mod commands;
+mod depend_phase;
 mod environment;
 mod package_env;
 mod phase_env;

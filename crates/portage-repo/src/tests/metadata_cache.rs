@@ -191,3 +191,24 @@ fn depcache_aux_metadata_errors_on_a_bad_name_a_missing_ebuild_and_no_entry() {
     let none = depcache_aux_metadata(&repo, "dev-libs", "pkg-1.0").unwrap_err();
     assert!(none.contains("no fresh depcachedir entry"), "{none}");
 }
+
+/// A depcachedir entry that is fresh but has lost its `SLOT` (a torn write)
+/// is refused; the same entry with its `SLOT` is served.
+#[test]
+fn a_fresh_depcache_entry_without_slot_is_refused() {
+    use md5::{Digest as _, Md5};
+    let repo = masters_test_root("depcache-no-slot");
+    std::fs::create_dir_all(repo.join("dev-libs/pkg")).unwrap();
+    let ebuild = repo.join("dev-libs/pkg/pkg-1.0.ebuild");
+    std::fs::write(&ebuild, "EAPI=8\nSLOT=0\n").unwrap();
+    let md5 = portage_util::hex_lower(&Md5::digest(std::fs::read(&ebuild).unwrap()));
+    let entry = repo.join("entry");
+
+    std::fs::write(&entry, format!("EAPI=8\n_md5_={md5}\n")).unwrap();
+    let torn = read_depcache_entry(&entry, &ebuild, &repo).unwrap_err();
+    assert!(torn.contains("no SLOT"), "{torn}");
+
+    std::fs::write(&entry, format!("EAPI=8\nSLOT=0\n_md5_={md5}\n")).unwrap();
+    let whole = read_depcache_entry(&entry, &ebuild, &repo).unwrap();
+    assert_eq!(whole["SLOT"], "0");
+}

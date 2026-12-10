@@ -45,3 +45,6 @@ md5-cache reading, the aux-metadata provider and pregen/regen switches.
 
 ## fn has_usable_md5_cache
 - Backlog #55. Grounding: Portage's auxdb/cache-format selection (`repository/config.py::iter_pregenerated_caches`, driven by `porttree.py:392`'s `_create_pregen_cache`) treats the md5-cache as one cache format among several (`pms`'s `metadata/cache`, `md5-dict`'s `metadata/md5-cache`); when the first known format is not `md5-dict`, or `FEATURES=metadata-transfer` removed the rung (`porttree.py:322`), `aux_get` falls back to the writable depcachedir and then to generating metadata from the ebuild via the depend phase. Backlog #46 S3 rejects some written entries; this flag only says the rung is in use.
+
+## fn read_depcache_entry
+- A fresh depcachedir entry without `SLOT` is refused (#1031): `_md5_` only proves the ebuild is unchanged, not that the entry is whole, and a torn write by two threads once left `_md5_=` alone for `rocm-device-libs-10.2.0`, which made every later `emerge -p` fail with `no ebuilds to satisfy`. Refusing it makes the depend phase run again and heal the file.
