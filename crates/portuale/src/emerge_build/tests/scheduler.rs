@@ -415,6 +415,57 @@ fn a_package_that_requires_itself_does_not_wait_on_itself() {
     let _ = std::fs::remove_dir_all(&portage_tmpdir);
 }
 
+/// The same self-requiring package next to a failing build under
+/// `--keep-going`: the failure must not leave the toolchain row unstarted.
+#[test]
+fn a_self_requiring_package_still_merges_beside_a_failed_build() {
+    let bad = source_entry(
+        "schedbad",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    let mut selfish = source_entry(
+        "schedcyca",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    selfish.required_by = vec![("dev-libs".into(), "schedcyca".into())];
+    let entries = vec![bad, selfish];
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let root = tempdir();
+    let distdir = tempdir();
+    let portage_tmpdir = tempdir();
+    let options = ebuild_merge::MergeOptions {
+        distdir: distdir.path().to_path_buf(),
+        config_root: config_root.clone(),
+        ..ebuild_merge::MergeOptions::default()
+    };
+    let display = scheduler_display(2);
+    let policy = mrg_director::LoadAwarePolicy::new(1, None);
+    let result = run_build_scheduler(RunBuildSchedulerArgs {
+        entries: &entries,
+        repos: &repos,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        options: &options,
+        keep_going: true,
+        buildpkg: None,
+        buildpkg_exclude: &[],
+        policy: &policy,
+        display: &display,
+    });
+    assert!(
+        result.is_err(),
+        "schedbad's failure must be reported: {result:?}"
+    );
+    let _ = vdb_mtime(&root, "dev-libs/schedcyca-1.0");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&portage_tmpdir);
+}
+
 /// Each package's pretend block replays whole, in merge-list order.
 #[test]
 fn pkg_pretend_replays_in_merge_list_order() {
