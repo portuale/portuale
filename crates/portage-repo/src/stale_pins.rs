@@ -5,10 +5,15 @@ use portage_dep::{Atom, Operator, SlotOperator};
 use std::collections::HashSet;
 use std::path::Path;
 
-/// A package whose newest file is this many seconds older than the build of
-/// a pinned dependency counts as built before it. The margin keeps two builds
-/// that finish together from reading as stale.
+/// A package with a file made at least this many seconds before a pinned
+/// dependency was installed was being built when that dependency changed. The
+/// margin keeps two builds that finish together from reading as stale.
 const STALE_MARGIN_SECS: i64 = 60;
+
+/// How far before a dependency's install a file can be made and still count
+/// as part of a build that was running then. Older files are kept as they
+/// were in the source tarball, not made by the build.
+const BUILD_WINDOW_SECS: i64 = 6 * 3600;
 
 /// Whether `atom` ties its owner to one build of the dependency: an exact
 /// (`=`, `~`, `=*`) version or a `:=` slot operator.
@@ -38,12 +43,20 @@ fn installed_matches<'a>(
         .collect()
 }
 
-/// The pinning atoms among `tokens`, each with its text.
-fn pins_of(tokens: impl Iterator<Item = String>) -> Vec<(String, Atom)> {
+/// The atoms among `tokens` that `keep` accepts, each with its text.
+fn atoms_of(
+    tokens: impl Iterator<Item = String>,
+    keep: impl Fn(&Atom) -> bool,
+) -> Vec<(String, Atom)> {
     tokens
         .filter_map(|t| parse_dep_atom(&t, "stale_pins").map(|a| (t, a)))
-        .filter(|(_, a)| is_pin(a))
+        .filter(|(_, a)| keep(a))
         .collect()
+}
+
+/// The pinning atoms among `tokens`, each with its text.
+fn pins_of(tokens: impl Iterator<Item = String>) -> Vec<(String, Atom)> {
+    atoms_of(tokens, is_pin)
 }
 
 /// When `p` was installed: its recorded `BUILD_TIME`.
@@ -54,32 +67,40 @@ fn build_time(root: &Path, p: &InstalledPackage) -> Option<i64> {
         .ok()
 }
 
-/// The newest file mtime in `p`'s `CONTENTS`: about when its image was made.
-fn newest_file(root: &Path, p: &InstalledPackage) -> Option<i64> {
+/// Whether `p` has a file made shortly before `dep_built`. The newest file
+/// cannot tell: the last files a build writes (its libraries) come after the
+/// dependency was installed even when the configure step ran before it.
+fn has_file_made_before(root: &Path, p: &InstalledPackage, dep_built: i64) -> bool {
     let contents = read_vdb_string(root, &p.category, &p.package, &p.version, "CONTENTS");
     contents
         .lines()
         .filter_map(portage_vdb::parse_line)
-        .filter_map(|line| match line {
-            portage_vdb::ContentsLine::Obj { mtime, .. } => Some(mtime),
-            _ => None,
+        .any(|line| match line {
+            portage_vdb::ContentsLine::Obj { mtime, .. } => {
+                mtime + STALE_MARGIN_SECS < dep_built && mtime + BUILD_WINDOW_SECS > dep_built
+            }
+            _ => false,
         })
-        .max()
 }
 
 /// The installed packages reached from `dep_tokens` through pinned
-/// dependencies whose files were made before a pinned dependency was built,
+/// dependencies with a file made shortly before a pinned dependency was installed,
 /// dependencies first.
 ///
-/// A dependency string is already flat (USE reduced). Only the packages a
-/// pin leads to are visited, so a stale package nothing pinned is never
+/// A dependency string is already flat (USE reduced). Every installed package
+/// the tokens name is checked, but below those only the packages a pin leads
+/// to are visited, so a stale package nothing pinned is never
 /// reported. This is the stale content the dependency graph cannot see: every
 /// version is satisfied, yet the files were compiled against another build.
 pub fn stale_pinned_closure(root: &Path, dep_tokens: &[String]) -> Vec<InstalledPackage> {
     let installed = all_installed_packages(root);
     let mut seen: HashSet<String> = HashSet::new();
     let mut stale = Vec::new();
-    let pending = pins_of(dep_tokens.iter().cloned());
+    // The failed package's own dependencies are all visited, pinned or not: the
+    // build may use a plain `llvm-core/clang` whose files are the stale ones.
+    let pending = atoms_of(dep_tokens.iter().cloned(), |a| {
+        a.blocker == portage_dep::Blocker::None
+    });
     // Depth-first so a package comes out after the dependencies found under it.
     fn visit(
         root: &Path,
@@ -105,11 +126,9 @@ pub fn stale_pinned_closure(root: &Path, dep_tokens: &[String]) -> Vec<Installed
                         .collect::<Vec<_>>()
                         .into_iter(),
                 );
-                let newest = newest_file(root, p);
                 let predates_a_pin = own.iter().any(|(t, a)| {
                     installed_matches(installed, t, a).iter().any(|d| {
-                        matches!((newest, build_time(root, d)),
-                            (Some(n), Some(b)) if n + STALE_MARGIN_SECS < b)
+                        build_time(root, d).is_some_and(|b| has_file_made_before(root, p, b))
                     })
                 });
                 visit(root, installed, own, seen, stale);

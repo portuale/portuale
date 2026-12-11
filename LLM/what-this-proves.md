@@ -1284,3 +1284,5 @@ healthy one (two scheduler tests, red with the heal off), and glibc+bash still
 merge on both VDB backends. What it does not prove: that the real `clang`/`lldb`
 case heals (no real-tree run yet), why clang was stale in the first place, or
 that the foreground serial path is covered (#1036). Plan-time detection is #1037.
+
+The first real-tree run of the stale-pin heal (`/Portuale/2026-12-11T20:47:05-00:00`, same `openmp`/`lldb` failure, rc 1) proves only that the first rule was wrong: it used the newest file of `clang` (its libraries, written after `llvm` was installed) and followed only pins from the failed package (`openmp` needs `llvm-core/clang` plain). The detector now looks for a file made in the 6 h before the pinned dependency's install and checks the failed package's plain dependencies; eight unit tests pin both shapes. Not yet proven on the real tree: that the next run heals `clang` and merges `openmp` and `lldb`.
