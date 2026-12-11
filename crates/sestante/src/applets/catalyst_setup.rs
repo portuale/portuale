@@ -154,7 +154,7 @@ pub fn mounts(o: &Opts, repos: &[(String, String)], chroot: &str) -> Result<Vec<
         table.push((
             "port_logdir",
             host(&norm(&format!("{dir}/{sub}/"))),
-            "/var/log/portage".into(),
+            "/var/log/portuale".into(),
             Kind::Bind,
         ));
     }

@@ -29,7 +29,7 @@ pub const KEYS: &[(&str, Option<&str>)] = &[
     ("sharedir", Some("/usr/share/catalyst")),
     ("storedir", Some("/var/tmp/catalyst")),
     ("target_distdir", Some("/var/cache/distfiles")),
-    ("target_logdir", Some("/var/log/portage")),
+    ("target_logdir", Some("/var/log/portuale")),
     ("target_pkgdir", Some("/var/cache/binpkgs")),
     ("var_tmpfs_portage", None),
 ];

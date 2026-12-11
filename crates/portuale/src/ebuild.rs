@@ -132,6 +132,9 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
     let standalone_config = lexical_pkg_dir
         .as_deref()
         .and_then(|pkg_dir| ebuild_phases::resolve_standalone_config(pkg_dir, &config_root, &root));
+    if let Some(config) = &standalone_config {
+        crate::elog::set_configured_logdir(&root, config.logdir.as_deref());
+    }
     // `PORTAGE_TMPDIR`/`DISTDIR` from the resolved config, calling
     // environment highest (Portage's top layer). Without a config the
     // old env-or-`make.globals`-default shortcut stands.

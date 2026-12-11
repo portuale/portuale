@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use crate::common::Common;
 
-const DEFAULT_LOGDIR: &str = "var/log/portage";
+const DEFAULT_LOGDIR: &str = "var/log/portuale";
 /// The message classes an elog file can hold.
 pub(crate) const CLASSES: [&str; 5] = ["INFO", "WARN", "ERROR", "LOG", "QA"];
 
@@ -54,13 +54,13 @@ impl Elog {
     }
 }
 
-/// `<PORTAGE_LOGDIR>/elog` below `--root`.
+/// `<log directory>/elog` below `--root`; the directory is `PORTUALE_LOGDIR`, else
+/// `PORTAGE_LOGDIR`, else `var/log/portuale`.
 pub(crate) fn elog_dir(common: &Common) -> PathBuf {
     let cfg = super::useflags::profile_config(&common.root);
-    let dir = if cfg.logdir.is_empty() {
-        DEFAULT_LOGDIR
-    } else {
-        cfg.logdir.trim_start_matches('/')
+    let dir = match cfg.logdir.as_deref() {
+        Some(d) if !d.is_empty() => d.trim_start_matches('/'),
+        _ => DEFAULT_LOGDIR,
     };
     common.root.join(dir).join("elog")
 }

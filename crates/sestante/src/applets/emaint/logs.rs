@@ -10,15 +10,15 @@ use crate::common::Common;
 /// Age in days when `-t` is not given (the default clean command of
 /// `make.globals` uses 7).
 pub(super) const DEFAULT_DAYS: u64 = 7;
-const DEFAULT_LOGDIR: &str = "var/log/portage";
+const DEFAULT_LOGDIR: &str = "var/log/portuale";
 
-/// The log directory: `PORTAGE_LOGDIR` below `--root`, else `var/log/portage`.
+/// The log directory: `PORTUALE_LOGDIR`, else `PORTAGE_LOGDIR`, below `--root`, else
+/// `var/log/portuale`.
 fn logdir(common: &Common) -> PathBuf {
     let cfg = super::super::useflags::profile_config(&common.root);
-    let dir = if cfg.logdir.is_empty() {
-        DEFAULT_LOGDIR
-    } else {
-        cfg.logdir.trim_start_matches('/')
+    let dir = match cfg.logdir.as_deref() {
+        Some(d) if !d.is_empty() => d.trim_start_matches('/'),
+        _ => DEFAULT_LOGDIR,
     };
     common.root.join(dir)
 }

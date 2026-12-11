@@ -33,15 +33,15 @@ fn setup(name: &str) -> PathBuf {
     let root = support::scratch(name);
     w(
         &root,
-        "var/log/portage/elog/app-misc:foo-1:20240102-030405.log",
+        "var/log/portuale/elog/app-misc:foo-1:20240102-030405.log",
         "INFO: prepare\nfirst\nWARN: install\nbeware\nLOG: postinst\nhello\nQA: install\nx\n",
     );
     w(
         &root,
-        "var/log/portage/elog/dev-lang:bar-2:20250101-000000.log",
+        "var/log/portuale/elog/dev-lang:bar-2:20250101-000000.log",
         "ERROR: compile\nboom\n",
     );
-    w(&root, "var/log/portage/elog/summary.log", "summary text\n");
+    w(&root, "var/log/portuale/elog/summary.log", "summary text\n");
     root
 }
 
@@ -56,7 +56,7 @@ fn common(root: &Path) -> Common {
 
 /// The test's stand-in for `elogv`'s `elog::list`, using the same names.
 fn scan(c: &Common) -> Result<Vec<Entry>, String> {
-    let dir = c.root.join("var/log/portage/elog");
+    let dir = c.root.join("var/log/portuale/elog");
     let mut out = Vec::new();
     let Ok(entries) = fs::read_dir(&dir) else {
         return Ok(out);
@@ -209,22 +209,22 @@ fn viewer_type_is_the_highest_class_present() {
     let root = setup("elogv-type");
     w(
         &root,
-        "var/log/portage/elog/a:a-1:20250201-000000.log",
+        "var/log/portuale/elog/a:a-1:20250201-000000.log",
         "QA: install\nql\nINFO: prepare\ninfo\n",
     );
     w(
         &root,
-        "var/log/portage/elog/b:b-1:20250202-000000.log",
+        "var/log/portuale/elog/b:b-1:20250202-000000.log",
         "LOG: postinst\nlog\nQA: install\nqa\n",
     );
     w(
         &root,
-        "var/log/portage/elog/c:c-1:20250203-000000.log",
+        "var/log/portuale/elog/c:c-1:20250203-000000.log",
         "WARN: install\nw\nERROR: compile\ne\n",
     );
     w(
         &root,
-        "var/log/portage/elog/d:d-1:20250204-000000.log",
+        "var/log/portuale/elog/d:d-1:20250204-000000.log",
         "no class header\n",
     );
     let app = open(&root);
@@ -250,7 +250,7 @@ fn viewer_shows_the_selected_log_and_space_pages_it() {
     let lines: String = (1..=60).map(|i| format!("line {i:02}\n")).collect();
     w(
         &root,
-        "var/log/portage/elog/dev-lang:long-1:20260101-000000.log",
+        "var/log/portuale/elog/dev-lang:long-1:20260101-000000.log",
         &lines,
     );
     let mut app = open(&root);
@@ -415,7 +415,7 @@ fn viewer_tick_adds_new_logs_and_keeps_the_selection() {
 
     w(
         &root,
-        "var/log/portage/elog/sys-apps:baz-3:20260101-000000.log",
+        "var/log/portuale/elog/sys-apps:baz-3:20260101-000000.log",
         "WARN: install\nnew\n",
     );
     app.tick();
@@ -423,7 +423,7 @@ fn viewer_tick_adds_new_logs_and_keeps_the_selection() {
     assert_eq!(packages(&app), ["baz-3", "bar-2", "foo-1"]);
     assert_eq!(app.rows()[app.selected()].package, selected);
 
-    fs::remove_file(root.join("var/log/portage/elog/dev-lang:bar-2:20250101-000000.log")).unwrap();
+    fs::remove_file(root.join("var/log/portuale/elog/dev-lang:bar-2:20250101-000000.log")).unwrap();
     app.tick();
     assert_eq!(app.file_count(), 2);
     assert_eq!(packages(&app), ["baz-3", "foo-1"]);

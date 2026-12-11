@@ -175,7 +175,7 @@ check, mutate in memory, sorted full rewrite via `write_atomic` under
 - `news-*.unread` (`news.py:101,482`): written at sync time, read by
   `emerge --check-news`, cleared entry-wise by `eselect news read`.
 
-## 6. Logs (`elog/mod_save.py`, `PORTAGE_LOGDIR`, default `/var/log/portage`)
+## 6. Logs (`elog/mod_save.py`, `PORTAGE_LOGDIR`, default `/var/log/portage`; portuale: `PORTUALE_LOGDIR`, then `PORTAGE_LOGDIR`, default `/var/log/portuale`)
 
 Write-once per event (`pf:timestamp.log` under `elog/<cat>/`,
 `open(..., "w")`); never read or modified by Portage itself (only

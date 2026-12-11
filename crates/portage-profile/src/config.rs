@@ -286,8 +286,10 @@ pub struct Config {
     pub package_accept_restrict: Vec<(String, Vec<String>)>,
     /// `PKGDIR` scalar for `--usepkg` (default `"/var/cache/binpkgs"`).
     pub pkgdir: String,
-    /// `PORTAGE_LOGDIR` (or the old `PORT_LOGDIR`); empty when unset.
-    pub logdir: String,
+    /// `PORTUALE_LOGDIR`, else `PORTAGE_LOGDIR`, else the old `PORT_LOGDIR`;
+    /// `None` when none is set, `Some("")` when one is set empty (no log
+    /// directory, like Portage).
+    pub logdir: Option<String>,
     /// `--getbinpkg` repositories: `binrepos.conf` plus implicit
     /// `PORTAGE_BINHOST` entries, sorted by `(priority, name)`.
     pub binrepos: Vec<BinRepo>,

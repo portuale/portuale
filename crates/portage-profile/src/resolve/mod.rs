@@ -196,10 +196,10 @@ pub fn resolve_config(args: ResolveConfigArgs<'_>) -> Result<Config, Error> {
         .unwrap_or_else(|| "/var/cache/binpkgs".to_string());
 
     config.logdir = scalars
-        .get("PORTAGE_LOGDIR")
+        .get("PORTUALE_LOGDIR")
+        .or_else(|| scalars.get("PORTAGE_LOGDIR"))
         .or_else(|| scalars.get("PORT_LOGDIR"))
-        .cloned()
-        .unwrap_or_default();
+        .cloned();
 
     // The local user-patch sets for the `--binpkg-respect-user-patches`
     // comparison: `None` when there is no patches

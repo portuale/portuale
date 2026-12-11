@@ -15,15 +15,15 @@ fn setup(name: &str) -> std::path::PathBuf {
     let root = support::scratch(name);
     w(
         &root,
-        "var/log/portage/elog/app-misc:foo-1:20240102-030405.log",
+        "var/log/portuale/elog/app-misc:foo-1:20240102-030405.log",
         "INFO: prepare\nfirst\nWARN: install\nbeware\nLOG: postinst\nhello\nQA: install\nx\n",
     );
     w(
         &root,
-        "var/log/portage/elog/dev-lang:bar-2:20250101-000000.log",
+        "var/log/portuale/elog/dev-lang:bar-2:20250101-000000.log",
         "ERROR: compile\nboom\n",
     );
-    w(&root, "var/log/portage/elog/summary.log", "summary text\n");
+    w(&root, "var/log/portuale/elog/summary.log", "summary text\n");
     root
 }
 
@@ -39,7 +39,7 @@ fn eread_lists_newest_first_and_prints_by_number() {
     let (rc, out, _) = support::on(&root, &["eread", "1"]);
     assert_eq!((rc, out.as_str()), (0, "ERROR: compile\nboom\n"));
     assert!(
-        root.join("var/log/portage/elog/dev-lang:bar-2:20250101-000000.log")
+        root.join("var/log/portuale/elog/dev-lang:bar-2:20250101-000000.log")
             .exists()
     );
     let (rc, _, err) = support::on(&root, &["eread", "9"]);
@@ -50,7 +50,7 @@ fn eread_lists_newest_first_and_prints_by_number() {
 #[test]
 fn eread_prints_a_path_and_json() {
     let root = setup("eread-json");
-    let f = root.join("var/log/portage/elog/summary.log");
+    let f = root.join("var/log/portuale/elog/summary.log");
     let (rc, out, _) = support::on(&root, &["eread", "--json", f.to_str().unwrap()]);
     assert_eq!(rc, 0);
     assert!(out.contains("\"content\":\"summary text\\n\""), "{out}");

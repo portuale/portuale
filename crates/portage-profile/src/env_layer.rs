@@ -25,6 +25,8 @@ pub(crate) const ENV_SCALAR_VARS: &[&str] = &[
     "DISTDIR",
     "PORTAGE_TMPDIR",
     "PORTAGE_LOGDIR",
+    "PORTUALE_LOGDIR",
+    "PORT_LOGDIR",
     "PORTAGE_BINHOST",
     "PORTAGE_NICENESS",
     "PORTAGE_IONICE_COMMAND",

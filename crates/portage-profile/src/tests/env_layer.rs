@@ -155,3 +155,57 @@ fn the_embedded_make_globals_seeds_the_unmerge_defaults_under_the_stack() {
     });
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_log_directory_prefers_portuale_logdir_over_portage_logdir() {
+    // `PORTUALE_LOGDIR` over `PORTAGE_LOGDIR` over the old `PORT_LOGDIR`,
+    // each taken from the calling env over `make.conf`; empty when none is set.
+    let root = TempDir::new("portage-profile-test-logdir");
+    let repo = root.join("repo");
+    let prof = repo.join("profiles/default");
+    let portage_dir = root.join("etc/portage");
+    fs::create_dir_all(&prof).unwrap();
+    fs::create_dir_all(&portage_dir).unwrap();
+    fs::write(
+        prof.join("make.defaults"),
+        "ARCH=\"amd64\"\nACCEPT_KEYWORDS=\"${ARCH}\"\n",
+    )
+    .unwrap();
+    let make_profile = portage_dir.join("make.profile");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&prof, &make_profile).unwrap();
+    let logdir = |conf: &str, env: &[(&str, &str)]| {
+        fs::write(portage_dir.join("make.conf"), conf).unwrap();
+        with_test_env(env, || {
+            resolve_config(ResolveConfigArgs {
+                config_root: &root,
+                main_repo_location: &repo,
+                overlay_repos: &[],
+                repo_aliases: &[],
+                main_repo_name: "testrepo",
+                repo_masters: &HashMap::new(),
+                eroot: &root,
+            })
+            .expect("resolves")
+            .logdir
+        })
+    };
+    assert_eq!(logdir("CFLAGS=\"-O2\"\n", &[]), None);
+    assert_eq!(logdir("PORTAGE_LOGDIR=\"\"\n", &[]).as_deref(), Some(""));
+    assert_eq!(
+        logdir("PORT_LOGDIR=\"/old\"\n", &[]).as_deref(),
+        Some("/old")
+    );
+    assert_eq!(
+        logdir("PORT_LOGDIR=\"/old\"\nPORTAGE_LOGDIR=\"/p\"\n", &[]).as_deref(),
+        Some("/p")
+    );
+    assert_eq!(
+        logdir("PORTAGE_LOGDIR=\"/p\"\nPORTUALE_LOGDIR=\"/u\"\n", &[]).as_deref(),
+        Some("/u")
+    );
+    assert_eq!(
+        logdir("PORTUALE_LOGDIR=\"/u\"\n", &[("PORTUALE_LOGDIR", "/env")]).as_deref(),
+        Some("/env")
+    );
+}

@@ -204,11 +204,47 @@ fn combine_logentries(msgs: &[&ElogMessage]) -> String {
     lines.join("\n")
 }
 
-/// `$PORTAGE_LOGDIR` if set, else `<root>/var/log/portage`.
-pub fn logdir(root: &Path) -> PathBuf {
-    std::env::var_os("PORTAGE_LOGDIR")
+/// The log directory below `root` when nothing sets one.
+const DEFAULT_LOGDIR: &str = "var/log/portuale";
+
+/// The log directory the resolved configuration chose, kept for the whole
+/// run so the build-log and elog code (which have no configuration at hand)
+/// agree on one place. `None` inside means a log directory set empty, which
+/// turns build-log placement off, like Portage.
+static CONFIGURED_LOGDIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+
+/// Remembers the log directory of a loaded configuration: `config_logdir`
+/// is `PORTUALE_LOGDIR`, else `PORTAGE_LOGDIR`, else `PORT_LOGDIR`, each
+/// from the environment over `make.conf`; `None` selects `<root>/var/log/portuale`
+/// and `Some("")` selects no directory. The first call wins.
+pub(crate) fn set_configured_logdir(root: &Path, config_logdir: Option<&str>) {
+    let dir = match config_logdir {
+        None => Some(root.join(DEFAULT_LOGDIR)),
+        Some("") => None,
+        Some(d) => Some(PathBuf::from(d)),
+    };
+    let _ = CONFIGURED_LOGDIR.set(dir);
+}
+
+/// The log directory when it is known without a root: the one the loaded
+/// configuration chose, else the first of `PORTUALE_LOGDIR`, `PORTAGE_LOGDIR`
+/// and `PORT_LOGDIR` set in the environment; `None` when none is set or the
+/// one that counts is empty.
+pub(crate) fn known_logdir() -> Option<PathBuf> {
+    if let Some(configured) = CONFIGURED_LOGDIR.get() {
+        return configured.clone();
+    }
+    ["PORTUALE_LOGDIR", "PORTAGE_LOGDIR", "PORT_LOGDIR"]
+        .iter()
+        .find_map(std::env::var_os)
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("var/log/portage"))
+        .filter(|p| !p.as_os_str().is_empty())
+}
+
+/// [`known_logdir`], else `<root>/var/log/portuale` (elog files are written
+/// even when the build-log directory is switched off).
+pub fn logdir(root: &Path) -> PathBuf {
+    known_logdir().unwrap_or_else(|| root.join(DEFAULT_LOGDIR))
 }
 
 /// UTC `%Y%m%d-%H%M%S` of the current time.
@@ -1326,12 +1362,20 @@ mod tests {
                 compress: false,
             },
         );
-        temp_env(&[("PORTAGE_LOGDIR", None), ("PORT_LOGDIR", None)], || {
-            assert_eq!(echo_logfile_for(&t_dir), None);
-        });
+        temp_env(
+            &[
+                ("PORTUALE_LOGDIR", None),
+                ("PORTAGE_LOGDIR", None),
+                ("PORT_LOGDIR", None),
+            ],
+            || {
+                assert_eq!(echo_logfile_for(&t_dir), None);
+            },
+        );
         let logdir_str = logdir.to_str().unwrap().to_string();
         temp_env(
             &[
+                ("PORTUALE_LOGDIR", None),
                 ("PORTAGE_LOGDIR", Some(logdir_str.as_str())),
                 ("PORT_LOGDIR", None),
             ],
@@ -1342,6 +1386,31 @@ mod tests {
             },
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_log_directory_prefers_portuale_then_portage_then_the_default() {
+        let root = Path::new("/r");
+        let vars = |u: Option<&'static str>, p: Option<&'static str>, o: Option<&'static str>| {
+            [
+                ("PORTUALE_LOGDIR", u),
+                ("PORTAGE_LOGDIR", p),
+                ("PORT_LOGDIR", o),
+            ]
+        };
+        temp_env(&vars(None, None, None), || {
+            assert_eq!(logdir(root), Path::new("/r/var/log/portuale"));
+            assert_eq!(known_logdir(), None);
+        });
+        temp_env(&vars(None, Some("/p"), None), || {
+            assert_eq!(logdir(root), Path::new("/p"));
+        });
+        temp_env(&vars(None, None, Some("/old")), || {
+            assert_eq!(logdir(root), Path::new("/old"));
+        });
+        temp_env(&vars(Some("/u"), Some("/p"), Some("/old")), || {
+            assert_eq!(logdir(root), Path::new("/u"));
+        });
     }
 
     #[test]

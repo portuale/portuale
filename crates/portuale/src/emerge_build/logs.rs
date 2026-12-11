@@ -15,14 +15,11 @@ pub(crate) fn build_log_path(
         .join("portage")
         .join(category)
         .join(format!("{package}-{version}"));
-    // `PORTAGE_LOGDIR`/`PORTAGE_LOG_FILE_SEP`/`FEATURES=split-log` are read
+    // The log directory, `PORTAGE_LOG_FILE_SEP` and `FEATURES=split-log` are read
     // here, where the log path is decided, and handed to the pure
     // `ensure_portage_logdir_symlink` so it stays unit-testable with no
     // env involvement.
-    let logdir = std::env::var_os("PORTAGE_LOGDIR")
-        .map(PathBuf::from)
-        .filter(|p| !p.as_os_str().is_empty());
-    let sep = std::env::var("PORTAGE_LOG_FILE_SEP").unwrap_or_else(|_| ":".to_string());
+    let (logdir, sep) = foreground_log_env();
     let split_log = features.split_whitespace().any(|t| t == "split-log");
     // The `.gz` suffix applies to both the `${T}` path and the
     // `PORTAGE_LOG_FILE` below, so the symlink and its target agree.
@@ -157,16 +154,14 @@ pub(crate) struct ForegroundLogArgs<'a> {
     pub(crate) sep: &'a str,
 }
 
-/// Reads `PORTAGE_LOGDIR`/`PORTAGE_LOG_FILE_SEP` the way [`build_log_path`]
-/// does, for [`foreground_log_path`] callers. `PORT_LOGDIR` is honored as
-/// the deprecated alias, exactly like Portage's settings lookup
-/// (`config.py`, `_deprecated_keys`: the direct key first, then the
-/// alias), since the S0 `m07-port-logdir` cell exports that spelling.
+/// The log directory ([`crate::elog::known_logdir`]) and
+/// `PORTAGE_LOG_FILE_SEP`, for [`build_log_path`] and [`foreground_log_path`]
+/// callers. `PORT_LOGDIR` is honored as the deprecated alias, exactly like
+/// Portage's settings lookup (`config.py`, `_deprecated_keys`: the direct
+/// key first, then the alias), since the S0 `m07-port-logdir` cell exports
+/// that spelling.
 pub(crate) fn foreground_log_env() -> (Option<PathBuf>, String) {
-    let logdir = std::env::var_os("PORTAGE_LOGDIR")
-        .or_else(|| std::env::var_os("PORT_LOGDIR"))
-        .map(PathBuf::from)
-        .filter(|p| !p.as_os_str().is_empty());
+    let logdir = crate::elog::known_logdir();
     let sep = std::env::var("PORTAGE_LOG_FILE_SEP").unwrap_or_else(|_| ":".to_string());
     (logdir, sep)
 }

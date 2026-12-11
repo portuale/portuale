@@ -235,10 +235,10 @@ fn age(path: &Path, days: u64) {
 fn logs_root(name: &str) -> PathBuf {
     let root = support::scratch(name);
     for (f, days) in [
-        ("var/log/portage/old.log", 30),
-        ("var/log/portage/new.log", 1),
-        ("var/log/portage/elog/old-elog.log", 30),
-        ("var/log/portage/summary.log", 30),
+        ("var/log/portuale/old.log", 30),
+        ("var/log/portuale/new.log", 1),
+        ("var/log/portuale/elog/old-elog.log", 30),
+        ("var/log/portuale/summary.log", 30),
     ] {
         w(&root, f, "x");
         age(&root.join(f), days);
@@ -262,7 +262,7 @@ fn logs_check_reports_and_writes_nothing() {
     );
     assert_eq!(snapshot(&root), before);
     let mtimes = |r: &Path| {
-        fs::metadata(r.join("var/log/portage/old.log"))
+        fs::metadata(r.join("var/log/portuale/old.log"))
             .unwrap()
             .modified()
             .unwrap()
@@ -275,19 +275,19 @@ fn logs_fix_removes_old_files_only_and_honours_days() {
     let root = logs_root("em-logs-fix");
     let (rc, out, _) = support::on(&root, &["emaint", "--fix", "-t", "0", "logs"]);
     assert_eq!(rc, 0, "{out}");
-    assert!(!root.join("var/log/portage/new.log").exists());
-    assert!(root.join("var/log/portage/summary.log").exists());
-    assert!(root.join("var/log/portage/elog").is_dir());
+    assert!(!root.join("var/log/portuale/new.log").exists());
+    assert!(root.join("var/log/portuale/summary.log").exists());
+    assert!(root.join("var/log/portuale/elog").is_dir());
     let root = logs_root("em-logs-fix7");
     let (rc, _, _) = support::on(&root, &["emaint", "-f", "--time=60", "logs"]);
     assert_eq!(rc, 0);
-    assert!(root.join("var/log/portage/old.log").exists());
+    assert!(root.join("var/log/portuale/old.log").exists());
     let (rc, _, _) = support::on(&root, &["emaint", "-f", "logs"]);
     assert_eq!(rc, 0);
-    assert!(!root.join("var/log/portage/old.log").exists());
-    assert!(!root.join("var/log/portage/elog/old-elog.log").exists());
-    assert!(root.join("var/log/portage/new.log").exists());
-    assert!(root.join("var/log/portage/summary.log").exists());
+    assert!(!root.join("var/log/portuale/old.log").exists());
+    assert!(!root.join("var/log/portuale/elog/old-elog.log").exists());
+    assert!(root.join("var/log/portuale/new.log").exists());
+    assert!(root.join("var/log/portuale/summary.log").exists());
     assert_eq!(support::on(&root, &["emaint", "-t", "x", "logs"]).0, 2);
 }
 
@@ -299,7 +299,7 @@ fn logs_never_follow_symlinks_out_of_the_log_dir() {
     age(&outside.join("precious"), 99);
     w(&outside, "dir/inner", "keep");
     age(&outside.join("dir/inner"), 99);
-    let log = root.join("var/log/portage");
+    let log = root.join("var/log/portuale");
     std::os::unix::fs::symlink(outside.join("precious"), log.join("link-file")).unwrap();
     std::os::unix::fs::symlink(outside.join("dir"), log.join("link-dir")).unwrap();
     let (rc, out, _) = support::on(&root, &["emaint", "--fix", "-t", "0", "logs"]);
@@ -328,8 +328,8 @@ fn logs_use_portage_logdir_from_make_conf() {
     );
     w(&root, "srv/logs/a.log", "x");
     age(&root.join("srv/logs/a.log"), 30);
-    w(&root, "var/log/portage/b.log", "x");
-    age(&root.join("var/log/portage/b.log"), 30);
+    w(&root, "var/log/portuale/b.log", "x");
+    age(&root.join("var/log/portuale/b.log"), 30);
     let (rc, out, _) = support::on(&root, &["emaint", "logs"]);
     assert_eq!(rc, 1, "{out}");
     assert!(
