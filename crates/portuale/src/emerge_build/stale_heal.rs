@@ -1,0 +1,76 @@
+//! Rebuilding what a failed build was compiled against.
+
+use crate::emerge_build::*;
+
+/// The flat `DEPEND`, `BDEPEND` and `RDEPEND` tokens `entry` was resolved
+/// with. Empty when the entry carries no resolved metadata.
+fn dep_tokens(entry: &GraphEntry) -> Vec<String> {
+    let Some(input) = entry.dep_input.as_ref() else {
+        return Vec::new();
+    };
+    let tokens: Vec<String> = ["DEPEND", "BDEPEND", "RDEPEND"]
+        .iter()
+        .filter_map(|key| input.metadata.get(*key))
+        .flat_map(|value| value.split_whitespace().map(String::from))
+        .collect();
+    portage_use_reduce::use_reduce_flat(
+        &tokens,
+        &input.use_flags,
+        portage_use_reduce::MatchMode::Normal,
+    )
+    .unwrap_or_default()
+}
+
+/// After `entry` failed to build, rebuilds from source every installed package
+/// it is pinned to that was made before the dependency it pins, then reports
+/// whether anything was rebuilt (so the caller tries `entry` once more).
+///
+/// Such a package satisfies every dependency and still carries files compiled
+/// against another build (a `~llvm-23.1.7` clang whose CMake config asks for
+/// LLVM 23.1.6), so only the failure can show it. A rebuild that itself fails
+/// stops the heal, and the caller reports the original failure.
+pub(crate) fn heal_stale_pins(args: &BuildOneSourceEntryArgs<'_>, failure: &str) -> bool {
+    let tokens = dep_tokens(args.entry);
+    let stale = portage_repo::stale_pinned_closure(args.root, &tokens);
+    if stale.is_empty() {
+        return false;
+    }
+    let names: Vec<String> = stale.iter().map(|p| p.cpv()).collect();
+    eprintln!(
+        "!!! {failure}\n!!! Rebuilding {} installed package(s) built before a dependency they \
+         are pinned to, then trying again: {}",
+        names.len(),
+        names.join(" ")
+    );
+    for p in stale {
+        let rebuild = GraphEntry::installed_rebuild(
+            p.category.clone(),
+            p.package.clone(),
+            p.version.clone(),
+            p.slot.clone(),
+        );
+        let attempt = BuildOneSourceEntryArgs {
+            entry: &rebuild,
+            buildpkg: None,
+            skip_pretend: false,
+            ..*args
+        };
+        let built = build_source_attempt(&attempt).and_then(|path| {
+            merge_one_built_entry(MergeOneBuiltEntryArgs {
+                entry: &rebuild,
+                repos: args.repos,
+                ebuild_path: &path,
+                root: args.root,
+                portage_tmpdir: args.portage_tmpdir,
+                options: args.options,
+                progress: args.progress,
+                display: args.display,
+            })
+        });
+        if let Err(e) = built {
+            eprintln!("!!! Rebuilding {} failed: {e}", p.cpv());
+            return false;
+        }
+    }
+    true
+}

@@ -20,6 +20,7 @@ pub(crate) fn entry_features<'a>(
 }
 
 /// Arguments of [`build_one_source_entry`].
+#[derive(Clone, Copy)]
 pub(crate) struct BuildOneSourceEntryArgs<'a> {
     pub(crate) entry: &'a GraphEntry,
     pub(crate) repos: &'a [RepoConfig],
@@ -43,6 +44,18 @@ pub(crate) struct BuildOneSourceEntryArgs<'a> {
 /// on failure.
 // Portage: EbuildBuild.py, EbuildBuild; EbuildBinpkg.py, EbuildBinpkg
 pub(crate) fn build_one_source_entry(args: BuildOneSourceEntryArgs<'_>) -> Result<PathBuf, String> {
+    match build_source_attempt(&args) {
+        // A failed build phase may come from a stale installed dependency:
+        // rebuild those and try once more. Setup errors (clean, Manifest) do not.
+        Err(e) if e.contains(": build failed (") && stale_heal::heal_stale_pins(&args, &e) => {
+            build_source_attempt(&args)
+        }
+        other => other,
+    }
+}
+
+/// One build of a source entry, without the stale-dependency heal.
+pub(crate) fn build_source_attempt(args: &BuildOneSourceEntryArgs<'_>) -> Result<PathBuf, String> {
     let BuildOneSourceEntryArgs {
         entry,
         repos,
@@ -54,7 +67,7 @@ pub(crate) fn build_one_source_entry(args: BuildOneSourceEntryArgs<'_>) -> Resul
         progress,
         display,
         skip_pretend,
-    } = args;
+    } = *args;
     let (cp, version) = scheduler_cp_version(entry)?;
     let Some(candidate) = locate_candidate(repos, &entry.category, &entry.package, &version) else {
         return Err(format!(

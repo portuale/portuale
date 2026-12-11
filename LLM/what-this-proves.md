@@ -1269,3 +1269,18 @@ xattr-order failures.
 ## 02.1022-1028 #1027 — remote runs emit NDJSON events on `PORTUALE_EVENT_FD`
 
 A remote run now reports `remote_preflight` (one per check, `name`/`ok`/`detail`), `remote_unit` (`cpv`, `stage`, `merged`/`failed`/`skipped:<reason>`), `remote_summary` (merged/failed/skipped counts) and `remote_error` (closed reason: `unreachable`, `clock_skew`, `ledger_mismatch`, `no_writable_binary_dir`, `arch_mismatch`, `host_key_changed`, `other`) through the existing `EventSink`, beside unchanged text. `host_key_changed` is detected by parsing ssh stderr with a plain `contains` on the two host-key sentences (the bytes were already captured at every failure point — no new capture path); unknown failures emit `other`. Text output is byte-identical with and without the fd, and a missing fd stays a no-op. Red then green: 12 event tests (11 outcomes + warn-path silence), plus a forged-SIZE keep-going run that observed real `failed`+`other`. A warn-path emission found by review was moved to fail-hard sites. `skipped:` never triggered (`required_by` empty in the binary plan — filed as #1030). Commit portuale `5445f099` on `backlog/1022-1028-ponte`; workspace gates 1600→1601 passed with only the two baseline xattr-order failures.
+
+## #1035: a failed build heals a stale pinned dependency (2026-12-11)
+
+Run `/Portuale/2026-12-11T02:00:04-00:00` planned 86 packages correctly on both
+sides, then `openmp` and `lldb` failed at configure: the installed `clang`
+satisfied every dependency but had been compiled against LLVM 23.1.6. The
+dependency graph cannot show that, so the fix is failure-driven: after a failed
+build phase, `stale_pinned_closure` walks the entry's `=`/`~`/`:=` pins and
+returns the installed packages whose newest file predates a pinned dependency's
+`BUILD_TIME`; they are rebuilt from source, dependencies first, and the build is
+retried once. What this proves: the heal fires on the stale shape and not on a
+healthy one (two scheduler tests, red with the heal off), and glibc+bash still
+merge on both VDB backends. What it does not prove: that the real `clang`/`lldb`
+case heals (no real-tree run yet), why clang was stale in the first place, or
+that the foreground serial path is covered (#1036). Plan-time detection is #1037.

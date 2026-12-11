@@ -2006,3 +2006,117 @@ fn system_gate_is_off_for_scopes_that_do_not_cover_the_package() {
         assert!(started < landed, "{scope:?}: U waited for X");
     }
 }
+
+/// Installs a fake VDB entry: `deps` is its `DEPEND`, `built` its
+/// `BUILD_TIME`, `file_mtime` the mtime of its one recorded file.
+fn write_installed(root: &Path, pf: &str, deps: &str, built: i64, file_mtime: i64) {
+    let dir = root.join("var/db/pkg/dev-libs").join(pf);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("SLOT"), "0\n").unwrap();
+    fs::write(dir.join("DEPEND"), format!("{deps}\n")).unwrap();
+    fs::write(dir.join("BUILD_TIME"), format!("{built}\n")).unwrap();
+    fs::write(
+        dir.join("CONTENTS"),
+        format!("obj /usr/bin/{pf} d41d8cd98f00b204e9800998ecf8427e {file_mtime}\n"),
+    )
+    .unwrap();
+}
+
+/// `stalefail`'s build dies unless `stalepin` was rebuilt, and `stalepin` is
+/// installed with files older than the `stalebase` it pins: the plan is
+/// satisfied everywhere, the files are stale. The failed build rebuilds the
+/// stale pin and tries once more, so the run ends with `stalefail` merged.
+/// Evidence: `/Portuale/2026-12-11T02:00:04-00:00` (`openmp`, `lldb` and a
+/// `clang` built against LLVM 23.1.6).
+#[test]
+fn a_failed_build_rebuilds_its_stale_pinned_dependency_and_retries() {
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let root = tempdir();
+    let portage_tmpdir = tempdir();
+    write_installed(&root, "stalebase-1.0", "", 5000, 5000);
+    write_installed(&root, "stalepin-1.0", "=dev-libs/stalebase-1.0", 5100, 10);
+    let mut entry = source_entry(
+        "stalefail",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    entry.dep_input = Some(std::sync::Arc::new(portage_repo::DepInput {
+        metadata: std::sync::Arc::new(
+            [("DEPEND".to_string(), "=dev-libs/stalepin-1.0".to_string())].into(),
+        ),
+        use_flags: Default::default(),
+    }));
+    let options = scope_options(&config_root, &[], crate::pretend::MergeWaitScope::None);
+    let display = scheduler_display(1);
+    let path = build_one_source_entry(BuildOneSourceEntryArgs {
+        entry: &entry,
+        repos: &repos,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        options: &options,
+        buildpkg: None,
+        capture_log: true,
+        progress: mrg_director::MergeProgress { cur: 1, max: 1 },
+        display: &display,
+        skip_pretend: true,
+    })
+    .expect("the retry after the rebuild succeeds");
+    assert!(path.ends_with("stalefail-1.0.ebuild"));
+    assert!(
+        root.join("var/db/pkg/dev-libs/stalepin-1.0").is_dir(),
+        "the stale pin was rebuilt and merged"
+    );
+    assert!(root.join("usr/share/stalepin/rebuilt").is_file());
+    assert!(
+        !root.join("usr/share/stalebase").exists(),
+        "the up-to-date base is left alone"
+    );
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&portage_tmpdir);
+}
+
+/// The control: with nothing stale the failure stays a failure, and nothing is
+/// rebuilt (an unrelated build error is not retried into a loop).
+#[test]
+fn a_failed_build_with_no_stale_pin_is_not_retried() {
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let root = tempdir();
+    let portage_tmpdir = tempdir();
+    write_installed(&root, "stalebase-1.0", "", 5000, 5000);
+    // Built after `stalebase`: not stale.
+    write_installed(&root, "stalepin-1.0", "=dev-libs/stalebase-1.0", 5100, 5050);
+    let mut entry = source_entry(
+        "stalefail",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    entry.dep_input = Some(std::sync::Arc::new(portage_repo::DepInput {
+        metadata: std::sync::Arc::new(
+            [("DEPEND".to_string(), "=dev-libs/stalepin-1.0".to_string())].into(),
+        ),
+        use_flags: Default::default(),
+    }));
+    let options = scope_options(&config_root, &[], crate::pretend::MergeWaitScope::None);
+    let display = scheduler_display(1);
+    let err = build_one_source_entry(BuildOneSourceEntryArgs {
+        entry: &entry,
+        repos: &repos,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        options: &options,
+        buildpkg: None,
+        capture_log: true,
+        progress: mrg_director::MergeProgress { cur: 1, max: 1 },
+        display: &display,
+        skip_pretend: true,
+    })
+    .expect_err("nothing to heal, so the build failure stands");
+    assert!(err.contains("build failed ("), "{err}");
+    assert!(!root.join("usr/share/stalepin/rebuilt").exists());
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&portage_tmpdir);
+}

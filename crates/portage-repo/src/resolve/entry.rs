@@ -142,6 +142,37 @@ pub struct GraphEntry {
     pub bootstrap: Option<portage_use_reduce::BootstrapUse>,
 }
 
+impl GraphEntry {
+    /// A bare source-rebuild row for an installed package: the same version
+    /// built again, with no dependencies and no display state. For a rebuild
+    /// the plan never listed.
+    pub fn installed_rebuild(
+        category: String,
+        package: String,
+        version: String,
+        slot: String,
+    ) -> GraphEntry {
+        GraphEntry {
+            slot: Some(slot),
+            outcome: PretendOutcome::Reinstall {
+                version,
+                changed_flags: Vec::new(),
+                deps_changed: false,
+                slot_changed: false,
+                rebuilt_binary: false,
+                new_repo: false,
+                slot_operator_rebuild: false,
+            },
+            ..crate::merge_order::synthetic_installed_entry(
+                category,
+                package,
+                String::new(),
+                Vec::new(),
+            )
+        }
+    }
+}
+
 /// What one entry's dependency strings were evaluated against.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DepInput {

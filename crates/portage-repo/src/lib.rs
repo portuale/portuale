@@ -42,6 +42,7 @@ mod reinstall;
 mod repo_config;
 mod resolve;
 mod slot_operator;
+mod stale_pins;
 mod updates;
 mod use_display;
 mod use_flags;
@@ -133,6 +134,7 @@ pub use graph::*;
 pub use info_pkgs::*;
 pub use installed::*;
 pub(crate) use license::*;
+pub use stale_pins::stale_pinned_closure;
 // The installed-database visibility queries outside this crate reuse it.
 pub use license::installed_license_accepted;
 pub use maintainers::*;

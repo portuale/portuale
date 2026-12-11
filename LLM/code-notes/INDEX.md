@@ -229,6 +229,7 @@
 - [crates/portage-repo/src/slot_operator/rebuild_scan.rs](portage-repo/slot_operator/rebuild_scan.md) — Rebuilds triggered by slot-operator dependencies.
 - [crates/portage-repo/src/slot_operator/unsat_probe.rs](portage-repo/slot_operator/unsat_probe.md) — The unsatisfied slot-operator dependency probe.
 - [crates/portage-repo/src/solver_bridge.rs](portage-repo/solver_bridge.md) — Alternate `--solver=` backend: PubGrub over the same repo facts.
+- [crates/portage-repo/src/stale_pins.rs](portage-repo/stale_pins.md) — Installed packages built before a dependency they are pinned to.
 - [crates/portage-repo/src/tests/abi_probe.rs](portage-repo/tests/abi_probe.md) — ABI conflict probe tests: rebuild-vs-report gates and display continuity.
 - [crates/portage-repo/src/tests/autounmask.rs](portage-repo/tests/autounmask.md) — Autounmask suggestion, abort-path, cascade, and breakage tests.
 - [crates/portage-repo/src/tests/backtrack_params.rs](portage-repo/tests/backtrack_params.md) — `slot_conflict_mask_choices` unit tests: missed-update sibling grouping.
@@ -441,6 +442,7 @@
 - [crates/portuale/src/emerge_build/resume.rs](portuale/emerge_build/resume.md) — `--resume` entries and their repositories.
 - [crates/portuale/src/emerge_build/scheduler.rs](portuale/emerge_build/scheduler.md) — The parallel build scheduler (`--jobs`): concurrent `install` builds, serialized vdb merges.
 - [crates/portuale/src/emerge_build/source_merge.rs](portuale/emerge_build/source_merge.md) — The source-merge loop: build, then merge, one entry at a time (serial), or via the parallel scheduler.
+- [crates/portuale/src/emerge_build/stale_heal.rs](portuale/emerge_build/stale_heal.md) — Rebuilding what a failed build was compiled against.
 - [crates/portuale/src/emerge_build/status.rs](portuale/emerge_build/status.md) — Progress and status lines of the build scheduler: counters, background mode, `>>> Jobs:` and progress lines.
 - [crates/portuale/src/emerge_build/tests/bootstrap_merge.rs](portuale/emerge_build/tests/bootstrap_merge.md) — Comment text moved out of the source (review of branch `opencode`, backlog #763).
 - [crates/portuale/src/emerge_build/tests/buildpkgonly.rs](portuale/emerge_build/tests/buildpkgonly.md) — `--buildpkgonly` execution tests (end-to-end builds plus failure-mode pins).

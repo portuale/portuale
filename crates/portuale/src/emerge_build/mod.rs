@@ -16,6 +16,7 @@ mod pretend_pass;
 mod resume;
 mod scheduler;
 mod source_merge;
+mod stale_heal;
 mod status;
 
 #[cfg(test)]

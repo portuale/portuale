@@ -3765,6 +3765,7 @@ mod tests_163;
 
 mod tests_165;
 
+mod stale_pins;
 mod tests_166;
 
 mod tests_571;
