@@ -1,0 +1,56 @@
+# qwen-bench
+
+Measures how well a local model (served by Strata) writes portuale code, so a
+change to the harness around it can be kept or dropped on a number.
+
+## What a task is
+
+A commit of this repository that changes at most three source files and brings
+tests in separate files. The model gets the parent tree plus those tests, the
+commit message, and `opencode`. It passes when the tests that failed before the
+commit now pass and none that passed breaks. Only its non-test sources are
+graded, on a clean copy, so editing a test changes nothing.
+
+The agent runs under `bwrap`: it sees the exported tree (no git history), the
+toolchain, cargo's sources and `../pmtest/fixtures` read-only. It does have the
+network, to reach Strata. Dependencies are fetched into the work directory, not
+`~/.cargo`. Two things differ from a bare host: `shim/wget` drops
+`--passive-ftp`, which wget2 rejects, and cargo is told to keep test executables
+in `deps/`.
+
+## Use
+
+```sh
+python3 bench.py mine              # candidates -> tasks.json
+python3 bench.py validate          # keep those whose tests really flip
+python3 bench.py check             # the real solutions must pass the grader
+python3 bench.py run baseline      # one variant over every task
+python3 bench.py rescore           # re-judge saved logs after a grader fix
+python3 bench.py report
+```
+
+Run the long ones through `LLM/tools/scope/scoperun.sh`. Results and logs go to
+`~/.cache/portuale-bench` (`PORTUALE_BENCH_WORK` overrides).
+
+A variant is `variants/<name>.json`:
+
+| Key | Meaning |
+|---|---|
+| `budget` | cap on reasoning tokens per request (Strata ignores `reasoning_effort`: high, medium and low gave the same length) |
+| `instructions` | file, relative to this directory, that replaces `AGENTS.md` in the task tree |
+| `repairs` | how many times to send back the failing test output |
+| `hard` | `true`: commit title only and no tests in the tree; the model gets the signatures of new items the tests call |
+
+## Limits
+
+- A test added inside a source file never reaches the model, so it is not
+  required of it; a task with no other expected test is dropped.
+- The commit message often says how the change was made, so scores are higher
+  than for an open request. Compare variants with each other, not with 100%.
+- Except in a `hard` variant the tests are visible: that measures implementing
+  against tests, not design.
+- A hard task can fail over an exact message or a detail only the test states.
+  Read the diff before calling it a mistake.
+- Two dozen tasks, one run each: a difference of one or two tasks is noise.
+- Needs the model to be the only heavy user of Strata, or times are not
+  comparable.

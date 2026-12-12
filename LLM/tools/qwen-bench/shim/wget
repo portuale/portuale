@@ -1,0 +1,8 @@
+#!/bin/sh
+# wget2 rejects --passive-ftp, which the fetch command passes, and the unit
+# tests' local servers then wait for a request that never comes.
+for arg do
+    shift
+    [ "$arg" = --passive-ftp ] || set -- "$@" "$arg"
+done
+exec /usr/bin/wget "$@"

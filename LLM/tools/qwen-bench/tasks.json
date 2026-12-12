@@ -1,0 +1,384 @@
+[
+ {
+  "commit": "5637e255",
+  "subject": "Depend phase: stop threads sharing a metadata file, refuse torn cache entries",
+  "src": [
+   "crates/portage-repo/src/metadata_cache.rs",
+   "crates/portuale/src/ebuild_phases/depend_phase.rs"
+  ],
+  "tests": [
+   "crates/portage-repo/src/tests/metadata_cache.rs",
+   "crates/portuale/src/ebuild_phases/tests/depend_phase.rs",
+   "crates/portuale/src/ebuild_phases/tests/mod.rs"
+  ],
+  "crates": [
+   "portage-repo",
+   "portuale"
+  ],
+  "added": 37
+ },
+ {
+  "commit": "6f8a6abd",
+  "subject": "Remote: reject the listing flag inside an option value, report phase runtime failure",
+  "src": [
+   "crates/portuale-agent-proto/src/validate.rs",
+   "crates/portuale/src/remote/plan.rs"
+  ],
+  "tests": [
+   "crates/portuale-agent-proto/src/tests/mrg.rs"
+  ],
+  "crates": [
+   "portuale",
+   "portuale-agent-proto"
+  ],
+  "added": 28
+ },
+ {
+  "commit": "25e4dc3b",
+  "subject": "Write the crossdev overlay's md5-cache before the first merge (#1018)",
+  "src": [
+   "crates/sestante/src/applets/crossdev/exec.rs"
+  ],
+  "tests": [
+   "crates/sestante/tests/crossdev_exec.rs"
+  ],
+  "crates": [
+   "sestante"
+  ],
+  "added": 31
+ },
+ {
+  "commit": "6210083f",
+  "subject": "Re-resolve an adopted wrapper so kill can reach it (#1015)",
+  "src": [
+   "crates/portuale-agent/src/runner.rs"
+  ],
+  "tests": [
+   "crates/portuale-agent/tests/runner.rs"
+  ],
+  "crates": [
+   "portuale-agent"
+  ],
+  "added": 28
+ },
+ {
+  "commit": "9e752749",
+  "subject": "Refuse a distfile whose only digests are unknown algorithms (#1013)",
+  "src": [
+   "crates/portage-fetch/src/lib.rs",
+   "crates/portuale/src/fetch.rs"
+  ],
+  "tests": [
+   "crates/portage-binpkg/src/tests/manifest.rs"
+  ],
+  "crates": [
+   "portage-binpkg",
+   "portage-fetch",
+   "portuale"
+  ],
+  "added": 97
+ },
+ {
+  "commit": "fbb5b319",
+  "subject": "Take a sestante job's typed options like emerge's (#1000)",
+  "src": [
+   "crates/portuale-agent-proto/src/validate.rs"
+  ],
+  "tests": [
+   "crates/portuale-agent-proto/src/tests/validate.rs"
+  ],
+  "crates": [
+   "portuale-agent-proto"
+  ],
+  "added": 75
+ },
+ {
+  "commit": "a0151004",
+  "subject": "Read the make.conf directory shape in the profile reader",
+  "src": [
+   "crates/portage-profile/src/resolve/scalar_layers.rs",
+   "crates/sestante/src/applets/euse.rs"
+  ],
+  "tests": [
+   "crates/portage-profile/src/tests/make_conf.rs",
+   "crates/sestante/tests/euse_uses.rs"
+  ],
+  "crates": [
+   "portage-profile",
+   "sestante"
+  ],
+  "added": 39
+ },
+ {
+  "commit": "a7394da5",
+  "subject": "sestante: route gemato writes through the shared manifest writer (#943 S1)",
+  "src": [
+   "crates/portage-fetch/src/manifest_write.rs",
+   "crates/sestante/src/applets/gemato/create.rs"
+  ],
+  "tests": [
+   "crates/sestante/tests/gemato.rs"
+  ],
+  "crates": [
+   "portage-fetch",
+   "sestante"
+  ],
+  "added": 112
+ },
+ {
+  "commit": "d1207da9",
+  "subject": "vdb: a rewritten dependency also updates the metadata snapshot",
+  "src": [
+   "crates/portage-vdb/src/files.rs",
+   "crates/portage-vdb/src/files_write.rs",
+   "crates/portage-vdb/src/lib.rs"
+  ],
+  "tests": [
+   "crates/portage-vdb/tests/conformance.rs"
+  ],
+  "crates": [
+   "portage-vdb"
+  ],
+  "added": 88
+ },
+ {
+  "commit": "95481206",
+  "subject": "experiment-pre-sort-atoms: reads a repository that has no md5-cache (#684)",
+  "src": [
+   "crates/experiment-pre-sort-atoms/src/main.rs",
+   "crates/portuale/src/main.rs"
+  ],
+  "tests": [
+   "crates/experiment-pre-sort-atoms/tests/no_md5_cache.rs"
+  ],
+  "crates": [
+   "experiment-pre-sort-atoms",
+   "portuale"
+  ],
+  "added": 73
+ },
+ {
+  "commit": "8ec798c0",
+  "subject": "Task 5 (#525-#532): atom/reducer parity battery, its oracle, and the plan errata",
+  "src": [
+   "crates/portage-dep/src/eapi.rs",
+   "crates/portage-dep/src/tests_grammar.rs",
+   "crates/portage-use-reduce/src/lib.rs"
+  ],
+  "tests": [
+   "crates/portage-repo/src/tests/dep_validate.rs"
+  ],
+  "crates": [
+   "portage-dep",
+   "portage-repo",
+   "portage-use-reduce"
+  ],
+  "added": 72
+ },
+ {
+  "commit": "7829a4a4",
+  "subject": "Plan cache: configurable size cap, test-harness variables no longer split the key, profile spans on hits",
+  "src": [
+   "crates/portage-util/src/profile.rs",
+   "crates/portuale/src/pretend/mod.rs",
+   "crates/portuale/src/pretend/plan_cache.rs"
+  ],
+  "tests": [
+   "crates/portuale/src/pretend/tests/plan_cache.rs"
+  ],
+  "crates": [
+   "portage-util",
+   "portuale"
+  ],
+  "added": 111
+ },
+ {
+  "commit": "371cae07",
+  "subject": "portageq best_visible installed skips license-masked entries (#931 arm a)",
+  "src": [
+   "crates/portage-repo/src/lib.rs",
+   "crates/portage-repo/src/license.rs",
+   "crates/portuale/src/portageq/visible.rs"
+  ],
+  "tests": [
+   "crates/portuale/src/portageq/tests/mod.rs"
+  ],
+  "crates": [
+   "portage-repo",
+   "portuale"
+  ],
+  "added": 72
+ },
+ {
+  "commit": "bb55bac8",
+  "subject": "Fix the clock-skew line in the deterministic mode (#989)",
+  "src": [
+   "crates/portuale/src/remote/preflight.rs"
+  ],
+  "tests": [
+   "crates/portuale/src/remote/tests/preflight.rs"
+  ],
+  "crates": [
+   "portuale"
+  ],
+  "added": 23
+ },
+ {
+  "commit": "ccc157b2",
+  "subject": "Forward the job event lines to subscriptions (#1014)",
+  "src": [
+   "crates/portuale-agent-proto/src/message.rs",
+   "crates/portuale-agent/src/events.rs",
+   "crates/portuale-agent/src/runner.rs"
+  ],
+  "tests": [
+   "crates/portuale-agent-proto/tests/roundtrip.rs",
+   "crates/portuale-agent/tests/runner.rs",
+   "crates/portuale-agent/tests/socket.rs"
+  ],
+  "crates": [
+   "portuale-agent",
+   "portuale-agent-proto"
+  ],
+  "added": 41
+ },
+ {
+  "commit": "b8fe2bc0",
+  "subject": "make.conf parsing: an unquoted backslash-newline reads as a space, like Portage (backlog #410)",
+  "src": [
+   "crates/portage-profile/src/make_conf.rs"
+  ],
+  "tests": [
+   "crates/portage-profile/src/tests/make_conf.rs"
+  ],
+  "crates": [
+   "portage-profile"
+  ],
+  "added": 17
+ },
+ {
+  "commit": "91e238dd",
+  "subject": "binpkg: test the in-process gpkg inner tar reader",
+  "src": [
+   "crates/portage-fetch/src/lib.rs",
+   "crates/portage-vdb/src/redb_db.rs"
+  ],
+  "tests": [
+   "crates/portuale/src/binpkg/tests/extract.rs",
+   "crates/portuale/src/binpkg/tests/inner.rs",
+   "crates/portuale/src/binpkg/tests/local_index.rs",
+   "crates/portuale/src/binpkg/tests/metadata.rs",
+   "crates/portuale/src/binpkg/tests/mod.rs"
+  ],
+  "crates": [
+   "portage-fetch",
+   "portage-vdb",
+   "portuale"
+  ],
+  "added": 39
+ },
+ {
+  "commit": "1fa76c19",
+  "subject": "vdb: add the backend conformance suite",
+  "src": [
+   "crates/portage-vdb/src/types.rs"
+  ],
+  "tests": [
+   "crates/portage-vdb/tests/conformance.rs"
+  ],
+  "crates": [
+   "portage-vdb"
+  ],
+  "added": 43
+ },
+ {
+  "commit": "fd6dcc5e",
+  "subject": "util: freeze the shuffle seed and add resolver test translation",
+  "src": [
+   "crates/portage-util/src/lib.rs"
+  ],
+  "tests": [
+   "crates/portage-util/tests/shuffle_seed_freeze.rs"
+  ],
+  "crates": [
+   "portage-util"
+  ],
+  "added": 36
+ },
+ {
+  "commit": "94b31724",
+  "subject": "depclean: read installed deps through the live ebuild, from the recorded repo only",
+  "src": [
+   "crates/portage-repo/src/depclean.rs",
+   "crates/portage-repo/src/resolve/installed_meta.rs"
+  ],
+  "tests": [
+   "crates/portage-repo/src/tests/installed_meta.rs"
+  ],
+  "crates": [
+   "portage-repo"
+  ],
+  "added": 21
+ },
+ {
+  "commit": "50cc0421",
+  "subject": "Fix the build-log stamp in the deterministic mode (#989)",
+  "src": [
+   "crates/portuale/src/deterministic.rs",
+   "crates/portuale/src/emerge_build/logs.rs"
+  ],
+  "tests": [
+   "crates/portuale/src/emerge_build/tests/logs.rs"
+  ],
+  "crates": [
+   "portuale"
+  ],
+  "added": 23
+ },
+ {
+  "commit": "3a417a7d",
+  "subject": "Fix the disposable-root execute path (#880)",
+  "src": [
+   "crates/sestante/src/applets/crossdev/clean.rs",
+   "crates/sestante/src/applets/crossdev/exec.rs"
+  ],
+  "tests": [
+   "crates/sestante/tests/crossdev_exec.rs"
+  ],
+  "crates": [
+   "sestante"
+  ],
+  "added": 26
+ },
+ {
+  "commit": "404ca11f",
+  "subject": "Log who starts a root shell, on both transports (#995)",
+  "src": [
+   "crates/portuale-agent/src/server.rs",
+   "crates/portuale-agent/src/tls.rs"
+  ],
+  "tests": [
+   "crates/portuale-agent/tests/socket.rs",
+   "crates/portuale-agent/tests/tls.rs"
+  ],
+  "crates": [
+   "portuale-agent"
+  ],
+  "added": 123
+ },
+ {
+  "commit": "07f945eb",
+  "subject": "profile: test that env.d is reloaded before each package task",
+  "src": [
+   "crates/portuale/src/self_exe.rs"
+  ],
+  "tests": [
+   "crates/portage-profile/src/tests/resolve.rs"
+  ],
+  "crates": [
+   "portage-profile",
+   "portuale"
+  ],
+  "added": 22
+ }
+]
