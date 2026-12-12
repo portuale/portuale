@@ -88,6 +88,31 @@ pub(crate) fn build_source_attempt(args: &BuildOneSourceEntryArgs<'_>) -> Result
     let entry_tmpdir = entry_portage_tmpdir(options, entry, &version, portage_tmpdir)?;
     let portage_tmpdir = entry_tmpdir.as_path();
 
+    // A captured parallel build runs through `bash`, whose stdout+stderr
+    // redirect to `build.log` cleanly at the OS level.
+    let shell = if capture_log {
+        ebuild_phases::ShellBackend::Bash
+    } else {
+        options.shell
+    };
+    let build_env = entry_build_env(options, entry, repos);
+    // The `clean` phase runs before every build, unconditionally.
+    let clean_status = ebuild_phases::run_clean(ebuild_phases::RunCleanArgs {
+        ebuild_path: &path,
+        root,
+        portage_tmpdir,
+        build_env: &build_env,
+        debug: options.debug,
+        config_root: &options.config_root,
+        shell,
+        // `clean` wipes the build directory, `${T}/build.log` link and `.logid`
+        // included, so it cannot log into them.
+        log_file: ebuild_phases::PhaseLog::Inherit,
+    })?;
+    if clean_status != 0 {
+        return Err(format!("{cp}-{version}: clean failed ({clean_status})"));
+    }
+    // After `clean`, which removes the link and the `.logid` stamp.
     let log_path = capture_log.then(|| {
         build_log_path(
             portage_tmpdir,
@@ -104,28 +129,6 @@ pub(crate) fn build_source_attempt(args: &BuildOneSourceEntryArgs<'_>) -> Result
         if let Ok(f) = std::fs::OpenOptions::new().write(true).open(lp) {
             let _ = f.set_len(0);
         }
-    }
-    // A captured parallel build runs through `bash`, whose stdout+stderr
-    // redirect to `build.log` cleanly at the OS level.
-    let shell = if log_path.is_some() {
-        ebuild_phases::ShellBackend::Bash
-    } else {
-        options.shell
-    };
-    let build_env = entry_build_env(options, entry, repos);
-    // The `clean` phase runs before every build, unconditionally.
-    let clean_status = ebuild_phases::run_clean(ebuild_phases::RunCleanArgs {
-        ebuild_path: &path,
-        root,
-        portage_tmpdir,
-        build_env: &build_env,
-        debug: options.debug,
-        config_root: &options.config_root,
-        shell,
-        log_file: ebuild_phases::PhaseLog::capture(log_path.as_deref()),
-    })?;
-    if clean_status != 0 {
-        return Err(format!("{cp}-{version}: clean failed ({clean_status})"));
     }
     // GLEP 74 tree verification for source builds: a package directory
     // that fails its Manifest stops with rc 1 before any build phase
