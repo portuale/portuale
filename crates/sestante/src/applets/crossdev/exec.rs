@@ -124,6 +124,9 @@ pub(super) fn run_steps(
             });
         }
         verify(step, &env.root, &target).map_err(|e| failure(step.name, e))?;
+        if !live {
+            relink_absolute_tools(&env.root, &target.tuple).map_err(|e| failure(step.name, e))?;
+        }
         if step.name == "libc" {
             osdir_links(&env.root, &target).map_err(|e| failure(step.name, e))?;
         }
@@ -442,6 +445,70 @@ fn osdir_links(root: &Path, t: &Target) -> Result<(), String> {
     }
 }
 
+/// Rewrites the root-absolute links of the target's tools under `<root>/usr/bin`
+/// as relative ones inside `root`. eselect-style links such as
+/// `/usr/libexec/gcc/<tuple>/as` name a path of the running system, so a
+/// configure script run outside a chroot follows them to the host, where they
+/// dangle. A link whose in-root target does not exist yet is left alone.
+fn relink_absolute_tools(root: &Path, tuple: &str) -> Result<(), String> {
+    let bin = root.join("usr/bin");
+    let Ok(dir) = fs::read_dir(&bin) else {
+        return Ok(());
+    };
+    let prefix = format!("{tuple}-");
+    for entry in dir.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(&prefix) {
+            continue;
+        }
+        relink_chain(root, &entry.path(), 0)
+            .map_err(|e| format!("{}: {e}", entry.path().display()))?;
+    }
+    Ok(())
+}
+
+/// Makes `link` and every absolute link it leads to relative inside `root`.
+fn relink_chain(root: &Path, link: &Path, depth: u8) -> Result<(), String> {
+    if depth > 8 {
+        return Ok(());
+    }
+    let Ok(meta) = fs::symlink_metadata(link) else {
+        return Ok(());
+    };
+    if !meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    let target = fs::read_link(link).map_err(|e| e.to_string())?;
+    if !target.is_absolute() {
+        let next = lexically_under(root, link.parent().unwrap_or(root), &target);
+        return relink_chain(root, &next, depth + 1);
+    }
+    let inside = lexically_under(root, root, &target);
+    if fs::symlink_metadata(&inside).is_err() {
+        return Ok(());
+    }
+    let relative = relative_path(link.parent().unwrap_or(root), &inside);
+    let tmp = link.with_extension("relink");
+    let _ = fs::remove_file(&tmp);
+    symlink(&relative, &tmp).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, link).map_err(|e| e.to_string())?;
+    relink_chain(root, &inside, depth + 1)
+}
+
+/// The relative path from the directory `from` to `to`, both absolute.
+fn relative_path(from: &Path, to: &Path) -> PathBuf {
+    let from: Vec<_> = from.components().collect();
+    let to: Vec<_> = to.components().collect();
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut out = PathBuf::new();
+    for _ in common..from.len() {
+        out.push("..");
+    }
+    for c in &to[common..] {
+        out.push(c.as_os_str());
+    }
+    out
+}
+
 /// Checks the files the step should have left under `root`.
 fn verify(step: &Step, root: &Path, t: &Target) -> Result<(), String> {
     let tuple = &t.tuple;
@@ -583,6 +650,46 @@ mod tests {
         osdir_links(&root, &t("x86_64-pc-linux-gnu")).unwrap();
         assert!(!root.join("usr/x86_64-pc-linux-gnu").exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn absolute_tool_links_become_relative_inside_the_root() {
+        let tmp = portage_util::TempDir::new("crossdev-relink");
+        fs::create_dir_all(tmp.join("usr/bin")).unwrap();
+        fs::create_dir_all(tmp.join("usr/libexec/gcc/x-y-z")).unwrap();
+        fs::create_dir_all(tmp.join("usr/x86/binutils-bin/2.47")).unwrap();
+        fs::write(tmp.join("usr/x86/binutils-bin/2.47/as"), "").unwrap();
+        symlink(
+            "/usr/x86/binutils-bin/2.47/as",
+            tmp.join("usr/libexec/gcc/x-y-z/as"),
+        )
+        .unwrap();
+        symlink("/usr/libexec/gcc/x-y-z/as", tmp.join("usr/bin/x-y-z-as")).unwrap();
+        // A link whose in-root target is missing is left as it is.
+        symlink("/usr/missing", tmp.join("usr/bin/x-y-z-gone")).unwrap();
+        // Another tuple's tool is not ours to rewrite.
+        symlink("/usr/libexec/gcc/x-y-z/as", tmp.join("usr/bin/other-as")).unwrap();
+
+        relink_absolute_tools(&tmp, "x-y-z").unwrap();
+
+        let bin_as = fs::read_link(tmp.join("usr/bin/x-y-z-as")).unwrap();
+        assert_eq!(bin_as, Path::new("../libexec/gcc/x-y-z/as"));
+        let inner = fs::read_link(tmp.join("usr/libexec/gcc/x-y-z/as")).unwrap();
+        assert_eq!(inner, Path::new("../../../x86/binutils-bin/2.47/as"));
+        assert!(
+            tmp.join("usr/bin/x-y-z-as").is_file(),
+            "resolves on the host"
+        );
+        assert_eq!(
+            fs::read_link(tmp.join("usr/bin/x-y-z-gone")).unwrap(),
+            Path::new("/usr/missing")
+        );
+        assert!(
+            fs::read_link(tmp.join("usr/bin/other-as"))
+                .unwrap()
+                .is_absolute()
+        );
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
