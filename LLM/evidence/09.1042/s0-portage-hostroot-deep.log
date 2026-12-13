@@ -1,0 +1,39 @@
+[gentoo] Local copy of remote index is within TTL and will be used.
+[f1r] Local copy of remote index is up-to-date and will be used.
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took 102.16 s (backtrack: 20/20).
+
+
+!!! All ebuilds that could satisfy ">=dev-libs/openssl-3.0.0:0/4=" have been masked.
+!!! One of the following masked packages is required to complete your request:
+- dev-libs/openssl-4.1.9999::gentoo (masked by: package.mask, missing keyword)
+/.gentoo/repos/gentoo/profiles/package.mask:
+# Sam James <sam@gentoo.org> (2026-04-19)
+# Major new release with lots of broken packages expected. Notably, even
+# dev-lang/python isn't yet. Please use with caution and file bugs for
+# any issues, blocking bug #972902.
+
+- dev-libs/openssl-4.1.0::gentoo (masked by: package.mask)
+- dev-libs/openssl-4.0.9999::gentoo (masked by: package.mask, missing keyword)
+- dev-libs/openssl-4.0.3::gentoo (masked by: package.mask)
+- dev-libs/openssl-4.1.1::gentoo (masked by: package.mask)
+
+(dependency required by "sys-apps/systemd-262.1::gentoo" [binary])
+(dependency required by "sys-apps/util-linux-2.42.3::gentoo[systemd,-build]" [installed])
+(dependency required by "sys-apps/portage-3.0.83-r1::gentoo" [installed])
+(dependency required by "app-admin/perl-cleaner-2.31-r3::gentoo[-pkgcore]" [installed])
+(dependency required by "dev-lang/perl-5.44.0::gentoo[-minimal]" [installed])
+(dependency required by "sys-apps/locale-gen-3.10::gentoo" [installed])
+(dependency required by "sys-libs/glibc-2.44-r4::gentoo[-compile-locales]" [installed])
+(dependency required by "dev-lang/go-1.27.3::gentoo" [binary])
+(dependency required by "dev-lang/go" [argument])
+For more information, see the MASKED PACKAGES section in the emerge
+man page or refer to the Gentoo Handbook.
+
+
+real	1m47.608s
+user	1m43.510s
+sys	0m0.912s

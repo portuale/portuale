@@ -1,0 +1,217 @@
+
+Performing Global Updates
+(Could take a couple of minutes if you have a lot of binary packages.)
+  .='update pass'  *='binary update'  #='/var/db update'  @='/var/db move'
+  s='/var/db SLOT move'  %='binary move'  S='binary SLOT move'
+  p='update /etc/portage/package.*'
+/.gentoo/repos/gentoo/profiles/updates/1Q-2020.........
+/.gentoo/repos/gentoo/profiles/updates/1Q-2021.......
+/.gentoo/repos/gentoo/profiles/updates/1Q-2023.......................
+/.gentoo/repos/gentoo/profiles/updates/1Q-2024........................................................................................
+/.gentoo/repos/gentoo/profiles/updates/1Q-2025...........................
+/.gentoo/repos/gentoo/profiles/updates/1Q-2026...
+/.gentoo/repos/gentoo/profiles/updates/2Q-2020.........
+/.gentoo/repos/gentoo/profiles/updates/2Q-2021.......
+/.gentoo/repos/gentoo/profiles/updates/2Q-2022...........
+/.gentoo/repos/gentoo/profiles/updates/2Q-2023..............................
+/.gentoo/repos/gentoo/profiles/updates/2Q-2024...........
+/.gentoo/repos/gentoo/profiles/updates/2Q-2025......
+/.gentoo/repos/gentoo/profiles/updates/2Q-2026......
+/.gentoo/repos/gentoo/profiles/updates/3Q-2020..............
+/.gentoo/repos/gentoo/profiles/updates/3Q-2021...........
+/.gentoo/repos/gentoo/profiles/updates/3Q-2022.....................
+/.gentoo/repos/gentoo/profiles/updates/3Q-2023..................
+/.gentoo/repos/gentoo/profiles/updates/3Q-2024.............
+/.gentoo/repos/gentoo/profiles/updates/3Q-2025.......
+/.gentoo/repos/gentoo/profiles/updates/3Q-2026.
+/.gentoo/repos/gentoo/profiles/updates/4Q-2020.......
+/.gentoo/repos/gentoo/profiles/updates/4Q-2021.......................................................................
+/.gentoo/repos/gentoo/profiles/updates/4Q-2022........
+/.gentoo/repos/gentoo/profiles/updates/4Q-2023........................................
+/.gentoo/repos/gentoo/profiles/updates/4Q-2024...............................................................................
+/.gentoo/repos/gentoo/profiles/updates/4Q-2025...
+/.gentoo/repos/gentoo/profiles/updates/4Q-2026...
+
+
+
+      Arg: dev-lang/go
+     Atom: dev-lang/go
+   ebuild: dev-lang/go-1.25.13::gentoo
+   ebuild: dev-lang/go-1.25.14::gentoo
+   ebuild: dev-lang/go-1.26.10::gentoo
+   ebuild: dev-lang/go-1.26.7::gentoo
+   ebuild: dev-lang/go-1.26.9::gentoo
+   ebuild: dev-lang/go-1.27.1::gentoo
+   ebuild: dev-lang/go-1.27.2::gentoo
+   ebuild: dev-lang/go-1.27.3::gentoo
+   ebuild: dev-lang/go-9999::gentoo
+installed: dev-lang/go-1.27.1::gentoo
+   ebuild: dev-lang/go-1.25.13::gentoo
+   ebuild: dev-lang/go-1.25.14::gentoo
+   ebuild: dev-lang/go-1.26.10::gentoo
+   ebuild: dev-lang/go-1.26.7::gentoo
+   ebuild: dev-lang/go-1.26.9::gentoo
+   ebuild: dev-lang/go-1.27.1::gentoo
+   ebuild: dev-lang/go-1.27.2::gentoo
+   ebuild: dev-lang/go-1.27.3::gentoo
+   ebuild: dev-lang/go-9999::gentoo
+installed: dev-lang/go-1.27.1::gentoo
+BT try=1 kind=Settle
+BT   masks-in []
+BT   replace-in 0 prune=false []
+BT   probe-in 0 []
+BT   abi-pass Some(0) []
+BT-ASSEMBLE abi taken=Some(0) scanned=0 extended=0 kept=0 []
+
+# resolution walk (portuale BFS order, not Portage's LIFO _create_graph order)
+
+Child:         (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) USE="cpu_flags_x86_sse2"
+Parent Dep:    dev-lang/go
+Parent Dep:    >=dev-lang/go-1.24.6 required by (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+
+Parent:    (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+Depstring: >=dev-lang/go-1.24.6 >=dev-lang/go-bootstrap-1.24.6 (BDEPEND)
+Priority:  buildtime
+Candidates: ['>=dev-lang/go-1.24.6', '>=dev-lang/go-bootstrap-1.24.6']
+
+Child:         (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) USE="cpu_flags_x86_sse2"
+Parent Dep:    >=dev-lang/go-1.24.6 required by (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+
+Exiting... (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+
+Child:         (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) USE="cpu_flags_x86_sse2"
+Parent Dep:    dev-lang/go
+Parent Dep:    >=dev-lang/go-1.24.6 required by (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+
+Parent:    (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+Depstring: >=dev-lang/go-1.24.6 >=dev-lang/go-bootstrap-1.24.6 (BDEPEND)
+Priority:  buildtime
+Candidates: ['>=dev-lang/go-1.24.6', '>=dev-lang/go-bootstrap-1.24.6']
+
+Exiting... (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+
+digraph:
+
+(dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (no children)
+(dev-lang/go-1.27.1:0/1.27.1::gentoo, installed) depends on
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (optional)
+dev-lang/go depends on
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (soft)
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (soft)
+  (dev-lang/go-1.27.1:0/1.27.1::gentoo, installed) (soft)
+
+digraph:
+
+(dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (no children)
+(dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (buildtime)
+dev-lang/go depends on
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (soft)
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (soft)
+  (dev-lang/go-1.27.1:0/1.27.1::gentoo, installed) (soft)
+
+      Arg: dev-lang/go
+     Atom: dev-lang/go
+   ebuild: dev-lang/go-1.25.13::gentoo
+   ebuild: dev-lang/go-1.25.14::gentoo
+   ebuild: dev-lang/go-1.26.10::gentoo
+   ebuild: dev-lang/go-1.26.7::gentoo
+   ebuild: dev-lang/go-1.26.9::gentoo
+   ebuild: dev-lang/go-1.27.1::gentoo
+   ebuild: dev-lang/go-1.27.2::gentoo
+   ebuild: dev-lang/go-1.27.3::gentoo
+   ebuild: dev-lang/go-9999::gentoo
+installed: dev-lang/go-1.27.1::gentoo
+   ebuild: dev-lang/go-1.25.13::gentoo
+   ebuild: dev-lang/go-1.25.14::gentoo
+   ebuild: dev-lang/go-1.26.10::gentoo
+   ebuild: dev-lang/go-1.26.7::gentoo
+   ebuild: dev-lang/go-1.26.9::gentoo
+   ebuild: dev-lang/go-1.27.1::gentoo
+   ebuild: dev-lang/go-1.27.2::gentoo
+   ebuild: dev-lang/go-1.27.3::gentoo
+   ebuild: dev-lang/go-9999::gentoo
+installed: dev-lang/go-1.27.1::gentoo
+BT try=2 kind=Settle
+BT   masks-in []
+BT   replace-in 0 prune=false []
+BT   probe-in 0 []
+BT   abi-pass Some(0) []
+BT-ASSEMBLE abi taken=Some(0) scanned=0 extended=0 kept=0 []
+
+# resolution walk (portuale BFS order, not Portage's LIFO _create_graph order)
+
+Child:         (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) USE="cpu_flags_x86_sse2"
+Parent Dep:    dev-lang/go
+Parent Dep:    >=dev-lang/go-1.24.6 required by (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+
+Parent:    (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+Depstring: >=dev-lang/go-1.24.6 >=dev-lang/go-bootstrap-1.24.6 (BDEPEND)
+Priority:  buildtime
+Candidates: ['>=dev-lang/go-1.24.6', '>=dev-lang/go-bootstrap-1.24.6']
+
+Child:         (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) USE="cpu_flags_x86_sse2"
+Parent Dep:    >=dev-lang/go-1.24.6 required by (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+
+Exiting... (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+
+Child:         (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) USE="cpu_flags_x86_sse2"
+Parent Dep:    dev-lang/go
+Parent Dep:    >=dev-lang/go-1.24.6 required by (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+
+Parent:    (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+Depstring: >=dev-lang/go-1.24.6 >=dev-lang/go-bootstrap-1.24.6 (BDEPEND)
+Priority:  buildtime
+Candidates: ['>=dev-lang/go-1.24.6', '>=dev-lang/go-bootstrap-1.24.6']
+
+Exiting... (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge)
+
+digraph:
+
+(dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (no children)
+(dev-lang/go-1.27.1:0/1.27.1::gentoo, installed) depends on
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (optional)
+dev-lang/go depends on
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (soft)
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (soft)
+  (dev-lang/go-1.27.1:0/1.27.1::gentoo, installed) (soft)
+
+digraph:
+
+(dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (no children)
+(dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (buildtime)
+dev-lang/go depends on
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (soft)
+  (dev-lang/go-1.27.3:0/1.27.3::gentoo, ebuild scheduled for merge) (soft)
+  (dev-lang/go-1.27.1:0/1.27.1::gentoo, installed) (soft)
+
+These are the packages that would be merged, in order:
+
+[ebuild     U  ] dev-lang/go-1.27.3:0/1.27.3::gentoo [1.27.1:0/1.27.1::gentoo] CPU_FLAGS_X86="sse2" 0 KiB
+[ebuild     U  ] dev-lang/go-1.27.3:0/1.27.3::gentoo [1.27.1:0/1.27.1::gentoo] to /tmp/claude-1000/-home-vivo-repo-PORTUALE-portuale/9e5f31cd-6cfd-46b1-9fb1-ef8de7e34bae/scratchpad/root CPU_FLAGS_X86="sse2" 0 KiB
+
+Total: 2 packages (2 upgrades), Size of downloads: 0 KiB
+forced reinstall atoms:
+
+
+slot operator dependencies:
+
+
+forced rebuilds:
+
+
+BT-RESULT slot_operator_replaced 0 []
+BT-RESULT abi_rebuilds 0 []
+
+ * IMPORTANT: 7 news items need reading for repository 'gentoo'.
+ * Use eselect news read to view new items.
+
+
+real	0m7.190s
+user	0m0.325s
+sys	0m0.314s
