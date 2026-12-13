@@ -395,6 +395,18 @@ fn s8_corrupted_hashed_binary_is_replaced() {
 /// (with or without `--getbinpkgonly`). Returns the process output, the
 /// client binary dir's entries and the scratch dir.
 fn s8_pretend_run(tag: &str, getbinpkgonly: bool) -> (std::process::Output, Vec<String>, TempDir) {
+    s8_remote_run(tag, true, getbinpkgonly, &|_, _| Vec::new())
+}
+
+/// Like [`s8_pretend_run`], with `--pretend` switchable (the real run
+/// is the comparison) and a hook that may seed the scratch tree and
+/// returns extra `mrg` arguments; it gets the scratch dir and the root.
+fn s8_remote_run(
+    tag: &str,
+    pretend: bool,
+    getbinpkgonly: bool,
+    setup: &dyn Fn(&std::path::Path, &std::path::Path) -> Vec<String>,
+) -> (std::process::Output, Vec<String>, TempDir) {
     fn copy_tree(src: &std::path::Path, dst: &std::path::Path) {
         std::fs::create_dir_all(dst).unwrap();
         for entry in std::fs::read_dir(src).unwrap() {
@@ -481,8 +493,10 @@ fn s8_pretend_run(tag: &str, getbinpkgonly: bool) -> (std::process::Output, Vec<
         lines.push(String::new());
         std::fs::write(entry.path(), lines.join("\n")).unwrap();
     }
+    let extra = setup(&base, &root);
     let output = std::process::Command::new(s8_portuale_bin())
-        .args(["mrg", "--pretend"])
+        .arg("mrg")
+        .args(pretend.then_some("--pretend"))
         .args(getbinpkgonly.then_some("--getbinpkgonly"))
         .args([
             "--remote-hostname",
@@ -497,8 +511,9 @@ fn s8_pretend_run(tag: &str, getbinpkgonly: bool) -> (std::process::Output, Vec<
             &format!("server:{}", clientetc.display()),
             "--remote-portuale-dir",
             bindir.to_str().unwrap(),
-            "dev-libs/binpkgrmpkg",
         ])
+        .args(&extra)
+        .arg("dev-libs/binpkgrmpkg")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -560,4 +575,84 @@ fn s9_pretend_remote_requires_getbinpkgonly() {
         String::from_utf8_lossy(&output.stderr)
     );
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A clean `--pretend` plan runs the read-only gates, prints how many
+/// units a real run would ship, and changes nothing: no client binary,
+/// no client vdb entry, no server ledger.
+#[test]
+fn s9_pretend_remote_would_ship_and_writes_nothing() {
+    let ledgers = std::cell::RefCell::new(std::path::PathBuf::new());
+    let (output, entries, base) = s8_remote_run("portuale-remote-s9-ship", true, true, &|b, _| {
+        *ledgers.borrow_mut() = b.join("ledgers");
+        vec![
+            "--remote-ledger-dir".to_string(),
+            b.join("ledgers").display().to_string(),
+        ]
+    });
+    let stdout = s8_stdout(&output);
+    assert_eq!(output.status.code(), Some(0), "stdout:\n{stdout}");
+    assert!(
+        stdout.contains("would ship 1 unit(s)"),
+        "the preview counts shipped units:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("Remote summary"),
+        "the summary is real-run only:\n{stdout}"
+    );
+    assert!(entries.is_empty(), "no client binary: {entries:?}");
+    assert!(
+        !base
+            .join("root/var/db/pkg/dev-libs/binpkgrmpkg-1.0")
+            .exists(),
+        "nothing installed on the client"
+    );
+    let ledger_dir = ledgers.borrow().clone();
+    assert!(
+        std::fs::read_dir(&ledger_dir).map_or(true, |mut d| d.next().is_none()),
+        "no server ledger written"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A diverged ledger under `--remote-require-ledger-match` fails the
+/// preview with the real run's code and message.
+#[test]
+fn s9_pretend_remote_ledger_mismatch_matches_the_real_run() {
+    let seed = |b: &std::path::Path, root: &std::path::Path| {
+        let ledgers = b.join("ledgers");
+        std::fs::create_dir_all(&ledgers).unwrap();
+        std::fs::write(root.join("var/db/remote-repos"), "111 old 0 pkg\n").unwrap();
+        std::fs::write(ledgers.join("localtest"), "222 new 1 pkg\n").unwrap();
+        vec![
+            "--remote-require-ledger-match".to_string(),
+            "--remote-ledger-dir".to_string(),
+            ledgers.display().to_string(),
+        ]
+    };
+    let (real, _, real_base) = s8_remote_run("portuale-remote-s9-led-real", false, true, &seed);
+    let (preview, _, base) = s8_remote_run("portuale-remote-s9-led-pre", true, true, &seed);
+    let real_err = String::from_utf8_lossy(&real.stderr).into_owned();
+    let pre_err = String::from_utf8_lossy(&preview.stderr).into_owned();
+    assert_eq!(real.status.code(), Some(1), "real run:\n{real_err}");
+    assert_eq!(preview.status.code(), real.status.code(), "{pre_err}");
+    assert!(
+        pre_err.contains("--remote-require-ledger-match: the client ledger provenance disagrees"),
+        "stderr:\n{pre_err}"
+    );
+    assert!(!s8_stdout(&preview).contains("would ship"));
+    let _ = std::fs::remove_dir_all(&base);
+    let _ = std::fs::remove_dir_all(&real_base);
+}
+
+/// A non-binary merge-bound entry fails the preview like the real run's
+/// binary-plan check: `emerge: <message>`, exit 2.
+#[test]
+fn s9_pretend_remote_non_binary_entry_exits_two() {
+    let ctx = ctx_with_args("localtest", None);
+    let pkgdir = std::path::Path::new("/nonexistent-pkgdir");
+    let code = pretend_remote_preview(&[binary_entry("c", false)], &ctx, pkgdir);
+    assert_eq!(code, ExitCode::from(2));
+    let message = check_binary_plan(&[binary_entry("c", false)]).unwrap_err();
+    assert!(message.contains("dev-libs/c-1.0"), "{message}");
 }

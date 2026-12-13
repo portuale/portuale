@@ -91,3 +91,6 @@
 
 ## fn run circular preamble (#519)
 - A circular abort prints the resolution preamble before the re-display, like every other `--pretend` run: Portage emits it at action start (`_start_resolution_display`), ahead of the rows. The non-pretend abort keeps the legacy silent shape.
+
+## fn run_after_display (remote preview)
+- Backlog #1021 S2. Under `--pretend` the remote exec is consumed here, right after the rows, by `remote::pretend_remote_tail` (read-only gates and `would ship N unit(s)`). `pretend::run` returns no entries and never reaches `run_binary_merge_plan`, so this is the only point that has both the resolved entries and the config. Without a published exec (every non-remote pretend) it is a no-op.

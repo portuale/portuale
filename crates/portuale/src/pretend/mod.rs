@@ -1135,6 +1135,12 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
         config,
         updates_force,
     } = args;
+    // A remote `--pretend` preview: the read-only gates and the unit count.
+    if opts.pretend
+        && let Some(code) = crate::remote::pretend_remote_tail(entries, config)
+    {
+        return Some(code);
+    }
     // `--pretend --fetchonly`: the URIs, no merge list. Portage runs the Scheduler in
     // listing mode after an optional prompt (actions.py:541-543, EbuildFetchonly.py).
     if opts.pretend && opts.fetchonly {

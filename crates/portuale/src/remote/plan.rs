@@ -93,8 +93,8 @@ pub(crate) fn repo_position(
 
 /// mrg atoms-mode entry point: enforce `--getbinpkgonly`, place
 /// `/etc/portage`, hand the resolve to `pretend::run` with the remote
-/// execution published (under `--pretend`: print `Remote: <host>` and
-/// resolve only, nothing published). Exit 2 = usage error, else pretend's own code.
+/// execution published (under `--pretend`: print `Remote: <host>` first;
+/// the pretend path then runs the read-only gates and stops). Exit 2 = usage error, else pretend's own code.
 pub fn run_remote_resolve(
     matches: &ArgMatches,
     mut ctx: RemoteContext,
@@ -186,11 +186,10 @@ pub fn run_remote_resolve(
             return ExitCode::from(1);
         }
     };
-    // A `--pretend` preview names the client and stops short of the
-    // merge: the exec is published only for a real run.
+    // A `--pretend` preview names the client first; the pretend path takes
+    // the published exec after the rows to run the read-only gates.
     if matches.get_flag("pretend") {
         println!("Remote: {}", ctx.hostname);
-        return crate::pretend::run(&argv);
     }
     set_remote_exec(ctx);
     let code = crate::pretend::run(&argv);
@@ -233,6 +232,97 @@ pub(crate) struct RunRemotePlanArgs<'a> {
     pub(crate) keep_going: bool,
 }
 
+/// The read-only stages every remote plan passes before anything ships,
+/// shared by the real run and the `--pretend` preview: the phase-runtime
+/// check, the client vdb shadow and the strict ledger gate. Returns the
+/// shadow and the server ledger base the units then use.
+fn run_readonly_gates(
+    entries: &[portage_repo::GraphEntry],
+    ctx: &RemoteContext,
+    control: Option<&std::path::Path>,
+    pkgdir: &std::path::Path,
+) -> Result<(VdbShadow, std::path::PathBuf), String> {
+    use portage_repo::PretendOutcome;
+    // Every shipped unit carries the vendored phase runtime, so a binary
+    // that cannot find it fails here -- before the vdb shadow, the ledger
+    // gate, any ssh and any write -- instead of panicking after the plan.
+    if entries.iter().any(|e| {
+        !matches!(
+            e.outcome,
+            PretendOutcome::AlreadyInstalled { .. } | PretendOutcome::NoVisibleCandidate
+        )
+    }) {
+        crate::ebuild_phases::require_phase_runtime().map_err(crate::events::remote_fail)?;
+    }
+    // Vdb shadow for the pre-ship pre-check: pulled once for client
+    // placement, read directly for server placement.
+    let shadow = load_vdb_shadow(ctx, control).map_err(crate::events::remote_fail)?;
+    if matches!(ctx.vdb, ConfigPlacement::Server(_)) {
+        println!(
+            "mrg: note: --remote-vdb is server-side: client merges run stateless (no old hooks, fail-closed collisions)"
+        );
+    }
+    // Server ledger base: `--remote-ledger-dir` wins, else the placed
+    // config's own `<PKGDIR>/remote-ledger`.
+    let server_ledger_base: std::path::PathBuf = match &ctx.ledger_dir {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => pkgdir.join("remote-ledger"),
+    };
+    // Strict-mode provenance gate: fail early, before anything ships,
+    // when the client and server ledger record disagree.
+    if ctx.require_ledger_match {
+        check_ledger_match(ctx, control, &server_ledger_base)?;
+    }
+    Ok((shadow, server_ledger_base))
+}
+
+/// Whether a merge outcome puts a unit on the client.
+fn ships(outcome: &portage_repo::PretendOutcome) -> bool {
+    use portage_repo::PretendOutcome;
+    matches!(
+        outcome,
+        PretendOutcome::New { .. }
+            | PretendOutcome::Reinstall { .. }
+            | PretendOutcome::Upgrade { .. }
+            | PretendOutcome::Downgrade { .. }
+    )
+}
+
+/// The `--pretend` tail of a remote run, after the rows are printed: the
+/// binary-plan check and the read-only gates a real run starts with,
+/// then `would ship N unit(s)`. Never installs the client binary,
+/// writes a ledger or ships. `Some(code)` is a failure with the real
+/// run's exit code; `None` is a clean preview. Without a published
+/// remote execution it does nothing.
+pub(crate) fn pretend_remote_tail(
+    entries: &[portage_repo::GraphEntry],
+    config: &portage_profile::Config,
+) -> Option<ExitCode> {
+    let ctx = take_remote_exec()?;
+    let code = pretend_remote_preview(entries, &ctx, std::path::Path::new(&config.pkgdir));
+    (code != ExitCode::SUCCESS).then_some(code)
+}
+
+/// [`pretend_remote_tail`] for an explicit context.
+pub(crate) fn pretend_remote_preview(
+    entries: &[portage_repo::GraphEntry],
+    ctx: &RemoteContext,
+    pkgdir: &std::path::Path,
+) -> ExitCode {
+    if let Err(e) = check_binary_plan(entries) {
+        eprintln!("emerge: {e}");
+        return ExitCode::from(2);
+    }
+    let control_dir = control_dir();
+    if let Err(e) = run_readonly_gates(entries, ctx, control_dir.as_deref(), pkgdir) {
+        eprintln!("emerge: {e}");
+        return ExitCode::from(1);
+    }
+    let units = entries.iter().filter(|e| ships(&e.outcome)).count();
+    println!("would ship {units} unit(s)");
+    ExitCode::SUCCESS
+}
+
 /// One resolved binary plan, executed remotely entry by entry in merge
 /// order (sequential). Report is per-unit trailers plus a closing
 /// `>>> Remote summary: …` line. Without `--keep-going` the first unit
@@ -254,38 +344,9 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
     } = args;
     use portage_repo::PretendOutcome;
     use std::collections::HashMap;
-    // Every shipped unit carries the vendored phase runtime, so a binary
-    // that cannot find it fails here -- before the vdb shadow, the ledger
-    // gate, any ssh and any write -- instead of panicking after the plan.
-    if entries.iter().any(|e| {
-        !matches!(
-            e.outcome,
-            PretendOutcome::AlreadyInstalled { .. } | PretendOutcome::NoVisibleCandidate
-        )
-    }) {
-        crate::ebuild_phases::require_phase_runtime().map_err(crate::events::remote_fail)?;
-    }
     let control_dir = control_dir();
     let control = control_dir.as_deref();
-    // Vdb shadow for the pre-ship pre-check: pulled once for client
-    // placement, read directly for server placement.
-    let shadow = load_vdb_shadow(ctx, control).map_err(crate::events::remote_fail)?;
-    if matches!(ctx.vdb, ConfigPlacement::Server(_)) {
-        println!(
-            "mrg: note: --remote-vdb is server-side: client merges run stateless (no old hooks, fail-closed collisions)"
-        );
-    }
-    // Server ledger base: `--remote-ledger-dir` wins, else the placed
-    // config's own `<PKGDIR>/remote-ledger`.
-    let server_ledger_base: std::path::PathBuf = match &ctx.ledger_dir {
-        Some(dir) => std::path::PathBuf::from(dir),
-        None => pkgdir.join("remote-ledger"),
-    };
-    // Strict-mode provenance gate: fail early, before anything ships,
-    // when the client and server ledger record disagree.
-    if ctx.require_ledger_match {
-        check_ledger_match(ctx, control, &server_ledger_base)?;
-    }
+    let (shadow, server_ledger_base) = run_readonly_gates(entries, ctx, control, pkgdir)?;
     // cp -> the cps that depend on it (each entry's own `required_by`).
     let dependents: HashMap<(String, String), Vec<(String, String)>> = entries
         .iter()
@@ -316,16 +377,7 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
     // Client-binary install (a client mutation, so after the read-only
     // stages): one stage per invocation, only when at least one unit
     // ships. `--pretend` never reaches here.
-    let ships = entries.iter().any(|e| {
-        matches!(
-            e.outcome,
-            PretendOutcome::New { .. }
-                | PretendOutcome::Reinstall { .. }
-                | PretendOutcome::Upgrade { .. }
-                | PretendOutcome::Downgrade { .. }
-        )
-    });
-    if ships {
+    if entries.iter().any(|e| ships(&e.outcome)) {
         ensure_client_binary(ctx, control).map_err(crate::events::remote_fail)?;
     }
     for entry in entries {

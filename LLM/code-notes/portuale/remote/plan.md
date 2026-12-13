@@ -51,3 +51,8 @@ The remote entry points: resolve, plan, and run each unit.
   report. After the gates, every check emits `remote_preflight`; every
   failure emits a classified `remote_error`. The trial path reuses the same
   arms; its post-preflight stages live in `binpkg_flow.rs` and emit nothing.
+
+## fn run_readonly_gates and fn pretend_remote_preview
+- Backlog #1021 S2. The read-only prefix of a real remote run (phase-runtime check, vdb shadow, strict ledger gate) lives in one function used by `run_remote_plan` and by the `--pretend` preview, so the two cannot drift. `ships` is the one definition of "outcome puts a unit on the client" for the same reason.
+- The preview adds `check_binary_plan` first (`emerge: <message>`, exit 2, like `run_binary_merge_plan`) and maps a gate failure to exit 1 (the real run's `Err` path). It prints `would ship N unit(s)` and never calls `ensure_client_binary`, writes a ledger or ships. `Remote summary` stays real-run only.
+- `run_remote_resolve` now publishes the exec under `--pretend` too; `pretend_remote_tail` takes it from `run_after_display`. A pretend that returns before that point leaves the slot set, and the defensive `take_remote_exec` after `pretend::run` clears it.
