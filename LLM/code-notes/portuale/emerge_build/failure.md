@@ -42,5 +42,5 @@ Review Focus 7, widened on the owner's decision of 2026-12-05: any installed ins
 
 History: #986 added the version-only matcher (`match_atom_matches_candidate` against `cat/pkg-<installed version>`) and the outcome `match` that dropped every outcome but Upgrade/Downgrade/Reinstall; #987 removed both and widened the rule above. Unit tests: `emerge_build/tests/resume.rs` covers sub-slot, USE-dep, the `(+)` default, the conditional (the dependent's USE), repo, a plain `>=`, any-slot, a slotted atom against another slot, and no installed copy.
 
-## fn Ledger::failed, fn Ledger::resuming_text (#989)
-`failed` records `failed_at` when it records a failure. `resuming` prints the text built by `resuming_text`, whose timing line measures from that mark through `pretend::timing_line_since`: a `--keep-going` resume after a two-hour build reports its own pass (D1), and the banner never prints Portage's empty `Dependency resolution took .` again.
+## fn Ledger::resuming_text (#989, #1033)
+`resuming` prints the text built by `resuming_text`; its timing line goes through `pretend::timing_line_since` and never prints Portage's empty `Dependency resolution took .`. #989 measured it from the last recorded failure; #1033 found that this is the time the independent builds took (3074.20 s in `/Portuale/2026-12-10T18:00:04-00:00/portuale.merge.emerge.log`, lines 327-770), while the resumed pass calculates nothing. The line now measures its own call (`0.00 s`); `Ledger::failed_at` is gone. Portage prints the real `_calc_resume_list` cost (about 5 s there).

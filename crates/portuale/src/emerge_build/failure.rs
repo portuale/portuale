@@ -155,9 +155,6 @@ pub(crate) struct Ledger {
     rows: Vec<String>,
     elog: Vec<ElogItem>,
     reported: bool,
-    /// When the last failure was recorded, so a resume banner measures its
-    /// own pass instead of the whole process.
-    failed_at: Option<std::time::Instant>,
 }
 
 /// The chunks `textwrap.wrap` breaks between: whitespace runs, and words split
@@ -324,7 +321,6 @@ impl Ledger {
         let Some(version) = entry_version(entry) else {
             return false;
         };
-        self.failed_at = Some(std::time::Instant::now());
         let cpv = format!("{}/{}-{version}", entry.category, entry.package);
         let cpv_slot = label_cpv_slot(entry, version);
         let color = progress_color();
@@ -415,15 +411,16 @@ impl Ledger {
         print!("{}", self.resuming_text(quiet, &progress_color()));
     }
 
-    /// The text [`Ledger::resuming`] prints. The timing line measures this
-    /// pass from the last recorded failure.
+    /// The text [`Ledger::resuming`] prints. The resumed pass keeps the
+    /// entries it has and calculates nothing, so the timing line is the cost
+    /// of this call, not the time since the last failure.
     fn resuming_text(&self, quiet: bool, color: &crate::color::Colorizer) -> String {
         let mut out = format!("{}\n", color.c("GOOD", "*** Resuming merge..."));
         if quiet {
             return out;
         }
         out.push_str("Calculating dependencies ... done!\n");
-        let start = self.failed_at.unwrap_or_else(std::time::Instant::now);
+        let start = std::time::Instant::now();
         out.push_str(&crate::pretend::timing_line_since(color, None, start));
         out
     }
@@ -747,15 +744,13 @@ mod tests {
         );
     }
 
-    /// The resume banner measures its pass from the failure and always prints
-    /// a value, never the empty `Dependency resolution took .`.
+    /// The resume banner always prints a value, never the empty
+    /// `Dependency resolution took .`, and the value is not the time spent
+    /// in the builds before it.
     #[test]
     fn resume_banner_has_a_value() {
         let plain = crate::color::Colorizer::new(false);
-        let ledger = Ledger {
-            failed_at: Some(std::time::Instant::now()),
-            ..Ledger::default()
-        };
+        let ledger = Ledger::default();
         let text = ledger.resuming_text(false, &plain);
         let (_, rest) = text
             .split_once("Dependency resolution took ")
@@ -766,7 +761,7 @@ mod tests {
         let (int, frac) = value
             .split_once('.')
             .unwrap_or_else(|| panic!("no decimal value in {text:?}"));
-        assert!(!int.is_empty() && int.bytes().all(|b| b.is_ascii_digit()));
+        assert_eq!(int, "0", "nothing is recalculated: {text:?}");
         assert_eq!(frac.len(), 2);
         assert!(frac.bytes().all(|b| b.is_ascii_digit()));
         assert_eq!(tail, "\n\n");
