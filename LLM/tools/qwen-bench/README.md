@@ -30,7 +30,8 @@ python3 bench.py report
 ```
 
 Run the long ones through `LLM/tools/scope/scoperun.sh`. Results and logs go to
-`~/.cache/portuale-bench` (`PORTUALE_BENCH_WORK` overrides).
+`~/.cache/portuale-bench` (`PORTUALE_BENCH_WORK` overrides). The model is
+asked at `PORTUALE_BENCH_URL`, by default Strata's `http://127.0.0.1:8080/v1`.
 
 A variant is `variants/<name>.json`:
 
@@ -40,6 +41,31 @@ A variant is `variants/<name>.json`:
 | `instructions` | file, relative to this directory, that replaces `AGENTS.md` in the task tree |
 | `repairs` | how many times to send back the failing test output |
 | `hard` | `true`: commit title only and no tests in the tree; the model gets the signatures of new items the tests call |
+
+## Results
+
+Qwen4 35B (UD-IQ4_XS) on an RX 7900 XTX, effort high, 30 minutes a task, one run
+of each.
+
+| Variant | Server | Passed | What differs |
+|---|---|---|---|
+| `baseline` | Strata | 17/18 | tests in the tree, full commit message |
+| `hard` | Strata | 6/18 | title only, tests hidden |
+| `llama-base` | llama.cpp | 8/18 | `hard` on the other server |
+| `llama-lora` | llama.cpp | 7/18 | `llama-base` with a LoRA trained on older commits |
+
+On nine tasks that `hard` built and failed:
+
+| Variant | Passed | What differs |
+|---|---|---|
+| `hard-capped` | 2/9 | reasoning budget of 2048 tokens |
+| `hard-brief` | 2/9 | `variants/brief.md` as `AGENTS.md` |
+| `hard-early` | 4/9 | the same guide plus a rule to edit early (`variants/early.md`) |
+
+- The LoRA (one pass over 1402 edits from before every task) lowered perplexity
+  on held-out commits from 3.07 to 2.05 and did not help on the tasks.
+- The same weights gave 6/18 and 8/18 on the two servers, so the gain of
+  `hard-early` is not beyond noise.
 
 ## Limits
 

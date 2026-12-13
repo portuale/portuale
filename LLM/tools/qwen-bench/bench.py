@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,7 +26,7 @@ TASKS = HERE / "tasks.json"
 # The expected test names are large and rebuilt by `validate`, so stay outside git.
 VALIDATED = WORK / "validated.json"
 MODEL = "qwen4-35b-a3b-ud-iq4_xs"
-BASE_URL = "http://127.0.0.1:8080/v1"
+BASE_URL = os.environ.get("PORTUALE_BENCH_URL", "http://127.0.0.1:8080/v1")
 TEST_FILE = re.compile(r"/tests/|/tests\.rs$|_tests?\.rs$")
 TEST_EVENT = re.compile(r'\{ "type": "test", "name": "([^"]+)", "event": "(ok|failed)"')
 
@@ -399,6 +400,8 @@ def run(args):
         out = root / task["commit"]
         if (out / "result.json").exists() and not args.again:
             continue
+        # A dead server would otherwise be recorded as a row of failed tasks.
+        urllib.request.urlopen(f"{BASE_URL}/models", timeout=60).close()
         out.mkdir(parents=True, exist_ok=True)
         tree = out / "tree"
         hard = variant.get("hard", False)
