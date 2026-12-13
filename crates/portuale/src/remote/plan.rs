@@ -4,8 +4,8 @@ use crate::remote::*;
 
 /// mrg entry point for remote mode: `--remote-binpkg` runs the
 /// single-file flow, target atoms run the resolve flow (which enforces
-/// `--getbinpkgonly`). `--pretend` never reaches here (mrg routes it
-/// locally with the remote options dropped).
+/// `--getbinpkgonly`). `--pretend` skips this and goes straight to
+/// `run_remote_resolve`.
 pub fn run_remote_cli(matches: &ArgMatches, ctx: RemoteContext, argv: Vec<String>) -> ExitCode {
     let json = matches.get_flag("json");
     if matches.get_flag("remote_list_installed") {
@@ -93,7 +93,8 @@ pub(crate) fn repo_position(
 
 /// mrg atoms-mode entry point: enforce `--getbinpkgonly`, place
 /// `/etc/portage`, hand the resolve to `pretend::run` with the remote
-/// execution published. Exit 2 = usage error, else pretend's own code.
+/// execution published (under `--pretend`: print `Remote: <host>` and
+/// resolve only, nothing published). Exit 2 = usage error, else pretend's own code.
 pub fn run_remote_resolve(
     matches: &ArgMatches,
     mut ctx: RemoteContext,
@@ -185,6 +186,12 @@ pub fn run_remote_resolve(
             return ExitCode::from(1);
         }
     };
+    // A `--pretend` preview names the client and stops short of the
+    // merge: the exec is published only for a real run.
+    if matches.get_flag("pretend") {
+        println!("Remote: {}", ctx.hostname);
+        return crate::pretend::run(&argv);
+    }
     set_remote_exec(ctx);
     let code = crate::pretend::run(&argv);
     // Defensive: the dispatch site takes the handoff, but an early return

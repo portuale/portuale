@@ -1298,9 +1298,8 @@ fn emerge_handles(long: &str) -> bool {
 fn to_emerge_argv(matches: &ArgMatches) -> Vec<String> {
     let mut argv = Vec::new();
     for opt in OPTIONS {
-        // Remote options never reach the emerge codepath (remote mode
-        // runs its own executor; `--pretend` drops them silently -- plan
-        // docs/remote-merge.md says pretend ignores `--remote-*`).
+        // Remote options never reach the emerge codepath: remote mode
+        // runs its own front half and executor.
         if opt.id.starts_with("remote_") {
             continue;
         }
@@ -1503,11 +1502,11 @@ pub fn run(args: &[String]) -> ExitCode {
                     }
                 };
                 let code = match remote {
-                    // `--pretend` stays local: the remote options drop
-                    // out in `to_emerge_argv` and the shared plan prints
-                    // as usual.
-                    Some(_) if matches.get_flag("pretend") => {
-                        crate::pretend::run(&to_emerge_argv(&matches))
+                    // `--pretend` takes the remote front half (preflight,
+                    // client config) and prints the plan; nothing ships.
+                    Some(ctx) if matches.get_flag("pretend") => {
+                        let argv = to_emerge_argv(&matches);
+                        crate::remote::run_remote_resolve(&matches, ctx, argv)
                     }
                     Some(ctx) => {
                         let argv = to_emerge_argv(&matches);

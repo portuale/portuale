@@ -391,10 +391,10 @@ fn s8_corrupted_hashed_binary_is_replaced() {
     assert_eq!(s8_sha256(&hashed), digest);
 }
 
-/// End to end: `--pretend` installs nothing (pretend stays local, with
-/// the remote options dropped).
-#[test]
-fn s8_pretend_installs_nothing() {
+/// Run `mrg --pretend --remote-hostname localtest` over the s8 fixtures
+/// (with or without `--getbinpkgonly`). Returns the process output, the
+/// client binary dir's entries and the scratch dir.
+fn s8_pretend_run(tag: &str, getbinpkgonly: bool) -> (std::process::Output, Vec<String>, TempDir) {
     fn copy_tree(src: &std::path::Path, dst: &std::path::Path) {
         std::fs::create_dir_all(dst).unwrap();
         for entry in std::fs::read_dir(src).unwrap() {
@@ -413,7 +413,7 @@ fn s8_pretend_installs_nothing() {
     }
 
     let fixtures = s8_fixtures();
-    let base = TempDir::new("portuale-remote-s8-pretend");
+    let base = TempDir::new(tag);
     let root = base.join("root");
     copy_tree(&fixtures.join("var"), &root.join("var"));
     let bindir = base.join("bin");
@@ -482,10 +482,9 @@ fn s8_pretend_installs_nothing() {
         std::fs::write(entry.path(), lines.join("\n")).unwrap();
     }
     let output = std::process::Command::new(s8_portuale_bin())
+        .args(["mrg", "--pretend"])
+        .args(getbinpkgonly.then_some("--getbinpkgonly"))
         .args([
-            "mrg",
-            "--pretend",
-            "--getbinpkgonly",
             "--remote-hostname",
             "localtest",
             "--remote-transport",
@@ -511,6 +510,17 @@ fn s8_pretend_installs_nothing() {
         .env("FEATURES", "sandbox")
         .output()
         .expect("portuale mrg spawns");
+    let entries: Vec<String> = std::fs::read_dir(&bindir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    (output, entries, base)
+}
+
+/// End to end: `--pretend` installs nothing on the client.
+#[test]
+fn s8_pretend_installs_nothing() {
+    let (output, entries, base) = s8_pretend_run("portuale-remote-s8-pretend", true);
     let stdout = s8_stdout(&output);
     assert_eq!(
         output.status.code(),
@@ -518,13 +528,36 @@ fn s8_pretend_installs_nothing() {
         "stdout:\n{stdout}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let entries: Vec<String> = std::fs::read_dir(&bindir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
     assert!(
         entries.is_empty(),
         "--pretend must install nothing: {entries:?}\n{stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `--pretend` with a remote host takes the remote front half: it names
+/// the client and resolves with the client's placed config.
+#[test]
+fn s9_pretend_remote_prints_host_and_rows() {
+    let (output, _entries, base) = s8_pretend_run("portuale-remote-s9-pretend", true);
+    let stdout = s8_stdout(&output);
+    assert_eq!(output.status.code(), Some(0), "stdout:\n{stdout}");
+    let remote = stdout.find("Remote: localtest").expect("Remote line");
+    let row = stdout.find("dev-libs/binpkgrmpkg-1.0").expect("row");
+    assert!(remote < row, "Remote line precedes the rows:\n{stdout}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `--pretend` without `--getbinpkgonly` fails like the real remote run.
+#[test]
+fn s9_pretend_remote_requires_getbinpkgonly() {
+    let (output, _entries, base) = s8_pretend_run("portuale-remote-s9-pretend-bin", false);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("remote execution requires --getbinpkgonly"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
     );
     let _ = std::fs::remove_dir_all(&base);
 }
