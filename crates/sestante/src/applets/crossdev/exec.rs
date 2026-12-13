@@ -491,6 +491,7 @@ fn link_tools_into_target_bin(root: &Path, tuple: &str) -> Result<(), String> {
         return Ok(());
     };
     let bin = root.join("usr").join(tuple).join("bin");
+    inside(root, &bin)?;
     for entry in dir.flatten() {
         let path = entry.path();
         if !fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -515,6 +516,7 @@ fn relink_absolute_tools(root: &Path, tuple: &str) -> Result<(), String> {
     let Ok(dir) = fs::read_dir(&bin) else {
         return Ok(());
     };
+    inside(root, &bin)?;
     let prefix = format!("{tuple}-");
     for entry in dir.flatten() {
         if !entry.file_name().to_string_lossy().starts_with(&prefix) {
@@ -742,6 +744,24 @@ mod tests {
         );
         assert!(!tmp.join("usr/x-y-z/bin/16").exists());
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn tool_links_are_refused_when_usr_leaves_the_root() {
+        let outside = portage_util::TempDir::new("crossdev-outside");
+        fs::create_dir_all(outside.join("bin")).unwrap();
+        fs::create_dir_all(outside.join("libexec/gcc/x-y-z")).unwrap();
+        symlink("/nowhere", outside.join("libexec/gcc/x-y-z/as")).unwrap();
+        symlink("/nowhere", outside.join("bin/x-y-z-as")).unwrap();
+        let tmp = portage_util::TempDir::new("crossdev-escape");
+        symlink(&*outside, tmp.join("usr")).unwrap();
+        assert!(link_tools_into_target_bin(&tmp, "x-y-z").is_err());
+        assert!(relink_absolute_tools(&tmp, "x-y-z").is_err());
+        assert!(!outside.join("x-y-z").exists());
+        assert_eq!(
+            fs::read_link(outside.join("bin/x-y-z-as")).unwrap(),
+            Path::new("/nowhere")
+        );
     }
 
     #[test]
