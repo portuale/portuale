@@ -41,6 +41,7 @@ A variant is `variants/<name>.json`:
 | `instructions` | file, relative to this directory, that replaces `AGENTS.md` in the task tree |
 | `repairs` | how many times to send back the failing test output |
 | `hard` | `true`: commit title only and no tests in the tree; the model gets the signatures of new items the tests call |
+| `message` | with `hard`, `true` gives the whole commit message instead of the title |
 
 ## Results
 
@@ -61,6 +62,7 @@ On nine tasks that `hard` built and failed:
 | `hard-capped` | 2/9 | reasoning budget of 2048 tokens |
 | `hard-brief` | 2/9 | `variants/brief.md` as `AGENTS.md` |
 | `hard-early` | 4/9 | the same guide plus a rule to edit early (`variants/early.md`) |
+| `hard-message` | 6/9 | `hard-early` with the whole commit message (2 to 11 lines of body) |
 
 - The LoRA (one pass over 1402 edits from before every task) lowered perplexity
   on held-out commits from 3.07 to 2.05 and did not help on the tasks.

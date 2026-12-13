@@ -346,13 +346,15 @@ def interface(task):
     return lines
 
 
-def hard_prompt(task):
-    """Only the commit title: no tests, no explanation."""
-    title = git("show", "-s", "--format=%s", task["commit"]).strip()
+def hard_prompt(task, whole_message=False):
+    """No tests in the tree; the change is told by its title or its whole message."""
+    text = git("show", "-s", "--format=%B" if whole_message else "--format=%s", task["commit"])
+    text = re.sub(r"(?m)^Co-Authored-By:.*$", "", text).strip()
+    told = "description" if whole_message else "title"
     packages = " ".join(f"-p {c}" for c in task["crates"])
     prompt = (
-        f"Implement this change in the Rust workspace:\n\n{title}\n\n"
-        "Only that title is given. Find out from the code and the documents in the "
+        f"Implement this change in the Rust workspace:\n\n{text}\n\n"
+        f"Only that {told} is given. Find out from the code and the documents in the "
         "repository what has to change. Tests you cannot see will judge the result. "
         f"Do not commit. `cargo test {packages}` must not get worse.\n"
     )
@@ -406,7 +408,7 @@ def run(args):
         tree = out / "tree"
         hard = variant.get("hard", False)
         start_tree(task, tree, tests=not hard)
-        prompt = hard_prompt(task) if hard else prompt_for(task)
+        prompt = hard_prompt(task, variant.get("message", False)) if hard else prompt_for(task)
         (out / "prompt.txt").write_text(prompt)
         if "instructions" in variant:
             shutil.copyfile(HERE / variant["instructions"], tree / "AGENTS.md")
