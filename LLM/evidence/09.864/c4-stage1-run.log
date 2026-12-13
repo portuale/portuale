@@ -1,0 +1,25 @@
++ /opt/cell-bin/sestante catalyst -f /root/specs/stage1.spec --run --builder-dir /opt/cell-bin
+unpack: step: /mnt/store/builds/seed/stage3-amd64-openrc.tar.xz to /mnt/store/tmp/default/stage1-amd64-cell
+config_profile_link: step: /mnt/store/tmp/default/stage1-amd64-cell/etc/portage/make.profile -> ../../var/db/repos/gentoo/profiles/default/linux/amd64/23.0
+bind: step: proc: /proc -> /mnt/store/tmp/default/stage1-amd64-cell/proc
+bind: step: dev: /dev -> /mnt/store/tmp/default/stage1-amd64-cell/dev
+bind: step: devpts: /dev/pts -> /mnt/store/tmp/default/stage1-amd64-cell/dev/pts
+bind: step: shm: shm -> /mnt/store/tmp/default/stage1-amd64-cell/dev/shm
+bind: step: run: tmpfs -> /mnt/store/tmp/default/stage1-amd64-cell/run
+bind: step: distdir: /var/cache/distfiles -> /mnt/store/tmp/default/stage1-amd64-cell/var/cache/distfiles
+bind: step: repo_gentoo: /mnt/store/snapshots/gentoo-11c58b7af1df0fbc3e9f2560a82c4355231967a6.sqfs -> /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo
+bind: step: root_repo_gentoo: /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo -> /mnt/store/tmp/default/stage1-amd64-cell/tmp/stage1root/var/db/repos/gentoo
+chroot_setup: step: wrote /mnt/store/tmp/default/stage1-amd64-cell/etc/portage/make.conf
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/proc (proc, proc)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/dev (devtmpfs, devtmpfs)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/dev/pts (devpts, devpts)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/dev/shm (tmpfs, shm)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/run (tmpfs, tmpfs)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/var/cache/distfiles (xfs, /dev/vda2)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo (squashfs, /dev/loop0)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/tmp/stage1root/var/db/repos/gentoo (squashfs, /dev/loop0)
+builder: step: installed from /opt/cell-bin
+update_seed: step: skipped
+emerge: step: ROOT=/tmp/stage1root --quiet --jobs 4 --oneshot --nodeps sys-apps/baselayout
+emerge: no repos.conf found at /etc/portage/repos.conf
+catalyst: /usr/local/bin/emerge --quiet --jobs 4 --oneshot --nodeps sys-apps/baselayout failed: exit status: 1

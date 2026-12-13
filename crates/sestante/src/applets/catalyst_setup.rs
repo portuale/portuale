@@ -717,6 +717,18 @@ pub fn chroot_setup(
         "chroot_setup",
         format!("wrote {}", make_conf_path.display()),
     );
+    // A stage3 has no user `repos.conf`, only the global one; the builder wants
+    // the user path to exist, so give it the global text.
+    let user_repos = under(chroot, "/etc/portage/repos.conf");
+    let global_repos = under(chroot, "/usr/share/portage/config/repos.conf");
+    if user_repos.symlink_metadata().is_err() && global_repos.is_file() {
+        let f = user_repos.join("gentoo.conf");
+        write(
+            &f,
+            &fs::read_to_string(&global_repos).map_err(|e| e.to_string())?,
+        )?;
+        say("chroot_setup", format!("wrote {}", f.display()));
+    }
     if let Some(text) = binrepos_conf(o) {
         let f = under(chroot, "/etc/portage/binrepos.conf/gentoo.conf");
         write(&f, &text)?;
@@ -929,6 +941,9 @@ mod tests {
         let chroot = r.join("chroot");
         fs::create_dir_all(chroot.join("etc/portage")).unwrap();
         fs::write(chroot.join("etc/hosts"), "old\n").unwrap();
+        let global = "[DEFAULT]\nmain-repo = gentoo\n\n[gentoo]\nlocation = /var/db/repos/gentoo\n";
+        fs::create_dir_all(chroot.join("usr/share/portage/config")).unwrap();
+        fs::write(chroot.join("usr/share/portage/config/repos.conf"), global).unwrap();
         let resume = r.join("resume");
         let mut said = Vec::new();
         chroot_setup(&o, &chroot, &resume, &mut |s, m| {
@@ -951,6 +966,11 @@ mod tests {
         assert_eq!(
             fs::read_to_string(chroot.join("etc/sandbox.d/99catalyst")).unwrap(),
             "SANDBOX_WRITE=\"/fifo\""
+        );
+        assert_eq!(
+            fs::read_to_string(chroot.join("etc/portage/repos.conf/gentoo.conf")).unwrap(),
+            global,
+            "a seed without a user repos.conf gets the global one"
         );
         assert!(resume.join("chroot_setup").exists());
         let n = said.len();
