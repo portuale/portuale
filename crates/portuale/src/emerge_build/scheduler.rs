@@ -4,6 +4,11 @@ use crate::emerge_build::*;
 use portage_repo::dep_edge_satisfied_by_installed;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
+/// Whether the space-separated `features` list holds `token`.
+fn feature_in(features: &str, token: &str) -> bool {
+    features.split_whitespace().any(|t| t == token)
+}
+
 /// The entry's resolved `FEATURES`: the last `FEATURES` value in its
 /// build environment, else the run-wide `options.features`. The source
 /// build funnel and the up-front pretend pass must read the same list.
@@ -170,6 +175,22 @@ pub(crate) fn build_source_attempt(args: &BuildOneSourceEntryArgs<'_>) -> Result
         skip_pretend,
     })?;
     if status != 0 {
+        // With `fail-clean` a failed build removes its directory; without
+        // it the directory stays for inspection. The log lives in
+        // `PORTAGE_LOGDIR` when one is set, so it survives the clean.
+        let features = entry_features(&build_env, options);
+        if feature_in(features, "fail-clean") && !feature_in(features, "noclean") {
+            let _ = ebuild_phases::run_clean(ebuild_phases::RunCleanArgs {
+                ebuild_path: &path,
+                root,
+                portage_tmpdir,
+                build_env: &build_env,
+                debug: options.debug,
+                config_root: &options.config_root,
+                shell,
+                log_file: ebuild_phases::PhaseLog::Inherit,
+            });
+        }
         return Err(format!("{cp}-{version}: build failed ({status})"));
     }
     if let Some(package_options) = buildpkg {

@@ -212,6 +212,7 @@ pub fn run_merge_with_hook(args: RunMergeWithHookArgs<'_>) -> Result<MergeOutcom
         skip_pretend,
     })?;
     if status != 0 {
+        fail_clean(ebuild_path, root, portage_tmpdir, options)?;
         return Ok(MergeOutcome {
             status,
             postinst_failed: false,
@@ -249,6 +250,7 @@ pub fn run_merge_with_hook(args: RunMergeWithHookArgs<'_>) -> Result<MergeOutcom
             },
         )?;
         if status != 0 {
+            fail_clean(ebuild_path, root, portage_tmpdir, options)?;
             return Ok(MergeOutcome {
                 status,
                 postinst_failed: false,
@@ -279,6 +281,31 @@ pub fn run_merge_with_hook(args: RunMergeWithHookArgs<'_>) -> Result<MergeOutcom
         })?;
     }
     Ok(outcome)
+}
+
+/// After a failed build, `FEATURES=fail-clean` removes the build directory;
+/// without it the directory stays for inspection. `noclean` wins.
+/// Portage: _emerge/EbuildPhase.py, `_die_hooks_exit`
+fn fail_clean(
+    ebuild_path: &Path,
+    root: &Path,
+    portage_tmpdir: &Path,
+    options: &MergeOptions,
+) -> Result<(), String> {
+    if !feature_enabled(options, "fail-clean") || feature_enabled(options, "noclean") {
+        return Ok(());
+    }
+    ebuild_phases::run_clean(ebuild_phases::RunCleanArgs {
+        ebuild_path,
+        root,
+        portage_tmpdir,
+        build_env: &options.build_env,
+        debug: options.debug,
+        config_root: &options.config_root,
+        shell: options.shell,
+        log_file: ebuild_phases::PhaseLog::Inherit,
+    })?;
+    Ok(())
 }
 
 /// `qmerge`: skips the `install` phase entirely, assuming a prior
