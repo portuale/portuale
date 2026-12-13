@@ -482,6 +482,7 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
     }
     // This entry's build directories live under the matched value, so the
     // pre-clean and the merge below share the resolved root.
+    let base_tmpdir = portage_tmpdir;
     let entry_tmpdir = entry_portage_tmpdir(options, entry, &version, portage_tmpdir)?;
     let portage_tmpdir = entry_tmpdir.as_path();
     // The `clean` phase runs before every build, unconditionally (`noclean`
@@ -524,16 +525,59 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
     // phase output and before the vdb merge; a failed build never reaches
     // the hook, so no `Installing` prints for it.
     let installing = installing_line(entry, &version, progress, root, &color);
-    let print_installing = || display.status(&installing);
-    let outcome = ebuild_merge::run_merge_with_hook(ebuild_merge::RunMergeWithHookArgs {
-        ebuild_path: &path,
-        root,
-        portage_tmpdir,
-        options: &per_entry,
-        buildpkg,
-        before_merge: Some(&print_installing as &dyn Fn()),
-        skip_pretend,
-    })?;
+    let build_done = std::cell::Cell::new(false);
+    let print_installing = || {
+        build_done.set(true);
+        display.status(&installing);
+    };
+    let run_build_and_merge = || {
+        ebuild_merge::run_merge_with_hook(ebuild_merge::RunMergeWithHookArgs {
+            ebuild_path: &path,
+            root,
+            portage_tmpdir,
+            options: &per_entry,
+            buildpkg,
+            before_merge: Some(&print_installing as &dyn Fn()),
+            skip_pretend,
+        })
+    };
+    let mut outcome = run_build_and_merge()?;
+    // A build that failed before the merge hook may come from a stale
+    // installed dependency: rebuild those and try once more, from a clean
+    // build directory, as the parallel path does.
+    if outcome.status != 0 && !build_done.get() {
+        let healed = stale_heal::heal_stale_pins(
+            &BuildOneSourceEntryArgs {
+                entry,
+                repos,
+                root,
+                portage_tmpdir: base_tmpdir,
+                options,
+                buildpkg,
+                capture_log: false,
+                progress,
+                display,
+                skip_pretend,
+            },
+            &format!("{cp}-{version}: build failed ({})", outcome.status),
+        );
+        if healed {
+            let clean_status = ebuild_phases::run_clean(ebuild_phases::RunCleanArgs {
+                ebuild_path: &path,
+                root,
+                portage_tmpdir,
+                build_env: &per_entry.build_env,
+                debug: per_entry.debug,
+                config_root: &per_entry.config_root,
+                shell: per_entry.shell,
+                log_file: ebuild_phases::PhaseLog::capture(per_entry.log_file.as_deref()),
+            })?;
+            if clean_status != 0 {
+                return Err(format!("{cp}-{version}: clean failed ({clean_status})"));
+            }
+            outcome = run_build_and_merge()?;
+        }
+    }
     if outcome.postinst_failed {
         // The merge landed (files and vdb entry are live): `>>> Completed`
         // prints like `PackageMerge._install_exit`, and the world record

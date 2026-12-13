@@ -2077,6 +2077,48 @@ fn a_failed_build_rebuilds_its_stale_pinned_dependency_and_retries() {
     let _ = fs::remove_dir_all(&portage_tmpdir);
 }
 
+/// The same stale pin under the foreground serial path (`merge_one_source_entry`):
+/// the failed build rebuilds the pin and the entry merges on the second try.
+#[test]
+fn a_foreground_failed_build_rebuilds_its_stale_pinned_dependency_and_retries() {
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let root = tempdir();
+    let portage_tmpdir = tempdir();
+    write_installed(&root, "stalebase-1.0", "", 5000, 5000);
+    write_installed(&root, "stalepin-1.0", "=dev-libs/stalebase-1.0", 5100, 10);
+    let mut entry = source_entry(
+        "stalefail",
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+    );
+    entry.dep_input = Some(std::sync::Arc::new(portage_repo::DepInput {
+        metadata: std::sync::Arc::new(
+            [("DEPEND".to_string(), "=dev-libs/stalepin-1.0".to_string())].into(),
+        ),
+        use_flags: Default::default(),
+    }));
+    let options = scope_options(&config_root, &[], crate::pretend::MergeWaitScope::None);
+    let display = scheduler_display(1);
+    merge_one_source_entry(MergeOneSourceEntryArgs {
+        entry: &entry,
+        repos: &repos,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        options: &options,
+        buildpkg: None,
+        progress: mrg_director::MergeProgress { cur: 1, max: 1 },
+        display: &display,
+        skip_pretend: true,
+    })
+    .expect("the retry after the rebuild succeeds");
+    assert!(root.join("var/db/pkg/dev-libs/stalefail-1.0").is_dir());
+    assert!(root.join("usr/share/stalepin/rebuilt").is_file());
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&portage_tmpdir);
+}
+
 /// The control: with nothing stale the failure stays a failure, and nothing is
 /// rebuilt (an unrelated build error is not retried into a loop).
 #[test]
