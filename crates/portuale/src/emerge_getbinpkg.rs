@@ -654,16 +654,12 @@ fn refresh_one_binrepo(args: RefreshOneBinrepoArgs<'_>) -> RefreshOutcome {
                 if let Some(parent) = cached_file.parent() {
                     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
                 }
-                std::fs::write(&cached_file, staged).map_err(|e| e.to_string())
+                portage_fetch::manifest_write::write_atomic(&cached_file, staged.as_bytes())
             })();
             let stderr_warning = match write_error {
                 Ok(()) => None,
                 Err(_) if !cache_dir_writable(&cached_file) => None,
-                Err(e) => Some(binhost_fetch_warning(
-                    &binrepo.name,
-                    raw,
-                    &format!("{}: {e}", cached_file.display()),
-                )),
+                Err(e) => Some(binhost_fetch_warning(&binrepo.name, raw, &e)),
             };
             RefreshOutcome {
                 stderr_warning,
