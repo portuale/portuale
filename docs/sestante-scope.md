@@ -26,7 +26,7 @@ dated, and a later decision wins.
 | `ebuild` | Out. It belongs to portuale (`crates/portuale/src/ebuild.rs`). |
 | `eselect` | Out: depends on bash and is very modular. |
 | `/etc/make.*` (legacy files) | Out. `/etc/portage/make.conf` is not out of scope. |
-| `catalyst`, `crossdev`, `emirrordist`, `mirrorselect` | In, low priority. Start with the read-only or dry-run subset; writes only with an explicit flag. |
+| `catalyst`, `crossdev`, `emirrordist`, `mirrorselect` | In, low priority. Start with the read-only or dry-run subset; writes only with an explicit flag. `crossdev` prints the plan by default; `--execute` builds the cross toolchain into a given root by calling `portuale` (a live `/` needs an extra flag), `--clean` removes it, `--check` reports its health and `--spec` reads a toolchain spec file. |
 
 ## Where things are decided
 
