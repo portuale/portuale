@@ -563,29 +563,10 @@ pub fn run(args: &[String]) -> ExitCode {
     // "causing rebuilds" block).
     // Portage: _gen_reinstall_sets; output.py, PkgAttrDisplay.force_reinstall
     force_reinstall_cps.extend(result.rebuild_if_reinstalls.iter().cloned());
-    // The slot-operator replace set tags its members the same way, except
-    // the packages that move to another version: `r` marks a reinstall, and
-    // an upgrade is no reinstall whichever way the search reached it
-    // (backlog, Portage prints `r U` only when its backtrack
-    // filed the provider for a slot conflict).
+    // The slot-operator replace set tags its members the same way, upgrades
+    // included: the row reads `r U` when the search filed the package there.
     // Portage: depgraph.py, _iter_atoms_for_pkg (`__auto_slot_operator_replace_installed__`)
-    force_reinstall_cps.extend(
-        result
-            .slot_operator_replaced
-            .iter()
-            .filter(|(c, p)| {
-                !result.entries.iter().any(|e| {
-                    e.category == *c
-                        && e.package == *p
-                        && matches!(
-                            e.outcome,
-                            portage_repo::PretendOutcome::Upgrade { .. }
-                                | portage_repo::PretendOutcome::Downgrade { .. }
-                        )
-                })
-            })
-            .cloned(),
-    );
+    force_reinstall_cps.extend(result.slot_operator_replaced.iter().cloned());
     show_resolution_report(ShowResolutionReportArgs {
         gated_abort_partial,
         result: &result,
@@ -980,7 +961,7 @@ pub(crate) struct AbiRebuildForceReinstallArgs<'a> {
 /// Which `(category, package)` an ABI-rebuild edge force-reinstalls for
 /// the red `r` column. Consumer side: a merge-bound consumer is tagged
 /// only when the edge caused its rebuild (an already-merging upgrade
-/// consumer is never tagged). Provider side:
+/// consumer is untagged here; the replace set can still name it). Provider side:
 /// a provider that reinstalls the *same* version (a slot/sub-slot move,
 /// e.g. libarchive 3.1.1 `0` -> `0/13` under `--changed-slot`) keeps its
 /// `r` -- Portage schedules that reinstall as a forced rebuild and tags
