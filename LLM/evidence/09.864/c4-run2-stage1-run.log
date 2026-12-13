@@ -1,0 +1,109 @@
++ /opt/cell-bin/sestante catalyst -f /root/specs/stage1.spec --run --builder-dir /opt/cell-bin
+unpack: step: /mnt/store/builds/seed/stage3-amd64-openrc.tar.xz to /mnt/store/tmp/default/stage1-amd64-cell
+config_profile_link: step: /mnt/store/tmp/default/stage1-amd64-cell/etc/portage/make.profile -> ../../var/db/repos/gentoo/profiles/default/linux/amd64/23.0
+
+Performing Global Updates
+(Could take a couple of minutes if you have a lot of binary packages.)
+
+
+
+Performing Global Updates
+(Could take a couple of minutes if you have a lot of binary packages.)
+
+
+>>> Emerging (1 of 1) sys-apps/baselayout-2.18-r1::gentoo for /tmp/stage1root/
+>>> Downloading 'http://distfiles.gentoo.org/distfiles/17/baselayout-2.18.tar.bz2'
+ * baselayout-2.18.tar.bz2 BLAKE2B SHA512 size ;-) ...                   [ ok ]
+>>> Installing (1 of 1) sys-apps/baselayout-2.18-r1::gentoo to /tmp/stage1root/
+
+ * Messages for package sys-apps/baselayout-2.18-r1 merged to /tmp/stage1root/:
+ * Log file: /tmp/stage1root/var/log/portuale/sys-apps:baselayout-2.18-r1:20261213-233417.log
+
+ * The following users have non-existent shells!
+ * adm - /bin/false
+ * bin - /bin/false
+ * daemon - /bin/false
+ * halt - /sbin/halt
+ * lp - /bin/false
+ * news - /bin/false
+ * nobody - /bin/false
+ * operator - /sbin/nologin
+ * portage - /bin/false
+ * root - /bin/bash
+ * shutdown - /sbin/shutdown
+ * sync - /bin/sync
+ * uucp - /bin/false
+ * You should reboot now to get /run mounted with tmpfs!
+>>> Completed (1 of 1) sys-apps/baselayout-2.18-r1::gentoo to /tmp/stage1root/
+>>> Auto-cleaning packages...
+>>> Using system located in ROOT tree /tmp/stage1root/
+
+>>> No outdated packages were found on your system.
+>>> Regenerating /etc/ld.so.cache...
+bind: step: proc: /proc -> /mnt/store/tmp/default/stage1-amd64-cell/proc
+bind: step: dev: /dev -> /mnt/store/tmp/default/stage1-amd64-cell/dev
+bind: step: devpts: /dev/pts -> /mnt/store/tmp/default/stage1-amd64-cell/dev/pts
+bind: step: shm: shm -> /mnt/store/tmp/default/stage1-amd64-cell/dev/shm
+bind: step: run: tmpfs -> /mnt/store/tmp/default/stage1-amd64-cell/run
+bind: step: distdir: /var/cache/distfiles -> /mnt/store/tmp/default/stage1-amd64-cell/var/cache/distfiles
+bind: step: repo_gentoo: /mnt/store/snapshots/gentoo-11c58b7af1df0fbc3e9f2560a82c4355231967a6.sqfs -> /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo
+bind: step: root_repo_gentoo: /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo -> /mnt/store/tmp/default/stage1-amd64-cell/tmp/stage1root/var/db/repos/gentoo
+chroot_setup: step: wrote /mnt/store/tmp/default/stage1-amd64-cell/etc/portage/make.conf
+chroot_setup: step: wrote /mnt/store/tmp/default/stage1-amd64-cell/etc/portage/repos.conf/gentoo.conf
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/proc (proc, proc)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/dev (devtmpfs, devtmpfs)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/dev/pts (devpts, devpts)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/dev/shm (tmpfs, shm)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/run (tmpfs, tmpfs)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/var/cache/distfiles (xfs, /dev/vda2)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo (squashfs, /dev/loop0)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/tmp/stage1root/var/db/repos/gentoo (squashfs, /dev/loop0)
+builder: step: installed from /opt/cell-bin
+update_seed: step: skipped
+emerge: step: ROOT=/tmp/stage1root --quiet --jobs 4 --oneshot --nodeps sys-apps/baselayout
+emerge: step: ROOT=/tmp/stage1root --quiet --jobs 4 --implicit-system-deps=n --oneshot app-admin/eselect app-alternatives/awk app-arch/bzip2 app-arch/gzip app-arch/xz-utils app-arch/tar app-shells/bash:0 dev-build/autoconf dev-build/automake dev-build/libtool dev-build/make net-misc/rsync net-misc/wget >=sys-apps/baselayout-2 sys-apps/coreutils sys-apps/diffutils sys-apps/file >=sys-apps/findutils-4.4 sys-apps/gawk sys-apps/grep sys-apps/less sys-apps/net-tools sys-apps/portage sys-apps/sed sys-apps/shadow sys-devel/binutils sys-devel/bison sys-devel/flex sys-devel/gcc sys-devel/gettext sys-devel/gnuconfig >=sys-devel/patch-2.7 virtual/editor virtual/libc virtual/os-headers virtual/pkgconfig
+--2026-12-13 23:34:17--  http://distfiles.gentoo.org/distfiles/17/baselayout-2.18.tar.bz2
+Resolving distfiles.gentoo.org... 89.222.125.6, 89.222.125.2, 79.127.211.90, ...
+Connecting to distfiles.gentoo.org|89.222.125.6|:80... connected.
+HTTP request sent, awaiting response... 200 OK
+Length: 30447 (30K) [application/x-bzip2]
+Saving to: '/var/cache/distfiles/baselayout-2.18.tar.bz2'
+
+     0K .......... .......... .........                       100% 1.05M=0.03s
+
+2026-12-13 23:34:18 (1.05 MB/s) - '/var/cache/distfiles/baselayout-2.18.tar.bz2' saved [30447/30447]
+
+!!! Unable to unshare (for FEATURES="ipc-sandbox network-sandbox pid-sandbox"); unpack runs without namespace isolation but still as portage:portage
+
+!!! The ebuild selected to satisfy "app-alternatives/awk" for /tmp/stage1root/ has unmet requirements.
+- app-alternatives/awk-4::gentoo USE="-busybox -gawk -mawk -nawk (-split-usr)" ABI_X86="(64)"
+
+  The following REQUIRED_USE flag constraints are unsatisfied:
+    exactly-one-of ( gawk busybox mawk nawk )
+
+
+!!! The ebuild selected to satisfy "app-alternatives/lex" for /tmp/stage1root/ has unmet requirements.
+- app-alternatives/lex-0-r1::gentoo USE="-flex -reflex" ABI_X86="(64)"
+
+  The following REQUIRED_USE flag constraints are unsatisfied:
+    exactly-one-of ( flex reflex )
+
+(dependency required by "sys-devel/flex-2.6.4-r6::gentoo" [ebuild])
+(dependency required by "sys-devel/flex" [argument])
+!!! The ebuild selected to satisfy "app-alternatives/tar" for /tmp/stage1root/ has unmet requirements.
+- app-alternatives/tar-0::gentoo USE="-gnu -libarchive (-split-usr)" ABI_X86="(64)"
+
+  The following REQUIRED_USE flag constraints are unsatisfied:
+    exactly-one-of ( gnu libarchive )
+
+(dependency required by "app-arch/tar-1.35-r1::gentoo" [ebuild])
+(dependency required by "app-arch/tar" [argument])
+!!! The ebuild selected to satisfy "app-alternatives/bzip2" for /tmp/stage1root/ has unmet requirements.
+- app-alternatives/bzip2-1::gentoo USE="-lbzip2 -pbzip2 -reference (-split-usr)" ABI_X86="(64)"
+
+  The following REQUIRED_USE flag constraints are unsatisfied:
+    exactly-one-of ( reference lbzip2 pbzip2 )
+
+(dependency required by "app-arch/bzip2-1.0.8-r5::gentoo" [ebuild])
+(dependency required by "app-arch/bzip2" [argument])
+catalyst: /usr/local/bin/emerge --quiet --jobs 4 --implicit-system-deps=n --oneshot app-admin/eselect app-alternatives/awk app-arch/bzip2 app-arch/gzip app-arch/xz-utils app-arch/tar app-shells/bash:0 dev-build/autoconf dev-build/automake dev-build/libtool dev-build/make net-misc/rsync net-misc/wget >=sys-apps/baselayout-2 sys-apps/coreutils sys-apps/diffutils sys-apps/file >=sys-apps/findutils-4.4 sys-apps/gawk sys-apps/grep sys-apps/less sys-apps/net-tools sys-apps/portage sys-apps/sed sys-apps/shadow sys-devel/binutils sys-devel/bison sys-devel/flex sys-devel/gcc sys-devel/gettext sys-devel/gnuconfig >=sys-devel/patch-2.7 virtual/editor virtual/libc virtual/os-headers virtual/pkgconfig failed: exit status: 1

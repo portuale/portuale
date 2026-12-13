@@ -1,0 +1,8 @@
+PASS: guest booted (127.0.0.1)
+PASS: step prep exits 0
+PASS: step snapshot exits 0
+FAIL: step stage1-run exits 1 (log: /var/tmp/b859/pmtest/differential-test-bed/logs/l6-cat-20261213T233243Z/stage1-run.log)
+FAIL: stage1 tarball missing or does not unpack
+FAIL: stage2 tarball missing or does not unpack
+FAIL: stage3 tarball missing or does not unpack
+FAIL: stage3 not produced, tree checks not run
