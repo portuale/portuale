@@ -131,7 +131,13 @@ pub(super) fn env_files(
                     let sysroot = root.join("usr").join(&t.tuple);
                     text.push_str(&format!(
                         "EXTRA_ECONF={}\n",
-                        quote(&format!("--with-build-sysroot={}", sysroot.display()))
+                        // One ABI is built, so the compiler builds one too: the
+                        // profile's `multilib` USE would add libgcc variants whose
+                        // libc headers (`gnu/stubs-ilp32.h`) are never installed.
+                        quote(&format!(
+                            "--with-build-sysroot={} --disable-multilib",
+                            sysroot.display()
+                        ))
                     ));
                 }
             }
@@ -186,7 +192,7 @@ mod tests {
         let f = env_files(&t, "x86_64-pc-linux-gnu", &pns, Some(root)).unwrap();
         let gcc = &f[0].1;
         assert!(gcc.contains(
-            "EXTRA_ECONF='--with-build-sysroot=/scratch/r/usr/riscv64-unknown-linux-gnu'\n"
+            "EXTRA_ECONF='--with-build-sysroot=/scratch/r/usr/riscv64-unknown-linux-gnu --disable-multilib'\n"
         ));
         assert!(!f[1].1.contains("EXTRA_ECONF"));
     }

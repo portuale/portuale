@@ -109,6 +109,19 @@ pub(super) fn run_steps(
         }
         cmd.args(&step.eopts);
         cmd.arg(&step.path);
+        // The target's binutils sit in the root, not on the host: gcc's
+        // configure looks them up on `PATH`.
+        if !live {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let mut dirs = vec![env.root.join("usr/bin")];
+            dirs.extend(std::env::split_paths(&path));
+            if let Ok(joined) = std::env::join_paths(dirs) {
+                cmd.env("PATH", joined);
+            }
+            if let Some(libs) = binutils_library_path(&env.root, &target.tuple) {
+                cmd.env("LD_LIBRARY_PATH", libs);
+            }
+        }
         cmd.env("ROOT", &env.root)
             .env("PORTAGE_CONFIGROOT", &env.root)
             .stdout(Stdio::inherit())
@@ -126,6 +139,8 @@ pub(super) fn run_steps(
         verify(step, &env.root, &target).map_err(|e| failure(step.name, e))?;
         if !live {
             relink_absolute_tools(&env.root, &target.tuple).map_err(|e| failure(step.name, e))?;
+            link_tools_into_target_bin(&env.root, &target.tuple)
+                .map_err(|e| failure(step.name, e))?;
         }
         if step.name == "libc" {
             osdir_links(&env.root, &target).map_err(|e| failure(step.name, e))?;
@@ -445,6 +460,51 @@ fn osdir_links(root: &Path, t: &Target) -> Result<(), String> {
     }
 }
 
+/// `LD_LIBRARY_PATH` for the target's binutils in a scratch root. Their
+/// `RUNPATH` names `/usr/lib64/binutils/<tuple>/<version>` on the host, where
+/// the libraries are not, so the loader is pointed at the root's copy.
+fn binutils_library_path(root: &Path, tuple: &str) -> Option<std::ffi::OsString> {
+    let mut dirs = Vec::new();
+    for lib in ["lib64", "lib"] {
+        let Ok(versions) = fs::read_dir(root.join("usr").join(lib).join("binutils").join(tuple))
+        else {
+            continue;
+        };
+        dirs.extend(versions.flatten().map(|v| v.path()).filter(|p| p.is_dir()));
+    }
+    if let Some(old) = std::env::var_os("LD_LIBRARY_PATH") {
+        dirs.extend(std::env::split_paths(&old));
+    }
+    if dirs.is_empty() {
+        return None;
+    }
+    std::env::join_paths(dirs).ok()
+}
+
+/// Links each tool of `<root>/usr/libexec/gcc/<tuple>/` as
+/// `<root>/usr/<tuple>/bin/<tool>`. The installed compiler looks for `as` and
+/// `ld` there, relative to its own location, and not in the libexec directory
+/// where `binutils-config` puts them for a cross target.
+fn link_tools_into_target_bin(root: &Path, tuple: &str) -> Result<(), String> {
+    let from = root.join("usr/libexec/gcc").join(tuple);
+    let Ok(dir) = fs::read_dir(&from) else {
+        return Ok(());
+    };
+    let bin = root.join("usr").join(tuple).join("bin");
+    for entry in dir.flatten() {
+        let path = entry.path();
+        if !fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+            continue;
+        }
+        fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+        let link = bin.join(entry.file_name());
+        let relative = relative_path(&bin, &path);
+        let _ = fs::remove_file(&link);
+        symlink(&relative, &link).map_err(|e| format!("{}: {e}", link.display()))?;
+    }
+    Ok(())
+}
+
 /// Rewrites the root-absolute links of the target's tools under `<root>/usr/bin`
 /// as relative ones inside `root`. eselect-style links such as
 /// `/usr/libexec/gcc/<tuple>/as` name a path of the running system, so a
@@ -650,6 +710,38 @@ mod tests {
         osdir_links(&root, &t("x86_64-pc-linux-gnu")).unwrap();
         assert!(!root.join("usr/x86_64-pc-linux-gnu").exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_binutils_libraries_of_a_scratch_root_are_on_the_library_path() {
+        let tmp = portage_util::TempDir::new("crossdev-ldpath");
+        fs::create_dir_all(tmp.join("usr/lib64/binutils/x-y-z/2.47")).unwrap();
+        let path = binutils_library_path(&tmp, "x-y-z").unwrap();
+        let dirs: Vec<_> = std::env::split_paths(&path).collect();
+        assert_eq!(dirs[0], tmp.join("usr/lib64/binutils/x-y-z/2.47"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn libexec_tools_are_linked_into_the_target_bin() {
+        let tmp = portage_util::TempDir::new("crossdev-targetbin");
+        fs::create_dir_all(tmp.join("usr/libexec/gcc/x-y-z")).unwrap();
+        fs::create_dir_all(tmp.join("usr/x86/binutils-bin/2.47")).unwrap();
+        fs::write(tmp.join("usr/x86/binutils-bin/2.47/as"), "").unwrap();
+        symlink(
+            "../../../x86/binutils-bin/2.47/as",
+            tmp.join("usr/libexec/gcc/x-y-z/as"),
+        )
+        .unwrap();
+        // The compiler's own directory is not a tool link.
+        fs::create_dir_all(tmp.join("usr/libexec/gcc/x-y-z/16")).unwrap();
+        link_tools_into_target_bin(&tmp, "x-y-z").unwrap();
+        assert!(
+            tmp.join("usr/x-y-z/bin/as").is_file(),
+            "resolves to the tool"
+        );
+        assert!(!tmp.join("usr/x-y-z/bin/16").exists());
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
