@@ -164,7 +164,7 @@ podman exec server bash -c '
   portuale mrg -v --buildpkg app-portage/eix
   ls /var/cache/binpkgs/app-portage/eix/*.gpkg.tar /var/cache/binpkgs/Packages'
 
-# preview: --pretend stays local and ignores --remote-*
+# preview of the local plan (add --remote-hostname to preview a remote run)
 podman exec server portuale mrg -pv --getbinpkgonly app-portage/eix
 ```
 

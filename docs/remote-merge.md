@@ -186,11 +186,10 @@ report merged/failed/skipped (keep-going policy)
 ```
 
 `run_remote_plan` replaces `run_merge_plan`'s per-entry closure when
-`--remote-hostname` is present (refusing `--pretend` combinations that
-make no sense is unnecessary -- `--pretend` stays purely local and
-ignores `--remote-*`, printing the same plan it always did; the remote
-flags only take effect on a real run, mirroring how `--shell` is inert
-under `--pretend`).
+`--remote-hostname` is present. `--pretend` with `--remote-hostname` is a
+preview of that run: it takes the same front half (preflight, the
+client's config), prints the plan, then runs the read-only gates. It
+never ships (see *`--pretend` preview* in §10).
 
 ## 6. The client-side driver (generated bash)
 
@@ -386,8 +385,29 @@ Required values are clap-required; unknown values exit 2 via clap.
 `--getbinpkgonly` is **forced**: a remote run without it (or with a
 plan containing any non-`Binary` entry) is a usage error, exit 2 --
 "No source build on client" is enforced at the CLI layer, not
-discovered mid-merge. `--pretend` stays local and ignores `--remote-*`
-(prints the shared plan; documents what *would* ship).
+discovered mid-merge. Without `--remote-hostname`, `--pretend` stays
+local (it prints the local plan).
+
+### `--pretend` preview
+
+`mrg --pretend --getbinpkgonly --remote-hostname=H ...` shows what a
+real run to `H` would do, without changing the client. In order:
+
+1. The usage checks of a real run (`--getbinpkgonly` missing is exit 2),
+   then the ssh preflight and the pull of the client's `/etc/portage`.
+   An unreachable client or a failed preflight fails the preview with
+   the real run's message and exit code.
+2. `Remote: <host>`, then the usual plan rows, resolved with the
+   client's config.
+3. The binary-only plan check (a non-binary entry exits 2), the client
+   vdb shadow and, with `--remote-require-ledger-match`, the ledger
+   match. A failure prints the real run's message and exits 1.
+4. `would ship N unit(s)`: the entries a real run would put on the
+   client.
+
+It never installs the client binary, writes a ledger or ships a unit.
+The closing `Remote summary` line is printed by real runs only. Per-unit
+phases such as `pkg_pretend` on the client are not previewed.
 
 ### Installed listing
 
@@ -509,8 +529,9 @@ disables -- only for labs with no NTP).
 - **Ledger tests**: last-10 rotation on both sides, `unknown` commit
   honesty for non-git repos.
 - Rust unit tests for `sh_quote`, status-line parsing, option
-  validation; contract-suite untouched (`--pretend` output identical
-  with or without the flags present).
+  validation, and the `--pretend` preview
+  (`crates/portuale/src/remote/tests/client_binary.rs`); contract-suite
+  untouched (`--pretend` output without `--remote-hostname` is unchanged).
 - **Differential bed (L4, backlog #31)**: `pmtest`'s
   `differential-test-bed/findings/l4.md` holds the Portage oracle —
   a `porttest/setuid` gpkg merged by Portage vs. `mrg` remote over

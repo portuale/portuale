@@ -1310,3 +1310,7 @@ an empty root with rc 0 (as root, because the toolchain eclass chowns to 0). `--
 without `--i-know-this-writes-the-live-system` are pinned by tests in `crates/sestante/tests`. The write-site review found two
 sites without a root-confinement check (`link_tools_into_target_bin`, `relink_absolute_tools`) and `c73bbe2b` fixes them with
 a red test. What it does not prove: a run as a normal user, other tuples than riscv64, or a live-root build.
+
+## #1021: `mrg --pretend --remote-*` previews what the client would receive (2026-12-13)
+
+With `--remote-hostname`, `--pretend` takes the front half of a real remote run: usage checks, ssh preflight and the pull of the client's `/etc/portage`. It prints `Remote: <host>`, the plan rows resolved with the client's config, then the binary-plan check (exit 2), the vdb shadow and the ledger match (exit 1), and `would ship N unit(s)`. It does not install the client binary, write a ledger or ship a unit. Five pmtest pins in `test_portuale.py` (`-k test_mrg_pretend_remote`) run the preview and the real run on the same scenario and compare the exit code and message; one more checks that the client bin dir, the client vdb and the server ledger stay untouched while a control real run changes them. Rust tests in `remote/tests/client_binary.rs` cover the same plus the non-binary entry. What it does not prove: a failing vdb shadow or an unreachable client over real ssh (#1043), and the previews of per-unit phases (out of scope).

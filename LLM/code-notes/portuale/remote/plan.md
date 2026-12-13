@@ -9,7 +9,7 @@ The remote entry points: resolve, plan, and run each unit.
 - S8.1 binary gates (read-only): the plan rides the handoff into `run_remote_plan`, which installs only when units ship. Local transport without the override skips the gates and keeps `current_exe()` (#326 D5).
 - Always reports in text mode (`json: false`) and exits 1 on any preflight error, reachable or not: only the preflight-only run may exit 255.
 
-- Backlog #1021 S1: under `--pretend`, `run_remote_resolve` keeps the usage checks, preflight and `place_config_root`, prints `Remote: <host>` and calls `pretend::run` without `set_remote_exec`. Not yet run: `check_binary_plan`, vdb shadow, ledger match, `would ship N unit(s)` (S2).
+- Backlog #1021 S1: under `--pretend`, `run_remote_resolve` keeps the usage checks, preflight and `place_config_root`, prints `Remote: <host>` and calls `pretend::run`. S2 (`pretend_remote_tail`) then runs `check_binary_plan`, the vdb shadow and the ledger match and prints `would ship N unit(s)`.
 
 ## fn drop_dependents
 - The `run_merge_loop` `_calc_resume_list` policy.
