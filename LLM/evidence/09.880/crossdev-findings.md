@@ -377,3 +377,13 @@ Recorded only (owner question 3(a): not in this plan; Task 8 for the spec):
 - Task 9: the real run is the first proof of the `verify` paths, the sysroot
   layout, and whether an empty `ESYSROOT` is enough for `toolchain.eclass`'s
   `--with-build-sysroot` check.
+
+## Task 9 result (2026-12-13)
+
+The real run is done: `LLM/evidence/09.880/t9-run.md`, section "Re-run from an empty root". Verdicts on the open points above:
+
+- The `verify` paths, the sysroot layout and the `lib64/<abi>` links hold on a real build: `--check` is all `ok`.
+- An empty-prefix `ESYSROOT` from `package.env` is enough: glibc gets `--with-headers` inside the root and `--host=riscv64-unknown-linux-gnu`.
+- Write-site review of the whole diff: every write site calls `inside` on its directory before touching it; the last two found
+  (`link_tools_into_target_bin`, `relink_absolute_tools`) were fixed with a red test, see the code note "Write sites, tool links".
+- Left over: the rootless sandbox idea of `crossdev-stages` (owner question 3), a build as a normal user, tuples other than riscv64.

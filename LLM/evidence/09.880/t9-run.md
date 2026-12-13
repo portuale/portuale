@@ -118,3 +118,29 @@ produced.
 
 glibc now configures for riscv64 inside the scratch root; `gcc-stage1` is the new
 stopping point (residue #1020). See `LLM/evidence/01.1012/t9-after.md`.
+
+## Re-run from an empty root (2026-12-13)
+
+Plan Task 9 Steps 3-4, after #1010, #1012 and #1020 closed and the tool-link write sites got their root-confinement check
+(commit "sestante crossdev: refuse tool links when usr leaves the root"). Binary: `target/release/sestante` built from the
+tree at rebased main `39e9cc8f`.
+
+Root `/var/tmp/clean880`, empty at the start: `etc/portage/make.profile` -> host `default/linux/amd64/23.0`,
+`repos.conf/gentoo.conf` for `/var/db/repos/gentoo`, `make.conf` with `DISTDIR`, `PORTAGE_TMPDIR` inside the root and no sandboxes.
+Command, through `scoperun.sh` and `sudo` (the gcc install does `chown -R 0:0`, so a scratch root of this kind is built as root):
+
+```
+sestante crossdev -t riscv64-unknown-linux-gnu --init-overlay --execute --root /var/tmp/clean880
+```
+
+One run, all six steps, rc 0 ([`t9-rerun.log.gz`](t9-rerun.log.gz)). No resume was needed.
+
+- glibc configure: `--host=riscv64-unknown-linux-gnu` twice and `--with-headers=/var/tmp/clean880/usr/riscv64-unknown-linux-gnu/usr/include`
+  (inside the root). The four `--host=x86_64-pc-linux-gnu` lines are the host-role packages.
+- `sestante crossdev -t riscv64-unknown-linux-gnu --check --root /var/tmp/clean880`: rc 0, every line `ok` (binutils-2.47,
+  linux-headers-7.1, gcc-16.2.1_p20260926, glibc-2.44-r4, both `lp64d` links, the gcc binary, `-dumpmachine` = `riscv64-unknown-linux-gnu`).
+- Hello-world with `--sysroot=<root>/usr/riscv64-unknown-linux-gnu`, `PATH=<root>/usr/bin:$PATH` and
+  `LD_LIBRARY_PATH=<root>/usr/lib64/binutils/riscv64-unknown-linux-gnu/2.47`: `ELF 64-bit LSB pie executable, UCB RISC-V, RVC,
+  double-float ABI, ... interpreter /lib/ld-linux-riscv64-lp64d.so.1`.
+- Not done: a run as a normal user (the chown needs root), other tuples than riscv64.
+- Noise, not a failure: the log has `declare: UID: readonly variable` from an ebuild-side script; the merge went on and finished.

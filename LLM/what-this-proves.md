@@ -1299,3 +1299,14 @@ a RISC-V ELF (`LLM/evidence/01.1012/t9-clean.md`, oracle `s0.md`). What it does 
 needs root), other tuples than riscv64, or the rest of #880's checklist.
 
 #1041 — the red `r` marks a package filed in a forced-rebuild set, upgrade or not (2026-12-13, reverses #819 and #810). Portage's lowercase `r` is `force_reinstall` (`output_helpers.py:608`), set when a `_gen_reinstall_sets` argument matches the row (`resolver/output.py:813-817`); a same-version reinstall is the capital `R` in the next column, so `r  U` says "filed by the auto-rebuild or replace set, and moving to a new version". The earlier rule "`r` marks a reinstall, never an upgrade" hid it. `pretend::run` now tags every member of the slot-operator replace set again, and `mbabilib`, `p569`, `p589b`, `p589d`, `w602` read `r  U`; the bed allowlist entry `slotop-provider-r-on-upgrade` is gone. Pins: `python3 -m pytest pytests-contract-suite/test_emerge_pretend_contract.py -k "built_parent_update or test_598 or test_601 or test_602 or test_608" -q`. Gate 2026-12-13: cargo 5254 passed, contract suite 5241 passed, fmt and clippy clean. What it does not prove: that `dev-lang/go` is filed in the replace set on the real tree (#1042), nor the bed L0 run.
+
+## #880: sestante crossdev builds, cleans and checks a cross toolchain (2026-12-13)
+
+`sestante crossdev -t riscv64-unknown-linux-gnu --init-overlay --execute --root <scratch>` builds the six steps (binutils,
+linux-headers, libc-headers, gcc-stage1, libc, gcc-stage2) by calling `portuale emerge --oneshot` as a child, in one run from
+an empty root with rc 0 (as root, because the toolchain eclass chowns to 0). `--check` then reports every line `ok`,
+`riscv64-unknown-linux-gnu-gcc -dumpmachine` prints the tuple, and a hello-world compiles to a RISC-V ELF
+(`LLM/evidence/09.880/t9-run.md`, log `t9-rerun.log.gz`). `--clean TUPLE --yes`, `--spec PATH` and the refusal of a live `/`
+without `--i-know-this-writes-the-live-system` are pinned by tests in `crates/sestante/tests`. The write-site review found two
+sites without a root-confinement check (`link_tools_into_target_bin`, `relink_absolute_tools`) and `c73bbe2b` fixes them with
+a red test. What it does not prove: a run as a normal user, other tuples than riscv64, or a live-root build.
