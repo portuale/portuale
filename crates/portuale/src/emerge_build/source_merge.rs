@@ -53,6 +53,26 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
     let display = StatusDisplay::new(mode, total_builds, progress_color());
     crate::portageq::set_max_jobs((jobs != usize::MAX).then_some(jobs as u64));
     display.update_state(|_| {});
+    if let Some(first) = entries.iter().find(|e| scheduler_needs_build(e)) {
+        stale_heal::heal_stale_pins_before_plan(
+            &BuildOneSourceEntryArgs {
+                entry: first,
+                repos,
+                root,
+                portage_tmpdir,
+                options,
+                buildpkg: None,
+                capture_log,
+                progress: mrg_director::MergeProgress {
+                    cur: 1,
+                    max: total_builds,
+                },
+                display: &display,
+                skip_pretend: false,
+            },
+            entries,
+        );
+    }
     // `^C` / `SIGTERM` stop the phases and exit 128+N, like Portage.
     let _exit_on_signal =
         crate::ebuild_phases::ExitOnSignalGuard::install(|code| std::process::exit(code));

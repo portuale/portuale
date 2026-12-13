@@ -35,13 +35,56 @@ pub(crate) fn heal_stale_pins(args: &BuildOneSourceEntryArgs<'_>, failure: &str)
     if stale.is_empty() {
         return false;
     }
-    let names: Vec<String> = stale.iter().map(|p| p.cpv()).collect();
     eprintln!(
         "!!! {failure}\n!!! Rebuilding {} installed package(s) built before a dependency they \
          are pinned to, then trying again: {}",
-        names.len(),
-        names.join(" ")
+        stale.len(),
+        stale.iter().map(|p| p.cpv()).collect::<Vec<_>>().join(" ")
     );
+    rebuild_stale(args, stale)
+}
+
+/// Before any build starts, rebuilds the stale pinned dependencies of every
+/// source entry of the plan, so the first build does not have to fail to find
+/// them. A package the plan itself builds is left to the plan. A rebuild that
+/// fails is reported and the plan goes on: the build that needs the package
+/// fails and heals again.
+pub(crate) fn heal_stale_pins_before_plan(
+    args: &BuildOneSourceEntryArgs<'_>,
+    entries: &[GraphEntry],
+) {
+    let in_plan: std::collections::HashSet<(&str, &str)> = entries
+        .iter()
+        .map(|e| (e.category.as_str(), e.package.as_str()))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut stale = Vec::new();
+    for entry in entries.iter().filter(|e| scheduler_needs_build(e)) {
+        for p in portage_repo::stale_pinned_closure(args.root, &dep_tokens(entry)) {
+            if !in_plan.contains(&(p.category.as_str(), p.package.as_str())) && seen.insert(p.cpv())
+            {
+                stale.push(p);
+            }
+        }
+    }
+    if stale.is_empty() {
+        return;
+    }
+    eprintln!(
+        ">>> Rebuilding {} installed package(s) built before a dependency they are pinned to, \
+         before the plan starts: {}",
+        stale.len(),
+        stale.iter().map(|p| p.cpv()).collect::<Vec<_>>().join(" ")
+    );
+    rebuild_stale(args, stale);
+}
+
+/// Builds and merges each of `stale` again, dependencies first. Stops and
+/// returns `false` at the first one that fails.
+fn rebuild_stale(
+    args: &BuildOneSourceEntryArgs<'_>,
+    stale: Vec<portage_repo::InstalledPackage>,
+) -> bool {
     for p in stale {
         let rebuild = GraphEntry::installed_rebuild(
             p.category.clone(),
