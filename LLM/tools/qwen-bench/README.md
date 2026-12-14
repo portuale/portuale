@@ -39,6 +39,7 @@ A variant is `variants/<name>.json`:
 |---|---|
 | `budget` | cap on reasoning tokens per request (Strata ignores `reasoning_effort`: high, medium and low gave the same length) |
 | `instructions` | file, relative to this directory, that replaces `AGENTS.md` in the task tree |
+| `context` | context size of the server, default 131072 |
 | `repairs` | how many times to send back the failing test output |
 | `hard` | `true`: commit title only and no tests in the tree; the model gets the signatures of new items the tests call |
 | `message` | with `hard`, `true` gives the whole commit message instead of the title |
