@@ -162,15 +162,18 @@ pub(crate) fn run_pretend_pass<E: PretendEntry>(
 /// The build directory a pretend of `entry` works in, or `None` when it
 /// cannot be told (the entry then fails on its own).
 fn builddir_key(entry: &impl PretendEntry) -> Option<PathBuf> {
-    let graph_entry = entry.entry();
     let version = entry.version()?;
     let tmpdir = entry.entry_tmpdir().ok()?;
-    Some(
-        tmpdir
-            .join("portage")
-            .join(&graph_entry.category)
-            .join(format!("{}-{version}", graph_entry.package)),
-    )
+    Some(builddir_path(&tmpdir, entry.entry(), version))
+}
+
+/// `${PORTAGE_TMPDIR}/portage/<category>/<package>-<version>`: the build
+/// directory every phase of one `cat/pkg-version` shares, whatever its root.
+pub(crate) fn builddir_path(tmpdir: &Path, entry: &GraphEntry, version: &str) -> PathBuf {
+    tmpdir
+        .join("portage")
+        .join(&entry.category)
+        .join(format!("{}-{version}", entry.package))
 }
 
 /// A clean-proof staging capture for one pretend: `mkstemp` under the run

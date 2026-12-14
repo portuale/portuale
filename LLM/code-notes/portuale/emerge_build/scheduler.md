@@ -113,3 +113,22 @@ the real dispatch loop without merging into the host. Production never sets it.
   its forward edge for the same reason). Without the narrowing the
   middle waits on the definitive while the definitive waits on the
   middle, stranding a `--jobs>=2` bootstrap with rc 0 after one merge.
+
+## fn builddir_is_free
+- Added with #1049. Two plan entries of one `cat/pkg-version` (the same
+  package for two roots, e.g. the running root's build-time copy and the
+  `ROOT` one) share `${PORTAGE_TMPDIR}/portage/<cat>/<pf>`. With `--jobs`
+  the dispatcher started both at once and the second `clean` wiped the
+  first's `${T}`; in the stage1 cell `sys-apps/sed` failed this way. The
+  gate keeps an entry back while another entry of the same directory is
+  started and not yet merged, skipped or gone: the built image waits in
+  that directory until it merges, so the hold lasts until landing, as
+  Portage's `EbuildBuildDir` lock does (`_emerge/EbuildBuildDir.py`,
+  `async_lock`; `_emerge/Scheduler.py`). Entries with different
+  directories still overlap. An entry with no key (no version, or no
+  matched tmpdir) is never held; it fails on its own when it starts.
+  The pretend pass has the same rule through `builddir_key`.
+- Open question, not fixed here: both rows of the cell's sed pair print
+  `for /tmp/stage1root/`; whether the plan holds the package twice for the
+  same root or `entry_merge_root` hides the running-root row is not
+  established.

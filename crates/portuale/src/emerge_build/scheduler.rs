@@ -910,6 +910,25 @@ pub(crate) fn system_deps_hold_new_builds(in_flight: usize, unsatisfied: &BTreeS
     in_flight > 0 && !unsatisfied.is_empty()
 }
 
+/// Whether no other entry of `idx`'s build directory is between its start
+/// and its landing. Two entries of one `cat/pkg-version` (the same package
+/// for two roots) share `${PORTAGE_TMPDIR}/portage/<cat>/<pf>`: each `clean`
+/// and `${T}` reset would wipe the other's work, and a built image waits in
+/// that directory until it merges. Portage holds the `EbuildBuildDir` lock
+/// for the whole build and merge.
+/// Portage: _emerge/EbuildBuildDir.py, async_lock
+pub(crate) fn builddir_is_free(
+    keys: &[Option<PathBuf>],
+    idx: usize,
+    active: impl Fn(usize) -> bool,
+) -> bool {
+    let Some(key) = &keys[idx] else { return true };
+    !keys
+        .iter()
+        .enumerate()
+        .any(|(j, other)| j != idx && other.as_ref() == Some(key) && active(j))
+}
+
 /// Runs up to `jobs` package *builds* concurrently, dispatching a build
 /// only once every blocking dependency is already merged, and serializing
 /// the vdb merge step. A `pkg_pretend` pass runs before any build, its
@@ -1081,6 +1100,16 @@ pub(crate) fn run_build_scheduler(
         .filter(|&i| !scheduler_needs_build(&entries[i]))
         .collect();
     let needs_work = |i: usize| -> bool { scheduler_needs_build(&entries[i]) };
+    // An entry whose build directory cannot be told has no key and fails
+    // on its own when it starts.
+    let builddirs: Vec<Option<PathBuf>> = entries
+        .iter()
+        .map(|entry| {
+            let version = entry_version(entry)?;
+            let tmpdir = entry_portage_tmpdir(options, entry, version, portage_tmpdir).ok()?;
+            Some(pretend_pass::builddir_path(&tmpdir, entry, version))
+        })
+        .collect();
     let mut started: HashSet<usize> = HashSet::new();
     let mut skip: HashSet<usize> = HashSet::new();
     let mut ledger = Ledger::default();
@@ -1225,6 +1254,12 @@ pub(crate) fn run_build_scheduler(
                             && !started.contains(&i)
                             && !skip.contains(&i)
                             && !merged.contains(&i)
+                            && builddir_is_free(&builddirs, i, |j| {
+                                started.contains(&j)
+                                    && !merged.contains(&j)
+                                    && !skip.contains(&j)
+                                    && !gone.contains(&j)
+                            })
                             && blocking[i].iter().all(|&d| {
                                 merged.contains(&d)
                                     || (bridged.contains(&(i, d))

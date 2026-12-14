@@ -2247,3 +2247,31 @@ fn a_failed_build_with_no_stale_pin_is_not_retried() {
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&portage_tmpdir);
 }
+
+/// Two entries of one `cat/pkg-version` share a build directory, so the
+/// second may not start while the first is between its start and its
+/// landing, and an entry of another package is never held back. Portage
+/// holds the `EbuildBuildDir` lock for the whole build and merge
+/// (`_emerge/EbuildBuildDir.py` `async_lock`).
+#[test]
+fn builddir_is_free_waits_for_the_other_entry_of_the_same_directory() {
+    let shared = Some(PathBuf::from("/t/portage/sys-apps/sed-4.10"));
+    let keys = vec![
+        shared.clone(),
+        shared,
+        Some(PathBuf::from("/t/portage/sys-apps/grep-3.0")),
+        None,
+    ];
+    let first_running = |j: usize| j == 0;
+    assert!(!builddir_is_free(&keys, 1, first_running));
+    assert!(builddir_is_free(&keys, 2, first_running));
+    assert!(builddir_is_free(&keys, 3, first_running));
+    assert!(
+        builddir_is_free(&keys, 1, |_| false),
+        "it is free once landed"
+    );
+    assert!(
+        builddir_is_free(&keys, 0, |j| j == 0),
+        "an entry never waits for itself"
+    );
+}
