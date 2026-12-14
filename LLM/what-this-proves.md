@@ -1319,3 +1319,8 @@ With `--remote-hostname`, `--pretend` takes the front half of a real remote run:
 ## #1044 and #1048: stage1 of the real-seed cell plans and starts merging (2026-12-14)
 
 `emerge` of the stage1 package list with `ROOT=/tmp/stage1root` no longer reports a circular dependency that the seed's Portage does not report: build-time edges (DEPEND, BDEPEND, IDEPEND) that the running root satisfies are not edges of the cross-root cycle check (`cycles.rs`; Rust test `cross_root_build_time_edges_satisfied_by_the_running_root_close_no_cycle`, L0 bed green, `LLM/evidence/09.1044/`). The pretend pass serializes entries that share a build directory (test `pretend_pass_serializes_entries_sharing_a_builddir`, red before, green after; chroot run with perl pinned twice no longer shows the shared-directory errors, `LLM/evidence/09.1048/findings.md`). What it does not prove: that the cell's perl failure had exactly this cause (its plan was not captured), or that stage1 completes: the cell then stops on the same race in the build pass (#1049).
+
+## #1049 to #1053: the real-seed cell reaches the build of `pax-utils` and stops on a bootstrap cycle (2026-12-14)
+
+The scheduler no longer builds one package twice in one build directory (#1049), and every row of a package now waits on the packages that require it (#1051). Both are pinned by unit tests and the merge gate (glibc and bash merge 2 of 2, 0 unexplained). This does not prove the cell passes: it does not. Stage1 stops at `app-misc/pax-utils` because the helper `meson-format-array` sits in a ring of waits (#1053), so the stage1, stage2 and stage3 tarballs were never produced and #864 S6c-3 is open.
+

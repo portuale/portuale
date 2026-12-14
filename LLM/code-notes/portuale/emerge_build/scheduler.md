@@ -155,3 +155,4 @@ the real dispatch loop without merging into the host. Production never sets it.
   cuts it only when it closes a running-root cycle), so the scheduler adds a
   wait for each `BDEPEND` (key 4) on the running-root rows, skipping any wait
   whose target already reaches the entry.
+- Cell runs 14 to 20: in the real stage1 plan every `BDEPEND` wait added here closes a ring through the wait graph (#1053), so nothing is added for `pax-utils` and the cell still stops there. The test covers the acyclic shape only.
