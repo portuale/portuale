@@ -1,7 +1,9 @@
 # Merge-path safety gate — `backlog/859-864-1042`
 
 Date: 2026-12-14. Code under test: `6046d453` plus the build-directory hold in
-the build scheduler (`emerge_build/scheduler.rs`, `pretend_pass.rs`). Release
+the build scheduler (`emerge_build/scheduler.rs`, `pretend_pass.rs`); the third
+run also has `edge_owners` (a dependency edge reaches every row of a package
+held at two roots). Release
 binary built from that tree.
 
 Commands, from `../pmtest`:
@@ -16,6 +18,7 @@ L1_SKIP_BUILD=1 L1_CONSUME_REINSTALL=1 \
 |---|---|---|
 | `l1-20261214T170352Z` | fresh build of the pair | merged 2/2, `merge_rc=0`; hard 0, unexplained 0, payload 0, mtime-only 1418; health 0 failures introduced |
 | `l1-20261214T180608Z` | `L1_CONSUME_REINSTALL=1` (re-merge over the installed pair) | merged 2/2, `merge_rc=0`; hard 0, unexplained 0, payload 0, mtime-only 1418; health 0 failures introduced |
+| `l1-20261214T192715Z` | re-merge again, binary with `edge_owners` | merged 2/2, `merge_rc=0`; hard 0, unexplained 0, payload 0, mtime-only 1418; health 0 failures introduced |
 
 `sys-libs/glibc` (2.43-r4) and `app-shells/bash` merged with rc 0 on both
 sides. Portage 3.0.83. Reports:

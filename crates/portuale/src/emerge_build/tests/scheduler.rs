@@ -2275,3 +2275,49 @@ fn builddir_is_free_waits_for_the_other_entry_of_the_same_directory() {
         "an entry never waits for itself"
     );
 }
+
+/// One package at two roots has two rows, and its `required_by` edge from a
+/// dependency must reach the row that builds, not only the last one. The row
+/// at the running root builds meson-using packages and needs the helper
+/// merged first.
+#[test]
+fn edge_owners_names_every_row_that_waits_on_the_dependency() {
+    let mut helper = source_entry(
+        "schedhelper",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    helper.category = "dev-build".into();
+    let mut build_row = source_entry(
+        "schedowner",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    build_row.deps = vec![portage_repo::DepEdge {
+        atom: "dev-build/schedhelper".into(),
+        evaluated: "dev-build/schedhelper".into(),
+        category: "dev-build".into(),
+        package: "schedhelper".into(),
+        priority: portage_repo::DepPriority::default(),
+        disjunctive: false,
+        alt: None,
+        key: 0,
+        walk_chosen: false,
+    }];
+    let merge_only_row = source_entry(
+        "schedowner",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    let entries = vec![helper.clone(), build_row, merge_only_row];
+    assert_eq!(edge_owners(&[1, 2], &entries, &helper), vec![1]);
+    let plain = vec![helper.clone(), entries[2].clone(), entries[2].clone()];
+    assert_eq!(
+        edge_owners(&[1, 2], &plain, &helper),
+        vec![2],
+        "with no row naming it the last row keeps the edge"
+    );
+}

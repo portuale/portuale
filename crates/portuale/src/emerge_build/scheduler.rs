@@ -910,6 +910,31 @@ pub(crate) fn system_deps_hold_new_builds(in_flight: usize, unsatisfied: &BTreeS
     in_flight > 0 && !unsatisfied.is_empty()
 }
 
+/// The rows of one owner package that wait on `dep`: every row whose `deps`
+/// name it (the same package at the running root and at the target root has
+/// two rows, and the build runs in the first), or the last row when none does.
+pub(crate) fn edge_owners(
+    owners: &[usize],
+    entries: &[GraphEntry],
+    dep: &GraphEntry,
+) -> Vec<usize> {
+    let naming: Vec<usize> = owners
+        .iter()
+        .copied()
+        .filter(|&o| {
+            entries[o]
+                .deps
+                .iter()
+                .any(|e| e.category == dep.category && e.package == dep.package)
+        })
+        .collect();
+    if naming.is_empty() {
+        owners.last().copied().into_iter().collect()
+    } else {
+        naming
+    }
+}
+
 /// Whether no other entry of `idx`'s build directory is between its start
 /// and its landing. Two entries of one `cat/pkg-version` (the same package
 /// for two roots) share `${PORTAGE_TMPDIR}/portage/<cat>/<pf>`: each `clean`
@@ -999,7 +1024,7 @@ pub(crate) fn run_build_scheduler(
                     None => continue,
                 };
                 if !narrowing {
-                    if let Some(&last) = owners.last() {
+                    for last in edge_owners(owners, entries, d) {
                         // A package that names itself (a Go or Rust toolchain
                         // built by the installed version) never waits on itself.
                         if last == d_idx {
