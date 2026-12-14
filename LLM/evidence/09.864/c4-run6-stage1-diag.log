@@ -1,0 +1,290 @@
++ c=/mnt/store/tmp/default/stage1-amd64-cell
++ cat /mnt/store/tmp/default/stage1-amd64-cell/etc/portage/make.conf
+# These settings were set by the catalyst build script that automatically
+# built this stage.
+# Please consult /usr/share/portage/config/make.conf.example for a more
+# detailed example.
+COMMON_FLAGS="-O2 -pipe"
+CFLAGS="${COMMON_FLAGS}"
+CXXFLAGS="${COMMON_FLAGS}"
+FCFLAGS="${COMMON_FLAGS}"
+FFLAGS="${COMMON_FLAGS}"
+
+# This sets the language of build output to English.
+# Please keep this setting intact when reporting bugs.
+LC_MESSAGES=C.UTF-8
+CATALYST_USE="-* build  "
+USE="${CATALYST_USE} ${BOOTSTRAP_USE} cet "
++ ls -lR /mnt/store/tmp/default/stage1-amd64-cell/etc/portage
++ head -80
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage:
+total 28
+drwxr-xr-x 2 root root 4096 Dec  6 17:11 binrepos.conf
+-rw-r--r-- 1 root root  513 Dec 14 01:20 make.conf
+lrwxrwxrwx 1 root root   59 Dec 14 01:19 make.profile -> ../../var/db/repos/gentoo/profiles/default/linux/amd64/23.0
+drwxr-xr-x 3 root root 4096 Dec 14 01:19 package.accept_keywords
+drwxr-xr-x 3 root root 4096 Dec 14 01:19 package.mask
+drwxr-xr-x 3 root root 4096 Dec 14 01:19 package.use
+drwxr-xr-x 3 root root 4096 Dec 14 01:19 profile
+drwxr-xr-x 2 root root 4096 Dec 14 01:19 repos.conf
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/binrepos.conf:
+total 4
+-rw-r--r-- 1 root root 297 Dec  6 17:11 gentoo.conf
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/package.accept_keywords:
+total 4
+drwxr-xr-x 2 root root 4096 Dec 14 01:19 releng
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/package.accept_keywords/releng:
+total 4
+-rw-r--r-- 1 root root 24 Dec 14 01:19 musl
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/package.mask:
+total 4
+drwxr-xr-x 2 root root 4096 Dec 14 01:19 releng
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/package.mask/releng:
+total 8
+-rw-r--r-- 1 root root 141 Dec 14 01:19 glibc
+-rw-r--r-- 1 root root  74 Dec 14 01:19 rust
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/package.use:
+total 4
+drwxr-xr-x 2 root root 4096 Dec 14 01:19 releng
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/package.use/releng:
+total 40
+-rw-r--r-- 1 root root 346 Dec 14 01:19 cet
+-rw-r--r-- 1 root root 271 Dec 14 01:19 circular
+-rw-r--r-- 1 root root  90 Dec 14 01:19 clang
+-rw-r--r-- 1 root root  60 Dec 14 01:19 gmp
+-rw-r--r-- 1 root root  23 Dec 14 01:19 libgcrypt
+-rw-r--r-- 1 root root 116 Dec 14 01:19 libpcre
+-rw-r--r-- 1 root root  83 Dec 14 01:19 libsepol
+-rw-r--r-- 1 root root 223 Dec 14 01:19 musl
+-rw-r--r-- 1 root root 338 Dec 14 01:19 no-filecaps
+-rw-r--r-- 1 root root 192 Dec 14 01:19 openmp
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/profile:
+total 4
+drwxr-xr-x 3 root root 4096 Dec 14 01:19 package.use.force
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/profile/package.use.force:
+total 4
+drwxr-xr-x 2 root root 4096 Dec 14 01:19 releng
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/profile/package.use.force/releng:
+total 16
+-rw-r--r-- 1 root root 280 Dec 14 01:19 alternatives
+-rw-r--r-- 1 root root 134 Dec 14 01:19 glibc
+-rw-r--r-- 1 root root  59 Dec 14 01:19 llvm
+-rw-r--r-- 1 root root  77 Dec 14 01:19 musl
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/repos.conf:
+total 4
+-rw-r--r-- 1 root root 744 Dec 14 01:19 gentoo.conf
++ readlink /mnt/store/tmp/default/stage1-amd64-cell/etc/portage/make.profile
+../../var/db/repos/gentoo/profiles/default/linux/amd64/23.0
++ modprobe squashfs loop
++ mkdir -p /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo
++ mount -t squashfs -o loop,ro /mnt/store/snapshots/gentoo-11c58b7af1df0fbc3e9f2560a82c4355231967a6.sqfs /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo
++ mount --rbind /dev /mnt/store/tmp/default/stage1-amd64-cell/dev
++ mount -t proc proc /mnt/store/tmp/default/stage1-amd64-cell/proc
++ cp /opt/cell-bin/portuale /mnt/store/tmp/default/stage1-amd64-cell/tmp/portuale
++ for pm in "/usr/bin/emerge" "/tmp/portuale emerge"
++ echo '== /usr/bin/emerge'
+== /usr/bin/emerge
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 /usr/bin/emerge --info
++ grep -E '^(USE|ACCEPT_KEYWORDS|FEATURES)='
+ACCEPT_KEYWORDS="amd64"
+FEATURES="assume-digests binpkg-docompress binpkg-dostrip binpkg-logs binpkg-multi-instance buildpkg-live compress-index config-protect-if-modified distlocks ebuild-locks fixlafiles ipc-sandbox merge-sync merge-wait multilib-strict network-sandbox news parallel-fetch pid-sandbox pkgdir-index-trusted preserve-libs protect-owned qa-unresolved-soname-deps sandbox strict unknown-features-warn unmerge-logs unmerge-orphans userfetch userpriv usersandbox usersync xattr"
+USE="amd64 build cet multilib pkg-config test-rust unicode xml zstd" ABI_X86="64" ELIBC="glibc" KERNEL="linux" LLVM_TARGETS="X86" PYTHON_SINGLE_TARGET="python3_14" PYTHON_TARGETS="python3_14"
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 /usr/bin/emerge -pv --nodeps app-alternatives/bzip2
+
+These are the packages that would be merged, in order:
+
+[ebuild   R    ] app-alternatives/bzip2-1::gentoo  USE="(reference) -lbzip2 -pbzip2 (-split-usr)" 0 KiB
+
+Total: 1 package (1 reinstall), Size of downloads: 0 KiB
+
+ * IMPORTANT: 19 news items need reading for repository 'gentoo'.
+ * Use eselect news read to view new items.
+
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 ROOT=/tmp/stage1root /usr/bin/emerge -pv --nodeps app-alternatives/bzip2
+
+These are the packages that would be merged, in order:
+
+[ebuild  N     ] app-alternatives/bzip2-1::gentoo to /tmp/stage1root/ USE="(reference) -lbzip2 -pbzip2 (-split-usr)" 0 KiB
+
+Total: 1 package (1 new), Size of downloads: 0 KiB
+
+ * IMPORTANT: 7 news items need reading for repository 'gentoo'.
+ * Use eselect news read to view new items.
+
++ for pm in "/usr/bin/emerge" "/tmp/portuale emerge"
++ echo '== /tmp/portuale emerge'
+== /tmp/portuale emerge
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 /tmp/portuale emerge --info
++ grep -E '^(USE|ACCEPT_KEYWORDS|FEATURES)='
+ACCEPT_KEYWORDS="amd64"
+FEATURES="assume-digests binpkg-docompress binpkg-dostrip binpkg-logs binpkg-multi-instance buildpkg-live compress-index config-protect-if-modified distlocks ebuild-locks fixlafiles ipc-sandbox merge-sync merge-wait multilib-strict network-sandbox news parallel-fetch pid-sandbox pkgdir-index-trusted preserve-libs protect-owned qa-unresolved-soname-deps sandbox strict unknown-features-warn unmerge-logs unmerge-orphans userfetch userpriv usersandbox usersync xattr"
+USE="amd64 build cet multilib pkg-config test-rust unicode xml zstd" ABI_X86="64" ADA_TARGET="gcc_15" APACHE2_MODULES="authn_core authz_core socache_shmcb unixd actions alias auth_basic authn_anon authn_dbm authn_file authz_dbm authz_groupfile authz_host authz_owner authz_user autoindex cache cgi cgid dav dav_fs dav_lock deflate dir env expires ext_filter file_cache filter headers include info log_config logio mime mime_magic negotiation rewrite setenvif speling status unique_id userdir usertrack vhost_alias" CALLIGRA_FEATURES="karbon sheets words" COLLECTD_PLUGINS="df interface irq load memory rrdtool swap syslog" CPU_FLAGS_X86="mmx mmxext sse sse2" ELIBC="glibc" GPSD_PROTOCOLS="ashtech aivdm earthmate evermore fv18 garmin garmintxt gpsclock greis isync itrax navcom oncore skytraq superstar2 tsip tripmate tnt" GUILE_SINGLE_TARGET="3-0" GUILE_TARGETS="3-0" INPUT_DEVICES="libinput" KERNEL="linux" LCD_DEVICES="bayrad cfontz glk hd44780 lb216 lcdm001 mtxorb text" LLVM_TARGETS="X86" LUA_SINGLE_TARGET="lua5-1" LUA_TARGETS="lua5-1" OFFICE_IMPLEMENTATION="libreoffice" PHP_TARGETS="php8-3" POSTGRES_TARGETS="postgres17" PYTHON_SINGLE_TARGET="python3_14" PYTHON_TARGETS="python3_14" QEMU_SOFTMMU_TARGETS="x86_64" RUBY_TARGETS="ruby33" VIDEO_CARDS="amdgpu fbdev intel nouveau radeon radeonsi vesa dummy" XTABLES_ADDONS="quota2 psd pknock lscan length2 ipv4options ipp2p iface geoip fuzzy condition tarpit sysrq proto logmark ipmark dhcpmac delude chaos account"
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 /tmp/portuale emerge -pv --nodeps app-alternatives/bzip2
+
+These are the packages that would be merged, in order:
+
+[ebuild   R    ] app-alternatives/bzip2-1::gentoo  USE="(reference) -lbzip2 -pbzip2 (-split-usr)" 0 KiB
+
+Total: 1 package (1 reinstall), Size of downloads: 0 KiB
+
+ * IMPORTANT: 19 news items need reading for repository 'gentoo'.
+ * Use eselect news read to view new items.
+
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 ROOT=/tmp/stage1root /tmp/portuale emerge -pv --nodeps app-alternatives/bzip2
+
+These are the packages that would be merged, in order:
+
+[ebuild  N     ] app-alternatives/bzip2-1::gentoo to /tmp/stage1root USE="(reference) -lbzip2 -pbzip2 (-split-usr)" 0 KiB
+
+Total: 1 package (1 new), Size of downloads: 0 KiB
+
+ * IMPORTANT: 7 news items need reading for repository 'gentoo'.
+ * Use eselect news read to view new items.
+
+++ sed -n 's#^catalyst: /usr/local/bin/emerge --quiet --jobs [0-9]* ##; s# failed: .*##p' /root/cell/stage1-run.log
+++ tail -1
++ args='--implicit-system-deps=n --oneshot app-admin/eselect app-alternatives/awk app-arch/bzip2 app-arch/gzip app-arch/xz-utils app-arch/tar app-shells/bash:0 dev-build/autoconf dev-build/automake dev-build/libtool dev-build/make net-misc/rsync net-misc/wget >=sys-apps/baselayout-2 sys-apps/coreutils sys-apps/diffutils sys-apps/file >=sys-apps/findutils-4.4 sys-apps/gawk sys-apps/grep sys-apps/less sys-apps/net-tools sys-apps/portage sys-apps/sed sys-apps/shadow sys-devel/binutils sys-devel/bison sys-devel/flex sys-devel/gcc sys-devel/gettext sys-devel/gnuconfig >=sys-devel/patch-2.7 virtual/editor virtual/libc virtual/os-headers virtual/pkgconfig'
++ echo '== package list: --implicit-system-deps=n --oneshot app-admin/eselect app-alternatives/awk app-arch/bzip2 app-arch/gzip app-arch/xz-utils app-arch/tar app-shells/bash:0 dev-build/autoconf dev-build/automake dev-build/libtool dev-build/make net-misc/rsync net-misc/wget >=sys-apps/baselayout-2 sys-apps/coreutils sys-apps/diffutils sys-apps/file >=sys-apps/findutils-4.4 sys-apps/gawk sys-apps/grep sys-apps/less sys-apps/net-tools sys-apps/portage sys-apps/sed sys-apps/shadow sys-devel/binutils sys-devel/bison sys-devel/flex sys-devel/gcc sys-devel/gettext sys-devel/gnuconfig >=sys-devel/patch-2.7 virtual/editor virtual/libc virtual/os-headers virtual/pkgconfig'
+== package list: --implicit-system-deps=n --oneshot app-admin/eselect app-alternatives/awk app-arch/bzip2 app-arch/gzip app-arch/xz-utils app-arch/tar app-shells/bash:0 dev-build/autoconf dev-build/automake dev-build/libtool dev-build/make net-misc/rsync net-misc/wget >=sys-apps/baselayout-2 sys-apps/coreutils sys-apps/diffutils sys-apps/file >=sys-apps/findutils-4.4 sys-apps/gawk sys-apps/grep sys-apps/less sys-apps/net-tools sys-apps/portage sys-apps/sed sys-apps/shadow sys-devel/binutils sys-devel/bison sys-devel/flex sys-devel/gcc sys-devel/gettext sys-devel/gnuconfig >=sys-devel/patch-2.7 virtual/editor virtual/libc virtual/os-headers virtual/pkgconfig
++ for pm in "/usr/bin/emerge" "/tmp/portuale emerge"
++ echo '== list with /usr/bin/emerge'
+== list with /usr/bin/emerge
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 ROOT=/tmp/stage1root /usr/bin/emerge -pv --implicit-system-deps=n --oneshot app-admin/eselect app-alternatives/awk app-arch/bzip2 app-arch/gzip app-arch/xz-utils app-arch/tar app-shells/bash:0 dev-build/autoconf dev-build/automake dev-build/libtool dev-build/make net-misc/rsync net-misc/wget '>=sys-apps/baselayout-2' sys-apps/coreutils sys-apps/diffutils sys-apps/file '>=sys-apps/findutils-4.4' sys-apps/gawk sys-apps/grep sys-apps/less sys-apps/net-tools sys-apps/portage sys-apps/sed sys-apps/shadow sys-devel/binutils sys-devel/bison sys-devel/flex sys-devel/gcc sys-devel/gettext sys-devel/gnuconfig '>=sys-devel/patch-2.7' virtual/editor virtual/libc virtual/os-headers virtual/pkgconfig
++ tail -60
+[ebuild  N     ] sys-libs/readline-8.3_p3:0/8::gentoo to /tmp/stage1root/ USE="(unicode) -static-libs -utils -verify-sig" ABI_X86="(64) -32 (-x32)" 3346 KiB
+[ebuild  N     ] app-editors/nano-9.1::gentoo to /tmp/stage1root/ USE="(unicode) -debug -justify -magic -minimal -ncurses -nls -spell -verify-sig" 1716 KiB
+[ebuild  N     ] app-shells/bash-5.3_p15::gentoo to /tmp/stage1root/ USE="(readline) -afs -bashlogger -examples -mem-scramble -net -nls -pgo -plugins -verify-sig" 11122 KiB
+[ebuild  N     ] virtual/editor-0-r7::gentoo to /tmp/stage1root/ 0 KiB
+[ebuild  N     ] sys-kernel/linux-headers-6.18::gentoo to /tmp/stage1root/ USE="-headers-only" 150695 KiB
+[ebuild  N     ] virtual/os-headers-0-r2::gentoo to /tmp/stage1root/ 0 KiB
+[ebuild  N     ] dev-libs/gmp-6.3.0-r2:0/10.4::gentoo to /tmp/stage1root/ USE="asm cpudetection -cxx -doc -pic -static-libs -verify-sig" ABI_X86="(64) -32 (-x32)" 2046 KiB
+[ebuild  N     ] dev-libs/mpfr-4.2.2:0/6::gentoo to /tmp/stage1root/ USE="-static-libs -verify-sig" ABI_X86="(64) -32 (-x32)" 1471 KiB
+[ebuild  N     ] dev-libs/mpc-1.4.1:0/3::gentoo to /tmp/stage1root/ USE="-static-libs -verify-sig" ABI_X86="(64) -32 (-x32)" 520 KiB
+[ebuild  N     ] sys-devel/flex-2.6.4-r6::gentoo to /tmp/stage1root/ USE="-nls -static -test" ABI_X86="(64) -32 (-x32)" 1662 KiB
+[ebuild  N     ] app-alternatives/lex-0-r1::gentoo to /tmp/stage1root/ USE="(flex) -reflex" 0 KiB
+[ebuild  N     ] sys-apps/gawk-5.3.2::gentoo to /tmp/stage1root/ USE="-mpfr -nls -pma -readline -verify-sig" 3662 KiB
+[ebuild  N     ] app-alternatives/awk-4::gentoo to /tmp/stage1root/ USE="(gawk) -busybox -mawk -nawk (-split-usr)" 0 KiB
+[ebuild  N     ] dev-libs/openssl-3.5.7:0/3::gentoo to /tmp/stage1root/ USE="-asm -fips -ktls -quic -rfc3779 -sctp -static-libs -test -tls-compression -vanilla -verify-sig -weak-ssl-ciphers" ABI_X86="(64) -32 (-x32)" CPU_FLAGS_X86="(sse2)" 51909 KiB
+[ebuild  N     ] app-misc/ca-certificates-20260223.3.112.4-r1::gentoo to /tmp/stage1root/ USE="-cacert" 75106 KiB
+[ebuild  N     ] net-misc/wget-1.25.0-r2::gentoo to /tmp/stage1root/ USE="(ssl) -cookie-check -debug -gnutls -idn -libproxy -metalink -nls -ntlm -pcre -static -test -uuid -verify-sig -zlib" 2522 KiB
+[ebuild  NS    ] dev-build/automake-1.18.1-r1:1.18::gentoo [1.19:1.19::gentoo] USE="-test -verify-sig" 1614 KiB
+[ebuild  N     ] sys-apps/less-704::gentoo to /tmp/stage1root/ USE="-pcre -test -verify-sig" 974 KiB
+[ebuild  N     ] dev-libs/expat-2.8.3::gentoo to /tmp/stage1root/ USE="unicode -examples -static-libs -test" ABI_X86="(64) -32 (-x32)" 506 KiB
+[ebuild  N     ] sys-libs/glibc-2.43-r2:2.2::gentoo to /tmp/stage1root/ USE="cet (multiarch) (multilib) (static-libs) -audit -caps (-clang) -compile-locales (-custom-cflags) -doc -gd -hash-sysv-compat -headers-only -multilib-bootstrap -nscd -perl -profile (-selinux) -sframe -ssp -stack-realign -suid -systemd -systemtap -test (-vanilla) -verify-sig" 19919 KiB
+[ebuild  N     ] dev-build/meson-format-array-0::gentoo  PYTHON_TARGETS="python3_14 -python3_12 -python3_13" 0 KiB
+[ebuild  N     ] virtual/libc-1-r1::gentoo to /tmp/stage1root/ 0 KiB
+[ebuild  N     ] sys-libs/libxcrypt-4.4.38-r1:0/1::gentoo to /tmp/stage1root/ USE="(compat) (system) (-headers-only) -static-libs -test" ABI_X86="(64) -32 (-x32)" 616 KiB
+[ebuild  N     ] virtual/libcrypt-2-r1:0/2::gentoo to /tmp/stage1root/ USE="-static-libs" ABI_X86="(64) -32 (-x32)" 0 KiB
+[ebuild  N     ] sys-apps/shadow-4.19.4:0/5::gentoo to /tmp/stage1root/ USE="-acl -audit -nls -pam (-selinux) -skey (-split-usr) -su -systemd -test -verify-sig -xattr" 2279 KiB
+[ebuild  N     ] sys-apps/util-linux-2.42.2::gentoo to /tmp/stage1root/ USE="build (unicode) -audit -caps -cramfs -cryptsetup -fdformat -hardlink -kill -logger -magic -ncurses -nls -pam -python -readline (-rtas) (-selinux) -slang -static-libs -su -suid -systemd -test -tty-helpers -udev -uuidd -verify-sig" ABI_X86="(64) -32 (-x32)" PYTHON_TARGETS="python3_14 -python3_12 -python3_13" 10409 KiB
+[ebuild  N     ] dev-lang/python-3.14.6_p1:3.14::gentoo to /tmp/stage1root/ USE="build -bluetooth -debug -ensurepip -examples -gdbm (-jit) -libedit -ncurses -pgo -readline -sqlite -ssl (-tail-call-interp) -test -tk -valgrind -verify-sig" LLVM_SLOT="-19" 23373 KiB
+[ebuild  N     ] dev-libs/libxml2-2.15.3:2/16::gentoo to /tmp/stage1root/ USE="-doc -icu -python -readline -static-libs -test" ABI_X86="(64) -32 (-x32)" PYTHON_TARGETS="python3_14 -python3_12 -python3_13" 3079 KiB
+[ebuild  N     ] app-arch/zstd-1.5.7-r1:0/1::gentoo to /tmp/stage1root/ USE="-lz4 -lzma -static-libs -test -verify-sig -zlib" ABI_X86="(64) -32 (-x32)" 2378 KiB
+[ebuild  N     ] sys-apps/gentoo-functions-1.7.7::gentoo to /tmp/stage1root/ USE="-test" 31 KiB
+[ebuild  N     ] app-misc/pax-utils-1.3.10::gentoo to /tmp/stage1root/ USE="-caps -man -python (-seccomp) -test" PYTHON_SINGLE_TARGET="python3_14 -python3_12 -python3_13" 121 KiB
+[ebuild  N     ] net-misc/rsync-3.4.4::gentoo to /tmp/stage1root/ USE="zstd -acl -examples -iconv -lz4 -rrsync -ssl -stunnel -system-zlib -test -verify-sig -xattr -xxhash" PYTHON_SINGLE_TARGET="python3_14 -python3_12 -python3_13 (-python3_15)" 1195 KiB
+[ebuild  N     ] sys-apps/file-5.48::gentoo to /tmp/stage1root/ USE="zstd -bzip2 -lzip -lzma -python -seccomp -static-libs -verify-sig -zlib" ABI_X86="(64) -32 (-x32)" PYTHON_TARGETS="python3_14 -python3_12 -python3_13" 2631 KiB
+[ebuild  N     ] sys-apps/portage-3.0.81.3::gentoo to /tmp/stage1root/ USE="build (ipc) -apidoc -doc -gentoo-dev -native-extensions -rsync-verify (-selinux) -test -xattr" PYTHON_TARGETS="python3_14 -python3_12 -python3_13 (-python3_15)" 1212 KiB
+[ebuild  N     ] sys-devel/gettext-0.23.2::gentoo to /tmp/stage1root/ USE="-acl -cxx -doc -emacs -git -java -ncurses -nls -openmp -static-libs -verify-sig -xattr" ABI_X86="(64) -32 (-x32)" 10792 KiB
+[ebuild  N     ] sys-devel/gcc-config-2.12.2::gentoo to /tmp/stage1root/ USE="(cc-wrappers) (native-symlinks)" 18 KiB
+[ebuild  N     ] sys-devel/binutils-config-5.6::gentoo to /tmp/stage1root/ USE="(native-symlinks)" 8 KiB
+[ebuild  N     ] app-admin/eselect-1.4.32::gentoo to /tmp/stage1root/ USE="-doc -emacs -vim-syntax" 185 KiB
+[ebuild  N     ] sys-devel/binutils-2.46.1:2.46::gentoo to /tmp/stage1root/ USE="(cet) zstd -debuginfod -doc -gprofng -hardened -multitarget -nls -pgo -plugins -static-libs -test -vanilla -verify-sig -xxhash" 27973 KiB
+[ebuild  N     ] sys-devel/gcc-15.3.0:15::gentoo to /tmp/stage1root/ USE="cet (cxx) (default-stack-clash-protection) (default-znow) (multilib) (pie) zstd -ada -cobol (-custom-cflags) -d -debug -doc (-fixed-point) -fortran -go -graphite -hardened (-ieee-long-double) -jit -libgdiagnostics (-libssp) -lto -modula2 -nls -objc -objc++ -objc-gc -openmp (-pch) -pgo -rust -sanitize -ssp -systemtap -test (-time64) -valgrind -vanilla -vtv" 98905 KiB
+[ebuild  N     ] sys-devel/bison-3.8.2-r3::gentoo to /tmp/stage1root/ USE="-examples -nls -static -test -verify-sig" 2752 KiB
+[ebuild  N     ] app-alternatives/yacc-1-r2::gentoo to /tmp/stage1root/ USE="(bison) -byacc (-reference)" 0 KiB
+[ebuild  N     ] dev-lang/perl-5.42.2:0/5.42::gentoo to /tmp/stage1root/ USE="-berkdb -doc -gdbm -minimal" PERL_FEATURES="(-debug) -ithreads -quadmath" 14278 KiB
+[ebuild  N     ] virtual/perl-Data-Dumper-2.192.0-r1::gentoo to /tmp/stage1root/ 0 KiB
+[ebuild  N     ] virtual/perl-Math-BigInt-2.5.2::gentoo to /tmp/stage1root/ 0 KiB
+[ebuild  N     ] virtual/perl-CPAN-2.380.0-r1::gentoo to /tmp/stage1root/ 0 KiB
+[ebuild  N     ] virtual/perl-Test-Harness-3.500.0-r1::gentoo to /tmp/stage1root/ 0 KiB
+[ebuild  N     ] app-admin/perl-cleaner-2.31-r3::gentoo to /tmp/stage1root/ USE="-pkgcore" 7 KiB
+[ebuild  N     ] virtual/perl-Encode-3.210.0-r2::gentoo to /tmp/stage1root/ 0 KiB
+[ebuild  N     ] perl-core/File-Temp-0.231.100-r1::gentoo to /tmp/stage1root/ PERL_FEATURES="(-debug) -ithreads -quadmath" 76 KiB
+[ebuild  N     ] virtual/perl-File-Temp-0.231.100-r1::gentoo to /tmp/stage1root/ 0 KiB
+[ebuild  N     ] dev-build/autoconf-2.72-r7:2.72::gentoo to /tmp/stage1root/ USE="-verify-sig" 1358 KiB
+[ebuild  N     ] dev-build/automake-1.18.1-r1:1.18::gentoo to /tmp/stage1root/ USE="-test -verify-sig" 0 KiB
+[ebuild  N     ] dev-build/libtool-2.5.4:2::gentoo to /tmp/stage1root/ USE="-vanilla" 1033 KiB
+
+Total: 98 packages (96 new, 1 in new slot, 1 reinstall), Size of downloads: 579053 KiB
+
+ * IMPORTANT: 7 news items need reading for repository 'gentoo'.
+ * Use eselect news read to view new items.
+
++ for pm in "/usr/bin/emerge" "/tmp/portuale emerge"
++ echo '== list with /tmp/portuale emerge'
+== list with /tmp/portuale emerge
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 ROOT=/tmp/stage1root /tmp/portuale emerge -pv --implicit-system-deps=n --oneshot app-admin/eselect app-alternatives/awk app-arch/bzip2 app-arch/gzip app-arch/xz-utils app-arch/tar app-shells/bash:0 dev-build/autoconf dev-build/automake dev-build/libtool dev-build/make net-misc/rsync net-misc/wget '>=sys-apps/baselayout-2' sys-apps/coreutils sys-apps/diffutils sys-apps/file '>=sys-apps/findutils-4.4' sys-apps/gawk sys-apps/grep sys-apps/less sys-apps/net-tools sys-apps/portage sys-apps/sed sys-apps/shadow sys-devel/binutils sys-devel/bison sys-devel/flex sys-devel/gcc sys-devel/gettext sys-devel/gnuconfig '>=sys-devel/patch-2.7' virtual/editor virtual/libc virtual/os-headers virtual/pkgconfig
++ tail -60
+[ebuild  N     ] net-misc/rsync-3.4.4::gentoo to /tmp/stage1root USE="zstd -acl -examples -iconv -lz4 -rrsync -ssl -stunnel -system-zlib -test -verify-sig -xattr -xxhash" PYTHON_SINGLE_TARGET="python3_14 -python3_12 -python3_13 (-python3_15)" 1195 KiB
+[ebuild  N     ]  app-arch/zstd-1.5.7-r1:0/1::gentoo to /tmp/stage1root USE="-lz4 -lzma -static-libs -test -verify-sig -zlib" ABI_X86="(64) -32 (-x32)" 2378 KiB
+[nomerge       ] sys-apps/portage-3.0.81.3::gentoo to /tmp/stage1root USE="build (ipc) -apidoc -doc -gentoo-dev -native-extensions -rsync-verify (-selinux) -test -xattr" PYTHON_TARGETS="python3_14 -python3_12 -python3_13 (-python3_15)" 
+[nomerge       ]  dev-lang/python-3.14.6_p1:3.14::gentoo to /tmp/stage1root USE="build -bluetooth -debug -ensurepip -examples -gdbm (-jit) -libedit -ncurses -pgo -readline -sqlite -ssl (-tail-call-interp) -test -tk -valgrind -verify-sig" LLVM_SLOT="-19" 
+[ebuild  N     ]   dev-libs/expat-2.8.3::gentoo to /tmp/stage1root USE="unicode -examples -static-libs -test" ABI_X86="(64) -32 (-x32)" 506 KiB
+[ebuild  N     ]    dev-build/libtool-2.5.4:2::gentoo to /tmp/stage1root USE="-vanilla" 1033 KiB
+[ebuild  N     ] net-misc/wget-1.25.0-r2::gentoo to /tmp/stage1root USE="(ssl) -cookie-check -debug -gnutls -idn -libproxy -metalink -nls -ntlm -pcre -static -test -uuid -verify-sig -zlib" 2522 KiB
+[nomerge       ] dev-build/automake-1.18.1-r1:1.18::gentoo to /tmp/stage1root USE="-test -verify-sig" 
+[nomerge       ]  dev-lang/perl-5.42.2:0/5.42::gentoo to /tmp/stage1root USE="-berkdb -doc -gdbm -minimal" PERL_FEATURES="(-debug) -ithreads -quadmath" 
+[ebuild  N     ]   virtual/perl-File-Temp-0.231.100-r1::gentoo to /tmp/stage1root 0 KiB
+[ebuild  N     ] dev-build/automake-1.18.1-r1:1.18::gentoo to /tmp/stage1root USE="-test -verify-sig" 1614 KiB
+[ebuild  N     ] dev-build/automake-1.18.1-r1:1.18::gentoo  USE="-test -verify-sig" 0 KiB
+[nomerge       ] virtual/perl-File-Temp-0.231.100-r1::gentoo to /tmp/stage1root
+[ebuild  N     ]  perl-core/File-Temp-0.231.100-r1::gentoo to /tmp/stage1root PERL_FEATURES="(-debug) -ithreads -quadmath" 76 KiB
+[nomerge       ] dev-build/autoconf-2.72-r7:2.72::gentoo to /tmp/stage1root USE="-verify-sig" 
+[nomerge       ]  dev-lang/perl-5.42.2:0/5.42::gentoo to /tmp/stage1root USE="-berkdb -doc -gdbm -minimal" PERL_FEATURES="(-debug) -ithreads -quadmath" 
+[ebuild  N     ]   virtual/perl-Test-Harness-3.500.0-r1::gentoo to /tmp/stage1root 0 KiB
+[ebuild  N     ]   virtual/perl-Math-BigInt-2.5.2::gentoo to /tmp/stage1root 0 KiB
+[ebuild  N     ]   virtual/perl-Data-Dumper-2.192.0-r1::gentoo to /tmp/stage1root 0 KiB
+[ebuild  N     ]   virtual/perl-Encode-3.210.0-r2::gentoo to /tmp/stage1root 0 KiB
+[ebuild  N     ]   virtual/perl-CPAN-2.380.0-r1::gentoo to /tmp/stage1root 0 KiB
+[nomerge       ] net-misc/wget-1.25.0-r2::gentoo to /tmp/stage1root USE="(ssl) -cookie-check -debug -gnutls -idn -libproxy -metalink -nls -ntlm -pcre -static -test -uuid -verify-sig -zlib" 
+[ebuild  N     ]  dev-libs/openssl-3.5.7:0/3::gentoo to /tmp/stage1root USE="-asm -fips -ktls -quic -rfc3779 -sctp -static-libs -test -tls-compression -vanilla -verify-sig -weak-ssl-ciphers" ABI_X86="(64) -32 (-x32)" CPU_FLAGS_X86="(sse2)" 51909 KiB
+[nomerge       ] virtual/libc-1-r1::gentoo to /tmp/stage1root
+[nomerge       ]  sys-libs/glibc-2.43-r2:2.2::gentoo to /tmp/stage1root USE="cet (multiarch) (multilib) (static-libs) -audit -caps (-clang) -compile-locales (-custom-cflags) -doc -gd -hash-sysv-compat -headers-only -multilib-bootstrap -nscd -perl -profile (-selinux) -sframe -ssp -stack-realign -suid -systemd -systemtap -test (-vanilla) -verify-sig" 
+[ebuild  N     ]   net-dns/libidn2-2.3.8:0/2::gentoo to /tmp/stage1root USE="-nls -static-libs -verify-sig" ABI_X86="(64) -32 (-x32)" 2183 KiB
+[ebuild  N     ] dev-build/autoconf-2.72-r7:2.72::gentoo to /tmp/stage1root USE="-verify-sig" 1358 KiB
+[ebuild  N     ] dev-build/autoconf-2.72-r7:2.72::gentoo  USE="-verify-sig" 0 KiB
+[ebuild  N     ]  dev-lang/perl-5.42.2:0/5.42::gentoo to /tmp/stage1root USE="-berkdb -doc -gdbm -minimal" PERL_FEATURES="(-debug) -ithreads -quadmath" 14278 KiB
+
+Total: 46 packages (46 new), Size of downloads: 438141 KiB
+
+
+
+ * Error: circular dependencies:
+
+(dev-build/autoconf-2.72-r7:2.72/2.72::gentoo, ebuild scheduled for merge) depends on
+ (dev-lang/perl-5.42.2:0/5.42::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+   (sys-libs/libxcrypt-4.4.38-r1:0/1::gentoo, ebuild scheduled for merge) (runtime, USE=elibc_glibc -prefix-guest)
+    (sys-libs/glibc-2.43-r2:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime, USE=elibc_glibc system)
+     (dev-lang/python-3.14.6_p1:3.14/3.14::gentoo, ebuild scheduled for merge) (buildtime)
+      (dev-libs/expat-2.8.3:0/0::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+       (dev-build/libtool-2.5.4:2/2::gentoo, ebuild scheduled for merge) (buildtime, USE=unicode)
+        (dev-build/autoconf-2.72-r7:2.72/2.72::gentoo, ebuild scheduled for merge) (buildtime)
+
+It might be possible to break this cycle
+by applying any of the following changes:
+- dev-libs/expat-2.8.3 (Change USE: -unicode)
+- sys-libs/libxcrypt-4.4.38-r1 (Change USE: -elibc_glibc)
+
+Note that this change can be reverted, once the package has been installed.
+
+Note that the dependency graph contains a lot of cycles.
+Several changes might be required to resolve all cycles.
+Temporarily changing some use flag for all packages might be the better option.
+
+ * IMPORTANT: 7 news items need reading for repository 'gentoo'.
+ * Use eselect news read to view new items.
+
++ umount -R /mnt/store/tmp/default/stage1-amd64-cell/dev /mnt/store/tmp/default/stage1-amd64-cell/proc /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo
