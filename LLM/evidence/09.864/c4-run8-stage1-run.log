@@ -1,0 +1,603 @@
++ /opt/cell-bin/sestante catalyst -f /root/specs/stage1.spec --run --builder-dir /opt/cell-bin
+unpack: step: /mnt/store/builds/seed/stage3-amd64-openrc.tar.xz to /mnt/store/tmp/default/stage1-amd64-cell
+config_profile_link: step: /mnt/store/tmp/default/stage1-amd64-cell/etc/portage/make.profile -> ../../var/db/repos/gentoo/profiles/default/linux/amd64/23.0
+setup_confdir: step: /root/confdir/ to /mnt/store/tmp/default/stage1-amd64-cell/etc/portage/
+
+Performing Global Updates
+(Could take a couple of minutes if you have a lot of binary packages.)
+
+
+
+Performing Global Updates
+(Could take a couple of minutes if you have a lot of binary packages.)
+
+
+>>> Emerging (1 of 1) sys-apps/baselayout-2.18-r1::gentoo for /tmp/stage1root/
+>>> Downloading 'http://distfiles.gentoo.org/distfiles/17/baselayout-2.18.tar.bz2'
+ * baselayout-2.18.tar.bz2 BLAKE2B SHA512 size ;-) ...                   [ ok ]
+>>> Installing (1 of 1) sys-apps/baselayout-2.18-r1::gentoo to /tmp/stage1root/
+
+ * Messages for package sys-apps/baselayout-2.18-r1 merged to /tmp/stage1root/:
+ * Log file: /tmp/stage1root/var/log/portuale/sys-apps:baselayout-2.18-r1:20261214-155023.log
+
+ * The following users have non-existent shells!
+ * adm - /bin/false
+ * bin - /bin/false
+ * daemon - /bin/false
+ * halt - /sbin/halt
+ * lp - /bin/false
+ * news - /bin/false
+ * nobody - /bin/false
+ * operator - /sbin/nologin
+ * portage - /bin/false
+ * root - /bin/bash
+ * shutdown - /sbin/shutdown
+ * sync - /bin/sync
+ * uucp - /bin/false
+ * You should reboot now to get /run mounted with tmpfs!
+>>> Completed (1 of 1) sys-apps/baselayout-2.18-r1::gentoo to /tmp/stage1root/
+>>> Auto-cleaning packages...
+>>> Using system located in ROOT tree /tmp/stage1root/
+
+>>> No outdated packages were found on your system.
+>>> Regenerating /etc/ld.so.cache...
+>>> Running pre-merge checks for acct-group/shadow-0
+>>> Running pre-merge checks for acct-group/portage-0-r2
+>>> Running pre-merge checks for acct-group/jobserver-0
+>>> Running pre-merge checks for acct-user/portage-0-r4
+>>> Running pre-merge checks for app-arch/tar-1.35-r1
+>>> Running pre-merge checks for sys-apps/portage-3.0.81.3
+ [32m*[0m Determining the location of the kernel source code
+ [33;01m*[0m Unable to find kernel sources at /tmp/stage1root/usr/src/linux
+ [32m*[0m Please ensure that the KERNEL_DIR environment variable points at full Linux sources of the kernel you wish to compile against.
+ [33;01m*[0m Unable to calculate Linux Kernel version for build, attempting to use running version
+ [32m*[0m Checking for suitable kernel configuration options ...
+[A[72C [34;01m[ [32;01mok[34;01m ][0m
+>>> Running pre-merge checks for sys-devel/gcc-15.3.0
+>>> Running pre-merge checks for sys-devel/gettext-0.23.2
+>>> Running pre-merge checks for dev-lang/perl-5.42.2
+>>> Running pre-merge checks for dev-lang/python-3.14.6_p1
+>>> Running pre-merge checks for sys-apps/util-linux-2.42.2
+>>> Running pre-merge checks for sys-libs/glibc-2.43-r2
+>>> Running pre-merge checks for sys-libs/libxcrypt-4.4.38-r1
+>>> Emerging (1 of 103) app-arch/xz-utils-5.8.3::gentoo for /tmp/stage1root/
+>>> Emerging (3 of 103) dev-libs/libunistring-1.4.2::gentoo for /tmp/stage1root/
+>>> Emerging (4 of 103) dev-libs/popt-1.19-r1::gentoo for /tmp/stage1root/
+>>> Emerging (5 of 103) sys-libs/zlib-1.3.2-r1::gentoo for /tmp/stage1root/
+>>> Downloading 'http://distfiles.gentoo.org/distfiles/a1/xz-5.8.3.tar.gz'
+>>> Downloading 'http://distfiles.gentoo.org/distfiles/74/libunistring-1.4.2.tar.xz'
+>>> Downloading 'http://distfiles.gentoo.org/distfiles/f9/zlib-1.3.2.tar.xz'
+>>> Downloading 'http://distfiles.gentoo.org/distfiles/7e/popt-1.19.tar.gz'
+ * zlib-1.3.2.tar.xz BLAKE2B SHA512 size ;-) ...                         [ ok ]
+ * libunistring-1.4.2.tar.xz BLAKE2B SHA512 size ;-) ...                 [ ok ]
+ * popt-1.19.tar.gz BLAKE2B SHA512 size ;-) ...                          [ ok ]
+ * xz-5.8.3.tar.gz BLAKE2B SHA512 size ;-) ...                           [ ok ]
+>>> Emerging (6 of 103) virtual/zlib-1.3.1-r1::gentoo for /tmp/stage1root/
+>>> Emerging (8 of 103) sys-apps/baselayout-2.18-r1::gentoo for /tmp/stage1root/
+ * baselayout-2.18.tar.bz2 BLAKE2B SHA512 size ;-) ...                   [ ok ]
+>>> Emerging (9 of 103) sys-apps/findutils-4.11.0::gentoo for /tmp/stage1root/
+>>> Downloading 'http://distfiles.gentoo.org/distfiles/05/findutils-4.11.0.tar.xz'
+>>> Emerging (10 of 103) sys-apps/sed-4.10-r1::gentoo for /tmp/stage1root/
+>>> Downloading 'http://distfiles.gentoo.org/distfiles/c8/sed-4.10.tar.xz'
+ * findutils-4.11.0.tar.xz BLAKE2B SHA512 size ;-) ...                   [ ok ]
+ * sed-4.10.tar.xz BLAKE2B SHA512 size ;-) ...                           [ ok ]
+>>> Emerging (11 of 103) sys-apps/sed-4.10-r1::gentoo for /tmp/stage1root/
+ * sed-4.10.tar.xz BLAKE2B SHA512 size ;-) ...                           [ ok ]
+>>> Failed to emerge sys-apps/sed-4.10-r1 for /tmp/stage1root/, Log file:
+>>>  '/var/tmp/portage/sys-apps/sed-4.10-r1/temp/build.log'
+bind: step: proc: /proc -> /mnt/store/tmp/default/stage1-amd64-cell/proc
+bind: step: dev: /dev -> /mnt/store/tmp/default/stage1-amd64-cell/dev
+bind: step: devpts: /dev/pts -> /mnt/store/tmp/default/stage1-amd64-cell/dev/pts
+bind: step: shm: shm -> /mnt/store/tmp/default/stage1-amd64-cell/dev/shm
+bind: step: run: tmpfs -> /mnt/store/tmp/default/stage1-amd64-cell/run
+bind: step: distdir: /var/cache/distfiles -> /mnt/store/tmp/default/stage1-amd64-cell/var/cache/distfiles
+bind: step: repo_gentoo: /mnt/store/snapshots/gentoo-11c58b7af1df0fbc3e9f2560a82c4355231967a6.sqfs -> /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo
+bind: step: root_repo_gentoo: /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo -> /mnt/store/tmp/default/stage1-amd64-cell/tmp/stage1root/var/db/repos/gentoo
+chroot_setup: step: wrote /mnt/store/tmp/default/stage1-amd64-cell/etc/portage/make.conf
+chroot_setup: step: wrote /mnt/store/tmp/default/stage1-amd64-cell/etc/portage/repos.conf/gentoo.conf
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/proc (proc, proc)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/dev (devtmpfs, devtmpfs)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/dev/pts (devpts, devpts)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/dev/shm (tmpfs, shm)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/run (tmpfs, tmpfs)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/var/cache/distfiles (xfs, /dev/vda2)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo (squashfs, /dev/loop0)
+mounted: step: /mnt/store/tmp/default/stage1-amd64-cell/tmp/stage1root/var/db/repos/gentoo (squashfs, /dev/loop0)
+builder: step: installed from /opt/cell-bin
+update_seed: step: skipped
+emerge: step: ROOT=/tmp/stage1root --quiet --jobs 4 --oneshot --nodeps sys-apps/baselayout
+emerge: step: ROOT=/tmp/stage1root --quiet --jobs 4 --implicit-system-deps=n --oneshot app-admin/eselect app-alternatives/awk app-arch/bzip2 app-arch/gzip app-arch/xz-utils app-arch/tar app-shells/bash:0 dev-build/autoconf dev-build/automake dev-build/libtool dev-build/make net-misc/rsync net-misc/wget >=sys-apps/baselayout-2 sys-apps/coreutils sys-apps/diffutils sys-apps/file >=sys-apps/findutils-4.4 sys-apps/gawk sys-apps/grep sys-apps/less sys-apps/net-tools sys-apps/portage sys-apps/sed sys-apps/shadow sys-devel/binutils sys-devel/bison sys-devel/flex sys-devel/gcc sys-devel/gettext sys-devel/gnuconfig >=sys-devel/patch-2.7 virtual/editor virtual/libc virtual/os-headers virtual/pkgconfig
+--2026-12-14 15:50:23--  http://distfiles.gentoo.org/distfiles/17/baselayout-2.18.tar.bz2
+Resolving distfiles.gentoo.org... 89.222.125.6, 195.181.175.40, 89.222.125.2, ...
+Connecting to distfiles.gentoo.org|89.222.125.6|:80... connected.
+HTTP request sent, awaiting response... 200 OK
+Length: 30447 (30K) [application/x-bzip2]
+Saving to: '/var/cache/distfiles/baselayout-2.18.tar.bz2'
+
+     0K .......... .......... .........                       100% 1.04M=0.03s
+
+2026-12-14 15:50:23 (1.04 MB/s) - '/var/cache/distfiles/baselayout-2.18.tar.bz2' saved [30447/30447]
+
+!!! Unable to unshare (for FEATURES="ipc-sandbox network-sandbox pid-sandbox"); unpack runs without namespace isolation but still as portage:portage
+--2026-12-14 15:50:26--  http://distfiles.gentoo.org/distfiles/74/libunistring-1.4.2.tar.xz
+Resolving distfiles.gentoo.org... --2026-12-14 15:50:26--  http://distfiles.gentoo.org/distfiles/a1/xz-5.8.3.tar.gz
+Resolving distfiles.gentoo.org... 89.222.125.2, 195.181.175.40, 79.127.211.89, ...
+Connecting to distfiles.gentoo.org|89.222.125.2|:80... 79.127.216.204, 89.222.125.5, 195.181.175.40, ...
+Connecting to distfiles.gentoo.org|79.127.216.204|:80... --2026-12-14 15:50:26--  http://distfiles.gentoo.org/distfiles/7e/popt-1.19.tar.gz
+Resolving distfiles.gentoo.org... --2026-12-14 15:50:26--  http://distfiles.gentoo.org/distfiles/f9/zlib-1.3.2.tar.xz
+Resolving distfiles.gentoo.org... 89.222.125.2, 89.222.125.5, 89.222.125.6, ...
+Connecting to distfiles.gentoo.org|89.222.125.2|:80... 195.181.175.40, 89.222.125.6, 79.127.211.89, ...
+Connecting to distfiles.gentoo.org|195.181.175.40|:80... connected.
+HTTP request sent, awaiting response... connected.
+HTTP request sent, awaiting response... connected.
+HTTP request sent, awaiting response... connected.
+HTTP request sent, awaiting response... 200 OK
+Length: 1320064 (1.3M) [application/x-xz]
+Saving to: '/var/cache/distfiles/zlib-1.3.2.tar.xz'
+
+     0K .......... ...200 OK
+Length: 2786084 (2.7M) [application/x-xz]
+Saving to: '/var/cache/distfiles/libunistring-1.4.2.tar.xz'
+
+     0K .......... .......... ............. .......... .......... .......... ..... ..........  3% 1.07M 1s...
+    50K ..........  1% 1.10M 2s.
+    50K .......... ......... ........... ............. .... ............... ....... ............... ..  7% 2.25M 1s
+   100K ..................  3% 2.27M 2s
+   100K .. ................. .... .............. ............ .... .................. .. ............... 11% 3.40M 1s...  5% 3.96M 1s
+   150K ..
+   150K ................. ..... ............. ...... .............. .... ................ ...... .............. 15% 4.88M 0s
+   200K .......  7% 4.97M 1s
+   200K ................ ..... ............ .... .................. .. ................. ...... ...........  9% 7.87M 1s
+   250K ...... 19% 7.17M 0s
+   250K ................. ... .................. ... ............... ......... .......... .......... 11% 8.70M 1s
+   300K ....... ............... ..... 23% 7.81M 0s
+   300K ................ ........... ... ........... ............ ........ .......... 12% 10.6M 1s
+   350K .......... ......... ........... 27% 9.23M 0s
+   350K ....... .............. ...... ............... ..... ............... ..... 14% 10.8M 1s
+   400K ................. .... .................. 31% 10.9M 0s
+   400K ... .......... .......... ............ ............ ......... 16% 13.0M 1s
+   450K .............. ......... .......... ..... .......... 34% 13.3M 0s
+   450K ....... ................. ........ .......... 18% 17.6M 1s
+   500K ........ ................ ......... .......... ..... .......... 38% 13.1M 0s
+   500K .......... ............ ............ .......... 20% 13.1M 0s
+   550K ........ .......... ............. ......... .......... ......... 42% 15.1M 0s
+   550K .......... ........ .......... ........... .............. 22% 16.5M 0s
+   600K .......... .......... .... .......... ............. .......... .......... 23% 21.5M 0s
+   650K .......... ........ 46% 11.8M 0s
+   600K .......... ............ .......... ......... .......... ........... .......... 25% 25.9M 0s
+   700K ........... .......... ........... .......... 50% 22.0M 0s
+   650K .......... .......... ........... .......... .......... 27% 21.8M 0s .......... .......... 54% 37.2M 0s
+   750K .......... .......... ......
+   700K .......... .......... ....... .......... .......... 29% 33.8M 0s
+   800K ........ .......... ............... .......... ........... .......... .... 58% 17.1M 0s
+   750K .......... ........... .......... ................ 31% 19.6M 0s
+   850K .......... ........... .. .......... 62% 29.7M 0s
+   800K .......... ........... .......... .......... 33% 43.1M 0s
+   900K .............. .......... ........... .......... 65% 31.2M 0s
+   850K ..... .......... ........... .............. .......... ........... .......... 34% 20.4M 0s
+   950K .......... .......... .......... .......... ........... .......... .......... 69% 20.5M 0s
+   900K .......... .......... 36% 33.2M 0s
+  1000K .......... .......... .......... ... .......... .......... .......... 73% 26.6M 0s
+   950K .......... .......... ................. .......... 38% 20.2M 0s
+  1050K ........... ... .......... .......... 77% 42.2M 0s
+  1000K ................. .......... .......... ....... .......... .......... ........... ... 40% 32.7M 0s
+  1100K .......... .......... ................. 81% 25.1M 0s
+  1050K .......... .......... .... .......... .......... 42% 42.9M 0s
+  1150K .......... .......... .......... ........... 85% 48.8M 0s
+  1100K ............. .......... .......... .......... 44% 38.0M 0s
+  1200K .......... ............ ............ .......... .......... .......... .......... 89% 30.2M 0s
+  1150K .......... . .......... ............ .......... 45% 39.5M 0s
+  1250K ........... .......... ........... 93%... 20.9M. 0s. 
+  1200K. .......... ................. .......... ........... ....... .......... .......... 47% 19.0M 0s
+  1300K .......... .......... .......... ............ .... .......... 96% 35.2M 0s
+  1250K ........... .......... .......... 49% 41.9M 0s
+  1350K .......... .......... .......... .......... ........... 51% 85.0M 0s
+  1400K ........ .........            100% 35.1M=0.2s
+
+2026-12-14 15:50:26 (8.20 MB/s) - '/var/cache/distfiles/zlib-1.3.2.tar.xz' saved [1320064/1320064]
+
+........ .......... .......... .......... .......... 53% 39.8M 0s
+  1450K .......... .......... .......... .......... .......... 55% 51.3M 0s
+  1500K .......... .......... .......... .......... .......... 56% 40.1M 0s
+  1550K .......... .......... .......... .......... .......... 58%  128M 0s
+  1600K .......... .......... .......... .......... .......... 60% 14.1M 0s
+  1650K .......... .......... .......... .......... .......... 62% 24.0M 0s
+  1700K .......... .......... .......... .......... .......... 64%  131M 0s
+  1750K .......... .......... .......... .......... .......... 66% 62.6M 0s
+  1800K .......... .......... .......... .......... .......... 67% 44.4M 0s
+  1850K .......... .......... .......... .......... .......... 69%  130M 0s
+  1900K .......... .......... .......... .......... .......... 71% 58.1M 0s
+  1950K .......... .......... .......... .......... .......... 73% 63.2M 0s
+  2000K .......... .......... .......... .......... .......... 75% 22.5M 0s
+  2050K .......... .......... .......... .......... .......... 77%  127M 0s
+  2100K .......... .......... .......... .......... .......... 79% 85.6M 0s
+  2150K .......... .......... .......... .......... .......... 80% 63.8M 0s
+  2200K .......... .......... .......... .......... .......... 82%  128M 0s
+  2250K .......... .......... .......... .......... .......... 84% 63.6M 0s
+  2300K .......... .......... .......... .......... .......... 86% 83.8M 0s
+  2350K .......... .......... .......... .......... .......... 88% 83.7M 0s
+  2400K .......... .......... .......... .......... .......... 90% 60.2M 0s
+  2450K .......... .......... .......... .......... .......... 91%  137M 0s
+  2500K .......... .......... .......... .......... .......... 93% 16.7M 0s
+  2550K .......... .......... .......... .......... .......... 95% 14.7M 0s
+  2600K .......... .......... .......... .......... .......... 97%  132M 0s
+  2650K .......... .......... .......... .......... .......... 99%  109M 0s
+  2700K .......... ..........                                 100%  147M=0.2s
+
+2026-12-14 15:50:26 (15.0 MB/s) - '/var/cache/distfiles/libunistring-1.4.2.tar.xz' saved [2786084/2786084]
+
+!!! Unable to unshare (for FEATURES="ipc-sandbox network-sandbox pid-sandbox"); unpack runs without namespace isolation but still as portage:portage
+200 OK
+Length: 2771455 (2.6M) [application/gzip]
+Saving to: '/var/cache/distfiles/xz-5.8.3.tar.gz'
+
+     0K .......... ...200 OK
+Length: 596676 (583K) [application/gzip]
+Saving to: '/var/cache/distfiles/popt-1.19.tar.gz'
+
+     0K .......... .......... .......... .......... ........ ................ ......  1% 1.12M 2s...
+    50K ............ ... .......... ................ ....  8% 1.11M 0s...
+    50K ........... ......... ..........  3% 2.22M 2s
+   100K ................ . .............. .............. .. ................ ............  5% 4.41M 1s. ..
+   150K ................. .... 17% 2.28M 0s
+   100K ............. ....... ............... ...... ........... ............. ....  7% 4.59M 1s
+   200K ................ ......... ........ ............. 25% 4.00M 0s.
+   150K ... .............. ............. .....  9% 6.75M 1s
+   250K ............... ...... ......... ................ . ............... ........... .... 11% 8.88M 1s
+   300K ............. .......... 34% 4.94M 0s...... .
+   200K ................... . ................ ........... 12% 11.3M 1s.. ....
+   350K ................ . ................. ........... .. .................. ... 42% 7.52M 0s
+   250K ........... ........ 14% 10.7M 1s
+   400K .................. ........... ....... .......... ...... ............. .......... ........ 16% 11.9M 1s
+   450K .............. 51% 9.34M 0s
+   300K ..... .......... .......... .......... ........... ......... .......... 18% 17.2M 1s
+   500K ......... ............ ............ ....... .......... ......... 60% 10.6M 0s
+   350K ............ .............. ....... 20% 12.7M..... ..... 0s
+   550K .......... ............ ......... .......... ........ .............. .......... 22% 24.0M 0s.
+   600K .. 68% 10.8M 0s
+   400K .................. ........... .......... .......... .. .......... .......... ............ 24% 15.8M 0s
+   650K .......... ....... ................ .......... .... 77% 13.3M 0s
+   450K ................... ..... .......... ......... 25% 19.4M 0s
+   700K .......... ............ ............ .......... .......... .......... .......... 27% 25.7M 0s
+   750K .......... .......... .......... .......... .......... 29% 31.1M 0s
+   800K .......... .......... .......... 85% 7.99M 0s.
+   500K .......... ...... ............... .......... ... .......... 31% 21.3M 0s
+   850K .......... .......... ............ ........ .......... 94% 28.6M 0s
+   550K ......... .......... 33% 30.5M 0s
+   900K .......... ......... ........... ................. .......... .......... .... ..                   100% 14.8M=0.1s
+
+2026-12-14 15:50:27 (4.66 MB/s) - '/var/cache/distfiles/popt-1.19.tar.gz' saved [596676/596676]
+
+....... 35% 25.0M 0s
+   950K .......... .......... .......... .......... .......... 36% 32.2M 0s
+  1000K .......... .......... .......... .......... .......... 38% 41.5M 0s
+  1050K .......... .......... .......... .......... .......... 40% 25.8M 0s
+  1100K .......... .......... .......... .......... .......... 42% 35.9M 0s
+  1150K .......... .......... .......... .......... .......... 44% 52.9M 0s
+  1200K .......... .......... .......... .......... .......... 46% 32.5M 0s
+  1250K .......... .......... .......... .......... .......... 48% 63.4M 0s
+  1300K .......... .......... .......... .......... .......... 49% 25.0M 0s
+  1350K .......... .......... .......... .......... .......... 51% 50.4M 0s
+  1400K .......... .......... .......... .......... .......... 53% 54.3M 0s
+  1450K .......... .......... .......... .......... .......... 55% 36.8M 0s
+  1500K .......... .......... .......... .......... .......... 57% 53.2M 0s
+  1550K .......... .......... .......... .......... .......... 59% 78.2M 0s
+  1600K .......... .......... .......... .......... .......... 60% 64.4M 0s
+  1650K .......... .......... .......... .......... .......... 62% 38.9M 0s
+  1700K .......... .......... .......... .......... .......... 64% 49.4M 0s
+  1750K .......... .......... .......... .......... .......... 66% 81.8M 0s
+  1800K .......... .......... .......... .......... .......... 68% 50.6M 0s
+  1850K .......... .......... .......... .......... .......... 70% 29.9M 0s
+  1900K .......... .......... .......... .......... .......... 72%  458M 0s
+  1950K .......... .......... .......... .......... .......... 73% 51.8M 0s
+  2000K .......... .......... .......... .......... .......... 75%  114M 0s
+  2050K .......... .......... .......... .......... .......... 77% 69.7M 0s
+  2100K .......... .......... .......... .......... .......... 79% 46.3M 0s
+  2150K .......... .......... .......... .......... .......... 81%  127M 0s
+  2200K .......... .......... .......... .......... .......... 83% 80.9M 0s
+  2250K .......... .......... .......... .......... .......... 84% 66.9M 0s
+  2300K .......... .......... .......... .......... .......... 86% 55.0M 0s
+  2350K .......... .......... .......... .......... .......... 88% 69.6M 0s
+  2400K .......... .......... .......... .......... .......... 90%  114M 0s
+  2450K .......... .......... .......... .......... .......... 92% 83.5M 0s
+  2500K .......... .......... .......... .......... .......... 94%  127M 0s
+  2550K .......... .......... .......... .......... .......... 96% 85.3M 0s
+  2600K .......... .......... .......... .......... .......... 97% 50.1M 0s
+  2650K .......... .......... .......... .......... .......... 99% 12.7M 0s
+  2700K ......                                                100% 12.1T=0.2s
+
+2026-12-14 15:50:27 (15.4 MB/s) - '/var/cache/distfiles/xz-5.8.3.tar.gz' saved [2771455/2771455]
+
+--2026-12-14 15:50:34--  http://distfiles.gentoo.org/distfiles/05/findutils-4.11.0.tar.xz
+Resolving distfiles.gentoo.org... 195.181.175.40, 89.222.125.6, 89.222.125.5, ...
+Connecting to distfiles.gentoo.org|195.181.175.40|:80... connected.
+HTTP request sent, awaiting response... --2026-12-14 15:50:35--  http://distfiles.gentoo.org/distfiles/c8/sed-4.10.tar.xz
+Resolving distfiles.gentoo.org... 89.222.125.2, 89.222.125.6, 195.181.175.40, ...
+Connecting to distfiles.gentoo.org|89.222.125.2|:80... connected.
+HTTP request sent, awaiting response... 200 OK
+Length: 2451424 (2.3M) [application/x-xz]
+Saving to: '/var/cache/distfiles/findutils-4.11.0.tar.xz'
+
+     0K .......... .......... .......... .......... ..........  2% 1.08M 2s
+    50K .......... .......... .......... .......... ..........  4% 2.33M 2s
+   100K .......... .......... .......... .......... ..........  6% 3.05M 1s
+   150K .......... .......... .......... .......... ..........  8% 5.43M 1s
+   200K .......... .......... .......... .......... .......... 10% 3.78M 1s
+   250K .......... .......... .......... .......... .......... 12% 8.29M 1s
+   300K .......... .......... .......... .......... .......... 14% 12.6M 1s
+   350K .......... .......... .......... .......... .......... 16% 11.3M 1s
+   400K .......... .......... .......... .......... .......... 18% 11.5M 1s
+   450K .......... .......... .......... .......... .......... 20% 11.7M 0s
+   500K .......... .......... .......... .......... .......... 22% 19.6M 0s
+   550K .......... .......... .......... .......... .......... 25% 14.4M 0s
+   600K .......... .......... .......... .......... .......... 27% 17.7M 0s
+   650K .......... .......... .......... .......... .......... 29% 17.3M 0s
+   700K .......... .......... .......... .......... .......... 31% 19.5M 0s
+   750K .......... .......... .......... .......... .......... 33% 26.0M 0s
+   800K .......... .......... .......... .......... .......... 35% 17.7M 0s
+   850K .......... .......... .......... .......... .......... 37% 32.5M 0s
+   900K .......... .......... .......... .......... .......... 39% 23.5M 0s
+   950K .......... .......... .......... .......... .......... 41% 48.3M 0s
+  1000K .......... .......... .......... .......... .......... 43% 24.8M 0s
+  1050K .......... .......... .......... .......... .......... 45% 47.8M 0s
+  1100K .......... .......... .......... .......... .......... 48% 30.7M 0s
+  1150K .......... .......... .......... .......... .......... 50% 42.9M 0s
+  1200K .......... .......... .......... .......... .......... 52% 32.9M 0s
+  1250K .......... .......... .......... .......... .......... 54% 63.7M 0s
+  1300K .......... .......... .......... .......... .......... 56% 32.1M 0s
+  1350K .......... .......... .......... .......... .......... 58% 28.6M 0s
+  1400K .......... .......... .......... .......... .......... 60% 35.8M 0s
+  1450K .......... .......... .......... .......... .......... 62% 24.8M 0s
+  1500K .......... .......... .......... .......... .......... 64% 36.7M 0s
+  1550K .......... .......... .......... .......... .......... 66% 34.9M 0s
+  1600K .......... .......... .......... .......... .......... 68% 24.2M 0s
+  1650K .......... .......... .......... .......... .......... 71% 22.6M 0s
+  1700K .......... .......... .......... .......... .......... 73%  133M 0s
+  1750K .......... .......... .......... .......... .......... 75% 24.7M 0s
+  1800K .......... .......... .......... .......... .......... 77% 64.5M 0s
+  1850K .......... .......... .......... .......... .......... 79% 51.4M 0s
+  1900K .......... .......... .......... .......... .......... 81%  126M 0s
+  1950K .......... .......... .......... .......... .......... 83% 63.5M 0s
+  2000K .......... .......... .......... .......... .......... 85% 39.1M 0s
+  2050K .......... .......... .......... .......... .......... 87%  127M 0s
+  2100K .......... .......... .......... .......... .......... 89%  129M 0s
+  2150K .......... .......... .......... .......... .......... 91% 33.7M 0s
+  2200K .......... .......... .......... .......... .......... 93%  130M 0s
+  2250K .......... .......... .......... .......... .......... 96% 25.9M 0s
+  2300K .......... .......... .......... .......... .......... 98% 85.4M 0s
+  2350K .......... .......... .......... .......... ...       100%  119M=0.2s
+
+2026-12-14 15:50:35 (12.8 MB/s) - '/var/cache/distfiles/findutils-4.11.0.tar.xz' saved [2451424/2451424]
+
+200 OK
+Length: 1732800 (1.7M) [application/x-xz]
+Saving to: '/var/cache/distfiles/sed-4.10.tar.xz'
+
+     0K .......... .......... .......... .......... ..........  2% 1.07M 1s
+    50K .......... .......... .......... .......... ..........  5% 1.83M 1s
+   100K .......... .......... .......... .......... ..........  8% 4.27M 1s
+   150K .......... .......... .......... .......... .......... 11% 4.57M 1s
+   200K .......... .......... .......... .......... .......... 14% 6.22M 1s
+   250K .......... .......... .......... .......... .......... 17% 8.90M 0s
+   300K .......... .......... .......... .......... .......... 20% 8.69M 0s
+   350K .......... .......... .......... .......... .......... 23% 14.4M 0s
+   400K .......... .......... .......... .......... .......... 26% 13.1M 0s
+   450K .......... .......... .......... .......... .......... 29% 13.2M 0s
+   500K .......... .......... .......... .......... .......... 32% 14.9M 0s
+   550K .......... .......... .......... .......... .......... 35% 8.39M 0s
+   600K .......... .......... .......... .......... .......... 38% 93.1T 0s
+   650K .......... .......... .......... .......... .......... 41% 14.7M 0s
+   700K .......... .......... .......... .......... .......... 44% 73.1M 0s
+   750K .......... .......... .......... .......... .......... 47% 27.7M 0s
+   800K .......... .......... .......... .......... .......... 50% 22.8M 0s
+   850K .......... .......... .......... .......... .......... 53% 33.7M 0s
+   900K .......... .......... .......... .......... .......... 56% 33.3M 0s
+   950K .......... .......... .......... .......... .......... 59% 25.4M 0s
+  1000K .......... .......... .......... .......... .......... 62% 39.8M 0s
+  1050K .......... .......... .......... .......... .......... 65% 30.2M 0s
+  1100K .......... .......... .......... .......... .......... 67% 28.2M 0s
+  1150K .......... .......... .......... .......... .......... 70% 30.2M 0s
+  1200K .......... .......... .......... .......... .......... 73% 43.0M 0s
+  1250K .......... .......... .......... .......... .......... 76% 19.9M 0s
+  1300K .......... .......... .......... .......... .......... 79% 51.3M 0s
+  1350K .......... .......... .......... .......... .......... 82% 27.4M 0s
+  1400K .......... .......... .......... .......... .......... 85% 81.6M 0s
+  1450K .......... .......... .......... .......... .......... 88%  105M 0s
+  1500K .......... .......... .......... .......... .......... 91% 17.0M 0s
+  1550K .......... .......... .......... .......... .......... 94%  485M 0s
+  1600K .......... .......... .......... .......... .......... 97%  302M 0s
+  1650K .......... .......... .......... .......... ..        100% 48.8M=0.2s
+
+2026-12-14 15:50:35 (10.1 MB/s) - '/var/cache/distfiles/sed-4.10.tar.xz' saved [1732800/1732800]
+
+emerge: the merge list cannot proceed:
+sys-libs/timezone-data was never started; it waits on app-arch/xz-utils
+virtual/zlib was never started; it waits on sys-libs/zlib
+sys-devel/gnuconfig was never started; it waits on nothing (not dispatched)
+sys-devel/patch was never started; it waits on nothing (not dispatched)
+dev-util/pkgconf was never started; it waits on nothing (not dispatched)
+virtual/pkgconfig was never started; it waits on dev-util/pkgconf
+app-portage/portage-utils was never started; it waits on nothing (not dispatched)
+app-misc/mime-types was never started; it waits on nothing (not dispatched)
+dev-libs/libffi was never started; it waits on nothing (not dispatched)
+dev-libs/mpdecimal was never started; it waits on nothing (not dispatched)
+dev-python/gentoo-common was never started; it waits on nothing (not dispatched)
+dev-lang/python-exec-conf was never started; it waits on nothing (not dispatched)
+dev-lang/python-exec was never started; it waits on dev-lang/python-exec-conf
+acct-group/shadow was never started; it waits on nothing (not dispatched)
+acct-group/portage was never started; it waits on nothing (not dispatched)
+acct-group/jobserver was never started; it waits on nothing (not dispatched)
+acct-user/portage was never started; it waits on acct-group/portage, acct-group/jobserver
+app-misc/editor-wrapper was never started; it waits on nothing (not dispatched)
+sys-libs/ncurses was never started; it waits on nothing (not dispatched)
+dev-build/autoconf-wrapper was never started; it waits on nothing (not dispatched)
+dev-build/autoconf-wrapper was never started; it waits on nothing (not dispatched)
+dev-build/automake-wrapper was never started; it waits on nothing (not dispatched)
+sys-libs/readline was never started; it waits on sys-libs/ncurses
+app-shells/bash was never started; it waits on sys-libs/readline, sys-libs/ncurses
+virtual/libiconv was never started; it waits on nothing (not dispatched)
+sys-devel/m4 was never started; it waits on nothing (not dispatched)
+sys-devel/m4 was never started; it waits on virtual/libiconv
+virtual/libintl was never started; it waits on nothing (not dispatched)
+app-editors/nano was never started; it waits on sys-libs/ncurses
+app-arch/bzip2 was never started; it waits on nothing (not dispatched)
+app-alternatives/bzip2 was never started; it waits on app-arch/bzip2
+app-arch/tar was never started; it waits on nothing (not dispatched)
+app-alternatives/tar was never started; it waits on app-arch/tar
+sys-devel/flex was never started; it waits on nothing (not dispatched)
+app-alternatives/lex was never started; it waits on sys-devel/flex, sys-devel/flex
+sys-devel/flex was never started; it waits on sys-devel/m4, sys-devel/m4
+app-arch/gzip was never started; it waits on nothing (not dispatched)
+dev-build/make was never started; it waits on nothing (not dispatched)
+sys-apps/diffutils was never started; it waits on nothing (not dispatched)
+sys-apps/grep was never started; it waits on virtual/libiconv
+sys-apps/net-tools was never started; it waits on nothing (not dispatched)
+virtual/editor was never started; it waits on app-editors/nano
+app-alternatives/awk was never started; it waits on sys-apps/gawk
+virtual/libc was never started; it waits on sys-libs/glibc
+virtual/os-headers was never started; it waits on sys-kernel/linux-headers, sys-kernel/linux-headers
+app-admin/perl-cleaner was never started; it waits on app-portage/portage-utils, app-shells/bash, dev-lang/perl, sys-apps/portage, sys-apps/gentoo-functions, dev-lang/perl
+dev-build/meson-format-array was never started; it waits on dev-lang/python
+sys-devel/gcc-config was never started; it waits on sys-apps/gentoo-functions
+sys-devel/binutils-config was never started; it waits on sys-apps/gentoo-functions
+virtual/libcrypt was never started; it waits on sys-libs/libxcrypt
+app-admin/eselect was never started; it waits on sys-libs/ncurses, sys-apps/sed, sys-apps/file, sys-apps/sed, sys-apps/coreutils
+dev-build/autoconf was never started; it waits on nothing (not dispatched)
+dev-build/autoconf was never started; it waits on dev-build/autoconf-wrapper, sys-devel/gnuconfig, dev-lang/perl, sys-devel/m4, dev-build/autoconf-wrapper, dev-lang/perl, sys-devel/m4
+dev-build/automake was never started; it waits on nothing (not dispatched)
+dev-build/automake was never started; it waits on dev-lang/perl, dev-build/autoconf-wrapper, dev-build/autoconf, sys-devel/gnuconfig, dev-lang/perl, dev-build/autoconf, dev-build/autoconf-wrapper, dev-build/automake-wrapper
+dev-build/libtool was never started; it waits on dev-build/autoconf, dev-build/autoconf, dev-build/automake, dev-build/automake, sys-devel/gnuconfig
+net-misc/rsync was never started; it waits on app-arch/zstd, dev-libs/popt
+net-misc/wget was never started; it waits on dev-libs/openssl
+sys-apps/coreutils was never started; it waits on nothing (not dispatched)
+sys-apps/file was never started; it waits on app-arch/zstd
+sys-apps/gawk was never started; it waits on sys-devel/bison, sys-devel/bison
+sys-apps/less was never started; it waits on app-misc/editor-wrapper, sys-libs/ncurses
+sys-apps/portage was never started; it waits on dev-lang/python-exec, sys-devel/patch, dev-lang/python, sys-apps/util-linux, sys-apps/findutils, sys-apps/baselayout, sys-apps/sandbox, sys-apps/sed, acct-user/portage, app-misc/pax-utils, app-arch/tar, app-misc/pax-utils, sys-apps/sed, app-arch/zstd
+sys-apps/shadow was never started; it waits on acct-group/shadow, virtual/libcrypt, sys-kernel/linux-headers, sys-kernel/linux-headers
+sys-devel/binutils was never started; it waits on virtual/zlib, app-arch/zstd, sys-devel/binutils-config, virtual/zlib
+sys-devel/bison was never started; it waits on nothing (not dispatched)
+sys-devel/bison was never started; it waits on sys-devel/m4, sys-devel/gettext, sys-devel/m4
+sys-devel/gcc was never started; it waits on app-arch/zstd, virtual/zlib, sys-libs/glibc, sys-devel/flex, virtual/zlib, sys-devel/flex, sys-devel/binutils, virtual/libiconv
+sys-devel/gettext was never started; it waits on virtual/libintl, virtual/libiconv, dev-libs/libxml2
+sys-kernel/linux-headers was never started; it waits on nothing (not dispatched)
+sys-kernel/linux-headers was never started; it waits on dev-lang/perl, dev-lang/perl
+dev-lang/perl was never started; it waits on nothing (not dispatched)
+dev-lang/perl was never started; it waits on virtual/zlib, virtual/libcrypt, virtual/zlib, app-arch/bzip2
+virtual/perl-CPAN was never started; it waits on dev-lang/perl, dev-lang/perl
+virtual/perl-Encode was never started; it waits on dev-lang/perl, dev-lang/perl
+virtual/perl-Data-Dumper was never started; it waits on dev-lang/perl, dev-lang/perl
+virtual/perl-Math-BigInt was never started; it waits on dev-lang/perl, dev-lang/perl
+virtual/perl-Test-Harness was never started; it waits on dev-lang/perl, dev-lang/perl
+virtual/perl-File-Temp was never started; it waits on perl-core/File-Temp, dev-lang/perl, dev-lang/perl
+sys-apps/gentoo-functions was never started; it waits on dev-build/meson-format-array
+dev-lang/python was never started; it waits on dev-lang/python-exec, app-misc/mime-types, virtual/libintl, virtual/zlib, dev-libs/mpdecimal, app-arch/bzip2, dev-libs/expat, dev-libs/libffi, app-arch/xz-utils, virtual/zlib, sys-apps/util-linux, dev-python/gentoo-common
+dev-libs/expat was never started; it waits on dev-build/automake, dev-build/automake, dev-build/autoconf, dev-build/autoconf, dev-build/libtool
+sys-apps/util-linux was never started; it waits on virtual/os-headers, virtual/libcrypt
+sys-libs/glibc was never started; it waits on sys-devel/binutils, net-dns/libidn2, virtual/os-headers, sys-devel/gcc, app-misc/pax-utils, app-misc/pax-utils
+net-dns/libidn2 was never started; it waits on dev-libs/libunistring
+app-misc/pax-utils was never started; it waits on nothing (not dispatched)
+sys-apps/sandbox was never started; it waits on app-misc/pax-utils, app-misc/pax-utils
+app-misc/pax-utils was never started; it waits on nothing (not dispatched)
+dev-libs/libxml2 was never started; it waits on virtual/zlib, virtual/libiconv, virtual/zlib
+app-arch/zstd was never started; it waits on nothing (not dispatched)
+sys-libs/libxcrypt was never started; it waits on sys-libs/glibc
+app-misc/ca-certificates was never started; it waits on nothing (not dispatched)
+perl-core/File-Temp was never started; it waits on dev-lang/perl, dev-lang/perl
+dev-libs/openssl was never started; it waits on dev-lang/perl, dev-lang/perl, app-misc/ca-certificates
+emerge: emerge: the merge list cannot proceed:
+sys-libs/timezone-data was never started; it waits on app-arch/xz-utils
+virtual/zlib was never started; it waits on sys-libs/zlib
+sys-devel/gnuconfig was never started; it waits on nothing (not dispatched)
+sys-devel/patch was never started; it waits on nothing (not dispatched)
+dev-util/pkgconf was never started; it waits on nothing (not dispatched)
+virtual/pkgconfig was never started; it waits on dev-util/pkgconf
+app-portage/portage-utils was never started; it waits on nothing (not dispatched)
+app-misc/mime-types was never started; it waits on nothing (not dispatched)
+dev-libs/libffi was never started; it waits on nothing (not dispatched)
+dev-libs/mpdecimal was never started; it waits on nothing (not dispatched)
+dev-python/gentoo-common was never started; it waits on nothing (not dispatched)
+dev-lang/python-exec-conf was never started; it waits on nothing (not dispatched)
+dev-lang/python-exec was never started; it waits on dev-lang/python-exec-conf
+acct-group/shadow was never started; it waits on nothing (not dispatched)
+acct-group/portage was never started; it waits on nothing (not dispatched)
+acct-group/jobserver was never started; it waits on nothing (not dispatched)
+acct-user/portage was never started; it waits on acct-group/portage, acct-group/jobserver
+app-misc/editor-wrapper was never started; it waits on nothing (not dispatched)
+sys-libs/ncurses was never started; it waits on nothing (not dispatched)
+dev-build/autoconf-wrapper was never started; it waits on nothing (not dispatched)
+dev-build/autoconf-wrapper was never started; it waits on nothing (not dispatched)
+dev-build/automake-wrapper was never started; it waits on nothing (not dispatched)
+sys-libs/readline was never started; it waits on sys-libs/ncurses
+app-shells/bash was never started; it waits on sys-libs/readline, sys-libs/ncurses
+virtual/libiconv was never started; it waits on nothing (not dispatched)
+sys-devel/m4 was never started; it waits on nothing (not dispatched)
+sys-devel/m4 was never started; it waits on virtual/libiconv
+virtual/libintl was never started; it waits on nothing (not dispatched)
+app-editors/nano was never started; it waits on sys-libs/ncurses
+app-arch/bzip2 was never started; it waits on nothing (not dispatched)
+app-alternatives/bzip2 was never started; it waits on app-arch/bzip2
+app-arch/tar was never started; it waits on nothing (not dispatched)
+app-alternatives/tar was never started; it waits on app-arch/tar
+sys-devel/flex was never started; it waits on nothing (not dispatched)
+app-alternatives/lex was never started; it waits on sys-devel/flex, sys-devel/flex
+sys-devel/flex was never started; it waits on sys-devel/m4, sys-devel/m4
+app-arch/gzip was never started; it waits on nothing (not dispatched)
+dev-build/make was never started; it waits on nothing (not dispatched)
+sys-apps/diffutils was never started; it waits on nothing (not dispatched)
+sys-apps/grep was never started; it waits on virtual/libiconv
+sys-apps/net-tools was never started; it waits on nothing (not dispatched)
+virtual/editor was never started; it waits on app-editors/nano
+app-alternatives/awk was never started; it waits on sys-apps/gawk
+virtual/libc was never started; it waits on sys-libs/glibc
+virtual/os-headers was never started; it waits on sys-kernel/linux-headers, sys-kernel/linux-headers
+app-admin/perl-cleaner was never started; it waits on app-portage/portage-utils, app-shells/bash, dev-lang/perl, sys-apps/portage, sys-apps/gentoo-functions, dev-lang/perl
+dev-build/meson-format-array was never started; it waits on dev-lang/python
+sys-devel/gcc-config was never started; it waits on sys-apps/gentoo-functions
+sys-devel/binutils-config was never started; it waits on sys-apps/gentoo-functions
+virtual/libcrypt was never started; it waits on sys-libs/libxcrypt
+app-admin/eselect was never started; it waits on sys-libs/ncurses, sys-apps/sed, sys-apps/file, sys-apps/sed, sys-apps/coreutils
+dev-build/autoconf was never started; it waits on nothing (not dispatched)
+dev-build/autoconf was never started; it waits on dev-build/autoconf-wrapper, sys-devel/gnuconfig, dev-lang/perl, sys-devel/m4, dev-build/autoconf-wrapper, dev-lang/perl, sys-devel/m4
+dev-build/automake was never started; it waits on nothing (not dispatched)
+dev-build/automake was never started; it waits on dev-lang/perl, dev-build/autoconf-wrapper, dev-build/autoconf, sys-devel/gnuconfig, dev-lang/perl, dev-build/autoconf, dev-build/autoconf-wrapper, dev-build/automake-wrapper
+dev-build/libtool was never started; it waits on dev-build/autoconf, dev-build/autoconf, dev-build/automake, dev-build/automake, sys-devel/gnuconfig
+net-misc/rsync was never started; it waits on app-arch/zstd, dev-libs/popt
+net-misc/wget was never started; it waits on dev-libs/openssl
+sys-apps/coreutils was never started; it waits on nothing (not dispatched)
+sys-apps/file was never started; it waits on app-arch/zstd
+sys-apps/gawk was never started; it waits on sys-devel/bison, sys-devel/bison
+sys-apps/less was never started; it waits on app-misc/editor-wrapper, sys-libs/ncurses
+sys-apps/portage was never started; it waits on dev-lang/python-exec, sys-devel/patch, dev-lang/python, sys-apps/util-linux, sys-apps/findutils, sys-apps/baselayout, sys-apps/sandbox, sys-apps/sed, acct-user/portage, app-misc/pax-utils, app-arch/tar, app-misc/pax-utils, sys-apps/sed, app-arch/zstd
+sys-apps/shadow was never started; it waits on acct-group/shadow, virtual/libcrypt, sys-kernel/linux-headers, sys-kernel/linux-headers
+sys-devel/binutils was never started; it waits on virtual/zlib, app-arch/zstd, sys-devel/binutils-config, virtual/zlib
+sys-devel/bison was never started; it waits on nothing (not dispatched)
+sys-devel/bison was never started; it waits on sys-devel/m4, sys-devel/gettext, sys-devel/m4
+sys-devel/gcc was never started; it waits on app-arch/zstd, virtual/zlib, sys-libs/glibc, sys-devel/flex, virtual/zlib, sys-devel/flex, sys-devel/binutils, virtual/libiconv
+sys-devel/gettext was never started; it waits on virtual/libintl, virtual/libiconv, dev-libs/libxml2
+sys-kernel/linux-headers was never started; it waits on nothing (not dispatched)
+sys-kernel/linux-headers was never started; it waits on dev-lang/perl, dev-lang/perl
+dev-lang/perl was never started; it waits on nothing (not dispatched)
+dev-lang/perl was never started; it waits on virtual/zlib, virtual/libcrypt, virtual/zlib, app-arch/bzip2
+virtual/perl-CPAN was never started; it waits on dev-lang/perl, dev-lang/perl
+virtual/perl-Encode was never started; it waits on dev-lang/perl, dev-lang/perl
+virtual/perl-Data-Dumper was never started; it waits on dev-lang/perl, dev-lang/perl
+virtual/perl-Math-BigInt was never started; it waits on dev-lang/perl, dev-lang/perl
+virtual/perl-Test-Harness was never started; it waits on dev-lang/perl, dev-lang/perl
+virtual/perl-File-Temp was never started; it waits on perl-core/File-Temp, dev-lang/perl, dev-lang/perl
+sys-apps/gentoo-functions was never started; it waits on dev-build/meson-format-array
+dev-lang/python was never started; it waits on dev-lang/python-exec, app-misc/mime-types, virtual/libintl, virtual/zlib, dev-libs/mpdecimal, app-arch/bzip2, dev-libs/expat, dev-libs/libffi, app-arch/xz-utils, virtual/zlib, sys-apps/util-linux, dev-python/gentoo-common
+dev-libs/expat was never started; it waits on dev-build/automake, dev-build/automake, dev-build/autoconf, dev-build/autoconf, dev-build/libtool
+sys-apps/util-linux was never started; it waits on virtual/os-headers, virtual/libcrypt
+sys-libs/glibc was never started; it waits on sys-devel/binutils, net-dns/libidn2, virtual/os-headers, sys-devel/gcc, app-misc/pax-utils, app-misc/pax-utils
+net-dns/libidn2 was never started; it waits on dev-libs/libunistring
+app-misc/pax-utils was never started; it waits on nothing (not dispatched)
+sys-apps/sandbox was never started; it waits on app-misc/pax-utils, app-misc/pax-utils
+app-misc/pax-utils was never started; it waits on nothing (not dispatched)
+dev-libs/libxml2 was never started; it waits on virtual/zlib, virtual/libiconv, virtual/zlib
+app-arch/zstd was never started; it waits on nothing (not dispatched)
+sys-libs/libxcrypt was never started; it waits on sys-libs/glibc
+app-misc/ca-certificates was never started; it waits on nothing (not dispatched)
+perl-core/File-Temp was never started; it waits on dev-lang/perl, dev-lang/perl
+dev-libs/openssl was never started; it waits on dev-lang/perl, dev-lang/perl, app-misc/ca-certificates
+catalyst: /usr/local/bin/emerge --quiet --jobs 4 --implicit-system-deps=n --oneshot app-admin/eselect app-alternatives/awk app-arch/bzip2 app-arch/gzip app-arch/xz-utils app-arch/tar app-shells/bash:0 dev-build/autoconf dev-build/automake dev-build/libtool dev-build/make net-misc/rsync net-misc/wget >=sys-apps/baselayout-2 sys-apps/coreutils sys-apps/diffutils sys-apps/file >=sys-apps/findutils-4.4 sys-apps/gawk sys-apps/grep sys-apps/less sys-apps/net-tools sys-apps/portage sys-apps/sed sys-apps/shadow sys-devel/binutils sys-devel/bison sys-devel/flex sys-devel/gcc sys-devel/gettext sys-devel/gnuconfig >=sys-devel/patch-2.7 virtual/editor virtual/libc virtual/os-headers virtual/pkgconfig failed: exit status: 1

@@ -1,4 +1,6 @@
-# Handoff: #864 S6c-3, the real-seed cell in the bed's VMs (updated 2026-12-13)
+# Handoff: #864 S6c-3, the real-seed cell in the bed's VMs (updated 2026-12-14)
+
+**State 2026-12-14: direct QEMU works and the cell runs up to stage1's emerge (eight runs, the last stops on #1049; see `LLM/09.864-sestante-catalyst.opus.md` §14). The passages below that say the cell is "not written" or blocked on KVM are history.**
 
 Read first: `LLM/09.864-sestante-catalyst.opus.md` §10 (what `--run` does), §11
 (the cell design) and §13 (state today). This file is the state of the world, the
