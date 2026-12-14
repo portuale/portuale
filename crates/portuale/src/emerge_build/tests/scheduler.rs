@@ -1408,6 +1408,40 @@ fn pretend_log_is_created_o_excl_under_the_entry_t_dir() {
     let _removed = std::fs::remove_dir_all(&portage_tmpdir);
 }
 
+/// Two entries of one `cat/pkg-version` (the same package for two roots)
+/// share one build directory, so their pretends must not overlap even at
+/// several jobs: each `clean` and `${T}` reset would wipe the other's
+/// `${T}`, and the `__save_ebuild_env` of the slower one dies with
+/// "No such file or directory". Portage takes the `EbuildBuildDir` lock
+/// around each pretend (`_emerge/Scheduler.py` `_run_pkg_pretend_one`,
+/// `_emerge/EbuildBuildDir.py` `async_lock`), so same-builddir entries
+/// run one after the other while other entries still overlap.
+#[test]
+fn pretend_pass_serializes_entries_sharing_a_builddir() {
+    let shared = FakeShared::default();
+    let tmp_root = tempdir();
+    let entries = fake_entries(
+        &["pdupa", "pdupa"],
+        &tmp_root,
+        &shared,
+        std::time::Duration::from_millis(300),
+    );
+    let mut replay: Vec<u8> = Vec::new();
+    let failures = run_pretend_pass(RunPretendPassArgs {
+        entries: &entries,
+        jobs: 4,
+        replay: &mut replay,
+    });
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(
+        shared
+            .max_concurrent
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "one builddir is never pretended twice at once"
+    );
+}
+
 /// Portage clamps the pass to `max(1, min(max_jobs, len))`
 /// (`Scheduler.py:961-964`, where a bare `--jobs` counts as the entry
 /// count), and one job runs strictly sequentially: no entry starts before

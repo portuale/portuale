@@ -96,3 +96,16 @@ thin wrappers (`SourcePretendEntry` in `scheduler.rs`,
   (`ledger.failed`), then `ledger.finish`. `Ok(false)` when the pass
   stayed clean (the caller continues its pass), `Ok(true)` to stop with
   the default report, `Err` with the message the caller aborts with.
+
+## fn builddir_key
+- Backlog 1048. Two entries of one `cat/pkg-version` (the same package for
+  two roots) share `${PORTAGE_TMPDIR}/portage/<cat>/<pf>`. Each pretend
+  runs `clean` first and resets `${T}`, so with `--jobs` above one the
+  slower one lost its `${T}` and died in `__save_ebuild_env`
+  ("No such file or directory"). `run_pretend_pass` now holds a mutex
+  per key around `run_pretend`; entries with different keys still
+  overlap. Portage serializes the same way with the `EbuildBuildDir`
+  lock (`_emerge/EbuildBuildDir.py` `async_lock`, taken by
+  `Scheduler._run_pkg_pretend_one`). The build pass has no such lock
+  yet: a plan with one package at two roots also builds both in one
+  directory (see `LLM/evidence/09.1048/findings.md`).

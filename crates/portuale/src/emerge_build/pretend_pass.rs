@@ -98,6 +98,14 @@ pub(crate) fn run_pretend_pass<E: PretendEntry>(
         }
         return failures;
     }
+    // Entries that share a build directory (one package for two roots)
+    // take turns: each pretend cleans and resets that directory.
+    let builddir_locks: std::collections::HashMap<PathBuf, std::sync::Mutex<()>> = pending
+        .iter()
+        .filter_map(|&idx| builddir_key(&entries[idx]))
+        .map(|key| (key, std::sync::Mutex::new(())))
+        .collect();
+    let builddir_locks = &builddir_locks;
     let mut failures: Vec<(usize, String)> = Vec::new();
     let mut logs: std::collections::HashMap<usize, std::path::PathBuf> =
         std::collections::HashMap::new();
@@ -114,6 +122,9 @@ pub(crate) fn run_pretend_pass<E: PretendEntry>(
                 let tx = tx.clone();
                 scope.spawn(move || {
                     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let _held = builddir_key(entry)
+                            .and_then(|key| builddir_locks.get(&key))
+                            .map(|lock| lock.lock().unwrap_or_else(|p| p.into_inner()));
                         entry.run_pretend()
                     }))
                     .unwrap_or_else(|payload| PretendRun {
@@ -146,6 +157,20 @@ pub(crate) fn run_pretend_pass<E: PretendEntry>(
         }
     }
     failures
+}
+
+/// The build directory a pretend of `entry` works in, or `None` when it
+/// cannot be told (the entry then fails on its own).
+fn builddir_key(entry: &impl PretendEntry) -> Option<PathBuf> {
+    let graph_entry = entry.entry();
+    let version = entry.version()?;
+    let tmpdir = entry.entry_tmpdir().ok()?;
+    Some(
+        tmpdir
+            .join("portage")
+            .join(&graph_entry.category)
+            .join(format!("{}-{version}", graph_entry.package)),
+    )
 }
 
 /// A clean-proof staging capture for one pretend: `mkstemp` under the run
