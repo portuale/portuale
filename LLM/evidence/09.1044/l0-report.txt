@@ -1,0 +1,14 @@
+L0 bed 2026-12-14, portuale 874fd853 frozen binary (rc=0)
+3:## environment
+14:## run options
+18:## summary
+23:  UNEXPLAINED      : 0
+25:## explained (allowlisted) findings
+188:## allowlist entries that matched nothing (candidates for removal)
+## summary
+  probes           : 120
+  clean            : 91
+  parity_rate      : 0.758
+  explained        : 103
+  UNEXPLAINED      : 0
+
