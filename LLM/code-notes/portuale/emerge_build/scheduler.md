@@ -133,12 +133,14 @@ the real dispatch loop without merging into the host. Production never sets it.
   same root or `entry_merge_root` hides the running-root row is not
   established.
 
-## fn edge_owners
-- Added with #1050. The wait graph is built from `required_by`, by `cat/pkg`.
-  A package with two rows (the same version at the running root and at
-  `ROOT`) used to get the edge on its last row only, but the first row is the
-  one that builds, so it started without its build dependencies: in the stage1
-  cell `app-misc/pax-utils` ran `src_configure` before `dev-build/meson-format-array`
-  was merged. Now each row whose `deps` name the dependency gets the edge; if
-  none does (a rebuild parent) the last row keeps it as before. A bootstrap
-  cp is still resolved per row by the narrowing branch.
+## fn wait_edges
+- Added with #1051 (it replaced the `edge_owners` helper of #1050, which
+  chose the rows that name the dependency in their `deps`). The wait graph is
+  built from `required_by`, by `cat/pkg`. A package held at the running root
+  and at `ROOT` has two rows, and the row at the running root is the one that
+  builds, but it can carry no `deps` of its own, so picking the row by its
+  `deps` still missed it: in the stage1 cell `app-misc/pax-utils` ran
+  `src_configure` before `dev-build/meson-format-array` was merged. Now every
+  row of the owner waits; the rebuild-parent and self-name exclusions apply
+  per row as before. A bootstrap cp is still resolved per row by the
+  narrowing branch.

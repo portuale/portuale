@@ -2276,48 +2276,36 @@ fn builddir_is_free_waits_for_the_other_entry_of_the_same_directory() {
     );
 }
 
-/// One package at two roots has two rows, and its `required_by` edge from a
-/// dependency must reach the row that builds, not only the last one. The row
-/// at the running root builds meson-using packages and needs the helper
-/// merged first.
+/// One package at two roots has two rows, and a dependency's `required_by`
+/// edge must reach both: the row at the running root is the one that builds,
+/// and it needs the build dependency merged first.
 #[test]
-fn edge_owners_names_every_row_that_waits_on_the_dependency() {
+fn wait_edges_make_every_row_of_the_owner_wait_on_the_dependency() {
     let mut helper = source_entry(
         "schedhelper",
         PretendOutcome::New {
             version: "1".into(),
         },
     );
-    helper.category = "dev-build".into();
-    let mut build_row = source_entry(
-        "schedowner",
-        PretendOutcome::New {
-            version: "1".into(),
-        },
-    );
-    build_row.deps = vec![portage_repo::DepEdge {
-        atom: "dev-build/schedhelper".into(),
-        evaluated: "dev-build/schedhelper".into(),
-        category: "dev-build".into(),
-        package: "schedhelper".into(),
-        priority: portage_repo::DepPriority::default(),
-        disjunctive: false,
-        alt: None,
-        key: 0,
-        walk_chosen: false,
-    }];
-    let merge_only_row = source_entry(
-        "schedowner",
-        PretendOutcome::New {
-            version: "1".into(),
-        },
-    );
-    let entries = vec![helper.clone(), build_row, merge_only_row];
-    assert_eq!(edge_owners(&[1, 2], &entries, &helper), vec![1]);
-    let plain = vec![helper.clone(), entries[2].clone(), entries[2].clone()];
-    assert_eq!(
-        edge_owners(&[1, 2], &plain, &helper),
-        vec![2],
-        "with no row naming it the last row keeps the edge"
-    );
+    helper.required_by = vec![("dev-libs".into(), "schedowner".into())];
+    let mk = || {
+        source_entry(
+            "schedowner",
+            PretendOutcome::New {
+                version: "1".into(),
+            },
+        )
+    };
+    let entries = vec![helper, mk(), mk()];
+    let mut cps: std::collections::HashMap<(String, String), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        cps.entry((e.category.clone(), e.package.clone()))
+            .or_default()
+            .push(i);
+    }
+    let deps = wait_edges(&entries, &cps);
+    assert_eq!(deps[1], HashSet::from([0]), "the first row waits");
+    assert_eq!(deps[2], HashSet::from([0]), "the last row waits");
+    assert!(deps[0].is_empty());
 }

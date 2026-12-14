@@ -910,29 +910,78 @@ pub(crate) fn system_deps_hold_new_builds(in_flight: usize, unsatisfied: &BTreeS
     in_flight > 0 && !unsatisfied.is_empty()
 }
 
-/// The rows of one owner package that wait on `dep`: every row whose `deps`
-/// name it (the same package at the running root and at the target root has
-/// two rows, and the build runs in the first), or the last row when none does.
-pub(crate) fn edge_owners(
-    owners: &[usize],
+/// idx -> the indices (present in this graph) it depends on, from the reverse
+/// `required_by` edges. A package held at two roots has two rows and every row
+/// waits: the one at the running root is the one that builds. Only a cp with a
+/// bootstrap-marked row narrows: the owner waits on the latest instance merged
+/// before it builds, and its own `deps` must name the dep.
+pub(crate) fn wait_edges(
     entries: &[GraphEntry],
-    dep: &GraphEntry,
-) -> Vec<usize> {
-    let naming: Vec<usize> = owners
-        .iter()
-        .copied()
-        .filter(|&o| {
-            entries[o]
-                .deps
-                .iter()
-                .any(|e| e.category == dep.category && e.package == dep.package)
-        })
-        .collect();
-    if naming.is_empty() {
-        owners.last().copied().into_iter().collect()
-    } else {
-        naming
+    cp_to_indices: &HashMap<(String, String), Vec<usize>>,
+) -> Vec<HashSet<usize>> {
+    let mut deps = vec![HashSet::new(); entries.len()];
+    for (d_idx, d) in entries.iter().enumerate() {
+        let insts = match cp_to_indices.get(&(d.category.clone(), d.package.clone())) {
+            Some(idxs) => idxs,
+            None => continue,
+        };
+        // The synthesis clones the definitive row, so a marked row's
+        // cp is exactly the multi-row bootstrap shape; anything else
+        // is today's plan, untouched.
+        let narrowing = insts.iter().any(|&i| entries[i].bootstrap.is_some());
+        for r_cp in &d.required_by {
+            let owners = match cp_to_indices.get(r_cp) {
+                Some(idxs) => idxs,
+                None => continue,
+            };
+            if !narrowing {
+                for &last in owners {
+                    // A package that names itself (a Go or Rust toolchain
+                    // built by the installed version) never waits on itself.
+                    if last == d_idx {
+                        continue;
+                    }
+                    // A rebuild parent (`required_by` with no `deps` record
+                    // on the owner) of an entry that itself names the owner
+                    // is the owner's rebuild trigger, not a dependency:
+                    // keeping the edge would make the two wait on each
+                    // other forever.
+                    let d_names_owner = d
+                        .deps
+                        .iter()
+                        .any(|e| (e.category.clone(), e.package.clone()) == *r_cp);
+                    let owner_names_d = entries[last]
+                        .deps
+                        .iter()
+                        .any(|e| e.category == d.category && e.package == d.package);
+                    if !owner_names_d && d_names_owner {
+                        continue;
+                    }
+                    deps[last].insert(d_idx);
+                }
+                continue;
+            }
+            for &o in owners {
+                let names = entries[o]
+                    .deps
+                    .iter()
+                    .any(|e| e.category == d.category && e.package == d.package);
+                if !names {
+                    continue;
+                }
+                let peer = insts
+                    .iter()
+                    .copied()
+                    .filter(|&i| i < o)
+                    .max()
+                    .or_else(|| insts.iter().copied().max());
+                if peer == Some(d_idx) {
+                    deps[o].insert(d_idx);
+                }
+            }
+        }
     }
+    deps
 }
 
 /// Whether no other entry of `idx`'s build directory is between its start
@@ -1002,76 +1051,7 @@ pub(crate) fn run_build_scheduler(
             .push(i);
     }
 
-    // idx -> the indices (present in this graph) it depends on,
-    // idx -> the indices (present in this graph) it depends on, from the reverse
-    // `required_by` edges. Only a cp with a bootstrap-marked row narrows: the owner
-    // waits on the latest instance merged before it builds, and its own `deps` must
-    // name the dep. Every other cp keeps the old last-index mapping.
-    let deps: Vec<HashSet<usize>> = {
-        let mut deps = vec![HashSet::new(); n];
-        for (d_idx, d) in entries.iter().enumerate() {
-            let insts = match cp_to_indices.get(&(d.category.clone(), d.package.clone())) {
-                Some(idxs) => idxs,
-                None => continue,
-            };
-            // The synthesis clones the definitive row, so a marked row's
-            // cp is exactly the multi-row bootstrap shape; anything else
-            // is today's plan, untouched.
-            let narrowing = insts.iter().any(|&i| entries[i].bootstrap.is_some());
-            for r_cp in &d.required_by {
-                let owners = match cp_to_indices.get(r_cp) {
-                    Some(idxs) => idxs,
-                    None => continue,
-                };
-                if !narrowing {
-                    for last in edge_owners(owners, entries, d) {
-                        // A package that names itself (a Go or Rust toolchain
-                        // built by the installed version) never waits on itself.
-                        if last == d_idx {
-                            continue;
-                        }
-                        // A rebuild parent (`required_by` with no `deps` record
-                        // on the owner) of an entry that itself names the owner
-                        // is the owner's rebuild trigger, not a dependency:
-                        // keeping the edge would make the two wait on each
-                        // other forever.
-                        let d_names_owner = d
-                            .deps
-                            .iter()
-                            .any(|e| (e.category.clone(), e.package.clone()) == *r_cp);
-                        let owner_names_d = entries[last]
-                            .deps
-                            .iter()
-                            .any(|e| e.category == d.category && e.package == d.package);
-                        if !owner_names_d && d_names_owner {
-                            continue;
-                        }
-                        deps[last].insert(d_idx);
-                    }
-                    continue;
-                }
-                for &o in owners {
-                    let names = entries[o]
-                        .deps
-                        .iter()
-                        .any(|e| e.category == d.category && e.package == d.package);
-                    if !names {
-                        continue;
-                    }
-                    let peer = insts
-                        .iter()
-                        .copied()
-                        .filter(|&i| i < o)
-                        .max()
-                        .or_else(|| insts.iter().copied().max());
-                    if peer == Some(d_idx) {
-                        deps[o].insert(d_idx);
-                    }
-                }
-            }
-        }
-        deps
-    };
+    let deps = wait_edges(entries, &cp_to_indices);
     // Add the order edges that run through installed packages, except where
     // they would close a cycle the plan itself does not have.
     // A bridge dependency that fails or is skipped leaves its old version
