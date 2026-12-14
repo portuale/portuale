@@ -144,3 +144,14 @@ the real dispatch loop without merging into the host. Production never sets it.
   row of the owner waits; the rebuild-parent and self-name exclusions apply
   per row as before. A bootstrap cp is still resolved per row by the
   narrowing branch.
+
+## fn add_build_dep_edges
+- Added with #1052. `required_by` is not the only record of a build
+  dependency: `prepare_atom` cuts a running-root soft edge into an already
+  visited atom (a bootstrap-cycle guard) and writes no `required_by` entry for
+  it, so `dev-build/meson-format-array` never named `app-misc/pax-utils` and
+  the stage1 cell built `pax-utils` first (`src_configure` died on the missing
+  `meson-format-array`). The entry's own `deps` still has the edge (the walk
+  cuts it only when it closes a running-root cycle), so the scheduler adds a
+  wait for each `BDEPEND` (key 4) on the running-root rows, skipping any wait
+  whose target already reaches the entry.

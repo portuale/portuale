@@ -2309,3 +2309,46 @@ fn wait_edges_make_every_row_of_the_owner_wait_on_the_dependency() {
     assert_eq!(deps[2], HashSet::from([0]), "the last row waits");
     assert!(deps[0].is_empty());
 }
+
+/// A build dependency the resolver left out of `required_by` still gates the
+/// dependent, and one that would close a cycle does not.
+#[test]
+fn build_dep_edges_wait_on_the_running_root_row_unless_they_close_a_cycle() {
+    let edge = |package: &str| portage_repo::DepEdge {
+        atom: format!("dev-libs/{package}"),
+        evaluated: format!("dev-libs/{package}"),
+        category: "dev-libs".into(),
+        package: package.into(),
+        priority: portage_repo::DepPriority::default(),
+        disjunctive: false,
+        alt: None,
+        key: 4,
+        walk_chosen: false,
+    };
+    let new = |package: &str| {
+        let mut e = source_entry(
+            package,
+            PretendOutcome::New {
+                version: "1".into(),
+            },
+        );
+        e.targets_running_root = true;
+        e
+    };
+    let mut owner = new("schedowner");
+    owner.deps = vec![edge("schedhelper")];
+    let mut helper = new("schedhelper");
+    helper.deps = vec![edge("schedowner")];
+    let entries = vec![owner, helper];
+    let mut cps: std::collections::HashMap<(String, String), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        cps.entry((e.category.clone(), e.package.clone()))
+            .or_default()
+            .push(i);
+    }
+    let mut deps = vec![HashSet::new(); entries.len()];
+    add_build_dep_edges(&entries, &cps, &mut deps);
+    assert_eq!(deps[0], HashSet::from([1]), "the owner waits on its helper");
+    assert!(deps[1].is_empty(), "the back edge would close a cycle");
+}

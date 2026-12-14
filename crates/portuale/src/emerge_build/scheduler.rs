@@ -984,6 +984,35 @@ pub(crate) fn wait_edges(
     deps
 }
 
+/// Adds a wait for every build dependency (`BDEPEND`, key 4) an entry records
+/// in `deps`, on the rows that build at the running root, unless the wait would
+/// close a cycle. The resolver cuts a running-root soft edge into an already
+/// visited atom from `required_by`, so such a dependency would otherwise start
+/// its dependent early and leave the helper missing in the build environment.
+/// Portage: _emerge/Scheduler.py, _schedule_tasks
+pub(crate) fn add_build_dep_edges(
+    entries: &[GraphEntry],
+    cp_to_indices: &HashMap<(String, String), Vec<usize>>,
+    deps: &mut [HashSet<usize>],
+) {
+    for (i, e) in entries.iter().enumerate() {
+        for edge in e.deps.iter().filter(|edge| edge.key == 4) {
+            let Some(rows) = cp_to_indices.get(&(edge.category.clone(), edge.package.clone()))
+            else {
+                continue;
+            };
+            for &j in rows {
+                if j != i
+                    && entries[j].targets_running_root
+                    && !super::installed_bridge::reaches(deps, j, i)
+                {
+                    deps[i].insert(j);
+                }
+            }
+        }
+    }
+}
+
 /// Whether no other entry of `idx`'s build directory is between its start
 /// and its landing. Two entries of one `cat/pkg-version` (the same package
 /// for two roots) share `${PORTAGE_TMPDIR}/portage/<cat>/<pf>`: each `clean`
@@ -1051,12 +1080,12 @@ pub(crate) fn run_build_scheduler(
             .push(i);
     }
 
-    let deps = wait_edges(entries, &cp_to_indices);
+    let mut deps = wait_edges(entries, &cp_to_indices);
+    add_build_dep_edges(entries, &cp_to_indices, &mut deps);
     // Add the order edges that run through installed packages, except where
     // they would close a cycle the plan itself does not have.
     // A bridge dependency that fails or is skipped leaves its old version
     // installed, so it releases the dependent instead of stranding it.
-    let mut deps = deps;
     let mut bridged: HashSet<(usize, usize)> = HashSet::new();
     for (i, j) in super::installed_bridge::installed_bridge_edges(entries, root) {
         if !super::installed_bridge::reaches(&deps, j, i) && deps[i].insert(j) {
