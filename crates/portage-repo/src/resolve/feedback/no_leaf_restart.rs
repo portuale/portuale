@@ -26,6 +26,7 @@ pub(crate) fn step_no_leaf_restart(
             &pass.entries,
             &pass.edge_kind_map,
             ctx.root,
+            ctx.cross_root(),
             &grown.circular_dependency,
         );
         if !cycles.is_empty() {

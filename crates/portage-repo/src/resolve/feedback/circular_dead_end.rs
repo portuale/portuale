@@ -22,6 +22,7 @@ pub(crate) fn step_circular_dead_end(
         entries: &pass.entries,
         edge_kind_map: &pass.edge_kind_map,
         root: ctx.root,
+        running_root: ctx.cross_root(),
         circular: &grown.circular_dependency,
         top_level_atoms: ctx.atoms,
         onlydeps: ctx.onlydeps,

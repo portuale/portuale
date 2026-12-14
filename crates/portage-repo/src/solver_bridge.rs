@@ -1740,6 +1740,7 @@ fn bridge_circular_display(req: &ResolveRequest, entries: &[GraphEntry]) -> Brid
         entries,
         edge_kind_map: &edge_kinds,
         root: &req.root,
+        running_root: None,
         circular: &HashMap::new(),
         top_level_atoms: &req.atoms,
         onlydeps: req.onlydeps,

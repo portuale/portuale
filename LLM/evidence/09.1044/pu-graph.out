@@ -1,0 +1,1339 @@
+
+digraph:
+
+(app-admin/eselect-1.4.32-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (acct-group/portage-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/coreutils-9.12:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/sed-4.10-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/file-5.48:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-libs/ncurses-6.5_p20251220:0/6::gentoo, ebuild scheduled for merge) (runtime)
+(app-alternatives/awk-4:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/gawk-5.3.2:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) depends on
+  (app-alternatives/bzip2-1:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+(app-arch/gzip-1.15:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-alternatives/gzip-1:0/0::__unknown__, installed) (runtime_post)
+(app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(app-arch/tar-1.35-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-alternatives/tar-0:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+(app-shells/bash-5.3_p20-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/ncurses-6.5_p20251220:0/6::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (sys-libs/readline-8.3_p6-r1:0/8::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+(dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(dev-build/autoconf-2.73-r2:0/0::__unknown__, installed) depends on
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/automake-wrapper-20260920:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (app-alternatives/gzip-1:0/0::__unknown__, installed) (buildtime)
+  (sys-apps/help2man-1.49.3:0/0::__unknown__, installed) (buildtime)
+  (dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-2.73-r2:0/0::__unknown__, installed) (buildtime)
+(dev-build/automake-1.19:0/0::__unknown__, installed) depends on
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (runtime)
+  (app-alternatives/gzip-1:0/0::__unknown__, installed) (runtime)
+  (dev-build/automake-wrapper-20260920:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(dev-build/libtool-2.5.4:2/2::gentoo, ebuild scheduled for merge) depends on
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-2.73-r2:0/0::__unknown__, installed) (buildtime)
+  (dev-build/automake-1.19:0/0::__unknown__, installed) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(dev-build/libtool-2.5.4:0/0::__unknown__, installed) depends on
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (runtime)
+(dev-build/make-4.4.1-r102:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(net-misc/rsync-3.5.2-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-libs/popt-1.19-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (dev-build/libtool-2.5.4:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (buildtime)
+(net-misc/wget-1.25.0-r3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-libs/openssl-3.5.10:0/3::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/texinfo-7.3:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/baselayout-2.18-r1:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-apps/coreutils-9.12:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/help2man-1.49.3:0/0::__unknown__, installed) (buildtime)
+  (sys-apps/texinfo-7.3:0/0::__unknown__, installed) (buildtime)
+(sys-apps/diffutils-3.12:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-apps/file-5.48:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(sys-apps/findutils-4.11.0:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-apps/gawk-5.3.2:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/texinfo-7.3:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/bison-3.8.2-r3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/grep-3.12:0/0::gentoo, ebuild scheduled for merge) depends on
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/less-710:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-misc/editor-wrapper-4-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/ncurses-6.5_p20251220:0/6::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (dev-build/automake-1.19:0/0::__unknown__, installed) (buildtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/net-tools-2.10:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/portage-3.0.83-r2:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/python-3.14.10_p1:3.14/3.14::gentoo, ebuild scheduled for merge) (buildtime)
+  (acct-user/portage-0-r4:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (app-arch/tar-1.35-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (app-misc/pax-utils-1.3.11:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-lang/python-exec-2.4.10:2/2::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/baselayout-2.18-r1:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/findutils-4.11.0:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/util-linux-2.42.3:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/sandbox-2.49:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/meson-1.12.1:0/0::__unknown__, installed) (buildtime)
+  (sys-apps/sed-4.10-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/patch-2.8.1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-alternatives/ninja-1:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/sed-4.10-r1:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-apps/shadow-4.20.2:0/6::gentoo, ebuild scheduled for merge) depends on
+  (acct-group/shadow-0:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (sys-kernel/linux-headers-6.18:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/gettext-0.23.2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(sys-devel/binutils-2.47:2.47/2.47::gentoo, ebuild scheduled for merge) depends on
+  (sys-devel/binutils-config-5.6:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-alternatives/lex-0-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-alternatives/yacc-1-r2:0/0::__unknown__, installed) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-devel/binutils-2.47:0/0::__unknown__, installed) depends on
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-devel/binutils-config-5.6:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(sys-devel/bison-3.8.2-r3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/gettext-0.23.2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-alternatives/yacc-1-r2:0/0::__unknown__, installed) (runtime_post)
+  (app-alternatives/lex-0-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-alternatives/lex-0-r1:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(sys-devel/gcc-16.2.1_p20260926:16/16::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/gmp-6.3.0-r2:0/10.4::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-libs/mpfr-4.2.2:0/6::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-libs/mpc-1.4.1:0/3::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/gcc-config-2.12.2:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (app-alternatives/yacc-1-r2:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/binutils-2.47:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/texinfo-7.3:0/0::__unknown__, installed) (buildtime)
+(sys-devel/gcc-16.2.1_p20260926:0/0::__unknown__, installed) depends on
+  (sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-devel/binutils-2.47:2.47/2.47::gentoo, ebuild scheduled for merge) (runtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-devel/gcc-config-2.12.2:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/texinfo-7.3:0/0::__unknown__, installed) (runtime)
+  (app-alternatives/yacc-1-r2:0/0::__unknown__, installed) (runtime)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-libs/mpc-1.4.1:0/3::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-libs/mpfr-4.2.2:0/6::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-libs/gmp-6.3.0-r2:0/10.4::gentoo, ebuild scheduled for merge) (runtime)
+(sys-devel/gettext-0.23.2:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-libs/libxml2-2.15.4:2/16::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-devel/patch-2.8.1:0/0::gentoo, ebuild scheduled for merge) (no children)
+(virtual/editor-0-r8:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-editors/nano-9.3:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(virtual/libc-1-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (runtime)
+(virtual/os-headers-0-r2:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-kernel/linux-headers-6.18:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (runtime)
+(dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (no children)
+(sys-kernel/linux-headers-6.18:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-misc/rsync-3.5.2-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-admin/perl-cleaner-2.31-r3:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/perl-CPAN-2.380.0-r1:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/perl-Encode-3.240.0:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/perl-File-Temp-0.231.200:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/perl-Data-Dumper-2.192.0-r1:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/perl-Math-BigInt-2.5.3:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/perl-Test-Harness-3.520.0:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+(sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(app-admin/perl-cleaner-2.31-r3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-shells/bash-5.3_p20-r1:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/gentoo-functions-1.7.7:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (app-portage/portage-utils-0.97.1:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/portage-3.0.83-r2:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(sys-apps/gentoo-functions-1.7.7:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-build/meson-1.12.1:0/0::__unknown__, installed) (buildtime)
+  (app-alternatives/ninja-1:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(app-portage/portage-utils-0.97.1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-build/meson-1.12.1:0/0::__unknown__, installed) (no children)
+(app-alternatives/ninja-1:0/0::__unknown__, installed) (no children)
+(sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) depends on
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (runtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/os-headers-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-misc/pax-utils-1.3.11:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/bison-3.8.2-r3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/binutils-2.47:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/gcc-16.2.1_p20260926:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/python-3.14.10_p1:3.14/3.14::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) depends on
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (no children)
+(app-misc/pax-utils-1.3.11:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-build/meson-1.12.1:0/0::__unknown__, installed) (buildtime)
+  (app-alternatives/ninja-1:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) depends on
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(app-portage/elt-patches-20250718:0/0::__unknown__, installed) (no children)
+(dev-libs/libxml2-2.15.4:2/16::gentoo, ebuild scheduled for merge) depends on
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-build/meson-1.12.1:0/0::__unknown__, installed) (buildtime)
+  (app-alternatives/ninja-1:0/0::__unknown__, installed) (buildtime)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-libs/gmp-6.3.0-r2:0/10.4::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/bison-3.8.2-r3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(dev-libs/mpfr-4.2.2:0/6::gentoo, ebuild scheduled for merge) depends on
+  (dev-libs/gmp-6.3.0-r2:0/10.4::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+(dev-libs/mpc-1.4.1:0/3::gentoo, ebuild scheduled for merge) depends on
+  (dev-libs/gmp-6.3.0-r2:0/10.4::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-libs/mpfr-4.2.2:0/6::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+(app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) depends on
+  (dev-build/meson-1.12.1:0/0::__unknown__, installed) (buildtime)
+  (app-alternatives/ninja-1:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-devel/gcc-config-2.12.2:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/gentoo-functions-1.7.7:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(app-alternatives/yacc-1-r2:0/0::__unknown__, installed) (no children)
+(sys-apps/texinfo-7.3:0/0::__unknown__, installed) (no children)
+(sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) depends on
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(app-alternatives/lex-0-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(sys-devel/binutils-config-5.6:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/gentoo-functions-1.7.7:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(acct-group/shadow-0:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/shadow-4.20.2:0/6::gentoo, ebuild scheduled for merge) (runtime)
+(dev-lang/python-3.14.10_p1:3.14/3.14::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-misc/mime-types-2.1.54:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/expat-2.11.0:0/0::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-libs/libffi-3.8.0:0/8::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-libs/mpdecimal-4.0.1:4/4::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-python/gentoo-common-1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/util-linux-2.42.3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/python-exec-2.4.10:2/2::gentoo, ebuild scheduled for merge) (runtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-archive-2024.10.16-r2:0/0::__unknown__, installed) (buildtime)
+  (app-alternatives/awk-4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (buildtime)
+(acct-user/portage-0-r4:0/0::gentoo, ebuild scheduled for merge) depends on
+  (acct-group/portage-0-r2:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (acct-group/jobserver-0:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/shadow-4.20.2:0/6::gentoo, ebuild scheduled for merge) (runtime)
+(dev-lang/python-exec-2.4.10:2/2::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/python-exec-conf-2.4.6:2/2::gentoo, ebuild scheduled for merge) (runtime)
+(sys-apps/util-linux-2.42.3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (acct-group/root-0-r2:0/0::__unknown__, installed) (buildtime)
+  (virtual/os-headers-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/sandbox-2.49:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-misc/pax-utils-1.3.11:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(acct-group/root-0-r2:0/0::__unknown__, installed) (no children)
+(dev-lang/python-exec-conf-2.4.6:2/2::gentoo, ebuild scheduled for merge) (no children)
+(acct-group/portage-0-r2:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/shadow-4.20.2:0/6::gentoo, ebuild scheduled for merge) (runtime)
+(acct-group/jobserver-0:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/shadow-4.20.2:0/6::gentoo, ebuild scheduled for merge) (runtime)
+(app-misc/mime-types-2.1.54:0/0::gentoo, ebuild scheduled for merge) (no children)
+(dev-libs/expat-2.11.0:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (dev-build/libtool-2.5.4:0/0::__unknown__, installed) (buildtime)
+  (dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-libs/libffi-3.8.0:0/8::gentoo, ebuild scheduled for merge) depends on
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(dev-libs/mpdecimal-4.0.1:4/4::gentoo, ebuild scheduled for merge) (no children)
+(dev-python/gentoo-common-1:0/0::gentoo, ebuild scheduled for merge) (no children)
+(dev-build/autoconf-archive-2024.10.16-r2:0/0::__unknown__, installed) (no children)
+(app-misc/editor-wrapper-4-r1:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-libs/ncurses-6.5_p20251220:0/6::gentoo, ebuild scheduled for merge) (no children)
+(sys-apps/help2man-1.49.3:0/0::__unknown__, installed) (no children)
+(dev-libs/openssl-3.5.10:0/3::gentoo, ebuild scheduled for merge) depends on
+  (app-misc/ca-certificates-20260816.3.131.1-r1:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+(app-misc/ca-certificates-20260816.3.131.1-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/python-3.14.10_p1:3.14/3.14::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-libs/popt-1.19-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(dev-build/automake-wrapper-20260920:0/0::gentoo, ebuild scheduled for merge) (no children)
+(app-alternatives/gzip-1:0/0::__unknown__, installed) (no children)
+(dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-libs/readline-8.3_p6-r1:0/8::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/ncurses-6.5_p20251220:0/6::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(app-alternatives/tar-0:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/tar-1.35-r1:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(app-alternatives/bzip2-1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (runtime)
+(virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (no children)
+(virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (runtime)
+(virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (no children)
+(virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (runtime)
+(sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+(app-editors/nano-9.3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/ncurses-6.5_p20251220:0/6::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(virtual/perl-CPAN-2.380.0-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime_slot_op)
+(virtual/perl-Encode-3.240.0:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime_slot_op)
+(virtual/perl-File-Temp-0.231.200:0/0::gentoo, ebuild scheduled for merge) depends on
+  (perl-core/File-Temp-0.231.200:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime_slot_op)
+(virtual/perl-Data-Dumper-2.192.0-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime_slot_op)
+(virtual/perl-Math-BigInt-2.5.3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime_slot_op)
+(virtual/perl-Test-Harness-3.520.0:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime_slot_op)
+(perl-core/File-Temp-0.231.200:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-lang/python-3.14.10_p1:0/0::__unknown__, installed) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/util-linux-2.42.3:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-lang/python-exec-2.4.10:2/2::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/autoconf-archive-2024.10.16-r2:0/0::__unknown__, installed) (runtime)
+  (dev-python/gentoo-common-1:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-libs/mpdecimal-4.0.1:4/4::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-libs/libffi-3.8.0:0/8::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-libs/expat-2.11.0:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (app-misc/mime-types-2.1.54:0/0::gentoo, ebuild scheduled for merge) (runtime)
+app-admin/eselect depends on
+  (app-admin/eselect-1.4.32-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+app-alternatives/awk depends on
+  (app-alternatives/awk-4:0/0::gentoo, ebuild scheduled for merge) (soft)
+app-arch/bzip2 depends on
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (soft)
+app-arch/gzip depends on
+  (app-arch/gzip-1.15:0/0::gentoo, ebuild scheduled for merge) (soft)
+app-arch/xz-utils depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (soft)
+app-arch/tar depends on
+  (app-arch/tar-1.35-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+app-shells/bash:0 depends on
+  (app-shells/bash-5.3_p20-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+dev-build/autoconf depends on
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (soft)
+  (dev-build/autoconf-2.73-r2:0/0::__unknown__, installed) (soft)
+dev-build/automake depends on
+  (dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) (soft)
+  (dev-build/automake-1.19:0/0::__unknown__, installed) (soft)
+dev-build/libtool depends on
+  (dev-build/libtool-2.5.4:2/2::gentoo, ebuild scheduled for merge) (soft)
+  (dev-build/libtool-2.5.4:0/0::__unknown__, installed) (soft)
+dev-build/make depends on
+  (dev-build/make-4.4.1-r102:0/0::gentoo, ebuild scheduled for merge) (soft)
+net-misc/rsync depends on
+  (net-misc/rsync-3.5.2-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+net-misc/wget depends on
+  (net-misc/wget-1.25.0-r3:0/0::gentoo, ebuild scheduled for merge) (soft)
+>=sys-apps/baselayout-2 depends on
+  (sys-apps/baselayout-2.18-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/coreutils depends on
+  (sys-apps/coreutils-9.12:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/diffutils depends on
+  (sys-apps/diffutils-3.12:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/file depends on
+  (sys-apps/file-5.48:0/0::gentoo, ebuild scheduled for merge) (soft)
+>=sys-apps/findutils-4.4 depends on
+  (sys-apps/findutils-4.11.0:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/gawk depends on
+  (sys-apps/gawk-5.3.2:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/grep depends on
+  (sys-apps/grep-3.12:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/less depends on
+  (sys-apps/less-710:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/net-tools depends on
+  (sys-apps/net-tools-2.10:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/portage depends on
+  (sys-apps/portage-3.0.83-r2:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/sed depends on
+  (sys-apps/sed-4.10-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/shadow depends on
+  (sys-apps/shadow-4.20.2:0/6::gentoo, ebuild scheduled for merge) (soft)
+sys-devel/binutils depends on
+  (sys-devel/binutils-2.47:2.47/2.47::gentoo, ebuild scheduled for merge) (soft)
+  (sys-devel/binutils-2.47:0/0::__unknown__, installed) (soft)
+sys-devel/bison depends on
+  (sys-devel/bison-3.8.2-r3:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-devel/flex depends on
+  (sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-devel/gcc depends on
+  (sys-devel/gcc-16.2.1_p20260926:16/16::gentoo, ebuild scheduled for merge) (soft)
+  (sys-devel/gcc-16.2.1_p20260926:0/0::__unknown__, installed) (soft)
+sys-devel/gettext depends on
+  (sys-devel/gettext-0.23.2:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-devel/gnuconfig depends on
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (soft)
+>=sys-devel/patch-2.7 depends on
+  (sys-devel/patch-2.8.1:0/0::gentoo, ebuild scheduled for merge) (soft)
+virtual/editor depends on
+  (virtual/editor-0-r8:0/0::gentoo, ebuild scheduled for merge) (soft)
+virtual/libc depends on
+  (virtual/libc-1-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+virtual/os-headers depends on
+  (virtual/os-headers-0-r2:0/0::gentoo, ebuild scheduled for merge) (soft)
+virtual/pkgconfig depends on
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (soft)
+
+digraph:
+
+(app-admin/eselect-1.4.32-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (acct-group/portage-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/coreutils-9.12:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/sed-4.10-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/file-5.48:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-libs/ncurses-6.5_p20251220:0/6::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/shadow-4.20.2:0/6::gentoo, ebuild scheduled for merge) (buildtime)
+  (acct-group/shadow-0:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+(app-alternatives/awk-4:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/gawk-5.3.2:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) depends on
+  (app-alternatives/bzip2-1:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+(app-arch/gzip-1.15:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-alternatives/gzip-1:0/0::__unknown__, installed) (runtime_post)
+(app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(app-arch/tar-1.35-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-alternatives/tar-0:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+(app-shells/bash-5.3_p20-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/ncurses-6.5_p20251220:0/6::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (sys-libs/readline-8.3_p6-r1:0/8::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+(dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-build/autoconf-2.73-r2:0/0::__unknown__, installed) depends on
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/automake-wrapper-20260920:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-alternatives/gzip-1:0/0::__unknown__, installed) (buildtime)
+  (sys-apps/help2man-1.49.3:0/0::__unknown__, installed) (buildtime)
+  (dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-2.73-r2:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-build/automake-1.19:0/0::__unknown__, installed) depends on
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (runtime)
+  (app-alternatives/gzip-1:0/0::__unknown__, installed) (runtime)
+  (dev-build/automake-wrapper-20260920:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(dev-build/libtool-2.5.4:2/2::gentoo, ebuild scheduled for merge) depends on
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-2.73-r2:0/0::__unknown__, installed) (buildtime)
+  (dev-build/automake-1.19:0/0::__unknown__, installed) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/automake-wrapper-20260920:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-build/libtool-2.5.4:0/0::__unknown__, installed) depends on
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (runtime)
+(dev-build/make-4.4.1-r102:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(net-misc/rsync-3.5.2-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-libs/popt-1.19-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (dev-build/libtool-2.5.4:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/automake-wrapper-20260920:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(net-misc/wget-1.25.0-r3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-libs/openssl-3.5.10:0/3::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/texinfo-7.3:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/baselayout-2.18-r1:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-apps/coreutils-9.12:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/help2man-1.49.3:0/0::__unknown__, installed) (buildtime)
+  (sys-apps/texinfo-7.3:0/0::__unknown__, installed) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/diffutils-3.12:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-apps/file-5.48:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(sys-apps/findutils-4.11.0:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-apps/gawk-5.3.2:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/texinfo-7.3:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/bison-3.8.2-r3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/gettext-0.23.2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/libxml2-2.15.4:2/16::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/grep-3.12:0/0::gentoo, ebuild scheduled for merge) depends on
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/less-710:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-misc/editor-wrapper-4-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/ncurses-6.5_p20251220:0/6::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (dev-build/automake-1.19:0/0::__unknown__, installed) (buildtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/automake-wrapper-20260920:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/net-tools-2.10:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/portage-3.0.83-r2:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/python-3.14.10_p1:3.14/3.14::gentoo, ebuild scheduled for merge) (buildtime)
+  (acct-user/portage-0-r4:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (app-arch/tar-1.35-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (app-misc/pax-utils-1.3.11:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-lang/python-exec-2.4.10:2/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/baselayout-2.18-r1:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/findutils-4.11.0:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/util-linux-2.42.3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/sandbox-2.49:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/meson-1.12.1:0/0::__unknown__, installed) (buildtime)
+  (sys-apps/sed-4.10-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/patch-2.8.1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-alternatives/ninja-1:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-misc/mime-types-2.1.54:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/expat-2.11.0:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/libffi-3.8.0:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/mpdecimal-4.0.1:4/4::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-python/gentoo-common-1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/python-exec-conf-2.4.6:2/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/sed-4.10-r1:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-apps/shadow-4.20.2:0/6::gentoo, ebuild scheduled for merge) depends on
+  (acct-group/shadow-0:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (sys-kernel/linux-headers-6.18:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/gettext-0.23.2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/libxml2-2.15.4:2/16::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-devel/binutils-2.47:2.47/2.47::gentoo, ebuild scheduled for merge) depends on
+  (sys-devel/binutils-config-5.6:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-alternatives/lex-0-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-alternatives/yacc-1-r2:0/0::__unknown__, installed) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/gentoo-functions-1.7.7:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-devel/binutils-2.47:0/0::__unknown__, installed) depends on
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-devel/binutils-config-5.6:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(sys-devel/bison-3.8.2-r3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/gettext-0.23.2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-alternatives/yacc-1-r2:0/0::__unknown__, installed) (runtime_post)
+  (app-alternatives/lex-0-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/libxml2-2.15.4:2/16::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-alternatives/lex-0-r1:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-devel/gcc-16.2.1_p20260926:16/16::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/gmp-6.3.0-r2:0/10.4::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-libs/mpfr-4.2.2:0/6::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-libs/mpc-1.4.1:0/3::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/gcc-config-2.12.2:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (app-alternatives/yacc-1-r2:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/binutils-2.47:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/texinfo-7.3:0/0::__unknown__, installed) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/binutils-config-5.6:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/gentoo-functions-1.7.7:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-devel/gcc-16.2.1_p20260926:0/0::__unknown__, installed) depends on
+  (sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-devel/binutils-2.47:2.47/2.47::gentoo, ebuild scheduled for merge) (runtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-devel/gcc-config-2.12.2:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/texinfo-7.3:0/0::__unknown__, installed) (runtime)
+  (app-alternatives/yacc-1-r2:0/0::__unknown__, installed) (runtime)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-libs/mpc-1.4.1:0/3::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-libs/mpfr-4.2.2:0/6::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-libs/gmp-6.3.0-r2:0/10.4::gentoo, ebuild scheduled for merge) (runtime)
+(sys-devel/gettext-0.23.2:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-libs/libxml2-2.15.4:2/16::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-devel/patch-2.8.1:0/0::gentoo, ebuild scheduled for merge) (no children)
+(virtual/editor-0-r8:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-editors/nano-9.3:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(virtual/libc-1-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (runtime)
+(virtual/os-headers-0-r2:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-kernel/linux-headers-6.18:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (runtime)
+(dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (no children)
+(sys-kernel/linux-headers-6.18:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-misc/rsync-3.5.2-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/popt-1.19-r1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-admin/perl-cleaner-2.31-r3:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/perl-CPAN-2.380.0-r1:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/perl-Encode-3.240.0:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/perl-File-Temp-0.231.200:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/perl-Data-Dumper-2.192.0-r1:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/perl-Math-BigInt-2.5.3:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/perl-Test-Harness-3.520.0:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(app-admin/perl-cleaner-2.31-r3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-shells/bash-5.3_p20-r1:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/gentoo-functions-1.7.7:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (app-portage/portage-utils-0.97.1:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/portage-3.0.83-r2:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(sys-apps/gentoo-functions-1.7.7:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-build/meson-1.12.1:0/0::__unknown__, installed) (buildtime)
+  (app-alternatives/ninja-1:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(app-portage/portage-utils-0.97.1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-build/meson-1.12.1:0/0::__unknown__, installed) (no children)
+(app-alternatives/ninja-1:0/0::__unknown__, installed) (no children)
+(sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) depends on
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (virtual/os-headers-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-misc/pax-utils-1.3.11:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/bison-3.8.2-r3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/binutils-2.47:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/gcc-16.2.1_p20260926:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/python-3.14.10_p1:3.14/3.14::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-kernel/linux-headers-6.18:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/gettext-0.23.2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/libxml2-2.15.4:2/16::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/binutils-config-5.6:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/gentoo-functions-1.7.7:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/binutils-2.47:2.47/2.47::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/gcc-config-2.12.2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/mpc-1.4.1:0/3::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/mpfr-4.2.2:0/6::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/gmp-6.3.0-r2:0/10.4::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-misc/mime-types-2.1.54:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/expat-2.11.0:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/libffi-3.8.0:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/mpdecimal-4.0.1:4/4::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-python/gentoo-common-1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/util-linux-2.42.3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/python-exec-2.4.10:2/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/python-exec-conf-2.4.6:2/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) depends on
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (no children)
+(app-misc/pax-utils-1.3.11:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-build/meson-1.12.1:0/0::__unknown__, installed) (buildtime)
+  (app-alternatives/ninja-1:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) depends on
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(app-portage/elt-patches-20250718:0/0::__unknown__, installed) (no children)
+(dev-libs/libxml2-2.15.4:2/16::gentoo, ebuild scheduled for merge) depends on
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-build/meson-1.12.1:0/0::__unknown__, installed) (buildtime)
+  (app-alternatives/ninja-1:0/0::__unknown__, installed) (buildtime)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-libs/gmp-6.3.0-r2:0/10.4::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/bison-3.8.2-r3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (sys-devel/gettext-0.23.2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/libxml2-2.15.4:2/16::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-libs/mpfr-4.2.2:0/6::gentoo, ebuild scheduled for merge) depends on
+  (dev-libs/gmp-6.3.0-r2:0/10.4::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+(dev-libs/mpc-1.4.1:0/3::gentoo, ebuild scheduled for merge) depends on
+  (dev-libs/gmp-6.3.0-r2:0/10.4::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-libs/mpfr-4.2.2:0/6::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+(app-arch/zstd-1.6.0:0/1::gentoo, ebuild scheduled for merge) depends on
+  (dev-build/meson-1.12.1:0/0::__unknown__, installed) (buildtime)
+  (app-alternatives/ninja-1:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-devel/gcc-config-2.12.2:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/gentoo-functions-1.7.7:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(app-alternatives/yacc-1-r2:0/0::__unknown__, installed) (no children)
+(sys-apps/texinfo-7.3:0/0::__unknown__, installed) (no children)
+(sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) depends on
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(app-alternatives/lex-0-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(sys-devel/binutils-config-5.6:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/gentoo-functions-1.7.7:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(acct-group/shadow-0:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/shadow-4.20.2:0/6::gentoo, ebuild scheduled for merge) (runtime)
+(dev-lang/python-3.14.10_p1:3.14/3.14::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (app-misc/mime-types-2.1.54:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/expat-2.11.0:0/0::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-libs/libffi-3.8.0:0/8::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-libs/mpdecimal-4.0.1:4/4::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (dev-python/gentoo-common-1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/util-linux-2.42.3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/python-exec-2.4.10:2/2::gentoo, ebuild scheduled for merge) (runtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-archive-2024.10.16-r2:0/0::__unknown__, installed) (buildtime)
+  (app-alternatives/awk-4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/gawk-5.3.2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/automake-wrapper-20260920:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(acct-user/portage-0-r4:0/0::gentoo, ebuild scheduled for merge) depends on
+  (acct-group/portage-0-r2:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (acct-group/jobserver-0:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/shadow-4.20.2:0/6::gentoo, ebuild scheduled for merge) (runtime)
+(dev-lang/python-exec-2.4.10:2/2::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/python-exec-conf-2.4.6:2/2::gentoo, ebuild scheduled for merge) (runtime)
+(sys-apps/util-linux-2.42.3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (acct-group/root-0-r2:0/0::__unknown__, installed) (buildtime)
+  (virtual/os-headers-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-kernel/linux-headers-6.18:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(sys-apps/sandbox-2.49:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-misc/pax-utils-1.3.11:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(acct-group/root-0-r2:0/0::__unknown__, installed) (no children)
+(dev-lang/python-exec-conf-2.4.6:2/2::gentoo, ebuild scheduled for merge) (no children)
+(acct-group/portage-0-r2:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/shadow-4.20.2:0/6::gentoo, ebuild scheduled for merge) (runtime)
+(acct-group/jobserver-0:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-apps/shadow-4.20.2:0/6::gentoo, ebuild scheduled for merge) (runtime)
+(app-misc/mime-types-2.1.54:0/0::gentoo, ebuild scheduled for merge) (no children)
+(dev-libs/expat-2.11.0:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+  (dev-build/libtool-2.5.4:0/0::__unknown__, installed) (buildtime)
+  (dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-devel/m4-1.4.21:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-build/automake-wrapper-20260920:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-libs/libffi-3.8.0:0/8::gentoo, ebuild scheduled for merge) depends on
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(dev-libs/mpdecimal-4.0.1:4/4::gentoo, ebuild scheduled for merge) (no children)
+(dev-python/gentoo-common-1:0/0::gentoo, ebuild scheduled for merge) (no children)
+(dev-build/autoconf-archive-2024.10.16-r2:0/0::__unknown__, installed) (no children)
+(app-misc/editor-wrapper-4-r1:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-libs/ncurses-6.5_p20251220:0/6::gentoo, ebuild scheduled for merge) (no children)
+(sys-apps/help2man-1.49.3:0/0::__unknown__, installed) (no children)
+(dev-libs/openssl-3.5.10:0/3::gentoo, ebuild scheduled for merge) depends on
+  (app-misc/ca-certificates-20260816.3.131.1-r1:0/0::gentoo, ebuild scheduled for merge) (runtime_post)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+(app-misc/ca-certificates-20260816.3.131.1-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/python-3.14.10_p1:3.14/3.14::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-misc/mime-types-2.1.54:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/expat-2.11.0:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/libffi-3.8.0:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-libs/mpdecimal-4.0.1:4/4::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-python/gentoo-common-1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/util-linux-2.42.3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/python-exec-2.4.10:2/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/python-exec-conf-2.4.6:2/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-libs/popt-1.19-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-portage/elt-patches-20250718:0/0::__unknown__, installed) (buildtime)
+(dev-build/automake-wrapper-20260920:0/0::gentoo, ebuild scheduled for merge) (no children)
+(app-alternatives/gzip-1:0/0::__unknown__, installed) (no children)
+(dev-build/autoconf-wrapper-20260320:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-libs/readline-8.3_p6-r1:0/8::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/ncurses-6.5_p20251220:0/6::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(app-alternatives/tar-0:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/tar-1.35-r1:0/0::gentoo, ebuild scheduled for merge) (runtime)
+(app-alternatives/bzip2-1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (runtime)
+(virtual/libiconv-0-r2:0/0::gentoo, ebuild scheduled for merge) (no children)
+(virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (runtime)
+(virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (no children)
+(sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (no children)
+(virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (runtime)
+(sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+(app-editors/nano-9.3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (sys-libs/ncurses-6.5_p20251220:0/6::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-util/pkgconf-3.0.7:0/8::gentoo, ebuild scheduled for merge) (buildtime)
+(virtual/perl-CPAN-2.380.0-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime_slot_op)
+(virtual/perl-Encode-3.240.0:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime_slot_op)
+(virtual/perl-File-Temp-0.231.200:0/0::gentoo, ebuild scheduled for merge) depends on
+  (perl-core/File-Temp-0.231.200:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime_slot_op)
+(virtual/perl-Data-Dumper-2.192.0-r1:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime_slot_op)
+(virtual/perl-Math-BigInt-2.5.3:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime_slot_op)
+(virtual/perl-Test-Harness-3.520.0:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (runtime_slot_op)
+(perl-core/File-Temp-0.231.200:0/0::gentoo, ebuild scheduled for merge) depends on
+  (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/timezone-data-2026f:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime)
+  (net-dns/libidn2-2.3.8:0/2::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-apps/locale-gen-3.10:0/0::__unknown__, installed) (buildtime)
+  (dev-libs/libunistring-1.4.2:0/5::gentoo, ebuild scheduled for merge) (buildtime)
+  (sys-libs/zlib-1.4:0/1::gentoo, ebuild scheduled for merge) (buildtime)
+(dev-lang/python-3.14.10_p1:0/0::__unknown__, installed) depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (virtual/libintl-0-r2:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (virtual/zlib-1.3.1-r1:0/1::gentoo, ebuild scheduled for merge) (runtime)
+  (sys-apps/util-linux-2.42.3:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-lang/python-exec-2.4.10:2/2::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-build/autoconf-archive-2024.10.16-r2:0/0::__unknown__, installed) (runtime)
+  (dev-python/gentoo-common-1:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-libs/mpdecimal-4.0.1:4/4::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-libs/libffi-3.8.0:0/8::gentoo, ebuild scheduled for merge) (runtime)
+  (dev-libs/expat-2.11.0:0/0::gentoo, ebuild scheduled for merge) (runtime)
+  (app-misc/mime-types-2.1.54:0/0::gentoo, ebuild scheduled for merge) (runtime)
+app-admin/eselect depends on
+  (app-admin/eselect-1.4.32-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+app-alternatives/awk depends on
+  (app-alternatives/awk-4:0/0::gentoo, ebuild scheduled for merge) (soft)
+app-arch/bzip2 depends on
+  (app-arch/bzip2-1.0.8-r5:0/1::gentoo, ebuild scheduled for merge) (soft)
+app-arch/gzip depends on
+  (app-arch/gzip-1.15:0/0::gentoo, ebuild scheduled for merge) (soft)
+app-arch/xz-utils depends on
+  (app-arch/xz-utils-5.8.4:0/0::gentoo, ebuild scheduled for merge) (soft)
+app-arch/tar depends on
+  (app-arch/tar-1.35-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+app-shells/bash:0 depends on
+  (app-shells/bash-5.3_p20-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+dev-build/autoconf depends on
+  (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (soft)
+  (dev-build/autoconf-2.73-r2:0/0::__unknown__, installed) (soft)
+dev-build/automake depends on
+  (dev-build/automake-1.19:1.19/1.19::gentoo, ebuild scheduled for merge) (soft)
+  (dev-build/automake-1.19:0/0::__unknown__, installed) (soft)
+dev-build/libtool depends on
+  (dev-build/libtool-2.5.4:2/2::gentoo, ebuild scheduled for merge) (soft)
+  (dev-build/libtool-2.5.4:0/0::__unknown__, installed) (soft)
+dev-build/make depends on
+  (dev-build/make-4.4.1-r102:0/0::gentoo, ebuild scheduled for merge) (soft)
+net-misc/rsync depends on
+  (net-misc/rsync-3.5.2-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+net-misc/wget depends on
+  (net-misc/wget-1.25.0-r3:0/0::gentoo, ebuild scheduled for merge) (soft)
+>=sys-apps/baselayout-2 depends on
+  (sys-apps/baselayout-2.18-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/coreutils depends on
+  (sys-apps/coreutils-9.12:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/diffutils depends on
+  (sys-apps/diffutils-3.12:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/file depends on
+  (sys-apps/file-5.48:0/0::gentoo, ebuild scheduled for merge) (soft)
+>=sys-apps/findutils-4.4 depends on
+  (sys-apps/findutils-4.11.0:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/gawk depends on
+  (sys-apps/gawk-5.3.2:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/grep depends on
+  (sys-apps/grep-3.12:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/less depends on
+  (sys-apps/less-710:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/net-tools depends on
+  (sys-apps/net-tools-2.10:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/portage depends on
+  (sys-apps/portage-3.0.83-r2:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/sed depends on
+  (sys-apps/sed-4.10-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-apps/shadow depends on
+  (sys-apps/shadow-4.20.2:0/6::gentoo, ebuild scheduled for merge) (soft)
+sys-devel/binutils depends on
+  (sys-devel/binutils-2.47:2.47/2.47::gentoo, ebuild scheduled for merge) (soft)
+  (sys-devel/binutils-2.47:0/0::__unknown__, installed) (soft)
+sys-devel/bison depends on
+  (sys-devel/bison-3.8.2-r3:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-devel/flex depends on
+  (sys-devel/flex-2.6.4-r6:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-devel/gcc depends on
+  (sys-devel/gcc-16.2.1_p20260926:16/16::gentoo, ebuild scheduled for merge) (soft)
+  (sys-devel/gcc-16.2.1_p20260926:0/0::__unknown__, installed) (soft)
+sys-devel/gettext depends on
+  (sys-devel/gettext-0.23.2:0/0::gentoo, ebuild scheduled for merge) (soft)
+sys-devel/gnuconfig depends on
+  (sys-devel/gnuconfig-20260517:0/0::gentoo, ebuild scheduled for merge) (soft)
+>=sys-devel/patch-2.7 depends on
+  (sys-devel/patch-2.8.1:0/0::gentoo, ebuild scheduled for merge) (soft)
+virtual/editor depends on
+  (virtual/editor-0-r8:0/0::gentoo, ebuild scheduled for merge) (soft)
+virtual/libc depends on
+  (virtual/libc-1-r1:0/0::gentoo, ebuild scheduled for merge) (soft)
+virtual/os-headers depends on
+  (virtual/os-headers-0-r2:0/0::gentoo, ebuild scheduled for merge) (soft)
+virtual/pkgconfig depends on
+  (virtual/pkgconfig-3:0/0::gentoo, ebuild scheduled for merge) (soft)
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took 0.29 s (backtrack: 1/20).
+
+[ebuild  N     ] net-misc/wget-1.25.0-r3::gentoo to /tmp/stage1root USE="(ssl) -debug -gnutls -idn -libproxy -metalink -nls -ntlm -pcre -psl -static -test -uuid -verify-sig -zlib" 2522 KiB
+[ebuild  N     ]  dev-libs/openssl-3.5.10:0/3::gentoo to /tmp/stage1root USE="-asm -fips -ktls -quic -rfc3779 -sctp -static-libs -test -tls-compression -vanilla -verify-sig -weak-ssl-ciphers" ABI_X86="(64) -32 (-x32)" CPU_FLAGS_X86="(sse2)" 52088 KiB
+[nomerge       ] net-misc/wget-1.25.0-r3::gentoo to /tmp/stage1root USE="(ssl) -debug -gnutls -idn -libproxy -metalink -nls -ntlm -pcre -psl -static -test -uuid -verify-sig -zlib" 
+[nomerge       ]  dev-lang/perl-5.44.0:0/5.44::gentoo to /tmp/stage1root USE="-berkdb -doc -gdbm -minimal" PERL_FEATURES="(-debug) -ithreads -quadmath" 
+[ebuild  N     ]   app-admin/perl-cleaner-2.31-r3::gentoo to /tmp/stage1root USE="-pkgcore" 7 KiB
+[nomerge       ] dev-libs/openssl-3.5.10:0/3::gentoo to /tmp/stage1root USE="-asm -fips -ktls -quic -rfc3779 -sctp -static-libs -test -tls-compression -vanilla -verify-sig -weak-ssl-ciphers" ABI_X86="(64) -32 (-x32)" CPU_FLAGS_X86="(sse2)" 
+[ebuild  N     ]  app-misc/ca-certificates-20260816.3.131.1-r1::gentoo to /tmp/stage1root USE="-cacert" 86260 KiB
+[ebuild  N     ] sys-apps/portage-3.0.83-r2::gentoo to /tmp/stage1root USE="build (ipc) -apidoc -doc -gentoo-dev -native-extensions -rsync-verify (-selinux) -test -xattr" PYTHON_TARGETS="python3_14 -python3_12 -python3_13 (-python3_15)" 1327 KiB
+[ebuild  N     ]  dev-lang/python-3.14.10_p1:3.14::gentoo to /tmp/stage1root USE="build -bluetooth -debug -ensurepip -examples -gdbm -libedit -ncurses -pgo -readline -sqlite -ssl -tail-call-interp -test -tk -valgrind -verify-sig" 23719 KiB
+[ebuild  N     ]   sys-apps/util-linux-2.42.3::gentoo to /tmp/stage1root USE="build (unicode) -audit -caps -cramfs -cryptsetup -fdformat -hardlink -kill -logger -magic -ncurses -nls -pam -python -readline (-rtas) (-selinux) -slang -static-libs -su -suid -systemd -test -tty-helpers -udev -uuidd -verify-sig" ABI_X86="(64) -32 (-x32)" PYTHON_TARGETS="python3_14 -python3_12 -python3_13" 10466 KiB
+[ebuild  N     ]    virtual/libcrypt-2-r1:0/2::gentoo to /tmp/stage1root USE="-static-libs" ABI_X86="(64) -32 (-x32)" 0 KiB
+[ebuild  N     ] virtual/libc-1-r1::gentoo to /tmp/stage1root 0 KiB
+[ebuild  N     ] sys-devel/gcc-16.2.1_p20260926:16::gentoo to /tmp/stage1root USE="cet (cxx) (default-stack-clash-protection) (default-znow) (multilib) (pie) zstd -ada -algol68 -cobol (-custom-cflags) -d -debug -doc (-fixed-point) -fortran -go -graphite -hardened (-ieee-long-double) -jit -libgdiagnostics (-libssp) -lto -modula2 -nls -objc -objc++ -objc-gc -openmp (-pch) -pgo -rust -sanitize -ssp -systemtap -test (-time64) -valgrind -vanilla -vtv" 96836 KiB
+[nomerge       ] sys-apps/shadow-4.20.2:0/6::gentoo to /tmp/stage1root USE="-acl -audit -nls -pam (-selinux) -skey (-split-usr) -su -systemd -test -verify-sig" 
+[nomerge       ]  virtual/libcrypt-2-r1:0/2::gentoo to /tmp/stage1root USE="-static-libs" ABI_X86="(64) -32 (-x32)" 
+[ebuild  N     ]   sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo to /tmp/stage1root USE="(compat) (system) (-headers-only) -static-libs -test" ABI_X86="(64) -32 (-x32)" 656 KiB
+[ebuild  N     ]    sys-libs/glibc-2.43-r7:2.2::gentoo to /tmp/stage1root USE="cet (multiarch) (multilib) (static-libs) -audit -caps (-clang) -compile-locales (-custom-cflags) -doc -gd -hash-sysv-compat -headers-only -multilib-bootstrap -nscd -perl -profile (-selinux) -sframe -ssp -stack-realign -suid -systemd -systemtap -test (-vanilla) -verify-sig" 20016 KiB
+[ebuild  N     ]  acct-group/shadow-0::gentoo to /tmp/stage1root 0 KiB
+[ebuild  N     ]   sys-apps/shadow-4.20.2:0/6::gentoo to /tmp/stage1root USE="-acl -audit -nls -pam (-selinux) -skey (-split-usr) -su -systemd -test -verify-sig" 2238 KiB
+[ebuild  N     ] virtual/os-headers-0-r2::gentoo to /tmp/stage1root 0 KiB
+[ebuild  N     ]  sys-kernel/linux-headers-6.18::gentoo to /tmp/stage1root USE="-headers-only" 150695 KiB
+[ebuild  N     ]   net-misc/rsync-3.5.2-r1::gentoo to /tmp/stage1root USE="zstd -acl -examples -iconv -idn -lz4 -rrsync -ssl -stunnel -system-zlib -test -verify-sig -xattr -xxhash" PYTHON_SINGLE_TARGET="python3_14 -python3_12 -python3_13 (-python3_15)" 1932 KiB
+[nomerge       ] virtual/libc-1-r1::gentoo to /tmp/stage1root
+[nomerge       ]  sys-libs/glibc-2.43-r7:2.2::gentoo to /tmp/stage1root USE="cet (multiarch) (multilib) (static-libs) -audit -caps (-clang) -compile-locales (-custom-cflags) -doc -gd -hash-sysv-compat -headers-only -multilib-bootstrap -nscd -perl -profile (-selinux) -sframe -ssp -stack-realign -suid -systemd -systemtap -test (-vanilla) -verify-sig" 
+[nomerge       ]   dev-lang/python-3.14.10_p1:3.14::gentoo to /tmp/stage1root USE="build -bluetooth -debug -ensurepip -examples -gdbm -libedit -ncurses -pgo -readline -sqlite -ssl -tail-call-interp -test -tk -valgrind -verify-sig" 
+[ebuild  N     ]    dev-libs/expat-2.11.0::gentoo to /tmp/stage1root USE="unicode -examples -static-libs -test" ABI_X86="(64) -32 (-x32)" 547 KiB
+[ebuild  N     ]     dev-build/libtool-2.5.4:2::gentoo to /tmp/stage1root USE="-vanilla" 1033 KiB
+[nomerge       ] dev-build/automake-1.19:1.19::gentoo to /tmp/stage1root USE="-test -verify-sig" 
+[nomerge       ]  dev-lang/perl-5.44.0:0/5.44::gentoo to /tmp/stage1root USE="-berkdb -doc -gdbm -minimal" PERL_FEATURES="(-debug) -ithreads -quadmath" 
+[ebuild  N     ]   virtual/perl-File-Temp-0.231.200::gentoo to /tmp/stage1root 0 KiB
+[ebuild  N     ] dev-build/automake-1.19:1.19::gentoo to /tmp/stage1root USE="-test -verify-sig" 1644 KiB
+[nomerge       ] virtual/perl-File-Temp-0.231.200::gentoo to /tmp/stage1root
+[ebuild  N     ]  perl-core/File-Temp-0.231.200::gentoo to /tmp/stage1root USE="-test" PERL_FEATURES="(-debug) -ithreads -quadmath" 76 KiB
+[nomerge       ] dev-build/autoconf-2.73-r2:2.73::gentoo to /tmp/stage1root USE="-verify-sig" 
+[nomerge       ]  dev-lang/perl-5.44.0:0/5.44::gentoo to /tmp/stage1root USE="-berkdb -doc -gdbm -minimal" PERL_FEATURES="(-debug) -ithreads -quadmath" 
+[ebuild  N     ]   virtual/perl-Test-Harness-3.520.0::gentoo to /tmp/stage1root 0 KiB
+[ebuild  N     ]   virtual/perl-Math-BigInt-2.5.3::gentoo to /tmp/stage1root 0 KiB
+[ebuild  N     ]   virtual/perl-Data-Dumper-2.192.0-r1::gentoo to /tmp/stage1root 0 KiB
+[ebuild  N     ]   virtual/perl-Encode-3.240.0::gentoo to /tmp/stage1root 0 KiB
+[ebuild  N     ]   virtual/perl-CPAN-2.380.0-r1::gentoo to /tmp/stage1root 0 KiB
+[nomerge       ] sys-devel/gcc-16.2.1_p20260926:16::gentoo to /tmp/stage1root USE="cet (cxx) (default-stack-clash-protection) (default-znow) (multilib) (pie) zstd -ada -algol68 -cobol (-custom-cflags) -d -debug -doc (-fixed-point) -fortran -go -graphite -hardened (-ieee-long-double) -jit -libgdiagnostics (-libssp) -lto -modula2 -nls -objc -objc++ -objc-gc -openmp (-pch) -pgo -rust -sanitize -ssp -systemtap -test (-time64) -valgrind -vanilla -vtv" 
+[nomerge       ]  sys-libs/glibc-2.43-r7:2.2::gentoo to /tmp/stage1root USE="cet (multiarch) (multilib) (static-libs) -audit -caps (-clang) -compile-locales (-custom-cflags) -doc -gd -hash-sysv-compat -headers-only -multilib-bootstrap -nscd -perl -profile (-selinux) -sframe -ssp -stack-realign -suid -systemd -systemtap -test (-vanilla) -verify-sig" 
+[ebuild  N     ]   net-dns/libidn2-2.3.8:0/2::gentoo to /tmp/stage1root USE="-nls -static-libs -verify-sig" ABI_X86="(64) -32 (-x32)" 2183 KiB
+[ebuild  N     ] dev-build/autoconf-2.73-r2:2.73::gentoo to /tmp/stage1root USE="-verify-sig" 1385 KiB
+[ebuild  N     ]  dev-lang/perl-5.44.0:0/5.44::gentoo to /tmp/stage1root USE="-berkdb -doc -gdbm -minimal" PERL_FEATURES="(-debug) -ithreads -quadmath" 14704 KiB
+
+Total: 30 packages (30 new), Size of downloads: 470323 KiB
+
+
+
+ * Error: circular dependencies:
+
+(dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) depends on
+ (virtual/libcrypt-2-r1:0/2::gentoo, ebuild scheduled for merge) (buildtime_slot_op)
+  (sys-libs/libxcrypt-4.5.2-r1:0/1::gentoo, ebuild scheduled for merge) (runtime, USE=elibc_glibc -prefix-guest)
+   (sys-libs/glibc-2.43-r7:2.2/2.2::gentoo, ebuild scheduled for merge) (buildtime, USE=elibc_glibc system)
+    (dev-lang/python-3.14.10_p1:3.14/3.14::gentoo, ebuild scheduled for merge) (buildtime)
+     (dev-build/autoconf-2.73-r2:2.73/2.73::gentoo, ebuild scheduled for merge) (buildtime)
+      (dev-lang/perl-5.44.0:0/5.44::gentoo, ebuild scheduled for merge) (buildtime)
+
+It might be possible to break this cycle
+by applying the following change:
+- sys-libs/libxcrypt-4.5.2-r1 (Change USE: -elibc_glibc)
+
+Note that this change can be reverted, once the package has been installed.
+
+Note that the dependency graph contains a lot of cycles.
+Several changes might be required to resolve all cycles.
+Temporarily changing some use flag for all packages might be the better option.
+
+ * IMPORTANT: 7 news items need reading for repository 'gentoo'.
+ * Use eselect news read to view new items.
+

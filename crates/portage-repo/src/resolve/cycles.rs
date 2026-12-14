@@ -68,11 +68,29 @@ pub(crate) fn owner_self_loop(
     })
 }
 
+/// The root whose installed packages decide whether `edge` is satisfied: the
+/// running root for the build-time and install-time keys of a cross-root run
+/// (where the edge never lands on a target-root node), else `root`.
+/// Portage: depgraph.py, _add_pkg_deps (`depend_root`)
+fn edge_check_root<'a>(
+    root: &'a Path,
+    running_root: Option<&'a Path>,
+    owner_targets_running_root: bool,
+    edge: &DepEdge,
+) -> &'a Path {
+    match running_root {
+        Some(r) if dep_child_root(owner_targets_running_root, edge.key) => r,
+        _ => root,
+    }
+}
+
 /// Arguments of [`find_hard_cycles`].
 pub(crate) struct FindHardCyclesArgs<'a> {
     pub(crate) entries: &'a [GraphEntry],
     pub(crate) edge_kind_map: &'a EdgeKindMap,
     pub(crate) root: &'a Path,
+    /// The running root a cross-root run resolves build-time deps against.
+    pub(crate) running_root: Option<&'a Path>,
     pub(crate) circular: &'a HashMap<RootCp, Vec<CircularDepChild>>,
     pub(crate) top_level_atoms: &'a [String],
     /// `--onlydeps`: Portage does not insert the target up front; the graph
@@ -86,6 +104,7 @@ pub(crate) fn find_hard_cycles(args: FindHardCyclesArgs<'_>) -> Vec<Vec<String>>
         entries,
         edge_kind_map,
         root,
+        running_root,
         circular,
         top_level_atoms,
         onlydeps,
@@ -113,7 +132,16 @@ pub(crate) fn find_hard_cycles(args: FindHardCyclesArgs<'_>) -> Vec<Vec<String>>
                 && d.package == entries[dep_idx].package
                 && (d.priority.buildtime_slot_op || d.priority.runtime_slot_op)
                 && !d.priority.optional
-                && !dep_edge_satisfied_by_installed(root, d, Some(&entries[dep_idx]))
+                && !dep_edge_satisfied_by_installed(
+                    edge_check_root(
+                        root,
+                        running_root,
+                        entries[owner_idx].targets_running_root,
+                        d,
+                    ),
+                    d,
+                    Some(&entries[dep_idx]),
+                )
         })
     };
     // adjacency: owner index -> sorted, deduped dep indices (hard edges).
@@ -166,8 +194,11 @@ pub(crate) fn find_hard_cycles(args: FindHardCyclesArgs<'_>) -> Vec<Vec<String>>
             if di == oi && !owner_self_loop(entries, &kept, oi, root) {
                 continue;
             }
-            if !dep_edge_satisfied_by_installed(root, dep, Some(&entries[di]))
-                && !adj[oi].contains(&di)
+            if !dep_edge_satisfied_by_installed(
+                edge_check_root(root, running_root, entries[oi].targets_running_root, dep),
+                dep,
+                Some(&entries[di]),
+            ) && !adj[oi].contains(&di)
             {
                 adj[oi].push(di);
             }
@@ -359,6 +390,7 @@ pub(crate) fn find_restart_cycles(
     entries: &[GraphEntry],
     edge_kind_map: &EdgeKindMap,
     root: &Path,
+    running_root: Option<&Path>,
     circular: &HashMap<RootCp, Vec<CircularDepChild>>,
 ) -> Vec<Vec<usize>> {
     let cp_index = merge_bound_index(entries);
@@ -414,7 +446,11 @@ pub(crate) fn find_restart_cycles(
             else {
                 continue;
             };
-            if dep_edge_satisfied_by_installed(root, d, Some(&entries[di])) {
+            if dep_edge_satisfied_by_installed(
+                edge_check_root(root, running_root, entries[oi].targets_running_root, d),
+                d,
+                Some(&entries[di]),
+            ) {
                 continue;
             }
             add_edge(&mut adj, oi, di, d.priority.buildtime);

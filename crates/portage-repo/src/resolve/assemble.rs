@@ -495,6 +495,7 @@ pub(crate) fn build_cycle_display(
         entries: &pass.entries,
         edge_kind_map: &pass.edge_kind_map,
         root: ctx.root,
+        running_root: ctx.cross_root(),
         circular: &params.circular_dependency,
         top_level_atoms: ctx.atoms,
         onlydeps: ctx.onlydeps,
@@ -522,6 +523,7 @@ pub(crate) fn build_cycle_display(
             &pass.entries,
             &pass.edge_kind_map,
             ctx.root,
+            ctx.cross_root(),
             &params.circular_dependency,
         ) {
             let mut cpvs: Vec<String> = cycle

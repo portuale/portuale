@@ -63,3 +63,8 @@ Circular dependencies: hard-cycle detection, restart triggers, virtual cycles an
 
 ## no gate (#571, deliberate)
 - Cycle members are walk entries, so the report reads them raw like `dep_chain` does; the allow-list needs no threading here. Verified: no `list_candidates` call in this file changed.
+
+## fn edge_check_root (backlog #1044)
+- A `deps` edge of the `DEPEND`/`BDEPEND`/`IDEPEND` keys of a cross-root run lands on the running root (Portage `_add_pkg_deps`: `depend_root = ESYSROOT`, `BDEPEND`/`IDEPEND` against `_running_root`). Whether it is satisfied is therefore a question for the running root's VDB, not the target root's. `find_hard_cycles` (slot-op arm) and `find_restart_cycles` used to ask the target root, found nothing, and resolved the child through the cp fallback of `dep_child_lookup` to the target-root node. In the stage1 package list that closed `autoconf -> perl -> virtual/libcrypt -> libxcrypt -> glibc -> python -> autoconf` among nodes that Portage links to the installed copies in `/` (digraph in `LLM/evidence/09.1044/portage-debug.out`).
+- `running_root` is `ResolveCtx::cross_root()`; `None` keeps the single-root reading, so every same-root test is unchanged.
+- Not fixed here: `visited_atoms` is keyed by atom text only, so an atom first walked for the running root (`BDEPEND app-alternatives/gzip`) hides the same text wanted for the target (`PDEPEND` of app-arch/gzip). Portage plans `app-alternatives/gzip` and `app-alternatives/yacc` that portuale then omits. A separate visited set per root fixes that but then shows a running-root row for `dev-build/autoconf` as `N` instead of `AlreadyInstalled`.

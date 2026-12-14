@@ -43,6 +43,7 @@ fn find_restart_cycles_reports_a_hard_two_cycle() {
         &entries,
         &map,
         Path::new("/nonexistent-root"),
+        None,
         &HashMap::new(),
     );
     assert_eq!(cycles.len(), 2, "{cycles:?}");
@@ -103,6 +104,7 @@ fn find_restart_cycles_reports_a_runtime_closing_cycle() {
         &entries,
         &map,
         Path::new("/nonexistent-root"),
+        None,
         &HashMap::new(),
     );
     assert_eq!(cycles.len(), 1, "{cycles:?}");
@@ -153,6 +155,7 @@ fn find_restart_cycles_ignores_runtime_only_and_acyclic_graphs() {
             &entries,
             &map,
             Path::new("/nonexistent-root"),
+            None,
             &HashMap::new()
         )
         .is_empty()
@@ -173,6 +176,7 @@ fn find_restart_cycles_ignores_runtime_only_and_acyclic_graphs() {
             &entries,
             &map,
             Path::new("/nonexistent-root"),
+            None,
             &HashMap::new()
         )
         .is_empty()
@@ -218,6 +222,7 @@ fn softened_buildtime_edge_hides_from_hard_cycles_but_not_restart_cycles() {
             entries: &entries,
             edge_kind_map: &map,
             root: Path::new("/nonexistent-root"),
+            running_root: None,
             circular: &HashMap::new(),
             top_level_atoms: &[],
             onlydeps: false,
@@ -228,6 +233,7 @@ fn softened_buildtime_edge_hides_from_hard_cycles_but_not_restart_cycles() {
         &entries,
         &map,
         Path::new("/nonexistent-root"),
+        None,
         &HashMap::new(),
     );
     // One index cycle per closing hard edge.
@@ -265,6 +271,7 @@ fn find_hard_cycles_reports_a_build_time_cycle_and_ignores_a_run_time_one() {
             entries: &entries,
             edge_kind_map: &hard,
             root: Path::new("/nonexistent-root"),
+            running_root: None,
             circular: &HashMap::new(),
             top_level_atoms: &[],
             onlydeps: false,
@@ -281,6 +288,7 @@ fn find_hard_cycles_reports_a_build_time_cycle_and_ignores_a_run_time_one() {
             entries: &entries,
             edge_kind_map: &mixed,
             root: Path::new("/nonexistent-root"),
+            running_root: None,
             circular: &HashMap::new(),
             top_level_atoms: &[],
             onlydeps: false,
@@ -305,6 +313,7 @@ fn find_hard_cycles_reports_a_build_time_cycle_and_ignores_a_run_time_one() {
             entries: &installed,
             edge_kind_map: &hard,
             root: Path::new("/nonexistent-root"),
+            running_root: None,
             circular: &HashMap::new(),
             top_level_atoms: &[],
             onlydeps: false,
@@ -339,6 +348,7 @@ fn find_hard_cycles_starts_where_portages_get_cycles_starts() {
             entries: &entries,
             edge_kind_map: &hard,
             root: Path::new("/nonexistent-root"),
+            running_root: None,
             circular: &HashMap::new(),
             // No request atoms: the discovery order seeds the walk.
             top_level_atoms: &[],
@@ -381,6 +391,7 @@ fn find_hard_cycles_reports_a_true_self_loop_but_not_a_cross_slot_edge() {
             entries: &entries,
             edge_kind_map: &hard,
             root: Path::new("/nonexistent-root"),
+            running_root: None,
             circular: &HashMap::new(),
             top_level_atoms: &[],
             onlydeps: false,
@@ -396,6 +407,7 @@ fn find_hard_cycles_reports_a_true_self_loop_but_not_a_cross_slot_edge() {
             entries: &cross,
             edge_kind_map: &hard,
             root: Path::new("/nonexistent-root"),
+            running_root: None,
             circular: &HashMap::new(),
             top_level_atoms: &[],
             onlydeps: false,
@@ -411,6 +423,7 @@ fn find_hard_cycles_reports_a_true_self_loop_but_not_a_cross_slot_edge() {
             entries: &inline,
             edge_kind_map: &hard,
             root: Path::new("/nonexistent-root"),
+            running_root: None,
             circular: &HashMap::new(),
             top_level_atoms: &[],
             onlydeps: false,
@@ -429,6 +442,7 @@ fn find_hard_cycles_reports_a_true_self_loop_but_not_a_cross_slot_edge() {
             entries: &entries,
             edge_kind_map: &hard,
             root: &root,
+            running_root: None,
             circular: &HashMap::new(),
             top_level_atoms: &[],
             onlydeps: false,
@@ -568,6 +582,7 @@ fn find_hard_cycles_ignores_a_suppressed_disjunctive_slot_op_branch() {
             entries: &entries,
             edge_kind_map: &map,
             root: Path::new("/nonexistent-root"),
+            running_root: None,
             circular: &HashMap::new(),
             top_level_atoms: &[],
             onlydeps: false,
@@ -633,6 +648,7 @@ fn find_hard_cycles_slot_op_gate_requires_the_child_slot_like_portage() {
             entries: &make_entries(),
             edge_kind_map: &make_map(),
             root: &root,
+            running_root: None,
             circular: &HashMap::new(),
             top_level_atoms: &[],
             onlydeps: false,
@@ -649,6 +665,7 @@ fn find_hard_cycles_slot_op_gate_requires_the_child_slot_like_portage() {
             entries: &make_entries(),
             edge_kind_map: &make_map(),
             root: &root,
+            running_root: None,
             circular: &HashMap::new(),
             top_level_atoms: &[],
             onlydeps: false,
@@ -983,5 +1000,86 @@ fn circular_dep_solutions_is_empty_for_a_cycle_with_no_conditional_edge() {
             &result.entries,
         )
         .is_empty()
+    );
+}
+
+/// A cross-root run: the build-time (`DEPEND`/`BDEPEND`) edges of the packages
+/// merged into the target root point at the running root, where both packages
+/// are already installed, so they close no cycle among the merge-bound nodes.
+///
+/// Expected result: Portage's digraph for the stage1 package list (captured in
+/// `LLM/evidence/09.1044/portage-debug.out`, `perl -> virtual/libcrypt-2-r1-1
+/// installed (buildtime_slot_op)` ... `autoconf -> perl installed
+/// (buildtime)`; `depgraph.py`, `_add_pkg_deps`: `depend_root = ESYSROOT` and
+/// `BDEPEND` against the running root). Only the runtime edges reach the
+/// target-root nodes.
+#[test]
+fn cross_root_build_time_edges_satisfied_by_the_running_root_close_no_cycle() {
+    let edge = |pkg: &str, priority: DepPriority, key: u8| DepEdge {
+        atom: format!("dev-libs/{pkg}:="),
+        evaluated: format!("dev-libs/{pkg}:="),
+        category: "dev-libs".to_string(),
+        package: pkg.to_string(),
+        priority,
+        disjunctive: false,
+        alt: None,
+        key,
+        walk_chosen: false,
+    };
+    let buildtime_slot_op = DepPriority {
+        buildtime: true,
+        buildtime_slot_op: true,
+        ..DepPriority::default()
+    };
+    let buildtime = DepPriority {
+        buildtime: true,
+        ..DepPriority::default()
+    };
+    let mut a = graph_entry("dev-libs", "xr-a", "1.0");
+    let mut b = graph_entry("dev-libs", "xr-b", "1.0");
+    for e in [&mut a, &mut b] {
+        e.slot = Some("0".to_string());
+        e.sub_slot = Some("0".to_string());
+    }
+    a.deps = vec![edge("xr-b", buildtime_slot_op, 3)];
+    b.deps = vec![edge("xr-a", buildtime, 4)];
+    let entries = vec![a, b];
+    let cp = |p: &str| (false, "dev-libs".to_string(), p.to_string());
+    let mut map: EdgeKindMap = HashMap::new();
+    map.insert((cp("xr-b"), cp("xr-a")), (false, true));
+    map.insert((cp("xr-a"), cp("xr-b")), (false, true));
+    let target = masters_test_root("1044-cross-target");
+    let running = masters_test_root("1044-cross-running");
+    for pkg in ["xr-a", "xr-b"] {
+        let vdb = running.join(format!("var/db/pkg/dev-libs/{pkg}-1.0"));
+        std::fs::create_dir_all(&vdb).unwrap();
+        std::fs::write(vdb.join("SLOT"), "0/0\n").unwrap();
+    }
+    let hard = |running_root: Option<&Path>| {
+        find_hard_cycles(FindHardCyclesArgs {
+            entries: &entries,
+            edge_kind_map: &map,
+            root: &target,
+            running_root,
+            circular: &HashMap::new(),
+            top_level_atoms: &[],
+            onlydeps: false,
+        })
+    };
+    let restart = |running_root: Option<&Path>| {
+        find_restart_cycles(&entries, &map, &target, running_root, &HashMap::new())
+    };
+    // Same-root reading (nothing installed in the target root): both cycles.
+    assert!(!restart(None).is_empty());
+    // Cross-root reading: the running root satisfies both build-time edges.
+    assert!(
+        hard(Some(&running)).is_empty(),
+        "{:?}",
+        hard(Some(&running))
+    );
+    assert!(
+        restart(Some(&running)).is_empty(),
+        "{:?}",
+        restart(Some(&running))
     );
 }
