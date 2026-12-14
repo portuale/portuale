@@ -1,0 +1,156 @@
++ c=/mnt/store/tmp/default/stage1-amd64-cell
++ cat /mnt/store/tmp/default/stage1-amd64-cell/etc/portage/make.conf
+# These settings were set by the catalyst build script that automatically
+# built this stage.
+# Please consult /usr/share/portage/config/make.conf.example for a more
+# detailed example.
+COMMON_FLAGS="-O2 -pipe"
+CFLAGS="${COMMON_FLAGS}"
+CXXFLAGS="${COMMON_FLAGS}"
+FCFLAGS="${COMMON_FLAGS}"
+FFLAGS="${COMMON_FLAGS}"
+
+# This sets the language of build output to English.
+# Please keep this setting intact when reporting bugs.
+LC_MESSAGES=C.UTF-8
+CATALYST_USE="-* build  "
+USE="${CATALYST_USE} ${BOOTSTRAP_USE} cet "
++ ls -lR /mnt/store/tmp/default/stage1-amd64-cell/etc/portage
++ head -80
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage:
+total 28
+drwxr-xr-x 2 root root 4096 Dec  6 17:11 binrepos.conf
+-rw-r--r-- 1 root root  513 Dec 14 00:32 make.conf
+lrwxrwxrwx 1 root root   59 Dec 14 00:32 make.profile -> ../../var/db/repos/gentoo/profiles/default/linux/amd64/23.0
+drwxr-xr-x 2 root root 4096 Dec  6 17:17 package.accept_keywords
+drwxr-xr-x 2 root root 4096 Dec  6 17:17 package.mask
+drwxr-xr-x 2 root root 4096 Dec  6 17:17 package.use
+drwxr-xr-x 3 root root 4096 Feb  3  2024 profile
+drwxr-xr-x 2 root root 4096 Dec 14 00:32 repos.conf
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/binrepos.conf:
+total 4
+-rw-r--r-- 1 root root 297 Dec  6 17:11 gentoo.conf
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/package.accept_keywords:
+total 0
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/package.mask:
+total 0
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/package.use:
+total 0
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/profile:
+total 4
+drwxr-xr-x 2 root root 4096 Dec  6 17:17 package.use.force
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/profile/package.use.force:
+total 0
+
+/mnt/store/tmp/default/stage1-amd64-cell/etc/portage/repos.conf:
+total 4
+-rw-r--r-- 1 root root 744 Dec 14 00:32 gentoo.conf
++ readlink /mnt/store/tmp/default/stage1-amd64-cell/etc/portage/make.profile
+../../var/db/repos/gentoo/profiles/default/linux/amd64/23.0
++ modprobe squashfs loop
++ mkdir -p /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo
++ mount -t squashfs -o loop,ro /mnt/store/snapshots/gentoo-11c58b7af1df0fbc3e9f2560a82c4355231967a6.sqfs /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo
++ mount --rbind /dev /mnt/store/tmp/default/stage1-amd64-cell/dev
++ mount -t proc proc /mnt/store/tmp/default/stage1-amd64-cell/proc
++ cp /opt/cell-bin/portuale /mnt/store/tmp/default/stage1-amd64-cell/tmp/portuale
++ for pm in "/usr/bin/emerge" "/tmp/portuale emerge"
++ echo '== /usr/bin/emerge'
+== /usr/bin/emerge
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 /usr/bin/emerge --info
++ grep -E '^(USE|ACCEPT_KEYWORDS|FEATURES)='
+ACCEPT_KEYWORDS="amd64"
+FEATURES="assume-digests binpkg-docompress binpkg-dostrip binpkg-logs binpkg-multi-instance buildpkg-live compress-index config-protect-if-modified distlocks ebuild-locks fixlafiles ipc-sandbox merge-sync merge-wait multilib-strict network-sandbox news parallel-fetch pid-sandbox pkgdir-index-trusted preserve-libs protect-owned qa-unresolved-soname-deps sandbox strict unknown-features-warn unmerge-logs unmerge-orphans userfetch userpriv usersandbox usersync xattr"
+USE="amd64 build cet multilib pkg-config test-rust unicode xml zstd" ABI_X86="64" ELIBC="glibc" KERNEL="linux" LLVM_TARGETS="X86" PYTHON_SINGLE_TARGET="python3_14" PYTHON_TARGETS="python3_14"
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 /usr/bin/emerge -pv --nodeps app-alternatives/bzip2
+
+These are the packages that would be merged, in order:
+
+
+
+!!! Problem resolving dependencies for app-alternatives/bzip2
+
+!!! The ebuild selected to satisfy "app-alternatives/bzip2" has unmet requirements.
+- app-alternatives/bzip2-1::gentoo USE="-lbzip2 -pbzip2 -reference (-split-usr)" ABI_X86="(64)"
+
+  The following REQUIRED_USE flag constraints are unsatisfied:
+    exactly-one-of ( reference lbzip2 pbzip2 )
+
+
+ * IMPORTANT: 19 news items need reading for repository 'gentoo'.
+ * Use eselect news read to view new items.
+
++ true
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 ROOT=/tmp/stage1root /usr/bin/emerge -pv --nodeps app-alternatives/bzip2
+
+These are the packages that would be merged, in order:
+
+
+
+!!! Problem resolving dependencies for app-alternatives/bzip2
+
+!!! The ebuild selected to satisfy "app-alternatives/bzip2" for /tmp/stage1root/ has unmet requirements.
+- app-alternatives/bzip2-1::gentoo USE="-lbzip2 -pbzip2 -reference (-split-usr)" ABI_X86="(64)"
+
+  The following REQUIRED_USE flag constraints are unsatisfied:
+    exactly-one-of ( reference lbzip2 pbzip2 )
+
+
+ * IMPORTANT: 7 news items need reading for repository 'gentoo'.
+ * Use eselect news read to view new items.
+
++ true
++ for pm in "/usr/bin/emerge" "/tmp/portuale emerge"
++ echo '== /tmp/portuale emerge'
+== /tmp/portuale emerge
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 /tmp/portuale emerge --info
++ grep -E '^(USE|ACCEPT_KEYWORDS|FEATURES)='
+ACCEPT_KEYWORDS="amd64"
+FEATURES="assume-digests binpkg-docompress binpkg-dostrip binpkg-logs binpkg-multi-instance buildpkg-live compress-index config-protect-if-modified distlocks ebuild-locks fixlafiles ipc-sandbox merge-sync merge-wait multilib-strict network-sandbox news parallel-fetch pid-sandbox pkgdir-index-trusted preserve-libs protect-owned qa-unresolved-soname-deps sandbox strict unknown-features-warn unmerge-logs unmerge-orphans userfetch userpriv usersandbox usersync xattr"
+USE="amd64 build cet multilib pkg-config test-rust unicode xml zstd" ABI_X86="64" ADA_TARGET="gcc_15" APACHE2_MODULES="authn_core authz_core socache_shmcb unixd actions alias auth_basic authn_anon authn_dbm authn_file authz_dbm authz_groupfile authz_host authz_owner authz_user autoindex cache cgi cgid dav dav_fs dav_lock deflate dir env expires ext_filter file_cache filter headers include info log_config logio mime mime_magic negotiation rewrite setenvif speling status unique_id userdir usertrack vhost_alias" CALLIGRA_FEATURES="karbon sheets words" COLLECTD_PLUGINS="df interface irq load memory rrdtool swap syslog" CPU_FLAGS_X86="mmx mmxext sse sse2" ELIBC="glibc" GPSD_PROTOCOLS="ashtech aivdm earthmate evermore fv18 garmin garmintxt gpsclock greis isync itrax navcom oncore skytraq superstar2 tsip tripmate tnt" GUILE_SINGLE_TARGET="3-0" GUILE_TARGETS="3-0" INPUT_DEVICES="libinput" KERNEL="linux" LCD_DEVICES="bayrad cfontz glk hd44780 lb216 lcdm001 mtxorb text" LLVM_TARGETS="X86" LUA_SINGLE_TARGET="lua5-1" LUA_TARGETS="lua5-1" OFFICE_IMPLEMENTATION="libreoffice" PHP_TARGETS="php8-3" POSTGRES_TARGETS="postgres17" PYTHON_SINGLE_TARGET="python3_14" PYTHON_TARGETS="python3_14" QEMU_SOFTMMU_TARGETS="x86_64" RUBY_TARGETS="ruby33" VIDEO_CARDS="amdgpu fbdev intel nouveau radeon radeonsi vesa dummy" XTABLES_ADDONS="quota2 psd pknock lscan length2 ipv4options ipp2p iface geoip fuzzy condition tarpit sysrq proto logmark ipmark dhcpmac delude chaos account"
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 /tmp/portuale emerge -pv --nodeps app-alternatives/bzip2
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took 0.72 s (backtrack: 0/20).
+
+
+!!! The ebuild selected to satisfy "app-alternatives/bzip2" has unmet requirements.
+- app-alternatives/bzip2-1::gentoo USE="-lbzip2 -pbzip2 -reference (-split-usr)" ABI_X86="(64)"
+
+  The following REQUIRED_USE flag constraints are unsatisfied:
+    exactly-one-of ( reference lbzip2 pbzip2 )
+
+
+
+ * IMPORTANT: 19 news items need reading for repository 'gentoo'.
+ * Use eselect news read to view new items.
+
++ true
++ chroot /mnt/store/tmp/default/stage1-amd64-cell env LC_ALL=C.UTF-8 ROOT=/tmp/stage1root /tmp/portuale emerge -pv --nodeps app-alternatives/bzip2
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took 0.20 s (backtrack: 0/20).
+
+
+!!! The ebuild selected to satisfy "app-alternatives/bzip2" for /tmp/stage1root/ has unmet requirements.
+- app-alternatives/bzip2-1::gentoo USE="-lbzip2 -pbzip2 -reference (-split-usr)" ABI_X86="(64)"
+
+  The following REQUIRED_USE flag constraints are unsatisfied:
+    exactly-one-of ( reference lbzip2 pbzip2 )
+
+
+
+ * IMPORTANT: 7 news items need reading for repository 'gentoo'.
+ * Use eselect news read to view new items.
+
++ true
++ umount -R /mnt/store/tmp/default/stage1-amd64-cell/dev /mnt/store/tmp/default/stage1-amd64-cell/proc /mnt/store/tmp/default/stage1-amd64-cell/var/db/repos/gentoo
