@@ -285,6 +285,7 @@ def check(args):
 
 def opencode_config(variant):
     effort = variant.get("effort", "high")
+    context = variant.get("context", 131072)
     return {
         "$schema": "https://opencode.ai/config.json",
         "model": f"strata/{MODEL}",
@@ -305,7 +306,7 @@ def opencode_config(variant):
                 },
                 "compatibility": {"reasoningField": "reasoning_content"},
                 "settings": {"reasoningEffort": effort},
-                "limit": {"context": 131072, "input": 114688, "output": 16384},
+                "limit": {"context": context, "input": context - 16384, "output": 16384},
                 # Strata ignores reasoning_effort; it does honour a token cap.
                 "variants": [{"id": "capped", "body": {
                     "reasoning_budget_tokens": variant.get("budget", 4096)}}],
