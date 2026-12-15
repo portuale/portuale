@@ -347,8 +347,12 @@ impl Ctx<'_, '_> {
         .collect();
         found.sort();
         let pick = found.into_iter().next().unwrap_or_else(|| "1".into());
-        // `preclean-chroot.sh` exports `ROOT`; the profile lives under it.
-        let env = vec![("ROOT".to_string(), self.root.to_string())];
+        // `preclean-chroot.sh` exports `ROOT`. The stage root has no profile link, so
+        // `gcc-config` cannot ask Portage for `CHOST` there and trusts the environment.
+        let env = vec![
+            ("ROOT".to_string(), self.root.to_string()),
+            ("CHOST".to_string(), chost.clone()),
+        ];
         (self.exec)(&Call {
             env: env.clone(),
             argv: vec![format!("/usr/bin/{tool}"), pick],
@@ -1006,6 +1010,7 @@ mod tests {
             call.env
                 .contains(&("ROOT".into(), "/tmp/stage1root".into()))
         );
+        assert!(call.env.iter().any(|(k, v)| k == "CHOST" && !v.is_empty()));
     }
 
     #[test]
