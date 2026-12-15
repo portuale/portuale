@@ -347,11 +347,19 @@ impl Ctx<'_, '_> {
         .collect();
         found.sort();
         let pick = found.into_iter().next().unwrap_or_else(|| "1".into());
+        // `preclean-chroot.sh` exports `ROOT`; the profile lives under it.
+        let env = vec![("ROOT".to_string(), self.root.to_string())];
         (self.exec)(&Call {
-            env: Vec::new(),
+            env: env.clone(),
             argv: vec![format!("/usr/bin/{tool}"), pick],
         })?;
-        self.update_env()
+        if self.chroot.join("usr/sbin/env-update").exists() {
+            (self.exec)(&Call {
+                env,
+                argv: vec!["/usr/sbin/env-update".into()],
+            })?;
+        }
+        Ok(())
     }
 
     /// `cleanup_stages`: depclean for stage3, an empty world file, the
@@ -979,6 +987,25 @@ mod tests {
         );
         assert!(!c.join("var/log/emerge.log").exists());
         assert!(!bin.join("portuale").exists());
+    }
+
+    #[test]
+    fn stage1_preclean_selects_the_toolchain_under_the_stage_root() {
+        let (_root, c, o) = fixture("pre1tc", "stage1", "options = []\n", "");
+        fs::create_dir_all(c.join("usr/bin")).unwrap();
+        fs::write(c.join("usr/bin/gcc-config"), "").unwrap();
+        fs::create_dir_all(c.join("tmp/stage1root/etc/env.d/gcc")).unwrap();
+        fs::write(c.join("tmp/stage1root/etc/env.d/gcc/c-15"), "").unwrap();
+        let (res, calls) = record(&o, &c, preclean);
+        res.unwrap();
+        let call = calls
+            .iter()
+            .find(|x| x.argv[0] == "/usr/bin/gcc-config")
+            .expect("gcc-config ran");
+        assert!(
+            call.env
+                .contains(&("ROOT".into(), "/tmp/stage1root".into()))
+        );
     }
 
     #[test]
