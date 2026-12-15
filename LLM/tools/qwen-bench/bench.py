@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 PMTEST = REPO.parent / "pmtest"
 WORK = Path(os.environ.get("PORTUALE_BENCH_WORK", Path.home() / ".cache/portuale-bench"))
-TASKS = HERE / "tasks.json"
+TASKS = Path(os.environ.get("PORTUALE_BENCH_TASKS", HERE / "tasks.json"))
 # The expected test names are large and rebuilt by `validate`, so stay outside git.
 VALIDATED = WORK / "validated.json"
 MODEL = "qwen4-35b-a3b-ud-iq4_xs"
@@ -40,8 +40,9 @@ def git(*args, binary=False):
 
 def mine(args):
     """List commits that change a little code and bring tests in separate files."""
-    log = git("log", "--no-merges", f"--since={args.since}",
+    log = git("log", "--no-merges", f"--since={args.since}", f"--until={args.until}",
               "--format=%x01%h%x02%s", "--numstat")
+    skip = {t["commit"] for f in args.exclude for t in json.loads(Path(f).read_text())}
     found = []
     for record in log.split("\x01")[1:]:
         head, *rows = record.strip().split("\n")
@@ -57,6 +58,8 @@ def mine(args):
             else:
                 src.append(path)
                 added += int(plus)
+        if commit in skip:
+            continue
         if tests and src and len(src) <= 3 and 15 <= added <= 150 and tested >= 10:
             found.append({
                 "commit": commit,
@@ -400,7 +403,7 @@ def run(args):
     config.mkdir(parents=True, exist_ok=True)
     (config / "opencode.json").write_text(json.dumps(opencode_config(variant), indent=1))
     for task in tasks:
-        out = root / task["commit"]
+        out = root / (task["commit"] + (f".a{args.attempt}" if args.attempt else ""))
         if (out / "result.json").exists() and not args.again:
             continue
         # A dead server would otherwise be recorded as a row of failed tasks.
@@ -486,6 +489,8 @@ def main():
     sub = parser.add_subparsers(required=True)
     p = sub.add_parser("mine")
     p.add_argument("--since", default="2026-09-01")
+    p.add_argument("--until", default="now")
+    p.add_argument("--exclude", nargs="*", default=[], help="tasks files whose commits are left out")
     p.add_argument("--limit", type=int, default=45)
     p.set_defaults(func=mine)
     p = sub.add_parser("validate")
@@ -499,6 +504,7 @@ def main():
     p.add_argument("--only", nargs="*", help="run only these commits")
     p.add_argument("--again", action="store_true", help="redo tasks that have a result")
     p.add_argument("--timeout", type=int, default=1800)
+    p.add_argument("--attempt", type=int, default=0, help="n-th sample of each task, kept apart")
     p.set_defaults(func=run)
     sub.add_parser("rescore").set_defaults(func=rescore)
     sub.add_parser("report").set_defaults(func=report)
