@@ -2348,7 +2348,62 @@ fn build_dep_edges_wait_on_the_running_root_row_unless_they_close_a_cycle() {
             .push(i);
     }
     let mut deps = vec![HashSet::new(); entries.len()];
-    add_build_dep_edges(&entries, &cps, &mut deps);
+    add_build_dep_edges(&entries, &cps, &mut deps, false);
     assert_eq!(deps[0], HashSet::from([1]), "the owner waits on its helper");
     assert!(deps[1].is_empty(), "the back edge would close a cycle");
+}
+
+/// A bootstrap ring that a runtime-only wait on a later row closes: a stage
+/// build cuts that wait, a normal run keeps it and adds no edge.
+#[test]
+fn build_dep_edges_cut_a_forward_runtime_wait_only_for_stage_builds() {
+    let edge = |package: &str, key: u8, build: bool| portage_repo::DepEdge {
+        atom: format!("dev-libs/{package}"),
+        evaluated: format!("dev-libs/{package}"),
+        category: "dev-libs".into(),
+        package: package.into(),
+        priority: portage_repo::DepPriority {
+            buildtime: build,
+            runtime: !build,
+            ..portage_repo::DepPriority::default()
+        },
+        disjunctive: false,
+        alt: None,
+        key,
+        walk_chosen: false,
+    };
+    let new = |package: &str| {
+        let mut e = source_entry(
+            package,
+            PretendOutcome::New {
+                version: "1".into(),
+            },
+        );
+        e.targets_running_root = true;
+        e
+    };
+    // plan order: helper, owner, mid. owner needs helper to build; helper
+    // needs mid at runtime; mid waits on owner.
+    let mut helper = new("schedhelper");
+    helper.deps = vec![edge("schedmid", 0, false)];
+    let mut owner = new("schedowner");
+    owner.deps = vec![edge("schedhelper", 4, true)];
+    let mid = new("schedmid");
+    let entries = vec![helper, owner, mid];
+    let mut cps: std::collections::HashMap<(String, String), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        cps.entry((e.category.clone(), e.package.clone()))
+            .or_default()
+            .push(i);
+    }
+    let ring = || vec![HashSet::from([2]), HashSet::new(), HashSet::from([1])];
+    let mut deps = ring();
+    add_build_dep_edges(&entries, &cps, &mut deps, false);
+    assert!(deps[1].is_empty(), "a normal run keeps the ring open");
+    let mut deps = ring();
+    add_build_dep_edges(&entries, &cps, &mut deps, true);
+    assert_eq!(deps[1], HashSet::from([0]), "a stage build cuts the wait");
+    assert!(forward_runtime(&entries, 0, 2));
+    assert!(!forward_runtime(&entries, 2, 0), "only a later row");
 }

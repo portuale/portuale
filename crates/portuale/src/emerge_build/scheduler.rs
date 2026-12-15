@@ -994,9 +994,19 @@ pub(crate) fn add_build_dep_edges(
     entries: &[GraphEntry],
     cp_to_indices: &HashMap<(String, String), Vec<usize>>,
     deps: &mut [HashSet<usize>],
+    stage_build: bool,
 ) {
     for (i, e) in entries.iter().enumerate() {
-        for edge in e.deps.iter().filter(|edge| edge.key == 4) {
+        // The row at `ROOT` carries no `deps` of its own; the rows of one
+        // package share their build dependencies.
+        let siblings = cp_to_indices
+            .get(&(e.category.clone(), e.package.clone()))
+            .map_or(&[][..], Vec::as_slice);
+        for edge in siblings
+            .iter()
+            .flat_map(|&s| entries[s].deps.iter())
+            .filter(|edge| edge.key == 4)
+        {
             let Some(rows) = cp_to_indices.get(&(edge.category.clone(), edge.package.clone()))
             else {
                 continue;
@@ -1004,7 +1014,7 @@ pub(crate) fn add_build_dep_edges(
             for &j in rows {
                 if j != i
                     && entries[j].targets_running_root
-                    && !super::installed_bridge::reaches(deps, j, i)
+                    && !reaches_gating(entries, deps, j, i, stage_build)
                 {
                     deps[i].insert(j);
                 }
@@ -1012,6 +1022,50 @@ pub(crate) fn add_build_dep_edges(
         }
     }
 }
+
+/// Whether `from` reaches `to` through the waits that gate a build. Under
+/// `stage_build` a runtime-only wait on a later row does not.
+fn reaches_gating(
+    entries: &[GraphEntry],
+    deps: &[HashSet<usize>],
+    from: usize,
+    to: usize,
+    stage_build: bool,
+) -> bool {
+    let mut seen = HashSet::new();
+    let mut stack = vec![from];
+    while let Some(n) = stack.pop() {
+        if n == to {
+            return true;
+        }
+        if seen.insert(n) {
+            stack.extend(
+                deps[n]
+                    .iter()
+                    .copied()
+                    .filter(|&d| !(stage_build && forward_runtime(entries, n, d))),
+            );
+        }
+    }
+    false
+}
+
+/// Whether every recorded edge of row `i` on row `d` is runtime-only and `d`
+/// comes later in the plan: the merge order already put `i` first, so the edge
+/// orders nothing for `i`'s build. An edge with no record is not one.
+// Portage: depgraph.py, _serialize_tasks (ignore_medium)
+pub(crate) fn forward_runtime(entries: &[GraphEntry], i: usize, d: usize) -> bool {
+    let mut edges = entries[i]
+        .deps
+        .iter()
+        .filter(|e| e.category == entries[d].category && e.package == entries[d].package)
+        .peekable();
+    d > i && edges.peek().is_some() && edges.all(|e| !e.priority.buildtime)
+}
+
+/// The run builds stages: set by `sestante catalyst`, whose bootstrap plans
+/// hold rings that the merge order already cut.
+pub(crate) const STAGE_BUILD: &str = "PORTUALE_STAGE_BUILD";
 
 /// Whether no other entry of `idx`'s build directory is between its start
 /// and its landing. Two entries of one `cat/pkg-version` (the same package
@@ -1081,7 +1135,8 @@ pub(crate) fn run_build_scheduler(
     }
 
     let mut deps = wait_edges(entries, &cp_to_indices);
-    add_build_dep_edges(entries, &cp_to_indices, &mut deps);
+    let stage_build = std::env::var_os(STAGE_BUILD).is_some_and(|v| v == "1");
+    add_build_dep_edges(entries, &cp_to_indices, &mut deps, stage_build);
     // Add the order edges that run through installed packages, except where
     // they would close a cycle the plan itself does not have.
     // A bridge dependency that fails or is skipped leaves its old version
@@ -1103,7 +1158,13 @@ pub(crate) fn run_build_scheduler(
             v
         })
         .collect();
-    let blocking = blocking_deps(entries, &deps, &cyclic_nodes(&adj));
+    let cyclic = cyclic_nodes(&adj);
+    let mut blocking = blocking_deps(entries, &deps, &cyclic);
+    if stage_build {
+        for &i in &cyclic {
+            blocking[i].retain(|&d| !forward_runtime(entries, i, d));
+        }
+    }
     // Who merges only while no build runs: the scope's set, or everything
     // under `FEATURES=merge-wait` (on by default).
     // Portage: _emerge/Scheduler.py, _build_exit

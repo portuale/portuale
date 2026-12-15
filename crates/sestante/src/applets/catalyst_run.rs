@@ -295,6 +295,8 @@ impl Ctx<'_, '_> {
             ("EMERGE_WARNING_DELAY".into(), "0".into()),
             ("CLEAN_DELAY".into(), "0".into()),
             ("CONFIG_PROTECT".into(), config_protect.into()),
+            ("PORTUALE_STAGE_BUILD".into(), "1".into()),
+            ("PORTUALE_ALLOW_RUNNING_ROOT_WRITES".into(), "1".into()),
         ];
         if features {
             env.push((

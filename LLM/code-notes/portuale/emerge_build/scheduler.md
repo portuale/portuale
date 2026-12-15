@@ -146,13 +146,6 @@ the real dispatch loop without merging into the host. Production never sets it.
   narrowing branch.
 
 ## fn add_build_dep_edges
-- Added with #1052. `required_by` is not the only record of a build
-  dependency: `prepare_atom` cuts a running-root soft edge into an already
-  visited atom (a bootstrap-cycle guard) and writes no `required_by` entry for
-  it, so `dev-build/meson-format-array` never named `app-misc/pax-utils` and
-  the stage1 cell built `pax-utils` first (`src_configure` died on the missing
-  `meson-format-array`). The entry's own `deps` still has the edge (the walk
-  cuts it only when it closes a running-root cycle), so the scheduler adds a
-  wait for each `BDEPEND` (key 4) on the running-root rows, skipping any wait
-  whose target already reaches the entry.
-- Cell runs 14 to 20: in the real stage1 plan every `BDEPEND` wait added here closes a ring through the wait graph (#1053), so nothing is added for `pax-utils` and the cell still stops there. The test covers the acyclic shape only.
+- Added with #1052, reworked with #1053. `required_by` is not the only record of a build dependency: `prepare_atom` cuts a running-root soft edge into an already visited atom and writes no `required_by` entry for it, and the row at `ROOT` that builds carries no `deps` of its own. So each row waits on every `BDEPEND` (key 4) its sibling rows record, on the rows at the running root, unless the wait would close a ring.
+- The stage1 plan does hold such a ring: `pax-utils` -> `meson-format-array` -> `python` -> `util-linux` -> `virtual/libcrypt` -> `libxcrypt` -> `glibc` -> `pax-utils`. The weak link is a runtime-only wait on a row later in the plan, which the merge order already cut. Under `STAGE_BUILD` (`PORTUALE_STAGE_BUILD=1`, set by `sestante catalyst` on every `emerge` of a stage build, together with the running-root opt-in) `forward_runtime` makes that wait not gate the build, both in the ring test and in `blocking` for cyclic owners. A normal run keeps it (#1054): the pinned test `blocking_deps_ignores_post_edges_of_cyclic_owners` says an RDEPEND blocks inside a cycle.
+- A build dependency merged into `ROOT` is not at the running root: a stage build needs `PORTUALE_ALLOW_RUNNING_ROOT_WRITES=1`, or `meson-format-array` lands in `/tmp/stage1root` and `gentoo-functions` still dies in `src_configure` (cell run 23).

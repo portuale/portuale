@@ -21,6 +21,7 @@ L1_SKIP_BUILD=1 L1_CONSUME_REINSTALL=1 \
 | `l1-20261214T192715Z` | re-merge again, binary with `edge_owners` | merged 2/2, `merge_rc=0`; hard 0, unexplained 0, payload 0, mtime-only 1418; health 0 failures introduced |
 | `l1-20261214T205125Z` | re-merge again, binary with `wait_edges` (replaces `edge_owners`) | merged 2/2, `merge_rc=0`; hard 0, unexplained 0, payload 0, mtime-only 1418; health 0 failures introduced |
 | `l1-20261214T213147Z` | re-merge again, binary with `add_build_dep_edges` | merged 2/2, `merge_rc=0`; hard 0, unexplained 0, payload 0, mtime-only 1418; health 0 failures introduced |
+| `l1-20261214T233927Z` | re-merge again, binary with `STAGE_BUILD` and `forward_runtime` | merged 2/2, `merge_rc=0`; hard 0, unexplained 0; health 0 failures introduced |
 
 `sys-libs/glibc` (2.43-r4) and `app-shells/bash` merged with rc 0 on both
 sides. Portage 3.0.83. Reports:
