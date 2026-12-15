@@ -2508,13 +2508,35 @@ fn a_build_dependency_does_not_wait_on_the_root_instance() {
             version: "1".into(),
         },
     );
+    // A plan with a row at the running root is a cross-root plan.
+    let mut running = source_entry(
+        "schedrunning",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    running.targets_running_root = true;
     owner.deps = vec![edge(4)];
-    let entries = vec![owner.clone(), helper.clone()];
+    let entries = vec![owner.clone(), helper.clone(), running.clone()];
     assert!(build_dep_on_other_root(&entries, 0, 1));
     owner.deps = vec![edge(4), edge(3)];
-    let entries = vec![owner, helper];
+    let entries = vec![owner.clone(), helper.clone(), running];
     assert!(
         !build_dep_on_other_root(&entries, 0, 1),
         "DEPEND still waits"
     );
+    // One root: every row builds at the running root, so the wait stays.
+    owner.deps = vec![edge(4)];
+    let entries = vec![owner, helper];
+    assert!(!build_dep_on_other_root(&entries, 0, 1));
+    let mut cps: std::collections::HashMap<(String, String), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        cps.entry((e.category.clone(), e.package.clone()))
+            .or_default()
+            .push(i);
+    }
+    let mut deps = vec![HashSet::new(); entries.len()];
+    add_build_dep_edges(&entries, &cps, &mut deps, true);
+    assert_eq!(deps[0], HashSet::from([1]), "the owner waits on its helper");
 }

@@ -1004,6 +1004,7 @@ pub(crate) fn add_build_dep_edges(
             });
         }
     }
+    let cross = cross_root_plan(entries);
     for (i, e) in entries.iter().enumerate() {
         // The row at `ROOT` carries no `deps` of its own; the rows of one
         // package share their build dependencies.
@@ -1020,42 +1021,71 @@ pub(crate) fn add_build_dep_edges(
                 continue;
             };
             for &j in rows {
-                if j != i
-                    && entries[j].targets_running_root
-                    && !reaches_gating(entries, deps, j, i, stage_build)
-                {
-                    deps[i].insert(j);
+                if j == i || (cross && !entries[j].targets_running_root) {
+                    continue;
+                }
+                match gating_path(entries, deps, j, i, stage_build) {
+                    None => {
+                        if deps[i].insert(j) && stage_build {
+                            eprintln!(
+                                "stage build: {}/{} waits on its build dependency {}/{}",
+                                e.category, e.package, entries[j].category, entries[j].package
+                            );
+                        }
+                    }
+                    Some(path) if stage_build => {
+                        let names: Vec<String> = path
+                            .iter()
+                            .map(|&n| format!("{}/{}", entries[n].category, entries[n].package))
+                            .collect();
+                        eprintln!(
+                            "stage build: {}/{} does not wait on its build dependency {}/{}: {}",
+                            e.category,
+                            e.package,
+                            entries[j].category,
+                            entries[j].package,
+                            names.join(" -> ")
+                        );
+                    }
+                    Some(_) => {}
                 }
             }
         }
     }
 }
 
-/// Whether `from` reaches `to` through the waits that gate a build. Under
-/// `stage_build` a runtime-only wait on a later row does not.
-fn reaches_gating(
+/// The rows from `from` to `to` through the waits that gate a build, if any.
+/// Under `stage_build` a runtime-only wait on a later row does not gate.
+fn gating_path(
     entries: &[GraphEntry],
     deps: &[HashSet<usize>],
     from: usize,
     to: usize,
     stage_build: bool,
-) -> bool {
+) -> Option<Vec<usize>> {
+    let mut parent: HashMap<usize, usize> = HashMap::new();
     let mut seen = HashSet::new();
     let mut stack = vec![from];
     while let Some(n) = stack.pop() {
         if n == to {
-            return true;
+            let mut path = vec![n];
+            while let Some(&p) = parent.get(path.last()?) {
+                path.push(p);
+            }
+            path.reverse();
+            return Some(path);
         }
         if seen.insert(n) {
-            stack.extend(
-                deps[n]
-                    .iter()
-                    .copied()
-                    .filter(|&d| !(stage_build && forward_runtime(entries, n, d))),
-            );
+            for &d in deps[n]
+                .iter()
+                .filter(|&&d| !(stage_build && forward_runtime(entries, n, d)))
+            {
+                parent.entry(d).or_insert(n);
+                stack.push(d);
+            }
         }
     }
-    false
+    None
 }
 
 /// Whether every recorded edge of row `i` on row `d` is runtime-only and `d`
@@ -1071,6 +1101,12 @@ pub(crate) fn forward_runtime(entries: &[GraphEntry], i: usize, d: usize) -> boo
     d > i && edges.peek().is_some() && edges.all(|e| !e.priority.buildtime)
 }
 
+/// Whether some row builds at the running root while the rest target `ROOT`.
+/// With one root no row carries the flag, and every row builds at that root.
+fn cross_root_plan(entries: &[GraphEntry]) -> bool {
+    entries.iter().any(|e| e.targets_running_root)
+}
+
 /// Whether row `i` names row `d` only as a `BDEPEND` while `d` builds for
 /// `ROOT`: a build dependency is met at the running root, so that instance of
 /// `d` is not what `i` needs (the seed's own copy is).
@@ -1080,7 +1116,10 @@ pub(crate) fn build_dep_on_other_root(entries: &[GraphEntry], i: usize, d: usize
         .iter()
         .filter(|e| e.category == entries[d].category && e.package == entries[d].package)
         .peekable();
-    !entries[d].targets_running_root && edges.peek().is_some() && edges.all(|e| e.key == 4)
+    cross_root_plan(entries)
+        && !entries[d].targets_running_root
+        && edges.peek().is_some()
+        && edges.all(|e| e.key == 4)
 }
 
 /// The run builds stages: set by `sestante catalyst`, whose bootstrap plans
@@ -1188,6 +1227,19 @@ pub(crate) fn run_build_scheduler(
     if stage_build {
         for &i in &cyclic {
             blocking[i].retain(|&d| !forward_runtime(entries, i, d));
+        }
+    }
+    if stage_build {
+        let name = |n: usize| format!("{}/{}", entries[n].category, entries[n].package);
+        for (i, b) in blocking.iter().enumerate() {
+            let mut waits: Vec<String> = b.iter().map(|&d| name(d)).collect();
+            waits.sort();
+            eprintln!(
+                "stage build: {} #{i}{} waits on {}",
+                name(i),
+                if cyclic.contains(&i) { " (cycle)" } else { "" },
+                waits.join(" ")
+            );
         }
     }
     // Who merges only while no build runs: the scope's set, or everything
