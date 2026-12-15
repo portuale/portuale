@@ -986,7 +986,7 @@ pub(crate) fn wait_edges(
 
 /// Adds a wait for every build dependency (`BDEPEND`, key 4) an entry records
 /// in `deps`, on the rows that build at the running root, unless the wait would
-/// close a cycle. The resolver cuts a running-root soft edge into an already
+/// close a cycle. A stage build first drops the waits on later reinstalls. The resolver cuts a running-root soft edge into an already
 /// visited atom from `required_by`, so such a dependency would otherwise start
 /// its dependent early and leave the helper missing in the build environment.
 /// Portage: _emerge/Scheduler.py, _schedule_tasks
@@ -996,6 +996,14 @@ pub(crate) fn add_build_dep_edges(
     deps: &mut [HashSet<usize>],
     stage_build: bool,
 ) {
+    if stage_build {
+        // A row waiting on a later reinstall builds against the installed copy.
+        for (i, ds) in deps.iter_mut().enumerate() {
+            ds.retain(|&d| {
+                !(d > i && matches!(entries[d].outcome, PretendOutcome::Reinstall { .. }))
+            });
+        }
+    }
     for (i, e) in entries.iter().enumerate() {
         // The row at `ROOT` carries no `deps` of its own; the rows of one
         // package share their build dependencies.

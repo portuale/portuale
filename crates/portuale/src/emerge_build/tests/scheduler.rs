@@ -2408,6 +2408,79 @@ fn build_dep_edges_cut_a_forward_runtime_wait_only_for_stage_builds() {
     assert!(!forward_runtime(&entries, 2, 0), "only a later row");
 }
 
+/// A stage build that reinstalls a library late in the plan: the rows before it
+/// need only the installed copy, so their wait on the reinstall must not stop
+/// a build dependency further down from waiting on its helper.
+#[test]
+fn stage_build_dep_wait_survives_a_forward_wait_on_a_reinstall() {
+    let edge = |package: &str, key: u8| portage_repo::DepEdge {
+        atom: format!("dev-libs/{package}"),
+        evaluated: format!("dev-libs/{package}"),
+        category: "dev-libs".into(),
+        package: package.into(),
+        priority: portage_repo::DepPriority {
+            buildtime: true,
+            ..portage_repo::DepPriority::default()
+        },
+        disjunctive: false,
+        alt: None,
+        key,
+        walk_chosen: false,
+    };
+    let new = |package: &str| {
+        let mut e = source_entry(
+            package,
+            PretendOutcome::New {
+                version: "1".into(),
+            },
+        );
+        e.targets_running_root = true;
+        e
+    };
+    // plan order: mid, helper, owner, libc (a reinstall). helper builds on
+    // mid, mid builds on libc, libc builds on owner, owner needs helper.
+    let mid = new("schedmid");
+    let helper = new("schedhelper");
+    let mut owner = new("schedowner");
+    owner.deps = vec![edge("schedhelper", 4)];
+    let mut libc = source_entry(
+        "schedlibc",
+        PretendOutcome::Reinstall {
+            version: "1".into(),
+            changed_flags: Vec::new(),
+            deps_changed: false,
+            slot_changed: false,
+            rebuilt_binary: false,
+            new_repo: false,
+            slot_operator_rebuild: false,
+        },
+    );
+    libc.targets_running_root = true;
+    let entries = vec![mid, helper, owner, libc];
+    let mut cps: std::collections::HashMap<(String, String), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        cps.entry((e.category.clone(), e.package.clone()))
+            .or_default()
+            .push(i);
+    }
+    let ring = || {
+        vec![
+            HashSet::from([3]),
+            HashSet::from([0]),
+            HashSet::new(),
+            HashSet::from([2]),
+        ]
+    };
+    let mut deps = ring();
+    add_build_dep_edges(&entries, &cps, &mut deps, false);
+    assert!(deps[2].is_empty(), "a normal run keeps the ring open");
+    let mut deps = ring();
+    add_build_dep_edges(&entries, &cps, &mut deps, true);
+    assert_eq!(deps[2], HashSet::from([1]), "the owner waits on its helper");
+    assert!(deps[0].is_empty(), "mid builds on the installed libc");
+}
+
 /// A build dependency is met at the running root: the copy of it that builds
 /// for `ROOT` is not what the owner needs.
 #[test]
