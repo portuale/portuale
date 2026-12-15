@@ -1063,6 +1063,18 @@ pub(crate) fn forward_runtime(entries: &[GraphEntry], i: usize, d: usize) -> boo
     d > i && edges.peek().is_some() && edges.all(|e| !e.priority.buildtime)
 }
 
+/// Whether row `i` names row `d` only as a `BDEPEND` while `d` builds for
+/// `ROOT`: a build dependency is met at the running root, so that instance of
+/// `d` is not what `i` needs (the seed's own copy is).
+pub(crate) fn build_dep_on_other_root(entries: &[GraphEntry], i: usize, d: usize) -> bool {
+    let mut edges = entries[i]
+        .deps
+        .iter()
+        .filter(|e| e.category == entries[d].category && e.package == entries[d].package)
+        .peekable();
+    !entries[d].targets_running_root && edges.peek().is_some() && edges.all(|e| e.key == 4)
+}
+
 /// The run builds stages: set by `sestante catalyst`, whose bootstrap plans
 /// hold rings that the merge order already cut.
 pub(crate) const STAGE_BUILD: &str = "PORTUALE_STAGE_BUILD";
@@ -1136,6 +1148,11 @@ pub(crate) fn run_build_scheduler(
 
     let mut deps = wait_edges(entries, &cp_to_indices);
     let stage_build = std::env::var_os(STAGE_BUILD).is_some_and(|v| v == "1");
+    if stage_build {
+        for (i, ds) in deps.iter_mut().enumerate() {
+            ds.retain(|&d| !build_dep_on_other_root(entries, i, d));
+        }
+    }
     add_build_dep_edges(entries, &cp_to_indices, &mut deps, stage_build);
     // Add the order edges that run through installed packages, except where
     // they would close a cycle the plan itself does not have.

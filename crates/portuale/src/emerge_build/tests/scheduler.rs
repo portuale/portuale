@@ -2407,3 +2407,41 @@ fn build_dep_edges_cut_a_forward_runtime_wait_only_for_stage_builds() {
     assert!(forward_runtime(&entries, 0, 2));
     assert!(!forward_runtime(&entries, 2, 0), "only a later row");
 }
+
+/// A build dependency is met at the running root: the copy of it that builds
+/// for `ROOT` is not what the owner needs.
+#[test]
+fn a_build_dependency_does_not_wait_on_the_root_instance() {
+    let edge = |key: u8| portage_repo::DepEdge {
+        atom: "dev-libs/schedhelper".into(),
+        evaluated: "dev-libs/schedhelper".into(),
+        category: "dev-libs".into(),
+        package: "schedhelper".into(),
+        priority: portage_repo::DepPriority::default(),
+        disjunctive: false,
+        alt: None,
+        key,
+        walk_chosen: false,
+    };
+    let mut owner = source_entry(
+        "schedowner",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    let helper = source_entry(
+        "schedhelper",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    owner.deps = vec![edge(4)];
+    let entries = vec![owner.clone(), helper.clone()];
+    assert!(build_dep_on_other_root(&entries, 0, 1));
+    owner.deps = vec![edge(4), edge(3)];
+    let entries = vec![owner, helper];
+    assert!(
+        !build_dep_on_other_root(&entries, 0, 1),
+        "DEPEND still waits"
+    );
+}
