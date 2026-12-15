@@ -86,7 +86,7 @@ pub(crate) struct PassState {
     /// `PassResult::skipped_updates`.
     pub(crate) skipped_updates: Vec<SkippedUpdate>,
     /// Guards against infinite requeuing (e.g. a dependency cycle): the exact same
-    /// atom *text* is only ever resolved once. Deliberately coarser than the
+    /// atom *text* is only ever resolved once per root (see [`visited_key`]). Deliberately coarser than the
     /// (category, package, slot) dedup below: two different atom texts can both need
     /// resolving even with a shared visited key.
     pub(crate) visited_atoms: HashSet<String>,
@@ -260,3 +260,18 @@ pub(crate) struct PassState {
     // Portage: depgraph.py, _add_pkg (recurse), _wrapped_add_pkg_dep_string
     pub(crate) installed_walked: InstalledWalked,
 }
+
+/// The `visited_atoms` key of an atom: the text itself for the target root, the
+/// text behind a marker for the running root, so the same text queued for both
+/// roots (a package's `RDEPEND` and the `DEPEND` of another that builds it on the
+/// running root) is resolved once in each.
+pub(crate) fn visited_key(atom: &str, running_root: bool) -> String {
+    if running_root {
+        format!("{RUNNING_VISITED_MARK}{atom}")
+    } else {
+        atom.to_string()
+    }
+}
+
+/// Prefix of a running-root key in `visited_atoms`; no atom can start with it.
+pub(crate) const RUNNING_VISITED_MARK: &str = "running-root:";

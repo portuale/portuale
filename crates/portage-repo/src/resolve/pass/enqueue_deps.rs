@@ -168,6 +168,7 @@ pub(crate) fn record_merge_order_deps(args: RecordMergeOrderDepsArgs<'_>) {
     if state.entries[entry_idx].targets_running_root {
         let mut visited_cps: HashSet<(String, String)> = HashSet::new();
         for v in state.visited_atoms.iter() {
+            let v = v.strip_prefix(RUNNING_VISITED_MARK).unwrap_or(v);
             if let Some(a) = parse_dep_atom(v, "pass_enqueue_deps") {
                 visited_cps.insert((a.category, a.package));
             }

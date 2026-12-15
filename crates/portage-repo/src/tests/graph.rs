@@ -2042,6 +2042,50 @@ fn cross_root_bdepend_self_branch_merges_in_both_roots() {
     );
 }
 
+/// A package whose `RDEPEND` and `DEPEND` name the same library (the compiler
+/// shape), asked first for a ROOT, with a second package that builds with it on the
+/// running root: the library is planned for the ROOT as well as for the running
+/// root. The same atom text queued for the running root must not hide it.
+#[test]
+fn cross_root_same_atom_text_is_resolved_once_per_root() {
+    let root = fixtures_root();
+    let running = TempDir::new("portuale-xr-empty-running-root");
+    let config = portage_profile::resolve_config(portage_profile::ResolveConfigArgs {
+        config_root: &root,
+        main_repo_location: &root.join("repo"),
+        overlay_repos: &[("overlay".to_string(), root.join("overlay"))],
+        repo_aliases: &[],
+        main_repo_name: "testrepo",
+        repo_masters: &HashMap::new(),
+        eroot: &root,
+    })
+    .expect("fixture config resolves");
+    let result = ResolveRequest {
+        root_deps_running_root: Some(running.to_path_buf()),
+        backtrack_max: 20,
+        ..ResolveRequest::new(
+            &root,
+            &root,
+            &["dev-lang/xrcc".to_string(), "virtual/xrvirt".to_string()],
+            &config,
+            &fixtures_root().join("distfiles"),
+        )
+    }
+    .resolve()
+    .unwrap_or_else(|e| panic!("resolving the xrcc pair failed: {e}"));
+    assert!(matches!(result.outcome, ResolveOutcome::Complete));
+    let lib_roots: Vec<bool> = result
+        .entries
+        .iter()
+        .filter(|e| e.package == "xrlib")
+        .map(|e| e.targets_running_root)
+        .collect();
+    assert!(
+        lib_roots.contains(&false),
+        "the library is missing from the ROOT plan: {lib_roots:?}"
+    );
+}
+
 /// The cycle guard: each cycle node appears exactly once, not overflow the
 /// stack (the shared seen set is inserted before a package's own deps walk).
 #[test]

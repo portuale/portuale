@@ -83,7 +83,9 @@ pub(crate) fn prepare_queued_atom<'a, 's>(
     // back still records its edge so the cycle reports, as does a same-root
     // soft revisit (both owners list in `--json` `required_by`).
     if owner.is_some()
-        && state.visited_atoms.contains(current_atom)
+        && state
+            .visited_atoms
+            .contains(&visited_key(current_atom, item_targets_running_root))
         && item_targets_running_root
         && !buildtime_hard
     {
@@ -119,7 +121,10 @@ pub(crate) fn prepare_queued_atom<'a, 's>(
             kinds.1 = true;
         }
     }
-    if !state.visited_atoms.insert(current_atom.to_string()) {
+    if !state
+        .visited_atoms
+        .insert(visited_key(current_atom, item_targets_running_root))
+    {
         // Already resolved, but Portage's live `--debug` trace still narrates
         // the re-visit: re-record the edge for the dump's bounded
         // re-narration. `--debug` only; production runs are bit-identical.
