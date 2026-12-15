@@ -2481,6 +2481,83 @@ fn stage_build_dep_wait_survives_a_forward_wait_on_a_reinstall() {
     assert!(deps[0].is_empty(), "mid builds on the installed libc");
 }
 
+/// A package that builds with a helper which depends back on it through a
+/// virtual: the plan puts the package first, and the helper reinstalls later.
+/// The package builds with the installed helper, and the helper still waits
+/// for the package through the virtual.
+#[test]
+fn stage_build_keeps_the_virtual_wait_and_drops_the_build_wait_on_a_reinstall() {
+    let edge = |package: &str, category: &str, key: u8, build: bool| portage_repo::DepEdge {
+        atom: format!("{category}/{package}"),
+        evaluated: format!("{category}/{package}"),
+        category: category.into(),
+        package: package.into(),
+        priority: portage_repo::DepPriority {
+            buildtime: build,
+            runtime: !build,
+            ..portage_repo::DepPriority::default()
+        },
+        disjunctive: false,
+        alt: None,
+        key,
+        walk_chosen: false,
+    };
+    let reinstall = |category: &str, package: &str| {
+        let mut e = source_entry(
+            package,
+            PretendOutcome::Reinstall {
+                version: "1".into(),
+                changed_flags: Vec::new(),
+                deps_changed: false,
+                slot_changed: false,
+                rebuilt_binary: false,
+                new_repo: false,
+                slot_operator_rebuild: false,
+            },
+        );
+        e.category = category.into();
+        e
+    };
+    // plan order: virtual, owner, helper. The helper builds against the
+    // virtual, which needs the owner at run time; the owner builds with the
+    // helper.
+    let mut virt = reinstall("virtual", "schedvirt");
+    virt.deps = vec![edge("schedowner", "dev-libs", 0, false)];
+    let mut owner = source_entry(
+        "schedowner",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    owner.deps = vec![edge("schedhelper", "dev-libs", 4, true)];
+    let mut helper = reinstall("dev-libs", "schedhelper");
+    helper.deps = vec![edge("schedvirt", "virtual", 3, true)];
+    let entries = vec![virt, owner, helper];
+    let mut cps: std::collections::HashMap<(String, String), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        cps.entry((e.category.clone(), e.package.clone()))
+            .or_default()
+            .push(i);
+    }
+    let mut deps = vec![HashSet::from([1]), HashSet::new(), HashSet::from([0])];
+    add_build_dep_edges(&entries, &cps, &mut deps, true);
+    assert!(
+        deps[1].is_empty(),
+        "the owner builds with the installed helper"
+    );
+    assert_eq!(
+        deps[0],
+        HashSet::from([1]),
+        "the virtual waits for the owner"
+    );
+    assert_eq!(
+        deps[2],
+        HashSet::from([0]),
+        "the helper waits for the virtual"
+    );
+}
+
 /// A build dependency is met at the running root: the copy of it that builds
 /// for `ROOT` is not what the owner needs.
 #[test]

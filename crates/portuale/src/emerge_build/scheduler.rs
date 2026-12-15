@@ -1024,6 +1024,12 @@ pub(crate) fn add_build_dep_edges(
                 if j == i || (cross && !entries[j].targets_running_root) {
                     continue;
                 }
+                if stage_build
+                    && j > i
+                    && matches!(entries[j].outcome, PretendOutcome::Reinstall { .. })
+                {
+                    continue;
+                }
                 match gating_path(entries, deps, j, i, stage_build) {
                     None => {
                         if deps[i].insert(j) && stage_build {
@@ -1234,11 +1240,20 @@ pub(crate) fn run_build_scheduler(
         for (i, b) in blocking.iter().enumerate() {
             let mut waits: Vec<String> = b.iter().map(|&d| name(d)).collect();
             waits.sort();
+            let mut all: Vec<String> = deps[i]
+                .iter()
+                .map(|&d| {
+                    let mark = if bridged.contains(&(i, d)) { "~" } else { "" };
+                    format!("{mark}{}", name(d))
+                })
+                .collect();
+            all.sort();
             eprintln!(
-                "stage build: {} #{i}{} waits on {}",
+                "stage build: {} #{i}{} waits on {} | all: {}",
                 name(i),
                 if cyclic.contains(&i) { " (cycle)" } else { "" },
-                waits.join(" ")
+                waits.join(" "),
+                all.join(" ")
             );
         }
     }
