@@ -997,6 +997,23 @@ pub(crate) fn add_build_dep_edges(
     stage_build: bool,
 ) {
     if stage_build {
+        // A post dependency that needs its owner back merges after it.
+        for (i, ds) in deps.iter_mut().enumerate() {
+            ds.retain(|&d| {
+                let post_only = |edges: &[portage_repo::DepEdge], cat: &str, pkg: &str| {
+                    let mut named = edges
+                        .iter()
+                        .filter(|e| e.category == cat && e.package == pkg);
+                    let first = named.clone().next().is_some();
+                    first && named.all(|e| e.priority.runtime_post && !e.priority.runtime)
+                };
+                let (o, p) = (&entries[i], &entries[d]);
+                !(post_only(&o.deps, &p.category, &p.package)
+                    && p.deps
+                        .iter()
+                        .any(|e| e.category == o.category && e.package == o.package))
+            });
+        }
         // A row waiting on a later reinstall builds against the installed copy.
         for (i, ds) in deps.iter_mut().enumerate() {
             ds.retain(|&d| {

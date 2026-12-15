@@ -2617,3 +2617,58 @@ fn a_build_dependency_does_not_wait_on_the_root_instance() {
     add_build_dep_edges(&entries, &cps, &mut deps, true);
     assert_eq!(deps[0], HashSet::from([1]), "the owner waits on its helper");
 }
+
+/// A package whose post dependency needs it at run time does not wait for that
+/// dependency in a stage build: the post dependency merges after it.
+#[test]
+fn stage_build_does_not_wait_on_a_post_dependency_that_needs_it_back() {
+    let edge = |package: &str, runtime: bool, post: bool| portage_repo::DepEdge {
+        atom: format!("dev-libs/{package}"),
+        evaluated: format!("dev-libs/{package}"),
+        category: "dev-libs".into(),
+        package: package.into(),
+        priority: portage_repo::DepPriority {
+            runtime,
+            runtime_post: post,
+            ..portage_repo::DepPriority::default()
+        },
+        disjunctive: false,
+        alt: None,
+        key: 1,
+        walk_chosen: false,
+    };
+    let new = |package: &str| {
+        source_entry(
+            package,
+            PretendOutcome::New {
+                version: "1".into(),
+            },
+        )
+    };
+    // plan order: base, post. base has post as PDEPEND; post needs base.
+    let mut base = new("schedbase");
+    base.deps = vec![edge("schedpost", false, true)];
+    let mut post = new("schedpost");
+    post.deps = vec![edge("schedbase", true, false)];
+    let entries = vec![base, post];
+    let mut cps: std::collections::HashMap<(String, String), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        cps.entry((e.category.clone(), e.package.clone()))
+            .or_default()
+            .push(i);
+    }
+    let mut deps = vec![HashSet::from([1]), HashSet::from([0])];
+    add_build_dep_edges(&entries, &cps, &mut deps, false);
+    assert_eq!(deps[0], HashSet::from([1]), "a normal run keeps the wait");
+    add_build_dep_edges(&entries, &cps, &mut deps, true);
+    assert!(
+        deps[0].is_empty(),
+        "the base does not wait for its post dep"
+    );
+    assert_eq!(
+        deps[1],
+        HashSet::from([0]),
+        "the post dep waits for the base"
+    );
+}
