@@ -132,6 +132,21 @@ Design, from plan §11 plus what was found:
   checkout's directory, as in the commands above. `graft` does not work in a
   worktree.
 
+## State after the closing runs (2026-12-16)
+
+The item is done (plan 09.864 §14.3). To rerun the cell, these are needed and live
+on tmpfs (a container restart wipes them):
+
+- `CELL_PORTAGE_CONFDIR`: releng's stage config plus a reference to `app-alternatives/ninja`
+  (the pinned releng config lacks it).
+- `CELL_EXTRA_DISTFILES`: `portage-3.0.81.3.tar.bz2` and `nano-9.1.tar.xz`; the mirrors no
+  longer carry the first and the guest cannot download the second.
+- `CELL_PRESEED_BUILDS`: a directory of `stageN-amd64-cell.tar.xz*`, with `CELL_STAGES=3`
+  to run stage3 alone; add `CELL_SKIP_RUN=1` to only grade the tarballs there.
+- `CELL_DIAG_TIMEOUT` and `CELL_LOO` for the failure diagnostics. The diagnostic reads
+  `/var/log/portuale/*.log`, because `build.log` is an absolute symlink.
+- A full run of 1, 2 and 3 takes about 3.5 hours and was not done as one run.
+
 ## Closing the item
 
 When S6c-3 is done: flip the plan's `Status:` header and the #864 entry in

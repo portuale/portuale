@@ -1324,3 +1324,7 @@ With `--remote-hostname`, `--pretend` takes the front half of a real remote run:
 
 The scheduler no longer builds one package twice in one build directory (#1049), and every row of a package now waits on the packages that require it (#1051). Both are pinned by unit tests and the merge gate (glibc and bash merge 2 of 2, 0 unexplained). This does not prove the cell passes: it does not. Stage1 stops at `app-misc/pax-utils` because the helper `meson-format-array` sits in a ring of waits (#1053), so the stage1, stage2 and stage3 tarballs were never produced and #864 S6c-3 is open.
 
+## #864 S6c-3: the real-seed catalyst cell builds stage1, stage2 and stage3 (2026-12-16)
+
+Run in a QEMU guest with a real stage3 openrc seed, catalyst's own specs and portuale as the builder inside the chroot. Stage1 and stage2 pass in run l6cat39. Stage3 (296 packages, `emerge -e @system` at `ROOT=/`) passes in run l6cat52, and the grade-only run l6grade1 passes the tree checks: the tarball unpacks, it has `/bin/bash`, a VDB and no builder in `/usr/local/bin`, its own `/usr/bin/emerge` starts in a chroot with `/dev` and `/proc`, and ours starts against its glibc. Stage3 needed three scheduler wait fixes for stage builds (waits on later reinstalls, `BDEPEND` waits with one root, the post dependency of `pam`) and an exit-code fix in the driver; each has a unit test. The proof is split: stages 1 and 2 and stage 3 come from different runs, stage 3 with the earlier tarballs copied in, so no one run carries every fix through all three stages.
+
