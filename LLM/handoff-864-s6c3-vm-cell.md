@@ -156,6 +156,8 @@ portuale commit quoting its short sha; same branch name in both; no push unless 
 Also owed: the new pin of the base image (`vm/pins.sh`) needs L0 and L1 (container and
 VM) run once to re-validate it; the owner asked not to run them before.
 
+Single run (2026-12-16): l6full1, `CELL_STAGES="1 2 3"`, no preseed, 0 FAIL, about 3.5 hours; the earlier note that no one run covered all three stages no longer holds.
+
 ## Standing rules for this work
 
 Commits standalone unless the pairing rule applies; never push unless asked;
