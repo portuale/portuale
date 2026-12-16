@@ -3359,7 +3359,7 @@ mod tests_164 {
         ];
         let owner = Some(("dev-libs".to_string(), "ruparent".to_string()));
         let top: TopLevel<'_> = ["=dev-libs/ruparent-1.0"].into_iter().collect();
-        let got = required_use_dep_chain(&owner, &top, &entries);
+        let got = required_use_dep_chain(&owner, ("dev-libs", "rufail"), &top, &entries);
         assert_eq!(
             got,
             vec![
@@ -3387,7 +3387,7 @@ mod tests_164 {
         })];
         let owner = Some(("dev-libs".to_string(), "ruup".to_string()));
         let top: TopLevel<'_> = ["sys-apps/other"].into_iter().collect();
-        let got = required_use_dep_chain(&owner, &top, &entries);
+        let got = required_use_dep_chain(&owner, ("dev-libs", "rufail"), &top, &entries);
         assert_eq!(
             got,
             vec![(
@@ -3413,7 +3413,7 @@ mod tests_164 {
         })];
         let owner = Some(("dev-libs".to_string(), "rusib".to_string()));
         let top: TopLevel<'_> = ["dev-libs/rusibling"].into_iter().collect();
-        let got = required_use_dep_chain(&owner, &top, &entries);
+        let got = required_use_dep_chain(&owner, ("dev-libs", "rufail"), &top, &entries);
         assert_eq!(
             got,
             vec![(
@@ -3438,7 +3438,10 @@ mod tests_164 {
             source: CandidateSource::Ebuild,
         })];
         let top: TopLevel<'_> = ["dev-libs/rux"].into_iter().collect();
-        assert_eq!(required_use_dep_chain(&None, &top, &entries), Vec::new());
+        assert_eq!(
+            required_use_dep_chain(&None, ("dev-libs", "rux"), &top, &entries),
+            Vec::new()
+        );
         // An `AlreadyInstalled` parent has no merge version to name.
         let installed = vec![entry_164(Entry164Args {
             category: "dev-libs",
@@ -3453,7 +3456,36 @@ mod tests_164 {
         let owner = Some(("dev-libs".to_string(), "ruinst".to_string()));
         let empty: TopLevel<'_> = TopLevel::from_iter([]);
         assert_eq!(
-            required_use_dep_chain(&owner, &empty, &installed),
+            required_use_dep_chain(&owner, ("dev-libs", "rufail"), &empty, &installed),
+            Vec::new()
+        );
+    }
+
+    /// A failing package that is itself a member of a set argument still
+    /// names its set rows; a plain top-level atom stays without a chain.
+    #[test]
+    fn required_use_dep_chain_names_the_set_of_a_failing_set_member() {
+        let entries: Vec<GraphEntry> = Vec::new();
+        let sets: HashMap<String, String> = [(
+            "dev-libs/rumember".to_string(),
+            "@world @selected".to_string(),
+        )]
+        .into();
+        let top = TopLevel {
+            atoms: ["dev-libs/rumember", "dev-libs/ruplain"]
+                .into_iter()
+                .collect(),
+            sets: &sets,
+        };
+        assert_eq!(
+            required_use_dep_chain(&None, ("dev-libs", "rumember"), &top, &entries),
+            vec![
+                ("@selected".to_string(), "set".to_string()),
+                ("@world".to_string(), "argument".to_string()),
+            ]
+        );
+        assert_eq!(
+            required_use_dep_chain(&None, ("dev-libs", "ruplain"), &top, &entries),
             Vec::new()
         );
     }

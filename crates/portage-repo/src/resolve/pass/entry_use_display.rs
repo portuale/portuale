@@ -88,7 +88,8 @@ pub(crate) fn record_entry_use_display(
                     }
                     _ => format!("{}/{}-{version}", key.0, key.1),
                 };
-                let dep_chain = required_use_dep_chain(owner, &ctx.top_level, &state.entries);
+                let dep_chain =
+                    required_use_dep_chain(owner, (&key.0, &key.1), &ctx.top_level, &state.entries);
                 state
                     .required_use_violations
                     .push(render_required_use_block(RenderRequiredUseBlockArgs {

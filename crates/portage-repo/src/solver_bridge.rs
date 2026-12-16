@@ -4761,7 +4761,7 @@ fn bridge_validate_aborts(
         let owner = parents
             .get(&format!("{}-{}", member.cp, member.version))
             .and_then(|requirers| requirers.first().cloned());
-        let dep_chain = required_use_dep_chain(&owner, &top_level, entries);
+        let dep_chain = required_use_dep_chain(&owner, (category, package), &top_level, entries);
         let xinfo = req
             .atoms
             .iter()

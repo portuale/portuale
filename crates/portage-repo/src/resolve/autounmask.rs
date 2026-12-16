@@ -141,20 +141,22 @@ pub(crate) fn render_use_display_pairs(disp: &[(String, String)]) -> String {
 /// The `(node, node_type)` pairs for `_show_unsatisfied_dep`'s trailing
 /// `(dependency required by "<node>" [<node_type>])` lines, narrowed to
 /// portuale's one-level-parent tracking. Empty when the failing package IS
-/// the top-level atom (the atom is already the `xinfo` shown above).
+/// a plain top-level atom (the atom is already the `xinfo` shown above); a
+/// member of a set argument still names its set rows.
 /// Portage: depgraph.py, _show_unsatisfied_dep.
 pub(crate) fn required_use_dep_chain(
     owner: &Option<(String, String)>,
+    failing: (&str, &str),
     top_level: &TopLevel<'_>,
     entries: &[GraphEntry],
 ) -> Vec<(String, String)> {
-    let Some((oc, op)) = owner else {
-        return Vec::new();
-    };
+    let (oc, op) = owner
+        .as_ref()
+        .map_or(failing, |(c, p)| (c.as_str(), p.as_str()));
     let mut chain: Vec<(String, String)> = Vec::new();
-    if let Some(parent) = entries
-        .iter()
-        .find(|e| &e.category == oc && &e.package == op)
+    if let Some(parent) = owner
+        .as_ref()
+        .and_then(|_| entries.iter().find(|e| e.category == oc && e.package == op))
     {
         let parent_version = match &parent.outcome {
             PretendOutcome::New { version } | PretendOutcome::Reinstall { version, .. } => {
@@ -183,7 +185,8 @@ pub(crate) fn required_use_dep_chain(
         .iter()
         .copied()
         .filter(|t| {
-            parse_dep_atom(t, "autounmask").is_some_and(|a| a.category == *oc && a.package == *op)
+            parse_dep_atom(t, "autounmask").is_some_and(|a| a.category == oc && a.package == op)
+                && (owner.is_some() || top_level.sets.contains_key(*t))
         })
         .collect();
     matches.sort_unstable();
