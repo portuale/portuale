@@ -1103,7 +1103,9 @@ fn gating_path(
                 .iter()
                 .filter(|&&d| !(stage_build && forward_runtime(entries, n, d)))
             {
-                parent.entry(d).or_insert(n);
+                if d != from {
+                    parent.entry(d).or_insert(n);
+                }
                 stack.push(d);
             }
         }
