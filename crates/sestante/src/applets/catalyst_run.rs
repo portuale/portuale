@@ -565,14 +565,18 @@ impl Ctx<'_, '_> {
                 &["-e", "--update", "--deep", "--with-bdeps=y", "@system"],
             )?;
         }
-        (self.exec)(&Call {
+        // `etc-update` exits 1 when no update is pending, which is not a failure.
+        match (self.exec)(&Call {
             env: Vec::new(),
             argv: vec![
                 format!("/{BIN}/etc-update"),
                 "--automode".into(),
                 "-5".into(),
             ],
-        })
+        }) {
+            Err(e) if e.ends_with("exit status: 1") => Ok(()),
+            other => other,
+        }
     }
 }
 
@@ -921,6 +925,28 @@ mod tests {
         );
         assert!(calls[0].env.contains(&("ROOT".into(), "/".into())));
         assert_eq!(calls[1].argv[1..], ["--automode", "-5"]);
+    }
+
+    #[test]
+    fn stage3_accepts_an_etc_update_with_nothing_pending() {
+        let (_root, c, o) = fixture("s3e", "stage3", "options = []\n", "");
+        let mut exec = |x: &Call| {
+            if x.argv[0].ends_with("/etc-update") {
+                Err(format!("{} failed: exit status: 1", x.argv.join(" ")))
+            } else {
+                Ok(())
+            }
+        };
+        let mut say = |_: &str, _: String| {};
+        run_local(&o, &c, &c.join("resume"), &mut exec, &mut say).unwrap();
+        let mut exec = |x: &Call| {
+            if x.argv[0].ends_with("/etc-update") {
+                Err(format!("{} failed: exit status: 2", x.argv.join(" ")))
+            } else {
+                Ok(())
+            }
+        };
+        assert!(run_local(&o, &c, &c.join("resume"), &mut exec, &mut say).is_err());
     }
 
     #[test]
