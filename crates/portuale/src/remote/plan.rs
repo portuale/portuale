@@ -168,7 +168,8 @@ pub fn run_remote_resolve(
             json: false,
         });
     }
-    print_preflight_report(PrintPreflightReportArgs {
+    // No failures are left, so the returned code is always success.
+    let _ = print_preflight_report(PrintPreflightReportArgs {
         ctx: &ctx,
         checks: &outcome.checks,
         failures: &outcome.failures,
@@ -706,7 +707,8 @@ pub fn run_remote(ctx: &RemoteContext, json: bool) -> ExitCode {
     for check in &outcome.checks {
         crate::events::remote_preflight(check.name, check.ok, &check.detail);
     }
-    print_preflight_report(PrintPreflightReportArgs {
+    // No failures are left, so the returned code is always success.
+    let _ = print_preflight_report(PrintPreflightReportArgs {
         ctx: &ctx,
         checks: &outcome.checks,
         failures: &outcome.failures,
