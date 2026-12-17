@@ -242,10 +242,10 @@ pub(crate) fn deps_changed(args: DepsChangedArgs<'_>) -> bool {
 }
 
 /// Whether the installed `category/package-version` has run-time dependency
-/// strings (`RDEPEND`, `PDEPEND`) that differ from the ones of its repository
-/// ebuild, each reduced with the installed `USE`, slot operators cut to `:=`
-/// and the libc dependency injected at merge time left out. False when the
-/// package has no ebuild.
+/// strings (`RDEPEND`, `IDEPEND`, `PDEPEND`) that differ from the ones of its
+/// repository ebuild, each reduced with the installed `USE`, slot operators
+/// cut to `:=` and the libc dependency injected at merge time left out. False
+/// when the package has no ebuild.
 // Portage: depgraph.py, _changed_deps; _sets/dbapi.py, ChangedDepsSet
 pub fn installed_deps_changed(
     root: &Path,
@@ -260,7 +260,7 @@ pub fn installed_deps_changed(
         with_bdeps: false,
         gate,
     };
-    deps_changed_for(args, &["RDEPEND", "PDEPEND"])
+    deps_changed_for(args, &["RDEPEND", "IDEPEND", "PDEPEND"])
 }
 
 fn deps_changed_for(args: DepsChangedArgs<'_>, dep_keys: &[&str]) -> bool {
