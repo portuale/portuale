@@ -81,9 +81,12 @@ On nine tasks that `hard` built and failed:
   kept only if the hidden tests passed and `cargo` had run. Seven rows (4
   copies each, 28 steps, sequences up to 147456 tokens) were too few: all 18
   tasks hit the 30 minute limit and 10 ended with a broken build.
-- LoRA tensors in `q8_0` made llama.cpp's Vulkan backend lose the device three
-  times (`ErrorDeviceLost`); the same adapter in `f16` ran all 18 tasks. This
-  was not isolated further.
+- With the `swift-lora` adapter llama.cpp's Vulkan backend lost the device
+  (`ErrorDeviceLost`, an `amdgpu` ring timeout) three times with the adapter in
+  `q8_0` and once more in `f16`, at 78K to 101K tokens of context. The 18 task
+  run in `f16` never went past 50K tokens, so the `0/18` was measured only
+  below that. `swift-base` worked at 128K on the same server. The cause was not
+  isolated, and a two hour retry of one task could not be completed.
 
 ## Limits
 
