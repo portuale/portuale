@@ -2353,6 +2353,46 @@ fn build_dep_edges_wait_on_the_running_root_row_unless_they_close_a_cycle() {
     assert!(deps[1].is_empty(), "the back edge would close a cycle");
 }
 
+/// A build dependency whose row sits on a ring of waits and reaches the
+/// dependent only through that ring is already ordered: no edge is added, and
+/// the search for the path ends instead of circling the ring.
+#[test]
+fn build_dep_edges_end_the_path_search_when_the_dependency_is_on_a_ring() {
+    let edge = |package: &str| portage_repo::DepEdge {
+        atom: format!("dev-libs/{package}"),
+        evaluated: format!("dev-libs/{package}"),
+        category: "dev-libs".into(),
+        package: package.into(),
+        priority: portage_repo::DepPriority::default(),
+        disjunctive: false,
+        alt: None,
+        key: 4,
+        walk_chosen: false,
+    };
+    let new = |package: &str| {
+        source_entry(
+            package,
+            PretendOutcome::New {
+                version: "1".into(),
+            },
+        )
+    };
+    let mut owner = new("schedowner");
+    owner.deps = vec![edge("schedring")];
+    let entries = vec![owner, new("schedring"), new("schedother")];
+    let mut cps: std::collections::HashMap<(String, String), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        cps.entry((e.category.clone(), e.package.clone()))
+            .or_default()
+            .push(i);
+    }
+    // Row 1 and row 2 wait on each other; row 2 also waits on the owner.
+    let mut deps = vec![HashSet::new(), HashSet::from([2]), HashSet::from([1, 0])];
+    add_build_dep_edges(&entries, &cps, &mut deps, false);
+    assert!(deps[0].is_empty(), "the ring already orders the owner");
+}
+
 /// A bootstrap ring that a runtime-only wait on a later row closes: a stage
 /// build cuts that wait, a normal run keeps it and adds no edge.
 #[test]

@@ -153,3 +153,6 @@ the real dispatch loop without merging into the host. Production never sets it.
 ## fn build_dep_on_other_root
 - Added with #1055. A package that names another only as a `BDEPEND` (key 4) needs that package at the running root, where the seed already holds one; the row of it that builds for `ROOT` is a different instance. The wait graph from `required_by` does not tell the two apart, and in the stage1 plan `glibc` waited on the `ROOT` row of `gcc` while `gcc` waited on `glibc`: 99 of 103 packages built, then the merge list could not proceed (cell run 24). Under `STAGE_BUILD` the wait is dropped; a normal run keeps it (#1054).
 
+
+## fn gating_path
+- Found in a seed-desk `emerge -uDavN @world`: after the plan the process grew one Vec to 128 GB and was killed. The search records a parent for each row it reaches; when `from` sits on a ring it got a parent too, so rebuilding the path from `to` walked the ring forever. `from` never gets a parent now, which ends every chain at `from`. Pinned by `build_dep_edges_end_the_path_search_when_the_dependency_is_on_a_ring`.
