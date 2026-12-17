@@ -1047,7 +1047,7 @@ pub(crate) fn add_build_dep_edges(
                 {
                     continue;
                 }
-                match gating_path(entries, deps, j, i, stage_build) {
+                match gating_path(entries, deps, j, i) {
                     None => {
                         if deps[i].insert(j) && stage_build {
                             eprintln!(
@@ -1078,13 +1078,12 @@ pub(crate) fn add_build_dep_edges(
 }
 
 /// The rows from `from` to `to` through the waits that gate a build, if any.
-/// Under `stage_build` a runtime-only wait on a later row does not gate.
+/// A runtime-only wait on a later row does not gate.
 fn gating_path(
     entries: &[GraphEntry],
     deps: &[HashSet<usize>],
     from: usize,
     to: usize,
-    stage_build: bool,
 ) -> Option<Vec<usize>> {
     let mut parent: HashMap<usize, usize> = HashMap::new();
     let mut seen = HashSet::new();
@@ -1099,10 +1098,7 @@ fn gating_path(
             return Some(path);
         }
         if seen.insert(n) {
-            for &d in deps[n]
-                .iter()
-                .filter(|&&d| !(stage_build && forward_runtime(entries, n, d)))
-            {
+            for &d in deps[n].iter().filter(|&&d| !forward_runtime(entries, n, d)) {
                 if d != from {
                     parent.entry(d).or_insert(n);
                 }
@@ -1111,6 +1107,28 @@ fn gating_path(
         }
     }
     None
+}
+
+/// Drops the runtime-only waits on later rows that still close a ring once the
+/// post-merge waits are gone; a wait outside every ring stays.
+// Portage: depgraph.py, _serialize_tasks (cycle break, ignore_medium)
+pub(crate) fn cut_forward_runtime_in_rings(
+    entries: &[GraphEntry],
+    blocking: &mut [HashSet<usize>],
+) {
+    let adj: Vec<Vec<usize>> = blocking
+        .iter()
+        .map(|ds| {
+            let mut v: Vec<usize> = ds.iter().copied().collect();
+            v.sort_unstable();
+            v
+        })
+        .collect();
+    let ring = portage_repo::strongly_connected_components(&adj);
+    let ringed = cyclic_nodes(&adj);
+    for &i in &ringed {
+        blocking[i].retain(|&d| !(ring[i] == ring[d] && forward_runtime(entries, i, d)));
+    }
 }
 
 /// Whether every recorded edge of row `i` on row `d` is runtime-only and `d`
@@ -1249,11 +1267,7 @@ pub(crate) fn run_build_scheduler(
         .collect();
     let cyclic = cyclic_nodes(&adj);
     let mut blocking = blocking_deps(entries, &deps, &cyclic);
-    if stage_build {
-        for &i in &cyclic {
-            blocking[i].retain(|&d| !forward_runtime(entries, i, d));
-        }
-    }
+    cut_forward_runtime_in_rings(entries, &mut blocking);
     if stage_build {
         let name = |n: usize| format!("{}/{}", entries[n].category, entries[n].package);
         for (i, b) in blocking.iter().enumerate() {

@@ -2319,7 +2319,10 @@ fn build_dep_edges_wait_on_the_running_root_row_unless_they_close_a_cycle() {
         evaluated: format!("dev-libs/{package}"),
         category: "dev-libs".into(),
         package: package.into(),
-        priority: portage_repo::DepPriority::default(),
+        priority: portage_repo::DepPriority {
+            buildtime: true,
+            ..portage_repo::DepPriority::default()
+        },
         disjunctive: false,
         alt: None,
         key: 4,
@@ -2393,10 +2396,10 @@ fn build_dep_edges_end_the_path_search_when_the_dependency_is_on_a_ring() {
     assert!(deps[0].is_empty(), "the ring already orders the owner");
 }
 
-/// A bootstrap ring that a runtime-only wait on a later row closes: a stage
-/// build cuts that wait, a normal run keeps it and adds no edge.
+/// A bootstrap ring that a runtime-only wait on a later row closes: the wait
+/// is cut and the build dependency gates, in a normal run as in a stage build.
 #[test]
-fn build_dep_edges_cut_a_forward_runtime_wait_only_for_stage_builds() {
+fn build_dep_edges_cut_a_forward_runtime_wait() {
     let edge = |package: &str, key: u8, build: bool| portage_repo::DepEdge {
         atom: format!("dev-libs/{package}"),
         evaluated: format!("dev-libs/{package}"),
@@ -2440,12 +2443,53 @@ fn build_dep_edges_cut_a_forward_runtime_wait_only_for_stage_builds() {
     let ring = || vec![HashSet::from([2]), HashSet::new(), HashSet::from([1])];
     let mut deps = ring();
     add_build_dep_edges(&entries, &cps, &mut deps, false);
-    assert!(deps[1].is_empty(), "a normal run keeps the ring open");
+    assert_eq!(deps[1], HashSet::from([0]), "a normal run cuts the wait");
     let mut deps = ring();
     add_build_dep_edges(&entries, &cps, &mut deps, true);
     assert_eq!(deps[1], HashSet::from([0]), "a stage build cuts the wait");
     assert!(forward_runtime(&entries, 0, 2));
     assert!(!forward_runtime(&entries, 2, 0), "only a later row");
+}
+
+/// A runtime-only wait on a later row is cut when it closes a ring and kept
+/// when it leaves every ring alone.
+#[test]
+fn forward_runtime_waits_are_cut_only_inside_a_ring() {
+    let edge = |package: &str, build: bool| portage_repo::DepEdge {
+        atom: format!("dev-libs/{package}"),
+        evaluated: format!("dev-libs/{package}"),
+        category: "dev-libs".into(),
+        package: package.into(),
+        priority: portage_repo::DepPriority {
+            buildtime: build,
+            runtime: !build,
+            ..portage_repo::DepPriority::default()
+        },
+        disjunctive: false,
+        alt: None,
+        key: if build { 4 } else { 0 },
+        walk_chosen: false,
+    };
+    let new = |package: &str| {
+        source_entry(
+            package,
+            PretendOutcome::New {
+                version: "1".into(),
+            },
+        )
+    };
+    // plan order: a, b, c. a needs b and c at runtime; b needs a to build.
+    // The ring is a <-> b; the wait of a on c leaves it.
+    let mut a = new("ringa");
+    a.deps = vec![edge("ringb", false), edge("ringc", false)];
+    let mut b = new("ringb");
+    b.deps = vec![edge("ringa", true)];
+    let c = new("ringc");
+    let entries = vec![a, b, c];
+    let mut blocking = vec![HashSet::from([1, 2]), HashSet::from([0]), HashSet::new()];
+    cut_forward_runtime_in_rings(&entries, &mut blocking);
+    assert_eq!(blocking[0], HashSet::from([2]), "only the ring wait is cut");
+    assert_eq!(blocking[1], HashSet::from([0]), "the build wait stays");
 }
 
 /// A stage build that reinstalls a library late in the plan: the rows before it
