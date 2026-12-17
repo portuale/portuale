@@ -120,12 +120,35 @@ pub(crate) fn suggested_use_flip(
         return None;
     }
     if candidate.source != CandidateSource::Binary
-        && flip_breaks_required_use(candidate, category, package, &changes, &use_flags, config)
+        && let Some((required_use, iuse_set)) =
+            required_use_of(candidate, category, package, config)
+        && flip_breaks_required_use(&required_use, &iuse_set, &changes, &use_flags)
     {
         return None;
     }
     changes.sort();
     Some(changes)
+}
+
+/// The candidate's non-empty REQUIRED_USE and the flag domain to check it
+/// against, or `None` when it has none or its metadata cannot be read.
+fn required_use_of(
+    candidate: &Candidate,
+    category: &str,
+    package: &str,
+    config: &portage_profile::Config,
+) -> Option<(String, HashSet<String>)> {
+    let pf = format!("{package}-{}", candidate.version);
+    let metadata = repo_aux_metadata(&candidate.repo_location, category, &pf).ok()?;
+    let required_use = metadata.get("REQUIRED_USE")?.trim();
+    if required_use.is_empty() {
+        return None;
+    }
+    let iuse_set = implicit_iuse_set(
+        metadata.get("IUSE").map(String::as_str).unwrap_or_default(),
+        config,
+    );
+    Some((required_use.to_string(), iuse_set))
 }
 
 /// Whether applying `changes` to `use_flags` turns a satisfied REQUIRED_USE
@@ -134,28 +157,11 @@ pub(crate) fn suggested_use_flip(
 /// REQUIRED_USE on the same package.
 /// Portage: depgraph.py, _pkg_use_enabled (`required_use_satisfied`)
 fn flip_breaks_required_use(
-    candidate: &Candidate,
-    category: &str,
-    package: &str,
+    required_use: &str,
+    iuse_set: &HashSet<String>,
     changes: &[(String, bool)],
     use_flags: &HashSet<String>,
-    config: &portage_profile::Config,
 ) -> bool {
-    let pf = format!("{package}-{}", candidate.version);
-    let Ok(metadata) = repo_aux_metadata(&candidate.repo_location, category, &pf) else {
-        return false;
-    };
-    let required_use = metadata
-        .get("REQUIRED_USE")
-        .map(String::as_str)
-        .unwrap_or_default();
-    if required_use.trim().is_empty() {
-        return false;
-    }
-    let iuse_set = implicit_iuse_set(
-        metadata.get("IUSE").map(String::as_str).unwrap_or_default(),
-        config,
-    );
     let mut flipped = use_flags.clone();
     for (flag, enabled) in changes {
         if *enabled {
@@ -165,7 +171,7 @@ fn flip_breaks_required_use(
         }
     }
     let holds = |set: &HashSet<String>| {
-        portage_required_use::check_required_use(required_use, set, &iuse_set).unwrap_or(true)
+        portage_required_use::check_required_use(required_use, set, iuse_set).unwrap_or(true)
     };
     holds(use_flags) && !holds(&flipped)
 }
