@@ -6,9 +6,7 @@ execution. It ships with the pilot so `emerge` runs on a host with **no
 Portage installed and no Portage checkout**.
 
 Copied verbatim from the ref recorded in `3rdparty/repos.toml`'s
-`[portage]` entry (Portage 3.0.83; the Gentoo `-r1` ebuild's only extra
-patch touches `bintree.py`, so every file here is the tag's, checked
-against the host install's copy in #505), *except* `phase-functions.sh`,
+`[portage]` entry (Portage 3.0.84), *except* `phase-functions.sh`,
 which carries two local changes: the brush strategy #2 temp-file staging
 (`___save_and_filter_ebuild_env` and its three call sites) and the
 `PORTUALE_.*` entry in the saved-environment filter. See its own header
@@ -26,7 +24,7 @@ comment and "Re-syncing" below.
 | `portuale-python` | **portuale-owned** (not upstream): `PORTAGE_PYTHON` points here in native mode; execs `$PORTUALE_BIN __helper python` (#326 D1) |
 | `chmod-lite` | **portuale-owned** (not upstream): execs `$PORTUALE_BIN __helper chmod-lite`, or the checkout's script with `PORTUALE_PYTHON_HELPERS=real` (#326 D1/D2) |
 | `ebuild-ipc` | **portuale-owned** (not upstream): always exits 127, there is no IPC daemon (#326 D6). Upstream 3.0.83 replaced its `ebuild-ipc` symlink with the Python `ebuild-ipc.py`, which is not vendored: `__ebuild_ipc`/`__ebuild_exit` in `isolated-functions.sh` are reached only under `PORTAGE_IPC_DAEMON`, which portuale never sets (#505) |
-| `portageq-wrapper` | **portuale-owned** (not upstream): execs `$PORTUALE_BIN portageq` (feat#157 S6); no `PATH` fallback (#326 D5) |
+| `portageq-wrapper` | **portuale-owned** replacement for upstream's Python wrapper: execs `$PORTUALE_BIN portageq` (feat#157 S6); no `PATH` fallback (#326 D5) |
 | `ecompress-file` | upstream's bash helper, vendored verbatim (it is not in the `3rdparty` checkout overlay path; a missing copy is fatal in `ecompress`) |
 
 ## What's *not* here (and needs no checkout)
@@ -60,11 +58,13 @@ until `crates/portuale/src/helpers/` answers it.
 
 ## Portuale-owned files (a re-sync must not overwrite)
 
-These have no upstream counterpart; `diff -r` ignores them and a re-sync
-never copies over them:
+These are portuale-owned; `diff -r` ignores them and a re-sync never
+copies over them:
 
-- `portuale-python`, `chmod-lite`, `ebuild-ipc` (the `__helper` shims);
-- `portageq-wrapper` (the native `portuale portageq` shim);
+- `portuale-python`, `chmod-lite`, `ebuild-ipc` (the `__helper` shims,
+  with no upstream counterpart);
+- `portageq-wrapper` (the native `portuale portageq` shim, replacing
+  upstream's Python wrapper);
 - `ecompress-file` is upstream's file vendored verbatim (it *is*
   overwritten by a re-sync, byte-identical).
 

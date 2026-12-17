@@ -29,8 +29,8 @@
 
 portage_readonly_metadata=(
 	BDEPEND DEFINED_PHASES DESCRIPTION DEPEND EAPI HOMEPAGE INHERITED
-	IDEPEND IUSE KEYWORDS LICENSE PDEPEND REQUIRED_USE REPOSITORY RESTRICT
-	RDEPEND SRC_URI SLOT
+	IDEPEND IUSE KEYWORDS LICENSE MASKED_USE PDEPEND REQUIRED_USE REPOSITORY
+	RESTRICT RDEPEND SRC_URI SLOT
 )
 
 portage_readonly_vars=(
@@ -124,10 +124,10 @@ __filter_readonly_variables() {
 		# Like compgen -A variable but doesn't require readline support.
 		env -i -- "${qemu_env[@]}" "${BASH}" -c '
 			printf -v p "\${!%s*} " {A..Z} {a..z} _
-			eval "unset p; printf %s\\\\n ${p}"'
+			eval "unset -v p; printf %s\\\\n ${p}"'
 	)
 	for x in "${!bash_vars[@]}"; do
-		[[ -n ${bash_vars[x]} && ${excluded_vars[${bash_vars[x]}]} ]] && unset "bash_vars[x]"
+		[[ -n ${bash_vars[x]} && ${excluded_vars[${bash_vars[x]}]} ]] && unset -v "bash_vars[x]"
 	done
 	# Incorporate other variables that are known to either be set by or be
 	# able to influence bash. This list was last updated for bash-5.3.
@@ -163,7 +163,7 @@ __filter_readonly_variables() {
 	# portageq-wrapper shim, PORTUALE_VDB_* naming the selected
 	# installed-package database) are exported into every phase but must
 	# never be saved into ${T}/environment or the vdb environment.bz2,
-	# which real Portage writes without them (feat#157 S6.4).
+	# which Portage writes without them (feat#157 S6.4).
 	filtered_vars+=( "PORTUALE_.*" )
 
 	if ___eapi_has_BROOT; then
@@ -171,13 +171,13 @@ __filter_readonly_variables() {
 	fi
 	# Don't filter/interfere with prefix variables unless they are
 	# supported by the current EAPI.
-	if ___eapi_has_prefix_variables; then
+	if ___eapi_has_prefix_vars; then
 		filtered_vars+=( ED EPREFIX EROOT )
 		if ___eapi_has_SYSROOT; then
 			filtered_vars+=( ESYSROOT )
 		fi
 	fi
-	if ___eapi_has_PORTDIR_ECLASSDIR; then
+	if ___eapi_has_legacy_repo_vars; then
 		filtered_vars+=( PORTDIR ECLASSDIR )
 	fi
 
@@ -287,7 +287,7 @@ __preprocess_ebuild_env() {
 	__filter_readonly_variables ${_portage_filter_opts} < "${T}"/environment \
 		>> "${T}/environment.filtered" || return $?
 
-	unset _portage_filter_opts
+	unset -v _portage_filter_opts
 	mv "${T}"/environment.filtered "${T}"/environment || return $?
 	rm -f "${T}/environment.success" || return $?
 
@@ -311,7 +311,7 @@ __preprocess_ebuild_env() {
 		source "${PORTAGE_BIN_PATH}/save-ebuild-env.sh" || exit $?
 
 		# Prefer latest make.conf values of these.
-		unset PORTAGE_BZIP2_COMMAND PORTAGE_BUNZIP2_COMMAND
+		unset -v PORTAGE_BZIP2_COMMAND PORTAGE_BUNZIP2_COMMAND
 
 		# Rely on __save_ebuild_env() to filter out any remaining variables
 		# and functions that could interfere with the current environment.
@@ -333,11 +333,18 @@ __preprocess_ebuild_env() {
 }
 
 __ebuild_phase() {
-	local __EBEGIN_EEND_COUNT=0
+	local prior_depth
 
-	declare -F "$1" >/dev/null && __qa_call $1
-	if (( __EBEGIN_EEND_COUNT > 0 )); then
-		eqawarn "QA Notice: ebegin called without eend in $1"
+	if declare -F "$1" >/dev/null; then
+		# Count from zero while the phase function runs, so as to detect
+		# whether it calls ebegin without also calling eend.
+		prior_depth=${___state[ebegin-depth]}
+		___state[ebegin-depth]=0
+		__qa_call "$1"
+		if (( ___state[ebegin-depth] > 0 )); then
+			eqawarn "QA Notice: ebegin called without eend in $1"
+		fi
+		___state[ebegin-depth]=${prior_depth}
 	fi
 }
 
@@ -397,6 +404,8 @@ __dyn_unpack() {
 }
 
 __dyn_clean() {
+	local -a paths
+
 	if [[ -z "${PORTAGE_BUILDDIR}" ]]; then
 		echo "Aborting clean phase because PORTAGE_BUILDDIR is unset!"
 		return 1
@@ -414,43 +423,38 @@ __dyn_clean() {
 	cd "${PORTAGE_PYM_PATH}" || \
 		die "PORTAGE_PYM_PATH does not exist: '${PORTAGE_PYM_PATH}'"
 
-	rm -rf "${PORTAGE_BUILDDIR}/image" "${PORTAGE_BUILDDIR}/homedir" \
-		"${PORTAGE_BUILDDIR}/empty"
-	rm -f "${PORTAGE_BUILDDIR}/.installed"
+	# Never specify the distdir directory by expanding DISTDIR, lest the
+	# user's distfiles directory be removed.
+	paths=( "${PORTAGE_BUILDDIR}"/{image,homedir,empty,.installed,distdir} )
 
 	if [[ ${EMERGE_FROM} = binary ]] \
 		|| ! contains_word keeptemp "${FEATURES}" \
 		&& ! contains_word keepwork "${FEATURES}"
 	then
-		rm -rf "${T}"
+		paths+=( "${T}" )
 	fi
 
 	if [[ ${EMERGE_FROM} = binary ]] || ! contains_word keepwork "${FEATURES}"; then
-		rm -f "${PORTAGE_BUILDDIR}"/.{ebuild_changed,logid,pretended,setuped,unpacked,prepared} \
-			"${PORTAGE_BUILDDIR}"/.{configured,compiled,tested,packaged,instprepped} \
-			"${PORTAGE_BUILDDIR}"/.die_hooks \
-			"${PORTAGE_BUILDDIR}"/.exit_status \
-			"${PORTAGE_BUILDDIR}"/.src_patches
-
-		rm -rf "${PORTAGE_BUILDDIR}/build-info" \
-			"${PORTAGE_BUILDDIR}/.ipc"
-		rm -rf "${WORKDIR}"
-		rm -f "${PORTAGE_BUILDDIR}/files"
+		paths+=(
+			"${PORTAGE_BUILDDIR}"/.{ebuild_changed,logid,pretended,setuped,unpacked,prepared}
+			"${PORTAGE_BUILDDIR}"/.{configured,compiled,tested,packaged,instprepped}
+			"${PORTAGE_BUILDDIR}"/.{die_hooks,exit_status,src_patches}
+			"${PORTAGE_BUILDDIR}"/{build-info,.ipc,files}
+			"${WORKDIR}"
+		)
 	fi
+
+	printf '%s\0' "${paths[@]}" | xargs -0 rm -rf --
 
 	if [[ -f "${PORTAGE_BUILDDIR}/.unpacked" ]]; then
 		printf '%s\0' "${PORTAGE_BUILDDIR}" \
-		| find0 -depth -type d -empty -print0 \
-		| while read -rd ''; do [[ ${REPLY} != "${WORKDIR}"?(/*) ]] && printf '%s\0' "${REPLY}"; done \
-		| ${XARGS:?} -0 rmdir --
+		| find0 -mindepth 1 -maxdepth 1 -print0 \
+		| while read -rd ''; do [[ ${REPLY} != "${WORKDIR}" ]] && printf '%s\0' "${REPLY}"; done \
+		| find0 -depth -type d -empty -delete
 	fi
 
-	# Do not bind this to doebuild defined DISTDIR; don't trust doebuild, and if mistakes are made it'll
-	# result in it wiping the users distfiles directory (bad).
-	rm -rf "${PORTAGE_BUILDDIR}/distdir"
-
 	printf '%s\0' "${PORTAGE_BUILDDIR}" \
-	| find0 -maxdepth 0 -type d -empty -exec rmdir -- {} \;
+	| find0 -maxdepth 0 -type d -empty -delete
 }
 
 __abort_handler() {
@@ -519,7 +523,7 @@ __dyn_prepare() {
 
 	if [[ -d ${S} ]] ; then
 		cd "${S}"
-	elif ___eapi_has_S_WORKDIR_fallback; then
+	elif ___eapi_uses_S_WORKDIR_fallback; then
 		cd "${WORKDIR}"
 	elif [[ -z ${A} ]] && ! __has_phase_defined_up_to prepare; then
 		cd "${WORKDIR}"
@@ -555,7 +559,7 @@ __dyn_configure() {
 
 	if [[ -d ${S} ]] ; then
 		cd "${S}"
-	elif ___eapi_has_S_WORKDIR_fallback; then
+	elif ___eapi_uses_S_WORKDIR_fallback; then
 		cd "${WORKDIR}"
 	elif [[ -z ${A} ]] && ! __has_phase_defined_up_to configure; then
 		cd "${WORKDIR}"
@@ -587,7 +591,7 @@ __dyn_compile() {
 
 	if [[ -d ${S} ]] ; then
 		cd "${S}"
-	elif ___eapi_has_S_WORKDIR_fallback; then
+	elif ___eapi_uses_S_WORKDIR_fallback; then
 		cd "${WORKDIR}"
 	elif [[ -z ${A} ]] && ! __has_phase_defined_up_to compile; then
 		cd "${WORKDIR}"
@@ -621,7 +625,7 @@ __dyn_test() {
 
 	if [[ -d ${S} ]]; then
 		cd "${S}"
-	elif ___eapi_has_S_WORKDIR_fallback; then
+	elif ___eapi_uses_S_WORKDIR_fallback; then
 		cd "${WORKDIR}"
 	elif [[ -z ${A} ]] && ! __has_phase_defined_up_to test; then
 		cd "${WORKDIR}"
@@ -692,7 +696,7 @@ __dyn_install() {
 			fi
 		done
 
-		unset x
+		unset -v x
 	fi
 
 	# This needs to be exported since prepstrip is a separate shell script.
@@ -702,18 +706,18 @@ __dyn_install() {
 
 	__ebuild_phase pre_src_install
 
-	if ___eapi_has_prefix_variables; then
+	if ___eapi_has_prefix_vars; then
 		_x=${ED}
 	else
 		_x=${D}
 	fi
 	rm -rf "${D}"
 	mkdir -p "${_x}"
-	unset _x
+	unset -v _x
 
 	if [[ -d ${S} ]] ; then
 		cd "${S}"
-	elif ___eapi_has_S_WORKDIR_fallback; then
+	elif ___eapi_uses_S_WORKDIR_fallback; then
 		cd "${WORKDIR}"
 	elif [[ -z ${A} ]] && ! __has_phase_defined_up_to install; then
 		cd "${WORKDIR}"
@@ -727,7 +731,7 @@ __dyn_install() {
 	# Reset exeinto(), docinto(), insinto(), and into() state variables
 	# in case the user is running the install phase multiple times
 	# consecutively via the ebuild command.
-	if ___eapi_has_DESTTREE_INSDESTTREE; then
+	if ___eapi_has_legacy_desttree_vars; then
 		export DESTTREE=/usr
 		export INSDESTTREE=""
 	else
@@ -785,30 +789,30 @@ __dyn_install() {
 		size() {
 			local s1=$1
 			local s2=$2
-			local out="$(padl "${s1}" "${s2}") KiB"
+			local out="${ padl "${s1}" "${s2}"; } KiB"
 
 			if [[ ${s1} -gt 1024 ]] ; then
-				s1=$(human ${s1})
+				s1=${ human "${s1}"; }
 				if [[ ${s2} -gt 1024 ]] ; then
-					s2=$(human ${s2})
-					s1=$(padl "${s1}" "${s2}")
+					s2=${ human "${s2}"; }
+					s1=${ padl "${s1}" "${s2}"; }
 				fi
 				out+=" (${s1})"
 			fi
 			echo "${out}"
 		}
-		einfo "Final size of build directory: $(size "${nsz}" "${isz}")"
-		einfo "Final size of installed tree:  $(size "${isz}" "${nsz}")"
+		einfo "Final size of build directory: ${ size "${nsz}" "${isz}"; }"
+		einfo "Final size of installed tree:  ${ size "${isz}" "${nsz}"; }"
 	)
 	__vecho
 
 	cd "${PORTAGE_BUILDDIR}"/build-info
-	set -f
+	set -o noglob
 	local f x
 
 	IFS=$' \t\n\r'
 	for f in CATEGORY DEFINED_PHASES FEATURES INHERITED IUSE \
-		PF PKGUSE SLOT KEYWORDS HOMEPAGE DESCRIPTION \
+		MASKED_USE PF PKGUSE SLOT KEYWORDS HOMEPAGE DESCRIPTION \
 		ASFLAGS CBUILD CC CFLAGS CHOST CTARGET CXX \
 		CXXFLAGS EXTRA_ECONF EXTRA_EINSTALL EXTRA_MAKE \
 		LDFLAGS LIBCFLAGS LIBCXXFLAGS QA_CONFIGURE_OPTIONS \
@@ -831,14 +835,14 @@ __dyn_install() {
 	# Save EPREFIX, since it makes it easy to use chpathtool to
 	# adjust the content of a binary package so that it will
 	# work in a different EPREFIX from the one is was built for.
-	if ___eapi_has_prefix_variables && [[ -n ${EPREFIX} ]]; then
+	if ___eapi_has_prefix_vars && [[ -n ${EPREFIX} ]]; then
 		echo "${EPREFIX}" > EPREFIX
 	fi
 
-	set +f
+	set +o noglob
 
 	# local variables can leak into the saved environment.
-	unset f
+	unset -v f
 
 	# Use safe cwd, avoiding unsafe import for bug #469338.
 	cd "${PORTAGE_PYM_PATH}"
@@ -987,107 +991,105 @@ __ebuild_arg_to_phase() {
 }
 
 __ebuild_phase_funcs() {
-	[[ $# -ne 2 ]] && die "expected exactly 2 args, got $#: $*"
+	local eapi=$1 phase_func=$2
+	local -a phase_funcs
+	local func impl msg
 
-	local eapi=$1
-	local phase_func=$2
-	local all_phases="src_compile pkg_config src_configure pkg_info
-		src_install pkg_nofetch pkg_postinst pkg_postrm pkg_preinst
-		src_prepare pkg_prerm pkg_pretend pkg_setup src_test src_unpack"
-	local x
+	if (( $# != 2 )); then
+		die "${FUNCNAME}: expected exactly 2 args, got $#: ${*@Q}"
+	fi
 
-	# First, set up the error handlers for default*
-	for x in ${all_phases} ; do
-		eval "default_${x}() {
-			die \"default_${x}() is not supported in EAPI='${eapi}' in phase ${phase_func}\"
-		}"
+	phase_funcs=(
+		pkg_config
+		pkg_info
+		pkg_nofetch
+		pkg_postinst
+		pkg_postrm
+		pkg_preinst
+		pkg_prerm
+		pkg_pretend
+		pkg_setup
+		src_compile
+		src_configure
+		src_install
+		src_prepare
+		src_test
+		src_unpack
+	)
+
+	if ! contains_word "${phase_func}" "${phase_funcs[@]}"; then
+		die "${FUNCNAME}: unknown phase function: ${phase_func@Q}"
+	fi
+
+	# Guard against the misuse of default phase functions, which would
+	# otherwise yield only a non-fatal "command not found" error.
+	for func in "${phase_funcs[@]}"; do
+		msg="default_${func}() is not supported in EAPI='${eapi}' in phase ${phase_func}"
+		eval "default_${func} () { die ${msg@Q}; }"
 	done
 
-	# We can just call the specific handler -- it will either error out
-	# on invalid phase or run it.
-	eval "default() {
-		default_${phase_func}
-	}"
+	# Bind the default() function to the current phase, which it would
+	# otherwise be unable to infer prior to EAPI 5.
+	eval "default () { default_${phase_func}; }"
 
-	case "${eapi}" in
-		0|1) # EAPIs not supporting 'default'
-
-			for x in pkg_nofetch src_unpack src_test ; do
-				declare -F ${x} >/dev/null || \
-					eval "$x() { __eapi0_${x}; }"
-			done
-
-			if ! declare -F src_compile >/dev/null ; then
-				case "${eapi}" in
-					0)
-						src_compile() { __eapi0_src_compile; }
-						;;
-					*)
-						src_compile() { __eapi1_src_compile; }
-						;;
-				esac
-			fi
+	# Select the implementation of the default phase function, if any.
+	case ${eapi}:${phase_func} in
+		*:pkg_nofetch | *:src_test | *:src_unpack)
+			impl=__eapi0_${phase_func}
 			;;
-
-		*) # EAPIs supporting 'default'
-
-			# defaults starting with EAPI 0
-			[[ ${phase_func} == pkg_nofetch ]] && \
-				default_pkg_nofetch() { __eapi0_pkg_nofetch; }
-			[[ ${phase_func} == src_unpack ]] && \
-				default_src_unpack() { __eapi0_src_unpack; }
-			[[ ${phase_func} == src_test ]] && \
-				default_src_test() { __eapi0_src_test; }
-
-			# defaults starting with EAPI 2
-			[[ ${phase_func} == src_prepare ]] && \
-				default_src_prepare() { __eapi2_src_prepare; }
-			[[ ${phase_func} == src_configure ]] && \
-				default_src_configure() { __eapi2_src_configure; }
-			[[ ${phase_func} == src_compile ]] && \
-				default_src_compile() { __eapi2_src_compile; }
-
-			# bind supported phases to the defaults
-			declare -F pkg_nofetch >/dev/null || \
-				pkg_nofetch() { default; }
-			declare -F src_unpack >/dev/null || \
-				src_unpack() { default; }
-			declare -F src_prepare >/dev/null || \
-				src_prepare() { default; }
-			declare -F src_configure >/dev/null || \
-				src_configure() { default; }
-			declare -F src_compile >/dev/null || \
-				src_compile() { default; }
-			declare -F src_test >/dev/null || \
-				src_test() { default; }
-
-			# defaults starting with EAPI 4
-			if [[ ${eapi} != [23] ]]; then
-				[[ ${phase_func} == src_install ]] && \
-					default_src_install() { __eapi4_src_install; }
-
-				declare -F src_install >/dev/null || \
-					src_install() { default; }
-			fi
-
-			# defaults starting with EAPI 6
-			if [[ ${eapi} != [2-5] ]]; then
-				[[ ${phase_func} == src_prepare ]] && \
-					default_src_prepare() { __eapi6_src_prepare; }
-				[[ ${phase_func} == src_install ]] && \
-					default_src_install() { __eapi6_src_install; }
-
-				declare -F src_prepare >/dev/null || \
-					src_prepare() { default; }
-			fi
-
-			# defaults starting with EAPI 8
-			if [[ ${eapi} != [2-7] ]]; then
-				[[ ${phase_func} == src_prepare ]] && \
-					default_src_prepare() { __eapi8_src_prepare; }
-			fi
+		0:src_compile)
+			impl=__eapi0_src_compile
 			;;
+		1:src_compile)
+			impl=__eapi1_src_compile
+			;;
+		*:src_compile)
+			impl=__eapi2_src_compile
+			;;
+		[01]:src_configure)
+			return
+			;;
+		*:src_configure)
+			impl=__eapi2_src_configure
+			;;
+		[0-3]:src_install)
+			return
+			;;
+		[45]:src_install)
+			impl=__eapi4_src_install
+			;;
+		*:src_install)
+			impl=__eapi6_src_install
+			;;
+		[01]:src_prepare)
+			return
+			;;
+		[2-5]:src_prepare)
+			impl=__eapi2_src_prepare
+			;;
+		[67]:src_prepare)
+			impl=__eapi6_src_prepare
+			;;
+		*:src_prepare)
+			impl=__eapi8_src_prepare
+			;;
+		*)
+			return
 	esac
+
+	# Define the phase function, should the ebuild not already have done
+	# so. Prior to EAPI 2, it must call the implementation directly, there
+	# being no default() function.
+	if [[ ${eapi} == [01] ]]; then
+		if ! declare -F "${phase_func}" >/dev/null; then
+			eval "${phase_func} () { ${impl}; }"
+		fi
+	else
+		eval "default_${phase_func} () { ${impl}; }"
+		if ! declare -F "${phase_func}" >/dev/null; then
+			eval "${phase_func} () { default; }"
+		fi
+	fi
 }
 
 __ebuild_main() {
@@ -1130,7 +1132,7 @@ __ebuild_main() {
 		if [[ -n ${x} ]] ; then
 			export SANDBOX_ON=${x}
 		fi
-		unset x
+		unset -v x
 	fi
 
 	# Force configure scripts that automatically detect ccache to
@@ -1157,9 +1159,9 @@ __ebuild_main() {
 		if [[ ${PORTAGE_DEBUG} != 1 || $- == *x* ]]; then
 			__ebuild_phase_with_hooks pkg_${1}
 		else
-			set -x
+			set -o xtrace
 			__ebuild_phase_with_hooks pkg_${1}
-			set +x
+			set +o xtrace
 		fi
 		if [[ -n ${PORTAGE_UPDATE_ENV} ]] ; then
 			# Update environment.bz2 in case installation phases
@@ -1206,7 +1208,7 @@ __ebuild_main() {
 				CFLAGS CXXFLAGS LDFLAGS LIBCFLAGS LIBCXXFLAGS ; do
 				[[ ${!x+set} = set ]] && export ${x}
 			done
-			unset x
+			unset -v x
 
 			contains_word distcc "${FEATURES}" \
 			&& [[ ${DISTCC_DIR} ]] \
@@ -1238,9 +1240,9 @@ __ebuild_main() {
 		if [[ ${PORTAGE_DEBUG} != 1 || $- == *x* ]]; then
 			__dyn_${1}
 		else
-			set -x
+			set -o xtrace
 			__dyn_${1}
-			set +x
+			set +o xtrace
 		fi
 		export SANDBOX_ON="0"
 		;;
@@ -1252,15 +1254,15 @@ __ebuild_main() {
 		if [[ ${PORTAGE_DEBUG} != 1 || $- == *x* ]]; then
 			__dyn_${1}
 		else
-			set -x
+			set -o xtrace
 			__dyn_${1}
-			set +x
+			set +o xtrace
 		fi
 
 		# The ebuild is sourced by the time pkg_setup has run, so PATCHES
 		# is visible here. Record when it is set: the default src_prepare
 		# applies it, so the no-op src-phase skip must not fire.
-		if [[ ${1} == setup && -n ${PATCHES} ]]; then
+		if [[ $1 == setup ]] && _=${| __expand_words "${PATCHES@a}" "${PATCHES[@]}"; }; then
 			: > "${PORTAGE_BUILDDIR}/.src_patches"
 		fi
 		;;
@@ -1283,15 +1285,11 @@ __ebuild_main() {
 		cd "${PORTAGE_PYM_PATH}"
 		___save_and_filter_ebuild_env "${T}/environment" --filter-features \
 			|| die "__save_ebuild_env failed"
-
-		chgrp "${PORTAGE_GRPNAME:-portage}" "${T}/environment"
-		chmod g+w "${T}/environment"
 	fi
 
 	[[ -n ${PORTAGE_EBUILD_EXIT_FILE} ]] && : > "${PORTAGE_EBUILD_EXIT_FILE}"
 	if [[ -n ${PORTAGE_IPC_DAEMON} ]] ; then
-		[[ ! -s ${SANDBOX_LOG} ]]
-
-		__ebuild_exit $?
+		[[ -s ${SANDBOX_LOG} ]] && die "Sandbox violations found, exiting"
+		__ebuild_exit 0
 	fi
 }

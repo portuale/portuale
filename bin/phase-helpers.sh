@@ -3,7 +3,7 @@
 # Distributed under the terms of the GNU General Public License v2
 # shellcheck disable=2128,2188
 
-if ___eapi_has_DESTTREE_INSDESTTREE; then
+if ___eapi_has_legacy_desttree_vars; then
 	export DESTTREE=/usr
 	export INSDESTTREE=""
 else
@@ -41,7 +41,7 @@ into() {
 		export __E_DESTTREE=""
 	else
 		export __E_DESTTREE=$1
-		if ! ___eapi_has_prefix_variables; then
+		if ! ___eapi_has_prefix_vars; then
 			local ED=${D}
 		fi
 		if [[ ! -d "${ED%/}/${__E_DESTTREE#/}" ]]; then
@@ -55,7 +55,7 @@ into() {
 		fi
 	fi
 
-	if ___eapi_has_DESTTREE_INSDESTTREE; then
+	if ___eapi_has_legacy_desttree_vars; then
 		export DESTTREE=${__E_DESTTREE}
 	fi
 }
@@ -65,7 +65,7 @@ insinto() {
 		export __E_INSDESTTREE=""
 	else
 		export __E_INSDESTTREE=${1}
-		if ! ___eapi_has_prefix_variables; then
+		if ! ___eapi_has_prefix_vars; then
 			local ED=${D}
 		fi
 		if [[ ! -d "${ED%/}/${__E_INSDESTTREE#/}" ]]; then
@@ -79,7 +79,7 @@ insinto() {
 		fi
 	fi
 
-	if ___eapi_has_DESTTREE_INSDESTTREE; then
+	if ___eapi_has_legacy_desttree_vars; then
 		export INSDESTTREE=${__E_INSDESTTREE}
 	fi
 }
@@ -89,7 +89,7 @@ exeinto() {
 		export __E_EXEDESTTREE=""
 	else
 		export __E_EXEDESTTREE="${1}"
-		if ! ___eapi_has_prefix_variables; then
+		if ! ___eapi_has_prefix_vars; then
 			local ED=${D}
 		fi
 		if [[ ! -d "${ED%/}/${__E_EXEDESTTREE#/}" ]]; then
@@ -109,7 +109,7 @@ docinto() {
 		export __E_DOCDESTTREE=""
 	else
 		export __E_DOCDESTTREE="${1}"
-		if ! ___eapi_has_prefix_variables; then
+		if ! ___eapi_has_prefix_vars; then
 			local ED=${D}
 		fi
 		if [[ ! -d "${ED%/}/usr/share/doc/${PF}/${__E_DOCDESTTREE#/}" ]]; then
@@ -152,7 +152,7 @@ exeopts() {
 libopts() {
 	local IFS
 
-	if ! ___eapi_has_dolib_libopts; then
+	if ! ___eapi_dolib_uses_libopts; then
 		die "'${FUNCNAME}' has been banned for EAPI '${EAPI}'"
 	elif has -s "$@"; then
 		die "Never call libopts() with -s"
@@ -169,7 +169,7 @@ docompress() {
 		shift
 
 		for f; do
-			f=$(__strip_duplicate_slashes "${f}"); f=${f%/}
+			f=${| __strip_duplicate_slashes "${f}"; }; f=${f%/}
 			[[ ${f:0:1} = / ]] || f="/${f}"
 			for g in "${PORTAGE_DOCOMPRESS_SKIP[@]}"; do
 				[[ ${f} = "${g}" ]] && continue 2
@@ -178,7 +178,7 @@ docompress() {
 		done
 	else
 		for f; do
-			f=$(__strip_duplicate_slashes "${f}"); f=${f%/}
+			f=${| __strip_duplicate_slashes "${f}"; }; f=${f%/}
 			[[ ${f:0:1} = / ]] || f="/${f}"
 			for g in "${PORTAGE_DOCOMPRESS[@]}"; do
 				[[ ${f} = "${g}" ]] && continue 2
@@ -195,7 +195,7 @@ dostrip() {
 	if [[ $1 = "-x" ]]; then
 		shift
 		for f; do
-			f=$(__strip_duplicate_slashes "${f}"); f=${f%/}
+			f=${| __strip_duplicate_slashes "${f}"; }; f=${f%/}
 			[[ ${f:0:1} = / ]] || f="/${f}"
 			for g in "${PORTAGE_DOSTRIP_SKIP[@]}"; do
 				[[ ${f} = "${g}" ]] && continue 2
@@ -204,7 +204,7 @@ dostrip() {
 		done
 	else
 		for f; do
-			f=$(__strip_duplicate_slashes "${f}"); f=${f%/}
+			f=${| __strip_duplicate_slashes "${f}"; }; f=${f%/}
 			[[ ${f:0:1} = / ]] || f="/${f}"
 			for g in "${PORTAGE_DOSTRIP[@]}"; do
 				[[ ${f} = "${g}" ]] && continue 2
@@ -223,7 +223,7 @@ useq() {
 
 usev() {
 	local nargs=1
-	___eapi_usev_has_second_arg && nargs=2
+	___eapi_usev_has_false_arg && nargs=2
 	[[ ${#} -gt ${nargs} ]] && die "usev takes at most ${nargs} arguments"
 
 	if use ${1}; then
@@ -292,7 +292,7 @@ use_with() {
 		return 1
 	fi
 
-	if ___eapi_use_enable_and_use_with_support_empty_third_argument; then
+	if ___eapi_use_enable_empty_third_arg; then
 		local UW_SUFFIX=${3+=$3}
 	else
 		local UW_SUFFIX=${3:+=$3}
@@ -314,7 +314,7 @@ use_enable() {
 		return 1
 	fi
 
-	if ___eapi_use_enable_and_use_with_support_empty_third_argument; then
+	if ___eapi_use_enable_empty_third_arg; then
 		local UE_SUFFIX=${3+=$3}
 	else
 		local UE_SUFFIX=${3:+=$3}
@@ -369,7 +369,7 @@ unpack() {
 	___eapi_unpack_supports_xz  && suffixes+=( xz )
 
 	# Compose a finalised dictionary of supported suffixes.
-	if ! ___eapi_unpack_is_case_sensitive; then
+	if ! ___eapi_unpack_matches_case; then
 		# Induce lowercase conversion upon all subsequent assignments.
 		typeset -l suffix
 	fi
@@ -386,7 +386,7 @@ unpack() {
 	done
 
 	# Ensure that xz(1) operates in its multi-threaded mode.
-	XZ_OPT="-T$(___makeopts_jobs)"
+	XZ_OPT="-T${| ___makeopts_jobs; }"
 
 	for f; do
 		# wrt PMS 12.3.15 Misc Commands
@@ -396,7 +396,7 @@ unpack() {
 		elif [[ ${f} == ./* ]]; then
 			# relative path starting with './'
 			srcdir=
-		elif ___eapi_unpack_supports_absolute_paths; then
+		elif ___eapi_unpack_allows_abs_paths; then
 			# EAPI 6 allows absolute and deep relative paths
 			srcdir=
 			if [[ ${f} == "${DISTDIR%/}"/* ]]; then
@@ -488,7 +488,7 @@ unpack() {
 				unrar x -idq -o+ "${srcdir}${f}"
 				;;
 			tar.bz|tar.bz2|tbz|tbz2)
-				gtar -I "${bzip2_cmd-bzip2} -c" -xof "${srcdir}${f}"
+				gtar --use-compress-program="${bzip2_cmd-bzip2} -c" -xof "${srcdir}${f}"
 				;;
 			tar|tar.*|tgz)
 				# GNU tar recognises various file suffixes, for
@@ -515,18 +515,9 @@ econf() {
 	local x
 	local pid=${BASHPID}
 
-	if ! ___eapi_has_prefix_variables; then
+	if ! ___eapi_has_prefix_vars; then
 		local EPREFIX=
 	fi
-
-	__hasg() {
-		local x s=$1
-		shift
-		for x ; do [[ ${x} == ${s} ]] && echo "${x}" && return 0 ; done
-		return 1
-	}
-
-	__hasgq() { __hasg "$@" >/dev/null ; }
 
 	local ___phase_func
 	__ebuild_arg_to_phase "${EBUILD_PHASE}" ___phase_func
@@ -571,37 +562,37 @@ econf() {
 		fi
 
 		local conf_args=()
-		if ___eapi_econf_passes_--disable-dependency-tracking || ___eapi_econf_passes_--disable-silent-rules || ___eapi_econf_passes_--docdir_and_--htmldir || ___eapi_econf_passes_--with-sysroot; then
-			local conf_help=$("${ECONF_SOURCE}/configure" --help 2>/dev/null)
+		if ___eapi_econf_disables_dep_tracking || ___eapi_econf_disables_silent_rules || ___eapi_econf_sets_docdirs || ___eapi_econf_sets_sysroot; then
+			local conf_help=${ "${ECONF_SOURCE}/configure" --help 2>/dev/null; }
 
-			if ___eapi_econf_passes_--datarootdir; then
+			if ___eapi_econf_sets_datarootdir; then
 				if [[ ${conf_help} == *--datarootdir* ]]; then
 					conf_args+=( --datarootdir="${EPREFIX}"/usr/share )
 				fi
 			fi
 
-			if ___eapi_econf_passes_--disable-dependency-tracking; then
+			if ___eapi_econf_disables_dep_tracking; then
 				if [[ ${conf_help} == \
 						*--disable-dependency-tracking[^A-Za-z0-9+_.-]* ]]; then
 					conf_args+=( --disable-dependency-tracking )
 				fi
 			fi
 
-			if ___eapi_econf_passes_--disable-silent-rules; then
+			if ___eapi_econf_disables_silent_rules; then
 				if [[ ${conf_help} == \
 						*--disable-silent-rules[^A-Za-z0-9+_.-]* ]]; then
 					conf_args+=( --disable-silent-rules )
 				fi
 			fi
 
-			if ___eapi_econf_passes_--disable-static; then
+			if ___eapi_econf_disables_static; then
 				if [[ ${conf_help} == *--enable-shared[^A-Za-z0-9+_.-]* &&
 						${conf_help} == *--enable-static[^A-Za-z0-9+_.-]* ]]; then
 					conf_args+=( --disable-static )
 				fi
 			fi
 
-			if ___eapi_econf_passes_--docdir_and_--htmldir; then
+			if ___eapi_econf_sets_docdirs; then
 				if [[ ${conf_help} == *--docdir* ]]; then
 					conf_args+=( --docdir="${EPREFIX}/usr/share/doc/${PF}" )
 				fi
@@ -611,7 +602,7 @@ econf() {
 				fi
 			fi
 
-			if ___eapi_econf_passes_--with-sysroot; then
+			if ___eapi_econf_sets_sysroot; then
 				if [[ ${conf_help} == *--with-sysroot[^A-Za-z0-9+_.-]* ]]; then
 					conf_args+=( --with-sysroot="${ESYSROOT:-/}" )
 				fi
@@ -625,9 +616,23 @@ econf() {
 			libdir=${!libdir_var}
 		fi
 
-		if [[ -n ${libdir} ]] && ! __hasgq --libdir=\* "$@" ; then
-			export CONF_PREFIX=$(__hasg --exec-prefix=\* "$@")
-			[[ -z ${CONF_PREFIX} ]] && CONF_PREFIX=$(__hasg --prefix=\* "$@")
+		# Record the first occurrence of each option affecting libdir.
+		local libdir_opt exec_prefix_opt prefix_opt
+		for x; do
+			case ${x} in
+				--libdir=*)
+					: "${libdir_opt:=${x}}"
+					;;
+				--exec-prefix=*)
+					: "${exec_prefix_opt:=${x}}"
+					;;
+				--prefix=*)
+					: "${prefix_opt:=${x}}"
+			esac
+		done
+
+		if [[ -n ${libdir} && ! ${libdir_opt} ]] ; then
+			export CONF_PREFIX=${exec_prefix_opt:-${prefix_opt}}
 
 			: ${CONF_PREFIX:=${EPREFIX}/usr}
 			CONF_PREFIX=${CONF_PREFIX#*=}
@@ -636,7 +641,7 @@ econf() {
 			[[ ${libdir} != /* ]] && libdir="/${libdir}"
 
 			conf_args+=(
-				--libdir="$(__strip_duplicate_slashes "${CONF_PREFIX}${libdir}")"
+				--libdir="${| __strip_duplicate_slashes "${CONF_PREFIX}${libdir}"; }"
 			)
 		fi
 
@@ -666,7 +671,7 @@ econf() {
 			fi
 
 			# econf dies unconditionally in EAPIs 0 to 3
-			___eapi_helpers_can_die || die "econf failed"
+			___eapi_helpers_die_on_failure || die "econf failed"
 			__helpers_die "econf failed"
 			return 1
 		fi
@@ -685,7 +690,7 @@ einstall() {
 
 	# CONF_PREFIX is only set if they didn't pass in libdir above.
 	local LOCAL_EXTRA_EINSTALL="${EXTRA_EINSTALL}"
-	if ! ___eapi_has_prefix_variables; then
+	if ! ___eapi_has_prefix_vars; then
 		local ED=${D}
 	fi
 
@@ -696,7 +701,7 @@ einstall() {
 
 	if [[ "${libdir}" && -v CONF_PREFIX ]]; then
 		local destlibdir="${D%/}/${CONF_PREFIX}/${libdir}"
-		destlibdir="$(__strip_duplicate_slashes "${destlibdir}")"
+		destlibdir=${| __strip_duplicate_slashes "${destlibdir}"; }
 		LOCAL_EXTRA_EINSTALL="libdir=${destlibdir} ${LOCAL_EXTRA_EINSTALL}"
 	fi
 
@@ -763,7 +768,7 @@ __eapi0_src_test() {
 	# to emulate the desired parts of emake behavior.
 	local emake_cmd="${MAKE:-make} ${MAKEOPTS} ${EXTRA_EMAKE}"
 	local internal_opts=
-	if ___eapi_default_src_test_disables_parallel_jobs; then
+	if ___eapi_default_src_test_runs_serial; then
 		internal_opts+=" -j1"
 	fi
 
@@ -800,35 +805,58 @@ __eapi2_src_compile() {
 }
 
 __eapi4_src_install() {
+	local -a REPLY
+	local path
+
 	if [[ -f Makefile || -f GNUmakefile || -f makefile ]] ; then
 		emake DESTDIR="${D}" install
 	fi
 
-	# To use declare -p determines whether a variable was declared but not
-	# whether it was set. Unfortunately, the language of EAPI 4 requires
-	# that it be this way.
+	# For EAPIs 4 and 5, PMS requires that the default documentation be
+	# installed if DOCS is undeclared, rather than unassigned.
 	# https://projects.gentoo.org/pms/4/pms.html#x1-10400010.1.9
-	if ! declare -p DOCS &>/dev/null ; then
-		local d
-		for d in README* ChangeLog AUTHORS NEWS TODO CHANGES \
-				THANKS BUGS FAQ CREDITS CHANGELOG ; do
-			[[ -s "${d}" ]] && dodoc "${d}"
+	if ! declare -p DOCS &>/dev/null; then
+		for path in \
+			README* ChangeLog AUTHORS NEWS TODO CHANGES THANKS \
+			BUGS FAQ CREDITS CHANGELOG
+		do
+			[[ -s ${path} ]] && dodoc "${path}"
 		done
-	elif [[ ${DOCS@a} == *a* ]] ; then
-		dodoc "${DOCS[@]}"
 	else
-		dodoc ${DOCS}
+		__expand_words "${DOCS@a}" "${DOCS[@]}"
+		dodoc "${REPLY[@]}"
 	fi
 }
 
 __eapi6_src_prepare() {
-	if [[ ${PATCHES@a} == *a* ]] ; then
-		[[ ${#PATCHES[@]} -gt 0 ]] && eapply "${PATCHES[@]}"
-	elif [[ -n ${PATCHES} ]]; then
-		eapply ${PATCHES}
-	fi
+	local -a REPLY
 
+	if __expand_words "${PATCHES@a}" "${PATCHES[@]}"; then
+		eapply "$@" "${REPLY[@]}"
+	fi
 	eapply_user
+}
+
+__expand_words() {
+	local attr=$1
+	local IFS
+	shift
+
+	case ${attr} in
+		*a*)
+			REPLY=( "$@" )
+			;;
+		*A*)
+			# PMS makes no provision for associative arrays, and
+			# there is no telling whether the keys or the values
+			# ought to be the words. Yield none.
+			REPLY=()
+			;;
+		*)
+			# shellcheck disable=2206
+			REPLY=( $* )
+	esac
+	(( ${#REPLY[@]} ))
 }
 
 __eapi6_src_install() {
@@ -840,14 +868,7 @@ __eapi6_src_install() {
 }
 
 __eapi8_src_prepare() {
-	local f
-	if [[ ${PATCHES@a} == *a* ]] ; then
-		[[ ${#PATCHES[@]} -gt 0 ]] && eapply -- "${PATCHES[@]}"
-	elif [[ -n ${PATCHES} ]]; then
-		eapply -- ${PATCHES}
-	fi
-
-	eapply_user
+	__eapi6_src_prepare --
 }
 
 ___best_version_and_has_version_common() {
@@ -864,17 +885,17 @@ ___best_version_and_has_version_common() {
 	[[ $# -gt 0 ]] && die "${FUNCNAME[1]}: unused argument(s): $*"
 
 	case ${root_arg} in
-		"") if ___eapi_has_prefix_variables; then
+		"") if ___eapi_has_prefix_vars; then
 				root=${ROOT%/}/${EPREFIX#/}
 			else
 				root=${ROOT}
 			fi ;;
 		--host-root)
-			if ! ___eapi_best_version_and_has_version_support_--host-root; then
+			if ! ___eapi_version_query_has_host_root; then
 				die "${FUNCNAME[1]}: option ${root_arg} is not supported with EAPI ${EAPI}"
 			fi
 
-			if ___eapi_has_prefix_variables; then
+			if ___eapi_has_prefix_vars; then
 				# Since portageq requires the root argument be consistent
 				# with EPREFIX, ensure consistency here (bug #655414).
 				root=/${PORTAGE_OVERRIDE_EPREFIX#/}
@@ -883,10 +904,10 @@ ___best_version_and_has_version_common() {
 				root=/
 			fi ;;
 		-r|-d|-b)
-			if ! ___eapi_best_version_and_has_version_support_-b_-d_-r; then
+			if ! ___eapi_version_query_has_root_opts; then
 				die "${FUNCNAME[1]}: option ${root_arg} is not supported with EAPI ${EAPI}"
 			fi
-			if ___eapi_has_prefix_variables; then
+			if ___eapi_has_prefix_vars; then
 				case ${root_arg} in
 					-r) root=${ROOT%/}/${EPREFIX#/} ;;
 					-d) root=${ESYSROOT:-/} ;;
@@ -975,32 +996,29 @@ fi
 
 if ___eapi_has_einstalldocs; then
 	einstalldocs() (
-		local f
+		local -a REPLY
+		local file
 
-		# The implementation deviates from PMS, which purports to be
-		# concerned with whether the "DOCS variable is unset". In fact,
-		# the implementation checks whether the variable is undeclared.
-		# However, it is PMS that is in the wrong. See bug #962934.
-		if [[ ! ${DOCS@A} ]]; then
-			for f in README* ChangeLog AUTHORS NEWS TODO CHANGES \
+		# PMS requires that the default documentation be installed if
+		# DOCS is unassigned. An empty array counts as assigned, but an
+		# array declared without a value does not. These two cases are
+		# distinguished by checking the output of the declare builtin
+		# for an <equals-sign>.
+		if [[ ${ declare -p DOCS 2>/dev/null; } != *=* ]]; then
+			for file in \
+				README* ChangeLog AUTHORS NEWS TODO CHANGES \
 				THANKS BUGS FAQ CREDITS CHANGELOG
 			do
-				if [[ -f ${f} && -s ${f} ]]; then
-					docinto / && dodoc "${f}"
+				if [[ -f ${file} && -s ${file} ]]; then
+					docinto / && dodoc "${file}"
 				fi
 			done
-		elif [[ ${DOCS@a} == *a* ]] && (( ${#DOCS[@]} )); then
-			docinto / && dodoc -r "${DOCS[@]}"
-		elif [[ ${DOCS@a} != *[aA]* && ${DOCS} ]]; then
-			# shellcheck disable=2086
-			docinto / && dodoc -r ${DOCS}
+		elif __expand_words "${DOCS@a}" "${DOCS[@]}"; then
+			docinto / && dodoc -r "${REPLY[@]}"
 		fi
 
-		if [[ ${HTML_DOCS@a} == *a* ]] && (( ${#HTML_DOCS[@]} )); then
-			docinto html && dodoc -r "${HTML_DOCS[@]}"
-		elif [[ ${HTML_DOCS@a} != *[aA]* && ${HTML_DOCS} ]]; then
-			# shellcheck disable=2086
-			docinto html && dodoc -r ${HTML_DOCS}
+		if __expand_words "${HTML_DOCS@a}" "${HTML_DOCS[@]}"; then
+			docinto html && dodoc -r "${REPLY[@]}"
 		fi
 	)
 fi
@@ -1021,7 +1039,7 @@ if ___eapi_has_eapply; then
 		# -g0 to guarantee no VCS interaction
 		# --no-backup-if-mismatch not to pollute the sources
 		set -- -p1 -f -g0 --no-backup-if-mismatch "$@"
-		if output=$(LC_ALL= LC_MESSAGES=C patch "$@" < "${patch}" 2>&1); then
+		if output=${ LC_ALL= LC_MESSAGES=C patch "$@" < "${patch}" 2>&1; }; then
 			# The patch was successfully applied. Maintain silence
 			# unless applied with fuzz.
 			if [[ ${output} == *[0-9]' with fuzz '[0-9]* ]]; then
@@ -1117,13 +1135,10 @@ if ___eapi_has_eapply_user; then
 		local path=$1
 		local reset_shopts count i
 
-		# The globskipdots option was introduced by bash-5.2. Unless
-		# disabled, it prevents the matching of the . and .. entries.
-		reset_shopts=$(
-			shopt -p globskipdots 2>/dev/null
-			shopt -p nullglob extglob
-		)
-		[[ ${reset_shopts} == *globskipdots* ]] && shopt -u globskipdots
+		# Unless disabled, the globskipdots option prevents the matching
+		# of the . and .. entries.
+		reset_shopts=${ shopt -p globskipdots nullglob extglob; }
+		shopt -u globskipdots
 		shopt -s nullglob extglob
 		[[ ${path} && ${path} != */ ]] && path+=/
 		eval 'dirents=( "${path}"@(.?(.)|*) );' "${reset_shopts}"
@@ -1143,7 +1158,6 @@ if ___eapi_has_eapply_user; then
 		local basename basedir columns tagfile hr d f
 		local -A patch_by
 		local -a dirents
-		local IFS
 
 		[[ ${EBUILD_PHASE} == prepare ]] || \
 			die "eapply_user() called during invalid phase: ${EBUILD_PHASE}"
@@ -1154,10 +1168,6 @@ if ___eapi_has_eapply_user; then
 		>> "${tagfile}"
 
 		basedir=${PORTAGE_CONFIGROOT%/}/etc/portage/patches
-
-		columns=${COLUMNS:-0}
-		[[ ${columns} == 0 ]] && columns=$(set -- $( ( stty size </dev/tty ) 2>/dev/null || echo 24 80 ) ; echo $2)
-		(( columns > 0 )) || (( columns = 80 ))
 
 		# Patches from all matched directories are combined into a
 		# sorted (POSIX order) list of the patch basenames. Patches
@@ -1194,8 +1204,10 @@ if ___eapi_has_eapply_user; then
 			local userpatch_digests="${PORTAGE_BUILDDIR}"/build-info/user_patch.digests
 			local userpatches_hash="${PORTAGE_BUILDDIR}"/build-info/USER_PATCHES
 
-			printf -v hr "%$(( columns - 3 ))s"
+			columns=${| __get_columns; }
+			printf -v hr "%$(( columns > 3 ? columns - 3 : 0 ))s"
 			hr=${hr//?/=}
+
 			einfo "${PORTAGE_COLOR_INFO}${hr}${PORTAGE_COLOR_NORMAL}"
 			einfo "Applying user patches from ${basedir} ..."
 
@@ -1204,16 +1216,15 @@ if ___eapi_has_eapply_user; then
 			while IFS= read -rd '' basename; do
 				eapply -- "${patch_by[$basename]}"
 
-				read -r hash _ < <(sha256sum < "${patch_by[$basename]}") \
-				&& wait "$!" \
+				hash=${ sha256sum < "${patch_by[$basename]}"; } \
+				&& hash=${hash%% *} \
 				&& total+="${hash}" \
 				&& printf '%s\0' "${hash}" "${basename}" >> "${userpatch_digests}" \
 				|| die "eapply_user: could not generate individual user patch digests"
 			done < <(printf '%s\0' "${!patch_by[@]}" | LC_ALL=C sort -z)
 
-			read -r hash _ < <(printf '%s' "${total}" | sha256sum) \
-			&& wait "$!" \
-			&& printf '%s\n' "${hash}" > "${userpatches_hash}" \
+			hash=${ printf '%s' "${total}" | sha256sum; } \
+			&& printf '%s\n' "${hash%% *}" > "${userpatches_hash}" \
 			|| die "eapply_user: could not generate hash over all user patches"
 
 			einfo "User patches applied."

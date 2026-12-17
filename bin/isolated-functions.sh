@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Copyright 1999-2026 Gentoo Authors
 # Distributed under the terms of the GNU General Public License v2
-# shellcheck disable=2128,2185,2219
+# shellcheck disable=2128,2178,2185,2219
 
 source "${PORTAGE_BIN_PATH:?}/eapi.sh" || exit
 
-if ___eapi_has_version_functions; then
+if ___eapi_has_ver_helpers; then
 	source "${PORTAGE_BIN_PATH}/version-functions.sh" || exit 1
 fi
 
@@ -17,10 +17,6 @@ if [[ -v PORTAGE_EBUILD_EXTRA_SOURCE ]]; then
 	# helper like doins, can pick it up and set the PMS variables
 	# (usually by sourcing isolated-functions.sh).
 fi
-
-# We need this next line for "die" and "assert". It expands
-# It _must_ preceed all the calls to die and assert.
-shopt -s expand_aliases
 
 # Simplified version of pipestatus() for internal use
 __pipestatus() {
@@ -106,11 +102,12 @@ nonfatal() {
 
 __helpers_die() {
 	local retval=$?
+	local IFS
 
-	if ___eapi_helpers_can_die && [[ ${PORTAGE_NONFATAL} != 1 ]]; then
+	if ___eapi_helpers_die_on_failure && [[ ${PORTAGE_NONFATAL} != 1 ]]; then
 		die "$@"
 	else
-		echo -e "$@" >&2
+		printf '%s\n' "$*" >&2
 		return "$(( retval ? retval : 1 ))"
 	fi
 }
@@ -118,10 +115,10 @@ __helpers_die() {
 die() {
 	local retval=$?
 
-	set +x # tracing only produces useless noise here
+	set +o xtrace # tracing only produces useless noise here
 	local IFS=$' \t\n'
 
-	if ___eapi_die_can_respect_nonfatal && [[ $1 == -n ]]; then
+	if ___eapi_die_supports_nonfatal && [[ $1 == -n ]]; then
 		shift
 		if [[ ${PORTAGE_NONFATAL} == 1 ]]; then
 			[[ $# -gt 0 ]] && echo -e "$@" >&2
@@ -211,7 +208,7 @@ die() {
 		} > "${T}/die.env"
 		eerror "The ebuild environment file is located at '${T}/die.env'."
 	fi
-	eerror "Working directory: '$(pwd)'"
+	eerror "Working directory: '${PWD}'"
 	[[ -n ${S} ]] && eerror "S: '${S}'"
 
 	[[ -n ${PORTAGE_EBUILD_EXIT_FILE} ]] && : > "${PORTAGE_EBUILD_EXIT_FILE}"
@@ -232,81 +229,96 @@ __vecho() {
 	__quiet_mode || echo "$@" >&2
 }
 
-# Internal logging function, don't use this in ebuilds
 __elog_base() {
-	local messagetype=$1
+	local level=$1
+	local line
 	shift
 
-	if [[ ${EBUILD_PHASE} == depend && -z ${__PORTAGE_ELOG_BANNER_OUTPUT} ]]; then
-		# in depend phase, we want to output a banner indicating which
-		# package emitted the message
-		printf >&2 '\nMessages for package %s%s%s:\n' \
-			"${PORTAGE_COLOR_INFO}" "${CATEGORY}/${PF}::${PORTAGE_REPO_NAME}" "${PORTAGE_COLOR_NORMAL}"
-		__PORTAGE_ELOG_BANNER_OUTPUT=1
+	if [[ ${T} && -d ${T}/logging ]]; then
+		for line; do
+			printf '%s %s\n' "${level}" "${line%$'\n'}"
+		done >> "${T}/logging/${EBUILD_PHASE:-other}"
 	fi
-	[[ -z "${1}" || -z "${T}" || ! -d "${T}/logging" ]] && return 1
-	echo -e "$@" | while read -r ; do
-		echo "${messagetype} ${REPLY}"
-	done >> "${T}/logging/${EBUILD_PHASE:-other}"
-	return 0
+}
+
+__eprint() {
+	local level=$1 format=$2
+	local nameref color line msg IFS
+	local -a lines
+	shift 2
+
+	if [[ ${EBUILD_PHASE} == depend ]] && (( ! ___state[banner-shown] )); then
+		# If in the depend phase, output a banner indicating which
+		# package emitted the message.
+		printf '\nMessages for package %s%s%s:\n' \
+			"${PORTAGE_COLOR_INFO}" "${CATEGORY}/${PF}::${PORTAGE_REPO_NAME}" "${PORTAGE_COLOR_NORMAL}"
+		___state[banner-shown]=1
+	fi
+
+	case ${level} in
+		QA)
+			color=${PORTAGE_COLOR_QAWARN}
+			;;
+		ERROR)
+			color=${PORTAGE_COLOR_ERR}
+			;;
+		*)
+			nameref=PORTAGE_COLOR_${level}
+			color=${!nameref}
+	esac
+
+	# As absurd as it is, PMS requires that <backslash>-escape sequences be
+	# "interpreted as for the echo -e command of bash". Currently, callers
+	# pass the %b format specifier to that end.
+	#
+	# https://projects.gentoo.org/pms/9/pms.html#x1-12700012.3.5
+	# shellcheck disable=2059
+	printf -v msg "${format}" "$*"
+
+	# Read the message into an array of lines, each retaining its <newline>.
+	# A here-string appends a <newline> of its own, so remove it from the
+	# final element. Should that element then be empty, discard it unless it
+	# is the only one, as occurs when einfon() is called without a message.
+	if mapfile lines <<<"${msg}"; then
+		lines[-1]=${lines[-1]%$'\n'}
+		if [[ ! ${lines[-1]} ]] && (( ${#lines[@]} > 1 )); then
+			unset -v 'lines[-1]'
+		fi
+	fi
+
+	for line in "${lines[@]}"; do
+		printf ' %s*%s %s' "${color}" "${PORTAGE_COLOR_NORMAL}" "${line}"
+	done
+
+	# Refrain from logging if the joined parameters form an empty string.
+	# This is a historical quirk, for empty lines are otherwise logged.
+	if (( $# > 1 || ${#1} > 0 )); then
+		__elog_base "${level}" "${lines[@]}"
+	fi
 }
 
 eqawarn() {
-	__elog_base QA "$*"
-	[[ ${RC_ENDCOL} != "yes" && ${LAST_E_CMD} == "ebegin" ]] && echo >&2
-	echo -e "$@" | while read -r ; do
-		echo " ${PORTAGE_COLOR_QAWARN}*${PORTAGE_COLOR_NORMAL} ${REPLY}"
-	done >&2
-	LAST_E_CMD="eqawarn"
-	return 0
+	__eprint >&2 QA '%b\n' "$@"
 }
 
 elog() {
-	__elog_base LOG "$*"
-	[[ ${RC_ENDCOL} != "yes" && ${LAST_E_CMD} == "ebegin" ]] && echo >&2
-	echo -e "$@" | while read -r ; do
-		echo " ${PORTAGE_COLOR_LOG}*${PORTAGE_COLOR_NORMAL} ${REPLY}"
-	done >&2
-	LAST_E_CMD="elog"
-	return 0
+	__eprint >&2 LOG '%b\n' "$@"
 }
 
 einfo() {
-	__elog_base INFO "$*"
-	[[ ${RC_ENDCOL} != "yes" && ${LAST_E_CMD} == "ebegin" ]] && echo >&2
-	echo -e "$@" | while read -r ; do
-		echo " ${PORTAGE_COLOR_INFO}*${PORTAGE_COLOR_NORMAL} ${REPLY}"
-	done >&2
-	LAST_E_CMD="einfo"
-	return 0
+	__eprint >&2 INFO '%b\n' "$@"
 }
 
 einfon() {
-	__elog_base INFO "$*"
-	[[ ${RC_ENDCOL} != "yes" && ${LAST_E_CMD} == "ebegin" ]] && echo >&2
-	echo -ne " ${PORTAGE_COLOR_INFO}*${PORTAGE_COLOR_NORMAL} $*" >&2
-	LAST_E_CMD="einfon"
-	return 0
+	__eprint >&2 INFO '%b' "$@"
 }
 
 ewarn() {
-	__elog_base WARN "$*"
-	[[ ${RC_ENDCOL} != "yes" && ${LAST_E_CMD} == "ebegin" ]] && echo >&2
-	echo -e "$@" | while read -r ; do
-		echo " ${PORTAGE_COLOR_WARN}*${PORTAGE_COLOR_NORMAL} ${REPLY}"
-	done >&2
-	LAST_E_CMD="ewarn"
-	return 0
+	__eprint >&2 WARN '%b\n' "$@"
 }
 
 eerror() {
-	__elog_base ERROR "$*"
-	[[ ${RC_ENDCOL} != "yes" && ${LAST_E_CMD} == "ebegin" ]] && echo >&2
-	echo -e "$@" | while read -r ; do
-		echo " ${PORTAGE_COLOR_ERR}*${PORTAGE_COLOR_NORMAL} ${REPLY}"
-	done >&2
-	LAST_E_CMD="eerror"
-	return 0
+	__eprint >&2 ERROR '%b\n' "$@"
 }
 
 ebegin() {
@@ -314,15 +326,14 @@ ebegin() {
 
 	msg="$* ..."
 	einfon "${msg}"
-	[[ ${RC_ENDCOL} == "yes" ]] && echo >&2
-	LAST_E_LEN=$(( 3 + ${#msg} ))
-	LAST_E_CMD="ebegin"
-	(( ++__EBEGIN_EEND_COUNT ))
+	echo >&2
+	(( ___state[ebegin-depth]++ ))
 	return 0
 }
 
 __eend() {
-	local retval=${1:-0} efunc=${2:-eerror} msg
+	local retval=${1:-0} efunc=${2:-eerror}
+	local columns msg
 	shift 2
 
 	if [[ ${retval} == "0" ]] ; then
@@ -334,11 +345,15 @@ __eend() {
 		msg="${PORTAGE_COLOR_BRACKET}[ ${PORTAGE_COLOR_BAD}!!${PORTAGE_COLOR_BRACKET} ]${PORTAGE_COLOR_NORMAL}"
 	fi
 
-	if [[ ${RC_ENDCOL} == "yes" ]] ; then
-		echo -e "${ENDCOL} ${msg}" >&2
+	if (( ___state[can-move-cursor] )); then
+		# Move the cursor up by one line with CUU, then forward with CUF
+		# to where the indicator belongs. This presumes that the ebegin
+		# message occupied one line, and that the cursor is at the first
+		# column, neither of which is guaranteed.
+		columns=${| __get_columns; }
+		printf '\e[A\e[%dC %b\n' "$(( columns > 8 ? columns - 8 : 0 ))" "${msg}" >&2
 	else
-		[[ ${LAST_E_CMD} == ebegin ]] || LAST_E_LEN=0
-		printf "%$(( COLS - LAST_E_LEN - 7 ))s%b\n" '' "${msg}" >&2
+		printf ' %b\n' "${msg}" >&2
 	fi
 
 	return "${retval}"
@@ -348,21 +363,17 @@ eend() {
 	[[ -n ${1} ]] || die "${FUNCNAME}(): Missing argument"
 	local retval=${1}
 	shift
-	if (( --__EBEGIN_EEND_COUNT < 0 )); then
-		__EBEGIN_EEND_COUNT=0
+	if (( ___state[ebegin-depth]-- < 1 )); then
+		___state[ebegin-depth]=0
 		eqawarn "QA Notice: eend called without preceding ebegin in ${FUNCNAME[1]}"
 	fi
 
 	__eend "${retval}" eerror "$*"
 
-	LAST_E_CMD="eend"
 	return "${retval}"
 }
 
 __unset_colors() {
-	COLS=80
-	ENDCOL=
-
 	PORTAGE_COLOR_BAD=
 	PORTAGE_COLOR_BRACKET=
 	PORTAGE_COLOR_ERR=
@@ -375,22 +386,36 @@ __unset_colors() {
 	PORTAGE_COLOR_WARN=
 }
 
+# Determines whether the first parameter is an unsigned decimal integer.
+# Leading zeroes are forbidden, lest they be considered as octal in an
+# arithmetic context.
+__is_uint() {
+	[[ $1 == @(0|[1-9]*([0-9])) ]]
+}
+
+# Attempts to determine the width of the terminal presumed to be attached to
+# standard error. The value of the COLUMNS variable shall be considered first,
+# followed by the number of columns reported by the stty(1) utility. The first
+# of these to be a positive integer shall be assigned to REPLY. If there is no
+# such value, REPLY shall be assigned 80.
+__get_columns() {
+	local - IFS
+
+	if __is_uint "${COLUMNS}" && (( COLUMNS > 0 )); then
+		REPLY=${COLUMNS}
+	else
+		set -o noglob
+		# shellcheck disable=2046
+		set -- ${ stty size <&2 2>/dev/null; }
+		if __is_uint "$2" && (( $2 > 0 )); then
+			REPLY=$2
+		else
+			REPLY=80
+		fi
+	fi
+}
+
 __set_colors() {
-	# bash's internal COLUMNS variable
-	COLS=${COLUMNS:-0}
-
-	# Avoid wasteful stty calls during the "depend" phases.
-	# If stdout is a pipe, the parent process can export COLUMNS
-	# if it's relevant. Use an extra subshell for stty calls, in
-	# order to redirect "/dev/tty: No such device or address"
-	# error from bash to /dev/null.
-	[[ ${COLS} == 0 && ${EBUILD_PHASE} != depend ]] && \
-		COLS=$(set -- $( ( stty size </dev/tty ) 2>/dev/null || echo 24 80 ) ; echo $2)
-	(( COLS > 0 )) || (( COLS = 80 ))
-
-	# Now, ${ENDCOL} will move us to the end of the
-	# column; regardless of character width
-	ENDCOL=$'\e[A\e['$(( COLS - 8 ))'C'
 	# shellcheck disable=2034
 	if [[ ${PORTAGE_COLORMAP} ]]; then
 		# The PORTAGE_COLORMAP environment variable is defined by the
@@ -410,12 +435,19 @@ __set_colors() {
 	fi
 }
 
-RC_ENDCOL="yes"
+# Declare the array where ebuild.sh has not, for the helpers source this unit
+# but not ebuild.sh.
+[[ ${___state@a} == *A* ]] || declare -A ___state=()
+
+# Determines whether __eend() may move the cursor. It may not if colour is
+# disabled, despite that being no indication of whether the terminal is able to.
+___state[can-move-cursor]=1
 
 if [[ -z ${NO_COLOR} ]] ; then
 	case ${NOCOLOR:-false} in
 	yes|true)
 		__unset_colors
+		___state[can-move-cursor]=0
 		;;
 	no|false)
 		__set_colors
@@ -423,6 +455,7 @@ if [[ -z ${NO_COLOR} ]] ; then
 	esac
 else
 	__unset_colors
+	___state[can-move-cursor]=0
 fi
 
 
@@ -437,39 +470,29 @@ if [[ -z ${USERLAND} ]] ; then
 	esac
 fi
 
-if [[ -z ${XARGS} ]] ; then
-	if XARGS=$(type -P gxargs); then
-		export XARGS+=" -r"
-	elif : | xargs -r 2>/dev/null; then
-		export XARGS="xargs -r"
-	else
-		export XARGS="xargs"
-	fi
-fi
-
+# Assigns REPLY the number of jobs specified by the -j or --jobs option in
+# MAKEOPTS or, failing that, the number of online processors. Should neither
+# be determinable, assigns 1 and returns 1.
 ___makeopts_jobs() {
-	local LC_ALL LC_COLLATE=C ere jobs
+	local LC_ALL LC_COLLATE=C ere
 
 	ere='.*[[:space:]](-[A-Ia-iK-Zk-z]*j[[:space:]]*|--jobs(=|[[:space:]]+))([0-9]+)[[:space:]]'
 
 	if [[ " ${MAKEOPTS} " =~ $ere ]]; then
-		jobs=$(( 10#${BASH_REMATCH[3]} ))
-	elif jobs=$({ getconf _NPROCESSORS_ONLN || sysctl -n hw.ncpu; } 2>/dev/null); then
-		:
-	else
-		jobs=1
+		REPLY=$(( 10#${BASH_REMATCH[3]} ))
+	elif ! REPLY=${ { getconf _NPROCESSORS_ONLN || sysctl -n hw.ncpu; } 2>/dev/null; }; then
+		REPLY=1
+		false
 	fi
-
-	printf '%s\n' "${jobs}"
 }
 
 # Considers the positional parameters as comprising a simple command, which
 # shall be executed for each null-terminated record read from the standard
 # input. For each record processed, its value shall be taken as an additional
 # parameter to append to the command. Commands shall be executed in parallel,
-# with the maximal degree of concurrency being determined by the output of the
-# ___makeopts_jobs function. Thus, the behaviour is quite similar to that of
-# xargs -0 -L1 -P"$(___makeopts_jobs)".
+# with the maximal degree of concurrency being determined by the
+# ___makeopts_jobs() function. Thus, the behaviour is similar to that of
+# xargs -0 -L1 -P"${| ___makeopts_jobs; }".
 #
 # If no records are read, or if all commands complete successfully, the return
 # value shall be 0. Otherwise, the return value shall be that of the last
@@ -478,7 +501,7 @@ ___makeopts_jobs() {
 ___parallel() (
 	local max_procs retval arg i
 
-	max_procs=$(___makeopts_jobs)
+	max_procs=${| ___makeopts_jobs; }
 	retval=0
 
 	while IFS= read -rd '' arg; do
@@ -534,40 +557,41 @@ has() {
 	return 1
 }
 
-__repo_attr() {
-	local section key val i
+# __get_repo_attrs <section> <key>...
+#
+# Parses the value of PORTAGE_REPOSITORIES and assigns REPLY as an array
+# containing the values of the specified keys of the named section, in the same
+# order. Where a key is absent, its element shall be unset. The return value
+# shall be that of the configparser() function.
+__get_repo_attrs() {
+	local section key i j
 	local -a records
 
 	mapfile -td '' records < <(configparser <<<"${PORTAGE_REPOSITORIES}")
 
+	REPLY=()
 	for (( i = 0; i < ${#records[@]}; i += 3 )); do
 		section=${records[i]}
 		key=${records[i + 1]}
-		if [[ ${section} == "$1" && ${key} == "$2" ]]; then
-			val=${records[i + 2]}
-			break
-		fi
+		for (( j = 2; j <= $#; j++ )); do
+			if [[ ${section} == "$1" && ${key} == "${!j}" ]]; then
+				REPLY[j - 2]=${records[i + 2]}
+			fi
+		done
 	done
 
-	# Only print the found value in the case that configparser succeeded.
-	wait "$!" && [[ -v val ]] && printf '%s\n' "${val}"
+	wait "$!"
 }
 
-# eqaquote <string>
+# __eqaquote <string>
 #
-# outputs parameter escaped for quoting
+# Assigns REPLY the value of the first parameter, with <backslash>,
+# <quotation-mark> and <newline> escaped for inclusion in a
+# double-quoted qa.log value.
 __eqaquote() {
-	local v=${1} esc=''
-
-	# quote backslashes
-	v=${v//\\/\\\\}
-	# quote the quotes
-	v=${v//\"/\\\"}
-	# quote newlines
-	while read -r; do
-		echo -n "${esc}${REPLY}"
-		esc='\n'
-	done <<<"${v}"
+	REPLY=${1//\\/\\\\}
+	REPLY=${REPLY//\"/\\\"}
+	REPLY=${REPLY//$'\n'/\\n}
 }
 
 # eqatag <tag> [-v] [<key>=<value>...] [/<relative-path>...]
@@ -609,46 +633,39 @@ __eqatag() {
 		if [[ ${#data[@]} -gt 0 ]]; then
 			echo "  data:"
 			for i in "${data[@]}"; do
-				echo "    ${i%%=*}: \"$(__eqaquote "${i#*=}")\""
+				echo "    ${i%%=*}: \"${| __eqaquote "${i#*=}"; }\""
 			done
 		fi
 		if [[ ${#filenames[@]} -gt 0 ]]; then
 			echo "  files:"
 			for i in "${filenames[@]}"; do
-				echo "    - \"$(__eqaquote "${i}")\""
+				echo "    - \"${| __eqaquote "${i}"; }\""
 			done
 		fi
 	) >> "${T}"/qa.log
 }
 
-# debug-print() gets called from many places with verbose status information useful
-# for tracking down problems. The output is in ${T}/eclass-debug.log.
-# You can set ECLASS_DEBUG_OUTPUT to redirect the output somewhere else as well.
-# The special "on" setting echoes the information, mixing it with the rest of the
-# emerge output.
-# You can override the setting by exporting a new one from the console, or you can
-# set a new default in make.*. Here the default is "" or unset.
-#
-# (TODO: in the future, might use e* from /lib/gentoo/functions.sh?)
+# Appends each parameter as a distinct line to the ${T}/eclass-debug.log file.
+# If ECLASS_DEBUG_OUTPUT is set to "on", each line is also printed to standard
+# error, prefixed with "debug: ". If it is set to any other non-null value, the
+# prefixed lines are instead appended to the file that it names. Nothing is
+# logged if no parameters are given, if T is unset or null, or during the
+# depend and help phases.
 debug-print() {
-	# If ${T} isn't defined, we're in dep calculation mode and
-	# shouldn't do anything
-	[[ ${EBUILD_PHASE} = depend || ! -d ${T} || ${#} -eq 0 ]] && return 0
+	if [[ ${#} -eq 0 || ! ${T} || ${EBUILD_PHASE} == @(depend|help) ]]; then
+		return
+	fi
 
 	if [[ ${ECLASS_DEBUG_OUTPUT} == on ]]; then
 		printf 'debug: %s\n' "${@}" >&2
-	elif [[ -n ${ECLASS_DEBUG_OUTPUT} ]]; then
+	elif [[ ${ECLASS_DEBUG_OUTPUT} ]]; then
 		printf 'debug: %s\n' "${@}" >> "${ECLASS_DEBUG_OUTPUT}"
 	fi
 
-	if [[ -w ${T} ]] ; then
-		# Default target
-		printf '%s\n' "${@}" >> "${T}/eclass-debug.log"
-
-		# Let the portage user own/write to this file
-		chgrp "${PORTAGE_GRPNAME:-portage}" "${T}/eclass-debug.log"
-		chmod g+w "${T}/eclass-debug.log"
-	fi
+	# No attempt is made to render the log writable by PORTAGE_USERNAME.
+	# Should it be created by root while FEATURES=userpriv is in effect,
+	# portage changes its ownership once the phase has concluded.
+	printf '%s\n' "${@}" >> "${T}/eclass-debug.log"
 }
 
 # The following 2 functions are debug-print() wrappers
@@ -690,12 +707,14 @@ configparser() {
 	local -a next_val lines val
 	local -A seen
 
-	reset_extglob=$(shopt -p extglob)
+	reset_extglob=${ shopt -p extglob; }
 	shopt -s extglob
 	IFS=$'\n'
 
 	# https://docs.python.org/3/library/configparser.html#supported-ini-file-structure
 	mapfile -t lines
+	# Append an empty line to ensure the final entry, if any, is flushed.
+	lines+=( '' )
 	for nr in "${!lines[@]}"; do
 		# Trim trailing whitespace characters.
 		line=${lines[nr++]%%+([[:space:]])}
@@ -746,7 +765,7 @@ configparser() {
 			return 1
 		fi && flush=1
 
-		if (( nr == ${#lines[@]} - 1 )); then
+		if (( nr == ${#lines[@]} )); then
 			# Last line encountered. Flush any pending value.
 			flush=1
 		fi

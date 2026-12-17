@@ -4,7 +4,7 @@
 
 source "${PORTAGE_BIN_PATH:?}"/isolated-functions.sh || exit
 
-if ! ___eapi_has_prefix_variables; then
+if ! ___eapi_has_prefix_vars; then
 	ED=${D}
 	EROOT=${ROOT}
 fi
@@ -17,40 +17,54 @@ else
 	PWDB_EROOT=${EROOT%/}
 fi
 
+# Assigns REPLY the numeric form of the owner given by the first parameter,
+# resolving any names against the passwd and group files of the custom root.
 __resolve_owner() {
-	local owner="${1}"
-	local pwdb_path="${PWDB_EROOT}/etc"
-	local user group uid gid pgid
+	local owner=$1
+	local pwdb_path pw_gid group name user gid uid
+
+	pwdb_path=${PWDB_EROOT}/etc
 
 	IFS=':' read -r user group <<< "${owner}"
 
-	if [[ -n "${user}" ]]; then
-		if [[ "${user}" =~ ^[0-9]+$ ]]; then
-			uid="${user}"
+	if [[ ${user} ]]; then
+		if [[ ${user} == +([0-9]) ]]; then
+			uid=${user}
 		else
-			read -r uid pgid <<< "$(awk -F: -v u="${user}" '$1==u { print $3, $4 }' "${pwdb_path}"/passwd)"
-			[[ "${uid}" =~ ^[0-9]+$ ]] || __helpers_die "fowners: invalid user in ${pwdb_path}/passwd: ${owner}"
+			while IFS=: read -r name _ uid pw_gid _ || [[ ${name} ]]; do
+				[[ ${name} == "${user}" ]] && break
+			done < "${pwdb_path}"/passwd
+			if [[ ${uid} != +([0-9]) ]]; then
+				__helpers_die "fowners: invalid user in ${pwdb_path}/passwd: ${owner}"
+				return
+			fi
 		fi
 	fi
 
-	if [[ -n "${group}" ]]; then
-		if [[ "${group}" =~ ^[0-9]+$ ]]; then
-			gid="${group}"
+	if [[ ${group} ]]; then
+		if [[ ${group} == +([0-9]) ]]; then
+			gid=${group}
 		else
-			gid=$(awk -F: -v g="${group}" '$1==g{print $3}' "${pwdb_path}"/group)
-			[[ "${gid}" =~ ^[0-9]+$ ]] || __helpers_die "fowners: invalid group in ${pwdb_path}/group: ${owner}"
+			while IFS=: read -r name _ gid _ || [[ ${name} ]]; do
+				[[ ${name} == "${group}" ]] && break
+			done < "${pwdb_path}"/group
+			if [[ ${gid} != +([0-9]) ]]; then
+				__helpers_die "fowners: invalid group in ${pwdb_path}/group: ${owner}"
+				return
+			fi
 		fi
-		gid=":${gid}"
-	elif [[ "${owner}" == *: ]]; then
+		gid=:${gid}
+	elif [[ ${owner} == *: ]]; then
 		# `chown uid:` is invalid with numeric-uid-gid, use the primary group defined above
-		if [[ "${pgid}" =~ ^[0-9]+$ ]]; then
-			gid=":${pgid}"
+		if [[ ${pw_gid} == +([0-9]) ]]; then
+			gid=:${pw_gid}
 		else
 			__helpers_die "fowners: invalid primary group for ${user} in ${pwdb_path}/passwd: ${owner}"
+			return
 		fi
 	fi
 
-	printf '%s%s' "${uid}" "${gid}"
+	REPLY=${uid}${gid}
 }
 
 args=()
@@ -63,7 +77,8 @@ for arg; do
 		got_owner=1
 		# use numeric-uid-gid from the custom target root
 		if [[ -n ${PWDB_ROOT} ]]; then
-			args+=( "$(__resolve_owner "${arg}")" )
+			owner=${| __resolve_owner "${arg}"; } || exit
+			args+=( "${owner}" )
 		else
 			args+=( "${arg}" )
 		fi

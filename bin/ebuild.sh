@@ -2,60 +2,51 @@
 # Copyright 1999-2025 Gentoo Authors
 # Distributed under the terms of the GNU General Public License v2
 
-# Prevent aliases from causing portage to act inappropriately.
-# Make sure it's before everything so we don't mess aliases that follow.
+# Have the execution trace include the basename of the source file, the line
+# number and the name of the function, if any.
+PS4='+${BASH_SOURCE[0]##*/}:$LINENO:${FUNCNAME-}: '
+
+# Discard any aliases that the file specified by BASH_ENV may have defined.
 unalias -a
 
 # Make sure this isn't exported to scripts we execute.
-unset BASH_COMPAT
+unset -v BASH_COMPAT
 declare -F ___in_portage_iuse >/dev/null && export -n -f ___in_portage_iuse
+
+# Define an array to act as a key-value store that need not be known to
+# subprocesses of bash, nor be saved by the __save_ebuild_env() function,
+# thereby discouraging the proliferation of variables in the global scope.
+declare -A ___state=()
 
 source "${PORTAGE_BIN_PATH:?}/isolated-functions.sh" || exit
 
 __check_bash_version() {
-	local IFS compat_maj compat_min dependent maj min
+	local IFS
 
-	# Portage uses features that are only available in >=bash-4.4.
-	dependent="Portage"
-	maj=4
-	min=4
-
-	# Based on the value of EAPI, determine which shell compatibility level
-	# to activate. Further, raise the minimum required version if needs be.
-	#
-	# https://projects.gentoo.org/pms/8/pms.html#x1-580006
-	if ___eapi_bash_3_2; then
-		compat_maj=3
-		compat_min=2
-	elif ___eapi_bash_4_2; then
-		compat_maj=4
-		compat_min=2
-	elif ___eapi_bash_5_0; then
-		dependent="EAPI ${EAPI}"
-		(( compat_maj = maj = 5 ))
-		(( compat_min = min = 0 ))
-	elif ___eapi_bash_5_3; then
-		dependent="EAPI ${EAPI}"
-		(( compat_maj = maj = 5 ))
-		(( compat_min = min = 3 ))
-	fi
-
-	# Ensure that the minimum required version is satisfied.
-	if (( BASH_VERSINFO[0] < maj
-		|| (BASH_VERSINFO[0] == maj && BASH_VERSINFO[1] < min) ))
+	# Portage uses features that are only available in >=bash-5.3.
+	if (( BASH_VERSINFO[0] < 5
+		|| (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] < 3) ))
 	then
 		IFS=.
-		die "${dependent} requires >=bash-${maj}.${min} but only ${BASH_VERSINFO[*]:0:2} was found"
+		die "Portage requires >=bash-5.3 but only ${BASH_VERSINFO[*]:0:2} was found"
 	fi
 
-	# Activate the selected shell compatibility level, if any. The
+	# Based on the value of EAPI, activate a shell compatibility level. The
 	# BASH_COMPAT variable must never be exported, otherwise it will affect
-	# all bash scripts executed as subprocesses. The following document
-	# explains the behaviour of each available compatibility level.
+	# all bash scripts executed as subprocesses. The following documents
+	# explain which level each EAPI requires and the behaviour of each
+	# available compatibility level.
 	#
+	# https://projects.gentoo.org/pms/8/pms.html#x1-580006
 	# https://www.gnu.org/software/bash/manual/html_node/Shell-Compatibility-Mode.html
-	if [[ ${compat_maj} && ${compat_min} ]]; then
-		BASH_COMPAT="${compat_maj}.${compat_min}"
+	if ___eapi_uses_bash_3_2; then
+		BASH_COMPAT=3.2
+	elif ___eapi_uses_bash_4_2; then
+		BASH_COMPAT=4.2
+	elif ___eapi_uses_bash_5_0; then
+		BASH_COMPAT=5.0
+	elif ___eapi_uses_bash_5_3; then
+		BASH_COMPAT=5.3
 	fi
 
 	# The "patsub_replacement" and "globskipdots" options were introduced
@@ -69,8 +60,7 @@ __check_bash_version() {
 	# https://bugs.gentoo.org/907061
 	# https://bugs.gentoo.org/946193
 	# https://bugs.gentoo.org/946179
-	shopt -u patsub_replacement globskipdots 2>/dev/null
-	true
+	shopt -u patsub_replacement globskipdots
 }
 __check_bash_version
 
@@ -97,7 +87,7 @@ else
 	for x in ${funcs} ; do
 		eval "${x} () { die \"\${FUNCNAME}() calls are not allowed in global scope\"; }"
 	done
-	unset funcs x
+	unset -v funcs x
 
 	# prevent the shell from finding external executables
 	# note: we can't use empty because it implies current directory
@@ -106,12 +96,40 @@ else
 	command_not_found_handle() {
 		die "External commands disallowed while sourcing ebuild: ${*}"
 	}
+
+	pre_source_sandbox() {
+		export SANDBOX_ON=1
+		# DENY seems to take priority over READ+WRITE so don't use it.
+		#export SANDBOX_DENY="/"
+		export SANDBOX_PREDICT=""
+		export SANDBOX_READ="${EBUILD}:${BASH_SOURCE[1]}:${SANDBOX_LOG}"
+		export SANDBOX_WRITE="${SANDBOX_LOG}:/dev/null"
+		[[ ${PORTAGE_DEBUG} != 1 ]] || export SANDBOX_DEBUG=1
+
+		# We need inherit to work.
+		local repo_location
+		for repo_location in "${PORTAGE_ECLASS_LOCATIONS[@]}"; do
+			local potential_location="${repo_location}/eclass"
+			if [[ -d ${potential_location} ]]; then
+				SANDBOX_READ+=":${potential_location}"
+			fi
+		done
+
+		# Give a nicer error message in case someone is confused.
+		adddeny() { die "External commands disallowed while sourcing ebuild: ${FUNCNAME}" ; }
+		addpredict() { die "External commands disallowed while sourcing ebuild: ${FUNCNAME}" ; }
+		addread() { die "External commands disallowed while sourcing ebuild: ${FUNCNAME}" ; }
+		addwrite() { die "External commands disallowed while sourcing ebuild: ${FUNCNAME}" ; }
+
+		# Disallow any tampering.
+		readonly SANDBOX_{ALLOW,ACTIVE,DENY,DEBUG,ON,PREDICT,READ,WRITE}
+	}
 fi
 
 # Don't use sandbox's BASH_ENV for new shells because it does
 # 'source /etc/profile' which can interfere with the build
 # environment by modifying our PATH.
-unset BASH_ENV
+unset -v BASH_ENV
 
 # This is just a temporary workaround for portage-9999 users since
 # earlier portage versions do not detect a version change in this case
@@ -155,12 +173,12 @@ EBUILD_SH_ARGS="$*"
 shift $#
 
 # Unset some variables that break things.
-unset GZIP BZIP BZIP2 CDPATH GREP_OPTIONS GREP_COLOR GLOBIGNORE
+unset -v BZIP BZIP2 CDPATH GLOBIGNORE GREP_COLOR GREP_OPTIONS GZIP
 if ___eapi_has_ENV_UNSET; then
-	for x in ${ENV_UNSET}; do
-		unset "${x}"
-	done
-	unset x
+	set -o noglob
+	# shellcheck disable=2086
+	unset -v -- ${ENV_UNSET}
+	set +o noglob
 fi
 
 [[ ${PORTAGE_QUIET} != "" ]] && export PORTAGE_QUIET
@@ -195,7 +213,7 @@ elif [[ ${SANDBOX_ON} = 1 ]] ; then
 	for x in TEMP TMP TMPDIR ; do
 		[[ -n ${!x} ]] && addwrite "${!x}"
 	done
-	unset x
+	unset -v x
 fi
 
 # The sandbox is disabled by default except when overridden in the relevant stages
@@ -217,14 +235,12 @@ fi
 umask 022
 
 # Sources all eclasses in parameters
-declare -ix ECLASS_DEPTH=0
 inherit() {
-	ECLASS_DEPTH=$((${ECLASS_DEPTH} + 1))
-	if [[ ${ECLASS_DEPTH} -gt 1 ]]; then
-		debug-print "*** Multiple Inheritance (Level: ${ECLASS_DEPTH})"
+	if (( ___state[eclass-depth]++ > 0 )); then
+		debug-print "*** Multiple Inheritance (Level: ${___state[eclass-depth]})"
 
-		# Since ECLASS_DEPTH > 1, the following variables are locals from the
-		# previous inherit call in the call stack.
+		# This call is nested within another, so the following variables
+		# are still the locals of the enclosing inherit() call.
 		if [[ -n ${ECLASS} && -n ${!__export_funcs_var} ]] ; then
 			eqawarn "QA Notice: EXPORT_FUNCTIONS is called before inherit in ${ECLASS}.eclass."
 			eqawarn "For compatibility with PMS and to avoid breakage with Pkgcore, only call"
@@ -245,6 +261,7 @@ inherit() {
 	local B_PDEPEND
 	local B_BDEPEND
 	local B_IDEPEND
+	local B_MASKED_USE
 	local B_PROPERTIES
 	local B_RESTRICT
 	while [[ "${1}" ]]; do
@@ -252,12 +269,11 @@ inherit() {
 		potential_location=""
 
 		ECLASS="${1##*/}"
-		__export_funcs_var=__export_functions_${ECLASS_DEPTH}
-		unset ${__export_funcs_var}
+		__export_funcs_var=__export_functions_${___state[eclass-depth]}
+		unset -v "${__export_funcs_var}"
 
-		if [[ ${EBUILD_PHASE} != depend && ${EBUILD_PHASE} != nofetch && \
-			${EBUILD_PHASE} != *rm && ${EMERGE_FROM} != "binary" && \
-			-z ${_IN_INSTALL_QA_CHECK} ]]
+		if (( ! ___state[in-qa-check] )) \
+			&& [[ ${EBUILD_PHASE} != @(depend|nofetch|*rm) && ${EMERGE_FROM} != binary ]]
 		then
 			# This is disabled in the *rm phases because they frequently give
 			# false alarms due to INHERITED in /var/db/pkg being outdated
@@ -265,7 +281,7 @@ inherit() {
 			# disabled for nofetch, since that can be called by repoman and
 			# that triggers bug #407449 due to repoman not exporting
 			# non-essential variables such as INHERITED.
-			if ! contains_word "${ECLASS}" "${INHERITED} ${__INHERITED_QA_CACHE}"; then
+			if ! contains_word "${ECLASS}" "${INHERITED} ${___state[cached-inherited]}"; then
 				eqawarn "QA Notice: Eclass '${ECLASS}' inherited illegally in ${CATEGORY}/${PF} ${EBUILD_PHASE}"
 			fi
 		fi
@@ -274,7 +290,6 @@ inherit() {
 			potential_location="${repo_location}/eclass/${ECLASS}.eclass"
 			if [[ -f ${potential_location} ]]; then
 				location="${potential_location}"
-				debug-print "  eclass exists: ${location}"
 				break
 			fi
 		done
@@ -282,16 +297,13 @@ inherit() {
 		[[ -z ${location} ]] && die "${1}.eclass could not be found by inherit()"
 
 		# Inherits in QA checks can't handle metadata assignments
-		if [[ -z ${_IN_INSTALL_QA_CHECK} ]]; then
+		if (( ! ___state[in-qa-check] )); then
 			# We need to back up the values of *DEPEND to B_*DEPEND
 			# (if set).. and then restore them after the inherit call.
 
-			# Turn off glob expansion
-			set -f
-
 			# Retain the old data and restore it later.
-			unset B_IUSE B_REQUIRED_USE B_DEPEND B_RDEPEND B_PDEPEND
-			unset B_BDEPEND B_IDEPEND B_PROPERTIES B_RESTRICT
+			unset -v B_IUSE B_REQUIRED_USE B_DEPEND B_RDEPEND B_PDEPEND
+			unset -v B_BDEPEND B_IDEPEND B_PROPERTIES B_RESTRICT B_MASKED_USE
 			[[ -v IUSE         ]] && B_IUSE="${IUSE}"
 			[[ -v REQUIRED_USE ]] && B_REQUIRED_USE="${REQUIRED_USE}"
 			[[ -v DEPEND       ]] && B_DEPEND="${DEPEND}"
@@ -299,27 +311,23 @@ inherit() {
 			[[ -v PDEPEND      ]] && B_PDEPEND="${PDEPEND}"
 			[[ -v BDEPEND      ]] && B_BDEPEND="${BDEPEND}"
 			[[ -v IDEPEND      ]] && B_IDEPEND="${IDEPEND}"
-			unset IUSE REQUIRED_USE DEPEND RDEPEND PDEPEND BDEPEND IDEPEND
+			[[ -v MASKED_USE   ]] && B_MASKED_USE="${MASKED_USE}"
+			unset -v IUSE REQUIRED_USE DEPEND RDEPEND PDEPEND BDEPEND IDEPEND
+			unset -v MASKED_USE
 
-			if ___eapi_has_accumulated_PROPERTIES; then
+			if ___eapi_accumulates_PROPERTIES; then
 				[[ -v PROPERTIES ]] && B_PROPERTIES=${PROPERTIES}
-				unset PROPERTIES
+				unset -v PROPERTIES
 			fi
-			if ___eapi_has_accumulated_RESTRICT; then
+			if ___eapi_accumulates_RESTRICT; then
 				[[ -v RESTRICT ]] && B_RESTRICT=${RESTRICT}
-				unset RESTRICT
+				unset -v RESTRICT
 			fi
-
-			# Turn on glob expansion
-			set +f
 		fi
 
 		__qa_source "${location}" || die "died sourcing ${location} in inherit()"
 
-		if [[ -z ${_IN_INSTALL_QA_CHECK} ]]; then
-			# Turn off glob expansion
-			set -f
-
+		if (( ! ___state[in-qa-check] )); then
 			# If each var has a value, append it to the global variable E_* to
 			# be applied after everything is finished. New incremental behavior.
 			[[ -v IUSE         ]] && E_IUSE+="${E_IUSE:+ }${IUSE}"
@@ -329,47 +337,48 @@ inherit() {
 			[[ -v PDEPEND      ]] && E_PDEPEND+="${E_PDEPEND:+ }${PDEPEND}"
 			[[ -v BDEPEND      ]] && E_BDEPEND+="${E_BDEPEND:+ }${BDEPEND}"
 			[[ -v IDEPEND      ]] && E_IDEPEND+="${E_IDEPEND:+ }${IDEPEND}"
+			[[ -v MASKED_USE   ]] && E_MASKED_USE+="${E_MASKED_USE:+ }${MASKED_USE}"
 
 			[[ -v B_IUSE ]] && IUSE="${B_IUSE}"
-			[[ -v B_IUSE ]] || unset IUSE
+			[[ -v B_IUSE ]] || unset -v IUSE
 
 			[[ -v B_REQUIRED_USE ]] && REQUIRED_USE="${B_REQUIRED_USE}"
-			[[ -v B_REQUIRED_USE ]] || unset REQUIRED_USE
+			[[ -v B_REQUIRED_USE ]] || unset -v REQUIRED_USE
 
 			[[ -v B_DEPEND ]] && DEPEND="${B_DEPEND}"
-			[[ -v B_DEPEND ]] || unset DEPEND
+			[[ -v B_DEPEND ]] || unset -v DEPEND
 
 			[[ -v B_RDEPEND ]] && RDEPEND="${B_RDEPEND}"
-			[[ -v B_RDEPEND ]] || unset RDEPEND
+			[[ -v B_RDEPEND ]] || unset -v RDEPEND
 
 			[[ -v B_PDEPEND ]] && PDEPEND="${B_PDEPEND}"
-			[[ -v B_PDEPEND ]] || unset PDEPEND
+			[[ -v B_PDEPEND ]] || unset -v PDEPEND
 
 			[[ -v B_BDEPEND ]] && BDEPEND="${B_BDEPEND}"
-			[[ -v B_BDEPEND ]] || unset BDEPEND
+			[[ -v B_BDEPEND ]] || unset -v BDEPEND
 
 			[[ -v B_IDEPEND ]] && IDEPEND="${B_IDEPEND}"
-			[[ -v B_IDEPEND ]] || unset IDEPEND
+			[[ -v B_IDEPEND ]] || unset -v IDEPEND
 
-			if ___eapi_has_accumulated_PROPERTIES; then
+			[[ -v B_MASKED_USE ]] && MASKED_USE="${B_MASKED_USE}"
+			[[ -v B_MASKED_USE ]] || unset -v MASKED_USE
+
+			if ___eapi_accumulates_PROPERTIES; then
 				[[ -v PROPERTIES ]] &&
 					E_PROPERTIES+=${E_PROPERTIES:+ }${PROPERTIES}
 				[[ -v B_PROPERTIES ]] &&
 					PROPERTIES=${B_PROPERTIES}
 				[[ -v B_PROPERTIES ]] ||
-					unset PROPERTIES
+					unset -v PROPERTIES
 			fi
-			if ___eapi_has_accumulated_RESTRICT; then
+			if ___eapi_accumulates_RESTRICT; then
 				[[ -v RESTRICT ]] &&
 					E_RESTRICT+=${E_RESTRICT:+ }${RESTRICT}
 				[[ -v B_RESTRICT ]] &&
 					RESTRICT=${B_RESTRICT}
 				[[ -v B_RESTRICT ]] ||
-					unset RESTRICT
+					unset -v RESTRICT
 			fi
-
-			# Turn on glob expansion
-			set +f
 
 			if [[ -n ${!__export_funcs_var} ]] ; then
 				for x in ${!__export_funcs_var} ; do
@@ -379,19 +388,19 @@ inherit() {
 					eval "$x() { ${ECLASS}_${x} \"\$@\" ; }" > /dev/null
 				done
 			fi
-			unset $__export_funcs_var
+			unset -v "${__export_funcs_var}"
 
 			if ! contains_word "$1" "${INHERITED}"; then
 				export INHERITED+=" $1"
 			fi
-			if [[ ${ECLASS_DEPTH} -eq 1 ]]; then
+			if (( ___state[eclass-depth] == 1 )); then
 				export PORTAGE_EXPLICIT_INHERIT+=" $1"
 			fi
 		fi
 
 		shift
 	done
-	((--ECLASS_DEPTH)) # Returns 1 when ECLASS_DEPTH reaches 0.
+	(( ___state[eclass-depth]-- ))
 	return 0
 }
 
@@ -406,8 +415,6 @@ EXPORT_FUNCTIONS() {
 	eval ${__export_funcs_var}+=\" $*\"
 }
 
-PORTAGE_BASHRCS_SOURCED=0
-
 # @FUNCTION: __source_all_bashrcs
 # @DESCRIPTION:
 # Source a relevant bashrc files and perform other miscellaneous
@@ -420,9 +427,9 @@ PORTAGE_BASHRCS_SOURCED=0
 #    function for the current phase.
 #
 __source_all_bashrcs() {
-	[[ ${PORTAGE_BASHRCS_SOURCED} = 1 ]] && return 0
-
-	PORTAGE_BASHRCS_SOURCED=1
+	if (( ___state[bashrcs-sourced]++ )); then
+		return
+	fi
 
 	local x
 	if [[ ${EBUILD_PHASE} != depend ]] ; then
@@ -439,6 +446,10 @@ __source_all_bashrcs() {
 	if [[ ${EBUILD_PHASE} != depend ]] ; then
 		__source_env_files --no-qa "${PM_EBUILD_HOOK_DIR}"
 	fi
+
+	# Any of the files sourced above may have enabled alias expansion.
+	# Disable it so that it cannot interfere with code read hereafter.
+	shopt -u expand_aliases
 }
 
 # @FUNCTION: __source_env_files
@@ -480,7 +491,7 @@ __try_source() {
 			debug_on=true
 		fi
 
-		${debug_on} && set -x
+		${debug_on} && set -o xtrace
 		# If $- contains x, then tracing has already been enabled
 		# elsewhere for some reason. We preserve its state so as
 		# not to interfere.
@@ -489,7 +500,7 @@ __try_source() {
 		else
 			__qa_source "${1}"
 		fi
-		${debug_on} && set +x
+		${debug_on} && set +o xtrace
 	fi
 }
 # === === === === === === === === === === === === === === === === === ===
@@ -504,7 +515,7 @@ if [[ ${EBUILD_PHASE} == depend ]] ; then
 		gawk gcc grep javac java-config nawk perl
 		pkg-config python python-config sed"
 elif [[ ${EBUILD_PHASE} == clean* ]] ; then
-	unset QA_INTERCEPTORS
+	unset -v QA_INTERCEPTORS
 else
 	QA_INTERCEPTORS="autoconf automake aclocal libtoolize"
 fi
@@ -513,26 +524,14 @@ fi
 if [[ -n ${QA_INTERCEPTORS} ]] ; then
 	# shellcheck disable=SC2086
 	for BIN in ${QA_INTERCEPTORS}; do
-		# Equivalent to BIN_PATH=$(type -P -- "${BIN}"), but without
-		# forking a subshell for each interceptor.
-		BIN_PATH=
-		PATH_REST=${PATH}:
-		while [[ -n ${PATH_REST} ]]; do
-			PATH_DIR=${PATH_REST%%:*}
-			PATH_REST=${PATH_REST#*:}
-			if [[ -f ${PATH_DIR:-.}/${BIN} && -x ${PATH_DIR:-.}/${BIN} ]]; then
-				BIN_PATH=${PATH_DIR:-.}/${BIN}
-				break
-			fi
-		done
-		if [[ -z ${BIN_PATH} ]]; then
+		if ! BIN_PATH=${ type -P -- "${BIN}"; }; then
 			BODY="echo \"*** missing command: ${BIN}\" >&2; return 127"
 		else
 			BODY="${BIN_PATH} \"\$@\"; return \$?"
 		fi
 		if [[ ${EBUILD_PHASE} == depend ]] ; then
 			FUNC_SRC="${BIN} () {
-				if [[ \${ECLASS_DEPTH} -gt 0 ]]; then
+				if (( ___state[eclass-depth] > 0 )); then
 					eqawarn \"QA Notice: '${BIN}' called in global scope: eclass \${ECLASS}\"
 				else
 					eqawarn \"QA Notice: '${BIN}' called in global scope: \${CATEGORY}/\${PF}\"
@@ -567,7 +566,14 @@ if [[ -n ${QA_INTERCEPTORS} ]] ; then
 		fi
 		eval "${FUNC_SRC}" || echo "error creating QA interceptor ${BIN}" >&2
 	done
-	unset BIN_PATH BIN BODY FUNC_SRC PATH_DIR PATH_REST
+	unset -v BIN_PATH BIN BODY FUNC_SRC QA_INTERCEPTORS
+fi
+
+# Record the functions that are declared before the saved environment, the
+# bashrc files, the ebuild and its eclasses are sourced, so that the
+# __save_ebuild_env() function can avoid saving them.
+if [[ ${EBUILD_PHASE} != depend ]]; then
+	___state[initial-functions]=${ declare -F; }
 fi
 
 # Subshell/helper die support (must export for the die helper).
@@ -598,49 +604,50 @@ then
 	export SANDBOX_ON=0
 	declare -A seen
 	for x in SANDBOX_DENY SANDBOX_PREDICT SANDBOX_READ SANDBOX_WRITE; do
-		{
-			export "${x}="
-			seen=()
-			i=0
-			while IFS= read -rd : path; do
-				if [[ ${path} && ! ${seen[$path]} ]]; then
-					(( i++ > 0 )) && eval "${x}+=:"
-					eval "${x}+=${path@Q}"
-					seen[$path]=1
-				fi
-			done
-		} < <(y="PORTAGE_${x}"; printf '%s:%s:' "${!y}" "${!x}")
-		unset "PORTAGE_${x}"
+		___y=PORTAGE_${x}
+		___val=
+		seen=()
+		while IFS= read -rd : path; do
+			if [[ ${path} && ! ${seen[$path]} ]]; then
+				___val+=${___val:+:}${path}
+				seen[$path]=1
+			fi
+		done <<<"${!___y}:${!x}:"
+		export "${x}=${___val}"
+		unset -v "${___y}"
 	done
 
-	unset path seen i x
+	unset -v path seen x ___y ___val
 	export SANDBOX_ON=${PORTAGE_SANDBOX_ON}
-	unset PORTAGE_SANDBOX_ON
+	unset -v PORTAGE_SANDBOX_ON
 	[[ -n ${EAPI} ]] || EAPI=0
 fi
 
-# Convert quoted paths to array.
-eval "PORTAGE_ECLASS_LOCATIONS=(${PORTAGE_ECLASS_LOCATIONS})"
+# Convert PORTAGE_ECLASS_LOCATIONS to an array. The initial value comes quoted
+# in a manner suitable for evaluation by the shell, hence the use of eval.
+eval "PORTAGE_ECLASS_LOCATIONS=( ${PORTAGE_ECLASS_LOCATIONS} )"
 
 # Source the ebuild every time for FEATURES=noauto, so that ebuild
 # modifications take effect immediately.
 if [[ ${EBUILD_PHASE} != clean?(rm) ]]; then
-	if [[ ${EBUILD_PHASE} = setup && ${EMERGE_FROM} = ebuild ]] || \
-	[[ ${EBUILD_PHASE} = depend || ! -f ${T}/environment || -f ${PORTAGE_BUILDDIR}/.ebuild_changed || " ${FEATURES} " == *" noauto "* ]] ; then
-		# The bashrcs get an opportunity here to set aliases that will be expanded
-		# during sourcing of ebuilds and eclasses.
+	if [[ ${EBUILD_PHASE} = setup && ${EMERGE_FROM} = ebuild ]] \
+		|| [[ ${EBUILD_PHASE} = depend ]] \
+		|| [[ ! -f ${T}/environment ]] \
+		|| [[ -f ${PORTAGE_BUILDDIR}/.ebuild_changed ]] \
+		|| contains_word noauto "${FEATURES}"
+	then
 		__source_all_bashrcs
 
 		# When EBUILD_PHASE != depend, INHERITED comes pre-initialized
 		# from cache. In order to make INHERITED content independent of
 		# EBUILD_PHASE during inherit() calls, we unset INHERITED after
 		# we make a backup copy for QA checks.
-		__INHERITED_QA_CACHE=${INHERITED}
+		___state[cached-inherited]=${INHERITED}
 
 		# Catch failed globbing attempts in case ebuild writer forgot to
 		# escape '*' or likes.
 		# Note: this needs to be done before unsetting EAPI.
-		if ___eapi_enables_failglob_in_global_scope; then
+		if ___eapi_enables_global_failglob; then
 			shopt -s failglob
 		fi
 
@@ -648,40 +655,12 @@ if [[ ${EBUILD_PHASE} != clean?(rm) ]]; then
 		# In order to ensure correct interaction between ebuilds and
 		# eclasses, they need to be unset before this process of
 		# interaction begins.
-		unset EAPI DEPEND RDEPEND PDEPEND BDEPEND PROPERTIES RESTRICT
-		unset INHERITED IUSE REQUIRED_USE ECLASS E_IUSE E_REQUIRED_USE
-		unset E_DEPEND E_RDEPEND E_PDEPEND E_BDEPEND E_IDEPEND E_PROPERTIES
-		unset E_RESTRICT PROVIDES_EXCLUDE REQUIRES_EXCLUDE
-		unset PORTAGE_EXPLICIT_INHERIT
-
-		pre_source_sandbox() {
-			export SANDBOX_ON=1
-			# DENY seems to take priority over READ+WRITE so
-			# don't use it.
-			#export SANDBOX_DENY="/"
-			export SANDBOX_PREDICT=""
-			export SANDBOX_READ="${EBUILD}:${BASH_SOURCE[1]}:${SANDBOX_LOG}"
-			export SANDBOX_WRITE="${SANDBOX_LOG}:/dev/null"
-			[[ ${PORTAGE_DEBUG} != 1 ]] || export SANDBOX_DEBUG=1
-
-			# We need inherit to work
-			local repo_location
-			for repo_location in "${PORTAGE_ECLASS_LOCATIONS[@]}"; do
-				local potential_location="${repo_location}/eclass"
-				if [[ -d ${potential_location} ]]; then
-					SANDBOX_READ+=":${potential_location}"
-				fi
-			done
-
-			# Give a nicer error message in case someone is confused
-			adddeny() { die "External commands disallowed while sourcing ebuild: ${FUNCNAME}" ; }
-			addpredict() { die "External commands disallowed while sourcing ebuild: ${FUNCNAME}" ; }
-			addread() { die "External commands disallowed while sourcing ebuild: ${FUNCNAME}" ; }
-			addwrite() { die "External commands disallowed while sourcing ebuild: ${FUNCNAME}" ; }
-
-			# Disallow any tampering
-			readonly SANDBOX_{ALLOW,ACTIVE,DENY,DEBUG,ON,PREDICT,READ,WRITE}
-		}
+		unset -v EAPI DEPEND RDEPEND PDEPEND BDEPEND IDEPEND PROPERTIES RESTRICT
+		unset -v INHERITED IUSE REQUIRED_USE ECLASS E_IUSE E_REQUIRED_USE
+		unset -v E_DEPEND E_RDEPEND E_PDEPEND E_BDEPEND E_IDEPEND E_PROPERTIES
+		unset -v E_RESTRICT PROVIDES_EXCLUDE REQUIRES_EXCLUDE
+		unset -v MASKED_USE E_MASKED_USE
+		unset -v PORTAGE_EXPLICIT_INHERIT
 
 		# We can't unset these post-sourcing because of `readonly`
 		# as we don't want the sourced ebuild to be able to modify
@@ -692,14 +671,17 @@ if [[ ${EBUILD_PHASE} != clean?(rm) ]]; then
 		if [[ ${PORTAGE_DEBUG} != 1 || $- == *x* ]] ; then
 			source "${EBUILD}" || die "error sourcing ebuild"
 		else
-			set -x
+			set -o xtrace
 			source "${EBUILD}" || die "error sourcing ebuild"
-			set +x
+			set +o xtrace
 		fi
+
+		# Reset IFS, in case it was poisoned by sourcing the ebuild.
+		IFS=$' \t\n'
 
 		[[ -s ${SANDBOX_LOG} ]] && die "Sandbox violations found, exiting"
 
-		if ___eapi_enables_failglob_in_global_scope; then
+		if ___eapi_enables_global_failglob; then
 			shopt -u failglob
 		fi
 
@@ -708,7 +690,7 @@ if [[ ${EBUILD_PHASE} != clean?(rm) ]]; then
 		# export EAPI for helpers (especially since we unset it above)
 		export EAPI
 
-		if ___eapi_has_RDEPEND_DEPEND_fallback; then
+		if ___eapi_uses_RDEPEND_as_DEPEND; then
 			export RDEPEND=${RDEPEND-${DEPEND}}
 			debug-print "RDEPEND: not set... Setting to: ${DEPEND}"
 		fi
@@ -721,16 +703,18 @@ if [[ ${EBUILD_PHASE} != clean?(rm) ]]; then
 		BDEPEND+="${BDEPEND:+ }${E_BDEPEND}"
 		IDEPEND+="${IDEPEND:+ }${E_IDEPEND}"
 		REQUIRED_USE+="${REQUIRED_USE:+ }${E_REQUIRED_USE}"
+		MASKED_USE+="${MASKED_USE:+ }${E_MASKED_USE}"
 
-		if ___eapi_has_accumulated_PROPERTIES; then
+		if ___eapi_accumulates_PROPERTIES; then
 			PROPERTIES+=${PROPERTIES:+ }${E_PROPERTIES}
 		fi
-		if ___eapi_has_accumulated_RESTRICT; then
+		if ___eapi_accumulates_RESTRICT; then
 			RESTRICT+=${RESTRICT:+ }${E_RESTRICT}
 		fi
 
-		unset ECLASS E_IUSE E_REQUIRED_USE E_DEPEND E_RDEPEND E_PDEPEND
-		unset E_BDEPEND E_PROPERTIES E_RESTRICT __INHERITED_QA_CACHE
+		unset -v ECLASS E_IUSE E_REQUIRED_USE E_DEPEND E_RDEPEND E_PDEPEND
+		unset -v E_BDEPEND E_PROPERTIES E_RESTRICT '___state[cached-inherited]'
+		unset -v E_MASKED_USE
 
 		if [[ "${EBUILD_PHASE}" != "depend" ]] ; then
 			PROPERTIES=${PORTAGE_PROPERTIES}
@@ -738,35 +722,46 @@ if [[ ${EBUILD_PHASE} != clean?(rm) ]]; then
 			[[ -e ${PORTAGE_BUILDDIR}/.ebuild_changed ]] && rm "${PORTAGE_BUILDDIR}/.ebuild_changed"
 		fi
 
-		# alphabetically ordered by ${EBUILD_PHASE} value
+		# Ordered by name, disregarding the pkg_ and src_ prefixes, just
+		# as DEFINED_PHASES is. The indices are written out so that the
+		# phases removed below can be identified at a glance.
+		___valid_phases=(
+			[0]=src_compile
+			[1]=pkg_config
+			[2]=src_configure
+			[3]=pkg_info
+			[4]=src_install
+			[5]=pkg_nofetch
+			[6]=pkg_postinst
+			[7]=pkg_postrm
+			[8]=pkg_preinst
+			[9]=src_prepare
+			[10]=pkg_prerm
+			[11]=pkg_pretend
+			[12]=pkg_setup
+			[13]=src_test
+			[14]=src_unpack
+		)
 		case ${EAPI} in
 			0|1)
-				_valid_phases="src_compile pkg_config pkg_info src_install
-					pkg_nofetch pkg_postinst pkg_postrm pkg_preinst pkg_prerm
-					pkg_setup src_test src_unpack"
+				unset -v '___valid_phases['{2,9,11}']'
 				;;
 			2|3)
-				_valid_phases="src_compile pkg_config src_configure pkg_info
-					src_install pkg_nofetch pkg_postinst pkg_postrm pkg_preinst
-					src_prepare pkg_prerm pkg_setup src_test src_unpack"
-				;;
-			*)
-				_valid_phases="src_compile pkg_config src_configure pkg_info
-					src_install pkg_nofetch pkg_postinst pkg_postrm pkg_preinst
-					src_prepare pkg_prerm pkg_pretend pkg_setup src_test src_unpack"
-				;;
+				unset -v '___valid_phases[11]'
 		esac
 
 		DEFINED_PHASES=
-		for _f in ${_valid_phases} ; do
-			if declare -F ${_f} >/dev/null ; then
-				_f=${_f#pkg_}
-				DEFINED_PHASES+=" ${_f#src_}"
+		for ___phase in "${___valid_phases[@]}"; do
+			if declare -F "${___phase}" >/dev/null; then
+				DEFINED_PHASES+=" ${___phase#???_}"
 			fi
 		done
-		[[ -n ${DEFINED_PHASES} ]] || DEFINED_PHASES=-
 
-		unset _f _valid_phases
+		# A <hyphen-minus> denotes that no phases are defined, whereas
+		# the null string would denote that the phases are not known.
+		if [[ ! ${DEFINED_PHASES} ]]; then
+			DEFINED_PHASES=-
+		fi
 
 		if [[ ${EBUILD_PHASE} != depend ]] ; then
 
@@ -791,36 +786,39 @@ if contains_word nostrip "${FEATURES} ${PORTAGE_RESTRICT}" || contains_word stri
 fi
 
 if [[ ${EBUILD_PHASE} = depend ]] ; then
-	set -f
-
 	metadata_keys=(
 		DEPEND RDEPEND SLOT SRC_URI RESTRICT HOMEPAGE LICENSE
 		DESCRIPTION KEYWORDS INHERITED IUSE REQUIRED_USE PDEPEND BDEPEND
-		EAPI PROPERTIES DEFINED_PHASES IDEPEND INHERIT
+		EAPI PROPERTIES DEFINED_PHASES IDEPEND INHERIT MASKED_USE
 	)
 
 	if ! ___eapi_has_BDEPEND; then
-		unset BDEPEND
+		unset -v BDEPEND
 	fi
 	if ! ___eapi_has_IDEPEND; then
-		unset IDEPEND
+		unset -v IDEPEND
+	fi
+	if ! ___eapi_has_MASKED_USE; then
+		unset -v MASKED_USE
 	fi
 
 	INHERIT=${PORTAGE_EXPLICIT_INHERIT}
 
-	# The extra $(echo) commands remove newlines.
-	for f in "${metadata_keys[@]}" ; do
-		echo "${f}=$(echo ${!f})" >&${PORTAGE_PIPE_FD} || exit $?
-	done
+	set -o noglob
+	for key in "${metadata_keys[@]}"; do
+		# The value is collapsed to a series of space-separated words.
+		set -- ${!key}
+		printf '%s=%s\n' "${key}" "$*" || ! break
+	done >&"${PORTAGE_PIPE_FD}" || exit
 	exec {PORTAGE_PIPE_FD}>&-
-	set +f
+	set +o noglob
 
 	[[ -s ${SANDBOX_LOG} ]] && die "Sandbox violations found, exiting"
 else
 	# Note: readonly variables interfere with __preprocess_ebuild_env(), so
 	# declare them only after it has already run.
 	declare -r "${portage_readonly_metadata[@]}" "${portage_readonly_vars[@]}"
-	if ___eapi_has_prefix_variables; then
+	if ___eapi_has_prefix_vars; then
 		declare -r ED EPREFIX EROOT
 	fi
 
@@ -844,8 +842,8 @@ else
 			# Don't allow subprocesses to inherit the pipe which
 			# emerge uses to monitor ebuild.sh.
 			if [[ -n ${PORTAGE_PIPE_FD} ]] ; then
-				eval "exec ${PORTAGE_PIPE_FD}>&-"
-				unset PORTAGE_PIPE_FD
+				exec {PORTAGE_PIPE_FD}>&-
+				unset -v PORTAGE_PIPE_FD
 			fi
 			__ebuild_main ${EBUILD_SH_ARGS}
 			exit 0
