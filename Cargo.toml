@@ -64,7 +64,7 @@ fn_params_excessive_bools = "warn"
 # The portuale release number follows the Portage release this tree ports:
 # MAJOR = Portage MAJOR * 100 + Portage MINOR, MINOR = Portage PATCH, PATCH
 # sequential (0 = porting started). See docs/CONTRIBUTING.md, "Version numbers".
-version = "300.83.0"
+version = "300.84.0"
 edition = "2024"
 # The supported Rust, set by the rule in AGENTS.md: the penultimate stable
 # `dev-lang/rust-bin`, capped by the `rust` package of the latest released
@@ -82,4 +82,4 @@ lto = "thin"
 [workspace.metadata.portuale]
 # The full Portage version this tree ports, fourth (fix) digit included
 # when there is one. See docs/CONTRIBUTING.md, "Version numbers".
-portage-version = "3.0.83"
+portage-version = "3.0.84"

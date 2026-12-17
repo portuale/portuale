@@ -21,12 +21,13 @@ checkout_path = "3rdparty/portage"
 # `commit` is the tag's underlying commit: `git rev-parse <ref>^{commit}`
 # (annotated tags -- plain `git rev-parse <ref>` gives the tag object).
 # Re-verify: `git -C 3rdparty/portage describe --tags` reads `<ref>`.
-# The oracle host runs the 3.0.83-r1 ebuild: the tag plus one downstream
-# patch (bintree.py, empty USER_PATCHES default); read bintree behaviour
-# from the host install, not this checkout (LLM/code-notes/3rdparty/repos.md).
-ref = "portage-3.0.83"
-commit = "ae324a8092c0e4c8353dbece6231aff421620d93"
-pinned_at = "2026-10-23"
+# Target tree: portage-3.0.84. The oracle host still runs the 3.0.83-r1
+# ebuild until it is upgraded (tag 3.0.83 plus the downstream bintree.py
+# USER_PATCHES default); read the 3.0.84 change set from this checkout and
+# the upstream tag, not the 3.0.83 host (LLM/code-notes/3rdparty/repos.md).
+ref = "portage-3.0.84"
+commit = "5cf37171ff0d8f3819239938ba8bdfaec9210ae2"
+pinned_at = "2026-12-17"
 # Vendored into the tree (so `emerge` runs with no Portage installed):
 #   bin/  -- ebuild.sh + its whole source closure, every ebuild-helpers/
 #            script, estrip/ecompress, the *-qa-check.d/ sets, and the

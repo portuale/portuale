@@ -105,7 +105,7 @@ pub(crate) fn highest_installed_pvr(root: &Path, category: &str, package: &str) 
 /// implementation, which is this release's behavior contract (like
 /// `portage.VERSION` for real `emerge`). Bumped by the port slices that
 /// move the tree to a new upstream release.
-pub(crate) const PORTED_PORTAGE_VERSION: &str = "3.0.83";
+pub(crate) const PORTED_PORTAGE_VERSION: &str = "3.0.84";
 
 /// The host-state `Portage <ver> (...)` header line, shared by `--info`
 /// (where it precedes `Repositories:`) and `--version` (where it is the
@@ -879,7 +879,7 @@ mod tests {
     /// The crate version is derived from the Portage version we port:
     /// MAJOR = Portage MAJOR * 100 + Portage MINOR, MINOR = Portage PATCH.
     /// Portage's fourth (fix) digit is ignored by the scheme.
-    // Portage: meson.build, version : '3.0.83'
+    // Portage: meson.build, version : '3.0.84'
     #[test]
     fn crate_version_follows_the_ported_portage_version() {
         let portage: Vec<u64> = PORTED_PORTAGE_VERSION
@@ -898,7 +898,7 @@ mod tests {
     /// The workspace metadata names the full Portage release this tree
     /// ports, so the metadata, the constant and the crate version stay in
     /// step when the tree moves to a new Portage release.
-    // Portage: meson.build, version : '3.0.83'
+    // Portage: meson.build, version : '3.0.84'
     #[test]
     fn workspace_metadata_names_the_ported_portage_version() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
