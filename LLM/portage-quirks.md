@@ -558,3 +558,29 @@ when a claim turns out false.
   effectively infinite budget, so every mirror group and then the primaries are
   tried. Pinned by `next_uri_tries_zero_is_unlimited` and the `tries=0` row of
   `tries_limit_stops_the_loop`.
+
+## Q38. `emerge -uD @world` leaves an installed dependency whose REQUIRED_USE it cannot meet, and finishes (suspect)
+
+- **What it does**: `virtual/wine-0-r11` is rebuilt with `ABI_X86="32* 64"`
+  and depends on `app-emulation/wine-staging[abi_x86_32?,abi_x86_64?]`. The
+  installed `wine-staging-11.23` has `ABI_X86="64 -32"`, and its REQUIRED_USE
+  `wow64? ( !arm64? ( !abi_x86_32 ) )` forbids `abi_x86_32` with `wow64`.
+  Portage does not report the unmet dependency: it plans only the virtual
+  (`[ebuild   R    ] virtual/wine-0-r11 ABI_X86="32* 64"`, backtrack 1/20), keeps
+  `wine-staging` and `wine-proton` as installed, and the run ends with rc 0.
+- **Observed** (2026-12-16, Portage 3.0.83, host `seed-desk`, fs-test run
+  `/Portuale/2026-12-16T15:02:27-00:00`): Portage `portage.plan.rc` 0 and
+  127 packages merged; the end state has `virtual/wine[abi_x86_32]` over a
+  `wine-staging` without it. Portuale on the same input stops in 3 s with
+  `!!! The ebuild selected to satisfy "app-emulation/wine-staging[abi_x86_32?,abi_x86_64?]" has unmet requirements`
+  (`portuale.plan.emerge.log`). The real cause was a missing
+  `virtual/wine -abi_x86_32` in the host's `package.use`.
+- **Why it looks wrong**: the installed tree ends with a dependency that is not
+  met, and nothing tells the user. The virtual has no files, so the harm is
+  small here, but the same path would hide a real library.
+- **First seen**: Portage 3.0.83 (only this version checked). The exact reason
+  Portage drops the `wine-staging` rebuild was not traced (needs `--debug`).
+- **Status**: suspect, not reported upstream.
+- **Portuale**: not copied, by owner decision (2026-12-16): refusing the plan
+  and naming the unmet `REQUIRED_USE` is the correct behaviour, even when the
+  package that triggers it is an empty virtual.
