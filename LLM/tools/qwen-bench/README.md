@@ -59,7 +59,7 @@ of each.
 | `swift-base` | llama.cpp | 9/18 | Swift-Qwen4-35B-A3B (IQ4_XS), no LoRA |
 | `qwen4-lora2` | llama.cpp | 0/18 | `llama-base` with a LoRA trained on conversations rebuilt from diffs |
 | `swift-lora` | llama.cpp | 0/18 | `swift-base` with a LoRA trained on 7 verified trajectories |
-| `fable5-distill` | llama.cpp | 0/1 (one task so far) | Fable-5 distilled Qwen4 (Q6_K, PLE Q8_0, context 262144), 2 h timeout. On `6f8a6abd` it built, finished in 71 min and left one test failing |
+| `fable5-distill` | llama.cpp | 0/8 (partial) | Fable-5 distilled Qwen4 (Q6_K, PLE Q8_0, context 262144), 2 h timeout, run only on the 8 tasks that `llama-base` and `swift-base` both failed. 6 of 8 built, 5 of those left 1 to 3 tests failing, none timed out at 2 h |
 
 On nine tasks that `hard` built and failed:
 
