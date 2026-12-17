@@ -19,4 +19,12 @@ the installed state 0 failures introduced.
 
 Reports are under `differential-test-bed/logs/<run id>/l1-report.txt` in pmtest.
 The runs were made before main's `2bddc469` (the `gating_path` parent fix) was
-merged into this branch; the L0 resolver bed was not run.
+merged into this branch.
+
+L0 resolver bed (`differential-test-bed/run/l0-resolver.sh`, 163 atoms), run on
+the committed tree with that fix and with the REQUIRED_USE autounmask change
+(`4cf8714c`) from the other session, tested together on the owner's say-so:
+`l0-20261217T162930Z`, rc 0, UNEXPLAINED 0, explained 103 (the previous run,
+`l0-20261205T230638Z`, had 104), invariants 120 probes with 0 portuale
+violations. Three allowlist entries matched nothing: `perl-cluster-hash-order-601`,
+`l0-perl-co-upgrade-698-file-temp-use`, `l0-perl-r-column-819`.
