@@ -119,8 +119,55 @@ pub(crate) fn suggested_use_flip(
     }) {
         return None;
     }
+    if candidate.source != CandidateSource::Binary
+        && flip_breaks_required_use(candidate, category, package, &changes, &use_flags, config)
+    {
+        return None;
+    }
     changes.sort();
     Some(changes)
+}
+
+/// Whether applying `changes` to `use_flags` turns a satisfied REQUIRED_USE
+/// of the candidate into an unsatisfied one. Such a flip is never offered:
+/// taking it would only trade an unmet USE dependency for an unmet
+/// REQUIRED_USE on the same package.
+/// Portage: depgraph.py, _pkg_use_enabled (`required_use_satisfied`)
+fn flip_breaks_required_use(
+    candidate: &Candidate,
+    category: &str,
+    package: &str,
+    changes: &[(String, bool)],
+    use_flags: &HashSet<String>,
+    config: &portage_profile::Config,
+) -> bool {
+    let pf = format!("{package}-{}", candidate.version);
+    let Ok(metadata) = repo_aux_metadata(&candidate.repo_location, category, &pf) else {
+        return false;
+    };
+    let required_use = metadata
+        .get("REQUIRED_USE")
+        .map(String::as_str)
+        .unwrap_or_default();
+    if required_use.trim().is_empty() {
+        return false;
+    }
+    let iuse_set = implicit_iuse_set(
+        metadata.get("IUSE").map(String::as_str).unwrap_or_default(),
+        config,
+    );
+    let mut flipped = use_flags.clone();
+    for (flag, enabled) in changes {
+        if *enabled {
+            flipped.insert(flag.clone());
+        } else {
+            flipped.remove(flag);
+        }
+    }
+    let holds = |set: &HashSet<String>| {
+        portage_required_use::check_required_use(required_use, set, &iuse_set).unwrap_or(true)
+    };
+    holds(use_flags) && !holds(&flipped)
 }
 
 /// The best `--autounmask-use` suggestion for `category/package`

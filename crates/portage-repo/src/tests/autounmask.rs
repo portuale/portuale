@@ -1067,3 +1067,71 @@ fn autounmask_levels_order_license_keywords_masks_least_invasive_first() {
         ]
     );
 }
+
+/// A USE flip that would break the candidate's own REQUIRED_USE is not
+/// offered: it would swap an unmet USE dependency for an unmet REQUIRED_USE
+/// on the same package. A harmless flip of another flag still is.
+/// Expected value: the PMS rule that a package with an unmet REQUIRED_USE
+/// cannot be built (charter property 1).
+#[test]
+fn suggested_use_flip_skips_a_flip_that_breaks_required_use() {
+    use md5::Digest as _;
+    let base = slotundo_temp_dir("flip-required-use");
+    let repo = base.join("repo");
+    let dir = repo.join("dev-libs/ruflip");
+    std::fs::create_dir_all(&dir).unwrap();
+    let body = "EAPI=8\nDESCRIPTION=\"flip probe\"\nSLOT=\"0\"\nKEYWORDS=\"amd64\"\n\
+                IUSE=\"wow64 abi32 other\"\nREQUIRED_USE=\"wow64? ( !abi32 )\"\n";
+    std::fs::write(dir.join("ruflip-1.0.ebuild"), body).unwrap();
+    let md5 = portage_util::hex_lower(&md5::Md5::digest(body.as_bytes()));
+    let entry = format!(
+        "DEFINED_PHASES=-\nDESCRIPTION=flip probe\nEAPI=8\nIUSE=wow64 abi32 other\n\
+         KEYWORDS=amd64\nREQUIRED_USE=wow64? ( !abi32 )\nSLOT=0\n_md5_={md5}\n"
+    );
+    let cachedir = repo.join("metadata/md5-cache/dev-libs");
+    std::fs::create_dir_all(&cachedir).unwrap();
+    std::fs::write(cachedir.join("ruflip-1.0"), entry).unwrap();
+    let candidate = Candidate {
+        version: "1.0".to_string(),
+        keywords: vec!["amd64".to_string()],
+        slot: "0".to_string(),
+        sub_slot: "0".to_string(),
+        repo_location: repo.to_path_buf(),
+        repo_priority: 0,
+        repo_name: "testrepo".to_string(),
+        license: String::new(),
+        iuse: "wow64 abi32 other".to_string(),
+        properties: String::new(),
+        restrict: String::new(),
+        source: CandidateSource::Ebuild,
+        binary_use: None,
+        remote: false,
+        build_id: None,
+        build_time: None,
+        eapi: "8".to_string(),
+        binary_deps: HashMap::new(),
+        user_patches: String::new(),
+    };
+    let config = portage_profile::Config {
+        accept_keywords: HashSet::from(["amd64".to_string()]),
+        conf_use_tokens: vec!["wow64".to_string()],
+        ..Default::default()
+    };
+    let flip = |atom: &str| {
+        let atom = portage_dep::parse_atom(atom).expect("atom parses");
+        suggested_use_flip(
+            &candidate,
+            "dev-libs",
+            "ruflip",
+            &atom.use_deps.expect("use deps"),
+            &config,
+        )
+    };
+    // `abi32` with `wow64` on breaks `wow64? ( !abi32 )`.
+    assert_eq!(flip("dev-libs/ruflip[abi32]"), None);
+    assert_eq!(
+        flip("dev-libs/ruflip[other]"),
+        Some(vec![("other".to_string(), true)])
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
