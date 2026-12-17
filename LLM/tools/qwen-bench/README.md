@@ -55,6 +55,10 @@ of each.
 | `hard` | Strata | 6/18 | title only, tests hidden |
 | `llama-base` | llama.cpp | 8/18 | `hard` on the other server |
 | `llama-lora` | llama.cpp | 7/18 | `llama-base` with a LoRA trained on older commits |
+| `inkling-base` | llama.cpp | 5/18 | Inkling-2-Mini, no LoRA |
+| `swift-base` | llama.cpp | 9/18 | Swift-Qwen4-35B-A3B (IQ4_XS), no LoRA |
+| `qwen4-lora2` | llama.cpp | 0/18 | `llama-base` with a LoRA trained on conversations rebuilt from diffs |
+| `swift-lora` | llama.cpp | 0/18 | `swift-base` with a LoRA trained on 7 verified trajectories |
 
 On nine tasks that `hard` built and failed:
 
@@ -69,6 +73,17 @@ On nine tasks that `hard` built and failed:
   on held-out commits from 3.07 to 2.05 and did not help on the tasks.
 - The same weights gave 6/18 and 8/18 on the two servers, so the gain of
   `hard-early` is not beyond noise.
+- `qwen4-lora2` never ran `cargo`: 15 of 18 tasks ended in 40 to 160 seconds
+  with a broken build. The training conversations came from diffs and had no
+  `cargo` runs.
+- `swift-lora` used trajectories that `swift-base` itself produced on 12 older
+  tasks (`variants/gen-swift.json`, `mine --until/--exclude`, `run --attempt`),
+  kept only if the hidden tests passed and `cargo` had run. Seven rows (4
+  copies each, 28 steps, sequences up to 147456 tokens) were too few: all 18
+  tasks hit the 30 minute limit and 10 ended with a broken build.
+- LoRA tensors in `q8_0` made llama.cpp's Vulkan backend lose the device three
+  times (`ErrorDeviceLost`); the same adapter in `f16` ran all 18 tasks. This
+  was not isolated further.
 
 ## Limits
 
