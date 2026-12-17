@@ -656,3 +656,27 @@ fn s9_pretend_remote_non_binary_entry_exits_two() {
     let message = check_binary_plan(&[binary_entry("c", false)]).unwrap_err();
     assert!(message.contains("dev-libs/c-1.0"), "{message}");
 }
+
+/// A client that cannot be reached (nothing listens on the port, ssh exits
+/// 255) fails the preview at the vdb pull with the real run's code, and no
+/// `would ship` line follows.
+#[test]
+fn s9_pretend_remote_unreachable_client_exits_one() {
+    // The failed pull emits a `remote_error` event: keep it out of the sink an
+    // events test has installed.
+    let _guard = crate::progress::EVENT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut ctx = ctx_with_args("127.0.0.1", Some("-o ConnectTimeout=2"));
+    ctx.port = 1;
+    let pkgdir = std::path::Path::new("/nonexistent-pkgdir");
+    let entries = [binary_entry("c", true)];
+    assert!(check_binary_plan(&entries).is_ok());
+    let code = pretend_remote_preview(&entries, &ctx, pkgdir);
+    assert_eq!(code, ExitCode::from(1));
+    let err = load_vdb_shadow(&ctx, None).err().expect("the pull fails");
+    assert!(
+        err.contains("pulling /var/db/pkg from 127.0.0.1 failed"),
+        "{err}"
+    );
+}

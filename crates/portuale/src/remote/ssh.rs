@@ -168,12 +168,19 @@ pub(crate) fn run_script_stdin(
             .spawn()
             .map_err(|e| format!("mrg: cannot spawn local bash: {e}"))?,
     };
-    child
+    // A child that already exited (ssh refusing the host key) closes the pipe;
+    // its exit status and stderr say why, so a broken pipe is not an error here.
+    match child
         .stdin
         .take()
         .ok_or_else(|| "mrg: child stdin unavailable".to_string())?
         .write_all(script.as_bytes())
-        .map_err(|e| format!("mrg: writing to child stdin: {e}"))?;
+    {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            return Err(format!("mrg: writing to child stdin: {e}"));
+        }
+        _ => {}
+    }
     child
         .wait_with_output()
         .map_err(|e| format!("mrg: waiting for child: {e}"))

@@ -2086,6 +2086,65 @@ fn cross_root_same_atom_text_is_resolved_once_per_root() {
     );
 }
 
+/// The same shape with the build tools already installed on the running root:
+/// nothing is planned for the running root, only the ROOT gets its packages.
+#[test]
+fn cross_root_installed_running_root_packages_get_no_row() {
+    let root = fixtures_root();
+    let running = TempDir::new("portuale-xr-installed-running-root");
+    for (cat, pf, name) in [
+        ("dev-lang", "xrcc-1.0", "xrcc"),
+        ("dev-libs", "xrlib-1.0", "xrlib"),
+        ("dev-libs", "xrlibc-1.0", "xrlibc"),
+    ] {
+        let d = running.join("var/db/pkg").join(cat).join(pf);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("CATEGORY"), format!("{cat}\n")).unwrap();
+        fs::write(d.join("PF"), format!("{pf}\n")).unwrap();
+        fs::write(d.join("SLOT"), "0\n").unwrap();
+        fs::write(d.join("repository"), "testrepo\n").unwrap();
+        fs::write(d.join("EAPI"), "8\n").unwrap();
+        let _ = name;
+    }
+    let config = portage_profile::resolve_config(portage_profile::ResolveConfigArgs {
+        config_root: &root,
+        main_repo_location: &root.join("repo"),
+        overlay_repos: &[("overlay".to_string(), root.join("overlay"))],
+        repo_aliases: &[],
+        main_repo_name: "testrepo",
+        repo_masters: &HashMap::new(),
+        eroot: &root,
+    })
+    .expect("fixture config resolves");
+    let result = ResolveRequest {
+        root_deps_running_root: Some(running.to_path_buf()),
+        backtrack_max: 20,
+        ..ResolveRequest::new(
+            &root,
+            &root,
+            &["dev-lang/xrcc".to_string(), "virtual/xrvirt".to_string()],
+            &config,
+            &fixtures_root().join("distfiles"),
+        )
+    }
+    .resolve()
+    .unwrap_or_else(|e| panic!("resolving the xrcc pair failed: {e}"));
+    let rows: Vec<(String, bool)> = result
+        .entries
+        .iter()
+        .map(|e| {
+            (
+                format!("{}/{}", e.category, e.package),
+                e.targets_running_root,
+            )
+        })
+        .collect();
+    assert!(
+        rows.iter().all(|(_, running)| !running),
+        "a package installed on the running root got a row there: {rows:?}"
+    );
+}
+
 /// The cycle guard: each cycle node appears exactly once, not overflow the
 /// stack (the shared seen set is inserted before a package's own deps walk).
 #[test]

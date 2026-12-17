@@ -560,7 +560,8 @@ fn imlate_auto_resolves_from_accept_keywords() {
 /// version"; the port widens both columns to their headings.
 #[test]
 fn imlate_header_columns_are_a_decided_difference() {
-    let r = case("header");
+    let r = scratch("imlate-case-header-lines");
+    build("header", &r);
     let (rc, out, _) = on(&r, &["imlate", "-m", "amd64", "-t", "x86"]);
     assert_eq!(rc, 0);
     let lines: Vec<&str> = out.lines().collect();
