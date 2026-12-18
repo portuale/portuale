@@ -257,7 +257,10 @@ pub(crate) fn backtrack_missed_updates(
         for entry in bucket {
             // Built-binary steers render no missed-update rows: the mask steers
             // *within* a version, so the masked version is never higher.
-            if matches!(entry.reason, MaskReason::SlotOperatorBuilt) {
+            if matches!(
+                entry.reason,
+                MaskReason::SlotOperatorBuilt | MaskReason::CircularDependency { .. }
+            ) {
                 continue;
             }
             // `!=cat/pkg-ver` back to the version.
@@ -457,7 +460,7 @@ pub(crate) fn backtrack_missed_updates(
                 }
             }
             // The collection loop above skips these, so none ever reach `kept`.
-            MaskReason::SlotOperatorBuilt => {}
+            MaskReason::SlotOperatorBuilt | MaskReason::CircularDependency { .. } => {}
         }
     }
     (skipped, missing, full)

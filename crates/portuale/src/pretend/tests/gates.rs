@@ -485,3 +485,41 @@ fn backtrack_restart_causes_render_like_portage() {
     assert!(backtrack_restart_causes_text(false, Some(&info), Path::new("/")).is_some());
     assert!(backtrack_restart_causes_text(false, None, Path::new("/")).is_none());
 }
+
+/// The circular-dependency skipped-update warning: header, slot line, then
+/// each masked package and the other cycle members (sorted by CPV).
+/// Portage: depgraph.py, _show_missed_update_circular_dep
+#[test]
+fn circular_dependency_skips_render_like_portage() {
+    let pkg = portage_repo::CircularPackageRef {
+        category: "dev-libs".to_string(),
+        package: "A".to_string(),
+        version: "2".to_string(),
+        slot: Some("0".to_string()),
+        sub_slot: Some("0".to_string()),
+        repo_name: Some("testrepo".to_string()),
+        source: portage_repo::CandidateSource::Ebuild,
+        build_id: None,
+    };
+    let member = portage_repo::CircularPackageRef {
+        category: "dev-libs".to_string(),
+        package: "B".to_string(),
+        version: "1".to_string(),
+        slot: Some("0".to_string()),
+        sub_slot: Some("0".to_string()),
+        repo_name: Some("testrepo".to_string()),
+        source: portage_repo::CandidateSource::Ebuild,
+        build_id: None,
+    };
+    let skips = vec![portage_repo::CircularDependencySkip {
+        package: pkg,
+        members: vec![member],
+    }];
+    assert_eq!(
+        render_circular_dependency_skips(&skips, Path::new("/"), &Colorizer::new(false)).unwrap(),
+        "\nWARNING: One or more updates have been skipped in order to break a circular dependency:\n\ndev-libs/A:0\n\n  (dev-libs/A-2:0/0::testrepo, ebuild scheduled for merge) is in a circular dependency with\n    (dev-libs/B-1:0/0::testrepo, ebuild scheduled for merge)\n\n"
+    );
+    assert!(
+        render_circular_dependency_skips(&[], Path::new("/"), &Colorizer::new(false)).is_none()
+    );
+}

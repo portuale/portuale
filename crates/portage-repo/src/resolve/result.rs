@@ -54,6 +54,38 @@ pub struct BacktrackRestartCauses {
     pub causes: Vec<BacktrackRestartCause>,
 }
 
+/// One package named in a circular-dependency skip report: enough of the
+/// merge-bound package to render Portage's `Package.__str__`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CircularPackageRef {
+    pub category: String,
+    pub package: String,
+    pub version: String,
+    pub slot: Option<String>,
+    pub sub_slot: Option<String>,
+    pub repo_name: Option<String>,
+    pub source: CandidateSource,
+    pub build_id: Option<String>,
+}
+
+impl CircularPackageRef {
+    /// `cat/pkg-version` (without slot/repo).
+    #[must_use]
+    pub fn cpv(&self) -> String {
+        format!("{}/{}-{}", self.category, self.package, self.version)
+    }
+}
+
+/// A newer version masked to break a circular dependency: its slot and the
+/// other cycle members, reported as a skipped update with reason
+/// `circular dependency`.
+// Portage: depgraph.py, _show_missed_update_circular_dep
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CircularDependencySkip {
+    pub package: CircularPackageRef,
+    pub members: Vec<CircularPackageRef>,
+}
+
 /// One package the merge order puts before a runtime dependency it still
 /// needs, because the cycle around them could only be broken that way.
 /// `package` and each `requires` entry are `cat/pkg-version` CPVs.
@@ -348,6 +380,10 @@ pub struct GraphResult {
     /// `--backtrack=0` run, and when there were no restarts to count.
     // Portage: depgraph.py, set_backtrack_restart_causes; _show_backtrack_restart_causes
     pub backtrack_restart_causes: Option<BacktrackRestartCauses>,
+    /// Updates skipped because the resolver masked a newer version to break a
+    /// circular dependency, one per masked package (highest per slot).
+    // Portage: depgraph.py, _show_missed_update_circular_dep
+    pub circular_dependency_skips: Vec<CircularDependencySkip>,
     /// Binaries the `--binpkg-respect-user-patches` filter dropped for cps
     /// that merge (ebuild or binary): the success-path ignored-binaries
     /// block. Empty unless a binary pool was consulted.

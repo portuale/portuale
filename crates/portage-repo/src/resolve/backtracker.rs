@@ -75,6 +75,8 @@ pub(crate) fn check_runtime_pkg_mask(masks: &HashMap<(String, String), Vec<MaskE
                 // Built-package steers never invalidate the node that carries
                 // them (like missing-dependency masks).
                 MaskReason::SlotOperatorBuilt => continue,
+                // Circular-dependency masks never invalidate their own node.
+                MaskReason::CircularDependency { .. } => continue,
             };
             if parents.is_empty() {
                 continue;

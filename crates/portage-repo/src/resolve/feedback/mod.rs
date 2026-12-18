@@ -64,6 +64,12 @@ pub(crate) enum MaskReason {
     /// marked entries. Only the slot-change arm is ported; the update and
     /// unsatisfied probe arms steer a parent the graph already replaces or fails on.
     SlotOperatorBuilt,
+    /// A newer version masked to break a circular dependency, carrying the
+    /// masked package and the other cycle members for the skipped-update notice.
+    CircularDependency {
+        package: CircularPackageRef,
+        members: Vec<CircularPackageRef>,
+    },
 }
 
 /// One `!=cat/pkg-ver` negative with its reason. `neg` renders exactly as the string

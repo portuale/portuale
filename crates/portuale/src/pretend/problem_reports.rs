@@ -395,6 +395,122 @@ pub(crate) fn show_backtrack_restart_causes(quiet: bool, result: &GraphResult, r
     }
 }
 
+/// Portage's `Package.__str__` for a merge-bound package: the circular-skip
+/// warning names the masked version and the other cycle members this way.
+// Portage: Package.py, __str__
+fn circular_package_str(
+    package: &portage_repo::CircularPackageRef,
+    root: &Path,
+    color: &Colorizer,
+) -> String {
+    let binary = package.source == portage_repo::CandidateSource::Binary;
+    let build_id = package
+        .build_id
+        .as_deref()
+        .and_then(|id| id.parse::<i64>().ok())
+        .filter(|id| *id > 0)
+        .map(|id| format!("-{id}"))
+        .unwrap_or_default();
+    let head = format!(
+        // match-str-ok: display header, not a match string
+        "{}/{}-{}{}:{}/{}::{}",
+        package.category,
+        package.package,
+        package.version,
+        build_id,
+        package.slot.as_deref().unwrap_or("0"),
+        package.sub_slot.as_deref().unwrap_or("0"),
+        package.repo_name.as_deref().unwrap_or("__unknown__"),
+    );
+    let head = color.c(
+        if binary {
+            "PKG_BINARY_MERGE"
+        } else {
+            "PKG_MERGE"
+        },
+        &head,
+    );
+    let kind = if binary { "binary" } else { "ebuild" };
+    let mut out = format!("({head}, {kind} scheduled for merge");
+    if root != Path::new("/") {
+        out.push_str(&format!(" to '{}'", root.display()));
+    }
+    out.push(')');
+    out
+}
+
+/// The circular-dependency skipped-update warning, or `None` when the search
+/// did not mask an update to break a cycle.
+// Portage: depgraph.py, _show_missed_update_circular_dep
+pub(crate) fn render_circular_dependency_skips(
+    skips: &[portage_repo::CircularDependencySkip],
+    root: &Path,
+    color: &Colorizer,
+) -> Option<String> {
+    if skips.is_empty() {
+        return None;
+    }
+    let mut out = String::from(
+        "\nWARNING: One or more updates have been skipped in order to break a circular dependency:\n\n",
+    );
+    for skip in skips {
+        out.push_str(&format!(
+            "{}/{}:{}{}\n\n",
+            skip.package.category,
+            skip.package.package,
+            skip.package.slot.as_deref().unwrap_or("0"),
+            if root == Path::new("/") {
+                String::new()
+            } else {
+                format!(" for {}", root.display())
+            }
+        ));
+        out.push_str(&format!(
+            "  {} is in a circular dependency with\n",
+            circular_package_str(&skip.package, root, color)
+        ));
+        let mut members: Vec<&portage_repo::CircularPackageRef> = skip.members.iter().collect();
+        members.sort_by(|a, b| {
+            a.category
+                .cmp(&b.category)
+                .then_with(|| a.package.cmp(&b.package))
+                .then_with(|| {
+                    portage_versions::vercmp(&a.version, &b.version)
+                        .unwrap_or(0)
+                        .cmp(&0)
+                })
+        });
+        for member in members {
+            out.push_str(&format!(
+                "    {}\n",
+                circular_package_str(member, root, color)
+            ));
+        }
+        out.push('\n');
+    }
+    Some(out)
+}
+
+/// Print the circular-dependency skipped updates, suppressed under `--quiet`
+/// unless `--debug`.
+// Portage: depgraph.py, _show_missed_update_circular_dep
+pub(crate) fn show_circular_dependency_skips(
+    quiet: bool,
+    debug: bool,
+    result: &GraphResult,
+    root: &Path,
+    color: &Colorizer,
+) {
+    if quiet && !debug {
+        return;
+    }
+    if let Some(text) =
+        render_circular_dependency_skips(&result.circular_dependency_skips, root, color)
+    {
+        eprint!("{text}");
+    }
+}
+
 /// Updates skipped by slot conflicts or masks.
 pub(crate) fn show_skipped_updates(
     plan: &ResolvePlan,

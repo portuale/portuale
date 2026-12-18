@@ -88,3 +88,8 @@ Missing arguments, and the abort reports for cycles and unsatisfied dependencies
 - 3.0.84 prompt 1010: the `!!! Backtracking did not find a solution in ...`
   block, packages grouped by `(root, cat/pkg)` and top five by summed count,
   each cause with its own count; suppressed under `--quiet`.
+
+## fn render_circular_dependency_skips
+- 3.0.84 prompt 1018: the circular-dependency skipped-update warning with
+  each masked package and the cycle members sorted by CPV; suppressed under
+  `--quiet` unless `--debug`.

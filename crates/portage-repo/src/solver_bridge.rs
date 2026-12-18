@@ -993,6 +993,7 @@ fn graph_result_from_order(
         installed_masked: Vec::new(),
         ignored_runtime_deps: Vec::new(),
         backtrack_restart_causes: None,
+        circular_dependency_skips: Vec::new(),
         ignored_user_patch_binaries: Vec::new(),
         buildpkgonly_deps_unsatisfied: false,
         prune_unresolved: false,

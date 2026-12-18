@@ -163,3 +163,9 @@ The resolver's result and how a run aborts.
 ## struct IgnoredRuntimeDep
 - 3.0.84 prompt 1016: packages merged before a runtime dependency to break a
   cycle, mapped to the dependencies (`cat/pkg-version` CPVs, sorted).
+
+## struct CircularPackageRef / CircularDependencySkip
+- 3.0.84 prompt 1018: package display facts and skipped-update rows for a
+  newer version masked to break a circular dependency (rendered by the
+  `WARNING: One or more updates have been skipped in order to break a
+  circular dependency:` block).

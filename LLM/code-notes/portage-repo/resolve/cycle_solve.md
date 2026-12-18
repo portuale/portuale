@@ -18,3 +18,14 @@ Breaking an unresolved dependency cycle without a backtracking mask.
 ## fn user_requested_use_flags
 - Portage `_user_requested_use_flags`: `getPUSE` (user package.use) plus
   configdict `conf`/`env`/`features` USE tokens, with leading `-` stripped.
+
+## fn solve_cycle_with_older_version
+- 3.0.84 prompt 1018 (bug 407351): after USE changes fail, mask a newer
+  cycle member so an older visible version that does not depend on the next
+  cycle member is selected. Candidate sources are repo ebuilds plus binary
+  packages when binary candidates are enabled; a binary's build-time deps
+  are ignored (`_depends_on` keys IDEPEND/RDEPEND only). Must not downgrade
+  below an installed version in the same slot, must match every parent atom,
+  and must not itself be masked. The mask reason `CircularDependency` stores
+  the masked package and the other cycle members for the missed-update
+  warning; `assemble_result` reports the highest missed version per slot.

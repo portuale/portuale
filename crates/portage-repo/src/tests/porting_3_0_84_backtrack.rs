@@ -302,3 +302,262 @@ fn p1017_circular_use_solution() {
     // applies the autounmask change.
     assert_eq!(result3.autounmask_use_changes.len(), 0);
 }
+
+#[test]
+fn p1018_older_version() {
+    let root = scratch_root("1018-older");
+    write_ebuild(&root, "dev-libs/p1018a-1.9", "0", &[]);
+    write_ebuild(
+        &root,
+        "dev-libs/p1018a-1.10",
+        "0",
+        &[("DEPEND", "dev-libs/p1018b")],
+    );
+    write_ebuild(
+        &root,
+        "dev-libs/p1018b-1",
+        "0",
+        &[("DEPEND", "dev-libs/p1018a")],
+    );
+    let req = request(&root, &["dev-libs/p1018b"]);
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert!(
+        result.circular_deps.is_empty(),
+        "{:?}",
+        result.circular_deps
+    );
+    assert_eq!(
+        merged(&result),
+        vec!["dev-libs/p1018a-1.9", "dev-libs/p1018b-1"]
+    );
+    let skip = result
+        .circular_dependency_skips
+        .first()
+        .expect("masked newer version reported");
+    assert_eq!(skip.package.cpv(), "dev-libs/p1018a-1.10");
+    assert_eq!(
+        skip.members.iter().map(|m| m.cpv()).collect::<Vec<_>>(),
+        vec!["dev-libs/p1018b-1"]
+    );
+}
+
+#[test]
+fn p1018_no_downgrade_of_installed() {
+    let root = scratch_root("1018-nodowngrade");
+    write_ebuild(&root, "dev-libs/p1018a-1", "0", &[("IUSE", "+foo")]);
+    write_ebuild(
+        &root,
+        "dev-libs/p1018a-3",
+        "0",
+        &[("IUSE", "+foo"), ("DEPEND", "dev-libs/p1018b")],
+    );
+    write_ebuild(
+        &root,
+        "dev-libs/p1018b-1",
+        "0",
+        &[("DEPEND", "dev-libs/p1018a[foo]")],
+    );
+    install_pkg(
+        &root,
+        "dev-libs/p1018a-2",
+        "0",
+        &[("IUSE", "foo"), ("USE", "")],
+    );
+    let req = request(&root, &["dev-libs/p1018b"]);
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert!(matches!(
+        result.outcome,
+        ResolveOutcome::Aborted {
+            reason: AbortReason::UnserializableCycle { .. },
+            ..
+        }
+    ));
+    assert!(!result.circular_deps.is_empty());
+    assert!(result.circular_dependency_skips.is_empty());
+}
+
+#[test]
+fn p1018_argument_version_is_not_replaced() {
+    let root = scratch_root("1018-arg");
+    write_ebuild(&root, "dev-libs/p1018a-1", "0", &[]);
+    write_ebuild(
+        &root,
+        "dev-libs/p1018a-2",
+        "0",
+        &[("DEPEND", "dev-libs/p1018b")],
+    );
+    write_ebuild(
+        &root,
+        "dev-libs/p1018b-1",
+        "0",
+        &[("DEPEND", "dev-libs/p1018a")],
+    );
+    let result = request(&root, &["dev-libs/p1018a", "dev-libs/p1018b"])
+        .resolve()
+        .unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert_eq!(
+        merged(&result),
+        vec!["dev-libs/p1018a-1", "dev-libs/p1018b-1"]
+    );
+    let result = request(&root, &["=dev-libs/p1018a-2", "dev-libs/p1018b"])
+        .resolve()
+        .unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert!(matches!(
+        result.outcome,
+        ResolveOutcome::Aborted {
+            reason: AbortReason::UnserializableCycle { .. },
+            ..
+        }
+    ));
+    assert!(result.circular_dependency_skips.is_empty());
+}
+
+#[test]
+fn p1018_parent_atom_selects_the_replaceable_member() {
+    let root = scratch_root("1018-parent");
+    write_ebuild(&root, "dev-libs/p1018a-1", "0", &[]);
+    write_ebuild(
+        &root,
+        "dev-libs/p1018a-2",
+        "0",
+        &[("DEPEND", "dev-libs/p1018b")],
+    );
+    write_ebuild(&root, "dev-libs/p1018b-1", "0", &[]);
+    write_ebuild(
+        &root,
+        "dev-libs/p1018b-2",
+        "0",
+        &[("DEPEND", "dev-libs/p1018a")],
+    );
+    write_ebuild(
+        &root,
+        "dev-libs/p1018c-1",
+        "0",
+        &[("DEPEND", ">=dev-libs/p1018a-2 dev-libs/p1018b")],
+    );
+    write_ebuild(
+        &root,
+        "dev-libs/p1018d-1",
+        "0",
+        &[("DEPEND", "dev-libs/p1018a >=dev-libs/p1018b-2")],
+    );
+    let result = request(&root, &["dev-libs/p1018c"])
+        .resolve()
+        .unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert_eq!(
+        merged(&result),
+        vec![
+            "dev-libs/p1018b-1",
+            "dev-libs/p1018a-2",
+            "dev-libs/p1018c-1"
+        ]
+    );
+    let result = request(&root, &["dev-libs/p1018d"])
+        .resolve()
+        .unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert_eq!(
+        merged(&result),
+        vec![
+            "dev-libs/p1018a-1",
+            "dev-libs/p1018b-2",
+            "dev-libs/p1018d-1"
+        ]
+    );
+}
+
+#[test]
+fn p1018_install_time_dependency_counts() {
+    let root = scratch_root("1018-idepend");
+    write_ebuild(&root, "dev-libs/p1018a-1", "0", &[]);
+    write_ebuild(
+        &root,
+        "dev-libs/p1018a-2",
+        "0",
+        &[("DEPEND", "dev-libs/p1018b")],
+    );
+    write_ebuild(
+        &root,
+        "dev-libs/p1018b-1",
+        "0",
+        &[("IDEPEND", "dev-libs/p1018a")],
+    );
+    write_ebuild(
+        &root,
+        "dev-libs/p1018b-2",
+        "0",
+        &[("DEPEND", "dev-libs/p1018a")],
+    );
+    write_ebuild(
+        &root,
+        "dev-libs/p1018c-1",
+        "0",
+        &[("DEPEND", "dev-libs/p1018a dev-libs/p1018b")],
+    );
+    let result = request(&root, &["dev-libs/p1018c"])
+        .resolve()
+        .unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert_eq!(
+        merged(&result),
+        vec![
+            "dev-libs/p1018a-1",
+            "dev-libs/p1018b-2",
+            "dev-libs/p1018c-1"
+        ]
+    );
+}
+
+#[test]
+fn p1018_binary_older_version() {
+    let root = scratch_root("1018-binary");
+    write_ebuild(
+        &root,
+        "dev-libs/p1018a-1",
+        "0",
+        &[("DEPEND", "dev-libs/p1018b")],
+    );
+    write_ebuild(
+        &root,
+        "dev-libs/p1018a-2",
+        "0",
+        &[("RDEPEND", "dev-libs/p1018b")],
+    );
+    write_ebuild(
+        &root,
+        "dev-libs/p1018b-1",
+        "0",
+        &[("DEPEND", "dev-libs/p1018a")],
+    );
+    let mut config = test_config();
+    config.scanned_binpkgs = Some(vec![
+        binpkg(
+            "dev-libs/p1018a-1",
+            "0",
+            &[("DEPEND", "dev-libs/p1018b"), ("BUILD_ID", "1")],
+        ),
+        binpkg(
+            "dev-libs/p1018a-2",
+            "0",
+            &[("RDEPEND", "dev-libs/p1018b"), ("BUILD_ID", "1")],
+        ),
+    ]);
+    let mut req = request(&root, &["dev-libs/p1018b"]);
+    req.config.scanned_binpkgs = config.scanned_binpkgs.clone();
+    req.usepkg = true;
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert_eq!(
+        merged(&result),
+        vec!["[binary]dev-libs/p1018a-1", "dev-libs/p1018b-1"]
+    );
+
+    // Without --usepkg the older ebuild still has its build-time dependency.
+    let req = request(&root, &["dev-libs/p1018b"]);
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert!(matches!(
+        result.outcome,
+        ResolveOutcome::Aborted {
+            reason: AbortReason::UnserializableCycle { .. },
+            ..
+        }
+    ));
+    assert!(result.circular_dependency_skips.is_empty());
+}

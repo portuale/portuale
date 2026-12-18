@@ -85,8 +85,11 @@ pub(crate) fn step_no_leaf_restart(
             }
             // `||` adjustment did not break the cycle: try a USE change,
             // then an older version, before reporting it.
-            if solve_cycle_with_use_changes(ctx, config, pass, grown, &cycles) {
-                if !ctx.autounmask_backtrack_enabled {
+            let use_solved = solve_cycle_with_use_changes(ctx, config, pass, grown, &cycles);
+            let solved =
+                use_solved || solve_cycle_with_older_version(ctx, config, pass, grown, &cycles);
+            if solved {
+                if use_solved && !ctx.autounmask_backtrack_enabled {
                     pass.cycle_solved_by_use = true;
                     return Some(PassDecision::Settle {
                         params: Box::new(std::mem::take(grown)),

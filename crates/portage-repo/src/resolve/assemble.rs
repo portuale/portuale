@@ -379,6 +379,7 @@ pub(crate) fn assemble_result(
         progress.set_restarts(backtrack_restarts);
         progress.set_max_restarts(u64::from(ctx.backtrack_max));
     }
+    let circular_dependency_skips = circular_dependency_skips(&pass.entries, params);
     GraphResult {
         entries: pass.entries,
         backtrack_restarts,
@@ -398,6 +399,7 @@ pub(crate) fn assemble_result(
         installed_masked,
         ignored_runtime_deps,
         backtrack_restart_causes: None,
+        circular_dependency_skips,
         orphan_blockers: pass.orphan_blockers,
         changed_deps_report: pass.changed_deps_report_entries,
         ignored_user_patch_binaries,
@@ -442,6 +444,80 @@ pub(crate) fn assemble_result(
     }
 }
 
+/// The newer versions masked with reason `circular dependency` that are still
+/// missed updates against the settled graph (highest per slot, in first-mask
+/// order).
+// Portage: depgraph.py, _get_missed_updates; _show_missed_update_circular_dep
+fn circular_dependency_skips(
+    entries: &[GraphEntry],
+    params: &BacktrackParams,
+) -> Vec<CircularDependencySkip> {
+    let mut out: Vec<CircularDependencySkip> = Vec::new();
+    for ((cat, pkg), neg) in &params.mask_order {
+        let Some(entry) = params
+            .runtime_pkg_mask
+            .get(&(cat.clone(), pkg.clone()))
+            .and_then(|bucket| bucket.iter().find(|m| m.neg == *neg))
+        else {
+            continue;
+        };
+        let MaskReason::CircularDependency { package, members } = &entry.reason else {
+            continue;
+        };
+        let slot = package.slot.clone().unwrap_or_else(|| "0".to_string());
+        let mut any_selected = false;
+        let mut missed = true;
+        for e in entries {
+            if e.category != package.category || e.package != package.package {
+                continue;
+            }
+            let (chosen_version, chosen_installed, chosen_slot) = match &e.outcome {
+                PretendOutcome::New { version } | PretendOutcome::Reinstall { version, .. } => {
+                    (version.as_str(), false, e.slot.as_deref())
+                }
+                PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } => {
+                    (to.as_str(), false, e.slot.as_deref())
+                }
+                PretendOutcome::AlreadyInstalled { version } => {
+                    (version.as_str(), true, e.slot.as_deref())
+                }
+                PretendOutcome::NoVisibleCandidate | PretendOutcome::Uninstall { .. } => {
+                    continue;
+                }
+            };
+            if chosen_slot.is_some_and(|s| s != slot) {
+                continue;
+            }
+            any_selected = true;
+            if vercmp_ordering(chosen_version, &package.version) == Ordering::Greater
+                || (!chosen_installed && chosen_version == package.version)
+            {
+                missed = false;
+                break;
+            }
+        }
+        if !any_selected || !missed {
+            continue;
+        }
+        if let Some(existing) = out.iter_mut().find(|s| {
+            s.package.category == package.category
+                && s.package.package == package.package
+                && s.package.slot == package.slot
+        }) {
+            if vercmp_ordering(&package.version, &existing.package.version) == Ordering::Greater {
+                existing.package = package.clone();
+                existing.members = members.clone();
+            }
+        } else {
+            out.push(CircularDependencySkip {
+                package: package.clone(),
+                members: members.clone(),
+            });
+        }
+    }
+    out
+}
+
 /// Packages the merge order puts before a runtime dependency they still need:
 /// an edge between two merge-bound entries whose child is merged later and
 /// whose priority is runtime and not satisfied by an installed package.
@@ -472,7 +548,7 @@ fn find_ignored_runtime_deps(
             let Some(child_index) = *target else {
                 continue;
             };
-            if child_index < index || child_index == index {
+            if child_index <= index {
                 continue;
             }
             let child = &entries[child_index];
