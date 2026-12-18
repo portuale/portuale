@@ -689,7 +689,7 @@ fn land_built_entry(args: LandBuiltEntryArgs<'_>) -> Option<(String, bool)> {
         // The build slot is already free, so only the `failed` event
         // fires here.
         display.job_failed();
-        observe_task_done(&entries[idx], false, true);
+        observe_task_done(&entries[idx], &entry_root, false, true);
     }
     err.map(|e| {
         let postinst = is_postinst_failure(&e);
@@ -775,7 +775,12 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
                 crate::mtimedb::remove_merged_entry(root, &cpv);
             }
             display.merge_finished();
-            observe_task_done(&entries[idx], true, true);
+            observe_task_done(
+                &entries[idx],
+                &entry_merge_root(&entries[idx], root),
+                true,
+                true,
+            );
         }
         Some((e, postinst)) => {
             if postinst {
@@ -1443,7 +1448,11 @@ pub(crate) fn run_build_scheduler(
                 while in_flight == 0 && !wait_queue.is_empty() {
                     let (qidx, qpath) = wait_queue.pop_front().expect("non-empty");
                     display.set_merge_wait(wait_queue.len());
-                    observe_task_waiting(&entries[qidx], false);
+                    observe_task_waiting(
+                        &entries[qidx],
+                        false,
+                        &entry_merge_root(&entries[qidx], root),
+                    );
                     let failure = land_built_entry(LandBuiltEntryArgs {
                         idx: qidx,
                         path: &qpath,
@@ -1578,14 +1587,15 @@ pub(crate) fn run_build_scheduler(
                         // The build slot is free before the serialized
                         // merge starts, queued or not.
                         display.build_finished();
-                        observe_task_built(&entries[idx]);
+                        let entry_root = entry_merge_root(&entries[idx], root);
+                        observe_task_built(&entries[idx], &entry_root);
                         // A gated merge always queues, landing FIFO once idle
                         // instead of beside a running build.
                         // Portage: _emerge/Scheduler.py, _build_exit
                         if wait_set.contains(&idx) || hold[idx] {
                             wait_queue.push_back((idx, path));
                             display.set_merge_wait(wait_queue.len());
-                            observe_task_waiting(&entries[idx], true);
+                            observe_task_waiting(&entries[idx], true, &entry_root);
                             (None, true)
                         } else {
                             (
@@ -1607,7 +1617,12 @@ pub(crate) fn run_build_scheduler(
                     Err(e) => {
                         display.job_failed();
                         display.build_finished();
-                        observe_task_done(&entries[idx], false, true);
+                        observe_task_done(
+                            &entries[idx],
+                            &entry_merge_root(&entries[idx], root),
+                            false,
+                            true,
+                        );
                         (Some((e, false)), false)
                     }
                 };

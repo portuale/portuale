@@ -197,13 +197,13 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
             }) {
                 Ok(path) => {
                     display.build_finished();
-                    observe_task_built(entry);
+                    observe_task_built(entry, root);
                     path
                 }
                 Err(e) => {
                     display.job_failed();
                     display.build_finished();
-                    observe_task_done(entry, false, true);
+                    observe_task_done(entry, root, false, true);
                     return Err(e);
                 }
             };
@@ -218,11 +218,11 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
                 display: &display,
             }) {
                 display.job_failed();
-                observe_task_done(entry, false, true);
+                observe_task_done(entry, root, false, true);
                 return Err(e);
             }
             display.merge_finished();
-            observe_task_done(entry, true, true);
+            observe_task_done(entry, root, true, true);
             Ok(())
         } else {
             merge_serial_entry(&engine, entry, entry_progress)

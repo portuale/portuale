@@ -631,8 +631,8 @@ impl ObservedRun {
     }
 
     /// The work on `entry` ended, well or not.
-    pub(crate) fn finish(&self, entry: &GraphEntry, ok: bool) {
-        observe_task_done(entry, ok, self.events);
+    pub(crate) fn finish(&self, entry: &GraphEntry, root: &std::path::Path, ok: bool) {
+        observe_task_done(entry, root, ok, self.events);
         let before = self.counts.get();
         self.counts.set(crate::portageq::JobCounts {
             running: before.running.saturating_sub(1),
@@ -684,27 +684,32 @@ pub(crate) fn observe_task_started(
 }
 
 /// The build of `entry` finished; its merge is next.
-pub(crate) fn observe_task_built(entry: &GraphEntry) {
+pub(crate) fn observe_task_built(entry: &GraphEntry, root: &std::path::Path) {
     if let Some((cpv, _)) = task_cpv(entry) {
-        crate::portageq::task_built(&cpv);
+        crate::portageq::task_built(&cpv, &root.display().to_string());
     }
 }
 
 /// `entry` joined (`true`) or left the merge-wait queue.
-pub(crate) fn observe_task_waiting(entry: &GraphEntry, waiting: bool) {
+pub(crate) fn observe_task_waiting(entry: &GraphEntry, waiting: bool, root: &std::path::Path) {
     if let Some((cpv, _)) = task_cpv(entry) {
-        crate::portageq::task_waiting(&cpv, waiting);
+        crate::portageq::task_waiting(&cpv, waiting, &root.display().to_string());
     }
 }
 
 /// `entry` merged or failed: `ok` is whether its work succeeded, `events`
 /// whether to emit the matching package event.
-pub(crate) fn observe_task_done(entry: &GraphEntry, ok: bool, events: bool) {
+pub(crate) fn observe_task_done(
+    entry: &GraphEntry,
+    root: &std::path::Path,
+    ok: bool,
+    events: bool,
+) {
     if let Some((cpv, _)) = task_cpv(entry) {
         if events {
             crate::events::pkg_done(&cpv, ok);
         }
-        crate::portageq::task_done(&cpv);
+        crate::portageq::task_done(&cpv, &root.display().to_string());
     }
 }
 

@@ -1464,7 +1464,7 @@ pub fn run_merge_plan(
         observed.start(entry, root, binary);
         if binary {
             // A binary package has no build half: its row is a merge from the start.
-            crate::emerge_build::observe_task_built(entry);
+            crate::emerge_build::observe_task_built(entry, root);
         }
         let outcome = match unit.kind {
             mrg_director::MergeKind::Source => {
@@ -1501,6 +1501,7 @@ pub fn run_merge_plan(
         };
         observed.finish(
             entry,
+            root,
             !matches!(outcome, mrg_director::MergeOutcome::Failed(_)),
         );
         match outcome {

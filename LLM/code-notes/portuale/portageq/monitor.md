@@ -47,11 +47,16 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   elapsed build_elapsed`. `operation` is always `merge`, `pid` is `null`
   (portuale does not track the phase pid), no `resources` (the cgroup reader
   is not wired). `elapsed` freezes at build end while the task waits.
-- Key: `category/package-version`. The scheduler computes it from the entry
-  (`observe_task_*` in `emerge_build/status.rs`); the phase runner computes
-  `env.category/env.split.pf` (`ebuild_phases/commands.rs`, just before
-  `run_one_phase`). The two agree because the entry's version carries the
-  revision.
+- Key: `(category/package-version, root)`. The scheduler computes the CPV from
+  the entry and passes the entry's merge root (`observe_task_*` in
+  `emerge_build/status.rs`); the phase runner computes
+  `env.category/env.split.pf` and passes the same root (`ebuild_phases/commands.rs`,
+  just before `run_one_phase`; `emerge_build/fetchonly.rs` passes its root too).
+  The two agree because the entry's version carries the revision. The same CPV
+  built for two ROOTs keeps two independent rows: a phase or completion report
+  matches both CPV and root, so one root never overwrites or clears the other.
+  Portage: `_pkg_key(cpv, root)` and the root argument on every
+  `ObservabilityMonitor` method (`lib/_emerge/_observability.py`).
 - Call sites: `emerge_build/scheduler.rs` (dispatch, build end, merge-wait
   queue in/out, landing, failure), `emerge_build/source_merge.rs` (the
   serial-captured split), `emerge_getbinpkg.rs::run_merge_plan` (the serial
@@ -160,6 +165,9 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   still returns the socket row.
 - `a_task_row_follows_build_then_merge_then_goes`: build with phase, merge,
   merge-wait, gone.
+- `same_cpv_in_two_roots_keeps_two_independent_tasks`: the same CPV in `/`
+  and `/prefix/` keeps two rows with independent phases; finishing the root
+  row leaves the prefix row in place.
 - `resolve_object_rendered_only_while_resolving`: exact pretty and one-line
   `resolve` blocks with all five fields; with `None` the key is absent and
   every other value (clock aside) is unchanged.

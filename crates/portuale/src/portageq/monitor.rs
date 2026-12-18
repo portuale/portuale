@@ -270,7 +270,9 @@ impl Shared {
 
     fn task_started(&self, info: TaskStart) {
         self.change(|state| {
-            state.tasks.retain(|t| t.info.cpv != info.cpv);
+            state
+                .tasks
+                .retain(|t| !task_matches(t, &info.cpv, &info.root));
             state.tasks.push(Task {
                 info,
                 phase: None,
@@ -281,35 +283,44 @@ impl Shared {
         });
     }
 
-    fn task_phase(&self, cpv: &str, phase: &str) {
+    fn task_phase(&self, cpv: &str, phase: &str, root: &str) {
         self.change(|state| {
-            if let Some(task) = state.tasks.iter_mut().find(|t| t.info.cpv == cpv) {
+            if let Some(task) = state.tasks.iter_mut().find(|t| task_matches(t, cpv, root)) {
                 task.phase = Some(phase.to_string());
             }
         });
     }
 
     /// The build is over: the row becomes the merge's, with no phase yet.
-    fn task_built(&self, cpv: &str) {
+    fn task_built(&self, cpv: &str, root: &str) {
         self.change(|state| {
-            if let Some(task) = state.tasks.iter_mut().find(|t| t.info.cpv == cpv) {
+            if let Some(task) = state.tasks.iter_mut().find(|t| task_matches(t, cpv, root)) {
                 task.build_finished = Some(now_f64());
                 task.phase = None;
             }
         });
     }
 
-    fn task_waiting(&self, cpv: &str, waiting: bool) {
+    fn task_waiting(&self, cpv: &str, waiting: bool, root: &str) {
         self.change(|state| {
-            if let Some(task) = state.tasks.iter_mut().find(|t| t.info.cpv == cpv) {
+            if let Some(task) = state.tasks.iter_mut().find(|t| task_matches(t, cpv, root)) {
                 task.merge_wait = waiting;
             }
         });
     }
 
-    fn task_done(&self, cpv: &str) {
-        self.change(|state| state.tasks.retain(|t| t.info.cpv != cpv));
+    fn task_done(&self, cpv: &str, root: &str) {
+        self.change(|state| {
+            state.tasks.retain(|t| !task_matches(t, cpv, root));
+        });
     }
+}
+
+/// Tasks are keyed by package and root: the same CPV can build for more than
+/// one ROOT at once.
+// Portage: lib/_emerge/_observability.py, _pkg_key
+fn task_matches(task: &Task, cpv: &str, root: &str) -> bool {
+    task.info.cpv == cpv && task.info.root == root
 }
 
 /// Held by a test for as long as it relies on being the process-wide monitor:
@@ -335,23 +346,23 @@ pub(crate) fn task_started(info: TaskStart) {
 }
 
 /// The package's build moved into `phase`.
-pub(crate) fn task_phase(cpv: &str, phase: &str) {
-    with_active(|s| s.task_phase(cpv, phase));
+pub(crate) fn task_phase(cpv: &str, phase: &str, root: &str) {
+    with_active(|s| s.task_phase(cpv, phase, root));
 }
 
 /// The package's build finished; its merge is next.
-pub(crate) fn task_built(cpv: &str) {
-    with_active(|s| s.task_built(cpv));
+pub(crate) fn task_built(cpv: &str, root: &str) {
+    with_active(|s| s.task_built(cpv, root));
 }
 
 /// The built package entered or left the merge-wait queue.
-pub(crate) fn task_waiting(cpv: &str, waiting: bool) {
-    with_active(|s| s.task_waiting(cpv, waiting));
+pub(crate) fn task_waiting(cpv: &str, waiting: bool, root: &str) {
+    with_active(|s| s.task_waiting(cpv, waiting, root));
 }
 
 /// The package merged or failed: it is no longer in flight.
-pub(crate) fn task_done(cpv: &str) {
-    with_active(|s| s.task_done(cpv));
+pub(crate) fn task_done(cpv: &str, root: &str) {
+    with_active(|s| s.task_done(cpv, root));
 }
 
 /// The `jobs` counters moved.
@@ -890,20 +901,81 @@ mod tests {
             root: "/".into(),
             binary: false,
         });
-        live.shared.task_phase("dev-libs/a-1", "compile");
+        live.shared.task_phase("dev-libs/a-1", "compile", "/");
         let building = text();
         assert!(building.contains("\"kind\": \"build\""), "{building}");
         assert!(building.contains("\"phase\": \"compile\""), "{building}");
         assert!(building.contains("\"pf\": \"a-1\""), "{building}");
-        live.shared.task_built("dev-libs/a-1");
+        live.shared.task_built("dev-libs/a-1", "/");
         let built = text();
         assert!(built.contains("\"kind\": \"merge\""), "{built}");
-        live.shared.task_waiting("dev-libs/a-1", true);
+        live.shared.task_waiting("dev-libs/a-1", true, "/");
         let waiting = text();
         assert!(waiting.contains("\"phase\": \"merge-wait\""), "{waiting}");
         assert!(waiting.contains("\"merge_wait\": true"), "{waiting}");
-        live.shared.task_done("dev-libs/a-1");
+        live.shared.task_done("dev-libs/a-1", "/");
         assert!(text().contains("\"tasks\": []"), "{}", text());
+    }
+
+    /// The same CPV built for two roots has two independent rows: phase and
+    /// build-time updates for one never touch the other, and finishing one
+    /// leaves the other in flight.
+    #[test]
+    fn same_cpv_in_two_roots_keeps_two_independent_tasks() {
+        let dir = scratch_run_dir("monitor-multiroot");
+        let run_dir = dir.join("run/portage");
+        let monitor = Monitor::start(&run_dir, false);
+        let live = monitor.live.as_ref().expect("a scratch run dir enables it");
+        let json_path = run_dir.join(format!("emerge-{}.json", std::process::id()));
+        let snapshot = || parse_json(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+        let task = |root: &str| TaskStart {
+            cpv: "dev-libs/foo-1.2".into(),
+            category: "dev-libs".into(),
+            pf: "foo-1.2".into(),
+            root: root.into(),
+            binary: false,
+        };
+        live.shared.task_started(task("/"));
+        live.shared.task_started(task("/prefix/"));
+        assert!(
+            snapshot().dumps().contains("\"root\": \"/prefix/\""),
+            "both roots keep a row"
+        );
+        live.shared.task_phase("dev-libs/foo-1.2", "compile", "/");
+        live.shared
+            .task_phase("dev-libs/foo-1.2", "install", "/prefix/");
+        fn field<'a>(v: &'a Json, key: &str) -> Option<&'a Json> {
+            match v {
+                Json::Obj(map) => map.get(key),
+                _ => None,
+            }
+        }
+        fn str_field<'a>(t: &'a Json, key: &str) -> Option<&'a str> {
+            match field(t, key) {
+                Some(Json::Str(s)) => Some(s.as_str()),
+                _ => None,
+            }
+        }
+        let tasks = |snap: &Json| match field(snap, "tasks") {
+            Some(Json::Arr(tasks)) => tasks.clone(),
+            _ => panic!("tasks must be an array"),
+        };
+        let tasks_now = tasks(&snapshot());
+        let phase_for = |root: &str| {
+            tasks_now
+                .iter()
+                .find(|t| str_field(t, "root") == Some(root))
+                .and_then(|t| str_field(t, "phase"))
+                .map(str::to_string)
+        };
+        assert_eq!(phase_for("/").as_deref(), Some("compile"));
+        assert_eq!(phase_for("/prefix/").as_deref(), Some("install"));
+        live.shared.task_built("dev-libs/foo-1.2", "/");
+        live.shared.task_done("dev-libs/foo-1.2", "/");
+        let tasks_now = tasks(&snapshot());
+        assert_eq!(tasks_now.len(), 1, "finishing one root leaves the other");
+        assert_eq!(str_field(&tasks_now[0], "root"), Some("/prefix/"));
+        assert_eq!(str_field(&tasks_now[0], "phase"), Some("install"));
     }
 
     /// With no `EPREFIX` the status directory is `/run/portage`, never a

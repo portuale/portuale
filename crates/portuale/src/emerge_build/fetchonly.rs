@@ -347,9 +347,10 @@ pub fn run_fetchonly(args: RunFetchonlyArgs<'_>) -> i32 {
         crate::portageq::task_phase(
             &format!("{}/{}-{version}", entry.category, entry.package),
             "fetch",
+            &root.display().to_string(),
         );
         let fetched = runtime.block_on(ebuild_phases::fetch_sources(fetch_args()));
-        observed.finish(entry, fetched.is_ok());
+        observed.finish(entry, root, fetched.is_ok());
         if let Err(e) = fetched {
             // `<file>: …`: Portage's own wording names the file only.
             // Portage: fetch.py, `Couldn't download '%s'. Aborting.`

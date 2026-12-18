@@ -262,7 +262,7 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
                 )),
             },
         };
-        observed.finish(entry, failure.is_none());
+        observed.finish(entry, root, failure.is_none());
         if let Some(failure) = failure {
             if keep_going {
                 failures.push(failure);
