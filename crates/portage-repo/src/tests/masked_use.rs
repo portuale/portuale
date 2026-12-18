@@ -122,7 +122,7 @@ fn masked_use_display_body_groups_flags_and_use_expand_vars() {
             &[],
             &format!("gui perforce gtk qt6 tk {py}12 {py}13")
         ),
-        format!("-perforce => PYTHON_SINGLE_TARGET, -gui => gtk qt6")
+        "-perforce => PYTHON_SINGLE_TARGET, -gui => gtk qt6"
     );
     assert_eq!(
         body(

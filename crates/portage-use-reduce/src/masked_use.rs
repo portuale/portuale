@@ -277,7 +277,8 @@ mod tests {
     #[test]
     fn reasons_map_flags_to_conditionals() {
         // Portage: lib/portage/dep/__init__.py, get_masked_use_reasons.
-        let cases: &[(&str, &[&str], &[(&str, &[&str])])] = &[
+        type ReasonRow<'a> = (&'a str, &'a [&'a str]);
+        let cases: &[(&str, &[&str], &[ReasonRow<'_>])] = &[
             ("", &["a"], &[]),
             ("a", &[], &[("a", &[])]),
             ("( a )", &[], &[("a", &[])]),
