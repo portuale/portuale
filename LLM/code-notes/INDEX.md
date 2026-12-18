@@ -321,6 +321,7 @@
 
 ## portage-use-reduce
 - [crates/portage-use-reduce/src/lib.rs](portage-use-reduce/lib.md) — Port of Portage's `portage.dep.use_reduce`, restricted to `flat=True` mode.
+- [crates/portage-use-reduce/src/masked_use.rs](portage-use-reduce/masked_use.md) — `MASKED_USE` evaluation, ported from Portage 3.0.84 `portage.dep.get_masked_use` and `get_masked_use_reasons`.
 
 ## portage-util
 - [crates/portage-util/src/event.rs](portage-util/event.md) — Opt-in structured events on an inherited descriptor: the one line formatter,

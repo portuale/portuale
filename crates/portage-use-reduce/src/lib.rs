@@ -24,6 +24,9 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
+mod masked_use;
+pub use masked_use::{MaskedUseError, MaskedUseReasons, get_masked_use, get_masked_use_reasons};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatchMode {
     /// Conditionals are active iff the flag is in `uselist` (negated for `!flag?`).
@@ -168,6 +171,12 @@ fn useflag_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9+_@-]*$").unwrap())
 }
 
+/// Whether `flag` is a syntactically valid USE flag name (Portage's
+/// `_get_useflag_re`; the same expression for every EAPI in 3.0.84).
+pub fn is_valid_useflag(flag: &str) -> bool {
+    useflag_re().is_match(flag)
+}
+
 /// Whether a `flag?`/`!flag?` token is active under `uselist`/`mode`.
 /// Shared with portage-repo's LICENSE-grammar parser.
 pub fn is_active(
@@ -292,7 +301,7 @@ pub type AtomHook<'a> = dyn FnMut(&str, usize) -> Result<(), TokenError> + 'a;
 /// Shared body of [`use_reduce_flat`] and [`use_reduce_flat_validated`]:
 /// the stack/`need_bracket` machine is identical; only the conditional test
 /// and the plain-token sink differ (push vs. hook).
-fn walk_flat(
+pub(crate) fn walk_flat(
     tokens: &[String],
     on_conditional: &mut dyn FnMut(&str) -> Result<bool, Error>,
     mut on_atom: Option<&mut AtomHook<'_>>,
