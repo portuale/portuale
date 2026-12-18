@@ -44,6 +44,7 @@ pub(crate) fn record_entry_use_display(
         keywords,
         candidate_str,
     } = args;
+    let masked_reasons = display_masked_use_reasons(resolved, use_flags, config, &key.0, &key.1);
     // Display needs only the bare flag name paired with the resolved set;
     // the default markers were already consumed where `use_flags` came from.
     // REQUIRED_USE (PMS 7.3.4/8.2) is a post-selection check, never part of
@@ -118,6 +119,7 @@ pub(crate) fn record_entry_use_display(
             .split_whitespace()
             .map(|tok| tok.trim_start_matches(['+', '-']).to_string())
             .filter(|flag| iuse_seen.insert(flag.clone()))
+            .filter(|flag| !masked_reasons.contains_key(flag))
             .map(|flag| {
                 let enabled = use_flags.contains(&flag);
                 (flag, enabled)
@@ -141,14 +143,16 @@ pub(crate) fn record_entry_use_display(
             _ => None,
         };
         let installed = installed_version.map(|v| {
-            let old_iuse = read_vdb_flag_set(ctx.root, &key.0, &key.1, &v, "IUSE");
+            let mut old_iuse = read_vdb_flag_set(ctx.root, &key.0, &key.1, &v, "IUSE");
             let mut old_use = read_vdb_flag_set(ctx.root, &key.0, &key.1, &v, "USE");
             old_use.retain(|f| old_iuse.contains(f));
+            old_iuse.retain(|f| !masked_reasons.contains_key(f));
+            old_use.retain(|f| !masked_reasons.contains_key(f));
             InstalledUseState { old_use, old_iuse }
         });
         // The `pkg.use.force | pkg.use.mask` flags, wrapped in `( … )` by `-pv`.
         // Portage: _display_use (forced_flags)
-        let forced = forced_or_masked_flags(ForcedOrMaskedFlagsArgs {
+        let mut forced = forced_or_masked_flags(ForcedOrMaskedFlagsArgs {
             iuse,
             keywords,
             candidate_str,
@@ -157,6 +161,9 @@ pub(crate) fn record_entry_use_display(
             package: &key.1,
             config,
         });
+        forced.extend(
+            candidate_masked_use_decision(resolved, &key.0, &key.1, config).conditional_usemask,
+        );
         // The `_reinstall_for_flags` trigger set, force-shown even at plain
         // `-p`. Only a USE-triggered `Reinstall` carries one.
         // Portage: _display_use (reinst_flags_map)
@@ -169,24 +176,35 @@ pub(crate) fn record_entry_use_display(
         // Two renderings of the same flag set: `-pv` shows every flag,
         // plain `-p` only the changed ones (plus `reinst_flags`); `New`
         // renders everything regardless. `pretend.rs` picks by verbosity.
-        state.entries[entry_idx].use_expand_display =
-            build_use_expand_display(BuildUseExpandDisplayArgs {
-                use_flags_display: &display,
-                config,
-                installed: installed.as_ref(),
-                forced: &forced,
-                all_flags: true,
-                reinst_flags: &reinst_flags,
-            });
-        state.entries[entry_idx].use_expand_display_p =
-            build_use_expand_display(BuildUseExpandDisplayArgs {
-                use_flags_display: &display,
-                config,
-                installed: installed.as_ref(),
-                forced: &forced,
-                all_flags: false,
-                reinst_flags: &reinst_flags,
-            });
+        let declared_iuse: HashSet<String> = iuse
+            .split_whitespace()
+            .map(|tok| tok.trim_start_matches(['+', '-']).to_string())
+            .collect();
+        let masked_body = masked_use_display_body(&masked_reasons, &declared_iuse, config);
+        let mut verbose = build_use_expand_display(BuildUseExpandDisplayArgs {
+            use_flags_display: &display,
+            config,
+            installed: installed.as_ref(),
+            forced: &forced,
+            all_flags: true,
+            reinst_flags: &reinst_flags,
+        });
+        let mut plain = build_use_expand_display(BuildUseExpandDisplayArgs {
+            use_flags_display: &display,
+            config,
+            installed: installed.as_ref(),
+            forced: &forced,
+            all_flags: false,
+            reinst_flags: &reinst_flags,
+        });
+        if !masked_body.is_empty() {
+            verbose.push(("MASKED_USE".to_string(), masked_body.clone()));
+            if matches!(state.entries[entry_idx].outcome, PretendOutcome::New { .. }) {
+                plain.push(("MASKED_USE".to_string(), masked_body));
+            }
+        }
+        state.entries[entry_idx].use_expand_display = verbose;
+        state.entries[entry_idx].use_expand_display_p = plain;
         state.entries[entry_idx].use_flags_display = display;
     }
     Ok(ControlFlow::Continue(()))

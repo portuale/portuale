@@ -41,3 +41,6 @@
 
 ## fn slot_conflict_flag_sets
 - Declared-IUSE names and resolved USE for `category/package` at `version` (highest-`repo_priority` candidate, same re-lookup as `slot_conflict_meta`/`pkg_use_display_for`) -- the two sets Portage `_prepare_conflict_msg_and_check_for_specificity`'s USE branch reads off each conflicting instance (`other_pkg.iuse`, `_pkg_use_enabled(other_pkg)`). Empty sets when the version is gone from every repo or its md5-cache entry is unreadable (same "absence is Portage" handling as `pkg_use_display_for`: every required flag then counts as missing). Read at render time by portuale's slot-collision `("use", flag)` classification.
+
+## 3.0.84 MASKED_USE display
+- `assemble_tree_pkg_use_display` excludes reasoned flags from the normal USE/expand groups and appends the `MASKED_USE` pair after them; `render_pkg_use_display` in portuale prints it after `USE`/expand groups (unmet REQUIRED_USE, slot conflicts).

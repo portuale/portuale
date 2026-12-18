@@ -2,6 +2,126 @@
 
 use crate::*;
 
+/// Masked `MASKED_USE` reasons for one package's display: flags in the
+/// declared IUSE that are not enabled. Ebuilds derive them from the configured
+/// pre-mask USE; built packages from the USE they were built with.
+// Portage: _emerge/UseFlagDisplay.py, masked_use_reasons
+pub(crate) fn display_masked_use_reasons(
+    candidate: &Candidate,
+    enabled: &HashSet<String>,
+    config: &portage_profile::Config,
+    category: &str,
+    package: &str,
+) -> portage_use_reduce::MaskedUseReasons {
+    if !md5_dict::eapi_has_masked_use(&candidate.eapi) || candidate.masked_use.trim().is_empty() {
+        return portage_use_reduce::MaskedUseReasons::default();
+    }
+    let mut reasons = if candidate.source == CandidateSource::Binary {
+        let built_use: HashSet<String> = enabled.clone();
+        if portage_use_reduce::get_masked_use(&candidate.masked_use, &built_use, None, false)
+            .is_err()
+        {
+            return portage_use_reduce::MaskedUseReasons::default();
+        }
+        let profile_mask = candidate_profile_mask(candidate, category, package, config);
+        let mut r = portage_use_reduce::get_masked_use_reasons(&candidate.masked_use, &built_use);
+        r.retain(|f| !profile_mask.contains(f));
+        r
+    } else {
+        candidate_masked_use_decision(candidate, category, package, config).reasons
+    };
+    let declared: HashSet<String> = candidate
+        .iuse
+        .split_whitespace()
+        .map(|tok| tok.trim_start_matches(['+', '-']).to_string())
+        .collect();
+    reasons.retain(|flag| declared.contains(flag) && !enabled.contains(flag));
+    reasons
+}
+
+/// The `MASKED_USE` display body: flags grouped by the conditionals that
+/// mask them. A `USE_EXPAND` variable whose every declared flag is in one
+/// group is shown by variable name. Empty when nothing is displayable.
+// Portage: _emerge/UseFlagDisplay.py, masked_use_display
+pub fn masked_use_display_body(
+    reasons: &portage_use_reduce::MaskedUseReasons,
+    declared_iuse: &HashSet<String>,
+    config: &portage_profile::Config,
+) -> String {
+    if reasons.is_empty() {
+        return String::new();
+    }
+    let mut expand_vars: Vec<String> = config.use_expand.iter().map(|v| v.to_lowercase()).collect();
+    expand_vars.sort();
+    let hidden: HashSet<String> = config
+        .use_expand_hidden
+        .iter()
+        .map(|v| v.to_lowercase())
+        .collect();
+    let expand_var = |flag: &str| -> Option<String> {
+        expand_vars
+            .iter()
+            .find(|var| flag.starts_with(&format!("{var}_")))
+            .cloned()
+    };
+    let mut iuse_by_var: HashMap<Option<String>, HashSet<String>> = HashMap::new();
+    for flag in declared_iuse {
+        iuse_by_var
+            .entry(expand_var(flag))
+            .or_default()
+            .insert(flag.clone());
+    }
+    // Preserve the order in which reasons first appear in MASKED_USE.
+    let mut by_reason: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+    for (flag, reason) in reasons.iter() {
+        let reason = reason.to_vec();
+        if let Some((_, flags)) = by_reason.iter_mut().find(|(r, _)| *r == reason) {
+            flags.push(flag.to_string());
+        } else {
+            by_reason.push((reason, vec![flag.to_string()]));
+        }
+    }
+    let mut groups: Vec<String> = Vec::new();
+    for (reason, flags) in by_reason {
+        let mut items: Vec<String> = Vec::new();
+        let mut by_var: std::collections::BTreeMap<String, HashSet<String>> =
+            std::collections::BTreeMap::new();
+        for flag in flags {
+            match expand_var(&flag) {
+                Some(var) if !hidden.contains(&var) => {
+                    by_var.entry(var).or_default().insert(flag);
+                }
+                Some(_) => {}
+                None => items.push(flag),
+            }
+        }
+        items.sort_by_key(|s| alnum_sort_key(s));
+        for (var, var_flags) in by_var {
+            let all = iuse_by_var
+                .get(&Some(var.clone()))
+                .cloned()
+                .unwrap_or_default();
+            if var_flags == all {
+                items.push(var.to_uppercase());
+            } else {
+                let mut sorted: Vec<String> = var_flags.into_iter().collect();
+                sorted.sort_by_key(|s| alnum_sort_key(s));
+                items.extend(sorted);
+            }
+        }
+        if items.is_empty() {
+            continue;
+        }
+        let items_str = items.join(" ");
+        if reason.is_empty() {
+            groups.push(items_str);
+        } else {
+            groups.push(format!("{} => {}", reason.join(","), items_str));
+        }
+    }
+    groups.join(", ")
+}
+
 /// The installed version's recorded `USE` / `IUSE` (both bare flag
 /// names, `USE` already intersected with `IUSE`), for the `*`/`%`
 /// diff markers. `None` for a `New` entry -> no markers.
@@ -219,17 +339,24 @@ pub(crate) fn refresh_one_entry_display(
         .unwrap_or_else(|| cand.repo_name.clone());
     // match-str-ok: merge-list entry Option fields with candidate fallback, not a pure Candidate
     let candidate_str = format!("{cat}/{pkg}-{version}:{slot}/{sub_slot}::{repo_name}");
-    let use_flags = effective_use_flags(EffectiveUseFlagsArgs {
-        config,
-        iuse: &cand.iuse,
-        keywords: &cand.keywords,
-        candidate_str: &candidate_str,
-        build_id: cand.build_id.as_deref(),
-        category: &cat,
-        package: &pkg,
-        eapi: &cand.eapi,
-        masked_use: &cand.masked_use,
-    });
+    let use_flags: HashSet<String> = if cand.source == CandidateSource::Binary {
+        cand.binary_use.clone().unwrap_or_default()
+    } else {
+        effective_use_flags(EffectiveUseFlagsArgs {
+            config,
+            iuse: &cand.iuse,
+            keywords: &cand.keywords,
+            candidate_str: &candidate_str,
+            build_id: cand.build_id.as_deref(),
+            category: &cat,
+            package: &pkg,
+            eapi: &cand.eapi,
+            masked_use: &cand.masked_use,
+        })
+        .as_ref()
+        .clone()
+    };
+    let masked_reasons = display_masked_use_reasons(cand, &use_flags, config, &cat, &pkg);
     // IUSE may name a flag more than once (eclass plus ebuild); it
     // still renders exactly once, like Portage's `sorted(iuse.all)`.
     let mut iuse_seen: HashSet<String> = HashSet::new();
@@ -238,6 +365,7 @@ pub(crate) fn refresh_one_entry_display(
         .split_whitespace()
         .map(|tok| tok.trim_start_matches(['+', '-']).to_string())
         .filter(|flag| iuse_seen.insert(flag.clone()))
+        .filter(|flag| !masked_reasons.contains_key(flag))
         .map(|flag| {
             let enabled = use_flags.contains(&flag);
             (flag, enabled)
@@ -245,12 +373,14 @@ pub(crate) fn refresh_one_entry_display(
         .collect();
     display.sort_by_key(|p| alnum_sort_key(&p.0));
     let installed = installed_version.map(|v| {
-        let old_iuse = read_vdb_flag_set(root, &cat, &pkg, &v, "IUSE");
+        let mut old_iuse = read_vdb_flag_set(root, &cat, &pkg, &v, "IUSE");
         let mut old_use = read_vdb_flag_set(root, &cat, &pkg, &v, "USE");
         old_use.retain(|f| old_iuse.contains(f));
+        old_iuse.retain(|f| !masked_reasons.contains_key(f));
+        old_use.retain(|f| !masked_reasons.contains_key(f));
         InstalledUseState { old_use, old_iuse }
     });
-    let forced = forced_or_masked_flags(ForcedOrMaskedFlagsArgs {
+    let mut forced = forced_or_masked_flags(ForcedOrMaskedFlagsArgs {
         iuse: &cand.iuse,
         keywords: &cand.keywords,
         candidate_str: &candidate_str,
@@ -259,11 +389,18 @@ pub(crate) fn refresh_one_entry_display(
         package: &pkg,
         config,
     });
+    forced.extend(candidate_masked_use_decision(cand, &cat, &pkg, config).conditional_usemask);
     let reinst_flags: HashSet<String> = match &e.outcome {
         PretendOutcome::Reinstall { changed_flags, .. } => changed_flags.iter().cloned().collect(),
         _ => HashSet::new(),
     };
-    e.use_expand_display = build_use_expand_display(BuildUseExpandDisplayArgs {
+    let declared_iuse: HashSet<String> = cand
+        .iuse
+        .split_whitespace()
+        .map(|tok| tok.trim_start_matches(['+', '-']).to_string())
+        .collect();
+    let masked_body = masked_use_display_body(&masked_reasons, &declared_iuse, config);
+    let mut verbose = build_use_expand_display(BuildUseExpandDisplayArgs {
         use_flags_display: &display,
         config,
         installed: installed.as_ref(),
@@ -271,7 +408,7 @@ pub(crate) fn refresh_one_entry_display(
         all_flags: true,
         reinst_flags: &reinst_flags,
     });
-    e.use_expand_display_p = build_use_expand_display(BuildUseExpandDisplayArgs {
+    let mut plain = build_use_expand_display(BuildUseExpandDisplayArgs {
         use_flags_display: &display,
         config,
         installed: installed.as_ref(),
@@ -279,6 +416,14 @@ pub(crate) fn refresh_one_entry_display(
         all_flags: false,
         reinst_flags: &reinst_flags,
     });
+    if !masked_body.is_empty() {
+        verbose.push(("MASKED_USE".to_string(), masked_body.clone()));
+        if matches!(e.outcome, PretendOutcome::New { .. }) {
+            plain.push(("MASKED_USE".to_string(), masked_body));
+        }
+    }
+    e.use_expand_display = verbose;
+    e.use_expand_display_p = plain;
     e.use_flags_display = display;
 }
 /// The version a row installs and the installed version its USE display is

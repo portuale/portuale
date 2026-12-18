@@ -56,3 +56,9 @@ and in the solver bridge, the only places that create `Uninstall` entries.
 
 ## gate threading (#571)
 - `refresh_entry_use_display` and `repaint_running_root_entry_displays` carry the gate (display of surviving entries; the gate passes everything listed through).
+
+## 3.0.84 MASKED_USE display
+- `display_masked_use_reasons` mirrors `UseFlagDisplay.masked_use_reasons`: only flags in the declared IUSE that are not enabled; ebuild reasons come from `candidate_masked_use_decision` (configured pre-mask USE), built-package reasons from `get_masked_use_reasons(masked_use, built_use)` (Portage `use if built_use is None else built_use`), both filtered to drop profile-masked flags.
+- `masked_use_display_body` mirrors `masked_use_display`: group by reason preserving MASKED_USE order, sort plain flags with `alnum_sort_key`, name a non-hidden `USE_EXPAND` variable when all its IUSE flags are in one group, join groups with `", "`, format `cause => items` (conditionals comma-joined with no spaces). The pair is appended as `("MASKED_USE", body)` after `USE`/expand groups, rendered/colored through `use_suffix`.
+- Both `refresh_one_entry_display` and `record_entry_use_display` hide reasoned flags from the normal `USE`/expand lists and installed old-IUSE/old-USE diff, add the conditional usemask to the forced-wrapped set, and append the `MASKED_USE` pair to verbose displays (and plain `-p` for new entries). `refresh_one_entry_display` uses a binary's baked USE for its display like `entry_use_display`.
+- `assemble_tree_pkg_use_display` (`skipped_update_use_display_for`, used by REQUIRED_USE/slot-conflict messages) excludes reasoned flags and appends the `MASKED_USE` pair; `render_pkg_use_display` renders it verbatim.

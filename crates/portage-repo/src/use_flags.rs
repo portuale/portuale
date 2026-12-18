@@ -329,6 +329,43 @@ pub(crate) struct MaskedUseDecisionArgs<'a> {
     pub package: &'a str,
 }
 
+/// The candidate's profile `use.mask` stack (profile/package/stable), used
+/// to drop already-profile-masked flags from `MASKED_USE` reasons.
+pub(crate) fn candidate_profile_mask(
+    candidate: &Candidate,
+    category: &str,
+    package: &str,
+    config: &portage_profile::Config,
+) -> HashSet<String> {
+    let candidate_str = candidate.match_str(category, package);
+    let stable = is_stable(IsStableArgs {
+        keywords: &effective_keywords(
+            config,
+            &candidate_str,
+            category,
+            package,
+            &candidate.keywords,
+        ),
+        candidate_str: &candidate_str,
+        build_id: candidate.build_id.as_deref(),
+        category,
+        package,
+        accept_keywords: &config.accept_keywords,
+        package_accept_keywords: &config.package_accept_keywords,
+    });
+    resolved_use_mask_or_force(ResolvedUseMaskOrForceArgs {
+        which: MaskOrForce::Mask,
+        config,
+        candidate_str: &candidate_str,
+        build_id: candidate.build_id.as_deref(),
+        category,
+        package,
+        stable,
+    })
+    .as_ref()
+    .clone()
+}
+
 /// [`masked_use_decision`] for one candidate's own metadata and configured USE.
 pub(crate) fn candidate_masked_use_decision(
     candidate: &Candidate,
@@ -379,10 +416,15 @@ pub(crate) fn masked_use_decision(args: MaskedUseDecisionArgs<'_>) -> MaskedUseD
         category,
         package,
     });
-    let conditional_usemask =
+    let Ok(conditional_usemask) =
         portage_use_reduce::get_masked_use(masked_use, &pre_masked_use, None, false)
-            .map(|set| set.into_iter().collect())
-            .unwrap_or_default();
+    else {
+        return MaskedUseDecision {
+            conditional_usemask: HashSet::new(),
+            reasons: portage_use_reduce::MaskedUseReasons::default(),
+        };
+    };
+    let conditional_usemask = conditional_usemask.into_iter().collect();
     let stable = is_stable(IsStableArgs {
         keywords: &effective_keywords(config, candidate_str, category, package, keywords),
         candidate_str,

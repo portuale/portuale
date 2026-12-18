@@ -418,3 +418,43 @@ fn bootstrap_suffix_marks_only_the_boot_row() {
         ""
     );
 }
+
+#[test]
+fn use_suffix_renders_and_colors_a_masked_use_group() {
+    let nc = Colorizer::new(false);
+    let mut e = entry_with_use(
+        PretendOutcome::New {
+            version: "1.0".into(),
+        },
+        "-perforce",
+        "-perforce",
+    );
+    e.use_expand_display.push((
+        "MASKED_USE".into(),
+        "-perforce => PYTHON_SINGLE_TARGET, -gui => gtk qt6".into(),
+    ));
+    e.use_expand_display_p = e.use_expand_display.clone();
+    assert_eq!(
+        use_suffix(UseSuffixArgs {
+            entry: &e,
+            verbose: true,
+            quiet: false,
+            alphabetical: true,
+            color: &nc,
+        }),
+        " USE=\"-perforce\" MASKED_USE=\"-perforce => PYTHON_SINGLE_TARGET, -gui => gtk qt6\" "
+    );
+    let colored = use_suffix(UseSuffixArgs {
+        entry: &e,
+        verbose: true,
+        quiet: false,
+        alphabetical: false,
+        color: &Colorizer::new(true),
+    });
+    assert!(colored.contains("\x1b[34;01m-perforce"), "{colored:?}");
+    assert!(
+        colored.contains("\x1b[34;01mPYTHON_SINGLE_TARGET"),
+        "{colored:?}"
+    );
+    assert!(colored.contains("\x1b[34;01m-gui"), "{colored:?}");
+}

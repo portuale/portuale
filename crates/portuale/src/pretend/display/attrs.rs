@@ -219,6 +219,39 @@ pub(crate) fn colorize_use_token(tok: &str, color: &Colorizer) -> String {
     format!("{open}{}{markers}{close}", color.c(key, core))
 }
 
+/// Colour a `MASKED_USE` body: items blue, conditionals blue when negated
+/// and red otherwise, with the `=>` arrow and separators plain.
+pub(crate) fn colorize_masked_use_body(body: &str, color: &Colorizer) -> String {
+    body.split(", ")
+        .map(|group| {
+            let (cause, items) = match group.split_once(" => ") {
+                Some((c, i)) => (Some(c), i),
+                None => (None, group),
+            };
+            let items = items
+                .split(' ')
+                .map(|t| color.c("blue", t))
+                .collect::<Vec<_>>()
+                .join(" ");
+            match cause {
+                Some(cause) => {
+                    let cause = cause
+                        .split(',')
+                        .map(|cond| {
+                            let key = if cond.starts_with('-') { "blue" } else { "red" };
+                            color.c(key, cond)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    format!("{cause} => {items}")
+                }
+                None => items,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Arguments of [`decorate_version`].
 pub(crate) struct DecorateVersionArgs<'a> {
     pub(crate) version: &'a str,
@@ -299,6 +332,10 @@ pub(crate) fn use_suffix(args: UseSuffixArgs<'_>) -> String {
     let groups: Vec<String> = display
         .iter()
         .map(|(name, rendered)| {
+            if name == "MASKED_USE" {
+                let body = colorize_masked_use_body(rendered, color);
+                return format!("{name}=\"{body}\" ");
+            }
             let mut toks: Vec<&str> = rendered.split(' ').collect();
             if alphabetical {
                 // Portage's combined-list sort is natural (`_alnum_sort_key`).

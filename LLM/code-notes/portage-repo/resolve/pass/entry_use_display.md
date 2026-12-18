@@ -16,3 +16,6 @@ Records the entry's USE display: changed flags, IUSE and USE_EXPAND groups.
 - Portage `_display_use`'s `previous_pkg`: the installed version's own recorded USE/IUSE, for the `*`/`%` diff markers -- only for an entry that actually replaces an installed one (`Upgrade`/`Downgrade` from `from`, `Reinstall` at the same version).
 - Portage `_display_use`'s `self.forced_flags` (`pkg.use.force | pkg.use.mask`): the flags `-pv` wraps in `( … )`.
 - Portage `reinst_flags_map`: the `_reinstall_for_flags` trigger set (`Reinstall::changed_flags`), force-shown in the USE line even at plain `-p`. Only a USE-triggered `Reinstall` carries one.
+
+## 3.0.84 MASKED_USE display
+- `record_entry_use_display` uses `display_masked_use_reasons` (ebuild reasons from configured pre-mask USE, binary reasons from baked USE), hides reasoned flags from the normal IUSE display and installed old IUSE/USE, adds conditional masks to the forced set, and appends the `MASKED_USE` pair to verbose rows (and plain rows for `New`). REQUIRED_USE is checked against the already-masked `use_flags`.

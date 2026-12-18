@@ -42,3 +42,6 @@ Merge-list row attributes: columns, version decoration, USE suffix, sizes. Conte
 
 ## fn entry_display_version
 - Ports Portage's `_blockers` `pnode.cpv`. Backlog #77 A1: an absent-owner nomerge row rides its own removal entry (the removal target **is** the owner), so the parents text is the removal's own cpv.
+
+## 3.0.84 MASKED_USE display
+- `use_suffix` renders a `MASKED_USE` pair with `colorize_masked_use_body`: items blue, negated conditionals blue and positive conditionals red, `=>`/separators plain; no alphabetical sorting of the groups.

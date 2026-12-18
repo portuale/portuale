@@ -104,7 +104,17 @@ pub(crate) fn assemble_tree_pkg_use_display(
         config,
         &force_mask,
     );
-    assemble_pkg_use_display(&kept, &explicit, &force_mask, config)
+    let reasons = display_masked_use_reasons(cand, enabled, config, category, package);
+    let mut display_explicit = explicit.clone();
+    for flag in reasons.keys() {
+        display_explicit.remove(flag);
+    }
+    let mut out = assemble_pkg_use_display(&kept, &display_explicit, &force_mask, config);
+    let masked_body = masked_use_display_body(&reasons, &explicit, config);
+    if !masked_body.is_empty() {
+        out.push(("MASKED_USE".to_string(), masked_body));
+    }
+    out
 }
 
 /// Installed-consumer twin of [`skipped_update_use_display_for`]: reads the
