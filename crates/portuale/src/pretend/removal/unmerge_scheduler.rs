@@ -1,4 +1,4 @@
-//! Parallel unmerge scheduling.
+//! Parallel unmerge scheduling and its symlink-to-directory dependency edges.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -196,6 +196,115 @@ pub(crate) fn run_unmerge_scheduler<F>(
     });
 }
 
+/// Makes the owner of a symlink to a directory wait for every other selected
+/// package with files beneath it, unless that package already waits for the
+/// owner.
+/// Portage: _emerge/UnmergeScheduler.py, _symlink_deps
+pub(crate) fn symlink_deps(
+    root: &Path,
+    cpvs: &[String],
+    deps: &BTreeMap<String, BTreeSet<String>>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let db = portage_vdb::for_root(root);
+    let mut contents: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for cpv in cpvs {
+        let Some((category, pf)) = cpv.split_once('/') else {
+            continue;
+        };
+        let key = portage_vdb::EntryKey::new(category, pf);
+        let text = db
+            .read_file(&key, "CONTENTS")
+            .ok()
+            .flatten()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default();
+        let entries = portage_vdb::paths(&text)
+            .map(|(kind, path)| (path.to_string(), kind.to_string()))
+            .collect();
+        contents.insert(cpv.clone(), entries);
+    }
+    let mut link_owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (cpv, entries) in &contents {
+        for (path, kind) in entries {
+            let live = root.join(path.trim_start_matches('/'));
+            if kind == "sym" && std::fs::metadata(&live).is_ok_and(|m| m.is_dir()) {
+                link_owners
+                    .entry(path.clone())
+                    .or_default()
+                    .insert(cpv.clone());
+            }
+        }
+    }
+    if link_owners.is_empty() {
+        return deps.clone();
+    }
+    let mut memo: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let owners_above =
+        |path: &str, memo: &mut BTreeMap<String, BTreeSet<String>>| -> BTreeSet<String> {
+            fn walk(
+                path: &str,
+                link_owners: &BTreeMap<String, BTreeSet<String>>,
+                memo: &mut BTreeMap<String, BTreeSet<String>>,
+            ) -> BTreeSet<String> {
+                if let Some(cached) = memo.get(path) {
+                    return cached.clone();
+                }
+                let mut owners = match Path::new(path).parent() {
+                    Some(parent) if !parent.as_os_str().is_empty() && parent != Path::new(path) => {
+                        walk(&parent.to_string_lossy(), link_owners, memo)
+                    }
+                    _ => BTreeSet::new(),
+                };
+                if let Some(at_path) = link_owners.get(path) {
+                    owners.extend(at_path.iter().cloned());
+                }
+                memo.insert(path.to_string(), owners.clone());
+                owners
+            }
+            walk(path, &link_owners, memo)
+        };
+    let mut out = deps.clone();
+    fn waits_for(deps: &BTreeMap<String, BTreeSet<String>>, from: &str, target: &str) -> bool {
+        let mut stack = vec![from.to_string()];
+        let mut seen: HashSet<String> = HashSet::new();
+        while let Some(cpv) = stack.pop() {
+            if cpv == target {
+                return true;
+            }
+            if !seen.insert(cpv.clone()) {
+                continue;
+            }
+            if let Some(prereqs) = deps.get(&cpv) {
+                stack.extend(prereqs.iter().cloned());
+            }
+        }
+        false
+    }
+    for cpv in cpvs {
+        let parents: BTreeSet<String> = contents
+            .get(cpv)
+            .into_iter()
+            .flatten()
+            .filter_map(|(path, _)| {
+                Path::new(path)
+                    .parent()
+                    .map(|p| p.to_string_lossy().into_owned())
+            })
+            .collect();
+        let mut owners = BTreeSet::new();
+        for parent in parents {
+            owners.extend(owners_above(&parent, &mut memo));
+        }
+        owners.remove(cpv);
+        for owner in owners {
+            if !waits_for(&out, cpv, &owner) {
+                out.entry(owner).or_default().insert(cpv.clone());
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,5 +356,40 @@ mod tests {
         assert_eq!(scheduler.failures.len(), 1);
         assert_eq!(scheduler.failures[0].cpv, "B");
         assert_eq!(scheduler.remaining(), vec!["C"]);
+    }
+
+    #[test]
+    fn symlink_deps_make_the_link_owner_wait_for_files_beneath_it() {
+        let tmp = TempDir::new("unmerge-symlink-deps");
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", root.join("link")).unwrap();
+        let entries = [
+            ("A-1", "sym /link -> real 1\n"),
+            ("B-1", "obj /link/x abc 1\n"),
+            ("C-1", "obj /link/y abc 1\n"),
+            ("D-1", "obj /link/z abc 1\n"),
+            ("E-1", "obj /real/w abc 1\n"),
+        ];
+        for (pf, contents) in entries {
+            let entry = root.join("var/db/pkg/dev-libs").join(pf);
+            std::fs::create_dir_all(&entry).unwrap();
+            std::fs::write(entry.join("CONTENTS"), contents).unwrap();
+        }
+        let cpv = |name: &str| format!("dev-libs/{name}-1");
+        let cpvs: Vec<String> = ["A", "B", "C", "D", "E"].map(cpv).to_vec();
+        let deps = BTreeMap::from([
+            (cpv("B"), BTreeSet::from([cpv("A")])),
+            (cpv("D"), BTreeSet::from(["dev-libs/X-1".to_string()])),
+            ("dev-libs/X-1".to_string(), BTreeSet::from([cpv("A")])),
+        ]);
+        let got = symlink_deps(root, &cpvs, &deps);
+        let expected = BTreeMap::from([
+            (cpv("A"), BTreeSet::from([cpv("C")])),
+            (cpv("B"), BTreeSet::from([cpv("A")])),
+            (cpv("D"), BTreeSet::from(["dev-libs/X-1".to_string()])),
+            ("dev-libs/X-1".to_string(), BTreeSet::from([cpv("A")])),
+        ]);
+        assert_eq!(got, expected);
     }
 }
