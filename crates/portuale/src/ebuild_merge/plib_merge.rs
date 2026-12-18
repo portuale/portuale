@@ -237,6 +237,35 @@ pub(crate) fn replacement_needed_entries(
     vec![(format!("{category}/{new_pf}"), entries)]
 }
 
+/// Whether preserve-libs can save anything from `category/pf`: preservation must be
+/// enabled, the instance must own files, and it must either already own libraries in
+/// the preserved-libs registry or list a soname in `NEEDED.ELF.2`. Consumers are
+/// matched by soname, so a soname-less package cannot lose a library to one.
+// Portage: vartree.py, dblink._may_preserve_libs
+pub(crate) fn may_preserve_libs(
+    root: &Path,
+    category: &str,
+    pf: &str,
+    preserve_libs: bool,
+    owns_files: bool,
+    preserved_libs: &BTreeMap<String, Vec<String>>,
+) -> bool {
+    if !preserve_libs || !owns_files {
+        return false;
+    }
+    let cpv = format!("{category}/{pf}");
+    if preserved_libs.contains_key(&cpv) {
+        return true;
+    }
+    let Some(needed) = read_entry_text(root, category, pf, "NEEDED.ELF.2") else {
+        return false;
+    };
+    needed.lines().any(|line| {
+        let mut fields = line.split(';');
+        fields.nth(2).is_some_and(|soname| !soname.is_empty())
+    })
+}
+
 /// Arguments of [`find_preserve_paths_for_merge`].
 pub(crate) struct FindPreservePathsForMergeArgs<'a> {
     pub(crate) root: &'a Path,
@@ -274,11 +303,18 @@ pub(crate) fn find_preserve_paths_for_merge(
     let old_contents: Vec<String> = portage_vdb::paths(&old_contents_text)
         .map(|(_, path)| path.to_string())
         .collect();
-    if old_contents.is_empty() {
+    let preserved = read_plib_registry(root).preserved_libs();
+    if !may_preserve_libs(
+        root,
+        category,
+        &old_pf,
+        preserve_libs,
+        !old_contents.is_empty(),
+        &preserved,
+    ) {
         return None;
     }
 
-    let preserved = read_plib_registry(root).preserved_libs();
     let replacement_needed = replacement_needed_entries(root, category, new_pf);
     let owner_entries =
         linkage_owner_entries(root, &preserved, &[], &BTreeMap::new(), &replacement_needed);

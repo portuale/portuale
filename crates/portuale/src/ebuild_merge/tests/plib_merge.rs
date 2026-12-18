@@ -335,6 +335,87 @@ fn merge_side_gate_reads_features_and_the_replaced_instances_restrict() {
     ));
 }
 
+/// `dblink._may_preserve_libs()`: a replacement merge only rebuilds the
+/// linkage map when the replaced instance owns files and either keeps
+/// libraries in the preserved-libs registry or lists a soname.
+#[test]
+fn find_preserve_paths_for_merge_skips_packages_that_cannot_preserve() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    let contents = "obj /usr/bin/foo d41d8cd98f00b204e9800998ecf8427e 0\n";
+    let executable = "X86_64;/usr/bin/foo;;;libc.so.6;x86_64\n";
+    let library = "X86_64;/usr/lib64/libfoo.so.1;libfoo.so.1;;libc.so.6;x86_64\n";
+    let seed = |pn: &str, contents: Option<&str>, needed: Option<&str>| {
+        let dir = root.join("var/db/pkg/dev-libs").join(format!("{pn}-1.0"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SLOT"), "0\n").unwrap();
+        std::fs::write(dir.join("COUNTER"), "1\n").unwrap();
+        if let Some(text) = contents {
+            std::fs::write(dir.join("CONTENTS"), text).unwrap();
+        }
+        if let Some(text) = needed {
+            std::fs::write(dir.join("NEEDED.ELF.2"), text).unwrap();
+        }
+    };
+    seed("empty", None, None);
+    seed("noelf", Some(contents), None);
+    seed("exe", Some(contents), Some(executable));
+    seed(
+        "lib",
+        Some(contents),
+        Some(&format!("{executable}{library}")),
+    );
+    seed("plib", Some(contents), Some(executable));
+    std::fs::create_dir_all(root.join("usr/lib64")).unwrap();
+    std::fs::write(root.join("usr/lib64/libplib.so.1"), b"").unwrap();
+    let mut entries = BTreeMap::new();
+    entries.insert(
+        "dev-libs/plib:0".to_string(),
+        (
+            "dev-libs/plib-1.0".to_string(),
+            "1".to_string(),
+            vec!["/usr/lib64/libplib.so.1".to_string()],
+        ),
+    );
+    write_plib_registry(
+        &root,
+        &PlibRegistry {
+            entries,
+            orig_entries: BTreeMap::new(),
+        },
+    )
+    .expect("seeding the registry succeeds");
+
+    let can_preserve = |pn: &str, preserve_libs: bool| {
+        find_preserve_paths_for_merge(FindPreservePathsForMergeArgs {
+            root: &root,
+            category: "dev-libs",
+            package: pn,
+            new_pf: &format!("{pn}-2.0"),
+            main_slot: "0",
+            new_image_paths: &BTreeSet::new(),
+            preserve_libs,
+        })
+        .is_some()
+    };
+    assert!(!can_preserve("absent", true), "no replaced instance");
+    assert!(
+        !can_preserve("empty", true),
+        "replaced instance owns no files"
+    );
+    assert!(!can_preserve("noelf", true), "no NEEDED.ELF.2");
+    assert!(!can_preserve("exe", true), "no soname");
+    assert!(can_preserve("lib", true), "library soname");
+    assert!(
+        can_preserve("plib", true),
+        "preserved-library registry entry even without a soname"
+    );
+    assert!(
+        !can_preserve("lib", false),
+        "preserve-libs disabled in FEATURES"
+    );
+}
+
 /// With the gate off the merge selects nothing.
 #[test]
 fn find_preserve_paths_for_merge_selects_nothing_when_the_gate_is_off() {
