@@ -900,27 +900,26 @@ fn write_extract_log(log: &Path, facts: &ExtractLogFacts<'_>) -> Result<(), Stri
     }
 }
 
-/// Portage `EOutput.term_columns`: the tty width, else 80. `get_term_size`
-/// returns `(0, 0)` off a terminal (and `COLUMNS` is never consulted), so
-/// every pin and every captured run uses 80; the `stty` query only matters
-/// on a real terminal.
+/// Get the number of lines and columns of the tty connected to `fd`.
+/// Returns `(0, 0)` if its dimensions cannot be determined.
+// Portage: output.py, `get_term_size`
+pub(crate) fn get_term_size(fd: std::os::unix::io::RawFd) -> (u16, u16) {
+    // SAFETY: `size` is a live `winsize`; `ioctl` writes only into it and
+    // fails with `ENOTTY` for a descriptor that is not a terminal.
+    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+    if unsafe { libc::ioctl(fd, libc::TIOCGWINSZ, &mut size) } == 0 {
+        (size.ws_row, size.ws_col)
+    } else {
+        (0, 0)
+    }
+}
+
+/// Portage `EOutput.term_columns`: the stdout tty width, else 80.
+/// `COLUMNS` is never consulted.
 // Portage: output.py, `EOutput`, `get_term_size`
 pub(crate) fn merge_term_columns() -> usize {
-    use std::io::IsTerminal as _;
-    if std::io::stdout().is_terminal()
-        && let Ok(out) = std::process::Command::new("stty").arg("size").output()
-        && out.status.success()
-    {
-        let text = String::from_utf8_lossy(&out.stdout);
-        let mut words = text.split_whitespace();
-        if let (Some(_rows), Some(cols)) = (words.next(), words.next())
-            && let Ok(columns) = cols.parse::<usize>()
-            && columns > 0
-        {
-            return columns;
-        }
-    }
-    80
+    let (_, columns) = get_term_size(libc::STDOUT_FILENO);
+    if columns > 0 { columns as usize } else { 80 }
 }
 
 /// One validated `user_patch.digests` row: the lowercased sha256 and the

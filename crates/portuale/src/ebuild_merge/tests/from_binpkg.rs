@@ -260,6 +260,46 @@ fn user_patch_table_warns_on_mismatch_and_malformed_members() {
     assert_eq!(user_patch_extract_report(None, true, "", "", 80), None);
 }
 
+/// `get_term_size` queries the given descriptor with `TIOCGWINSZ`, not
+/// `stty`, and returns `(0, 0)` when it is not a terminal or is invalid.
+/// Portage: output.py, `get_term_size`
+#[test]
+fn get_term_size_reads_the_tty_width_and_returns_zero_off_a_tty() {
+    use crate::ebuild_merge::get_term_size;
+
+    assert_eq!(get_term_size(-1), (0, 0));
+    let mut pipe = [0 as libc::c_int; 2];
+    // SAFETY: `pipe` is a live two-int array; `close` releases both fds.
+    unsafe {
+        assert_eq!(libc::pipe(pipe.as_mut_ptr()), 0);
+        assert_eq!(get_term_size(pipe[0]), (0, 0));
+        libc::close(pipe[0]);
+        libc::close(pipe[1]);
+    }
+
+    // A real pty: set the size on the master and read it from the slave.
+    // SAFETY: plain libc calls on descriptors this test owns.
+    unsafe {
+        let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
+        assert!(master >= 0, "posix_openpt");
+        assert_eq!(libc::grantpt(master), 0);
+        assert_eq!(libc::unlockpt(master), 0);
+        let name = std::ffi::CStr::from_ptr(libc::ptsname(master)).to_owned();
+        let slave = libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY);
+        assert!(slave >= 0, "open pty slave");
+        let size = libc::winsize {
+            ws_row: 33,
+            ws_col: 120,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        assert_eq!(libc::ioctl(master, libc::TIOCSWINSZ as _, &size), 0);
+        assert_eq!(get_term_size(slave), (33, 120));
+        libc::close(slave);
+        libc::close(master);
+    }
+}
+
 /// Truncation mirrors Portage's character-count rules (long
 /// basenames cut to `max(term_columns - 8 - 6, 25)`, digests to
 /// `max(term_columns - len(basename) - 6, 8)`, rows padded to
