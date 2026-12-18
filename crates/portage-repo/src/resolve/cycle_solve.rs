@@ -100,6 +100,8 @@ pub(crate) fn solve_cycle_with_use_changes(
             keywords: &cand.keywords,
             candidate_str: &cand_str,
             build_id: cand.build_id.as_deref(),
+            eapi: &cand.eapi,
+            masked_use: &cand.masked_use,
             category: &cat,
             package: &pkg,
         });
@@ -480,6 +482,8 @@ fn candidate_use_flags(
         keywords: &candidate.keywords,
         candidate_str: &candidate_str,
         build_id: candidate.build_id.as_deref(),
+        eapi: &candidate.eapi,
+        masked_use: &candidate.masked_use,
         category,
         package,
     })

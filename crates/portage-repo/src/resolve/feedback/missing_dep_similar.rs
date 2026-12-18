@@ -131,6 +131,8 @@ pub(crate) fn missing_dep_similar_parents(
                     keywords: &c.keywords,
                     candidate_str: &cand_str,
                     build_id: c.build_id.as_deref(),
+                    eapi: &c.eapi,
+                    masked_use: &c.masked_use,
                     category: &owner.0,
                     package: &owner.1,
                 });
