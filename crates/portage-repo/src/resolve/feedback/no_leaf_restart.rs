@@ -135,6 +135,27 @@ pub(crate) fn step_no_leaf_restart(
     // `||` adjustment did not break the cycle: try the cycle solvers in
     // the order the options select.
     // Portage: depgraph.py, _serialize_tasks (attempt order)
+    // Charter 2a: when the automatic bootstrap can break the cycle, leave it
+    // for assemble_result's maybe_bootstrap instead of recording a permanent
+    // autounmask USE change or an older-version mask. Keep both available
+    // when the user explicitly chose --cycle-break (either value).
+    if !ctx.cycle_break && !ctx.cycle_break_explicit {
+        let hard = find_hard_cycles(FindHardCyclesArgs {
+            entries: &pass.entries,
+            edge_kind_map: &pass.edge_kind_map,
+            root: ctx.root,
+            running_root: ctx.cross_root(),
+            circular: &grown.circular_dependency,
+            top_level_atoms: ctx.atoms,
+            onlydeps: ctx.onlydeps,
+        });
+        if !hard.is_empty() {
+            let mut probe = pass.clone();
+            if crate::resolve::bootstrap::maybe_bootstrap(ctx, config, &mut probe, &hard) {
+                return None;
+            }
+        }
+    }
     let attempt_order: &[u8] = if ctx.cycle_break {
         // Build twice rather than change USE for good.
         &[0, 1, 2]

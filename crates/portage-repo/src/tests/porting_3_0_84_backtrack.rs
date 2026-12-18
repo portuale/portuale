@@ -244,9 +244,22 @@ fn p1017_circular_use_solution() {
         "0",
         &[("DEPEND", "media-libs/p1017free")],
     );
-    // Default: the cycle is broken by an autounmask USE change; with
-    // autounmask backtracking off the change is asked for, not followed.
+    // The automatic charter 2a bootstrap handles this single-flag cycle
+    // when --cycle-break is not explicit.
+    let boot = request(&root, &["media-libs/p1017hb"])
+        .resolve()
+        .unwrap_or_else(|e| panic!("resolve bootstrap: {e}"));
+    assert!(
+        boot.entries.iter().any(|e| e.bootstrap.is_some()),
+        "{:?}",
+        boot.entries
+    );
+
+    // With explicit --cycle-break the bootstrap is bypassed: the cycle is
+    // broken by an autounmask USE change; with autounmask backtracking off
+    // the change is asked for, not followed.
     let mut req = request(&root, &["media-libs/p1017hb"]);
+    req.cycle_break_explicit = true;
     req.autounmask_suggest_use = true;
     req.backtrack_max = 20;
     let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
@@ -267,6 +280,7 @@ fn p1017_circular_use_solution() {
     // With --autounmask-backtrack=y the resolver follows the change and
     // produces the merge list with freetype first.
     let mut req2 = request(&root, &["media-libs/p1017hb"]);
+    req2.cycle_break_explicit = true;
     req2.autounmask_suggest_use = true;
     req2.config.autounmask_backtrack = true;
     req2.backtrack_max = 20;
