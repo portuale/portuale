@@ -7,6 +7,7 @@ mod autounmask;
 mod circular_dead_end;
 mod co_upgrade;
 mod missing_dep;
+mod missing_dep_similar;
 mod no_leaf_restart;
 mod rebuild_if_restart;
 mod removal_orphans;
@@ -25,6 +26,7 @@ pub(crate) use co_upgrade::{
 };
 pub use co_upgrade::{HolderFollowArgs, hold_message, holder_follows, provider_atoms_accept};
 pub(crate) use missing_dep::*;
+pub(crate) use missing_dep_similar::*;
 pub(crate) use no_leaf_restart::*;
 pub(crate) use rebuild_if_restart::*;
 pub use removal_orphans::{

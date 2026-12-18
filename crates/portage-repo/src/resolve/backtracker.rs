@@ -247,17 +247,25 @@ impl Backtracker {
                 }
                 return;
             }
-            BacktrackFeedback::MissingDep { base, owner, entry } => {
+            BacktrackFeedback::MissingDep {
+                base,
+                owner,
+                entry,
+                similar,
+            } => {
                 let mut params = *base;
                 // The re-mask latch travels with the mask (additionally pins the
                 // exact cpv so the same parent is never re-masked).
-                params.missing_dep_masked.insert(entry.neg.clone());
-                let order_key = (owner.clone(), entry.neg.clone());
-                let bucket = params.runtime_pkg_mask.entry(owner).or_default();
-                if !bucket.iter().any(|m| m.neg == entry.neg) {
-                    bucket.push(entry);
-                    // First-seen order for the missed-update notice.
-                    params.mask_order.push(order_key);
+                let entry = *entry;
+                for (owner, entry) in std::iter::once((owner, entry)).chain(similar) {
+                    params.missing_dep_masked.insert(entry.neg.clone());
+                    let order_key = (owner.clone(), entry.neg.clone());
+                    let bucket = params.runtime_pkg_mask.entry(owner).or_default();
+                    if !bucket.iter().any(|m| m.neg == entry.neg) {
+                        bucket.push(entry);
+                        // First-seen order for the missed-update notice.
+                        params.mask_order.push(order_key);
+                    }
                 }
                 (params, false, 1)
             }

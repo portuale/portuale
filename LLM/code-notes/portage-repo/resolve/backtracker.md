@@ -25,7 +25,7 @@ The backtracking search tree.
 - Backlog #129 (S1): first-seen order for the missed-update notice (see `mask_order`).
 
 ## impl Backtracker::feedback MissingDep arm
-- Portage's `dep.parent not in _runtime_pkg_mask` is the mask itself.
+- Portage's `dep.parent not in _runtime_pkg_mask` is the mask itself. The similar parents of an unsatisfied dependency are inserted into the same node's `runtime_pkg_mask` alongside the original parent, each latched in `missing_dep_masked` so it never re-masks.
 
 ## fn params_equal (#394 restart seeds)
 - Backlog #394: `rebuild_if_replace_installed` participates like `slot_operator_replace_installed` -- it is search state (Portage's parameter `__eq__` compares the rebuild/reinstall lists via `backtrack_parameters`).

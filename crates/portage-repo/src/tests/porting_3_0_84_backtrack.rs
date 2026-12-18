@@ -724,11 +724,17 @@ fn p1012_root(tag: &str) -> TempDir {
 }
 
 #[test]
-fn p1012_backtrack_mask_similar() {
+fn p1012_p1013_backtrack_mask_similar() {
+    // The C updates have to be skipped since A needs L-1. L-1 is rebuilt due
+    // to --newuse, so the slot conflict involves the L-1 ebuild; when the
+    // backtracker masks it, the installed L-1 is masked in the same step.
+    // The installed A and its ebuild, and the C updates, also have an
+    // unsatisfied dependency after one of the L versions is masked, so their
+    // masks join the same step too.
     let root = p1012_root("1012");
     let mut req = world_request(&root, &["app-misc/p1012a", "app-misc/p1012c"]);
     req.newuse = true;
-    req.backtrack_max = 7;
+    req.backtrack_max = 4;
     let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
     assert!(
         matches!(result.outcome, ResolveOutcome::Complete),

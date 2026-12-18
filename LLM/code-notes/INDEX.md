@@ -157,6 +157,7 @@
 - [crates/portage-repo/src/resolve/feedback/circular_dead_end.rs](portage-repo/resolve/feedback/circular_dead_end.md) — Fresh-self-loop circular dead-end arm: record the cycle edge and retry so `||` demotion breaks it.
 - [crates/portage-repo/src/resolve/feedback/co_upgrade.rs](portage-repo/resolve/feedback/co_upgrade.md) — Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a route; the route-less ones are named (#703).
 - [crates/portage-repo/src/resolve/feedback/missing_dep.rs](portage-repo/resolve/feedback/missing_dep.md) — Missing-dependency feedback: mask the parent of an unsatisfiable dep and re-run.
+- [crates/portage-repo/src/resolve/feedback/missing_dep_similar.rs](portage-repo/resolve/feedback/missing_dep_similar.md) — Other candidates for a slot whose dependencies fail on the same package.
 - [crates/portage-repo/src/resolve/feedback/mod.rs](portage-repo/resolve/feedback/mod.md) — Feedback hub: one pass's problems packaged into the next pass's backtrack input.
 - [crates/portage-repo/src/resolve/feedback/no_leaf_restart.rs](portage-repo/resolve/feedback/no_leaf_restart.md) — General no-leaf restart arm for multi-node hard cycles the merge-order walk strands on.
 - [crates/portage-repo/src/resolve/feedback/rebuild_if_restart.rs](portage-repo/resolve/feedback/rebuild_if_restart.md) — The `--rebuild-if-*` restart: an installed parent's build-time dep merged this run.

@@ -3998,7 +3998,8 @@ fn backtracker_feedback_missing_dep_latches_without_duplicating() {
     bt.feedback(BacktrackFeedback::MissingDep {
         base: Box::new(base),
         owner: owner.clone(),
-        entry: entry.clone(),
+        entry: Box::new(entry.clone()),
+        similar: Vec::new(),
     });
     let node = bt.get().expect("mask node queued");
     let bucket = node

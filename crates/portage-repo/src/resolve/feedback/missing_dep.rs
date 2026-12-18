@@ -69,18 +69,31 @@ pub(crate) fn step_missing_dep(
                 }));
             }
         }
+        // Other candidates for the parent's slot depending on the same
+        // unsatisfied package are masked in the same step.
+        // Portage: depgraph.py, _missing_dep_similar_parents
+        let similar = missing_dep_similar_parents(MissingDepSimilarParentsArgs {
+            ctx,
+            config,
+            pass,
+            grown,
+            owner: &(pc.clone(), pp.clone()),
+            parent_neg: &neg,
+            dep_atom: &dep_atom,
+        });
         // The latch moves into the node with the mask (see `Backtracker::feedback`);
         // the trigger here only packages.
         return Some(PassDecision::Feedback(BacktrackFeedback::MissingDep {
             base: Box::new(std::mem::take(grown)),
             owner: (pc.clone(), pp.clone()),
-            entry: MaskEntry {
+            entry: Box::new(MaskEntry {
                 neg,
                 reason: MaskReason::MissingDependency {
                     parent: (pc, pp),
                     atom: dep_atom,
                 },
-            },
+            }),
+            similar,
         }));
     }
     None

@@ -373,7 +373,9 @@ pub(crate) enum BacktrackFeedback {
     MissingDep {
         base: Box<BacktrackParams>,
         owner: (String, String),
-        entry: MaskEntry,
+        entry: Box<MaskEntry>,
+        /// Similar parents for the same slot masked in the same step.
+        similar: Vec<((String, String), MaskEntry)>,
     },
 }
 
