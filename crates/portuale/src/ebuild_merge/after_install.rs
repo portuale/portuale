@@ -706,9 +706,10 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
     // A database backend defers its preserved-libs/config-memory writes to
     // the retire commit; hold the per-root lock across them so parallel
     // unmerges cannot overwrite each other's registry snapshot.
-    let db_lock = portage_vdb::for_root(root)
-        .replace_in_publish()
-        .then(|| root_unmerge_lock(root));
+    let db_lock = (!is_replacement
+        && deferred_delete.is_none()
+        && portage_vdb::for_root(root).replace_in_publish())
+    .then(|| root_unmerge_lock(root));
     let _db_guard = db_lock
         .as_ref()
         .map(|lock| lock.lock().unwrap_or_else(|p| p.into_inner()));

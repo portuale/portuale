@@ -39,8 +39,10 @@ The post-install merge driver and same-slot unmerge.
   `${T}/environment` (left under `FEATURES=keeptemp`) is unlinked first
   (`FileNotFoundError` ignored), matching `dblink.unmerge`'s `elif "postrm" in
   run_phases` branch. On a database backend the per-root `root_unmerge_lock` is
-  held around the call so parallel unmerges cannot overwrite each other's
-  deferred preserved-libs/config-memory snapshots (1071).
+  held around a standalone retire (`retire.is_some()`) so parallel unmerges
+  cannot overwrite each other's deferred preserved-libs/config-memory
+  snapshots (1071); the replace loop holds no outer lock and its
+  `unmerge_pkgfiles_into` uses the per-section lock instead.
 - A replace-loop phase failure is logged, never fatal: Portage's `treewalk()` replace loop is a literal `# TODO: Check status and abort if necessary` that doesn't, and Portage's `emerge -C` loop only aborts on the file-removal core failing, not on a phase.
 - `backup` is `Some` only for standalone removals with `FEATURES=unmerge-backup` (Portage's `dblink._pre_unmerge_backup`, at the very top of `dblink.unmerge()` before `pkg_prerm` and before a single file is touched): a `quickpkg` of the still-installed package into `$PKGDIR` (`ebuild_package::quickpkg_from_vdb`). A quickpkg failure aborts the unmerge, Portage's `if retval != os.EX_OK: ... return retval`. The replace loop passes `None`: its `_pre_merge_backup`/`downgrade-backup` path is a documented cut.
 - Feat#157 S4.2: a standalone unmerge on a database backend collects its D4 writes and commits them with the row's deletion.
