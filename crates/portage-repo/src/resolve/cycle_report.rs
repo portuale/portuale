@@ -500,6 +500,9 @@ pub struct CycleReport {
     pub masked_alternatives: Vec<(String, Vec<String>)>,
     pub search_truncated: Vec<String>,
     pub max_affecting_use: usize,
+    /// `--cycle-break=y` candidate USE changes grouped by package, best
+    /// first: `(package cpv, use_changes)`.
+    pub cycle_break: Vec<(String, Vec<UseSolution>)>,
 }
 
 /// Arguments of [`build_cycle_report`].
@@ -514,6 +517,8 @@ pub struct CycleReportArgs<'a> {
     pub entries: &'a [GraphEntry],
     pub root: &'a Path,
     pub max_affecting_use: usize,
+    /// [`GraphResult::cycle_break_hints`], grouped for the report.
+    pub cycle_break_hints: &'a [(String, Vec<(String, bool)>)],
 }
 
 /// The data of the circular-dependency report.
@@ -528,6 +533,7 @@ pub fn build_cycle_report(args: CycleReportArgs<'_>) -> CycleReport {
         entries,
         root,
         max_affecting_use,
+        cycle_break_hints: hints,
     } = args;
     let cycles: Vec<Vec<String>> = if cycles.is_empty() && !fallback.is_empty() {
         vec![fallback.to_vec()]
@@ -588,6 +594,14 @@ pub fn build_cycle_report(args: CycleReportArgs<'_>) -> CycleReport {
         }
     }
     report.search_truncated = search.search_truncated;
+    for (pkg, solution) in hints {
+        match report.cycle_break.iter_mut().find(|(name, _)| name == pkg) {
+            Some((_, sols)) => sols.push(solution.clone()),
+            None => report
+                .cycle_break
+                .push((pkg.clone(), vec![solution.clone()])),
+        }
+    }
     report.test_dep_parents = facts.test_dep_parents;
     for (alternative, member) in facts.masked_alternatives {
         match report.masked_alternatives.last_mut() {

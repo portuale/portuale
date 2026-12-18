@@ -733,6 +733,69 @@ fn p1062_enabled_flag_drops_dependency() {
     );
 }
 
+#[test]
+fn p1064_hint_for_cycle_break() {
+    let root = scratch_root("hint");
+    cycle_world(&root, &["harfbuzz"]);
+    let mut req = request_with_use(&root, &["media-libs/harfbuzz"], &["harfbuzz"]);
+    req.cycle_break = false;
+    req.cycle_break_explicit = true;
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert!(matches!(result.outcome, ResolveOutcome::Aborted { .. }));
+    assert_eq!(
+        result.cycle_break_hints,
+        vec![(
+            "media-libs/freetype-1".to_string(),
+            vec![("harfbuzz".to_string(), false)]
+        )]
+    );
+    assert_eq!(
+        crate::cycle_break_hint("media-libs/freetype-1", &[("harfbuzz".to_string(), false)]),
+        "Alternatively, emerge --cycle-break=y might build media-libs/freetype-1 twice,\nfirst with USE=\"-harfbuzz\" and then as requested.\n"
+    );
+    // Under --cycle-break=y that already failed, no hint is suggested.
+    let root = scratch_root("hint_y");
+    write_ebuild(
+        &root,
+        "media-libs/freetype-1",
+        "0",
+        &[
+            ("IUSE", "+harfbuzz"),
+            ("DEPEND", "harfbuzz? ( media-libs/harfbuzz ) dev-libs/X"),
+        ],
+    );
+    write_ebuild(
+        &root,
+        "media-libs/harfbuzz-1",
+        "0",
+        &[("DEPEND", "media-libs/freetype")],
+    );
+    write_ebuild(
+        &root,
+        "dev-libs/X-1",
+        "0",
+        &[("DEPEND", "media-libs/harfbuzz")],
+    );
+    let result = request_with_use(&root, &["media-libs/harfbuzz"], &["harfbuzz"])
+        .resolve()
+        .unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert!(
+        matches!(result.outcome, ResolveOutcome::Aborted { .. }),
+        "{:?} entries={:?}",
+        result.outcome,
+        result
+            .entries
+            .iter()
+            .map(|e| (
+                &e.category,
+                &e.package,
+                &e.cycle_use_changes,
+                e.bootstrap.is_some()
+            ))
+            .collect::<Vec<_>>()
+    );
+    assert!(result.cycle_break_hints.is_empty());
+}
 
 
 

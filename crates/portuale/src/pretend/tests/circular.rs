@@ -108,6 +108,7 @@ fn circular_json_prints_like_python_json_dumps() {
         masked_alternatives: vec![("a/b-1".into(), vec!["a/\u{e9}\"-1".into()])],
         search_truncated: vec![],
         max_affecting_use: 10,
+        cycle_break: vec![],
     };
     let expected = r#"{
   "cycles": [
@@ -148,8 +149,32 @@ fn circular_json_prints_like_python_json_dumps() {
     }
   ],
   "search_truncated": [],
-  "max_affecting_use": 10
+  "max_affecting_use": 10,
+  "cycle_break": []
 }
 "#;
     assert_eq!(render_circular_json(&report), expected);
+}
+
+/// The JSON circular report lists `--cycle-break` candidates grouped by
+/// package, after `max_affecting_use`.
+#[test]
+fn circular_json_lists_cycle_break_candidates() {
+    let report = portage_repo::CycleReport {
+        cycle_break: vec![(
+            "media-libs/freetype-1".into(),
+            vec![
+                vec![("harfbuzz".into(), false)],
+                vec![("minimal".into(), true)],
+            ],
+        )],
+        ..portage_repo::CycleReport::default()
+    };
+    let json = render_circular_json(&report);
+    assert!(
+        json.contains(
+            "  \"cycle_break\": [\n    {\n      \"package\": \"media-libs/freetype-1\",\n      \"use_changes\": [\n        {\n          \"harfbuzz\": false\n        },\n        {\n          \"minimal\": true\n        }\n      ]\n    }\n  ]\n"
+        ),
+        "{json}"
+    );
 }

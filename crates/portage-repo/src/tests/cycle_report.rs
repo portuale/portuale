@@ -188,6 +188,7 @@ fn report_for(atom: &str, max: usize) -> CycleReport {
         entries: &result.entries,
         root: &fixtures_root(),
         max_affecting_use: max,
+        cycle_break_hints: &result.cycle_break_hints,
     })
 }
 

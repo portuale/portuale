@@ -138,6 +138,24 @@ pub(crate) fn render_circular_json(report: &portage_repo::CycleReport) -> String
         ),
         kv("search_truncated", strings(&report.search_truncated)),
         kv("max_affecting_use", Json::Int(report.max_affecting_use)),
+        kv(
+            "cycle_break",
+            Json::Arr(
+                report
+                    .cycle_break
+                    .iter()
+                    .map(|(pkg, sols)| {
+                        Json::Obj(vec![
+                            kv("package", Json::Str(pkg.clone())),
+                            kv(
+                                "use_changes",
+                                Json::Arr(sols.iter().map(solution).collect()),
+                            ),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
     ]);
     let mut out = String::new();
     doc.write(0, &mut out);

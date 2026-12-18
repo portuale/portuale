@@ -32,3 +32,6 @@ What the circular-dependency report says about each cycle edge: the USE flags re
 
 ## no gate (#571, deliberate)
 - Cycle edges are merge-bound (listed by construction); `CycleParent::load` and the masked-alternative enumeration stay raw. Verified: no call in this file changed.
+
+## `--cycle-break` report field (Portage 3.0.84)
+- `CycleReport::cycle_break` groups `GraphResult::cycle_break_hints` by package in first-seen candidate order (solutions keep the sorted candidate order); `render_circular_json` prints it after `max_affecting_use` as `[{package, use_changes}]`.

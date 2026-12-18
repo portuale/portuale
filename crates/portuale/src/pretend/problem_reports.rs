@@ -72,6 +72,7 @@ pub(crate) fn show_missing_args_and_aborts(args: ShowMissingArgsAndAbortsArgs<'_
             root,
             format: circular_deps_report.unwrap_or(CircularDepsReport::Text),
             all_cycles: &result.report_cycles,
+            cycle_break_hints: &result.cycle_break_hints,
         });
     }
 

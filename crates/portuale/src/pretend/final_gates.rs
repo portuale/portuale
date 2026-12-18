@@ -271,6 +271,7 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
                     .circular_deps_report
                     .unwrap_or(CircularDepsReport::Text),
                 all_cycles: &result.report_cycles,
+                cycle_break_hints: &result.cycle_break_hints,
             });
         }
         pretend_end_news_notice(pretend, repos, root, config, color);

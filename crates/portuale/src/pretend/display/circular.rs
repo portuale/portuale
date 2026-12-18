@@ -53,6 +53,8 @@ pub(crate) struct PrintCircularBlockArgs<'a> {
     pub(crate) format: CircularDepsReport,
     /// Every cycle of the graph (`GraphResult::report_cycles`), for `json`.
     pub(crate) all_cycles: &'a [Vec<String>],
+    /// `--cycle-break=y` hint candidates, best first.
+    pub(crate) cycle_break_hints: &'a [(String, Vec<(String, bool)>)],
 }
 
 /// The `, USE=<flags>` tail of an edge label: enabled flags red, disabled
@@ -110,6 +112,7 @@ pub(crate) fn print_circular_block(args: PrintCircularBlockArgs<'_>) {
         root,
         format,
         all_cycles,
+        cycle_break_hints,
     } = args;
     let (max_affecting_use, _) = portage_repo::circular_max_use_flags(config);
     if format == CircularDepsReport::Json {
@@ -123,6 +126,7 @@ pub(crate) fn print_circular_block(args: PrintCircularBlockArgs<'_>) {
             entries,
             root,
             max_affecting_use,
+            cycle_break_hints,
         });
         print!("{}", render_circular_json(&report));
         return;
@@ -290,6 +294,9 @@ pub(crate) fn print_circular_block(args: PrintCircularBlockArgs<'_>) {
             }
         }
         eprintln!("\nNote that this change can be reverted, once the package has been installed.");
+        if let Some((cpv, solution)) = cycle_break_hints.first() {
+            eprint!("\n{}", portage_repo::cycle_break_hint(cpv, solution));
+        }
         // Shown only with a concrete suggestion, like Portage (the trailer
         // lives inside its `if suggestions:` branch).
         if large_cycle_count {
