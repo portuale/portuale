@@ -658,6 +658,10 @@ pub(crate) fn finish_run(args: FinishRunArgs<'_>) -> ExitCode {
         updates_force,
         categories,
     } = args;
+    // A failed backtracking search names the packages whose conflicts
+    // caused its restarts, before the missed-update notices.
+    show_backtrack_restart_causes(opts.quiet, result, root);
+
     // Display-time gate over the run-shared allow-list (surviving entries
     // are listed, so the gate passes everything through).
     show_skipped_updates(

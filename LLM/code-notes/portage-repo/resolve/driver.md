@@ -81,3 +81,10 @@ The backtracking loop: one pass per node, settle or feed back.
 - `backtracking_resolve` is a thin wrapper over `backtracking_resolve_inner` that stores the returned result's `backtrack_restarts`/`backtrack_max`. The recursion (older/alternative owner) stores at each level, so the outermost call -- whose result is printed -- is the last writer.
 - The S0 scratch counter reported 10 for a printed `5/20`: that is two walks, not two arms per restart. A deep `-puDN @world` also starts `run_resolve_phases`'s speculative duplicate of phase 1; each walk stopped at 5 (`PORTUALE_TRACE_RESTARTS` shows `restart 1..5` twice). The speculative walk gets `progress: None`, so it cannot double `nodes`/`deps` or reset the shared `restarts` mid-run.
 - `resolve_once` sets `Phase::Index` while `ResolveCtx::new` loads the installed/repo/category data and `Phase::Resolve` after it; `run_pass` sets `Resolve` again so an assembly's `Order` never sticks into the next pass.
+
+## fn restart_cause / RestartCauseCounter
+- 3.0.84 prompt 1010 (bug 598503): count what each backtracking restart ran
+  into (slot conflict of the first conflict's first choice, or an unsatisfied
+  dependency with its parent CPV) and attach the counts to a failed result.
+  Portage `depgraph.py::_backtrack_restart_causes`; suppressed when a config
+  change alone would solve the failure.

@@ -31,6 +31,29 @@ pub struct InstalledMaskedEntry {
     pub mask_entry: Option<String>,
 }
 
+/// One restart cause counted during a failed backtracking search:
+/// `(root, category, package, description)` repeated `count` times.
+// Portage: depgraph.py, _backtrack_restart_causes
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BacktrackRestartCause {
+    pub root: String,
+    pub category: String,
+    pub package: String,
+    pub description: String,
+    pub count: u64,
+}
+
+/// What a failed backtracking search kept restarting on, shown after the
+/// failure reports to point at the actual problem.
+// Portage: depgraph.py, _show_backtrack_restart_causes
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BacktrackRestartCauses {
+    /// Portage's `backtracked`, the attempts made.
+    pub backtracked: u64,
+    /// Causes in first-seen order, each with its count.
+    pub causes: Vec<BacktrackRestartCause>,
+}
+
 /// One package the merge order puts before a runtime dependency it still
 /// needs, because the cycle around them could only be broken that way.
 /// `package` and each `requires` entry are `cat/pkg-version` CPVs.
@@ -320,6 +343,11 @@ pub struct GraphResult {
     /// cycle, sorted by package CPV; each `requires` list is sorted.
     // Portage: depgraph.py, _find_ignored_runtime_deps; _show_ignored_runtime_deps
     pub ignored_runtime_deps: Vec<IgnoredRuntimeDep>,
+    /// When a backtracking search failed without a config-change suggestion:
+    /// what most often caused its restarts. `None` on success, on a
+    /// `--backtrack=0` run, and when there were no restarts to count.
+    // Portage: depgraph.py, set_backtrack_restart_causes; _show_backtrack_restart_causes
+    pub backtrack_restart_causes: Option<BacktrackRestartCauses>,
     /// Binaries the `--binpkg-respect-user-patches` filter dropped for cps
     /// that merge (ebuild or binary): the success-path ignored-binaries
     /// block. Empty unless a binary pool was consulted.

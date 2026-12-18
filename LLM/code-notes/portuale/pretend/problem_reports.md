@@ -83,3 +83,8 @@ Missing arguments, and the abort reports for cycles and unsatisfied dependencies
 
 ## fn unmerge_hint (#837)
 - The one action that lets a held provider move is to unmerge the consumer that cannot follow it. Two callers: the skip WARNING of the default solver (a provider with a `GraphResult::pin_holds` entry) and `show_held_back_no_route` (pubgrub's NOTE, and the default solver's #703 note). Both print `  To let it move: emerge --unmerge <cat/pkg ...>` as the last line of the provider's group; the "No visible version ..." sentence above it stays. The note above ("gives no command") is superseded: the hold removes the choice, the user either unmerges the consumer or leaves the provider where it is. Charter property 5.
+
+## fn render_backtrack_restart_causes
+- 3.0.84 prompt 1010: the `!!! Backtracking did not find a solution in ...`
+  block, packages grouped by `(root, cat/pkg)` and top five by summed count,
+  each cause with its own count; suppressed under `--quiet`.

@@ -55,6 +55,7 @@ fn write_ebuild(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
 }
 
 /// Write one installed package into `root`'s vdb.
+#[allow(dead_code)]
 fn install_pkg(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
     let (category, pf) = cpv.split_once('/').expect("category/pf");
     let dir = root.join("var/db/pkg").join(category).join(pf);
@@ -69,6 +70,7 @@ fn install_pkg(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
 }
 
 /// One `Packages` index entry for the scratch local `$PKGDIR`.
+#[allow(dead_code)]
 fn binpkg(cpv: &str, slot: &str, fields: &[(&str, &str)]) -> HashMap<String, String> {
     let mut m = HashMap::from([
         ("CPV".to_string(), cpv.to_string()),
@@ -95,6 +97,7 @@ fn request(root: &Path, atoms: &[&str]) -> ResolveRequest {
     req
 }
 
+#[allow(dead_code)]
 fn world_request(root: &Path, world: &[&str]) -> ResolveRequest {
     let mut req = request(root, world);
     req.selective = true;
@@ -149,4 +152,72 @@ fn p1016_ignored_runtime_deps() {
         merged(&result),
         vec!["app-misc/p1016a-1", "app-misc/p1016b-1"]
     );
+}
+
+#[test]
+fn p1010_backtrack_restart_causes() {
+    let root = scratch_root("1010");
+    write_ebuild(
+        &root,
+        "app-misc/p1010a-1",
+        "0",
+        &[("RDEPEND", "=dev-libs/p1010c-1")],
+    );
+    write_ebuild(
+        &root,
+        "app-misc/p1010b-1",
+        "0",
+        &[("RDEPEND", "=dev-libs/p1010c-2")],
+    );
+    write_ebuild(&root, "dev-libs/p1010c-1", "0", &[]);
+    write_ebuild(&root, "dev-libs/p1010c-2", "0", &[]);
+    write_ebuild(&root, "dev-libs/p1010d-1", "0", &[]);
+    let mut req = request(&root, &["app-misc/p1010a", "app-misc/p1010b"]);
+    req.backtrack_max = 5;
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    let root_str = root.display().to_string();
+    let causes = result
+        .backtrack_restart_causes
+        .expect("a failed backtracking search reports its restart causes");
+    assert_eq!(causes.backtracked, 4);
+    assert_eq!(
+        causes.causes,
+        vec![
+            BacktrackRestartCause {
+                root: root_str.clone(),
+                category: "dev-libs".to_string(),
+                package: "p1010c".to_string(),
+                description: "slot conflict for dev-libs/p1010c:0".to_string(),
+                count: 1,
+            },
+            BacktrackRestartCause {
+                root: root_str.clone(),
+                category: "dev-libs".to_string(),
+                package: "p1010c".to_string(),
+                description: "=dev-libs/p1010c-1 required by app-misc/p1010a-1 is unsatisfied"
+                    .to_string(),
+                count: 1,
+            },
+            BacktrackRestartCause {
+                root: root_str.clone(),
+                category: "dev-libs".to_string(),
+                package: "p1010c".to_string(),
+                description: "=dev-libs/p1010c-2 required by app-misc/p1010b-1 is unsatisfied"
+                    .to_string(),
+                count: 1,
+            },
+        ]
+    );
+
+    // Backtracking disabled: no restart causes.
+    let mut req = request(&root, &["app-misc/p1010a", "app-misc/p1010b"]);
+    req.backtrack_max = 0;
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert!(result.backtrack_restart_causes.is_none());
+
+    // Success: no restart causes even if a retry happened.
+    let result = request(&root, &["dev-libs/p1010d"])
+        .resolve()
+        .unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert!(result.backtrack_restart_causes.is_none());
 }

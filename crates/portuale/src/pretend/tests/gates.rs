@@ -429,3 +429,59 @@ fn ignored_runtime_deps_warning_names_packages_and_their_requirements() {
         "\n!!! The following packages will be merged before their runtime\n!!! dependencies, in order to break a circular dependency. They\n!!! may not work until the packages listed below them are merged:\n  app-misc/A-1\n    requires app-misc/B-1\n"
     );
 }
+
+/// The failed-search cause block: header with the attempt count, packages by
+/// summed cause count, each cause with its own count and a blank line after
+/// every package. Portage counts ties in first-seen order.
+/// Portage: depgraph.py, _show_backtrack_restart_causes
+#[test]
+fn backtrack_restart_causes_render_like_portage() {
+    let info = portage_repo::BacktrackRestartCauses {
+        backtracked: 4,
+        causes: vec![
+            portage_repo::BacktrackRestartCause {
+                root: "/".to_string(),
+                category: "dev-libs".to_string(),
+                package: "C".to_string(),
+                description: "slot conflict for dev-libs/C:0".to_string(),
+                count: 1,
+            },
+            portage_repo::BacktrackRestartCause {
+                root: "/".to_string(),
+                category: "dev-libs".to_string(),
+                package: "C".to_string(),
+                description: "=dev-libs/C-1 required by app-misc/A-1 is unsatisfied".to_string(),
+                count: 1,
+            },
+            portage_repo::BacktrackRestartCause {
+                root: "/".to_string(),
+                category: "dev-libs".to_string(),
+                package: "C".to_string(),
+                description: "=dev-libs/C-2 required by app-misc/B-1 is unsatisfied".to_string(),
+                count: 1,
+            },
+        ],
+    };
+    assert_eq!(
+        render_backtrack_restart_causes(&info, Path::new("/")),
+        "\n!!! Backtracking did not find a solution in 4 attempts. It was\n!!! restarted most often because of the following packages, which may\n!!! indicate the actual problem:\n\n  dev-libs/C (3 attempts)\n    slot conflict for dev-libs/C:0 (1 attempt)\n    =dev-libs/C-1 required by app-misc/A-1 is unsatisfied (1 attempt)\n    =dev-libs/C-2 required by app-misc/B-1 is unsatisfied (1 attempt)\n\n"
+    );
+    let other_root = portage_repo::BacktrackRestartCauses {
+        backtracked: 1,
+        causes: vec![portage_repo::BacktrackRestartCause {
+            root: "/tmp/root".to_string(),
+            category: "dev-libs".to_string(),
+            package: "C".to_string(),
+            description: "slot conflict for dev-libs/C:0".to_string(),
+            count: 1,
+        }],
+    };
+    assert!(
+        render_backtrack_restart_causes(&other_root, Path::new("/"))
+            .contains("  dev-libs/C for /tmp/root (1 attempt)\n")
+    );
+    // The sentence is absent under --quiet and when there are no causes.
+    assert!(backtrack_restart_causes_text(true, Some(&info), Path::new("/")).is_none());
+    assert!(backtrack_restart_causes_text(false, Some(&info), Path::new("/")).is_some());
+    assert!(backtrack_restart_causes_text(false, None, Path::new("/")).is_none());
+}

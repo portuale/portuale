@@ -169,9 +169,10 @@ fn resolve_and_co_upgrade(
 
 fn backtrack_search(ctx: &ResolveCtx<'_>, req: &ResolveRequest) -> Result<GraphResult, Error> {
     let mut explore = Explore::from_env().filter(|_| ctx.backtrack_max > 0);
-    let result = backtrack_search_inner(ctx, req, &mut explore);
+    let mut restart_causes = RestartCauseCounter::default();
+    let result = backtrack_search_inner(ctx, req, &mut explore, &mut restart_causes);
     // Exploring only measures: the first settle is what the caller gets.
-    match explore {
+    let mut result = match explore {
         Some(x) => {
             x.report();
             match x.first {
@@ -180,6 +181,138 @@ fn backtrack_search(ctx: &ResolveCtx<'_>, req: &ResolveRequest) -> Result<GraphR
             }
         }
         None => result,
+    };
+    if let Ok(result) = &mut result {
+        restart_causes.apply(result);
+    }
+    result
+}
+
+/// Counts what caused each restart in one backtracking search.
+#[derive(Default)]
+struct RestartCauseCounter {
+    entries: Vec<BacktrackRestartCause>,
+}
+
+impl RestartCauseCounter {
+    fn record(&mut self, root: String, category: String, package: String, description: String) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| {
+            e.root == root
+                && e.category == category
+                && e.package == package
+                && e.description == description
+        }) {
+            entry.count += 1;
+        } else {
+            self.entries.push(BacktrackRestartCause {
+                root,
+                category,
+                package,
+                description,
+                count: 1,
+            });
+        }
+    }
+
+    /// Portage only keeps the counts when the search failed and no config
+    /// change alone would solve it.
+    // Portage: depgraph.py, _backtrack_depgraph; _show_backtrack_restart_causes
+    fn apply(&self, result: &mut GraphResult) {
+        if self.entries.is_empty() || !result_failed(result) || has_autounmask_changes(result) {
+            return;
+        }
+        result.backtrack_restart_causes = Some(BacktrackRestartCauses {
+            backtracked: result.backtrack_restarts,
+            causes: self.entries.clone(),
+        });
+    }
+}
+
+/// Whether the settled result is a failed resolve (Portage's false `success`).
+fn result_failed(result: &GraphResult) -> bool {
+    matches!(result.outcome, ResolveOutcome::Aborted { .. })
+        || !result.slot_conflicts.is_empty()
+        || !result.orphan_blockers.is_empty()
+        || result.prune_unresolved
+        || result.buildpkgonly_deps_unsatisfied
+        || result
+            .entries
+            .iter()
+            .any(|e| e.blockers.iter().any(|b| b.unsolvable))
+}
+
+/// Whether the result carries a config-change suggestion, which stops
+/// Portage's loop before `need_restart` and suppresses the cause display.
+fn has_autounmask_changes(result: &GraphResult) -> bool {
+    !result.autounmask_keyword_changes.is_empty()
+        || !result.autounmask_use_changes.is_empty()
+        || !result.autounmask_license_changes.is_empty()
+        || !result.autounmask_mask_changes.is_empty()
+        || !result.slot_conflict_solutions.changes.is_empty()
+}
+
+fn cause_root(pass: &PassResult, ctx: &ResolveCtx<'_>, category: &str, package: &str) -> String {
+    let running = pass
+        .entries
+        .iter()
+        .find(|e| e.category == category && e.package == package)
+        .is_some_and(|e| e.targets_running_root);
+    let root = if running {
+        ctx.cross_root().unwrap_or(ctx.root)
+    } else {
+        ctx.root
+    };
+    root.display().to_string()
+}
+
+/// The `(root, cp, description)` of the conflict that caused one feedback,
+/// matching Portage's `_backtrack_restart_causes`.
+// Portage: depgraph.py, _backtrack_restart_causes
+fn restart_cause(
+    kind: &BacktrackFeedback,
+    pass: &PassResult,
+    ctx: &ResolveCtx<'_>,
+) -> Option<(String, String, String, String)> {
+    // The tuple is `(root, category, package, description)`.
+    match kind {
+        BacktrackFeedback::SlotConflict { choices, .. } => {
+            let target = &choices.first()?.target;
+            let conflict = pass.slot_conflicts.first()?;
+            let root = cause_root(pass, ctx, &target.0, &target.1);
+            Some((
+                root,
+                target.0.clone(),
+                target.1.clone(),
+                format!(
+                    "slot conflict for {}/{}:{}",
+                    target.0, target.1, conflict.slot
+                ),
+            ))
+        }
+        BacktrackFeedback::MissingDep { owner, entry, .. } => {
+            let MaskReason::MissingDependency { atom, .. } = &entry.reason else {
+                return None;
+            };
+            let (category, package) = match parse_dep_atom(atom, "restart_cause") {
+                Some(parsed) => (parsed.category, parsed.package),
+                None => (atom.clone(), String::new()),
+            };
+            let raw = entry.neg.strip_prefix("!=").unwrap_or(&entry.neg);
+            let raw = raw.split('[').next().unwrap_or(raw);
+            let parent_cpv = split_cpv(raw)
+                .map(|(c, p, v)| format!("{c}/{p}-{v}"))
+                .unwrap_or_else(|| format!("{}/{}", owner.0, owner.1));
+            let root = cause_root(pass, ctx, &owner.0, &owner.1);
+            Some((
+                root,
+                category,
+                package,
+                format!("{atom} required by {parent_cpv} is unsatisfied"),
+            ))
+        }
+        BacktrackFeedback::Config { .. }
+        | BacktrackFeedback::RevDep { .. }
+        | BacktrackFeedback::Circular { .. } => None,
     }
 }
 
@@ -187,6 +320,7 @@ fn backtrack_search_inner(
     ctx: &ResolveCtx<'_>,
     req: &ResolveRequest,
     explore: &mut Option<Explore>,
+    restart_causes: &mut RestartCauseCounter,
 ) -> Result<GraphResult, Error> {
     // Portage `_backtrack_depgraph`: pop a node, run one pass, settle or
     // feed back; `--backtrack=0` explores no feedback (the root pass settles).
@@ -471,6 +605,9 @@ fn backtrack_search_inner(
                 }
                 if counts && std::env::var_os("PORTUALE_TRACE_RESTARTS").is_some() {
                     eprintln!("restart {}: {}", restarts + 1, describe_feedback(&kind));
+                }
+                if let Some((root, cat, pkg, description)) = restart_cause(&kind, &pass, ctx) {
+                    restart_causes.record(root, cat, pkg, description);
                 }
                 bt.feedback(kind);
                 if counts {

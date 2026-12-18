@@ -397,6 +397,7 @@ pub(crate) fn assemble_result(
         stale_pin_refusals,
         installed_masked,
         ignored_runtime_deps,
+        backtrack_restart_causes: None,
         orphan_blockers: pass.orphan_blockers,
         changed_deps_report: pass.changed_deps_report_entries,
         ignored_user_patch_binaries,

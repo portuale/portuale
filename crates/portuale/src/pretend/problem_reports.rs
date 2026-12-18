@@ -309,6 +309,92 @@ fn installed_in_root(root: &Path) -> String {
     }
 }
 
+/// The restart-cause summary a failed backtracking search prints to point at
+/// the packages it kept running into.
+// Portage: depgraph.py, _show_backtrack_restart_causes
+pub(crate) fn render_backtrack_restart_causes(
+    info: &portage_repo::BacktrackRestartCauses,
+    target_root: &Path,
+) -> String {
+    fn attempts(count: u64) -> String {
+        if count == 1 {
+            "1 attempt".to_string()
+        } else {
+            format!("{count} attempts")
+        }
+    }
+    let mut packages: Vec<(String, String, String, u64)> = Vec::new();
+    for cause in &info.causes {
+        if let Some(entry) = packages.iter_mut().find(|(root, category, package, _)| {
+            *root == cause.root && *category == cause.category && *package == cause.package
+        }) {
+            entry.3 += cause.count;
+        } else {
+            packages.push((
+                cause.root.clone(),
+                cause.category.clone(),
+                cause.package.clone(),
+                cause.count,
+            ));
+        }
+    }
+    // Stable descending count: ties keep first-seen order, like Counter.
+    packages.sort_by_key(|a| std::cmp::Reverse(a.3));
+    let mut causes: Vec<&portage_repo::BacktrackRestartCause> = info.causes.iter().collect();
+    causes.sort_by_key(|a| std::cmp::Reverse(a.count));
+    let mut out = format!(
+        "\n!!! Backtracking did not find a solution in {}. It was\n\
+         !!! restarted most often because of the following packages, which may\n\
+         !!! indicate the actual problem:\n\n",
+        attempts(info.backtracked)
+    );
+    for (root, category, package, count) in packages.iter().take(5) {
+        let where_ = if Path::new(root) == target_root {
+            String::new()
+        } else {
+            format!(" for {root}")
+        };
+        out.push_str(&format!(
+            "  {category}/{package}{where_} ({})\n",
+            attempts(*count)
+        ));
+        for cause in &causes {
+            if cause.root == *root && cause.category == *category && cause.package == *package {
+                out.push_str(&format!(
+                    "    {} ({})\n",
+                    cause.description,
+                    attempts(cause.count)
+                ));
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// The restart-cause summary for display, suppressed under `--quiet`.
+// Portage: depgraph.py, _show_backtrack_restart_causes
+pub(crate) fn backtrack_restart_causes_text(
+    quiet: bool,
+    causes: Option<&portage_repo::BacktrackRestartCauses>,
+    root: &Path,
+) -> Option<String> {
+    if quiet {
+        return None;
+    }
+    causes.map(|info| render_backtrack_restart_causes(info, root))
+}
+
+/// Print the failed search's restart causes, suppressed under `--quiet`.
+// Portage: depgraph.py, _show_backtrack_restart_causes
+pub(crate) fn show_backtrack_restart_causes(quiet: bool, result: &GraphResult, root: &Path) {
+    if let Some(text) =
+        backtrack_restart_causes_text(quiet, result.backtrack_restart_causes.as_ref(), root)
+    {
+        eprint!("{text}");
+    }
+}
+
 /// Updates skipped by slot conflicts or masks.
 pub(crate) fn show_skipped_updates(
     plan: &ResolvePlan,
