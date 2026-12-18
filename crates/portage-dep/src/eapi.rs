@@ -7,8 +7,12 @@
 
 use std::fmt;
 
-/// EAPIs Portage accepts anywhere (`Eapi.ALL_EAPIS`, eapi.py:209-221).
+/// Supported EAPI digits (`portage.const.EAPI` plus the `0` floor).
 pub const SUPPORTED_EAPIS: &[&str] = &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+/// Every EAPI spelling `Eapi.__init__` parses (`Eapi.ALL_EAPIS`,
+/// eapi.py:209-221). `10` parses but is not itself supported; `10-pre` is.
+pub const ALL_EAPIS: &[&str] = &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
 
 /// Deprecated spellings `eapi_is_supported` still accepts
 /// (`lib/portage/__init__.py`, `_deprecated_eapis`).
@@ -16,8 +20,11 @@ const DEPRECATED_EAPIS: &[&str] = &[
     "3_pre1", "3_pre2", "4_pre1", "5_pre1", "5_pre2", "6_pre1", "7_pre1",
 ];
 
-/// Testing EAPI `eapi_is_supported` accepts (`_testing_eapis`).
-const TESTING_EAPIS: &[&str] = &["9-pre1"];
+/// Testing EAPIs `eapi_is_supported` accepts (`_testing_eapis`).
+const TESTING_EAPIS: &[&str] = &["9-pre1", "10-pre"];
+
+/// Experimental EAPIs that support `MASKED_USE` (`_masked_use_eapis`).
+const MASKED_USE_EAPIS: &[&str] = &["10-pre"];
 
 /// Whether Portage accepts `eapi` anywhere an EAPI is named: the digits
 /// `0`–`9` plus the testing and deprecated spellings, after stripping
@@ -102,6 +109,7 @@ pub struct EapiAttrs {
     pub idepend: bool,
     pub iuse_defaults: bool,
     pub iuse_effective: bool,
+    pub masked_use: bool,
     pub posixish_locale: bool,
     pub path_variables_end_with_trailing_slash: bool,
     pub pkg_pretend: bool,
@@ -140,53 +148,68 @@ pub fn eapi_attrs(eapi: Option<&str>) -> Result<EapiAttrs, EapiValueError> {
                 Some((head, _)) => head,
                 None => s,
             };
-            if !SUPPORTED_EAPIS.contains(&key) {
+            if !ALL_EAPIS.contains(&key) {
                 return Err(EapiValueError {
                     input: s.to_string(),
                 });
             }
-            let n: u8 = key.parse().expect("SUPPORTED_EAPIS are digits");
-            Ok(EapiAttrs {
-                allows_package_provided: n <= 6,
-                bdepend: n >= 7,
-                broot: n >= 7,
-                dosed_dohard: n <= 3,
-                empty_groups_always_true: n <= 6,
-                exports_aa: n <= 3,
-                exports_ebuild_phase_func: n >= 5,
-                exports_eclassdir: n <= 6,
-                exports_kv: n <= 3,
-                exports_merge_type: n >= 4,
-                exports_pms_vars: n <= 8,
-                exports_portdir: n <= 6,
-                exports_replace_vars: n >= 4,
-                idepend: n >= 8,
-                iuse_defaults: n >= 1,
-                iuse_effective: n >= 5,
-                posixish_locale: n >= 6,
-                path_variables_end_with_trailing_slash: n <= 6,
-                pkg_pretend: n >= 4,
-                prefix: n >= 3,
-                profile_file_dirs: n >= 7,
-                profile_eapi_default: n >= 9,
-                rdepend_depend: n <= 3,
-                repo_deps: false,
-                required_use: n >= 4,
-                required_use_at_most_one_of: n >= 5,
-                selective_src_uri_restriction: n >= 8,
-                slot_operator: n >= 5,
-                slot_deps: n >= 1,
-                src_prepare_src_configure: n >= 2,
-                src_uri_arrows: n >= 2,
-                stablemask: n >= 5,
-                use_stable: n >= 9,
-                strong_blocks: n >= 2,
-                symlink_rewrite: n <= 8,
-                sysroot: n >= 7,
-                use_deps: n >= 2,
-                use_dep_defaults: n >= 4,
-            })
+            let n: u8 = key.parse().expect("ALL_EAPIS are digits");
+            let mut attrs = numeric_eapi_attrs(n);
+            attrs.masked_use = MASKED_USE_EAPIS.contains(&s);
+            Ok(attrs)
         }
+    }
+}
+
+/// Portage `eapi_has_masked_use` (eapi.py): whether `eapi` supports
+/// `MASKED_USE`. Unsupported or unparseable spellings take the permissive
+/// answer, matching the rest of the attribute table's callers.
+pub fn eapi_has_masked_use(eapi: &str) -> bool {
+    eapi_attrs(Some(eapi)).map(|a| a.masked_use).unwrap_or(true)
+}
+
+/// The numeric half of `_get_eapi_attrs` for a parseable EAPI key.
+pub(crate) fn numeric_eapi_attrs(n: u8) -> EapiAttrs {
+    EapiAttrs {
+        allows_package_provided: n <= 6,
+        bdepend: n >= 7,
+        broot: n >= 7,
+        dosed_dohard: n <= 3,
+        empty_groups_always_true: n <= 6,
+        exports_aa: n <= 3,
+        exports_ebuild_phase_func: n >= 5,
+        exports_eclassdir: n <= 6,
+        exports_kv: n <= 3,
+        exports_merge_type: n >= 4,
+        exports_pms_vars: n <= 8,
+        exports_portdir: n <= 6,
+        exports_replace_vars: n >= 4,
+        idepend: n >= 8,
+        iuse_defaults: n >= 1,
+        iuse_effective: n >= 5,
+        masked_use: false,
+        posixish_locale: n >= 6,
+        path_variables_end_with_trailing_slash: n <= 6,
+        pkg_pretend: n >= 4,
+        prefix: n >= 3,
+        profile_file_dirs: n >= 7,
+        profile_eapi_default: n >= 9,
+        rdepend_depend: n <= 3,
+        repo_deps: false,
+        required_use: n >= 4,
+        required_use_at_most_one_of: n >= 5,
+        selective_src_uri_restriction: n >= 8,
+        slot_operator: n >= 5,
+        slot_deps: n >= 1,
+        src_prepare_src_configure: n >= 2,
+        src_uri_arrows: n >= 2,
+        stablemask: n >= 5,
+        use_stable: n >= 9,
+        strong_blocks: n >= 2,
+        symlink_rewrite: n <= 8,
+        sysroot: n >= 7,
+        use_deps: n >= 2,
+        use_dep_defaults: n >= 4,
     }
 }
 
@@ -209,6 +232,7 @@ fn permissive_attrs() -> EapiAttrs {
         idepend: false,
         iuse_defaults: true,
         iuse_effective: false,
+        masked_use: true,
         posixish_locale: false,
         path_variables_end_with_trailing_slash: false,
         pkg_pretend: true,
@@ -250,13 +274,19 @@ mod tests {
         assert_eq!(a(Some("9-foo")), none);
         assert!(!none.idepend && !none.iuse_effective); // eapi.py:262,264
         assert_eq!(a(Some("9-pre1")), a(Some("9"))); // partition("-")[0]
+        let mut ten_pre = a(Some("9"));
+        ten_pre.masked_use = true;
+        assert_eq!(a(Some("10-pre")), ten_pre);
+        assert!(a(Some("10-pre")).masked_use);
+        assert!(!a(Some("9")).masked_use && !a(Some("8")).masked_use);
+        assert!(none.masked_use && a(Some("10")).masked_use); // permissive
         for bad in ["3_pre1", "7_pre1", " 8", "8 "] {
             assert!(
                 eapi_attrs(Some(bad)).is_err(),
                 "Portage raises ValueError for {bad:?}"
             );
         }
-        for e in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] {
+        for e in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10-pre"] {
             assert!(!a(Some(e)).repo_deps, "repo_deps is False for EAPI {e}");
         }
         assert!(!a(Some("0")).slot_deps && a(Some("1")).slot_deps);
@@ -294,7 +324,7 @@ mod tests {
         let mut ok_cells: HashMap<(String, String), bool> = HashMap::new();
         let mut err_rows = 0;
         let mut rows = 0;
-        for row in include_str!("testdata/eapi-attrs-3.0.83.tsv")
+        for row in include_str!("testdata/eapi-attrs-3.0.84.tsv")
             .lines()
             .skip(1)
         {
@@ -330,14 +360,14 @@ mod tests {
         // 13 eapis x 38 fields plus the 2 ERR spellings; the generator
         // asserts both counts too.
         assert_eq!(err_rows, 2);
-        assert_eq!(rows, 13 * 38 + 2);
+        assert_eq!(rows, 14 * 39 + 2);
         let mut cell = |eapi: &str, field: &str| {
             ok_cells
                 .remove(&(eapi.to_string(), field.to_string()))
                 .unwrap_or_else(|| panic!("no TSV row for {eapi:?} {field:?}"))
         };
         for eapi in [
-            "None", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "9-pre1", "99",
+            "None", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "9-pre1", "10-pre", "99",
         ] {
             let arg = if eapi == "None" { None } else { Some(eapi) };
             let want = EapiAttrs {
@@ -357,6 +387,7 @@ mod tests {
                 idepend: cell(eapi, "idepend"),
                 iuse_defaults: cell(eapi, "iuse_defaults"),
                 iuse_effective: cell(eapi, "iuse_effective"),
+                masked_use: cell(eapi, "masked_use"),
                 posixish_locale: cell(eapi, "posixish_locale"),
                 path_variables_end_with_trailing_slash: cell(
                     eapi,
@@ -412,11 +443,13 @@ mod tests {
         // Portage: lib/portage/__init__.py, eapi_is_supported, 3.0.82.2;
         // re-checked live 2026-10-12 with
         // `python3 -c 'import portage; print([portage.eapi_is_supported(e) for e in ...])'`.
-        for e in ["3_pre1", "9-pre1", " 8 ", " 8", "8 "] {
+        for e in ["3_pre1", "9-pre1", "10-pre", " 8 ", " 8", "8 "] {
             assert!(eapi_is_supported(e), "{e:?}");
         }
         for e in ["", "10", "9-foo", "8-pre1"] {
             assert!(!eapi_is_supported(e), "{e:?}");
         }
+        assert!(eapi_has_masked_use("10-pre"));
+        assert!(!eapi_has_masked_use("9"));
     }
 }

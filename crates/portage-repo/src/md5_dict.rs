@@ -78,6 +78,7 @@ fn historical_prefix_attrs(eapi: &str) -> portage_dep::eapi::EapiAttrs {
         idepend: at_least(8),
         iuse_defaults: at_least(1),
         iuse_effective: at_least(5),
+        masked_use: false,
         posixish_locale: at_least(6),
         path_variables_end_with_trailing_slash: at_most(6),
         pkg_pretend: at_least(4),
@@ -130,6 +131,12 @@ pub fn eapi_has_iuse_effective(eapi: &str) -> bool {
 // Portage: eapi_has_idepend, bin/ebuild.sh depend phase
 pub fn eapi_has_idepend(eapi: &str) -> bool {
     eapi_attr(eapi, |a| a.idepend)
+}
+
+/// Whether `MASKED_USE` is supported in this EAPI (`10-pre` only).
+// Portage: eapi_has_masked_use, eapi.py
+pub fn eapi_has_masked_use(eapi: &str) -> bool {
+    eapi_attr(eapi, |a| a.masked_use)
 }
 
 /// Arguments of [`cache_entry_is_valid`].

@@ -31,7 +31,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use crate::eapi::EapiAttrs;
-use eapi::{EapiValueError, SUPPORTED_EAPIS, eapi_attrs, eapi_is_supported};
+use eapi::{ALL_EAPIS, EapiValueError, eapi_attrs, eapi_is_supported};
 use regex::Captures;
 
 mod specificity;
@@ -219,10 +219,8 @@ impl AtomEapi {
         }
         // Portage: `partition("-")[0]` checked against `ALL_EAPIS`.
         let key = s.split_once('-').map(|(head, _)| head).unwrap_or(s);
-        if SUPPORTED_EAPIS.contains(&key) {
-            Ok(AtomEapi::Known(
-                key.parse().expect("SUPPORTED_EAPIS are digits"),
-            ))
+        if ALL_EAPIS.contains(&key) {
+            Ok(AtomEapi::Known(key.parse().expect("ALL_EAPIS are digits")))
         } else {
             Err(EapiValueError {
                 input: s.to_string(),
@@ -457,10 +455,7 @@ fn parse_atom_with_uncached(
             // Unsupported strings take the permissive set (eapi.py:247-287).
             eapi_attrs(None).expect("None never errs")
         }
-        AtomEapi::Known(n) => {
-            let key = SUPPORTED_EAPIS.get(n as usize).copied().unwrap_or("10");
-            eapi_attrs(Some(key)).expect("a digit or an unsupported string never errs")
-        }
+        AtomEapi::Known(n) => eapi::numeric_eapi_attrs(n),
     };
     let allow_repo = opts.allow_repo.unwrap_or(match opts.eapi {
         AtomEapi::None => true,

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the S1 oracle TSV from the installed Portage (do not hand-copy).
 
-Re-reads ``portage.eapi._get_eapi_attrs`` live (3.0.83) and writes
+Re-reads ``portage.eapi._get_eapi_attrs`` live (3.0.84) and writes
 ``crates/portage-dep/src/testdata/eapi-attrs-<version>.tsv`` with columns
 ``eapi \\t field \\t verdict \\t value``.
 
@@ -11,9 +11,10 @@ of a transcript. The field list itself is read off the live
 ``_eapi_attrs`` namedtuple so the battery cannot drift from the oracle.
 
 Rows: one ``OK`` row per (eapi, field) for eapi in ``0``..``9``,
-``9-pre1`` (the testing spelling, parsed via ``partition("-")[0]``),
-``None`` (Python None, the permissive set) and ``99`` (unsupported, same
-permissive set); one ``ERR`` row per supported-but-unparseable spelling
+``9-pre1`` and ``10-pre`` (the testing spellings, parsed via
+``partition("-")[0]``), ``None`` (Python None, the permissive set) and
+``99`` (unsupported, same permissive set); one ``ERR`` row per
+supported-but-unparseable spelling
 (``Eapi.__init__`` raises ``ValueError`` there, eapi.py:224-229), with
 ``str(exc)`` as the detail — the Rust ``EapiValueError`` Display must
 render exactly that text.
@@ -25,7 +26,7 @@ import sys
 import portage
 from portage.eapi import Eapi, _get_eapi_attrs
 
-EXPECTED_PORTAGE_VERSION = "3.0.83"
+EXPECTED_PORTAGE_VERSION = "3.0.84"
 
 OUT = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
@@ -40,7 +41,7 @@ OUT = os.path.join(
 
 # Digits plus the testing spelling; deprecated/whitespace spellings are
 # the ERR rows below (SUPPORTED_EAPIS are digits, eapi.rs).
-EAPIS = [str(n) for n in range(10)] + ["9-pre1"]
+EAPIS = [str(n) for n in range(10)] + ["9-pre1", "10-pre"]
 ERR_EAPIS = ["3_pre1", " 8"]
 
 
@@ -51,7 +52,7 @@ def main():
             f"{EXPECTED_PORTAGE_VERSION}: refusing to write a misnamed table"
         )
     fields = list(_get_eapi_attrs(None)._fields)
-    assert len(fields) == 38, fields
+    assert len(fields) == 39, fields
     n_ok = 0
     with open(OUT, "w") as out:
         out.write("eapi\tfield\tverdict\tvalue\n")

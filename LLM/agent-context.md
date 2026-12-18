@@ -35,7 +35,7 @@ keep watching, and its output is a useful comparison, not a specification.
 differ in build order and in messages. Portuale does not try to replace
 Portage.
 
-**EAPI floor**: ebuilds are EAPI 7 or 8 and profiles are EAPI 5 or higher.
+**EAPI floor**: ebuilds are EAPI 7 or 8 (plus the experimental EAPI 10-pre for `MASKED_USE`) and profiles are EAPI 5 or higher.
 Branches that only apply to older EAPIs are dead code: ignore them rather
 than port them. Portuale's own `portage-*` crates go further, as a
 deliberate simplification confirmed with the owner: no EAPI parametrization
