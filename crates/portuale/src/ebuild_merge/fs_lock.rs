@@ -29,7 +29,7 @@ pub(crate) struct UnmergeFsLockGroup {
 /// The config-memory path: Portage's `_conf_mem_file`
 /// (`<root>/var/lib/portage/config`).
 fn config_memory_path(root: &Path) -> PathBuf {
-    root.join("var/lib/portage/config")
+    portage_vdb::config_memory_path(root)
 }
 
 /// Takes the config-memory lock for a group of unmerges.

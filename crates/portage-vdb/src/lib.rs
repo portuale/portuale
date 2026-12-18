@@ -130,6 +130,12 @@ pub fn in_metadata_file(name: &str) -> bool {
     METADATA_FILE_FIELDS.contains(&name)
 }
 
+/// The config-protect memory path under `root` (Portage's `_conf_mem_file`).
+// Portage: lib/portage/dbapi/vartree.py, vardbapi._conf_mem_file
+pub fn config_memory_path(root: &Path) -> PathBuf {
+    root.join("var/lib/portage/config")
+}
+
 /// The read side of one installed-package database: one instance per root.
 /// Entries in the `merging` state are never returned by the listing and
 /// per-entry methods; only [`InstalledDb::read_pending_file`] sees them.
