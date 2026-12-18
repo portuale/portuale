@@ -117,5 +117,9 @@ Runs a phase command list (with logging): fetch once, then each command's phase 
 ## fn spawn_bash_script
 - The `droppriv: Some(..)` `pre_exec` ends with `libc::umask(0o22)` after the `setuid` block (#631), mirroring `_exec`'s `setgid → setgroups → setuid → umask` (Portage `process.py:1265-1274`; keyword from `doebuild.py:2178`); it sets the demoted child's own mask, whereas `UmaskGuard` (`run_phase.rs`) only restores the parent process umask around an in-process brush phase.
 
+## fn restore_default_signal_dispositions
+- Portage 3.0.84 `_exec` restores `SIG_DFL` for every signal with a callable Python handler after the explicit `SIGQUIT` reset, while leaving `SIG_IGN` alone: its pid-sandbox supervisor never calls `execve(2)`, so a parent's caught handler (e.g. `SIGWINCH`) would otherwise run inside it.
+- Portuale's demoted `pre_exec` calls this at the top (before namespaces and the pid fork dance), resetting any non-default, non-ignored disposition via `sigaction(2)` over signals 1..=64; only async-signal-safe calls, no allocation. The `cgroup_procs`-only pre-exec calls it too. Ignored dispositions stay ignored, so the supervisor's explicit forward-signal setup is unchanged. Pinned by `restore_default_signal_dispositions_clears_caught_and_keeps_ignored` in a single-test child.
+
 ## (see source)
 - Backlog numbers removed from the comment (original text): Portage's merge-path `EbuildExecuter`: skip the no-op default `unpack`/`prepare`/`configure`/`compile`/`test` bodies for a sourceless package (see [`can_skip_source_phases`]). The direct `ebuild` paths (and a direct `ebuild <file> package`) run every phase like `doebuild()`; the scheduler-driven `--buildpkgonly` build goes through `EbuildExecuter` and skips (backlog #458).

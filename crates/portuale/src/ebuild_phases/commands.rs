@@ -676,6 +676,34 @@ pub(crate) fn open_tee_log(log_path: &Path) -> Result<(std::fs::File, TeePump), 
         },
     ))
 }
+
+/// Restores caught signal dispositions to their defaults, leaving ignored
+/// dispositions untouched. Safe in `pre_exec`: only async-signal-safe
+/// `sigaction(2)` calls over a fixed range, no allocation.
+// Portage: process.py, `_exec`
+pub(crate) fn restore_default_signal_dispositions() {
+    for signum in 1..=64 {
+        // SAFETY: `old` is a live local; `sigaction` writes only into it and
+        // fails harmlessly for an invalid signal number.
+        let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
+        if unsafe { libc::sigaction(signum, std::ptr::null(), &mut old) } != 0 {
+            continue;
+        }
+        let handler = old.sa_sigaction;
+        if handler == libc::SIG_DFL || handler == libc::SIG_IGN {
+            continue;
+        }
+        // SAFETY: `new` is a live local; setting `SIG_DFL` restores the default
+        // disposition without touching an ignored one.
+        unsafe {
+            let mut new: libc::sigaction = std::mem::zeroed();
+            new.sa_sigaction = libc::SIG_DFL;
+            libc::sigemptyset(&mut new.sa_mask);
+            libc::sigaction(signum, &new, std::ptr::null_mut());
+        }
+    }
+}
+
 /// Write this process's pid into a cgroup.procs path using raw syscalls, safe
 /// in `pre_exec`: no allocation and no stdio.
 fn write_self_to_cgroup(path: &std::ffi::CString) {
@@ -1044,6 +1072,10 @@ pub(crate) fn spawn_bash_script(args: SpawnBashScriptArgs<'_>) -> Result<i32, St
         use std::os::unix::process::CommandExt as _;
         unsafe {
             cmd.pre_exec(move || {
+                // The pid-sandbox supervisor never execs, so a parent's caught
+                // handler would otherwise run inside it.
+                // Portage: process.py, `_exec`
+                restore_default_signal_dispositions();
                 if let Some(path) = &cgroup_procs {
                     write_self_to_cgroup(path);
                 }
@@ -1309,6 +1341,7 @@ pub(crate) fn spawn_bash_script(args: SpawnBashScriptArgs<'_>) -> Result<i32, St
         // on a parent-built NUL-terminated path; no allocation runs here.
         unsafe {
             cmd.pre_exec(move || {
+                restore_default_signal_dispositions();
                 write_self_to_cgroup(&path);
                 Ok(())
             });

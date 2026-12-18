@@ -1520,6 +1520,57 @@ fn skip_treats_missing_or_empty_defined_phases_as_unknown() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// The pid-sandbox supervisor never execs, so a parent's caught signal
+/// handlers must be restored to their defaults before it forks; ignored
+/// dispositions stay ignored. Runs in a single-test child because signal
+/// dispositions are process-wide.
+/// Portage: process.py, `_exec`
+#[test]
+fn restore_default_signal_dispositions_clears_caught_and_keeps_ignored() {
+    const MARKER: &str = "PORTUALE_SIGNAL_RESET_CHILD";
+    if std::env::var_os(MARKER).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "ebuild_phases::tests::commands::restore_default_signal_dispositions_clears_caught_and_keeps_ignored",
+                "--nocapture",
+            ])
+            .env(MARKER, "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "child failed:\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+
+    extern "C" fn handler(_: libc::c_int) {}
+    // SAFETY: plain libc calls on two benign signals in this single-test child.
+    unsafe {
+        libc::signal(
+            libc::SIGUSR1,
+            handler as extern "C" fn(libc::c_int) as libc::sighandler_t,
+        );
+        libc::signal(libc::SIGUSR2, libc::SIG_IGN);
+    }
+    let disposition = |signum: libc::c_int| {
+        // SAFETY: `old` is a live local; querying writes only into it.
+        let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
+        assert_eq!(
+            unsafe { libc::sigaction(signum, std::ptr::null(), &mut old) },
+            0
+        );
+        old.sa_sigaction
+    };
+    assert_ne!(disposition(libc::SIGUSR1), libc::SIG_DFL);
+    restore_default_signal_dispositions();
+    assert_eq!(disposition(libc::SIGUSR1), libc::SIG_DFL);
+    assert_eq!(disposition(libc::SIGUSR2), libc::SIG_IGN);
+}
+
 /// `pkg_setup` records `.src_patches` when `PATCHES` is set; the default
 /// `src_prepare` applies it, so the skip must not fire afterwards.
 #[test]
