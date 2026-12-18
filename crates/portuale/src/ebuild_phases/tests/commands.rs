@@ -1469,6 +1469,57 @@ fn skip_stays_off_when_any_gate_fails() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// `DEFINED_PHASES` missing or empty means unknown (all phases), not none;
+/// only `DEFINED_PHASES=-` is the notation for a genuinely empty set.
+#[test]
+fn skip_treats_missing_or_empty_defined_phases_as_unknown() {
+    use md5::Digest as _;
+    let scratch = TempDir::new("skip-defined-phases");
+    let portage_tmpdir = scratch.join("tmp");
+    std::fs::create_dir_all(&portage_tmpdir).unwrap();
+    let check = |tag: &str, cache_body: &str| {
+        let repo = scratch.join(tag);
+        let ebuild_text = format!(
+            "EAPI=8\nDESCRIPTION=\"skip {tag}\"\nSLOT=\"0\"\nKEYWORDS=\"amd64\"\n\
+             S=\"${{WORKDIR}}\"\nsrc_install() {{ :; }}\n"
+        );
+        let pkg_dir = repo.join("dev-libs/skipprobe");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        std::fs::create_dir_all(repo.join("profiles")).unwrap();
+        std::fs::write(repo.join("profiles/repo_name"), "skiprepo\n").unwrap();
+        let ebuild = pkg_dir.join("skipprobe-1.0.ebuild");
+        std::fs::write(&ebuild, &ebuild_text).unwrap();
+        let cache = repo.join("metadata/md5-cache/dev-libs/skipprobe-1.0");
+        std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        let digest = portage_util::hex_lower(&md5::Md5::digest(ebuild_text.as_bytes()));
+        std::fs::write(&cache, cache_body.replace("{digest}", &digest)).unwrap();
+        let env = compute_environment(&ebuild, &portage_tmpdir).expect("env computes");
+        can_skip_source_phases("", "", &env, true)
+    };
+    assert!(
+        !check(
+            "missing",
+            "DESCRIPTION=missing\nEAPI=8\nKEYWORDS=amd64\nSLOT=0\n_md5_={digest}\n"
+        ),
+        "missing DEFINED_PHASES means unknown, so the phases must run"
+    );
+    assert!(
+        !check(
+            "empty",
+            "DEFINED_PHASES=\nDESCRIPTION=empty\nEAPI=8\nKEYWORDS=amd64\nSLOT=0\n_md5_={digest}\n"
+        ),
+        "an empty DEFINED_PHASES means unknown, so the phases must run"
+    );
+    assert!(
+        check(
+            "dash",
+            "DEFINED_PHASES=-\nDESCRIPTION=dash\nEAPI=8\nKEYWORDS=amd64\nSLOT=0\n_md5_={digest}\n"
+        ),
+        "DEFINED_PHASES=- is the genuinely empty set, so the skip may fire"
+    );
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
 /// `pkg_setup` records `.src_patches` when `PATCHES` is set; the default
 /// `src_prepare` applies it, so the skip must not fire afterwards.
 #[test]

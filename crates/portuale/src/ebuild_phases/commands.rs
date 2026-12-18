@@ -93,8 +93,8 @@ pub(crate) fn can_skip_source_phases(
         return false;
     }
     // An ebuild-defined `src_*` phase may do real work. `DEFINED_PHASES`
-    // covers the eclass stack too; without metadata the phases cannot be
-    // proven no-ops, so they run.
+    // covers the eclass stack too; a missing or empty value means the phase
+    // set is unknown (all phases), never proof that the phases are no-ops.
     let Some(defined) = repo_root_for(&env.pkg_dir)
         .and_then(|repo_root| {
             portage_repo::repo_aux_metadata(&repo_root, &env.category, &env.split.pf).ok()
@@ -103,9 +103,11 @@ pub(crate) fn can_skip_source_phases(
     else {
         return false;
     };
-    if defined
-        .split_whitespace()
-        .any(|p| SKIPPABLE_SRC_PHASES.contains(&p))
+    let defined = defined.trim();
+    if defined.is_empty()
+        || defined
+            .split_whitespace()
+            .any(|p| SKIPPABLE_SRC_PHASES.contains(&p))
     {
         return false;
     }
