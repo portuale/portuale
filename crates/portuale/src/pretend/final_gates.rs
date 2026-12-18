@@ -108,7 +108,7 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
         && let Some(block) = portage_repo::render_ignored_user_patch_binaries(
             &result.ignored_user_patch_binaries,
             root,
-            opts.verbose,
+            opts.verbose > 0,
         )
     {
         eprint!("{block}");

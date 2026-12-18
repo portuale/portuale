@@ -266,13 +266,17 @@ pub fn run(args: &[String]) -> ExitCode {
 
     // `EMERGE_DEFAULT_OPTS` prepends to argv so argv wins for last-wins options.
     // Portage: _emerge/main.py
-    let effective_args = args_with_emerge_defaults(&config, args);
+    let raw_args = args;
+    let effective_args = args_with_emerge_defaults(&config, raw_args);
     let args: &[String] = &effective_args;
 
     let mut opts = match parse_emerge_args(args) {
         Ok(opts) => opts,
         Err(code) => return code,
     };
+    if opts.verbose > 0 {
+        opts.verbose = verbose_level(opts.verbose, command_line_verbose_level(raw_args));
+    }
 
     // Portage sets the terminal title around the whole run
     // (`_emerge/actions.py:3694`, reset in `main.py:1377`'s `finally:`);
@@ -490,7 +494,7 @@ pub fn run(args: &[String]) -> ExitCode {
             pretend: opts.pretend,
             ask: opts.ask,
             tree: opts.tree,
-            verbose: opts.verbose,
+            verbose: opts.verbose > 0,
             quiet: opts.quiet,
             fetching: opts.fetchonly,
         })
@@ -804,7 +808,7 @@ pub(crate) fn show_resolution_report(args: ShowResolutionReportArgs<'_>) {
         crate::events::plan(&entries_json(
             display_entries,
             top_level_pkgs,
-            opts.verbose,
+            opts.verbose > 0,
             plan.root_deps_running_root.as_deref(),
         ));
     }
@@ -828,7 +832,7 @@ pub(crate) fn show_resolution_report(args: ShowResolutionReportArgs<'_>) {
     let (disp_tree, disp_verbose, disp_quiet) = if circular_forced_display {
         (true, true, false)
     } else {
-        (opts.tree, opts.verbose, opts.quiet)
+        (opts.tree, opts.verbose > 0, opts.quiet)
     };
     // The rendered tree rows, for the circular `Total:` recount only.
     let mut rendered_rows: Vec<(usize, bool)> = Vec::new();

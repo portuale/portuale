@@ -47,7 +47,7 @@ pub(crate) fn show_post_merge_notices(args: ShowPostMergeNoticesArgs<'_>) -> Opt
         // Warn about any library the merge/unmerge just preserved, pointing
         // at `emerge @preserved-rebuild`, once the merge changed the vdb.
         // Portage: post_emerge.py, post_emerge
-        crate::preserved_libs::show_preserved_libs_notice(root, &color, quiet, verbose);
+        crate::preserved_libs::show_preserved_libs_notice(root, &color, quiet, verbose > 0);
         // Print the GLEP 42 count notice a second time once the merge
         // changed the vdb. A merge failure prints it too when the vdb
         // changed; see `merge_failure_news_notice` on the failure arms.

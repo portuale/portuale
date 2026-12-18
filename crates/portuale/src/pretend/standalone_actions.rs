@@ -71,6 +71,7 @@ pub(crate) fn dispatch_standalone_actions(
         ignore_built_slot_operator_deps,
         ..
     } = opts;
+    let verbose = verbose > 0;
     // `--resume` replays the saved `mtimedb["resume"]` mergelist. No atoms.
     // `--resume --pretend` prints the saved list and stops (see `run_resume`).
     // Portage: _emerge/actions.py

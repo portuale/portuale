@@ -201,7 +201,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         // a merge run prints `*** Resuming merge...`, merges nothing and
         // re-saves the empty list.
         // Portage: _emerge/actions.py, action_build; Scheduler.py, _calc_resume_list
-        let display = pretend || emerge_opts.tree || (emerge_opts.verbose && !quiet);
+        let display = pretend || emerge_opts.tree || (emerge_opts.verbose > 0 && !quiet);
         let notice =
             super::gates::resolution_notice_shown(quiet || emerge_opts.debug, emerge_opts.nodeps);
         if display {

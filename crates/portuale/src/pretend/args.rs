@@ -14,7 +14,8 @@ pub(crate) struct EmergeOpts<'a> {
     pub(crate) read_news: bool,
     pub(crate) resume: bool,
     pub(crate) skipfirst: bool,
-    pub(crate) verbose: bool,
+    /// `--verbose` level: 0 off, 1 for `-v`, 2+ for repeated occurrences.
+    pub(crate) verbose: u32,
     pub(crate) quiet: bool,
     pub(crate) newuse: bool,
     pub(crate) changed_use: bool,
@@ -165,7 +166,7 @@ impl<'a> Default for EmergeOpts<'a> {
             // Portage: _emerge/Scheduler.py
             resume: false,
             skipfirst: false,
-            verbose: false,
+            verbose: 0,
             quiet: false,
             newuse: false,
             changed_use: false,
@@ -768,14 +769,53 @@ fn apply_graph_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
     Ok(true)
 }
 
+/// Each `-v`/`--verbose` raises the level by one; `--verbose=n` resets it.
+fn apply_verbose_value(level: u32, value: Option<&str>) -> Option<u32> {
+    match value {
+        None | Some("y" | "True") => Some(level.saturating_add(1)),
+        Some("n") => Some(0),
+        Some(_) => None,
+    }
+}
+
+/// The effective verbosity level: take the higher of the combined level
+/// (`EMERGE_DEFAULT_OPTS` plus command line) and the command-line level rather
+/// than their sum, unless `--verbose=n` on the command line reset the mixed
+/// sequence.
+// Portage: _emerge/main.py, verbose_level
+pub(crate) fn verbose_level(combined: u32, cmdline: u32) -> u32 {
+    if combined > cmdline {
+        (combined - cmdline).max(cmdline)
+    } else {
+        combined
+    }
+}
+
+/// The `--verbose` level counted from `args` alone, without reporting parse
+/// diagnostics; used for the command-line half of [`verbose_level`].
+pub(crate) fn command_line_verbose_level(args: &[String]) -> u32 {
+    let Ok(tokens) = parse(args) else {
+        return 0;
+    };
+    let mut level = 0;
+    for token in tokens {
+        if let Token::Opt { spec, value, .. } = token
+            && spec.long == "--verbose"
+            && let Some(next) = apply_verbose_value(level, value)
+        {
+            level = next;
+        }
+    }
+    level
+}
+
 /// Verbosity and deselect flags.
 fn apply_output_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
     match a.spec.long {
         "--json" => a.opts.json = true,
-        "--verbose" => match a.value {
-            None | Some("y" | "True") => a.opts.verbose = true,
-            Some("n") => a.opts.verbose = false,
-            Some(_) => return Err(report_option(a.word)),
+        "--verbose" => match apply_verbose_value(a.opts.verbose, a.value) {
+            Some(level) => a.opts.verbose = level,
+            None => return Err(report_option(a.word)),
         },
         "--quiet" => match a.value {
             None | Some("y" | "True") => a.opts.quiet = true,

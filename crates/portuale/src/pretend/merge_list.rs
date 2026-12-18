@@ -170,6 +170,7 @@ pub(crate) fn render_merge_list(args: RenderMergeListArgs<'_>) {
         verbose,
         ..
     } = opts;
+    let verbose = verbose > 0;
     if show_merge_list {
         render_merge_rows(RenderMergeRowsArgs {
             disp_tree,
@@ -827,6 +828,7 @@ pub(crate) fn print_json_result(args: PrintJsonResultArgs<'_>) -> Option<ExitCod
         nodeps,
         ..
     } = opts;
+    let verbose = verbose > 0;
     if json {
         // The same once-per-run `plan` event as the text path; a
         // `--fetchonly` list is not a plan to merge.
@@ -983,6 +985,7 @@ pub(crate) fn show_resolution_header_with_counts(args: ShowResolutionHeaderWithC
         fetchonly,
         ..
     } = opts;
+    let verbose = verbose > 0;
     // `--pretend --fetchonly` prints the same display (its list is URIs, see
     // `run_fetchonly_action`); a plain `--pretend` prints it with the merge list.
     // The resolution-phase display for a non-`--pretend` run, printed whether

@@ -45,6 +45,22 @@ Parsing `emerge` arguments into `EmergeOpts`. Context moved out of the code comm
 - --solver=<portage|pubgrub>: portuale-only (Portage `emerge` has no `--solver`), same "special-cased, not in emerge_options.rs" treatment `--shell`/`--json` get. Picks the dependency-solving algorithm: the backtracking walk (default, the one Portage runs) or lu-zero's PubGrub bridge over the same repo facts (see `solver_bridge.rs`). (Until #755 a `resolvo` value drove lu-zero's resolvo bridge; the backend is deleted and the value is an ordinary unknown-value error.)
 - Portage `true_y_or_n` -- bare / `=y` / `=True` -> on, `=n` -> off (Portage `main.py:878-881`: default `None`, only a `true_y` value flips it to `True`). Same bare/`=y`/`=n` shape as the `--rebuild-if-*` block above.
 
+## fn apply_output_opts / verbose level
+- Portage 3.0.84 counts repeated `--verbose`/`-v` options (`action: append`):
+  each `-v` raises the level by one, `--verbose=n` resets it to zero, and the
+  field is a `u32` (`0` is off, matching Portage's `None`). The shared
+  `apply_verbose_value` also drives `command_line_verbose_level`, which counts
+  the raw command-line argv without emitting parser diagnostics. A combined
+  short bundle already emits one `Token::Opt` per letter in
+  `portage-emerge-args`, so `-pvv` and `-vpv` reach this handler twice and
+  keep both `-v` occurrences (`-pvv` is `--pretend` plus level 2).
+- `verbose_level(combined, cmdline)` mirrors Portage `_emerge/main.py`:
+  `EMERGE_DEFAULT_OPTS` and the command line each count their own level, and
+  the mixed parse takes the higher rather than the sum (`-v` in both stays
+  `-v`); a command-line `--verbose=n` still resets the mixed sequence. The
+  emerge entry point applies it after the combined parse when the level is
+  non-zero (Portage's `"--verbose" in opts`).
+
 ## fn apply_output_opts
 - Portage `--quiet`/`-q`: `true_y_or_n` choices (`_emerge/main.py:612-614`, normalized `in true_y` at `:939-941`); a bare occurrence inserts `"True"` via `insert_optional_args` (`:172` is in the `y_or_n` insert set, so only a separate `y`/`n` is consumed and a separate `True` stays positional) -- the same optional-value shape `--verbose`/`-v` has. Sets Portage `_DisplayConfig` verbosity to 1 (see `render` / `use_suffix` / `attr_display_field` for what that changes).
 - Portage "--deselect": `true_y_or_n` choices (`_emerge/main.py:446-449`, normalized `in true_y` at `:869-870`), the same optional-value shape "--verbose"/"-v" already has -- a bare `--deselect`/`-W` inserts `"True"` via `insert_optional_args` (`:158` is in the `y_or_n` insert set, so only a separate `y`/`n` is consumed and a separate `True` stays positional; see that branch's own comment). Unlike "--verbose", a bare "--deselect"/"-W" turns this whole invocation into a different, standalone action (see run_deselect's own doc comment) rather than modifying the ordinary --pretend resolution -- Portage main.py's own "if myaction is None and myoptions.deselect is True: myaction = 'deselect'".

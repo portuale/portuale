@@ -195,6 +195,7 @@ pub(crate) fn resolve_once(args: ResolveOnceArgs<'_>) -> Result<GraphResult, por
         solver,
         ..
     } = opts;
+    let verbose = verbose > 0;
     let cfg: std::borrow::Cow<portage_profile::Config> =
         if !complete_seed_atoms.is_empty() || !locked.is_empty() {
             let mut c = config.clone();

@@ -52,7 +52,7 @@ fn bundled_x_and_j_l_clusters_parse_like_portage() {
     assert_eq!(opts.excluded, vec!["foo".to_string(), "bar".to_string()]);
     assert!(parsed(&["-pX"]).is_err());
     let opts = parsed(&["-jpv"]).expect("-jpv is -j -p -v");
-    assert!(opts.pretend && opts.verbose);
+    assert!(opts.pretend && opts.verbose == 1);
     assert_eq!(opts.jobs, usize::MAX);
     assert!(parsed(&["-jx"]).is_err());
     assert!(parsed(&["-lx2"]).is_err());

@@ -44,7 +44,7 @@ pub(crate) fn merge_setup(
         quiet,
         quiet_build,
         entries.len(),
-        verbose,
+        verbose > 0,
     );
     let (status_mode, jobs) = crate::emerge_build::apply_interactive_tasks(
         status_mode,

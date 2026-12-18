@@ -538,6 +538,7 @@ pub(crate) fn show_deferred_unsat(args: ShowDeferredUnsatArgs<'_>) {
         columns,
         ..
     } = opts;
+    let verbose = verbose > 0;
     if !deferred_abort_unsat.is_empty() {
         let mut thrown_away: Vec<String> = Vec::new();
         for &i in deferred_abort_unsat {
@@ -1216,6 +1217,7 @@ pub(crate) fn show_cycle_redisplay(args: ShowCycleRedisplayArgs<'_>) {
         columns,
         ..
     } = opts;
+    let verbose = verbose > 0;
     if show_merge_list && !result.cycle_display.is_empty() && !skip_redisplay {
         println!();
         let mut thrown_away: Vec<String> = Vec::new();
