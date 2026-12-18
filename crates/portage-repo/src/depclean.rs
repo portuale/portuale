@@ -39,6 +39,9 @@ pub struct DepcleanResult {
     /// string could not be parsed. Its dependencies are unknown, so everything
     /// only it keeps would look removable: the caller halts, removing nothing.
     pub unreadable: Vec<(String, String)>,
+    /// For an ordered cleanlist, each cpv -> the dependent cpvs that must be
+    /// unmerged before it. `None` when the cleanlist is unordered.
+    pub unmerge_deps: Option<std::collections::BTreeMap<String, BTreeSet<String>>>,
 }
 
 /// A dependency string with USE applied, split into the atoms every
@@ -204,6 +207,7 @@ pub struct CycleSuggestion {
 /// break via the `ignore_priority_range` scan, popping just the cpv-max node.
 /// One narrowing: `flat_dep_atoms` keeps every `||` branch (the walk above
 /// keeps one), adding extra ordering edges -- the conservative direction.
+#[cfg(test)]
 pub(crate) fn topological_removal_order(
     root: &Path,
     repos: &[RepoConfig],
@@ -211,9 +215,33 @@ pub(crate) fn topological_removal_order(
     ignore_built_slot_operator_deps: bool,
     cleanlist: Vec<InstalledPackage>,
 ) -> (bool, Vec<InstalledPackage>) {
+    let (ordered, cleanlist, _) = topological_removal_order_with_deps(
+        root,
+        repos,
+        dynamic_deps,
+        ignore_built_slot_operator_deps,
+        cleanlist,
+    );
+    (ordered, cleanlist)
+}
+
+/// [`topological_removal_order`], also returning each package's dependents
+/// that come earlier in the cleanlist (the ones that must unmerge first).
+/// Portage: _emerge/actions.py, _calc_depclean
+pub(crate) fn topological_removal_order_with_deps(
+    root: &Path,
+    repos: &[RepoConfig],
+    dynamic_deps: bool,
+    ignore_built_slot_operator_deps: bool,
+    cleanlist: Vec<InstalledPackage>,
+) -> (
+    bool,
+    Vec<InstalledPackage>,
+    Option<std::collections::BTreeMap<String, BTreeSet<String>>>,
+) {
     let n = cleanlist.len();
     if n < 2 {
-        return (false, cleanlist);
+        return (false, cleanlist, None);
     }
     let cand_strs: Vec<String> = cleanlist.iter().map(|p| p.match_str(root)).collect();
     // `deps[i]` = indices `j` that `cleanlist[i]` depends on (`i` unmerges
@@ -274,7 +302,7 @@ pub(crate) fn topological_removal_order(
         }
     }
     if deps.iter().all(|d| d.is_empty()) {
-        return (false, cleanlist);
+        return (false, cleanlist, None);
     }
 
     // `rev[j]` = the dependers `i` of `j` (its incoming edges).
@@ -339,7 +367,24 @@ pub(crate) fn topological_removal_order(
             break;
         }
     }
-    (true, result)
+    let position: HashMap<String, usize> = result
+        .iter()
+        .enumerate()
+        .map(|(idx, pkg)| (pkg.cpv(), idx))
+        .collect();
+    let cpv_of: Vec<String> = cleanlist.iter().map(InstalledPackage::cpv).collect();
+    let unmerge_deps: std::collections::BTreeMap<String, BTreeSet<String>> = (0..n)
+        .map(|i| {
+            let cpv = cpv_of[i].clone();
+            let earlier: BTreeSet<String> = rev[i]
+                .iter()
+                .filter(|&&dependent| position[&cpv_of[dependent]] < position[&cpv])
+                .map(|&dependent| cpv_of[dependent].clone())
+                .collect();
+            (cpv, earlier)
+        })
+        .collect();
+    (true, result, Some(unmerge_deps))
 }
 
 /// Portage `show_parents`' per-package rendering (Portage actions): one
@@ -777,7 +822,7 @@ pub fn depclean_cleanlist(args: DepcleanCleanlistArgs<'_>) -> DepcleanResult {
     });
 
     let required_count = reachable.len();
-    let (ordered, cleanlist) = topological_removal_order(
+    let (ordered, cleanlist, unmerge_deps) = topological_removal_order_with_deps(
         root,
         repos,
         dynamic_deps,
@@ -792,6 +837,7 @@ pub fn depclean_cleanlist(args: DepcleanCleanlistArgs<'_>) -> DepcleanResult {
         cycle_suggestions,
         unresolved,
         unreadable,
+        unmerge_deps,
     }
 }
 
@@ -1082,7 +1128,7 @@ pub fn prune_cleanlist(args: PruneCleanlistArgs<'_>) -> DepcleanResult {
     });
 
     let required_count = reachable.len();
-    let (ordered, cleanlist) = topological_removal_order(
+    let (ordered, cleanlist, unmerge_deps) = topological_removal_order_with_deps(
         root,
         repos,
         dynamic_deps,
@@ -1099,6 +1145,7 @@ pub fn prune_cleanlist(args: PruneCleanlistArgs<'_>) -> DepcleanResult {
         // `--prune` seeds every installed package as a root: nothing hangs on a
         // dependency string it cannot read.
         unreadable: Vec::new(),
+        unmerge_deps,
     }
 }
 

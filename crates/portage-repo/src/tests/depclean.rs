@@ -502,6 +502,21 @@ fn depclean_cleanlist_is_returned_in_topological_removal_order() {
             "dev-libs/aabase-1.0".to_string(),
         ]
     );
+    let deps = result
+        .unmerge_deps
+        .as_ref()
+        .expect("ordered has unmerge_deps");
+    let set = |cpv: &str| deps.get(cpv).expect("every node is present");
+    assert!(set("dev-libs/mmid-1.0").is_empty());
+    assert!(set("dev-libs/loner-1.0").is_empty());
+    assert_eq!(
+        set("dev-libs/zztop-1.0"),
+        &BTreeSet::from(["dev-libs/mmid-1.0".to_string()])
+    );
+    assert_eq!(
+        set("dev-libs/aabase-1.0"),
+        &BTreeSet::from(["dev-libs/zztop-1.0".to_string()])
+    );
 
     // No edges: unordered, cat/pn sort kept.
     let root2 = masters_test_root("depclean-order-flat");
@@ -525,6 +540,7 @@ fn depclean_cleanlist_is_returned_in_topological_removal_order() {
         package_provided: &[],
     });
     assert!(!flat.ordered);
+    assert!(flat.unmerge_deps.is_none());
     assert_eq!(
         flat.cleanlist.iter().map(|p| p.cpv()).collect::<Vec<_>>(),
         vec![
