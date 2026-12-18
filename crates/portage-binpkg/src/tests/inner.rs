@@ -253,14 +253,18 @@ fn zstd_in_process_agrees_with_the_binary_and_declines_what_it_cannot_vouch_for(
     // Two frames in a row: the binary reads both, this reads one, so it declines.
     let twice = [good.clone(), good.clone()].concat();
     assert!(collect_zstd_in_process(gpkg, &twice).is_none());
-    // And `read_inner_metadata` still answers for all of them.
+    // The binary decodes both frames, so a second tar follows the first one's
+    // end: non-zero data after the end, which is invalid.
     let metadata = read_inner_metadata(
         gpkg,
         "metadata.tar.zst",
         &twice,
         Some(&["zstd", "-dc", "--long=31"]),
     );
-    assert!(metadata.is_ok(), "{metadata:?}");
+    assert!(
+        matches!(metadata, Err(BinpkgError::Invalid(_))),
+        "{metadata:?}"
+    );
 }
 
 /// Zero padding after the tar end is fine; any other byte there is invalid.
