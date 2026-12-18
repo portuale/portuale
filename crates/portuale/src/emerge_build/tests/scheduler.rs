@@ -180,6 +180,54 @@ fn merge_wait_scope_deep_holds_a_system_merge_until_builds_drain() {
     let _ = std::fs::remove_dir_all(&portage_tmpdir);
 }
 
+/// A system package merged into a separate target ROOT does not barrier:
+/// no running job can see it. `--root-deps` installs build deps into ROOT
+/// too, but builds do not use them there.
+/// Portage: _emerge/Scheduler.py, _find_system_deps
+#[test]
+fn merge_wait_does_not_hold_system_packages_in_another_root() {
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let root = tempdir();
+    let portage_tmpdir = tempdir();
+    let new = |p: &str| {
+        source_entry(
+            p,
+            PretendOutcome::New {
+                version: "1.0".into(),
+            },
+        )
+    };
+    let entries = vec![new("schedsys"), new("schedwait")];
+    let mut options = scope_options(
+        &config_root,
+        &["*dev-libs/schedsys"],
+        crate::pretend::MergeWaitScope::Deep,
+    );
+    options.running_root = Some("/elsewhere-running-root".to_string().into());
+    let display = scheduler_display(2);
+    let policy = mrg_director::LoadAwarePolicy::new(2, None);
+    run_build_scheduler(RunBuildSchedulerArgs {
+        entries: &entries,
+        repos: &repos,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        options: &options,
+        keep_going: false,
+        buildpkg: None,
+        buildpkg_exclude: &[],
+        policy: &policy,
+        display: &display,
+    })
+    .expect("both entries merge");
+    assert!(
+        vdb_mtime(&root, "dev-libs/schedsys-1.0") < vdb_mtime(&root, "dev-libs/schedwait-1.0"),
+        "an invisible target-root system package merges while the slow build runs"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&portage_tmpdir);
+}
+
 /// Nothing barriers, so the fast system merge lands long before the slow one.
 #[test]
 fn merge_wait_scope_none_merges_everything_in_parallel() {

@@ -26,3 +26,6 @@ Scheduler pins: merge-wait scope shapes, the cycle unblock, and the pretend repl
 
 ## fn a_panicking_build_thread_becomes_a_failure_message
 - Backlog numbers removed from the comment (original text): Backlog #376: a build thread that panics reports a failure for its entry instead of leaving the scheduler waiting forever on its result.
+
+## fn merge_wait_does_not_hold_system_packages_in_another_root
+- Portage 3.0.84 root visibility (`dcb8fa95b` + `09af75d2b`): a system package merged into a separate target ROOT is invisible to running jobs and must merge right away, while `MergeOptions::running_root` default `None` keeps the existing hermetic tests on the single-root path. The pure selection tests are in `tests/merge_wait.md`.

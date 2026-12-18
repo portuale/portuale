@@ -83,6 +83,7 @@ fn none_scope_selects_nothing() {
         &entries,
         &["*sys-libs/glibc".to_string()],
         MergeWaitScope::None,
+        WaitRoots::All,
     );
     assert!(set.is_empty(), "{set:?}");
 }
@@ -96,7 +97,7 @@ fn toolchain_scope_selects_only_toolchain_members() {
         wait_entry("app-misc", "sysextra"),
         wait_entry("app-shells", "bash"),
     ];
-    let set = merge_wait_set(&entries, &[], MergeWaitScope::Toolchain);
+    let set = merge_wait_set(&entries, &[], MergeWaitScope::Toolchain, WaitRoots::All);
     assert_eq!(
         cps(&entries, &set),
         HashSet::from(["sys-libs/glibc".to_string(), "app-shells/bash".to_string()])
@@ -121,6 +122,7 @@ fn system_scope_selects_only_system_members() {
             "*app-misc/sysextra".to_string(),
         ],
         MergeWaitScope::System,
+        WaitRoots::All,
     );
     assert_eq!(
         cps(&entries, &set),
@@ -157,6 +159,7 @@ fn deep_scope_adds_transitive_runtime_but_not_buildtime() {
             "*app-misc/sysextra".to_string(),
         ],
         MergeWaitScope::Deep,
+        WaitRoots::All,
     );
     assert_eq!(
         cps(&entries, &set),
@@ -182,6 +185,7 @@ fn deep_scope_follows_required_by_fallback_edges() {
         &entries,
         &["*dev-libs/sys".to_string()],
         MergeWaitScope::Deep,
+        WaitRoots::All,
     );
     assert_eq!(
         cps(&entries, &set),
@@ -200,6 +204,7 @@ fn deep_scope_follows_pdepend_edges() {
         &entries,
         &["*dev-libs/owner".to_string()],
         MergeWaitScope::Deep,
+        WaitRoots::All,
     );
     assert_eq!(
         cps(&entries, &set),
@@ -226,6 +231,7 @@ fn deep_scope_keeps_two_slots_of_one_cp_apart() {
         &entries,
         &["*dev-libs/dup:2".to_string()],
         MergeWaitScope::Deep,
+        WaitRoots::All,
     );
     assert_eq!(set, HashSet::from([1]));
     // Seeding only the slot with the runtime edge still reaches the child.
@@ -233,8 +239,68 @@ fn deep_scope_keeps_two_slots_of_one_cp_apart() {
         &entries,
         &["*dev-libs/dup:1".to_string()],
         MergeWaitScope::Deep,
+        WaitRoots::All,
     );
     assert_eq!(set, HashSet::from([0, 2]));
+}
+
+/// In a cross-root plan only packages merged into the running root (the
+/// model's SYSROOT for source builds) wait in merge-wait: a system package
+/// in a separate target ROOT and its deep runtime children do not.
+/// Portage: _emerge/Scheduler.py, _find_system_deps
+#[test]
+fn running_only_roots_exclude_target_system_packages_and_deep_children() {
+    let mut target_glibc = wait_entry("sys-libs", "tglibc");
+    target_glibc.deps = vec![runtime_edge("dev-libs", "tdep")];
+    let mut running_glibc = wait_entry("sys-libs", "rglibc");
+    running_glibc.targets_running_root = true;
+    running_glibc.deps = vec![runtime_edge("dev-libs", "dup")];
+    let mut dup_target = wait_entry("dev-libs", "dup");
+    dup_target.targets_running_root = false;
+    let mut dup_running = wait_entry("dev-libs", "dup");
+    dup_running.targets_running_root = true;
+    let entries = vec![
+        target_glibc,
+        running_glibc,
+        wait_entry("dev-libs", "tdep"),
+        dup_target,
+        dup_running,
+    ];
+    let atoms = vec![
+        "*sys-libs/tglibc".to_string(),
+        "*sys-libs/rglibc".to_string(),
+    ];
+    let set = merge_wait_set(
+        &entries,
+        &atoms,
+        MergeWaitScope::Deep,
+        WaitRoots::RunningOnly,
+    );
+    assert_eq!(
+        set,
+        HashSet::from([1, 4]),
+        "only the running-root seed and its visible runtime child: {:?}",
+        cps(&entries, &set)
+    );
+    let set = merge_wait_set(&entries, &atoms, MergeWaitScope::Deep, WaitRoots::All);
+    assert_eq!(set, HashSet::from([0, 1, 2, 3, 4]));
+}
+
+/// The toolchain scope applies the same root filter before its fixed-list
+/// check, so a target-root core package is not held.
+#[test]
+fn running_only_roots_filter_toolchain_members_to_the_running_root() {
+    let target = wait_entry("sys-libs", "glibc");
+    let mut running = wait_entry("sys-libs", "glibc");
+    running.targets_running_root = true;
+    let entries = vec![target, running];
+    let set = merge_wait_set(
+        &entries,
+        &[],
+        MergeWaitScope::Toolchain,
+        WaitRoots::RunningOnly,
+    );
+    assert_eq!(set, HashSet::from([1]));
 }
 
 /// A two-cycle is cyclic; a chain and a lone self-edge are not.

@@ -88,6 +88,12 @@ pub struct MergeOptions {
     /// `--merge-wait-scope`: which merges barrier on idle builders.
     /// `Deep` is Portage's default.
     pub merge_wait_scope: crate::pretend::MergeWaitScope,
+    /// The running root when it can differ from the merge root; `None`
+    /// treats the merge root as the running root. Merge-wait holds a
+    /// system package only when running jobs can see its merge root.
+    /// `from_env` reads `PORTAGE_RUNNING_ROOT` (default `/`).
+    // Portage: _emerge/Scheduler.py, _find_system_deps
+    pub running_root: Option<PathBuf>,
     /// Test seam: the scheduler's system-deps gate acts as on `/` although
     /// the merge root is elsewhere.
     pub system_gate_forced: bool,
@@ -131,6 +137,7 @@ impl Default for MergeOptions {
             quiet: false,
             quiet_fail: false,
             merge_wait_scope: crate::pretend::MergeWaitScope::default(),
+            running_root: None,
             system_gate_forced: false,
             skip_pretend: false,
         }
@@ -204,6 +211,7 @@ impl MergeOptions {
             quiet: false,
             quiet_fail: false,
             merge_wait_scope: crate::pretend::MergeWaitScope::default(),
+            running_root: Some(portage_repo::running_root_from_env()),
             system_gate_forced: false,
             skip_pretend: false,
         }

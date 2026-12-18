@@ -38,14 +38,36 @@ pub(crate) const CORE_TOOLCHAIN: &[(&str, &str)] = &[
 pub(crate) fn features_hold_all_merges(features: &str) -> bool {
     features.split_whitespace().any(|t| t == "merge-wait")
 }
+/// Which merge roots running jobs can see, in graph-entry terms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WaitRoots {
+    /// Every entry (the target and running root coincide).
+    All,
+    /// Only entries merged into the running root.
+    RunningOnly,
+}
+
+impl WaitRoots {
+    fn sees(self, entry: &GraphEntry) -> bool {
+        match self {
+            Self::All => true,
+            Self::RunningOnly => entry.targets_running_root,
+        }
+    }
+}
+
 /// The merge-wait indices: the resolved `@system` set (`system_packages`)
 /// plus, under `deep`, its transitive runtime dependencies. Empty without a
 /// resolved config, so every scope but `toolchain` then selects nothing.
-// Portage: _emerge/_find_deep_system_runtime_deps.py
+/// Only entries in `roots` are seeds, and the deep walk stays among them:
+/// a separate target `ROOT` is invisible to running jobs even when
+/// `--root-deps` also installed build dependencies there.
+// Portage: _emerge/_find_deep_system_runtime_deps.py; _emerge/Scheduler.py, _find_system_deps
 pub(crate) fn merge_wait_set(
     entries: &[GraphEntry],
     system_atoms: &[String],
     scope: MergeWaitScope,
+    roots: WaitRoots,
 ) -> HashSet<usize> {
     match scope {
         MergeWaitScope::None => HashSet::new(),
@@ -53,9 +75,10 @@ pub(crate) fn merge_wait_set(
             .iter()
             .enumerate()
             .filter(|(_, e)| {
-                CORE_TOOLCHAIN
-                    .iter()
-                    .any(|(c, p)| e.category == *c && e.package == *p)
+                roots.sees(e)
+                    && CORE_TOOLCHAIN
+                        .iter()
+                        .any(|(c, p)| e.category == *c && e.package == *p)
             })
             .map(|(i, _)| i)
             .collect(),
@@ -63,11 +86,11 @@ pub(crate) fn merge_wait_set(
             let mut set: HashSet<usize> = entries
                 .iter()
                 .enumerate()
-                .filter(|(_, e)| entry_matches_any(e, system_atoms))
+                .filter(|(_, e)| roots.sees(e) && entry_matches_any(e, system_atoms))
                 .map(|(i, _)| i)
                 .collect();
             if scope == MergeWaitScope::Deep {
-                let index = RuntimeIndex::build(entries);
+                let index = RuntimeIndex::build(entries, roots);
                 let mut stack: Vec<usize> = set.iter().copied().collect();
                 while let Some(i) = stack.pop() {
                     for d in runtime_children(&index, entries, i) {
@@ -105,9 +128,12 @@ fn edge_matches(candidate: &[Option<String>], atom: &str, j: usize) -> bool {
 }
 
 impl<'a> RuntimeIndex<'a> {
-    fn build(entries: &'a [GraphEntry]) -> Self {
+    fn build(entries: &'a [GraphEntry], roots: WaitRoots) -> Self {
         let mut members: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
         for (i, e) in entries.iter().enumerate() {
+            if !roots.sees(e) {
+                continue;
+            }
             members
                 .entry((e.category.as_str(), e.package.as_str()))
                 .or_default()
@@ -116,6 +142,9 @@ impl<'a> RuntimeIndex<'a> {
         let candidate: Vec<Option<String>> = entries.iter().map(entry_match_string).collect();
         let mut forward: Vec<Vec<usize>> = vec![Vec::new(); entries.len()];
         for (i, e) in entries.iter().enumerate() {
+            if !roots.sees(e) {
+                continue;
+            }
             for dep in &e.deps {
                 if !(dep.priority.runtime || dep.priority.runtime_post) {
                     continue;
@@ -134,6 +163,9 @@ impl<'a> RuntimeIndex<'a> {
         }
         let mut required_by: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
         for (d, e) in entries.iter().enumerate() {
+            if !roots.sees(e) {
+                continue;
+            }
             for (c, p) in &e.required_by {
                 required_by
                     .entry((c.as_str(), p.as_str()))

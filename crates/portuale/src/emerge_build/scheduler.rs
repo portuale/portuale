@@ -1346,7 +1346,20 @@ pub(crate) fn run_build_scheduler(
         .as_deref()
         .map(|c| c.system_packages.clone())
         .unwrap_or_default();
-    let wait_set = merge_wait_set(entries, &system_atoms, options.merge_wait_scope);
+    // Running jobs execute tools from the running root and build against
+    // SYSROOT, which this model keeps at the running root. A separate
+    // target ROOT is not visible, even with `--root-deps` (it adds build
+    // deps to ROOT, but builds do not use them from there).
+    let wait_roots = if options
+        .running_root
+        .as_deref()
+        .is_some_and(|running| !crate::portageq::same_root(running, root))
+    {
+        WaitRoots::RunningOnly
+    } else {
+        WaitRoots::All
+    };
+    let wait_set = merge_wait_set(entries, &system_atoms, options.merge_wait_scope, wait_roots);
     // Who else barriers: `FEATURES=merge-wait` holds every merge, but the
     // check is per package (a `package.env` entry can add or drop the
     // token for one package), falling back to the run-wide list.
