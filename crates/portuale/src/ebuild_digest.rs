@@ -508,7 +508,7 @@ fn gpg_homedir(repo_root: &Path) -> Option<PathBuf> {
 }
 
 /// Clear-signs `plain` with the system `gpg`, mirroring
-/// `PORTAGE_GPG_SIGNING_COMMAND`: SHA256 clearsign, `--yes`, the key as
+/// `PORTAGE_GPG_SIGNING_COMMAND`: SHA512 clearsign, `--yes`, the key as
 /// `--default-key`, the keyring as `--homedir`. The text rides on stdin and
 /// the signed bytes come back on stdout, so the Manifest on disk is only
 /// replaced on success, by the caller's atomic write.
@@ -518,7 +518,7 @@ fn clearsign(plain: &[u8], key: &str, homedir: Option<&Path>) -> Result<Vec<u8>,
     command.args([
         "--sign",
         "--digest-algo",
-        "SHA256",
+        "SHA512",
         "--clearsign",
         "--yes",
         "--default-key",
