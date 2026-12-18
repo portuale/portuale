@@ -43,7 +43,7 @@ pub(crate) use jobs::run_status;
 pub(crate) use monitor::TEST_ACTIVE;
 pub(crate) use monitor::{
     JobCounts, Monitor, ResolveMonitor, TaskStart, counts_changed, set_max_jobs, task_built,
-    task_done, task_phase, task_started, task_waiting,
+    task_done, task_paths, task_phase, task_started, task_waiting,
 };
 
 /// Every command, one per line, in the order `--help` prints them.

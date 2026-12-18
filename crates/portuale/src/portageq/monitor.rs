@@ -54,6 +54,8 @@ struct Task {
     /// Epoch time the current phase or scheduler state was entered; `None`
     /// falls back to `start` in the snapshot.
     phase_start: Option<f64>,
+    /// `PORTAGE_BUILDDIR` for this task, published once known.
+    builddir: Option<String>,
 }
 
 /// Everything one snapshot renders. `max_jobs` is `None` for an unlimited
@@ -78,7 +80,7 @@ fn num(value: f64) -> Json {
     Json::Num(format!("{value}"))
 }
 
-const SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 3;
 
 // Kept separate from Portage's EBUILD_PHASES because observability tracks
 // scheduler states and fallback task kinds ("build", "merge"),
@@ -195,6 +197,9 @@ fn render_task(task: &Task, now: f64) -> Json {
     );
     row.insert("root".to_string(), Json::Str(task.info.root.clone()));
     row.insert("start_time".to_string(), num(task.start));
+    if let Some(builddir) = task.builddir.as_deref().filter(|d| !d.is_empty()) {
+        row.insert("builddir".to_string(), Json::Str(builddir.to_string()));
+    }
     Json::Obj(row)
 }
 
@@ -385,7 +390,26 @@ impl Shared {
                 build_finished: None,
                 merge_wait: false,
                 phase_start: Some(now),
+                builddir: None,
             });
+        });
+    }
+
+    /// Report the task's build directory once it is known. A later report
+    /// updates the row; an absent value leaves it omitted.
+    fn task_paths(&self, cpv: &str, root: &str, builddir: Option<&str>) {
+        self.change_if(|state| {
+            let Some(task) = state.tasks.iter_mut().find(|t| task_matches(t, cpv, root)) else {
+                return false;
+            };
+            let Some(builddir) = builddir.filter(|d| !d.is_empty()) else {
+                return false;
+            };
+            if task.builddir.as_deref() == Some(builddir) {
+                return false;
+            }
+            task.builddir = Some(builddir.to_string());
+            true
         });
     }
 
@@ -485,6 +509,11 @@ pub(crate) fn task_waiting(cpv: &str, waiting: bool, root: &str) {
 /// The package merged or failed: it is no longer in flight.
 pub(crate) fn task_done(cpv: &str, root: &str) {
     with_active(|s| s.task_done(cpv, root));
+}
+
+/// Report the task's `PORTAGE_BUILDDIR` once the build environment knows it.
+pub(crate) fn task_paths(cpv: &str, root: &str, builddir: Option<&str>) {
+    with_active(|s| s.task_paths(cpv, root, builddir));
 }
 
 /// The `jobs` counters moved.
@@ -835,6 +864,7 @@ mod tests {
             build_finished: None,
             merge_wait: false,
             phase_start,
+            builddir: None,
         }
     }
 
@@ -1353,6 +1383,59 @@ mod tests {
         let tasks = tasks_of(&read_snapshot(&json_path));
         assert_eq!(field(&tasks[0], "phase"), Some(&Json::Null));
         assert_eq!(str_field(&tasks[0], "kind"), Some("merge"));
+    }
+
+    /// A task reports its build directory once known and omits the key while
+    /// it has none; schema 3 advertises the field.
+    #[test]
+    fn snapshot_includes_builddir() {
+        let dir = scratch_run_dir("monitor-builddir");
+        let run_dir = dir.join("run/portage");
+        let monitor = Monitor::start(&run_dir, false);
+        let live = monitor.live.as_ref().expect("a scratch run dir enables it");
+        let json_path = run_dir.join(format!("emerge-{}.json", std::process::id()));
+        let start = |cpv: &str| {
+            live.shared.task_started(TaskStart {
+                cpv: cpv.into(),
+                category: "dev-libs".into(),
+                pf: cpv.rsplit_once('/').unwrap().1.into(),
+                root: "/".into(),
+                binary: false,
+            });
+        };
+        start("dev-libs/foo-1.2");
+        start("dev-libs/baz-1");
+        let snap = read_snapshot(&json_path);
+        assert_eq!(num_field(&snap, "schema"), Some(3.0));
+        for task in tasks_of(&snap) {
+            assert!(
+                field(&task, "builddir").is_none(),
+                "builddir is omitted before the task has one"
+            );
+        }
+        live.shared.task_paths(
+            "dev-libs/foo-1.2",
+            "/",
+            Some("/var/tmp/portage/dev-libs/foo-1.2"),
+        );
+        live.shared.task_paths("dev-libs/baz-1", "/", None);
+        let tasks = tasks_of(&read_snapshot(&json_path));
+        let foo = tasks
+            .iter()
+            .find(|t| str_field(t, "cpv") == Some("dev-libs/foo-1.2"))
+            .unwrap();
+        let baz = tasks
+            .iter()
+            .find(|t| str_field(t, "cpv") == Some("dev-libs/baz-1"))
+            .unwrap();
+        assert_eq!(
+            str_field(foo, "builddir"),
+            Some("/var/tmp/portage/dev-libs/foo-1.2")
+        );
+        assert!(
+            field(baz, "builddir").is_none(),
+            "no builddir stays omitted"
+        );
     }
 
     /// build_snapshot sorts tasks by lifecycle phase and phase entry time.

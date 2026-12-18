@@ -215,6 +215,11 @@ pub fn merge_binpkg(
     if builddir.exists() {
         std::fs::remove_dir_all(&builddir).map_err(|e| format!("{}: {e}", builddir.display()))?;
     }
+    crate::portageq::task_paths(
+        &format!("{category}/{pf}"),
+        &root.display().to_string(),
+        Some(&builddir.display().to_string()),
+    );
     let image = builddir.join("image");
     let build_info = builddir.join("build-info");
     crate::binpkg::extract_binpkg(

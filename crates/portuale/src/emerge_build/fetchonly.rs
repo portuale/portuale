@@ -259,6 +259,13 @@ pub fn run_fetchonly(args: RunFetchonlyArgs<'_>) -> i32 {
                 continue;
             }
         };
+        // The fetch task has a build directory too (its settings-derived
+        // PORTAGE_BUILDDIR), even though fetching creates no log there.
+        crate::portageq::task_paths(
+            &format!("{}/{}-{version}", entry.category, entry.package),
+            &root.display().to_string(),
+            Some(&env.portage_builddir().display().to_string()),
+        );
         let fetch_args = || ebuild_phases::FetchSourcesArgs {
             env: &env,
             root,
