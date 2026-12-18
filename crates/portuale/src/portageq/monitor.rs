@@ -812,7 +812,7 @@ mod tests {
     use super::super::jobs::parse_json;
 
     fn scratch_run_dir(tag: &str) -> portage_util::TempDir {
-        portage_util::TempDir::new_in(Path::new("/tmp/opencode"), tag)
+        portage_util::TempDir::new(tag)
     }
 
     fn read_line(sock: &Path) -> String {
