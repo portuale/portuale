@@ -780,8 +780,13 @@ impl EntryLineCtx<'_> {
             } else {
                 format!(" {}", self.root_col(root_annotation))
             };
+            let marker = format!(
+                "{}{}",
+                bootstrap_suffix(entry),
+                cycle_break_suffix(entry, color)
+            );
             println!(
-                "{}{root_str}{use_str}{size_suffix}{}",
+                "{}{root_str}{use_str}{size_suffix}{marker}",
                 columns_line(ColumnsLineArgs {
                     bracket_word: bracket,
                     field: f,
@@ -796,7 +801,6 @@ impl EntryLineCtx<'_> {
                     system,
                     world
                 }),
-                bootstrap_suffix(entry),
             );
             return;
         }
@@ -825,6 +829,7 @@ impl EntryLineCtx<'_> {
         tail.push_str(&use_str);
         tail.push_str(&size_suffix);
         tail.push_str(&bootstrap_suffix(entry));
+        tail.push_str(&cycle_break_suffix(entry, color));
         println!("[{bword} {f}] {indent}{pkg_str}{tail}");
     }
 
@@ -862,6 +867,7 @@ impl EntryLineCtx<'_> {
             alphabetical,
             color,
         }));
+        tail.push_str(&cycle_break_suffix(entry, color));
         let (system, world) = self.classify(version);
         let color_key = if system {
             "PKG_NOMERGE_SYSTEM"

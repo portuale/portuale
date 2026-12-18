@@ -143,6 +143,11 @@ pub(crate) fn assemble_result(
     // sort / `digraph:` dump, matching Portage's order).
     resolver_trace::dump_resolution_walk(&pass.entries, ctx.root, &pass.parent_atoms, &ctx.repos);
 
+    // A scheduled `--cycle-break` rewrites the graph with its transient
+    // instances before the merge order is built. The rewrite is idempotent.
+    // Portage: depgraph.py, _serialize_tasks (_apply_cycle_break)
+    let cycle_break_applied =
+        apply_cycle_break(&mut pass.entries, &params.cycle_break, config, ctx.root);
     // Portage's `mylist` is dependency-first; portuale's BFS builds `entries`
     // the other way. Re-sort into merge order now that every `required_by`
     // edge is known; the insertion rank travels alongside for the cycle
@@ -169,11 +174,14 @@ pub(crate) fn assemble_result(
         mut report_cycles,
         mut cycle_display,
         mut cycle_display_idx,
-    } = build_cycle_display(ctx, &pass, params);
+    } = build_cycle_display(ctx, &pass, params, cycle_break_applied);
     // Charter 2a bootstrap: a single-flag USE reduction that breaks a reported
     // hard cycle gets a boot row after the sort; other cycles still fail.
-    if super::bootstrap::maybe_bootstrap(ctx, config, &mut pass, &circular_deps) {
-        let fresh = build_cycle_display(ctx, &pass, params);
+    if !ctx.cycle_break
+        && !ctx.cycle_break_explicit
+        && super::bootstrap::maybe_bootstrap(ctx, config, &mut pass, &circular_deps)
+    {
+        let fresh = build_cycle_display(ctx, &pass, params, false);
         circular_deps = fresh.circular_deps;
         large_cycle_count = fresh.large_cycle_count;
         report_cycles = fresh.report_cycles;
@@ -380,6 +388,57 @@ pub(crate) fn assemble_result(
         progress.set_max_restarts(u64::from(ctx.backtrack_max));
     }
     let circular_dependency_skips = circular_dependency_skips(&pass.entries, params);
+    let cycle_break_hints = if !ctx.cycle_break
+        && let Some(cycle) = circular_deps.first()
+    {
+        let mut changes: Vec<AutounmaskChange> = pass.autounmask_use_changes.clone();
+        changes.extend(pass.use_change_overlay.iter().cloned());
+        cycle_break_hints(
+            &pass.entries,
+            cycle,
+            &ctx.repos,
+            config,
+            &changes,
+            &params.cycle_break,
+        )
+    } else {
+        Vec::new()
+    };
+    let autounmask_cycle_break_hints = {
+        let saved = ctx.cycle_break_autounmask_hints.borrow();
+        let mut out = Vec::new();
+        for (cpv, solution) in saved.iter() {
+            let Some((cat, pkg, _)) = split_cpv(cpv) else {
+                continue;
+            };
+            let matches = pass.autounmask_use_changes.iter().any(|change| {
+                let Some(atom) = parse_dep_atom(&change.atom, "cycle_break_hint") else {
+                    return false;
+                };
+                if atom.category != cat || atom.package != pkg {
+                    return false;
+                }
+                let token_changes: HashMap<&str, bool> = change
+                    .token
+                    .split_whitespace()
+                    .map(|tok| {
+                        if let Some(flag) = tok.strip_prefix('-') {
+                            (flag, false)
+                        } else {
+                            (tok.trim_start_matches('+'), true)
+                        }
+                    })
+                    .collect();
+                solution
+                    .iter()
+                    .all(|(flag, state)| token_changes.get(flag.as_str()) == Some(state))
+            });
+            if matches {
+                out.push((cpv.clone(), solution.clone()));
+            }
+        }
+        out
+    };
     GraphResult {
         entries: pass.entries,
         backtrack_restarts,
@@ -441,6 +500,8 @@ pub(crate) fn assemble_result(
         report_cycles,
         cycle_display,
         virtual_cycle,
+        cycle_break_hints,
+        autounmask_cycle_break_hints,
     }
 }
 
@@ -592,6 +653,7 @@ pub(crate) fn build_cycle_display(
     ctx: &ResolveCtx<'_>,
     pass: &PassResult,
     params: &BacktrackParams,
+    cycle_break_applied: bool,
 ) -> BuildCycleDisplayOut {
     // See GraphResult::buildpkgonly_deps_unsatisfied's doc comment.
     let buildpkgonly_deps_unsatisfied = ctx.buildpkgonly && {
@@ -633,6 +695,10 @@ pub(crate) fn build_cycle_display(
     // block. Portage: _serialize_tasks -> _show_circular_deps.
     let mut circular_deps = if pass.cycle_solved_by_use {
         Vec::new()
+    } else if cycle_break_applied {
+        // Judge the rewritten graph (transients and redirected edges),
+        // whose cp level cannot be read from the walk's edge_kind_map.
+        remaining_cycles(&pass.entries, ctx.root)
     } else {
         find_hard_cycles(FindHardCyclesArgs {
             entries: &pass.entries,
@@ -657,7 +723,8 @@ pub(crate) fn build_cycle_display(
             .entries
             .iter()
             .any(|e| matches!(e.outcome, PretendOutcome::NoVisibleCandidate));
-    if !pass.cycle_solved_by_use
+    if !cycle_break_applied
+        && !pass.cycle_solved_by_use
         && circular_deps.is_empty()
         && (ctx.backtrack_max == 0 || !params.circular_dependency.is_empty())
         && !pass_has_nvc

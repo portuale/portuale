@@ -1,0 +1,9 @@
+# crates/portage-repo/src/resolve/cycle_break.rs
+`--cycle-break`: a transient reduced-USE build that breaks a circular dependency (Portage 3.0.84).
+
+## module
+- Grounding: Portage 3.0.84 commits `238ae9ad8` (transient Package identity / config setcpv / tracker / world / binpkg), `48783ebf5` (`--cycle-break=y`, scheduling and graph rewrite), `d931a403b` (pending-rebuild warning), `c0b0b6696` (circular report hint / JSON `cycle_break`), `e976d5c2e` (autounmask note/hint). References: `_emerge/depgraph.py` `_schedule_cycle_break`, `_cycle_break_find`, `_cycle_break_longer_handlers`, `_cycle_break_path`, `_cycle_break_child`, `_apply_cycle_break`; `resolver/circular_dependency.py` `cycle_break_solutions` / `_descendants`; `_emerge/resolver/output.py` temporary-build marker; `_emerge/Scheduler.py` `_pending_rebuilds` / resume `cycle_break`.
+- `GraphEntry::cycle_use_changes` is the transient identity (`Package.cycle_use_changes` in Portage) and `GraphEntry::cycle_targets` carries the redirected edges, since the Rust graph is a flat entry list. Transients are added in scheduling insertion order (`CycleBreakSchedule`), matching Portage's dict order for the iterative edge redirect.
+- The rewrite keeps the charter 2a bootstrap separate: a plain resolve still bootstraps a single-flag cycle; `--cycle-break=y` uses this module's transient rewrite, and an explicit `--cycle-break=n` leaves the bootstrap off so the circular report and its hint are visible.
+- Limits: `MAX_CYCLE_BREAKS = 10`, `MAX_CYCLE_BREAK_DEPTH = 5` (Portage `_max_cycle_breaks`, `_max_cycle_break_depth`); the refusal line is printed once per run through `ResolveCtx::cycle_break_limit_shown`.
+- `cycle_break_hint` is the exact two-line `Alternatively, emerge --cycle-break=y might build ...` message shared by the circular report and the autounmask note.

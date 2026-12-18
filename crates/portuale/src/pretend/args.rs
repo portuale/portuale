@@ -91,6 +91,11 @@ pub(crate) struct EmergeOpts<'a> {
     pub(crate) with_bdeps_auto: bool,
     pub(crate) changed_deps: bool,
     pub(crate) changed_slot: bool,
+    /// `--cycle-break=y`: build a package twice, first with reduced USE,
+    /// to break a circular dependency (off by default).
+    pub(crate) cycle_break: bool,
+    /// `--cycle-break` appeared on argv or EMERGE_DEFAULT_OPTS (either value).
+    pub(crate) cycle_break_given: bool,
     pub(crate) newrepo: bool,
     pub(crate) emptytree: bool,
     pub(crate) buildpkgonly: bool,
@@ -303,6 +308,8 @@ impl<'a> Default for EmergeOpts<'a> {
             with_bdeps_auto: true,
             changed_deps: false,
             changed_slot: false,
+            cycle_break: false,
+            cycle_break_given: false,
             // --newrepo: plain boolean, no value at all.
             newrepo: false,
             // --emptytree/-e: reinstall every atom in the deep dependency tree as
@@ -885,6 +892,16 @@ fn apply_toggle_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
             Some("n") => a.opts.changed_deps_report = false,
             Some(_) => return Err(report_option(a.word)),
         },
+        "--cycle-break" => {
+            a.opts.cycle_break_given = true;
+            match a.value {
+                None | Some("y" | "True") => a.opts.cycle_break = true,
+                Some("n") => a.opts.cycle_break = false,
+                Some(value) => {
+                    return Err(invalid_choice(a.spec.long, value, "'True', 'y', 'n'"));
+                }
+            }
+        }
         "--verbose-conflicts" => match a.value {
             None | Some("y") => a.opts.verbose_conflicts = true,
             Some("n") => a.opts.verbose_conflicts = false,

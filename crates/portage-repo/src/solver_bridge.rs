@@ -1026,6 +1026,8 @@ fn graph_result_from_order(
         fail_fast_unreached: Vec::new(),
         // No probe walk runs here, and the outcome is always `Complete`.
         virtual_cycle: Vec::new(),
+        cycle_break_hints: Vec::new(),
+        autounmask_cycle_break_hints: Vec::new(),
     }
 }
 
@@ -6615,6 +6617,8 @@ mod tests {
             autounmask_suggest_use: false,
             autounmask_suggest_license: false,
             autounmask_suggest_masks: false,
+            cycle_break: false,
+            cycle_break_explicit: false,
             usepkg: false,
             usepkgonly: false,
             binpkg_respect_use: false,

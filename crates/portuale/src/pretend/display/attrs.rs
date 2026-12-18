@@ -367,6 +367,17 @@ pub(crate) fn bootstrap_suffix(entry: &GraphEntry) -> String {
     }
 }
 
+/// Renders the `--cycle-break` transient-build notice: a package rebuilt
+/// first with reduced USE to break a circular dependency.
+// Portage: resolver/output.py, Display
+pub(crate) fn cycle_break_suffix(entry: &GraphEntry, color: &Colorizer) -> String {
+    if entry.cycle_use_changes.is_some() {
+        color.c("WARN", " (temporary build, to break a circular dependency)")
+    } else {
+        String::new()
+    }
+}
+
 /// Arguments of [`nomerge_row`].
 pub(crate) struct NomergeRowArgs<'a> {
     pub(crate) category: &'a str,

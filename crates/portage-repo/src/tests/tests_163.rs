@@ -2717,6 +2717,10 @@ fn ctx_163<'a>(args: Ctx163Args<'a>) -> ResolveCtx<'a> {
         pool_memo: Default::default(),
         slot_conflict_seen: Default::default(),
         installed_meta_memo: Default::default(),
+        cycle_break: false,
+        cycle_break_explicit: false,
+        cycle_break_limit_shown: Default::default(),
+        cycle_break_autounmask_hints: Default::default(),
     }
 }
 

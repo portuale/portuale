@@ -458,3 +458,22 @@ fn use_suffix_renders_and_colors_a_masked_use_group() {
     );
     assert!(colored.contains("\x1b[34;01m-gui"), "{colored:?}");
 }
+
+/// A transient `--cycle-break` row carries Portage's temporary-build notice;
+/// ordinary rows carry none.
+#[test]
+fn cycle_break_suffix_marks_only_the_transient_row() {
+    let mut transient = world_entry("dev-libs", "w753otherpkg", "0");
+    transient.cycle_use_changes = Some(vec![("useboh".to_string(), false)]);
+    assert_eq!(
+        cycle_break_suffix(&transient, &Colorizer::new(false)),
+        " (temporary build, to break a circular dependency)"
+    );
+    assert_eq!(
+        cycle_break_suffix(
+            &world_entry("dev-libs", "w753otherpkg", "0"),
+            &Colorizer::new(false)
+        ),
+        ""
+    );
+}

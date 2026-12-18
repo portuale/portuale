@@ -58,6 +58,20 @@ pub(crate) fn entry_to_json(
             json_string(&format!("-{}", boot.reduced_flag))
         ));
     }
+    if let Some(changes) = &entry.cycle_use_changes {
+        fields.push("\"cycle_break\":true".to_string());
+        let tokens: Vec<String> = changes
+            .iter()
+            .map(|(flag, state)| {
+                json_string(&if *state {
+                    flag.clone()
+                } else {
+                    format!("-{flag}")
+                })
+            })
+            .collect();
+        fields.push(format!("\"cycle_use_changes\":[{}]", tokens.join(",")));
+    }
     let outcome_tag = match &entry.outcome {
         PretendOutcome::New { .. } => "new",
         PretendOutcome::Upgrade { .. } => "upgrade",

@@ -456,6 +456,15 @@ pub static OPTIONS: &[OptSpec] = &[
         implemented: true,
     },
     OptSpec {
+        long: "--cycle-break",
+        short: None,
+        kind: Kind::OptionalValue {
+            separate: Accept::Choices(&["y", "n"]),
+            inline: Accept::Choices(&["True", "y", "n"]),
+        },
+        implemented: true,
+    },
+    OptSpec {
         long: "--verbose-conflicts",
         short: None,
         kind: Kind::OptionalValue {

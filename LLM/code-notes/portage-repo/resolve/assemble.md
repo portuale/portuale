@@ -102,3 +102,6 @@ Assembling the final result.
   after the sort and read the reduced edge set instead of failing.
   The re-run below also recomputes every other field, so any cycle
   the reduction does not break still fails exactly as today.
+
+## `--cycle-break` rewrite and hints (Portage 3.0.84)
+- `assemble_result` applies `apply_cycle_break` before sorting; a rewritten graph is judged by `remaining_cycles` instead of `find_hard_cycles`; automatic charter 2a bootstrap is suppressed when `cycle_break` or `cycle_break_explicit` is set. `cycle_break_hints` and `autounmask_cycle_break_hints` are computed for the final display.

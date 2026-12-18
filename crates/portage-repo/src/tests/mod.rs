@@ -692,6 +692,8 @@ fn graph_onlydeps(
         autounmask_suggest_use: false,
         autounmask_suggest_license: false,
         autounmask_suggest_masks: false,
+        cycle_break: false,
+        cycle_break_explicit: false,
         usepkg: false,
         usepkgonly: false,
         binpkg_respect_use: false,
@@ -1257,6 +1259,8 @@ fn graph_result_autounmask_cfg_pubgrub(
             autounmask_suggest_use: true,
             autounmask_suggest_license: true,
             autounmask_suggest_masks: true,
+            cycle_break: false,
+            cycle_break_explicit: false,
             ..ResolveRequest::new(
                 &root,
                 &root,
@@ -1348,6 +1352,8 @@ fn graph_result_autounmask_cfg_atoms(
         autounmask_suggest_use: true,
         autounmask_suggest_license: true,
         autounmask_suggest_masks: true,
+        cycle_break: false,
+        cycle_break_explicit: false,
         ..ResolveRequest::new(
             &root,
             &root,
@@ -1731,6 +1737,10 @@ fn ctx_161<'a>(
         pool_memo: Default::default(),
         slot_conflict_seen: Default::default(),
         installed_meta_memo: Default::default(),
+        cycle_break: false,
+        cycle_break_explicit: false,
+        cycle_break_limit_shown: Default::default(),
+        cycle_break_autounmask_hints: Default::default(),
     }
 }
 
@@ -2121,6 +2131,8 @@ fn graph_result_abk0_worldb_opts(
         autounmask_suggest_license: true,
         autounmask_suggest_masks: true,
         backtrack_max,
+        cycle_break: false,
+        cycle_break_explicit: false,
         ..ResolveRequest::new(
             &fixture_root,
             root,
@@ -3873,6 +3885,7 @@ mod metadata_cache;
 mod pass;
 mod pass_helpers;
 mod porting_3_0_84_backtrack;
+mod porting_3_0_84_cycle_break;
 mod pretend;
 mod queue;
 mod rebuild_scan;

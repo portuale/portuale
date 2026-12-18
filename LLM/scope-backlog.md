@@ -194,6 +194,12 @@ can't grow into these incrementally:
   abort in the same graph suppresses the circular block (walk died
   before serialization — oracle `abort-masked-cycle`); an autounmask
   coincidence prints circular-then-USE (real `display_problems` order).
+  `--cycle-break=y` **shipped in the 3.0.84 port**: a cycle that cannot be
+  solved by `||` preferences, an older version or a permanent USE change
+  is broken by a transient reduced-USE build (`resolve/cycle_break.rs`),
+  with the hint in the circular report and JSON `cycle_break` field, and
+  the autounmask note; the automatic single-flag bootstrap remains for a
+  plain resolve (charter 2a).
   Still cut: the tree *nesting* (`[nomerge]` marking, node duplication
   -- portuale's tree model dedups by design; row-counted `Total:` goes
   with it), and backtrack-masking members out of the cycle.

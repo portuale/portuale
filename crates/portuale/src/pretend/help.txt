@@ -58,6 +58,7 @@ Dependency and target selection:
       --ignore-world[=y|n]  ignore the @world set and its dependencies (complete-graph walks args only)
       --dynamic-deps[=y|n]  walk the ebuild (y, default) or the vdb snapshot (n) during --deep
       --backtrack N         maximum resolver backtracking passes (default 20; 0 disables)
+      --cycle-break[=y|n]  build a package twice (first with reduced USE) to break a circular dependency
       --package-moves[=y|n]  apply profiles/updates/ package moves (default y)
       --misspell-suggestions[=y|n]  suggest close names for a missing cat/pkg
       --implicit-system-deps[=y|n]  order as if @system packages were implicit deps (default y)

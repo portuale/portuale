@@ -73,8 +73,9 @@ Portage's own development.
   portuale does at least as well without it. Until then it stays.
 - **`mrg` solvers**: `mrg` may have several, is not conditioned by `emerge`,
   and may share crates with it. Not designed yet.
-- **Unserializable dependency cycles** (charter 2a) may one day be broken by
-  building a package twice. Not implemented; only be aware of it.
+- **Unserializable dependency cycles** (charter 2a): the explicit
+  `--cycle-break=y` transient build (Portage 3.0.84) and the automatic
+  bootstrap both exist; the resolver reports a cycle when neither applies.
 - Do not pick an architecture that forecloses a standalone tool; in-process
   FFI embedding (e.g. PyO3) is out.
 

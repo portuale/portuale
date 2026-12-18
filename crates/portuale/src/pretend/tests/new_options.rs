@@ -85,9 +85,19 @@ fn merge_wait_scope_requires_one_of_four_values() {
     assert!(parsed(&["--merge-wait-scope", "a/b"]).is_err());
 }
 
-/// `--cycle-break` is a non-goal and stays rejected.
+/// `--cycle-break` is `true_y_or_n` with an optional value, like
+/// `--binpkg-respect-user-patches`; it is off by default.
 #[test]
-fn cycle_break_stays_unrecognized() {
-    assert!(parsed(&["--cycle-break"]).is_err());
-    assert!(parsed(&["--cycle-break=y"]).is_err());
+fn cycle_break_takes_an_optional_y_n_value() {
+    let p = |a: &[&str]| parsed(a).expect("parses").cycle_break;
+    assert!(!p(&["a/b"]));
+    assert!(p(&["--cycle-break", "a/b"]));
+    assert!(p(&["--cycle-break=True", "a/b"]));
+    assert!(p(&["--cycle-break=y", "a/b"]));
+    assert!(!p(&["--cycle-break=n", "a/b"]));
+    let opts = parsed(&["--cycle-break", "n", "a/b"]).unwrap();
+    assert!(!opts.cycle_break);
+    assert_eq!(opts.atom_args, vec!["a/b"]);
+    assert!(parsed(&["--cycle-break=true"]).is_err());
+    assert!(parsed(&["--cycle-break=maybe"]).is_err());
 }

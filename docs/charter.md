@@ -56,12 +56,15 @@ checked by a program:
    before the package that needs it to build; a runtime dependency
    need only be present by the end. A cycle no order satisfies must
    be reported, not papered over — never by building a package twice
-   with an identical environment. The one rebuild this project
-   recognises is the bootstrap: a first build with a reduced USE
+   with an identical environment. Two reduced-USE rebuilds are
+   recognised. One is the bootstrap: a first build with a reduced USE
    whose result the plan discards, and a last build with the declared
-   USE (see backlog #753). On the owner's pair the recognised shape is
+   USE (see backlog #753); on the owner's pair the recognised shape is
    `USE="-useboh" otherpkg` (temporary), then `pkgnew`, then `otherpkg`
-   with the declared USE (definitive).
+   with the declared USE (definitive). The other is the explicit
+   `--cycle-break=y` transient build, which is marked in the merge list
+   and followed by the requested build; it never changes the USE of the
+   final build and is never recorded in the world file.
    2b. **Order changes the result when building from source.** With
    `--usepkg=n --getbinpkg=n`, a package built earlier is used to compile the
    next ones (for example `sys-devel/gcc` compiles `dev-libs/libusb`), so

@@ -4571,6 +4571,8 @@ fn exact_version_update_keeps_arg_pinned_provider() {
             autounmask_suggest_use: false,
             autounmask_suggest_license: false,
             autounmask_suggest_masks: false,
+            cycle_break: false,
+            cycle_break_explicit: false,
             usepkg: false,
             usepkgonly: false,
             binpkg_respect_use: false,

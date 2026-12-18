@@ -176,6 +176,8 @@ pub(crate) fn resolve_once(args: ResolveOnceArgs<'_>) -> Result<GraphResult, por
         with_bdeps,
         changed_deps,
         changed_slot,
+        cycle_break_given,
+        cycle_break,
         with_test_deps,
         changed_deps_report,
         verbose,
@@ -283,6 +285,8 @@ pub(crate) fn resolve_once(args: ResolveOnceArgs<'_>) -> Result<GraphResult, por
         categories: Some(categories),
         tree_sim_memo: Some(tree_sim_memo),
         progress,
+        cycle_break,
+        cycle_break_explicit: cycle_break_given,
     };
     let _span = portage_util::profile::span(format!("resolve_once complete={complete}"));
     active_resolver_for(solver).resolve(&req)

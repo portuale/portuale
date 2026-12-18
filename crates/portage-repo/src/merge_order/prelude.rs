@@ -143,6 +143,14 @@ impl DigraphPrelude<'_> {
         };
         // Uninstall entries are skipped, so "merge-bound" is "not installed".
         let merge_bound = |j: usize| !self.installed[j];
+        // A `--cycle-break` edge points at the exact transient instance when
+        // redirected; otherwise transient instances never satisfy an edge on
+        // their own (the final build does).
+        let cycle_target = entries[from]
+            .cycle_targets
+            .iter()
+            .find(|(c, p, _)| c == edge.category.as_str() && p == edge.package.as_str())
+            .map(|(_, _, solution)| solution.clone());
         let cands: Vec<usize> = idxs
             .iter()
             .copied()
@@ -156,7 +164,10 @@ impl DigraphPrelude<'_> {
                 if merge_bound_only && (j == from || !merge_bound(j)) {
                     return false;
                 }
-                true
+                match &cycle_target {
+                    Some(target) => entries[j].cycle_use_changes.as_ref() == Some(target),
+                    None => entries[j].cycle_use_changes.is_none(),
+                }
             })
             .collect();
         // Edges land on the resolving-root instance, never a same-cp other-root sibling.

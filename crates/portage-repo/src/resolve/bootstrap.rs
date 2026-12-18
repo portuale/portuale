@@ -193,7 +193,7 @@ fn graph_view(entries: &[GraphEntry]) -> GraphView<'_> {
 /// diffs against, and the force/mask flags of the same candidate. Reads
 /// the same sources as the walk's display pass, with the metadata in hand
 /// instead of the candidate.
-fn boot_display_inputs(
+pub(crate) fn boot_display_inputs(
     definitive: &GraphEntry,
     root: &Path,
     config: &portage_profile::Config,

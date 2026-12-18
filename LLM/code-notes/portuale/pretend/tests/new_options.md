@@ -7,4 +7,4 @@ New-option parsing pins (#503).
 ## fn binpkg_respect_user_patches_takes_an_optional_y_n_value (#503)
 ## fn circular_deps_report_defaults_to_text_and_accepts_json (#503)
 ## fn merge_wait_scope_requires_one_of_four_values (#503)
-## fn cycle_break_stays_unrecognized (#503)
+## fn cycle_break_takes_an_optional_y_n_value (3.0.84)

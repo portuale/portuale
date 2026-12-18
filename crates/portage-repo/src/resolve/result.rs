@@ -545,6 +545,16 @@ pub struct GraphResult {
     /// reaches because it stopped at an earlier failure: no row is printed.
     // Portage: depgraph.py, _create_graph
     pub fail_fast_unreached: Vec<(String, String)>,
+    /// `--cycle-break=y` candidates for the reported circular dependency,
+    /// best first, grouped as `(package cpv, USE changes)`; empty when there
+    /// is no cycle or `--cycle-break=y` already tried them.
+    // Portage: depgraph.py, _cycle_break_candidates; _show_circular_deps
+    pub cycle_break_hints: Vec<(String, Vec<(String, bool)>)>,
+    /// USE changes autounmask applied to break a cycle that `--cycle-break=y`
+    /// could have replaced with a transient build, matched to the final
+    /// autounmask change set.
+    // Portage: depgraph.py, _cycle_break_hints; _display_autounmask
+    pub autounmask_cycle_break_hints: Vec<(String, Vec<(String, bool)>)>,
 }
 
 impl GraphResult {

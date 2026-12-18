@@ -654,13 +654,11 @@ fn does_not_recognize_nospinner_itself() {
 /// Portage: lib/_emerge/main.py:325 (the `argument_options` dict).
 #[test]
 fn does_not_recognize_the_three_3_0_83_options() {
-    // Accepted by the caller, so excluded here;
-    // `--cycle-break` is not an option in Portage either (a non-goal).
+    // Accepted by the caller, so excluded here.
     for flag in [
         "--binpkg-respect-user-patches",
         "--circular-deps-report=json",
         "--merge-wait-scope=none",
-        "--cycle-break",
     ] {
         assert!(lookup_reported(flag).is_none(), "{flag}");
     }

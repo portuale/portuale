@@ -85,3 +85,6 @@ The per-run resolver context: BFS request fields plus the derived required-set c
 
 ## field progress
 - #977 S2: a clone of `ResolveRequest::progress` (`Option<Arc<ProgressCounters>>`), shared by every pass and the result's assembly. The counters are written there, never read by resolver logic; `run_pass`, the entry-push sites, the queue pop and the driver's restart arms are the only readers of the field (each an `Option` branch).
+
+## `--cycle-break` state (Portage 3.0.84)
+- `cycle_break` mirrors `myopts.get("--cycle-break") == "y"`; `cycle_break_explicit` distinguishes an explicit `--cycle-break=n` (so the circular report/hint shows instead of the automatic bootstrap). `cycle_break_limit_shown` is Portage's `_frozen_depgraph_config._cycle_break_limit_shown`; `cycle_break_autounmask_hints` is the frozen config's `_cycle_break_hints`.

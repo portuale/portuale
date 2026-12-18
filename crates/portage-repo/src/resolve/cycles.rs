@@ -2,6 +2,7 @@
 //! cycles and USE-fix suggestions.
 
 use crate::*;
+use std::collections::BTreeMap;
 
 /// Whether a fresh single-node self-loop closed by a kept `||` self-branch
 /// may retry with the branch demoted. Multi-node rings, inline self-deps
@@ -740,6 +741,12 @@ pub struct CircularDepSearch {
     /// Packages whose search was given up on because too many enabled
     /// flags affect the dependency, sorted.
     pub search_truncated: Vec<String>,
+    /// Per changed package CPV (sorted), every minimal USE solution that a
+    /// `--cycle-break` transient build may use: unlike `suggestions` it is
+    /// kept when only a parent outside the cycle has a hard USE dependency
+    /// on the changed flag, since that parent gets the final build.
+    // Portage: resolver/circular_dependency.py, cycle_break_solutions
+    pub cycle_break_solutions: BTreeMap<String, Vec<Vec<(String, bool)>>>,
 }
 
 /// For each edge of the shortest cycle, the minimal `package.use` changes on
@@ -758,6 +765,7 @@ pub fn circular_dep_search(args: CircularDepSearchArgs<'_>) -> CircularDepSearch
     } = args;
     let mut out: Vec<CircularSuggestion> = Vec::new();
     let mut truncated: BTreeSet<String> = BTreeSet::new();
+    let mut cycle_break_solutions: BTreeMap<String, Vec<Vec<(String, bool)>>> = BTreeMap::new();
     let n = cycle.len();
     if n == 0 {
         return CircularDepSearch::default();
@@ -930,7 +938,20 @@ pub fn circular_dep_search(args: CircularDepSearchArgs<'_>) -> CircularDepSearch
             {
                 continue;
             }
-            let (ignore, followup) = grandparent_use_conflict(&pcat, &ppkg, sol, repos, entries);
+            let (ignore, followup, conflicting_parents) =
+                grandparent_use_conflict(&pcat, &ppkg, sol, repos, entries);
+            let ignore_cycle_break = conflicting_parents.iter().any(|(ocat, opkg)| {
+                match entry_descendants_cps(entries, &pcat, &ppkg) {
+                    None => true,
+                    Some(descendants) => descendants.contains(&(ocat.clone(), opkg.clone())),
+                }
+            });
+            if !ignore_cycle_break {
+                cycle_break_solutions
+                    .entry(format!("{pcat}/{ppkg}-{pver}"))
+                    .or_default()
+                    .push(sol.clone());
+            }
             if ignore {
                 continue;
             }
@@ -946,29 +967,74 @@ pub fn circular_dep_search(args: CircularDepSearchArgs<'_>) -> CircularDepSearch
         (a.parent_cpv.as_str(), &a.changes).cmp(&(b.parent_cpv.as_str(), &b.changes))
     });
     out.dedup();
+    for sols in cycle_break_solutions.values_mut() {
+        sols.sort();
+        sols.dedup();
+    }
     CircularDepSearch {
         suggestions: out,
         search_truncated: truncated.into_iter().collect(),
+        cycle_break_solutions,
     }
+}
+
+/// The dependency descendants of `cat/pkg` in the pass graph (itself
+/// included), or `None` when the package is not in it.
+// Portage: resolver/circular_dependency.py, _descendants
+fn entry_descendants_cps(
+    entries: &[GraphEntry],
+    pcat: &str,
+    ppkg: &str,
+) -> Option<HashSet<(String, String)>> {
+    entries
+        .iter()
+        .find(|e| e.category == pcat && e.package == ppkg && merge_bound_cpv(e).is_some())
+        .or_else(|| {
+            entries
+                .iter()
+                .find(|e| e.category == pcat && e.package == ppkg)
+        })?;
+    let mut by_cp: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        by_cp
+            .entry((e.category.clone(), e.package.clone()))
+            .or_default()
+            .push(i);
+    }
+    let mut seen: HashSet<(String, String)> = HashSet::from([(pcat.to_string(), ppkg.to_string())]);
+    let mut stack: Vec<(String, String)> = seen.iter().cloned().collect();
+    while let Some((cat, pkg)) = stack.pop() {
+        for i in by_cp.get(&(cat.clone(), pkg.clone())).into_iter().flatten() {
+            for d in &entries[*i].deps {
+                let key = (d.category.clone(), d.package.clone());
+                if seen.insert(key.clone()) {
+                    stack.push(key);
+                }
+            }
+        }
+    }
+    Some(seen)
 }
 
 /// Whether a grandparent's own atom on `parent`'s `cat/pkg` constrains a flag
 /// in `solution`: a hard `[flag]`/`[-flag]` clash disqualifies it, a
-/// conditional one only flags `followup_change`.
+/// conditional one only flags `followup_change`. The third value names each
+/// parent with a hard clash, for the cycle-break eligibility check.
 pub(crate) fn grandparent_use_conflict(
     pcat: &str,
     ppkg: &str,
     solution: &[(String, bool)],
     repos: &[RepoConfig],
     entries: &[GraphEntry],
-) -> (bool, bool) {
+) -> (bool, bool, Vec<(String, String)>) {
     let pcp = format!("{pcat}/{ppkg}");
     let mut followup = false;
+    let mut hard_parents: Vec<(String, String)> = Vec::new();
     let Some(pe) = entries
         .iter()
         .find(|e| e.category == pcat && e.package == ppkg)
     else {
-        return (false, false);
+        return (false, false, Vec::new());
     };
     for (ocat, opkg) in &pe.required_by {
         let Some(over) = entries
@@ -1007,7 +1073,9 @@ pub(crate) fn grandparent_use_conflict(
                         }
                         match ud.op {
                             portage_dep::UseDepOp::Enabled | portage_dep::UseDepOp::Disabled => {
-                                return (true, followup);
+                                if !hard_parents.contains(&(ocat.clone(), opkg.clone())) {
+                                    hard_parents.push((ocat.clone(), opkg.clone()));
+                                }
                             }
                             _ => followup = true,
                         }
@@ -1016,5 +1084,5 @@ pub(crate) fn grandparent_use_conflict(
             }
         }
     }
-    (false, followup)
+    (!hard_parents.is_empty(), followup, hard_parents)
 }

@@ -57,6 +57,19 @@ pub type ResumeList = (Vec<String>, Vec<ResumeCpv>, ResumeOpts);
 /// `"bootstrap"` key of `resume`; Portage ignores it.
 pub type BootMarks = BTreeMap<String, String>;
 
+/// One `--cycle-break` transient build recorded in `resume["cycle_break"]`,
+/// so `--resume` and `--keep-going` rebuild it with its reduced USE.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CycleBreakRecord {
+    pub root: String,
+    /// `category/package-version`.
+    pub package: String,
+    pub use_changes: BTreeMap<String, bool>,
+}
+
+/// The `resume["cycle_break"]` records of one resume list.
+pub type CycleBreakMarks = Vec<CycleBreakRecord>;
+
 /// One resume section's data (`resume` and `resume_backup` share the shape).
 #[derive(Clone)]
 struct Section {
@@ -64,6 +77,7 @@ struct Section {
     mergelist: Vec<ResumeCpv>,
     opts: ResumeOpts,
     bootstrap: BootMarks,
+    cycle_break: CycleBreakMarks,
 }
 
 /// `<root>/var/cache/edb/mtimedb`.
@@ -357,8 +371,35 @@ fn format_section_body(root: &Path, section: &Section) -> String {
             .collect();
         format!("\t\t\"bootstrap\": {{\n{}\n\t\t}},\n", pairs.join(",\n"))
     };
+    let cycle_break = if section.cycle_break.is_empty() {
+        String::new()
+    } else {
+        let rows: Vec<String> = section
+            .cycle_break
+            .iter()
+            .map(|record| {
+                let use_changes = if record.use_changes.is_empty() {
+                    "{}".to_string()
+                } else {
+                    let pairs: Vec<String> = record
+                        .use_changes
+                        .iter()
+                        .map(|(flag, state)| format!("\t\t\t\t\t{}: {state}", json_str(flag)))
+                        .collect();
+                    format!("{{\n{}\n\t\t\t\t}}", pairs.join(",\n"))
+                };
+                format!(
+                    "\t\t\t[\n\t\t\t\t{},\n\t\t\t\t{},\n\t\t\t\t{}\n\t\t\t]",
+                    json_str(&record.root),
+                    json_str(&record.package),
+                    use_changes
+                )
+            })
+            .collect();
+        format!("\t\t\"cycle_break\": [\n{}\n\t\t],\n", rows.join(",\n"))
+    };
     format!(
-        "{bootstrap}\t\t\"favorites\": [\n{}\n\t\t],\n\t\t\"mergelist\": [\n{}\n\t\t],\n\t\t\"myopts\": {myopts}",
+        "{bootstrap}{cycle_break}\t\t\"favorites\": [\n{}\n\t\t],\n\t\t\"mergelist\": [\n{}\n\t\t],\n\t\t\"myopts\": {myopts}",
         favs.join(",\n"),
         merges.join(",\n")
     )
@@ -688,11 +729,43 @@ fn parse_section(object: &str) -> Option<Section> {
         })
         .unwrap_or_default();
 
+    let cycle_break_re =
+        Regex::new(r#"\[\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,\s*\{([^}]*)\}\s*\]"#)
+            .ok()?;
+    let use_re = Regex::new(r#""((?:[^"\\]|\\.)*)"\s*:\s*(true|false)"#).ok()?;
+    let mut cycle_break = Vec::new();
+    if let Some(marker) = object.find("\"cycle_break\"") {
+        let after = &object[marker + "\"cycle_break\"".len()..];
+        if let Some(colon) = after.find(':') {
+            let rest = after[colon + 1..].trim_start();
+            let offset = object.len() - rest.len();
+            if rest.starts_with('[')
+                && let Some(end) = raw_value_end(object.as_bytes(), offset)
+            {
+                let block = &object[offset..end];
+                for cap in cycle_break_re.captures_iter(block) {
+                    let root = unescape_json_string(&cap[1]);
+                    let package = unescape_json_string(&cap[2]);
+                    let mut use_changes = BTreeMap::new();
+                    for u in use_re.captures_iter(&cap[3]) {
+                        use_changes.insert(unescape_json_string(&u[1]), &u[2] == "true");
+                    }
+                    cycle_break.push(CycleBreakRecord {
+                        root,
+                        package,
+                        use_changes,
+                    });
+                }
+            }
+        }
+    }
+
     Some(Section {
         favorites,
         mergelist,
         opts,
         bootstrap,
+        cycle_break,
     })
 }
 
@@ -854,11 +927,38 @@ pub fn write_resume_list_marked(
     opts: &ResumeOpts,
     bootstrap: &BootMarks,
 ) -> Result<(), String> {
+    write_resume_list_full(
+        root,
+        favorites,
+        mergelist,
+        opts,
+        bootstrap,
+        &CycleBreakMarks::new(),
+    )
+}
+
+/// [`write_resume_list_marked`] plus the `--cycle-break` transient builds,
+/// written as the `"cycle_break"` key of `resume` so a resume rebuilds them
+/// with their reduced USE.
+///
+/// # Errors
+///
+/// Returns a message when the atomic rewrite fails.
+#[allow(clippy::too_many_arguments)]
+pub fn write_resume_list_full(
+    root: &Path,
+    favorites: &[&str],
+    mergelist: &[ResumeCpv],
+    opts: &ResumeOpts,
+    bootstrap: &BootMarks,
+    cycle_break: &CycleBreakMarks,
+) -> Result<(), String> {
     let resume = Section {
         favorites: favorites.iter().map(|s| s.to_string()).collect(),
         mergelist: mergelist.to_vec(),
         opts: *opts,
         bootstrap: bootstrap.clone(),
+        cycle_break: cycle_break.clone(),
     };
     let object = render_resume_object(root, &resume);
     mutate_result(root, |state| {
@@ -871,6 +971,16 @@ pub fn write_resume_list_marked(
 /// is deleted. Removes the first entry equal to `entry`; a no-op when there
 /// is no `resume` section or the entry isn't listed.
 pub fn remove_merged_entry(root: &Path, entry: &ResumeCpv) {
+    remove_merged_entry_with_cycle_break(root, entry, None);
+}
+
+/// [`remove_merged_entry`] for a merge that carries its `--cycle-break`
+/// USE changes: a merged transient build also leaves `cycle_break`.
+pub fn remove_merged_entry_with_cycle_break(
+    root: &Path,
+    entry: &ResumeCpv,
+    cycle_use_changes: Option<&[(String, bool)]>,
+) {
     mutate(root, |state| {
         let Some(raw) = state.resume_raw.clone() else {
             return;
@@ -887,6 +997,19 @@ pub fn remove_merged_entry(root: &Path, entry: &ResumeCpv) {
         let (_, cat, pkg, ver) = entry;
         if !resume.mergelist.contains(entry) {
             resume.bootstrap.remove(&format!("{cat}/{pkg}-{ver}"));
+        }
+        if let Some(changes) = cycle_use_changes {
+            let package = format!("{cat}/{pkg}-{ver}");
+            let root = root.display().to_string();
+            let use_changes: BTreeMap<String, bool> = changes
+                .iter()
+                .map(|(flag, state)| (flag.clone(), *state))
+                .collect();
+            resume.cycle_break.retain(|record| {
+                !(record.root == root
+                    && record.package == package
+                    && record.use_changes == use_changes)
+            });
         }
         state.resume_raw = if resume.mergelist.is_empty() {
             None
@@ -943,6 +1066,16 @@ pub fn read_resume_bootstrap(root: &Path) -> BootMarks {
         .as_deref()
         .and_then(parse_section)
         .map(|s| s.bootstrap)
+        .unwrap_or_default()
+}
+
+/// The `--cycle-break` transient records of `mtimedb["resume"]`.
+pub fn read_resume_cycle_break(root: &Path) -> CycleBreakMarks {
+    silent_load(root)
+        .resume_raw
+        .as_deref()
+        .and_then(parse_section)
+        .map(|s| s.cycle_break)
         .unwrap_or_default()
 }
 
@@ -1922,6 +2055,54 @@ mod tests {
         assert!(read_resume_bootstrap(&root).is_empty());
         let text = std::fs::read_to_string(mtimedb_path(&root)).unwrap();
         assert!(!text.contains("bootstrap"), "{text}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    /// The `resume["cycle_break"]` records round-trip in Portage's
+    /// `[root, cat/pkg-ver, {"flag": false}]` shape, and a merged transient
+    /// removes only its own record.
+    #[test]
+    fn cycle_break_resume_records_round_trip_and_clear_on_merge() {
+        let root = TempDir::new("mtimedb_cycle_break").path().to_path_buf();
+        let list = vec![
+            (
+                ResumeEntryKind::Ebuild,
+                "media-libs".to_string(),
+                "freetype".to_string(),
+                "1".to_string(),
+            ),
+            (
+                ResumeEntryKind::Ebuild,
+                "media-libs".to_string(),
+                "freetype".to_string(),
+                "1".to_string(),
+            ),
+        ];
+        let record = CycleBreakRecord {
+            root: root.display().to_string(),
+            package: "media-libs/freetype-1".to_string(),
+            use_changes: BTreeMap::from([("harfbuzz".to_string(), false)]),
+        };
+        write_resume_list_full(
+            &root,
+            &[],
+            &list,
+            &ResumeOpts::default(),
+            &BootMarks::new(),
+            &vec![record.clone()],
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(mtimedb_path(&root)).unwrap();
+        assert!(text.contains("\"cycle_break\""), "{text}");
+        assert!(text.contains("\"harfbuzz\": false"), "{text}");
+        assert_eq!(read_resume_cycle_break(&root), vec![record]);
+        assert_eq!(read_resume_list(&root).unwrap().1, list);
+        remove_merged_entry_with_cycle_break(
+            &root,
+            &list[0],
+            Some(&[("harfbuzz".to_string(), false)]),
+        );
+        assert!(read_resume_cycle_break(&root).is_empty());
+        assert_eq!(read_resume_list(&root).unwrap().1, vec![list[1].clone()]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

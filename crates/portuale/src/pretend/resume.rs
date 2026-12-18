@@ -14,6 +14,7 @@ use crate::pretend::*;
 fn entry_merged(
     root: &Path,
     marks: &crate::mtimedb::BootMarks,
+    entries: &[portage_repo::GraphEntry],
     e: &portage_repo::GraphEntry,
 ) -> bool {
     let Some((_, category, package, version)) = emerge_build::resume_cpv(e) else {
@@ -24,14 +25,48 @@ fn entry_merged(
     if !ebuild_merge::entry_file_is_regular(root, &category, &pf, "CONTENTS") {
         return false;
     }
-    let Some(flag) = marks.get(&format!("{category}/{pf}")) else {
-        return true;
+    if let Some(flag) = marks.get(&format!("{category}/{pf}")) {
+        return e.bootstrap.is_some()
+            || ebuild_merge::read_entry_text(root, &category, &pf, "USE")
+                .unwrap_or_default()
+                .split_whitespace()
+                .any(|f| f == flag);
+    }
+    // A `--cycle-break` cpv has two rows with the same cpv: the transient
+    // build is merged when the installed USE matches its forced changes, and
+    // the final build only when the installed USE has them reverted.
+    let sibling = entries.iter().find(|o| {
+        o.cycle_use_changes.is_some()
+            && emerge_build::resume_cpv(o)
+                .is_some_and(|(_, c, p, v)| c == category && p == package && v == version)
+    });
+    let installed: Vec<String> = ebuild_merge::read_entry_text(root, &category, &pf, "USE")
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    let matches = |changes: &[(String, bool)]| {
+        changes
+            .iter()
+            .all(|(flag, enabled)| installed.iter().any(|f| f == flag) == *enabled)
     };
-    e.bootstrap.is_some()
-        || ebuild_merge::read_entry_text(root, &category, &pf, "USE")
-            .unwrap_or_default()
-            .split_whitespace()
-            .any(|f| f == flag)
+    match &e.cycle_use_changes {
+        Some(changes) => {
+            // The final build's USE also means the transient build already
+            // merged, since it is always merged first.
+            let final_changes: Vec<(String, bool)> =
+                changes.iter().map(|(f, on)| (f.clone(), !*on)).collect();
+            matches(changes) || matches(&final_changes)
+        }
+        None => match sibling.and_then(|t| t.cycle_use_changes.as_ref()) {
+            Some(changes) => {
+                let final_changes: Vec<(String, bool)> =
+                    changes.iter().map(|(f, on)| (f.clone(), !*on)).collect();
+                matches(&final_changes)
+            }
+            None => true,
+        },
+    }
 }
 
 /// The `(kind, category, package, version)` of every entry in `entries`
@@ -45,7 +80,7 @@ pub(crate) fn entries_not_merged(
     let marks = emerge_build::boot_marks(entries);
     entries
         .iter()
-        .filter(|e| !entry_merged(root, &marks, e))
+        .filter(|e| !entry_merged(root, &marks, entries, e))
         .filter_map(emerge_build::resume_cpv)
         .collect()
 }
@@ -54,6 +89,7 @@ pub(crate) fn entries_not_merged(
 pub(crate) struct ResumeSave {
     pub(crate) mergelist: Vec<crate::mtimedb::ResumeCpv>,
     pub(crate) boot: crate::mtimedb::BootMarks,
+    pub(crate) cycle_break: crate::mtimedb::CycleBreakMarks,
 }
 
 /// The resume list a failed run re-saves: the still-unmerged entries, plus
@@ -71,7 +107,7 @@ pub(crate) fn unmerged_for_resume_save(
         .iter()
         .filter(|e| {
             let cp = (e.category.clone(), e.package.clone());
-            !entry_merged(root, marks, e)
+            !entry_merged(root, marks, entries, e)
                 || (!report.resumed && report.postinst_failed.contains(&cp))
         })
         .cloned()
@@ -79,6 +115,7 @@ pub(crate) fn unmerged_for_resume_save(
     let mergelist: Vec<_> = kept.iter().filter_map(emerge_build::resume_cpv).collect();
     ResumeSave {
         boot: emerge_build::marks_in(marks, &mergelist),
+        cycle_break: emerge_build::cycle_break_marks(root, &kept),
         mergelist,
     }
 }
@@ -187,12 +224,19 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     let cmdline_quiet = quiet;
     let quiet = opts.quiet;
     let mut boot = crate::mtimedb::read_resume_bootstrap(root);
+    let mut cycle_break = crate::mtimedb::read_resume_cycle_break(root);
     if skipfirst && !mergelist.is_empty() {
-        mergelist.remove(0);
+        // A `--cycle-break` transient build shares its entry with the final
+        // build, so skipping the first entry skips every copy of it.
+        let first = mergelist[0].clone();
+        mergelist.retain(|e| *e != first);
         // Skipping the boot row keeps the mark (the definitive row still
         // has to replace the reduced build); skipping the definitive one
         // drops it.
         boot = emerge_build::marks_in(&boot, &mergelist);
+        cycle_break = emerge_build::cycle_break_marks_in(&cycle_break, &mergelist, root);
+    } else {
+        cycle_break = emerge_build::cycle_break_marks_in(&cycle_break, &mergelist, root);
     }
     if mergelist.is_empty() {
         // `--skipfirst` dropped the only entry. Portage still re-resolves the
@@ -225,7 +269,14 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
             return ExitCode::SUCCESS;
         }
         let fav_refs: Vec<&str> = favorites.iter().map(String::as_str).collect();
-        let _ = crate::mtimedb::write_resume_list(root, &fav_refs, &mergelist, &opts);
+        let _ = crate::mtimedb::write_resume_list_full(
+            root,
+            &fav_refs,
+            &mergelist,
+            &opts,
+            &boot,
+            &cycle_break,
+        );
         if notice {
             println!("Calculating dependencies ... done!");
             print!("{}", super::timing_line(&color, None));
@@ -282,6 +333,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         })
         .collect();
     emerge_build::apply_boot_marks(&mut entries, &boot);
+    emerge_build::apply_cycle_break_marks(&mut entries, &cycle_break);
 
     // `emerge --resume --fetchonly`: fetch the saved list's sources, merge
     // nothing; `-p` lists their URIs. The saved list stays as it is.
@@ -337,7 +389,14 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     // this run is itself killed. A preview never touches the list.
     // Portage: Scheduler.merge, _save_resume_list
     let fav_refs: Vec<&str> = favorites.iter().map(String::as_str).collect();
-    let _ = crate::mtimedb::write_resume_list_marked(root, &fav_refs, &mergelist, &opts, &boot);
+    let _ = crate::mtimedb::write_resume_list_full(
+        root,
+        &fav_refs,
+        &mergelist,
+        &opts,
+        &boot,
+        &cycle_break,
+    );
 
     // Portage re-resolves the saved list (`resume_depgraph`) and then
     // `Scheduler.merge` prints the banner, ahead of the interactive-task
@@ -648,12 +707,13 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
         // A failure with nothing unmerged leaves the per-merge shrink's
         // own tail alone.
         if !still.mergelist.is_empty() {
-            let _ = crate::mtimedb::write_resume_list_marked(
+            let _ = crate::mtimedb::write_resume_list_full(
                 root,
                 &fav_refs,
                 &still.mergelist,
                 &opts,
                 &still.boot,
+                &still.cycle_break,
             );
         }
         // A merge-time binpkg digest/missing-file failure already printed

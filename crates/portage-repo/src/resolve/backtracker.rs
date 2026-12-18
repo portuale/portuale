@@ -54,6 +54,7 @@ pub(crate) fn params_equal(a: &BacktrackParams, b: &BacktrackParams) -> bool {
         && a.slot_operator_undone == b.slot_operator_undone
         && a.prune_rebuilds == b.prune_rebuilds
         && a.circular_dependency == b.circular_dependency
+        && a.cycle_break == b.cycle_break
 }
 
 /// A node is discarded when a slot-conflict mask's every parent is itself

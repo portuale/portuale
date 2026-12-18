@@ -55,6 +55,13 @@ pub struct ResolveRequest {
     pub autounmask_suggest_use: bool,
     pub autounmask_suggest_license: bool,
     pub autounmask_suggest_masks: bool,
+    /// `--cycle-break=y`: build a package twice, first with reduced USE,
+    /// to break a circular dependency (off by default).
+    pub cycle_break: bool,
+    /// `--cycle-break` was given explicitly (including `=n`): keep the
+    /// parser's automatic charter 2a bootstrap out of the way so the
+    /// circular report (with its `--cycle-break=y` hint) is shown.
+    pub cycle_break_explicit: bool,
     pub usepkg: bool,
     pub usepkgonly: bool,
     pub binpkg_respect_use: bool,
@@ -214,6 +221,8 @@ impl ResolveRequest {
             autounmask_suggest_use: false,
             autounmask_suggest_license: false,
             autounmask_suggest_masks: false,
+            cycle_break: false,
+            cycle_break_explicit: false,
             usepkg: false,
             usepkgonly: false,
             binpkg_respect_use: false,

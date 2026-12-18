@@ -1,6 +1,7 @@
 //! The per-run resolver context: the BFS request plus the derived seed sets.
 
 use crate::*;
+use std::collections::BTreeMap;
 
 /// The top-level atom texts, plus the set argument each came from.
 pub(crate) struct TopLevel<'a> {
@@ -288,6 +289,17 @@ pub(crate) struct ResolveCtx<'a> {
     pub(crate) slot_conflict_seen: std::cell::Cell<bool>,
     pub(crate) installed_meta_memo:
         std::cell::RefCell<HashMap<(String, String, String, String), String>>,
+    /// `--cycle-break=y`: build a package twice, first with reduced USE,
+    /// to break a circular dependency. Off by default.
+    pub(crate) cycle_break: bool,
+    pub(crate) cycle_break_explicit: bool,
+    /// Whether the ten-package cycle-break refusal was already printed
+    /// (once per run across backtracking passes).
+    pub(crate) cycle_break_limit_shown: std::cell::Cell<bool>,
+    /// USE changes autounmask applied to break a cycle, kept across
+    /// backtracking passes so the final display can suggest `--cycle-break=y`.
+    pub(crate) cycle_break_autounmask_hints:
+        std::cell::RefCell<BTreeMap<String, Vec<(String, bool)>>>,
 }
 
 impl<'a> ResolveCtx<'a> {
@@ -523,6 +535,10 @@ impl<'a> ResolveCtx<'a> {
             pool_memo: std::rc::Rc::default(),
             slot_conflict_seen: std::cell::Cell::new(false),
             installed_meta_memo: std::cell::RefCell::default(),
+            cycle_break: req.cycle_break,
+            cycle_break_explicit: req.cycle_break_explicit,
+            cycle_break_limit_shown: std::cell::Cell::new(false),
+            cycle_break_autounmask_hints: std::cell::RefCell::new(BTreeMap::new()),
         })
     }
 }

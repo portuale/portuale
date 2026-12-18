@@ -23,3 +23,7 @@
 
 ## fn boot_marks (#759)
 - The plan's boot rows as `<cat>/<pf>` -> reduced flag, saved inside `mtimedb["resume"]` (see `mtimedb.md`, `type BootMarks`). `apply_boot_marks` rebuilds the marker on `--resume` only for a cpv listed twice (first row = boot; a single row is the pending definitive build), with an empty `declared_use`: only `plan_world` reads that field, and a resumed boot row never goes through it.
+
+## fn cycle_break_marks, cycle_break_marks_in, apply_cycle_break_marks
+- Portage 3.0.84 `--cycle-break`: the resume list stores `[[root, cat/pkg-ver, {"flag": bool}], ...]` under `mtimedb["resume"]["cycle_break"]` (`Scheduler.py`, `_save_resume_list`), keeping only packages whose mergelist has more than one ebuild copy of the same cpv, and `resume_depgraph` marks the first matching ebuild row transient (`depgraph.py`, resume loading).
+- `cycle_break_marks` emits one `CycleBreakRecord` per transient row; `cycle_break_marks_in` keeps records for the same root whose package still has two ebuild copies; `apply_cycle_break_marks` restores the transient marker and reduced USE on the first ebuild row of a resumed list. `remove_merged_entry_with_cycle_break` drops the record when that transient row is merged (`Scheduler.py`, `_task_complete`).

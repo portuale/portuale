@@ -69,7 +69,9 @@ pub(crate) fn build_digraph(
         }
         if let Some(idxs) = cp_indices.get(&(atom.category.as_str(), atom.package.as_str())) {
             for &i in idxs {
-                if !edge_matches(atom_str, i) {
+                // A top-level atom selects the declared package, never a
+                // `--cycle-break` transient instance.
+                if entries[i].cycle_use_changes.is_some() || !edge_matches(atom_str, i) {
                     continue;
                 }
                 if discover(i, &mut discovered, &mut g.order) {
@@ -176,7 +178,10 @@ pub(crate) fn build_digraph(
                     continue;
                 };
                 for &i in owner_indices {
-                    if i == j || g.children[i].iter().any(|(c, _)| *c == j) {
+                    if i == j
+                        || entries[i].cycle_use_changes.is_some()
+                        || g.children[i].iter().any(|(c, _)| *c == j)
+                    {
                         continue;
                     }
                     // The owner is the removal's child, so the owner is selected first.
@@ -199,7 +204,10 @@ pub(crate) fn build_digraph(
                 continue;
             };
             for &i in owner_indices {
-                if i == j || g.children[i].iter().any(|(c, _)| *c == j) {
+                if i == j
+                    || entries[i].cycle_use_changes.is_some()
+                    || g.children[i].iter().any(|(c, _)| *c == j)
+                {
                     continue;
                 }
                 // Same owner set for every slot of a multi-slot cp: skip when the

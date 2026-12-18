@@ -51,6 +51,97 @@ pub(crate) fn marks_in(
         .collect()
 }
 
+/// The `--cycle-break` records of a plan: one per transient row, carrying
+/// its reduced USE changes in `mtimedb["resume"]["cycle_break"]`.
+pub(crate) fn cycle_break_marks(
+    root: &Path,
+    entries: &[GraphEntry],
+) -> crate::mtimedb::CycleBreakMarks {
+    entries
+        .iter()
+        .filter_map(|e| {
+            let changes = e.cycle_use_changes.as_ref()?;
+            let (_, cat, pkg, ver) = resume_cpv(e)?;
+            Some(crate::mtimedb::CycleBreakRecord {
+                root: root.display().to_string(),
+                package: format!("{cat}/{pkg}-{ver}"),
+                use_changes: changes.iter().map(|(f, on)| (f.clone(), *on)).collect(),
+            })
+        })
+        .collect()
+}
+
+/// [`cycle_break_marks`] for the entries at `indices`.
+pub(crate) fn cycle_break_marks_for_indices(
+    root: &Path,
+    entries: &[GraphEntry],
+    indices: &[usize],
+) -> crate::mtimedb::CycleBreakMarks {
+    let selected: Vec<GraphEntry> = indices.iter().map(|&i| entries[i].clone()).collect();
+    cycle_break_marks(root, &selected)
+}
+
+/// `marks` restricted to packages still listed more than once in
+/// `mergelist`: a record belongs to a transient build that has not been
+/// merged yet, which is the first of the two equal entries.
+pub(crate) fn cycle_break_marks_in(
+    marks: &crate::mtimedb::CycleBreakMarks,
+    mergelist: &[crate::mtimedb::ResumeCpv],
+    root: &Path,
+) -> crate::mtimedb::CycleBreakMarks {
+    let root = root.display().to_string();
+    marks
+        .iter()
+        .filter(|record| {
+            record.root == root
+                && mergelist
+                    .iter()
+                    .filter(|(kind, cat, pkg, ver)| {
+                        *kind == crate::mtimedb::ResumeEntryKind::Ebuild
+                            && format!("{cat}/{pkg}-{ver}") == record.package
+                    })
+                    .count()
+                    > 1
+        })
+        .cloned()
+        .collect()
+}
+
+/// Marks the first ebuild row of each `cycle_break` record as transient,
+/// applying its reduced USE to the display flags for a resumed build.
+pub(crate) fn apply_cycle_break_marks(
+    entries: &mut [GraphEntry],
+    marks: &crate::mtimedb::CycleBreakMarks,
+) {
+    for record in marks {
+        let Some(entry) = entries.iter_mut().find(|e| {
+            e.cycle_use_changes.is_none()
+                && resume_cpv(e).is_some_and(|(kind, cat, pkg, ver)| {
+                    kind == crate::mtimedb::ResumeEntryKind::Ebuild
+                        && format!("{cat}/{pkg}-{ver}") == record.package
+                })
+        }) else {
+            continue;
+        };
+        let changes: Vec<(String, bool)> = record
+            .use_changes
+            .iter()
+            .map(|(f, on)| (f.clone(), *on))
+            .collect();
+        for (flag, state) in &changes {
+            if let Some(slot) = entry.use_flags_display.iter_mut().find(|(f, _)| f == flag) {
+                slot.1 = *state;
+            } else {
+                entry.use_flags_display.push((flag.clone(), *state));
+            }
+        }
+        entry
+            .use_flags_display
+            .sort_by_key(|p| portage_repo::alnum_sort_key(&p.0));
+        entry.cycle_use_changes = Some(changes);
+    }
+}
+
 /// A marked cpv listed twice has the reduced-flag boot row first and the
 /// definitive build second; listed once, the boot row merged already and
 /// the row is the pending definitive build, so it carries no marker. The

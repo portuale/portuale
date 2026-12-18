@@ -52,3 +52,6 @@
 
 ## (see source)
 - Backlog numbers removed from the comment (original text): `--debug`: the spinner's QUIET mode, so no resolution notice (backlog #614).
+
+## cycle_break records
+- `read_resume_cycle_break` -> `apply_cycle_break_marks` on a resumed list; `--skipfirst` drops every copy of the first mergelist entry and filters its `cycle_break` record (Portage 3.0.84 `actions.py`, `--skipfirst`). `entry_merged` treats a transient cpv as merged when the installed USE matches either the transient or the final build, and the final row only when it matches the final build; `unmerged_for_resume_save` re-saves the pending tail and its remaining `cycle_break` marks.

@@ -276,3 +276,82 @@ fn resume_display_marks_an_installed_cpv_as_reinstall() {
     ));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A resume list with a duplicate freetype records the transient build
+/// until it merges: after it lands only the final build stays pending, and
+/// once the final build lands (requested USE installed) nothing is left.
+#[test]
+fn unmerged_for_resume_save_tracks_the_cycle_break_transient() {
+    let root = TempDir::new("resume_cycle_break");
+    let transient = {
+        let mut e = emerge_build::resume_entry(emerge_build::ResumeEntryArgs {
+            category: "media-libs",
+            package: "freetype",
+            version: "1",
+            source: portage_repo::CandidateSource::Ebuild,
+            repos: &[],
+            binary_repo: None,
+        });
+        e.cycle_use_changes = Some(vec![("harfbuzz".to_string(), false)]);
+        e
+    };
+    let harfbuzz = emerge_build::resume_entry(emerge_build::ResumeEntryArgs {
+        category: "media-libs",
+        package: "harfbuzz",
+        version: "1",
+        source: portage_repo::CandidateSource::Ebuild,
+        repos: &[],
+        binary_repo: None,
+    });
+    let final_entry = {
+        let mut e = transient.clone();
+        e.cycle_use_changes = None;
+        e
+    };
+    let entries = vec![transient, harfbuzz.clone(), final_entry];
+    let save = |root: &TempDir| {
+        crate::pretend::unmerged_for_resume_save(
+            root.path(),
+            &entries,
+            &crate::mtimedb::BootMarks::new(),
+            &emerge_build::MergePassReport::default(),
+        )
+    };
+    let all = save(&root);
+    assert_eq!(all.mergelist.len(), 3);
+    assert_eq!(all.cycle_break.len(), 1);
+    assert_eq!(all.cycle_break[0].package, "media-libs/freetype-1");
+
+    // Only the transient build landed: installed USE lacks harfbuzz.
+    let vdb = root.path().join("var/db/pkg/media-libs/freetype-1");
+    std::fs::create_dir_all(&vdb).unwrap();
+    std::fs::write(vdb.join("CONTENTS"), "").unwrap();
+    std::fs::write(vdb.join("USE"), "").unwrap();
+    let after_transient = save(&root);
+    assert_eq!(
+        after_transient.mergelist,
+        vec![
+            (
+                crate::mtimedb::ResumeEntryKind::Ebuild,
+                "media-libs".to_string(),
+                "harfbuzz".to_string(),
+                "1".to_string(),
+            ),
+            (
+                crate::mtimedb::ResumeEntryKind::Ebuild,
+                "media-libs".to_string(),
+                "freetype".to_string(),
+                "1".to_string(),
+            ),
+        ]
+    );
+    assert!(after_transient.cycle_break.is_empty());
+
+    // The final build landed with the requested USE.
+    std::fs::write(vdb.join("USE"), "harfbuzz").unwrap();
+    let after_final = save(&root);
+    assert_eq!(after_final.mergelist.len(), 1);
+    assert_eq!(after_final.mergelist[0].2, "harfbuzz");
+    assert!(after_final.cycle_break.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}

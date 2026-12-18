@@ -624,6 +624,11 @@ pub(crate) struct BacktrackParams {
     /// retry, so the search terminates. Included in `params_equal`.
     /// Portage: backtrack_infos["config"]["circular_dependency"].
     pub(crate) circular_dependency: HashMap<RootCp, Vec<CircularDepChild>>,
+    /// Packages `--cycle-break=y` scheduled to build twice, keyed by
+    /// `cat/pkg-ver`: the forced USE changes of the transient instance.
+    /// Included in `params_equal`, like Portage's `cycle_break` parameter.
+    /// Portage: backtracking.py, BacktrackParameter.cycle_break
+    pub(crate) cycle_break: CycleBreakSchedule,
 }
 
 /// One in-cycle dependency of a `circular_dependency` parent: the child's
