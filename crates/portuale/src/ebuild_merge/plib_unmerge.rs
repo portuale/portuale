@@ -82,14 +82,14 @@ pub(crate) fn preserve_libs_on_unmerge_into(
     let mut registry = read_plib_registry(root);
     let registry_preserved = registry.preserved_libs();
     let registry_has_entries = !registry_preserved.is_empty();
-    let may_preserve = may_preserve_libs(
+    let may_preserve = may_preserve_libs(MayPreserveLibsArgs {
         root,
         category,
         pf,
         preserve_libs,
-        instance_owns_files,
-        &registry_preserved,
-    );
+        owns_files: instance_owns_files,
+        preserved_libs: &registry_preserved,
+    });
     // The orphan scan must see the registry before this package's entry is unregistered.
     let preserved = if is_replacement
         || !instance_owns_files

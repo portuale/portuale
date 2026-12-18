@@ -237,19 +237,30 @@ pub(crate) fn replacement_needed_entries(
     vec![(format!("{category}/{new_pf}"), entries)]
 }
 
+/// Arguments of [`may_preserve_libs`].
+pub(crate) struct MayPreserveLibsArgs<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) category: &'a str,
+    pub(crate) pf: &'a str,
+    pub(crate) preserve_libs: bool,
+    pub(crate) owns_files: bool,
+    pub(crate) preserved_libs: &'a BTreeMap<String, Vec<String>>,
+}
+
 /// Whether preserve-libs can save anything from `category/pf`: preservation must be
 /// enabled, the instance must own files, and it must either already own libraries in
 /// the preserved-libs registry or list a soname in `NEEDED.ELF.2`. Consumers are
 /// matched by soname, so a soname-less package cannot lose a library to one.
 // Portage: vartree.py, dblink._may_preserve_libs
-pub(crate) fn may_preserve_libs(
-    root: &Path,
-    category: &str,
-    pf: &str,
-    preserve_libs: bool,
-    owns_files: bool,
-    preserved_libs: &BTreeMap<String, Vec<String>>,
-) -> bool {
+pub(crate) fn may_preserve_libs(args: MayPreserveLibsArgs<'_>) -> bool {
+    let MayPreserveLibsArgs {
+        root,
+        category,
+        pf,
+        preserve_libs,
+        owns_files,
+        preserved_libs,
+    } = args;
     if !preserve_libs || !owns_files {
         return false;
     }
@@ -304,14 +315,14 @@ pub(crate) fn find_preserve_paths_for_merge(
         .map(|(_, path)| path.to_string())
         .collect();
     let preserved = read_plib_registry(root).preserved_libs();
-    if !may_preserve_libs(
+    if !may_preserve_libs(MayPreserveLibsArgs {
         root,
         category,
-        &old_pf,
+        pf: &old_pf,
         preserve_libs,
-        !old_contents.is_empty(),
-        &preserved,
-    ) {
+        owns_files: !old_contents.is_empty(),
+        preserved_libs: &preserved,
+    }) {
         return None;
     }
 
