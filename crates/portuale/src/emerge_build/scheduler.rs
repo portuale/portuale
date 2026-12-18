@@ -301,7 +301,22 @@ pub(crate) fn merge_one_built_entry(args: MergeOneBuiltEntryArgs<'_>) -> Result<
     // vdb merge.
     let color = progress_color();
     display.status(&installing_line(entry, &version, progress, root, &color));
-    let outcome = ebuild_merge::run_qmerge(ebuild_path, root, portage_tmpdir, &per_entry)?;
+    let cpv = format!("{cp}-{version}");
+    let t_dir = portage_tmpdir
+        .join("portage")
+        .join(&entry.category)
+        .join(format!("{}-{version}", entry.package))
+        .join("temp");
+    let install_log = crate::elog::echo_logfile_for(&t_dir)
+        .map(PathBuf::from)
+        .or_else(|| per_entry.log_file.clone());
+    let outcome = match ebuild_merge::run_qmerge(ebuild_path, root, portage_tmpdir, &per_entry) {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            finish_install(&cpv, install_log.as_deref(), display);
+            return Err(e);
+        }
+    };
     if outcome.postinst_failed {
         // The merge landed: `>>> Completed` prints like
         // `PackageMerge._install_exit`, and the world record and the
@@ -309,9 +324,11 @@ pub(crate) fn merge_one_built_entry(args: MergeOneBuiltEntryArgs<'_>) -> Result<
         // `_postinst_failure` builddir rule).
         // Portage: _emerge/PackageMerge.py, _install_exit; vartree.py
         display.status(&completed_line(entry, &version, progress, root, &color));
+        finish_install(&cpv, install_log.as_deref(), display);
         return Err(postinst_failed_error(&cp, &version, outcome.status));
     }
     if outcome.status != 0 {
+        finish_install(&cpv, install_log.as_deref(), display);
         return Err(format!("{cp}-{version}: merge failed ({})", outcome.status));
     }
     // The `clean` phase runs after a successful merge unless
@@ -335,6 +352,7 @@ pub(crate) fn merge_one_built_entry(args: MergeOneBuiltEntryArgs<'_>) -> Result<
         display.status(line);
     }
     display.status(&completed_line(entry, &version, progress, root, &color));
+    finish_install(&cpv, install_log.as_deref(), display);
     Ok(())
 }
 
@@ -1581,6 +1599,11 @@ pub(crate) fn run_build_scheduler(
                     .recv()
                     .map_err(|e| format!("scheduler channel closed unexpectedly: {e}"))?;
                 in_flight -= 1;
+                if let Some(cpv) = event_cpv(&entries[idx]) {
+                    let log = source_paths_for(options, &entries[idx], portage_tmpdir)
+                        .map(|paths| paths.log);
+                    finish_build(&cpv, log.as_deref(), display);
+                }
 
                 let (failure, queued): (Option<(String, bool)>, bool) = match build_result {
                     Ok(path) => {

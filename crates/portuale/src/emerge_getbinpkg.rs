@@ -1357,6 +1357,13 @@ pub fn run_merge_plan(
         jobs,
         mode,
     } = args;
+    // Per-build/install cgroup accounting (silent no-op unless FEATURES=cgroup
+    // and cgroupfs is writable).
+    let _cgroup = crate::emerge_build::CgroupGuard::start_for_options(
+        merge_options,
+        mode.background,
+        mode.verbose_level,
+    );
     // `^C` / `SIGTERM` stop the phases and exit 128+N, like Portage.
     let _exit_on_signal =
         crate::ebuild_phases::ExitOnSignalGuard::install(|code| std::process::exit(code));
@@ -1805,7 +1812,31 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
             &crate::emerge_build::resolved_features(merge_options),
         ));
     }
-    let outcome = ebuild_merge::merge_binpkg(&binpkg_path, root, portage_tmpdir, &per_entry)?;
+    let cpv_full = format!("{cp}-{version}");
+    let base_log = per_entry.log_file.clone().unwrap_or_else(|| {
+        crate::emerge_build::build_log_path(
+            portage_tmpdir,
+            &entry.category,
+            &entry.package,
+            &version,
+            &crate::emerge_build::resolved_features(merge_options),
+        )
+    });
+    let t_dir = portage_tmpdir
+        .join("portage")
+        .join(&entry.category)
+        .join(format!("{}-{version}", entry.package))
+        .join("temp");
+    let install_log = crate::elog::echo_logfile_for(&t_dir)
+        .map(std::path::PathBuf::from)
+        .unwrap_or(base_log);
+    let outcome = match ebuild_merge::merge_binpkg(&binpkg_path, root, portage_tmpdir, &per_entry) {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            crate::emerge_build::finish_install(&cpv_full, Some(&install_log), display);
+            return Err(e);
+        }
+    };
     if outcome.postinst_failed {
         // The merge landed (files and vdb entry are live): `>>> Completed`
         // prints like `PackageMerge._install_exit`, and the world record
@@ -1816,6 +1847,7 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
         display.status(&crate::emerge_build::completed_line(
             entry, &version, progress, root, &color,
         ));
+        crate::emerge_build::finish_install(&cpv_full, Some(&install_log), display);
         return Err(crate::emerge_build::postinst_failed_error(
             &cp,
             &version,
@@ -1823,6 +1855,7 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
         ));
     }
     if outcome.status != 0 {
+        crate::emerge_build::finish_install(&cpv_full, Some(&install_log), display);
         return Err(format!(
             "{cp}-{version}: binpkg merge failed ({})",
             outcome.status
@@ -1835,6 +1868,7 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
     display.status(&crate::emerge_build::completed_line(
         entry, &version, progress, root, &color,
     ));
+    crate::emerge_build::finish_install(&cpv_full, Some(&install_log), display);
     Ok(())
 }
 

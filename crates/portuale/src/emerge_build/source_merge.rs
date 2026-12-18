@@ -47,6 +47,9 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
         capture_log,
         mode,
     } = args;
+    // Per-build/install cgroup accounting (silent no-op unless FEATURES=cgroup
+    // and cgroupfs is writable).
+    let _cgroup = CgroupGuard::start_for_options(options, mode.background, mode.verbose_level);
     // One `JobStatusDisplay` per merge run; `maxval` is the build-bound
     // count here.
     let total_builds = entries.iter().filter(|e| scheduler_needs_build(e)).count();
@@ -181,7 +184,7 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
             // the same halves the `-jN` scheduler runs.
             display.job_started();
             observe_task_started(entry, root, false, true);
-            let path = match build_one_source_entry(BuildOneSourceEntryArgs {
+            let build_result = build_one_source_entry(BuildOneSourceEntryArgs {
                 entry,
                 repos,
                 root,
@@ -194,7 +197,12 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
                 // The up-front pass above already replayed `pretend`:
                 // the build starts at `setup`.
                 skip_pretend: true,
-            }) {
+            });
+            if let Some(cpv) = event_cpv(entry) {
+                let log = source_paths_for(options, entry, portage_tmpdir).map(|p| p.log);
+                finish_build(&cpv, log.as_deref(), &display);
+            }
+            let path = match build_result {
                 Ok(path) => {
                     display.build_finished();
                     observe_task_built(entry, root);
@@ -474,15 +482,12 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
 
     // The per-package line.
     let color = progress_color();
-    crate::events::pkg_start(
-        progress.cur,
-        progress.max,
-        &format!("{cp}-{version}"),
-        false,
-    );
+    let cpv_full = format!("{cp}-{version}");
+    crate::emerge_build::note_build_started(&cpv_full);
+    crate::events::pkg_start(progress.cur, progress.max, &cpv_full, false);
     display.status(&emerging_line(entry, &version, progress, root, &color));
     if buildpkg.is_some() {
-        println!(">>> Building package for {cp}-{version}...");
+        println!(">>> Building package for {cpv_full}...");
     }
     let mut per_entry = options.clone();
     // This entry's resolved `USE`, so `use()` in the phases sees the flags.
@@ -546,7 +551,30 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
     // the hook, so no `Installing` prints for it.
     let installing = installing_line(entry, &version, progress, root, &color);
     let build_done = std::cell::Cell::new(false);
+    let build_summary_logged = std::cell::Cell::new(false);
+    let log_path = build_log_path(
+        portage_tmpdir,
+        &entry.category,
+        &entry.package,
+        &version,
+        &resolved_features(&per_entry),
+    );
+    let t_dir = portage_tmpdir
+        .join("portage")
+        .join(&entry.category)
+        .join(format!("{}-{version}", entry.package))
+        .join("temp");
+    let install_log = std::cell::RefCell::new(log_path.clone());
+    let finish_build_once = || {
+        if !build_summary_logged.replace(true) {
+            finish_build(&cpv_full, Some(&log_path), display);
+        }
+    };
     let print_installing = || {
+        if let Some(real) = crate::elog::echo_logfile_for(&t_dir) {
+            *install_log.borrow_mut() = PathBuf::from(real);
+        }
+        finish_build_once();
         build_done.set(true);
         display.status(&installing);
     };
@@ -561,7 +589,17 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
             skip_pretend,
         })
     };
-    let mut outcome = run_build_and_merge()?;
+    let mut outcome = match run_build_and_merge() {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            if build_done.get() {
+                finish_install(&cpv_full, Some(install_log.borrow().as_path()), display);
+            } else {
+                finish_build_once();
+            }
+            return Err(e);
+        }
+    };
     // A build that failed before the merge hook may come from a stale
     // installed dependency: rebuild those and try once more, from a clean
     // build directory, as the parallel path does.
@@ -593,10 +631,24 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
                 log_file: ebuild_phases::PhaseLog::capture(per_entry.log_file.as_deref()),
             })?;
             if clean_status != 0 {
+                finish_build_once();
                 return Err(format!("{cp}-{version}: clean failed ({clean_status})"));
             }
-            outcome = run_build_and_merge()?;
+            outcome = match run_build_and_merge() {
+                Ok(outcome) => outcome,
+                Err(e) => {
+                    if build_done.get() {
+                        finish_install(&cpv_full, Some(install_log.borrow().as_path()), display);
+                    } else {
+                        finish_build_once();
+                    }
+                    return Err(e);
+                }
+            };
         }
+    }
+    if !build_done.get() {
+        finish_build_once();
     }
     if outcome.postinst_failed {
         // The merge landed (files and vdb entry are live): `>>> Completed`
@@ -606,9 +658,11 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
         // rule); the error carries the endgame wording.
         // Portage: _emerge/PackageMerge.py, _install_exit; vartree.py
         display.status(&completed_line(entry, &version, progress, root, &color));
+        finish_install(&cpv_full, Some(install_log.borrow().as_path()), display);
         return Err(postinst_failed_error(&cp, &version, outcome.status));
     }
     if outcome.status != 0 {
+        finish_install(&cpv_full, Some(install_log.borrow().as_path()), display);
         return Err(format!("{cp}-{version}: merge failed ({})", outcome.status));
     }
     // The `Completed (N of M) cpv::repo` line.
@@ -616,5 +670,6 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
         display.status(line);
     }
     display.status(&completed_line(entry, &version, progress, root, &color));
+    finish_install(&cpv_full, Some(install_log.borrow().as_path()), display);
     Ok(())
 }

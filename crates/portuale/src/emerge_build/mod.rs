@@ -6,6 +6,7 @@
 use crate::ebuild_merge;
 
 mod buildpkgonly;
+mod cgroup;
 mod entry_env;
 mod failure;
 mod fetchonly;
@@ -23,6 +24,7 @@ mod status;
 mod tests;
 
 pub use buildpkgonly::*;
+pub(crate) use cgroup::*;
 pub(crate) use entry_env::*;
 pub(crate) use failure::*;
 pub use fetchonly::*;

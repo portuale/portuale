@@ -433,6 +433,7 @@
 - [crates/portuale/src/elog.rs](portuale/elog.md) — Elog message collection and dispatch (Portage's `lib/portage/elog/`).
 - [crates/portuale/src/embedded_runtime.rs](portuale/embedded_runtime.md) — The phase runtime and package-set definitions compiled into the binary.
 - [crates/portuale/src/emerge_build/buildpkgonly.rs](portuale/emerge_build/buildpkgonly.md) — `--buildpkgonly`: builds binary packages without merging, serially, with `--keep-going` support.
+- [crates/portuale/src/emerge_build/cgroup.rs](portuale/emerge_build/cgroup.md) — Per-emerge cgroup manager and resource-summary emission for `FEATURES=cgroup`.
 - [crates/portuale/src/emerge_build/entry_env.rs](portuale/emerge_build/entry_env.md) — The per-entry build environment: tmpdir, FEATURES, USE, identity and metadata rows.
 - [crates/portuale/src/emerge_build/failure.rs](portuale/emerge_build/failure.md) — The failed-build endgame (backlog #426). Ground truth: `LLM/evidence/2026-10-19-b423/portage.txt`, design `LLM/evidence/2026-10-19-b426-design.md`.
 - [emerge_build/fetchonly.rs](portuale/emerge_build/fetchonly.md) — 
@@ -485,7 +486,7 @@
 - [crates/portuale/src/plan_world.rs](portuale/plan_world.md) — `mrg --plan-world[=update|emptytree] [--sort alpha|depend|resolver]`: what
 - [crates/portuale/src/portage_lock.rs](portuale/portage_lock.md) — Advisory file lock in the shape of Portage's `lockfile` primitive.
 - [crates/portuale/src/portageq.rs](portuale/portageq.md) — The commands of Portage's `bin/portageq` over the installed-package database, the repository config and the resolved config stack.
-- [crates/portuale/src/portageq/cgroup.rs](portuale/portageq/cgroup.md) — The cgroup-v2 accounting reader behind observability `resources` objects.
+- [crates/portuale/src/portageq/cgroup.rs](portuale/portageq/cgroup.md) — The cgroup-v2 accounting reader, root/setup helpers and shared resource
 - [crates/portuale/src/portageq/config.rs](portuale/portageq/config.md) — Config queries.
 - [crates/portuale/src/portageq/installed.rs](portuale/portageq/installed.md) — Installed-database commands.
 - [crates/portuale/src/portageq/jobs.rs](portuale/portageq/jobs.md) — `portageq jobs`, the reader of observability snapshots.

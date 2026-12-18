@@ -39,6 +39,7 @@ fn run_build_scheduler_single_failure_counts_failed_exactly_once() {
         StatusMode {
             background: true,
             show_jobs: false,
+            verbose_level: 0,
         },
         1,
         crate::color::Colorizer::new(false),
@@ -128,6 +129,7 @@ fn scheduler_display(max: usize) -> StatusDisplay {
         StatusMode {
             background: true,
             show_jobs: false,
+            verbose_level: 0,
         },
         max,
         crate::color::Colorizer::new(false),

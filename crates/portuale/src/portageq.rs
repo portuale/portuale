@@ -25,6 +25,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[path = "portageq/cgroup.rs"]
+pub(crate) mod cgroup;
 #[cfg(test)]
 #[path = "portageq/tests/mod.rs"]
 mod command_tests;

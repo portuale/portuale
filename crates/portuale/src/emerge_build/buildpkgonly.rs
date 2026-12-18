@@ -35,6 +35,9 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
         jobs,
         mode,
     } = args;
+    // Per-build cgroup accounting (silent no-op unless FEATURES=cgroup and
+    // cgroupfs is writable).
+    let _cgroup = CgroupGuard::start_for_config(config, mode.background, mode.verbose_level);
     // The run-wide half of `config.environ()`, once for the whole run.
     let run_wide = run_wide_phase_env(config);
     let progress = merge_progress_map(entries);
@@ -262,6 +265,16 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
                 )),
             },
         };
+        if let Some(cpv) = event_cpv(entry) {
+            let log = build_log_path(
+                portage_tmpdir,
+                &entry.category,
+                &entry.package,
+                version,
+                entry_features.unwrap_or_default(),
+            );
+            finish_build(&cpv, Some(&log), &display);
+        }
         observed.finish(entry, root, failure.is_none());
         if let Some(failure) = failure {
             if keep_going {

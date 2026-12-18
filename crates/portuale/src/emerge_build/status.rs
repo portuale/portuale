@@ -101,6 +101,9 @@ pub(crate) struct StatusMode {
     pub background: bool,
     /// Real `JobStatusDisplay` is live: `>>> Jobs:` lines print.
     pub show_jobs: bool,
+    /// `--verbose` count (`EMERGE_DEFAULT_OPTS` and command line merged):
+    /// cgroup resource summaries echo in background mode only at `-vv`.
+    pub verbose_level: u32,
 }
 
 impl StatusMode {
@@ -110,6 +113,7 @@ impl StatusMode {
         StatusMode {
             background: false,
             show_jobs: false,
+            verbose_level: 0,
         }
     }
 }
@@ -132,6 +136,9 @@ pub(crate) fn scheduler_status_mode(
     StatusMode {
         background,
         show_jobs: background && (!quiet || verbose),
+        // The merge setup fills the real `--verbose` count (0 here keeps the
+        // display-mode predicate independent of the repeat count).
+        verbose_level: 0,
     }
 }
 
@@ -163,6 +170,7 @@ pub(crate) fn apply_interactive_tasks(
         StatusMode {
             background: false,
             show_jobs: false,
+            verbose_level: mode.verbose_level,
         },
         if jobs > 1 { 1 } else { jobs },
     )
@@ -253,6 +261,7 @@ impl StatusDisplay {
             StatusMode {
                 background: false,
                 show_jobs: false,
+                verbose_level: 0,
             },
             1,
             crate::color::Colorizer::new(false),
@@ -276,6 +285,18 @@ impl StatusDisplay {
             println!();
         }
         println!("{line}");
+        let redisplay = self.mode.show_jobs && self.state.lock().unwrap().displayed;
+        if redisplay {
+            self.print_jobs();
+        }
+    }
+
+    /// Portage's `JobStatusDisplay.displayMessage(msg, raw=True)`: write the
+    /// message verbatim (no `>>> ` prefix or leading blank), then redisplay
+    /// the live `>>> Jobs:` line if one is on screen.
+    // Portage: JobStatusDisplay.py, displayMessage
+    pub(crate) fn display_message_raw(&self, msg: &str) {
+        println!("{msg}");
         let redisplay = self.mode.show_jobs && self.state.lock().unwrap().displayed;
         if redisplay {
             self.print_jobs();
@@ -674,6 +695,9 @@ pub(crate) fn observe_task_started(
     if events {
         crate::events::task_started(&cpv);
     }
+    // cgroup build timing is kept independently of FEATURES=observability,
+    // so the resource summary can still report CPU parallelism.
+    crate::emerge_build::note_build_started(&cpv);
     crate::portageq::task_started(crate::portageq::TaskStart {
         cpv,
         category: entry.category.clone(),

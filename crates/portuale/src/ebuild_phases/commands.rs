@@ -674,6 +674,41 @@ pub(crate) fn open_tee_log(log_path: &Path) -> Result<(std::fs::File, TeePump), 
         },
     ))
 }
+/// Write this process's pid into a cgroup.procs path using raw syscalls, safe
+/// in `pre_exec`: no allocation and no stdio.
+fn write_self_to_cgroup(path: &std::ffi::CString) {
+    let pid = unsafe { libc::getpid() } as u32;
+    let mut buf = [0u8; 24];
+    let mut n = 0usize;
+    let mut value = pid;
+    let mut digits = [0u8; 10];
+    let mut len = 0usize;
+    if value == 0 {
+        buf[0] = b'0';
+        n = 1;
+    } else {
+        while value > 0 {
+            digits[len] = b'0' + (value % 10) as u8;
+            value /= 10;
+            len += 1;
+        }
+        while len > 0 {
+            len -= 1;
+            buf[n] = digits[len];
+            n += 1;
+        }
+    }
+    // SAFETY: `path` is a live NUL-terminated string; open/write/close are
+    // async-signal-safe and the pid buffer lives on the stack.
+    unsafe {
+        let fd = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+        if fd >= 0 {
+            let _ = libc::write(fd, buf.as_ptr() as *const libc::c_void, n);
+            libc::close(fd);
+        }
+    }
+}
+
 /// Arguments of [`spawn_bash_script`].
 pub(crate) struct SpawnBashScriptArgs<'a> {
     pub(crate) script: &'a Path,
@@ -930,6 +965,13 @@ pub(crate) fn spawn_bash_script(args: SpawnBashScriptArgs<'_>) -> Result<i32, St
     // same fully-built argv (`libsandbox` prefix included) — and namespaces
     // happen in the child's own `pre_exec` (raw `unshare(2)` while still
     // root), below.
+    // Place the phase process in its per-build leaf cgroup (when a cgroup
+    // manager is active). Portage does this in `_exec_wrapper` before
+    // namespaces/demotion, so the whole phase tree inherits the cgroup.
+    // Portage: doebuild.py, spawn; process.py, _exec_wrapper
+    let cgroup_procs = crate::emerge_build::ensure_leaf_for_phase(category, pf).and_then(|leaf| {
+        std::ffi::CString::new(leaf.join("cgroup.procs").as_os_str().as_encoded_bytes()).ok()
+    });
     let mut cmd = if droppriv.is_some() {
         direct_command(&phase_argv(script, argv_word, &iso), &opt_name)
     } else {
@@ -986,6 +1028,7 @@ pub(crate) fn spawn_bash_script(args: SpawnBashScriptArgs<'_>) -> Result<i32, St
         // is what Portage sets in the new UTS namespace (process.py:1246-1261).
         #[cfg(target_os = "linux")]
         let hostname = std::ffi::CString::new("localhost").expect("the literal carries no NUL");
+        let cgroup_procs = cgroup_procs.clone();
         // Parent-built: whether the v6 loopback address is even attempted
         // (Portage `has_ipv6`, process.py:823-835). The child cannot probe:
         // `UdpSocket::bind` allocates.
@@ -999,6 +1042,9 @@ pub(crate) fn spawn_bash_script(args: SpawnBashScriptArgs<'_>) -> Result<i32, St
         use std::os::unix::process::CommandExt as _;
         unsafe {
             cmd.pre_exec(move || {
+                if let Some(path) = &cgroup_procs {
+                    write_self_to_cgroup(path);
+                }
                 // Portage: process.py, _exec (:1084, validated first) + _exec2
                 // mount/hostname. Raw namespaces while still root: no userns
                 // appears on this path because no uid mapping is needed.
@@ -1252,6 +1298,16 @@ pub(crate) fn spawn_bash_script(args: SpawnBashScriptArgs<'_>) -> Result<i32, St
                 // keywords carry "umask": 0o22 on the droppriv path (doebuild.py:2178).
                 // umask(2) cannot fail: it returns the previous mask.
                 libc::umask(0o22);
+                Ok(())
+            });
+        }
+    } else if let Some(path) = cgroup_procs {
+        use std::os::unix::process::CommandExt as _;
+        // SAFETY: `write_self_to_cgroup` only makes async-signal-safe syscalls
+        // on a parent-built NUL-terminated path; no allocation runs here.
+        unsafe {
+            cmd.pre_exec(move || {
+                write_self_to_cgroup(&path);
                 Ok(())
             });
         }

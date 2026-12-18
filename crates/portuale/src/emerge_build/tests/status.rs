@@ -188,6 +188,7 @@ fn scheduler_status_mode_matches_portages_background_gates() {
         StatusMode {
             background: false,
             show_jobs: false,
+            verbose_level: 0,
         }
     );
     // `-j2`: background with Jobs.
@@ -196,6 +197,7 @@ fn scheduler_status_mode_matches_portages_background_gates() {
         StatusMode {
             background: true,
             show_jobs: true,
+            verbose_level: 0,
         }
     );
     // `-j2 --quiet`: background, Jobs suppressed.
@@ -204,6 +206,7 @@ fn scheduler_status_mode_matches_portages_background_gates() {
         StatusMode {
             background: true,
             show_jobs: false,
+            verbose_level: 0,
         }
     );
     // `-j2 --quiet --verbose`: background, Jobs back on.
@@ -212,6 +215,7 @@ fn scheduler_status_mode_matches_portages_background_gates() {
         StatusMode {
             background: true,
             show_jobs: true,
+            verbose_level: 0,
         }
     );
     // `--quiet` serial: background (even single-package), no Jobs.
@@ -220,6 +224,7 @@ fn scheduler_status_mode_matches_portages_background_gates() {
         StatusMode {
             background: true,
             show_jobs: false,
+            verbose_level: 0,
         }
     );
     // `--quiet --verbose` serial: background, Jobs on.
@@ -228,6 +233,7 @@ fn scheduler_status_mode_matches_portages_background_gates() {
         StatusMode {
             background: true,
             show_jobs: true,
+            verbose_level: 0,
         }
     );
     // `--quiet-build=y` serial (no `--quiet`/`--verbose`): background, and
@@ -237,6 +243,7 @@ fn scheduler_status_mode_matches_portages_background_gates() {
         StatusMode {
             background: true,
             show_jobs: true,
+            verbose_level: 0,
         }
     );
     // `--quiet-build=n` serial: foreground, like an uncaptured run.
@@ -245,6 +252,7 @@ fn scheduler_status_mode_matches_portages_background_gates() {
         StatusMode {
             background: false,
             show_jobs: false,
+            verbose_level: 0,
         }
     );
     // `-j2` with a one-package mergelist and no quiet: resets to serial and
@@ -254,6 +262,7 @@ fn scheduler_status_mode_matches_portages_background_gates() {
         StatusMode {
             background: false,
             show_jobs: false,
+            verbose_level: 0,
         }
     );
     // Same single-package `-j2` under `--quiet`: background stays.
@@ -262,6 +271,7 @@ fn scheduler_status_mode_matches_portages_background_gates() {
         StatusMode {
             background: true,
             show_jobs: false,
+            verbose_level: 0,
         }
     );
     // Bare `-j` (`usize::MAX`) counts as parallel.
@@ -270,6 +280,7 @@ fn scheduler_status_mode_matches_portages_background_gates() {
         StatusMode {
             background: true,
             show_jobs: true,
+            verbose_level: 0,
         }
     );
 }
@@ -342,6 +353,7 @@ fn status_display_counters_feed_the_jobs_line() {
         StatusMode {
             background: true,
             show_jobs: false,
+            verbose_level: 0,
         },
         3,
         crate::color::Colorizer::new(false),

@@ -39,13 +39,14 @@ pub(crate) fn merge_setup(
     } = opts;
     // The status-line blank rule lives in the merge functions' `StatusDisplay`;
     // only the background predicate computes here.
-    let status_mode = crate::emerge_build::scheduler_status_mode(
+    let mut status_mode = crate::emerge_build::scheduler_status_mode(
         jobs,
         quiet,
         quiet_build,
         entries.len(),
         verbose > 0,
     );
+    status_mode.verbose_level = verbose;
     let (status_mode, jobs) = crate::emerge_build::apply_interactive_tasks(
         status_mode,
         jobs,
