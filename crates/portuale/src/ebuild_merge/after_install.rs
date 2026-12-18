@@ -398,17 +398,19 @@ pub(crate) fn merge_after_install_finish(
 
     if !contents.is_empty() || !replaced.is_empty() {
         env_update::run_env_update(root)?;
-        // Prune preserved libs orphaned by this merge (no include feed:
-        // the new entry is already renamed into place).
-        // Portage: vartree.py, _prune_plib_registry
-        prune_unused_preserved_libs(PruneUnusedPreservedLibsArgs {
-            root,
-            unmerge_no_replacement: false,
-            being_unmerged: &|_| false,
-            exclude_cpvs: &[],
-            replacement_preserved: &BTreeMap::new(),
-            replacement_needed: &[],
-        })?;
+        if !contents.is_empty() {
+            // Prune preserved libs orphaned by this merge (no include feed:
+            // the new entry is already renamed into place).
+            // Portage: vartree.py, _prune_plib_registry
+            prune_unused_preserved_libs(PruneUnusedPreservedLibsArgs {
+                root,
+                unmerge_no_replacement: false,
+                being_unmerged: &|_| false,
+                exclude_cpvs: &[],
+                replacement_preserved: &BTreeMap::new(),
+                replacement_needed: &[],
+            })?;
+        }
     }
 
     // `elog_process` runs here, after the merge body and before the

@@ -1147,36 +1147,39 @@ pub(crate) fn unmerge_pkgfiles_into(
     // the old instance's linkmap data is excluded, and the replacing
     // package's `NEEDED` lines feed explicitly (see
     // `ebuild_merge::find_unused_preserved_libs`).
-    let being_unmerged: std::collections::BTreeSet<String> = portage_vdb::paths(&contents_text)
-        .map(|(_, p)| p.to_string())
-        .collect();
-    // The unmerged instance itself, plus (database backends) the same-slot
-    // instances this replace loop already unmerged: their entries stay
-    // installed until the publishing commit, so they must not feed the
-    // linkage map of the later instances' prune.
-    let exclude_cpvs: Vec<String> = if is_replacement {
-        std::iter::once(format!("{category}/{pf}"))
-            .chain(
-                options
-                    .already_unmerged
-                    .iter()
-                    .map(|gone| format!("{category}/{gone}")),
-            )
-            .collect()
-    } else {
-        Vec::new()
-    };
-    ebuild_merge::prune_unused_preserved_libs_into(
-        ebuild_merge::PruneUnusedPreservedLibsIntoArgs {
-            root,
-            unmerge_no_replacement: !is_replacement,
-            being_unmerged: &|p| being_unmerged.contains(p),
-            exclude_cpvs: &exclude_cpvs,
-            replacement_preserved,
-            replacement_needed,
-            retire,
-        },
-    )?;
+    let own_files = !contents_text.trim().is_empty();
+    if own_files {
+        let being_unmerged: std::collections::BTreeSet<String> = portage_vdb::paths(&contents_text)
+            .map(|(_, p)| p.to_string())
+            .collect();
+        // The unmerged instance itself, plus (database backends) the same-slot
+        // instances this replace loop already unmerged: their entries stay
+        // installed until the publishing commit, so they must not feed the
+        // linkage map of the later instances' prune.
+        let exclude_cpvs: Vec<String> = if is_replacement {
+            std::iter::once(format!("{category}/{pf}"))
+                .chain(
+                    options
+                        .already_unmerged
+                        .iter()
+                        .map(|gone| format!("{category}/{gone}")),
+                )
+                .collect()
+        } else {
+            Vec::new()
+        };
+        ebuild_merge::prune_unused_preserved_libs_into(
+            ebuild_merge::PruneUnusedPreservedLibsIntoArgs {
+                root,
+                unmerge_no_replacement: !is_replacement,
+                being_unmerged: &|p| being_unmerged.contains(p),
+                exclude_cpvs: &exclude_cpvs,
+                replacement_preserved,
+                replacement_needed,
+                retire,
+            },
+        )?;
+    }
 
     Ok(elog)
 }

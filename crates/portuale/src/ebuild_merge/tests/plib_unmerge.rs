@@ -301,6 +301,152 @@ fn find_unneeded_preserved_drops_a_self_contained_cycle() {
     assert!(unneeded.is_empty(), "{unneeded:?}");
 }
 
+/// Portage 3.0.84 1051: an unmerge of a package that owns no files skips the
+/// linkage-map prune entirely, so an already-orphaned preserved library stays
+/// until a package that owns files is unmerged or the merge-side prune runs.
+/// Portage: vartree.py, dblink._prune_plib_registry (`instance_owns_files`).
+#[test]
+fn unmerge_of_an_empty_package_skips_the_preserved_lib_prune() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    seed_orphaned_preserved_lib(&root);
+    let vdb_empty = root.join("var/db/pkg/dev-libs/empty-1.0");
+    std::fs::create_dir_all(&vdb_empty).unwrap();
+    std::fs::write(vdb_empty.join("CONTENTS"), "").unwrap();
+
+    run_pkgfiles_unmerge(&root, "empty", "empty-1.0");
+    assert!(
+        root.join("usr/lib/libkeep.so.1").is_file(),
+        "an instance owning no files cannot orphan a consumer; the prune must be skipped"
+    );
+    assert!(
+        read_plib_registry(&root)
+            .entries
+            .contains_key("dev-libs/provider:0"),
+        "the preserved-libs registry entry survives untouched"
+    );
+}
+
+/// The same orphaned library is pruned when the unmerged package owns files
+/// (and the preserved-libs registry has entries, so the prune still runs for
+/// a package with no soname).
+/// Portage: vartree.py, dblink._prune_plib_registry (registry entries branch).
+#[test]
+fn unmerge_of_a_package_with_files_still_prunes_an_orphaned_preserved_lib() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    seed_orphaned_preserved_lib(&root);
+    let vdb_user = root.join("var/db/pkg/dev-libs/user-1.0");
+    std::fs::create_dir_all(&vdb_user).unwrap();
+    std::fs::write(vdb_user.join("CONTENTS"), "obj /usr/bin/userprog abc 1\n").unwrap();
+
+    run_pkgfiles_unmerge(&root, "user", "user-1.0");
+    assert!(
+        !root.join("usr/lib/libkeep.so.1").exists(),
+        "a package owning files runs the registry prune"
+    );
+    assert!(
+        read_plib_registry(&root).entries.is_empty(),
+        "the pruned registry entry is dropped"
+    );
+}
+
+/// A package whose `NEEDED.ELF.2` lists no soname still unregisters its own
+/// registry record, even when the unmerge-side preserve computation is
+/// skipped.
+/// Portage: vartree.py, dblink._prune_plib_registry (unregister on unmerge).
+#[test]
+fn unmerge_of_a_soname_less_package_still_unregisters_its_registry_entry() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+    std::fs::write(root.join("usr/bin/tool"), b"x").unwrap();
+    let vdb = root.join("var/db/pkg/dev-libs/plain-1.0");
+    std::fs::create_dir_all(&vdb).unwrap();
+    std::fs::write(vdb.join("CONTENTS"), "obj /usr/bin/tool abc 1\n").unwrap();
+    std::fs::write(vdb.join("COUNTER"), "5\n").unwrap();
+    let mut entries = BTreeMap::new();
+    entries.insert(
+        "dev-libs/plain:0".to_string(),
+        (
+            "dev-libs/plain-1.0".to_string(),
+            "5".to_string(),
+            vec!["/usr/lib/libplain.so.1".to_string()],
+        ),
+    );
+    std::fs::create_dir_all(root.join("usr/lib")).unwrap();
+    std::fs::write(root.join("usr/lib/libplain.so.1"), b"x").unwrap();
+    write_plib_registry(
+        &root,
+        &PlibRegistry {
+            entries,
+            orig_entries: BTreeMap::new(),
+        },
+    )
+    .expect("seeding the registry succeeds");
+
+    let preserved = preserve_libs_on_unmerge(PreserveLibsOnUnmergeArgs {
+        root: &root,
+        category: "dev-libs",
+        pn: "plain",
+        pf: "plain-1.0",
+        slot: "0",
+        contents_text: "obj /usr/bin/tool abc 1\n",
+        is_replacement: false,
+    })
+    .expect("unmerge preserve computation succeeds");
+    assert!(preserved.is_empty());
+    assert!(
+        !read_plib_registry(&root)
+            .entries
+            .contains_key("dev-libs/plain:0"),
+        "the package's own registry entry is unregistered"
+    );
+}
+
+/// Seeds a root with an orphaned preserved library and a provider registry
+/// entry (no installed consumer).
+fn seed_orphaned_preserved_lib(root: &Path) {
+    std::fs::create_dir_all(root.join("usr/lib")).unwrap();
+    std::fs::write(root.join("usr/lib/libkeep.so.1"), b"fake elf").unwrap();
+    let mut entries = BTreeMap::new();
+    entries.insert(
+        "dev-libs/provider:0".to_string(),
+        (
+            "dev-libs/provider-1.0".to_string(),
+            "4".to_string(),
+            vec!["/usr/lib/libkeep.so.1".to_string()],
+        ),
+    );
+    write_plib_registry(
+        root,
+        &PlibRegistry {
+            entries,
+            orig_entries: BTreeMap::new(),
+        },
+    )
+    .expect("seeding the registry succeeds");
+}
+
+/// Runs the unmerge file-removal core for one installed package.
+fn run_pkgfiles_unmerge(root: &Path, package: &str, pf: &str) {
+    let mut listing = MergeListing::new(false);
+    crate::ebuild_unmerge::unmerge_pkgfiles_into(crate::ebuild_unmerge::UnmergePkgfilesIntoArgs {
+        root,
+        category: "dev-libs",
+        pn: package,
+        pf,
+        also_keep: &[],
+        options: &crate::ebuild_unmerge::UnmergeOptions::default(),
+        is_replacement: false,
+        replacement_preserved: &BTreeMap::new(),
+        replacement_needed: &[],
+        retire: None,
+        listing: &mut listing,
+    })
+    .expect("unmerge_pkgfiles_into succeeds");
+}
+
 /// `libs_still_linked`: a library stays needed while a file outside the
 /// removed set links against it, and only then (charter property 4).
 #[test]

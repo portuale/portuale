@@ -713,17 +713,19 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
 
     if !contents.is_empty() || !replaced_same_slot.is_empty() {
         env_update::run_env_update(root)?;
-        // Prune preserved libs orphaned by this merge, identical to
-        // `merge_after_install` (no include feed: the new entry is
-        // already renamed into place).
-        prune_unused_preserved_libs(PruneUnusedPreservedLibsArgs {
-            root,
-            unmerge_no_replacement: false,
-            being_unmerged: &|_| false,
-            exclude_cpvs: &[],
-            replacement_preserved: &BTreeMap::new(),
-            replacement_needed: &[],
-        })?;
+        if !contents.is_empty() {
+            // Prune preserved libs orphaned by this merge, identical to
+            // `merge_after_install` (no include feed: the new entry is
+            // already renamed into place).
+            prune_unused_preserved_libs(PruneUnusedPreservedLibsArgs {
+                root,
+                unmerge_no_replacement: false,
+                being_unmerged: &|_| false,
+                exclude_cpvs: &[],
+                replacement_preserved: &BTreeMap::new(),
+                replacement_needed: &[],
+            })?;
+        }
     }
 
     // `_elog_process` before the builddir removal below: the hooks'

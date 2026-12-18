@@ -80,15 +80,29 @@ pub(crate) fn preserve_libs_on_unmerge_into(
     let cpv = format!("{category}/{pf}");
 
     let mut registry = read_plib_registry(root);
+    let registry_preserved = registry.preserved_libs();
+    let registry_has_entries = !registry_preserved.is_empty();
+    let may_preserve = may_preserve_libs(
+        root,
+        category,
+        pf,
+        preserve_libs,
+        instance_owns_files,
+        &registry_preserved,
+    );
     // The orphan scan must see the registry before this package's entry is unregistered.
-    let preserved = if is_replacement || !instance_owns_files || !preserve_libs {
+    let preserved = if is_replacement
+        || !instance_owns_files
+        || !preserve_libs
+        || !(may_preserve || registry_has_entries)
+    {
         BTreeSet::new()
     } else {
         let old_contents: Vec<String> = portage_vdb::paths(contents_text)
             .map(|(_, path)| path.to_string())
             .collect();
 
-        let owner_entries = owner_entries_with_preserved_orphans(root, &registry.preserved_libs());
+        let owner_entries = owner_entries_with_preserved_orphans(root, &registry_preserved);
         let map = crate::needed_elf::rebuild(root, &owner_entries);
         let defpath =
             crate::needed_elf::getlibpaths(root, std::env::var("LD_LIBRARY_PATH").ok().as_deref());
