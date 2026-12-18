@@ -1109,26 +1109,51 @@ fn gating_path(
     None
 }
 
-/// Drops the runtime-only waits on later rows that still close a ring once the
-/// post-merge waits are gone; a wait outside every ring stays.
-// Portage: depgraph.py, _serialize_tasks (cycle break, ignore_medium)
-pub(crate) fn cut_forward_runtime_in_rings(
-    entries: &[GraphEntry],
-    blocking: &mut [HashSet<usize>],
-) {
-    let adj: Vec<Vec<usize>> = blocking
+/// The wait sets as sorted adjacency lists, the shape the ring finders take.
+fn sorted_adjacency(blocking: &[HashSet<usize>]) -> Vec<Vec<usize>> {
+    blocking
         .iter()
         .map(|ds| {
             let mut v: Vec<usize> = ds.iter().copied().collect();
             v.sort_unstable();
             v
         })
-        .collect();
+        .collect()
+}
+
+/// Drops the runtime-only waits on later rows that still close a ring once the
+/// post-merge waits are gone, then the waits on a later installed row that a
+/// ring still holds; a wait outside every ring stays.
+// Portage: depgraph.py, _serialize_tasks (cycle break, ignore_medium)
+pub(crate) fn cut_forward_runtime_in_rings(
+    entries: &[GraphEntry],
+    blocking: &mut [HashSet<usize>],
+) {
+    let adj = sorted_adjacency(blocking);
     let ring = portage_repo::strongly_connected_components(&adj);
     let ringed = cyclic_nodes(&adj);
     for &i in &ringed {
         blocking[i].retain(|&d| !(ring[i] == ring[d] && forward_runtime(entries, i, d)));
     }
+    // A ring that is left: a build dependency on a later row that is already
+    // installed is met by the installed copy, and the merge order put `i` first.
+    let adj = sorted_adjacency(blocking);
+    let ring = portage_repo::strongly_connected_components(&adj);
+    for &i in &cyclic_nodes(&adj) {
+        blocking[i].retain(|&d| !(ring[i] == ring[d] && forward_met_by_installed(entries, i, d)));
+    }
+}
+
+/// Whether row `i` names a later row `d` that is an installed package being
+/// upgraded or rebuilt: the edge is satisfied before `d` merges.
+// Portage: depgraph.py, _serialize_tasks (ignore_medium, satisfied edges)
+fn forward_met_by_installed(entries: &[GraphEntry], i: usize, d: usize) -> bool {
+    d > i
+        && !matches!(entries[d].outcome, PretendOutcome::New { .. })
+        && entries[i]
+            .deps
+            .iter()
+            .any(|e| e.category == entries[d].category && e.package == entries[d].package)
 }
 
 /// Whether every recorded edge of row `i` on row `d` is runtime-only and `d`

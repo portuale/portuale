@@ -156,3 +156,10 @@ the real dispatch loop without merging into the host. Production never sets it.
 
 ## fn gating_path
 - Found in a seed-desk `emerge -uDavN @world`: after the plan the process grew one Vec to 128 GB and was killed. The search records a parent for each row it reaches; when `from` sits on a ring it got a parent too, so rebuilding the path from `to` walked the ring forever. `from` never gets a parent now, which ends every chain at `from`. Pinned by `build_dep_edges_end_the_path_search_when_the_dependency_is_on_a_ring`.
+
+## fn forward_met_by_installed, fn cut_forward_runtime_in_rings
+
+- After the runtime-only cut, `cut_forward_runtime_in_rings` looks for rings again. In a ring that is left, a wait of row `i` on a later row `d` is dropped when `i` names `d` in its `deps` and `d` is an installed package being upgraded or rebuilt (`PretendOutcome` is not `New`): the installed copy meets the dependency, and the merge order already put `i` first.
+- Case: `glibc` builds with the installed `gcc` while `gcc` builds against `glibc`; both are upgrades in one plan. Without the second cut each waits on the other and the merge list stops with no build failing.
+- The match is by category and package name, not by edge kind, so a runtime edge also qualifies once the ring is still there. The wait of the later row on the earlier one stays, so the order is kept. Portage: `_serialize_tasks`, `ignore_medium`, which keeps only the unsatisfied build dependencies (see `docs/portage-serialize-tasks-cycles.md`).
+- Test: `forward_build_wait_on_an_installed_row_is_cut_in_a_ring` (fails without the second cut).

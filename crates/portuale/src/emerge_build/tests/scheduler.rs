@@ -2492,6 +2492,44 @@ fn forward_runtime_waits_are_cut_only_inside_a_ring() {
     assert_eq!(blocking[1], HashSet::from([0]), "the build wait stays");
 }
 
+/// glibc builds with the installed gcc while gcc builds against glibc: the
+/// build wait of the earlier row on an installed later row is cut in a ring.
+#[test]
+fn forward_build_wait_on_an_installed_row_is_cut_in_a_ring() {
+    let edge = |package: &str| portage_repo::DepEdge {
+        atom: format!("dev-libs/{package}"),
+        evaluated: format!("dev-libs/{package}"),
+        category: "dev-libs".into(),
+        package: package.into(),
+        priority: portage_repo::DepPriority {
+            buildtime: true,
+            ..portage_repo::DepPriority::default()
+        },
+        disjunctive: false,
+        alt: None,
+        key: 4,
+        walk_chosen: false,
+    };
+    let up = |package: &str| {
+        source_entry(
+            package,
+            PretendOutcome::Upgrade {
+                from: "1".into(),
+                to: "2".into(),
+            },
+        )
+    };
+    let mut libc = up("ringlibc");
+    libc.deps = vec![edge("ringcc")];
+    let mut cc = up("ringcc");
+    cc.deps = vec![edge("ringlibc")];
+    let entries = vec![libc, cc];
+    let mut blocking = vec![HashSet::from([1]), HashSet::from([0])];
+    cut_forward_runtime_in_rings(&entries, &mut blocking);
+    assert!(blocking[0].is_empty(), "the earlier row no longer waits");
+    assert_eq!(blocking[1], HashSet::from([0]), "the later row still waits");
+}
+
 /// A stage build that reinstalls a library late in the plan: the rows before it
 /// need only the installed copy, so their wait on the reinstall must not stop
 /// a build dependency further down from waiting on its helper.
