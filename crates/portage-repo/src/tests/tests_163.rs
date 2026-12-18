@@ -3693,3 +3693,96 @@ fn assemble_result_slot_operator_scan_gates_suppress_the_pairs() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// A slot-operator rebuild entry still names its provider as parent when the
+/// provider's installed instance was masked in backtracking, which drops the
+/// display pair but not the reason the consumer is in the plan.
+#[test]
+fn assemble_result_names_provider_parent_when_installed_pair_is_dropped() {
+    let dir = dir_163("asm-dropped-pair-parent");
+    let repos = repo_pkgs_163(&dir, &[("dev-libs/prov", "2.0", "0", "", "", "amd64")]);
+    install_163(&dir, "dev-libs", "prov-1.0", "0", &[]);
+    install_163(
+        &dir,
+        "dev-libs",
+        "cons-1.0",
+        "0",
+        &[("RDEPEND", "dev-libs/prov:0/0=")],
+    );
+    let config = cfg_163();
+    let no_strings: Vec<String> = Vec::new();
+    let atoms: Vec<String> = Vec::new();
+    let ctx = ctx_163(Ctx163Args {
+        root: &dir,
+        config: &config,
+        repos,
+        atoms: &atoms,
+        no_strings: &no_strings,
+        buildpkgonly: false,
+        backtrack_enabled: false,
+        ignore_slot_op: false,
+        rebuild_new_slot: true,
+        reachable: HashSet::new(),
+    });
+    let mut pass = pass_163();
+    let mut prov = entry_163(
+        "dev-libs",
+        "prov",
+        PretendOutcome::Upgrade {
+            from: "1.0".to_string(),
+            to: "2.0".to_string(),
+        },
+        &[],
+    );
+    prov.slot = Some("0".to_string());
+    prov.sub_slot = Some("1".to_string());
+    let mut cons = entry_163(
+        "dev-libs",
+        "cons",
+        PretendOutcome::Reinstall {
+            version: "1.0".to_string(),
+            changed_flags: Vec::new(),
+            deps_changed: false,
+            slot_changed: false,
+            rebuilt_binary: false,
+            new_repo: false,
+            slot_operator_rebuild: true,
+        },
+        &[],
+    );
+    cons.slot = Some("0".to_string());
+    cons.sub_slot = Some("0".to_string());
+    pass.entries = vec![prov, cons];
+    pass.abi_rebuilds = Some(vec![(
+        "dev-libs/prov-2.0".to_string(),
+        "dev-libs/cons-1.0".to_string(),
+    )]);
+    let mut params = BacktrackParams::default();
+    params
+        .slot_operator_replace_installed
+        .insert(("dev-libs".to_string(), "cons".to_string()));
+    params.runtime_pkg_mask.insert(
+        ("dev-libs".to_string(), "prov".to_string()),
+        vec![MaskEntry {
+            neg: "!=dev-libs/prov-1.0[installed]".to_string(),
+            reason: MaskReason::SlotConflict {
+                parents: Vec::new(),
+            },
+        }],
+    );
+    let result = assemble_result(&ctx, &params, pass, &config, 0);
+    assert!(
+        result.abi_rebuilds.is_empty(),
+        "the display pair is dropped"
+    );
+    let cons = result
+        .entries
+        .iter()
+        .find(|e| e.package == "cons")
+        .expect("the rebuilt consumer is in the plan");
+    assert_eq!(
+        cons.required_by,
+        vec![("dev-libs".to_string(), "prov".to_string())]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -83,6 +83,10 @@ pub(crate) fn assemble_result(
         ));
     }
     let extended = abi_rebuilds.len();
+    // The display filter below drops a pair whose provider is a masked
+    // installed instance, but the rebuilt consumer still needs that provider
+    // named as its parent so the graph says why it is in the plan.
+    let rebuild_parents = abi_rebuilds.clone();
     super::feedback::slot_conflict_backtrack::drop_masked_pairs(
         ctx.root,
         params,
@@ -365,7 +369,7 @@ pub(crate) fn assemble_result(
     });
     // A slot-operator rebuild joins the walk as a parentless root, so no edge says why it is in
     // the plan: name the provider whose new sub-slot caused it.
-    for (provider_cpv, consumer_cpv) in &abi_rebuilds {
+    for (provider_cpv, consumer_cpv) in &rebuild_parents {
         let provider = pass
             .entries
             .iter()

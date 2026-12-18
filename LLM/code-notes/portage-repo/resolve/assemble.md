@@ -7,6 +7,7 @@ Assembling the final result.
 - Backlog numbers removed from the comment (original text): A slot-operator rebuild joins the walk as a parentless root, so no edge says why it is in the plan: name the provider whose new sub-slot caused it (#713).
 
 ## fn assemble_result abi-rebuild fallback
+- #713 parent naming reads the full scan/continuity pair list before `drop_masked_pairs` removes display pairs for a masked installed provider, so a rebuilt consumer still names the provider whose new sub-slot put it in the plan.
 - Portage depgraph's slot-operator auto-rebuild (backlog #24 S3): the consumers themselves are walked nodes now (seeded + flipped in `run_pass` from `params.slot_operator_replace_installed`). `collect_feedback` already ran the scan for every pass it decided.
 - Nothing is synthesised here -- only the `_forced_rebuilds` display pairs are recomputed for `_show_abi_rebuild_info`.
 - Backlog #268: raw request atoms for the #252 gate.
