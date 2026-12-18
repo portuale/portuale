@@ -1,5 +1,50 @@
 use super::*;
 
+/// The local `Packages` index is parsed once for repeated lookups, and a
+/// rewrite (new inode) invalidates the cached copy. Portage caches the
+/// parsed index by `(st_ino, st_size, st_mtime_ns)` for digest lookups.
+// Portage: lib/portage/dbapi/bintree.py, _local_pkgindex_metadata
+#[test]
+fn cached_packages_index_parses_once_and_reparses_after_a_rewrite() {
+    let tmp = portage_util::TempDir::new("packages-index-cache");
+    let pkgdir = tmp.path();
+    std::fs::write(
+        pkgdir.join("Packages"),
+        "TIMESTAMP: 0\n\nCPV: dev-libs/a-1\nSLOT: 0\nSIZE: 1\n_mtime_: 1\nPATH: dev-libs/a-1.tbz2\n\n\
+         CPV: dev-libs/b-1\nSLOT: 0\nSIZE: 1\n_mtime_: 1\nPATH: dev-libs/b-1.tbz2\n",
+    )
+    .unwrap();
+    let first = cached_packages_index(pkgdir);
+    let second = cached_packages_index(pkgdir);
+    assert!(
+        std::sync::Arc::ptr_eq(&first, &second),
+        "the unchanged index must not be parsed twice"
+    );
+    assert_eq!(first.len(), 2);
+    assert_eq!(
+        first[0].get("CPV").map(String::as_str),
+        Some("dev-libs/a-1")
+    );
+
+    // An atomic rewrite gives the file a new inode, like Portage's
+    // `_pkgindex_write`; the cache must reparse and see the new digest.
+    let tmp_path = pkgdir.join("Packages.new");
+    let updated = "TIMESTAMP: 0\n\nCPV: dev-libs/a-1\nSLOT: 0\nSIZE: 1\n_mtime_: 1\nPATH: dev-libs/a-1.tbz2\nSHA512: zero\n\n\
+                   CPV: dev-libs/b-1\nSLOT: 0\nSIZE: 1\n_mtime_: 1\nPATH: dev-libs/b-1.tbz2\n";
+    std::fs::write(&tmp_path, updated).unwrap();
+    std::fs::rename(&tmp_path, pkgdir.join("Packages")).unwrap();
+    let third = cached_packages_index(pkgdir);
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &third),
+        "a rewritten index must be reparsed"
+    );
+    assert_eq!(
+        third[0].get("SHA512").map(String::as_str),
+        Some("zero"),
+        "the reparsed entry carries the new digest"
+    );
+}
+
 /// `build_local_binpkg_index` honours the CLI `$PKGDIR` scan when one exists.
 #[test]
 fn build_local_binpkg_index_uses_the_cli_scanned_binpkgs() {

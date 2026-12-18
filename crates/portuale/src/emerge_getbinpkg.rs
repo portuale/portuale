@@ -1888,8 +1888,9 @@ fn local_index_lists_cpv(
     build_id: Option<&str>,
 ) -> bool {
     let cpv = format!("{category}/{package}-{version}");
-    let mut candidates = portage_repo::read_packages_index(pkgdir)
-        .into_iter()
+    let entries = portage_repo::cached_packages_index(pkgdir);
+    let mut candidates = entries
+        .iter()
         .filter(|e| e.get("CPV").is_some_and(|c| c == &cpv))
         .peekable();
     if candidates.peek().is_none() {
@@ -1951,11 +1952,12 @@ fn local_index_record(
     } = args;
     let cpv = format!("{category}/{package}-{version}");
     let basename = binpkg_path.file_name()?.to_str()?;
-    let mut candidates: Vec<std::collections::HashMap<String, String>> =
-        portage_repo::read_packages_index(pkgdir)
-            .into_iter()
-            .filter(|e| e.get("CPV").is_some_and(|c| c == &cpv))
-            .collect();
+    let entries = portage_repo::cached_packages_index(pkgdir);
+    let mut candidates: Vec<std::collections::HashMap<String, String>> = entries
+        .iter()
+        .filter(|e| e.get("CPV").is_some_and(|c| c == &cpv))
+        .cloned()
+        .collect();
     if candidates.is_empty() {
         return None;
     }
@@ -3921,6 +3923,55 @@ mod tests {
         );
         assert!(!pkgdir.join("dev-libs/packagepkg-1.0.tbz2.partial").exists());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn local_index_record_sees_a_rewritten_packages_index() {
+        // The cached local index is reused while the file identity is
+        // unchanged; an atomic rewrite (new inode) reparses it so the digest
+        // record reflects the new index, like Portage's `_local_pkgindex`.
+        // Portage: lib/portage/dbapi/bintree.py, _local_pkgindex_metadata
+        let tmp = tempdir();
+        let pkgdir = tmp.join("pkgdir");
+        std::fs::create_dir_all(pkgdir.join("dev-libs")).unwrap();
+        let binpkg = pkgdir.join("dev-libs/a-1.gpkg.tar");
+        std::fs::write(&binpkg, b"file").unwrap();
+        let write_index = |md5: &str, sha512: Option<&str>| {
+            let mut stanza = format!(
+                "TIMESTAMP: 0\n\nCPV: dev-libs/a-1\nSLOT: 0\nSIZE: 4\n_mtime_: 1\nPATH: dev-libs/a-1.gpkg.tar\nMD5: {md5}\n"
+            );
+            if let Some(sha) = sha512 {
+                stanza.push_str(&format!("SHA512: {sha}\n"));
+            }
+            let new_path = pkgdir.join("Packages.new");
+            std::fs::write(&new_path, stanza).unwrap();
+            std::fs::rename(&new_path, pkgdir.join("Packages")).unwrap();
+        };
+        write_index("old", None);
+        let first = local_index_record(LocalIndexRecordArgs {
+            pkgdir: &pkgdir,
+            category: "dev-libs",
+            package: "a",
+            version: "1",
+            build_id: None,
+            binpkg_path: &binpkg,
+        })
+        .expect("record exists");
+        assert_eq!(first.get("MD5").map(String::as_str), Some("old"));
+        assert!(!first.contains_key("SHA512"));
+
+        write_index("new", Some("zero"));
+        let second = local_index_record(LocalIndexRecordArgs {
+            pkgdir: &pkgdir,
+            category: "dev-libs",
+            package: "a",
+            version: "1",
+            build_id: None,
+            binpkg_path: &binpkg,
+        })
+        .expect("record exists");
+        assert_eq!(second.get("MD5").map(String::as_str), Some("new"));
+        assert_eq!(second.get("SHA512").map(String::as_str), Some("zero"));
     }
 
     #[test]

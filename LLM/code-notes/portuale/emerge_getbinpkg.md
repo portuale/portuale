@@ -185,6 +185,7 @@ see `emerge_build/pretend_pass.md`.
 - Portage `_emerge/BinpkgVerifier._start`'s `os.stat` ENOENT text (`BinpkgVerifier.py:40-60`, backlog #187), as one block (each line `\n`-terminated, no surrounding blanks -- the bed oracle's bytes): the stale-index arm when the cpv is still in the `<pkgdir>/Packages` index (the file was removed without refreshing it), else Portage's `!!! Fetching Binary failed` arm. Pure shaper, for tests and the `build.log` write alike.
 
 ## fn local_index_record
+- Reads `portage_repo::cached_packages_index`, which parses `<pkgdir>/Packages` once per file `(ino, size, mtime_ns)` and reparses after a rewrite (Portage `bintree._local_pkgindex_metadata`, 3.0.84).
 - The `<pkgdir>/Packages` index record vouching for a local binpkg merge (Portage `bintree._get_digests`' own index read, backlog #174): the stanza whose `CPV` is `<category>/<package>-<version>`. With several (multi-instance `BUILD_ID`s), the `BUILD_ID` picks -- else the stanza whose `PATH` basename is the located file's own name, so a moved file still verifies against its own record. `None` when no stanza vouches (the file was synthesized at scan from its own bytes). A record without `SIZE` still returns here -- Portage's "verifies nothing without one" (`BinpkgVerifier._start`'s early OK) lives in `verify_binpkg_against_index`, not in the lookup.
 
 ## fn checksum_filter_from_config
@@ -211,6 +212,7 @@ see `emerge_build/pretend_pass.md`.
 - Backlog #574: the suffix renders through `portage_repo::root_with_trailing_slash`, like the #566 progress family. Portage builds the suffix from `pkg.root` (`Scheduler.py:2587-2599`), and `Package.root` is `root_config.root` (`Package.py:124`), which `set_root_override` normalises to exactly one trailing slash (`LocationsManager.py:383-386`). The `ROOT == "/"` branch stays: the helper returns `/` for `/`, and an unconditional suffix would print `for /`. `failed_install_pkg_msg` (the `to` half) and the interactive notice (`Scheduler.py:521-525`) got the same fix in the same slice.
 
 ## fn local_index_lists_cpv
+- Reads the same `portage_repo::cached_packages_index` cache as `local_index_record`.
 - A `BUILD_ID` matching nothing still leaves the plain `CPV` hit: Portage's `cpv_exists` passes a plain string, which `_instance_key_multi_instance` resolves to the latest instance (`virtual.py:53-68`) -- any surviving instance keeps it true.
 
 ## fn resolve_local_binpkg

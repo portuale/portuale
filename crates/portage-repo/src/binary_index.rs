@@ -14,6 +14,52 @@ pub fn read_packages_index(pkgdir: &Path) -> Vec<HashMap<String, String>> {
     parse_packages_index(&text).1
 }
 
+/// Stat identity of one `<pkgdir>/Packages` file, the tuple Portage's
+/// `_local_pkgindex` compares so a rewrite invalidates its parsed copy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PackagesIndexKey {
+    ino: u64,
+    size: u64,
+    mtime_ns: i64,
+}
+
+fn packages_index_key(path: &Path) -> Option<PackagesIndexKey> {
+    use std::os::unix::fs::MetadataExt;
+    let st = fs::metadata(path).ok()?;
+    Some(PackagesIndexKey {
+        ino: st.ino(),
+        size: st.len(),
+        mtime_ns: st
+            .mtime()
+            .saturating_mul(1_000_000_000)
+            .saturating_add(st.mtime_nsec()),
+    })
+}
+
+/// Parses `<pkgdir>/Packages` once per file identity `(st_ino, st_size,
+/// st_mtime_ns)`, reparsing after a rewrite. A missing file is an empty list.
+// Portage: lib/portage/dbapi/bintree.py, _local_pkgindex_metadata
+pub fn cached_packages_index(pkgdir: &Path) -> std::sync::Arc<Vec<HashMap<String, String>>> {
+    type Entry = (
+        Option<PackagesIndexKey>,
+        std::sync::Arc<Vec<HashMap<String, String>>>,
+    );
+    static CACHE: OnceLock<RwLock<HashMap<PathBuf, Entry>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    let key = packages_index_key(&pkgdir.join("Packages"));
+    if let Some((cached_key, entries)) = cache.read().unwrap().get(pkgdir)
+        && *cached_key == key
+    {
+        return entries.clone();
+    }
+    let entries = std::sync::Arc::new(read_packages_index(pkgdir));
+    cache
+        .write()
+        .unwrap()
+        .insert(pkgdir.to_path_buf(), (key, entries.clone()));
+    entries
+}
+
 /// Splits index text into its global header block and one `HashMap` per
 /// package entry. [`read_packages_index`] drops the header.
 pub fn parse_packages_index(text: &str) -> (HashMap<String, String>, Vec<HashMap<String, String>>) {
