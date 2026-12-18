@@ -140,6 +140,8 @@ pub(crate) fn dispatch_standalone_actions(
         nodeps,
         dynamic_deps,
         ignore_built_slot_operator_deps,
+        jobs,
+        load_average,
     })
 }
 
@@ -184,6 +186,8 @@ pub(crate) struct DispatchQueriesArgs<'a> {
     pub(crate) nodeps: bool,
     pub(crate) dynamic_deps: bool,
     pub(crate) ignore_built_slot_operator_deps: bool,
+    pub(crate) jobs: usize,
+    pub(crate) load_average: Option<f64>,
 }
 
 /// The query actions: config, search, news, info and status, then the cleaning and removal actions.
@@ -227,6 +231,8 @@ pub(crate) fn dispatch_queries(args: DispatchQueriesArgs<'_>) -> Option<ExitCode
         nodeps,
         dynamic_deps,
         ignore_built_slot_operator_deps,
+        jobs,
+        load_average,
     } = args;
     if config_action {
         return Some(run_config_action(RunConfigActionArgs {
@@ -339,6 +345,8 @@ pub(crate) fn dispatch_queries(args: DispatchQueriesArgs<'_>) -> Option<ExitCode
         nodeps,
         dynamic_deps,
         ignore_built_slot_operator_deps,
+        jobs,
+        load_average,
     }) {
         return Some(code);
     }
@@ -373,6 +381,8 @@ pub(crate) struct DispatchMaintenanceArgs<'a> {
     pub(crate) nodeps: bool,
     pub(crate) dynamic_deps: bool,
     pub(crate) ignore_built_slot_operator_deps: bool,
+    pub(crate) jobs: usize,
+    pub(crate) load_average: Option<f64>,
 }
 
 /// The cleaning actions: clean and rage-clean, then the removal actions.
@@ -401,6 +411,8 @@ pub(crate) fn dispatch_maintenance(args: DispatchMaintenanceArgs<'_>) -> Option<
         nodeps,
         dynamic_deps,
         ignore_built_slot_operator_deps,
+        jobs,
+        load_average,
     } = args;
     if clean_action {
         return Some(run_clean_pretend(RunCleanPretendArgs {
@@ -417,6 +429,8 @@ pub(crate) fn dispatch_maintenance(args: DispatchMaintenanceArgs<'_>) -> Option<
             noinfo: config_features_list(config).iter().any(|t| t == "noinfo"),
             repos,
             config,
+            jobs,
+            load_average,
         }));
     }
     // `--rage-clean`: a fast `--unmerge` (identical `--pretend` display).
@@ -438,6 +452,10 @@ pub(crate) fn dispatch_maintenance(args: DispatchMaintenanceArgs<'_>) -> Option<
             color,
             quiet,
             noinfo: config_features_list(config).iter().any(|t| t == "noinfo"),
+            jobs,
+            load_average,
+            ordered: true,
+            unmerge_deps: None,
         }));
     }
 
@@ -466,6 +484,8 @@ pub(crate) fn dispatch_maintenance(args: DispatchMaintenanceArgs<'_>) -> Option<
         nodeps,
         dynamic_deps,
         ignore_built_slot_operator_deps,
+        jobs,
+        load_average,
     })
 }
 
@@ -492,6 +512,8 @@ pub(crate) struct DispatchRemovalArgs<'a> {
     pub(crate) nodeps: bool,
     pub(crate) dynamic_deps: bool,
     pub(crate) ignore_built_slot_operator_deps: bool,
+    pub(crate) jobs: usize,
+    pub(crate) load_average: Option<f64>,
 }
 
 /// The removal actions: unmerge, depclean and prune.
@@ -518,6 +540,8 @@ pub(crate) fn dispatch_removal(args: DispatchRemovalArgs<'_>) -> Option<ExitCode
         nodeps,
         dynamic_deps,
         ignore_built_slot_operator_deps,
+        jobs,
+        load_average,
     } = args;
     // `--nodeps` forces `--dynamic-deps` off: no dep walk to apply it to.
     // Portage: _emerge/create_depgraph_params.py; resolve_plan.rs does the
@@ -543,6 +567,10 @@ pub(crate) fn dispatch_removal(args: DispatchRemovalArgs<'_>) -> Option<ExitCode
             color,
             quiet,
             noinfo: config_features_list(config).iter().any(|t| t == "noinfo"),
+            jobs,
+            load_average,
+            ordered: true,
+            unmerge_deps: None,
         }));
     }
     if depclean {
@@ -565,6 +593,8 @@ pub(crate) fn dispatch_removal(args: DispatchRemovalArgs<'_>) -> Option<ExitCode
             color,
             quiet,
             noinfo: config_features_list(config).iter().any(|t| t == "noinfo"),
+            jobs,
+            load_average,
         }));
     }
     if prune {
@@ -583,6 +613,8 @@ pub(crate) fn dispatch_removal(args: DispatchRemovalArgs<'_>) -> Option<ExitCode
                 noinfo: config_features_list(config).iter().any(|t| t == "noinfo"),
                 repos,
                 config,
+                jobs,
+                load_average,
             }));
         }
         return Some(run_prune_pretend(RunPrunePretendArgs {
@@ -603,6 +635,8 @@ pub(crate) fn dispatch_removal(args: DispatchRemovalArgs<'_>) -> Option<ExitCode
             color,
             quiet,
             noinfo: config_features_list(config).iter().any(|t| t == "noinfo"),
+            jobs,
+            load_average,
         }));
     }
     None

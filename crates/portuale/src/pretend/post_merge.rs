@@ -72,6 +72,8 @@ pub(crate) struct RunAutocleanAfterMergeArgs<'a> {
     pub(crate) quiet: bool,
     pub(crate) noinfo: bool,
     pub(crate) color: &'a Colorizer,
+    pub(crate) jobs: usize,
+    pub(crate) load_average: Option<f64>,
 }
 
 /// After a successful non-`--pretend`/non-`--buildpkgonly` merge with a
@@ -92,6 +94,8 @@ pub(crate) fn run_autoclean_after_merge(args: RunAutocleanAfterMergeArgs<'_>) {
         quiet,
         noinfo,
         color,
+        jobs,
+        load_average,
     } = args;
     println!(">>> Auto-cleaning packages...");
     // The `>>> Using system located in ROOT tree <root>/` notice for a
@@ -114,6 +118,8 @@ pub(crate) fn run_autoclean_after_merge(args: RunAutocleanAfterMergeArgs<'_>) {
         noinfo,
         repos,
         config,
+        jobs,
+        load_average,
     });
 }
 

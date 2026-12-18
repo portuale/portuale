@@ -704,5 +704,6 @@ mod remote;
 mod resume;
 mod status;
 mod unmerge;
+mod unmerge_parallel;
 mod user_virtuals;
 mod world;

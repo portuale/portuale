@@ -1343,6 +1343,8 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
                 quiet: opts.quiet,
                 noinfo: config_features_list(config).iter().any(|t| t == "noinfo"),
                 color: &color,
+                jobs: opts.jobs,
+                load_average: opts.load_average,
             });
         }
 

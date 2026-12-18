@@ -91,6 +91,13 @@ pub(crate) struct RunUnmergePretendArgs<'a> {
     /// resolved-config `FEATURES` read; computed by each caller.
     pub(crate) quiet: bool,
     pub(crate) noinfo: bool,
+    pub(crate) jobs: usize,
+    pub(crate) load_average: Option<f64>,
+    /// Portage's `ordered` flag for the removal loop: an ordered unmerge is
+    /// parallel only when `unmerge_deps` maps each cpv to what must precede it.
+    pub(crate) ordered: bool,
+    pub(crate) unmerge_deps:
+        Option<&'a std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
 }
 
 /// Per `(category, package)`: the selected and the protected versions.
@@ -120,6 +127,10 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
         color,
         quiet,
         noinfo,
+        jobs,
+        load_average,
+        ordered,
+        unmerge_deps,
     } = args;
     if targets.is_empty() {
         // Portage prints the no-atoms usage on stdout, naming the action,
@@ -352,6 +363,10 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
             repos,
             config,
             autoclean: false,
+            jobs,
+            load_average,
+            ordered,
+            unmerge_deps,
         });
     }
     if json {
@@ -592,6 +607,144 @@ pub(crate) fn unmerge_backup_features(config: &portage_profile::Config) -> (bool
     let backup = resolved.split_whitespace().any(|t| t == "unmerge-backup");
     (backup, resolved)
 }
+/// Arguments of [`run_parallel_unmerge`].
+pub(crate) struct ParallelUnmergeArgs<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) portage_tmpdir: &'a Path,
+    pub(crate) scratch: &'a Path,
+    pub(crate) removal_list: &'a [(String, String, String)],
+    pub(crate) deps: &'a std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    pub(crate) options: &'a ebuild_merge::MergeOptions,
+    pub(crate) backup: Option<&'a ebuild_package::PackageOptions>,
+    pub(crate) resolved_features: &'a str,
+    pub(crate) color: &'a Colorizer,
+    pub(crate) jobs: usize,
+    pub(crate) load_average: Option<f64>,
+}
+
+fn append_failure_log(path: &Path, error: &str) {
+    use std::io::Write as _;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{error}");
+    }
+}
+
+/// Unmerges every package through the scheduler, each with its own build
+/// log and world cleanup. On failure no further packages start, the running
+/// ones finish, and the failures and never-started packages are reported.
+/// Portage: _emerge/unmerge.py, _unmerge_parallel
+pub(crate) fn run_parallel_unmerge(args: ParallelUnmergeArgs<'_>) -> Result<(), ExitCode> {
+    let ParallelUnmergeArgs {
+        root,
+        portage_tmpdir,
+        scratch,
+        removal_list,
+        deps,
+        options,
+        backup,
+        resolved_features,
+        color,
+        jobs,
+        load_average,
+    } = args;
+    let cpvs: Vec<String> = removal_list
+        .iter()
+        .map(|(category, package, version)| format!("{category}/{package}-{version}"))
+        .collect();
+    let deps = symlink_deps(root, &cpvs, deps);
+    let mut scheduler = UnmergeScheduler::new(&cpvs, &deps);
+    let _group = match ebuild_merge::fs_lock_group(root) {
+        Ok(group) => group,
+        Err(e) => {
+            eprintln!("emerge: {e}");
+            return Err(ExitCode::from(1));
+        }
+    };
+    let progress = std::sync::atomic::AtomicUsize::new(0);
+    let total = cpvs.len();
+    let on_start = |cpv: &str| {
+        let count = progress.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        println!(
+            ">>> Unmerging ({} of {}) {}...",
+            color.c("MERGE_LIST_PROGRESS", &count.to_string()),
+            color.c("MERGE_LIST_PROGRESS", &total.to_string()),
+            cpv
+        );
+    };
+    let worker = |cpv: &str| -> UnmergeTaskResult {
+        let Some((category, rest)) = cpv.split_once('/') else {
+            return UnmergeTaskResult {
+                status: Err(format!("{cpv}: malformed cpv")),
+                log_path: None,
+            };
+        };
+        let Some((package, version)) = portage_repo::split_pf(rest) else {
+            return UnmergeTaskResult {
+                status: Err(format!("{cpv}: malformed cpv")),
+                log_path: None,
+            };
+        };
+        let pf = format!("{package}-{version}");
+        let log_path = crate::emerge_build::build_log_path(
+            portage_tmpdir,
+            category,
+            &package,
+            &version,
+            resolved_features,
+        );
+        let mut package_options = options.clone();
+        package_options.log_file = Some(log_path.clone());
+        let section = ebuild_phases::merge_critical_section();
+        let removed = ebuild_merge::unmerge_one_installed(ebuild_merge::UnmergeOneInstalledArgs {
+            root,
+            category,
+            package: &package,
+            pf: &pf,
+            also_keep: &[],
+            scratch_dir: scratch,
+            portage_tmpdir,
+            options: &package_options,
+            backup,
+            is_replacement: false,
+            replaced_by_version: None,
+            replacement_preserved: &BTreeMap::new(),
+            replacement_needed: &[],
+            deferred_delete: None,
+        });
+        drop(section);
+        let status = removed.and_then(|()| deselect_from_world(root, category, &package));
+        if let Err(e) = &status {
+            append_failure_log(&log_path, e);
+        }
+        UnmergeTaskResult {
+            status,
+            log_path: Some(log_path),
+        }
+    };
+    run_unmerge_scheduler(&mut scheduler, jobs, load_average, &on_start, &worker);
+    if scheduler.failures.is_empty() && scheduler.remaining().is_empty() {
+        return Ok(());
+    }
+    for failure in &scheduler.failures {
+        eprintln!("!!! unmerge FAILURE: {}", failure.cpv);
+        if let Some(path) = &failure.log_path
+            && path.exists()
+        {
+            eprintln!("!!! Log file: '{}'", path.display());
+        }
+    }
+    let remaining = scheduler.remaining();
+    if !remaining.is_empty() {
+        eprintln!("!!! Not unmerged: {}", remaining.join(" "));
+    }
+    let retval = scheduler.failures.first().map_or(1, |f| f.returncode);
+    Err(ExitCode::from(u8::try_from(retval).unwrap_or(1)))
+}
+
 /// Arguments of [`execute_unmerge`].
 pub(crate) struct ExecuteUnmergeArgs<'a> {
     pub(crate) removal_list: &'a [(String, String, String)],
@@ -614,6 +767,11 @@ pub(crate) struct ExecuteUnmergeArgs<'a> {
     /// they live in `post_emerge`, after the auto-clean.
     /// Portage: post_emerge.py, post_emerge
     pub(crate) autoclean: bool,
+    pub(crate) jobs: usize,
+    pub(crate) load_average: Option<f64>,
+    pub(crate) ordered: bool,
+    pub(crate) unmerge_deps:
+        Option<&'a std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
 }
 
 pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
@@ -628,6 +786,10 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
         repos,
         config,
         autoclean,
+        jobs,
+        load_average,
+        ordered,
+        unmerge_deps,
     } = args;
     // `^C` / `SIGTERM` stop the removal and exit 128+N, like the merge runs.
     let _exit_on_signal =
@@ -640,6 +802,7 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
     // `UNINSTALL_IGNORE` from the resolved scalar (the synthetic base when
     // `make.globals` was not read), not the raw process env.
     options.apply_uninstall_ignore(config);
+    options.resolved_config = Some(std::sync::Arc::new(config.clone()));
     // Resolved `FEATURES` for the backup gate and both option sets, as the
     // merge paths do.
     // Portage: dbapi/vartree.py, dblink._pre_unmerge_backup
@@ -659,54 +822,83 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
         )
     });
     let scratch = portage_tmpdir.join("portage").join("_unmerge_src");
-    let total = removal_list.len();
-    for (idx, (category, package, version)) in removal_list.iter().enumerate() {
-        let pf = format!("{package}-{version}");
-        println!(
-            ">>> Unmerging ({} of {}) {}/{}...",
-            color.c("MERGE_LIST_PROGRESS", &(idx + 1).to_string()),
-            color.c("MERGE_LIST_PROGRESS", &total.to_string()),
-            category,
-            pf
-        );
-        // Hold the signal watcher off until this package's files and its vdb
-        // entry are both done; a section taken after a signal never opens.
-        let section = ebuild_phases::merge_critical_section();
-        let removed = ebuild_merge::unmerge_one_installed(ebuild_merge::UnmergeOneInstalledArgs {
+    let parallel_deps: Option<
+        std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    > = if ordered {
+        unmerge_deps.cloned()
+    } else {
+        Some(std::collections::BTreeMap::new())
+    };
+    if removal_list.len() > 1
+        && jobs > 1
+        && let Some(deps) = parallel_deps
+    {
+        if let Err(code) = run_parallel_unmerge(ParallelUnmergeArgs {
             root,
-            category,
-            package,
-            pf: &pf,
-            also_keep: &[],
-            scratch_dir: &scratch,
             portage_tmpdir: &portage_tmpdir,
+            scratch: &scratch,
+            removal_list,
+            deps: &deps,
             options: &options,
             backup: backup.as_ref(),
-            is_replacement: false,
-            // Standalone `emerge -C`: no replacing version.
-            replaced_by_version: None,
-            replacement_preserved: &BTreeMap::new(),
-            replacement_needed: &[],
-            deferred_delete: None,
-        });
-        drop(section);
-        if let Err(e) = removed {
-            // The notice prints when the vdb changed (at least one package
-            // was already removed); a failure on the very first removal
-            // changed nothing and stays silent.
-            // Portage: post_emerge.py, post_emerge
-            if idx > 0 {
-                display_news_notice_if_any(repos, root, config, color);
-            }
-            eprintln!("emerge: {e}");
-            return ExitCode::from(1);
+            resolved_features: &resolved_features,
+            color,
+            jobs,
+            load_average,
+        }) {
+            return code;
         }
-        if let Err(e) = deselect_from_world(root, category, package) {
-            // The package itself is already removed above, so the notice prints.
-            // Portage: post_emerge.py, post_emerge
-            display_news_notice_if_any(repos, root, config, color);
-            eprintln!("emerge: {e}");
-            return ExitCode::from(1);
+    } else {
+        let total = removal_list.len();
+        for (idx, (category, package, version)) in removal_list.iter().enumerate() {
+            let pf = format!("{package}-{version}");
+            println!(
+                ">>> Unmerging ({} of {}) {}/{}...",
+                color.c("MERGE_LIST_PROGRESS", &(idx + 1).to_string()),
+                color.c("MERGE_LIST_PROGRESS", &total.to_string()),
+                category,
+                pf
+            );
+            // Hold the signal watcher off until this package's files and its vdb
+            // entry are both done; a section taken after a signal never opens.
+            let section = ebuild_phases::merge_critical_section();
+            let removed =
+                ebuild_merge::unmerge_one_installed(ebuild_merge::UnmergeOneInstalledArgs {
+                    root,
+                    category,
+                    package,
+                    pf: &pf,
+                    also_keep: &[],
+                    scratch_dir: &scratch,
+                    portage_tmpdir: &portage_tmpdir,
+                    options: &options,
+                    backup: backup.as_ref(),
+                    is_replacement: false,
+                    // Standalone `emerge -C`: no replacing version.
+                    replaced_by_version: None,
+                    replacement_preserved: &BTreeMap::new(),
+                    replacement_needed: &[],
+                    deferred_delete: None,
+                });
+            drop(section);
+            if let Err(e) = removed {
+                // The notice prints when the vdb changed (at least one package
+                // was already removed); a failure on the very first removal
+                // changed nothing and stays silent.
+                // Portage: post_emerge.py, post_emerge
+                if idx > 0 {
+                    display_news_notice_if_any(repos, root, config, color);
+                }
+                eprintln!("emerge: {e}");
+                return ExitCode::from(1);
+            }
+            if let Err(e) = deselect_from_world(root, category, package) {
+                // The package itself is already removed above, so the notice prints.
+                // Portage: post_emerge.py, post_emerge
+                display_news_notice_if_any(repos, root, config, color);
+                eprintln!("emerge: {e}");
+                return ExitCode::from(1);
+            }
         }
     }
     // Hand each removed package's `pkg_prerm`/`pkg_postrm` elog output to

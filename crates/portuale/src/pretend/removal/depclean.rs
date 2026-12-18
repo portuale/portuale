@@ -328,6 +328,8 @@ pub(crate) struct RunDepcleanPretendArgs<'a> {
     /// Suppression of the post-removal info-regen block; computed by the caller.
     pub(crate) quiet: bool,
     pub(crate) noinfo: bool,
+    pub(crate) jobs: usize,
+    pub(crate) load_average: Option<f64>,
 }
 
 /// `emerge --depclean`: the packages nothing in `@world` ∪ `@system` needs
@@ -358,6 +360,8 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         color,
         quiet,
         noinfo,
+        jobs,
+        load_average,
     } = args;
     // Bare-name targets get their category from the vdb; shared with `--prune`.
     // Portage: _emerge/actions.py, action_depclean
@@ -602,6 +606,10 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         color,
         quiet,
         noinfo,
+        jobs,
+        load_average,
+        ordered: result.ordered,
+        unmerge_deps: result.unmerge_deps.as_ref(),
     });
     // The stats block prints after the removal returns. A mid-removal
     // failure still prints it here, then propagates the code: a harmless

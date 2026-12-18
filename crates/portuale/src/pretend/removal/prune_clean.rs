@@ -26,6 +26,8 @@ pub(crate) struct RunPrunePretendArgs<'a> {
     /// Suppression of the post-removal info-regen block; computed by the caller.
     pub(crate) quiet: bool,
     pub(crate) noinfo: bool,
+    pub(crate) jobs: usize,
+    pub(crate) load_average: Option<f64>,
 }
 
 /// `emerge --prune`: unlike `--depclean` there is no `* ` advisory block
@@ -53,6 +55,8 @@ pub(crate) fn run_prune_pretend(args: RunPrunePretendArgs<'_>) -> ExitCode {
         color,
         quiet,
         noinfo,
+        jobs,
+        load_average,
     } = args;
     let args = match resolve_cleanup_args(targets, root, "prune") {
         Ok(a) => a,
@@ -143,6 +147,10 @@ pub(crate) fn run_prune_pretend(args: RunPrunePretendArgs<'_>) -> ExitCode {
         color,
         quiet,
         noinfo,
+        jobs,
+        load_average,
+        ordered: result.ordered,
+        unmerge_deps: result.unmerge_deps.as_ref(),
     })
 }
 
@@ -176,6 +184,8 @@ pub(crate) struct RunPruneNodepsPretendArgs<'a> {
     /// GLEP 42 count notice.
     pub(crate) repos: &'a [portage_repo::RepoConfig],
     pub(crate) config: &'a portage_profile::Config,
+    pub(crate) jobs: usize,
+    pub(crate) load_average: Option<f64>,
 }
 
 /// `emerge --prune --nodeps`: no dependency check at all. For every cp with
@@ -198,6 +208,8 @@ pub(crate) fn run_prune_nodeps_pretend(args: RunPruneNodepsPretendArgs<'_>) -> E
         noinfo,
         repos,
         config,
+        jobs,
+        load_average,
     } = args;
     run_prune_nodeps_or_clean(RunPruneNodepsOrCleanArgs {
         targets,
@@ -215,6 +227,8 @@ pub(crate) fn run_prune_nodeps_pretend(args: RunPruneNodepsPretendArgs<'_>) -> E
         noinfo,
         repos,
         config,
+        jobs,
+        load_average,
     })
 }
 
@@ -236,6 +250,8 @@ pub(crate) struct RunCleanPretendArgs<'a> {
     /// GLEP 42 count notice.
     pub(crate) repos: &'a [portage_repo::RepoConfig],
     pub(crate) config: &'a portage_profile::Config,
+    pub(crate) jobs: usize,
+    pub(crate) load_average: Option<f64>,
 }
 
 /// `emerge --clean`: identical to `--prune --nodeps` except the best/rest
@@ -258,6 +274,8 @@ pub(crate) fn run_clean_pretend(args: RunCleanPretendArgs<'_>) -> ExitCode {
         noinfo,
         repos,
         config,
+        jobs,
+        load_average,
     } = args;
     run_prune_nodeps_or_clean(RunPruneNodepsOrCleanArgs {
         targets,
@@ -275,6 +293,8 @@ pub(crate) fn run_clean_pretend(args: RunCleanPretendArgs<'_>) -> ExitCode {
         noinfo,
         repos,
         config,
+        jobs,
+        load_average,
     })
 }
 /// Arguments of [`run_prune_nodeps_or_clean`].
@@ -301,6 +321,8 @@ pub(crate) struct RunPruneNodepsOrCleanArgs<'a> {
     /// GLEP 42 count notice.
     pub(crate) repos: &'a [portage_repo::RepoConfig],
     pub(crate) config: &'a portage_profile::Config,
+    pub(crate) jobs: usize,
+    pub(crate) load_average: Option<f64>,
 }
 
 pub(crate) fn run_prune_nodeps_or_clean(args: RunPruneNodepsOrCleanArgs<'_>) -> ExitCode {
@@ -320,6 +342,8 @@ pub(crate) fn run_prune_nodeps_or_clean(args: RunPruneNodepsOrCleanArgs<'_>) -> 
         noinfo,
         repos,
         config,
+        jobs,
+        load_average,
     } = args;
     let action = if is_clean { "clean" } else { "prune" };
     let args = match resolve_cleanup_args(targets, root, action) {
@@ -461,6 +485,10 @@ pub(crate) fn run_prune_nodeps_or_clean(args: RunPruneNodepsOrCleanArgs<'_>) -> 
             repos,
             config,
             autoclean,
+            jobs,
+            load_average,
+            ordered: false,
+            unmerge_deps: None,
         });
     }
     if json {

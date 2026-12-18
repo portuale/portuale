@@ -54,6 +54,8 @@ fn autoclean_unmerge_arm_removes_the_outdated_instance() {
         quiet: true,
         noinfo: true,
         color: &color,
+        jobs: 1,
+        load_average: None,
     });
     assert!(
         !root.join("var/db/pkg/dev-libs/old-1").exists(),
@@ -89,6 +91,8 @@ fn autoclean_no_outdated_arm_changes_nothing() {
         quiet: true,
         noinfo: true,
         color: &color,
+        jobs: 1,
+        load_average: None,
     });
     assert!(
         entry.is_dir(),
@@ -129,6 +133,8 @@ fn autoclean_tail_prints_the_using_system_header_exactly_once() {
             quiet: false,
             noinfo: true,
             color: &color,
+            jobs: 1,
+            load_average: None,
         });
         let _ = std::fs::remove_dir_all(&root);
         return;
