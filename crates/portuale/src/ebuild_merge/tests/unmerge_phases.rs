@@ -20,9 +20,16 @@ fn seed_entry(root: &Path, pf: &str, slot: &str, env: Option<&[u8]>) {
 
 fn phases(root: &Path, pf: &str, options: &MergeOptions) -> Vec<String> {
     let (package, version) = portage_repo::split_pf(pf).unwrap();
-    unmerge_phases_to_run(root, "dev-libs", &package, &version, pf, options)
-        .into_iter()
-        .collect()
+    unmerge_phases_to_run(UnmergePhasesToRunArgs {
+        root,
+        category: "dev-libs",
+        package: &package,
+        version: &version,
+        pf,
+        options,
+    })
+    .into_iter()
+    .collect()
 }
 
 #[test]
@@ -56,8 +63,10 @@ fn hook_files_and_profile_bashrc_make_a_phase_run() {
     let env_a = bz2("src_install () \n{\n    :\n}\n");
     seed_entry(&root, "A-1", "0", Some(&env_a));
 
-    let mut options = MergeOptions::default();
-    options.config_root = cfg.clone();
+    let mut options = MergeOptions {
+        config_root: cfg.clone(),
+        ..MergeOptions::default()
+    };
     let hook = cfg.join("etc/portage/env/dev-libs/A");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
     std::fs::write(&hook, "pre_pkg_prerm() { :; }\n").unwrap();
@@ -81,11 +90,13 @@ fn hook_files_and_profile_bashrc_make_a_phase_run() {
     std::fs::remove_file(&bashrc).unwrap();
     let profile = cfg.join("profile.bashrc");
     std::fs::write(&profile, "post_pkg_postrm() { :; }\n").unwrap();
-    let mut config = portage_profile::Config::default();
-    config.profile_bashrc_nodes = vec![portage_profile::ProfileBashrcNode {
-        profile_bashrc: Some(profile),
-        package_bashrc: Vec::new(),
-    }];
+    let config = portage_profile::Config {
+        profile_bashrc_nodes: vec![portage_profile::ProfileBashrcNode {
+            profile_bashrc: Some(profile),
+            package_bashrc: Vec::new(),
+        }],
+        ..portage_profile::Config::default()
+    };
     options.resolved_config = Some(std::sync::Arc::new(config));
     assert_eq!(phases(&root, "A-1", &options), vec!["postrm"]);
 }

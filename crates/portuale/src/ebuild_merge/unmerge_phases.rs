@@ -26,18 +26,29 @@ fn version_without_revision(version: &str) -> &str {
     }
 }
 
+/// Arguments of [`unmerge_phases_to_run`].
+pub(crate) struct UnmergePhasesToRunArgs<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) category: &'a str,
+    pub(crate) package: &'a str,
+    pub(crate) version: &'a str,
+    pub(crate) pf: &'a str,
+    pub(crate) options: &'a MergeOptions,
+}
+
 /// The phases `prerm` and `postrm` that would run anything for an installed
 /// package, from its `environment.bz2` and the hook files `ebuild.sh` would
 /// source. A missing or unreadable saved environment returns both phases.
 /// Portage: dbapi/vartree.py, dblink._unmerge_phases_to_run
-pub(crate) fn unmerge_phases_to_run(
-    root: &Path,
-    category: &str,
-    package: &str,
-    version: &str,
-    pf: &str,
-    options: &MergeOptions,
-) -> BTreeSet<String> {
+pub(crate) fn unmerge_phases_to_run(args: UnmergePhasesToRunArgs<'_>) -> BTreeSet<String> {
+    let UnmergePhasesToRunArgs {
+        root,
+        category,
+        package,
+        version,
+        pf,
+        options,
+    } = args;
     let db = portage_vdb::for_root(root);
     let key = portage_vdb::EntryKey::new(category, pf);
     let Ok(Some(compressed)) = db.read_file(&key, "environment.bz2") else {
@@ -63,15 +74,15 @@ pub(crate) fn unmerge_phases_to_run(
     let config_root = ebuild_phases::config_root_with_slash(config_root);
     let portage_bashrc = PathBuf::from(format!("{config_root}etc/portage/bashrc"));
     let hook_dir = PathBuf::from(format!("{config_root}etc/portage/env"));
-    let hook_files = ebuild_phases::phase_hook_files(
-        &profile_bashrc,
-        Some(&portage_bashrc),
-        Some(&hook_dir),
+    let hook_files = ebuild_phases::phase_hook_files(ebuild_phases::PhaseHookFilesArgs {
+        profile_bashrc: &profile_bashrc,
+        portage_bashrc: Some(&portage_bashrc),
+        hook_dir: Some(&hook_dir),
         category,
-        package,
-        version_without_revision(version),
+        pn: package,
+        pv: version_without_revision(version),
         pf,
-        &main_slot,
-    );
+        slot: &main_slot,
+    });
     ebuild_phases::phases_to_run(&env, &UNMERGE_PHASES, &hook_files)
 }

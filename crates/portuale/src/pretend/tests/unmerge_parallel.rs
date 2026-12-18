@@ -99,14 +99,24 @@ fn write_order_pkg(seed: &Seed<'_>, root: &Path, pn: &str, exports: &str) {
     seed.package(pn, "1", exports, &contents);
 }
 
-fn run_parallel(
-    root: &Path,
-    ptmp: &Path,
-    options: &MergeOptions,
-    removal_list: &[(String, String, String)],
-    deps: &BTreeMap<String, BTreeSet<String>>,
+struct ParallelCase<'a> {
+    root: &'a Path,
+    ptmp: &'a Path,
+    options: &'a MergeOptions,
+    removal_list: &'a [(String, String, String)],
+    deps: &'a BTreeMap<String, BTreeSet<String>>,
     jobs: usize,
-) -> Result<(), ExitCode> {
+}
+
+fn run_parallel(case: ParallelCase<'_>) -> Result<(), ExitCode> {
+    let ParallelCase {
+        root,
+        ptmp,
+        options,
+        removal_list,
+        deps,
+        jobs,
+    } = case;
     let color = Colorizer::new(false);
     run_parallel_unmerge(ParallelUnmergeArgs {
         root,
@@ -151,8 +161,15 @@ fn parallel_unmerge_respects_dependent_order_and_runs_partners_concurrently() {
         (cpv("C"), BTreeSet::from([cpv("B")])),
     ]);
     let options = MergeOptions::default();
-    run_parallel(&root, &ptmp, &options, &removal_list, &deps, 4)
-        .expect("parallel unmerge succeeds");
+    run_parallel(ParallelCase {
+        root: &root,
+        ptmp: &ptmp,
+        options: &options,
+        removal_list: &removal_list,
+        deps: &deps,
+        jobs: 4,
+    })
+    .expect("parallel unmerge succeeds");
 
     for pn in ["A", "B", "C", "D", "E"] {
         assert!(
@@ -215,7 +232,14 @@ fn parallel_unmerge_failure_stops_new_work_and_keeps_the_waiters() {
         (cpv("C"), BTreeSet::from([cpv("B")])),
     ]);
     let options = MergeOptions::default();
-    let result = run_parallel(&root, &ptmp, &options, &removal_list, &deps, 4);
+    let result = run_parallel(ParallelCase {
+        root: &root,
+        ptmp: &ptmp,
+        options: &options,
+        removal_list: &removal_list,
+        deps: &deps,
+        jobs: 4,
+    });
     assert!(result.is_err(), "the unmerge of B must fail");
     assert!(
         !root.join("var/db/pkg/dev-libs/A-1").exists(),
@@ -267,7 +291,15 @@ fn parallel_unmerge_makes_a_directory_symlink_owner_wait_for_the_files_beneath_i
     ];
     let deps = BTreeMap::new();
     let options = MergeOptions::default();
-    run_parallel(&root, &ptmp, &options, &removal_list, &deps, 4).expect("unmerge succeeds");
+    run_parallel(ParallelCase {
+        root: &root,
+        ptmp: &ptmp,
+        options: &options,
+        removal_list: &removal_list,
+        deps: &deps,
+        jobs: 4,
+    })
+    .expect("unmerge succeeds");
     assert!(
         !root.join("usr/share/link").symlink_metadata().is_ok(),
         "the symlink to the directory must not be left behind"

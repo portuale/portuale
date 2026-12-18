@@ -18,20 +18,33 @@ static SOURCES_FILE_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?:^|[\s;&|(){}])(?:source|\.)\s").expect("static regex is valid")
 });
 
+/// Arguments of [`phase_hook_files`].
+pub(crate) struct PhaseHookFilesArgs<'a> {
+    pub(crate) profile_bashrc: &'a [PathBuf],
+    pub(crate) portage_bashrc: Option<&'a Path>,
+    pub(crate) hook_dir: Option<&'a Path>,
+    pub(crate) category: &'a str,
+    pub(crate) pn: &'a str,
+    pub(crate) pv: &'a str,
+    pub(crate) pf: &'a str,
+    pub(crate) slot: &'a str,
+}
+
 /// The hook files `ebuild.sh`'s `__source_all_bashrcs` would source for one
 /// package: the profile/package bashrcs made for it, `PORTAGE_BASHRC`, and
 /// the per-package files under `PM_EBUILD_HOOK_DIR/<category>/`.
 /// Portage: doebuild.py, _phase_hook_files
-pub(crate) fn phase_hook_files(
-    profile_bashrc: &[PathBuf],
-    portage_bashrc: Option<&Path>,
-    hook_dir: Option<&Path>,
-    category: &str,
-    pn: &str,
-    pv: &str,
-    pf: &str,
-    slot: &str,
-) -> Vec<PathBuf> {
+pub(crate) fn phase_hook_files(args: PhaseHookFilesArgs<'_>) -> Vec<PathBuf> {
+    let PhaseHookFilesArgs {
+        profile_bashrc,
+        portage_bashrc,
+        hook_dir,
+        category,
+        pn,
+        pv,
+        pf,
+        slot,
+    } = args;
     let mut files: Vec<PathBuf> = profile_bashrc.to_vec();
     if let Some(bashrc) = portage_bashrc {
         files.push(bashrc.to_path_buf());
@@ -110,16 +123,16 @@ mod tests {
         let package = dir.join("package.bashrc");
         let bashrc = dir.join("etc/portage/bashrc");
         let hook_dir = dir.join("etc/portage/env");
-        let files = phase_hook_files(
-            &[profile.clone(), package.clone()],
-            Some(&bashrc),
-            Some(&hook_dir),
-            "dev-libs",
-            "E",
-            "1.2.3",
-            "E-1.2.3-r4",
-            "2",
-        );
+        let files = phase_hook_files(PhaseHookFilesArgs {
+            profile_bashrc: &[profile.clone(), package.clone()],
+            portage_bashrc: Some(&bashrc),
+            hook_dir: Some(&hook_dir),
+            category: "dev-libs",
+            pn: "E",
+            pv: "1.2.3",
+            pf: "E-1.2.3-r4",
+            slot: "2",
+        });
         assert_eq!(
             files,
             vec![

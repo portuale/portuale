@@ -2,6 +2,9 @@
 
 use crate::*;
 
+/// Cpv -> cpvs that must be unmerged before it.
+pub(crate) type UnmergeDeps = std::collections::BTreeMap<String, BTreeSet<String>>;
+
 /// Portage `emerge --depclean`'s removal list (`_calc_depclean` +
 /// `create_cleanlist`): every installed package NOT reachable, over the
 /// installed dependency graph (the live-overlay `*DEPEND` when
@@ -41,7 +44,7 @@ pub struct DepcleanResult {
     pub unreadable: Vec<(String, String)>,
     /// For an ordered cleanlist, each cpv -> the dependent cpvs that must be
     /// unmerged before it. `None` when the cleanlist is unordered.
-    pub unmerge_deps: Option<std::collections::BTreeMap<String, BTreeSet<String>>>,
+    pub unmerge_deps: Option<UnmergeDeps>,
 }
 
 /// A dependency string with USE applied, split into the atoms every
@@ -234,11 +237,7 @@ pub(crate) fn topological_removal_order_with_deps(
     dynamic_deps: bool,
     ignore_built_slot_operator_deps: bool,
     cleanlist: Vec<InstalledPackage>,
-) -> (
-    bool,
-    Vec<InstalledPackage>,
-    Option<std::collections::BTreeMap<String, BTreeSet<String>>>,
-) {
+) -> (bool, Vec<InstalledPackage>, Option<UnmergeDeps>) {
     let n = cleanlist.len();
     if n < 2 {
         return (false, cleanlist, None);
@@ -373,7 +372,7 @@ pub(crate) fn topological_removal_order_with_deps(
         .map(|(idx, pkg)| (pkg.cpv(), idx))
         .collect();
     let cpv_of: Vec<String> = cleanlist.iter().map(InstalledPackage::cpv).collect();
-    let unmerge_deps: std::collections::BTreeMap<String, BTreeSet<String>> = (0..n)
+    let unmerge_deps: UnmergeDeps = (0..n)
         .map(|i| {
             let cpv = cpv_of[i].clone();
             let earlier: BTreeSet<String> = rev[i]

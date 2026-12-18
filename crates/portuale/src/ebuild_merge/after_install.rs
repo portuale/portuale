@@ -750,7 +750,14 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
     let version = pf.strip_prefix(&format!("{package}-")).unwrap_or(pf);
     let run_phases: BTreeSet<String> =
         if entry_file_is_regular(root, category, pf, &format!("{pf}.ebuild")) {
-            unmerge_phases_to_run(root, category, package, version, pf, options)
+            unmerge_phases_to_run(UnmergePhasesToRunArgs {
+                root,
+                category,
+                package,
+                version,
+                pf,
+                options,
+            })
         } else {
             BTreeSet::new()
         };
