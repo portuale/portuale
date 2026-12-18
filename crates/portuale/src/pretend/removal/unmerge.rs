@@ -679,12 +679,14 @@ pub(crate) fn run_parallel_unmerge(args: ParallelUnmergeArgs<'_>) -> Result<(), 
         let Some((category, rest)) = cpv.split_once('/') else {
             return UnmergeTaskResult {
                 status: Err(format!("{cpv}: malformed cpv")),
+                returncode: 1,
                 log_path: None,
             };
         };
         let Some((package, version)) = portage_repo::split_pf(rest) else {
             return UnmergeTaskResult {
                 status: Err(format!("{cpv}: malformed cpv")),
+                returncode: 1,
                 log_path: None,
             };
         };
@@ -722,6 +724,7 @@ pub(crate) fn run_parallel_unmerge(args: ParallelUnmergeArgs<'_>) -> Result<(), 
         }
         UnmergeTaskResult {
             status,
+            returncode: 1,
             log_path: Some(log_path),
         }
     };
@@ -729,20 +732,30 @@ pub(crate) fn run_parallel_unmerge(args: ParallelUnmergeArgs<'_>) -> Result<(), 
     if scheduler.failures.is_empty() && scheduler.remaining().is_empty() {
         return Ok(());
     }
+    let (report, retval) = parallel_failure_report(&scheduler);
+    eprint!("{report}");
+    Err(ExitCode::from(u8::try_from(retval).unwrap_or(1)))
+}
+
+/// The stderr text and exit code for a parallel unmerge that failed or left
+/// packages unstarted. The code is the first failure's own, else 1.
+/// Portage: unmerge.py, _unmerge_parallel
+pub(crate) fn parallel_failure_report(scheduler: &UnmergeScheduler) -> (String, i32) {
+    let mut report = String::new();
     for failure in &scheduler.failures {
-        eprintln!("!!! unmerge FAILURE: {}", failure.cpv);
+        report.push_str(&format!("!!! unmerge FAILURE: {}\n", failure.cpv));
         if let Some(path) = &failure.log_path
             && path.exists()
         {
-            eprintln!("!!! Log file: '{}'", path.display());
+            report.push_str(&format!("!!! Log file: '{}'\n", path.display()));
         }
     }
     let remaining = scheduler.remaining();
     if !remaining.is_empty() {
-        eprintln!("!!! Not unmerged: {}", remaining.join(" "));
+        report.push_str(&format!("!!! Not unmerged: {}\n", remaining.join(" ")));
     }
     let retval = scheduler.failures.first().map_or(1, |f| f.returncode);
-    Err(ExitCode::from(u8::try_from(retval).unwrap_or(1)))
+    (report, retval)
 }
 
 /// Arguments of [`execute_unmerge`].
@@ -954,6 +967,7 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
 /// Drop every world atom for the removed package unless some installed
 /// version still satisfies it; all other atoms are kept untouched. The file
 /// is rewritten sorted, with comment and `@set` lines not carried forward.
+/// The read-modify-write runs under the root's unmerge lock.
 /// Portage: _sets/files.py, WorldSelectedPackagesSet.cleanPackage
 pub(crate) fn deselect_from_world(
     root: &Path,
@@ -961,6 +975,8 @@ pub(crate) fn deselect_from_world(
     package: &str,
 ) -> Result<(), String> {
     let mykey = format!("{category}/{package}");
+    let lock = ebuild_merge::root_unmerge_lock(root);
+    let _held = lock.lock().unwrap_or_else(|p| p.into_inner());
     let mut current = read_world_atoms(root)?;
     let before = current.len();
     current.retain(|raw| {

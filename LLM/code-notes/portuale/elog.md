@@ -33,6 +33,7 @@ Elog message collection and dispatch (Portage's `lib/portage/elog/`). Context mo
 
 ## fn collect_all
 - Reads `${t_dir}/logging/*` for one package -- every `LOG`/`INFO`/`WARN`/`ERROR`/`QA` line, in `EBUILD_PHASES` order, unfiltered (Portage's `collect_ebuild_messages`). Empty when there is nothing there.
+- Files are decoded lossily (`from_utf8_lossy`), as Python's `errors='replace'`; an invalid byte must not drop the phase's other messages.
 
 ## fn collect_all_phases
 - `collect_all`, restricted to the named phases -- Portage's `_elog_process(phasefilter=...)`, which `dblink.unmerge()` calls with `("prerm", "postrm")` so a package's stale install-time `${T}/logging` files don't resurface on removal. The builddir is cleaned after every merge since backlog #42, but `FEATURES=noclean`/`keepwork` can still keep one, so the filter stays load-bearing.

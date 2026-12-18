@@ -240,7 +240,10 @@ fn parallel_unmerge_failure_stops_new_work_and_keeps_the_waiters() {
         deps: &deps,
         jobs: 4,
     });
-    assert!(result.is_err(), "the unmerge of B must fail");
+    assert_eq!(
+        format!("{:?}", result.expect_err("the unmerge of B must fail")),
+        format!("{:?}", ExitCode::from(1)),
+    );
     assert!(
         !root.join("var/db/pkg/dev-libs/A-1").exists(),
         "A must be unmerged"
@@ -307,4 +310,43 @@ fn parallel_unmerge_makes_a_directory_symlink_owner_wait_for_the_files_beneath_i
     assert!(!root.join("usr/share/real/file").exists());
     assert!(!root.join("var/db/pkg/dev-libs/L-1").exists());
     assert!(!root.join("var/db/pkg/dev-libs/M-1").exists());
+}
+
+#[test]
+fn concurrent_world_deselects_lose_no_removal() {
+    let tmp = TempDir::new("pretend-parallel-world-deselect");
+    let root = tmp.join("root");
+    let names: Vec<String> = (0..16).map(|i| format!("pkg{i}")).collect();
+    let world: String = names.iter().map(|n| format!("dev-libs/{n}\n")).collect();
+    std::fs::create_dir_all(root.join("var/lib/portage")).unwrap();
+    std::fs::write(root.join("var/lib/portage/world"), world).unwrap();
+    let barrier = std::sync::Barrier::new(names.len());
+    std::thread::scope(|scope| {
+        for name in &names {
+            let (root, barrier) = (&root, &barrier);
+            scope.spawn(move || {
+                barrier.wait();
+                deselect_from_world(root, "dev-libs", name).unwrap();
+            });
+        }
+    });
+    let left = read_world_atoms(&root).unwrap();
+    assert!(left.is_empty(), "removals lost: {left:?}");
+}
+
+#[test]
+fn a_failing_parallel_unmerge_reports_not_unmerged_and_the_task_code() {
+    let deps = BTreeMap::from([("C".to_string(), BTreeSet::from(["B".to_string()]))]);
+    let cpvs: Vec<String> = ["B", "C"].into_iter().map(String::from).collect();
+    let mut scheduler = UnmergeScheduler::new(&cpvs, &deps);
+    let worker = |_: &str| UnmergeTaskResult {
+        status: Err("boom".to_string()),
+        returncode: 3,
+        log_path: None,
+    };
+    run_unmerge_scheduler(&mut scheduler, 2, None, &|_| {}, &worker);
+    let (report, code) = parallel_failure_report(&scheduler);
+    assert_eq!(code, 3);
+    assert!(report.contains("!!! unmerge FAILURE: B\n"), "{report}");
+    assert!(report.contains("!!! Not unmerged: C\n"), "{report}");
 }

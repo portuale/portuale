@@ -32,3 +32,6 @@ Parallel unmerge scheduling and its symlink-to-directory dependency edges.
   with files beneath a symlink adds that symlink's owner as waiting for it
   unless the owner already transitively waits for the package. Entries outside
   `cpvs` (like `X` in the test) are preserved.
+
+## fn task_exited
+- A failed task keeps its own `returncode` (`UnmergeTaskResult::returncode`); Portage's `UnmergeScheduler` returns `failures[0][1]`, not a fixed 1.

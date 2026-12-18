@@ -15,6 +15,8 @@ pub(crate) struct UnmergeFailure {
 /// What one worker returned for a package.
 pub(crate) struct UnmergeTaskResult {
     pub(crate) status: Result<(), String>,
+    /// The task's exit code; read only when `status` is an error.
+    pub(crate) returncode: i32,
     pub(crate) log_path: Option<PathBuf>,
 }
 
@@ -136,7 +138,7 @@ impl UnmergeScheduler {
             }
             Err(_) => self.failures.push(UnmergeFailure {
                 cpv: cpv.to_string(),
-                returncode: 1,
+                returncode: result.returncode,
                 log_path: result.log_path,
             }),
         }
@@ -350,11 +352,13 @@ mod tests {
             } else {
                 Ok(())
             },
+            returncode: 7,
             log_path: Some(PathBuf::from("/tmp/unmerge.log")),
         };
         run_unmerge_scheduler(&mut scheduler, 2, None, &|_| {}, &worker);
         assert_eq!(scheduler.failures.len(), 1);
         assert_eq!(scheduler.failures[0].cpv, "B");
+        assert_eq!(scheduler.failures[0].returncode, 7);
         assert_eq!(scheduler.remaining(), vec!["C"]);
     }
 

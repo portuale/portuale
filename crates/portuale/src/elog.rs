@@ -128,9 +128,10 @@ pub fn collect_all(t_dir: &Path) -> Vec<ElogMessage> {
     let logging = t_dir.join("logging");
     let mut out = Vec::new();
     for phase in EBUILD_PHASES {
-        let Ok(content) = std::fs::read_to_string(logging.join(phase)) else {
+        let Ok(bytes) = std::fs::read(logging.join(phase)) else {
             continue;
         };
+        let content = String::from_utf8_lossy(&bytes);
         for line in content.split('\n') {
             if line.is_empty() {
                 continue;
@@ -1225,6 +1226,20 @@ mod tests {
         let d = TempDir::new("elog_test");
         std::fs::create_dir_all(d.join("logging")).unwrap();
         d
+    }
+
+    #[test]
+    fn collect_keeps_a_message_with_cr_escape_and_invalid_utf8() {
+        let t = tmpdir();
+        std::fs::write(
+            t.join("logging/install"),
+            b"LOG first\nWARN a\rb \x1b[K bad \xff byte\nINFO last\n",
+        )
+        .unwrap();
+        let msgs = collect_all(&t);
+        let got: Vec<&str> = msgs.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(got, vec!["first", "a\rb \x1b[K bad \u{fffd} byte", "last"]);
+        let _ = std::fs::remove_dir_all(&t);
     }
 
     #[test]

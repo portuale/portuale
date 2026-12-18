@@ -62,6 +62,10 @@
 
 ## fn deselect_from_world
 - Ports Portage's `WorldSelectedPackagesSet.cleanPackage` (`_sets/files.py:336`), called by Portage's `unmerge()` right after each package is removed. The file rewrite matches Portage and `update_world_file` (Portage's `.write`). A world file that ends up empty is written empty (Portage's `replace([])`).
+- Parallel unmerge workers call it from several threads, so the read-modify-write runs under `root_unmerge_lock(root)`; Portage does the same under `sets["selected"].lock()`. Without it two removals can read the same file and one is lost.
+
+## fn parallel_failure_report
+- Builds the `!!! unmerge FAILURE` / `!!! Log file` / `!!! Not unmerged:` text and the exit code (the first failure's own `returncode`, as `failures[0][1]`) so the failure path is testable.
 
 ## fn print_unmerge_row
 - Ports Portage's `_unmerge_display` per-package rows: `(mytype + ": ").rjust(14)`; each `selected` version is `colorize("UNMERGE_WARN", v + " ")` (red), each `protected`/`omitted` version `colorize("GOOD", v + " ")` (green) -- the label and `none` stay plain. Reproduced faithfully, trailing spaces and all.
