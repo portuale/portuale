@@ -31,11 +31,27 @@ The post-install merge driver and same-slot unmerge.
 - Elog is Portage's `dblink.unmerge()` `self._elog_process(phasefilter=("prerm", "postrm"))`: the superseded versions' `pkg_prerm`/`pkg_postrm` `elog`/`ewarn`/`eerror` output reaches the `echo`/`save`/`save_summary` modules, exactly as `emerge -C` does through `execute_unmerge`. Each old PF's `${T}` is `unmerge_one_installed`'s `run_phase_from_saved_env` builddir (`<PORTAGE_TMPDIR>/portage/<cat>/<pf>/temp`), which here only holds `prerm`/`postrm` logs. Colour resolves the way every non-graph path does (`NO_COLOR` / not-a-tty aware). The `split_elog` argument is the merge path's resolved list when set (#37 S3); the standalone fallback is the raw env.
 
 ## fn unmerge_one_installed
+- Portage 3.0.84 1056/1057: unmerge hooks are selected by
+  `unmerge_phases_to_run` (saved `environment.bz2` functions plus the hook
+  files `ebuild.sh` sources) instead of `DEFINED_PHASES`, and both phases are
+  skipped only when no `.ebuild` is present or neither source can run anything
+  for that phase. When `prerm` is skipped and `postrm` runs, any stale
+  `${T}/environment` (left under `FEATURES=keeptemp`) is unlinked first
+  (`FileNotFoundError` ignored), matching `dblink.unmerge`'s `elif "postrm" in
+  run_phases` branch. On a database backend the per-root `root_unmerge_lock` is
+  held around the call so parallel unmerges cannot overwrite each other's
+  deferred preserved-libs/config-memory snapshots (1071).
 - A replace-loop phase failure is logged, never fatal: Portage's `treewalk()` replace loop is a literal `# TODO: Check status and abort if necessary` that doesn't, and Portage's `emerge -C` loop only aborts on the file-removal core failing, not on a phase.
 - `backup` is `Some` only for standalone removals with `FEATURES=unmerge-backup` (Portage's `dblink._pre_unmerge_backup`, at the very top of `dblink.unmerge()` before `pkg_prerm` and before a single file is touched): a `quickpkg` of the still-installed package into `$PKGDIR` (`ebuild_package::quickpkg_from_vdb`). A quickpkg failure aborts the unmerge, Portage's `if retval != os.EX_OK: ... return retval`. The replace loop passes `None`: its `_pre_merge_backup`/`downgrade-backup` path is a documented cut.
 - Feat#157 S4.2: a standalone unmerge on a database backend collects its D4 writes and commits them with the row's deletion.
 
 ## fn run_vdb_saved_env_phase
+- Portage 3.0.84 1056: PRERM/POSTRM seeding follows `EbuildPhase._async_start_exit`:
+  `prerm` (and `config`) extracts `environment.bz2` whenever it exists,
+  `postrm` extracts only when saved env exists and `${T}/environment` is
+  absent, so a prerm that ran keeps its saved variables (PMS); an unmerge hook
+  whose saved environment is missing falls back to `ebuild.sh` sourcing the vdb
+  ebuild (ebuild requirement still enforced for non-unmerge phases).
 - Unlike `unmerge_one_installed`'s internal hook runner this does not gate on `DEFINED_PHASES`: the caller decides (Portage's `emerge --config` runs `pkg_config` unconditionally, Portage's `doebuild(ebuildpath, "config", ...)`).
 - Both files go to bash / a copier by path (N9): the entry's own directory on `files`; on a database backend a scratch copy of the two files under `scratch_dir` (feat#157 S4.1; nothing is stored back, the phase gets no `PORTAGE_UPDATE_ENV`).
 - Each unmerge seeds its own (old version's) builddir once. An unmerge's `prerm`/`postrm` never rewrites a vdb env (the entry is on its way out). Portage does not give an unmerge hook `REPLACING_VERSIONS`.

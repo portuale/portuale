@@ -10,7 +10,16 @@ depclean, prune and clean selection.
 - Result fields: already in Portage `_calc_depclean`'s own unmerge order (see `topological_removal_order`); `required_count` is Portage `req_pkg_count` (the `Required packages:` stat); `ordered` mirrors Portage `_unmerge_display`'s own `if not ordered:` regroup branch, `unmerge.py:459-474`; the caller is `run_depclean_pretend` / `run_prune_pretend`.
 - `kept_parents`: Portage `create_cleanlist`'s `elif "--verbose": show_parents(pkg)` (`actions.py:1324`/`1331`). No-args covers all kept packages; args covers only the `args`-matched ones. Each `(package, parent_lines)` -- `parent_lines` already rendered and sorted the way `show_parents` emits them (`<parent> requires <atom>, <atom>` per line, lines sorted ascending, atoms within a line sorted by atom package-name descending). A kept package whose only parent is the internal protected-set (Portage `protected_set_name` filter) contributes no entry.
 
-## fn topological_removal_order
+## fn topological_removal_order / topological_removal_order_with_deps
+- Portage 3.0.84 1072 adds `_depclean_result.unmerge_deps`: in the ordered
+  branch `dependents = {node: graph.parent_nodes(node)}` is captured before the
+  graph is consumed, then after `cleanlist` is built each node maps to the
+  dependents whose cpv appears earlier in `cleanlist` (a dependent later in
+  the list had its edge dropped to break a cycle, so it is excluded).
+  `DepcleanResult.unmerge_deps` is that `BTreeMap` for an ordered cleanlist
+  (`Some`) and `None` for an unordered one; `topological_removal_order_with_deps`
+  returns `(ordered, cleanlist, unmerge_deps)` and the old two-value
+  `topological_removal_order` wrapper is test-only.
 - Portage `_calc_depclean`'s own unmerge-order pass (`actions.py:1591-1731`): build a digraph over the cleanlist where an edge `depender -> dep` exists whenever one cleanlist member satisfies another's `DEPEND` / `RDEPEND` / `BDEPEND` / `PDEPEND` / `IDEPEND` (flattened against the depender's own vdb `USE`), then topologically sort it so each package is unmerged *before* the packages it depends on.
 - `deps[i]` = indices `j` such that `cleanlist[i]` depends on `cleanlist[j]`, i.e. `i` must be unmerged before `j`. `edge_prio[(i, j)]` = the highest `UnmergeDepPriority` seen for it.
 - Returns `(ordered, cleanlist)`. With no edges at all (`len(graph.order) == len(graph.root_nodes())` in Portage), `ordered` is `false` and the input order (the `cat`/`pn`/version sort `depclean_cleanlist` already applied) is kept -- Portage `_unmerge_display` then does its own `cat/pn` grouping. With edges the order is Portage's `nodes.sort(reverse=True)` repeated pop. Rationale quoted from Portage: "to avoid breaking things that may need to run during pkg_prerm or pkg_postrm".

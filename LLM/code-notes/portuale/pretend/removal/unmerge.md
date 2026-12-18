@@ -39,6 +39,14 @@
 - This is the **raw process-env fallback**, for the CLI boundaries with no resolved config (`ebuild <file>`) and for the two `execute_unmerge` reads (`unmerge-backup`, `split-elog`) that predate its resolved `config` param (backlog #196 fix round 1) and keep the old fallback. Every build/merge path reads the resolved list instead: `config_features_list`/`config_features_string` here, `MergeOptions::set_resolved_features`, and `ebuild_phases::features_string`/`emerge_build::resolved_features`.
 
 ## struct ExecuteUnmergeArgs
+- Portage 3.0.84 1075 fields: `jobs`/`load_average` come from `--jobs`/
+  `--load-average` (threaded through `dispatch_queries` -> `dispatch_maintenance`
+  -> `dispatch_removal`, and through the autoclean path), `ordered` is Portage's
+  `unmerge(..., ordered=...)` flag (`-C`/`--rage-clean` true; depclean/prune
+  `result.ordered`; clean/prune `--nodeps`/autoclean false), and `unmerge_deps`
+  carries `DepcleanResult.unmerge_deps`. Parallel is chosen only when
+  `removal_list.len() > 1`, `jobs > 1` and `(not ordered || unmerge_deps is
+  Some)`, so `-C` stays serial.
 - `quiet` / `noinfo`: Portage's `--quiet` (`noiselimit < 0`); `noinfo` is Portage's `"noinfo" not in settings.features` (`post_emerge.py:127`).
 - `repos` / `config`: Backlog #196 fix round 1: Portage calls `post_emerge` after the uninstall actions (clean/depclean/prune/unmerge/rage-clean -- `actions.py:4164-4175`, except deselect/buildpkgonly/fetchonly/pretend), whose tail is the GLEP 42 count notice.
 - `repos` + `config` feed the GLEP 42 count notice; the vdb-changed gate is structural (every caller only reaches here with a non-empty `removal_list` and `pretend == false`).
@@ -65,6 +73,19 @@
 ## fn resolve_cleanup_args
 - Ports Portage's `action_depclean` argument handling (`actions.py:848-863`): ambiguous bare name -> `!!! ... ambiguous` + `Err(1)`; one matching nothing prints to stderr; `null/` prefix stripped for display.
 - Shared by `--depclean` and `--prune`: resolve each bare name against the vdb null-category scan (ambiguous -> `!!! ... ambiguous` + `Err(1)`), then check every resulting atom -- one matching nothing prints `--- Couldn't find 'X' to <action>.` (stderr), and if *none* match, print `>>> No packages selected for removal by <action>` and return `Err(1)`. An empty `targets` is `Ok(vec![])` (the full, no-args form).
+
+## fn run_parallel_unmerge (1075)
+- Parallel path for `--jobs`: builds cpvs in removal order, applies
+  `symlink_deps`, constructs `UnmergeScheduler`, holds `fs_lock_group(root)`
+  across the run, and gives each package a per-package `MergeOptions` clone
+  with `log_file = build_log_path(...)` (so hook output and the failure message
+  land in the reported log). Each worker takes `merge_critical_section()` around
+  `unmerge_one_installed` and `deselect_from_world` after success. Failure
+  reporting matches `_unmerge_parallel`: `!!! unmerge FAILURE: cpv`, optional
+  `!!! Log file: 'path'` when it exists, `!!! Not unmerged: ...`, first failure
+  return code (1) as exit; no further tasks start after a failure.
+- `_symlink_deps` is applied inside `run_parallel_unmerge` before the scheduler
+  is built, matching `unmerge.py::_unmerge_parallel`'s call shape.
 
 ## fn execute_unmerge (autoclean flag)
 - Backlog #404 (02.346 S11): `autoclean: bool` skips the post-removal info-dir regen, the preserved-libs notice and the GLEP 42 notice, which the merge's own `show_post_merge_notices` runs right after the auto-clean (Portage runs all three in `post_emerge`, after the auto-clean unmerge returns). The elog batch, the world cleanup and the removal loop itself are unchanged; manual paths pass `false`.

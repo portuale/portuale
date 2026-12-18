@@ -47,6 +47,14 @@ Runs a phase command list (with logging): fetch once, then each command's phase 
 - `emit_phase_line` prints Rust-side lines (WORKDIR/stamp) to stdout only in tee mode: Portage's own skip lines go through `writemsg_stdout`, never the phase pipe (`doebuild.py`).
 - Foreground entry points: direct `ebuild` single/chained phases (`ebuild.rs`), the foreground merge install chain (`ebuild_merge::run_merge_with_hook`), direct `ebuild ... package` (`ebuild_package.rs`). `clean` stays unlogged on every foreground path (Portage `EbuildPhase._get_log_path` returns `None` for `clean`/`cleanrm`); background capture, unmerge hooks, info probes and `buildpkgonly` are unchanged.
 
+## fn can_skip_source_phases (Portage 3.0.84 1167)
+- `DEFINED_PHASES` follows Portage `Package.defined_phases`: a missing or
+  empty value means the set is unknown (every phase defined), so the skip must
+  not fire; only `DEFINED_PHASES=-` (the token list contains no skippable
+  phase) is treated as a genuinely empty set. Missing metadata already
+  returned false; the new guard rejects a present-but-blank value too.
+  Pinned by `skip_treats_missing_or_empty_defined_phases_as_unknown`.
+
 ## fn can_skip_source_phases (#456)
 - Portage `_emerge/EbuildExecuter.py::_can_skip_source_phases` (3.0.82.2, verified identical in host site-packages and `pmtest/3rdparty/portage`): skip `unpack`/`prepare`/`configure`/`compile`/`test` when `noauto` not in FEATURES, `live` not in `settings["PROPERTIES"]`, `configdict["pkg"]["A"]` empty, `DEFINED_PHASES` misses every skippable phase, and no `.src_patches` stamp. `src_install` always runs. The skip is flag-independent (fires on default, `--quiet-build=n`, `--verbose` alike); the `--quiet-build=y`/`-q`/`-jN` hiding is the separate background-capture path (`merge_run.rs` `capture_log`, already shipped).
 - Oracle `LLM/evidence/2026-10-21-b456/` (setup.sh/cells.sh, host `emerge` 3.0.82.2 on the long-clean-multi `schedparent` root): default/`=n` cells print only `>>> Emerging`, `>>> Install ... into`, `>>> Completed installing ...`, `Final size`, `>>> Installing`/`>>> Completed`; `=y`/`-j2` background cells never showed phases anyway; the earlier plan draft's `PORTAGE_QUIET`-threading predicate was flag-only and could not reproduce this (a `=n` run of a sourceless package still skips; a default run of a defining package like `dev-util/good` still prints -- b437 evidence) -- content-based skip is the only faithful shape.

@@ -374,6 +374,7 @@
 - [crates/portuale/src/ebuild_merge/after_install.rs](portuale/ebuild_merge/after_install.md) — The post-install merge driver and same-slot unmerge.
 - [crates/portuale/src/ebuild_merge/collisions.rs](portuale/ebuild_merge/collisions.md) — Blockers against installed packages and file collisions.
 - [crates/portuale/src/ebuild_merge/from_binpkg.rs](portuale/ebuild_merge/from_binpkg.md) — Merging a binary package.
+- [crates/portuale/src/ebuild_merge/fs_lock.rs](portuale/ebuild_merge/fs_lock.md) — The unmerge filesystem lock and its group form.
 - [crates/portuale/src/ebuild_merge/installed_instance.rs](portuale/ebuild_merge/installed_instance.md) — INSTALL_MASK and what is already installed.
 - [crates/portuale/src/ebuild_merge/listing.rs](portuale/ebuild_merge/listing.md) — One listing printer for the direct-path merge and unmerge (backlog #403):
 - [crates/portuale/src/ebuild_merge/mod.rs](portuale/ebuild_merge/mod.md) — The merge driver: `merge`/`qmerge` entry points, shared helpers, submodules.
@@ -397,8 +398,10 @@
 - [crates/portuale/src/ebuild_merge/tests/protect.rs](portuale/ebuild_merge/tests/protect.md) — Context moved out of the code comments.
 - [crates/portuale/src/ebuild_merge/tests/run_merge.rs](portuale/ebuild_merge/tests/run_merge.md) — Full `run_merge`/`run_qmerge` merge tests: preinst/postinst ordering, vdb content, collisions, protect-owned, preserve-libs, blockers.
 - [crates/portuale/src/ebuild_merge/tests/tree.rs](portuale/ebuild_merge/tests/tree.md) — `merge_tree` unit tests: atomic replacement, xattrs, ownership, config protection, special nodes.
+- [crates/portuale/src/ebuild_merge/tests/unmerge_phases.rs](portuale/ebuild_merge/tests/unmerge_phases.md) — Tests for unmerge hook phase selection and the postrm saved-environment rules.
 - [crates/portuale/src/ebuild_merge/tests/vdb_entry.rs](portuale/ebuild_merge/tests/vdb_entry.md) — Context moved out of the code comments.
 - [crates/portuale/src/ebuild_merge/tree.rs](portuale/ebuild_merge/tree.md) — Merging the image tree onto ROOT.
+- [crates/portuale/src/ebuild_merge/unmerge_phases.rs](portuale/ebuild_merge/unmerge_phases.md) — Deciding which unmerge hooks an installed package can run, from its saved environment and hooks.
 - [crates/portuale/src/ebuild_merge/vdb_entry.rs](portuale/ebuild_merge/vdb_entry.md) — Writing and publishing the VDB entry; env.d updates.
 - [crates/portuale/src/ebuild_options.rs](portuale/ebuild_options.md) — Portage's `ebuild` CLI option and command surface, recognized but not executed.
 - [crates/portuale/src/ebuild_package.rs](portuale/ebuild_package.md) — Binary-package building (`ebuild package`, `--buildpkg`, quickpkg).
@@ -410,6 +413,7 @@
 - [crates/portuale/src/ebuild_phases/mod.rs](portuale/ebuild_phases/mod.md) — Real ebuild phase execution: module root, helpers, phase-command routing.
 - [crates/portuale/src/ebuild_phases/package_env.rs](portuale/ebuild_phases/package_env.md) — `package.env` matching and its incremental variables.
 - [crates/portuale/src/ebuild_phases/phase_env.rs](portuale/ebuild_phases/phase_env.md) — The environment variables and PATH a phase runs with.
+- [crates/portuale/src/ebuild_phases/phase_hooks.rs](portuale/ebuild_phases/phase_hooks.md) — Hook files `ebuild.sh` sources, and the phases that can run code for a package.
 - [crates/portuale/src/ebuild_phases/post_install_meta.rs](portuale/ebuild_phases/post_install_meta.md) — VDB metadata written after `src_install` (build-info keys, soname deps, libc dep, SIZE).
 - [crates/portuale/src/ebuild_phases/run_phase.rs](portuale/ebuild_phases/run_phase.md) — Running one phase on brush or bash.
 - [crates/portuale/src/ebuild_phases/runtime_paths.rs](portuale/ebuild_phases/runtime_paths.md) — Where the phase runtime (`bin/`, `pym/`) and the repository live; the embedded runtime.
@@ -530,6 +534,7 @@
 - [crates/portuale/src/pretend/removal/depclean.rs](portuale/pretend/removal/depclean.md) — `--depclean`.
 - [crates/portuale/src/pretend/removal/prune_clean.rs](portuale/pretend/removal/prune_clean.md) — `--prune` and `--clean`.
 - [crates/portuale/src/pretend/removal/unmerge.rs](portuale/pretend/removal/unmerge.md) — `--unmerge`: listing and removing installed packages.
+- [crates/portuale/src/pretend/removal/unmerge_scheduler.rs](portuale/pretend/removal/unmerge_scheduler.md) — Parallel unmerge scheduling and its symlink-to-directory dependency edges.
 - [crates/portuale/src/pretend/resolve_phases.rs](portuale/pretend/resolve_phases.md) — Running the resolver: the first pass, the locked merges, the complete-graph pass, and the running-root repaint.
 - [crates/portuale/src/pretend/resolve_plan.rs](portuale/pretend/resolve_plan.md) — The resolver parameters derived from the options: bdeps, selective, autounmask, binary packages, rebuild and complete-graph switches, seed atoms.
 - [crates/portuale/src/pretend/resume.rs](portuale/pretend/resume.md) — `--resume`.
@@ -561,6 +566,7 @@
 - [crates/portuale/src/pretend/tests/resume.rs](portuale/pretend/tests/resume.md) — Resume news notices, pretend write isolation, and the not-merged tail.
 - [crates/portuale/src/pretend/tests/status.rs](portuale/pretend/tests/status.md) — `emerge --status` viewer pins (backlog #930 S1).
 - [crates/portuale/src/pretend/tests/unmerge.rs](portuale/pretend/tests/unmerge.md) — Unmerge info-regen wiring, the end notice, and set-parent detection.
+- [crates/portuale/src/pretend/tests/unmerge_parallel.rs](portuale/pretend/tests/unmerge_parallel.md) — Parallel unmerge integration tests: dependency order, partner concurrency, failure stop, symlink owner wait.
 - [crates/portuale/src/pretend/tests/user_virtuals.rs](portuale/pretend/tests/user_virtuals.md) — `/etc/portage/virtuals` notice-gate pins (#513).
 - [crates/portuale/src/pretend/tests/world.rs](portuale/pretend/tests/world.md) — World and world_sets recording, usersets candidacy, and the installed set.
 - [crates/portuale/src/pretend/usage_text.rs](portuale/pretend/usage_text.md) — Portage 3.0.83's full `usage:` block for `emerge`.
