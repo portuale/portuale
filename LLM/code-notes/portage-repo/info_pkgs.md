@@ -67,3 +67,6 @@ Package rows for `emerge --info`.
 
 ## no gate (#571, deliberate)
 - Post-existence-check display (`--info` gates the probe itself). Verified: no call in this file changed.
+
+## 3.0.84 MASKED_USE display
+- `resolve_info_candidate` and `resolve_info_binary_candidate` hide reasoned MASKED_USE flags from their `-pv`-style display and append the `MASKED_USE` pair; binary reasons come from the baked USE. `use_line` in portuale colors the pair with `colorize_masked_use_body`.

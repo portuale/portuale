@@ -212,7 +212,7 @@ pub fn resolve_info_candidate(
     disp.sort_by_key(|p| alnum_sort_key(&p.0));
     let cpv = format!("{}/{}-{}", atom.category, atom.package, best.version);
     let candidate_str = best.match_str(&atom.category, &atom.package);
-    let forced = forced_or_masked_flags(ForcedOrMaskedFlagsArgs {
+    let mut forced = forced_or_masked_flags(ForcedOrMaskedFlagsArgs {
         iuse: &best.iuse,
         keywords: &best.keywords,
         candidate_str: &candidate_str,
@@ -221,8 +221,21 @@ pub fn resolve_info_candidate(
         package: &atom.package,
         config,
     });
+    forced.extend(
+        candidate_masked_use_decision(best, &atom.category, &atom.package, config)
+            .conditional_usemask,
+    );
+    let masked_reasons =
+        display_masked_use_reasons(best, &use_flags, config, &atom.category, &atom.package);
+    disp.retain(|(f, _)| !masked_reasons.contains_key(f));
+    let declared_iuse: HashSet<String> = best
+        .iuse
+        .split_whitespace()
+        .map(|t| t.trim_start_matches(['+', '-']).to_string())
+        .collect();
+    let masked_body = masked_use_display_body(&masked_reasons, &declared_iuse, config);
     // Renders every flag, like `pkg_use_display` for a non-installed package.
-    let use_expand_display = build_use_expand_display(BuildUseExpandDisplayArgs {
+    let mut use_expand_display = build_use_expand_display(BuildUseExpandDisplayArgs {
         use_flags_display: &disp,
         config,
         installed: None,
@@ -230,6 +243,9 @@ pub fn resolve_info_candidate(
         all_flags: true,
         reinst_flags: &HashSet::new(),
     });
+    if !masked_body.is_empty() {
+        use_expand_display.push(("MASKED_USE".to_string(), masked_body));
+    }
     // Only listed when its EAPI is 4+ and `DEFINED_PHASES` names `info`, so
     // `pkg_info()` can run.
     let pf = format!("{}-{}", atom.package, best.version);
@@ -374,7 +390,7 @@ pub fn resolve_info_binary_candidate(
         disp.sort_by_key(|p| alnum_sort_key(&p.0));
         let cpv = format!("{}/{}-{}", atom.category, atom.package, best.version);
         let candidate_str = best.match_str(&atom.category, &atom.package);
-        let forced = forced_or_masked_flags(ForcedOrMaskedFlagsArgs {
+        let mut forced = forced_or_masked_flags(ForcedOrMaskedFlagsArgs {
             iuse: &best.iuse,
             keywords: &best.keywords,
             candidate_str: &candidate_str,
@@ -383,7 +399,20 @@ pub fn resolve_info_binary_candidate(
             package: &atom.package,
             config,
         });
-        let use_expand_display = build_use_expand_display(BuildUseExpandDisplayArgs {
+        forced.extend(
+            candidate_masked_use_decision(best, &atom.category, &atom.package, config)
+                .conditional_usemask,
+        );
+        let masked_reasons =
+            display_masked_use_reasons(best, &use_flags, config, &atom.category, &atom.package);
+        disp.retain(|(f, _)| !masked_reasons.contains_key(f));
+        let declared_iuse: HashSet<String> = best
+            .iuse
+            .split_whitespace()
+            .map(|t| t.trim_start_matches(['+', '-']).to_string())
+            .collect();
+        let masked_body = masked_use_display_body(&masked_reasons, &declared_iuse, config);
+        let mut use_expand_display = build_use_expand_display(BuildUseExpandDisplayArgs {
             use_flags_display: &disp,
             config,
             installed: None,
@@ -391,6 +420,9 @@ pub fn resolve_info_binary_candidate(
             all_flags: true,
             reinst_flags: &HashSet::new(),
         });
+        if !masked_body.is_empty() {
+            use_expand_display.push(("MASKED_USE".to_string(), masked_body));
+        }
         return Ok(Some(InfoBinaryCandidate {
             cpv,
             repo_name: best.repo_name.clone(),

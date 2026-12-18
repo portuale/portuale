@@ -369,6 +369,8 @@ fn use_line(disp: &[(String, String)], color: &Colorizer) -> String {
         .map(|(name, body)| {
             let colored = if body.is_empty() {
                 String::new()
+            } else if name == "MASKED_USE" {
+                colorize_masked_use_body(body, color)
             } else {
                 body.split(' ')
                     .map(|t| colorize_use_token(t, color))
