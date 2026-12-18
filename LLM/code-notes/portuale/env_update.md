@@ -24,8 +24,9 @@ Portage's `env_update()`: regenerate shell/systemd/ld.so state from `/etc/env.d`
 ## fn candidate_lib_dirs
 - Ports the `potential_lib_dirs`/`getlibpaths`-adjacent candidate set. The `libexec` exclusion matches Portage's `os.path.basename(y) != "libexec"`.
 
-## fn run_ldconfig
+## fn run_ldconfig / run_ldconfig_for_os / ldconfig_os / operating_system
 - Portage `os.path.join(eroot, "sbin", "ldconfig")` invoked as `[ldconfig, "-X", "-r", target_root]` with `cwd="/"`: a genuine unmodified subprocess (portuale's own "real subprocess, accepted dependency" pattern already established for `wget` in the fetch slice). The missing/non-executable tolerance is Portage's `env_update()`'s own -- most `ROOT`s in portuale's synthetic fixtures never install an `ldconfig` at all. Portage's `env_update()` only ever warns on a nonzero exit, never aborts the merge over it -- mirrored by ignoring the exit status once spawned.
+- Portage 3.0.84 added the `else` branch of the `ostype` dispatch: an unrecognized system name warns `!!! not running ldconfig: unrecognized operating system '<name>'` (noiselevel -1) and skips `ldconfig` instead of leaving `ret` unbound. `operating_system()` reads `uname(2)`'s `sysname` (`platform.system()`); `ldconfig_os` classifies `Linux`/names ending in `gnu` as Linux, `FreeBSD`/`DragonFly` as BSD, everything else as unrecognized. Linux keeps `-X -r`; BSD uses Portage's `-elf -i -f <root>/var/run/ld-elf.so.hints <root>/etc/ld.so.conf`; unrecognized warns on stderr and returns without spawning. `run_ldconfig_for_os` is the testable form; tests pin the classification and the warning text with a marker-writing stub proving no invocation.
 
 ## tests: info_dir_values_lists_infopath_before_infodir
 - Expected value order from Portage's `post_emerge.py`.

@@ -263,9 +263,44 @@ fn sync_file(root: &Path, rel: &str, text: &str, check: bool) -> Result<bool, St
     Ok(true)
 }
 
-/// Runs the `ldconfig` found inside the root; a missing one is skipped and a
-/// failing one is a warning only.
-fn run_ldconfig(root: &Path, err: &mut dyn Write) {
+/// The ldconfig argument shape Portage selects by `platform.system()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LdconfigOs {
+    Linux,
+    Bsd,
+    Unrecognized,
+}
+
+/// Portage's `ostype` branch in `_env_update`.
+// Portage: lib/portage/util/env_update.py, _env_update
+fn ldconfig_os(ostype: &str) -> LdconfigOs {
+    if ostype == "Linux" || ostype.to_ascii_lowercase().ends_with("gnu") {
+        LdconfigOs::Linux
+    } else if ostype == "FreeBSD" || ostype == "DragonFly" {
+        LdconfigOs::Bsd
+    } else {
+        LdconfigOs::Unrecognized
+    }
+}
+
+/// `platform.system()`: the system name reported by `uname(2)`.
+fn operating_system() -> String {
+    // SAFETY: `uts` is a fresh zeroed struct that `uname` fills in.
+    let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
+    if unsafe { libc::uname(&mut uts) } != 0 {
+        return String::new();
+    }
+    // SAFETY: `sysname` is a NUL-terminated C array inside the live struct.
+    unsafe { std::ffi::CStr::from_ptr(uts.sysname.as_ptr()) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Runs the `ldconfig` found inside the root for `ostype`; a missing one is
+/// skipped, an unrecognized system warns and skips it, and a failing one is a
+/// warning only.
+// Portage: lib/portage/util/env_update.py, _env_update
+fn run_ldconfig_for_os(root: &Path, ostype: &str, err: &mut dyn Write) {
     let Some(bin) = ["sbin/ldconfig", "usr/sbin/ldconfig"]
         .iter()
         .map(|r| root.join(r))
@@ -275,12 +310,29 @@ fn run_ldconfig(root: &Path, err: &mut dyn Write) {
     else {
         return;
     };
-    let status = std::process::Command::new(&bin)
-        .arg("-X")
-        .arg("-r")
-        .arg(root)
-        .current_dir("/")
-        .status();
+    let mode = ldconfig_os(ostype);
+    if mode == LdconfigOs::Unrecognized {
+        let _ = writeln!(
+            err,
+            "!!! not running ldconfig: unrecognized operating system '{ostype}'"
+        );
+        return;
+    }
+    let mut cmd = std::process::Command::new(&bin);
+    match mode {
+        LdconfigOs::Linux => {
+            cmd.arg("-X").arg("-r").arg(root);
+        }
+        LdconfigOs::Bsd => {
+            cmd.arg("-elf")
+                .arg("-i")
+                .arg("-f")
+                .arg(root.join("var/run/ld-elf.so.hints"))
+                .arg(root.join("etc/ld.so.conf"));
+        }
+        LdconfigOs::Unrecognized => unreachable!("handled above"),
+    }
+    let status = cmd.current_dir("/").status();
     match status {
         Ok(s) if s.success() => {}
         Ok(s) => {
@@ -289,5 +341,44 @@ fn run_ldconfig(root: &Path, err: &mut dyn Write) {
         Err(e) => {
             let _ = writeln!(err, "env-update: warning: {}: {e}", bin.display());
         }
+    }
+}
+
+/// Runs the target root's `ldconfig` for the current system.
+fn run_ldconfig(root: &Path, err: &mut dyn Write) {
+    run_ldconfig_for_os(root, &operating_system(), err);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ldconfig_os_classifies_names_like_portage() {
+        assert_eq!(ldconfig_os("Linux"), LdconfigOs::Linux);
+        assert_eq!(ldconfig_os("GNU"), LdconfigOs::Linux);
+        assert_eq!(ldconfig_os("linux-gnu"), LdconfigOs::Linux);
+        assert_eq!(ldconfig_os("FreeBSD"), LdconfigOs::Bsd);
+        assert_eq!(ldconfig_os("DragonFly"), LdconfigOs::Bsd);
+        assert_eq!(ldconfig_os("Plan9"), LdconfigOs::Unrecognized);
+        assert_eq!(ldconfig_os("NetBSD"), LdconfigOs::Unrecognized);
+        assert_eq!(ldconfig_os(""), LdconfigOs::Unrecognized);
+    }
+
+    #[test]
+    fn unrecognized_os_warns_and_skips_ldconfig() {
+        let root = portage_util::TempDir::new("sestante-env-update-os");
+        let bin = root.join("sbin/ldconfig");
+        let marker = root.join("invoked");
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        fs::write(&bin, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut err = Vec::new();
+        run_ldconfig_for_os(&root, "Plan9", &mut err);
+        assert!(!marker.exists());
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "!!! not running ldconfig: unrecognized operating system 'Plan9'\n"
+        );
     }
 }

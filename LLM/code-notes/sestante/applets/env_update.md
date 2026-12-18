@@ -12,8 +12,8 @@
 - Decision, systemd `etc/environment.d/10-gentoo-env.conf`: written only when `etc/environment.d` already exists (portuale creates the directory and always writes it; sestante makes no directories). Empty values are skipped there.
 - A missing `etc/env.d` is an empty set; nothing creates directories, so a root without `etc` fails with exit 2.
 
-## fn run_ldconfig
-`<root>/sbin/ldconfig` or `<root>/usr/sbin/ldconfig`, if a regular executable file, run as `ldconfig -X -r <root>` from `/`. None found: skipped silently. Always run when not `-n` and not `--check` (no mtime cache: redundant runs are harmless). `ld.so.cache` is written only by ldconfig. Tests use `-n` or a stub script in a temp root; no real ldconfig is run.
+## fn run_ldconfig / run_ldconfig_for_os / ldconfig_os / operating_system
+`<root>/sbin/ldconfig` or `<root>/usr/sbin/ldconfig`, if a regular executable file, run from `/` with args selected by `uname(2)`'s system name as Portage 3.0.84's `_env_update` does: Linux or a name ending in `gnu` gets `-X -r <root>`; `FreeBSD`/`DragonFly` get `-elf -i -f <root>/var/run/ld-elf.so.hints <root>/etc/ld.so.conf`; any other name warns `!!! not running ldconfig: unrecognized operating system '<name>'` and skips `ldconfig` (Portage's `else` branch that avoids `UnboundLocalError`). None found: skipped silently (before the OS check, like Portage). Always run when not `-n` and not `--check` (no mtime cache: redundant runs are harmless). `ld.so.cache` is written only by ldconfig. Tests use `-n` or a stub script in a temp root; no real ldconfig is run, and unit tests pin the classification and the unrecognized warning with a stub that must not run.
 
 ## Step 8 review: every write site
 One write function, `sync_file`, called for `etc/ld.so.conf`, `etc/profile.env`, `etc/csh.env` and, if the directory exists, `etc/environment.d/10-gentoo-env.conf`; never in check mode. It writes `<file>.env-update-tmp` in the same directory, sets mode 0644, renames over the target; the temp file is removed on failure. A reader sees the old or the new file. Skipped when the content is identical.

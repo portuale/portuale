@@ -142,11 +142,51 @@ fn candidate_lib_dirs(root: &Path, ldpath_entries: &[String]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Run `<root>/sbin/ldconfig -X -r <root>` as an unmodified subprocess.
-/// A missing or non-executable binary is silently a no-op; the exit
-/// status is ignored once spawned (a failed `ldconfig` never aborts
-/// the merge).
-fn run_ldconfig(root: &Path) -> Result<(), String> {
+/// The ldconfig argument shape Portage selects by `platform.system()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LdconfigOs {
+    Linux,
+    Bsd,
+    Unrecognized,
+}
+
+/// Portage's `ostype` branch in `_env_update`: Linux or a GNU userland
+/// (name ending in `gnu`, lowercased) gets Linux arguments, FreeBSD and
+/// DragonFly get the BSD hint-file arguments, everything else is skipped.
+// Portage: lib/portage/util/env_update.py, _env_update
+fn ldconfig_os(ostype: &str) -> LdconfigOs {
+    if ostype == "Linux" || ostype.to_ascii_lowercase().ends_with("gnu") {
+        LdconfigOs::Linux
+    } else if ostype == "FreeBSD" || ostype == "DragonFly" {
+        LdconfigOs::Bsd
+    } else {
+        LdconfigOs::Unrecognized
+    }
+}
+
+/// `platform.system()`: the system name reported by `uname(2)`.
+fn operating_system() -> String {
+    // SAFETY: `uts` is a fresh zeroed struct that `uname` fills in.
+    let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
+    if unsafe { libc::uname(&mut uts) } != 0 {
+        return String::new();
+    }
+    // SAFETY: `sysname` is a NUL-terminated C array inside the live struct.
+    unsafe { std::ffi::CStr::from_ptr(uts.sysname.as_ptr()) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Run the target root's `ldconfig` with the arguments Portage chooses for
+/// `ostype`; a missing or non-executable binary is silently a no-op, and an
+/// unrecognized system warns on `err` and skips `ldconfig`. The exit status
+/// is ignored once spawned (a failed `ldconfig` never aborts the merge).
+// Portage: lib/portage/util/env_update.py, _env_update
+fn run_ldconfig_for_os(
+    root: &Path,
+    ostype: &str,
+    err: &mut dyn std::io::Write,
+) -> Result<(), String> {
     let ldconfig = root.join("sbin/ldconfig");
     let Ok(metadata) = std::fs::metadata(&ldconfig) else {
         return Ok(());
@@ -158,14 +198,38 @@ fn run_ldconfig(root: &Path) -> Result<(), String> {
     if metadata.permissions().mode() & 0o111 == 0 {
         return Ok(());
     }
-    std::process::Command::new(&ldconfig)
-        .arg("-X")
-        .arg("-r")
-        .arg(root)
-        .current_dir("/")
+    let mode = ldconfig_os(ostype);
+    if mode == LdconfigOs::Unrecognized {
+        let _ = writeln!(
+            err,
+            "!!! not running ldconfig: unrecognized operating system '{ostype}'"
+        );
+        return Ok(());
+    }
+    let mut cmd = std::process::Command::new(&ldconfig);
+    match mode {
+        LdconfigOs::Linux => {
+            cmd.arg("-X").arg("-r").arg(root);
+        }
+        LdconfigOs::Bsd => {
+            cmd.arg("-elf")
+                .arg("-i")
+                .arg("-f")
+                .arg(root.join("var/run/ld-elf.so.hints"))
+                .arg(root.join("etc/ld.so.conf"));
+        }
+        LdconfigOs::Unrecognized => unreachable!("handled above"),
+    }
+    cmd.current_dir("/")
         .status()
         .map_err(|e| format!("{}: {e}", ldconfig.display()))?;
     Ok(())
+}
+
+/// Run the target root's `ldconfig` for the current system.
+fn run_ldconfig(root: &Path) -> Result<(), String> {
+    let mut err = std::io::stderr();
+    run_ldconfig_for_os(root, &operating_system(), &mut err)
 }
 
 fn write_generated(path: &Path, text: &str) -> Result<(), String> {
@@ -514,5 +578,43 @@ mod tests {
 
         run_env_update(&tmp).expect("run_env_update succeeds");
         assert!(!tmp.join("ldconfig-was-invoked").exists());
+    }
+
+    #[test]
+    fn ldconfig_os_classifies_names_like_portage() {
+        assert_eq!(ldconfig_os("Linux"), LdconfigOs::Linux);
+        assert_eq!(ldconfig_os("GNU"), LdconfigOs::Linux);
+        assert_eq!(ldconfig_os("linux-gnu"), LdconfigOs::Linux);
+        assert_eq!(ldconfig_os("FreeBSD"), LdconfigOs::Bsd);
+        assert_eq!(ldconfig_os("DragonFly"), LdconfigOs::Bsd);
+        assert_eq!(ldconfig_os("Plan9"), LdconfigOs::Unrecognized);
+        assert_eq!(ldconfig_os("NetBSD"), LdconfigOs::Unrecognized);
+        assert_eq!(ldconfig_os(""), LdconfigOs::Unrecognized);
+    }
+
+    #[test]
+    fn unrecognized_os_warns_and_skips_ldconfig() {
+        let tmp = tempdir();
+        std::fs::create_dir_all(tmp.join("sbin")).unwrap();
+        let marker = tmp.join("invoked");
+        std::fs::write(
+            tmp.join("sbin/ldconfig"),
+            format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            tmp.join("sbin/ldconfig"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+
+        let mut err = Vec::new();
+        run_ldconfig_for_os(&tmp, "Plan9", &mut err).expect("warn and continue");
+        assert!(!marker.exists(), "unrecognized OS must not run ldconfig");
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "!!! not running ldconfig: unrecognized operating system 'Plan9'\n"
+        );
     }
 }
