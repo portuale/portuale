@@ -96,6 +96,10 @@ struct LoadedVersion {
     repo_location: PathBuf,
     /// Raw `RESTRICT` (empty for a binary or an installed-only record).
     restrict: String,
+    /// Raw `EAPI` (gates `MASKED_USE`).
+    eapi: String,
+    /// Raw `MASKED_USE` metadata (empty for installed-only records).
+    masked_use: String,
 }
 
 /// What a binary candidate carries that an ebuild computes: the USE it was
@@ -434,6 +438,8 @@ impl LazyRepo {
                     src_uri: metadata.get("SRC_URI").cloned().unwrap_or_default(),
                     repo_location: candidate.repo_location.clone(),
                     restrict: candidate.restrict.clone(),
+                    eapi: metadata.get("EAPI").cloned().unwrap_or_default(),
+                    masked_use: metadata.get("MASKED_USE").cloned().unwrap_or_default(),
                 });
             }
         }
@@ -566,6 +572,8 @@ impl LazyRepo {
                 src_uri: String::new(),
                 repo_location: PathBuf::new(),
                 restrict: String::new(),
+                eapi: metadata.get("EAPI").cloned().unwrap_or_default(),
+                masked_use: metadata.get("MASKED_USE").cloned().unwrap_or_default(),
             });
         }
         Ok(())
@@ -672,6 +680,8 @@ impl LazyRepo {
             src_uri: String::new(),
             repo_location: PathBuf::new(),
             restrict: String::new(),
+            eapi: read_vdb_string(&self.root, category, package, version, "EAPI"),
+            masked_use: String::new(),
         })
     }
 
@@ -694,6 +704,8 @@ impl LazyRepo {
             build_id: None,
             category: &version.category,
             package: &version.package,
+            eapi: &version.eapi,
+            masked_use: &version.masked_use,
         });
         // One clone per miss; the memo keeps its own copy.
         self.uses.borrow_mut().insert(cpv, use_set.as_ref().clone());
@@ -8752,6 +8764,9 @@ mod tests {
             src_uri: String::new(),
             repo_location: std::path::PathBuf::new(),
             restrict: "mirror cond? ( fetch )".to_string(),
+
+            eapi: "8".to_string(),
+            masked_use: String::new(),
         };
         let dist = std::path::Path::new("/nonexistent");
         let off = std::collections::HashSet::new();
@@ -8793,6 +8808,9 @@ mod tests {
             src_uri: String::new(),
             repo_location: std::path::PathBuf::new(),
             restrict: String::new(),
+
+            eapi: "8".to_string(),
+            masked_use: String::new(),
         };
         let (_, versions) = super::version_row(&record, Default::default()).expect("row builds");
         assert!(
@@ -8834,6 +8852,9 @@ mod tests {
             src_uri: String::new(),
             repo_location: std::path::PathBuf::new(),
             restrict: String::new(),
+
+            eapi: "8".to_string(),
+            masked_use: String::new(),
         };
         let installed = super::InstalledView {
             by_slot: HashMap::from([(
@@ -8960,6 +8981,9 @@ mod tests {
             src_uri: String::new(),
             repo_location: std::path::PathBuf::new(),
             restrict: String::new(),
+
+            eapi: "8".to_string(),
+            masked_use: String::new(),
         };
         let (outcome, oldbest, new_slot) =
             super::bridge_outcome_for("dev-libs/pg359-gsblk", &record, "2", &installed, None, &vdb);
@@ -9002,6 +9026,9 @@ mod tests {
             src_uri: String::new(),
             repo_location: std::path::PathBuf::new(),
             restrict: String::new(),
+
+            eapi: "8".to_string(),
+            masked_use: String::new(),
         };
         let outcome = super::super::PretendOutcome::Reinstall {
             version: "1".to_string(),
@@ -9053,6 +9080,9 @@ mod tests {
             src_uri: String::new(),
             repo_location: std::path::PathBuf::new(),
             restrict: String::new(),
+
+            eapi: "8".to_string(),
+            masked_use: String::new(),
         };
         let use_set = std::collections::HashSet::new();
         let mut pending = Vec::new();

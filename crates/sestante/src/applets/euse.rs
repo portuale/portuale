@@ -1114,6 +1114,8 @@ fn local_block(
                     repo: &e.repo,
                     iuse: md.get("IUSE").map_or("", String::as_str),
                     keywords: md.get("KEYWORDS").map_or("", String::as_str),
+                    eapi: md.get("EAPI").map_or("", String::as_str),
+                    masked_use: md.get("MASKED_USE").map_or("", String::as_str),
                 };
                 let pu = w.settings.package_use(flag, pkg);
                 rows.push((e.pv.clone(), e.repo.clone(), slot, default, pu));

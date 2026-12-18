@@ -121,3 +121,6 @@ Masked-dependency reports.
 - Per row: `package.mask` file and comment once per distinct comment (`shown_comments`), then `A copy of the '<L>' license is located at '<path>'.` once per license (`shown_licenses`); both sets live for one call, i.e. one block. Empty comments print nothing (`if comment and ...`). EAPI-masked rows get no notes.
 - `masked_row_notes` finds each row's candidate by version and `::repo` in the pool the rows came from; the comment is `masking_file_comment` on the row's `visibility_provenance(...).mask_entry` (the #662 lookup). Licenses: `missing_licenses` then `find_license_path` (`portdbapi.findLicensePath`: the repos reversed, i.e. highest priority first). The fixture tree has no `licenses/` dir, so the license line is pinned by the Rust unit test only.
 - `MaskedDepReport::notes` is filled post-pass in `finalize_dep_reports` (the dep-walk reports), at construction in `missing_dep_full_row` and the solver bridge. A binary-only row (no ebuild of that version) gets no notes.
+
+## 3.0.84 MASKED_USE
+- `atom_all_use_unmasked` treats a flag masked by `MASKED_USE` as masked (it joins the `mask` side of the mask/force probe); `CandidateUseProbe` carries the conditional usemask. `use_unsat` and `dep_chain` include the candidate's conditional usemask in their untouchable set, so "Change USE" suggestions never offer a masked flag.

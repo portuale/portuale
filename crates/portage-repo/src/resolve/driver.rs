@@ -807,6 +807,8 @@ fn flattened_deps_change(
             build_id: cand.build_id.as_deref(),
             category: &cp.0,
             package: &cp.1,
+            eapi: &cand.eapi,
+            masked_use: &cand.masked_use,
         });
         let mut new_use: HashSet<String> = old_use.as_ref().clone();
         for (flag, want) in changed {

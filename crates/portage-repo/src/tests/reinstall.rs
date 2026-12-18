@@ -806,3 +806,86 @@ fn binary_deps_changed_answers_per_recorded_deps_even_when_asked_repeatedly() {
         assert!(ask(&stale));
     }
 }
+
+/// `--newuse` ignores masked flags: a python target enabled by the profile
+/// does not rebuild an EAPI 10-pre package whose MASKED_USE masks it, while
+/// an identical EAPI 9 package does rebuild.
+#[test]
+fn newuse_ignores_masked_flags_and_rebuilds_when_unmasked_or_eapi9() {
+    let py12 = "python_single_target_python3_12";
+    let py13 = "python_single_target_python3_13";
+    let masked_use = format!("!perforce? ( {py12} {py13} )");
+    let mk = |eapi: &str, masked_use: &str, package_use: &[&str]| {
+        let mut config = test_config();
+        config.conf_use_tokens = vec![py13.to_string()];
+        config.package_use_user = if package_use.is_empty() {
+            Vec::new()
+        } else {
+            vec![(
+                "dev-vcs/git".to_string(),
+                package_use.iter().map(|s| s.to_string()).collect(),
+            )]
+        };
+        let root = TempDir::new("portage-repo-masked-newuse");
+        let vdb = root.join("var/db/pkg/dev-vcs/git-1");
+        std::fs::create_dir_all(&vdb).unwrap();
+        std::fs::write(vdb.join("USE"), "").unwrap();
+        std::fs::write(vdb.join("IUSE"), format!("perforce {py12} {py13}")).unwrap();
+        let repo = root.join("repo");
+        let cache = repo.join("metadata/md5-cache/dev-vcs");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(
+            cache.join("git-1"),
+            format!(
+                "EAPI={eapi}\nKEYWORDS=amd64\nSLOT=0\nIUSE=perforce {py12} {py13}\nMASKED_USE={masked_use}\n"
+            ),
+        )
+        .unwrap();
+        let mut c = candidate("1", &["amd64"]);
+        c.repo_location = repo;
+        c.iuse = format!("perforce {py12} {py13}");
+        c.eapi = eapi.to_string();
+        c.masked_use = masked_use.to_string();
+        (root, config, c)
+    };
+    let (root, config, c) = mk("10-pre", &masked_use, &[]);
+    assert_eq!(
+        reinstall_flags_for_use_change(ReinstallFlagsForUseChangeArgs {
+            root: &root,
+            category: "dev-vcs",
+            package: "git",
+            candidate: &c,
+            config: &config,
+            newuse: true,
+        }),
+        None,
+        "masked target does not rebuild"
+    );
+    let (root, config, c) = mk("9", "", &[]);
+    assert_eq!(
+        reinstall_flags_for_use_change(ReinstallFlagsForUseChangeArgs {
+            root: &root,
+            category: "dev-vcs",
+            package: "git",
+            candidate: &c,
+            config: &config,
+            newuse: true,
+        }),
+        Some(vec![py13.to_string()])
+    );
+    // With perforce enabled the target is unmasked and differs from the
+    // installed (empty) USE, so it rebuilds.
+    let (root, config, c) = mk("10-pre", &masked_use, &["perforce"]);
+    assert_eq!(
+        reinstall_flags_for_use_change(ReinstallFlagsForUseChangeArgs {
+            root: &root,
+            category: "dev-vcs",
+            package: "git",
+            candidate: &c,
+            config: &config,
+            newuse: true,
+        }),
+        Some(vec!["perforce".to_string(), py13.to_string()])
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

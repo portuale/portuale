@@ -800,6 +800,8 @@ pub fn circular_dep_search(args: CircularDepSearchArgs<'_>) -> CircularDepSearch
             build_id: pc.build_id.as_deref(),
             category: &pcat,
             package: &ppkg,
+            eapi: &pc.eapi,
+            masked_use: &pc.masked_use,
         })
         .as_ref()
         .clone();

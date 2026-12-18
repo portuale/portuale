@@ -41,6 +41,8 @@ pub(crate) fn replay_use_of(
             build_id: cand.build_id.as_deref(),
             category: &e.category,
             package: &e.package,
+            eapi: &cand.eapi,
+            masked_use: &cand.masked_use,
         })
         .as_ref()
         .clone(),

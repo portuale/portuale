@@ -648,3 +648,43 @@ fn binpkg_respect_use_verdict_is_per_build_not_per_build_id() {
         "same build id, built with foo: its own verdict"
     );
 }
+
+/// A binary with its own MASKED_USE matches `--binpkg-respect-use y` even
+/// when the profile selects a target its MASKED_USE masks (EAPI 10-pre only).
+#[test]
+fn binpkg_respect_use_uses_binary_masked_use_for_a_binonly_candidate() {
+    let py13 = "python_single_target_python3_13";
+    let mut config = test_config();
+    config.conf_use_tokens = vec![py13.to_string()];
+    let mk = |eapi: &str| {
+        let mut c = candidate("1", &["amd64"]);
+        c.source = CandidateSource::Binary;
+        c.iuse = format!("perforce {py13}");
+        c.eapi = eapi.to_string();
+        c.masked_use = format!("!perforce? ( {py13} )");
+        c.binary_use = Some(HashSet::new());
+        c
+    };
+    for respect_use in [true, false] {
+        assert!(binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+            candidate: &mk("10-pre"),
+            ebuild_at_version: None,
+            category: "dev-vcs",
+            package: "git",
+            config: &config,
+            newuse: false,
+            changed_use: false,
+            respect_use,
+        }));
+    }
+    assert!(!binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+        candidate: &mk("9"),
+        ebuild_at_version: None,
+        category: "dev-vcs",
+        package: "git",
+        config: &config,
+        newuse: false,
+        changed_use: false,
+        respect_use: true,
+    }));
+}

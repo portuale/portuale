@@ -290,6 +290,8 @@ impl Facts<'_> {
             build_id: None,
             category,
             package,
+            eapi: &c.eapi,
+            masked_use: &c.masked_use,
         })
         .iter()
         .cloned()

@@ -12,6 +12,10 @@ pub struct EffectiveUseFlagsArgs<'a> {
     /// (Portage `_pkg_str` comparison, dep:2994-3008). `None`
     /// for ebuilds, which carry no build-id.
     pub build_id: Option<&'a str>,
+    /// The candidate's EAPI: gates `MASKED_USE`.
+    pub eapi: &'a str,
+    /// Raw `MASKED_USE` metadata; ignored unless `eapi` supports it.
+    pub masked_use: &'a str,
     pub category: &'a str,
     pub package: &'a str,
 }
@@ -36,6 +40,8 @@ pub fn effective_use_flags(args: EffectiveUseFlagsArgs<'_>) -> Rc<HashSet<String
         keywords,
         candidate_str,
         build_id,
+        eapi,
+        masked_use,
         category,
         package,
     } = args;
@@ -56,6 +62,8 @@ pub fn effective_use_flags(args: EffectiveUseFlagsArgs<'_>) -> Rc<HashSet<String
         use_context_fingerprint(config).hash(&mut h);
         iuse.hash(&mut h);
         keywords.hash(&mut h);
+        eapi.hash(&mut h);
+        masked_use.hash(&mut h);
         (
             h.finish(),
             build_id.map(str::to_string),
@@ -74,6 +82,8 @@ pub fn effective_use_flags(args: EffectiveUseFlagsArgs<'_>) -> Rc<HashSet<String
             keywords,
             candidate_str,
             build_id,
+            eapi,
+            masked_use,
             category,
             package,
         },
@@ -112,6 +122,8 @@ pub(crate) struct EffectiveUseFlagsUncachedArgs<'a> {
     pub(crate) keywords: &'a [String],
     pub(crate) candidate_str: &'a str,
     pub(crate) build_id: Option<&'a str>,
+    pub(crate) eapi: &'a str,
+    pub(crate) masked_use: &'a str,
     pub(crate) category: &'a str,
     pub(crate) package: &'a str,
 }
@@ -125,6 +137,8 @@ pub(crate) fn effective_use_flags_uncached(
         keywords,
         candidate_str,
         build_id,
+        eapi,
+        masked_use,
         category,
         package,
     } = args;
@@ -272,10 +286,127 @@ pub(crate) fn effective_use_flags_uncached(
     {
         use_flags.remove(flag);
     }
+    // `MASKED_USE` applies after profile force/mask, against the configured
+    // USE set; masked flags are disabled like profile-masked ones.
+    // Portage: config.py, setcpv (`get_masked_use` / conditional_usemask)
+    let masked_use = if md5_dict::eapi_has_masked_use(eapi) {
+        masked_use
+    } else {
+        ""
+    };
+    if !masked_use.trim().is_empty() {
+        let conditional_usemask =
+            portage_use_reduce::get_masked_use(masked_use, &use_flags, None, false)
+                .unwrap_or_else(|_| std::collections::BTreeSet::new());
+        for flag in &conditional_usemask {
+            use_flags.remove(flag);
+        }
+    }
     // The `_*` tokens themselves are stripped after expansion
     // (Portage drops them from `PORTAGE_USE`).
     use_flags.retain(|f| !f.ends_with("_*"));
     use_flags
+}
+
+/// Conditional `MASKED_USE` masks and reasons for one candidate under
+/// `config`'s configured USE settings (Portage `config.setcpv()`'s
+/// `conditional_usemask`/`masked_use_reasons`). An invalid expression is
+/// ignored here, like Portage (`Package._validate_deps` masks the package).
+pub(crate) struct MaskedUseDecision {
+    pub conditional_usemask: HashSet<String>,
+    pub reasons: portage_use_reduce::MaskedUseReasons,
+}
+
+pub(crate) struct MaskedUseDecisionArgs<'a> {
+    pub config: &'a portage_profile::Config,
+    pub iuse: &'a str,
+    pub keywords: &'a [String],
+    pub candidate_str: &'a str,
+    pub build_id: Option<&'a str>,
+    pub eapi: &'a str,
+    pub masked_use: &'a str,
+    pub category: &'a str,
+    pub package: &'a str,
+}
+
+/// [`masked_use_decision`] for one candidate's own metadata and configured USE.
+pub(crate) fn candidate_masked_use_decision(
+    candidate: &Candidate,
+    category: &str,
+    package: &str,
+    config: &portage_profile::Config,
+) -> MaskedUseDecision {
+    let candidate_str = candidate.match_str(category, package);
+    masked_use_decision(MaskedUseDecisionArgs {
+        config,
+        iuse: &candidate.iuse,
+        keywords: &candidate.keywords,
+        candidate_str: &candidate_str,
+        build_id: candidate.build_id.as_deref(),
+        eapi: &candidate.eapi,
+        masked_use: &candidate.masked_use,
+        category,
+        package,
+    })
+}
+
+pub(crate) fn masked_use_decision(args: MaskedUseDecisionArgs<'_>) -> MaskedUseDecision {
+    let MaskedUseDecisionArgs {
+        config,
+        iuse,
+        keywords,
+        candidate_str,
+        build_id,
+        eapi,
+        masked_use,
+        category,
+        package,
+    } = args;
+    if !md5_dict::eapi_has_masked_use(eapi) || masked_use.trim().is_empty() {
+        return MaskedUseDecision {
+            conditional_usemask: HashSet::new(),
+            reasons: portage_use_reduce::MaskedUseReasons::default(),
+        };
+    }
+    let pre_masked_use = effective_use_flags_uncached(EffectiveUseFlagsUncachedArgs {
+        config,
+        iuse,
+        keywords,
+        candidate_str,
+        build_id,
+        eapi: "",
+        masked_use: "",
+        category,
+        package,
+    });
+    let conditional_usemask =
+        portage_use_reduce::get_masked_use(masked_use, &pre_masked_use, None, false)
+            .map(|set| set.into_iter().collect())
+            .unwrap_or_default();
+    let stable = is_stable(IsStableArgs {
+        keywords: &effective_keywords(config, candidate_str, category, package, keywords),
+        candidate_str,
+        build_id,
+        category,
+        package,
+        accept_keywords: &config.accept_keywords,
+        package_accept_keywords: &config.package_accept_keywords,
+    });
+    let profile_mask = resolved_use_mask_or_force(ResolvedUseMaskOrForceArgs {
+        which: MaskOrForce::Mask,
+        config,
+        candidate_str,
+        build_id,
+        category,
+        package,
+        stable,
+    });
+    let mut reasons = portage_use_reduce::get_masked_use_reasons(masked_use, &pre_masked_use);
+    reasons.retain(|flag| !profile_mask.contains(flag));
+    MaskedUseDecision {
+        conditional_usemask,
+        reasons,
+    }
 }
 
 /// Folds matching `entries` (raw `(atom, tokens)` pairs, already in

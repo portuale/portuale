@@ -24,3 +24,6 @@
 
 ## fn read_binary_metadata_any_instance
 - `read_binary_metadata_any` for the build the resolver selected (backlog #299): with `Some(build_id)` every index (local, then each binrepo) is searched for exactly that `BUILD_ID` before falling back to the newest build of the version, so a chosen instance never walks another instance's dependency strings.
+
+## 3.0.84 MASKED_USE
+- Both `--binpkg-respect-use` arms add the candidate's (or same-version ebuild's) conditional usemask to `forced_flags`; the no-ebuild arm computes the profile selection through `effective_use_flags`, so a binonly package's own `MASKED_USE` is honoured and a masked profile-selected target does not reject the binary. The BRU memo key includes `eapi`/`masked_use`.

@@ -435,6 +435,8 @@ impl Settings {
             build_id: None,
             category: pkg.cat,
             package: pkg.pn,
+            eapi: pkg.eapi,
+            masked_use: pkg.masked_use,
         })
     }
 
@@ -480,6 +482,9 @@ pub struct PkgRef<'a> {
     /// The `IUSE` and `KEYWORDS` values of its metadata.
     pub iuse: &'a str,
     pub keywords: &'a str,
+    /// Raw `EAPI` and `MASKED_USE` metadata.
+    pub eapi: &'a str,
+    pub masked_use: &'a str,
 }
 
 impl PkgRef<'_> {

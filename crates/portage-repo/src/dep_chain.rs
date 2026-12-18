@@ -134,6 +134,10 @@ pub(crate) fn chain_node_usedep_suffix(args: ChainNodeUsedepSuffixArgs<'_>) -> S
             .iter()
             .cloned(),
         );
+        untouchable.extend(
+            candidate_masked_use_decision(cand, &node.category, &node.package, config)
+                .conditional_usemask,
+        );
         affecting.retain(|f| !untouchable.contains(f));
     }
     if affecting.is_empty() {

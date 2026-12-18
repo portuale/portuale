@@ -227,6 +227,8 @@ pub(crate) fn refresh_one_entry_display(
         build_id: cand.build_id.as_deref(),
         category: &cat,
         package: &pkg,
+        eapi: &cand.eapi,
+        masked_use: &cand.masked_use,
     });
     // IUSE may name a flag more than once (eclass plus ebuild); it
     // still renders exactly once, like Portage's `sorted(iuse.all)`.

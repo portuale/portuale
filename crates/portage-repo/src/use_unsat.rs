@@ -324,6 +324,10 @@ pub(crate) fn use_unsat_scan(
             .iter()
             .cloned(),
         );
+        untouchable.extend(
+            candidate_masked_use_decision(c, &display.category, &display.package, config)
+                .conditional_usemask,
+        );
         if need_enable
             .iter()
             .chain(need_disable.iter())

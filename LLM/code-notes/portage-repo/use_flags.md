@@ -72,3 +72,8 @@ Effective USE and USE mask/force resolution.
 
 ## (see source)
 - Backlog numbers removed from the comment (original text): The binary `BUILD_ID`, if the candidate is a binpkg instance: an `=`+build-id `package.use` line applies only to the equal build (Portage `_pkg_str` comparison, dep:2994-3008, #346 S3). `None` for ebuilds, which carry no build-id.
+
+## 3.0.84 MASKED_USE application
+- `EffectiveUseFlagsArgs`/`EffectiveUseFlagsUncachedArgs` carry `eapi` and raw `masked_use`; `effective_use_flags_uncached` applies `get_masked_use` only when `md5_dict::eapi_has_masked_use(eapi)` (EAPI 10-pre), after profile force/mask, removing the masked flags from the effective USE set. The result is the same set `config.setcpv()` leaves in `PORTAGE_USE`, so `--newuse`, USE deps, REQUIRED_USE, autounmask and the build env all see disabled flags. Invalid expressions are ignored here (Portage masks the package in `Package._validate_deps`).
+- `MaskedUseDecision` / `masked_use_decision` / `candidate_masked_use_decision` reproduce `setcpv()`'s `conditional_usemask` and `masked_use_reasons`: pre-mask USE is the candidate's configured selection (profile force/mask applied, before conditional masking); reasons drop flags already in the candidate's profile `usemask`. Used by `reinstall_flags_for_use_change`, `binpkg_respect_use_ok`, autounmask's untouchable sets and display.
+- Memo key now includes `eapi` and `masked_use`; `binpkg_use`'s BRU cache and `visibility`'s IV cache hash them too (otherwise EAPI 9 and 10-pre candidates collide).

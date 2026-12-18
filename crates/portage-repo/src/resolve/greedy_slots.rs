@@ -357,6 +357,8 @@ fn greedy_use_sets(
         build_id: cand.build_id.as_deref(),
         category: &key.0,
         package: &key.1,
+        eapi: &cand.eapi,
+        masked_use: &cand.masked_use,
     })
     .as_ref()
     .clone();
@@ -389,6 +391,8 @@ fn blocker_atoms_for(
         build_id: cand.build_id.as_deref(),
         category: &key.0,
         package: &key.1,
+        eapi: &cand.eapi,
+        masked_use: &cand.masked_use,
     });
     let flat = flat_dep_atoms(&depstr, &use_flags)?;
     Some(

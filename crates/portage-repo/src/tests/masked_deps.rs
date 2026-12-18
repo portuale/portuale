@@ -443,7 +443,7 @@ fn highest_available_candidate_ignoring_use_picks_the_use_unsatisfiable_ebuild()
     })
     .expect("fixture config resolves");
     let repos = find_repos(&root).expect("fixture repos.conf resolves");
-    let (candidate_str, keywords, iuse, use_flags, slot) =
+    let (candidate_str, keywords, iuse, use_flags, slot, _) =
         highest_available_candidate_ignoring_use(HighestAvailableCandidateIgnoringUseArgs {
             atom_str: "dev-libs/unsatusealt[unsatuseorflag]",
             category: "dev-libs",

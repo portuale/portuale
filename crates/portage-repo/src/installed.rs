@@ -523,6 +523,8 @@ pub fn candidate_use_flags_display(
         build_id: candidate.build_id.as_deref(),
         category,
         package,
+        eapi: &candidate.eapi,
+        masked_use: &candidate.masked_use,
     });
     let mut seen: HashSet<String> = HashSet::new();
     let mut display: Vec<(String, bool)> = iuse
@@ -600,6 +602,8 @@ pub fn candidate_effective_use_flags(
         build_id: candidate.build_id.as_deref(),
         category,
         package,
+        eapi: &candidate.eapi,
+        masked_use: &candidate.masked_use,
     });
     let mut sorted: Vec<String> = use_flags.iter().cloned().collect();
     sorted.sort_by_key(|f| alnum_sort_key(f));

@@ -196,6 +196,8 @@ pub(crate) fn delta_atom_cleanly_reuses_resolved_slot(
             build_id: existing_cand.build_id.as_deref(),
             category: &key2.0,
             package: &key2.1,
+            eapi: &existing_cand.eapi,
+            masked_use: &existing_cand.masked_use,
         });
         if !portage_dep::use_deps_satisfied_union(
             use_deps,

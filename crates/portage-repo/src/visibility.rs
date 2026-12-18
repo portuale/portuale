@@ -234,6 +234,7 @@ pub fn is_visible(
         (candidate.source == CandidateSource::Binary).hash(&mut h);
         candidate.repo_location.hash(&mut h);
         candidate.eapi.hash(&mut h);
+        candidate.masked_use.hash(&mut h);
         // Sorted so iteration order never perturbs the key.
         let mut dep_keys: Vec<(&String, &String)> = candidate.binary_deps.iter().collect();
         dep_keys.sort_unstable();

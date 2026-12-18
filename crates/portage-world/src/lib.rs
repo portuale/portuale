@@ -238,6 +238,8 @@ impl<'a> Memos<'a> {
                         build_id: None,
                         category,
                         package,
+                        eapi: &c.eapi,
+                        masked_use: &c.masked_use,
                     })
                     .as_ref()
                     .clone(),
@@ -416,6 +418,8 @@ impl<'a> Memos<'a> {
             build_id: None,
             category,
             package,
+            eapi: &best.eapi,
+            masked_use: &best.masked_use,
         });
         let mut out = BTreeMap::new();
         for key in keys {
@@ -1098,6 +1102,8 @@ fn planned_use(
             build_id: None,
             category,
             package,
+            eapi: &best.eapi,
+            masked_use: &best.masked_use,
         });
         out.insert(slot.node(), flags.iter().cloned().collect());
     }

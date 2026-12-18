@@ -319,6 +319,8 @@ pub(crate) fn existing_slot_version_mismatch(args: ExistingSlotVersionMismatchAr
                 build_id: existing_cand.build_id.as_deref(),
                 category: &key.0,
                 package: &key.1,
+                eapi: &existing_cand.eapi,
+                masked_use: &existing_cand.masked_use,
             });
             if !portage_dep::use_deps_satisfied_union(
                 use_deps,
@@ -397,6 +399,8 @@ pub(crate) fn existing_slot_use_flip_suggestion(args: ExistingSlotUseFlipSuggest
                 build_id: existing_cand.build_id.as_deref(),
                 category: &key.0,
                 package: &key.1,
+                eapi: &existing_cand.eapi,
+                masked_use: &existing_cand.masked_use,
             });
             if !portage_dep::use_deps_satisfied_union(
                 use_deps,

@@ -228,7 +228,7 @@ pub(crate) fn atom_installed_in_slot_of(
     if atom.blocker != portage_dep::Blocker::None || atom.category == "virtual" {
         return true;
     }
-    let Some((.., slot)) =
+    let Some((_, _, _, _, slot, _)) =
         highest_available_candidate_ignoring_use(HighestAvailableCandidateIgnoringUseArgs {
             atom_str,
             category: &atom.category,

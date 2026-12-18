@@ -65,3 +65,6 @@ USE-flip suggestions for autounmask.
 
 ## gate threading (#571)
 - `suggested_use_candidate`, `installed_parent_use_state`, `ViableParentFlipTargetsArgs`, `suggested_parent_use_candidate` and `parent_use_state` carry the gate.
+
+## 3.0.84 MASKED_USE
+- `flag_is_settable` probes with the candidate's `eapi`/`masked_use`, so a masked flag is rejected as non-settable and `suggested_use_flip` refuses atoms needing it (including one that also names the controlling flag, since each flag is probed alone). `viable_parent_flip_targets` treats conditional masks as untouchable.

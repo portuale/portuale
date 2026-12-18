@@ -169,6 +169,8 @@ fn tree_names_provider(args: TreeNamesProviderArgs<'_>) -> bool {
         build_id: None,
         category,
         package,
+        eapi: &chosen.eapi,
+        masked_use: &chosen.masked_use,
     })
     .iter()
     .cloned()
@@ -201,6 +203,8 @@ fn tree_reduced_atoms(args: TreeNamesProviderArgs<'_>, keys: &[&str]) -> Option<
         build_id: None,
         category: args.category,
         package: args.package,
+        eapi: &args.chosen.eapi,
+        masked_use: &args.chosen.masked_use,
     })
     .iter()
     .cloned()
@@ -658,6 +662,8 @@ pub(crate) fn changed_use(
                 build_id: None,
                 category,
                 package,
+                eapi: &chosen.eapi,
+                masked_use: &chosen.masked_use,
             });
             let configured: BTreeSet<String> = configured
                 .iter()

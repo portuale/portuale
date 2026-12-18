@@ -365,7 +365,7 @@ impl OrView<'_> {
                     extra_constraints: extra,
                     gate: p.gate,
                 })
-                .and_then(|(candidate_str, .., slot)| {
+                .and_then(|(candidate_str, _, _, _, slot, _)| {
                     candidate_version(&candidate_str, &atom.category, &atom.package)
                         .map(|version| (version, slot))
                 })

@@ -52,6 +52,11 @@ pub(crate) fn entry_use_flags(args: EntryUseFlagsArgs<'_>) -> HashSet<String> {
             build_id: resolved.build_id.as_deref(),
             category: &key.0,
             package: &key.1,
+            eapi: metadata.get("EAPI").map(String::as_str).unwrap_or_default(),
+            masked_use: metadata
+                .get("MASKED_USE")
+                .map(String::as_str)
+                .unwrap_or_default(),
         })
         .as_ref()
         .clone()

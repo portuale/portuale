@@ -824,6 +824,8 @@ fn replacement_names_provider(args: ReplacementNamesProviderArgs<'_>) -> bool {
                 build_id: c.build_id.as_deref(),
                 category,
                 package,
+                eapi: meta.get("EAPI").map(String::as_str).unwrap_or(""),
+                masked_use: meta.get("MASKED_USE").map(String::as_str).unwrap_or(""),
             });
             dep_keys
                 .iter()

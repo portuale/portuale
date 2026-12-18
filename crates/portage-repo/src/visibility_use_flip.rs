@@ -55,6 +55,8 @@ pub(crate) fn flag_is_settable(args: FlagIsSettableArgs<'_>) -> bool {
         build_id: candidate.build_id.as_deref(),
         category,
         package,
+        eapi: &candidate.eapi,
+        masked_use: &candidate.masked_use,
     });
     use_flags.contains(flag) == desired
 }
@@ -566,6 +568,9 @@ pub(crate) fn viable_parent_flip_targets(
             })
             .iter()
             .cloned(),
+        );
+        untouchable.extend(
+            candidate_masked_use_decision(c, &category, &package, config).conditional_usemask,
         );
         if need_enable
             .iter()

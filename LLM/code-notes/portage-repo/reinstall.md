@@ -58,3 +58,6 @@ When an installed package needs a reinstall (changed deps, slot, repo, USE).
 
 ## gate threading (#571)
 - `BinaryDepsChangedArgs` (the memo key gains a categories fingerprint), `DepsChangedArgs`, `BinaryReinstallWarrantedArgs`, `slot_changed` and `ebuild_visible_at` carry the gate.
+
+## 3.0.84 MASKED_USE
+- `reinstall_flags_for_use_change`: `--newuse`'s IUSE presence diff subtracts the candidate's `MASKED_USE` conditional usemask alongside profile force/mask (Portage `forced_flags = pkg.use.force | pkg.use.mask` includes conditional masks). Enablement diff compares the masked effective USE, so a masked target does not rebuild while the same metadata under EAPI 9 does; enabling the controlling flag unmasks and rebuilds.

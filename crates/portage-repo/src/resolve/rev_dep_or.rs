@@ -1213,6 +1213,8 @@ pub(crate) fn virtual_expansion_seeds(
             build_id: cand.build_id.as_deref(),
             category: &e.category,
             package: &e.package,
+            eapi: &cand.eapi,
+            masked_use: &cand.masked_use,
         });
         // Pure-`||` virtuals only: a plain atom beside the group suppresses
         // Portage's expansion (S0 `probe572_mixed.py`).
@@ -1511,6 +1513,8 @@ pub(crate) fn expand_new_style_virtual_arm(
             build_id: cand.build_id.as_deref(),
             category: &parsed.category,
             package: &parsed.package,
+            eapi: &cand.eapi,
+            masked_use: &cand.masked_use,
         });
         let Some(split) = split_or_groups(rdepend, &use_flags) else {
             continue;
@@ -1813,6 +1817,8 @@ fn expand_single_version_virtual_arm(
         build_id: cand.build_id.as_deref(),
         category: &parsed.category,
         package: &parsed.package,
+        eapi: &cand.eapi,
+        masked_use: &cand.masked_use,
     });
     let split = split_or_groups(rdepend, &use_flags)?;
     if !virtual_rdepend_is_expandable(&split) {

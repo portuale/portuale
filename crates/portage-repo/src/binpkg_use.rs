@@ -84,6 +84,8 @@ pub(crate) fn binpkg_respect_use_ok(args: BinpkgRespectUseOkArgs<'_>) -> bool {
         candidate.repo_name.hash(&mut h);
         candidate.iuse.hash(&mut h);
         candidate.keywords.hash(&mut h);
+        candidate.eapi.hash(&mut h);
+        candidate.masked_use.hash(&mut h);
         // The baked USE set: `(BUILD_ID, BUILD_TIME)` names the build (two
         // binhosts can each carry a build 1 of one version, with different
         // USE), so the pair is an exact O(1) stand-in for the set. A `None`
@@ -116,6 +118,8 @@ pub(crate) fn binpkg_respect_use_ok(args: BinpkgRespectUseOkArgs<'_>) -> bool {
                 e.repo_location.hash(&mut h);
                 e.iuse.hash(&mut h);
                 e.keywords.hash(&mut h);
+                e.eapi.hash(&mut h);
+                e.masked_use.hash(&mut h);
                 (e.source == CandidateSource::Binary).hash(&mut h);
             }
             None => 0u8.hash(&mut h),
@@ -193,13 +197,17 @@ pub(crate) fn binpkg_respect_use_ok_uncached(args: BinpkgRespectUseOkUncachedArg
     let (cur_iuse, cur_use, forced_flags) = match ebuild_at_version {
         Some(ebuild) if ebuild.source != CandidateSource::Binary => {
             let ebuild_str = ebuild.match_str(category, package);
-            let forced = forced_or_masked_flags_unfiltered(
+            let mut forced = forced_or_masked_flags_unfiltered(
                 &ebuild.keywords,
                 &ebuild_str,
                 ebuild.build_id.as_deref(),
                 category,
                 package,
                 config,
+            );
+            forced.extend(
+                candidate_masked_use_decision(ebuild, category, package, config)
+                    .conditional_usemask,
             );
             let (iuse, use_flags) = candidate_iuse_and_use(ebuild, category, package, config)
                 .unwrap_or_else(|| (old_iuse.clone(), Rc::new(binary_use.clone())));
@@ -210,13 +218,17 @@ pub(crate) fn binpkg_respect_use_ok_uncached(args: BinpkgRespectUseOkUncachedArg
         // baked USE; `forced_flags` likewise. See the fn doc comment.
         _ => {
             let candidate_str = candidate.match_str(category, package);
-            let forced = forced_or_masked_flags_unfiltered(
+            let mut forced = forced_or_masked_flags_unfiltered(
                 &candidate.keywords,
                 &candidate_str,
                 candidate.build_id.as_deref(),
                 category,
                 package,
                 config,
+            );
+            forced.extend(
+                candidate_masked_use_decision(candidate, category, package, config)
+                    .conditional_usemask,
             );
             let cur_use = effective_use_flags(EffectiveUseFlagsArgs {
                 config,
@@ -226,6 +238,8 @@ pub(crate) fn binpkg_respect_use_ok_uncached(args: BinpkgRespectUseOkUncachedArg
                 build_id: candidate.build_id.as_deref(),
                 category,
                 package,
+                eapi: &candidate.eapi,
+                masked_use: &candidate.masked_use,
             });
             (old_iuse.clone(), cur_use, forced)
         }

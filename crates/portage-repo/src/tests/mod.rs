@@ -2355,6 +2355,9 @@ fn euf_flat(args: EufFlatArgs<'_>) -> HashSet<String> {
         build_id,
         category,
         package,
+
+        eapi: "",
+        masked_use: "",
     })
     .as_ref()
     .clone()
@@ -3746,6 +3749,9 @@ fn euf_layers(args: EufLayersArgs<'_>) -> HashSet<String> {
         build_id: None,
         category: "dev-libs",
         package: "pkg",
+
+        eapi: "",
+        masked_use: "",
     })
     .as_ref()
     .clone()
@@ -3842,6 +3848,7 @@ mod installed;
 mod installed_meta;
 mod license;
 mod masked_deps;
+mod masked_use;
 mod match_str_lint;
 mod merge_bound;
 mod merge_order;

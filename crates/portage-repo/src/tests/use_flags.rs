@@ -135,6 +135,9 @@ fn effective_use_flags_applies_a_use_prefix_wildcard() {
         build_id: None,
         category: "dev-libs",
         package: "pkg",
+
+        eapi: "",
+        masked_use: "",
     });
     assert_eq!(*flags, HashSet::from(["video_cards_intel".to_string()]));
 }
@@ -193,6 +196,9 @@ fn effective_use_flags_defaults_walk_is_per_profile_level() {
             build_id: None,
             category: "dev-libs",
             package: "pkg",
+
+            eapi: "",
+            masked_use: "",
         })
     };
     assert!(
@@ -216,6 +222,9 @@ fn effective_use_flags_defaults_walk_is_per_profile_level() {
             build_id: None,
             category: "dev-libs",
             package: "pkg",
+
+            eapi: "",
+            masked_use: "",
         })
     };
     assert!(flags.contains("foo"));
@@ -238,6 +247,9 @@ fn effective_use_flags_repo_make_defaults_use_is_the_weakest_repo_layer() {
             build_id: None,
             category: "dev-libs",
             package: "pkg",
+
+            eapi: "",
+            masked_use: "",
         })
     };
     let md = |t: &str| vec![(String::new(), vec![t.to_string()])];
@@ -283,6 +295,9 @@ fn effective_use_flags_features_use_enables_test_between_repo_and_pkginternal() 
             build_id: None,
             category: "dev-libs",
             package: "pkg",
+
+            eapi: "",
+            masked_use: "",
         })
     };
     let test_on = vec!["test".to_string()];
@@ -313,6 +328,9 @@ fn effective_use_flags_features_use_enables_test_between_repo_and_pkginternal() 
             build_id: None,
             category: "dev-libs",
             package: "pkg",
+
+            eapi: "",
+            masked_use: "",
         })
     };
     assert!(!masked.contains("test"));
@@ -398,6 +416,9 @@ fn effective_use_flags_package_env_use_is_pkg_layer_and_loses_to_user_package_us
             build_id: None,
             category: "dev-libs",
             package: "pkg",
+
+            eapi: "",
+            masked_use: "",
         })
     };
     assert!(
@@ -421,6 +442,9 @@ fn effective_use_flags_package_env_use_is_pkg_layer_and_loses_to_user_package_us
             build_id: None,
             category: "dev-libs",
             package: "pkg",
+
+            eapi: "",
+            masked_use: "",
         })
     };
     assert!(
@@ -447,6 +471,9 @@ fn effective_use_flags_env_use_is_the_highest_tier_and_beats_user_package_use() 
             build_id: None,
             category: "dev-libs",
             package: "pkg",
+
+            eapi: "",
+            masked_use: "",
         })
     };
     // user package.use enables `foo`, env `USE="-foo"` cancels it.
@@ -475,6 +502,9 @@ fn effective_use_flags_envd_is_the_lowest_tier() {
             build_id: None,
             category: "dev-libs",
             package: "pkg",
+
+            eapi: "",
+            masked_use: "",
         })
     };
     // env.d `USE="foo bar"` with nothing else -> both on.
@@ -1029,6 +1059,9 @@ fn effective_use_flags_memo_does_not_leak_between_differing_configs() {
             build_id: None,
             category: "dev-libs",
             package: "pkg",
+
+            eapi: "",
+            masked_use: "",
         })
     };
     let with_foo = call(&base("foo"));
@@ -1045,7 +1078,9 @@ fn effective_use_flags_memo_does_not_leak_between_differing_configs() {
             candidate_str: "dev-libs/pkg-1.0:0/0::testrepo",
             build_id: None,
             category: "dev-libs",
-            package: "pkg"
+            package: "pkg",
+            eapi: "",
+            masked_use: "",
         })
     );
 }
@@ -1132,6 +1167,9 @@ fn effective_use_flags_applies_the_user_profile_level_last() {
         build_id: None,
         category: "dev-libs",
         package: "pkg",
+
+        eapi: "",
+        masked_use: "",
     });
     // The chain's `-foo` loses to the user level's `foo`; the user
     // level forces `bar`/`qux` and masks `baz`.
@@ -1139,4 +1177,69 @@ fn effective_use_flags_applies_the_user_profile_level_last() {
     assert!(flags.contains("bar"));
     assert!(flags.contains("qux"));
     assert!(!flags.contains("baz"));
+}
+
+/// `MASKED_USE` disables the masked flags for EAPI 10-pre only; the same
+/// metadata under EAPI 9 is ignored. Portage 3.0.84 `config.setcpv()`.
+#[test]
+fn effective_use_flags_applies_masked_use_only_for_supporting_eapi() {
+    let py12 = "python_single_target_python3_12";
+    let py13 = "python_single_target_python3_13";
+    let mut config = test_config();
+    config.conf_use_tokens = vec![py13.to_string()];
+    let args = |eapi: &'static str, masked_use: &'static str, conf: &portage_profile::Config| {
+        let iuse = format!("perforce {py12} {py13}");
+        effective_use_flags(EffectiveUseFlagsArgs {
+            config: conf,
+            iuse: &iuse,
+            keywords: &["amd64".to_string()],
+            candidate_str: "dev-vcs/git-1:0/0::testrepo",
+            build_id: None,
+            eapi,
+            masked_use,
+            category: "dev-vcs",
+            package: "git",
+        })
+    };
+    let masked_use =
+        "!perforce? ( python_single_target_python3_12 python_single_target_python3_13 )";
+    let ten = args("10-pre", masked_use, &config);
+    assert!(!ten.contains(py12) && !ten.contains(py13), "{ten:?}");
+    let nine = args("9", masked_use, &config);
+    assert!(nine.contains(py13), "EAPI 9 ignores MASKED_USE: {nine:?}");
+    // Enabling the controlling flag unmasks the targets.
+    config.package_use_user = vec![("dev-vcs/git".to_string(), vec!["perforce".to_string()])];
+    let unmasked = args("10-pre", masked_use, &config);
+    assert!(unmasked.contains(py13) && unmasked.contains("perforce"));
+}
+
+/// `candidate_masked_use_decision` reports both the conditional usemask and
+/// the reasons mapping, dropping flags the profile already masks.
+#[test]
+fn masked_use_decision_reports_conditional_mask_and_reasons() {
+    let py = "python_single_target_python3_13";
+    let mut config = test_config();
+    config.conf_use_tokens = vec![py.to_string()];
+    let mut c = candidate("1", &["amd64"]);
+    c.eapi = "10-pre".to_string();
+    c.iuse = format!("perforce {}", py);
+    c.masked_use = format!("!perforce? ( {} )", py);
+    let decision = candidate_masked_use_decision(&c, "dev-vcs", "git", &config);
+    assert_eq!(
+        decision.conditional_usemask,
+        HashSet::from([py.to_string()])
+    );
+    assert_eq!(
+        decision.reasons.get(py),
+        Some(&["-perforce".to_string()][..])
+    );
+    // A flag the profile masks keeps its profile-mask display, not a reason.
+    config.use_mask = HashSet::from([py.to_string()]);
+    config.use_mask_force_levels = vec![portage_profile::UseMaskForceLevel {
+        use_mask: vec![py.to_string()],
+        ..Default::default()
+    }];
+    let decision = candidate_masked_use_decision(&c, "dev-vcs", "git", &config);
+    assert!(!decision.reasons.contains_key(py));
+    assert!(decision.conditional_usemask.contains(py));
 }

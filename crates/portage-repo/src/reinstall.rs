@@ -603,6 +603,8 @@ pub(crate) fn candidate_iuse_and_use(
         build_id: candidate.build_id.as_deref(),
         category,
         package,
+        eapi: &candidate.eapi,
+        masked_use: &candidate.masked_use,
     });
     Some((iuse, use_flags))
 }
@@ -655,7 +657,12 @@ pub(crate) fn reinstall_flags_for_use_change(
     if newuse {
         let mut presence_diff: HashSet<String> =
             orig_iuse.symmetric_difference(&cur_iuse).cloned().collect();
-        for forced in config.use_force.union(&config.use_mask) {
+        let decision = candidate_masked_use_decision(candidate, category, package, config);
+        for forced in config
+            .use_force
+            .union(&config.use_mask)
+            .chain(decision.conditional_usemask.iter())
+        {
             presence_diff.remove(forced);
         }
         flags.extend(presence_diff);

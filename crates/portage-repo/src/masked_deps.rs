@@ -109,7 +109,7 @@ pub(crate) fn atom_all_use_unmasked(
     let Some(use_deps) = atom.use_deps.as_deref().filter(|d| !d.is_empty()) else {
         return true;
     };
-    let Some((candidate_str, keywords, iuse, enabled, _slot)) =
+    let Some((candidate_str, keywords, iuse, enabled, _slot, conditional_usemask)) =
         highest_available_candidate_ignoring_use(HighestAvailableCandidateIgnoringUseArgs {
             atom_str,
             category: &atom.category,
@@ -156,6 +156,9 @@ pub(crate) fn atom_all_use_unmasked(
         package: &atom.package,
         stable,
     });
+    let mut mask = mask.as_ref().clone();
+    mask.extend(conditional_usemask.iter().cloned());
+    let mask = mask;
     let mut violated_enabled = Vec::new();
     let mut violated_disabled = Vec::new();
     for ud in use_deps {
@@ -197,6 +200,7 @@ pub(crate) type CandidateUseProbe = (
     HashSet<String>,
     Rc<HashSet<String>>,
     String,
+    HashSet<String>,
 );
 
 /// Arguments of [`highest_available_candidate_ignoring_use`].
@@ -264,12 +268,15 @@ pub(crate) fn highest_available_candidate_ignoring_use(
         .max_by(|a, b| vercmp_ordering(&a.version, &b.version))?;
     let (iuse, use_flags) = candidate_iuse_and_use(best, category, package, config)?;
     let best_str = best.match_str(category, package);
+    let conditional_usemask =
+        candidate_masked_use_decision(best, category, package, config).conditional_usemask;
     Some((
         best_str,
         best.keywords.clone(),
         iuse,
         use_flags,
         best.slot.clone(),
+        conditional_usemask,
     ))
 }
 

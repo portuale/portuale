@@ -82,6 +82,8 @@ impl CycleParent {
             build_id: candidate.build_id.as_deref(),
             category: &category,
             package: &package,
+            eapi: &candidate.eapi,
+            masked_use: &candidate.masked_use,
         })
         .as_ref()
         .clone();
