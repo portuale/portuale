@@ -51,6 +51,9 @@ struct Task {
     start: f64,
     build_finished: Option<f64>,
     merge_wait: bool,
+    /// Epoch time the current phase or scheduler state was entered; `None`
+    /// falls back to `start` in the snapshot.
+    phase_start: Option<f64>,
 }
 
 /// Everything one snapshot renders. `max_jobs` is `None` for an unlimited
@@ -75,7 +78,85 @@ fn num(value: f64) -> Json {
     Json::Num(format!("{value}"))
 }
 
-/// The row one task contributes, in Portage's schema 1.
+const SCHEMA_VERSION: u32 = 2;
+
+// Kept separate from Portage's EBUILD_PHASES because observability tracks
+// scheduler states and fallback task kinds ("build", "merge"),
+// includes "clean" (not an ebuild phase), omits merge phases and standalone
+// actions, and places "nofetch" before "unpack".
+// Portage: lib/_emerge/_observability.py, _PHASE_LIFECYCLE_ORDER
+const PHASE_LIFECYCLE_ORDER: &[&str] = &[
+    "build",
+    "pretend",
+    "clean",
+    "setup",
+    "nofetch",
+    "unpack",
+    "prepare",
+    "configure",
+    "compile",
+    "test",
+    "install",
+    "package",
+    "merge-wait",
+    "merge",
+];
+
+fn phase_rank(phase: &str) -> usize {
+    PHASE_LIFECYCLE_ORDER
+        .iter()
+        .position(|candidate| *candidate == phase)
+        .unwrap_or(PHASE_LIFECYCLE_ORDER.len())
+}
+
+/// The row's effective phase label: phase, else kind, else "-".
+fn task_phase_label(task: &Task) -> &str {
+    if task.merge_wait {
+        "merge-wait"
+    } else if let Some(phase) = task.phase.as_deref() {
+        phase
+    } else if task.build_finished.is_some() {
+        "merge"
+    } else {
+        "build"
+    }
+}
+
+fn task_phase_start(task: &Task) -> Option<f64> {
+    if task.merge_wait && task.build_finished.is_some() {
+        task.build_finished
+    } else {
+        task.phase_start.or(Some(task.start))
+    }
+}
+
+type TaskSortKey<'a> = (usize, bool, f64, &'a str, &'a str);
+
+// Portage: lib/_emerge/_observability.py, _task_phase_sort_key
+fn task_sort_key(task: &Task) -> TaskSortKey<'_> {
+    let rank = phase_rank(task_phase_label(task));
+    let phase_start = task_phase_start(task);
+    (
+        rank,
+        phase_start.is_none(),
+        phase_start.unwrap_or(0.0),
+        task.info.cpv.as_str(),
+        task.info.root.as_str(),
+    )
+}
+
+fn compare_tasks(a: &Task, b: &Task) -> std::cmp::Ordering {
+    let (rank_a, missing_a, start_a, cpv_a, root_a) = task_sort_key(a);
+    let (rank_b, missing_b, start_b, cpv_b, root_b) = task_sort_key(b);
+    rank_a
+        .cmp(&rank_b)
+        .then_with(|| missing_a.cmp(&missing_b))
+        .then_with(|| start_a.total_cmp(&start_b))
+        .then_with(|| cpv_a.cmp(cpv_b))
+        .then_with(|| root_a.cmp(root_b))
+}
+
+/// The row one task contributes, in the snapshot schema.
 // Portage: lib/_emerge/_observability.py, build_snapshot
 fn render_task(task: &Task, now: f64) -> Json {
     let merging = task.build_finished.is_some();
@@ -108,6 +189,10 @@ fn render_task(task: &Task, now: f64) -> Json {
         task.phase.clone()
     };
     row.insert("phase".to_string(), phase.map_or(Json::Null, Json::Str));
+    row.insert(
+        "phase_start_time".to_string(),
+        num(task_phase_start(task).unwrap_or(task.start)),
+    );
     row.insert("root".to_string(), Json::Str(task.info.root.clone()));
     row.insert("start_time".to_string(), num(task.start));
     Json::Obj(row)
@@ -140,7 +225,7 @@ fn render_snapshot(pid: u32, state: &State) -> (String, String) {
     jobs.insert("running".to_string(), Json::Num(counts.running.to_string()));
     jobs.insert("total".to_string(), Json::Num(counts.total.to_string()));
     let mut tasks: Vec<&Task> = state.tasks.iter().collect();
-    tasks.sort_by(|a, b| a.start.total_cmp(&b.start));
+    tasks.sort_by(|a, b| compare_tasks(a, b));
     let mut snapshot = BTreeMap::new();
     snapshot.insert("emerge_pid".to_string(), Json::Num(pid.to_string()));
     snapshot.insert("jobs".to_string(), Json::Obj(jobs));
@@ -164,7 +249,7 @@ fn render_snapshot(pid: u32, state: &State) -> (String, String) {
         );
         snapshot.insert("resolve".to_string(), Json::Obj(object));
     }
-    snapshot.insert("schema".to_string(), Json::Num("1".to_string()));
+    snapshot.insert("schema".to_string(), Json::Num(SCHEMA_VERSION.to_string()));
     snapshot.insert(
         "tasks".to_string(),
         Json::Arr(tasks.into_iter().map(|t| render_task(t, now)).collect()),
@@ -260,8 +345,19 @@ struct Shared {
 impl Shared {
     /// Change the state, then rewrite the file and the socket line from it.
     fn change(&self, edit: impl FnOnce(&mut State)) {
+        self.change_if(|state| {
+            edit(state);
+            true
+        });
+    }
+
+    /// Apply an edit that reports whether it changed anything; an unchanged
+    /// state publishes nothing.
+    fn change_if(&self, edit: impl FnOnce(&mut State) -> bool) {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        edit(&mut state);
+        if !edit(&mut state) {
+            return;
+        }
         let (pretty, line) = render_snapshot(std::process::id(), &state);
         if write_snapshot(&self.json_path, &pretty).is_ok() {
             *self.current.lock().unwrap_or_else(|p| p.into_inner()) = line;
@@ -273,21 +369,32 @@ impl Shared {
             state
                 .tasks
                 .retain(|t| !task_matches(t, &info.cpv, &info.root));
+            let now = now_f64();
             state.tasks.push(Task {
                 info,
                 phase: None,
-                start: now_f64(),
+                start: now,
                 build_finished: None,
                 merge_wait: false,
+                phase_start: Some(now),
             });
         });
     }
 
     fn task_phase(&self, cpv: &str, phase: &str, root: &str) {
-        self.change(|state| {
-            if let Some(task) = state.tasks.iter_mut().find(|t| task_matches(t, cpv, root)) {
-                task.phase = Some(phase.to_string());
+        self.change_if(|state| {
+            let Some(task) = state.tasks.iter_mut().find(|t| task_matches(t, cpv, root)) else {
+                return false;
+            };
+            // A post-build clean must not drag a visible package back to
+            // early setup; clean is only accepted as the first phase after
+            // task start or pretend.
+            if phase == "clean" && !matches!(task.phase.as_deref(), None | Some("pretend")) {
+                return false;
             }
+            task.phase = Some(phase.to_string());
+            task.phase_start = Some(now_f64());
+            true
         });
     }
 
@@ -295,8 +402,10 @@ impl Shared {
     fn task_built(&self, cpv: &str, root: &str) {
         self.change(|state| {
             if let Some(task) = state.tasks.iter_mut().find(|t| task_matches(t, cpv, root)) {
-                task.build_finished = Some(now_f64());
+                let now = now_f64();
+                task.build_finished = Some(now);
                 task.phase = None;
+                task.phase_start = Some(now);
             }
         });
     }
@@ -305,6 +414,11 @@ impl Shared {
         self.change(|state| {
             if let Some(task) = state.tasks.iter_mut().find(|t| task_matches(t, cpv, root)) {
                 task.merge_wait = waiting;
+                if !waiting {
+                    // Leaving merge-wait starts the merge: restart the phase
+                    // clock so the row sorts by when it left the queue.
+                    task.phase_start = Some(now_f64());
+                }
             }
         });
     }
@@ -653,6 +767,62 @@ mod tests {
         line
     }
 
+    fn field<'a>(v: &'a Json, key: &str) -> Option<&'a Json> {
+        match v {
+            Json::Obj(map) => map.get(key),
+            _ => None,
+        }
+    }
+
+    fn str_field<'a>(t: &'a Json, key: &str) -> Option<&'a str> {
+        match field(t, key) {
+            Some(Json::Str(s)) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    fn num_field(t: &Json, key: &str) -> Option<f64> {
+        match field(t, key) {
+            Some(Json::Num(n)) => n.parse().ok(),
+            _ => None,
+        }
+    }
+
+    fn tasks_of(snapshot: &Json) -> Vec<Json> {
+        match field(snapshot, "tasks") {
+            Some(Json::Arr(tasks)) => tasks.clone(),
+            _ => panic!("tasks must be an array"),
+        }
+    }
+
+    fn read_snapshot(path: &Path) -> Json {
+        parse_json(&std::fs::read_to_string(path).unwrap()).expect("snapshot is JSON")
+    }
+
+    fn test_task(
+        cpv: &str,
+        root: &str,
+        phase: Option<&str>,
+        start: f64,
+        phase_start: Option<f64>,
+    ) -> Task {
+        let (category, pf) = cpv.rsplit_once('/').expect("cat/pkg-ver");
+        Task {
+            info: TaskStart {
+                cpv: cpv.to_string(),
+                category: category.to_string(),
+                pf: pf.to_string(),
+                root: root.to_string(),
+                binary: false,
+            },
+            phase: phase.map(str::to_string),
+            start,
+            build_finished: None,
+            merge_wait: false,
+            phase_start,
+        }
+    }
+
     /// The socket serves the current snapshot, one JSON line per
     /// connection, and the file carries the same snapshot indented.
     #[test]
@@ -944,38 +1114,235 @@ mod tests {
         live.shared.task_phase("dev-libs/foo-1.2", "compile", "/");
         live.shared
             .task_phase("dev-libs/foo-1.2", "install", "/prefix/");
-        fn field<'a>(v: &'a Json, key: &str) -> Option<&'a Json> {
-            match v {
-                Json::Obj(map) => map.get(key),
-                _ => None,
-            }
-        }
-        fn str_field<'a>(t: &'a Json, key: &str) -> Option<&'a str> {
-            match field(t, key) {
-                Some(Json::Str(s)) => Some(s.as_str()),
-                _ => None,
-            }
-        }
-        let tasks = |snap: &Json| match field(snap, "tasks") {
-            Some(Json::Arr(tasks)) => tasks.clone(),
-            _ => panic!("tasks must be an array"),
-        };
-        let tasks_now = tasks(&snapshot());
-        let phase_for = |root: &str| {
-            tasks_now
-                .iter()
-                .find(|t| str_field(t, "root") == Some(root))
-                .and_then(|t| str_field(t, "phase"))
-                .map(str::to_string)
-        };
-        assert_eq!(phase_for("/").as_deref(), Some("compile"));
-        assert_eq!(phase_for("/prefix/").as_deref(), Some("install"));
+        let tasks_now = tasks_of(&snapshot());
+        assert_eq!(tasks_now.len(), 2);
+        assert_eq!(str_field(&tasks_now[0], "root"), Some("/"));
+        assert_eq!(str_field(&tasks_now[0], "phase"), Some("compile"));
+        assert_eq!(str_field(&tasks_now[1], "root"), Some("/prefix/"));
+        assert_eq!(str_field(&tasks_now[1], "phase"), Some("install"));
+        assert!(num_field(&tasks_now[0], "phase_start_time").is_some());
+        let prefix_start =
+            num_field(&tasks_now[1], "phase_start_time").expect("prefix phase start recorded");
         live.shared.task_built("dev-libs/foo-1.2", "/");
         live.shared.task_done("dev-libs/foo-1.2", "/");
-        let tasks_now = tasks(&snapshot());
+        let tasks_now = tasks_of(&snapshot());
         assert_eq!(tasks_now.len(), 1, "finishing one root leaves the other");
         assert_eq!(str_field(&tasks_now[0], "root"), Some("/prefix/"));
         assert_eq!(str_field(&tasks_now[0], "phase"), Some("install"));
+        assert_eq!(
+            num_field(&tasks_now[0], "phase_start_time"),
+            Some(prefix_start),
+            "finishing the root row must not clear the prefix row's phase clock"
+        );
+    }
+
+    /// Lifecycle order groups tasks by phase rank, with unknown phases last.
+    #[test]
+    fn task_phase_sort_key_follows_lifecycle_order() {
+        let mut tasks = vec![
+            test_task("cat/merge-1", "/", None, 1.0, Some(1.0)),
+            test_task("cat/install-1", "/", Some("install"), 1.0, Some(1.0)),
+            test_task("cat/compile-1", "/", Some("compile"), 1.0, Some(1.0)),
+            test_task("cat/unknown-1", "/", Some("bogus"), 1.0, Some(1.0)),
+            test_task("cat/setup-1", "/", Some("setup"), 1.0, Some(1.0)),
+            test_task("cat/build-1", "/", None, 1.0, Some(1.0)),
+        ];
+        tasks[0].build_finished = Some(2.0);
+        tasks[0].merge_wait = false;
+        tasks.sort_by(|a, b| compare_tasks(a, b));
+        let labels: Vec<&str> = tasks.iter().map(task_phase_label).collect();
+        assert_eq!(
+            labels,
+            vec!["build", "setup", "compile", "install", "merge", "bogus"]
+        );
+    }
+
+    /// Within one phase, earlier phase entry sorts first.
+    #[test]
+    fn task_phase_sort_key_breaks_ties_by_phase_start() {
+        let later = test_task("cat/a-1", "/", Some("compile"), 1.0, Some(200.0));
+        let earlier = test_task("cat/z-1", "/", Some("compile"), 1.0, Some(100.0));
+        let mut tasks = vec![later, earlier];
+        tasks.sort_by(|a, b| compare_tasks(a, b));
+        assert_eq!(tasks[0].info.cpv, "cat/z-1");
+        assert_eq!(tasks[1].info.cpv, "cat/a-1");
+    }
+
+    /// Missing phase clock falls back to start_time, then CPV and root break
+    /// ties deterministically.
+    #[test]
+    fn task_phase_sort_key_falls_back_to_start_and_cpv_then_root() {
+        let mut none_start = test_task("cat/z-1", "/", Some("compile"), 50.0, None);
+        none_start.phase_start = None;
+        let explicit_later = test_task("cat/a-1", "/", Some("compile"), 1.0, Some(60.0));
+        let mut tasks = vec![explicit_later, none_start.clone()];
+        tasks.sort_by(|a, b| compare_tasks(a, b));
+        assert_eq!(tasks[0].info.cpv, "cat/z-1", "start_time is the fallback");
+
+        let a = test_task("cat/a-1", "/", Some("compile"), 10.0, Some(10.0));
+        let b = test_task("cat/b-1", "/", Some("compile"), 10.0, Some(10.0));
+        let mut by_cpv = vec![b.clone(), a.clone()];
+        by_cpv.sort_by(|x, y| compare_tasks(x, y));
+        assert_eq!(by_cpv[0].info.cpv, "cat/a-1");
+
+        let b_prefix = test_task("cat/b-1", "/prefix/", Some("compile"), 10.0, Some(10.0));
+        let mut by_root = vec![b_prefix, b];
+        by_root.sort_by(|x, y| compare_tasks(x, y));
+        assert_eq!(by_root[0].info.root, "/");
+    }
+
+    /// A task waiting to merge records the build-finished time as its
+    /// phase start, not the stale build phase clock.
+    #[test]
+    fn snapshot_merge_wait_phase_start_is_build_finished() {
+        let mut task = test_task("cat/a-1", "/", None, 1.0, Some(5.0));
+        task.build_finished = Some(12345.0);
+        task.merge_wait = true;
+        assert_eq!(task_phase_start(&task), Some(12345.0));
+        let row = render_task(&task, 13000.0);
+        assert_eq!(num_field(&row, "phase_start_time"), Some(12345.0));
+        assert_eq!(str_field(&row, "phase"), Some("merge-wait"));
+    }
+
+    /// The snapshot records phase_start_time, moves it when a phase is
+    /// entered, and resets it when leaving merge-wait.
+    #[test]
+    fn snapshot_phase_start_time_follows_phase_and_merge_wait() {
+        let dir = scratch_run_dir("monitor-phase-start");
+        let run_dir = dir.join("run/portage");
+        let monitor = Monitor::start(&run_dir, false);
+        let live = monitor.live.as_ref().expect("a scratch run dir enables it");
+        let json_path = run_dir.join(format!("emerge-{}.json", std::process::id()));
+        live.shared.task_started(TaskStart {
+            cpv: "cat/a-1".into(),
+            category: "cat".into(),
+            pf: "a-1".into(),
+            root: "/".into(),
+            binary: false,
+        });
+        let started = tasks_of(&read_snapshot(&json_path));
+        let start_time = num_field(&started[0], "start_time").unwrap();
+        assert_eq!(num_field(&started[0], "phase_start_time"), Some(start_time));
+        std::thread::sleep(Duration::from_millis(5));
+        live.shared.task_phase("cat/a-1", "compile", "/");
+        let compiling = tasks_of(&read_snapshot(&json_path));
+        let compile_start = num_field(&compiling[0], "phase_start_time").unwrap();
+        assert!(compile_start > start_time, "phase entry moves the clock");
+        std::thread::sleep(Duration::from_millis(5));
+        live.shared.task_built("cat/a-1", "/");
+        live.shared.task_waiting("cat/a-1", true, "/");
+        let waiting = tasks_of(&read_snapshot(&json_path));
+        let build_finished = num_field(&waiting[0], "build_elapsed").unwrap();
+        assert!(build_finished >= 0.0);
+        let waiting_start = num_field(&waiting[0], "phase_start_time").unwrap();
+        assert!(waiting_start >= compile_start);
+        std::thread::sleep(Duration::from_millis(5));
+        live.shared.task_waiting("cat/a-1", false, "/");
+        let merging = tasks_of(&read_snapshot(&json_path));
+        let merge_start = num_field(&merging[0], "phase_start_time").unwrap();
+        assert!(
+            merge_start > waiting_start,
+            "leaving merge-wait restarts the phase clock"
+        );
+    }
+
+    /// A post-build clean notification must not regress a visible package;
+    /// clean is accepted only as the first phase after start or pretend.
+    #[test]
+    fn note_phase_ignores_post_build_clean() {
+        let dir = scratch_run_dir("monitor-clean");
+        let run_dir = dir.join("run/portage");
+        let monitor = Monitor::start(&run_dir, false);
+        let live = monitor.live.as_ref().expect("a scratch run dir enables it");
+        let json_path = run_dir.join(format!("emerge-{}.json", std::process::id()));
+        let start = |cpv: &str| {
+            live.shared.task_started(TaskStart {
+                cpv: cpv.into(),
+                category: "cat".into(),
+                pf: cpv.rsplit_once('/').unwrap().1.into(),
+                root: "/".into(),
+                binary: false,
+            });
+        };
+        start("cat/a-1");
+        live.shared.task_phase("cat/a-1", "clean", "/");
+        assert_eq!(
+            str_field(&tasks_of(&read_snapshot(&json_path))[0], "phase"),
+            Some("clean")
+        );
+        live.shared.task_phase("cat/a-1", "pretend", "/");
+        live.shared.task_phase("cat/a-1", "clean", "/");
+        assert_eq!(
+            str_field(&tasks_of(&read_snapshot(&json_path))[0], "phase"),
+            Some("clean"),
+            "clean after pretend is still accepted"
+        );
+        live.shared.task_phase("cat/a-1", "package", "/");
+        live.shared.task_phase("cat/a-1", "clean", "/");
+        assert_eq!(
+            str_field(&tasks_of(&read_snapshot(&json_path))[0], "phase"),
+            Some("package"),
+            "post-build clean must not regress the phase"
+        );
+    }
+
+    /// Finishing a build clears its phase; the row becomes the merge's.
+    #[test]
+    fn task_built_clears_the_build_phase() {
+        let dir = scratch_run_dir("monitor-built");
+        let run_dir = dir.join("run/portage");
+        let monitor = Monitor::start(&run_dir, false);
+        let live = monitor.live.as_ref().expect("a scratch run dir enables it");
+        let json_path = run_dir.join(format!("emerge-{}.json", std::process::id()));
+        live.shared.task_started(TaskStart {
+            cpv: "cat/a-1".into(),
+            category: "cat".into(),
+            pf: "a-1".into(),
+            root: "/".into(),
+            binary: false,
+        });
+        live.shared.task_phase("cat/a-1", "install", "/");
+        live.shared.task_built("cat/a-1", "/");
+        let tasks = tasks_of(&read_snapshot(&json_path));
+        assert_eq!(field(&tasks[0], "phase"), Some(&Json::Null));
+        assert_eq!(str_field(&tasks[0], "kind"), Some("merge"));
+    }
+
+    /// build_snapshot sorts tasks by lifecycle phase and phase entry time.
+    #[test]
+    fn build_snapshot_sorts_by_lifecycle_and_phase_entry() {
+        let state = State {
+            tasks: vec![
+                test_task("cat/merge-1", "/", None, 1.0, Some(1.0)),
+                test_task("cat/compile-late-1", "/", Some("compile"), 1.0, Some(200.0)),
+                test_task("cat/setup-1", "/", Some("setup"), 1.0, Some(300.0)),
+                test_task(
+                    "cat/compile-early-1",
+                    "/",
+                    Some("compile"),
+                    1.0,
+                    Some(100.0),
+                ),
+                test_task("cat/install-1", "/", Some("install"), 1.0, Some(50.0)),
+            ],
+            ..State::default()
+        };
+        let mut state = state;
+        state.tasks[0].build_finished = Some(2.0);
+        let (pretty, _) = render_snapshot(7, &state);
+        let snap = parse_json(&pretty).expect("snapshot renders JSON");
+        let tasks = tasks_of(&snap);
+        let order: Vec<&str> = tasks.iter().map(|t| str_field(t, "cpv").unwrap()).collect();
+        assert_eq!(
+            order,
+            vec![
+                "cat/setup-1",
+                "cat/compile-early-1",
+                "cat/compile-late-1",
+                "cat/install-1",
+                "cat/merge-1"
+            ]
+        );
     }
 
     /// With no `EPREFIX` the status directory is `/run/portage`, never a

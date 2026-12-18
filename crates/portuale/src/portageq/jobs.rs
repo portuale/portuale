@@ -2,8 +2,8 @@
 //!
 //! Each observed process writes `emerge-<pid>.json` (and may serve
 //! `emerge-<pid>.sock`, one JSON line per connection) under
-//! `<EPREFIX>/run/portage`. This is the reader; the schema is Portage's
-//! schema 1, so either program's snapshots are readable.
+//! `<EPREFIX>/run/portage`. This is the reader; the schema is Portage's,
+//! so either program's snapshots are readable.
 
 #[path = "cgroup.rs"]
 mod cgroup;

@@ -42,11 +42,18 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   stay independent) and cleared by `stop`; the free functions `task_started`,
   `task_phase`, `task_built`, `task_waiting`, `task_done`, `counts_changed`,
   `set_max_jobs` are no-ops without a monitor.
-- Row schema is Portage's schema 1 (`_observability.py:build_snapshot`):
+- Row schema is Portage's schema 2 (`_observability.py:build_snapshot`):
   `cpv category pf root operation binary kind phase merge_wait pid start_time
-  elapsed build_elapsed`. `operation` is always `merge`, `pid` is `null`
-  (portuale does not track the phase pid), no `resources` (the cgroup reader
-  is not wired). `elapsed` freezes at build end while the task waits.
+  phase_start_time elapsed build_elapsed`. `operation` is always `merge`, `pid`
+  is `null` (portuale does not track the phase pid), no `resources` (the cgroup
+  reader is not wired). `elapsed` freezes at build end while the task waits.
+- Sorting follows `_PHASE_LIFECYCLE_ORDER` (scheduler states and fallback task
+  kinds, including `clean`, with `nofetch` before `unpack`), then phase entry
+  time, CPV and root. `phase_start_time` is the time the current phase was
+  entered, or the build finish while waiting to merge; leaving merge-wait
+  (`task_waiting(..., false)`) resets it to the merge start. `task_phase`
+  ignores a `clean` notification unless the existing phase is absent or
+  `pretend`, so a post-build clean cannot regress a visible package.
 - Key: `(category/package-version, root)`. The scheduler computes the CPV from
   the entry and passes the entry's merge root (`observe_task_*` in
   `emerge_build/status.rs`); the phase runner computes
@@ -166,8 +173,18 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
 - `a_task_row_follows_build_then_merge_then_goes`: build with phase, merge,
   merge-wait, gone.
 - `same_cpv_in_two_roots_keeps_two_independent_tasks`: the same CPV in `/`
-  and `/prefix/` keeps two rows with independent phases; finishing the root
-  row leaves the prefix row in place.
+  and `/prefix/` keeps two rows with independent phases and `phase_start_time`;
+  the compile row sorts before the install row, and finishing the root row
+  leaves the prefix row's clock untouched.
+- `task_phase_sort_key_follows_lifecycle_order`,
+  `task_phase_sort_key_breaks_ties_by_phase_start`,
+  `task_phase_sort_key_falls_back_to_start_and_cpv_then_root`,
+  `snapshot_merge_wait_phase_start_is_build_finished`,
+  `snapshot_phase_start_time_follows_phase_and_merge_wait`,
+  `note_phase_ignores_post_build_clean`,
+  `task_built_clears_the_build_phase`,
+  `build_snapshot_sorts_by_lifecycle_and_phase_entry`: the sort key, phase
+  clock, clean-ignore and ordering rules above.
 - `resolve_object_rendered_only_while_resolving`: exact pretty and one-line
   `resolve` blocks with all five fields; with `None` the key is absent and
   every other value (clock aside) is unchanged.
