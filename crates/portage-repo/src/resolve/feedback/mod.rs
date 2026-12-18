@@ -459,7 +459,7 @@ fn collect_feedback_inner(
         ControlFlow::Break(decision) => return decision,
     };
 
-    if let Some(decision) = step_no_leaf_restart(ctx, has_nvc, pass, &mut grown) {
+    if let Some(decision) = step_no_leaf_restart(ctx, config, has_nvc, pass, &mut grown) {
         return decision;
     }
 

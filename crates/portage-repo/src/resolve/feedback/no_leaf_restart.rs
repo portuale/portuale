@@ -1,10 +1,12 @@
 //! Restart when the merge-order walk found no leaf: record the cycle's edges.
 
 use crate::resolve::feedback::*;
+use portage_profile::Config;
 
 /// Restart when the merge-order walk found no leaf: record the cycle's edges.
 pub(crate) fn step_no_leaf_restart(
     ctx: &ResolveCtx<'_>,
+    config: &Config,
     has_nvc: bool,
     pass: &mut PassResult,
     grown: &mut BacktrackParams,
@@ -78,6 +80,19 @@ pub(crate) fn step_no_leaf_restart(
                     }
                 }
                 return Some(PassDecision::Feedback(BacktrackFeedback::Circular {
+                    params: Box::new(std::mem::take(grown)),
+                }));
+            }
+            // `||` adjustment did not break the cycle: try a USE change,
+            // then an older version, before reporting it.
+            if solve_cycle_with_use_changes(ctx, config, pass, grown, &cycles) {
+                if !ctx.autounmask_backtrack_enabled {
+                    pass.cycle_solved_by_use = true;
+                    return Some(PassDecision::Settle {
+                        params: Box::new(std::mem::take(grown)),
+                    });
+                }
+                return Some(PassDecision::Feedback(BacktrackFeedback::Config {
                     params: Box::new(std::mem::take(grown)),
                 }));
             }

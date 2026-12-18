@@ -1758,6 +1758,7 @@ fn pass_161() -> PassResult {
         suppressed_nvc: false,
         parent_atoms: Vec::new(),
         installed_walked: HashMap::new(),
+        cycle_solved_by_use: false,
     }
 }
 

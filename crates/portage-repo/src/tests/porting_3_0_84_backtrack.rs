@@ -221,3 +221,84 @@ fn p1010_backtrack_restart_causes() {
         .unwrap_or_else(|e| panic!("resolve: {e}"));
     assert!(result.backtrack_restart_causes.is_none());
 }
+
+#[test]
+fn p1017_circular_use_solution() {
+    let root = scratch_root("1017");
+    write_ebuild(
+        &root,
+        "media-libs/p1017free-1",
+        "0",
+        &[
+            ("IUSE", "+harfbuzz"),
+            ("DEPEND", "harfbuzz? ( media-libs/p1017hb )"),
+        ],
+    );
+    write_ebuild(
+        &root,
+        "media-libs/p1017hb-1",
+        "0",
+        &[("DEPEND", "media-libs/p1017free")],
+    );
+    // Default: the cycle is broken by an autounmask USE change; with
+    // autounmask backtracking off the change is asked for, not followed.
+    let mut req = request(&root, &["media-libs/p1017hb"]);
+    req.autounmask_suggest_use = true;
+    req.backtrack_max = 20;
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert!(
+        result.circular_deps.is_empty(),
+        "{:?}",
+        result.circular_deps
+    );
+    assert_eq!(result.autounmask_use_changes.len(), 1);
+    let change = &result.autounmask_use_changes[0];
+    assert!(
+        change.atom.starts_with(">=media-libs/p1017free-1"),
+        "{}",
+        change.atom
+    );
+    assert_eq!(change.token, "-harfbuzz");
+
+    // With --autounmask-backtrack=y the resolver follows the change and
+    // produces the merge list with freetype first.
+    let mut req2 = request(&root, &["media-libs/p1017hb"]);
+    req2.autounmask_suggest_use = true;
+    req2.config.autounmask_backtrack = true;
+    req2.backtrack_max = 20;
+    let result2 = req2.resolve().unwrap_or_else(|e| panic!("resolve2: {e}"));
+    assert!(
+        result2.circular_deps.is_empty(),
+        "{:?}",
+        result2.circular_deps
+    );
+    assert_eq!(
+        result2.autounmask_use_changes,
+        vec![AutounmaskChange {
+            atom: change.atom.clone(),
+            token: "-harfbuzz".to_string(),
+            dep_chain: change.dep_chain.clone(),
+            trigger: change.trigger.clone(),
+            mask_entry: None,
+        }]
+    );
+    assert_eq!(
+        merged(&result2),
+        vec!["media-libs/p1017free-1", "media-libs/p1017hb-1"]
+    );
+
+    // A flag explicitly set by the user is not changed.
+    let mut req3 = request(&root, &["media-libs/p1017hb"]);
+    req3.autounmask_suggest_use = true;
+    req3.backtrack_max = 20;
+    req3.config.package_use_user = vec![(
+        "=media-libs/p1017free-1".to_string(),
+        vec!["harfbuzz".to_string()],
+    )];
+    let result3 = req3.resolve().unwrap_or_else(|e| panic!("resolve3: {e}"));
+    assert!(result3.autounmask_use_changes.is_empty());
+    // With the flag protected, the charter's single-flag bootstrap still
+    // needs an unresolved cycle: either it bootstraps or reports, never
+    // applies the autounmask change.
+    assert_eq!(result3.autounmask_use_changes.len(), 0);
+}

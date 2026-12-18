@@ -857,8 +857,10 @@ fn circular_dep_solutions_suggests_disabling_the_gating_flag() {
 
 #[test]
 fn circular_dep_solutions_applies_the_autounmask_use_overlay() {
-    // Portage evaluates the suggestion on the autounmasked USE while `bar` stays
-    // untouchable, so the only fix is `foo` off.
+    // Portage evaluates the suggestion on the autounmasked USE while `bar`
+    // stays untouchable, so the only fix is `foo` off. With the cycle USE
+    // solver on (3.0.84), `--autounmask-use=n` keeps the cycle reported so
+    // the suggestion search can be exercised on its own.
     let root = fixtures_root();
     let config = portage_profile::resolve_config(portage_profile::ResolveConfigArgs {
         config_root: &root,
@@ -871,21 +873,20 @@ fn circular_dep_solutions_applies_the_autounmask_use_overlay() {
     })
     .expect("fixture config resolves");
     let repos = find_repos(&root).expect("repos");
-    let result = graph_result_autounmask("=dev-libs/cyc0w-3");
+    let result = graph_result_autounmask_use_n("=dev-libs/cyc0w-3");
     assert_eq!(result.circular_deps.len(), 1);
-    assert!(
-        result
-            .autounmask_use_changes
-            .iter()
-            .any(|ch| ch.token.split_whitespace().any(|t| t == "bar")),
-        "expected an autounmask `bar` change, got {:?}",
-        result.autounmask_use_changes
-    );
+    let autounmask = vec![AutounmaskChange {
+        atom: ">=dev-libs/cyc0z-3".to_string(),
+        token: "bar".to_string(),
+        dep_chain: Vec::new(),
+        trigger: None,
+        mask_entry: None,
+    }];
     let sols = circular_dep_solutions(
         &result.circular_deps[0],
         &repos,
         &config,
-        &result.autounmask_use_changes,
+        &autounmask,
         &result.entries,
     );
     assert_eq!(

@@ -58,6 +58,10 @@ pub(crate) struct PassResult {
     pub(crate) parent_atoms: Vec<resolver_trace::ParentAtom>,
     /// See `PassState::installed_walked`.
     pub(crate) installed_walked: InstalledWalked,
+    /// The unresolved cycle was solved by an autounmask USE change; with
+    /// autounmask backtracking off the resulting report must not repeat the
+    /// cycle as an error.
+    pub(crate) cycle_solved_by_use: bool,
 }
 
 /// The installed packages the walk recursed into this pass, with the atoms
@@ -259,6 +263,8 @@ pub(crate) struct PassState {
     /// these picks for a `Normal`-view consumer instead of choosing again.
     // Portage: depgraph.py, _add_pkg (recurse), _wrapped_add_pkg_dep_string
     pub(crate) installed_walked: InstalledWalked,
+    /// See `PassResult::cycle_solved_by_use`.
+    pub(crate) cycle_solved_by_use: bool,
 }
 
 /// The `visited_atoms` key of an atom: the text itself for the target root, the

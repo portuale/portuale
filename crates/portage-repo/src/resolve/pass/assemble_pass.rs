@@ -57,6 +57,7 @@ pub(crate) fn assemble_pass_result(
         stale_pin_refusals: Vec::new(),
         parent_atoms: state.parent_atoms,
         installed_walked: state.installed_walked,
+        cycle_solved_by_use: state.cycle_solved_by_use,
     };
     Ok(pass)
 }

@@ -555,15 +555,19 @@ pub(crate) fn build_cycle_display(
     // An unbreakable build-time cycle among the merge-bound packages, for
     // `pretend.rs` to render the fatal `* Error: circular dependencies:`
     // block. Portage: _serialize_tasks -> _show_circular_deps.
-    let mut circular_deps = find_hard_cycles(FindHardCyclesArgs {
-        entries: &pass.entries,
-        edge_kind_map: &pass.edge_kind_map,
-        root: ctx.root,
-        running_root: ctx.cross_root(),
-        circular: &params.circular_dependency,
-        top_level_atoms: ctx.atoms,
-        onlydeps: ctx.onlydeps,
-    });
+    let mut circular_deps = if pass.cycle_solved_by_use {
+        Vec::new()
+    } else {
+        find_hard_cycles(FindHardCyclesArgs {
+            entries: &pass.entries,
+            edge_kind_map: &pass.edge_kind_map,
+            root: ctx.root,
+            running_root: ctx.cross_root(),
+            circular: &params.circular_dependency,
+            top_level_atoms: ctx.atoms,
+            onlydeps: ctx.onlydeps,
+        })
+    };
 
     // A persisting restart cycle the hard reporter cannot see: backtracking
     // never ran (`--backtrack=0`) or a retry ran and the demotion did not
@@ -577,7 +581,8 @@ pub(crate) fn build_cycle_display(
             .entries
             .iter()
             .any(|e| matches!(e.outcome, PretendOutcome::NoVisibleCandidate));
-    if circular_deps.is_empty()
+    if !pass.cycle_solved_by_use
+        && circular_deps.is_empty()
         && (ctx.backtrack_max == 0 || !params.circular_dependency.is_empty())
         && !pass_has_nvc
         && pass.slot_conflicts.is_empty()
