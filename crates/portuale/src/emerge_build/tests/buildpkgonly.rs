@@ -39,6 +39,8 @@ fn run_buildpkgonly_skips_already_installed_and_no_visible_candidate() {
             build_id: None,
             build_time: None,
             deps: Vec::new(),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
         },
         GraphEntry {
             bootstrap: None,
@@ -72,6 +74,8 @@ fn run_buildpkgonly_skips_already_installed_and_no_visible_candidate() {
             build_id: None,
             build_time: None,
             deps: Vec::new(),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
         },
     ];
     let bogus = PathBuf::from("/nonexistent/does/not/exist");
@@ -184,6 +188,8 @@ fn real_buildpkgonly_builds_a_real_binary_package_end_to_end() {
         build_id: None,
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     }];
 
     // A monitor is the process-wide one while the build runs, and a poller
@@ -696,6 +702,8 @@ fn real_buildpkgonly_refuses_a_real_src_uri_with_no_manifest_entry() {
         build_id: None,
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     }];
 
     let result = run_buildpkgonly(RunBuildpkgonlyArgs {
@@ -1038,6 +1046,8 @@ fn build_ppatch_binpkg(cfg: &std::path::Path, pkgdir: &std::path::Path) -> std::
         build_id: None,
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     }];
     let result = run_buildpkgonly(RunBuildpkgonlyArgs {
         entries: &entries,

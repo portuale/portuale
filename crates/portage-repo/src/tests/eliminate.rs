@@ -61,6 +61,8 @@ fn slot_operator_bridge_entries_run_the_new_slot_arm() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "massc", "1.0")
     };
     let entries = [fresh, consumer];
@@ -197,6 +199,8 @@ fn slot_operator_rebuild_entries_use_the_consumer_tree_slot_and_repo() {
         },
         slot: Some("2".into()),
         sub_slot: Some("9".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "bar", "2.0")
     };
     let reach: HashSet<(String, String)> =
@@ -248,6 +252,8 @@ fn slot_operator_rebuild_entries_mark_repo_drifted_rebuilds_oldbest() {
         },
         slot: Some("2".into()),
         sub_slot: Some("9".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "bar", "2.0")
     };
     let reach: HashSet<(String, String)> =
@@ -764,6 +770,8 @@ fn slot_operator_rebuild_entries_reports_the_refused_stale_pin() {
         },
         slot: Some("0".into()),
         sub_slot: Some("5.44".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "prov", "5.44")
     };
     let got = slot_operator_rebuild_entries(SlotOperatorRebuildEntriesArgs {

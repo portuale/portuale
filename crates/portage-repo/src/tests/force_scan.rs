@@ -28,6 +28,8 @@ fn slot_operator_slot_change_probe_schedules_a_moved_installed_child() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("kde-base", "ark", "4.10.0")
     };
     let child = GraphEntry {
@@ -38,6 +40,8 @@ fn slot_operator_slot_change_probe_schedules_a_moved_installed_child() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("app-arch", "libarchive", "3.1.1")
     };
     let child_cp = ("app-arch".to_string(), "libarchive".to_string());
@@ -126,6 +130,8 @@ fn slot_operator_slot_change_probe_schedules_a_moved_installed_child() {
         },
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "souneedslot", "1.0")
     };
     let child_souprov = GraphEntry {
@@ -136,6 +142,8 @@ fn slot_operator_slot_change_probe_schedules_a_moved_installed_child() {
         },
         slot: Some("0".into()),
         sub_slot: Some("1".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "souprov", "1.0")
     };
     let mut scheduled = BTreeSet::new();
@@ -214,6 +222,8 @@ fn slot_operator_slot_change_probe_fires_for_upgrade_and_ignores_plain_slot_deps
         },
         slot: Some("0".into()),
         sub_slot: Some("9".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "probechild", "2.0")
     };
     let child_cp = ("dev-libs".to_string(), "probechild".to_string());
@@ -229,6 +239,8 @@ fn slot_operator_slot_change_probe_fires_for_upgrade_and_ignores_plain_slot_deps
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "probeparentA", "1.0")
     };
     let mut scheduled = BTreeSet::new();
@@ -328,6 +340,8 @@ fn slot_operator_slot_change_probe_keeps_a_binary_whose_ebuild_is_invisible() {
         outcome: PretendOutcome::New {
             version: "1.0".into(),
         },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "visparent", "1.0")
     };
     let binary_child = |package: &str| GraphEntry {
@@ -339,6 +353,8 @@ fn slot_operator_slot_change_probe_keeps_a_binary_whose_ebuild_is_invisible() {
         slot: Some("0".into()),
         sub_slot: Some("1".into()),
         source: CandidateSource::Binary,
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", package, "1.0")
     };
     let entries = vec![
@@ -431,6 +447,8 @@ fn slot_operator_slot_change_probe_masks_a_stale_binary() {
         outcome: PretendOutcome::New {
             version: "1.0".into(),
         },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "maskparent", "1.0")
     };
     let binary_child = |package: &str, slot: &str, sub: &str| GraphEntry {
@@ -442,6 +460,8 @@ fn slot_operator_slot_change_probe_masks_a_stale_binary() {
         slot: Some(slot.into()),
         sub_slot: Some(sub.into()),
         source: CandidateSource::Binary,
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", package, "1.0")
     };
     let entries = vec![
@@ -584,6 +604,8 @@ fn slot_operator_update_force_scan_forces_the_installed_childs_update() {
         outcome: PretendOutcome::AlreadyInstalled {
             version: "1.0".into(),
         },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", pkg, "1.0")
     };
     let entries = vec![
@@ -651,6 +673,8 @@ fn slot_operator_update_force_scan_forces_the_installed_childs_update() {
                 from: "1.0".into(),
                 to: "2.0".into(),
             },
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
             ..graph_entry("dev-libs", "forceprov", "2.0")
         },
     ];

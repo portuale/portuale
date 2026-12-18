@@ -407,6 +407,8 @@ pub(crate) fn slot_operator_rebuild_entries(
                     build_id: None,
                     build_time: None,
                     deps,
+                    cycle_use_changes: None,
+                    cycle_targets: Vec::new(),
                 }
             })
             .collect();
@@ -986,6 +988,8 @@ pub(crate) fn rebuild_if_entries(args: RebuildIfEntriesArgs<'_>) -> Vec<GraphEnt
             build_id: None,
             build_time: None,
             deps: Vec::new(),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
         });
     }
     out.sort_by(|a, b| (a.category.as_str(), a.package.as_str()).cmp(&(&b.category, &b.package)));

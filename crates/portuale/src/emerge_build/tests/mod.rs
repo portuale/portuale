@@ -51,6 +51,8 @@ fn live_test_entry() -> GraphEntry {
         build_id: None,
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     }
 }
 
@@ -87,6 +89,8 @@ fn source_entry(package: &str, outcome: PretendOutcome) -> GraphEntry {
         build_id: None,
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     }
 }
 
@@ -125,6 +129,8 @@ fn buildpkgonly_entry(category: &str, package: &str, version: &str) -> GraphEntr
         build_id: None,
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     }
 }
 

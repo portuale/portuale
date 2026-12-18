@@ -98,3 +98,15 @@ fn entry_matches_any_checks_the_resolved_cpv_against_buildpkg_exclude_atoms() {
         &["dev-libs/packagepkg".to_string()]
     ));
 }
+
+/// A transient `--cycle-break` build never produces a binary package.
+#[test]
+fn entry_buildpkg_wanted_skips_a_cycle_break_transient() {
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let mut entry = live_test_entry();
+    entry.package = "packagepkg".to_string();
+    entry.cycle_use_changes = Some(vec![("useboh".to_string(), false)]);
+    assert!(!entry_buildpkg_wanted(&entry, &repos, &[], true));
+    assert!(!entry_buildpkg_wanted(&entry, &repos, &[], false));
+}

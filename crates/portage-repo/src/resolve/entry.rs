@@ -140,6 +140,14 @@ pub struct GraphEntry {
     /// declared USE. The final row of the slot carries the declared USE and
     /// no marker; acyclic plans never set this. See `resolve::bootstrap`.
     pub bootstrap: Option<portage_use_reduce::BootstrapUse>,
+    /// Forced USE changes of a transient `--cycle-break` build of the slot
+    /// (`(flag, enabled)` pairs, sorted); `None` on every ordinary row.
+    pub cycle_use_changes: Option<Vec<(String, bool)>>,
+    /// Per `(category, package)` child, the transient instance this entry's
+    /// edges target: `(cat, pkg, cycle_use_changes)`. Empty unless a
+    /// `--cycle-break` rewrite redirected a cycle-closing edge.
+    #[allow(clippy::type_complexity)]
+    pub cycle_targets: Vec<(String, String, Vec<(String, bool)>)>,
 }
 
 impl GraphEntry {

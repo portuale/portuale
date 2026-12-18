@@ -137,6 +137,8 @@ fn new_entry(category: &str, package: &str, version: &str, deps: Vec<DepEdge>) -
         build_id: None,
         build_time: None,
         deps,
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     }
 }
 

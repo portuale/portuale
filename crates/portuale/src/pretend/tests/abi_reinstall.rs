@@ -56,6 +56,8 @@ fn entry(
         deps: Vec::new(),
         discovery: 0,
         dep_input: None,
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     }
 }
 

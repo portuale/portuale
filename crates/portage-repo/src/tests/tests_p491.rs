@@ -48,6 +48,8 @@ fn installed_entry(cat: &str, pkg: &str, ver: &str, slot: &str, sub: &str) -> Gr
         },
         slot: Some(slot.to_string()),
         sub_slot: Some(sub.to_string()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry(cat, pkg, ver)
     }
 }
@@ -134,6 +136,8 @@ fn p491_pass0_seed_probes_from_the_child_the_graph_merges() {
             new_repo: false,
             slot_operator_rebuild: false,
         },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..entries[1].clone()
     };
     let replace = p491_probe(&root, &entries, HashSet::new(), true);

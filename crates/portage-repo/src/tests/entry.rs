@@ -185,6 +185,8 @@ fn skipped_update_roots_attributes_miss_and_parent_per_edge() {
             build_id: None,
             build_time: None,
             deps,
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
         }
     }
     fn edge(child: &str, atom: &str, key: u8) -> DepEdge {

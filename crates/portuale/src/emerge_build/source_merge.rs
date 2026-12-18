@@ -492,6 +492,7 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
     let mut per_entry = options.clone();
     // This entry's resolved `USE`, so `use()` in the phases sees the flags.
     per_entry.build_env = entry_build_env(options, entry, repos);
+    per_entry.cycle_break_transient = entry.cycle_use_changes.is_some();
     if let Some((protect, mask)) = reloaded_config_protect(options) {
         per_entry.config_protect = protect;
         per_entry.config_protect_mask = mask;

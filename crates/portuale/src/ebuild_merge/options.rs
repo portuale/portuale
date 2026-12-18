@@ -103,6 +103,9 @@ pub struct MergeOptions {
     /// path; this run-wide flag covers the `merge_binpkg` hook).
     /// Portage: _emerge/Scheduler.py, _run_pkg_pretend
     pub skip_pretend: bool,
+    /// This merge is a transient `--cycle-break` build: its USE was not
+    /// requested, so it is never recorded in the world file.
+    pub(crate) cycle_break_transient: bool,
 }
 
 impl Default for MergeOptions {
@@ -140,6 +143,7 @@ impl Default for MergeOptions {
             running_root: None,
             system_gate_forced: false,
             skip_pretend: false,
+            cycle_break_transient: false,
         }
     }
 }
@@ -214,6 +218,7 @@ impl MergeOptions {
             running_root: Some(portage_repo::running_root_from_env()),
             system_gate_forced: false,
             skip_pretend: false,
+            cycle_break_transient: false,
         }
     }
 }
@@ -227,6 +232,9 @@ impl MergeOptions {
         package: &str,
         slot: Option<&str>,
     ) -> Vec<String> {
+        if self.cycle_break_transient {
+            return Vec::new();
+        }
         self.world_recorder
             .as_ref()
             .map_or_else(Vec::new, |record| {

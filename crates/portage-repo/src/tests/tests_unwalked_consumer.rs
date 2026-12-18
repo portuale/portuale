@@ -179,6 +179,8 @@ fn post_merge_use_reads_the_merge_node_use() {
         sub_slot: Some("0".into()),
         repo_name: Some("testrepo".into()),
         use_flags_display: vec![("w605flag".to_string(), on)],
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "w605x", "2")
     };
     let config = test_config();

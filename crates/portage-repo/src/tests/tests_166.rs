@@ -480,6 +480,8 @@ fn entry_166(cat: &str, pkg: &str, version: &str, display: Vec<(String, bool)>) 
         build_id: None,
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     }
 }
 

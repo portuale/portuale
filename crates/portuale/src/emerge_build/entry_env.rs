@@ -274,6 +274,19 @@ pub(crate) fn entry_phase_env_tail(
         if let Some(boot) = entry.bootstrap.as_ref() {
             enabled.retain(|f| f != &boot.reduced_flag);
         }
+        // A `--cycle-break` transient build applies its forced USE changes
+        // like package.use for that instance only (`config.setcpv`).
+        if let Some(changes) = entry.cycle_use_changes.as_ref() {
+            for (flag, state) in changes {
+                if *state {
+                    if !enabled.iter().any(|f| f == flag) {
+                        enabled.push(flag.clone());
+                    }
+                } else {
+                    enabled.retain(|f| f != flag);
+                }
+            }
+        }
         let iuse: Vec<String> = candidate
             .iuse
             .split_whitespace()

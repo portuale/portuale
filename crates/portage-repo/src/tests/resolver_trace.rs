@@ -45,6 +45,8 @@ fn installed_child_row_displays_the_vdb_use_not_an_empty_string() {
         build_id: None,
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     };
     assert_eq!(child_use_str(&parent, &root), "-flip");
 }

@@ -305,6 +305,8 @@ fn find_hard_cycles_reports_a_build_time_cycle_and_ignores_a_run_time_one() {
             outcome: PretendOutcome::AlreadyInstalled {
                 version: "1.0".to_string(),
             },
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
             ..graph_entry("dev-libs", "hcb", "1.0")
         },
     ];
@@ -764,6 +766,8 @@ fn find_virtual_cycles_ignores_non_rdepend_and_non_virtual_shapes() {
         outcome: PretendOutcome::AlreadyInstalled {
             version: "1".to_string(),
         },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("virtual", "AI", "1")
     };
     ai.deps = vec![redge("virtual", "AI", 0)];

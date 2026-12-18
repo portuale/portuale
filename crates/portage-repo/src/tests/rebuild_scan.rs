@@ -67,6 +67,8 @@ fn slot_operator_rebuild_scan_treats_a_pin_forced_downgrade_as_a_missed_update()
         },
         slot: Some("0".into()),
         sub_slot: Some("1".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "bar", "1.0")
     };
     let reach: HashSet<(String, String)> =
@@ -138,6 +140,8 @@ fn slot_operator_rebuild_scan_flags_only_the_stale_bindings() {
         },
         slot: Some("2".into()),
         sub_slot: Some("9".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "bar", "2.0")
     };
     // Every consumer is "reachable" here (the gating is tested
@@ -222,6 +226,8 @@ fn slot_operator_rebuild_scan_flags_only_the_stale_bindings() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "stale", "1.0")
     };
     let already = BTreeSet::from([
@@ -351,6 +357,8 @@ fn slot_operator_rebuild_scan_schedules_consumers_of_a_slot_moving_provider() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "massc", "1.0")
     };
     let entries = vec![fresh.clone(), consumer.clone()];
@@ -418,6 +426,8 @@ fn slot_operator_rebuild_scan_schedules_consumers_of_a_slot_moving_provider() {
         },
         slot: Some("2".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "massb", "0.9")
     };
     let SlotOpRebuildScan {
@@ -582,6 +592,8 @@ fn slot_operator_rebuild_scan_pin_gate_cuts_probe() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "massc", "1.0")
     };
     let entries = vec![fresh, consumer];
@@ -700,6 +712,8 @@ fn slot_operator_update_probe_refusal_vetoes_both_arms() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", package, "1.0")
     };
     let consumer = walked_entry("massc");
@@ -742,6 +756,8 @@ fn slot_operator_update_probe_refusal_vetoes_both_arms() {
         },
         slot: Some("1".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "massb", "2.0")
     };
     let reach_massc: HashSet<(String, String)> =
@@ -843,6 +859,8 @@ fn slot_operator_new_slot_arm_probes_bound_slot_mismatched_entries() {
         },
         slot: Some("1".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "massm", "3.0")
     };
     let walked_consumer = |package: &str| GraphEntry {
@@ -851,6 +869,8 @@ fn slot_operator_new_slot_arm_probes_bound_slot_mismatched_entries() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", package, "1.0")
     };
     let massn = ("dev-libs".to_string(), "massn".to_string());
@@ -948,6 +968,8 @@ fn slot_operator_new_slot_arm_needs_a_replacement_atom_that_accepts_the_new_slot
         },
         slot: Some("1".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "massm", "3.0")
     };
     let walked_consumer = |package: &str| GraphEntry {
@@ -956,6 +978,8 @@ fn slot_operator_new_slot_arm_needs_a_replacement_atom_that_accepts_the_new_slot
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", package, "1.0")
     };
     let SlotOpRebuildScan { scheduled, .. } =
@@ -1007,6 +1031,8 @@ fn slot_operator_rebuild_scan_honours_with_bdeps() {
         },
         slot: Some("2".into()),
         sub_slot: Some("9".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "bar", "2.0")
     };
     let reach: HashSet<(String, String)> = ["rdep", "dep", "bdep", "pdep", "idep"]
@@ -1033,6 +1059,8 @@ fn slot_operator_rebuild_scan_honours_with_bdeps() {
         outcome: PretendOutcome::AlreadyInstalled {
             version: "1.0".into(),
         },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", name, "1.0")
     };
 
@@ -1156,6 +1184,8 @@ fn slot_operator_rebuild_scan_reinstall_parent_and_skip_clauses() {
         },
         slot: Some("2".into()),
         sub_slot: Some("9".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "bar", "2.0")
     };
     let stale = ("dev-libs".to_string(), "stale".to_string());
@@ -1283,6 +1313,8 @@ fn slot_operator_rebuild_scan_newslot_arm_fires_without_a_scheduled_provider() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("app-misc", "mmcons", "1")
     };
     let entries = vec![consumer.clone()];
@@ -1382,6 +1414,8 @@ fn rebuild_if_394_consumer(edge: DepEdge) -> GraphEntry {
             version: "1.0".to_string(),
         },
         deps: vec![edge],
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "rebuildconsumer", "1.0")
     }
 }
@@ -1394,6 +1428,8 @@ fn rebuild_if_394_trigger(source: CandidateSource) -> GraphEntry {
             to: "2.0".to_string(),
         },
         source,
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "rebuildtrigger", "2.0")
     }
 }
@@ -1496,6 +1532,8 @@ fn rebuild_if_restart_splits_new_rev_from_new_ver() {
             from: "2.0".to_string(),
             to: "2.0-r1".to_string(),
         },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "rebuildtrigger", "2.0-r1")
     };
     let entries = vec![rev_bump, rebuild_if_394_consumer(rebuild_if_394_edge(true))];
@@ -1634,6 +1672,8 @@ fn rebuild_if_restart_ignores_a_binary_merge_and_a_merging_parent() {
             to: "1.1".to_string(),
         },
         deps: vec![rebuild_if_394_edge(true)],
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "rebuildconsumer", "1.1")
     };
     let merging_entries = vec![
@@ -1718,6 +1758,8 @@ fn slot_operator_rebuild_scan_schedules_a_walked_installed_consumer_outside_reac
         },
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "bar", "2.0")
     };
     let holder = ("dev-libs".to_string(), "holder".to_string());
@@ -1837,6 +1879,8 @@ fn slot_operator_rebuild_scan_pairs_a_consumer_upgrading_in_the_same_run() {
         },
         slot: Some("0".into()),
         sub_slot: Some("5.44".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "p589dprov", "5.44")
     };
     // The consumer is merge-bound for an upgrade in this same run: Portage
@@ -1848,6 +1892,8 @@ fn slot_operator_rebuild_scan_pairs_a_consumer_upgrading_in_the_same_run() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "p589dvirt", "2")
     };
     // Mirror the real call site (`assemble.rs:41-43`): the consumer is in the
@@ -1963,6 +2009,8 @@ fn slot_operator_rebuild_scan_rebuilds_a_stale_binding_in_a_deep_request() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "req", "1.0")
     };
     let user = ("dev-libs".to_string(), "user".to_string());
@@ -1994,6 +2042,8 @@ fn a_stale_consumer_with_no_ebuild_is_refused_by_name() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "req", "1.0")
     };
     let scan = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
@@ -2031,6 +2081,8 @@ fn a_stale_consumer_with_only_a_masked_ebuild_is_refused_by_name() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "req", "1.0")
     };
     let scan = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
@@ -2065,6 +2117,8 @@ fn slot_operator_rebuild_scan_does_not_schedule_a_consumer_whose_dependency_forb
         },
         slot: Some("0".into()),
         sub_slot: Some("5.44".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "prov", "5.44")
     };
     let scan = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
@@ -2102,6 +2156,8 @@ fn recorded_scan(recorded: &str) -> (TempDir, SlotOpRebuildScan) {
         },
         slot: Some("0".into()),
         sub_slot: Some("5.44".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "prov", "5.44")
     };
     let scan = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
@@ -2162,6 +2218,8 @@ fn tree_or_scan(
         },
         slot: Some("0".into()),
         sub_slot: Some("5.44".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "prov", "5.44")
     }];
     entries.extend_from_slice(extra);
@@ -2213,6 +2271,8 @@ fn tree_pin_through_an_installed_or_arm_the_plan_replaces() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "core", "1.0")
     };
     let (base, scan) = tree_or_scan(recorded, tree, &[core]);
@@ -2251,6 +2311,8 @@ fn slot_operator_rebuild_scan_non_deep_keeps_a_walked_consumer_out() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "user", "1.0")
     };
     let user = ("dev-libs".to_string(), "user".to_string());
@@ -2281,6 +2343,8 @@ fn slot_operator_rebuild_scan_schedules_an_outside_consumer_whose_provider_moves
         },
         slot: Some("0".into()),
         sub_slot: Some("5.44".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "prov", "5.44")
     };
     let user = ("dev-libs".to_string(), "user".to_string());
@@ -2323,6 +2387,8 @@ fn slot_operator_rebuild_scan_ignores_a_same_version_reinstall_without_deep() {
         },
         slot: Some("0".into()),
         sub_slot: Some("5.42".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "prov", "5.42")
     };
     let scan = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
@@ -2406,6 +2472,8 @@ fn slot_operator_rebuild_scan_considers_every_stale_provider() {
         },
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "prov2", "2.0")
     };
     let user = ("dev-libs".to_string(), "user".to_string());

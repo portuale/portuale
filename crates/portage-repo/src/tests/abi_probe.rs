@@ -200,6 +200,8 @@ fn slot_conflict_abi_probe_rebuilds_the_built_parent() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("app-misc", "abiveto", "1")
     });
     assert!(
@@ -286,6 +288,8 @@ fn slot_conflict_abi_display_pairs_follow_the_rebuild() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("app-misc", "abicons", "1")
     };
     let provider = GraphEntry {
@@ -296,6 +300,8 @@ fn slot_conflict_abi_display_pairs_follow_the_rebuild() {
         sub_slot: Some("2".into()),
         // Only a child of the replacement pairs (Portage).
         required_by: vec![("app-misc".to_string(), "abicons".to_string())],
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("app-misc", "abiprov", "2")
     };
     let set: BTreeSet<(String, String)> =
@@ -464,6 +470,8 @@ fn collect_probe_parents_chooses_the_selected_or_arm() {
         },
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("app-misc", "abiprov", "2")
     }];
     assert_eq!(

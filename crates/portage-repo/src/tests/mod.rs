@@ -1522,6 +1522,8 @@ fn abi_probe_entries(consumer_outcome: PretendOutcome) -> Vec<GraphEntry> {
         },
         slot: Some("0".into()),
         sub_slot: Some(sub.into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("app-misc", "abiprov", version)
     };
     vec![
@@ -1531,6 +1533,8 @@ fn abi_probe_entries(consumer_outcome: PretendOutcome) -> Vec<GraphEntry> {
             outcome: consumer_outcome,
             slot: Some("0".into()),
             sub_slot: Some("0".into()),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
             ..graph_entry("app-misc", "abicons", "1")
         },
         GraphEntry {
@@ -1539,6 +1543,8 @@ fn abi_probe_entries(consumer_outcome: PretendOutcome) -> Vec<GraphEntry> {
             },
             slot: Some("0".into()),
             sub_slot: Some("0".into()),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
             ..graph_entry("app-misc", "abiforce", "1")
         },
     ]
@@ -1575,6 +1581,8 @@ fn residual_161_setup(dir: &Path) -> (Vec<RepoConfig>, portage_profile::Config, 
         },
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "souprov", "2.0")
     };
     (repos, config, upgrade)
@@ -2194,6 +2202,8 @@ fn slotundo_rebuild_entry(
             .iter()
             .map(|(f, on)| ((*f).to_string(), *on))
             .collect(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", name, version)
     }
 }
@@ -2211,6 +2221,8 @@ fn slotundo_provider_entry() -> GraphEntry {
         },
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "souprov", "2.0")
     }
 }
@@ -3110,6 +3122,8 @@ mod tests_164 {
             build_id: None,
             build_time: None,
             deps: Vec::new(),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
         }
     }
 
@@ -3797,6 +3811,8 @@ fn graph_entry(category: &str, package: &str, version: &str) -> GraphEntry {
         build_id: None,
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     }
 }
 

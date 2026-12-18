@@ -325,6 +325,8 @@ fn entry_165(cat: &str, pkg: &str, outcome: PretendOutcome, slot: Option<&str>) 
         build_id: None,
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     }
 }
 

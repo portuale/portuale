@@ -79,6 +79,8 @@ fn bind_slot_operator_token_prefers_graph_entries_then_installed() {
         },
         slot: Some(slot.into()),
         sub_slot: Some(sub.into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", package, version)
     };
     assert_eq!(
@@ -116,6 +118,8 @@ fn bind_slot_operator_token_prefers_graph_entries_then_installed() {
         },
         slot: Some("5".into()),
         sub_slot: Some("5".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "bar", "2.0")
     };
     assert_eq!(

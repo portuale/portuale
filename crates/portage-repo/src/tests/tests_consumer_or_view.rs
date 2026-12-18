@@ -407,6 +407,8 @@ fn selected_arm_matching_nothing_forms_no_pin() {
         },
         slot: Some("0".into()),
         sub_slot: Some("5.44".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "p589cprov", "5.44")
     };
     let mut entries: Vec<GraphEntry> = t3

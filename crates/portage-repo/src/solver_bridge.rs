@@ -1429,6 +1429,8 @@ fn bridge_entry_for(
         build_id: record.binary.as_ref().and_then(|b| b.build_id.clone()),
         build_time: record.binary.as_ref().and_then(|b| b.build_time),
         deps,
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     })
 }
 
@@ -5086,6 +5088,8 @@ fn bridge_validate_aborts(
             build_id: None,
             build_time: None,
             deps: Vec::new(),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
         };
         entry.parent_use_suggestion = Some(suggestion);
         validation.nvc_entries.push(entry);
@@ -5166,6 +5170,8 @@ fn bridge_validate_aborts(
             build_id: None,
             build_time: None,
             deps: Vec::new(),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
         });
         validation.nvc_dep_atoms.insert(
             (miss.category.clone(), miss.package.clone()),
@@ -10174,6 +10180,8 @@ mod tests {
             build_id: None,
             build_time: None,
             deps,
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
         }
     }
 

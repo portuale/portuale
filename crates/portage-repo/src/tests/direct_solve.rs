@@ -642,6 +642,8 @@ fn direct_solve_ambiguous_conflict_prefers_the_walked_instance() {
         },
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "mgfc", "2")
     }];
     let top: HashSet<(String, String)> = HashSet::new();

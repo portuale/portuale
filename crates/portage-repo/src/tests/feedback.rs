@@ -252,6 +252,8 @@ fn collect_feedback_reports_no_rebuilds_when_the_pass_is_stuck() {
         },
         slot: Some("2".into()),
         sub_slot: Some("9".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "bar", "2.0")
     };
     let mut pass = pass_161();
@@ -304,6 +306,8 @@ fn collect_feedback_keeps_an_enforced_pin_single() {
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
         repo_name: Some("testrepo".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "souprov", "2.0")
     };
     // The scan finds exactly this pin.
@@ -381,6 +385,8 @@ fn collect_feedback_collects_a_dropped_pin_once() {
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
         repo_name: Some("testrepo".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "souprov", "2.0")
     };
     let pin = RevDepPin {
@@ -686,6 +692,8 @@ fn enforced_pin_is_filed_under_the_broken_slot() {
         slot: Some(slot.into()),
         sub_slot: Some(slot.into()),
         repo_name: Some("testrepo".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "souprov", to)
     };
     let cp = ("dev-libs".to_string(), "souprov".to_string());

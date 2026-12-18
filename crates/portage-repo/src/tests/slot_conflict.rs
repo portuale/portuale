@@ -104,6 +104,8 @@ fn build_residual_skips_a_consumer_being_replaced() {
         },
         slot: Some("3".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "conpkg", "1.0")
     };
     let out = build_residual_slot_conflicts(BuildResidualSlotConflictsArgs {
@@ -285,6 +287,8 @@ fn build_residual_folds_each_pin_into_its_own_record() {
         },
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "sounneed", "1.0")
     };
     let pin_b = RevDepPin {
@@ -604,6 +608,8 @@ fn slot_conflict_abi_step_files_the_installed_provider_and_consumer() {
             },
             slot: Some("0".into()),
             sub_slot: Some("5.44".into()),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
             ..graph_entry("dev-libs", "p589dprov", "5.44")
         },
         GraphEntry {
@@ -612,6 +618,8 @@ fn slot_conflict_abi_step_files_the_installed_provider_and_consumer() {
             },
             slot: Some("0".into()),
             sub_slot: Some("0".into()),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
             ..graph_entry("dev-libs", "p589dvirt", "1")
         },
         GraphEntry {
@@ -620,6 +628,8 @@ fn slot_conflict_abi_step_files_the_installed_provider_and_consumer() {
             },
             slot: Some("0".into()),
             sub_slot: Some("0".into()),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
             ..graph_entry("dev-libs", "p589dpull", "1")
         },
     ];

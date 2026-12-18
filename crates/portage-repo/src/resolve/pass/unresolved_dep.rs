@@ -823,6 +823,8 @@ pub(crate) fn push_unresolved_entry(args: PushUnresolvedEntryArgs<'_>) {
         build_id: None,
         build_time: None,
         deps: already_installed_deps,
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     });
 }
 

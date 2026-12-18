@@ -147,6 +147,10 @@ pub(crate) fn entry_buildpkg_wanted(
     buildpkg_exclude: &[String],
     buildpkg_live: bool,
 ) -> bool {
+    if entry.cycle_use_changes.is_some() {
+        // Its USE configuration was not requested by anyone.
+        return false;
+    }
     if entry_matches_any(entry, buildpkg_exclude) {
         return false;
     }

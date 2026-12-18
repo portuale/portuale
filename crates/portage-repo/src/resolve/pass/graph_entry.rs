@@ -280,6 +280,8 @@ pub(crate) fn push_graph_entry(args: PushGraphEntryArgs<'_>) -> PushGraphEntryOu
         build_id: candidate_build_id.clone(),
         build_time: resolved.build_time,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     });
     PushGraphEntryOut {
         entry_idx,

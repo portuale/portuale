@@ -271,6 +271,7 @@ pub(crate) fn merge_one_built_entry(args: MergeOneBuiltEntryArgs<'_>) -> Result<
     // `pkg_preinst`/`pkg_postinst` see this entry's resolved `USE` too.
     let mut per_entry = options.clone();
     per_entry.build_env = entry_build_env(options, entry, repos);
+    per_entry.cycle_break_transient = entry.cycle_use_changes.is_some();
     if let Some((protect, mask)) = reloaded_config_protect(options) {
         per_entry.config_protect = protect;
         per_entry.config_protect_mask = mask;

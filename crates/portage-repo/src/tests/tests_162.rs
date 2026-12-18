@@ -160,6 +160,8 @@ fn entry_162(
         build_id: None,
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     }
 }
 

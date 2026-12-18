@@ -138,6 +138,8 @@ fn reverse_dependency_constraints_skips_an_unreachable_installed_consumer() {
             from: "1.0".into(),
             to: "2.0".into(),
         },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "target", "2.0")
     };
     let entries = [target_upgrade];
@@ -242,6 +244,8 @@ fn reverse_dependency_constraints_finds_a_slot_change_reinstall_pin() {
         },
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "target", "1.0")
     };
     let hard_want: HashMap<(String, String), Vec<String>> = HashMap::new();
@@ -349,12 +353,16 @@ fn reverse_dependency_constraints_skips_a_noop_top_level_argument() {
         },
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "target", "1.0")
     };
     let consumer_noop = GraphEntry {
         outcome: PretendOutcome::AlreadyInstalled {
             version: "1.0".into(),
         },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "consumer", "1.0")
     };
     let entries = [target_reinstall, consumer_noop];
@@ -454,6 +462,8 @@ fn reverse_dependency_constraints_drops_a_use_break_from_a_use_change_reinstall(
         },
         slot: Some("2".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "cgp0x", "2.8.0")
     };
     let hard_want: HashMap<(String, String), Vec<String>> = HashMap::from([(
@@ -546,6 +556,8 @@ fn reverse_dependency_constraints_drops_a_use_break_from_a_use_change_reinstall(
             },
             slot: Some("2".into()),
             sub_slot: Some("0".into()),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
             ..graph_entry("dev-libs", "cgp0x", "2.8.0")
         }],
         with_bdeps: false,
@@ -600,6 +612,8 @@ fn reverse_dependency_constraints_enforces_a_use_break_when_only_a_dependency_pu
         },
         slot: Some("2".into()),
         sub_slot: Some("0".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "cgp0x", "2.8.0")
     };
     let hard_want: HashMap<(String, String), Vec<String>> = HashMap::from([(
@@ -659,6 +673,8 @@ fn built_atom_the_kept_instance_satisfies_is_a_report_only_parent() {
         },
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "target", "2.0")
     }];
     let hard_want: HashMap<(String, String), Vec<String>> = HashMap::new();
@@ -754,6 +770,8 @@ fn report_only_parents_append_once_to_the_mask_they_ride() {
         },
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "target", "2.0")
     });
     let scan = || ReverseScan {

@@ -11,6 +11,8 @@ fn set_seed_holds_the_instance_an_installed_holders_slot_edge_selects() {
         },
         slot: Some("1".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("app-misc", "bdprov", "3")
     };
     let held = |atoms: &[&str]| {
@@ -44,6 +46,8 @@ fn set_seed_holds_the_instance_only_a_slot_atom_selects() {
         },
         slot: Some("1".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("app-misc", "bdprov", "3")
     };
     let held = |atoms: &[&str]| {
@@ -570,6 +574,8 @@ fn resolve_blockers_classifies_final_graph_matches_by_parent_operation() {
         outcome: PretendOutcome::AlreadyInstalled {
             version: "1.0".into(),
         },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", pkg, "1.0")
     };
     let blocked_upgrade = |to: &str| {
@@ -1135,6 +1141,8 @@ fn live_closure_targets_drop_what_only_a_replaced_package_needed() {
         outcome: PretendOutcome::AlreadyInstalled {
             version: "1".into(),
         },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "keeper", "1")
     };
     let entries = vec![wroot, keeper];

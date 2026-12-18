@@ -92,6 +92,8 @@ fn rebuild_entry(unit: &MergeUnit, source: CandidateSource) -> Option<GraphEntry
         build_id: unit.build_id.clone(),
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     })
 }
 
@@ -263,6 +265,8 @@ mod tests {
             build_id: None,
             build_time: None,
             deps: Vec::new(),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
         }
     }
 

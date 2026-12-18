@@ -220,6 +220,8 @@ fn reverse_dependency_constraints_enforces_a_runtime_pin_but_ignores_a_build_tim
             from: "1.0".into(),
             to: "2.0".into(),
         },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", pkg, "2.0")
     };
     let entries = [upgrade("whblocker"), upgrade("rdcblocker")];

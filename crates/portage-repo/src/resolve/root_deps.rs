@@ -284,6 +284,8 @@ pub(crate) fn resolve_root_deps_build_entries(
         build_id: None,
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     };
     // Slot/repo identity plus USE display, diffed against the running vdb.
     if let Some(version) = recurse_version.as_ref() {

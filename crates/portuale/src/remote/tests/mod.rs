@@ -143,6 +143,8 @@ fn binary_entry(package: &str, binary: bool) -> portage_repo::GraphEntry {
         build_id: None,
         build_time: None,
         deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
     }
 }
 

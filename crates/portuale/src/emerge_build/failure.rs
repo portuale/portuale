@@ -666,6 +666,8 @@ mod tests {
             build_id: build_id.map(str::to_string),
             build_time: None,
             deps: Vec::new(),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
         }
     }
 

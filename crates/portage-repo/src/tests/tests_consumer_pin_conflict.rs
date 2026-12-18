@@ -530,6 +530,8 @@ fn walker_conflict_is_fed_back_before_a_consumer_pin_conflict() {
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
         repo_name: Some("testrepo".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "souprov", "2.0")
     };
     let walker_instance = |version: &str, atom: &str| SlotConflictInstance {

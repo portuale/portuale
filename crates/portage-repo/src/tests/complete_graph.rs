@@ -153,6 +153,8 @@ fn complete_graph_auto_enable_reasonless_reinstall_with_use_drift() {
         slot: Some("2".to_string()),
         sub_slot: Some("0".to_string()),
         repo_name: Some("testrepo".to_string()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "cgp0x", "2.8.0")
     };
     assert!(complete_graph_auto_enable(CompleteGraphAutoEnableArgs {

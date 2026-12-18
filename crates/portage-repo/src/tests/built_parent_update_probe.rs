@@ -23,6 +23,8 @@ fn mbabicons_binary() -> GraphEntry {
         slot: Some("0".into()),
         sub_slot: Some("0".into()),
         source: CandidateSource::Binary,
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "mbabicons", "1.0")
     }
 }
@@ -93,6 +95,8 @@ fn built_parent_update_probe_masks_a_binary_whose_installed_child_has_a_tree_upd
         },
         slot: Some("0".into()),
         sub_slot: Some("2".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
         ..graph_entry("dev-libs", "mbabilib", "2.0")
     });
     let (replace, masks) = built_parent_update_probe(BuiltParentUpdateProbeArgs {

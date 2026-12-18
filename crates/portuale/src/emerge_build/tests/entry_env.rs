@@ -549,3 +549,46 @@ fn boot_build_env_lacks_the_reduced_flag() {
     );
     let _ = std::fs::remove_dir_all(&distdir);
 }
+
+/// A `--cycle-break` transient build applies its forced USE changes like
+/// package.use, while PKGUSE keeps the user's own package.use tokens.
+#[allow(clippy::field_reassign_with_default)]
+#[test]
+fn cycle_break_transient_build_env_applies_forced_use() {
+    let config_root = fixtures_root();
+    let repos = find_repos(&config_root).unwrap();
+    let distdir = tempdir();
+    let mut config = portage_profile::Config::default();
+    config.accept_keywords = ["amd64".to_string()].into_iter().collect();
+    let mut options = ebuild_merge::MergeOptions {
+        distdir: distdir.path().to_path_buf(),
+        config_root: config_root.clone(),
+        ..ebuild_merge::MergeOptions::default()
+    };
+    options.resolved_config = Some(std::sync::Arc::new(config));
+    let mut transient = source_entry(
+        "w753otherpkg",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    transient.cycle_use_changes = Some(vec![("useboh".to_string(), false)]);
+    let get = |env: &[(String, String)], key: &str| {
+        env.iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
+    let env = entry_build_env(&options, &transient, &repos);
+    let use_line = get(&env, "USE");
+    assert!(
+        !use_line.split_whitespace().any(|f| f == "useboh"),
+        "transient USE must lack the forced-off flag, got {use_line:?}"
+    );
+    assert!(
+        use_line.split_whitespace().any(|f| f == "useblah"),
+        "transient USE keeps the other flags, got {use_line:?}"
+    );
+    let _ = std::fs::remove_dir_all(&distdir);
+}
