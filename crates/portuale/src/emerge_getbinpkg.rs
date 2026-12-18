@@ -7,7 +7,7 @@
 //! Scope cuts a caller must know: a compressed remote index is tried
 //! (`Packages.gz`/`Packages.zst`, then plain `Packages`); no `layout.conf`
 //! negotiation (the index `PATH` is trusted); digest checks cover `SIZE` and
-//! the `MD5`/`SHA1` fields present, plus a downloaded gpkg's internal
+//! every checksum field present, plus a downloaded gpkg's internal
 //! manifest and signature layer at merge time.
 
 use crate::ebuild_merge::{self, MergeOptions};
@@ -293,6 +293,83 @@ pub(crate) fn unsupported_binpkg_format_warning(path: &str) -> String {
     format!("Unsupported binary package format from '{path}'\n")
 }
 
+/// Python's `repr()` of a string, for the invalid-CPV warning. Single-quoted
+/// unless the value holds a single quote and no double quote.
+fn python_str_repr(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(quote);
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if c.is_control() => {
+                let code = c as u32;
+                if code < 0x100 {
+                    out.push_str(&format!("\\x{code:02x}"));
+                } else {
+                    out.push_str(&format!("\\u{code:04x}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+/// Portage's warning for one remote index entry whose `CPV` does not parse:
+/// `[<name>] Ignoring remote binpkg with invalid CPV in '<uri>': '<cpv>'`.
+// Portage: lib/portage/dbapi/bintree.py, _populate_remote_repo
+pub(crate) fn invalid_remote_cpv_warning(
+    binrepo_name: &str,
+    remote_base_uri: &str,
+    cpv: &str,
+) -> String {
+    format!(
+        "[{binrepo_name}] Ignoring remote binpkg with invalid CPV in '{remote_base_uri}': {}\n",
+        python_str_repr(cpv)
+    )
+}
+
+/// Drop remote `Packages` entries whose `CPV` is not a valid category/package
+/// version, returning the survivors in order plus the per-entry warnings.
+/// The index comes from a remote server and is unverified, so one malformed
+/// CPV must warn and be skipped instead of killing the run.
+// Portage: lib/portage/dbapi/bintree.py, _populate_remote_repo
+pub(crate) fn filter_invalid_remote_cpv(
+    entries: Vec<std::collections::HashMap<String, String>>,
+    binrepo_name: &str,
+    remote_base_uri: &str,
+) -> (Vec<std::collections::HashMap<String, String>>, String) {
+    let mut kept = Vec::with_capacity(entries.len());
+    let mut stderr = String::new();
+    for entry in entries {
+        if let Some(cpv) = entry.get("CPV").map(String::as_str)
+            && portage_dep::parse_candidate(cpv).is_none()
+        {
+            stderr.push_str(&invalid_remote_cpv_warning(
+                binrepo_name,
+                remote_base_uri,
+                cpv,
+            ));
+            continue;
+        }
+        kept.push(entry);
+    }
+    (kept, stderr)
+}
+
 /// The inter-repo overlap gate (`bintree._populate_remote_repo`): an
 /// entry whose instance a higher-priority repo already injected is skipped before its `gpkg_only` check, so neither the
 /// `Unsupported …` line nor the once-per-repo xpak warning fires for it.
@@ -504,6 +581,13 @@ fn refresh_one_binrepo(args: RefreshOneBinrepoArgs<'_>) -> RefreshOutcome {
     let mut ok_entries =
         |header: &std::collections::HashMap<String, String>,
          entries: Vec<std::collections::HashMap<String, String>>| {
+            // Portage reads the index's own `URI` header, else the base URL.
+            let base = header.get("URI").map(String::as_str).unwrap_or(uri);
+            let (entries, invalid_warning) =
+                filter_invalid_remote_cpv(entries, &binrepo.name, base);
+            if !invalid_warning.is_empty() {
+                eprint!("{invalid_warning}");
+            }
             let entries = filter.apply(entries);
             // Inter-repo overlap, before the `gpkg_only` check: an instance
             // a higher-priority repo already injected never reaches this
@@ -513,8 +597,6 @@ fn refresh_one_binrepo(args: RefreshOneBinrepoArgs<'_>) -> RefreshOutcome {
                 .filter(|e| !seen.contains(&remote_instance_key(e)))
                 .collect();
             let (entries, gpkg_warning) = if gpkg_only {
-                // Portage reads the index's own `URI` header, else the base URL.
-                let base = header.get("URI").map(String::as_str).unwrap_or(uri);
                 apply_gpkg_only(entries, &binrepo.name, base)
             } else {
                 (entries, String::new())
@@ -2296,7 +2378,7 @@ pub(crate) fn fetch_binpkg_bytes(
 }
 
 /// Fetch `<sync_uri>/<PATH>` (or the default `<cat>/<pf>.tbz2`) into `$PKGDIR`,
-/// then verify it against the index `SIZE` and the `MD5`/`SHA1` fields present.
+/// then verify it against the index `SIZE` and every checksum field present.
 /// A mismatch removes the file and fails.
 // Portage: lib/portage/dbapi/bintree.py, gettbz2
 pub(crate) fn download_and_verify(
@@ -5033,6 +5115,87 @@ mod tests {
                 "2"
             )),
         );
+    }
+
+    /// `filter_invalid_remote_cpv`: an entry whose CPV fails to parse is
+    /// skipped with Portage's `[repo] Ignoring remote binpkg with invalid
+    /// CPV in '<uri>': '<cpv>'` warning; valid entries keep their order.
+    // Portage: lib/portage/dbapi/bintree.py, _populate_remote_repo
+    #[test]
+    fn filter_invalid_remote_cpv_warns_and_skips_only_the_bad_entry() {
+        let entry = |cpv: &str, path: &str| {
+            std::collections::HashMap::from([
+                ("CPV".to_string(), cpv.to_string()),
+                ("PATH".to_string(), path.to_string()),
+            ])
+        };
+        let (kept, stderr) = filter_invalid_remote_cpv(
+            vec![
+                entry("dev-libs/A-1", "dev-libs/A-1.gpkg.tar"),
+                entry("not-a-valid-cpv", "x.gpkg.tar"),
+            ],
+            "test_binrepo",
+            "file:///binhost",
+        );
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].get("CPV").map(String::as_str), Some("dev-libs/A-1"));
+        assert_eq!(
+            stderr,
+            "[test_binrepo] Ignoring remote binpkg with invalid CPV in 'file:///binhost': 'not-a-valid-cpv'\n"
+        );
+    }
+
+    /// End to end: a remote index with one malformed CPV still resolves the
+    /// valid entry and the invalid one is removed before the pool.
+    #[test]
+    fn refresh_binhost_indexes_skips_a_remote_entry_with_an_invalid_cpv() {
+        let tmp = tempdir();
+        let root = tmp.join("root");
+        let binhost = tmp.join("binhost");
+        std::fs::create_dir_all(&binhost).unwrap();
+        std::fs::write(
+            binhost.join("Packages"),
+            packages_index(&[
+                "CPV: dev-libs/remotebinpkg-1.0\nSLOT: 0\nKEYWORDS: amd64\nREPO: gentoo\nPATH: dev-libs/remotebinpkg-1.0.gpkg.tar",
+                "CPV: not-a-valid-cpv\nPATH: x.gpkg.tar",
+            ]),
+        )
+        .unwrap();
+        let binrepo = BinRepo {
+            name: "testbinrepo".to_string(),
+            sync_uri: format!("file://{}", binhost.display()),
+            priority: 1,
+            location: None,
+            verify_signature: false,
+            frozen: false,
+            fetchcommand: None,
+            resumecommand: None,
+            getbinpkg_exclude: Vec::new(),
+            getbinpkg_include: Vec::new(),
+        };
+        refresh_binhost_indexes(RefreshBinhostIndexesArgs {
+            binrepos: std::slice::from_ref(&binrepo),
+            root: &root,
+            pretend: true,
+            cli_exclude: &[],
+            cli_include: &[],
+            binpkg_request_signature: false,
+        });
+        assert_eq!(
+            remote_versions(std::slice::from_ref(&binrepo), &root, "remotebinpkg"),
+            vec!["1.0"],
+            "the valid remote entry still resolves"
+        );
+        let local = portage_repo::BinaryIndex::from_entries(Vec::new());
+        let all = portage_repo::list_remote_binary_candidates(
+            std::slice::from_ref(&binrepo),
+            &root,
+            &local,
+            "dev-libs",
+            "remotebinpkg",
+        );
+        assert_eq!(all.len(), 1, "{all:?}");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     /// `apply_gpkg_only`: a `.gpkg.tar` `PATH` is kept; xpak ones
