@@ -247,12 +247,12 @@ __eprint() {
 	local -a lines
 	shift 2
 
-	if [[ ${EBUILD_PHASE} == depend ]] && (( ! ___state[banner-shown] )); then
+	if [[ ${EBUILD_PHASE} == depend && ${___state[banner_shown]:-0} == 0 ]]; then
 		# If in the depend phase, output a banner indicating which
 		# package emitted the message.
 		printf '\nMessages for package %s%s%s:\n' \
 			"${PORTAGE_COLOR_INFO}" "${CATEGORY}/${PF}::${PORTAGE_REPO_NAME}" "${PORTAGE_COLOR_NORMAL}"
-		___state[banner-shown]=1
+		___state[banner_shown]=1
 	fi
 
 	case ${level} in
@@ -327,7 +327,7 @@ ebegin() {
 	msg="$* ..."
 	einfon "${msg}"
 	echo >&2
-	(( ___state[ebegin-depth]++ ))
+	___state[ebegin_depth]=$(( ${___state[ebegin_depth]:-0} + 1 ))
 	return 0
 }
 
@@ -345,12 +345,13 @@ __eend() {
 		msg="${PORTAGE_COLOR_BRACKET}[ ${PORTAGE_COLOR_BAD}!!${PORTAGE_COLOR_BRACKET} ]${PORTAGE_COLOR_NORMAL}"
 	fi
 
-	if (( ___state[can-move-cursor] )); then
+	if [[ ${___state[can_move_cursor]:-0} != 0 ]]; then
 		# Move the cursor up by one line with CUU, then forward with CUF
 		# to where the indicator belongs. This presumes that the ebegin
 		# message occupied one line, and that the cursor is at the first
 		# column, neither of which is guaranteed.
-		columns=${| __get_columns; }
+		__get_columns
+		columns=${REPLY}
 		printf '\e[A\e[%dC %b\n' "$(( columns > 8 ? columns - 8 : 0 ))" "${msg}" >&2
 	else
 		printf ' %b\n' "${msg}" >&2
@@ -363,9 +364,11 @@ eend() {
 	[[ -n ${1} ]] || die "${FUNCNAME}(): Missing argument"
 	local retval=${1}
 	shift
-	if (( ___state[ebegin-depth]-- < 1 )); then
-		___state[ebegin-depth]=0
+	if (( ${___state[ebegin_depth]:-0} < 1 )); then
+		___state[ebegin_depth]=0
 		eqawarn "QA Notice: eend called without preceding ebegin in ${FUNCNAME[1]}"
+	else
+		___state[ebegin_depth]=$(( ${___state[ebegin_depth]:-0} - 1 ))
 	fi
 
 	__eend "${retval}" eerror "$*"
@@ -406,7 +409,7 @@ __get_columns() {
 	else
 		set -o noglob
 		# shellcheck disable=2046
-		set -- ${ stty size <&2 2>/dev/null; }
+		set -- $(stty size <&2 2>/dev/null)
 		if __is_uint "$2" && (( $2 > 0 )); then
 			REPLY=$2
 		else
@@ -441,13 +444,13 @@ __set_colors() {
 
 # Determines whether __eend() may move the cursor. It may not if colour is
 # disabled, despite that being no indication of whether the terminal is able to.
-___state[can-move-cursor]=1
+___state[can_move_cursor]=1
 
 if [[ -z ${NO_COLOR} ]] ; then
 	case ${NOCOLOR:-false} in
 	yes|true)
 		__unset_colors
-		___state[can-move-cursor]=0
+		___state[can_move_cursor]=0
 		;;
 	no|false)
 		__set_colors
@@ -455,7 +458,7 @@ if [[ -z ${NO_COLOR} ]] ; then
 	esac
 else
 	__unset_colors
-	___state[can-move-cursor]=0
+	___state[can_move_cursor]=0
 fi
 
 
@@ -480,7 +483,7 @@ ___makeopts_jobs() {
 
 	if [[ " ${MAKEOPTS} " =~ $ere ]]; then
 		REPLY=$(( 10#${BASH_REMATCH[3]} ))
-	elif ! REPLY=${ { getconf _NPROCESSORS_ONLN || sysctl -n hw.ncpu; } 2>/dev/null; }; then
+	elif ! REPLY=$( { getconf _NPROCESSORS_ONLN || sysctl -n hw.ncpu; } 2>/dev/null ); then
 		REPLY=1
 		false
 	fi
@@ -501,7 +504,8 @@ ___makeopts_jobs() {
 ___parallel() (
 	local max_procs retval arg i
 
-	max_procs=${| ___makeopts_jobs; }
+	___makeopts_jobs
+	max_procs=${REPLY}
 	retval=0
 
 	while IFS= read -rd '' arg; do
@@ -633,13 +637,15 @@ __eqatag() {
 		if [[ ${#data[@]} -gt 0 ]]; then
 			echo "  data:"
 			for i in "${data[@]}"; do
-				echo "    ${i%%=*}: \"${| __eqaquote "${i#*=}"; }\""
+				__eqaquote "${i#*=}"
+				echo "    ${i%%=*}: \"${REPLY}\""
 			done
 		fi
 		if [[ ${#filenames[@]} -gt 0 ]]; then
 			echo "  files:"
 			for i in "${filenames[@]}"; do
-				echo "    - \"${| __eqaquote "${i}"; }\""
+				__eqaquote "${i}"
+				echo "    - \"${REPLY}\""
 			done
 		fi
 	) >> "${T}"/qa.log
@@ -707,7 +713,7 @@ configparser() {
 	local -a next_val lines val
 	local -A seen
 
-	reset_extglob=${ shopt -p extglob; }
+	reset_extglob=$(shopt -p extglob)
 	shopt -s extglob
 	IFS=$'\n'
 

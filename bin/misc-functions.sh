@@ -99,7 +99,7 @@ install_qa_check() {
 			# Allow inheriting eclasses.
 			# XXX: we want this only in repository-wide checks.
 			# shellcheck disable=SC2154
-			___state[in-qa-check]=1
+			___state[in_qa_check]=1
 			source "${d}/${f}" || eerror "Post-install QA check ${f} failed to run"
 		)
 	done < <(printf "%s\0" "${qa_checks[@]}" | LC_ALL=C sort -u -z)
@@ -219,11 +219,11 @@ install_qa_check() {
 
 			if contains_word binchecks "${PORTAGE_RESTRICT}"; then
 				eqawarn "QA Notice: RESTRICT=binchecks prevented checks on these ELF files:"
-				eqawarn "${
+				eqawarn "$(
 					while IFS=';' read -r _ x _; do
 						printf '%s\n' "${x#"${EPREFIX}"}"
 					done < "${PORTAGE_BUILDDIR}"/build-info/NEEDED.ELF.2
-				}"
+				)"
 			fi
 		fi
 	fi
@@ -355,7 +355,7 @@ postinst_qa_check() {
 			# Allow inheriting eclasses.
 			# XXX: we want this only in repository-wide checks.
 			# shellcheck disable=SC2154
-			___state[in-qa-check]=1
+			___state[in_qa_check]=1
 			source "${d}/${f}" || eerror "Post-${PORTAGE_QA_PHASE} QA check ${f} failed to run"
 		)
 	done < <(printf "%s\0" "${qa_checks[@]}" | LC_ALL=C sort -u -z)

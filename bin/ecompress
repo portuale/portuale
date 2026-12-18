@@ -247,15 +247,17 @@ if [[ ! -v PORTAGE_COMPRESS_FLAGS ]] ; then
 			PORTAGE_COMPRESS_FLAGS="-m --rm"
 			;;
 		xz)
-			PORTAGE_COMPRESS_FLAGS="-q -T${| ___makeopts_jobs; } --memlimit-compress=50%"
+			___makeopts_jobs
+			PORTAGE_COMPRESS_FLAGS="-q -T${REPLY} --memlimit-compress=50%"
 			;;
 		zstd)
-			PORTAGE_COMPRESS_FLAGS="-q --rm -T${| ___makeopts_jobs; }";;
+			___makeopts_jobs
+			PORTAGE_COMPRESS_FLAGS="-q --rm -T${REPLY}";;
 	esac
 fi
 
 # figure out the new suffix
-if ! PORTAGE_COMPRESS_SUFFIX=${ guess_suffix; }; then
+if ! PORTAGE_COMPRESS_SUFFIX=$(guess_suffix); then
 	error="${program}: failed to determine the suffix of archives created by ${PORTAGE_COMPRESS@Q}"
 	if [[ ${PORTAGE_COMPRESS##*/} == @(true|:) ]]; then
 		error+=' (to disable compression, set PORTAGE_COMPRESS="" instead)'

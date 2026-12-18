@@ -38,7 +38,7 @@ elf_check() {
 				__vecho "Auto fixing rpaths for ${l%%:*}"
 				TMPDIR="${dir}" scanelf -BXr "${l%%:*}" -o /dev/null
 			fi
-		done <<<"${ grep -F -e ":${dir}" -e "::" -e ": " <<<"${rpath_files}"; }"
+		done <<<"$(grep -F -e ":${dir}" -e "::" -e ": " <<<"${rpath_files}")"
 	done
 
 	# Reject set*id binaries with $ORIGIN in RPATH #260331

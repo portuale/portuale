@@ -29,7 +29,8 @@ __multijob_init() {
 	|| die "__multijob_init: failed to set up the pipes"
 
 	# See how many children we can fork based on the user's settings.
-	mj_max_jobs=${| ___makeopts_jobs; }
+	___makeopts_jobs
+	mj_max_jobs=${REPLY}
 	mj_num_jobs=0
 }
 

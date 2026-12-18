@@ -57,8 +57,10 @@ if [[ ${option_r} ]]; then
 	[[ ${target} == /* ]] || __helpers_die \
 		"${0##*/}: -r specified but no absolute target path: '${target}'"
 
-	target=${| dosym_canonicalize "${target}"; }
-	linkdir=${| dosym_canonicalize "/${2#/}"; }
+	dosym_canonicalize "${target}"
+	target=${REPLY}
+	dosym_canonicalize "/${2#/}"
+	linkdir=${REPLY}
 	linkdir=${linkdir%/*}	# poor man's dirname(1)
 	linkdir=${linkdir:-/}	# always keep the initial "/"
 

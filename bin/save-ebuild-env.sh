@@ -171,7 +171,7 @@ __save_ebuild_env() (
 		if [[ ${REPLY} ]]; then
 			MAPFILE+=( "${REPLY}" )
 		fi
-	done <<<"${___state[initial-functions]}"
+	done <<<"${___state[initial_functions]}"
 
 	# Collect those that __ebuild_phase_funcs() defines thereafter.
 	MAPFILE+=(
@@ -188,7 +188,7 @@ __save_ebuild_env() (
 		if [[ ${REPLY} == ___* ]]; then
 			unset -f "${REPLY}"
 		fi
-	done <<<"${ declare -F; }"
+	done <<<"$(declare -F)"
 	unset -v MAPFILE REPLY "${!___@}"
 
 	declare -p

@@ -338,13 +338,13 @@ __ebuild_phase() {
 	if declare -F "$1" >/dev/null; then
 		# Count from zero while the phase function runs, so as to detect
 		# whether it calls ebegin without also calling eend.
-		prior_depth=${___state[ebegin-depth]}
-		___state[ebegin-depth]=0
+		prior_depth=${___state[ebegin_depth]}
+		___state[ebegin_depth]=0
 		__qa_call "$1"
-		if (( ___state[ebegin-depth] > 0 )); then
+		if (( ${___state[ebegin_depth]:-0} > 0 )); then
 			eqawarn "QA Notice: ebegin called without eend in $1"
 		fi
-		___state[ebegin-depth]=${prior_depth}
+		___state[ebegin_depth]=${prior_depth:-0}
 	fi
 }
 
@@ -789,20 +789,20 @@ __dyn_install() {
 		size() {
 			local s1=$1
 			local s2=$2
-			local out="${ padl "${s1}" "${s2}"; } KiB"
+			local out="$(padl "${s1}" "${s2}") KiB"
 
 			if [[ ${s1} -gt 1024 ]] ; then
-				s1=${ human "${s1}"; }
+				s1=$(human "${s1}")
 				if [[ ${s2} -gt 1024 ]] ; then
-					s2=${ human "${s2}"; }
-					s1=${ padl "${s1}" "${s2}"; }
+					s2=$(human "${s2}")
+					s1=$(padl "${s1}" "${s2}")
 				fi
 				out+=" (${s1})"
 			fi
 			echo "${out}"
 		}
-		einfo "Final size of build directory: ${ size "${nsz}" "${isz}"; }"
-		einfo "Final size of installed tree:  ${ size "${isz}" "${nsz}"; }"
+		einfo "Final size of build directory: $(size "${nsz}" "${isz}")"
+		einfo "Final size of installed tree:  $(size "${isz}" "${nsz}")"
 	)
 	__vecho
 
@@ -1262,7 +1262,7 @@ __ebuild_main() {
 		# The ebuild is sourced by the time pkg_setup has run, so PATCHES
 		# is visible here. Record when it is set: the default src_prepare
 		# applies it, so the no-op src-phase skip must not fire.
-		if [[ $1 == setup ]] && _=${| __expand_words "${PATCHES@a}" "${PATCHES[@]}"; }; then
+		if [[ $1 == setup ]] && __expand_words "${PATCHES@a}" "${PATCHES[@]}"; then
 			: > "${PORTAGE_BUILDDIR}/.src_patches"
 		fi
 		;;

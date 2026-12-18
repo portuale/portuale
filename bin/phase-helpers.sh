@@ -169,7 +169,7 @@ docompress() {
 		shift
 
 		for f; do
-			f=${| __strip_duplicate_slashes "${f}"; }; f=${f%/}
+			__strip_duplicate_slashes "${f}"; f=${REPLY%/}
 			[[ ${f:0:1} = / ]] || f="/${f}"
 			for g in "${PORTAGE_DOCOMPRESS_SKIP[@]}"; do
 				[[ ${f} = "${g}" ]] && continue 2
@@ -178,7 +178,7 @@ docompress() {
 		done
 	else
 		for f; do
-			f=${| __strip_duplicate_slashes "${f}"; }; f=${f%/}
+			__strip_duplicate_slashes "${f}"; f=${REPLY%/}
 			[[ ${f:0:1} = / ]] || f="/${f}"
 			for g in "${PORTAGE_DOCOMPRESS[@]}"; do
 				[[ ${f} = "${g}" ]] && continue 2
@@ -195,7 +195,7 @@ dostrip() {
 	if [[ $1 = "-x" ]]; then
 		shift
 		for f; do
-			f=${| __strip_duplicate_slashes "${f}"; }; f=${f%/}
+			__strip_duplicate_slashes "${f}"; f=${REPLY%/}
 			[[ ${f:0:1} = / ]] || f="/${f}"
 			for g in "${PORTAGE_DOSTRIP_SKIP[@]}"; do
 				[[ ${f} = "${g}" ]] && continue 2
@@ -204,7 +204,7 @@ dostrip() {
 		done
 	else
 		for f; do
-			f=${| __strip_duplicate_slashes "${f}"; }; f=${f%/}
+			__strip_duplicate_slashes "${f}"; f=${REPLY%/}
 			[[ ${f:0:1} = / ]] || f="/${f}"
 			for g in "${PORTAGE_DOSTRIP[@]}"; do
 				[[ ${f} = "${g}" ]] && continue 2
@@ -386,7 +386,7 @@ unpack() {
 	done
 
 	# Ensure that xz(1) operates in its multi-threaded mode.
-	XZ_OPT="-T${| ___makeopts_jobs; }"
+	___makeopts_jobs; XZ_OPT="-T${REPLY}"
 
 	for f; do
 		# wrt PMS 12.3.15 Misc Commands
@@ -563,7 +563,7 @@ econf() {
 
 		local conf_args=()
 		if ___eapi_econf_disables_dep_tracking || ___eapi_econf_disables_silent_rules || ___eapi_econf_sets_docdirs || ___eapi_econf_sets_sysroot; then
-			local conf_help=${ "${ECONF_SOURCE}/configure" --help 2>/dev/null; }
+			local conf_help=$("${ECONF_SOURCE}/configure" --help 2>/dev/null)
 
 			if ___eapi_econf_sets_datarootdir; then
 				if [[ ${conf_help} == *--datarootdir* ]]; then
@@ -640,8 +640,9 @@ econf() {
 			[[ ${CONF_PREFIX} != /* ]] && CONF_PREFIX="/${CONF_PREFIX}"
 			[[ ${libdir} != /* ]] && libdir="/${libdir}"
 
+			__strip_duplicate_slashes "${CONF_PREFIX}${libdir}"
 			conf_args+=(
-				--libdir="${| __strip_duplicate_slashes "${CONF_PREFIX}${libdir}"; }"
+				--libdir="${REPLY}"
 			)
 		fi
 
@@ -701,7 +702,7 @@ einstall() {
 
 	if [[ "${libdir}" && -v CONF_PREFIX ]]; then
 		local destlibdir="${D%/}/${CONF_PREFIX}/${libdir}"
-		destlibdir=${| __strip_duplicate_slashes "${destlibdir}"; }
+		__strip_duplicate_slashes "${destlibdir}"; destlibdir=${REPLY}
 		LOCAL_EXTRA_EINSTALL="libdir=${destlibdir} ${LOCAL_EXTRA_EINSTALL}"
 	fi
 
@@ -1004,7 +1005,7 @@ if ___eapi_has_einstalldocs; then
 		# array declared without a value does not. These two cases are
 		# distinguished by checking the output of the declare builtin
 		# for an <equals-sign>.
-		if [[ ${ declare -p DOCS 2>/dev/null; } != *=* ]]; then
+		if [[ $(declare -p DOCS 2>/dev/null) != *=* ]]; then
 			for file in \
 				README* ChangeLog AUTHORS NEWS TODO CHANGES \
 				THANKS BUGS FAQ CREDITS CHANGELOG
@@ -1039,7 +1040,7 @@ if ___eapi_has_eapply; then
 		# -g0 to guarantee no VCS interaction
 		# --no-backup-if-mismatch not to pollute the sources
 		set -- -p1 -f -g0 --no-backup-if-mismatch "$@"
-		if output=${ LC_ALL= LC_MESSAGES=C patch "$@" < "${patch}" 2>&1; }; then
+		if output=$(LC_ALL= LC_MESSAGES=C patch "$@" < "${patch}" 2>&1); then
 			# The patch was successfully applied. Maintain silence
 			# unless applied with fuzz.
 			if [[ ${output} == *[0-9]' with fuzz '[0-9]* ]]; then
@@ -1137,7 +1138,7 @@ if ___eapi_has_eapply_user; then
 
 		# Unless disabled, the globskipdots option prevents the matching
 		# of the . and .. entries.
-		reset_shopts=${ shopt -p globskipdots nullglob extglob; }
+		reset_shopts=$(shopt -p globskipdots nullglob extglob)
 		shopt -u globskipdots
 		shopt -s nullglob extglob
 		[[ ${path} && ${path} != */ ]] && path+=/
@@ -1204,7 +1205,7 @@ if ___eapi_has_eapply_user; then
 			local userpatch_digests="${PORTAGE_BUILDDIR}"/build-info/user_patch.digests
 			local userpatches_hash="${PORTAGE_BUILDDIR}"/build-info/USER_PATCHES
 
-			columns=${| __get_columns; }
+			__get_columns; columns=${REPLY}
 			printf -v hr "%$(( columns > 3 ? columns - 3 : 0 ))s"
 			hr=${hr//?/=}
 
@@ -1216,14 +1217,14 @@ if ___eapi_has_eapply_user; then
 			while IFS= read -rd '' basename; do
 				eapply -- "${patch_by[$basename]}"
 
-				hash=${ sha256sum < "${patch_by[$basename]}"; } \
+				hash=$(sha256sum < "${patch_by[$basename]}") \
 				&& hash=${hash%% *} \
 				&& total+="${hash}" \
 				&& printf '%s\0' "${hash}" "${basename}" >> "${userpatch_digests}" \
 				|| die "eapply_user: could not generate individual user patch digests"
 			done < <(printf '%s\0' "${!patch_by[@]}" | LC_ALL=C sort -z)
 
-			hash=${ printf '%s' "${total}" | sha256sum; } \
+			hash=$(printf '%s' "${total}" | sha256sum) \
 			&& printf '%s\n' "${hash%% *}" > "${userpatches_hash}" \
 			|| die "eapply_user: could not generate hash over all user patches"
 

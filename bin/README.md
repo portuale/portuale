@@ -5,12 +5,21 @@ bash that `portuale` sources and executes for real ebuild phase
 execution. It ships with the pilot so `emerge` runs on a host with **no
 Portage installed and no Portage checkout**.
 
-Copied verbatim from the ref recorded in `3rdparty/repos.toml`'s
-`[portage]` entry (Portage 3.0.84), *except* `phase-functions.sh`,
-which carries two local changes: the brush strategy #2 temp-file staging
-(`___save_and_filter_ebuild_env` and its three call sites) and the
-`PORTUALE_.*` entry in the saved-environment filter. See its own header
-comment and "Re-syncing" below.
+Copied from the ref recorded in `3rdparty/repos.toml`'s
+`[portage]` entry (Portage 3.0.84), *except*:
+
+- `phase-functions.sh` carries two local changes: the brush strategy #2
+  temp-file staging (`___save_and_filter_ebuild_env` and its three call
+  sites) and the `PORTUALE_.*` entry in the saved-environment filter.
+- Portage 3.0.84 moved the shell helpers to bash 5.3's `${ cmd; }` /
+  `${| cmd; }` value substitutions and hyphenated `___state[...]` keys;
+  the embedded brush reports bash 5.2, so those were rewritten to the
+  equivalent `$()`/direct-call forms and underscore keys, and
+  `ebuild.sh`'s `__check_bash_version` keeps the per-EAPI minimums
+  instead of requiring 5.3 globally. `LLM/code-notes/portuale/ebuild_phases/vendored_bin.md`
+  lists the touched files.
+
+See `phase-functions.sh`'s own header comment and "Re-syncing" below.
 
 ## What's here
 
@@ -47,8 +56,12 @@ tests) builds the symlink overlay onto `<checkout>/bin/` and needs
 ## Re-syncing from upstream
 
 When `3rdparty/repos.toml`'s `[portage] commit` is bumped: copy
-each file here over from the new upstream tree, then re-apply the two local
-changes to `phase-functions.sh` (its header names both; list them with `git -C 3rdparty/portage show <old ref>:bin/phase-functions.sh | diff - bin/phase-functions.sh`). A plain
+each file here over from the new upstream tree, then re-apply the
+local `phase-functions.sh` changes (its header names both; list them
+with `git -C 3rdparty/portage show <old ref>:bin/phase-functions.sh |
+diff - bin/phase-functions.sh`) and the brush 5.2 syntax backports and
+per-EAPI `__check_bash_version` edit listed in
+`LLM/code-notes/portuale/ebuild_phases/vendored_bin.md`. A plain
 `diff -r 3rdparty/portage/bin bin` (ignoring `phase-functions.sh`,
 `portageq-wrapper`, the other portuale-owned files listed below, and
 this README) should otherwise be empty. A re-sync that adds or changes

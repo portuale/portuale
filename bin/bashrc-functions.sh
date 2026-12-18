@@ -31,7 +31,7 @@ register_success_hook() {
 __strip_duplicate_slashes() {
 	local reset_extglob
 
-	reset_extglob=${ shopt -p extglob; }
+	reset_extglob=$(shopt -p extglob)
 	shopt -s extglob
 	REPLY=${1//+(\/)/\/}
 	eval "${reset_extglob}"

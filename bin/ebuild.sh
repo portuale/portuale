@@ -21,15 +21,12 @@ declare -A ___state=()
 source "${PORTAGE_BIN_PATH:?}/isolated-functions.sh" || exit
 
 __check_bash_version() {
-	local IFS
+	local IFS compat_maj compat_min dependent maj min
 
-	# Portage uses features that are only available in >=bash-5.3.
-	if (( BASH_VERSINFO[0] < 5
-		|| (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] < 3) ))
-	then
-		IFS=.
-		die "Portage requires >=bash-5.3 but only ${BASH_VERSINFO[*]:0:2} was found"
-	fi
+	# Portage uses features that are only available in >=bash-4.4.
+	dependent="Portage"
+	maj=4
+	min=4
 
 	# Based on the value of EAPI, activate a shell compatibility level. The
 	# BASH_COMPAT variable must never be exported, otherwise it will affect
@@ -40,13 +37,32 @@ __check_bash_version() {
 	# https://projects.gentoo.org/pms/8/pms.html#x1-580006
 	# https://www.gnu.org/software/bash/manual/html_node/Shell-Compatibility-Mode.html
 	if ___eapi_uses_bash_3_2; then
-		BASH_COMPAT=3.2
+		compat_maj=3
+		compat_min=2
 	elif ___eapi_uses_bash_4_2; then
-		BASH_COMPAT=4.2
+		compat_maj=4
+		compat_min=2
 	elif ___eapi_uses_bash_5_0; then
-		BASH_COMPAT=5.0
+		dependent="EAPI ${EAPI}"
+		(( compat_maj = maj = 5 ))
+		(( compat_min = min = 0 ))
 	elif ___eapi_uses_bash_5_3; then
-		BASH_COMPAT=5.3
+		dependent="EAPI ${EAPI}"
+		(( compat_maj = maj = 5 ))
+		(( compat_min = min = 3 ))
+	fi
+
+	# Ensure that the minimum required version is satisfied.
+	if (( BASH_VERSINFO[0] < maj
+		|| (BASH_VERSINFO[0] == maj && BASH_VERSINFO[1] < min) ))
+	then
+		IFS=.
+		die "${dependent} requires >=bash-${maj}.${min} but only ${BASH_VERSINFO[*]:0:2} was found"
+	fi
+
+	# Activate the selected shell compatibility level, if any.
+	if [[ ${compat_maj} && ${compat_min} ]]; then
+		BASH_COMPAT="${compat_maj}.${compat_min}"
 	fi
 
 	# The "patsub_replacement" and "globskipdots" options were introduced
@@ -60,7 +76,8 @@ __check_bash_version() {
 	# https://bugs.gentoo.org/907061
 	# https://bugs.gentoo.org/946193
 	# https://bugs.gentoo.org/946179
-	shopt -u patsub_replacement globskipdots
+	shopt -u patsub_replacement globskipdots 2>/dev/null
+	true
 }
 __check_bash_version
 
@@ -236,8 +253,9 @@ umask 022
 
 # Sources all eclasses in parameters
 inherit() {
-	if (( ___state[eclass-depth]++ > 0 )); then
-		debug-print "*** Multiple Inheritance (Level: ${___state[eclass-depth]})"
+	___state[eclass_depth]=$(( ${___state[eclass_depth]:-0} + 1 ))
+	if (( ${___state[eclass_depth]:-0} > 1 )); then
+		debug-print "*** Multiple Inheritance (Level: ${___state[eclass_depth]})"
 
 		# This call is nested within another, so the following variables
 		# are still the locals of the enclosing inherit() call.
@@ -269,10 +287,10 @@ inherit() {
 		potential_location=""
 
 		ECLASS="${1##*/}"
-		__export_funcs_var=__export_functions_${___state[eclass-depth]}
+		__export_funcs_var=__export_functions_${___state[eclass_depth]}
 		unset -v "${__export_funcs_var}"
 
-		if (( ! ___state[in-qa-check] )) \
+		if [[ ${___state[in_qa_check]:-0} == 0 ]] \
 			&& [[ ${EBUILD_PHASE} != @(depend|nofetch|*rm) && ${EMERGE_FROM} != binary ]]
 		then
 			# This is disabled in the *rm phases because they frequently give
@@ -281,7 +299,7 @@ inherit() {
 			# disabled for nofetch, since that can be called by repoman and
 			# that triggers bug #407449 due to repoman not exporting
 			# non-essential variables such as INHERITED.
-			if ! contains_word "${ECLASS}" "${INHERITED} ${___state[cached-inherited]}"; then
+			if ! contains_word "${ECLASS}" "${INHERITED} ${___state[cached_inherited]}"; then
 				eqawarn "QA Notice: Eclass '${ECLASS}' inherited illegally in ${CATEGORY}/${PF} ${EBUILD_PHASE}"
 			fi
 		fi
@@ -297,7 +315,7 @@ inherit() {
 		[[ -z ${location} ]] && die "${1}.eclass could not be found by inherit()"
 
 		# Inherits in QA checks can't handle metadata assignments
-		if (( ! ___state[in-qa-check] )); then
+		if [[ ${___state[in_qa_check]:-0} == 0 ]]; then
 			# We need to back up the values of *DEPEND to B_*DEPEND
 			# (if set).. and then restore them after the inherit call.
 
@@ -327,7 +345,7 @@ inherit() {
 
 		__qa_source "${location}" || die "died sourcing ${location} in inherit()"
 
-		if (( ! ___state[in-qa-check] )); then
+		if [[ ${___state[in_qa_check]:-0} == 0 ]]; then
 			# If each var has a value, append it to the global variable E_* to
 			# be applied after everything is finished. New incremental behavior.
 			[[ -v IUSE         ]] && E_IUSE+="${E_IUSE:+ }${IUSE}"
@@ -393,14 +411,14 @@ inherit() {
 			if ! contains_word "$1" "${INHERITED}"; then
 				export INHERITED+=" $1"
 			fi
-			if (( ___state[eclass-depth] == 1 )); then
+			if [[ ${___state[eclass_depth]:-0} == 1 ]]; then
 				export PORTAGE_EXPLICIT_INHERIT+=" $1"
 			fi
 		fi
 
 		shift
 	done
-	(( ___state[eclass-depth]-- ))
+	___state[eclass_depth]=$(( ${___state[eclass_depth]:-0} - 1 ))
 	return 0
 }
 
@@ -427,9 +445,11 @@ EXPORT_FUNCTIONS() {
 #    function for the current phase.
 #
 __source_all_bashrcs() {
-	if (( ___state[bashrcs-sourced]++ )); then
+	if (( ${___state[bashrcs_sourced]:-0} > 0 )); then
+		___state[bashrcs_sourced]=$(( ${___state[bashrcs_sourced]:-0} + 1 ))
 		return
 	fi
+	___state[bashrcs_sourced]=$(( ${___state[bashrcs_sourced]:-0} + 1 ))
 
 	local x
 	if [[ ${EBUILD_PHASE} != depend ]] ; then
@@ -524,14 +544,14 @@ fi
 if [[ -n ${QA_INTERCEPTORS} ]] ; then
 	# shellcheck disable=SC2086
 	for BIN in ${QA_INTERCEPTORS}; do
-		if ! BIN_PATH=${ type -P -- "${BIN}"; }; then
+		if ! BIN_PATH=$(type -P -- "${BIN}"); then
 			BODY="echo \"*** missing command: ${BIN}\" >&2; return 127"
 		else
 			BODY="${BIN_PATH} \"\$@\"; return \$?"
 		fi
 		if [[ ${EBUILD_PHASE} == depend ]] ; then
 			FUNC_SRC="${BIN} () {
-				if (( ___state[eclass-depth] > 0 )); then
+				if [[ \${___state[eclass_depth]:-0} != 0 ]]; then
 					eqawarn \"QA Notice: '${BIN}' called in global scope: eclass \${ECLASS}\"
 				else
 					eqawarn \"QA Notice: '${BIN}' called in global scope: \${CATEGORY}/\${PF}\"
@@ -573,7 +593,7 @@ fi
 # bashrc files, the ebuild and its eclasses are sourced, so that the
 # __save_ebuild_env() function can avoid saving them.
 if [[ ${EBUILD_PHASE} != depend ]]; then
-	___state[initial-functions]=${ declare -F; }
+	___state[initial_functions]=$(declare -F)
 fi
 
 # Subshell/helper die support (must export for the die helper).
@@ -642,7 +662,7 @@ if [[ ${EBUILD_PHASE} != clean?(rm) ]]; then
 		# from cache. In order to make INHERITED content independent of
 		# EBUILD_PHASE during inherit() calls, we unset INHERITED after
 		# we make a backup copy for QA checks.
-		___state[cached-inherited]=${INHERITED}
+		___state[cached_inherited]=${INHERITED}
 
 		# Catch failed globbing attempts in case ebuild writer forgot to
 		# escape '*' or likes.
@@ -713,7 +733,7 @@ if [[ ${EBUILD_PHASE} != clean?(rm) ]]; then
 		fi
 
 		unset -v ECLASS E_IUSE E_REQUIRED_USE E_DEPEND E_RDEPEND E_PDEPEND
-		unset -v E_BDEPEND E_PROPERTIES E_RESTRICT '___state[cached-inherited]'
+		unset -v E_BDEPEND E_PROPERTIES E_RESTRICT '___state[cached_inherited]'
 		unset -v E_MASKED_USE
 
 		if [[ "${EBUILD_PHASE}" != "depend" ]] ; then

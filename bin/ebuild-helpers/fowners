@@ -77,7 +77,8 @@ for arg; do
 		got_owner=1
 		# use numeric-uid-gid from the custom target root
 		if [[ -n ${PWDB_ROOT} ]]; then
-			owner=${| __resolve_owner "${arg}"; } || exit
+			__resolve_owner "${arg}" || exit
+			owner=${REPLY}
 			args+=( "${owner}" )
 		else
 			args+=( "${arg}" )
