@@ -42,7 +42,10 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
     let run_wide = run_wide_phase_env(config);
     let progress = merge_progress_map(entries);
     // One `JobStatusDisplay` per merge run; no Jobs events fire here.
-    let total_builds = entries.iter().filter(|e| scheduler_needs_build(e)).count();
+    let total_builds = entries
+        .iter()
+        .filter(|e| scheduler_needs_build(e) && e.cycle_use_changes.is_none())
+        .count();
     let display = StatusDisplay::new(mode, total_builds, progress_color());
     // This loop fires no `>>> Jobs:` events; the observability counters are
     // kept here.
@@ -105,7 +108,8 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
     }
     let mut failures = Vec::new();
     for (idx, entry) in entries.iter().enumerate() {
-        if entry.source == CandidateSource::Binary {
+        // A cycle-break transient build is never packaged.
+        if entry.source == CandidateSource::Binary || entry.cycle_use_changes.is_some() {
             continue;
         }
         let Some(version) = entry_version(entry) else {
