@@ -1099,7 +1099,12 @@ pub(crate) fn unmerge_pkgfiles_into(
     // Portage: _prune_plib_registry with unmerge=True (see
     // `ebuild_merge::preserve_libs_on_unmerge`). `own_slot` defaults to
     // `"0"` like the installed-slot fallback for a package with no slot.
-    let preserved_paths =
+    // On the files backend the shared registry is read-modify-written
+    // under the per-root lock; the database backend holds it around the
+    // whole deferred retire transaction.
+    let preserved_paths = if retire.is_none() {
+        let lock = ebuild_merge::root_unmerge_lock(root);
+        let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
         ebuild_merge::preserve_libs_on_unmerge_into(ebuild_merge::PreserveLibsOnUnmergeIntoArgs {
             root,
             category,
@@ -1111,7 +1116,21 @@ pub(crate) fn unmerge_pkgfiles_into(
             preserve_libs: options.preserve_libs
                 && !ebuild_merge::installed_restricts_preserve_libs(root, category, pf),
             retire: retire.as_deref_mut(),
-        })?;
+        })?
+    } else {
+        ebuild_merge::preserve_libs_on_unmerge_into(ebuild_merge::PreserveLibsOnUnmergeIntoArgs {
+            root,
+            category,
+            pn,
+            pf,
+            slot: own_slot.as_deref().unwrap_or("0"),
+            contents_text: &contents_text,
+            is_replacement,
+            preserve_libs: options.preserve_libs
+                && !ebuild_merge::installed_restricts_preserve_libs(root, category, pf),
+            retire: retire.as_deref_mut(),
+        })?
+    };
 
     let elog = remove_contents(RemoveContentsArgs {
         root,
@@ -1131,7 +1150,17 @@ pub(crate) fn unmerge_pkgfiles_into(
         listing,
     })?;
     if !stale_confmem.is_empty() {
-        let mut updated = cfgfiledict;
+        // Another member of an unmerge group may have written the config
+        // memory since this unmerge read it, so re-read under the lock
+        // before pruning.
+        // Portage: dbapi/vartree.py, dblink._unmerge_pkgfiles
+        let lock = retire
+            .is_none()
+            .then(|| ebuild_merge::root_unmerge_lock(root));
+        let _guard = lock
+            .as_ref()
+            .map(|lock| lock.lock().unwrap_or_else(|p| p.into_inner()));
+        let mut updated = ebuild_merge::read_cfgfiledict(root);
         for filename in &stale_confmem {
             updated.remove(filename);
         }
@@ -1168,6 +1197,10 @@ pub(crate) fn unmerge_pkgfiles_into(
         } else {
             Vec::new()
         };
+        let lock = ebuild_merge::root_unmerge_lock(root);
+        let _guard = retire
+            .is_none()
+            .then(|| lock.lock().unwrap_or_else(|p| p.into_inner()));
         ebuild_merge::prune_unused_preserved_libs_into(
             ebuild_merge::PruneUnusedPreservedLibsIntoArgs {
                 root,

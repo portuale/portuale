@@ -24,13 +24,22 @@ impl PortageLockfile {
         let parent = mypath.parent().unwrap_or_else(|| Path::new("."));
         let basename = mypath.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let lock_path = parent.join(format!(".{basename}.portage_lockfile"));
-        Self::acquire_inner(mypath, Some(lock_path))
+        if let Some(parent) = lock_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        Self::acquire_path(&lock_path, Some(lock_path.clone()))
     }
 
-    fn acquire_inner(mypath: &Path, unlink_on_drop: Option<PathBuf>) -> Result<Self, String> {
-        let parent = mypath.parent().unwrap_or_else(|| Path::new("."));
-        let basename = mypath.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let lock_path = parent.join(format!(".{basename}.portage_lockfile"));
+    /// Portage's plain `lockfile(path)`: the target path itself is opened and
+    /// locked, left in place on release.
+    pub(crate) fn acquire_plain(mypath: &Path) -> Result<Self, String> {
+        if let Some(parent) = mypath.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        Self::acquire_path(mypath, None)
+    }
+
+    fn acquire_path(lock_path: &Path, unlink_on_drop: Option<PathBuf>) -> Result<Self, String> {
         // A holder of the `wantnewlockfile` shape unlinks the file on
         // release, so a waiter can be granted the lock on an inode that no
         // longer has the name. Like Portage, check after locking that the
@@ -43,7 +52,7 @@ impl PortageLockfile {
                 // Never truncate: only the lock itself matters, and truncating
                 // would race a concurrent holder's in-flight read of the file.
                 .truncate(false)
-                .open(&lock_path)
+                .open(lock_path)
                 .map_err(|e| format!("{}: {e}", lock_path.display()))?;
             // Block until the lock is available (no `O_NONBLOCK`).
             // SAFETY: `flock` takes only the fd's own raw handle (no
@@ -57,7 +66,7 @@ impl PortageLockfile {
             }
             use std::os::unix::fs::MetadataExt;
             let held = file.metadata().map(|m| (m.dev(), m.ino()));
-            let named = std::fs::metadata(&lock_path).map(|m| (m.dev(), m.ino()));
+            let named = std::fs::metadata(lock_path).map(|m| (m.dev(), m.ino()));
             match (held, named) {
                 (Ok(h), Ok(n)) if h == n => break file,
                 _ => continue,
