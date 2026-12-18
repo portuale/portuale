@@ -463,6 +463,7 @@ struct BuiltBinpkgStanza<'a> {
     keywords: &'a str,
     license: &'a str,
     md5: &'a str,
+    blake2b: &'a str,
     path: &'a str,
     pdepend: &'a str,
     properties: &'a str,
@@ -472,6 +473,7 @@ struct BuiltBinpkgStanza<'a> {
     requires: &'a str,
     restrict: &'a str,
     sha1: &'a str,
+    sha512: &'a str,
     size: &'a str,
     slot: &'a str,
     use_flags: &'a str,
@@ -487,6 +489,7 @@ fn built_binpkg_stanza_fields<'a>(
     // no-op guard so a future field lands ordered too.
     let mut fields = vec![
         ("BDEPEND", stanza.bdepend),
+        ("BLAKE2B", stanza.blake2b),
         ("BUILD_ID", stanza.build_id),
         ("BUILD_TIME", stanza.build_time),
         ("CPV", stanza.cpv),
@@ -507,6 +510,7 @@ fn built_binpkg_stanza_fields<'a>(
         ("REQUIRES", stanza.requires),
         ("RESTRICT", stanza.restrict),
         ("SHA1", stanza.sha1),
+        ("SHA512", stanza.sha512),
         ("SIZE", stanza.size),
         ("SLOT", omit_stanza_default("SLOT", stanza.slot)),
         ("USE", stanza.use_flags),
@@ -948,10 +952,16 @@ pub(crate) fn package_after_install(args: PackageAfterInstallArgs<'_>) -> Result
         .ok()
         .map(|st| binpkg::file_mtime(&st).to_string())
         .unwrap_or_default();
-    let (md5_str, sha1_str) = binpkg_checksums(&binpkg_path).unwrap_or_default();
+    let checksums = binpkg_checksums(&binpkg_path).unwrap_or_default();
+    let (md5_str, sha1_str, blake2b_str, sha512_str) = (
+        &checksums.md5,
+        &checksums.sha1,
+        &checksums.blake2b,
+        &checksums.sha512,
+    );
 
     // The stanza fields are the archive metadata's values in Portage's
-    // `keys.sort()` order; both digests are always computed (Portage's fixed
+    // `keys.sort()` order; every digest is always computed (Portage's fixed
     // `_pkgindex_hashes`, unaffected by `PORTAGE_CHECKSUM_FILTER`).
     let defined_phases = get_bi("DEFINED_PHASES");
     let eapi = get_bi("EAPI");
@@ -990,7 +1000,8 @@ pub(crate) fn package_after_install(args: PackageAfterInstallArgs<'_>) -> Result
         iuse: &iuse,
         keywords: &keywords,
         license: &license,
-        md5: &md5_str,
+        md5: md5_str,
+        blake2b: blake2b_str,
         path: &path_field,
         pdepend: &pdepend,
         properties: &properties,
@@ -999,7 +1010,8 @@ pub(crate) fn package_after_install(args: PackageAfterInstallArgs<'_>) -> Result
         repo_revisions: &repo_revisions,
         requires: &requires,
         restrict: &restrict,
-        sha1: &sha1_str,
+        sha1: sha1_str,
+        sha512: sha512_str,
         size: &size_str,
         slot: &slot,
         use_flags,
@@ -1091,23 +1103,35 @@ fn allocate_binpkg_build_id(
     build_id
 }
 
-/// The whole binpkg file's `MD5` and `SHA1` for the `Packages` entry, in a
-/// single read. Without digests a self-built binpkg would silently skip
-/// integrity checks for anyone fetching it as a remote binhost.
+#[derive(Default)]
+struct BinpkgChecksums {
+    md5: String,
+    sha1: String,
+    blake2b: String,
+    sha512: String,
+}
+
+/// The whole binpkg file's `MD5`, `SHA1`, `BLAKE2B` and `SHA512` for the
+/// `Packages` entry, in a single read. Without digests a self-built binpkg
+/// would silently skip integrity checks for anyone fetching it as a remote
+/// binhost.
 // Portage: bintree.py, _pkgindex_entry
-fn binpkg_checksums(path: &Path) -> Option<(String, String)> {
-    // `md5::Digest` and `sha1::Digest` are the same trait re-exported.
-    use md5::Digest as _;
+fn binpkg_checksums(path: &Path) -> Option<BinpkgChecksums> {
     let bytes = std::fs::read(path).ok()?;
-    let md5: String = md5::Md5::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let sha1: String = sha1::Sha1::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    Some((md5, sha1))
+    let fields = binpkg::pkgindex_digests(&bytes);
+    let get = |name: &str| {
+        fields
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default()
+    };
+    Some(BinpkgChecksums {
+        md5: get("MD5"),
+        sha1: get("SHA1"),
+        blake2b: get("BLAKE2B"),
+        sha512: get("SHA512"),
+    })
 }
 
 /// `MAKEOPTS` for the package step's native gpkg compressor: the ebuild's own
@@ -1449,7 +1473,13 @@ pub fn quickpkg_from_vdb(args: QuickpkgFromVdbArgs<'_>) -> Result<Option<PathBuf
         .ok()
         .map(|st| binpkg::file_mtime(&st).to_string())
         .unwrap_or_default();
-    let (md5_str, sha1_str) = binpkg_checksums(&binpkg_path).unwrap_or_default();
+    let checksums = binpkg_checksums(&binpkg_path).unwrap_or_default();
+    let (md5_str, sha1_str, blake2b_str, sha512_str) = (
+        &checksums.md5,
+        &checksums.sha1,
+        &checksums.blake2b,
+        &checksums.sha512,
+    );
     // The stanza is whatever of the vdb dir survives `PackageIndex.write`:
     // `EAPI` verbatim unless `"0"`, `REPO_REVISIONS` verbatim when carried,
     // `repository` verbatim as last key `REPO`, keys in sorted order, no
@@ -1482,14 +1512,16 @@ pub fn quickpkg_from_vdb(args: QuickpkgFromVdbArgs<'_>) -> Result<Option<PathBuf
         ("IUSE", &iuse),
         ("KEYWORDS", &keywords),
         ("LICENSE", &license),
-        ("MD5", &md5_str),
+        ("BLAKE2B", blake2b_str),
+        ("MD5", md5_str),
         ("PATH", &path_field),
         ("PDEPEND", &pdepend),
         ("PROPERTIES", &properties),
         ("RDEPEND", &rdepend),
         ("REPO_REVISIONS", &repo_revisions),
         ("RESTRICT", &restrict),
-        ("SHA1", &sha1_str),
+        ("SHA1", sha1_str),
+        ("SHA512", sha512_str),
         ("SIZE", &size_str),
         ("SLOT", &slot),
         ("USE", &use_flags),
@@ -2174,6 +2206,7 @@ mod tests {
             keywords: "amd64",
             license: "GPL-2",
             md5: "45ee79b46260208582e042d087ad6fff",
+            blake2b: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             path: "l32/dep-a/dep-a-1.0-1.gpkg.tar",
             pdepend: "",
             properties: "",
@@ -2183,6 +2216,7 @@ mod tests {
             requires: "",
             restrict: "",
             sha1: "dcb4b4b5cd72b7f1c8d839c82eb94ffb12374776",
+            sha512: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
             size: "10240",
             slot,
             use_flags: "abi_x86_64 amd64 elibc_glibc kernel_linux",
@@ -2193,12 +2227,13 @@ mod tests {
     }
 
     #[test]
-    fn stanza_bytes_for_default_slot_omit_slot_and_keep_both_digests() {
+    fn stanza_bytes_for_default_slot_omit_slot_and_keep_all_digests() {
         let stanza = probe_shaped_stanza("0");
         let text = format_packages_entry(&built_binpkg_stanza_fields(&stanza));
         assert_eq!(
             text,
-            "BUILD_ID: 1\n\
+            "BLAKE2B: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n\
+             BUILD_ID: 1\n\
              BUILD_TIME: 1790533433\n\
              CPV: l32/dep-a-1.0\n\
              DEFINED_PHASES: install\n\
@@ -2209,6 +2244,7 @@ mod tests {
              PATH: l32/dep-a/dep-a-1.0-1.gpkg.tar\n\
              REPO_REVISIONS: {}\n\
              SHA1: dcb4b4b5cd72b7f1c8d839c82eb94ffb12374776\n\
+             SHA512: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\n\
              SIZE: 10240\n\
              USE: abi_x86_64 amd64 elibc_glibc kernel_linux\n\
              MTIME: 1790533434\n\
@@ -2223,6 +2259,8 @@ mod tests {
         assert!(text.contains("\nSIZE: 10240\nSLOT: 1\nUSE: "), "{text:?}");
         assert!(text.contains("MD5: 45ee79b46260208582e042d087ad6fff\n"));
         assert!(text.contains("SHA1: dcb4b4b5cd72b7f1c8d839c82eb94ffb12374776\n"));
+        assert!(text.contains("BLAKE2B: 0123456789abcdef"));
+        assert!(text.contains("SHA512: fedcba9876543210"));
     }
 
     #[test]
@@ -2333,6 +2371,7 @@ mod tests {
         assert_eq!(
             keys,
             vec![
+                "BLAKE2B",
                 "BUILD_TIME",
                 "CPV",
                 "EAPI",
@@ -2342,6 +2381,7 @@ mod tests {
                 "PATH",
                 "REPO_REVISIONS",
                 "SHA1",
+                "SHA512",
                 "SIZE",
                 "USE",
                 "MTIME",
@@ -2593,6 +2633,14 @@ mod tests {
             metadata.get("SHA1").map(String::as_str),
             Some(expected_sha1.as_str())
         );
+        for algo in ["BLAKE2B", "SHA512"] {
+            let expected = crate::binpkg::bytes_hex_digest(&binpkg_bytes, algo).unwrap();
+            assert_eq!(
+                metadata.get(algo).map(String::as_str),
+                Some(expected.as_str()),
+                "{algo}"
+            );
+        }
     }
 
     #[test]
@@ -2650,7 +2698,7 @@ mod tests {
     }
 
     #[test]
-    fn package_after_install_stanza_omits_default_slot_and_writes_both_digests() {
+    fn package_after_install_stanza_omits_default_slot_and_writes_all_digests() {
         // Expected values from Portage (container probe): no `SLOT` line for the
         // default slot, both fixed digests, translated `MTIME` key.
         let tmp = tempdir();
@@ -2710,6 +2758,14 @@ mod tests {
         assert!(
             packages.lines().any(|l| l.starts_with("SHA1: ")),
             "fixed SHA1 digest missing: {packages:?}"
+        );
+        assert!(
+            packages.lines().any(|l| l.starts_with("BLAKE2B: ")),
+            "BLAKE2B digest missing: {packages:?}"
+        );
+        assert!(
+            packages.lines().any(|l| l.starts_with("SHA512: ")),
+            "SHA512 digest missing: {packages:?}"
         );
         assert!(
             packages.lines().any(|l| l.starts_with("MTIME: ")),

@@ -443,6 +443,51 @@ fn binhost_fix_writes_the_index_and_then_is_clean() {
     );
 }
 
+/// `emaint binhost` writes every `Packages` index digest (`MD5`, `SHA1`,
+/// `BLAKE2B`, `SHA512`) and treats an entry missing `SHA512` as stale,
+/// matching Portage 3.0.84's `_need_update`.
+// Portage: lib/portage/emaint/modules/binhost/binhost.py, BinhostHandler._need_update
+#[test]
+fn binhost_requires_sha512_and_fix_writes_all_index_digests() {
+    let root = support::scratch("em-binhost-sha512");
+    binpkg(&root, "app-misc/one-1");
+    assert_eq!(support::on(&root, &["emaint", "--fix", "binhost"]).0, 0);
+    let index_path = root.join("var/cache/binpkgs/Packages");
+    let index = r(&root, "var/cache/binpkgs/Packages");
+    for key in ["MD5: ", "SHA1: ", "BLAKE2B: ", "SHA512: "] {
+        assert!(index.contains(key), "{key} missing from {index}");
+    }
+    let pkg = root.join("var/cache/binpkgs/app-misc/one-1.tbz2");
+    let bytes = fs::read(&pkg).unwrap();
+    let expected = portage_binpkg::bytes_hex_digest(&bytes, "SHA512").unwrap();
+    assert!(index.contains(&format!("SHA512: {expected}\n")), "{index}");
+    assert_eq!(
+        support::on(&root, &["emaint", "binhost"]),
+        (0, String::new(), String::new()),
+        "an index carrying SHA512 is clean"
+    );
+
+    let without_sha512: String = index
+        .lines()
+        .filter(|l| !l.starts_with("SHA512:"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(&index_path, without_sha512).unwrap();
+    let (rc, out, _) = support::on(&root, &["emaint", "binhost"]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(out.contains("SHA512"), "{out}");
+    assert_eq!(support::on(&root, &["emaint", "--fix", "binhost"]).0, 0);
+    assert!(
+        r(&root, "var/cache/binpkgs/Packages").contains(&format!("SHA512: {expected}\n")),
+        "fix restores SHA512"
+    );
+    assert_eq!(
+        support::on(&root, &["emaint", "binhost"]),
+        (0, String::new(), String::new())
+    );
+}
+
 // `emaint sync` runs a transport as a child process. The transport stubs are
 // chosen through process-wide variables, so the sync tests take turns.
 static SYNC_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());

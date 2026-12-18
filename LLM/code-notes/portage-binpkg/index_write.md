@@ -8,3 +8,6 @@ The writer for `<pkgdir>/Packages`, used by `sestante emaint binhost`. `portuale
 
 ## fn same_stanzas
 Order-independent comparison of two entry lists after the same normalisation as the writer. This is how `binhost` decides the index is current: comparing text would flag a Portage-written file whose key order or defaults differ.
+
+## fn fill_missing_index_digests
+Adds all four `PKGINDEX_HASHES` fields to every stanza whose `SHA512` is absent or empty, hashing the file named by its `PATH`. Matches Portage 3.0.84's `BinhostHandler._need_update` staleness trigger and `_pkgindex_entry`'s fresh digests on `emaint binhost --fix`; stanzas that already carry `SHA512` are left untouched.

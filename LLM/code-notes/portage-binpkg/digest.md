@@ -14,6 +14,9 @@ Digest checks of a `$PKGDIR` binpkg against the index, and checksum-failure rena
 - Mismatch order note: `size` first, then the surviving hashes in `VERIFIED_DIGESTS` order; only the first mismatch is returned.
 - The name list comes from the shared `selected_digest_names`, so the verifier and the digest-names success line (`verified_digest_names_filtered`) always see the same set -- the way Portage verifies and prints the same filtered digests (`BinpkgVerifier.py:41-46`, `:122-127`).
 
+## const PKGINDEX_HASHES / fn pkgindex_digests
+- Portage 3.0.84's `_pkgindex_hashes` is `["MD5", "SHA1", "BLAKE2B", "SHA512"]` (order kept; `BLAKE2B` and `SHA512` added). `pkgindex_digests(bytes)` returns each `(name, hex)` pair in that order for the `Packages` index writers (`ebuild_package`, `quickpkg`, `global_updates`, `emaint binhost`). `MD5` and `SHA1` remain for transition.
+
 ## fn parse_index_size (#578)
 - The one `SIZE` parse used by both verifiers and the remote guard: `str.trim()` (Unicode whitespace, like Python `int()`), one optional `+`/`-` sign, then ASCII digits. A negative (or out-of-`u64`-range) value parses in Portage too (`int("-1") == -1`) but matches no file, so it maps to `Some(u64::MAX)` and both paths fail the size check exactly as Portage's `st_size != -1` does. Garbage (`"x"`, `""`, `"++1"`) is `None`: Portage drops `size` from its digests then (local: verify nothing; remote: missing-digests refusal). The underscore quirk (`int("46_18") == 4618`) is observed in S0 and recorded in `LLM/portage-quirks.md`, not copied.
 
@@ -31,7 +34,7 @@ Digest checks of a `$PKGDIR` binpkg against the index, and checksum-failure rena
 - The same whole-file readers Portage's `perform_multiple_checksums` runs for a `Packages` entry: `MD5`/`SHA1`/`SHA256`/`SHA512`, plus `RMD160` (`ripemd` crate), `BLAKE2B`/`BLAKE2S` (`blake2` crate), `SHA3_256`/`SHA3_512` (`sha3` crate, #578 -- S0 shows Portage verifies them via hashlib on the reference host) and `WHIRLPOOL` (`whirlpool` crate, #582).
 
 ## fn bytes_hex_digest
-- The in-memory half of `file_hex_digest` (same match, over `&[u8]`; `file_hex_digest` reads the file then calls it): the global-updates index writer hashes its already-read file bytes through it (`MD5`/`SHA1`, the `_pkgindex_hashes` pair) instead of keeping its own hasher pair.
+- The in-memory half of `file_hex_digest` (same match, over `&[u8]`; `file_hex_digest` reads the file then calls it): the index writers hash their already-read file bytes through it (all four `_pkgindex_hashes` fields via `pkgindex_digests`) instead of keeping their own hasher pair.
 
 ## fn checksum_failure_rename
 - Ports `portage.package.ebuild.fetch._checksum_failure_temp_file` (`fetch.py:293`); a same-size same-md5 duplicate is reused instead (the corrupt file is unlinked, Portage's own `os.unlink(filename)`).

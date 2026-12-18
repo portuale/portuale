@@ -181,9 +181,9 @@ The binpkg half of `_do_global_updates` (backlog #576): `move_ent` /
   the `Manifest` pair, replacing the local copy (which also wrote fresh
   records `SHA512`-first; shared order is `BLAKE2B`-first like a fresh
   build).
-- `binpkg::bytes_hex_digest` (new, `digest.rs`; `file_hex_digest` reads
-  the file then calls it): the stanza `MD5`/`SHA1` pair, replacing the
-  local hasher pair.
+- `binpkg::pkgindex_digests` (built on `bytes_hex_digest` in `digest.rs`):
+  the stanza `MD5`/`SHA1`/`BLAKE2B`/`SHA512` fields (Portage 3.0.84's
+  `_pkgindex_hashes`), replacing the local hasher pair.
 - `global_updates::collapse_ws` (new, `mod.rs`): the `aux_get` collapse;
   `vdb.rs::dep_content` and every binpkg metadata read use it.
 - `portage-repo::split_cpv` (existing, `resolve/cycles.rs`): replaces the

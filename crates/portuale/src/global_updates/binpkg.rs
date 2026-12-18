@@ -4,9 +4,9 @@
 // Portage: lib/portage/_global_updates.py, _do_global_updates
 
 use crate::binpkg::{
-    MAX_INNER_METADATA_BYTES, OuterMember, bytes_hex_digest, classify_inner_member, file_mtime,
-    outer_member_read, parse_xpak_members, read_gpkg_metadata, read_inner_metadata,
-    read_member_bytes_capped, read_outer_members, read_xpak_segment, verify_gpkg_manifest,
+    MAX_INNER_METADATA_BYTES, OuterMember, classify_inner_member, file_mtime, outer_member_read,
+    parse_xpak_members, read_gpkg_metadata, read_inner_metadata, read_member_bytes_capped,
+    read_outer_members, read_xpak_segment, verify_gpkg_manifest,
 };
 use crate::ebuild_package::{
     CompressionArgvArgs, compression_command_argv, format_packages_entry, makeopts_to_job_count,
@@ -1394,8 +1394,8 @@ fn set_file_mode(path: &Path, mode: u32) -> Result<(), String> {
 }
 
 /// `bintree._pkgindex_entry` for a rewritten file: the collapsed aux
-/// keys (`EAPI` defaulting to `"0"`), fresh MD5/SHA1 over the file, and
-/// the `CPV` / `_mtime_` / `SIZE` / `PATH` bookkeeping.
+/// keys (`EAPI` defaulting to `"0"`), fresh index digests over the file,
+/// and the `CPV` / `_mtime_` / `SIZE` / `PATH` bookkeeping.
 // Portage: lib/portage/dbapi/bintree.py, _pkgindex_entry
 fn stanza_for_file(
     pkgdir: &Path,
@@ -1420,10 +1420,9 @@ fn stanza_for_file(
     if let Some(repo_revisions) = values.get("REPO_REVISIONS") {
         stanza.insert("REPO_REVISIONS".to_string(), repo_revisions.clone());
     }
-    let md5 = bytes_hex_digest(&bytes, "MD5").unwrap_or_default();
-    let sha1 = bytes_hex_digest(&bytes, "SHA1").unwrap_or_default();
-    stanza.insert("MD5".to_string(), md5);
-    stanza.insert("SHA1".to_string(), sha1);
+    for (name, hex) in crate::binpkg::pkgindex_digests(&bytes) {
+        stanza.insert(name.to_string(), hex);
+    }
     stanza.insert("CPV".to_string(), cpv.to_string());
     stanza.insert("_mtime_".to_string(), file_mtime(&st).to_string());
     stanza.insert("SIZE".to_string(), bytes.len().to_string());
@@ -1597,6 +1596,7 @@ fn is_allowed_index_key(key: &str) -> bool {
         key,
         "BASE_URI"
             | "BDEPEND"
+            | "BLAKE2B"
             | "BUILD_ID"
             | "BUILD_TIME"
             | "CHOST"
@@ -1624,6 +1624,7 @@ fn is_allowed_index_key(key: &str) -> bool {
             | "RESTRICT"
             | "RESUMECOMMAND"
             | "SHA1"
+            | "SHA512"
             | "SIZE"
             | "SLOT"
             | "USE"
@@ -2266,7 +2267,14 @@ mod tests {
                     stanza.remove("SIZE");
                     stanza.remove("MD5");
                     stanza.remove("SHA1");
+                    stanza.remove("BLAKE2B");
+                    stanza.remove("SHA512");
                 }
+                // The committed capture predates Portage 3.0.84's added
+                // `BLAKE2B`/`SHA512` index digests; compare the fields the
+                // capture carries (xpak rows still pin MD5/SHA1 byte-exact).
+                stanza.remove("BLAKE2B");
+                stanza.remove("SHA512");
                 let mut block: Vec<(String, String)> = stanza.into_iter().collect();
                 block.sort();
                 block

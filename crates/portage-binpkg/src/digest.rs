@@ -253,6 +253,19 @@ pub fn bytes_hex_digest(bytes: &[u8], algo: &str) -> Option<String> {
     }
 }
 
+/// The digest fields written into a `Packages` stanza, in Portage's
+/// `_pkgindex_hashes` order.
+// Portage: lib/portage/dbapi/bintree.py, _pkgindex_hashes
+pub const PKGINDEX_HASHES: [&str; 4] = ["MD5", "SHA1", "BLAKE2B", "SHA512"];
+
+/// Every `Packages` index digest of `bytes`, in `PKGINDEX_HASHES` order.
+pub fn pkgindex_digests(bytes: &[u8]) -> Vec<(&'static str, String)> {
+    PKGINDEX_HASHES
+        .iter()
+        .filter_map(|name| bytes_hex_digest(bytes, name).map(|hex| (*name, hex)))
+        .collect()
+}
+
 /// Hex digest of the whole file with `algo`. `None` for an unknown
 /// name or an unreadable file.
 pub(crate) fn file_hex_digest(path: &Path, algo: &str) -> Option<String> {

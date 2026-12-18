@@ -1,6 +1,7 @@
 //! Writing the `<pkgdir>/Packages` index text.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 /// Header keys the writer sets itself.
 const OWN_HEADER_KEYS: &[&str] = &["TIMESTAMP", "PACKAGES", "VERSION"];
@@ -74,4 +75,32 @@ pub fn same_stanzas(a: &[HashMap<String, String>], b: &[HashMap<String, String>]
         t
     };
     norm(a) == norm(b)
+}
+
+/// Adds every `PKGINDEX_HASHES` field to any stanza whose `SHA512` is missing
+/// (Portage's `_need_update` signal), hashing the file named by its `PATH`.
+/// Stanzas that already carry `SHA512` are left untouched.
+///
+/// # Errors
+///
+/// Returns `Err` when a file named by a stale stanza's `PATH` cannot be read.
+// Portage: emaint/modules/binhost/binhost.py, BinhostHandler._need_update
+pub fn fill_missing_index_digests(
+    pkgdir: &Path,
+    entries: &mut [HashMap<String, String>],
+) -> Result<(), String> {
+    for entry in entries {
+        if entry.get("SHA512").is_some_and(|v| !v.is_empty()) {
+            continue;
+        }
+        let Some(path) = entry.get("PATH").filter(|p| !p.is_empty()) else {
+            continue;
+        };
+        let full = pkgdir.join(path);
+        let bytes = std::fs::read(&full).map_err(|e| format!("{}: {e}", full.display()))?;
+        for (name, hex) in crate::pkgindex_digests(&bytes) {
+            entry.insert(name.to_string(), hex);
+        }
+    }
+    Ok(())
 }

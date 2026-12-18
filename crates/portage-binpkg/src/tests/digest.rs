@@ -1,5 +1,23 @@
 use super::*;
 
+/// The `Packages` index digest fields match `_pkgindex_hashes` order and
+/// the known-answer digests (Portage 3.0.84 adds `BLAKE2B` and `SHA512`).
+// Portage: lib/portage/dbapi/bintree.py, _pkgindex_hashes
+#[test]
+fn pkgindex_digests_cover_portages_hash_list_in_order() {
+    assert_eq!(PKGINDEX_HASHES, ["MD5", "SHA1", "BLAKE2B", "SHA512"]);
+    let got = pkgindex_digests(b"portuale");
+    let names: Vec<&str> = got.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, PKGINDEX_HASHES);
+    for (name, value) in got {
+        assert_eq!(
+            Some(value.as_str()),
+            bytes_hex_digest(b"portuale", name).as_deref(),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn read_gpkg_metadata_rejects_a_non_gpkg_tar() {
     // A flat top-level tar fails the one-level structure check before
