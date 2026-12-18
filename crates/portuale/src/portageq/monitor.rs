@@ -271,6 +271,14 @@ fn run_dir() -> PathBuf {
     super::jobs::status_dir(&std::env::var("EPREFIX").unwrap_or_default())
 }
 
+/// `portage.data.portage_gid`: the host's `PORTAGE_GRPNAME` group (default
+/// `portage`), 0 when that group is unknown.
+// Portage: lib/portage/data.py, portage_gid
+fn portage_gid() -> u32 {
+    let name = std::env::var("PORTAGE_GRPNAME").unwrap_or_else(|_| "portage".to_string());
+    crate::pretend::host_group_gid(&name).unwrap_or(0)
+}
+
 /// One stderr line for the whole process, however many publishes fail;
 /// the merge itself continues silently.
 fn warn_once(detail: &str) {
@@ -585,12 +593,19 @@ impl Monitor {
                 return Self { live: None };
             }
         };
-        // A bind leaves the socket at the umask's mode; only its owner needs
-        // to connect, so narrow it before the server accepts anything.
+        // A bind leaves the socket at the umask's mode. Set permissions
+        // before serving so no connection is accepted with the umask's
+        // permissions. The portage group, not everyone: each connection
+        // forces a republish past the rate limit.
+        // Portage: lib/_emerge/_observability.py, _ensure_server
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
+            let mut mode = 0o600;
+            if std::os::unix::fs::chown(&sock_path, None, Some(portage_gid())).is_ok() {
+                mode = 0o660;
+            }
+            let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(mode));
         }
         // One job at a time until a scheduler says otherwise.
         let state = State {
@@ -891,10 +906,11 @@ mod tests {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
-    /// A listener socket is owner-only, as Portage leaves it; the run
-    /// directory and the status file stay readable by another user.
+    /// A listener socket is readable by its owner and the portage group when
+    /// the group chown succeeds, else owner-only; the run directory and the
+    /// status file stay readable by another user.
     #[test]
-    fn socket_mode_is_0600() {
+    fn socket_mode_matches_its_portage_group_access() {
         let dir = scratch_run_dir("msockmode");
         let run_dir = dir.join("run/portage");
         let monitor = Monitor::start(&run_dir, false);
@@ -903,7 +919,31 @@ mod tests {
             "a scratch run dir must enable the monitor"
         );
         let sock_path = run_dir.join(format!("emerge-{}.sock", std::process::id()));
-        assert_eq!(mode_of(&sock_path), 0o600);
+        let gid = std::fs::metadata(&sock_path).unwrap().gid();
+        let expected = if gid == portage_gid() { 0o660 } else { 0o600 };
+        assert_eq!(mode_of(&sock_path), expected);
+    }
+
+    /// Members of the portage group may connect: the socket is group-owned
+    /// by portage and mode 0660 whenever this process may chown it there.
+    #[test]
+    fn socket_is_open_to_the_portage_group() {
+        let dir = scratch_run_dir("msockgroup");
+        let run_dir = dir.join("run/portage");
+        let monitor = Monitor::start(&run_dir, false);
+        assert!(
+            monitor.live.is_some(),
+            "a scratch run dir must enable the monitor"
+        );
+        let sock_path = run_dir.join(format!("emerge-{}.sock", std::process::id()));
+        let gid = portage_gid();
+        let meta = std::fs::metadata(&sock_path).unwrap();
+        if std::os::unix::fs::chown(&sock_path, None, Some(gid)).is_ok() {
+            assert_eq!(meta.gid(), gid, "the socket belongs to the portage group");
+            assert_eq!(mode_of(&sock_path), 0o660);
+        } else {
+            assert_eq!(mode_of(&sock_path), 0o600, "chown refused: owner-only");
+        }
     }
 
     /// The status file and its directory keep the modes the reader
@@ -933,14 +973,20 @@ mod tests {
         let pid = std::process::id();
         assert_eq!(mode_of(&run_dir), 0o755);
         assert_eq!(mode_of(&run_dir.join(format!("emerge-{pid}.json"))), 0o644);
-        assert_eq!(mode_of(&run_dir.join(format!("emerge-{pid}.sock"))), 0o600);
+        let sock_path = run_dir.join(format!("emerge-{pid}.sock"));
+        let expected = if std::fs::metadata(&sock_path).unwrap().gid() == portage_gid() {
+            0o660
+        } else {
+            0o600
+        };
+        assert_eq!(mode_of(&sock_path), expected);
         monitor.close();
     }
 
-    /// The writer never changes owners: the files belong to the process
-    /// that runs the monitor.
+    /// Only the socket may change group (to the portage group); the writer
+    /// keeps ownership of the directory, status file and socket.
     #[test]
-    fn no_owner_is_changed() {
+    fn only_the_socket_group_may_change() {
         let dir = scratch_run_dir("mowner");
         let run_dir = dir.join("run/portage");
         let monitor = Monitor::start(&run_dir, false);
@@ -953,12 +999,7 @@ mod tests {
         let euid = unsafe { libc::geteuid() };
         // SAFETY: as above.
         let egid = unsafe { libc::getegid() };
-        let paths = [
-            run_dir.clone(),
-            run_dir.join(format!("emerge-{pid}.json")),
-            run_dir.join(format!("emerge-{pid}.sock")),
-        ];
-        for path in paths {
+        for path in [run_dir.clone(), run_dir.join(format!("emerge-{pid}.json"))] {
             let meta = std::fs::metadata(&path).unwrap();
             assert_eq!(
                 meta.uid(),
@@ -973,6 +1014,13 @@ mod tests {
                 path.display()
             );
         }
+        let sock_path = run_dir.join(format!("emerge-{pid}.sock"));
+        let meta = std::fs::metadata(&sock_path).unwrap();
+        assert_eq!(meta.uid(), euid, "the socket keeps the writer's uid");
+        assert!(
+            meta.gid() == egid || meta.gid() == portage_gid(),
+            "the socket keeps the writer's gid or takes the portage group"
+        );
     }
 
     /// Closing removes both files, and starting over a stale socket (a

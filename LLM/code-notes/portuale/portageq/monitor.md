@@ -126,21 +126,26 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
 
 ## fn start
 - Modes are Portage's (`lib/_emerge/_observability.py`, `_ensure_server` :622):
-  the run directory is `0755`, the status file `0644`, the socket `0600`. A
-  bind gives the socket the umask's mode, so Portage `os.chmod`s it to `0600`
-  after `bind` and before `listen`; portuale does the same right after the
-  successful `bind`, and a failed chmod is ignored like the directory's (the
-  snapshot is still served). S0 (`LLM/evidence/02.978/s0.md`) observed exactly
-  those modes from Portage 3.0.83, written by the emerge process itself.
-- No owner is ever changed. The owner question's earlier answer (a) was to
-  leave the writer's privileges alone and `chown` every created file to
+  the run directory is `0755`, the status file `0644`, the socket `0660`
+  owned by the portage group when the chown succeeds, else `0600`. A bind
+  gives the socket the umask's mode, so Portage `os.chown`s it to
+  `portage_gid` and `os.chmod`s it (0660 on success, 0600 on OSError) after
+  `bind` and before `listen`; portuale does the same right after the
+  successful `bind`, and a failed chown leaves 0600 while a failed chmod is
+  ignored like the directory's (the snapshot is still served). Group access
+  rather than world access: every socket connection forces a republish past
+  the rate limit.
+- Only the socket changes group. The earlier answer (a) to the owner question
+  was to leave the writer's privileges alone and `chown` every created file to
   `portage` when running as root. It was dropped because a group-writable
   `/run/portage` lets any phase-uid process (`FEATURES=userpriv`) plant a
   symlink at `emerge-<pid>.json`, and a root write that follows it
   (`std::fs::write` plus `set_permissions` plus `chown`) would rewrite,
   re-mode and re-own the target, for example `/etc/shadow`. Keeping the
   directory root-owned `0755` means a non-root run cannot publish at all;
-  that is the accepted behaviour.
+  that is the accepted behaviour. The socket chown is to the portage group
+  only and is best-effort (`PORTAGE_GRPNAME`, default `portage`, fallback 0
+  like `portage.data.portage_gid`).
 
 ## fn start_for_merge
 - Disabled (no warning) when `observability` is absent: the default when the
@@ -197,13 +202,17 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   process-global, so each half re-executes the test binary (`--exact`,
   `--nocapture`); the quiet child's stderr is empty, the loud child prints
   exactly one warning.
-- `socket_mode_is_0600`: a started monitor's socket is `0600`.
+- `socket_mode_matches_its_portage_group_access`: the socket is `0660` when
+  group-owned by portage, else `0600`.
+- `socket_is_open_to_the_portage_group`: whenever this process may chown the
+  socket to the portage gid, it is portage-group-owned and `0660`.
 - `json_mode_is_0644_and_dir_0755`: the run directory is `0755` and the
   status file `0644`.
 - `resolve_monitor_uses_the_same_modes`: the resolve-time monitor produces
   the same three modes.
-- `no_owner_is_changed`: dir, `.json` and `.sock` carry the test process's
-  effective uid and gid.
+- `only_the_socket_group_may_change`: the directory, `.json` and `.sock` keep
+  the writer's uid; the directory and `.json` keep the writer's gid, while
+  the socket keeps it or takes the portage group.
 
 ## gate test
 - `emerge_build::tests::source_merge::source_merge_plan_publishes_a_socket_row_and_cleans_up`
