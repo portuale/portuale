@@ -2434,8 +2434,8 @@ fn slot_operator_rebuild_scan_considers_every_stale_provider() {
 /// bound to `w738prov:0/3=` while the provider upgrades 3 -> 4 settles with no
 /// slot conflict, one merge-bound entry per slot, and the consumer rebuilt
 /// (charter property 1: a stale binding repairs instead of conflicting). The
-/// rebuild keeps the pool binary: `--binpkg-changed-deps` strips `:slot/sub=`
-/// before comparing.
+/// stale pool binary bakes `w738prov:0/3=`, so the update probe masks it in the
+/// same step and the source ebuild, which binds `:=`, supplies the rebuild.
 #[test]
 fn stale_pin_stale_bound_consumer_rebuilds_with_one_entry_per_slot() {
     use super::tests_consumer_pin_conflict::{hermetic_root, request_in};
@@ -2561,8 +2561,8 @@ fn stale_pin_stale_bound_consumer_rebuilds_with_one_entry_per_slot() {
     }
     assert_eq!(
         cons[0].source,
-        CandidateSource::Binary,
-        "the rebuild re-resolves through the pool like the host's binary reinstalls"
+        CandidateSource::Ebuild,
+        "the stale binary is masked and the ebuild rebuild binds the new provider"
     );
     assert!(
         result.skipped_updates.is_empty(),

@@ -13,3 +13,13 @@ The update probe for a merge-bound binary parent.
 
 ## gate threading (#571)
 - `BuiltParentUpdateProbeArgs`, `ChildUpdateArgs`, `OtherConsumers` and `has_visible_upgrade` carry the gate.
+
+## fn similar_built_masks (3.0.84 prompt 1014)
+- Bug 960617: when a merge-bound binary parent is masked for a stale built
+  slot-operator dependency, mask every other binary package for the same slot
+  whose reduced dependencies contain the exact same built atom in the same
+  step. A binary built against the new sub-slot has a different atom and stays
+  selectable. `parent_replaces_installed` lets a binary replacing an installed
+  package probe past a graph child that does not satisfy its built atom (the
+  same graph child already satisfies it for the new build, which is skipped by
+  `graph_child_matches`).

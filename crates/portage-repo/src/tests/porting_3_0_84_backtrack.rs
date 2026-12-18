@@ -114,12 +114,19 @@ fn merged(result: &GraphResult) -> Vec<String> {
         .iter()
         .filter_map(|e| {
             let ver = merge_bound_version(&e.outcome)?;
-            let binary = if e.source == CandidateSource::Binary {
-                "[binary]"
+            let (binary, build) = if e.source == CandidateSource::Binary {
+                (
+                    "[binary]",
+                    e.build_id
+                        .as_deref()
+                        .filter(|id| !id.is_empty())
+                        .map(|id| format!("-{id}"))
+                        .unwrap_or_default(),
+                )
             } else {
-                ""
+                ("", String::new())
             };
-            Some(format!("{binary}{}/{}-{}", e.category, e.package, ver))
+            Some(format!("{binary}{}/{}-{ver}{build}", e.category, e.package))
         })
         .collect()
 }
@@ -529,16 +536,8 @@ fn p1018_binary_older_version() {
     );
     let mut config = test_config();
     config.scanned_binpkgs = Some(vec![
-        binpkg(
-            "dev-libs/p1018a-1",
-            "0",
-            &[("DEPEND", "dev-libs/p1018b"), ("BUILD_ID", "1")],
-        ),
-        binpkg(
-            "dev-libs/p1018a-2",
-            "0",
-            &[("RDEPEND", "dev-libs/p1018b"), ("BUILD_ID", "1")],
-        ),
+        binpkg("dev-libs/p1018a-1", "0", &[("DEPEND", "dev-libs/p1018b")]),
+        binpkg("dev-libs/p1018a-2", "0", &[("RDEPEND", "dev-libs/p1018b")]),
     ]);
     let mut req = request(&root, &["dev-libs/p1018b"]);
     req.config.scanned_binpkgs = config.scanned_binpkgs.clone();
@@ -560,4 +559,121 @@ fn p1018_binary_older_version() {
         }
     ));
     assert!(result.circular_dependency_skips.is_empty());
+}
+
+fn p1014_root(tag: &str) -> TempDir {
+    let root = scratch_root(tag);
+    write_ebuild(&root, "dev-lang/p1014foo-1.0", "0/1.0", &[]);
+    write_ebuild(&root, "dev-lang/p1014foo-2.0", "0/2.0", &[]);
+    write_ebuild(
+        &root,
+        "dev-foo/p1014barlib-1.0",
+        "0",
+        &[("RDEPEND", ">=dev-lang/p1014foo-1.0:=")],
+    );
+    write_ebuild(
+        &root,
+        "dev-foo/p1014barlib-2.0",
+        "0",
+        &[("RDEPEND", ">=dev-lang/p1014foo-2.0:=")],
+    );
+    write_ebuild(
+        &root,
+        "dev-foo/p1014otherlib-1.0",
+        "0",
+        &[("RDEPEND", ">=dev-lang/p1014foo-1.0:=")],
+    );
+    install_pkg(&root, "dev-lang/p1014foo-1.0", "0/1.0", &[]);
+    install_pkg(
+        &root,
+        "dev-foo/p1014barlib-1.0",
+        "0",
+        &[("RDEPEND", ">=dev-lang/p1014foo-1.0:0/1.0=")],
+    );
+    install_pkg(
+        &root,
+        "dev-foo/p1014otherlib-1.0",
+        "0",
+        &[("RDEPEND", ">=dev-lang/p1014foo-1.0:0/1.0=")],
+    );
+    root
+}
+
+fn p1014_request(root: &Path, entries: Vec<HashMap<String, String>>) -> ResolveRequest {
+    let mut req = request(root, &["dev-foo/p1014barlib"]);
+    req.config.scanned_binpkgs = Some(entries);
+    req.config.complete_seed_atoms = vec![
+        "dev-foo/p1014barlib".to_string(),
+        "dev-foo/p1014otherlib".to_string(),
+    ];
+    req.usepkg = true;
+    req.backtrack_max = 2;
+    req
+}
+
+fn p1014_binpkgs(stale_builds: usize, with_new_build: bool) -> Vec<HashMap<String, String>> {
+    let mut entries: Vec<HashMap<String, String>> = (1..=stale_builds)
+        .map(|i| {
+            let id = i.to_string();
+            binpkg(
+                "dev-foo/p1014otherlib-1.0",
+                "0",
+                &[
+                    ("RDEPEND", ">=dev-lang/p1014foo-1.0:0/1.0="),
+                    ("BUILD_ID", &id),
+                    ("BUILD_TIME", &id),
+                ],
+            )
+        })
+        .collect();
+    if with_new_build {
+        entries.push(binpkg(
+            "dev-foo/p1014otherlib-1.0",
+            "0",
+            &[
+                ("RDEPEND", ">=dev-lang/p1014foo-1.0:0/2.0="),
+                ("BUILD_ID", "6"),
+                ("BUILD_TIME", "6"),
+            ],
+        ));
+    }
+    entries
+}
+
+#[test]
+fn p1014_slot_operator_stale_binpkgs() {
+    let root = p1014_root("1014-a");
+    let result = p1014_request(&root, p1014_binpkgs(5, false))
+        .resolve()
+        .unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert_eq!(
+        merged(&result),
+        vec![
+            "dev-lang/p1014foo-2.0",
+            "dev-foo/p1014barlib-2.0",
+            "dev-foo/p1014otherlib-1.0"
+        ]
+    );
+    let other = result
+        .entries
+        .iter()
+        .find(|e| e.package == "p1014otherlib")
+        .expect("otherlib rebuilt");
+    assert_eq!(other.source, CandidateSource::Ebuild);
+}
+
+#[test]
+fn p1014_slot_operator_new_subslot_binary_stays() {
+    let root = p1014_root("1014-b");
+    let result = p1014_request(&root, p1014_binpkgs(5, true))
+        .resolve()
+        .unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert_eq!(
+        merged(&result),
+        vec![
+            "dev-lang/p1014foo-2.0",
+            "dev-foo/p1014barlib-2.0",
+            "[binary]dev-foo/p1014otherlib-1.0-6"
+        ]
+    );
 }

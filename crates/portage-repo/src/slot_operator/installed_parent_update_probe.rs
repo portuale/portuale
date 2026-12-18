@@ -185,6 +185,7 @@ pub(crate) fn installed_parent_update_probe(
                 walked,
                 gate,
                 from_graph_child: true,
+                parent_replaces_installed: false,
             }) {
                 // The installed parent is always filed. The child is filed
                 // only when no tree candidate is newer than the installed

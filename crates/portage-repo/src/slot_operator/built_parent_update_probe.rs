@@ -117,7 +117,7 @@ pub(crate) fn built_parent_update_probe(
             })
             .flatten()
             .collect();
-        let mut hit: Option<(String, String)> = None;
+        let mut hit: Option<((String, String), String)> = None;
         for token in bin_tokens {
             let Some(atom) = parse_dep_atom(&token, "built_parent_bin_tokens") else {
                 continue;
@@ -126,7 +126,23 @@ pub(crate) fn built_parent_update_probe(
                 continue;
             }
             let child = (atom.category.clone(), atom.package.clone());
+            // A graph child that already satisfies the built atom leaves
+            // nothing to rebuild.
+            if let Some(graph_child) = entries.iter().find(|e| {
+                e.category == child.0
+                    && e.package == child.1
+                    && merge_bound_version(&e.outcome).is_some()
+            }) && graph_child_matches(graph_child, &token)
+            {
+                continue;
+            }
             let bound_slot = atom.slot.clone().unwrap_or_default();
+            let parent_replaces_installed = matches!(
+                entry.outcome,
+                PretendOutcome::Reinstall { .. }
+                    | PretendOutcome::Upgrade { .. }
+                    | PretendOutcome::Downgrade { .. }
+            ) || !entry.oldbest.is_empty();
             if child_has_slot_update(ChildUpdateArgs {
                 root,
                 config,
@@ -144,22 +160,118 @@ pub(crate) fn built_parent_update_probe(
                 walked,
                 gate,
                 from_graph_child: false,
+                parent_replaces_installed,
             }) {
-                hit = Some(child.clone());
+                hit = Some((child.clone(), token.clone()));
                 break;
             }
         }
-        if let Some(child) = hit {
+        if let Some((child, binding)) = hit {
             replace.insert(child);
-            masks.insert((
-                parent.0,
-                parent.1,
+            let current = (
+                parent.0.clone(),
+                parent.1.clone(),
                 bin_version.clone(),
                 entry.build_id.clone(),
-            ));
+            );
+            masks.insert(current.clone());
+            // Other binary packages for the slot with the same built
+            // slot-operator dependency would be selected next and backtrack
+            // the same way, so mask them in the same step.
+            // Portage: depgraph.py, _slot_operator_similar_built
+            for sibling in similar_built_masks(local_binpkg, &parent, bin_slot, &binding, masked) {
+                masks.insert(sibling);
+            }
         }
     }
     (replace, masks)
+}
+
+/// Whether a merge-bound `entry` already satisfies the binary's built `token`.
+fn graph_child_matches(entry: &GraphEntry, token: &str) -> bool {
+    let Some(version) = merge_bound_version(&entry.outcome) else {
+        return false;
+    };
+    let mut cand = format!("{}/{}-{version}", entry.category, entry.package);
+    if let Some(slot) = &entry.slot {
+        cand.push(':');
+        cand.push_str(slot);
+        if let Some(sub) = &entry.sub_slot {
+            cand.push('/');
+            cand.push_str(sub);
+        }
+    }
+    if let Some(repo) = &entry.repo_name {
+        cand.push_str("::");
+        cand.push_str(repo);
+    }
+    portage_dep::match_from_list(token, &[cand.as_str()]).is_some_and(|m| !m.is_empty())
+}
+
+/// Every other binary package for `parent`'s slot whose own reduced
+/// dependencies contain the same built slot-operator `binding` atom, not
+/// already masked.
+// Portage: depgraph.py, _slot_operator_similar_built
+fn similar_built_masks(
+    local_binpkg: &BinaryIndex,
+    parent: &(String, String),
+    parent_slot: &str,
+    binding: &str,
+    masked: &HashMap<(String, String), Vec<MaskEntry>>,
+) -> BTreeSet<BinaryMask> {
+    let Some(binding_atom) = parse_dep_atom(binding, "slot_operator_similar_built") else {
+        return BTreeSet::new();
+    };
+    let mut out = BTreeSet::new();
+    for candidate in list_binary_candidates(local_binpkg, &parent.0, &parent.1) {
+        if candidate.source != CandidateSource::Binary || candidate.slot != parent_slot {
+            continue;
+        }
+        let plain = format!("!={}/{}-{}", parent.0, parent.1, candidate.version);
+        let binary = binary_mask_neg(
+            &parent.0,
+            &parent.1,
+            &candidate.version,
+            candidate.build_id.as_deref(),
+        );
+        if masked
+            .get(parent)
+            .is_some_and(|bucket| bucket.iter().any(|m| m.neg == plain || m.neg == binary))
+        {
+            continue;
+        }
+        let use_flags = candidate.binary_use.clone().unwrap_or_default();
+        let mut hit = false;
+        for key in ["BDEPEND", "DEPEND", "IDEPEND", "PDEPEND", "RDEPEND"] {
+            let Some(text) = candidate.binary_deps.get(key) else {
+                continue;
+            };
+            let tokens: Vec<String> = text.split_whitespace().map(String::from).collect();
+            let Ok(reduced) = portage_use_reduce::use_reduce_flat(
+                &tokens,
+                &use_flags,
+                portage_use_reduce::MatchMode::Normal,
+            ) else {
+                continue;
+            };
+            if reduced.iter().any(|token| {
+                parse_dep_atom(token, "slot_operator_similar_built_tok")
+                    .is_some_and(|atom| atom == binding_atom)
+            }) {
+                hit = true;
+                break;
+            }
+        }
+        if hit {
+            out.insert((
+                parent.0.clone(),
+                parent.1.clone(),
+                candidate.version.clone(),
+                candidate.build_id.clone(),
+            ));
+        }
+    }
+    out
 }
 
 /// Arguments of [`child_has_slot_update`].
@@ -183,6 +295,10 @@ pub(crate) struct ChildUpdateArgs<'a> {
     /// `dep.child` of an installed parent's edge) instead of leaving a
     /// merge-bound child alone.
     pub(crate) from_graph_child: bool,
+    /// The binary parent is the replacement of an installed instance, so a
+    /// merge-bound child that does not match its built atom still needs the
+    /// parent masked for a source rebuild.
+    pub(crate) parent_replaces_installed: bool,
 }
 
 /// Whether the installed `child` in `bound_slot` has a tree instance with another
@@ -209,6 +325,7 @@ pub(crate) fn child_has_slot_update(args: ChildUpdateArgs<'_>) -> bool {
         walked,
         gate,
         from_graph_child,
+        parent_replaces_installed,
     } = args;
     let (child_cat, child_pkg) = (child.0.as_str(), child.1.as_str());
     let graph_child = entries.iter().find(|e| {
@@ -216,7 +333,7 @@ pub(crate) fn child_has_slot_update(args: ChildUpdateArgs<'_>) -> bool {
             && e.package == child_pkg
             && merge_bound_version(&e.outcome).is_some()
     });
-    if graph_child.is_some() && !from_graph_child {
+    if graph_child.is_some() && !from_graph_child && !parent_replaces_installed {
         return false;
     }
     // The installed instance in the bound slot, the one the binary was built against.
@@ -242,14 +359,18 @@ pub(crate) fn child_has_slot_update(args: ChildUpdateArgs<'_>) -> bool {
     // The probe's `dep.child` is the instance the graph merges, when it sits
     // in the bound slot.
     // Portage: _slot_operator_update_probe (`dep.child` is the graph's pick)
-    let (child_ver, child_sub) = match graph_child {
-        Some(e) if e.slot.as_deref() == Some(bound_slot) => (
-            merge_bound_version(&e.outcome)
-                .cloned()
-                .unwrap_or(child_ver),
-            e.sub_slot.clone().unwrap_or(child_sub),
-        ),
-        _ => (child_ver, child_sub),
+    let (child_ver, child_sub) = if from_graph_child {
+        match graph_child {
+            Some(e) if e.slot.as_deref() == Some(bound_slot) => (
+                merge_bound_version(&e.outcome)
+                    .cloned()
+                    .unwrap_or(child_ver),
+                e.sub_slot.clone().unwrap_or(child_sub),
+            ),
+            _ => (child_ver, child_sub),
+        }
+    } else {
+        (child_ver, child_sub)
     };
     let Ok(child_cands) = gate.repo_candidates(child_cat, child_pkg) else {
         return false;

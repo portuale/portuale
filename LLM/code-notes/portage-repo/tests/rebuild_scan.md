@@ -58,13 +58,11 @@ Slot-operator rebuild-scan pins: pin-forced downgrades, new-slot arm, refusal ve
   repairs instead of conflicting). The consumer stays outside the walk
   here, so the #741 stale-pin arm files the schedule: the `abi_rebuilds`
   pair and the `slot_operator_rebuild` row marker pin that path, unlike
-  the in-walk repair a world-member consumer takes. The rebuild keeps
-  the pool binary: `--binpkg-changed-deps` strips `:slot/sub=` on both
-  sides before comparing, exactly like Portage's `strip_slots` in
-  `_changed_deps` (`_emerge/depgraph.py`, `_changed_deps` / `strip_slots`), so a sub-slot-only
-  drift is invisible to it in both implementations (on the host the
-  pool serves freshly built binaries, so the same rows land
-  consistent there). The scan-level scheduling is pinned by
+  the in-walk repair a world-member consumer takes. The stale pool
+  binary bakes `w738prov:0/3=`, which the update probe (`_slot_operator_update_backtrack`)
+  masks in the same step because the provider moves to `0/4`; the
+  source ebuild, which binds `:=`, then supplies the rebuild. The
+  scan-level scheduling is pinned by
   `slot_operator_rebuild_scan_schedules_an_outside_consumer_whose_provider_moves_without_deep`
   and its deep siblings; this pins the assembled plan.
 
