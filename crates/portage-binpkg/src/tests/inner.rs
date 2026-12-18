@@ -262,3 +262,18 @@ fn zstd_in_process_agrees_with_the_binary_and_declines_what_it_cannot_vouch_for(
     );
     assert!(metadata.is_ok(), "{metadata:?}");
 }
+
+/// Zero padding after the tar end is fine; any other byte there is invalid.
+#[test]
+fn collect_inner_members_refuses_non_zero_data_after_the_tar_end() {
+    let gpkg = Path::new("/test/pkg.gpkg.tar");
+    let mut tar = build_inner_tar(&[inner_entry("metadata/SLOT", b"0\n")]);
+    tar.extend_from_slice(&[0u8; 4096]);
+    assert!(collect_inner_members(gpkg, tar.as_slice()).is_ok());
+    tar.extend_from_slice(b"junk");
+    tar.extend_from_slice(&[0u8; 4096]);
+    let err = collect_inner_members(gpkg, tar.as_slice())
+        .err()
+        .expect("trailing junk is refused");
+    assert!(matches!(err, BinpkgError::Invalid(_)), "{err:?}");
+}

@@ -471,16 +471,8 @@ pub(crate) fn render_circular_dependency_skips(
             circular_package_str(&skip.package, root, color)
         ));
         let mut members: Vec<&portage_repo::CircularPackageRef> = skip.members.iter().collect();
-        members.sort_by(|a, b| {
-            a.category
-                .cmp(&b.category)
-                .then_with(|| a.package.cmp(&b.package))
-                .then_with(|| {
-                    portage_versions::vercmp(&a.version, &b.version)
-                        .unwrap_or(0)
-                        .cmp(&0)
-                })
-        });
+        // Plain `cpv` string order, as Portage sorts them.
+        members.sort_by_cached_key(|m| m.cpv());
         for member in members {
             out.push_str(&format!(
                 "    {}\n",

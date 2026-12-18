@@ -523,3 +523,27 @@ fn circular_dependency_skips_render_like_portage() {
         render_circular_dependency_skips(&[], Path::new("/"), &Colorizer::new(false)).is_none()
     );
 }
+
+/// Cycle members sort as plain `cpv` strings, so 1.10 comes before 1.9.
+#[test]
+fn circular_dependency_skip_members_sort_as_cpv_strings() {
+    let make = |package: &str, version: &str| portage_repo::CircularPackageRef {
+        category: "dev-libs".to_string(),
+        package: package.to_string(),
+        version: version.to_string(),
+        slot: Some("0".to_string()),
+        sub_slot: Some("0".to_string()),
+        repo_name: Some("testrepo".to_string()),
+        source: portage_repo::CandidateSource::Ebuild,
+        build_id: None,
+    };
+    let skips = vec![portage_repo::CircularDependencySkip {
+        package: make("A", "2"),
+        members: vec![make("B", "1.9"), make("B", "1.10")],
+    }];
+    let text =
+        render_circular_dependency_skips(&skips, Path::new("/"), &Colorizer::new(false)).unwrap();
+    let first = text.find("B-1.10").unwrap();
+    let second = text.find("B-1.9").unwrap();
+    assert!(first < second, "{text}");
+}

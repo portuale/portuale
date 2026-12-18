@@ -1044,3 +1044,18 @@ fn p1062_mono_enabled_flag_with_autounmask_default() {
             .collect::<Vec<_>>()
     );
 }
+
+/// The hint sorts the rendered tokens, so a disabled flag sorts by its dash.
+#[test]
+fn cycle_break_hint_sorts_rendered_flags() {
+    let solution = vec![
+        ("b".to_string(), true),
+        ("z".to_string(), false),
+        ("a".to_string(), false),
+        ("c".to_string(), true),
+    ];
+    assert_eq!(
+        crate::cycle_break_hint("d/p-1", &solution),
+        "Alternatively, emerge --cycle-break=y might build d/p-1 twice,\nfirst with USE=\"-a -z b c\" and then as requested.\n"
+    );
+}

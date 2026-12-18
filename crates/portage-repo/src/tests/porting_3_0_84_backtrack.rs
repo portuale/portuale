@@ -822,6 +822,12 @@ fn p1011_slot_conflict_stale_binpkgs() {
     // backtracking step.
     let root = p1011_root("1011");
     let mut req = world_request(&root, &["app-editors/p1011nvim", "dev-util/p1011pc"]);
+    req.usepkg = true;
+    req.backtrack_max = 6;
+    // The same request with an empty `$PKGDIR` is the reference: the stale
+    // binary packages must not cost a single extra restart.
+    req.config.scanned_binpkgs = Some(Vec::new());
+    let reference = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
     req.config.scanned_binpkgs = Some(
         (1..5)
             .map(|i| {
@@ -833,14 +839,55 @@ fn p1011_slot_conflict_stale_binpkgs() {
             })
             .collect(),
     );
-    req.usepkg = true;
-    req.backtrack_max = 6;
     let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
     assert!(
         matches!(result.outcome, ResolveOutcome::Complete),
         "{:?}",
         result.outcome
     );
+    assert_eq!(result.backtrack_restarts, reference.backtrack_restarts);
+    assert!(result.backtrack_restarts <= 6);
     assert_eq!(merged(&result), Vec::<String>::new());
     assert!(result.slot_conflicts.is_empty());
+}
+
+#[test]
+fn installed_deps_changed_sees_idepend_changes() {
+    let root = scratch_root("1085");
+    write_ebuild(
+        &root,
+        "dev-libs/p1085a-1",
+        "0",
+        &[("IDEPEND", "dev-libs/new")],
+    );
+    write_ebuild(
+        &root,
+        "dev-libs/p1085b-1",
+        "0",
+        &[("IDEPEND", "dev-libs/same")],
+    );
+    install_pkg(
+        &root,
+        "dev-libs/p1085a-1",
+        "0",
+        &[("IDEPEND", "dev-libs/old")],
+    );
+    install_pkg(
+        &root,
+        "dev-libs/p1085b-1",
+        "0",
+        &[("IDEPEND", "dev-libs/same")],
+    );
+    let repos = find_repos(&root).expect("scratch repos.conf resolves");
+    let gate = crate::test_gate(&repos);
+    assert!(installed_deps_changed(
+        &root,
+        ("dev-libs", "p1085a", "1"),
+        gate
+    ));
+    assert!(!installed_deps_changed(
+        &root,
+        ("dev-libs", "p1085b", "1"),
+        gate
+    ));
 }

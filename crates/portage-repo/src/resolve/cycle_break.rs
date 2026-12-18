@@ -1277,7 +1277,7 @@ pub(crate) fn cycle_break_hints(
 /// The exact `--cycle-break=y` hint for one package and USE change.
 // Portage: depgraph.py, _cycle_break_hint
 pub fn cycle_break_hint(cpv: &str, solution: &[(String, bool)]) -> String {
-    let flags = solution
+    let mut flags = solution
         .iter()
         .map(|(flag, state)| {
             if *state {
@@ -1286,8 +1286,10 @@ pub fn cycle_break_hint(cpv: &str, solution: &[(String, bool)]) -> String {
                 format!("-{flag}")
             }
         })
-        .collect::<Vec<_>>()
-        .join(" ");
+        .collect::<Vec<_>>();
+    // Sorted as rendered tokens, so `-a` comes before `b`.
+    flags.sort();
+    let flags = flags.join(" ");
     format!(
         "Alternatively, emerge --cycle-break=y might build {cpv} twice,\n\
          first with USE=\"{flags}\" and then as requested.\n"

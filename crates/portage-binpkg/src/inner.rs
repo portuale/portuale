@@ -146,15 +146,29 @@ pub(crate) fn collect_inner_members<R: Read>(
         }
     }
     // The `tar` crate stops at the end-of-archive marker without reading
-    // the trailing padding. When the reader is a decompressor's stdout
-    // pipe, dropping it now would send SIGPIPE; drain to EOF instead.
-    // A drain failure is `Invalid` (the skip class).
-    std::io::copy(&mut reader, &mut std::io::sink()).map_err(|e| {
-        BinpkgError::Invalid(format!(
-            "{}: reading inner metadata.tar: {e}",
+    // the trailing padding. Drain to EOF so a decompressor child is not
+    // killed by SIGPIPE, and refuse anything but zeros there.
+    let mut buf = [0u8; 64 * 1024];
+    let mut unexpected_data = false;
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => unexpected_data |= buf[..n].iter().any(|b| *b != 0),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => {
+                return Err(BinpkgError::Invalid(format!(
+                    "{}: reading inner metadata.tar: {e}",
+                    gpkg.display()
+                )));
+            }
+        }
+    }
+    if unexpected_data {
+        return Err(BinpkgError::Invalid(format!(
+            "{}: unexpected non-zero data after the inner metadata.tar end",
             gpkg.display()
-        ))
-    })?;
+        )));
+    }
     Ok(members)
 }
 
