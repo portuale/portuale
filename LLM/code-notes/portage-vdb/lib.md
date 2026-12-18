@@ -116,6 +116,9 @@ The installed-package database ("VDB") behind one interface.
 ## fn in_metadata_file
 - Portage `_in_metadata_file(fname)`: whether `name` is one of the [`METADATA_FILE_FIELDS`].
 
+## fn config_memory_path
+- The config-protect memory path under a root: Portage's `_conf_mem_file` (`<root>/var/lib/portage/config`). Portuale's unmerge group lock uses it without hand-building the VDB-adjacent path outside this crate.
+
 ## fn insert_entry
 - Insert a whole live entry from an image (converters, W1 in one call). Counters are kept as they are. `files`: writes the files, applies modes and mtimes, then writes the `metadata` stamp last as [`EntryImage::metadata_stamp`] says (S2.6).
 
