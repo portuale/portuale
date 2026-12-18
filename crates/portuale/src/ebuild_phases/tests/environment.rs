@@ -286,7 +286,7 @@ fn compute_environment_builds_the_builddir_under_the_given_tmpdir() {
 /// Expected values from reading Portage's `phase-functions.sh` and a live
 /// `env -i` run of the same function.
 #[test]
-fn vendored_filter_readonly_variables_matches_portage_3_0_83() {
+fn vendored_filter_readonly_variables_matches_portage_3_0_84() {
     let bin_dir = bin_dir().unwrap().to_path_buf();
     let src = std::fs::read_to_string(bin_dir.join("phase-functions.sh")).unwrap();
     assert!(src.contains("___save_and_filter_ebuild_env()"));

@@ -28,3 +28,4 @@ mod sandbox;
 mod single_phase;
 mod standalone_config;
 mod terminal;
+mod vendored_bin;

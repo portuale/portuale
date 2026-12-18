@@ -6,11 +6,15 @@ execution. It ships with the pilot so `emerge` runs on a host with **no
 Portage installed and no Portage checkout**.
 
 Copied from the ref recorded in `3rdparty/repos.toml`'s
-`[portage]` entry (Portage 3.0.84), *except*:
+`[portage]` entry (Portage 3.0.84), with these deviations (everything else
+is verbatim):
 
 - `phase-functions.sh` carries two local changes: the brush strategy #2
   temp-file staging (`___save_and_filter_ebuild_env` and its three call
   sites) and the `PORTUALE_.*` entry in the saved-environment filter.
+- The embedded brush does not implement `local -`, so `__get_columns`
+  (`isolated-functions.sh`) and `ver_replacing` (`version-functions.sh`)
+  save and restore the noglob state by hand instead.
 - Portage 3.0.84 moved the shell helpers to bash 5.3's `${ cmd; }` /
   `${| cmd; }` value substitutions and hyphenated `___state[...]` keys;
   the embedded brush reports bash 5.2, so those were rewritten to the

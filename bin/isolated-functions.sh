@@ -402,7 +402,9 @@ __is_uint() {
 # of these to be a positive integer shall be assigned to REPLY. If there is no
 # such value, REPLY shall be assigned 80.
 __get_columns() {
-	local - IFS
+	# The embedded brush lacks `local -`, so restore noglob by hand.
+	local IFS noglob_restore=+f
+	[[ $- == *f* ]] && noglob_restore=-f
 
 	if __is_uint "${COLUMNS}" && (( COLUMNS > 0 )); then
 		REPLY=${COLUMNS}
@@ -415,6 +417,7 @@ __get_columns() {
 		else
 			REPLY=80
 		fi
+		set "${noglob_restore}"
 	fi
 }
 

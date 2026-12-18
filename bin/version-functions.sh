@@ -193,7 +193,9 @@ ver_test() {
 
 if ___eapi_has_ver_replacing; then
 	ver_replacing() {
-		local - v
+		# The embedded brush lacks `local -`, so restore noglob by hand.
+		local v rc=1 noglob_restore=+f
+		[[ $- == *f* ]] && noglob_restore=-f
 
 		case ${EBUILD_PHASE} in
 			pretend|setup|preinst|postinst) ;;
@@ -206,8 +208,12 @@ if ___eapi_has_ver_replacing; then
 
 		set -o noglob
 		for v in ${REPLACING_VERSIONS}; do
-			ver_test "${v}" "$@" && return 0
+			if ver_test "${v}" "$@"; then
+				rc=0
+				break
+			fi
 		done
-		return 1
+		set "${noglob_restore}"
+		return "${rc}"
 	}
 fi
