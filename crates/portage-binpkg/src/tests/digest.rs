@@ -84,6 +84,64 @@ fn xattr_get(path: &[u8], name: &[u8]) -> Result<Vec<u8>, i32> {
     Ok(buf)
 }
 
+/// Portage 3.0.84 remembers a successful binpkg verification by file identity
+/// `(st_dev, st_ino)` plus `(size, mtime_ns, sorted digests)`, so an unchanged
+/// file renamed into place is not hashed a second time, while an mtime change
+/// rehashes it.
+// Portage: _emerge/BinpkgVerifier.py, _start/_digester_exit
+#[test]
+fn verify_binpkg_against_index_caches_verified_file_identity() {
+    let scratch = ScratchDir::new("verify-cache").unwrap();
+    let file = scratch.path().join("A-1.gpkg.tar");
+    let body = vec![b'x'; 6001];
+    fs::write(&file, &body).unwrap();
+    let sha512 = bytes_hex_digest(&body, "SHA512").unwrap();
+    let mut record = HashMap::new();
+    record.insert("SIZE".to_string(), body.len().to_string());
+    record.insert("SHA512".to_string(), sha512);
+    let count = || crate::digest::file_digest_call_count();
+
+    let before = count();
+    assert!(verify_binpkg_against_index(&file, &record, None).is_ok());
+    assert_eq!(count() - before, 1, "first verification hashes once");
+    assert!(verify_binpkg_against_index(&file, &record, None).is_ok());
+    assert_eq!(count() - before, 1, "second verification uses the cache");
+
+    let moved = scratch.path().join("A-1.gpkg.tar.moved");
+    fs::rename(&file, &moved).unwrap();
+    assert!(verify_binpkg_against_index(&moved, &record, None).is_ok());
+    assert_eq!(count() - before, 1, "a rename keeps the file identity");
+
+    bump_mtime_ns(&moved);
+    assert!(verify_binpkg_against_index(&moved, &record, None).is_ok());
+    assert_eq!(count() - before, 2, "an mtime change forces a rehash");
+}
+
+fn bump_mtime_ns(path: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    let st = fs::metadata(path).unwrap();
+    let mut secs = st.mtime();
+    let mut nsec = st.mtime_nsec() + 1;
+    if nsec >= 1_000_000_000 {
+        nsec -= 1_000_000_000;
+        secs += 1;
+    }
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    let times = [
+        libc::timespec {
+            tv_sec: secs as libc::time_t,
+            tv_nsec: nsec as libc::c_long,
+        },
+        libc::timespec {
+            tv_sec: secs as libc::time_t,
+            tv_nsec: nsec as libc::c_long,
+        },
+    ];
+    let r = unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), times.as_ptr(), 0) };
+    assert_eq!(r, 0, "utimensat failed");
+}
+
 /// End to end: an xpak packed with `tar --xattrs` restores attributes
 /// under `xattr` (minus the exclude list) and none without it.
 // Portage: BinpkgExtractorAsync._xpak_start

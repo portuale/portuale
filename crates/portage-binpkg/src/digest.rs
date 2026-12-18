@@ -139,23 +139,46 @@ pub fn selected_digest_names(
     apply_checksum_filter(names, checksum_filter)
 }
 
+/// The verified-file cache key: the file's size, mtime in nanoseconds and
+/// expected `SIZE`/digest pairs. Changed content or expectations rehash.
+#[derive(Clone, PartialEq, Eq)]
+struct VerifiedKey {
+    size: u64,
+    mtime_ns: i64,
+    digests: Vec<(String, String)>,
+}
+
+/// Files that passed verification, by `(st_dev, st_ino)`. A rename keeps
+/// the identity, so a fetched `.partial` renamed into place stays verified.
+// Portage: `_emerge/BinpkgVerifier._start` (`bintree._verified_pkgs`)
+fn verified_pkgs() -> &'static std::sync::Mutex<HashMap<(u64, u64), VerifiedKey>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<(u64, u64), VerifiedKey>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
 /// Verify a binpkg at merge time against the index record that vouches
 /// for it: `SIZE` first via `stat(2)`, then every digest the record
 /// carries that survives `PORTAGE_CHECKSUM_FILTER` (`None` disables the
-/// filter). A record with no parseable `SIZE` verifies nothing. Returns
-/// the first mismatch; the caller renames the file and prints the
-/// failure block. Files the index does not vouch for are already fully
-/// parsed at scan and never reach here with a record.
+/// filter). A record with no parseable `SIZE` verifies nothing. A file
+/// that already passed this verification with the same identity, size,
+/// mtime and expected digests is not hashed again. Returns the first
+/// mismatch; the caller renames the file and prints the failure block.
+/// Files the index does not vouch for are already fully parsed at scan
+/// and never reach here with a record.
 // Portage: `_emerge/BinpkgVerifier`, `bintree._get_digests`.
 pub fn verify_binpkg_against_index(
     path: &Path,
     record: &HashMap<String, String>,
     checksum_filter: Option<&str>,
 ) -> Result<(), BinpkgDigestMismatch> {
+    use std::os::unix::fs::MetadataExt;
+
     let Some(expected_size) = parse_index_size(record) else {
         return Ok(());
     };
-    let actual_size = fs::metadata(path).map(|st| st.len()).unwrap_or(u64::MAX);
+    let metadata = fs::metadata(path).ok();
+    let actual_size = metadata.as_ref().map(|st| st.len()).unwrap_or(u64::MAX);
     if actual_size != expected_size {
         return Err(BinpkgDigestMismatch {
             name: "size".to_string(),
@@ -164,6 +187,30 @@ pub fn verify_binpkg_against_index(
         });
     }
     let names = selected_digest_names(record, checksum_filter);
+    let file_id = metadata.as_ref().map(|st| (st.dev(), st.ino()));
+    let verified_key = metadata.as_ref().map(|st| {
+        let mut digests: Vec<(String, String)> =
+            vec![("size".to_string(), expected_size.to_string())];
+        for algo in &names {
+            if let Some(value) = record.get(algo).filter(|s| !s.is_empty()) {
+                digests.push((algo.clone(), value.clone()));
+            }
+        }
+        digests.sort();
+        VerifiedKey {
+            size: st.len(),
+            mtime_ns: st
+                .mtime()
+                .saturating_mul(1_000_000_000)
+                .saturating_add(st.mtime_nsec()),
+            digests,
+        }
+    });
+    if let (Some(id), Some(key)) = (file_id, &verified_key)
+        && verified_pkgs().lock().unwrap().get(&id) == Some(key)
+    {
+        return Ok(());
+    }
     for algo in &names {
         let Some(expected) = record.get(algo).filter(|s| !s.is_empty()) else {
             continue;
@@ -178,6 +225,9 @@ pub fn verify_binpkg_against_index(
                 expected: expected.clone(),
             });
         }
+    }
+    if let (Some(id), Some(key)) = (file_id, verified_key) {
+        verified_pkgs().lock().unwrap().insert(id, key);
     }
     Ok(())
 }
@@ -269,8 +319,21 @@ pub fn pkgindex_digests(bytes: &[u8]) -> Vec<(&'static str, String)> {
 /// Hex digest of the whole file with `algo`. `None` for an unknown
 /// name or an unreadable file.
 pub(crate) fn file_hex_digest(path: &Path, algo: &str) -> Option<String> {
+    #[cfg(test)]
+    FILE_DIGEST_CALLS.with(|calls| calls.set(calls.get() + 1));
     let bytes = fs::read(path).ok()?;
     bytes_hex_digest(&bytes, algo)
+}
+
+#[cfg(test)]
+thread_local! {
+    static FILE_DIGEST_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Test-only count of whole-file hash calls on this test thread.
+#[cfg(test)]
+pub(crate) fn file_digest_call_count() -> usize {
+    FILE_DIGEST_CALLS.with(std::cell::Cell::get)
 }
 
 /// Rename a digest-failed file to `<basename>._checksum_failure_.<rand>`
