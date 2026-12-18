@@ -282,16 +282,19 @@ where
 {
     use std::collections::{HashMap, HashSet};
 
-    // cp -> the cps that depend on it (each entry's own `required_by`).
-    let dependents: HashMap<(String, String), Vec<(String, String)>> = entries
-        .iter()
-        .map(|e| {
-            (
-                (e.category.clone(), e.package.clone()),
-                e.required_by.clone(),
-            )
-        })
-        .collect();
+    // cp -> the cps that depend on it (the union of each entry's own
+    // `required_by`: a `--cycle-break` cp has two rows).
+    let mut dependents: HashMap<(String, String), Vec<(String, String)>> = HashMap::new();
+    for e in entries {
+        let bucket = dependents
+            .entry((e.category.clone(), e.package.clone()))
+            .or_default();
+        for owner in &e.required_by {
+            if !bucket.contains(owner) {
+                bucket.push(owner.clone());
+            }
+        }
+    }
     let cp_of = |e: &GraphEntry| (e.category.clone(), e.package.clone());
     // Only merging rows can be dropped or pass a failure on: an installed row
     // keeps its old copy (see `scheduler_skip_dependents`).
@@ -306,6 +309,7 @@ where
     let mut ledger = Ledger::default();
     let mut unreported: Vec<String> = Vec::new();
     let mut pass_report = MergePassReport::default();
+    let mut pending_rebuilds = PendingRebuilds::default();
     // cps that failed or were dropped, and the dropped ones already announced.
     let mut gone: HashSet<(String, String)> = HashSet::new();
     let mut pending: Vec<usize> = (0..entries.len()).collect();
@@ -315,17 +319,23 @@ where
         let idx = pending[pos];
         let entry = &entries[idx];
         let Err(e) = merge_one(idx, entry, progress[idx]) else {
+            pending_rebuilds.note_completed(entry);
             if let Some(cpv) = resume_cpv(entry) {
                 // Each successful merge removes its own package from the
                 // up-front-saved resume list, so a SIGKILL leaves exactly the
                 // tail for `--resume`.
-                crate::mtimedb::remove_merged_entry(report.root, &cpv);
+                crate::mtimedb::remove_merged_entry_with_cycle_break(
+                    report.root,
+                    &cpv,
+                    entry.cycle_use_changes.as_deref(),
+                );
             }
             pos += 1;
             continue;
         };
         let postinst = is_postinst_failure(&e);
         if postinst {
+            pending_rebuilds.note_completed(entry);
             // The merge landed (Portage removes it from the in-memory
             // mergelist but drops no dependents: their requirement is
             // satisfied by the live vdb entry).
@@ -389,13 +399,15 @@ where
         pos = 0;
     }
     let first = (!unreported.is_empty()).then(|| unreported.join("\n"));
-    match ledger.finish(report, keep_going, first) {
+    let result = match ledger.finish(report, keep_going, first) {
         Ok(()) => Ok(pass_report),
         Err(message) => Err(MergePassError {
             message,
             report: pass_report,
         }),
-    }
+    };
+    pending_rebuilds.warn_pending();
+    result
 }
 
 /// Re-save the resume list for a resumed `--keep-going` pass: the failed
@@ -416,7 +428,15 @@ pub(crate) fn resave_resume_list(root: &Path, survivors: &[usize], entries: &[Gr
         .collect();
     let fav_refs: Vec<&str> = favorites.iter().map(String::as_str).collect();
     let marks = marks_in(&crate::mtimedb::read_resume_bootstrap(root), &mergelist);
-    let _ = crate::mtimedb::write_resume_list_marked(root, &fav_refs, &mergelist, &opts, &marks);
+    let cycle_break = cycle_break_marks_for_indices(root, entries, survivors);
+    let _ = crate::mtimedb::write_resume_list_full(
+        root,
+        &fav_refs,
+        &mergelist,
+        &opts,
+        &marks,
+        &cycle_break,
+    );
 }
 
 /// Arguments of [`merge_one_source_entry`].

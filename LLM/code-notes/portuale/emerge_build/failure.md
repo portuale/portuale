@@ -44,3 +44,6 @@ History: #986 added the version-only matcher (`match_atom_matches_candidate` aga
 
 ## fn Ledger::resuming_text (#989, #1033)
 `resuming` prints the text built by `resuming_text`; its timing line goes through `pretend::timing_line_since` and never prints Portage's empty `Dependency resolution took .`. #989 measured it from the last recorded failure; #1033 found that this is the time the independent builds took (3074.20 s in `/Portuale/2026-12-10T18:00:04-00:00/portuale.merge.emerge.log`, lines 327-770), while the resumed pass calculates nothing. The line now measures its own call (`0.00 s`); `Ledger::failed_at` is gone. Portage prints the real `_calc_resume_list` cost (about 5 s there).
+
+## struct PendingRebuilds
+- Portage 3.0.84 `--cycle-break` end-of-run warning (`Scheduler.py`, `_pending_rebuilds`): `_task_complete` records a completed transient merge keyed by `(root, slot_atom)` and clears it on the final build of the same slot; `Scheduler.merge` prints the `ewarn` block after the failed-package list unless `--buildpkgonly`. Portuale keys by `(targets_running_root, category, package, slot)` and prints from `run_build_scheduler` / `run_source_merge` after `Ledger::finish`.

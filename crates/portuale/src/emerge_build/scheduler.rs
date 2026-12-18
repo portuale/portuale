@@ -739,6 +739,7 @@ pub(crate) struct NoteLandedArgs<'a, 'b> {
     pub(crate) wait_queue: &'a mut VecDeque<(usize, PathBuf)>,
     pub(crate) display: &'a StatusDisplay,
     pub(crate) halted: &'a mut bool,
+    pub(crate) pending_rebuilds: &'a mut PendingRebuilds,
 }
 
 /// The shared bookkeeping for one landed build: success merges into the
@@ -769,9 +770,11 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
         wait_queue,
         display,
         halted,
+        pending_rebuilds,
     } = args;
     match failure {
         None => {
+            pending_rebuilds.note_completed(&entries[idx]);
             merged.insert(idx);
             // The system merge started: hold unrelated builds until its
             // still-unmerged runtime children land; landing one drains it.
@@ -791,7 +794,11 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
             // Each successful merge leaves the saved resume list
             // (removal by value, so completion order is fine).
             if let Some(cpv) = resume_cpv(&entries[idx]) {
-                crate::mtimedb::remove_merged_entry(root, &cpv);
+                crate::mtimedb::remove_merged_entry_with_cycle_break(
+                    root,
+                    &cpv,
+                    entries[idx].cycle_use_changes.as_deref(),
+                );
             }
             display.merge_finished();
             observe_task_done(
@@ -803,6 +810,7 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
         }
         Some((e, postinst)) => {
             if postinst {
+                pending_rebuilds.note_completed(&entries[idx]);
                 // The merge landed: dependents stay dispatchable
                 // (like `Scheduler._task_complete`), but the saved
                 // resume list keeps the entry (like `vartree`,
@@ -846,6 +854,19 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
             }
             if !postinst {
                 gone.insert(idx);
+                // A `--cycle-break` entry has the same mergelist entry as
+                // its final build; drop every copy.
+                let failed_cpv = resume_cpv(&entries[idx]);
+                let failed_cp = (entries[idx].category.clone(), entries[idx].package.clone());
+                for (i, e) in entries.iter().enumerate() {
+                    let same = match &failed_cpv {
+                        Some(cpv) => resume_cpv(e).as_ref() == Some(cpv),
+                        None => (e.category.clone(), e.package.clone()) == failed_cp,
+                    };
+                    if same {
+                        gone.insert(i);
+                    }
+                }
                 let mut skipped = Vec::new();
                 scheduler_skip_dependents(SchedulerSkipDependentsArgs {
                     idx,
@@ -952,6 +973,47 @@ pub(crate) fn wait_edges(
         // The synthesis clones the definitive row, so a marked row's
         // cp is exactly the multi-row bootstrap shape; anything else
         // is today's plan, untouched.
+        let cycle_break = insts
+            .iter()
+            .any(|&i| entries[i].cycle_use_changes.is_some());
+        if cycle_break {
+            let d_cp = (d.category.clone(), d.package.clone());
+            for r_cp in &d.required_by {
+                let Some(owners) = cp_to_indices.get(r_cp) else {
+                    continue;
+                };
+                for &o in owners {
+                    let owner = &entries[o];
+                    if !owner
+                        .deps
+                        .iter()
+                        .any(|e| (e.category.clone(), e.package.clone()) == d_cp)
+                    {
+                        continue;
+                    }
+                    let target = owner
+                        .cycle_targets
+                        .iter()
+                        .find(|(c, p, _)| c == &d_cp.0 && p == &d_cp.1)
+                        .map(|(_, _, solution)| solution);
+                    let peer = match target {
+                        Some(target) => insts
+                            .iter()
+                            .copied()
+                            .find(|&i| entries[i].cycle_use_changes.as_ref() == Some(target)),
+                        None => insts
+                            .iter()
+                            .copied()
+                            .filter(|&i| entries[i].cycle_use_changes.is_none())
+                            .max(),
+                    };
+                    if peer == Some(d_idx) {
+                        deps[o].insert(d_idx);
+                    }
+                }
+            }
+            continue;
+        }
         let narrowing = insts.iter().any(|&i| entries[i].bootstrap.is_some());
         for r_cp in &d.required_by {
             let owners = match cp_to_indices.get(r_cp) {
@@ -1398,6 +1460,7 @@ pub(crate) fn run_build_scheduler(
     let mut unreported: Vec<String> = Vec::new();
     let mut gone: HashSet<usize> = HashSet::new();
     let mut pass_report = MergePassReport::default();
+    let mut pending_rebuilds = PendingRebuilds::default();
     let source_paths = |entry: &GraphEntry| source_paths_for(options, entry, portage_tmpdir);
     let report = FailReport {
         root,
@@ -1518,6 +1581,7 @@ pub(crate) fn run_build_scheduler(
                         wait_queue: &mut wait_queue,
                         display,
                         halted: &mut halted,
+                        pending_rebuilds: &mut pending_rebuilds,
                     }) {
                         return Ok(());
                     }
@@ -1688,6 +1752,7 @@ pub(crate) fn run_build_scheduler(
                         wait_queue: &mut wait_queue,
                         display,
                         halted: &mut halted,
+                        pending_rebuilds: &mut pending_rebuilds,
                     })
                 {
                     return Ok(());
@@ -1807,13 +1872,15 @@ pub(crate) fn run_build_scheduler(
         });
     }
     let first = (!unreported.is_empty()).then(|| unreported.join("\n"));
-    match ledger.finish(&report, keep_going, first) {
+    let result = match ledger.finish(&report, keep_going, first) {
         Ok(()) => Ok(pass_report),
         Err(message) => Err(MergePassError {
             message,
             report: pass_report,
         }),
-    }
+    };
+    pending_rebuilds.warn_pending();
+    result
 }
 
 /// The failure a worker thread that panicked reports in place of its result.

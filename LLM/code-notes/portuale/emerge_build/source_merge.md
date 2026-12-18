@@ -52,3 +52,6 @@ The source-merge loop: build, then merge, one entry at a time (serial), or via t
 - `MergeOneSourceEntryArgs::skip_pretend` and `RunMergeWithHookArgs::skip_pretend` (new) thread into `RunCommandsArgs::skip_pretend` (new; every other caller passes `false`, preserving `doebuild()` full-chain behavior). `run_merge` (the direct path) passes `false`.
 - `MergeOneSourceEntryArgs::skip_pretend` and `RunMergeWithHookArgs::skip_pretend` (new) thread into `RunCommandsArgs::skip_pretend` (new; every other caller passes `false`, preserving `doebuild()` full-chain behavior). `run_merge` (the direct path) passes `false`.
 
+
+## `--cycle-break` serial merge (Portage 3.0.84)
+- `run_source_merge` unions `required_by` across duplicate cpv rows, marks the per-entry options transient (skip world), removes the merged transient's resume record with `remove_merged_entry_with_cycle_break`, re-saves `cycle_break` marks for survivors, and feeds `PendingRebuilds` so a failed final build prints the reduced-USE warning.

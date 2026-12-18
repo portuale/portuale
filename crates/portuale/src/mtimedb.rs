@@ -904,6 +904,7 @@ pub fn write_updates_mtimes(root: &Path, updates: &BTreeMap<String, i64>) -> Res
 /// # Errors
 ///
 /// Returns a message when the atomic rewrite fails.
+#[cfg(test)]
 pub fn write_resume_list(
     root: &Path,
     favorites: &[&str],
@@ -920,6 +921,7 @@ pub fn write_resume_list(
 /// # Errors
 ///
 /// Returns a message when the atomic rewrite fails.
+#[cfg(test)]
 pub fn write_resume_list_marked(
     root: &Path,
     favorites: &[&str],
@@ -970,6 +972,7 @@ pub fn write_resume_list_full(
 /// `mtimedb["resume"]["mergelist"]`; once the list empties, the `resume` key
 /// is deleted. Removes the first entry equal to `entry`; a no-op when there
 /// is no `resume` section or the entry isn't listed.
+#[cfg(test)]
 pub fn remove_merged_entry(root: &Path, entry: &ResumeCpv) {
     remove_merged_entry_with_cycle_break(root, entry, None);
 }

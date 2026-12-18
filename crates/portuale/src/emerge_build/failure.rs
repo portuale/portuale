@@ -563,6 +563,81 @@ impl Ledger {
     }
 }
 
+/// Transient `--cycle-break` builds whose final build has not been merged
+/// yet: the end of the run warns about packages still installed with their
+/// reduced USE configuration.
+#[derive(Default)]
+pub(crate) struct PendingRebuilds {
+    /// Insertion order, like Portage's dict.
+    rows: Vec<((bool, String, String, String), String)>,
+}
+
+impl PendingRebuilds {
+    /// Records one completed merge task; a final build clears its transient's
+    /// pending entry.
+    pub(crate) fn note_completed(&mut self, entry: &GraphEntry) {
+        if matches!(
+            entry.outcome,
+            PretendOutcome::AlreadyInstalled { .. }
+                | PretendOutcome::Uninstall { .. }
+                | PretendOutcome::NoVisibleCandidate
+        ) {
+            return;
+        }
+        let Some(version) = entry_version(entry) else {
+            return;
+        };
+        let key = (
+            entry.targets_running_root,
+            entry.category.clone(),
+            entry.package.clone(),
+            entry.slot.clone().unwrap_or_else(|| "0".to_string()),
+        );
+        if entry.cycle_use_changes.is_some() {
+            let cpv = format!("{}/{}-{version}", entry.category, entry.package);
+            match self.rows.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, slot)) => *slot = cpv,
+                None => self.rows.push((key, cpv)),
+            }
+        } else {
+            self.rows.retain(|(k, _)| *k != key);
+        }
+    }
+
+    /// The wrapped lines of the end-of-run warning, without the `ewarn`
+    /// prefix; empty when nothing is pending.
+    pub(crate) fn warning_lines(&self) -> Vec<String> {
+        if self.rows.is_empty() {
+            return Vec::new();
+        }
+        let msg = "The following packages were installed with a reduced USE \
+                   configuration, in order to break a circular dependency, and \
+                   still have to be rebuilt:";
+        let mut lines = vec![String::new()];
+        lines.extend(wrap_words(msg, 72));
+        lines.push(String::new());
+        for (_, cpv) in &self.rows {
+            lines.push(format!(" {cpv}"));
+        }
+        lines.push(String::new());
+        lines
+    }
+
+    /// Prints the end-of-run warning, if any package is still pending.
+    // Portage: Scheduler.py, merge (_pending_rebuilds)
+    pub(crate) fn warn_pending(&self) {
+        let lines = self.warning_lines();
+        if lines.is_empty() {
+            return;
+        }
+        let color = progress_color();
+        let prefix = color.c("WARN", " * ");
+        for line in lines {
+            eprintln!("{prefix}{line}");
+        }
+    }
+}
+
 /// The atoms with which `dependent` requires the package `cp`, sorted.
 pub(crate) fn atoms_requiring(dependent: &GraphEntry, cp: &(String, String)) -> Vec<String> {
     let mut atoms: Vec<String> = dependent
