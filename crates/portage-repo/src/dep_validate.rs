@@ -97,6 +97,30 @@ pub(crate) fn validate_dep_string(
     Ok(atoms)
 }
 
+/// Portage `Package._validate_deps`' `MASKED_USE` block: the EAPI gate
+/// (`EAPI.incompatible`) and the `get_masked_use(matchall=True)` syntax/IUSE
+/// validation. Returns the failure text already carrying its `invalid:` body
+/// (the caller adds the `invalid: ` prefix).
+// Portage: lib/_emerge/Package.py, _validate_deps (MASKED_USE)
+pub(crate) fn validate_masked_use(
+    value: &str,
+    eapi: &str,
+    valid_flag: &dyn Fn(&str) -> bool,
+) -> Result<(), DepError> {
+    if !md5_dict::eapi_has_masked_use(eapi) {
+        return Err(DepError {
+            category: DepErrorCategory::EapiIncompatible,
+            text: format!("MASKED_USE set, but EAPI='{eapi}' doesn't allow it"),
+        });
+    }
+    portage_use_reduce::get_masked_use(value, &HashSet::new(), Some(valid_flag), true)
+        .map(|_| ())
+        .map_err(|e| DepError {
+            category: DepErrorCategory::Syntax,
+            text: format!("MASKED_USE: {e}"),
+        })
+}
+
 /// Portage `Package._validate_deps` + `_metadata_exception` for a repo/binary
 /// candidate, rendered `invalid: <KEY>: <text>`, grouped by category in
 /// first-insertion order. `category`/`package` name the owner for the metadata
@@ -160,6 +184,16 @@ pub(crate) fn invalid_dep_reasons(
                 }
             }
         }
+    }
+    // Portage validates MASKED_USE only for unbuilt packages (`not self.built`).
+    if candidate.source != CandidateSource::Binary
+        && let Some(masked_use) = deps
+            .get("MASKED_USE")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        && let Err(err) = validate_masked_use(masked_use, eapi, &|flag| valid.contains(flag))
+    {
+        push(err.category, format!("invalid: {}", err.text));
     }
     buckets
         .into_iter()

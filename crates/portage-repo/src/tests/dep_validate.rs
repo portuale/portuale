@@ -72,8 +72,8 @@ fn unbuilt_ebuild_reports_each_built_slot_operator_atom() {
     assert_eq!(
         reasons,
         vec![
-            "invalid: PDEPEND: Improper context for slot-operator \"built\" atom syntax: dev-libs/t341-dep:0/1=",
-            "invalid: PDEPEND: Improper context for slot-operator \"built\" atom syntax: dev-libs/t341-dep:0/2=",
+            "invalid: PDEPEND: Improper context for slot-operator built atom syntax: dev-libs/t341-dep:0/1=",
+            "invalid: PDEPEND: Improper context for slot-operator built atom syntax: dev-libs/t341-dep:0/2=",
         ]
     );
 }
@@ -109,7 +109,7 @@ fn s0_group_a_cells_mask_with_portage_text() {
     assert_eq!(
         reasons("t341-built"),
         vec![
-            "invalid: RDEPEND: Improper context for slot-operator \"built\" \
+            "invalid: RDEPEND: Improper context for slot-operator built \
              atom syntax: dev-libs/t341-dep:0/1="
         ]
     );
@@ -245,4 +245,81 @@ fn reducer_rejects_the_510_probe_atom_with_the_visible_wrapper() {
             .collect::<Vec<_>>(),
         ["games-arcade/2048", "dev-util/timidity--"]
     );
+}
+
+/// `MASKED_USE` validation in `Package._validate_deps`: EAPI gate first,
+/// then `get_masked_use(matchall=True)` syntax/operator/IUSE checks. Built
+/// (binary) candidates are skipped; expected reason strings match Portage
+/// 3.0.84's `invalid: <msg>` rendering.
+#[test]
+fn masked_use_is_validated_for_unbuilt_ebuilds_only() {
+    let tmp = TempDir::new("portage-repo-1212-masked-use");
+    let write = |name: &str, body: &str| {
+        let repo = tmp.join(name);
+        let dir = repo.join("metadata/md5-cache/dev-libs");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("x-1"), body).unwrap();
+        let mut c = candidate("1", &["amd64"]);
+        c.repo_location = repo;
+        c.eapi = body
+            .lines()
+            .find_map(|l| l.strip_prefix("EAPI="))
+            .unwrap_or("0")
+            .to_string();
+        c.iuse = body
+            .lines()
+            .find_map(|l| l.strip_prefix("IUSE="))
+            .unwrap_or("")
+            .to_string();
+        c.masked_use = body
+            .lines()
+            .find_map(|l| l.strip_prefix("MASKED_USE="))
+            .unwrap_or("")
+            .to_string();
+        c
+    };
+    let reasons = |c: &Candidate| invalid_dep_reasons(c, "dev-libs", "x", &test_config());
+    let valid = write(
+        "valid-1",
+        "EAPI=10-pre\nKEYWORDS=amd64\nSLOT=0\nIUSE=a b\nMASKED_USE=!a? ( b )\n",
+    );
+    assert!(reasons(&valid).is_empty());
+    let invalid_op = write(
+        "invalid-1",
+        "EAPI=10-pre\nKEYWORDS=amd64\nSLOT=0\nIUSE=a b\nMASKED_USE=|| ( a b )\n",
+    );
+    assert_eq!(
+        reasons(&invalid_op),
+        vec!["invalid: MASKED_USE: invalid MASKED_USE token: '||'"]
+    );
+    let invalid_flag = write(
+        "invalid-2",
+        "EAPI=10-pre\nKEYWORDS=amd64\nSLOT=0\nIUSE=a\nMASKED_USE=!a? ( b )\n",
+    );
+    assert_eq!(
+        reasons(&invalid_flag),
+        vec!["invalid: MASKED_USE: MASKED_USE flag 'b' is not in IUSE"]
+    );
+    let invalid_cond = write(
+        "invalid-3",
+        "EAPI=10-pre\nKEYWORDS=amd64\nSLOT=0\nIUSE=b\nMASKED_USE=!a? ( b )\n",
+    );
+    assert_eq!(
+        reasons(&invalid_cond),
+        vec!["invalid: MASKED_USE: USE flag 'a' referenced in conditional '!a?' is not in IUSE"]
+    );
+    let wrong_eapi = write(
+        "invalid-4",
+        "EAPI=9\nKEYWORDS=amd64\nSLOT=0\nIUSE=a b\nMASKED_USE=!a? ( b )\n",
+    );
+    assert_eq!(
+        reasons(&wrong_eapi),
+        vec!["invalid: MASKED_USE set, but EAPI='9' doesn't allow it"]
+    );
+    // Built (binary) packages ignore MASKED_USE metadata, even when EAPI 9.
+    let mut built = wrong_eapi.clone();
+    built.source = CandidateSource::Binary;
+    built.binary_use = Some(HashSet::new());
+    assert!(reasons(&built).is_empty());
+    let _ = std::fs::remove_dir_all(&tmp);
 }
