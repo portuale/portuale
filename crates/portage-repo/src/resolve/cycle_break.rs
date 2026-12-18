@@ -231,8 +231,8 @@ fn entry_candidate_string(entry: &GraphEntry) -> Option<String> {
     let slot = entry.slot.as_deref().unwrap_or("0");
     let sub_slot = entry.sub_slot.as_deref().unwrap_or("0");
     let repo = entry.repo_name.as_deref().unwrap_or("gentoo");
-    // match-str-ok: entry's own merge-bound slot/sub-slot/repo, not a Candidate
     Some(format!(
+        // match-str-ok: entry's own merge-bound slot/sub-slot/repo, not a Candidate
         "{}/{}-{version}:{slot}/{sub_slot}::{repo}",
         entry.category, entry.package
     ))
