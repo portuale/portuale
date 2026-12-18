@@ -464,7 +464,8 @@ fn rewrite_index(dir: &Path) -> Result<(), String> {
         return Ok(());
     };
     let (header, _) = portage_repo::parse_packages_index(&old);
-    let fresh = portage_binpkg::populate_local_pkgdir(dir, false, false)?;
+    let mut fresh = portage_binpkg::populate_local_pkgdir(dir, false, false)?;
+    portage_binpkg::fill_missing_index_digests(dir, &mut fresh)?;
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());

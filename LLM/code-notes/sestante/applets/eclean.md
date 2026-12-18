@@ -30,7 +30,9 @@ candidate (it is not a package), and in `-p` nothing is called.
 
 ## fn rewrite_index
 After at least one package was deleted, and only if a `Packages` file existed: a fresh scan
-(`populate_local_pkgdir(dir, false, false)`), the old header kept, written through
+(`populate_local_pkgdir(dir, false, false)`), missing index digests filled through
+`fill_missing_index_digests` (Portage 3.0.84 `_pkgindex_hashes`; without SHA512 `emaint binhost`
+reports the rewritten index stale), the old header kept, written through
 `render_packages_index` to `Packages.eclean-tmp` with the old permissions, then one `rename`. A failed write
 removes the temporary. `Packages.gz` is left as is, like `emaint binhost`.
 
