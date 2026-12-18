@@ -37,9 +37,9 @@ Three sources, in this order of convenience:
    a real Gentoo tree, both sides, recorded logs.
 3. **The host `emerge`** — the widest surface, the least controllable.
 
-Record the Portage version with every capture (the current pin is
-`portage-3.0.83`; older captures say 3.0.82.2). A capture is a comparison for
-that version, not a fact about "Portage".
+Record the Portage version with every capture (the current reference pin is
+`portage-3.0.84`; older captures say 3.0.83 or 3.0.82.2). A capture is a
+comparison for that version, not a fact about "Portage".
 
 ## Capture discipline
 

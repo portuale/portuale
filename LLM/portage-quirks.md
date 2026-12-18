@@ -1,15 +1,16 @@
 # Portage quirks and suspected bugs
 
-Portuale mimics Portage (3.0.83) closely, because Portage is the oracle. But
+Portuale tracks Portage 3.0.84 closely, because Portage is a teacher and comparison. But
 knowing where Portage itself looks wrong has value: for users who hit the same
 surprise, for upstream reports, and for deciding later whether to copy a quirk
 or fix it. Every place where a Portage behaviour looks unintended gets an entry
 here, whether or not portuale copies it.
 
-**Version wording.** `portage.VERSION` and `emerge --version` read `3.0.83`;
-`3.0.83-r1` is the installed ebuild (`sys-apps/portage-3.0.83-r1`, one
-downstream patch, bug 984255). Entries written before 2026-10-24 used the
-ebuild revision as the version; they now say `3.0.83` (backlog #530).
+**Version wording.** `portage.VERSION` and `emerge --version` read `3.0.84`
+(the reference tree pin); the host's installed ebuild is still
+`sys-apps/portage-3.0.83-r1` (tag 3.0.83 with one downstream patch, bug
+984255). Entries written before 2026-10-24 used the ebuild revision as the
+version; 3.0.83 entries say `3.0.83` (backlog #530).
 
 **Important: which applet follows Portage.** `portuale emerge` is bound to
 Portage's behaviour strictly: it copies every quirk below, because its output
@@ -379,7 +380,7 @@ when a claim turns out false.
 - **What it does**: `MtimeDB._load` fills a `""` default (`lib/portage/util/mtimedb.py:83-84`) and `__write_to_disk` stamps `str(portage.VERSION)` on every write (`:105`), but nothing in Portage's `lib/` or `bin/` ever reads the key back. `commit` compares the state *before* the version is overwritten (`:94-101`), so the stored value can never trigger a write by itself, and any foreign value is silently replaced on the next real write.
 - **Why it looks wrong**: it is not a bug -- just a marker with no reader. It matters because a reimplementation must pick its own value: copying Portage's `3.0.83` would claim a provenance the file does not have.
 - **First seen**: Portage 3.0.83 (source `3rdparty/portage`, plan 02.589 Task 2 S0).
-- **Portuale**: deliberate difference, not a copy. `portuale emerge` writes `portuale-<crate version>` (today `portuale-300.83.0`); the shape is otherwise Portage's (`t2/a-mtimedb`). `portuale mrg`: same.
+- **Portuale**: deliberate difference, not a copy. `portuale emerge` writes `portuale-<crate version>` (today `portuale-300.84.0`); the shape is otherwise Portage's (`t2/a-mtimedb`). `portuale mrg`: same.
 
 ## Q19. Interned atoms leak one virtual's `||` choice into its siblings (suspect)
 

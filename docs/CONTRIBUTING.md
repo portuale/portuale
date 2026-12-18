@@ -74,8 +74,8 @@ changed since the previous version:
 The full Portage version sits in the workspace `Cargo.toml` under
 `[workspace.metadata.portuale]` as `portage-version`. Portage's fourth
 digit (fix releases such as 3.0.82.2) is ignored by the scheme: moving to
-such a fix release bumps portuale's PATCH instead. So Portage 3.0.83 gives
-portuale 300.83.0.
+such a fix release bumps portuale's PATCH instead. So Portage 3.0.84 gives
+portuale 300.84.0.
 
 ## Comment policy
 

@@ -14,7 +14,7 @@ properties.
 
 ## Where the checkout is
 
-`3rdparty/portage`, pinned to tag `portage-3.0.83` by
+`3rdparty/portage`, pinned to tag `portage-3.0.84` by
 `3rdparty/repos.toml`; `$PORTUALE_PORTAGE_CHECKOUT` overrides it at runtime.
 The checkout is **not needed to run portuale** — every phase helper is native
 since #326 S2–S7. It remains the comparison reference
@@ -109,7 +109,7 @@ looks like a bug — it probably is one.
 | Symbol → Portage file:line | `LLM/code-notes/` (483 files) |
 | Confirmed upstream defects | `LLM/portage-quirks.md` |
 | The pin, the overlay and the runtime-independence decision | `3rdparty/repos.toml`, `LLM/agent-context.md` |
-| Which Portage version is the reference | tag `portage-3.0.83` (`3rdparty/repos.toml`) |
+| Which Portage version is the reference | tag `portage-3.0.84` (`3rdparty/repos.toml`) |
 
 ## History
 
