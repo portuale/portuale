@@ -462,6 +462,7 @@ struct BuiltBinpkgStanza<'a> {
     iuse: &'a str,
     keywords: &'a str,
     license: &'a str,
+    masked_use: &'a str,
     md5: &'a str,
     blake2b: &'a str,
     path: &'a str,
@@ -500,6 +501,7 @@ fn built_binpkg_stanza_fields<'a>(
         ("IUSE", stanza.iuse),
         ("KEYWORDS", stanza.keywords),
         ("LICENSE", stanza.license),
+        ("MASKED_USE", stanza.masked_use),
         ("MD5", stanza.md5),
         ("PATH", stanza.path),
         ("PDEPEND", stanza.pdepend),
@@ -969,6 +971,7 @@ pub(crate) fn package_after_install(args: PackageAfterInstallArgs<'_>) -> Result
     let iuse = get_bi("IUSE");
     let keywords = get_bi("KEYWORDS");
     let license = get_bi("LICENSE");
+    let masked_use = get_bi("MASKED_USE");
     let properties = get_bi("PROPERTIES");
     let restrict = get_bi("RESTRICT");
     let depend = get_bi("DEPEND");
@@ -1000,6 +1003,7 @@ pub(crate) fn package_after_install(args: PackageAfterInstallArgs<'_>) -> Result
         iuse: &iuse,
         keywords: &keywords,
         license: &license,
+        masked_use: &masked_use,
         md5: md5_str,
         blake2b: blake2b_str,
         path: &path_field,
@@ -1489,6 +1493,7 @@ pub fn quickpkg_from_vdb(args: QuickpkgFromVdbArgs<'_>) -> Result<Option<PathBuf
     let keywords = bi("KEYWORDS");
     let use_flags = bi("USE");
     let license = bi("LICENSE");
+    let masked_use = bi("MASKED_USE");
     let iuse = bi("IUSE");
     let properties = bi("PROPERTIES");
     let restrict = bi("RESTRICT");
@@ -1512,6 +1517,7 @@ pub fn quickpkg_from_vdb(args: QuickpkgFromVdbArgs<'_>) -> Result<Option<PathBuf
         ("IUSE", &iuse),
         ("KEYWORDS", &keywords),
         ("LICENSE", &license),
+        ("MASKED_USE", &masked_use),
         ("BLAKE2B", blake2b_str),
         ("MD5", md5_str),
         ("PATH", &path_field),
@@ -2205,6 +2211,7 @@ mod tests {
             iuse: "",
             keywords: "amd64",
             license: "GPL-2",
+            masked_use: "",
             md5: "45ee79b46260208582e042d087ad6fff",
             blake2b: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             path: "l32/dep-a/dep-a-1.0-1.gpkg.tar",

@@ -1611,6 +1611,7 @@ fn is_allowed_index_key(key: &str) -> bool {
             | "IUSE"
             | "KEYWORDS"
             | "LICENSE"
+            | "MASKED_USE"
             | "MD5"
             | "MTIME"
             | "PATH"
@@ -1697,6 +1698,7 @@ const AUX_KEYS: &[&str] = &[
     "IUSE",
     "KEYWORDS",
     "LICENSE",
+    "MASKED_USE",
     "MD5",
     "PDEPEND",
     "PROPERTIES",

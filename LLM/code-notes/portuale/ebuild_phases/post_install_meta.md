@@ -27,3 +27,6 @@ VDB metadata written after `src_install` (build-info keys, soname deps, libc dep
 
 ## fn dir_size_bytes
 - Portage `_post_src_install_uid_fix`'s own size accumulation: every regular file under `dir`, once per inode (`counted_inodes`), summed by `st_size`. Directory and symlink entries contribute nothing; unreadable entries are an error (Portage would raise the same way).
+
+## 3.0.84 MASKED_USE metadata
+- `write_post_install_metadata` writes `build-info/MASKED_USE` verbatim from the md5-cache when the EAPI has `masked_use` and the value is non-empty. `bin/phase-functions.sh __dyn_install` also saves it from the phase env; this covers the same build-info field for paths writing metadata from the cache. The vdb consolidated `metadata` file stays at 23 fields (Portage's own vardb excludes it).

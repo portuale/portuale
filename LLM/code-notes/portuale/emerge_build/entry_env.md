@@ -44,3 +44,6 @@ The per-entry build environment: tmpdir, FEATURES, USE, identity and metadata ro
 
 ## fn entry_merge_root
 Backlog #352. Portage merges an `IDEPEND` dep into the running root (`depgraph.py:4256-4288`, `EbuildMerge.py`). The opt-in `PORTUALE_ALLOW_RUNNING_ROOT_WRITES=1` (bed only) sends an entry that `targets_running_root` to `PORTAGE_RUNNING_ROOT`; without it every entry merges into `ROOT`, so a hermetic `ROOT` never writes to the host (Portage would, or fail with `Read-only file system`, cell `d-idep8-merge`). The three merge loops (serial, `-jN` scheduler, mixed binary/source) call it per entry; failure reports and the resume list stay on `ROOT`.
+
+## 3.0.84 MASKED_USE metadata
+- `EXPORTED_PKG_METADATA` includes `MASKED_USE`, read from the md5-cache (`""` when absent), matching Portage `_setcpv_aux_keys` exporting it into the build environment so `__dyn_install` can save it to `build-info`.

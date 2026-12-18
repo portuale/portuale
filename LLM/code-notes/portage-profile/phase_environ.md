@@ -75,3 +75,6 @@ Portage `config.environ()` for build-phase environments: the export set a source
 
 ## const ENV_BLACKLIST
 - #505 (S6): 3.0.83 added `PORTAGE_EBUILD_EXIT_FD` and `PORTAGE_IPC_ALIVE_FD` here and to `environ_whitelist` (`special_env_vars.py:55,58`); the whitelist half is in `ebuild_phases/environ_whitelist.txt`.
+
+## 3.0.84 MASKED_USE metadata
+- `MASKED_USE` joins `ENV_BLACKLIST` (Portage `special_env_vars.env_blacklist`), so a user config/env value never enters the config; the package's metadata value is threaded by the phase runner (`EXPORTED_PKG_METADATA`).

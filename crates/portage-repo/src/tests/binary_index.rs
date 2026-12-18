@@ -123,6 +123,8 @@ fn dedup_binary_instances_keeps_newest_build_time_per_group() {
         eapi: "8".to_string(),
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+
+        masked_use: String::new(),
     };
     let cfg = test_config();
 
@@ -186,6 +188,8 @@ fn dedup_binary_instances_prefers_the_visible_build_over_a_masked_newer_one() {
         eapi: "8".to_string(),
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+
+        masked_use: String::new(),
     };
     let atom = portage_dep::parse_atom("dev-libs/x").unwrap();
 

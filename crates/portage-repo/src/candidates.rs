@@ -35,6 +35,8 @@ pub struct Candidate {
     /// Raw `PROPERTIES` / `RESTRICT`, same zero-extra-I/O reasoning.
     pub properties: String,
     pub restrict: String,
+    /// Raw `MASKED_USE` metadata (only meaningful under EAPI `10-pre`).
+    pub masked_use: String,
     /// Ebuild (md5-cache) or binary (`Packages` index entry).
     pub source: CandidateSource,
     /// The baked build-time USE (`Packages` `USE` field; presence = enabled).
@@ -84,6 +86,7 @@ impl Candidate {
             iuse: _,          // field-ok: USE deps are checked apart from the string
             properties: _,    // field-ok: not an atom property
             restrict: _,      // field-ok: not an atom property
+            masked_use: _,    // field-ok: not an atom property
             source: _,        // field-ok: ebuild vs binary is not matched by atoms
             binary_use: _,    // field-ok: USE deps are checked apart from the string
             remote: _,        // field-ok: display flag
@@ -294,6 +297,7 @@ pub(crate) fn list_candidates_uncached(
                         iuse: String::new(),
                         properties: String::new(),
                         restrict: String::new(),
+                        masked_use: String::new(),
                         source: CandidateSource::Ebuild,
                         binary_use: None,
                         remote: false,
@@ -324,6 +328,7 @@ pub(crate) fn list_candidates_uncached(
                 iuse: metadata.get("IUSE").cloned().unwrap_or_default(),
                 properties: metadata.get("PROPERTIES").cloned().unwrap_or_default(),
                 restrict: metadata.get("RESTRICT").cloned().unwrap_or_default(),
+                masked_use: metadata.get("MASKED_USE").cloned().unwrap_or_default(),
                 source: CandidateSource::Ebuild,
                 binary_use: None,
                 remote: false,

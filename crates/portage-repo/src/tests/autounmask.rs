@@ -1111,6 +1111,8 @@ fn suggested_use_flip_skips_a_flip_that_breaks_required_use() {
         eapi: "8".to_string(),
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+
+        masked_use: String::new(),
     };
     let config = portage_profile::Config {
         accept_keywords: HashSet::from(["amd64".to_string()]),

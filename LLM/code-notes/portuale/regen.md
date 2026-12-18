@@ -96,3 +96,6 @@
 
 ## fn regen_cps (allow-list, #571)
 - Now just `all_cp(repos, categories)`: with `all_cp` itself gated, the extra filter was redundant. Traversal behaviour unchanged (Task 11's gate).
+
+## 3.0.84 MASKED_USE metadata
+- `WRITE_KEYS` includes `MASKED_USE` (Portage `auxdbkeys`), so `render_entry` writes the depend phase's `MASKED_USE` into `metadata/md5-cache` entries like `IUSE`/`REQUIRED_USE`; an unsupported EAPI's depend phase unsets it, so the key is simply absent.

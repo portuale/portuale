@@ -30,6 +30,7 @@ const WRITE_KEYS: &[&str] = &[
     "IUSE",
     "KEYWORDS",
     "LICENSE",
+    "MASKED_USE",
     "PDEPEND",
     "PROPERTIES",
     "RDEPEND",
@@ -679,9 +680,17 @@ mod tests {
         let mut md = std::collections::HashMap::new();
         md.insert("EAPI".to_string(), "8".to_string());
         md.insert("INHERITED".to_string(), "myclass".to_string());
+        md.insert(
+            "MASKED_USE".to_string(),
+            "!perforce? ( python_single_target_python3_13 )".to_string(),
+        );
         let eclass_md5 = portage_util::hex_lower(&Md5::digest(b"# eclass\n"));
 
         let pairs = render_entry(&md, &ebuild, &repo, &[], false).unwrap();
+        assert!(
+            pairs.contains("MASKED_USE=!perforce? ( python_single_target_python3_13 )\n"),
+            "{pairs}"
+        );
         assert!(
             pairs.contains(&format!("_eclasses_=myclass\t{eclass_md5}\n")),
             "{pairs}"

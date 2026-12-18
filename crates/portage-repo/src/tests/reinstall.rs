@@ -24,6 +24,8 @@ fn candidate_iuse_and_use_reads_a_binarys_own_baked_use() {
         eapi: "8".to_string(),
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+
+        masked_use: String::new(),
     };
     let (iuse, use_flags) = candidate_iuse_and_use(&c, "dev-libs", "x", &test_config()).unwrap();
     assert_eq!(
@@ -55,6 +57,8 @@ fn best_binary_build_time_is_the_newest_binary_of_the_version() {
         eapi: "8".to_string(),
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+
+        masked_use: String::new(),
     };
     let cands = vec![
         mk(CandidateSource::Ebuild, "1.0", None),
@@ -782,6 +786,8 @@ fn binary_deps_changed_answers_per_recorded_deps_even_when_asked_repeatedly() {
         eapi: "8".to_string(),
         binary_deps: HashMap::from([("RDEPEND".to_string(), rdepend.to_string())]),
         user_patches: String::new(),
+
+        masked_use: String::new(),
     };
     let ask = |c: &Candidate| {
         binary_deps_changed(BinaryDepsChangedArgs {

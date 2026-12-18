@@ -46,3 +46,6 @@ Ebuild candidates for a package.
 - `has_ebuilds` is the silent half for display paths (the similar-names `cp_exists` check): listed-and-present, never printing. The walk's own lookup always fires first for a cp a miss report names, so display must not re-print — one `!!!` per cp per run, as pinned by the `p571-hidden` contract tests.
 - `list_candidates` itself stays raw on purpose: addressed metadata reads (an installed package's own ebuild, a resolved entry's display) keep it, like Portage's `aux_get`, which reads the cache file by path without consulting `cp_list`. Installed/binary databases keep categories derived from their own contents (`dbapi/__init__.py:38-49`), not the file.
 - Test helper `test_gate` (crate root, `#[cfg(test)]`): scan-built union for synthetic repos that ship no `profiles/categories` files, so existing tests see no behaviour change; `test_categories` is the owned-set half reused by the hand-built test contexts. Tests pinning unlisted behaviour build a real `Categories::load` instead.
+
+## 3.0.84 MASKED_USE metadata
+- `Candidate.masked_use` carries the raw `MASKED_USE` md5-cache key (ebuild) or `Packages` index field (binary); it is interpreter data for later slices, populated in `list_candidates_uncached` and `build_binary_candidates`. Unsupported-EAPI minimal candidates and test literals carry `""`.

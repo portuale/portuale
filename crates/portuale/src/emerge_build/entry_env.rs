@@ -220,9 +220,10 @@ pub(crate) fn run_wide_phase_env(config: &portage_profile::Config) -> Vec<(Strin
 }
 
 /// The package metadata keys that stay exported in the saved environment
-/// (`DEFINED_PHASES`, `KEYWORDS`, `LICENSE`); values come from the
-/// md5-cache, `""` when omitted.
-pub(crate) const EXPORTED_PKG_METADATA: [&str; 3] = ["DEFINED_PHASES", "KEYWORDS", "LICENSE"];
+/// (`DEFINED_PHASES`, `KEYWORDS`, `LICENSE`, `MASKED_USE`); values come from
+/// the md5-cache, `""` when omitted.
+pub(crate) const EXPORTED_PKG_METADATA: [&str; 4] =
+    ["DEFINED_PHASES", "KEYWORDS", "LICENSE", "MASKED_USE"];
 
 pub(crate) fn entry_metadata_env(
     entry: &GraphEntry,

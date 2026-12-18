@@ -280,6 +280,7 @@ pub(crate) const PKGINDEX_MINIMUM_KEYS: &[&str] = &[
     "IUSE",
     "KEYWORDS",
     "LICENSE",
+    "MASKED_USE",
     "PDEPEND",
     "PROPERTIES",
     "PROVIDES",

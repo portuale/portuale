@@ -77,3 +77,6 @@ The binary package index (`Packages`) and binary candidates.
 
 ## fn pick_binary_instance (by_cp iteration, backlog #441 S1 / #457)
 - Takes an entry iterator instead of the whole slice; callers pass `entries_for_cp`. Same matching set (an entry equal to the wanted CPV is necessarily indexed under its cp), same relative order, so `find`/`max_by_key` tie-breaks are unchanged; O(matches) instead of O(18 000) per lookup.
+
+## 3.0.84 MASKED_USE metadata
+- `build_binary_candidates` copies the `Packages` `MASKED_USE` field into `Candidate.masked_use`; `quickpkg_direct_index_entries` reads it from the vdb entry alongside the other metadata keys.

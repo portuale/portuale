@@ -209,3 +209,34 @@ fn unreadable_ebuilds_lists_only_what_list_candidates_loses() {
     assert!(unreadable_ebuilds(&repos, "app-misc", "absent").is_empty());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// `MASKED_USE` reaches an ebuild candidate from its md5-cache entry.
+#[test]
+fn list_candidates_reads_masked_use_from_md5_cache() {
+    use md5::Digest as _;
+    let base = TempDir::new("portage-repo-masked-use");
+    let repo = base.join("main");
+    let dir = repo.join("dev-vcs/git");
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "EAPI=10-pre\nSLOT=\"0\"\nKEYWORDS=\"amd64\"\nIUSE=\"perforce python_single_target_python3_13\"\nMASKED_USE=\"!perforce? ( python_single_target_python3_13 )\"\n";
+    std::fs::write(dir.join("git-1.ebuild"), text).unwrap();
+    let digest = portage_util::hex_lower(&md5::Md5::digest(text.as_bytes()));
+    let cache = repo.join("metadata/md5-cache/dev-vcs");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(
+        cache.join("git-1"),
+        format!(
+            "EAPI=10-pre\nKEYWORDS=amd64\nSLOT=0\nIUSE=perforce python_single_target_python3_13\nMASKED_USE=!perforce? ( python_single_target_python3_13 )\n_md5_={digest}\n"
+        ),
+    )
+    .unwrap();
+    let repos = vec![bare_repo("main", repo, vec![])];
+    let got = list_candidates(&repos, "dev-vcs", "git").expect("list_candidates");
+    assert_eq!(got.len(), 1);
+    assert_eq!(
+        got[0].masked_use,
+        "!perforce? ( python_single_target_python3_13 )"
+    );
+    assert_eq!(got[0].eapi, "10-pre");
+    let _ = std::fs::remove_dir_all(&base);
+}

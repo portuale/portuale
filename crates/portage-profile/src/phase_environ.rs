@@ -140,6 +140,7 @@ pub const ENV_BLACKLIST: &[&str] = &[
     "IUSE_EFFECTIVE",
     "KEYWORDS",
     "LICENSE",
+    "MASKED_USE",
     "MERGE_TYPE",
     "PDEPEND",
     "PF",
@@ -1051,5 +1052,6 @@ mod tests {
         assert!(ENVIRON_FILTER.contains(&"PORTAGE_USE"));
         assert!(ENVIRON_FILTER.contains(&"O"));
         assert!(ENV_BLACKLIST.contains(&"AA"));
+        assert!(ENV_BLACKLIST.contains(&"MASKED_USE"));
     }
 }

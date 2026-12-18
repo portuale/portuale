@@ -2381,6 +2381,8 @@ fn candidate(version: &str, keywords: &[&str]) -> Candidate {
         eapi: "8".to_string(),
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+
+        masked_use: String::new(),
     }
 }
 

@@ -226,3 +226,6 @@ The binpkg half of `_do_global_updates` (backlog #576): `move_ent` /
 
 ## struct BinpkgMovesArgs (test-only)
 - Takes the gated map alongside `repos` (repos now only supply the main-repo name). The whole-map function is test-only (`#[cfg(test)]`): the driver loops `apply_binpkg_cmd` per command for the `@%sS` interleave.
+
+## 3.0.84 MASKED_USE metadata
+- `AUX_KEYS` and `is_allowed_index_key` include `MASKED_USE` (Portage `bintree._pkgindex_keys` / `_pkgindex_allowed_pkg_keys`); its default is `""`, so empty values are omitted on rewrite.

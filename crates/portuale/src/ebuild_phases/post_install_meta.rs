@@ -134,6 +134,20 @@ pub(crate) fn write_post_install_metadata(
             .map_err(|e| format!("{}: {e}", build_info.join(key).display()))?;
     }
 
+    // `MASKED_USE` verbatim, only for an EAPI that supports it (the
+    // depend-phase shell unsets it otherwise).
+    // Portage: bin/phase-functions.sh __dyn_install; eapi_has_masked_use
+    let eapi = metadata.get("EAPI").map(String::as_str).unwrap_or("");
+    if portage_repo::md5_dict::eapi_has_masked_use(eapi)
+        && let Some(masked_use) = metadata
+            .get("MASKED_USE")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+    {
+        std::fs::write(build_info.join("MASKED_USE"), format!("{masked_use}\n"))
+            .map_err(|e| format!("{}: {e}", build_info.join("MASKED_USE").display()))?;
+    }
+
     // `IUSE` verbatim (always written, even empty); `IUSE_EFFECTIVE` when the
     // config supplied one (absent for standalone runs, as in Portage).
     let iuse = metadata.get("IUSE").map(|s| s.trim()).unwrap_or("");

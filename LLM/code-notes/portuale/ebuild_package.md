@@ -264,3 +264,6 @@ Binary-package building (`ebuild package`, `--buildpkg`, quickpkg). Context move
 
 ## fn run_package_with_src_phase_skip_still_runs_a_defined_src_phase
 - Backlog numbers removed from the comment (original text): Backlog #458 guard: the flag threads the same gate, so a package defining a skippable phase (`dev-libs/unsetcflagspkg` defines `src_compile`) still runs the full chain.
+
+## 3.0.84 MASKED_USE metadata
+- Built-binpkg and quickpkg `Packages` stanzas read `MASKED_USE` from build-info/vdb (falling back to md5-cache) and write it between `LICENSE` and `MD5`, omitted when empty like every default-valued key (`bintree._pkgindex_entry`).

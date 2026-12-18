@@ -9,12 +9,14 @@ fn binary_index_from_entries_feeds_list_binary_candidates_and_read_binary_metada
         ("KEYWORDS".to_string(), "amd64".to_string()),
         ("REPO".to_string(), "gentoo".to_string()),
         ("RDEPEND".to_string(), "dev-libs/dep".to_string()),
+        ("MASKED_USE".to_string(), "!a? ( b )".to_string()),
     ])]);
     let cands = list_binary_candidates(&index, "dev-libs", "scanned");
     assert_eq!(cands.len(), 1);
     assert_eq!(cands[0].version, "1.0");
     assert_eq!(cands[0].repo_name, "gentoo");
     assert_eq!(cands[0].source, CandidateSource::Binary);
+    assert_eq!(cands[0].masked_use, "!a? ( b )");
 
     let m = read_binary_metadata(&index, "dev-libs", "scanned", "1.0").unwrap();
     assert_eq!(m.get("RDEPEND").map(String::as_str), Some("dev-libs/dep"));
