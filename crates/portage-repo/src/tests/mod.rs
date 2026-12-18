@@ -3858,6 +3858,7 @@ mod root_deps;
 mod skipped;
 mod slot_conflict;
 mod slot_conflict_solutions;
+mod slot_operator_missed_update;
 mod slot_undo;
 mod tests_consumer_or_view;
 mod tests_consumer_pin_conflict;

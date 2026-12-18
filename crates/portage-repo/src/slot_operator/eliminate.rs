@@ -580,6 +580,23 @@ impl InstalledReachability {
         out
     }
 
+    /// Whether the installed `parent` has a `||` group in its dependency
+    /// metadata that names `atom` in some but not all alternatives.
+    // Portage: depgraph.py, _atom_has_any_of_alternative
+    pub fn atom_has_any_of_alternative(&self, parent: &Cp, atom: &str) -> bool {
+        let Some(&i) = self.by_cp.get(parent) else {
+            return false;
+        };
+        let p = &self.installed[i];
+        let root = self.root.as_path();
+        let use_flags = read_vdb_flag_set(root, &p.category, &p.package, &p.version, "USE");
+        let dep_strings: Vec<String> = ["BDEPEND", "DEPEND", "IDEPEND", "PDEPEND", "RDEPEND"]
+            .iter()
+            .map(|key| read_vdb_string(root, &p.category, &p.package, &p.version, key))
+            .collect();
+        atom_has_any_of_alternative(&dep_strings, &use_flags, atom)
+    }
+
     /// The closure of `world_selected_atoms` ∪ `system_atoms` over the edges.
     pub fn reachable(
         &self,

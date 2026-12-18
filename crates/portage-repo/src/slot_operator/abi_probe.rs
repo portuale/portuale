@@ -1,5 +1,6 @@
 //! The slot-conflict ABI probe.
 
+use crate::resolve::{DepTree, reduced_dep_tree};
 use crate::*;
 
 /// What the dynamic-deps overlay of an installed parent needs: the repos its
@@ -22,6 +23,9 @@ pub(crate) struct ProbeParent {
     /// Effective atom: [`relax_built_slot_operator_atom`] for built
     /// slot-operator atoms, verbatim otherwise.
     pub(crate) atom: String,
+    /// The parent's dependency metadata has a `||` group with this atom in
+    /// some but not all alternatives, so another arm can satisfy it.
+    pub(crate) any_of_alternative: bool,
 }
 
 /// Arguments of [`collect_probe_parents`].
@@ -102,7 +106,12 @@ pub(crate) fn collect_probe_parents(
                 &pkg.version,
             )
         });
-        for key in dep_keys {
+        let use_flags = read_vdb_flag_set(root, &pkg.category, &pkg.package, &pkg.version, "USE");
+        // `_atom_has_any_of_alternative` searches every dep key of the parent,
+        // not only the keys this scan walks.
+        let all_keys = ["BDEPEND", "DEPEND", "IDEPEND", "PDEPEND", "RDEPEND"];
+        let mut recorded_by_key: HashMap<&str, String> = HashMap::new();
+        for key in all_keys {
             let recorded = match &effective {
                 Some(e) => installed_dep_string(InstalledDepStringArgs {
                     root,
@@ -118,9 +127,12 @@ pub(crate) fn collect_probe_parents(
                 }),
                 None => read_vdb_string(root, &pkg.category, &pkg.package, &pkg.version, key),
             };
-            let use_flags =
-                read_vdb_flag_set(root, &pkg.category, &pkg.package, &pkg.version, "USE");
-            for token in selected_parent_atoms(&recorded, root, entries, &use_flags) {
+            recorded_by_key.insert(key, recorded);
+        }
+        let all_dep_strings: Vec<String> = recorded_by_key.values().cloned().collect();
+        for key in dep_keys {
+            let recorded = recorded_by_key.get(key).map(String::as_str).unwrap_or("");
+            for token in selected_parent_atoms(recorded, root, entries, &use_flags) {
                 let Some(atom) = parse_dep_atom(&token, "abi_probe_vdb_deps") else {
                     continue;
                 };
@@ -129,14 +141,75 @@ pub(crate) fn collect_probe_parents(
                 }
                 let provider_cp = (atom.category.clone(), atom.package.clone());
                 let effective = relax_built_slot_operator_atom(&token);
+                let any_of_alternative =
+                    atom_has_any_of_alternative(&all_dep_strings, &use_flags, &effective);
                 parents.entry(provider_cp).or_default().push(ProbeParent {
                     parent: qcp.clone(),
                     atom: effective,
+                    any_of_alternative,
                 });
             }
         }
     }
     parents
+}
+
+/// Whether `atom` appears in some but not all arms of a `||` group in any of
+/// `dep_strings` reduced against `use_flags`: the parent can satisfy that
+/// group by another arm. Portage: _emerge/depgraph.py,
+/// _atom_has_any_of_alternative.
+pub(crate) fn atom_has_any_of_alternative(
+    dep_strings: &[String],
+    use_flags: &HashSet<String>,
+    atom: &str,
+) -> bool {
+    fn atom_matches(candidate: &str, atom: &str) -> bool {
+        candidate == atom
+            || relax_built_slot_operator_atom(candidate) == relax_built_slot_operator_atom(atom)
+    }
+    fn arm_contains(node: &DepTree, atom: &str) -> bool {
+        match node {
+            DepTree::Atom(text) => atom_matches(text, atom),
+            DepTree::AllOf(children) | DepTree::AnyOf(children) => {
+                children.iter().any(|child| arm_contains(child, atom))
+            }
+        }
+    }
+    fn search(nodes: &[DepTree], atom: &str) -> bool {
+        for node in nodes {
+            match node {
+                DepTree::Atom(_) => {}
+                DepTree::AllOf(children) => {
+                    if search(children, atom) {
+                        return true;
+                    }
+                }
+                DepTree::AnyOf(arms) => {
+                    let hits: Vec<bool> = arms.iter().map(|arm| arm_contains(arm, atom)).collect();
+                    if hits.iter().any(|hit| *hit) && !hits.iter().all(|hit| *hit) {
+                        return true;
+                    }
+                    if search(arms, atom) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+    for dep_str in dep_strings {
+        if !dep_str.contains("||") {
+            continue;
+        }
+        let tokens: Vec<String> = dep_str.split_whitespace().map(String::from).collect();
+        let Some(tree) = reduced_dep_tree(&tokens, use_flags) else {
+            continue;
+        };
+        if search(&tree, atom) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The atom texts of one recorded dependency key (reduced against
@@ -244,6 +317,7 @@ pub(crate) fn add_argument_probe_parents(
             .push(ProbeParent {
                 parent: (String::new(), String::new()),
                 atom: token.clone(),
+                any_of_alternative: false,
             });
     }
 }
@@ -264,6 +338,9 @@ pub(crate) fn probe_refused(
     let refs = [fresh_cand];
     list.iter().any(|p| {
         if &p.parent == consumer_cp || scheduled.contains(&p.parent) {
+            return false;
+        }
+        if p.any_of_alternative {
             return false;
         }
         portage_dep::match_from_list(&p.atom, &refs).is_none_or(|m| m.is_empty())

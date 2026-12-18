@@ -276,6 +276,7 @@
 - [crates/portage-repo/src/tests/root_deps.rs](portage-repo/tests/root_deps.md) — `--root-deps` running-root pins: BDEPEND satisfaction, disjunctive branches, stale slot-ops.
 - [crates/portage-repo/src/tests/skipped.rs](portage-repo/tests/skipped.md) — Skipped-update collapse/group pins mirroring Portage's missed-update rendering.
 - [crates/portage-repo/src/tests/slot_conflict.rs](portage-repo/tests/slot_conflict.md) — Residual slot-conflict record pins: merge/installed versions, puller filing, re-file.
+- [crates/portage-repo/src/tests/slot_operator_missed_update.rs](portage-repo/tests/slot_operator_missed_update.md) — The missed OpenSSL slot-operator update (Portage 3.0.84, bug 984929).
 - [crates/portage-repo/src/tests/slot_undo.rs](portage-repo/tests/slot_undo.md) — Single-pass (`run_161`) walk pins: leaf/NVC/reinstall, update, newuse, use-deps, slots.
 - [crates/portage-repo/src/tests/tests_162.rs](portage-repo/tests/tests_162.md) — Direct unit tests for the eight pure selection predicates (mutation cluster 2).
 - [crates/portage-repo/src/tests/tests_163.rs](portage-repo/tests/tests_163.md) — Result/display-assembly unit tests: abort outcomes, USE rows, pretend decisions, result assembly.

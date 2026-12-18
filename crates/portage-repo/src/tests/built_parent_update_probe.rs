@@ -219,6 +219,74 @@ fn built_parent_update_probe_leaves_a_child_another_installed_consumer_restricts
     );
 }
 
+/// A restricting consumer whose atom sits in some but not all arms of a `||`
+/// group can choose another arm, so it does not refuse the update.
+/// Portage: depgraph.py, _atom_has_any_of_alternative
+#[test]
+fn built_parent_update_probe_keeps_a_consumer_with_an_or_alternative() {
+    let root = mbabilib_vdb("0/1");
+    let d = root.join("var/db/pkg/dev-libs/mbabior-1.0");
+    fs::create_dir_all(&d).unwrap();
+    fs::write(d.join("CATEGORY"), "dev-libs\n").unwrap();
+    fs::write(d.join("SLOT"), "0\n").unwrap();
+    fs::write(
+        d.join("RDEPEND"),
+        "|| ( dev-libs/mbabilicompat:3 <dev-libs/mbabilib-2.0:0/1= )\n",
+    )
+    .unwrap();
+    let repos = find_repos(&fixtures_root()).expect("fixture repos");
+    let local = BinaryIndex::from_pkgdir(&fixtures_root().join("pkgdir"));
+    let entries = [mbabicons_binary()];
+    let installed = InstalledReachability::new(&root);
+    let consumer = ("dev-libs".to_string(), "mbabior".to_string());
+    let (replace, masks) = built_parent_update_probe(BuiltParentUpdateProbeArgs {
+        root: &root,
+        config: &test_config(),
+        local_binpkg: &local,
+        entries: &entries,
+        with_bdeps: false,
+        excluded: &[],
+        masked: &HashMap::new(),
+        installed: &installed,
+        live: &HashSet::from([consumer.clone()]),
+        walked: &HashSet::new(),
+        gate: crate::test_gate(&repos),
+    });
+    assert!(
+        !replace.is_empty() && !masks.is_empty(),
+        "the alternative arm does not veto the update"
+    );
+    // Control: the atom in every arm has no alternative, so the veto stays.
+    let root2 = mbabilib_vdb("0/1");
+    let d2 = root2.join("var/db/pkg/dev-libs/mbabior-1.0");
+    fs::create_dir_all(&d2).unwrap();
+    fs::write(d2.join("CATEGORY"), "dev-libs\n").unwrap();
+    fs::write(d2.join("SLOT"), "0\n").unwrap();
+    fs::write(
+        d2.join("RDEPEND"),
+        "|| ( <dev-libs/mbabilib-2.0:0/1= <dev-libs/mbabilib-2.0:0/1= )\n",
+    )
+    .unwrap();
+    let installed = InstalledReachability::new(&root2);
+    let (replace, masks) = built_parent_update_probe(BuiltParentUpdateProbeArgs {
+        root: &root2,
+        config: &test_config(),
+        local_binpkg: &local,
+        entries: &entries,
+        with_bdeps: false,
+        excluded: &[],
+        masked: &HashMap::new(),
+        installed: &installed,
+        live: &HashSet::from([consumer]),
+        walked: &HashSet::new(),
+        gate: crate::test_gate(&repos),
+    });
+    assert!(
+        replace.is_empty() && masks.is_empty(),
+        "an atom in every arm still refuses the update"
+    );
+}
+
 #[test]
 fn built_parent_update_probe_counts_a_restricting_consumer_the_walk_never_reaches_despite_its_upgrade()
  {

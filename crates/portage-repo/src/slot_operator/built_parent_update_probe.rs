@@ -357,7 +357,7 @@ fn other_consumers_accept(args: &OtherConsumers<'_>) -> bool {
         })
         .cloned()
         .collect();
-    for (_, atom) in args.installed.atoms_on(&consumers, args.child) {
+    for (parent, atom) in args.installed.atoms_on(&consumers, args.child) {
         // A built `:slot/sub=` atom is judged without its slot/sub-slot part.
         // drop-ok: unparseable atom kept verbatim, not dropped
         let atom = match portage_dep::parse_atom(&atom) {
@@ -365,6 +365,12 @@ fn other_consumers_accept(args: &OtherConsumers<'_>) -> bool {
             _ => atom,
         };
         if !portage_dep::match_from_list(&atom, &[args.cpv]).is_some_and(|m| !m.is_empty()) {
+            // The parent's `||` group may have another arm it can choose
+            // (Portage `_atom_has_any_of_alternative`); backtracking masks the
+            // candidate only if the parent genuinely cannot be satisfied.
+            if args.installed.atom_has_any_of_alternative(&parent, &atom) {
+                continue;
+            }
             return false;
         }
     }

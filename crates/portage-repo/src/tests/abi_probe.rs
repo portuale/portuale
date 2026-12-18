@@ -796,6 +796,128 @@ fn slot_conflict_abi_probe_ignores_an_unselected_or_arm_for_the_new_child() {
     let _ = fs::remove_dir_all(&base);
 }
 
+/// Whether an atom sits in some but not all arms of a `||` group: only then
+/// can the parent choose another arm.
+/// Portage: depgraph.py, _atom_has_any_of_alternative
+#[test]
+fn atom_has_any_of_alternative_requires_some_but_not_all_arms() {
+    let use_flags = HashSet::new();
+    let group = vec!["|| ( dev-libs/openssl-compat:3 dev-libs/openssl:0/3 )".to_string()];
+    assert!(atom_has_any_of_alternative(
+        &group,
+        &use_flags,
+        "dev-libs/openssl:0/3"
+    ));
+    assert!(!atom_has_any_of_alternative(
+        &group,
+        &use_flags,
+        "dev-libs/other"
+    ));
+    let every_arm =
+        vec!["|| ( dev-libs/openssl:0/3 ( dev-libs/openssl:0/3 dev-libs/other ) )".to_string()];
+    assert!(!atom_has_any_of_alternative(
+        &every_arm,
+        &use_flags,
+        "dev-libs/openssl:0/3"
+    ));
+    let plain = vec!["dev-libs/openssl:0/3".to_string()];
+    assert!(!atom_has_any_of_alternative(
+        &plain,
+        &use_flags,
+        "dev-libs/openssl:0/3"
+    ));
+    let nested = vec![
+        "|| ( ( dev-libs/other dev-libs/openssl:0/3 ) dev-libs/openssl-compat:3 )".to_string(),
+    ];
+    assert!(atom_has_any_of_alternative(
+        &nested,
+        &use_flags,
+        "dev-libs/openssl:0/3"
+    ));
+    // A built binding relaxes to `:=` in the probe and still matches the
+    // recorded arm.
+    let built = vec!["|| ( dev-libs/openssl-compat:3 dev-libs/openssl:0/3= )".to_string()];
+    assert!(atom_has_any_of_alternative(
+        &built,
+        &use_flags,
+        "dev-libs/openssl:="
+    ));
+}
+
+/// A parent atom with a `||` alternative does not veto the fresh candidate.
+/// Portage: depgraph.py, _slot_operator_check_reverse_dependencies
+#[test]
+fn probe_refused_skips_an_atom_with_an_or_alternative() {
+    let (base, _repos) = abi_probe_harness(true);
+    let parent = base.join("var/db/pkg/app-misc/abior-1");
+    fs::create_dir_all(&parent).unwrap();
+    fs::write(parent.join("CATEGORY"), "app-misc\n").unwrap();
+    fs::write(parent.join("SLOT"), "0\n").unwrap();
+    fs::write(parent.join("repository"), "testrepo\n").unwrap();
+    fs::write(
+        parent.join("RDEPEND"),
+        "|| ( app-misc/abicompat:3 app-misc/abiprov:0/1 )\n",
+    )
+    .unwrap();
+    let walked: HashSet<(String, String)> =
+        HashSet::from([("app-misc".to_string(), "abior".to_string())]);
+    let provider = ("app-misc".to_string(), "abiprov".to_string());
+    let consumer = ("app-misc".to_string(), "abicons".to_string());
+    let parents = collect_probe_parents(CollectProbeParentsArgs {
+        effective: None,
+        root: &base,
+        entries: &[],
+        reachable: &HashSet::new(),
+        walked: &walked,
+        in_graph: &HashSet::new(),
+        already: &BTreeSet::new(),
+        with_bdeps: true,
+        excluded: &[],
+    });
+    assert!(
+        !probe_refused(
+            &parents,
+            &BTreeSet::new(),
+            &provider,
+            "app-misc/abiprov-2:0/2",
+            &consumer
+        ),
+        "the parent can choose app-misc/abicompat:3 instead"
+    );
+    // Control: atom in every arm leaves no alternative, so the veto stays.
+    let (base2, _repos2) = abi_probe_harness(true);
+    let every = base2.join("var/db/pkg/app-misc/abior-1");
+    fs::create_dir_all(&every).unwrap();
+    fs::write(every.join("CATEGORY"), "app-misc\n").unwrap();
+    fs::write(every.join("SLOT"), "0\n").unwrap();
+    fs::write(every.join("repository"), "testrepo\n").unwrap();
+    fs::write(
+        every.join("RDEPEND"),
+        "|| ( app-misc/abiprov:0/1 app-misc/abiprov:0/1 )\n",
+    )
+    .unwrap();
+    let parents = collect_probe_parents(CollectProbeParentsArgs {
+        effective: None,
+        root: &base2,
+        entries: &[],
+        reachable: &HashSet::new(),
+        walked: &walked,
+        in_graph: &HashSet::new(),
+        already: &BTreeSet::new(),
+        with_bdeps: true,
+        excluded: &[],
+    });
+    assert!(probe_refused(
+        &parents,
+        &BTreeSet::new(),
+        &provider,
+        "app-misc/abiprov-2:0/2",
+        &consumer
+    ));
+    let _ = fs::remove_dir_all(&base);
+    let _ = fs::remove_dir_all(&base2);
+}
+
 /// Control: when the *selected* `||` arm accepts the candidate
 /// child, the probe files the parent with or without `--update`. The live
 /// `|| ( =abiprov-2 =abiprov-1 )` group selects its first graph-matching arm

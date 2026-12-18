@@ -50,6 +50,8 @@ Eliminating unnecessary slot-operator rebuilds.
 - Only kept-installed (`AlreadyInstalled`) parents qualify: Portage records no edge for a merging parent (not built), and a binary-source merge is `built` (`built=(type_name != "ebuild")`, `:8868`) so it never triggers the plain path (the `--usepkg` reinstall-list arm is unported -- no pin).
 - `already` is Portage's `rebuild_list` membership check in `_trigger_rebuild`: a seeded parent never re-fires, so the feedback loop terminates. `--rebuild-exclude` matches the parent cpv, `--rebuild-ignore` the merged dep cpv (same matcher as `rebuild_if_entries`).
 
+- `InstalledReachability::atom_has_any_of_alternative` is the installed-parent wrapper over `abi_probe::atom_has_any_of_alternative` (read the parent's raw vdb keys with its vdb USE); used by `other_consumers_accept`.
+
 ## gate threading (#571)
 - `SlotOperatorEliminateRebuildsArgs`, `SlotOperatorRebuildEntriesArgs` and the `tree_metadata_for` site carry the gate.
 
