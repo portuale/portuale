@@ -797,7 +797,84 @@ fn p1064_hint_for_cycle_break() {
     assert!(result.cycle_break_hints.is_empty());
 }
 
+#[test]
+fn p1065_hint_with_autounmask_use_change() {
+    let root = scratch_root("mono_hint");
+    write_ebuild(
+        &root,
+        "dev-lang/mono-1",
+        "0",
+        &[
+            ("DEPEND", "!minimal? ( dev-dotnet/libgdiplus )"),
+            ("IUSE", "minimal"),
+        ],
+    );
+    write_ebuild(
+        &root,
+        "dev-dotnet/libgdiplus-1",
+        "0",
+        &[("BDEPEND", "dev-lang/mono")],
+    );
+    // --autounmask=n: the cycle is reported with the hint.
+    let mut req = request_with_use(&root, &["dev-lang/mono"], &[]);
+    req.cycle_break = false;
+    req.cycle_break_explicit = true;
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert!(matches!(result.outcome, ResolveOutcome::Aborted { .. }));
+    assert_eq!(
+        result.cycle_break_hints,
+        vec![(
+            "dev-lang/mono-1".to_string(),
+            vec![("minimal".to_string(), true)]
+        )]
+    );
+    // Default autounmask applies the USE change; the note/hint follow it.
+    let mut req = request_with_use(&root, &["dev-lang/mono"], &[]);
+    req.cycle_break = false;
+    req.cycle_break_explicit = true;
+    req.autounmask_suggest_use = true;
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert_eq!(result.autounmask_use_changes.len(), 1);
+    assert_eq!(result.autounmask_use_changes[0].token, "minimal");
+    assert_eq!(
+        result.autounmask_cycle_break_hints,
+        vec![(
+            "dev-lang/mono-1".to_string(),
+            vec![("minimal".to_string(), true)]
+        )]
+    );
+}
 
+#[test]
+fn p1065_no_hint_when_flag_adds_a_dependency() {
+    let root = scratch_root("hintnotadded");
+    write_ebuild(
+        &root,
+        "media-libs/freetype-1",
+        "0",
+        &[
+            ("IUSE", "bootstrap"),
+            (
+                "DEPEND",
+                "!bootstrap? ( media-libs/harfbuzz ) bootstrap? ( dev-libs/Y )",
+            ),
+        ],
+    );
+    write_ebuild(
+        &root,
+        "media-libs/harfbuzz-1",
+        "0",
+        &[("DEPEND", "media-libs/freetype")],
+    );
+    write_ebuild(&root, "dev-libs/Y-1", "0", &[]);
+    let mut req = request_with_use(&root, &["media-libs/harfbuzz"], &[]);
+    req.autounmask_suggest_use = true;
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert_eq!(result.autounmask_use_changes.len(), 1);
+    assert!(result.autounmask_use_changes[0].token.contains("bootstrap"));
+    assert!(result.autounmask_cycle_break_hints.is_empty());
+    assert!(result.cycle_break_hints.is_empty());
+}
 
 #[test]
 fn p1062_enabled_flag_that_adds_dependency_falls_back_to_use_change() {

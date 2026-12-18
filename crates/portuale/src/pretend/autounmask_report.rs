@@ -92,6 +92,14 @@ pub(crate) fn show_autounmask(args: ShowAutounmaskArgs<'_>) -> Option<ExitCode> 
         &result.autounmask_use_changes,
         false,
     );
+    if !result.autounmask_use_changes.is_empty() {
+        for (cpv, solution) in &result.autounmask_cycle_break_hints {
+            eprint!(
+                "\nThe USE change for {cpv} only breaks a circular dependency.\n{}",
+                portage_repo::cycle_break_hint(cpv, solution)
+            );
+        }
+    }
     print_autounmask_block(
         "license changes",
         "package.license",

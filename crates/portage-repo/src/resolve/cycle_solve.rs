@@ -75,6 +75,27 @@ pub(crate) fn solve_cycle_with_use_changes(
         key(a).cmp(&key(b))
     });
 
+    // Checked before any USE change is applied, since that changes the USE
+    // the transient build is compared against.
+    let cycle_break_candidates = if !ctx.cycle_break {
+        let sols = cycle_break_solutions_for_cycle(CycleBreakSolutionsArgs {
+            cycle: &cycle,
+            entries: &pass.entries,
+            repos: &ctx.repos,
+            config,
+            autounmask_use_changes: &autounmask_changes,
+        });
+        cycle_break_candidates(CycleBreakCandidatesArgs {
+            entries: &pass.entries,
+            cycle: &cycle,
+            solutions: &sols,
+            schedule: &grown.cycle_break,
+            bases: None,
+            reaching: false,
+        })
+    } else {
+        Vec::new()
+    };
     for suggestion in candidates {
         let Some((cat, pkg, ver)) = split_cpv(&suggestion.parent_cpv) else {
             continue;
@@ -179,6 +200,16 @@ pub(crate) fn solve_cycle_with_use_changes(
                 trigger: None,
                 mask_entry: None,
             });
+        }
+        let mut sorted = suggestion.changes.clone();
+        sorted.sort();
+        if let Some(candidate) = cycle_break_candidates
+            .iter()
+            .find(|c| c.cpv == suggestion.parent_cpv && c.solution == sorted)
+        {
+            ctx.cycle_break_autounmask_hints
+                .borrow_mut()
+                .insert(candidate.cpv.clone(), candidate.solution.clone());
         }
         let mut c = ctx.config.clone();
         c.autounmask_use = autounmask_use_tier(&grown.autounmask_use_config);

@@ -29,3 +29,6 @@ Breaking an unresolved dependency cycle without a backtracking mask.
   and must not itself be masked. The mask reason `CircularDependency` stores
   the masked package and the other cycle members for the missed-update
   warning; `assemble_result` reports the highest missed version per slot.
+
+## `--cycle-break` hint capture (Portage 3.0.84)
+- Before applying a cycle USE change, `solve_cycle_with_use_changes` computes `cycle_break_candidates` when `--cycle-break=y` is not active; a matching candidate is stored in `ResolveCtx::cycle_break_autounmask_hints` (Portage's `_frozen_depgraph_config._cycle_break_hints`), surviving backtracking passes until `assemble_result` matches it against the final `autounmask_use_changes`.
