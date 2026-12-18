@@ -184,4 +184,5 @@ mod plib_unmerge;
 mod protect;
 mod run_merge;
 mod tree;
+mod unmerge_phases;
 mod vdb_entry;

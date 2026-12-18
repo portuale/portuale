@@ -163,6 +163,11 @@ blake2 = "0.11"
 # be followed nor truncated. Pure Rust, no C linkage, so the
 # musl-static story is untouched.
 tempfile = "3"
+# Decompress an installed package's saved `environment.bz2` to decide which
+# unmerge phases it defines. Same zero-C-linkage discipline as portage-repo's
+# `bzip2` dependency (0.6's default backend is pure Rust; keep
+# `grep -c bzip2-sys Cargo.lock` at 0 after any bump).
+bzip2 = "0.6"
 # The `mrg` applet (module mrg.rs) is deliberately allowed to use major,
 # mainstream crates -- its requirements are NOT the tight emerge/ebuild
 # ones (see mrg.rs's own module doc comment for the full waiver): clap
@@ -191,13 +196,6 @@ vdb-fuse = ["dep:fuser"]
 # Test-only: the agent's shared `emerge` parser and allowlist, so the golden
 # argv tests can prove preview and agent execution read a form the same way.
 portuale-agent-proto = { path = "../portuale-agent-proto" }
-# Test-only (#326 S3): decompress the `fixtures/helpers/filter-env`
-# `in.bz2`/`out.bz2` oracle sides in-process. Same zero-C-linkage
-# discipline as portage-repo's own `bzip2` dependency (0.6's default
-# backend is trifectatechfoundation's pure-Rust libbz2-rs-sys; the C
-# `bzip2-sys` backend is opt-in and NOT enabled): keep
-# `grep -c bzip2-sys Cargo.lock` at 0 after any bump.
-bzip2 = "0.6"
 
 [lints]
 workspace = true

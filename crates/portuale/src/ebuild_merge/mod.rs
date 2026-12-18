@@ -29,6 +29,7 @@ mod plib_unmerge;
 mod preserve_gate;
 mod protect;
 mod tree;
+mod unmerge_phases;
 mod vdb_entry;
 
 #[cfg(test)]
@@ -47,6 +48,7 @@ pub(crate) use plib_unmerge::*;
 pub(crate) use preserve_gate::*;
 pub(crate) use protect::*;
 pub(crate) use tree::*;
+pub(crate) use unmerge_phases::*;
 pub(crate) use vdb_entry::*;
 
 use crate::env_update;

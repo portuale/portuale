@@ -519,8 +519,8 @@ pub(crate) struct UnmergeReplacedSameSlotArgs<'a> {
 /// `pkg_postrm`, then drop the vdb entry) — including a same-`pf`
 /// instance on a reinstall. Each hook runs from that
 /// version's own vdb-stored `environment.bz2` + `<pf>.ebuild`, gated on
-/// its recorded `DEFINED_PHASES`; a version without them skips its
-/// hooks. Only files the new version does not itself own are deleted; the
+/// what the saved environment and hook files define; a version without
+/// them skips that phase. Only files the new version does not itself own are deleted; the
 /// new version's ownership is read from its temporary entry, also on a
 /// same-`pf` reinstall where the live entry is the copy being replaced.
 /// A phase failure is logged, never fatal.
@@ -661,9 +661,10 @@ pub(crate) struct UnmergeOneInstalledArgs<'a> {
 
 /// Remove ONE already-installed version: `pkg_prerm`, delete its files,
 /// `pkg_postrm`, then drop the vdb entry. Both hooks run from that
-/// version's own vdb-stored `environment.bz2` + `<pf>.ebuild`, gated on
-/// its recorded `DEFINED_PHASES`; a version without them skips its
-/// hooks. A phase failure is logged, never fatal.
+/// version's own vdb-stored `environment.bz2` + `<pf>.ebuild` only when
+/// the saved environment or a hook file can run something for the phase;
+/// a version without either skips that phase. A phase failure is logged,
+/// never fatal.
 ///
 /// `also_keep` folds into `others_in_slot` (`[new_pf]` for the replace
 /// loop, empty for standalone `emerge -C`). `is_replacement` is
@@ -736,12 +737,15 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
         }
     }
 
+    let version = pf.strip_prefix(&format!("{package}-")).unwrap_or(pf);
+    let run_phases: BTreeSet<String> =
+        if entry_file_is_regular(root, category, pf, &format!("{pf}.ebuild")) {
+            unmerge_phases_to_run(root, category, package, version, pf, options)
+        } else {
+            BTreeSet::new()
+        };
     let run_hook = |phase: &str| -> Result<i32, String> {
-        let defined = read_entry_text(root, category, pf, "DEFINED_PHASES").unwrap_or_default();
-        if !entry_file_is_regular(root, category, pf, "environment.bz2")
-            || !entry_file_is_regular(root, category, pf, &format!("{pf}.ebuild"))
-            || !defined.split_whitespace().any(|d| d == phase)
-        {
+        if !run_phases.contains(phase) {
             return Ok(0);
         }
         run_vdb_saved_env_phase(RunVdbSavedEnvPhaseArgs {
@@ -785,6 +789,23 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
         },
     )?;
     crate::ebuild_unmerge::emit_unmerge_elog(root, category, pf, &elog_lines);
+    if !run_phases.contains("prerm") && run_phases.contains("postrm") {
+        // Under FEATURES=keeptemp, ${T} may hold an environment from an
+        // earlier run, which postrm would use instead of extracting
+        // environment.bz2.
+        // Portage: dbapi/vartree.py, dblink.unmerge
+        let t_env = portage_tmpdir
+            .join("portage")
+            .join(category)
+            .join(pf)
+            .join("temp")
+            .join("environment");
+        match std::fs::remove_file(&t_env) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{}: {e}", t_env.display())),
+        }
+    }
     let postrm_status = run_hook("postrm")?;
     if postrm_status != 0 {
         eprintln!("{category}/{pf}: FAILED postrm ({postrm_status}) -- unmerge continues");
@@ -814,14 +835,14 @@ pub(crate) struct RunVdbSavedEnvPhaseArgs<'a> {
     pub(crate) replaced_by_version: Option<&'a str>,
 }
 
-/// Run one phase for an already-installed `<category>/<pf>` straight from
-/// its own vdb-stored `environment.bz2` + `<pf>.ebuild`, copied into
-/// `scratch_dir` as `<cat>/<pn>/<pf>.ebuild` for the path parse. Errors
-/// if the entry carries no saved environment or ebuild. Unlike
-/// `unmerge_one_installed`'s hook runner this does not gate on
-/// `DEFINED_PHASES` -- the caller decides. Shared by
-/// `unmerge_one_installed`'s `pkg_prerm`/`pkg_postrm` and
-/// `pretend.rs::run_config_action`'s `pkg_config`.
+/// Run one phase for an already-installed `<category>/<pf>` from its own
+/// vdb-stored `environment.bz2` + `<pf>.ebuild`, copied into `scratch_dir`
+/// as `<cat>/<pn>/<pf>.ebuild` for the path parse. Unmerge hooks fall back
+/// to sourcing the ebuild when the saved environment is missing; other
+/// phases require it. Shared by `unmerge_one_installed`'s
+/// `pkg_prerm`/`pkg_postrm` and `pretend.rs::run_config_action`'s
+/// `pkg_config`.
+/// Portage: dbapi/vartree.py, dblink.unmerge; _emerge/EbuildPhase.py, _async_start_exit
 pub(crate) fn run_vdb_saved_env_phase(args: RunVdbSavedEnvPhaseArgs<'_>) -> Result<i32, String> {
     let RunVdbSavedEnvPhaseArgs {
         root,
@@ -838,8 +859,9 @@ pub(crate) fn run_vdb_saved_env_phase(args: RunVdbSavedEnvPhaseArgs<'_>) -> Resu
     // scratch copy under `scratch_dir` (nothing stored back).
     let vdb_dir = crate::ebuild_unmerge::entry_path_for_message(root, category, pf);
     let ebuild_name = format!("{pf}.ebuild");
-    if !entry_file_is_regular(root, category, pf, "environment.bz2")
-        || !entry_file_is_regular(root, category, pf, &ebuild_name)
+    let saved_env_exists = entry_file_is_regular(root, category, pf, "environment.bz2");
+    if !entry_file_is_regular(root, category, pf, &ebuild_name)
+        || (!saved_env_exists && !matches!(phase, "prerm" | "postrm"))
     {
         return Err(format!(
             "{}: no saved build environment (installed before portuale kept one?)",
@@ -867,14 +889,35 @@ pub(crate) fn run_vdb_saved_env_phase(args: RunVdbSavedEnvPhaseArgs<'_>) -> Resu
     std::fs::create_dir_all(&src_dir).map_err(|e| format!("{}: {e}", src_dir.display()))?;
     let dst = src_dir.join(format!("{pf}.ebuild"));
     std::fs::copy(&ebuild, &dst).map_err(|e| format!("{}: {e}", ebuild.display()))?;
-    crate::ebuild_phases::run_phase_from_saved_env(
-        crate::ebuild_phases::RunPhaseFromSavedEnvArgs { ebuild_path: &dst, saved_env_bz2: &env, seed: // Each unmerge seeds its own (old version's) builddir once.
-        true, phase, root, portage_tmpdir, debug: options.debug, config_root: &options.config_root, shell: options.shell, log_file: ebuild_phases::PhaseLog::capture(options.log_file.as_deref()), update_env: // An unmerge's `prerm`/`postrm` never rewrites a vdb env.
-        None, refresh_features: None, replacing_versions: // No `REPLACING_VERSIONS` on an unmerge hook.
-        None,
+    let dest_env = portage_tmpdir
+        .join("portage")
+        .join(category)
+        .join(pf)
+        .join("temp")
+        .join("environment");
+    // PMS requires postrm to see what pkg_prerm set, so a postrm only
+    // extracts the saved environment when prerm left no ${T}/environment.
+    let seed = saved_env_exists && !(phase == "postrm" && dest_env.exists());
+    crate::ebuild_phases::run_phase_from_saved_env(crate::ebuild_phases::RunPhaseFromSavedEnvArgs {
+        ebuild_path: &dst,
+        saved_env_bz2: &env,
+        seed,
+        phase,
+        root,
+        portage_tmpdir,
+        debug: options.debug,
+        config_root: &options.config_root,
+        shell: options.shell,
+        log_file: ebuild_phases::PhaseLog::capture(options.log_file.as_deref()),
+        update_env: None,
+        refresh_features: None,
+        replacing_versions: None,
         // No `MERGE_TYPE`/`EMERGE_FROM` on an unmerge hook either: both
         // stay unset and `ebuild.sh` re-creates them readonly-empty.
         // `PORTAGE_REPO_NAME` likewise keeps today's behavior (no oracle).
-        merge_type: None, replaced_by_version, repo_name: None, build_env: &[] },
-    )
+        merge_type: None,
+        replaced_by_version,
+        repo_name: None,
+        build_env: &[],
+    })
 }
