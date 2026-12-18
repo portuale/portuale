@@ -1139,7 +1139,7 @@ mod tests {
     /// Lifecycle order groups tasks by phase rank, with unknown phases last.
     #[test]
     fn task_phase_sort_key_follows_lifecycle_order() {
-        let mut tasks = vec![
+        let mut tasks = [
             test_task("cat/merge-1", "/", None, 1.0, Some(1.0)),
             test_task("cat/install-1", "/", Some("install"), 1.0, Some(1.0)),
             test_task("cat/compile-1", "/", Some("compile"), 1.0, Some(1.0)),
@@ -1149,7 +1149,7 @@ mod tests {
         ];
         tasks[0].build_finished = Some(2.0);
         tasks[0].merge_wait = false;
-        tasks.sort_by(|a, b| compare_tasks(a, b));
+        tasks.sort_by(compare_tasks);
         let labels: Vec<&str> = tasks.iter().map(task_phase_label).collect();
         assert_eq!(
             labels,
@@ -1162,8 +1162,8 @@ mod tests {
     fn task_phase_sort_key_breaks_ties_by_phase_start() {
         let later = test_task("cat/a-1", "/", Some("compile"), 1.0, Some(200.0));
         let earlier = test_task("cat/z-1", "/", Some("compile"), 1.0, Some(100.0));
-        let mut tasks = vec![later, earlier];
-        tasks.sort_by(|a, b| compare_tasks(a, b));
+        let mut tasks = [later, earlier];
+        tasks.sort_by(compare_tasks);
         assert_eq!(tasks[0].info.cpv, "cat/z-1");
         assert_eq!(tasks[1].info.cpv, "cat/a-1");
     }
@@ -1172,22 +1172,21 @@ mod tests {
     /// ties deterministically.
     #[test]
     fn task_phase_sort_key_falls_back_to_start_and_cpv_then_root() {
-        let mut none_start = test_task("cat/z-1", "/", Some("compile"), 50.0, None);
-        none_start.phase_start = None;
+        let none_start = test_task("cat/z-1", "/", Some("compile"), 50.0, None);
         let explicit_later = test_task("cat/a-1", "/", Some("compile"), 1.0, Some(60.0));
-        let mut tasks = vec![explicit_later, none_start.clone()];
-        tasks.sort_by(|a, b| compare_tasks(a, b));
+        let mut tasks = [explicit_later, none_start];
+        tasks.sort_by(compare_tasks);
         assert_eq!(tasks[0].info.cpv, "cat/z-1", "start_time is the fallback");
 
         let a = test_task("cat/a-1", "/", Some("compile"), 10.0, Some(10.0));
         let b = test_task("cat/b-1", "/", Some("compile"), 10.0, Some(10.0));
-        let mut by_cpv = vec![b.clone(), a.clone()];
-        by_cpv.sort_by(|x, y| compare_tasks(x, y));
+        let mut by_cpv = [b.clone(), a];
+        by_cpv.sort_by(compare_tasks);
         assert_eq!(by_cpv[0].info.cpv, "cat/a-1");
 
         let b_prefix = test_task("cat/b-1", "/prefix/", Some("compile"), 10.0, Some(10.0));
-        let mut by_root = vec![b_prefix, b];
-        by_root.sort_by(|x, y| compare_tasks(x, y));
+        let mut by_root = [b_prefix, b];
+        by_root.sort_by(compare_tasks);
         assert_eq!(by_root[0].info.root, "/");
     }
 
