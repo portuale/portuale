@@ -50,6 +50,7 @@ Eliminating unnecessary slot-operator rebuilds.
 - Only kept-installed (`AlreadyInstalled`) parents qualify: Portage records no edge for a merging parent (not built), and a binary-source merge is `built` (`built=(type_name != "ebuild")`, `:8868`) so it never triggers the plain path (the `--usepkg` reinstall-list arm is unported -- no pin).
 - `already` is Portage's `rebuild_list` membership check in `_trigger_rebuild`: a seeded parent never re-fires, so the feedback loop terminates. `--rebuild-exclude` matches the parent cpv, `--rebuild-ignore` the merged dep cpv (same matcher as `rebuild_if_entries`).
 
+- Portage 3.0.84 `_rebuild_config.trigger_rebuilds` keys `build_deps` by `(node.root, node.slot_atom)`, fixing cross-root collisions when the same dependency is in both DEPEND and BDEPEND. This port's `merged` map is `(root, cat/pkg)` (root flag from `GraphEntry::targets_running_root`), each edge resolves its target root with `dep_child_root`, and `--rebuild-if-new-rev/new-ver` reads the dep's own root vdb (`running_root` when the edge targets it). One physical root (`root == running_root`) keeps the old cp fallback. Unit pin: `rebuild_if_restart_keys_a_build_dep_by_its_root`.
 - `InstalledReachability::atom_has_any_of_alternative` is the installed-parent wrapper over `abi_probe::atom_has_any_of_alternative` (read the parent's raw vdb keys with its vdb USE); used by `other_consumers_accept`.
 
 ## gate threading (#571)

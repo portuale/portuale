@@ -1417,6 +1417,7 @@ fn rebuild_if_394_scan(
     let empty: BTreeSet<(String, String)> = BTreeSet::new();
     rebuild_if_restart_parents(RebuildIfRestartParentsArgs {
         root,
+        running_root: root,
         entries,
         already: &empty,
         unbuilt: matches!(flag, RebuildIf394Flag::Unbuilt),
@@ -1544,6 +1545,75 @@ fn rebuild_if_restart_honours_rebuild_exclude_and_ignore() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Portage keys `_rebuild_config`'s build-dep map by `(root, slot_atom)`: the
+/// same dependency in both roots must not collide, and `_needs_rebuild` reads
+/// the dep's own root's vdb.
+/// Portage: depgraph.py, _rebuild_config.trigger_rebuilds
+#[test]
+fn rebuild_if_restart_keys_a_build_dep_by_its_root() {
+    let target = TempDir::new("portage-repo-rebuild-if-root-target");
+    let running = TempDir::new("portage-repo-rebuild-if-root-running");
+    let install = |root: &Path, name: &str, version: &str| {
+        let d = root
+            .join("var/db/pkg/dev-libs")
+            .join(format!("{name}-{version}"));
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("CATEGORY"), "dev-libs\n").unwrap();
+        fs::write(d.join("SLOT"), "0\n").unwrap();
+        fs::write(d.join("repository"), "testrepo\n").unwrap();
+    };
+    install(&target, "rebuildparent", "1.0");
+    // Target root already has the merged version; the running root does not.
+    install(&target, "rebuilddep", "2.0");
+    install(&running, "rebuilddep", "1.0");
+    let parent = GraphEntry {
+        outcome: PretendOutcome::AlreadyInstalled {
+            version: "1.0".to_string(),
+        },
+        deps: vec![DepEdge {
+            atom: "dev-libs/rebuilddep".to_string(),
+            evaluated: "dev-libs/rebuilddep".to_string(),
+            category: "dev-libs".to_string(),
+            package: "rebuilddep".to_string(),
+            priority: DepPriority {
+                buildtime: true,
+                ..DepPriority::default()
+            },
+            disjunctive: false,
+            alt: None,
+            key: 3,
+            walk_chosen: false,
+        }],
+        ..graph_entry("dev-libs", "rebuildparent", "1.0")
+    };
+    // A target-root merge listed last: a cp-keyed map would keep only this one.
+    let target_merge = graph_entry("dev-libs", "rebuilddep", "2.0");
+    let running_merge = GraphEntry {
+        targets_running_root: true,
+        ..graph_entry("dev-libs", "rebuilddep", "2.0")
+    };
+    let entries = vec![parent, running_merge, target_merge];
+    let empty = BTreeSet::new();
+    let got = rebuild_if_restart_parents(RebuildIfRestartParentsArgs {
+        root: &target,
+        running_root: &running,
+        entries: &entries,
+        already: &empty,
+        unbuilt: false,
+        new_rev: true,
+        new_ver: false,
+        rebuild_exclude: &[],
+        rebuild_ignore: &[],
+    });
+    assert_eq!(
+        got,
+        BTreeSet::from([("dev-libs".to_string(), "rebuildparent".to_string())]),
+        "the running-root merge triggers against the running root's vdb"
+    );
+    let _ = fs::remove_dir_all(&target);
+    let _ = fs::remove_dir_all(&running);
+}
+
 #[test]
 fn rebuild_if_restart_ignores_a_binary_merge_and_a_merging_parent() {
     // A dep merged from a binary is `built` (Portage `built=(type !=
@@ -1586,6 +1656,7 @@ fn rebuild_if_restart_ignores_a_binary_merge_and_a_merging_parent() {
     assert!(
         rebuild_if_restart_parents(RebuildIfRestartParentsArgs {
             root: &dir,
+            running_root: &dir,
             entries: &plain_entries,
             already: &seeded,
             unbuilt: true,

@@ -653,6 +653,9 @@ pub(crate) fn strip_revision(version: &str) -> &str {
 /// Arguments of [`rebuild_if_restart_parents`].
 pub(crate) struct RebuildIfRestartParentsArgs<'a> {
     pub(crate) root: &'a Path,
+    /// The running root build-time edges resolve against when it differs from
+    /// `root`; its own vdb answers `_needs_rebuild` for a running-root merge.
+    pub(crate) running_root: &'a Path,
     pub(crate) entries: &'a [GraphEntry],
     /// Parents a previous pass already seeded: naming one again would
     /// restart forever (Portage's `rebuild_list` membership check in
@@ -679,6 +682,7 @@ pub(crate) fn rebuild_if_restart_parents(
 ) -> BTreeSet<(String, String)> {
     let RebuildIfRestartParentsArgs {
         root,
+        running_root,
         entries,
         already,
         unbuilt,
@@ -690,10 +694,13 @@ pub(crate) fn rebuild_if_restart_parents(
     if !(unbuilt || new_rev || new_ver) {
         return BTreeSet::new();
     }
-    // `cat/pkg` -> merged version, for every entry installed from an ebuild
-    // this run. A dep merged from a binary is `built` and never triggers
-    // (Portage `built=(type_name != "ebuild")`); a removal merges nothing.
-    let mut merged: HashMap<(String, String), String> = HashMap::new();
+    // `(root, cat/pkg)` -> merged version, for every entry installed from an
+    // ebuild this run. The same package can merge in both roots, so keying by
+    // cp alone would collide (Portage keys `build_deps` by
+    // `(node.root, node.slot_atom)`). A dep merged from a binary is `built`
+    // and never triggers (Portage `built=(type_name != "ebuild")`); a removal
+    // merges nothing.
+    let mut merged: HashMap<(bool, String, String), String> = HashMap::new();
     for e in entries {
         if e.source != CandidateSource::Ebuild {
             continue;
@@ -708,7 +715,14 @@ pub(crate) fn rebuild_if_restart_parents(
             | PretendOutcome::Uninstall { .. } => None,
         };
         if let Some(v) = version {
-            merged.insert((e.category.clone(), e.package.clone()), v.clone());
+            merged.insert(
+                (
+                    e.targets_running_root,
+                    e.category.clone(),
+                    e.package.clone(),
+                ),
+                v.clone(),
+            );
         }
     }
     if merged.is_empty() {
@@ -741,10 +755,25 @@ pub(crate) fn rebuild_if_restart_parents(
             .iter()
             .filter(|d| d.priority.buildtime)
             .filter_map(|d| {
+                let dep_running = dep_child_root(e.targets_running_root, d.key);
                 let dep_cp = (d.category.clone(), d.package.clone());
-                merged.get(&dep_cp).map(|v| (dep_cp, v.clone()))
+                let exact = merged
+                    .get(&(dep_running, dep_cp.0.clone(), dep_cp.1.clone()))
+                    .map(|v| (dep_running, v.clone()));
+                // One physical root: the entry flags name no second vdb, so
+                // fall back to the same cp under the other flag.
+                let entry = exact.or_else(|| {
+                    if root == running_root {
+                        merged
+                            .get(&(!dep_running, dep_cp.0.clone(), dep_cp.1.clone()))
+                            .map(|v| (!dep_running, v.clone()))
+                    } else {
+                        None
+                    }
+                })?;
+                Some((entry.0, dep_cp, entry.1))
             })
-            .any(|((dc, dp), merged_ver)| {
+            .any(|(dep_running, (dc, dp), merged_ver)| {
                 let dep_cpv = format!("{dc}/{dp}-{merged_ver}");
                 if rebuild_ignore
                     .iter()
@@ -755,7 +784,8 @@ pub(crate) fn rebuild_if_restart_parents(
                 if unbuilt {
                     return true;
                 }
-                let installed = installed_versions(root, &dc, &dp);
+                let dep_root = if dep_running { running_root } else { root };
+                let installed = installed_versions(dep_root, &dc, &dp);
                 if new_rev {
                     return !installed.iter().any(|v| v == &merged_ver);
                 }

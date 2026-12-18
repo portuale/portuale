@@ -26,6 +26,7 @@ pub(crate) fn step_rebuild_if_restart(
     {
         let fresh = rebuild_if_restart_parents(RebuildIfRestartParentsArgs {
             root: ctx.root,
+            running_root: ctx.root_deps_running_root.unwrap_or(ctx.root),
             entries: &pass.entries,
             already: &grown.rebuild_if_replace_installed,
             unbuilt: ctx.rebuild_if_unbuilt,
