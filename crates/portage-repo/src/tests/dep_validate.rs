@@ -72,8 +72,8 @@ fn unbuilt_ebuild_reports_each_built_slot_operator_atom() {
     assert_eq!(
         reasons,
         vec![
-            "invalid: PDEPEND: Improper context for slot-operator built atom syntax: dev-libs/t341-dep:0/1=",
-            "invalid: PDEPEND: Improper context for slot-operator built atom syntax: dev-libs/t341-dep:0/2=",
+            "invalid: PDEPEND: Improper context for slot-operator \"built\" atom syntax: dev-libs/t341-dep:0/1=",
+            "invalid: PDEPEND: Improper context for slot-operator \"built\" atom syntax: dev-libs/t341-dep:0/2=",
         ]
     );
 }
@@ -109,7 +109,7 @@ fn s0_group_a_cells_mask_with_portage_text() {
     assert_eq!(
         reasons("t341-built"),
         vec![
-            "invalid: RDEPEND: Improper context for slot-operator built \
+            "invalid: RDEPEND: Improper context for slot-operator \"built\" \
              atom syntax: dev-libs/t341-dep:0/1="
         ]
     );
