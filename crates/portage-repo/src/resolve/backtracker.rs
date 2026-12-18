@@ -194,11 +194,15 @@ impl Backtracker {
                     let members = choice
                         .similar
                         .iter()
-                        .map(|s| (&s.target, &s.parents))
-                        .chain(std::iter::once((&choice.target, &choice.parents)))
+                        .map(|s| (&s.target, &s.parents, s.installed))
+                        .chain(std::iter::once((&choice.target, &choice.parents, false)))
                         .collect::<Vec<_>>();
-                    for ((cat, pkg, ver), parents) in members {
-                        let neg = format!("!={cat}/{pkg}-{ver}");
+                    for ((cat, pkg, ver), parents, installed) in members {
+                        let neg = if installed {
+                            format!("!={cat}/{pkg}-{ver}[installed]")
+                        } else {
+                            format!("!={cat}/{pkg}-{ver}")
+                        };
                         let bucket = params
                             .runtime_pkg_mask
                             .entry((cat.clone(), pkg.clone()))

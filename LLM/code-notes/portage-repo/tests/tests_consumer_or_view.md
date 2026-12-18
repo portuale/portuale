@@ -21,5 +21,6 @@ An installed consumer's `||` is chosen the way `dep_zapdeps` chooses it, in the 
 ## fn installed_virtual_selecting_the_merge_is_its_parent
 - Backlog numbers removed from the comment (original text): #606. Complete mode evaluates the installed `virtual/p590vva`; with `p590vprov-5.44` in the graph its `=5.44*` arm is chosen, and a dependency the graph satisfies is a parent atom of that node (D:8799-8809 only sends graph-unsatisfied ones to the vdb test). Portage 3.0.83 `emerge -p --backtrack=0 --verbose-conflicts dev-libs/p590vpull` (clusterB `q19-bt0`): the 5.44 instance lists `p590vpull-2` and `p590vva-1`; the 5.42 one both virtuals.
 
-## fn q19_backtracks_six_times_like_portage
+## fn q19_backtracks_five_times_after_masking_installed
 - Backlog numbers removed from the comment (original text): #606. Both choices carry two conflict atoms, so the version-desc order stands and 5.42 is masked first: 5.42, +5.44, +p590vpull-2, the dead end on the argument, then 5.44 alone and +p590vpull-2 (Portage 3.0.83 `--debug`, clusterB `q19-portage-debug`): `backtrack: 6/20`, `N p590vpull-1`.
+- Portage 3.0.84's `_slot_confict_backtrack` masks the installed instance in the same step as the ebuild choice, so this shape now takes 5 restarts instead of 6; the test pins the healthy merge list with the reduced count.

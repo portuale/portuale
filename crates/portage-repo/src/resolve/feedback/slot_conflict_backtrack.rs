@@ -14,6 +14,7 @@ pub(crate) fn step_slot_conflict_backtrack(
     // happens only through a later pass's own missing-dep feedback, never pre-masked.
     if !pass.slot_conflicts.is_empty() {
         let choices = slot_conflict_mask_choices(SlotConflictMaskChoicesArgs {
+            root: ctx.root,
             excluded: ctx.excluded,
             params: grown,
             slot_pullers: &pass.slot_pullers,

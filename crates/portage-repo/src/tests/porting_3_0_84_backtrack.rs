@@ -677,3 +677,64 @@ fn p1014_slot_operator_new_subslot_binary_stays() {
         ]
     );
 }
+
+fn p1012_root(tag: &str) -> TempDir {
+    let root = scratch_root(tag);
+    write_ebuild(
+        &root,
+        "app-misc/p1012a-1",
+        "0",
+        &[("RDEPEND", "=dev-libs/p1012l-1")],
+    );
+    write_ebuild(&root, "app-misc/p1012c-1", "0", &[]);
+    write_ebuild(
+        &root,
+        "app-misc/p1012c-2",
+        "0",
+        &[("RDEPEND", "=dev-libs/p1012l-2")],
+    );
+    write_ebuild(
+        &root,
+        "app-misc/p1012c-3",
+        "0",
+        &[("RDEPEND", ">=dev-libs/p1012l-2")],
+    );
+    write_ebuild(
+        &root,
+        "app-misc/p1012c-4",
+        "0",
+        &[("RDEPEND", ">=dev-libs/p1012l-2")],
+    );
+    write_ebuild(&root, "dev-libs/p1012l-1", "0", &[("IUSE", "+foo")]);
+    write_ebuild(&root, "dev-libs/p1012l-2", "0", &[("IUSE", "+foo")]);
+    install_pkg(
+        &root,
+        "app-misc/p1012a-1",
+        "0",
+        &[("RDEPEND", "=dev-libs/p1012l-1")],
+    );
+    install_pkg(&root, "app-misc/p1012c-1", "0", &[]);
+    install_pkg(
+        &root,
+        "dev-libs/p1012l-1",
+        "0",
+        &[("IUSE", "foo"), ("USE", "")],
+    );
+    root
+}
+
+#[test]
+fn p1012_backtrack_mask_similar() {
+    let root = p1012_root("1012");
+    let mut req = world_request(&root, &["app-misc/p1012a", "app-misc/p1012c"]);
+    req.newuse = true;
+    req.backtrack_max = 7;
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert!(
+        matches!(result.outcome, ResolveOutcome::Complete),
+        "{:?}",
+        result.outcome
+    );
+    assert_eq!(merged(&result), vec!["dev-libs/p1012l-1"]);
+    assert!(result.slot_conflicts.is_empty());
+}

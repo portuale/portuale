@@ -40,6 +40,7 @@ fn slot_conflict_mask_choices_groups_missed_update_siblings() {
         instances: vec![instance("2"), instance("1")],
     };
     let choices = slot_conflict_mask_choices(SlotConflictMaskChoicesArgs {
+        root: Path::new("/"),
         excluded: &[],
         params: &BacktrackParams::default(),
         slot_pullers: &pullers,
@@ -156,6 +157,7 @@ fn slot_conflict_mask_choices_skips_an_already_masked_sibling() {
         }],
     );
     let choices = slot_conflict_mask_choices(SlotConflictMaskChoicesArgs {
+        root: Path::new("/"),
         excluded: &[],
         params: &params,
         slot_pullers: &pullers,

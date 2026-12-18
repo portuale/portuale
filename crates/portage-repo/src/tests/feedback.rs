@@ -425,6 +425,7 @@ fn collect_feedback_collects_a_dropped_pin_once() {
     assert_eq!(base_b.dropped_pins, vec![pin.clone()]);
     let sc = souprov_conflict_161();
     let probe = slot_conflict_mask_choices(SlotConflictMaskChoicesArgs {
+        root: Path::new("/"),
         excluded: &[],
         params: &BacktrackParams::default(),
         slot_pullers: &HashMap::new(),

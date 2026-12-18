@@ -679,15 +679,17 @@ fn installed_virtual_selecting_the_merge_is_its_parent() {
 }
 
 #[test]
-fn q19_backtracks_six_times_like_portage() {
+fn q19_backtracks_five_times_after_masking_installed() {
     // Both choices carry two conflict atoms, so the version-desc order stands
     // and 5.42 is masked first: 5.42, +5.44, +p590vpull-2, the dead end on the
     // argument, then 5.44 alone and +p590vpull-2 (Portage 3.0.83 `--debug`, clusterB
-    // `q19-portage-debug`): `backtrack: 6/20`, `N p590vpull-1`.
+    // `q19-portage-debug`): `backtrack: 6/20`, `N p590vpull-1`. Portage 3.0.84
+    // masks the installed instance in the same step as the slot-conflict choice,
+    // saving the separate mask step: 5/20.
     let root = hermetic_root(&["dev-libs/p590vpar"]);
     let result = complete_request_in(&root, &["dev-libs/p590vpull"])
         .resolve()
         .expect("resolves");
-    assert_eq!(result.backtrack_restarts, 6);
+    assert_eq!(result.backtrack_restarts, 5);
     assert_eq!(merges(&result), rows(&[("dev-libs/p590vpull", "1")]));
 }

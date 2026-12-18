@@ -19,7 +19,7 @@ The backtracking search tree.
 - Portage `Backtracker._add`: bug-375573 discard.
 
 ## impl Backtracker::feedback SlotConflict arm
-- Backlog #57 S1: exactly as `PassDecision::DeadEnd` does -- without keeping the accumulators, the dropped reverse-dep pins and autounmask records would be thrown away and the re-pass would report less than the pass that found the conflict did. C3 (Portage's `_feedback_slot_conflict` loop); C4 similar group. Portage assigns `runtime_pkg_mask[pkg]["slot conflict"]`, never accumulates.
+- Backlog #57 S1: exactly as `PassDecision::DeadEnd` does -- without keeping the accumulators, the dropped reverse-dep pins and autounmask records would be thrown away and the re-pass would report less than the pass that found the conflict did. C3 (Portage's `_feedback_slot_conflict` loop); C4 similar group. Portage assigns `runtime_pkg_mask[pkg]["slot conflict"]`, never accumulates. A similar sibling that is the installed instance is masked with the `[installed]` suffix so only that instance is hidden while its ebuild can still be tried.
 
 ## impl Backtracker::feedback mask_order pushes
 - Backlog #129 (S1): first-seen order for the missed-update notice (see `mask_order`).

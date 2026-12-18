@@ -63,6 +63,9 @@ pub(crate) struct MaskChoice {
 pub(crate) struct SimilarMask {
     pub(crate) target: (String, String, String),
     pub(crate) parents: Vec<((String, String, String), String)>,
+    /// The sibling is the installed instance, masked with the `[installed]`
+    /// marker so only that instance is hidden.
+    pub(crate) installed: bool,
 }
 
 /// The `(category, package, version)` of a record parent's `cat/pkg-ver:slot/sub::repo`
@@ -74,6 +77,7 @@ pub(crate) fn conflict_parent_key(parent_cpv: &str) -> (String, String, String) 
 
 /// Arguments of [`slot_conflict_mask_choices`].
 pub(crate) struct SlotConflictMaskChoicesArgs<'a> {
+    pub(crate) root: &'a Path,
     pub(crate) excluded: &'a [String],
     pub(crate) params: &'a BacktrackParams,
     pub(crate) slot_pullers: &'a SlotPullers,
@@ -95,6 +99,7 @@ pub(crate) struct SlotConflictMaskChoicesArgs<'a> {
 /// only.
 pub(crate) fn slot_conflict_mask_choices(args: SlotConflictMaskChoicesArgs<'_>) -> Vec<MaskChoice> {
     let SlotConflictMaskChoicesArgs {
+        root,
         excluded,
         params,
         slot_pullers,
@@ -237,8 +242,47 @@ pub(crate) fn slot_conflict_mask_choices(args: SlotConflictMaskChoicesArgs<'_>) 
                         similar.push(SimilarMask {
                             target: (sc.category.clone(), sc.package.clone(), c.version.clone()),
                             parents: subset,
+                            installed: false,
                         });
                     }
+                }
+                // The installed instance is selected once the other versions
+                // are masked; include it in the same group when the conflict
+                // atoms reject it as well so one mask step hides it too.
+                // Portage: depgraph.py, _slot_confict_backtrack
+                let masked =
+                    params.masked_negatives_for(&(sc.category.clone(), sc.package.clone()));
+                for (iver, islot, isub) in installed_candidates(root, &sc.category, &sc.package) {
+                    if islot != sc.slot {
+                        continue;
+                    }
+                    if sc.instances.iter().any(|i| i.installed && i.version == ver) && iver == ver {
+                        continue;
+                    }
+                    if installed_version_masked(&masked, &sc.category, &sc.package, &iver) {
+                        continue;
+                    }
+                    let inst_str = format!(
+                        // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
+                        "{}/{}-{iver}:{islot}/{isub}",
+                        sc.category, sc.package
+                    );
+                    let subset: Vec<((String, String, String), String)> = parents
+                        .iter()
+                        .filter(|(_, atom)| {
+                            !portage_dep::match_from_list(atom, &[inst_str.as_str()])
+                                .is_some_and(|m| !m.is_empty())
+                        })
+                        .cloned()
+                        .collect();
+                    if subset.is_empty() {
+                        continue;
+                    }
+                    similar.push(SimilarMask {
+                        target: (sc.category.clone(), sc.package.clone(), iver),
+                        parents: subset,
+                        installed: true,
+                    });
                 }
             }
             let installed = sc.instances.iter().any(|i| i.installed && i.version == ver);
