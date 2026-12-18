@@ -181,6 +181,9 @@ pub(crate) fn assemble_result(
         cycle_display_idx = fresh.cycle_display_idx;
     }
 
+    let ignored_runtime_deps =
+        find_ignored_runtime_deps(&pass.entries, ctx.root, &params.circular_dependency);
+
     collect_autounmask_and_conflicts(params, &mut pass, ctx, config);
 
     collect_withheld_updates(ctx, params, config, &mut pass);
@@ -393,6 +396,7 @@ pub(crate) fn assemble_result(
         removal_owners: Vec::new(),
         stale_pin_refusals,
         installed_masked,
+        ignored_runtime_deps,
         orphan_blockers: pass.orphan_blockers,
         changed_deps_report: pass.changed_deps_report_entries,
         ignored_user_patch_binaries,
@@ -435,6 +439,65 @@ pub(crate) fn assemble_result(
         cycle_display,
         virtual_cycle,
     }
+}
+
+/// Packages the merge order puts before a runtime dependency they still need:
+/// an edge between two merge-bound entries whose child is merged later and
+/// whose priority is runtime and not satisfied by an installed package.
+// Portage: depgraph.py, _find_ignored_runtime_deps
+fn find_ignored_runtime_deps(
+    entries: &[GraphEntry],
+    root: &Path,
+    circular: &HashMap<RootCp, Vec<CircularDepChild>>,
+) -> Vec<IgnoredRuntimeDep> {
+    let targets = merge_order::resolved_dep_targets(entries, root, circular);
+    let cpv = |entry: &GraphEntry| -> Option<String> {
+        let version = match &entry.outcome {
+            PretendOutcome::New { version } | PretendOutcome::Reinstall { version, .. } => version,
+            PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } => to,
+            PretendOutcome::AlreadyInstalled { .. }
+            | PretendOutcome::NoVisibleCandidate
+            | PretendOutcome::Uninstall { .. } => return None,
+        };
+        Some(format!("{}/{}-{version}", entry.category, entry.package))
+    };
+    let mut ignored: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+        std::collections::BTreeMap::new();
+    for (index, node) in entries.iter().enumerate() {
+        let Some(node_cpv) = cpv(node) else {
+            continue;
+        };
+        for (ei, target) in targets[index].iter().enumerate() {
+            let Some(child_index) = *target else {
+                continue;
+            };
+            if child_index < index || child_index == index {
+                continue;
+            }
+            let child = &entries[child_index];
+            let Some(child_cpv) = cpv(child) else {
+                continue;
+            };
+            let edge = &node.deps[ei];
+            if !edge.priority.runtime || edge.priority.satisfied {
+                continue;
+            }
+            if crate::dep_edge_satisfied_by_installed(root, edge, Some(child)) {
+                continue;
+            }
+            ignored
+                .entry(node_cpv.clone())
+                .or_default()
+                .insert(child_cpv);
+        }
+    }
+    ignored
+        .into_iter()
+        .map(|(package, children)| IgnoredRuntimeDep {
+            package,
+            requires: children.into_iter().collect(),
+        })
+        .collect()
 }
 
 /// What [`build_cycle_display`] hands back to its caller.

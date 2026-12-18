@@ -159,3 +159,7 @@ The resolver's result and how a run aborts.
 
 ## field removal_owners (#851)
 - The `cat/pkg-ver` of the blocker owners whose blocks make the plan unmerge removable orphans (the `Uninstall` rows `insert_orphan_removals` adds). `alternative_owner_request` masks them so an `||` arm that unmerges nothing can win. Empty when nothing is unmerged because of a blocker owner. Filled by `settle_removal_orphans` in both solvers.
+
+## struct IgnoredRuntimeDep
+- 3.0.84 prompt 1016: packages merged before a runtime dependency to break a
+  cycle, mapped to the dependencies (`cat/pkg-version` CPVs, sorted).

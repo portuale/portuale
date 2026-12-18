@@ -413,3 +413,19 @@ fn pretend_fetchonly_shows_no_merge_list() {
     assert!(merge_list_shown(args(false, true, true)));
     assert!(merge_list_shown(args(true, false, false)));
 }
+
+/// The warning names each package merged ahead of a runtime dependency and
+/// the dependency it needs, sorted as the resolver recorded them.
+/// Portage: depgraph.py, _show_ignored_runtime_deps
+#[test]
+fn ignored_runtime_deps_warning_names_packages_and_their_requirements() {
+    assert_eq!(ignored_runtime_deps_warning(&[]), None);
+    let deps = vec![portage_repo::IgnoredRuntimeDep {
+        package: "app-misc/A-1".to_string(),
+        requires: vec!["app-misc/B-1".to_string()],
+    }];
+    assert_eq!(
+        ignored_runtime_deps_warning(&deps).unwrap(),
+        "\n!!! The following packages will be merged before their runtime\n!!! dependencies, in order to break a circular dependency. They\n!!! may not work until the packages listed below them are merged:\n  app-misc/A-1\n    requires app-misc/B-1\n"
+    );
+}

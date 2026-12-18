@@ -3855,6 +3855,7 @@ mod merge_order;
 mod metadata_cache;
 mod pass;
 mod pass_helpers;
+mod porting_3_0_84_backtrack;
 mod pretend;
 mod queue;
 mod rebuild_scan;

@@ -32,3 +32,8 @@ The last gates before execution: ABI rebuilds, changed-deps report, buildpkgonly
 
 ## fn failure_gates (#844)
 - After the Portage-style blocker Error block it prints nothing more (#852): the block rows already refuse the plan. `GraphResult::blocked_orphans` used to be printed here, one message per kept consumer (stderr), and repeated the block once per consumer. stdout and rc are untouched.
+
+## fn ignored_runtime_deps_warning
+- 3.0.84 prompt 1016 (bug 647824): after a circular dependency is broken by
+  putting a package before one of its runtime dependencies, the warning lists
+  each package and the dependencies it still needs. Suppressed under `--quiet`.

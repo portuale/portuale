@@ -5,6 +5,29 @@ use portage_profile::Config;
 use portage_repo::GraphResult;
 use portage_repo::RepoConfig;
 
+/// The warning for packages the merge order puts before a runtime dependency
+/// they need, or `None` when there are none.
+// Portage: depgraph.py, _show_ignored_runtime_deps
+pub(crate) fn ignored_runtime_deps_warning(
+    ignored: &[portage_repo::IgnoredRuntimeDep],
+) -> Option<String> {
+    if ignored.is_empty() {
+        return None;
+    }
+    let mut out = String::from(
+        "\n!!! The following packages will be merged before their runtime\n\
+         !!! dependencies, in order to break a circular dependency. They\n\
+         !!! may not work until the packages listed below them are merged:\n",
+    );
+    for entry in ignored {
+        out.push_str(&format!("  {}\n", entry.package));
+        for child in &entry.requires {
+            out.push_str(&format!("    requires {child}\n"));
+        }
+    }
+    Some(out)
+}
+
 /// The values [`final_gates`] reads from its caller.
 pub(crate) struct FinalGatesArgs<'a> {
     pub(crate) opts: &'a EmergeOpts<'a>,
@@ -112,6 +135,15 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
         )
     {
         eprint!("{block}");
+    }
+
+    // Packages merged before one of their runtime dependencies to break a
+    // cycle: they may not work until the rest of the cycle merges.
+    // Portage: depgraph.py, _show_ignored_runtime_deps
+    if !opts.quiet
+        && let Some(text) = ignored_runtime_deps_warning(&result.ignored_runtime_deps)
+    {
+        eprint!("{text}");
     }
 
     // The `--changed-deps-report` WARN block, ported verbatim (plain text like

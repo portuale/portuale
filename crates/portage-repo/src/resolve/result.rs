@@ -31,6 +31,16 @@ pub struct InstalledMaskedEntry {
     pub mask_entry: Option<String>,
 }
 
+/// One package the merge order puts before a runtime dependency it still
+/// needs, because the cycle around them could only be broken that way.
+/// `package` and each `requires` entry are `cat/pkg-version` CPVs.
+// Portage: depgraph.py, _find_ignored_runtime_deps
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnoredRuntimeDep {
+    pub package: String,
+    pub requires: Vec<String>,
+}
+
 /// Why a resolve was abandoned: Portage's `_create_graph` returns 0 the moment a
 /// required dep cannot be satisfied or `_serialize_tasks` gives up on a cycle, and
 /// `action_build` then runs `display_problems()` without ever calling `display()`,
@@ -306,6 +316,10 @@ pub struct GraphResult {
     /// changed-deps report. Scope: the `package.mask` reason only.
     // Portage: depgraph.py, display_problems
     pub installed_masked: Vec<InstalledMaskedEntry>,
+    /// Packages merged before one of their runtime dependencies to break a
+    /// cycle, sorted by package CPV; each `requires` list is sorted.
+    // Portage: depgraph.py, _find_ignored_runtime_deps; _show_ignored_runtime_deps
+    pub ignored_runtime_deps: Vec<IgnoredRuntimeDep>,
     /// Binaries the `--binpkg-respect-user-patches` filter dropped for cps
     /// that merge (ebuild or binary): the success-path ignored-binaries
     /// block. Empty unless a binary pool was consulted.

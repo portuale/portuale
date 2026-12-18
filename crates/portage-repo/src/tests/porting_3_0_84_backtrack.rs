@@ -1,0 +1,152 @@
+//! Portage 3.0.84 resolver backtracking and circular-dependency prompts
+//! (1011-1014, 1016-1018). Grounded in the upstream resolver tests and the
+//! charter's ordering/dependency properties.
+
+use super::*;
+use md5::Digest as _;
+use std::fmt::Write as _;
+
+/// A scratch config root and repository at `root` with categories and `testrepo`.
+fn scratch_root(tag: &str) -> TempDir {
+    let root = TempDir::new(&format!("portage-repo-3084-{tag}"));
+    let repo = root.join("repo");
+    fs::create_dir_all(repo.join("profiles")).unwrap();
+    fs::write(
+        repo.join("profiles/categories"),
+        "app-misc\ndev-libs\napp-editors\ndev-python\ndev-util\ndev-foo\ndev-lang\nmedia-libs\n",
+    )
+    .unwrap();
+    fs::write(repo.join("profiles/repo_name"), "testrepo\n").unwrap();
+    fs::create_dir_all(root.join("etc/portage")).unwrap();
+    fs::write(
+        root.join("etc/portage/repos.conf"),
+        format!(
+            "[DEFAULT]\nmain-repo = testrepo\n\n[testrepo]\nlocation = {}\n",
+            repo.display()
+        ),
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("distfiles")).unwrap();
+    root
+}
+
+/// Write one ebuild and its md5-cache entry under `root/repo`.
+fn write_ebuild(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
+    let (category, pf) = cpv.split_once('/').expect("category/pf");
+    let package = pf.rsplit_once('-').expect("pf").0;
+    let mut vars = vec![("EAPI", "8"), ("SLOT", slot), ("KEYWORDS", "amd64")];
+    vars.extend_from_slice(fields);
+    let body: String = vars.iter().map(|(k, v)| format!("{k}=\"{v}\"\n")).collect();
+    let dir = root.join("repo").join(category).join(package);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(format!("{pf}.ebuild")), body.as_bytes()).unwrap();
+    let md5 = portage_util::hex_lower(&md5::Md5::digest(body.as_bytes()));
+    let mut entry = "DEFINED_PHASES=-\nDESCRIPTION=\"backtracking 3.0.84\"\n".to_string();
+    for (k, v) in [("EAPI", "8"), ("SLOT", slot), ("KEYWORDS", "amd64")]
+        .into_iter()
+        .chain(fields.iter().copied())
+    {
+        writeln!(entry, "{k}={v}").unwrap();
+    }
+    writeln!(entry, "_md5_={md5}").unwrap();
+    let cachedir = root.join("repo/metadata/md5-cache").join(category);
+    fs::create_dir_all(&cachedir).unwrap();
+    fs::write(cachedir.join(pf), entry).unwrap();
+}
+
+/// Write one installed package into `root`'s vdb.
+fn install_pkg(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
+    let (category, pf) = cpv.split_once('/').expect("category/pf");
+    let dir = root.join("var/db/pkg").join(category).join(pf);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("CATEGORY"), format!("{category}\n")).unwrap();
+    fs::write(dir.join("EAPI"), "8\n").unwrap();
+    fs::write(dir.join("SLOT"), format!("{slot}\n")).unwrap();
+    fs::write(dir.join("repository"), "testrepo\n").unwrap();
+    for (k, v) in fields {
+        fs::write(dir.join(k), format!("{v}\n")).unwrap();
+    }
+}
+
+/// One `Packages` index entry for the scratch local `$PKGDIR`.
+fn binpkg(cpv: &str, slot: &str, fields: &[(&str, &str)]) -> HashMap<String, String> {
+    let mut m = HashMap::from([
+        ("CPV".to_string(), cpv.to_string()),
+        ("SLOT".to_string(), slot.to_string()),
+        ("KEYWORDS".to_string(), "amd64".to_string()),
+        ("REPO".to_string(), "testrepo".to_string()),
+        ("EAPI".to_string(), "8".to_string()),
+    ]);
+    for (k, v) in fields {
+        m.insert((*k).to_string(), (*v).to_string());
+    }
+    m
+}
+
+fn request(root: &Path, atoms: &[&str]) -> ResolveRequest {
+    let mut req = ResolveRequest::new(
+        root,
+        root,
+        &atoms.iter().map(|a| (*a).to_string()).collect::<Vec<_>>(),
+        &test_config(),
+        &root.join("distfiles"),
+    );
+    req.selective = false;
+    req
+}
+
+fn world_request(root: &Path, world: &[&str]) -> ResolveRequest {
+    let mut req = request(root, world);
+    req.selective = true;
+    req.update = true;
+    req.deep = Deep::Unlimited;
+    req.set_args = world.iter().map(|w| (*w).to_string()).collect();
+    req.config.complete_seed_atoms = world.iter().map(|w| (*w).to_string()).collect();
+    req
+}
+
+fn merged(result: &GraphResult) -> Vec<String> {
+    result
+        .entries
+        .iter()
+        .filter_map(|e| {
+            let ver = merge_bound_version(&e.outcome)?;
+            let binary = if e.source == CandidateSource::Binary {
+                "[binary]"
+            } else {
+                ""
+            };
+            Some(format!("{binary}{}/{}-{}", e.category, e.package, ver))
+        })
+        .collect()
+}
+
+#[test]
+fn p1016_ignored_runtime_deps() {
+    let root = scratch_root("1016");
+    write_ebuild(
+        &root,
+        "app-misc/p1016a-1",
+        "0",
+        &[("RDEPEND", "app-misc/p1016b")],
+    );
+    write_ebuild(
+        &root,
+        "app-misc/p1016b-1",
+        "0",
+        &[("RDEPEND", "app-misc/p1016a")],
+    );
+    let req = request(&root, &["app-misc/p1016a"]);
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert_eq!(
+        result.ignored_runtime_deps,
+        vec![IgnoredRuntimeDep {
+            package: "app-misc/p1016a-1".to_string(),
+            requires: vec!["app-misc/p1016b-1".to_string()],
+        }]
+    );
+    assert_eq!(
+        merged(&result),
+        vec!["app-misc/p1016a-1", "app-misc/p1016b-1"]
+    );
+}
