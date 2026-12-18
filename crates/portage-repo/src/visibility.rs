@@ -48,6 +48,8 @@ pub(crate) fn metadata_key_accepted(args: MetadataKeyAcceptedArgs<'_>) -> bool {
         use_context_fingerprint(config).hash(&mut h);
         candidate.iuse.hash(&mut h);
         candidate.keywords.hash(&mut h);
+        candidate.eapi.hash(&mut h);
+        candidate.masked_use.hash(&mut h);
         h.finish()
     };
     let key = (
