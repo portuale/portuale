@@ -265,6 +265,7 @@ pub fn run_fetchonly(args: RunFetchonlyArgs<'_>) -> i32 {
             &format!("{}/{}-{version}", entry.category, entry.package),
             &root.display().to_string(),
             Some(&env.portage_builddir().display().to_string()),
+            None,
         );
         let fetch_args = || ebuild_phases::FetchSourcesArgs {
             env: &env,

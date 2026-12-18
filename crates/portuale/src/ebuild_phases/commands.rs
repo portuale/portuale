@@ -182,12 +182,19 @@ pub(crate) async fn run_commands_async(args: RunCommandsAsyncArgs<'_>) -> Result
     if let PhaseLog::Tee(path) | PhaseLog::Capture(path) = log_file {
         extra_env.push(("PORTAGE_LOG_FILE".to_string(), path.display().to_string()));
     }
-    // Publish the task's actual build directory once the environment knows
-    // it; `package.env` can move PORTAGE_TMPDIR per package.
+    // Publish the task's actual build directory and build log once the
+    // environment knows them; `package.env` can move PORTAGE_TMPDIR per
+    // package and PORTAGE_LOGDIR can place the log outside it.
+    let task_builddir = env.portage_builddir().display().to_string();
+    let task_log_file = match log_file {
+        PhaseLog::Tee(path) | PhaseLog::Capture(path) => Some(path.display().to_string()),
+        PhaseLog::Inherit | PhaseLog::Foreground => None,
+    };
     crate::portageq::task_paths(
         &format!("{}/{}", env.category, env.split.pf),
         &root.display().to_string(),
-        Some(&env.portage_builddir().display().to_string()),
+        Some(&task_builddir),
+        task_log_file.as_deref(),
     );
     // A direct `ebuild <file> <phase>` run is a source merge
     // (`EMERGE_FROM=ebuild` rides in `phase_env_vars` already):

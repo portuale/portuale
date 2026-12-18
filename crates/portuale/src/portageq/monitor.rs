@@ -56,6 +56,8 @@ struct Task {
     phase_start: Option<f64>,
     /// `PORTAGE_BUILDDIR` for this task, published once known.
     builddir: Option<String>,
+    /// `PORTAGE_LOG_FILE` for this task, published once known.
+    log_file: Option<String>,
 }
 
 /// Everything one snapshot renders. `max_jobs` is `None` for an unlimited
@@ -199,6 +201,9 @@ fn render_task(task: &Task, now: f64) -> Json {
     row.insert("start_time".to_string(), num(task.start));
     if let Some(builddir) = task.builddir.as_deref().filter(|d| !d.is_empty()) {
         row.insert("builddir".to_string(), Json::Str(builddir.to_string()));
+    }
+    if let Some(log_file) = task.log_file.as_deref().filter(|f| !f.is_empty()) {
+        row.insert("log_file".to_string(), Json::Str(log_file.to_string()));
     }
     Json::Obj(row)
 }
@@ -391,25 +396,33 @@ impl Shared {
                 merge_wait: false,
                 phase_start: Some(now),
                 builddir: None,
+                log_file: None,
             });
         });
     }
 
-    /// Report the task's build directory once it is known. A later report
-    /// updates the row; an absent value leaves it omitted.
-    fn task_paths(&self, cpv: &str, root: &str, builddir: Option<&str>) {
+    /// Report the task's build directory and build log once they are known.
+    /// A later report updates the row; absent values leave either field
+    /// omitted.
+    fn task_paths(&self, cpv: &str, root: &str, builddir: Option<&str>, log_file: Option<&str>) {
         self.change_if(|state| {
             let Some(task) = state.tasks.iter_mut().find(|t| task_matches(t, cpv, root)) else {
                 return false;
             };
-            let Some(builddir) = builddir.filter(|d| !d.is_empty()) else {
-                return false;
-            };
-            if task.builddir.as_deref() == Some(builddir) {
-                return false;
+            let mut changed = false;
+            if let Some(builddir) = builddir.filter(|d| !d.is_empty())
+                && task.builddir.as_deref() != Some(builddir)
+            {
+                task.builddir = Some(builddir.to_string());
+                changed = true;
             }
-            task.builddir = Some(builddir.to_string());
-            true
+            if let Some(log_file) = log_file.filter(|f| !f.is_empty())
+                && task.log_file.as_deref() != Some(log_file)
+            {
+                task.log_file = Some(log_file.to_string());
+                changed = true;
+            }
+            changed
         });
     }
 
@@ -511,9 +524,10 @@ pub(crate) fn task_done(cpv: &str, root: &str) {
     with_active(|s| s.task_done(cpv, root));
 }
 
-/// Report the task's `PORTAGE_BUILDDIR` once the build environment knows it.
-pub(crate) fn task_paths(cpv: &str, root: &str, builddir: Option<&str>) {
-    with_active(|s| s.task_paths(cpv, root, builddir));
+/// Report the task's `PORTAGE_BUILDDIR` and `PORTAGE_LOG_FILE` once the build
+/// environment knows them.
+pub(crate) fn task_paths(cpv: &str, root: &str, builddir: Option<&str>, log_file: Option<&str>) {
+    with_active(|s| s.task_paths(cpv, root, builddir, log_file));
 }
 
 /// The `jobs` counters moved.
@@ -865,6 +879,7 @@ mod tests {
             merge_wait: false,
             phase_start,
             builddir: None,
+            log_file: None,
         }
     }
 
@@ -1385,10 +1400,10 @@ mod tests {
         assert_eq!(str_field(&tasks[0], "kind"), Some("merge"));
     }
 
-    /// A task reports its build directory once known and omits the key while
-    /// it has none; schema 3 advertises the field.
+    /// A task reports its build directory and build log once known and omits
+    /// each key while it has none; schema 3 advertises the builddir field.
     #[test]
-    fn snapshot_includes_builddir() {
+    fn snapshot_includes_paths() {
         let dir = scratch_run_dir("monitor-builddir");
         let run_dir = dir.join("run/portage");
         let monitor = Monitor::start(&run_dir, false);
@@ -1412,13 +1427,18 @@ mod tests {
                 field(&task, "builddir").is_none(),
                 "builddir is omitted before the task has one"
             );
+            assert!(
+                field(&task, "log_file").is_none(),
+                "log_file is omitted before the task has one"
+            );
         }
         live.shared.task_paths(
             "dev-libs/foo-1.2",
             "/",
             Some("/var/tmp/portage/dev-libs/foo-1.2"),
+            Some("/var/log/portage/dev-libs:foo-1.2:20261206-120000.log"),
         );
-        live.shared.task_paths("dev-libs/baz-1", "/", None);
+        live.shared.task_paths("dev-libs/baz-1", "/", None, None);
         let tasks = tasks_of(&read_snapshot(&json_path));
         let foo = tasks
             .iter()
@@ -1432,9 +1452,17 @@ mod tests {
             str_field(foo, "builddir"),
             Some("/var/tmp/portage/dev-libs/foo-1.2")
         );
+        assert_eq!(
+            str_field(foo, "log_file"),
+            Some("/var/log/portage/dev-libs:foo-1.2:20261206-120000.log")
+        );
         assert!(
             field(baz, "builddir").is_none(),
             "no builddir stays omitted"
+        );
+        assert!(
+            field(baz, "log_file").is_none(),
+            "no log_file stays omitted"
         );
     }
 

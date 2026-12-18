@@ -48,13 +48,18 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   its `PORTAGE_BUILDDIR` (omitted until then). `operation` is always `merge`,
   `pid` is `null` (portuale does not track the phase pid), no `resources` (the
   cgroup reader is not wired). `elapsed` freezes at build end while the task
-  waits. `builddir` comes from `task_paths(cpv, root, builddir)`:
+  waits. `builddir` and `log_file` come from
+  `task_paths(cpv, root, builddir, log_file)`:
   `ebuild_phases/commands.rs` reports the computed environment's builddir
-  before the first phase, `emerge_build/fetchonly.rs` reports the fetch
-  environment's builddir, and `ebuild_merge/from_binpkg.rs` reports the
-  binary merge's builddir; a report for a task not in flight is a no-op.
-  `package.env` can move `PORTAGE_TMPDIR`, so the actual path is published
-  rather than derived by readers.
+  and `PORTAGE_LOG_FILE` before the first phase,
+  `emerge_build/fetchonly.rs` reports the fetch environment's builddir
+  (no log), and `ebuild_merge/from_binpkg.rs` reports the binary merge's
+  builddir and build log; a report for a task not in flight is a no-op.
+  Each field is omitted until the task has one. `package.env` can move
+  `PORTAGE_TMPDIR`, and with `PORTAGE_LOGDIR` set the log lives there
+  instead of `${T}/build.log` (possibly as a gzip stream under
+  `compress-build-logs`), so the actual paths are published rather than
+  derived by readers.
 - Sorting follows `_PHASE_LIFECYCLE_ORDER` (scheduler states and fallback task
   kinds, including `clean`, with `nofetch` before `unpack`), then phase entry
   time, CPV and root. `phase_start_time` is the time the current phase was
@@ -218,9 +223,9 @@ The observability writer: `emerge-<pid>.json` plus `emerge-<pid>.sock` under
   status file `0644`.
 - `resolve_monitor_uses_the_same_modes`: the resolve-time monitor produces
   the same three modes.
-- `snapshot_includes_builddir`: schema 3, `builddir` omitted before a task
-  has one, then published from `task_paths` for the matching task while a
-  task with no path keeps the key absent.
+- `snapshot_includes_paths`: schema 3, `builddir` and `log_file` omitted
+  before a task has them, then published from `task_paths` for the matching
+  task while a task with no path keeps both keys absent.
 - `only_the_socket_group_may_change`: the directory, `.json` and `.sock` keep
   the writer's uid; the directory and `.json` keep the writer's gid, while
   the socket keeps it or takes the portage group.

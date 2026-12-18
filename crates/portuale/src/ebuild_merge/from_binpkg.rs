@@ -215,10 +215,12 @@ pub fn merge_binpkg(
     if builddir.exists() {
         std::fs::remove_dir_all(&builddir).map_err(|e| format!("{}: {e}", builddir.display()))?;
     }
+    let task_log_file = binary_build_log_path(options, portage_tmpdir, &category, &package, &pf);
     crate::portageq::task_paths(
         &format!("{category}/{pf}"),
         &root.display().to_string(),
         Some(&builddir.display().to_string()),
+        Some(&task_log_file.display().to_string()),
     );
     let image = builddir.join("image");
     let build_info = builddir.join("build-info");
@@ -235,7 +237,7 @@ pub fn merge_binpkg(
     // they reach the terminal (the failure replay shows them under `-q`).
     // Portage: _emerge/Binpkg.py, _unpack_metadata / _setup_exit
     write_extract_log(
-        &binary_build_log_path(options, portage_tmpdir, &category, &package, &pf),
+        &task_log_file,
         &ExtractLogFacts {
             cpv: &format!("{category}/{pf}"),
             slot: &full_slot,
