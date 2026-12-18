@@ -41,6 +41,9 @@ fn slot_conflict_mask_choices_groups_missed_update_siblings() {
     };
     let choices = slot_conflict_mask_choices(SlotConflictMaskChoicesArgs {
         root: Path::new("/"),
+        local_binpkg: None,
+        usepkg: false,
+        getbinpkg: false,
         excluded: &[],
         params: &BacktrackParams::default(),
         slot_pullers: &pullers,
@@ -158,6 +161,9 @@ fn slot_conflict_mask_choices_skips_an_already_masked_sibling() {
     );
     let choices = slot_conflict_mask_choices(SlotConflictMaskChoicesArgs {
         root: Path::new("/"),
+        local_binpkg: None,
+        usepkg: false,
+        getbinpkg: false,
         excluded: &[],
         params: &params,
         slot_pullers: &pullers,
@@ -203,4 +209,80 @@ fn live_forced_upgrades_skip_a_version_the_backtracker_masked() {
         }],
     );
     assert_eq!(live(&params), ["8.1.3"], "the masked version is not seeded");
+}
+
+#[test]
+fn slot_conflict_mask_choices_groups_built_packages_with_no_visible_ebuild() {
+    // Built packages with no visible ebuild are skipped by the default
+    // similar-available iteration, but a slot conflict includes them in the
+    // same mask group.
+    // Portage: depgraph.py, _iter_similar_available (selectable_built)
+    let repos = find_repos(&fixtures_root()).expect("fixture repos resolve");
+    let config = test_config();
+    let puller = |pkg: &str, ver: &str, atom: &str| {
+        (
+            "dev-libs".to_string(),
+            pkg.to_string(),
+            ver.to_string(),
+            atom.to_string(),
+        )
+    };
+    let mut pullers: SlotPullers = HashMap::new();
+    pullers.insert(
+        ("dev-libs".to_string(), "p1011bin".to_string()),
+        vec![
+            puller("p1011a", "1", "=dev-libs/p1011bin-2"),
+            puller("p1011b", "1", "=dev-libs/p1011bin-3"),
+        ],
+    );
+    let instance = |ver: &str| SlotConflictInstance {
+        version: ver.to_string(),
+        sub_slot: "0".to_string(),
+        repo_name: "testrepo".to_string(),
+        use_display: Vec::new(),
+        parents: Vec::new(),
+        installed: false,
+    };
+    let sc = SlotConflict {
+        category: "dev-libs".to_string(),
+        package: "p1011bin".to_string(),
+        slot: "0".to_string(),
+        resolved_version: "2".to_string(),
+        conflicting_atom: "=dev-libs/p1011bin-3".to_string(),
+        instances: vec![instance("2"), instance("3")],
+    };
+    let bin = |ver: &str| {
+        HashMap::from([
+            ("CPV".to_string(), format!("dev-libs/p1011bin-{ver}")),
+            ("SLOT".to_string(), "0".to_string()),
+            ("KEYWORDS".to_string(), "amd64".to_string()),
+            ("REPO".to_string(), "testrepo".to_string()),
+            ("EAPI".to_string(), "8".to_string()),
+            ("BUILD_ID".to_string(), ver.to_string()),
+        ])
+    };
+    let local = BinaryIndex::from_entries(vec![bin("1"), bin("4")]);
+    let choices = slot_conflict_mask_choices(SlotConflictMaskChoicesArgs {
+        root: Path::new("/"),
+        local_binpkg: Some(&local),
+        usepkg: true,
+        getbinpkg: false,
+        excluded: &[],
+        params: &BacktrackParams::default(),
+        slot_pullers: &pullers,
+        sc: &sc,
+        config: &config,
+        gate: crate::test_gate(&repos),
+    });
+    let target_two = choices
+        .iter()
+        .find(|c| c.target.2 == "2")
+        .expect("choice for version 2");
+    let similar: Vec<&str> = target_two
+        .similar
+        .iter()
+        .map(|s| s.target.2.as_str())
+        .collect();
+    assert!(similar.contains(&"1"), "{similar:?}");
+    assert!(similar.contains(&"4"), "{similar:?}");
 }

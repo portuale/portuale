@@ -55,7 +55,6 @@ fn write_ebuild(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
 }
 
 /// Write one installed package into `root`'s vdb.
-#[allow(dead_code)]
 fn install_pkg(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
     let (category, pf) = cpv.split_once('/').expect("category/pf");
     let dir = root.join("var/db/pkg").join(category).join(pf);
@@ -70,7 +69,6 @@ fn install_pkg(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
 }
 
 /// One `Packages` index entry for the scratch local `$PKGDIR`.
-#[allow(dead_code)]
 fn binpkg(cpv: &str, slot: &str, fields: &[(&str, &str)]) -> HashMap<String, String> {
     let mut m = HashMap::from([
         ("CPV".to_string(), cpv.to_string()),
@@ -97,7 +95,6 @@ fn request(root: &Path, atoms: &[&str]) -> ResolveRequest {
     req
 }
 
-#[allow(dead_code)]
 fn world_request(root: &Path, world: &[&str]) -> ResolveRequest {
     let mut req = request(root, world);
     req.selective = true;
@@ -742,5 +739,94 @@ fn p1012_p1013_backtrack_mask_similar() {
         result.outcome
     );
     assert_eq!(merged(&result), vec!["dev-libs/p1012l-1"]);
+    assert!(result.slot_conflicts.is_empty());
+}
+
+fn p1011_root(tag: &str) -> TempDir {
+    let root = scratch_root(tag);
+    write_ebuild(&root, "dev-libs/p1011ts-0.25.10", "0/0.25.10", &[]);
+    write_ebuild(&root, "dev-libs/p1011ts-0.26.12", "0/0.26.12", &[]);
+    write_ebuild(
+        &root,
+        "app-editors/p1011nvim-1",
+        "0",
+        &[("RDEPEND", "=dev-libs/p1011ts-0.25*:=")],
+    );
+    write_ebuild(
+        &root,
+        "dev-python/p1011pyts-0.25",
+        "0",
+        &[("RDEPEND", ">=dev-libs/p1011ts-0.25:=")],
+    );
+    write_ebuild(
+        &root,
+        "dev-python/p1011pyts-0.26",
+        "0",
+        &[
+            ("DEPEND", ">=dev-libs/p1011ts-0.26.1:="),
+            ("RDEPEND", ">=dev-libs/p1011ts-0.26:="),
+        ],
+    );
+    write_ebuild(
+        &root,
+        "dev-util/p1011pc-1",
+        "0",
+        &[("RDEPEND", ">=dev-python/p1011pyts-0.25")],
+    );
+    write_ebuild(
+        &root,
+        "dev-util/p1011pc-2",
+        "0",
+        &[("RDEPEND", ">=dev-python/p1011pyts-0.26")],
+    );
+    install_pkg(&root, "dev-libs/p1011ts-0.25.10", "0/0.25.10", &[]);
+    install_pkg(
+        &root,
+        "app-editors/p1011nvim-1",
+        "0",
+        &[("RDEPEND", "=dev-libs/p1011ts-0.25*:0/0.25.10=")],
+    );
+    install_pkg(
+        &root,
+        "dev-python/p1011pyts-0.25",
+        "0",
+        &[("RDEPEND", ">=dev-libs/p1011ts-0.25:0/0.25.10=")],
+    );
+    install_pkg(
+        &root,
+        "dev-util/p1011pc-1",
+        "0",
+        &[("RDEPEND", ">=dev-python/p1011pyts-0.25")],
+    );
+    root
+}
+
+#[test]
+fn p1011_slot_conflict_stale_binpkgs() {
+    // The pkgcheck update must be skipped and the old tree-sitter binary
+    // packages masked together with tree-sitter-0.25.10 in a single
+    // backtracking step.
+    let root = p1011_root("1011");
+    let mut req = world_request(&root, &["app-editors/p1011nvim", "dev-util/p1011pc"]);
+    req.config.scanned_binpkgs = Some(
+        (1..5)
+            .map(|i| {
+                binpkg(
+                    &format!("dev-libs/p1011ts-0.25.{i}"),
+                    &format!("0/0.25.{i}"),
+                    &[],
+                )
+            })
+            .collect(),
+    );
+    req.usepkg = true;
+    req.backtrack_max = 6;
+    let result = req.resolve().unwrap_or_else(|e| panic!("resolve: {e}"));
+    assert!(
+        matches!(result.outcome, ResolveOutcome::Complete),
+        "{:?}",
+        result.outcome
+    );
+    assert_eq!(merged(&result), Vec::<String>::new());
     assert!(result.slot_conflicts.is_empty());
 }

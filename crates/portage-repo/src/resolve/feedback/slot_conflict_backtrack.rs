@@ -16,6 +16,9 @@ pub(crate) fn step_slot_conflict_backtrack(
         let choices = slot_conflict_mask_choices(SlotConflictMaskChoicesArgs {
             root: ctx.root,
             excluded: ctx.excluded,
+            local_binpkg: Some(&ctx.local_binpkg),
+            usepkg: ctx.usepkg || ctx.usepkgonly,
+            getbinpkg: ctx.getbinpkg,
             params: grown,
             slot_pullers: &pass.slot_pullers,
             sc: &pass.slot_conflicts[0],
@@ -28,11 +31,16 @@ pub(crate) fn step_slot_conflict_backtrack(
         let added = choices.iter().any(|c| {
             c.similar
                 .iter()
-                .map(|s| (&s.target, &s.parents))
-                .chain(std::iter::once((&c.target, &c.parents)))
-                .any(|((cat, pkg, ver), parents)| {
+                .map(|s| (&s.target, &s.parents, s.installed))
+                .chain(std::iter::once((&c.target, &c.parents, false)))
+                .any(|((cat, pkg, ver), parents, installed)| {
+                    let neg = if installed {
+                        format!("!={cat}/{pkg}-{ver}[installed]")
+                    } else {
+                        format!("!={cat}/{pkg}-{ver}")
+                    };
                     let entry = MaskEntry {
-                        neg: format!("!={cat}/{pkg}-{ver}"),
+                        neg,
                         reason: MaskReason::SlotConflict {
                             parents: parents.clone(),
                         },

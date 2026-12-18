@@ -426,6 +426,9 @@ fn collect_feedback_collects_a_dropped_pin_once() {
     let sc = souprov_conflict_161();
     let probe = slot_conflict_mask_choices(SlotConflictMaskChoicesArgs {
         root: Path::new("/"),
+        local_binpkg: None,
+        usepkg: false,
+        getbinpkg: false,
         excluded: &[],
         params: &BacktrackParams::default(),
         slot_pullers: &HashMap::new(),

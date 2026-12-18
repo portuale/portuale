@@ -79,6 +79,11 @@ pub(crate) fn conflict_parent_key(parent_cpv: &str) -> (String, String, String) 
 pub(crate) struct SlotConflictMaskChoicesArgs<'a> {
     pub(crate) root: &'a Path,
     pub(crate) excluded: &'a [String],
+    /// Local `$PKGDIR` index for the built-package suffix of the similar
+    /// group; `None` in unit callers without a binary pool.
+    pub(crate) local_binpkg: Option<&'a BinaryIndex>,
+    pub(crate) usepkg: bool,
+    pub(crate) getbinpkg: bool,
     pub(crate) params: &'a BacktrackParams,
     pub(crate) slot_pullers: &'a SlotPullers,
     pub(crate) sc: &'a SlotConflict,
@@ -101,6 +106,9 @@ pub(crate) fn slot_conflict_mask_choices(args: SlotConflictMaskChoicesArgs<'_>) 
     let SlotConflictMaskChoicesArgs {
         root,
         excluded,
+        local_binpkg,
+        usepkg,
+        getbinpkg,
         params,
         slot_pullers,
         sc,
@@ -239,6 +247,72 @@ pub(crate) fn slot_conflict_mask_choices(args: SlotConflictMaskChoicesArgs<'_>) 
                         if subset.is_empty() {
                             continue;
                         }
+                        similar.push(SimilarMask {
+                            target: (sc.category.clone(), sc.package.clone(), c.version.clone()),
+                            parents: subset,
+                            installed: false,
+                        });
+                    }
+                }
+                // Built packages for the slot are skipped by the default
+                // similar-available iteration only when they lack a visible
+                // ebuild or twin an installed instance; a slot conflict
+                // includes them in the same mask group.
+                // Portage: depgraph.py, _iter_similar_available (selectable_built)
+                if let Some(local) = local_binpkg
+                    && (usepkg || getbinpkg)
+                {
+                    let mut bins = list_binary_candidates(local, &sc.category, &sc.package);
+                    if getbinpkg {
+                        bins.extend(list_remote_binary_candidates(
+                            &config.binrepos,
+                            root,
+                            local,
+                            &sc.category,
+                            &sc.package,
+                        ));
+                    }
+                    let masked =
+                        params.masked_negatives_for(&(sc.category.clone(), sc.package.clone()));
+                    let mut seen: Vec<String> = similar
+                        .iter()
+                        .filter(|s| !s.installed)
+                        .map(|s| s.target.2.clone())
+                        .collect();
+                    seen.push(ver.clone());
+                    bins.sort_by(|a, b| vercmp_ordering(&b.version, &a.version));
+                    for c in bins {
+                        if c.slot != sc.slot
+                            || seen.contains(&c.version)
+                            || !is_visible(&c, &sc.category, &sc.package, config)
+                        {
+                            continue;
+                        }
+                        let cand_str = c.match_str(&sc.category, &sc.package);
+                        if excluded
+                            .iter()
+                            .any(|ex| matches_cli_option_atom(ex, &cand_str))
+                        {
+                            continue;
+                        }
+                        let plain = format!("!={}/{}-{}", sc.category, sc.package, c.version);
+                        if masked.iter().any(|neg| {
+                            *neg == plain || binary_mask_hides(neg, &sc.category, &sc.package, &c)
+                        }) {
+                            continue;
+                        }
+                        let subset: Vec<((String, String, String), String)> = parents
+                            .iter()
+                            .filter(|(_, atom)| {
+                                !portage_dep::match_from_list(atom, &[cand_str.as_str()])
+                                    .is_some_and(|m| !m.is_empty())
+                            })
+                            .cloned()
+                            .collect();
+                        if subset.is_empty() {
+                            continue;
+                        }
+                        seen.push(c.version.clone());
                         similar.push(SimilarMask {
                             target: (sc.category.clone(), sc.package.clone(), c.version.clone()),
                             parents: subset,
