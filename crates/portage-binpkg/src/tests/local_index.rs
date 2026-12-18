@@ -410,7 +410,7 @@ fn populate_local_pkgdir_reindex_drops_a_removed_files_index_stanza() {
              \n\
              CPV: dev-libs/gonepkg-1.0\nSLOT: 0\nSIZE: 12345\n_mtime_: 1\nPATH: dev-libs/gonepkg-1.0.tbz2\n\
              \n\
-             BDEPEND: \nBUILD_ID: \nBUILD_TIME: 0\nCHOST: x86_64-pc-linux-gnu\nDEFINED_PHASES: install\nDEPEND: \nEAPI: 8\nIDEPEND: \nIUSE: \nKEYWORDS: amd64\nLICENSE: MIT\nPDEPEND: \nPROPERTIES: \nPROVIDES: \nRDEPEND: dev-libs/samepkg\nrepository: gentoo\nREQUIRES: \nRESTRICT: \nUSE: \nCPV: dev-libs/packagepkg-1.0\nSLOT: 0\nSIZE: {}\n_mtime_: {}\nPATH: dev-libs/packagepkg-1.0.tbz2\n",
+             BDEPEND: \nBUILD_ID: \nBUILD_TIME: 0\nCHOST: x86_64-pc-linux-gnu\nDEFINED_PHASES: install\nDEPEND: \nEAPI: 8\nIDEPEND: \nIUSE: \nKEYWORDS: amd64\nLICENSE: MIT\nMASKED_USE: \nPDEPEND: \nPROPERTIES: \nPROVIDES: \nRDEPEND: dev-libs/samepkg\nrepository: gentoo\nREQUIRES: \nRESTRICT: \nUSE: \nCPV: dev-libs/packagepkg-1.0\nSLOT: 0\nSIZE: {}\n_mtime_: {}\nPATH: dev-libs/packagepkg-1.0.tbz2\n",
             st.len(),
             file_mtime(&st),
         ),
