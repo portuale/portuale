@@ -4,6 +4,9 @@
 # summary: fmt/clippy status, cargo test totals + failing names, contract
 # suite tail + failing names. Never run it while a bed run is active.
 set -u
+# Never read the caller's stdin: a test that reads a non-terminal stdin (genlop -p)
+# blocks for ever on the open pipe a background launcher passes down.
+exec </dev/null
 cd "$(dirname "$0")/../.." || exit 2
 # An empty $1 would resolve OUT to $PWD (and the refusal path below would
 # delete it): refuse it before anything else (#762).
