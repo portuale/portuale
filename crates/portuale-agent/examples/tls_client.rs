@@ -318,7 +318,9 @@ fn client_config(
             .add(certificate.map_err(|error| format!("{}: {error}", ca.display()))?)
             .map_err(|error| format!("{}: {error}", ca.display()))?;
     }
-    let builder = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+    let builder = ClientConfig::builder_with_provider(ring_provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|error| error.to_string())?
         .with_root_certificates(roots);
     let mut config = match (cert, key) {
         (Some(cert), Some(key_file)) => {
@@ -348,4 +350,11 @@ where
         .await
         .map_err(|error| format!("write: {error}"))?;
     writer.flush().await.map_err(|error| error.to_string())
+}
+
+// rustls 0.23.48 deprecated the ring provider (no post-quantum key exchange);
+// the build stays on ring.
+#[allow(deprecated)]
+fn ring_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    std::sync::Arc::new(rustls::crypto::ring::default_provider())
 }

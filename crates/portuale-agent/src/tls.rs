@@ -83,10 +83,19 @@ pub fn server_config(files: &TlsFiles) -> Result<Arc<ServerConfig>, String> {
             files.client_ca.display()
         ));
     }
-    let verifier = rustls::server::WebPkiClientVerifier::builder(Arc::new(roots))
-        .build()
-        .map_err(|error| format!("{}: {error}", files.client_ca.display()))?;
-    let mut config = ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+    // rustls 0.23.48 deprecated the ring provider (no post-quantum key
+    // exchange); the build stays on ring, so the warning is silenced here.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots),
+        provider.clone(),
+    )
+    .build()
+    .map_err(|error| format!("{}: {error}", files.client_ca.display()))?;
+    let mut config = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|error| error.to_string())?
         .with_client_cert_verifier(verifier)
         .with_single_cert(certificates, key)
         .map_err(|error| {

@@ -55,12 +55,12 @@ url = "https://github.com/vivo75/brush"
 kind = "cargo-git-dependency"
 checkout_path = "3rdparty/brush"
 ref = "main"
-commit = "cf33d6cc49339225dff596de678cea963049beac"
+commit = "7ecc886588dd436113747c8768b40afd811662f3"
 pinned_in = "crates/portuale/Cargo.toml"
-pinned_at = "2026-12-03"
+pinned_at = "2026-12-19"
 tracking_doc = "docs/brush-pin.md"
 # Thin fork (since 2026-09-05): vivo75/brush `main` = upstream
-# reubeno/brush `main` (b2348594) + the three still-carried
+# reubeno/brush `main` (1d4a77fb) + the three still-carried
 # docs/brush-pr/ fixes (02 `f3bf115c`, 04 `07a3723a`, 05's regression
 # test `868ff957`), nothing else; exact-commit pinned. Fixes 01, 03 and
 # 06's `export` half landed upstream as #1416, #1276 and #1564 and are

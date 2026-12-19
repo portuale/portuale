@@ -82,8 +82,8 @@ portage-versions = { path = "../portage-versions" }
 #     Draft, so the fork carries the small builtin-local fix instead.
 # See docs/brush-pin.md for the tracking record and the periodic re-pin
 # checklist (bump the rev to a newer `main`, re-run the suite).
-brush-core = { git = "https://github.com/vivo75/brush", rev = "cf33d6cc49339225dff596de678cea963049beac" }
-brush-builtins = { git = "https://github.com/vivo75/brush", rev = "cf33d6cc49339225dff596de678cea963049beac" }
+brush-core = { git = "https://github.com/vivo75/brush", rev = "7ecc886588dd436113747c8768b40afd811662f3" }
+brush-builtins = { git = "https://github.com/vivo75/brush", rev = "7ecc886588dd436113747c8768b40afd811662f3" }
 # The `--remote-list-installed` printer always emits JSON.
 serde_json = "1"
 # "rt-multi-thread", not just "rt": a single-threaded runtime deadlocks
@@ -181,7 +181,7 @@ clap = "4"
 # WITHOUT fuser's `libfuse` feature: fuser then speaks the kernel protocol
 # itself and mounts through the `fusermount3` helper, so no C library is
 # linked and the musl-static story is untouched.
-fuser = { version = "0.19", default-features = false, optional = true }
+fuser = { version = "0.22", default-features = false, optional = true }
 
 [features]
 # feat#157 (#305): optional VDB backend features. Q6 default: vdb-sqlite

@@ -217,7 +217,9 @@ fn client_config(
     for certificate in CertificateDer::pem_slice_iter(server_ca_pem.as_bytes()) {
         roots.add(certificate.unwrap()).unwrap();
     }
-    let builder = rustls::ClientConfig::builder_with_protocol_versions(versions)
+    let builder = rustls::ClientConfig::builder_with_provider(ring_provider())
+        .with_protocol_versions(versions)
+        .unwrap()
         .with_root_certificates(roots);
     let mut config = match client {
         Some(client) => {
@@ -557,4 +559,11 @@ async fn tcp_root_shell_probe() {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     println!("fingerprint {fingerprint}");
+}
+
+// rustls 0.23.48 deprecated the ring provider (no post-quantum key exchange);
+// the build stays on ring.
+#[allow(deprecated)]
+fn ring_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    std::sync::Arc::new(rustls::crypto::ring::default_provider())
 }

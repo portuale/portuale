@@ -224,6 +224,7 @@ impl Filesystem for Fs {
         _umask: u32,
         _rdev: u32,
         _owner: fuser::Owner,
+        _security_contexts: &[fuser::SecurityContext<'_>],
         reply: ReplyEntry,
     ) {
         // Portage creates regular files with open(O_CREAT), which
@@ -242,6 +243,7 @@ impl Filesystem for Fs {
         mode: u32,
         _umask: u32,
         _owner: fuser::Owner,
+        _security_contexts: &[fuser::SecurityContext<'_>],
         reply: ReplyEntry,
     ) {
         let rw = match self.rw(WriteOp::Mkdir) {
@@ -283,6 +285,7 @@ impl Filesystem for Fs {
         _link_name: &OsStr,
         _target: &Path,
         _owner: fuser::Owner,
+        _security_contexts: &[fuser::SecurityContext<'_>],
         reply: ReplyEntry,
     ) {
         match self.rw(WriteOp::Symlink) {
@@ -531,6 +534,7 @@ impl Filesystem for Fs {
         _value: &[u8],
         _flags: i32,
         _position: u32,
+        _kill_sgid: bool,
         reply: ReplyEmpty,
     ) {
         match self.rw(WriteOp::Setxattr) {
@@ -569,6 +573,7 @@ impl Filesystem for Fs {
         flags: i32,
         _kill_suid_gid: bool,
         _owner: fuser::Owner,
+        _security_contexts: &[fuser::SecurityContext<'_>],
         reply: ReplyCreate,
     ) {
         let rw = match self.rw(WriteOp::Create) {
@@ -617,7 +622,7 @@ impl Filesystem for Fs {
         _offset_out: u64,
         _len: u64,
         _flags: fuser::CopyFileRangeFlags,
-        reply: fuser::ReplyWrite,
+        reply: fuser::ReplyCopyFileRange,
     ) {
         // Portage copies with `shutil.copyfile`, which falls back to plain
         // writes on EOPNOTSUPP.
