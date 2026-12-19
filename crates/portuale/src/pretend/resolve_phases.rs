@@ -2,6 +2,7 @@
 
 use crate::pretend::*;
 use portage_profile::Config;
+use portage_repo::BuildpkgProactive;
 use portage_repo::GraphResult;
 use portage_repo::RepoConfig;
 
@@ -183,6 +184,8 @@ pub(crate) fn resolve_once(args: ResolveOnceArgs<'_>) -> Result<GraphResult, por
         verbose,
         ref usepkg_exclude,
         ref usepkg_include,
+        buildpkg_opt,
+        ref buildpkg_exclude,
         rebuilt_binaries_timestamp,
         newrepo,
         buildpkgonly,
@@ -218,6 +221,16 @@ pub(crate) fn resolve_once(args: ResolveOnceArgs<'_>) -> Result<GraphResult, por
     // `repos.conf`'s per-repo `usepkg-exclude`/`usepkg-include` join the CLI lists.
     // Portage: _emerge/depgraph.py:384-392
     let (repo_exclude, repo_include) = portage_repo::repo_usepkg_atoms(config_root);
+    // `FEATURES=buildpkg-proactive` hands the resolver the inputs of
+    // Portage's `binpkg_wanted`.
+    let features = config_features_list(config);
+    let has_feature = |name: &str| features.iter().any(|t| t == name);
+    let buildpkg_proactive = has_feature("buildpkg-proactive").then(|| BuildpkgProactive {
+        buildpkg: buildpkg_from_config(buildpkg_opt, config),
+        buildsyspkg: has_feature("buildsyspkg"),
+        buildpkg_live: has_feature("buildpkg-live"),
+        exclude: buildpkg_exclude.to_vec(),
+    });
     // New code builds a `ResolveRequest` and calls the runtime-selected
     // `Resolver` directly (see `resolve_pretend_graph`'s doc comment) --
     // this is the one production call site that carries `--solver=`.
@@ -255,6 +268,7 @@ pub(crate) fn resolve_once(args: ResolveOnceArgs<'_>) -> Result<GraphResult, por
         binpkg_respect_user_patches_explicit: binpkg_respect_user_patches.is_some(),
         usepkg_exclude: usepkg_exclude.iter().cloned().chain(repo_exclude).collect(),
         usepkg_include: usepkg_include.iter().cloned().chain(repo_include).collect(),
+        buildpkg_proactive,
         rebuilt_binaries,
         rebuilt_binaries_timestamp,
         newrepo,

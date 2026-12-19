@@ -418,9 +418,12 @@ Proactively rebuild packages that have no (usable) binary package. This only
 applies to installed packages that Portage is already checking but would
 otherwise not consider rebuilding, e.g. because they're already up-to-date.
 This does nothing unless \fBbuildpkg\fR or \fBbuildsyspkg\fR is also enabled.
-When \fBemerge\fR(1) \fB--binpkg-respect-use\fR or \fB--binpkg-changed-deps\fR
-are enabled (they usually are), binary packages will also be rebuilt if the USE
-flags or dependencies have changed.
+When \fBemerge\fR(1) \fB--binpkg-respect-use\fR, \fB--binpkg-changed-deps\fR
+or \fB--binpkg-respect-user-patches\fR are enabled (they usually are), packages
+will also be rebuilt if the USE flags, dependencies or user patches of every
+existing binary package differ. Packages matching \fBemerge\fR(1)
+\fB--buildpkg-exclude\fR are left alone, and the check only runs under
+\fB--update\fR.
 .TP
 .B buildsyspkg
 Build binary packages for just packages in the system set.

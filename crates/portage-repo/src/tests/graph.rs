@@ -4581,6 +4581,7 @@ fn exact_version_update_keeps_arg_pinned_provider() {
             binpkg_respect_user_patches: true,
             usepkg_exclude: Vec::new(),
             usepkg_include: Vec::new(),
+            buildpkg_proactive: None,
             rebuilt_binaries: false,
             rebuilt_binaries_timestamp: None,
             newrepo: false,

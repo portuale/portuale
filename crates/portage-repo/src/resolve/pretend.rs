@@ -585,6 +585,8 @@ pub struct SelectOptions<'a> {
     pub binpkg_respect_user_patches: bool,
     pub usepkg_exclude: &'a [String],
     pub usepkg_include: &'a [String],
+    /// `FEATURES=buildpkg-proactive` when enabled (see `ResolveRequest`).
+    pub buildpkg_proactive: Option<&'a BuildpkgProactive>,
     pub rebuilt_binaries: bool,
     pub rebuilt_binaries_timestamp: Option<u64>,
     pub newrepo: bool,
@@ -630,6 +632,7 @@ impl Default for SelectOptions<'_> {
             binpkg_respect_user_patches: true,
             usepkg_exclude: &[],
             usepkg_include: &[],
+            buildpkg_proactive: None,
             rebuilt_binaries: false,
             rebuilt_binaries_timestamp: None,
             newrepo: false,
@@ -680,6 +683,7 @@ impl ResolveCtx<'_> {
             binpkg_respect_user_patches: self.binpkg_respect_user_patches,
             usepkg_exclude: self.usepkg_exclude,
             usepkg_include: self.usepkg_include,
+            buildpkg_proactive: self.buildpkg_proactive,
             rebuilt_binaries: self.rebuilt_binaries,
             rebuilt_binaries_timestamp: self.rebuilt_binaries_timestamp,
             newrepo: self.newrepo,
@@ -1029,6 +1033,8 @@ pub fn resolve_pretend(
         is_top_level,
         selective,
         gate,
+        source,
+        opts,
     })
 }
 
@@ -1630,6 +1636,55 @@ pub(crate) fn select_best_candidate(
     ControlFlow::Continue(best)
 }
 
+/// Whether `FEATURES=buildpkg-proactive` rejects the installed instance of
+/// `best`: only when `--update` wants this package updated (a top-level atom,
+/// or a dependency within `--deep`), like `_want_update_pkg`.
+// Portage: depgraph.py, buildpkg-proactive branch and _want_update_pkg
+fn proactive_rejects_installed(
+    source: &SelectSource,
+    opts: &SelectOptions,
+    atom: &Atom,
+    best: &Candidate,
+) -> bool {
+    let Some(rule) = opts.buildpkg_proactive else {
+        return false;
+    };
+    if !opts.is_top_level {
+        let arg_match = installed_matches_argument(InstalledArgumentMatchArgs {
+            arg_atoms: opts.arg_atoms,
+            category: &atom.category,
+            package: &atom.package,
+            version: &best.version,
+            slot: &best.slot,
+            sub_slot: &best.sub_slot,
+            repo_name: &best.repo_name,
+        });
+        let want_update = !opts.complete_mode
+            && (arg_match || opts.update)
+            && !update_too_deep(opts.deep, if arg_match { 0 } else { opts.depth });
+        if !want_update {
+            return false;
+        }
+    }
+    proactive_rebuild_wanted(ProactiveRebuildArgs {
+        rule,
+        root: source.root,
+        config: source.config,
+        gate: source.gate,
+        local_binpkg: source.local_binpkg,
+        category: &atom.category,
+        package: &atom.package,
+        version: &best.version,
+        newuse: opts.newuse,
+        changed_use: opts.changed_use,
+        respect_use: opts.binpkg_respect_use,
+        respect_user_patches: opts.binpkg_respect_user_patches,
+        changed_deps_active: binpkg_changed_deps_active(opts.usepkgonly),
+        with_bdeps: opts.with_bdeps,
+        getbinpkg: opts.getbinpkg,
+    })
+}
+
 /// The values [`classify_best_against_installed`] reads from its caller.
 pub(crate) struct ClassifyBestAgainstInstalledArgs<'a> {
     pub(crate) best: &'a Candidate,
@@ -1654,6 +1709,8 @@ pub(crate) struct ClassifyBestAgainstInstalledArgs<'a> {
     pub(crate) is_top_level: bool,
     pub(crate) selective: bool,
     pub(crate) gate: CategoryGate<'a>,
+    pub(crate) source: &'a SelectSource<'a>,
+    pub(crate) opts: &'a SelectOptions<'a>,
 }
 
 /// Classify the chosen best candidate against what is installed: reinstall, already installed, upgrade, downgrade or new.
@@ -1683,6 +1740,8 @@ pub(crate) fn classify_best_against_installed(
         is_top_level,
         selective,
         gate,
+        source,
+        opts,
     } = args;
     if candidate_is_installed(best, installed_pairs, extra_constraints, atom) {
         let changed_flags = if newuse || changed_use {
@@ -1752,6 +1811,8 @@ pub(crate) fn classify_best_against_installed(
                 &best.version,
                 &best.repo_name,
             );
+        let proactive_flag =
+            update && !empty && proactive_rejects_installed(source, opts, atom, best);
         // `is_top_level && !selective`: Portage's bare, reasonless `[ebuild R]`
         // (all other flags may still be empty/false here; that is the point).
         if empty
@@ -1760,6 +1821,7 @@ pub(crate) fn classify_best_against_installed(
             || slot_changed_flag
             || rebuilt_binary_flag
             || new_repo_flag
+            || proactive_flag
             || use_dep_needs_flip
             || (is_top_level && !selective)
         {

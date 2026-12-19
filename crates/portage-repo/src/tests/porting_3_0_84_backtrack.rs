@@ -7,7 +7,7 @@ use md5::Digest as _;
 use std::fmt::Write as _;
 
 /// A scratch config root and repository at `root` with categories and `testrepo`.
-fn scratch_root(tag: &str) -> TempDir {
+pub(super) fn scratch_root(tag: &str) -> TempDir {
     let root = TempDir::new(&format!("portage-repo-3084-{tag}"));
     let repo = root.join("repo");
     fs::create_dir_all(repo.join("profiles")).unwrap();
@@ -31,7 +31,7 @@ fn scratch_root(tag: &str) -> TempDir {
 }
 
 /// Write one ebuild and its md5-cache entry under `root/repo`.
-fn write_ebuild(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
+pub(super) fn write_ebuild(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
     let (category, pf) = cpv.split_once('/').expect("category/pf");
     let package = pf.rsplit_once('-').expect("pf").0;
     let mut vars = vec![("EAPI", "8"), ("SLOT", slot), ("KEYWORDS", "amd64")];
@@ -55,7 +55,7 @@ fn write_ebuild(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
 }
 
 /// Write one installed package into `root`'s vdb.
-fn install_pkg(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
+pub(super) fn install_pkg(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
     let (category, pf) = cpv.split_once('/').expect("category/pf");
     let dir = root.join("var/db/pkg").join(category).join(pf);
     fs::create_dir_all(&dir).unwrap();
@@ -69,7 +69,7 @@ fn install_pkg(root: &Path, cpv: &str, slot: &str, fields: &[(&str, &str)]) {
 }
 
 /// One `Packages` index entry for the scratch local `$PKGDIR`.
-fn binpkg(cpv: &str, slot: &str, fields: &[(&str, &str)]) -> HashMap<String, String> {
+pub(super) fn binpkg(cpv: &str, slot: &str, fields: &[(&str, &str)]) -> HashMap<String, String> {
     let mut m = HashMap::from([
         ("CPV".to_string(), cpv.to_string()),
         ("SLOT".to_string(), slot.to_string()),
@@ -83,7 +83,7 @@ fn binpkg(cpv: &str, slot: &str, fields: &[(&str, &str)]) -> HashMap<String, Str
     m
 }
 
-fn request(root: &Path, atoms: &[&str]) -> ResolveRequest {
+pub(super) fn request(root: &Path, atoms: &[&str]) -> ResolveRequest {
     let mut req = ResolveRequest::new(
         root,
         root,
@@ -105,7 +105,7 @@ fn world_request(root: &Path, world: &[&str]) -> ResolveRequest {
     req
 }
 
-fn merged(result: &GraphResult) -> Vec<String> {
+pub(super) fn merged(result: &GraphResult) -> Vec<String> {
     result
         .entries
         .iter()

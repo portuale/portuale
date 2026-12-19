@@ -75,6 +75,11 @@ pub struct ResolveRequest {
     pub binpkg_respect_user_patches_explicit: bool,
     pub usepkg_exclude: Vec<String>,
     pub usepkg_include: Vec<String>,
+    /// `FEATURES=buildpkg-proactive`: `Some` when enabled. Under `--update` an
+    /// installed instance whose ebuild is wanted as a binary package but has no
+    /// usable one is rebuilt.
+    // Portage: depgraph.py, buildpkg-proactive
+    pub buildpkg_proactive: Option<BuildpkgProactive>,
     pub rebuilt_binaries: bool,
     pub rebuilt_binaries_timestamp: Option<u64>,
     pub newrepo: bool,
@@ -230,6 +235,7 @@ impl ResolveRequest {
             binpkg_respect_user_patches_explicit: false,
             usepkg_exclude: Vec::new(),
             usepkg_include: Vec::new(),
+            buildpkg_proactive: None,
             rebuilt_binaries: false,
             rebuilt_binaries_timestamp: None,
             newrepo: false,

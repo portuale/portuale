@@ -41,7 +41,9 @@ use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::parse_dep_atom;
+use crate::{
+    ProactiveRebuildArgs, binpkg_changed_deps_active, parse_dep_atom, proactive_rebuild_wanted,
+};
 
 use super::{
     AbortOutcomeArgs, AutounmaskChange, Candidate, Deep, EffectiveUseFlagsArgs, GraphEntry,
@@ -2414,6 +2416,62 @@ struct KeptInstalled {
     with_bdeps: bool,
 }
 
+/// The installed cpvs that are the best accepted version of a root target,
+/// after the slot choice of [`root_target_slots`].
+fn installed_root_targets(
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    installed: &[super::InstalledPackage],
+    all: &HashSet<String>,
+) -> Vec<String> {
+    let mut found = Vec::new();
+    for atom in &req.atoms {
+        let Ok(dep) = portage_solver::Dep::parse(atom) else {
+            continue;
+        };
+        // Top-level blockers are an unmerge action, not a merge target.
+        if dep.blocker.is_some() {
+            continue;
+        }
+        let versions = match (&dep.op, &dep.version) {
+            (Some(op), Some(version)) => portage_atom_pubgrub::PortageVersionSet::from_operator(
+                *op,
+                dep.glob,
+                version.clone(),
+            ),
+            _ => portage_atom_pubgrub::PortageVersionSet::any(),
+        };
+        let cp = format!("{}", dep.cpn);
+        let Ok(loaded) = lazy.load_versions(&cp) else {
+            continue;
+        };
+        for slot in root_target_slots(req, lazy, installed, &dep, &versions) {
+            let mut best: Option<portage_solver::Version> = None;
+            for record in &loaded {
+                if record.slot != slot {
+                    continue;
+                }
+                let Ok(version) = portage_solver::Version::parse(&record.version) else {
+                    continue;
+                };
+                if !versions.contains(&version) {
+                    continue;
+                }
+                if best.as_ref().is_none_or(|top| version > *top) {
+                    best = Some(version);
+                }
+            }
+            if let Some(best) = best {
+                let cpv = format!("{cp}-{best}");
+                if all.contains(&cpv) {
+                    found.push(cpv);
+                }
+            }
+        }
+    }
+    found
+}
+
 impl KeptInstalled {
     /// Whether a kept (installed, non-rebuild) `cpv`'s deps reach the
     /// engine: unlimited/emptytree deep always expands, `--deep=N` only
@@ -2459,52 +2517,7 @@ impl KeptInstalled {
         if req.empty {
             rebuild.extend(all.iter().cloned());
         } else if !(req.selective && !req.empty) {
-            for atom in &req.atoms {
-                let Ok(dep) = portage_solver::Dep::parse(atom) else {
-                    continue;
-                };
-                // Top-level blockers are an unmerge action, not a merge target.
-                if dep.blocker.is_some() {
-                    continue;
-                }
-                let versions = match (&dep.op, &dep.version) {
-                    (Some(op), Some(version)) => {
-                        portage_atom_pubgrub::PortageVersionSet::from_operator(
-                            *op,
-                            dep.glob,
-                            version.clone(),
-                        )
-                    }
-                    _ => portage_atom_pubgrub::PortageVersionSet::any(),
-                };
-                let cp = format!("{}", dep.cpn);
-                let Ok(loaded) = lazy.load_versions(&cp) else {
-                    continue;
-                };
-                for slot in root_target_slots(req, lazy, installed, &dep, &versions) {
-                    let mut best: Option<portage_solver::Version> = None;
-                    for record in &loaded {
-                        if record.slot != slot {
-                            continue;
-                        }
-                        let Ok(version) = portage_solver::Version::parse(&record.version) else {
-                            continue;
-                        };
-                        if !versions.contains(&version) {
-                            continue;
-                        }
-                        if best.as_ref().is_none_or(|top| version > *top) {
-                            best = Some(version);
-                        }
-                    }
-                    if let Some(best) = best {
-                        let cpv = format!("{cp}-{best}");
-                        if all.contains(&cpv) {
-                            rebuild.insert(cpv);
-                        }
-                    }
-                }
-            }
+            rebuild.extend(installed_root_targets(req, lazy, installed, &all));
         }
         // #34 S4: USE-drift `Rebuild`. Under `--newuse`/`--changed-use` an
         // installed cpv whose effective USE drifted from the vdb rebuilds
@@ -2541,6 +2554,48 @@ impl KeptInstalled {
                 {
                     rebuild.insert(cpv.clone());
                     use_drift.insert(cpv, flags);
+                }
+            }
+        }
+        // `FEATURES=buildpkg-proactive`: under `--update` an installed root
+        // target (every installed cpv under unlimited `--deep`) whose ebuild
+        // is wanted as a binary package but has no usable one rebuilds.
+        // Portage: depgraph.py, buildpkg-proactive
+        if let Some(rule) = req
+            .buildpkg_proactive
+            .as_ref()
+            .filter(|_| req.update && !req.empty)
+        {
+            let mut wanted: HashSet<String> = installed_root_targets(req, lazy, installed, &all)
+                .into_iter()
+                .collect();
+            if matches!(req.deep, Deep::Unlimited) {
+                wanted.extend(all.iter().cloned());
+            }
+            let local_binpkg = build_local_binpkg_index(&req.config);
+            for inst in installed {
+                let cpv = inst.cpv();
+                if rebuild.contains(&cpv) || !wanted.contains(&cpv) {
+                    continue;
+                }
+                if proactive_rebuild_wanted(ProactiveRebuildArgs {
+                    rule,
+                    root: &req.root,
+                    config: &req.config,
+                    gate: lazy.gate(),
+                    local_binpkg: &local_binpkg,
+                    category: &inst.category,
+                    package: &inst.package,
+                    version: &inst.version,
+                    newuse: req.newuse,
+                    changed_use: req.changed_use,
+                    respect_use: req.binpkg_respect_use,
+                    respect_user_patches: req.binpkg_respect_user_patches,
+                    changed_deps_active: binpkg_changed_deps_active(req.usepkgonly),
+                    with_bdeps: req.with_bdeps,
+                    getbinpkg: req.getbinpkg,
+                }) {
+                    rebuild.insert(cpv);
                 }
             }
         }
@@ -6627,6 +6682,7 @@ mod tests {
             binpkg_respect_user_patches: true,
             usepkg_exclude: Vec::new(),
             usepkg_include: Vec::new(),
+            buildpkg_proactive: None,
             rebuilt_binaries: false,
             rebuilt_binaries_timestamp: None,
             newrepo: false,
@@ -7897,6 +7953,35 @@ mod tests {
             kept.rebuild
         );
         assert!(kept.use_drift.is_empty());
+    }
+
+    /// `FEATURES=buildpkg-proactive` under `--update --deep`: installed cpvs
+    /// with no binary package join `rebuild`; without the feature, or without
+    /// `--update`, none does.
+    #[test]
+    fn buildpkg_proactive_kept_rebuild_set() {
+        let (mut req, lazy, installed) = pg34_s2_parts(&["dev-libs/pg34-uapp"]);
+        req.selective = true;
+        req.update = true;
+        req.deep = super::super::Deep::Unlimited;
+        let kept = super::KeptInstalled::of(&req, &lazy, &installed);
+        assert!(kept.rebuild.is_empty(), "feature off: {:?}", kept.rebuild);
+
+        req.buildpkg_proactive = Some(super::super::BuildpkgProactive {
+            buildpkg: true,
+            buildpkg_live: true,
+            ..Default::default()
+        });
+        let kept = super::KeptInstalled::of(&req, &lazy, &installed);
+        assert!(
+            kept.rebuild.contains("dev-libs/pg34-ulib-1"),
+            "feature on: {:?}",
+            kept.rebuild
+        );
+
+        req.update = false;
+        let kept = super::KeptInstalled::of(&req, &lazy, &installed);
+        assert!(kept.rebuild.is_empty(), "no --update: {:?}", kept.rebuild);
     }
 
     /// #34 S4: `-pvuDN` on pg34-uapp plans `N uextra + R ulib + N uapp`. The

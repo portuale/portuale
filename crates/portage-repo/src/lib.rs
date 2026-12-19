@@ -16,6 +16,7 @@ mod solver_bridge;
 
 mod binary_index;
 mod binpkg_use;
+mod buildpkg_proactive;
 mod candidates;
 mod categories;
 mod config_match;
@@ -120,6 +121,8 @@ mod tests;
 
 pub use binary_index::*;
 pub use binpkg_use::*;
+pub use buildpkg_proactive::BuildpkgProactive;
+pub(crate) use buildpkg_proactive::{ProactiveRebuildArgs, proactive_rebuild_wanted};
 pub use candidates::*;
 pub use categories::*;
 pub(crate) use config_match::*;

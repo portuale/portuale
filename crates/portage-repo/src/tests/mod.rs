@@ -702,6 +702,7 @@ fn graph_onlydeps(
         binpkg_respect_user_patches: true,
         usepkg_exclude: Vec::new(),
         usepkg_include: Vec::new(),
+        buildpkg_proactive: None,
         rebuilt_binaries: false,
         rebuilt_binaries_timestamp: None,
         newrepo: false,
@@ -1684,6 +1685,7 @@ fn ctx_161<'a>(
         verbose: o.verbose,
         usepkg_exclude: &NO_STRINGS_161,
         usepkg_include: &NO_STRINGS_161,
+        buildpkg_proactive: None,
         rebuilt_binaries: false,
         rebuilt_binaries_timestamp: None,
         newrepo: false,
@@ -3852,6 +3854,7 @@ mod bind;
 mod binpkg_use;
 mod blockers;
 mod bootstrap;
+mod buildpkg_proactive;
 mod built_parent_update_probe;
 mod candidates;
 mod complete_graph;
