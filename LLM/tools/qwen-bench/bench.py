@@ -4,7 +4,7 @@
 Each task is a real commit: the model gets the parent tree plus the commit's
 tests and must make those tests pass. See README.md.
 
-Usage: bench.py mine | validate | check | run VARIANT | rescore | report
+Usage: bench.py mine | validate | check | run VARIANT | requality VARIANT | rescore | report
 """
 
 import argparse
@@ -132,11 +132,12 @@ def fetch(tree):
                    env={**os.environ, "CARGO_HOME": str(WORK / "cargo")}, check=True)
 
 
-def sandbox(tree, home, cmd, *, net, timeout, log):
+def sandbox(tree, home, cmd, *, net, timeout, log, target=None):
     """Run cmd with the tree at /work and nothing else of the user's visible."""
     cargo = WORK / "cargo"
     opencode = Path.home() / ".opencode/bin"
-    for path in (home / ".cargo/registry", home / ".cargo/git", WORK / "target", tree):
+    target = target or WORK / "target"
+    for path in (home / ".cargo/registry", home / ".cargo/git", target, tree):
         path.mkdir(parents=True, exist_ok=True)
     argv = [
         "bwrap", "--die-with-parent", "--unshare-all",
@@ -150,13 +151,14 @@ def sandbox(tree, home, cmd, *, net, timeout, log):
         "--ro-bind", str(cargo / "registry"), "/home/bench/.cargo/registry",
         "--ro-bind", str(cargo / "git"), "/home/bench/.cargo/git",
         "--ro-bind", str(opencode), "/opt/opencode",
+        "--ro-bind", str(Path.home() / ".cargo/bin"), "/opt/cargo-bin",
         "--ro-bind", str(HERE / "shim"), "/opt/shim",
         "--ro-bind", str(PMTEST / "fixtures"), "/pmtest/fixtures",
         "--bind", str(tree), "/work",
-        "--bind", str(WORK / "target"), "/target",
+        "--bind", str(target), "/target",
         "--clearenv",
         "--setenv", "HOME", "/home/bench",
-        "--setenv", "PATH", "/opt/shim:/usr/bin:/usr/sbin:/opt/opencode",
+        "--setenv", "PATH", "/opt/shim:/usr/bin:/usr/sbin:/opt/opencode:/opt/cargo-bin",
         "--setenv", "LANG", "C.UTF-8",
         "--setenv", "CARGO_TARGET_DIR", "/target",
         "--setenv", "CARGO_PROFILE_DEV_DEBUG", "0",
@@ -384,11 +386,86 @@ def grade(task, tree, home, out):
             shutil.copyfile(source, target)
             touched.append(path)
     results = run_tests(task, clean, home, out / "grade.log")
+    quality = measure_quality(task, clean, home, out, touched, bool(results))
     shutil.rmtree(clean)
     failed = [n for n in task["must_pass"] if not results.get(n)]
     broken = [n for n in task["must_keep"] if not results.get(n)]
     return {"passed": not failed and not broken, "built": bool(results),
-            "failed": len(failed), "broken": len(broken), "touched": touched}
+            "failed": len(failed), "broken": len(broken), "touched": touched} | quality
+
+
+def measure_quality(task, clean, home, out, touched, built, target=None):
+    """Beyond pass/fail: clippy and rustfmt on what the model touched, and its
+    patch next to the real one. Saves model.diff and real.diff for a reader."""
+    crates = sorted({p.split("/")[1] for p in touched})
+    packages = [arg for crate in crates for arg in ("-p", crate)]
+    quality = {}
+    if built and packages:
+        sandbox(clean, home, ["cargo", "clippy", "--offline", "--all-targets", *packages,
+                              "--message-format", "short"],
+                net=False, timeout=1800, log=out / "clippy.log", target=target)
+        text = (out / "clippy.log").read_text(errors="replace")
+        # A missing tool must read as unknown, never as zero warnings.
+        missing = "no such command" in text
+        # Only what lands in the files the model touched, each place once: the
+        # lib and test builds repeat a warning, and other files have their own.
+        found = set(re.findall(r"^(\S+?:\d+:\d+): (warning|error)", text, re.M))
+        mine = lambda kind: len({loc for loc, k in found if k == kind
+                                 and loc.split(":")[0] in touched})
+        quality["clippy_warnings"] = None if missing else mine("warning")
+        quality["clippy_errors"] = None if missing else mine("error")
+        sandbox(clean, home, ["cargo", "fmt", *packages, "--check"],
+                net=False, timeout=300, log=out / "fmt.log", target=target)
+        fmt = (out / "fmt.log").read_text(errors="replace")
+        quality["fmt_diffs"] = None if "no such command" in fmt or "not installed" in fmt \
+            else fmt.count("Diff in ")
+    chunks = []
+    for path in touched:
+        old = subprocess.run(["git", "-C", REPO, "show", f"{task['commit']}^:{path}"],
+                             capture_output=True)
+        before = out / "grade.before"
+        before.write_bytes(old.stdout if old.returncode == 0 else b"")
+        chunks.append(subprocess.run(
+            ["git", "diff", "--no-index", "--no-color", "--src-prefix=", "--dst-prefix=",
+             str(before), str(clean / path)], capture_output=True).stdout.decode(errors="replace")
+            .replace(str(before).lstrip("/"), f"a/{path}").replace(str(clean / path).lstrip("/"), f"b/{path}"))
+    (out / "grade.before").unlink(missing_ok=True)
+    (out / "model.diff").write_text("".join(chunks))
+    real = git("diff", "--no-color", f"{task['commit']}^", task["commit"], "--", *changed(task, tests=False))
+    (out / "real.diff").write_text(real)
+    count = lambda diff, sign: sum(1 for l in diff.splitlines()
+                                   if l.startswith(sign) and not l.startswith(sign * 3))
+    model = "".join(chunks)
+    real_files = set(changed(task, tests=False))
+    quality |= {"lines_added": count(model, "+"), "lines_removed": count(model, "-"),
+                "real_added": count(real, "+"), "real_removed": count(real, "-"),
+                "real_files": len(real_files), "shared_files": len(real_files & set(touched))}
+    return quality
+
+
+SERVER_LOG = os.environ.get("PORTUALE_BENCH_SERVER_LOG")
+SPEED = re.compile(r"(prompt )?eval time =\s+([\d.]+) ms /\s+(\d+) (?:tokens|runs)", re.M)
+
+
+def server_log_size():
+    return Path(SERVER_LOG).stat().st_size if SERVER_LOG else 0
+
+
+def server_speed(mark):
+    """Tokens per second the server reported while the agent ran: prompt and generation.
+    Needs PORTUALE_BENCH_SERVER_LOG, the llama-server log; empty otherwise."""
+    if not SERVER_LOG:
+        return {}
+    with open(SERVER_LOG, "rb") as log:
+        log.seek(mark)
+        text = log.read().decode(errors="replace")
+    totals = {"": [0.0, 0], "prompt ": [0.0, 0]}
+    for prompt, ms, tokens in SPEED.findall(text):
+        totals[prompt][0] += float(ms)
+        totals[prompt][1] += int(tokens)
+    rate = lambda t: round(t[1] / t[0] * 1000, 2) if t[0] else None
+    return {"gen_tokens_per_s": rate(totals[""]), "gen_tokens": totals[""][1],
+            "prompt_tokens_per_s": rate(totals["prompt "]), "prompt_tokens": totals["prompt "][1]}
 
 
 def run(args):
@@ -426,9 +503,11 @@ def run(args):
         opencode = ["opencode", "run", "--standalone", "--auto", "--format", "json"]
         if "budget" in variant:
             opencode += ["--model", f"strata/{MODEL}#capped"]
+        mark = server_log_size()
         began = time.time()
         code = sandbox(tree, home, [*opencode, prompt], net=True,
                        timeout=args.timeout, log=out / "agent.jsonl")
+        speed = server_speed(mark)
         verdict = grade(task, tree, home, out)
         repairs = 0
         # Test output would reveal hidden tests, so a hard run is never repaired.
@@ -442,7 +521,7 @@ def run(args):
                            timeout=args.timeout, log=out / f"repair{repairs}.jsonl")
             verdict = grade(task, tree, home, out)
         verdict |= {"commit": task["commit"], "exit": code, "repairs": repairs,
-                    "seconds": round(time.time() - began)}
+                    "seconds": round(time.time() - began)} | speed
         (out / "result.json").write_text(json.dumps(verdict, indent=1))
         print(json.dumps(verdict), flush=True)
 
@@ -468,6 +547,126 @@ def rescore(_args):
         verdict["broken"] = sum(not results.get(n) for n in task["must_keep"])
         verdict["passed"] = not verdict["failed"] and not verdict["broken"]
         path.write_text(json.dumps(verdict, indent=1))
+
+
+def complexity(path):
+    """Cyclomatic and cognitive complexity of one Rust file, summed; None if unreadable."""
+    probe = subprocess.run(["rust-code-analysis-cli", "-p", path, "-m", "-O", "json"],
+                           capture_output=True)
+    try:
+        metrics = json.loads(probe.stdout)["metrics"]
+        return metrics["cyclomatic"]["sum"], metrics["cognitive"]["sum"]
+    except (ValueError, KeyError):
+        return None
+
+
+def added_line_numbers(diff):
+    """{path: set of new-file line numbers} for the lines a unified diff adds."""
+    added, path, line = {}, None, 0
+    for text in diff.splitlines():
+        if text.startswith("+++ "):
+            path = text[4:].removeprefix("b/")
+            added.setdefault(path, set())
+        elif text.startswith("@@"):
+            line = int(re.search(r"\+(\d+)", text).group(1))
+        elif path and text.startswith("+"):
+            added[path].add(line)
+            line += 1
+        elif path and not text.startswith("-"):
+            line += 1
+    return added
+
+
+def covered_lines(lcov):
+    """{path: {line: hit count}} from an lcov file."""
+    table, path = {}, None
+    for text in lcov.read_text(errors="replace").splitlines():
+        if text.startswith("SF:"):
+            path = text[3:].removeprefix("/work/")
+            table.setdefault(path, {})
+        elif text.startswith("DA:") and path:
+            number, hits = text[3:].split(",")[:2]
+            table[path][int(number)] = int(hits)
+    return table
+
+
+def deep_quality(task, clean, home, out, touched, target):
+    """Coverage of the lines the model added, and complexity next to the real patch."""
+    quality = {}
+    packages = [arg for crate in sorted({p.split("/")[1] for p in touched}) for arg in ("-p", crate)]
+    lcov = clean / "lcov.info"
+    # The tests run on the model's code, so keep them inside the sandbox.
+    sandbox(clean, home, ["sh", "-c", "export RUSTC_BOOTSTRAP=1; cargo build -p portuale && "
+            "cargo llvm-cov --offline --ignore-run-fail --lcov "
+            # The portuale crate's integration tests are too slow to instrument.
+            f"{'--lib ' if 'portuale' in packages else ''}"
+            f"--output-path /work/lcov.info {' '.join(packages)}"],
+            net=False, timeout=3600, log=out / "coverage.log", target=target)
+    if lcov.exists():
+        table = covered_lines(lcov)
+        added = added_line_numbers((out / "model.diff").read_text())
+        executable = hit = 0
+        for path, lines in added.items():
+            for number in lines:
+                count = table.get(path, {}).get(number)
+                if count is not None:
+                    executable += 1
+                    hit += count > 0
+        quality |= {"added_executable": executable, "added_covered": hit}
+    scratch = out / "complexity"
+    scratch.mkdir(exist_ok=True)
+    totals = {"parent": [0, 0], "model": [0, 0], "real": [0, 0]}
+    for path in touched:
+        for label, source in (("model", clean / path),):
+            found = complexity(source)
+            if found:
+                totals[label] = [a + b for a, b in zip(totals[label], found)]
+        for label, rev in (("parent", f"{task['commit']}^"), ("real", task["commit"])):
+            shown = subprocess.run(["git", "-C", REPO, "show", f"{rev}:{path}"], capture_output=True)
+            if shown.returncode:
+                continue
+            copy = scratch / "file.rs"
+            copy.write_bytes(shown.stdout)
+            found = complexity(copy)
+            if found:
+                totals[label] = [a + b for a, b in zip(totals[label], found)]
+    shutil.rmtree(scratch)
+    for label, (cyclomatic, cognitive) in totals.items():
+        quality[f"cyclomatic_{label}"] = cyclomatic
+        quality[f"cognitive_{label}"] = cognitive
+    return quality
+
+
+def requality(args):
+    """Redo clippy, rustfmt and the diffs of finished runs, without the model.
+    Builds in its own target dir, at low priority, so a live run is not disturbed."""
+    tasks = {t["commit"]: t for t in json.loads(VALIDATED.read_text())}
+    root = WORK / "runs" / args.variant
+    home = root / "home"
+    target = WORK / "target-requality"
+    for path in sorted(root.glob("*/result.json")):
+        out = path.parent
+        verdict = json.loads(path.read_text())
+        task = tasks[verdict["commit"]]
+        log = out / "clippy.log"
+        stale = not log.exists() or "no such command" in log.read_text(errors="replace")
+        if not verdict["built"] or not (stale or args.again or "added_covered" not in verdict):
+            continue
+        clean = out / "grade"
+        start_tree(task, clean)
+        for rel in verdict["touched"]:
+            (clean / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(out / "tree" / rel, clean / rel)
+        for source in clean.glob("crates/**/*.rs"):
+            os.utime(source)
+        if stale:
+            verdict |= measure_quality(task, clean, home, out, verdict["touched"], True, target)
+        if "added_covered" not in verdict or args.again:
+            verdict |= deep_quality(task, clean, home, out, verdict["touched"], WORK / "target-cov")
+        shutil.rmtree(clean)
+        path.write_text(json.dumps(verdict, indent=1))
+        print(verdict["commit"], {k: verdict[k] for k in ("clippy_warnings", "clippy_errors", "fmt_diffs")},
+              flush=True)
 
 
 # ---- report ---------------------------------------------------------------
@@ -506,6 +705,10 @@ def main():
     p.add_argument("--timeout", type=int, default=1800)
     p.add_argument("--attempt", type=int, default=0, help="n-th sample of each task, kept apart")
     p.set_defaults(func=run)
+    p = sub.add_parser("requality")
+    p.add_argument("variant")
+    p.add_argument("--again", action="store_true", help="redo runs that already have clippy numbers")
+    p.set_defaults(func=requality)
     sub.add_parser("rescore").set_defaults(func=rescore)
     sub.add_parser("report").set_defaults(func=report)
     args = parser.parse_args()
