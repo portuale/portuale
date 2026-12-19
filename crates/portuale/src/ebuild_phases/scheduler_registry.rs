@@ -115,14 +115,24 @@ pub(crate) fn kill_registered_children(registry: &std::sync::Mutex<SchedulerRegi
     }
 }
 
-/// `cmd.status()` registered in this thread's registry for its duration. Every
-/// top-level subprocess a scheduled build spawns goes through this. A spawn
-/// that lands after the run was terminated (the worker was between phases
-/// when the failure hit) is killed at once, so it can never outlive the run.
+/// [`spawn_trackable_pid`] without the pid.
+#[cfg(test)]
 pub(crate) fn spawn_trackable(
     cmd: &mut std::process::Command,
     placement: PhasePlacement,
 ) -> std::io::Result<std::process::ExitStatus> {
+    spawn_trackable_pid(cmd, placement).map(|(status, _)| status)
+}
+
+/// `cmd.status()` registered in this thread's registry for its duration. Every
+/// top-level subprocess a scheduled build spawns goes through this. A spawn
+/// that lands after the run was terminated (the worker was between phases
+/// when the failure hit) is killed at once, so it can never outlive the run.
+/// It also returns the child's pid, for messages.
+pub(crate) fn spawn_trackable_pid(
+    cmd: &mut std::process::Command,
+    placement: PhasePlacement,
+) -> std::io::Result<(std::process::ExitStatus, i32)> {
     use std::os::unix::process::CommandExt as _;
     if placement == PhasePlacement::NewSession {
         // SAFETY: only `setsid`, which is async-signal-safe, runs between
@@ -168,7 +178,7 @@ pub(crate) fn spawn_trackable(
         registry.pgids.remove(&pgid);
         registry.pids.remove(&pgid);
     }
-    status
+    status.map(|status| (status, pgid))
 }
 
 #[cfg(test)]

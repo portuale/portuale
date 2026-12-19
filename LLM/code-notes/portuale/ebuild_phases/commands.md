@@ -123,3 +123,8 @@ Runs a phase command list (with logging): fetch once, then each command's phase 
 
 ## (see source)
 - Backlog numbers removed from the comment (original text): Portage's merge-path `EbuildExecuter`: skip the no-op default `unpack`/`prepare`/`configure`/`compile`/`test` bodies for a sourceless package (see [`can_skip_source_phases`]). The direct `ebuild` paths (and a direct `ebuild <file> package`) run every phase like `doebuild()`; the scheduler-driven `--buildpkgonly` build goes through `EbuildExecuter` and skips (backlog #458).
+
+## fn spawn_bash_script_with_timeout
+- Portage 3.0.84 prompt 1155 (`AbstractEbuildProcess._exit_command_timeout_cb`): `_exit_timeout` is 10 s; when the phase's output is still open then, `_orphan_process_warn` prints "The ebuild phase 'X' with pid N appears to have left an orphan process running in the background." (`textwrap.wrap(.., 72)`, `eerror`) before `cancel()`. Backlog #1063.
+- Here the pumps (gzip pump of a `Capture` `.gz` log, tee thread of a `Tee` log) end only when every write end closes, so a leftover `sleep 30 &` used to block the join forever. After the phase exits the pumps get one shared 10 s deadline (`LogPump::wait_until`, `TeePump::wait_until`, via an mpsc "done" signal); a late pump is detached, the warning goes to stderr and, for a plain log, is appended to it. The phase status is returned as usual. Nothing is killed: Portage's `cancel()` signals the phase pid, which already exited. A plain `Capture` log has no pump, so there is nothing to wait for or warn about.
+- Pinned by `tests/orphan_pump.rs` with a 1 s timeout through `spawn_bash_script_with_timeout`.

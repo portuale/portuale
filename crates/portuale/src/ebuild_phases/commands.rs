@@ -507,6 +507,35 @@ pub(crate) struct LogSink {
 
 pub(crate) struct LogPump {
     pub(crate) thread: Option<std::thread::JoinHandle<()>>,
+    /// Signalled (or disconnected) when the thread ends.
+    pub(crate) done: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+/// Waits for a pump thread until `deadline`. On time it joins and returns
+/// true; late it lets the thread run on, detached, and returns false.
+fn wait_pump_until(
+    thread: &mut Option<std::thread::JoinHandle<()>>,
+    done: &Option<std::sync::mpsc::Receiver<()>>,
+    deadline: std::time::Instant,
+) -> bool {
+    use std::sync::mpsc::RecvTimeoutError;
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    let on_time = done
+        .as_ref()
+        .is_none_or(|rx| !matches!(rx.recv_timeout(left), Err(RecvTimeoutError::Timeout)));
+    match thread.take() {
+        Some(t) if on_time => {
+            let _ = t.join();
+        }
+        _ => {}
+    }
+    on_time
+}
+
+impl LogPump {
+    fn wait_until(&mut self, deadline: std::time::Instant) -> bool {
+        wait_pump_until(&mut self.thread, &self.done, deadline)
+    }
 }
 
 impl Drop for LogPump {
@@ -590,7 +619,9 @@ pub(crate) fn open_log_file(log_file: &Path) -> Result<LogSink, String> {
         .map_err(|e| format!("{}: {e}", log_file.display()))?;
     let (out_r, out_w) = cloexec_pipe("build-log stdout")?;
     let (err_r, err_w) = cloexec_pipe("build-log stderr")?;
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
     let thread = std::thread::spawn(move || {
+        let _done = done_tx;
         let encoder = std::sync::Arc::new(std::sync::Mutex::new(flate2::write::GzEncoder::new(
             target,
             flate2::Compression::default(),
@@ -615,6 +646,7 @@ pub(crate) fn open_log_file(log_file: &Path) -> Result<LogSink, String> {
         err: err_w,
         pump: Some(LogPump {
             thread: Some(thread),
+            done: Some(done_rx),
         }),
     })
 }
@@ -628,7 +660,17 @@ pub(crate) fn open_log_file(log_file: &Path) -> Result<LogSink, String> {
 // Portage: doebuild.py, _spawn_phase; portage/util/_async/BuildLogger.py
 pub(crate) struct TeePump {
     pub(crate) thread: Option<std::thread::JoinHandle<()>>,
+    pub(crate) done: Option<std::sync::mpsc::Receiver<()>>,
     pub(crate) pump: Option<LogPump>,
+}
+
+impl TeePump {
+    /// Like [`LogPump`]'s wait: the tee thread first, then the gzip pump it feeds.
+    fn wait_until(&mut self, deadline: std::time::Instant) -> bool {
+        let tee_done = wait_pump_until(&mut self.thread, &self.done, deadline);
+        let gz_done = self.pump.as_mut().is_none_or(|p| p.wait_until(deadline));
+        tee_done && gz_done
+    }
 }
 
 impl Drop for TeePump {
@@ -647,8 +689,10 @@ pub(crate) fn open_tee_log(log_path: &Path) -> Result<(std::fs::File, TeePump), 
     let sink = open_log_file(log_path)?;
     let (read_end, write_end) = cloexec_pipe("foreground build-log tee")?;
     let mut log_out = sink.out;
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
     let thread = std::thread::spawn(move || {
         use std::io::{Read, Write};
+        let _done = done_tx;
         let stdout = std::io::stdout();
         let mut stdout = stdout.lock();
         let mut read_end = read_end;
@@ -672,6 +716,7 @@ pub(crate) fn open_tee_log(log_path: &Path) -> Result<(std::fs::File, TeePump), 
         write_end,
         TeePump {
             thread: Some(thread),
+            done: Some(done_rx),
             pump: sink.pump,
         },
     ))
@@ -958,6 +1003,41 @@ fn configure_loopback_netlink(has_ipv6: bool, fail_at: u8) -> (u8, u8) {
 /// Shared by the phase and misc-functions spawns so their setup cannot
 /// drift apart.
 pub(crate) fn spawn_bash_script(args: SpawnBashScriptArgs<'_>) -> Result<i32, String> {
+    spawn_bash_script_with_timeout(args, EXIT_TIMEOUT)
+}
+
+/// How long a phase's output may stay open after the phase exits.
+// Portage: AbstractEbuildProcess.py, _exit_timeout
+pub(crate) const EXIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Prints the orphan warning on stderr and, for a plain log, appends it there.
+// Portage: AbstractEbuildProcess.py, _orphan_process_warn
+fn orphan_process_warn(phase: &str, pid: i32, log: Option<&Path>) {
+    let msg = format!(
+        "The ebuild phase '{phase}' with pid {pid} appears to have left an \
+         orphan process running in the background."
+    );
+    let color = crate::color::Colorizer::new(crate::color::resolve_havecolor(None));
+    let star = color.c("BAD", " * ");
+    let mut text = String::new();
+    for line in crate::emerge_build::wrap_words(&msg, 72) {
+        text.push_str(&format!("{star}{line}\n"));
+    }
+    eprint!("{text}");
+    if let Some(log) = log.filter(|p| p.extension().is_none_or(|e| e != "gz"))
+        && let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(log)
+    {
+        use std::io::Write as _;
+        let _ = f.write_all(format!(" * {}\n", msg).as_bytes());
+    }
+}
+
+/// [`spawn_bash_script`] with the post-exit wait spelled out, so tests need
+/// not wait ten seconds.
+pub(crate) fn spawn_bash_script_with_timeout(
+    args: SpawnBashScriptArgs<'_>,
+    exit_timeout: std::time::Duration,
+) -> Result<i32, String> {
     let SpawnBashScriptArgs {
         script,
         argv_word,
@@ -1363,10 +1443,27 @@ pub(crate) fn spawn_bash_script(args: SpawnBashScriptArgs<'_>) -> Result<i32, St
     } else {
         PhasePlacement::for_phase(argv_word)
     };
-    let status = spawn_trackable(&mut cmd, placement)
+    let log_path = match log_file {
+        PhaseLog::Capture(p) | PhaseLog::Tee(p) => Some(p),
+        _ => None,
+    };
+    let (status, pid) = spawn_trackable_pid(&mut cmd, placement)
         .map_err(|e| format!("spawning real bash for {context} failed: {e}"))?;
     drop(cmd);
-    // Explicit: joins the pump threads now that every write end is closed.
+    // The pumps end once every write end closes. A leftover background
+    // process may still hold one, so the wait is bounded; a late pump is
+    // left running and the phase's status is reported as usual.
+    let deadline = std::time::Instant::now() + exit_timeout;
+    let mut late = false;
+    if let Some(p) = pump_guard.as_mut() {
+        late |= !p.wait_until(deadline);
+    }
+    if let Some(t) = tee_guard.as_mut() {
+        late |= !t.wait_until(deadline);
+    }
+    if late {
+        orphan_process_warn(argv_word, pid, log_path);
+    }
     drop(pump_guard);
     drop(tee_guard);
     Ok(status.code().unwrap_or(1))

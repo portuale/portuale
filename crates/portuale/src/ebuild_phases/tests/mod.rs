@@ -18,6 +18,7 @@ fn portuale_exe() -> PathBuf {
 mod commands;
 mod depend_phase;
 mod environment;
+mod orphan_pump;
 mod package_env;
 mod phase_env;
 mod phase_runs;

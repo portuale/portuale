@@ -12,6 +12,7 @@ pub(crate) fn brush_phase_params(
 ) -> Result<(brush_core::ExecutionParameters, TeePump), String> {
     let mut guard = TeePump {
         thread: None,
+        done: None,
         pump: None,
     };
     match log {
