@@ -230,6 +230,16 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         // build, so skipping the first entry skips every copy of it.
         let first = mergelist[0].clone();
         mergelist.retain(|e| *e != first);
+        // The skipped rows may have provided a runtime dependency of a later
+        // row: drop those rows too, as Portage's resume re-resolution does.
+        emerge_build::drop_unserved_rows(
+            &emerge_build::DropUnservedArgs {
+                root,
+                repos: &repos,
+                config,
+            },
+            &mut mergelist,
+        );
         // Skipping the boot row keeps the mark (the definitive row still
         // has to replace the reduced build); skipping the definitive one
         // drops it.

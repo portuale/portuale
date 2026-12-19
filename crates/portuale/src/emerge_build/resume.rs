@@ -1,6 +1,7 @@
 //! `--resume` entries and their repositories.
 
 use crate::emerge_build::*;
+use std::collections::HashSet;
 
 /// This entry's `mtimedb["resume"]` mergelist item, or `None` for an entry
 /// that never merges (an installed no-op, a blocker removal, or an entry
@@ -314,4 +315,128 @@ pub(crate) fn resolved_features(options: &ebuild_merge::MergeOptions) -> String 
     } else {
         options.features.clone()
     }
+}
+
+/// The runtime atoms of `entry` that neither an installed copy nor another
+/// row of `rows` can serve. `||` groups and blockers are left out: a
+/// partly met group is not a reason to drop a row.
+fn unserved_runtime_atoms(
+    args: &DropUnservedArgs<'_>,
+    rows: &[crate::mtimedb::ResumeCpv],
+    row: &crate::mtimedb::ResumeCpv,
+) -> Vec<String> {
+    let (_, category, package, version) = row;
+    let Some(candidate) = portage_repo::list_candidates(args.repos, category, package)
+        .ok()
+        .and_then(|cs| cs.iter().find(|c| c.version == *version).cloned())
+    else {
+        return Vec::new();
+    };
+    let pf = format!("{package}-{version}");
+    let Ok(metadata) = portage_repo::repo_aux_metadata(&candidate.repo_location, category, &pf)
+    else {
+        return Vec::new();
+    };
+    let use_flags: HashSet<String> = portage_repo::candidate_use_flags_display(
+        args.repos,
+        args.config,
+        category,
+        package,
+        version,
+    )
+    .into_iter()
+    .filter_map(|(flag, on)| on.then_some(flag))
+    .collect();
+    let tokens: Vec<String> = metadata
+        .get("RDEPEND")
+        .map(|d| d.split_whitespace().map(String::from).collect())
+        .unwrap_or_default();
+    let Ok(reduced) = portage_use_reduce::use_reduce_structured(
+        &tokens,
+        &use_flags,
+        portage_use_reduce::MatchMode::Normal,
+    ) else {
+        return Vec::new();
+    };
+    let mut unserved = Vec::new();
+    let mut skip_depth = 0usize;
+    let mut any_of_next = false;
+    for token in reduced {
+        match token.as_str() {
+            "||" => any_of_next = true,
+            "(" => {
+                if skip_depth > 0 || any_of_next {
+                    skip_depth += 1;
+                }
+                any_of_next = false;
+            }
+            ")" => skip_depth = skip_depth.saturating_sub(1),
+            _ if skip_depth > 0 => {}
+            t => {
+                let Some(atom) = portage_repo::parse_dep_atom(t, "resume skipfirst") else {
+                    continue;
+                };
+                if atom.blocker != portage_dep::Blocker::None
+                    || rows
+                        .iter()
+                        .any(|(_, c, p, _)| *c == atom.category && *p == atom.package)
+                {
+                    continue;
+                }
+                let evaluated = portage_dep::evaluate_atom_conditionals(t, &use_flags)
+                    .unwrap_or_else(|| t.to_string());
+                if portage_repo::best_installed_match(args.root, &evaluated, Some(t), &|| {
+                    args.config.iuse_effective.clone()
+                })
+                .is_none()
+                {
+                    unserved.push(t.to_string());
+                }
+            }
+        }
+    }
+    unserved
+}
+
+/// Inputs of [`drop_unserved_rows`].
+pub(crate) struct DropUnservedArgs<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) repos: &'a [portage_repo::RepoConfig],
+    pub(crate) config: &'a portage_profile::Config,
+}
+
+/// After `--skipfirst`, removes every source row of `mergelist` whose runtime
+/// dependency is neither installed nor listed later, repeating until the list
+/// is stable, and prints Portage's "dropped due to" notice for them.
+// Portage: _emerge/actions.py, action_build (dropped_tasks); depgraph.py, _resume_depgraph
+pub(crate) fn drop_unserved_rows(
+    args: &DropUnservedArgs<'_>,
+    mergelist: &mut Vec<crate::mtimedb::ResumeCpv>,
+) {
+    let mut dropped: Vec<(String, Vec<String>)> = Vec::new();
+    loop {
+        let found = mergelist.iter().find_map(|row| {
+            if row.0 != crate::mtimedb::ResumeEntryKind::Ebuild {
+                return None;
+            }
+            let atoms = unserved_runtime_atoms(args, mergelist, row);
+            (!atoms.is_empty()).then(|| (row.clone(), atoms))
+        });
+        let Some((row, mut atoms)) = found else {
+            break;
+        };
+        mergelist.retain(|r| *r != row);
+        atoms.sort();
+        atoms.dedup();
+        dropped.push((format!("{}/{}-{}", row.1, row.2, row.3), atoms));
+    }
+    if dropped.is_empty() {
+        return;
+    }
+    eprintln!("!!! One or more packages have been dropped due to");
+    eprintln!("!!! masking or unsatisfied dependencies:\n");
+    for (cpv, atoms) in dropped {
+        eprintln!("  {cpv} requires {}", atoms.join(", "));
+    }
+    eprintln!();
 }
