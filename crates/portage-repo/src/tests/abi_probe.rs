@@ -842,13 +842,18 @@ fn atom_has_any_of_alternative_requires_some_but_not_all_arms() {
         &use_flags,
         "dev-libs/openssl:0/3"
     ));
-    // A built binding relaxes to `:=` in the probe and still matches the
-    // recorded arm.
+    // The atom must be spelled exactly as in the group: a relaxed `:=` does
+    // not match a recorded built `:0/3=` arm, so that veto stays.
     let built = vec!["|| ( dev-libs/openssl-compat:3 dev-libs/openssl:0/3= )".to_string()];
-    assert!(atom_has_any_of_alternative(
+    assert!(!atom_has_any_of_alternative(
         &built,
         &use_flags,
         "dev-libs/openssl:="
+    ));
+    assert!(atom_has_any_of_alternative(
+        &built,
+        &use_flags,
+        "dev-libs/openssl:0/3="
     ));
 }
 

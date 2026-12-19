@@ -235,7 +235,7 @@ fn built_parent_update_probe_keeps_a_consumer_with_an_or_alternative() {
     fs::write(d.join("SLOT"), "0\n").unwrap();
     fs::write(
         d.join("RDEPEND"),
-        "|| ( dev-libs/mbabilicompat:3 <dev-libs/mbabilib-2.0:0/1= )\n",
+        "|| ( dev-libs/mbabilicompat:3 <dev-libs/mbabilib-2.0 )\n",
     )
     .unwrap();
     let repos = find_repos(&fixtures_root()).expect("fixture repos");
@@ -268,7 +268,7 @@ fn built_parent_update_probe_keeps_a_consumer_with_an_or_alternative() {
     fs::write(d2.join("SLOT"), "0\n").unwrap();
     fs::write(
         d2.join("RDEPEND"),
-        "|| ( <dev-libs/mbabilib-2.0:0/1= <dev-libs/mbabilib-2.0:0/1= )\n",
+        "|| ( <dev-libs/mbabilib-2.0 <dev-libs/mbabilib-2.0 )\n",
     )
     .unwrap();
     let installed = InstalledReachability::new(&root2);
@@ -288,6 +288,36 @@ fn built_parent_update_probe_keeps_a_consumer_with_an_or_alternative() {
     assert!(
         replace.is_empty() && masks.is_empty(),
         "an atom in every arm still refuses the update"
+    );
+    // Portage compares the relaxed `:=` atom with the group text exactly, so
+    // a recorded built `:0/1=` arm is no alternative and the veto stays.
+    let root3 = mbabilib_vdb("0/1");
+    let d3 = root3.join("var/db/pkg/dev-libs/mbabior-1.0");
+    fs::create_dir_all(&d3).unwrap();
+    fs::write(d3.join("CATEGORY"), "dev-libs\n").unwrap();
+    fs::write(d3.join("SLOT"), "0\n").unwrap();
+    fs::write(
+        d3.join("RDEPEND"),
+        "|| ( dev-libs/mbabilicompat:3 <dev-libs/mbabilib-2.0:0/1= )\n",
+    )
+    .unwrap();
+    let installed = InstalledReachability::new(&root3);
+    let (replace, masks) = built_parent_update_probe(BuiltParentUpdateProbeArgs {
+        root: &root3,
+        config: &test_config(),
+        local_binpkg: &local,
+        entries: &entries,
+        with_bdeps: false,
+        excluded: &[],
+        masked: &HashMap::new(),
+        installed: &installed,
+        live: &HashSet::from([("dev-libs".to_string(), "mbabior".to_string())]),
+        walked: &HashSet::new(),
+        gate: crate::test_gate(&repos),
+    });
+    assert!(
+        replace.is_empty() && masks.is_empty(),
+        "a built arm is spelled differently from the relaxed atom, so it vetoes"
     );
 }
 

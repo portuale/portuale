@@ -163,13 +163,9 @@ pub(crate) fn atom_has_any_of_alternative(
     use_flags: &HashSet<String>,
     atom: &str,
 ) -> bool {
-    fn atom_matches(candidate: &str, atom: &str) -> bool {
-        candidate == atom
-            || relax_built_slot_operator_atom(candidate) == relax_built_slot_operator_atom(atom)
-    }
     fn arm_contains(node: &DepTree, atom: &str) -> bool {
         match node {
-            DepTree::Atom(text) => atom_matches(text, atom),
+            DepTree::Atom(text) => text == atom,
             DepTree::AllOf(children) | DepTree::AnyOf(children) => {
                 children.iter().any(|child| arm_contains(child, atom))
             }
