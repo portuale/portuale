@@ -45,7 +45,7 @@ pub(crate) fn step_slot_conflict_abi(
             effective: Some(ctx.effective_deps()),
             root: ctx.root,
             entries: &pass.entries,
-            reachable: ctx.force_scan_reachable(),
+            reachable: &ctx.force_scan_reachable(&pass.entries),
             walked: &walked,
             in_graph: &in_graph,
             already: &grown.slot_operator_replace_installed,

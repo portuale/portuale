@@ -528,6 +528,7 @@ fn slot_operator_eliminate_rebuilds_applies_the_eight_rules_in_order() {
         usepkg: false,
         empty: false,
         tree_pin_refuses: false,
+        dropped: &HashSet::new(),
         effective: None,
         root: &dir,
         entries: &[provider, entry],

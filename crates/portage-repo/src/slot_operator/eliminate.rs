@@ -275,6 +275,7 @@ pub(crate) fn slot_operator_rebuild_entries(
             empty,
             usepkg,
             tree_pin_refuses: true,
+            dropped: &HashSet::new(),
         });
         abi_rebuilds = scan.abi_rebuilds;
         refused = scan.refused;

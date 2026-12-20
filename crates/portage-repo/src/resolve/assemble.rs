@@ -40,6 +40,8 @@ pub(crate) fn assemble_result(
             let top_atoms: HashSet<String> =
                 ctx.top_level.iter().map(|s| (*s).to_string()).collect();
             let scan_scope = ctx.scan_reachable(&pass.entries);
+            let live_reachable = ctx.live_slot_op_reachable(&pass.entries);
+            let dropped = ctx.dropped_slot_op_consumers(&pass.entries);
             // Portage files the walked-consumer rebuild only while it may backtrack.
             // Portage: depgraph.py, _slot_conflict_backtrack_abi (_allow_backtracking)
             let walked = match ctx.backtrack_max {
@@ -50,7 +52,7 @@ pub(crate) fn assemble_result(
                 effective: Some(ctx.effective_deps()),
                 root: ctx.root,
                 entries: &pass.entries,
-                reachable: &ctx.slot_op_reachable,
+                reachable: &live_reachable,
                 scope: Some(&scan_scope),
                 walked_installed: &walked,
                 already: &params.slot_operator_replace_installed,
@@ -65,6 +67,7 @@ pub(crate) fn assemble_result(
                 empty: ctx.empty,
                 usepkg: ctx.usepkg,
                 tree_pin_refuses: false,
+                dropped: &dropped,
             });
             stale_pin_refusals = scan.refused;
             scan.abi_rebuilds

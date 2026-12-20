@@ -168,6 +168,8 @@ pub fn analyse_with_blockers(opts: &Options) -> Result<BlockerPlan, String> {
             merged: &merged,
             walked: &walked,
             removed: targets.clone(),
+            replaced: HashSet::new(),
+            needed: HashSet::new(),
         });
         let removal_owners: BTreeSet<&str> = blocked
             .iter()

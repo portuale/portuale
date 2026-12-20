@@ -44,6 +44,10 @@ pub(crate) struct SlotOperatorRebuildScanArgs<'a> {
     /// version the run leaves behind. Set by a caller that cannot walk the
     /// rebuild again.
     pub(crate) tree_pin_refuses: bool,
+    /// Installed consumers the required sets reached before this pass but only
+    /// through a package the pass replaces (`ResolveCtx::dropped_slot_op_consumers`):
+    /// no graph node needs them, so the stale-pin arm leaves them alone.
+    pub(crate) dropped: &'a HashSet<(String, String)>,
 }
 
 /// Post-walk scan for consumers needing a slot-operator rebuild: the same-slot
@@ -76,6 +80,7 @@ pub(crate) fn slot_operator_rebuild_scan(
         gate,
         empty,
         tree_pin_refuses,
+        dropped,
     } = args;
     // cp -> (new version, new slot, new sub-slot) for every entry that
     // replaces an installed version in that slot.
@@ -245,12 +250,14 @@ pub(crate) fn slot_operator_rebuild_scan(
             // New-slot arm scope: reachability or walked this pass.
             let new_slot_scope = scope.unwrap_or(reachable).contains(&cp) || walked.contains(&cp);
             // Stale-pin arm scope: under --update every installed consumer the run does
-            // not merge, except one the pass already walked (its own entry governs);
+            // not merge, except one the pass already walked (its own entry governs) and
+            // one only a replaced package reached (`dropped`: no graph node);
             // otherwise only one outside the walk.
+            // Portage: depgraph.py, _slot_operator_trigger_reinstalls (graph nodes only)
             let in_scope =
                 scope.unwrap_or(reachable).contains(&cp) || walked_installed.contains(&cp);
             let stale_scope = if update {
-                in_scope || !walked.contains(&cp)
+                in_scope || (!walked.contains(&cp) && !dropped.contains(&cp))
             } else {
                 !in_scope
             };

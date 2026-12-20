@@ -41,6 +41,11 @@ pub struct PlanRemovals<'a> {
     /// The installed packages the plan removes, each with the blocker owners
     /// that ordered it, as `(category, package)`.
     pub removed: Vec<(InstalledPackage, Vec<(String, String)>)>,
+    /// Installed `cat/pkg-ver`s the plan replaces with another version. A
+    /// depclean of the end state does not follow their dependencies.
+    pub replaced: HashSet<String>,
+    /// Installed `cat/pkg-ver`s the plan keeps because its walk needs them.
+    pub needed: HashSet<String>,
 }
 
 /// The orphans of a plan given as facts ([`removal_orphans`] for a plan that is
@@ -130,8 +135,32 @@ fn orphans_of_removals(
             Some(format!("{cat}/{pkg}-{version}:{slot}/{sub}"))
         })
         .collect();
+    // The end state of the plan: an installed package it replaces no longer keeps
+    // its dependencies, and one its walk keeps is a root.
+    let replaced: HashSet<String> = args
+        .entries
+        .iter()
+        .filter_map(|e| match &e.outcome {
+            PretendOutcome::Upgrade { from, .. } | PretendOutcome::Downgrade { from, .. } => {
+                Some(format!("{}/{}-{from}", e.category, e.package))
+            }
+            _ => None,
+        })
+        .collect();
+    let needed: HashSet<String> = args
+        .entries
+        .iter()
+        .filter_map(|e| match &e.outcome {
+            PretendOutcome::AlreadyInstalled { version } => {
+                Some(format!("{}/{}-{version}", e.category, e.package))
+            }
+            _ => None,
+        })
+        .collect();
     orphans_core(
         PlanRemovals {
+            replaced,
+            needed,
             root: args.root,
             config: args.config,
             repos: args.repos,
@@ -161,6 +190,8 @@ fn orphans_core(plan: PlanRemovals<'_>, installed: &[InstalledPackage]) -> Remov
         merged,
         walked,
         mut removed,
+        replaced,
+        needed,
     } = plan;
     if removed.is_empty() {
         return RemovalOrphans::default();
@@ -208,6 +239,10 @@ fn orphans_core(plan: PlanRemovals<'_>, installed: &[InstalledPackage]) -> Remov
                     dynamic_deps,
                     ignore_built_slot_operator_deps,
                     seeds,
+                    &DepcleanPlanEnd {
+                        replaced: &replaced,
+                        needed: &needed,
+                    },
                 )
             });
             let orphan = Orphan {
@@ -480,7 +515,23 @@ pub(crate) fn alternative_owner_plan_ok(
             })
         })
     });
-    alt.removal_owners.is_empty() && !owner_merged && older_owner_plan_ok(alt, first, req)
+    // An owner the plan upgrades is not an arm to drop: withholding its update
+    // to spare an orphan is a worse plan (charter property 3).
+    let owner_withheld = first.removal_owners.iter().any(|o| {
+        split_cpv(o).is_some_and(|(c, p, _)| {
+            first.entries.iter().any(|e| {
+                (&e.category, &e.package) == (&c, &p)
+                    && matches!(
+                        e.outcome,
+                        PretendOutcome::Upgrade { .. } | PretendOutcome::Downgrade { .. }
+                    )
+            })
+        })
+    });
+    alt.removal_owners.is_empty()
+        && !owner_merged
+        && !owner_withheld
+        && older_owner_plan_ok(alt, first, req)
 }
 
 /// Whether the plan made with the owners masked can replace the refused one:
@@ -597,6 +648,7 @@ pub fn kept_by_depclean(
     seeds: &[String],
     packages: &[InstalledPackage],
 ) -> Vec<InstalledPackage> {
+    let none = HashSet::new();
     let keeps = depclean_kept(
         root,
         config,
@@ -604,6 +656,10 @@ pub fn kept_by_depclean(
         dynamic_deps,
         ignore_built_slot_operator_deps,
         seeds,
+        &DepcleanPlanEnd {
+            replaced: &none,
+            needed: &none,
+        },
     );
     packages
         .iter()
@@ -623,24 +679,28 @@ fn depclean_kept(
     dynamic_deps: bool,
     ignore_built_slot_operator_deps: bool,
     seeds: &[String],
+    end: &DepcleanPlanEnd<'_>,
 ) -> HashSet<String> {
     let world: Vec<(String, String)> = seeds
         .iter()
         .map(|a| (a.clone(), "@selected".to_string()))
         .collect();
-    let result = depclean_cleanlist(DepcleanCleanlistArgs {
-        root,
-        repos,
-        dynamic_deps,
-        ignore_built_slot_operator_deps,
-        world_seeds: &world,
-        system_atoms: &config.system_packages,
-        profile_atoms: &config.profile_packages,
-        args: &[],
-        deselect: true,
-        lib_protected_providers: &[],
-        package_provided: &config.package_provided,
-    });
+    let result = depclean_cleanlist_after(
+        DepcleanCleanlistArgs {
+            root,
+            repos,
+            dynamic_deps,
+            ignore_built_slot_operator_deps,
+            world_seeds: &world,
+            system_atoms: &config.system_packages,
+            profile_atoms: &config.profile_packages,
+            args: &[],
+            deselect: true,
+            lib_protected_providers: &[],
+            package_provided: &config.package_provided,
+        },
+        end,
+    );
     let all = all_installed_packages(root);
     if !result.unreadable.is_empty() {
         return all.iter().map(InstalledPackage::cpv).collect();

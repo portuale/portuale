@@ -34,6 +34,7 @@ fn scan_args<'a>(
         gate,
         empty: false,
         tree_pin_refuses: false,
+        dropped: &NO_CPS,
     }
 }
 
@@ -2226,6 +2227,7 @@ fn tree_or_scan(
     let scan = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
         update: true,
         tree_pin_refuses: true,
+        dropped: &HashSet::new(),
         ..scan_args(
             &base,
             &entries,

@@ -590,7 +590,32 @@ pub struct DepcleanCleanlistArgs<'a> {
     pub package_provided: &'a [String],
 }
 
+/// What a plan changes before a depclean looks at it.
+pub struct DepcleanPlanEnd<'a> {
+    /// Installed `cat/pkg-ver`s the plan replaces: they stay in the tree for
+    /// matching, but their dependencies keep nothing.
+    pub replaced: &'a HashSet<String>,
+    /// Installed `cat/pkg-ver`s the plan's walk still needs (kept rows): extra roots.
+    pub needed: &'a HashSet<String>,
+}
+
 pub fn depclean_cleanlist(args: DepcleanCleanlistArgs<'_>) -> DepcleanResult {
+    let none = HashSet::new();
+    depclean_cleanlist_after(
+        args,
+        &DepcleanPlanEnd {
+            replaced: &none,
+            needed: &none,
+        },
+    )
+}
+
+/// [`depclean_cleanlist`] as it stands at the end of a plan.
+// Portage: depgraph.py, _calc_depclean (the graph a depclean walks is the final tree)
+pub fn depclean_cleanlist_after(
+    args: DepcleanCleanlistArgs<'_>,
+    end: &DepcleanPlanEnd<'_>,
+) -> DepcleanResult {
     let DepcleanCleanlistArgs {
         root,
         repos,
@@ -693,6 +718,13 @@ pub fn depclean_cleanlist(args: DepcleanCleanlistArgs<'_>) -> DepcleanResult {
             }
         }
     }
+    // A package the plan's walk still needs is a root, as an installed package
+    // the plan replaces no longer carries edges (see the queue loop).
+    for p in installed.iter().filter(|p| end.needed.contains(&p.cpv())) {
+        if reachable.insert(key(p)) {
+            queue.push(p.clone());
+        }
+    }
     // `--depclean-lib-check` feedback: a still-needed provider becomes a root,
     // dropping it and its closure out of the cleanlist (Portage re-adds via
     // `_add_pkg` + `_complete_graph`). No parent edge for the provider itself.
@@ -713,6 +745,9 @@ pub fn depclean_cleanlist(args: DepcleanCleanlistArgs<'_>) -> DepcleanResult {
         memo: HashMap::new(),
     };
     while let Some(p) = queue.pop() {
+        if end.replaced.contains(&p.cpv()) {
+            continue;
+        }
         let use_flags = read_vdb_flag_set(root, &p.category, &p.package, &p.version, "USE");
         let parent_cpv = p.cpv();
         for dep_key in ["RDEPEND", "PDEPEND", "DEPEND", "BDEPEND", "IDEPEND"] {

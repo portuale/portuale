@@ -318,11 +318,11 @@ impl<'a> ResolveCtx<'a> {
     /// every installed parent its `_complete_graph` pulled in; a plain pass
     /// (no complete seeds) stands in with the blocker-retry closure.
     // Portage: depgraph.py, _slot_operator_check_reverse_dependencies
-    pub(crate) fn force_scan_reachable(&self) -> &HashSet<(String, String)> {
+    pub(crate) fn force_scan_reachable(&self, entries: &[GraphEntry]) -> HashSet<(String, String)> {
         if self.slot_op_reachable.is_empty() {
-            &self.blocker_retry_closure
+            self.blocker_retry_closure.clone()
         } else {
-            &self.slot_op_reachable
+            self.live_slot_op_reachable(entries)
         }
     }
 
@@ -338,7 +338,36 @@ impl<'a> ResolveCtx<'a> {
         } else {
             self.deep
         };
-        scan_scope(deep, &self.slot_op_reachable, entries)
+        scan_scope(deep, &self.live_slot_op_reachable(entries), entries)
+    }
+
+    /// The consumers `slot_op_reachable` holds that this pass no longer reaches:
+    /// only a package the pass replaces needed them.
+    pub(crate) fn dropped_slot_op_consumers(
+        &self,
+        entries: &[GraphEntry],
+    ) -> HashSet<(String, String)> {
+        let live = self.live_slot_op_reachable(entries);
+        if live.is_empty() {
+            return HashSet::new();
+        }
+        self.slot_op_reachable.difference(&live).cloned().collect()
+    }
+
+    /// `slot_op_reachable` as this pass leaves it: the installed closure of the
+    /// required sets, not running through a package the pass replaces. A
+    /// consumer only a replaced version needed (its new version drops the
+    /// dependency) is no graph node, so no slot-operator scan may rebuild it.
+    /// Empty when the run is not in complete mode, like `slot_op_reachable`.
+    // Portage: depgraph.py, _complete_graph (only graph nodes pull their deps in)
+    pub(crate) fn live_slot_op_reachable(
+        &self,
+        entries: &[GraphEntry],
+    ) -> HashSet<(String, String)> {
+        if self.slot_op_reachable.is_empty() {
+            return HashSet::new();
+        }
+        super::feedback::live_reachable_consumers(self, entries)
     }
 
     /// The running root this walk resolves build-time groups against, if it

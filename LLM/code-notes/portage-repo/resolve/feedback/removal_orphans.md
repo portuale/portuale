@@ -65,3 +65,10 @@ Installed packages that a plan's blocker removals leave unmet (backlog #844).
 - `older_owner_plan_ok` accepts a masked row whose package stays installed ("older version" is the installed one; before, a named owner had to be merged again, which refused root `k856`). An owner that is not installed and has no older version still fails the check, so the refusal stands.
 - Tests `p854_*`, `p855_*`, `p856_*` in `tests_p844.rs` (mutations: no held-row masks fails `p854`; no installed exemption fails `p854` and `p856`).
 - A package that blocks another slot of itself is left out of both rules (`held_rows`, the trigger, and the installed exemption in `older_owner_plan_ok`): the pinned slot-atom cases `test_oracle_289_*` and `test_oracle_296_*` keep their refusal (rc 1, `[blocks B]`), which a retry would have turned into "no update, rc 0".
+
+## fn orphans_of_removals, fn depclean_kept (#1069)
+- The keeps-check reads the end state of the plan, not the installed set as it is now: `replaced` (installed versions an `Upgrade`/`Downgrade` row replaces) keep nothing through their dependencies, and `needed` (`AlreadyInstalled` rows) are extra roots, both passed to `depclean_cleanlist_after` as `DepcleanPlanEnd`. Before, the installed `plasma-meta-6.7.5` kept `kwin-x11` although the plan replaces it with 6.8.4, which does not need it, and the plan was refused. The fast plan (`blockers.rs`) passes empty sets: it has no rows. Portage leaves such a consumer installed with its dependency missing; we do not (charter property 1). A later return to Portage's plan only needs these two sets emptied.
+
+## fn alternative_owner_plan_ok (#1069)
+- `owner_withheld`: a plan that holds back an owner's upgrade (an `Upgrade`/`Downgrade` row of the first plan) to spare an orphan is not the smaller plan: charter property 3 prefers the newer package. Without it the retry masked `qtbase-6.12.1` and kept the old one.
+
