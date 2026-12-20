@@ -42,6 +42,7 @@ fn built_parent_update_probe_masks_a_binary_whose_installed_child_has_a_tree_upd
         root: &root,
         config: &test_config(),
         local_binpkg: &local,
+        getbinpkg: false,
         entries: &entries,
         with_bdeps: false,
         excluded: &[],
@@ -73,6 +74,7 @@ fn built_parent_update_probe_masks_a_binary_whose_installed_child_has_a_tree_upd
         root: &root_same,
         config: &test_config(),
         local_binpkg: &local,
+        getbinpkg: false,
         entries: &entries,
         with_bdeps: false,
         excluded: &[],
@@ -103,6 +105,7 @@ fn built_parent_update_probe_masks_a_binary_whose_installed_child_has_a_tree_upd
         root: &root,
         config: &test_config(),
         local_binpkg: &local,
+        getbinpkg: false,
         entries: &merged,
         with_bdeps: false,
         excluded: &[],
@@ -123,6 +126,7 @@ fn built_parent_update_probe_masks_a_binary_whose_installed_child_has_a_tree_upd
         root: &root,
         config: &test_config(),
         local_binpkg: &local,
+        getbinpkg: false,
         entries: &entries,
         with_bdeps: false,
         excluded: &excluded,
@@ -157,6 +161,7 @@ fn built_parent_update_probe_ignores_a_tree_update_the_search_has_masked() {
         root: &root,
         config: &test_config(),
         local_binpkg: &local,
+        getbinpkg: false,
         entries: &entries,
         with_bdeps: false,
         excluded: &[],
@@ -192,6 +197,7 @@ fn built_parent_update_probe_leaves_a_child_another_installed_consumer_restricts
             root: &root,
             config: &test_config(),
             local_binpkg: &local,
+            getbinpkg: false,
             entries: &entries,
             with_bdeps: false,
             excluded: &[],
@@ -247,6 +253,7 @@ fn built_parent_update_probe_keeps_a_consumer_with_an_or_alternative() {
         root: &root,
         config: &test_config(),
         local_binpkg: &local,
+        getbinpkg: false,
         entries: &entries,
         with_bdeps: false,
         excluded: &[],
@@ -276,6 +283,7 @@ fn built_parent_update_probe_keeps_a_consumer_with_an_or_alternative() {
         root: &root2,
         config: &test_config(),
         local_binpkg: &local,
+        getbinpkg: false,
         entries: &entries,
         with_bdeps: false,
         excluded: &[],
@@ -306,6 +314,7 @@ fn built_parent_update_probe_keeps_a_consumer_with_an_or_alternative() {
         root: &root3,
         config: &test_config(),
         local_binpkg: &local,
+        getbinpkg: false,
         entries: &entries,
         with_bdeps: false,
         excluded: &[],
@@ -344,6 +353,7 @@ fn built_parent_update_probe_counts_a_restricting_consumer_the_walk_never_reache
         root: &root,
         config: &test_config(),
         local_binpkg: &local,
+        getbinpkg: false,
         entries: &entries,
         with_bdeps: false,
         excluded: &[],
@@ -356,5 +366,100 @@ fn built_parent_update_probe_counts_a_restricting_consumer_the_walk_never_reache
     assert!(
         replace.is_empty() && masks.is_empty(),
         "an unreached consumer's pending upgrade does not excuse its restriction"
+    );
+}
+
+/// A merge-bound `dev-libs/mbabilib` entry at `version` in `0/sub`.
+fn mbabilib_entry(version: &str, sub: &str, outcome: PretendOutcome) -> GraphEntry {
+    GraphEntry {
+        outcome,
+        slot: Some("0".into()),
+        sub_slot: Some(sub.into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
+        ..graph_entry("dev-libs", "mbabilib", version)
+    }
+}
+
+#[test]
+fn built_parent_update_probe_masks_a_stale_binary_in_a_conflicted_slot() {
+    // The binary replaces an installed mbabicons and pulled the old
+    // mbabilib-1.0 back, while another parent pulled mbabilib-2.0 into the
+    // same slot. The instance the stale binary pulled matches its own atom;
+    // the slot is still in conflict, so the binary is masked.
+    // Portage: depgraph.py, _slot_conflict_backtrack_abi (any built parent)
+    let root = mbabilib_vdb("0/1");
+    let repos = find_repos(&fixtures_root()).expect("fixture repos");
+    let local = BinaryIndex::from_pkgdir(&fixtures_root().join("pkgdir"));
+    let parent = GraphEntry {
+        outcome: PretendOutcome::Reinstall {
+            version: "1.0".into(),
+            changed_flags: Vec::new(),
+            deps_changed: false,
+            slot_changed: false,
+            rebuilt_binary: false,
+            new_repo: false,
+            slot_operator_rebuild: false,
+        },
+        ..mbabicons_binary()
+    };
+    let old = mbabilib_entry(
+        "1.0",
+        "1",
+        PretendOutcome::Reinstall {
+            version: "1.0".into(),
+            changed_flags: Vec::new(),
+            deps_changed: false,
+            slot_changed: false,
+            rebuilt_binary: false,
+            new_repo: false,
+            slot_operator_rebuild: false,
+        },
+    );
+    let new = mbabilib_entry(
+        "2.0",
+        "2",
+        PretendOutcome::New {
+            version: "2.0".into(),
+        },
+    );
+    let installed = InstalledReachability::new(&root);
+    let run = |entries: &[GraphEntry]| {
+        built_parent_update_probe(BuiltParentUpdateProbeArgs {
+            root: &root,
+            config: &test_config(),
+            local_binpkg: &local,
+            getbinpkg: false,
+            entries,
+            with_bdeps: false,
+            excluded: &[],
+            masked: &HashMap::new(),
+            installed: &installed,
+            live: &HashSet::new(),
+            walked: &HashSet::new(),
+            gate: crate::test_gate(&repos),
+        })
+    };
+    for entries in [
+        vec![parent.clone(), old.clone(), new.clone()],
+        vec![parent.clone(), new.clone(), old.clone()],
+    ] {
+        let (_, masks) = run(&entries);
+        assert_eq!(
+            masks,
+            BTreeSet::from([(
+                "dev-libs".to_string(),
+                "mbabicons".to_string(),
+                "1.0".to_string(),
+                None
+            )]),
+            "the stale binary is masked whatever the entry order"
+        );
+    }
+    // Control: only the instance the binary bound is in the plan.
+    let (replace, masks) = run(&[parent, old]);
+    assert!(
+        replace.is_empty() && masks.is_empty(),
+        "a slot with only the bound instance leaves the binary alone"
     );
 }

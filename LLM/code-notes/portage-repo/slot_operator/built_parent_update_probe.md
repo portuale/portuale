@@ -29,3 +29,14 @@ The update probe for a merge-bound binary parent.
 
 ## fn similar_built_masks (backlog #1070 bug A)
 - Masks and compares with `binary_build_tag(BinaryBuild::of(&candidate))`, so a sibling is named by `BUILD_ID@BUILD_TIME`.
+
+## fn built_parent_update_probe (backlog #1070 bug B)
+- The "graph child already satisfies the built atom" skip looked only at the first merge-bound entry of the child. In a conflicted slot (the stale binary pulled the old child, another parent pulled the new one) that first entry could be the old instance the stale binary pulled, so the probe filed nothing and the conflict stayed. Now the skip needs every merge-bound entry of the child in the atom's slot to match; otherwise the update probe runs and the binary is masked in the same pass, whatever the entry order.
+- Portage reaches the same mask through `_slot_conflict_backtrack_abi` (any built parent, binary or installed) and `_slot_operator_update_backtrack` (`slot_operator_mask_built`).
+- Unit test: `built_parent_update_probe_masks_a_stale_binary_in_a_conflicted_slot` (both entry orders, plus the bound-instance-only control).
+- On the host `@world` update (sdl2-image / libjxl) this did not change the result: the libjxl conflict there is shown by the final passes of runs whose backtracking was already spent (no probe runs), not by a missed filing.
+
+## fn similar_built_masks (backlog #1070, binhost builds)
+- Looked at the local `$PKGDIR` only. Under `--getbinpkg` the other builds of a stale binary live on the binhost, so each restart masked one build and the next restart took the next one (host `@world`: qcoro-0.13.0 builds 6, 5, 4, 3 and qtwebengine builds 5..2 each cost a restart, all bound to the same `dev-qt/qtdeclarative:6/6.12.1=`). Now the binhost candidates (`list_remote_binary_candidates`) join the local ones when `getbinpkg` is set (`SimilarBuilds`, `BuiltParentUpdateProbeArgs::getbinpkg`).
+- Portage's similar-built masking goes through `_iter_similar_available`, which iterates every package database, the remote binhost included.
+- Pin: pmtest `test_1070d_stale_binhost_builds_give_way_together.py` (three binhost builds bound to the old sub-slot; `--backtrack=2` must be enough, one build per restart needed four).

@@ -7,6 +7,8 @@ pub(crate) struct BuiltParentUpdateProbeArgs<'a> {
     pub(crate) root: &'a Path,
     pub(crate) config: &'a portage_profile::Config,
     pub(crate) local_binpkg: &'a BinaryIndex,
+    /// `--getbinpkg`: the binhost builds count as siblings too.
+    pub(crate) getbinpkg: bool,
     pub(crate) entries: &'a [GraphEntry],
     pub(crate) with_bdeps: bool,
     pub(crate) excluded: &'a [String],
@@ -40,6 +42,7 @@ pub(crate) fn built_parent_update_probe(
         root,
         config,
         local_binpkg,
+        getbinpkg,
         entries,
         with_bdeps,
         excluded,
@@ -127,17 +130,22 @@ pub(crate) fn built_parent_update_probe(
                 continue;
             }
             let child = (atom.category.clone(), atom.package.clone());
+            let bound_slot = atom.slot.clone().unwrap_or_default();
             // A graph child that already satisfies the built atom leaves
-            // nothing to rebuild.
-            if let Some(graph_child) = entries.iter().find(|e| {
-                e.category == child.0
-                    && e.package == child.1
-                    && merge_bound_version(&e.outcome).is_some()
-            }) && graph_child_matches(graph_child, &token)
-            {
+            // nothing to rebuild, unless the plan also merges another
+            // instance into that slot: then the slot is in conflict.
+            let mut in_slot = entries
+                .iter()
+                .filter(|e| {
+                    e.category == child.0
+                        && e.package == child.1
+                        && merge_bound_version(&e.outcome).is_some()
+                        && (atom.slot.is_none() || e.slot.as_deref() == Some(bound_slot.as_str()))
+                })
+                .peekable();
+            if in_slot.peek().is_some() && in_slot.all(|e| graph_child_matches(e, &token)) {
                 continue;
             }
-            let bound_slot = atom.slot.clone().unwrap_or_default();
             let parent_replaces_installed = matches!(
                 entry.outcome,
                 PretendOutcome::Reinstall { .. }
@@ -180,7 +188,13 @@ pub(crate) fn built_parent_update_probe(
             // slot-operator dependency would be selected next and backtrack
             // the same way, so mask them in the same step.
             // Portage: depgraph.py, _slot_operator_similar_built
-            for sibling in similar_built_masks(local_binpkg, &parent, bin_slot, &binding, masked) {
+            let builds = SimilarBuilds {
+                root,
+                config,
+                local_binpkg,
+                getbinpkg,
+            };
+            for sibling in similar_built_masks(&builds, &parent, bin_slot, &binding, masked) {
                 masks.insert(sibling);
             }
         }
@@ -209,12 +223,21 @@ fn graph_child_matches(entry: &GraphEntry, token: &str) -> bool {
     portage_dep::match_from_list(token, &[cand.as_str()]).is_some_and(|m| !m.is_empty())
 }
 
+/// Where [`similar_built_masks`] looks for the other builds: the local
+/// `$PKGDIR` and, under `--getbinpkg`, every binhost.
+struct SimilarBuilds<'a> {
+    root: &'a Path,
+    config: &'a portage_profile::Config,
+    local_binpkg: &'a BinaryIndex,
+    getbinpkg: bool,
+}
+
 /// Every other binary package for `parent`'s slot whose own reduced
 /// dependencies contain the same built slot-operator `binding` atom, not
 /// already masked.
 // Portage: depgraph.py, _slot_operator_similar_built
 fn similar_built_masks(
-    local_binpkg: &BinaryIndex,
+    builds: &SimilarBuilds<'_>,
     parent: &(String, String),
     parent_slot: &str,
     binding: &str,
@@ -223,8 +246,18 @@ fn similar_built_masks(
     let Some(binding_atom) = parse_dep_atom(binding, "slot_operator_similar_built") else {
         return BTreeSet::new();
     };
+    let mut candidates = list_binary_candidates(builds.local_binpkg, &parent.0, &parent.1);
+    if builds.getbinpkg {
+        candidates.extend(list_remote_binary_candidates(
+            &builds.config.binrepos,
+            builds.root,
+            builds.local_binpkg,
+            &parent.0,
+            &parent.1,
+        ));
+    }
     let mut out = BTreeSet::new();
-    for candidate in list_binary_candidates(local_binpkg, &parent.0, &parent.1) {
+    for candidate in candidates {
         if candidate.source != CandidateSource::Binary || candidate.slot != parent_slot {
             continue;
         }

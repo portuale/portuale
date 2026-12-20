@@ -68,6 +68,7 @@ pub(crate) fn step_built_parent_update_probe(
         root: ctx.root,
         config,
         local_binpkg: &ctx.local_binpkg,
+        getbinpkg: ctx.getbinpkg,
         entries: &pass.entries,
         with_bdeps: ctx.with_bdeps,
         excluded: ctx.excluded,
