@@ -563,7 +563,9 @@ pub(crate) struct BacktrackParams {
     /// Installed consumers whose built `cat/pkg:S/SS=` dep no longer matches how
     /// this run leaves the provider: the next pass seeds the walk with their
     /// `cat/pkg` (or `cat/pkg:slot`) atom and flips them to `Reinstall`, so each consumer is a
-    /// **walked graph node** (tree `RDEPEND` re-evaluated, `:=` re-bound).
+    /// **walked graph node** (tree `RDEPEND` re-evaluated, `:=` re-bound). A
+    /// consumer whose needed libraries are all still provided by the installed
+    /// packages is not added, even when its recorded binding is stale.
     /// Portage keys `(root, slot_atom)`; the slots ride in
     /// `slot_operator_replace_slots`.
     /// Portage: _dynamic_config._slot_operator_replace_installed.

@@ -1364,8 +1364,10 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
         let mut binary_candidates =
             list_binary_candidates(local_binpkg, &atom.category, &atom.package);
         // `--getbinpkg`/`-g`: remote binaries from each binrepo's on-disk `Packages`
-        // index. A remote build of a cpv the local `$PKGDIR` also has counts as
-        // already-downloaded, so `list_remote_binary_candidates` drops it.
+        // index. A remote build with the same version, `BUILD_ID` and `BUILD_TIME`
+        // as one in the local `$PKGDIR` counts as already-downloaded, so
+        // `list_remote_binary_candidates` drops it; another build of that version
+        // stays a candidate.
         // Portage: bintree.isremote; _additional_pkgs
         if getbinpkg {
             binary_candidates.extend(list_remote_binary_candidates(

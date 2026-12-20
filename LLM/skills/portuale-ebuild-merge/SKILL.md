@@ -33,7 +33,9 @@ L1_SKIP_BUILD=1 L1_CONSUME_REINSTALL=1 \
 ```
 
 Both the sqlite and the redb VDB backends must merge them with identical
-counters (a passing run reports `merged 2/2, 0 hard / 0 unexplained`).
+counters (a passing run reports `merged 2/2, 0 hard / 0 unexplained`). The
+script's default is `L1_PORTUALE_VDB=files`: run it again with
+`L1_PORTUALE_VDB=sqlite` and `L1_PORTUALE_VDB=redb` to cover both.
 
 ## The VDB is a database with a write order
 

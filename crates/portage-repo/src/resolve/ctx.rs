@@ -326,11 +326,12 @@ impl<'a> ResolveCtx<'a> {
         }
     }
 
-    /// The consumers the slot-operator scans may rebuild. A `--deep` walk of
-    /// a set target (`@world`) reaches every installed dependency itself, so
-    /// only what the pass walked counts (Portage probes the graph, never an
-    /// installed closure the new versions no longer pull in); an atom target
-    /// completes the graph from the world, so the installed closure counts.
+    /// The consumers the slot-operator scans may rebuild. An unlimited `--deep`
+    /// walk of a set target (`@world`) reaches every installed dependency
+    /// itself, so only what the pass walked counts (Portage probes the graph,
+    /// never an installed closure the new versions no longer pull in). Every
+    /// other run (an atom target, which completes the graph from the world, or
+    /// a set target without an unlimited `--deep`) counts the installed closure.
     // Portage: depgraph.py, _slot_operator_trigger_reinstalls
     pub(crate) fn scan_reachable(&self, entries: &[GraphEntry]) -> HashSet<(String, String)> {
         let deep = if self.set_args.is_empty() {

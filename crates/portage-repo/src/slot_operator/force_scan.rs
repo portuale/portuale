@@ -428,6 +428,9 @@ pub(crate) struct ReplacementAcceptsArgs<'a> {
 /// nothing, a selected arm that rejects the candidate vetoes it), except an
 /// arm chosen only through the installed instance: the rebuild chooses again.
 /// A consumer without a visible tree ebuild at its installed version accepts.
+/// The stale-binding scan does not consult this when the provider replaces one
+/// of its own installed slots: it schedules the consumer anyway, and the next
+/// pass meets the consumer's pin and holds the provider back.
 // Portage: depgraph.py, _slot_operator_update_probe (replacement_parent atoms)
 pub(crate) fn replacement_accepts(args: ReplacementAcceptsArgs<'_>) -> bool {
     let ReplacementAcceptsArgs {
