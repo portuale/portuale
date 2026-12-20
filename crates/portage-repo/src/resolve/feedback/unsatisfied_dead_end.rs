@@ -39,6 +39,7 @@ pub(crate) fn step_unsatisfied_dead_end(
         let scan = rebuild_scan(pass, ctx, grown, config);
         // The update probe's forcing half, for a child the walk left installed.
         let mut scheduled = scan.scheduled;
+        let scan_slots = scan.slots;
         let abi_rebuilds = scan.abi_rebuilds;
         pass.stale_pin_refusals = scan.refused;
         let masked_binaries = scan.masked;
@@ -58,7 +59,7 @@ pub(crate) fn step_unsatisfied_dead_end(
                 excluded: ctx.excluded,
                 gate: ctx.gate(),
             });
-        scheduled.extend(force_consumers);
+        scheduled.extend(force_consumers.iter().cloned());
         let before = grown.slot_operator_replace_installed.clone();
         slot_conflict_backtrack::drop_masked_installed(ctx.root, grown, &before, &mut scheduled);
         pass.abi_rebuilds = Some(abi_rebuilds);
@@ -84,7 +85,7 @@ pub(crate) fn step_unsatisfied_dead_end(
             }
         }
         if scheduled != grown.slot_operator_replace_installed || masks_new || forced_new {
-            grown.slot_operator_replace_installed = scheduled;
+            grown.file_replace_set(scheduled, &scan_slots, &force_consumers);
             return ControlFlow::Break(PassDecision::Feedback(BacktrackFeedback::Config {
                 params: Box::new(std::mem::take(grown)),
             }));
@@ -143,6 +144,7 @@ pub(crate) fn step_unsatisfied_dead_end(
             if !demoted.is_empty() {
                 for cp in &demoted {
                     grown.slot_operator_replace_installed.remove(cp);
+                    grown.slot_operator_replace_slots.remove(cp);
                     grown.slot_operator_undone.insert(cp.clone());
                 }
                 return ControlFlow::Break(PassDecision::Feedback(BacktrackFeedback::Config {

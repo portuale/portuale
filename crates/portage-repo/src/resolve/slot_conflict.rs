@@ -71,6 +71,55 @@ pub(crate) fn slot_conflict_meta(
     }
 }
 
+/// `(sub_slot, repo_name, slot)` of a merge-bound `version` of `cat/pkg`: the
+/// graph entry's own values when `entries` holds one, else (and for each value
+/// the entry leaves empty) the ebuild's ([`slot_conflict_meta`]). A version
+/// that only a binary provides has no ebuild, so only its entry knows its
+/// sub-slot.
+pub(crate) fn merge_instance_meta(
+    entries: &[GraphEntry],
+    gate: CategoryGate<'_>,
+    category: &str,
+    package: &str,
+    version: &str,
+) -> (String, String, String) {
+    let (tree_sub, tree_repo, tree_slot) = slot_conflict_meta(gate, category, package, version);
+    let Some(e) = entries.iter().find(|e| {
+        e.category == category
+            && e.package == package
+            && merge_bound_version(&e.outcome).is_some_and(|v| v == version)
+    }) else {
+        return (tree_sub, tree_repo, tree_slot);
+    };
+    // A binary without `REPO` reads `__unknown__`; the tree knows better.
+    let pick = |own: &Option<String>, tree: String| {
+        own.clone()
+            .filter(|v| !v.is_empty() && v != "__unknown__")
+            .unwrap_or(tree)
+    };
+    (
+        pick(&e.sub_slot, tree_sub),
+        pick(&e.repo_name, tree_repo),
+        pick(&e.slot, tree_slot),
+    )
+}
+
+/// The sub-slot of the merge-bound `entry`: its own when recorded, else the
+/// ebuild's for that version.
+pub(crate) fn entry_sub_slot(
+    entry: &GraphEntry,
+    gate: CategoryGate<'_>,
+    category: &str,
+    package: &str,
+    version: &str,
+) -> String {
+    entry
+        .sub_slot
+        .clone()
+        .filter(|sub| !sub.is_empty())
+        .unwrap_or_else(|| slot_conflict_meta(gate, category, package, version).0)
+}
+
 /// A merge-bound parent's merge-row kind: the settled entry's own source
 /// for the puller `(category, package, version)` tuple, `Ebuild` when no
 /// settled entry answers (a top-level `(Argument)` parent, or a parent the
@@ -114,6 +163,10 @@ pub(crate) struct BuildSlotConflictArgs<'a> {
     pub(crate) slot_pullers: &'a SlotPullers,
     pub(crate) installed_side: Option<InstalledSide>,
     pub(crate) gate: CategoryGate<'a>,
+    /// The graph so far: a merge-bound instance's slot data comes from its entry.
+    pub(crate) entries: &'a [GraphEntry],
+    /// The candidate behind `current_version` when it is not in `entries` yet.
+    pub(crate) current: Option<&'a Candidate>,
 }
 
 /// Assembles a `SlotConflict`: instance A is `existing_version` (already in the
@@ -135,6 +188,8 @@ pub(crate) fn build_slot_conflict(args: BuildSlotConflictArgs<'_>) -> SlotConfli
         slot_pullers,
         installed_side,
         gate,
+        entries,
+        current,
     } = args;
     let a_installed = installed_side == Some(InstalledSide::Existing);
     let b_installed = installed_side == Some(InstalledSide::Current);
@@ -149,14 +204,26 @@ pub(crate) fn build_slot_conflict(args: BuildSlotConflictArgs<'_>) -> SlotConfli
     let (a_sub, a_repo) = if a_installed {
         vdb_meta(existing_version)
     } else {
-        let (s, r, _) = slot_conflict_meta(gate, category, package, existing_version);
+        let (s, r, _) = merge_instance_meta(entries, gate, category, package, existing_version);
         (s, r)
     };
     let (b_sub, b_repo) = if b_installed {
         vdb_meta(current_version)
     } else {
-        let (s, r, _) = slot_conflict_meta(gate, category, package, current_version);
-        (s, r)
+        let (s, r, _) = merge_instance_meta(entries, gate, category, package, current_version);
+        // A candidate not graphed yet fills what the tree does not know.
+        match current.filter(|c| c.version == current_version) {
+            Some(c) if s.is_empty() => {
+                let known = |v: &str| !v.is_empty() && v != "__unknown__";
+                let repo = if known(&r) || !known(&c.repo_name) {
+                    r
+                } else {
+                    c.repo_name.clone()
+                };
+                (c.sub_slot.clone(), repo)
+            }
+            _ => (s, r),
+        }
     };
     // Match strings carry the sub-slot, or built slot-operator pullers vanish.
     let with_sub = |v: &str, sub: &str| {

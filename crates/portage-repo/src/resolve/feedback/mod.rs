@@ -1,6 +1,7 @@
 //! Turning a pass's problems into feedback for the next pass.
 
 use crate::*;
+use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
 mod autounmask;
@@ -90,9 +91,11 @@ pub(crate) struct MaskEntry {
 /// anything grew -- the caller restarts with budget-free Config feedback. Single
 /// filing point for both probe sites (the missing-dep trigger arm and the no-trigger
 /// dead-end fallback). Under `--usepkgonly` the binary result is discarded.
+/// `fresh` maps each seed to the installed slots to rebuild; an empty set
+/// means whatever slot the walk resolves.
 pub(crate) fn file_unsat_probe_results(
     grown: &mut BacktrackParams,
-    fresh: BTreeSet<(String, String)>,
+    fresh_slots: BTreeMap<(String, String), BTreeSet<String>>,
     binary_masks: BTreeSet<BinaryMask>,
     usepkgonly: bool,
     root: &Path,
@@ -118,7 +121,7 @@ pub(crate) fn file_unsat_probe_results(
             masks_new = true;
         }
     }
-    let mut fresh = fresh;
+    let mut fresh: BTreeSet<(String, String)> = fresh_slots.keys().cloned().collect();
     let before = grown.slot_operator_replace_installed.clone();
     slot_conflict_backtrack::drop_masked_installed(root, grown, &before, &mut fresh);
     if masks_new
@@ -126,7 +129,9 @@ pub(crate) fn file_unsat_probe_results(
             .iter()
             .any(|cp| !grown.slot_operator_replace_installed.contains(cp))
     {
-        grown.slot_operator_replace_installed.extend(fresh);
+        let mut scheduled = before;
+        scheduled.extend(fresh);
+        grown.file_replace_set(scheduled, &fresh_slots, &BTreeSet::new());
         return true;
     }
     false

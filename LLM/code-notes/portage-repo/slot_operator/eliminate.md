@@ -60,3 +60,6 @@ Eliminating unnecessary slot-operator rebuilds.
 
 - `--emptytree`: Portage files no slot-operator rebuild there
   (`depgraph.py:7917-7925`), so the stale-pin arm stays out.
+
+## fn slot_operator_rebuild_entries (#1078)
+- The pubgrub bridge's synthesised rebuild entries follow the scan's per-cp slots too: only the installed instances in a recorded slot get an entry (`None` = any slot).

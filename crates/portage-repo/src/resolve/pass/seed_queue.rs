@@ -53,9 +53,9 @@ pub(crate) fn seed_queue(
     // mirrors a set arg having no parent; `depth: 1` keeps them out of `--deep`
     // accounting and the `(Argument)` puller line.
     // Portage: depgraph.py, _gen_reinstall_sets; _eliminate_rebuilds rule 5
-    for (cat, pkg) in &bp.slot_operator_replace_installed {
+    for atom in bp.replace_seed_atoms() {
         state.queue.push_back(QueueItem {
-            atom: format!("{cat}/{pkg}"),
+            atom,
             depth: 1,
             owner: None,
             owner_version: None,

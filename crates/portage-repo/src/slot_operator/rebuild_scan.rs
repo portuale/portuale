@@ -1,6 +1,7 @@
 //! Rebuilds triggered by slot-operator dependencies.
 
 use crate::*;
+use std::collections::BTreeMap;
 
 /// [`slot_operator_rebuild_scan`]'s result: the consumer `(cat, pkg)`
 /// replace set, the `(provider_cpv, consumer_cpv)` display pairs, the
@@ -8,6 +9,10 @@ use crate::*;
 /// bindings the scan refused.
 pub(crate) struct SlotOpRebuildScan {
     pub(crate) scheduled: BTreeSet<(String, String)>,
+    /// For a consumer the scan scheduled, the installed slots whose recorded
+    /// bindings need the rebuild. An empty set means any slot: the cp joined
+    /// without a consumer slot (a provider joining its child, a slot move).
+    pub(crate) slots: BTreeMap<(String, String), BTreeSet<String>>,
     pub(crate) abi_rebuilds: Vec<(String, String)>,
     pub(crate) masked: BTreeSet<BinaryMask>,
     pub(crate) refused: Vec<StalePinRefusal>,
@@ -168,6 +173,7 @@ pub(crate) fn slot_operator_rebuild_scan(
         }
     }
     let mut scheduled: BTreeSet<(String, String)> = already.clone();
+    let mut slots: RebuildSlots = RebuildSlots::default();
     let mut abi_rebuilds: Vec<(String, String)> = Vec::new();
     let mut refused: Vec<StalePinRefusal> = Vec::new();
     // Every cp this pass actually walked (any outcome). Only consumers
@@ -243,10 +249,14 @@ pub(crate) fn slot_operator_rebuild_scan(
             if !merge_bound_consumer && in_graph.contains(&cp) && !already.contains(&cp) {
                 continue;
             }
-            // Same-slot arm scope: reachability, or an installed consumer the walk recursed into.
+            // Same-slot arm scope: reachability, an installed consumer the walk recursed
+            // into, or a consumer this run upgrades (a graph node; it adds only the
+            // display pair).
             // Portage: depgraph.py, _add_pkg (recurse under --deep)
             let same_slot_scope = !new_slot.is_empty()
-                && (scope.unwrap_or(reachable).contains(&cp) || walked_installed.contains(&cp));
+                && (scope.unwrap_or(reachable).contains(&cp)
+                    || walked_installed.contains(&cp)
+                    || merge_bound_consumer);
             // New-slot arm scope: reachability or walked this pass.
             let new_slot_scope = scope.unwrap_or(reachable).contains(&cp) || walked.contains(&cp);
             // Stale-pin arm scope: under --update every installed consumer the run does
@@ -360,6 +370,7 @@ pub(crate) fn slot_operator_rebuild_scan(
                         &cp,
                         &mut StalePinOut {
                             scheduled: &mut scheduled,
+                            slots: &mut slots,
                             abi_rebuilds: &mut abi_rebuilds,
                             refused: &mut refused,
                         },
@@ -369,7 +380,17 @@ pub(crate) fn slot_operator_rebuild_scan(
             }
             // The installed child joins the replace set with its parent.
             // Portage: depgraph.py, _slot_operator_update_backtrack (`child.installed`)
+            for provider in &provider_joins {
+                slots.any_slot(provider);
+            }
             scheduled.extend(provider_joins);
+            // A slot atom needs an ebuild in that slot; without one the bare
+            // seed keeps the installed package.
+            if has_ebuild_in_slot(gate, pkg) {
+                slots.add(&cp, &pkg.slot);
+            } else {
+                slots.any_slot(&cp);
+            }
             scheduled.insert(cp);
         }
     }
@@ -377,6 +398,7 @@ pub(crate) fn slot_operator_rebuild_scan(
     // The slot-move-without-revbump arm below runs even when the vdb scan
     // above is gated off; see the helper's doc comment.
     let mut masked: BTreeSet<BinaryMask> = BTreeSet::new();
+    let before_probe = scheduled.clone();
     slot_operator_slot_change_probe(SlotOperatorSlotChangeProbeArgs {
         root,
         entries,
@@ -388,13 +410,55 @@ pub(crate) fn slot_operator_rebuild_scan(
         gate,
     });
 
+    for cp in scheduled.difference(&before_probe) {
+        slots.any_slot(cp);
+    }
     abi_rebuilds.sort();
     abi_rebuilds.dedup();
     SlotOpRebuildScan {
+        slots: slots.into_map(),
         scheduled,
         abi_rebuilds,
         masked,
         refused,
+    }
+}
+
+/// Whether the repos carry an ebuild for `pkg` in its installed slot.
+fn has_ebuild_in_slot(gate: CategoryGate<'_>, pkg: &InstalledPackage) -> bool {
+    gate.repo_candidates(&pkg.category, &pkg.package)
+        .is_ok_and(|cands| cands.iter().any(|c| c.slot == pkg.slot))
+}
+
+/// The installed slots each scheduled consumer is rebuilt in, while the
+/// scan runs. A cp marked for any slot stays so.
+#[derive(Default)]
+struct RebuildSlots {
+    slots: BTreeMap<(String, String), BTreeSet<String>>,
+    any: BTreeSet<(String, String)>,
+}
+
+impl RebuildSlots {
+    /// Records that `cp`'s installed instance in `slot` needs the rebuild.
+    fn add(&mut self, cp: &(String, String), slot: &str) {
+        self.slots
+            .entry(cp.clone())
+            .or_default()
+            .insert(slot.to_string());
+    }
+
+    /// Records that `cp` is rebuilt in whatever slot the walk resolves.
+    fn any_slot(&mut self, cp: &(String, String)) {
+        self.any.insert(cp.clone());
+    }
+
+    /// The per-cp slots, an empty set for a cp rebuilt in any slot.
+    fn into_map(self) -> BTreeMap<(String, String), BTreeSet<String>> {
+        let mut map = self.slots;
+        for cp in self.any {
+            map.insert(cp, BTreeSet::new());
+        }
+        map
     }
 }
 
@@ -426,6 +490,7 @@ struct StalePinCtx<'a> {
 /// What the stale-pin arm files for the consumers it judges.
 struct StalePinOut<'a> {
     scheduled: &'a mut BTreeSet<(String, String)>,
+    slots: &'a mut RebuildSlots,
     abi_rebuilds: &'a mut Vec<(String, String)>,
     refused: &'a mut Vec<StalePinRefusal>,
 }
@@ -790,6 +855,7 @@ fn stale_pin_for_consumer(
         return;
     }
     ctx.file_pairs(pkg, cp, &surviving, out.abi_rebuilds);
+    out.slots.add(cp, &pkg.slot);
     out.scheduled.insert(cp.clone());
 }
 

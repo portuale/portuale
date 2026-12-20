@@ -221,37 +221,65 @@ pub(crate) fn selected_parent_atoms(
     entries: &[GraphEntry],
     use_flags: &HashSet<String>,
 ) -> Vec<String> {
+    selected_parent_atoms_by_choice(depstr, root, entries, use_flags)
+        .into_iter()
+        .map(|(atom, _)| atom)
+        .collect()
+}
+
+/// [`selected_parent_atoms`], each atom paired with whether it comes from a
+/// `||` arm chosen only because an installed instance satisfies it (no
+/// package this pass merges does).
+pub(crate) fn selected_parent_atoms_by_choice(
+    depstr: &str,
+    root: &Path,
+    entries: &[GraphEntry],
+    use_flags: &HashSet<String>,
+) -> Vec<(String, bool)> {
     let tokens: Vec<String> = depstr.split_whitespace().map(String::from).collect();
     let Some(tree) = reduced_dep_tree(&tokens, use_flags) else {
         return Vec::new();
     };
-    let mut out: Vec<String> = Vec::new();
-    push_selected_atoms(&tree, root, entries, &mut out);
+    let mut out = Vec::new();
+    push_selected_atoms(&tree, root, entries, false, &mut out);
     out
 }
 
 /// Appends the selected atom texts of `nodes`: conjunctions are transparent,
-/// each `||` group contributes the atoms of its chosen arm.
+/// each `||` group contributes the atoms of its chosen arm. `by_installed`
+/// marks atoms under an arm chosen through an installed instance.
 fn push_selected_atoms(
     nodes: &[DepTree],
     root: &Path,
     entries: &[GraphEntry],
-    out: &mut Vec<String>,
+    by_installed: bool,
+    out: &mut Vec<(String, bool)>,
 ) {
     for node in nodes {
         match node {
-            DepTree::Atom(text) => out.push(text.clone()),
-            DepTree::AllOf(children) => push_selected_atoms(children, root, entries, out),
+            DepTree::Atom(text) => out.push((text.clone(), by_installed)),
+            DepTree::AllOf(children) => {
+                push_selected_atoms(children, root, entries, by_installed, out);
+            }
             DepTree::AnyOf(arms) => {
-                let chosen = arms
+                let chosen = match arms
                     .iter()
                     .find(|arm| or_member_matches_graph(arm, entries))
-                    .or_else(|| {
-                        arms.iter()
-                            .find(|arm| or_member_matches_installed(arm, root))
-                    });
-                if let Some(arm) = chosen {
-                    push_selected_atoms(std::slice::from_ref(arm), root, entries, out);
+                {
+                    Some(arm) => Some((arm, by_installed)),
+                    None => arms
+                        .iter()
+                        .find(|arm| or_member_matches_installed(arm, root))
+                        .map(|arm| (arm, true)),
+                };
+                if let Some((arm, by_installed)) = chosen {
+                    push_selected_atoms(
+                        std::slice::from_ref(arm),
+                        root,
+                        entries,
+                        by_installed,
+                        out,
+                    );
                 }
             }
         }
@@ -349,27 +377,6 @@ pub(crate) fn parse_conflict_parent_cpv(parent_cpv: &str) -> Option<(String, Str
     let head = parent_cpv.split_once("::").map_or(parent_cpv, |(h, _)| h);
     let (cpv_part, _) = head.split_once(':')?;
     split_cpv(cpv_part)
-}
-
-/// Whether `tok` matches an installed instance of its own package: the atom
-/// pulls the same child the update probe already has, so Portage skips it
-/// instead of accepting through it (`atom.match(dep.child)` in
-/// `_slot_operator_update_probe`).
-pub(crate) fn atom_matches_installed_instance(tok: &str, root: &Path) -> bool {
-    parse_dep_atom(tok, "abi_probe_installed_skip").is_some_and(|la| {
-        la.blocker == portage_dep::Blocker::None
-            && installed_refs(root, &la.category, &la.package)
-                .iter()
-                .any(|r| {
-                    let probe = format!(
-                        // match-str-ok: installed ref row (vdb slot/repo), not a Candidate
-                        "{}/{}-{}:{}/{}::{}",
-                        la.category, la.package, r.version, r.slot, r.sub_slot, r.repo
-                    );
-                    portage_dep::match_from_list(portage_dep::without_use(tok), &[probe.as_str()])
-                        .is_some_and(|mt| !mt.is_empty())
-                })
-    })
 }
 
 /// Whether every dependency unit of a replacement parent that names `provider`

@@ -659,3 +659,69 @@ fn slot_conflict_abi_step_files_the_installed_provider_and_consumer() {
     );
     let _ = fs::remove_dir_all(&base);
 }
+
+/// A merge-bound version that only a binary provides has no ebuild: its
+/// sub-slot and repo come from its graph entry, so a built `:0/9=` puller
+/// files under it instead of matching no instance.
+#[test]
+fn build_slot_conflict_reads_a_binary_only_instance_from_its_entry() {
+    let dir = slotundo_temp_dir("1077-binonly");
+    let (repos, config, _) = residual_161_setup(&dir);
+    let binary = GraphEntry {
+        outcome: PretendOutcome::New {
+            version: "9.0".into(),
+        },
+        slot: Some("0".into()),
+        sub_slot: Some("9".into()),
+        repo_name: Some("binrepo".into()),
+        source: CandidateSource::Binary,
+        ..graph_entry("dev-libs", "souprov", "9.0")
+    };
+    let pullers: SlotPullers = HashMap::from([(
+        ("dev-libs".to_string(), "souprov".to_string()),
+        vec![
+            (
+                "dev-libs".to_string(),
+                "conpkg".to_string(),
+                "1.0".to_string(),
+                "dev-libs/souprov:0/9=".to_string(),
+            ),
+            (
+                "dev-libs".to_string(),
+                "oldpkg".to_string(),
+                "1.0".to_string(),
+                "dev-libs/souprov:0/1=".to_string(),
+            ),
+        ],
+    )]);
+    let sc = build_slot_conflict(BuildSlotConflictArgs {
+        config: &config,
+        root: &dir,
+        category: "dev-libs",
+        package: "souprov",
+        slot: "0",
+        existing_version: "1.0",
+        current_atom: "dev-libs/souprov:0/9=",
+        current_version: "9.0",
+        slot_pullers: &pullers,
+        installed_side: Some(InstalledSide::Existing),
+        gate: crate::test_gate(&repos),
+        entries: &[binary],
+        current: None,
+    });
+    let b = &sc.instances[1];
+    assert_eq!(
+        (b.sub_slot.as_str(), b.repo_name.as_str()),
+        ("9", "binrepo")
+    );
+    let atoms = |i: usize| -> Vec<&str> {
+        sc.instances[i]
+            .parents
+            .iter()
+            .map(|p| p.atom.as_str())
+            .collect()
+    };
+    assert_eq!(atoms(1), vec!["dev-libs/souprov:0/9="]);
+    assert_eq!(atoms(0), vec!["dev-libs/souprov:0/1="]);
+    let _ = fs::remove_dir_all(&dir);
+}

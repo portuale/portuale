@@ -102,6 +102,7 @@ pub(crate) fn graph_resolved_entry<'a, 's>(
         bp,
         owner,
         union_constraints,
+        resolved,
     })
     .is_break()
     {
@@ -143,6 +144,8 @@ pub(crate) fn graph_resolved_entry<'a, 's>(
                     slot_pullers: &state.slot_pullers,
                     installed_side: Some(InstalledSide::Existing),
                     gate: ctx.gate(),
+                    entries: &state.entries,
+                    current: Some(resolved),
                 }),
             );
         }

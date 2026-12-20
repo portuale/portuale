@@ -105,3 +105,9 @@ The slot-conflict ABI probe.
 ## fn probe_refused (or-alternative arm)
 - Portage `_slot_operator_check_reverse_dependencies` calls `_atom_has_any_of_alternative(parent, atom)` before refusing a candidate; an argument parent is not a `Package`, so `add_argument_probe_parents` files `any_of_alternative: false`.
 - Unit pins: `tests::abi_probe::atom_has_any_of_alternative_requires_some_but_not_all_arms` and `probe_refused_skips_an_atom_with_an_or_alternative` (both red pre-fix for the positive side; the all-arms control stays refused).
+
+## fn atom_matches_installed_instance (removed, #1079)
+- Its only reader was `replacement_accepts`; see the note there.
+
+## fn selected_parent_atoms_by_choice (#1079)
+- `selected_parent_atoms` with a flag per atom: true under an `||` arm picked by the installed fallback (no merge-bound package satisfies any arm). `replacement_accepts` drops those atoms.

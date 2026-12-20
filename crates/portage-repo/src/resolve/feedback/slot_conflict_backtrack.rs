@@ -89,7 +89,7 @@ pub(crate) fn fold_rebuild_scan(
     let scan_scope = ctx.scan_reachable(&pass.entries);
     let live_reachable = ctx.live_slot_op_reachable(&pass.entries);
     let dropped = ctx.dropped_slot_op_consumers(&pass.entries);
-    let mut scheduled = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
+    let scan = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
         effective: Some(ctx.effective_deps()),
         root: ctx.root,
         entries: &pass.entries,
@@ -109,8 +109,8 @@ pub(crate) fn fold_rebuild_scan(
         usepkg: ctx.usepkg,
         tree_pin_refuses: false,
         dropped: &dropped,
-    })
-    .scheduled;
+    });
+    let mut scheduled = scan.scheduled;
     let force_reachable = ctx.force_scan_reachable(&pass.entries);
     let (force_consumers, forced) =
         slot_operator_update_force_scan(SlotOperatorUpdateForceScanArgs {
@@ -127,11 +127,11 @@ pub(crate) fn fold_rebuild_scan(
             excluded: ctx.excluded,
             gate: ctx.gate(),
         });
-    scheduled.extend(force_consumers);
+    scheduled.extend(force_consumers.iter().cloned());
     grown.slot_operator_forced_upgrade.extend(forced);
     let before = grown.slot_operator_replace_installed.clone();
     drop_masked_installed(ctx.root, grown, &before, &mut scheduled);
-    grown.slot_operator_replace_installed = scheduled;
+    grown.file_replace_set(scheduled, &scan.slots, &force_consumers);
     // The display mirror tracks the same filing: Portage renders `r` from the
     // one `_slot_operator_replace_installed` set (`_gen_reinstall_sets`), so a
     // provider the scan files (e.g. plain `-pvD` p569prov, whose installed

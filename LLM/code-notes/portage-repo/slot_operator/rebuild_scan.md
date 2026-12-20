@@ -124,3 +124,9 @@ pair on `GraphResult::slot_operator_replaced`.
 
 ## block stale_scope in slot_operator_rebuild_scan
 - Under `--update` the stale-pin arm takes every installed consumer the pass has not walked, reachable or not (the #761/#765/#766 pins repair or name an orphan's stale binding too). A consumer in `dropped` is the exception: the required sets reached it before the pass, only through a package the pass replaces, and the new version of that package no longer needs it (backlog #1068). It is no graph node, so rebuilding it would pull its tree pins into the plan (`kwin-x11-6.7.6` and `=libplasma-6.7.6*` against libplasma 6.8.4). Narrowing the arm to "reachable only" instead broke the orphan pins, which is why the exception is a named set.
+
+## struct RebuildSlots (#1078)
+- Every consumer arm records the installed consumer's slot (`stale_pin_for_consumer` and the same-slot/new-slot scheduling); a provider joining its child (`provider_joins`) and a cp the slot-change probe adds are any-slot. A consumer with no ebuild in its slot is any-slot too: its slot seed would find nothing (`emerge: there are no ebuilds to satisfy "dev-libs/p1070cscc:0"` broke `test_1070c_..._does_not_pin`), the bare seed keeps the installed package as before.
+
+## fn slot_operator_rebuild_scan same-slot scope (#1080)
+- `same_slot_scope` also takes a merge-bound consumer (an upgrade this run makes). Since `e30656d9` (#1068) `assemble_result` scans with the live reachable set, and on `test_oracle_slotop_complete` / `_runtime_pkg_mask` `socb` was reachable only through the replaced `socmeta-1`, so the `causing rebuilds` block lost `socb-2`. A merge-bound consumer only adds the display pair (`if !survived || merge_bound_consumer { ... continue }`), never a schedule. Oracle: ResolverPlayground on upstream `test_slot_operator_complete_graph.py` lists B-2 and D-1 under foo-2.

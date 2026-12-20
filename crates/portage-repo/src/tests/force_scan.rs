@@ -853,3 +853,74 @@ fn replacement_accepts_binds_the_selected_or_arm() {
     assert!(accepts(cand, &[merge_bound("2.0")]));
     let _ = fs::remove_dir_all(&base);
 }
+
+/// An upper bound the installed provider satisfies still binds the
+/// replacement ebuild: `<capprov-1.5` vetoes a new slot at 1.6.
+#[test]
+fn replacement_accepts_keeps_an_upper_bound_the_installed_provider_matches() {
+    use md5::Digest as _;
+    let base = TempDir::new("portage-repo-1079-upper-bound");
+    for (name, slot) in [("capcons-1.0", "0"), ("capprov-1.4", "0")] {
+        let d = base.join("var/db/pkg/dev-libs").join(name);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("CATEGORY"), "dev-libs\n").unwrap();
+        fs::write(d.join("SLOT"), format!("{slot}\n")).unwrap();
+        fs::write(d.join("EAPI"), "8\n").unwrap();
+        fs::write(d.join("repository"), "testrepo\n").unwrap();
+    }
+    let repo = base.join("repo");
+    let dir = repo.join("dev-libs/capcons");
+    fs::create_dir_all(&dir).unwrap();
+    let rdepend = ">=dev-libs/capprov-1:= <dev-libs/capprov-1.5";
+    let body = format!(
+        "EAPI=8\nDESCRIPTION=\"1079 upper bound\"\nSLOT=\"0\"\nKEYWORDS=\"amd64\"\nRDEPEND=\"{rdepend}\"\n"
+    );
+    fs::write(dir.join("capcons-1.0.ebuild"), &body).unwrap();
+    let md5 = portage_util::hex_lower(&md5::Md5::digest(body.as_bytes()));
+    let cachedir = repo.join("metadata/md5-cache/dev-libs");
+    fs::create_dir_all(&cachedir).unwrap();
+    fs::write(
+        cachedir.join("capcons-1.0"),
+        format!(
+            "DEFINED_PHASES=-\nDESCRIPTION=1079 upper bound\nEAPI=8\nKEYWORDS=amd64\nRDEPEND={rdepend}\nSLOT=0\n_md5_={md5}\n"
+        ),
+    )
+    .unwrap();
+    let repos = vec![RepoConfig {
+        name: "testrepo".to_string(),
+        location: repo,
+        priority: 0,
+        is_main: true,
+        masters: vec![],
+        profile_formats: vec![],
+        cache_formats: vec![],
+        aliases: vec![],
+        sync_type: None,
+        sync_uri: None,
+        volatile: false,
+        module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
+    }];
+    let pkg = all_installed_packages(&base)
+        .iter()
+        .find(|p| p.package == "capcons")
+        .cloned()
+        .expect("capcons is installed");
+    let config = test_config();
+    let provider = ("dev-libs".to_string(), "capprov".to_string());
+    let accepts = |cand: &str| {
+        replacement_accepts(ReplacementAcceptsArgs {
+            root: &base,
+            config: &config,
+            pkg: &pkg,
+            dep_keys: &["RDEPEND"],
+            provider_cp: &provider,
+            cand,
+            gate: crate::test_gate(&repos),
+            entries: &[],
+        })
+    };
+    assert!(!accepts("dev-libs/capprov-1.6:1.6/4"));
+    assert!(accepts("dev-libs/capprov-1.4.1:0/1"));
+    let _ = fs::remove_dir_all(&base);
+}

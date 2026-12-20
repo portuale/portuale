@@ -16,7 +16,7 @@ pub(crate) fn step_slot_operator_probe(
     // with that parent seeded into the replace set instead of aborting.
     // Backtrack-gated; the set only ever grows, so the search terminates.
     if has_nvc && ctx.backtrack_max > 0 {
-        let (fresh, binary_masks) =
+        let (_, binary_masks, fresh_slots) =
             slot_operator_unsatisfied_probe_full(SlotOperatorUnsatisfiedProbeFullArgs {
                 root: ctx.root,
                 entries: &pass.entries,
@@ -32,13 +32,29 @@ pub(crate) fn step_slot_operator_probe(
         // through the shared helper with the missing-dep trigger arm. Builds of
         // the same version that fail the same way go with it.
         let binary_masks = crate::resolve::peel::with_siblings(ctx, config, pass, binary_masks);
-        if file_unsat_probe_results(&mut *grown, fresh, binary_masks, ctx.usepkgonly, ctx.root) {
+        if file_unsat_probe_results(
+            &mut *grown,
+            fresh_slots,
+            binary_masks,
+            ctx.usepkgonly,
+            ctx.root,
+        ) {
             return Some(PassDecision::Feedback(BacktrackFeedback::Config {
                 params: Box::new(std::mem::take(grown)),
             }));
         }
     }
     None
+}
+
+/// Probe seeds rebuilt in whatever slot the walk resolves.
+fn any_slot(
+    fresh: &BTreeSet<(String, String)>,
+) -> std::collections::BTreeMap<(String, String), BTreeSet<String>> {
+    fresh
+        .iter()
+        .map(|cp| (cp.clone(), BTreeSet::new()))
+        .collect()
 }
 
 /// Pre-chain trigger: a merge-bound binary parent whose built `:S=` dep names an
@@ -79,7 +95,13 @@ pub(crate) fn step_built_parent_update_probe(
         gate: ctx.gate(),
     });
     let probed = fresh.clone();
-    if !file_unsat_probe_results(&mut *grown, fresh, masks, ctx.usepkgonly, ctx.root) {
+    if !file_unsat_probe_results(
+        &mut *grown,
+        any_slot(&fresh),
+        masks,
+        ctx.usepkgonly,
+        ctx.root,
+    ) {
         return BuiltParentProbe::Quiet;
     }
     // Portage: depgraph.py, _slot_operator_update_backtrack (the replace set that
@@ -143,7 +165,7 @@ pub(crate) fn step_installed_parent_update_probe(
     // binary parent is the built-parent probe's case, filed just above).
     if !file_unsat_probe_results(
         &mut *grown,
-        fresh,
+        any_slot(&fresh),
         BTreeSet::new(),
         ctx.usepkgonly,
         ctx.root,

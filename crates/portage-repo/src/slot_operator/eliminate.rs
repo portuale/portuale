@@ -1,6 +1,7 @@
 //! Eliminating unnecessary slot-operator rebuilds.
 
 use crate::*;
+use std::collections::BTreeMap;
 
 /// Arguments of [`slot_operator_eliminate_rebuilds`].
 pub(crate) struct SlotOperatorEliminateRebuildsArgs<'a> {
@@ -250,6 +251,8 @@ pub(crate) fn slot_operator_rebuild_entries(
     } = args;
     let installed = all_installed_packages(root);
     let mut scheduled: BTreeSet<(String, String)> = BTreeSet::new();
+    // Per consumer, the slots it is rebuilt in; `None` for any slot.
+    let mut slots: BTreeMap<(String, String), Option<BTreeSet<String>>> = BTreeMap::new();
     let mut out: Vec<GraphEntry> = Vec::new();
     let mut abi_rebuilds: Vec<(String, String)>;
     let mut refused: Vec<StalePinRefusal>;
@@ -283,9 +286,24 @@ pub(crate) fn slot_operator_rebuild_entries(
             break;
         }
         scheduled = scan.scheduled;
+        for (cp, new) in scan.slots {
+            let merged = slots.entry(cp).or_insert_with(|| Some(BTreeSet::new()));
+            match merged {
+                Some(limit) if !new.is_empty() => limit.extend(new),
+                _ => *merged = None,
+            }
+        }
         out = installed
             .iter()
-            .filter(|pkg| scheduled.contains(&(pkg.category.clone(), pkg.package.clone())))
+            .filter(|pkg| {
+                let cp = (pkg.category.clone(), pkg.package.clone());
+                // A consumer is rebuilt in the slot whose binding is stale only.
+                scheduled.contains(&cp)
+                    && slots
+                        .get(&cp)
+                        .and_then(Option::as_ref)
+                        .is_none_or(|limit| limit.contains(&pkg.slot))
+            })
             // An upgraded provider that joined the set is already a merge.
             .filter(|pkg| {
                 !entries.iter().any(|e| {

@@ -29,3 +29,6 @@ The unsatisfied slot-operator dependency probe.
 
 ## gate threading (#571)
 - Both probe arg structs (the `_full` one and the test-only wrapper) carry the gate.
+
+## fn slot_operator_unsatisfied_probe_full (#1078)
+- Third result: the installed slot of each seeded parent. Only the installed instances whose puller triple carries the built atom are probed (`paired_versions`; all instances when no version matches, as before), so a stale binding in `p1078db:17` seeds `p1078db:17` and not whichever slot came first.

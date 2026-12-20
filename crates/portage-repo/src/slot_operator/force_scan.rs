@@ -418,13 +418,16 @@ pub(crate) struct ReplacementAcceptsArgs<'a> {
     pub(crate) entries: &'a [GraphEntry],
 }
 
-/// Whether the tree ebuild that would replace an installed consumer accepts
-/// the candidate child: every unblocked atom it carries on the provider, other
-/// than one the installed instance already matches, must match the candidate.
-/// Each `||` group contributes only its chosen arm's atoms (in-graph first,
-/// then installed; an unselected arm binds nothing, a selected arm that
-/// rejects the candidate vetoes it). A consumer without a
-/// visible tree ebuild at its installed version or without such atoms accepts.
+/// Whether some tree ebuild that would replace an installed consumer accepts
+/// the candidate child. The replacements are the ebuild of the installed
+/// version and every newer visible ebuild in the consumer's slot. One accepts
+/// when every unblocked atom it carries on the provider matches the candidate,
+/// also an atom the installed provider already matches: an upper bound such as
+/// `<cat/pkg-1.5` still vetoes 1.6. Each `||` group contributes only its
+/// chosen arm's atoms (in-graph first, then installed; an unselected arm binds
+/// nothing, a selected arm that rejects the candidate vetoes it), except an
+/// arm chosen only through the installed instance: the rebuild chooses again.
+/// A consumer without a visible tree ebuild at its installed version accepts.
 // Portage: depgraph.py, _slot_operator_update_probe (replacement_parent atoms)
 pub(crate) fn replacement_accepts(args: ReplacementAcceptsArgs<'_>) -> bool {
     let ReplacementAcceptsArgs {
@@ -445,27 +448,40 @@ pub(crate) fn replacement_accepts(args: ReplacementAcceptsArgs<'_>) -> bool {
     if !ebuild_visible_at(gate, &pkg.category, &pkg.package, &pkg.version, config) {
         return true;
     }
+    let mut replacements = vec![live];
+    if let Ok(cands) = gate.repo_candidates(&pkg.category, &pkg.package) {
+        for c in cands.iter().filter(|c| {
+            c.source == CandidateSource::Ebuild
+                && c.slot == pkg.slot
+                && vercmp_ordering(&c.version, &pkg.version) == Ordering::Greater
+                && is_visible(c, &pkg.category, &pkg.package, config)
+        }) {
+            let pf = format!("{}-{}", pkg.package, c.version);
+            if let Ok(meta) = repo_aux_metadata(&c.repo_location, &pkg.category, &pf) {
+                replacements.push(meta);
+            }
+        }
+    }
     let use_flags = read_vdb_flag_set(root, &pkg.category, &pkg.package, &pkg.version, "USE");
-    // Each `||` group contributes only its chosen arm (in-graph first, then
-    // installed); an atom matching the installed instance pulls the same
-    // child and constrains nothing.
-    dep_keys
-        .iter()
-        .flat_map(|key| {
-            selected_parent_atoms(
-                live.get(*key).map(String::as_str).unwrap_or_default(),
-                root,
-                entries,
-                &use_flags,
-            )
-        })
-        .filter_map(|t| {
-            let a = parse_dep_atom(&t, "force_scan_provider_atoms")?;
-            (a.blocker == portage_dep::Blocker::None
-                && a.category == provider_cp.0
-                && a.package == provider_cp.1
-                && !atom_matches_installed_instance(&t, root))
-            .then(|| portage_dep::without_use(&t).to_string())
-        })
-        .all(|a| portage_dep::match_from_list(&a, &[cand]).is_some_and(|m| !m.is_empty()))
+    replacements.iter().any(|meta| {
+        dep_keys
+            .iter()
+            .flat_map(|key| {
+                selected_parent_atoms_by_choice(
+                    meta.get(*key).map(String::as_str).unwrap_or_default(),
+                    root,
+                    entries,
+                    &use_flags,
+                )
+            })
+            .filter(|(_, by_installed)| !by_installed)
+            .filter_map(|(t, _)| {
+                let a = parse_dep_atom(&t, "force_scan_provider_atoms")?;
+                (a.blocker == portage_dep::Blocker::None
+                    && a.category == provider_cp.0
+                    && a.package == provider_cp.1)
+                    .then(|| portage_dep::without_use(&t).to_string())
+            })
+            .all(|a| portage_dep::match_from_list(&a, &[cand]).is_some_and(|m| !m.is_empty()))
+    })
 }

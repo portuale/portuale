@@ -228,7 +228,13 @@ pub(crate) fn record_installed_slot_collision(
         {
             // Same sub-slot-carrying match string as the merge-outcome check
             // (a built `cat/pkg:0/2=` puller matches no `:slot`-only string).
-            let existing_sub = slot_conflict_meta(ctx.gate(), &key.0, &key.1, &existing_version).0;
+            let existing_sub = entry_sub_slot(
+                &state.entries[existing_idx],
+                ctx.gate(),
+                &key.0,
+                &key.1,
+                &existing_version,
+            );
             let existing_str = if existing_sub.is_empty() {
                 // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
                 format!("{}/{}-{existing_version}:{inst_slot}", key.0, key.1)
@@ -267,6 +273,8 @@ pub(crate) fn record_installed_slot_collision(
                         slot_pullers: &state.slot_pullers,
                         installed_side: Some(InstalledSide::Current),
                         gate: ctx.gate(),
+                        entries: &state.entries,
+                        current: None,
                     }),
                 );
             }

@@ -1,6 +1,7 @@
 //! Parameters a backtracking pass runs with.
 
 use crate::*;
+use std::collections::BTreeMap;
 
 /// One committed virtual-expansion seed: the fall-through `||` arm to merge
 /// as the virtual's own dep, plus the guard-demoters that demoted the
@@ -561,12 +562,17 @@ pub(crate) struct BacktrackParams {
     pub(crate) autounmask_disabled: bool,
     /// Installed consumers whose built `cat/pkg:S/SS=` dep no longer matches how
     /// this run leaves the provider: the next pass seeds the walk with their
-    /// `cat/pkg` atom and flips them to `Reinstall`, so each consumer is a
+    /// `cat/pkg` (or `cat/pkg:slot`) atom and flips them to `Reinstall`, so each consumer is a
     /// **walked graph node** (tree `RDEPEND` re-evaluated, `:=` re-bound).
-    /// Portage keys `(root, slot_atom)`; portuale resolves one instance per
-    /// `cat/pkg`, so `(cat, pkg)` carries the same information here.
+    /// Portage keys `(root, slot_atom)`; the slots ride in
+    /// `slot_operator_replace_slots`.
     /// Portage: _dynamic_config._slot_operator_replace_installed.
     pub(crate) slot_operator_replace_installed: BTreeSet<(String, String)>,
+    /// For a member of the set above, the installed slots whose recorded
+    /// binding is stale: the walk seeds `cat/pkg:slot` for each and rebuilds
+    /// only those. A member absent here is rebuilt in whatever slot resolves.
+    /// Portage: depgraph.py, _replace_installed_atom (the slot atom).
+    pub(crate) slot_operator_replace_slots: BTreeMap<(String, String), BTreeSet<String>>,
     /// The members of the set above that the built-parent update probe filed
     /// (Portage's `_slot_operator_update_backtrack` results). Only these become the `__auto_slot_operator_replace_installed__`
     /// force-reinstall argument that renders the red `r`; members the rebuild
@@ -664,6 +670,77 @@ pub(crate) fn circular_child_candidate(child: &CircularDepChild) -> String {
 }
 
 impl BacktrackParams {
+    /// Replaces the slot-operator replace set with `scheduled` and keeps, for
+    /// each member, the slots a rebuild scan recorded (`scan_slots`; an empty
+    /// set there means any slot). A member also in `any_slot`, or already in
+    /// the set without a slot limit, stays unlimited.
+    pub(crate) fn file_replace_set(
+        &mut self,
+        scheduled: BTreeSet<(String, String)>,
+        scan_slots: &BTreeMap<(String, String), BTreeSet<String>>,
+        any_slot: &BTreeSet<(String, String)>,
+    ) {
+        let mut limited: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+        for cp in &scheduled {
+            if any_slot.contains(cp) {
+                continue;
+            }
+            let was_member = self.slot_operator_replace_installed.contains(cp);
+            let previous = self.slot_operator_replace_slots.get(cp);
+            let slots = match (scan_slots.get(cp), previous) {
+                (Some(new), _) if new.is_empty() => continue,
+                (Some(_), None) if was_member => continue,
+                (Some(new), _) => new
+                    .iter()
+                    .chain(previous.into_iter().flatten())
+                    .cloned()
+                    .collect(),
+                (None, Some(old)) => old.clone(),
+                (None, None) => continue,
+            };
+            limited.insert(cp.clone(), slots);
+        }
+        self.slot_operator_replace_installed = scheduled;
+        self.slot_operator_replace_slots = limited;
+    }
+
+    /// The seed atoms of the replace set: `cat/pkg:slot` per limited slot,
+    /// the bare `cat/pkg` for a member rebuilt in any slot.
+    pub(crate) fn replace_seed_atoms(&self) -> Vec<String> {
+        let mut atoms = Vec::new();
+        for (cat, pkg) in &self.slot_operator_replace_installed {
+            match self
+                .slot_operator_replace_slots
+                .get(&(cat.clone(), pkg.clone()))
+            {
+                Some(slots) => atoms.extend(slots.iter().map(|slot| format!("{cat}/{pkg}:{slot}"))),
+                None => atoms.push(format!("{cat}/{pkg}")),
+            }
+        }
+        atoms
+    }
+
+    /// Whether the replace set rebuilds `cp`'s installed instance `version`:
+    /// a member with no slot limit, or one whose limit holds that version's
+    /// installed slot.
+    pub(crate) fn replaces_installed(
+        &self,
+        root: &Path,
+        cp: &(String, String),
+        version: &str,
+    ) -> bool {
+        if !self.slot_operator_replace_installed.contains(cp) {
+            return false;
+        }
+        let Some(slots) = self.slot_operator_replace_slots.get(cp) else {
+            return true;
+        };
+        installed_refs(root, &cp.0, &cp.1)
+            .iter()
+            .find(|r| r.version == version)
+            .is_none_or(|r| slots.contains(&r.slot))
+    }
+
     /// The root node's params: the caller's suggestion flags, everything
     /// else default.
     pub(crate) fn initial(req: &ResolveRequest) -> Self {

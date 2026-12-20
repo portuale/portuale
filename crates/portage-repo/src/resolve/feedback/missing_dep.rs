@@ -34,7 +34,7 @@ pub(crate) fn step_missing_dep(
             && !ctx.usepkgonly
             && parse_dep_atom(&dep_atom, "missing_dep").is_some_and(|a| is_built_slot_op(&a))
         {
-            let (fresh, binary_masks) =
+            let (fresh, binary_masks, fresh_slots) =
                 slot_operator_unsatisfied_probe_full(SlotOperatorUnsatisfiedProbeFullArgs {
                     root: ctx.root,
                     entries: &pass.entries,
@@ -58,7 +58,7 @@ pub(crate) fn step_missing_dep(
             if trigger_hit
                 && file_unsat_probe_results(
                     &mut *grown,
-                    fresh,
+                    fresh_slots,
                     binary_masks,
                     ctx.usepkgonly,
                     ctx.root,

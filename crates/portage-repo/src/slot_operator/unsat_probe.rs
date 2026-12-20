@@ -1,6 +1,7 @@
 //! The unsatisfied slot-operator dependency probe.
 
 use crate::*;
+use std::collections::BTreeMap;
 
 /// Arguments of [`slot_operator_unsatisfied_probe`].
 #[cfg(test)]
@@ -51,9 +52,13 @@ pub(crate) fn slot_operator_unsatisfied_probe(
 }
 
 /// [`slot_operator_unsatisfied_probe_full`]'s result: the installed
-/// parents to reinstall and the `(category, package, version)` binary
-/// parents to mask.
-pub(crate) type SlotOpUnsatProbe = (BTreeSet<(String, String)>, BTreeSet<BinaryMask>);
+/// parents to reinstall, the `(category, package, version)` binary
+/// parents to mask, and the installed slot of each parent to reinstall.
+pub(crate) type SlotOpUnsatProbe = (
+    BTreeSet<(String, String)>,
+    BTreeSet<BinaryMask>,
+    BTreeMap<(String, String), BTreeSet<String>>,
+);
 
 /// Arguments of [`slot_operator_unsatisfied_probe_full`].
 pub(crate) struct SlotOperatorUnsatisfiedProbeFullArgs<'a> {
@@ -111,6 +116,7 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
         })
     };
     let mut seeds: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut seed_slots: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     let mut binary_masks: BTreeSet<BinaryMask> = BTreeSet::new();
     for e in entries {
         if !matches!(e.outcome, PretendOutcome::NoVisibleCandidate) {
@@ -137,8 +143,11 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
             // never the cp-level cross product. The puller triples are
             // recorded after USE evaluation, so a conditional built want
             // that evaluates false is absent here.
-            let paired = pullers.get(&dep_cp).is_some_and(|triples| {
-                triples.iter().any(|(pc, pp, _, atom_text)| {
+            let paired_versions: Vec<&str> = pullers
+                .get(&dep_cp)
+                .into_iter()
+                .flatten()
+                .filter(|(pc, pp, _, atom_text)| {
                     pc == &owner.0
                         && pp == &owner.1
                         && portage_dep::parse_atom(atom_text).is_some_and(|atom| {
@@ -151,8 +160,9 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
                                 && atom.package == dep_cp.1
                         })
                 })
-            });
-            if !paired {
+                .map(|(_, _, pv, _)| pv.as_str())
+                .collect();
+            if paired_versions.is_empty() {
                 continue;
             }
             // The parent is the instance the graph holds: a merge-bound binary
@@ -176,10 +186,21 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
             });
             let installed: Vec<(String, String, bool, Option<String>)> = match graph_binary {
                 Some(b) => vec![b],
-                None => installed_candidates(root, &owner.0, &owner.1)
-                    .into_iter()
-                    .map(|(v, slot, _)| (v, slot, false, None))
-                    .collect(),
+                None => {
+                    let all: Vec<(String, String, bool, Option<String>)> =
+                        installed_candidates(root, &owner.0, &owner.1)
+                            .into_iter()
+                            .map(|(v, slot, _)| (v, slot, false, None))
+                            .collect();
+                    // Only the installed instance that records the atom is the
+                    // parent; another slot of the same package is not.
+                    let pulling: Vec<_> = all
+                        .iter()
+                        .filter(|(v, ..)| paired_versions.contains(&v.as_str()))
+                        .cloned()
+                        .collect();
+                    if pulling.is_empty() { all } else { pulling }
+                }
             };
             if installed.is_empty() {
                 continue;
@@ -297,11 +318,15 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
                         ));
                     } else {
                         seeds.insert(owner.clone());
+                        seed_slots
+                            .entry(owner.clone())
+                            .or_default()
+                            .insert(parent_slot.clone());
                     }
                     break;
                 }
             }
         }
     }
-    (seeds, binary_masks)
+    (seeds, binary_masks, seed_slots)
 }

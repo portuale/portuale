@@ -18,6 +18,8 @@ pub(crate) struct StepExistingSlotArgs<'a> {
     pub(crate) bp: &'a BacktrackParams,
     pub(crate) owner: &'a Option<(String, String)>,
     pub(crate) union_constraints: &'a HashMap<(String, String), Vec<String>>,
+    /// The candidate picked for `version`.
+    pub(crate) resolved: &'a Candidate,
 }
 
 /// The slot was already resolved: keep, replace or report a slot conflict.
@@ -35,6 +37,7 @@ pub(crate) fn step_existing_slot(args: StepExistingSlotArgs<'_>) -> ControlFlow<
         bp,
         owner,
         union_constraints,
+        resolved,
     } = args;
     if let Some(&existing_idx) = state.resolved_slots.get(slot_key) {
         // Already resolved by an earlier atom. If the current atom rejects the
@@ -51,7 +54,13 @@ pub(crate) fn step_existing_slot(args: StepExistingSlotArgs<'_>) -> ControlFlow<
         // Match with the resolved version's own sub-slot: a built slot-operator
         // atom (`cat/pkg:0/2=`) carries an explicit sub-slot and rejects a
         // `:slot`-only string even when the sub-slots agree.
-        let existing_sub = slot_conflict_meta(ctx.gate(), &key.0, &key.1, &existing_version).0;
+        let existing_sub = entry_sub_slot(
+            &state.entries[existing_idx],
+            ctx.gate(),
+            &key.0,
+            &key.1,
+            &existing_version,
+        );
         let existing_str = if existing_sub.is_empty() {
             // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
             format!("{}/{}-{existing_version}:{slot}", key.0, key.1)
@@ -87,6 +96,7 @@ pub(crate) fn step_existing_slot(args: StepExistingSlotArgs<'_>) -> ControlFlow<
             config,
             existing_version: &existing_version,
             version,
+            resolved,
         })
         .is_break()
         {
@@ -114,6 +124,7 @@ pub(crate) fn step_existing_slot(args: StepExistingSlotArgs<'_>) -> ControlFlow<
             state,
             slot,
             current_atom,
+            resolved,
         });
         existing_slot_use_flip_suggestion(ExistingSlotUseFlipSuggestionArgs {
             bp,
@@ -144,6 +155,7 @@ pub(crate) struct ExistingSlotUnsatisfiedArgs<'a> {
     pub(crate) config: &'a Config,
     pub(crate) existing_version: &'a str,
     pub(crate) version: &'a str,
+    pub(crate) resolved: &'a Candidate,
 }
 
 /// Report a slot conflict when the resolved version does not satisfy the atom.
@@ -159,6 +171,7 @@ pub(crate) fn existing_slot_unsatisfied(args: ExistingSlotUnsatisfiedArgs<'_>) -
         config,
         existing_version,
         version,
+        resolved,
     } = args;
     if !satisfied {
         // Rebuild-trigger forgiveness: an installed `:=` consumer whose built
@@ -197,6 +210,8 @@ pub(crate) fn existing_slot_unsatisfied(args: ExistingSlotUnsatisfiedArgs<'_>) -
                     slot_pullers: &state.slot_pullers,
                     installed_side: None,
                     gate: ctx.gate(),
+                    entries: &state.entries,
+                    current: Some(resolved),
                 }),
             );
         }
@@ -263,6 +278,8 @@ pub(crate) fn existing_slot_slot_operator_bind(args: ExistingSlotSlotOperatorBin
                 slot_pullers: &state.slot_pullers,
                 installed_side: Some(InstalledSide::Current),
                 gate: ctx.gate(),
+                entries: &state.entries,
+                current: None,
             }),
         );
     }
@@ -279,6 +296,7 @@ pub(crate) struct ExistingSlotVersionMismatchArgs<'a> {
     pub(crate) state: &'a mut PassState,
     pub(crate) slot: &'a str,
     pub(crate) current_atom: &'a str,
+    pub(crate) resolved: &'a Candidate,
 }
 
 /// Report the use-dep conflict of the resolved instance when the fresh pick is a different version.
@@ -293,6 +311,7 @@ pub(crate) fn existing_slot_version_mismatch(args: ExistingSlotVersionMismatchAr
         state,
         slot,
         current_atom,
+        resolved,
     } = args;
     // `match_from_list` matched version + slot only. A `[flag]` use-dep the
     // resolved package fails means the instance does NOT satisfy this atom:
@@ -342,6 +361,8 @@ pub(crate) fn existing_slot_version_mismatch(args: ExistingSlotVersionMismatchAr
                         slot_pullers: &state.slot_pullers,
                         installed_side: None,
                         gate: ctx.gate(),
+                        entries: &state.entries,
+                        current: Some(resolved),
                     }),
                 );
             }

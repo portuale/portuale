@@ -325,7 +325,7 @@ fn slot_operator_unsatisfied_probe_seeds_a_replacement_parent() {
     bin_par.source = CandidateSource::Binary;
     bin_par.slot = Some("0".to_string());
     entries_b.push(bin_par);
-    let (seeds_b, masks_b) =
+    let (seeds_b, masks_b, _) =
         slot_operator_unsatisfied_probe_full(SlotOperatorUnsatisfiedProbeFullArgs {
             root: &base_b,
             entries: &entries_b,
@@ -358,7 +358,7 @@ fn slot_operator_unsatisfied_probe_seeds_a_replacement_parent() {
         &[("unsatpar", built)],
         &[("unsatpar", "1", "0")],
     );
-    let (seeds_t, masks_t) =
+    let (seeds_t, masks_t, _) =
         slot_operator_unsatisfied_probe_full(SlotOperatorUnsatisfiedProbeFullArgs {
             root: &base_t,
             entries: &entries_b,
@@ -396,7 +396,7 @@ fn slot_operator_unsatisfied_probe_seeds_a_replacement_parent() {
             config: &config,
             gate: crate::test_gate(&repos_b),
         }),
-        (BTreeSet::new(), BTreeSet::new())
+        (BTreeSet::new(), BTreeSet::new(), Default::default())
     );
     let only = |_unused: Option<&(String, String)>, masked| {
         slot_operator_unsatisfied_probe_full(SlotOperatorUnsatisfiedProbeFullArgs {

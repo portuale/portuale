@@ -135,3 +135,16 @@ Parameters a backtracking pass runs with.
 
 ## (see source)
 - Backlog numbers removed from the comment (original text): Parent-posture holds recorded by the seed feed (backlog #656 leg (b)): one entry per held `(owner, atom)`. Re-checkable search state, not a log line -- every pass re-derives the verdict and the feed logs the re-fire, so a stale hold cannot outlive the posture that filed it. Insert-only per key (a flipped verdict drops the record outright), so the search terminates. Included in `params_equal`.
+
+## field slot_operator_replace_slots (#1078)
+- Per member of `slot_operator_replace_installed`, the installed slots whose binding needs the rebuild; absent = any slot (the old cp-keyed behaviour). Portage keys the set by slot atom (`depgraph.py`, `_replace_installed_atom` returns `pkg.slot_atom`). Host case: stale `openssl:0/3=` in `postgresql:17` and `rust:1.98.1` seeded bare `dev-db/postgresql` / `dev-lang/rust`, so the walk reinstalled the resolved slots 19, 18 and 1.100.0 (same builds) instead.
+- Portage takes the slot of the replacement ebuild of the same cpv; portuale takes the installed slot, and the arms only record it when an ebuild exists in that slot (`has_ebuild_in_slot` in `rebuild_scan.rs`, the stale arm's visible-ebuild check, the unsat probe's tree filter), so the slot seed always has a candidate.
+
+## fn file_replace_set
+- Merge rule: a member in `any_slot` (force-scan consumers) or recorded with an empty set stays unlimited; a member already in the set without a limit stays unlimited; otherwise the new slots join the previous limit. `fold_rebuild_scan`, `unsatisfied_dead_end` and `file_unsat_probe_results` file through it; `apply_prune_rebuilds` and the `_eliminate_rebuilds` demotion clear the slots with the members.
+
+## fn replace_seed_atoms
+- `seed_queue` seeds these (was `format!("{cat}/{pkg}")` per member). The `--debug` `Parent Dep:` of a slot-limited seed now reads `cat/pkg:slot`, like Portage (corpus drift on `test_debug_resolver_trace_stage5_rebuild_summaries`, 2026-12-20, not blessed by the worker).
+
+## fn replaces_installed
+- Read by `apply_outcome_fallbacks` (`pass/outcome_fallbacks.rs`) for both flips (a `Reinstall` marked `slot_operator_rebuild`, an `AlreadyInstalled` turned into the rebuild).

@@ -82,8 +82,17 @@ pub(crate) fn direct_solve_atom_matches(
     if bare_equals && let Some(stripped) = probe_atom.strip_suffix(":=") {
         probe_atom = stripped.to_string();
     }
-    let (sub, repo, slot_of_ver) =
-        slot_conflict_meta(input.gate, &c.category, &c.package, &inst.version);
+    let (sub, repo, slot_of_ver) = if inst.installed {
+        slot_conflict_meta(input.gate, &c.category, &c.package, &inst.version)
+    } else {
+        merge_instance_meta(
+            input.entries,
+            input.gate,
+            &c.category,
+            &c.package,
+            &inst.version,
+        )
+    };
     let probe = format!(
         // match-str-ok: installed record plus slot_conflict_meta, not a Candidate
         "{}/{}-{}:{}/{}::{}",

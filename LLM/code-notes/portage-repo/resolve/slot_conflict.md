@@ -73,3 +73,14 @@ Slot conflicts: records, merging and rendering.
 
 ## struct SlotConflictParent (field removed, #761)
 - The removed `parent_source` held the merge-row kind (`[binary` vs `[ebuild`); `merge_same_slot_conflicts` took `entries` fed from `state.entries` by the finish driver only to stamp it. Both are gone; see `parent_source_for`.
+
+## fn merge_instance_meta
+- #1077 (2026-12-20): a merge-bound instance's `(sub_slot, repo, slot)` comes from its `GraphEntry` first; `slot_conflict_meta` reads ebuilds only, so a version only a binary provides (host: `dev-libs/libgit2-2.0.0-1`, SLOT 0/2.0, tree has 1.9.x) came out `("", "", "")`. The conflict instance then had no sub-slot, the built pullers `libgit2:0/2.0=` matched neither instance (`portage-dep` `matches_slot` requires the sub-slot when the atom has one), `direct_solve` dropped 2.0.0 as a skipped update (`0/::` row) and kup build 3 stayed with a dangling dependency.
+- Per-field fallback: an empty entry value, or a binary's `__unknown__` repo (no `REPO` in the index), falls back to the tree's value. Without it the #738 pin (`test_slot_conflict_binary_instance_reads_binary_scheduled_for_merge`) read `::__unknown__` instead of `::testrepo`.
+
+## fn entry_sub_slot
+- #1077: the existing-entry match strings in `pass/existing_slot.rs` (`step_existing_slot`), `pass/unresolved_dep.rs` and `slot_expand.rs` read the entry's own sub-slot, else the ebuild's.
+
+## fn build_slot_conflict (#1077)
+- New args `entries` (merge-bound instances read through `merge_instance_meta`) and `current` (the candidate behind `current_version` before it is graphed: `graph_resolved_entry` and the `existing_slot` paths pass the resolved candidate). The current candidate fills only the sub-slot, and the repo when the tree does not know it.
+- Unit: `build_slot_conflict_reads_a_binary_only_instance_from_its_entry`. pmtest: `test_1077_binary_only_provider_build.py`.

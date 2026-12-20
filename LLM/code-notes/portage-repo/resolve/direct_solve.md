@@ -44,3 +44,6 @@ Solves slot conflicts directly, without backtracking.
 
 ## gate threading (#571)
 - `DirectSolveInput` carries the gate into the skipped-block displays; `direct_solve_instance_use` stays raw (installed-anchored addressed read of the instance's own version).
+
+## fn direct_solve_atom_matches (#1077)
+- A merge instance is probed with `merge_instance_meta` (graph entry first), an installed one with `slot_conflict_meta` as before. A binary-only version probed as `cat/pkg-ver:/::` matched no atom with a slot.

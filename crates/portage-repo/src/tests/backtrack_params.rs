@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 
 #[test]
 fn slot_conflict_mask_choices_groups_missed_update_siblings() {
@@ -285,4 +286,39 @@ fn slot_conflict_mask_choices_groups_built_packages_with_no_visible_ebuild() {
         .collect();
     assert!(similar.contains(&"1"), "{similar:?}");
     assert!(similar.contains(&"4"), "{similar:?}");
+}
+
+/// A consumer filed for one installed slot is seeded as that slot atom and
+/// rebuilds only that slot; a filing with no slot limit keeps the bare seed.
+#[test]
+fn replace_set_keeps_the_slot_a_stale_binding_was_found_in() {
+    let dir = slotundo_temp_dir("1078-replace-slots");
+    for (version, slot) in [("17.1", "17"), ("18.1", "18")] {
+        let d = dir.join(format!("var/db/pkg/dev-db/pg-{version}"));
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("SLOT"), format!("{slot}\n")).unwrap();
+    }
+    let pg = ("dev-db".to_string(), "pg".to_string());
+    let other = ("dev-libs".to_string(), "other".to_string());
+    let mut params = BacktrackParams::default();
+    params.file_replace_set(
+        BTreeSet::from([pg.clone(), other.clone()]),
+        &BTreeMap::from([(pg.clone(), BTreeSet::from(["17".to_string()]))]),
+        &BTreeSet::new(),
+    );
+    assert_eq!(
+        params.replace_seed_atoms(),
+        vec!["dev-db/pg:17".to_string(), "dev-libs/other".to_string()]
+    );
+    assert!(params.replaces_installed(&dir, &pg, "17.1"));
+    assert!(!params.replaces_installed(&dir, &pg, "18.1"));
+    // A later filing without a slot limit lifts it.
+    params.file_replace_set(
+        BTreeSet::from([pg.clone()]),
+        &BTreeMap::from([(pg.clone(), BTreeSet::new())]),
+        &BTreeSet::new(),
+    );
+    assert_eq!(params.replace_seed_atoms(), vec!["dev-db/pg".to_string()]);
+    assert!(params.replaces_installed(&dir, &pg, "18.1"));
+    let _ = fs::remove_dir_all(&dir);
 }

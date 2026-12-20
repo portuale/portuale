@@ -128,7 +128,13 @@ pub(crate) fn delta_atom_cleanly_reuses_resolved_slot(
         return false;
     }
     // Include the already-resolved version's own sub-slot, like the pop site.
-    let existing_sub = slot_conflict_meta(ctx.gate(), &key2.0, &key2.1, &existing_version2).0;
+    let existing_sub = entry_sub_slot(
+        &state.entries[existing_idx2],
+        ctx.gate(),
+        &key2.0,
+        &key2.1,
+        &existing_version2,
+    );
     let existing_match_str = if existing_sub.is_empty() {
         format!(
             // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo

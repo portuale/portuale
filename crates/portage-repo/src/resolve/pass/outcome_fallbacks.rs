@@ -220,11 +220,12 @@ pub(crate) fn apply_outcome_fallbacks(
     }
     // A rebuilt package selected like an argument may come back as a plain
     // reinstall of the best version: it is still the slot-operator rebuild.
-    if bp.slot_operator_replace_installed.contains(key)
-        && let PretendOutcome::Reinstall {
-            slot_operator_rebuild,
-            ..
-        } = &mut outcome
+    if let PretendOutcome::Reinstall {
+        version,
+        slot_operator_rebuild,
+        ..
+    } = &mut outcome
+        && bp.replaces_installed(atom_root, key, version)
     {
         *slot_operator_rebuild = true;
     }
@@ -244,7 +245,7 @@ pub(crate) fn apply_outcome_fallbacks(
                 new_repo: false,
                 slot_operator_rebuild: false,
             };
-        } else if bp.slot_operator_replace_installed.contains(key) {
+        } else if bp.replaces_installed(atom_root, key, version) {
             outcome = PretendOutcome::Reinstall {
                 version: version.clone(),
                 changed_flags: Vec::new(),
