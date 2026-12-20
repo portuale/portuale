@@ -114,8 +114,16 @@ On nine tasks that `hard` built and failed:
   setup again) all broke the build, so neither the KV cache nor the PLE table
   explains it. One sample each: it may be chance.
 - `95481206` passed only with `llama-ple`: it can be solved.
-- `6210083f`: every model fails only one test that already existed
-  (`runner::an_adopted_kill_refuses_a_foreign_pid`).
+- `6210083f`: eight models fail only one test that already existed
+  (`an_adopted_kill_refuses_a_foreign_pid`); `inkling-base` fails another. The
+  real solution passes the grader, twice, so the test is not flaky. The test
+  waits for `last_event` to be exactly `reattached after an agent restart`. When
+  the pid check fails the real code returns `None` and says nothing, while each
+  of the eight models writes an explanation into `last_event`. In a `hard`
+  variant the test file is not in the tree, so the model cannot see that
+  constraint. The task measures whether existing status messages are left
+  alone. A fairer variant would show the existing tests and hide only the new
+  ones.
 
 ## Limits
 
