@@ -94,6 +94,14 @@ pub(crate) fn scan_reverse_dependencies(ctx: &ResolveCtx<'_>, pass: &PassResult)
     let live_reachable = live_reachable_consumers(ctx, &pass.entries);
     let portage_complete = ctx.portage_complete(&pass.entries);
     let mut scan = scan_reverse_dependencies_inner(ctx, pass, &live_reachable, portage_complete);
+    // A built package's build-time binding neither holds the provider back
+    // nor files a conflict: the package keeps working without it.
+    scan.enforced
+        .retain(|p| !pin_is_build_time_only(ctx.root, p));
+    scan.holder_open
+        .retain(|p| !pin_is_build_time_only(ctx.root, p));
+    scan.dropped
+        .retain(|p| !pin_is_build_time_only(ctx.root, p));
     // Without a search nothing chooses between two conflict packages: the
     // merge version stays and the conflict is reported, like a dropped pin.
     if ctx.backtrack_max == 0 {
@@ -207,6 +215,19 @@ fn fresh_pin_conflicts(
         return Vec::new();
     }
     pin_records(ctx, pass, &fresh)
+}
+
+/// Whether the installed consumer records every atom of `pin` in its
+/// `DEPEND`/`BDEPEND` only. A built package does not need its build
+/// dependencies to keep working, so such a pin constrains nothing.
+// Portage: depgraph.py, _add_pkg_deps (optional=pkg.built for build-time deps)
+fn pin_is_build_time_only(root: &Path, pin: &RevDepPin) -> bool {
+    let (category, package, version) = &pin.consumer;
+    let cpv = format!("{category}/{package}-{version}");
+    let head = pin.raw_atom.split('[').next().unwrap_or(&pin.raw_atom);
+    std::iter::once(head)
+        .chain(pin.built_render.iter().map(String::as_str))
+        .all(|atom| crate::installed_binding_is_build_time_only(root, &cpv, atom))
 }
 
 /// The consumer-pin conflict records of `pins` on this pass.

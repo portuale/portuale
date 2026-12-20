@@ -341,17 +341,37 @@ impl<'a> ResolveCtx<'a> {
         scan_scope(deep, &self.live_slot_op_reachable(entries), entries)
     }
 
-    /// The consumers `slot_op_reachable` holds that this pass no longer reaches:
-    /// only a package the pass replaces needed them.
+    /// The installed consumers the required sets reach only through a package
+    /// this pass replaces. A pass outside complete mode reads the closure the
+    /// blocker classification uses, so a first walk does not rebuild them either.
     pub(crate) fn dropped_slot_op_consumers(
         &self,
         entries: &[GraphEntry],
     ) -> HashSet<(String, String)> {
-        let live = self.live_slot_op_reachable(entries);
-        if live.is_empty() {
+        if !self.slot_op_reachable.is_empty() {
+            let live = self.live_slot_op_reachable(entries);
+            return self.slot_op_reachable.difference(&live).cloned().collect();
+        }
+        if self.config.blocker_retry_seed_atoms.is_empty() {
             return HashSet::new();
         }
-        self.slot_op_reachable.difference(&live).cloned().collect()
+        let replaced: HashSet<(String, String)> = entries
+            .iter()
+            .filter(|e| crate::resolve::merge_bound::merge_bound_cpv(e).is_some())
+            .map(|e| (e.category.clone(), e.package.clone()))
+            .collect();
+        let mut seeds = self.config.blocker_retry_seed_atoms.clone();
+        seeds.extend(self.atoms.iter().cloned());
+        seeds.extend(crate::resolve::feedback::merge_bound_dep_atoms(entries));
+        seeds.sort();
+        seeds.dedup();
+        let live =
+            self.installed_graph
+                .reachable_without(&seeds, &self.config.system_packages, &replaced);
+        self.blocker_retry_closure
+            .difference(&live)
+            .cloned()
+            .collect()
     }
 
     /// `slot_op_reachable` as this pass leaves it: the installed closure of the
