@@ -230,6 +230,8 @@ pub(crate) fn slot_operator_rebuild_scan(
         moved: &moved,
         installed_by_cp: &installed_by_cp,
         probe_parents: &probe_parents,
+        installed: &installed,
+        provided: std::cell::OnceCell::new(),
     };
     if !new_slot.is_empty() || !new_slot_fresh.is_empty() || want_probe {
         for pkg in installed.iter() {
@@ -485,6 +487,9 @@ struct StalePinCtx<'a> {
     moved: &'a HashSet<(String, String)>,
     installed_by_cp: &'a HashMap<(String, String), Vec<(String, String)>>,
     probe_parents: &'a HashMap<(String, String), Vec<ProbeParent>>,
+    installed: &'a [InstalledPackage],
+    /// `arch: soname` pairs the installed packages provide, read on first use.
+    provided: std::cell::OnceCell<HashSet<String>>,
 }
 
 /// What the stale-pin arm files for the consumers it judges.
@@ -507,6 +512,34 @@ struct StaleEdge {
 }
 
 impl StalePinCtx<'_> {
+    /// Whether the package records needed libraries and every one of them is
+    /// provided by an installed package.
+    fn libraries_still_provided(&self, pkg: &InstalledPackage) -> bool {
+        let pairs = |p: &InstalledPackage, key: &str| -> Vec<String> {
+            let text = read_vdb_string(self.root, &p.category, &p.package, &p.version, key);
+            let mut out = Vec::new();
+            let mut arch = "";
+            for token in text.split_whitespace() {
+                match token.strip_suffix(':') {
+                    Some(name) => arch = name,
+                    None => out.push(format!("{arch}: {token}")),
+                }
+            }
+            out
+        };
+        let needed = pairs(pkg, "REQUIRES");
+        if needed.is_empty() {
+            return false;
+        }
+        let provided = self.provided.get_or_init(|| {
+            self.installed
+                .iter()
+                .flat_map(|p| pairs(p, "PROVIDES"))
+                .collect()
+        });
+        needed.iter().all(|n| provided.contains(n))
+    }
+
     /// The move this run makes for `cp`, whether it replaces a slot or fills a fresh one.
     fn run_move(&self, cp: &(String, String)) -> Option<&ProviderMove> {
         self.new_slot
@@ -695,37 +728,49 @@ impl StalePinCtx<'_> {
     ) -> bool {
         let consumer = (&pkg.category[..], &pkg.package[..], &pkg.slot[..]);
         let cp = (pkg.category.clone(), pkg.package.clone());
-        replacement_accepts(ReplacementAcceptsArgs {
-            root: self.root,
-            config: self.config,
-            pkg,
-            dep_keys: stale_keys,
-            provider_cp: &edge.provider_cp,
-            cand: &edge.cand,
-            gate: self.gate,
-            entries: self.entries,
-        }) && replacement_parent_accepts(ReplacementParentAcceptsArgs {
-            config: self.config,
-            consumer,
-            dep_keys: stale_keys,
-            provider: (&edge.provider_cp.0, &edge.provider_cp.1),
-            candidate: &edge.cand,
-            gate: self.gate,
-        }) && replacement_names_provider(ReplacementNamesProviderArgs {
-            gate: self.gate,
-            config: self.config,
-            root: self.root,
-            entries: self.entries,
-            consumer,
-            dep_keys: stale_keys,
-            provider_cp: &edge.provider_cp,
-        }) && !probe_refused(
-            self.probe_parents,
-            scheduled,
-            &edge.provider_cp,
-            &edge.cand,
-            &cp,
-        )
+        // A provider that replaces its installed slot cannot stay for the consumer, so a
+        // consumer whose ebuild rejects the candidate is still scheduled: the next pass
+        // meets its pin and holds the provider back. Only a fresh slot lets the
+        // consumer's ebuild veto the rebuild.
+        let replaces_installed_slot = self
+            .installed_by_cp
+            .get(&edge.provider_cp)
+            .is_some_and(|insts| insts.iter().any(|(_, slot)| *slot == edge.final_slot));
+        (replaces_installed_slot
+            || replacement_accepts(ReplacementAcceptsArgs {
+                root: self.root,
+                config: self.config,
+                pkg,
+                dep_keys: stale_keys,
+                provider_cp: &edge.provider_cp,
+                cand: &edge.cand,
+                gate: self.gate,
+                entries: self.entries,
+            }))
+            && replacement_parent_accepts(ReplacementParentAcceptsArgs {
+                config: self.config,
+                consumer,
+                dep_keys: stale_keys,
+                provider: (&edge.provider_cp.0, &edge.provider_cp.1),
+                candidate: &edge.cand,
+                gate: self.gate,
+            })
+            && replacement_names_provider(ReplacementNamesProviderArgs {
+                gate: self.gate,
+                config: self.config,
+                root: self.root,
+                entries: self.entries,
+                consumer,
+                dep_keys: stale_keys,
+                provider_cp: &edge.provider_cp,
+            })
+            && !probe_refused(
+                self.probe_parents,
+                scheduled,
+                &edge.provider_cp,
+                &edge.cand,
+                &cp,
+            )
     }
 
     /// Display pairs for the surviving pins that change version: the provider
@@ -811,6 +856,11 @@ fn stale_pin_for_consumer(
         .collect();
     let edges = ctx.stale_edges(&keyed);
     if edges.is_empty() {
+        return;
+    }
+    // A consumer the run does not walk and whose every needed library is still
+    // provided keeps working: the stale binding is not worth a rebuild.
+    if ctx.libraries_still_provided(pkg) {
         return;
     }
     // A consumer with no visible ebuild in its slot cannot be rebuilt: it is named.

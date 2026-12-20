@@ -130,3 +130,21 @@ pair on `GraphResult::slot_operator_replaced`.
 
 ## fn slot_operator_rebuild_scan same-slot scope (#1080)
 - `same_slot_scope` also takes a merge-bound consumer (an upgrade this run makes). Since `e30656d9` (#1068) `assemble_result` scans with the live reachable set, and on `test_oracle_slotop_complete` / `_runtime_pkg_mask` `socb` was reachable only through the replaced `socmeta-1`, so the `causing rebuilds` block lost `socb-2`. A merge-bound consumer only adds the display pair (`if !survived || merge_bound_consumer { ... continue }`), never a schedule. Oracle: ResolverPlayground on upstream `test_slot_operator_complete_graph.py` lists B-2 and D-1 under foo-2.
+
+## fn StalePinCtx::libraries_still_provided
+
+Backlog #1082 (2026-12-20). The stale-pin arm under `--update` took every installed
+consumer outside the plan, so `dev-db/postgresql:17` and `dev-lang/rust:1.98.1`
+(bound to `openssl:0/3=`, openssl now `0/4`) were built from source although
+`openssl-compat` still provides `libssl.so.3`. Portage lists neither (no graph
+node). Owner decision: option (b). A consumer whose vdb `REQUIRES` is not empty
+and whose every `arch: soname` is in the union of the installed `PROVIDES` keeps
+working, so the arm skips it (charter property 1 holds; a source build is pure
+cost). A consumer with no `REQUIRES` is not skipped (scripts, python-bound
+packages: no soname says the binding is harmless). The provided set is built on
+first use. Known limit: a provider the same plan removes still counts as
+providing. Pin: `test_1082_stale_binding_with_provided_libraries.py`.
+
+## fn StalePinCtx::repairable
+
+Backlog #1082 follow-up (2026-12-20). After #1079 `replacement_accepts` also rejects a tree atom the installed provider matches (`=p569prov-5.42*` against 5.44). For an out-of-walk consumer whose provider replaces its installed slot this made the stale arm drop the consumer silently, so the default solver moved the provider and rebuilt an unrelated virtual (`test_773_*[default]`, `test_791_*[default]` failed). The consumer must be scheduled so the next pass meets its pin and holds the provider back (the mechanism #773 documents). So `repairable` skips the `replacement_accepts` veto when `edge.final_slot` is an installed slot of the provider (`replaces_installed_slot`); a fresh slot (the gimp/gexiv2 case of #1079) keeps the veto.
