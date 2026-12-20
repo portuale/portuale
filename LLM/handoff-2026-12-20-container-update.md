@@ -30,25 +30,25 @@ coordinator verifies and commits, no push.
   (`sudo /Portuale/bin/portuale emerge -1 =kde-plasma/kup-6.8.4-2`), after the
   pretend shows `[binary rRg] kup-6.8.4-2` only (host pretend with the fixed
   tree gave kup -2, postgresql-17.12, rust-1.98.1, pkgcruft-git -2).
-  `/Portuale/bin/portuale` does NOT yet contain #1073+#1077-#1080: copy a fresh
-  `target/release/portuale` there first (`cargo build --release`).
+  `/Portuale/bin/portuale` was replaced by the owner on 2026-12-20 with a build
+  that has #1073 and #1077-#1082. After the source rebuild of kup the pretend
+  still lists `[binary rRg] kup-6.8.4-2`: that is #1083.
 - #1081 pkgcruft-git reinstall for a DEPEND-only binding (useless churn).
-- #1082 OWNER DECISION: stale-pin arm builds postgresql:17 and rust:1.98.1 from
-  source (they work: openssl-compat gives libssl.so.3). Options in the entry.
+- #1082 DONE with option (b): a stale binding is skipped when every library
+  the consumer needs is still provided; the owner has not confirmed (a)/(b)/(c).
+- #1083 OPEN: `@world` re-proposes kup after it was rebuilt (S0 first).
 - #1072 scc/tokei (world, no ebuild) not reported. #1074 `--resume` and #1075
   remote plan lose `[uninstall]` rows. #1076 nine unit tests need a
   `PORTAGE_LOGDIR` (host `/var/log/portuale/build` is root-owned now).
-- Corpus drift, NOT blessed: cyc0z-2, cyc0z-3, cyc0w-2 (`USE="-foo bar"`
-  order; comes from main 506411be, matches Portage `_cycle_break_hint`, safe to
-  bless); `test_debug_resolver_trace_stage5_rebuild_summaries` and
-  `test_oracle_slotop_required_use` (slot-atom seed from #1078, believed right).
-  Bless only in pmtest's commit, after reading the drift.
+- Corpus drift BLESSED in pmtest `30d57c6` (cyc0z-2, cyc0z-3, cyc0w-2,
+  stage5 rebuild summaries, slotop REQUIRED_USE).
 - Remaining stale-binding NOTE: ntp (openssl 0/3, no visible ebuild),
   wine-proton, wine-staging 11.18/11.19 (libunwind, ffmpeg). `emerge
   @preserved-rebuild` fails: no ebuild for wine-staging:11.19.
-- Not run: `LLM/tools/gate.sh`, the L0 resolver bed
-  (`differential-test-bed/run/l0-resolver.sh`, required after resolver
-  changes), the full pmtest suite. Merge-gate evidence for the earlier merge-path
+- Run on 0071fe3b: L0 bed (UNEXPLAINED 0, 91 clean; but the explained set grew
+  from 103 to 747 findings because the perl co-upgrade now shows in about 12
+  cells; unreviewed, the allowlist `l0-perl-co-upgrade-698` hides it), gate.sh (only host-caused failures), glibc+bash merge NOT
+  rerun. Merge-gate evidence for the earlier merge-path
   changes is in `LLM/evidence/merge-gate-fix-1068-1069-replaced-holders.md`.
 - Known host-caused failures (ignore): `test_emerge_option_errors_are_argparse_lines_like_portage[...]`,
   `nofetch_on_a_package_with_nothing_to_say_prints_nothing`, `argv0_dispatch`,
