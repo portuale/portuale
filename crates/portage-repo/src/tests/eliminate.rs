@@ -167,6 +167,8 @@ fn slot_operator_eliminate_rebuilds_lookup_matches_the_replace_cp() {
         empty: false,
         config: &portage_profile::Config::default(),
         gate: crate::test_gate(&repos),
+
+        local_binpkg: &BinaryIndex::default(),
     });
     assert_eq!(
         demoted,
@@ -336,6 +338,8 @@ fn slot_operator_eliminate_rebuilds_applies_the_eight_rules_in_order() {
             empty,
             config: &portage_profile::Config::default(),
             gate: crate::test_gate(&repos),
+
+            local_binpkg: &BinaryIndex::default(),
         })
     };
 
@@ -395,6 +399,8 @@ fn slot_operator_eliminate_rebuilds_applies_the_eight_rules_in_order() {
             empty: false,
             config: &portage_profile::Config::default(),
             gate: crate::test_gate(&repos),
+
+            local_binpkg: &BinaryIndex::default(),
         })
     };
     assert!(
@@ -442,6 +448,8 @@ fn slot_operator_eliminate_rebuilds_applies_the_eight_rules_in_order() {
         empty: false,
         config: &portage_profile::Config::default(),
         gate: crate::test_gate(&repos),
+
+        local_binpkg: &BinaryIndex::default(),
     });
     assert!(demoted.is_empty());
 
@@ -704,6 +712,8 @@ fn slot_operator_eliminate_rebuilds_resolves_arch_flags_and_use_dep_conditionals
             empty: false,
             config,
             gate: crate::test_gate(&repos),
+
+            local_binpkg: &BinaryIndex::default(),
         })
     };
     assert_eq!(
@@ -805,4 +815,75 @@ fn slot_operator_rebuild_entries_reports_the_refused_stale_pin() {
         }]
     );
     let _ = fs::remove_dir_all(&base);
+}
+
+/// A binary rebuild whose own record equals the installed instance's is
+/// undone: Portage compares a built package's `PROVIDES` and `REQUIRES`, then
+/// its raw dependency strings, under the USE baked into the binary. A changed
+/// library list or a changed baked binding keeps the rebuild.
+/// Portage: depgraph.py, _eliminate_rebuilds (`pkg.built`)
+#[test]
+fn slot_operator_eliminate_rebuilds_undoes_a_binary_rebuild_with_the_installed_record() {
+    let dir = slotundo_temp_dir("undo-binary");
+    slotundo_vdb(SlotundoVdbArgs {
+        dir: &dir,
+        name: "sobin",
+        version: "1.0",
+        slot: "0/1",
+        rdepend: "dev-libs/souprov:0/1=",
+        installed_use: "",
+    });
+    let vdb = dir.join("var/db/pkg/dev-libs/sobin-1.0");
+    fs::write(vdb.join("PROVIDES"), "x86_64: libsobin.so.1\n").unwrap();
+    fs::write(vdb.join("REQUIRES"), "x86_64: libc.so.6 libsouprov.so.1\n").unwrap();
+    let repos = find_repos(&fixtures_root()).expect("fixture repos");
+    let cp = ("dev-libs".to_string(), "sobin".to_string());
+    let replace = BTreeSet::from([cp.clone()]);
+    let slot_want = HashMap::from([(cp.clone(), vec!["dev-libs/sobin".to_string()])]);
+    let no_pins: Vec<RevDepPin> = Vec::new();
+    let no_top: HashSet<(String, String)> = HashSet::new();
+    let mut entry = slotundo_rebuild_entry("sobin", "1.0", "0", "1", &[]);
+    entry.source = CandidateSource::Binary;
+    entry.build_id = Some("2".into());
+    entry.build_time = Some(100);
+    let undo = |requires: &str, rdepend: &str| {
+        let record = HashMap::from([
+            ("CPV".to_string(), "dev-libs/sobin-1.0".to_string()),
+            ("SLOT".to_string(), "0/1".to_string()),
+            ("BUILD_ID".to_string(), "2".to_string()),
+            ("BUILD_TIME".to_string(), "100".to_string()),
+            ("USE".to_string(), String::new()),
+            ("PROVIDES".to_string(), "x86_64: libsobin.so.1".to_string()),
+            ("REQUIRES".to_string(), requires.to_string()),
+            ("RDEPEND".to_string(), rdepend.to_string()),
+        ]);
+        let index = BinaryIndex::from_entries(vec![record]);
+        slot_operator_eliminate_rebuilds(SlotOperatorEliminateRebuildsArgs {
+            root: &dir,
+            entries: std::slice::from_ref(&entry),
+            replace: &replace,
+            slot_want: &slot_want,
+            reverse_pins: &no_pins,
+            selective: false,
+            changed_slot: false,
+            top_level_cps: &no_top,
+            empty: false,
+            config: &portage_profile::Config::default(),
+            gate: crate::test_gate(&repos),
+            local_binpkg: &index,
+        })
+    };
+    assert_eq!(
+        undo("x86_64: libsouprov.so.1 libc.so.6", "dev-libs/souprov:0/1="),
+        replace,
+        "same provides, requires (any order) and baked binding: nothing to rebuild"
+    );
+    assert!(
+        undo("x86_64: libc.so.6 libother.so.2", "dev-libs/souprov:0/1=").is_empty(),
+        "a changed REQUIRES keeps the rebuild"
+    );
+    assert!(
+        undo("x86_64: libc.so.6 libsouprov.so.1", "dev-libs/souprov:0/2=").is_empty(),
+        "a changed baked binding keeps the rebuild"
+    );
 }

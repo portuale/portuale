@@ -53,9 +53,12 @@ drops cargo-c (look at the prune rule in `resolve/feedback`, the
 recorded binding equals the final provider's sub-slot must leave the set.
 Do not widen #1082's gate (it checks needed libraries, not the binding).
 
-## Side finding, #1072
+## Side finding, #1072 (corrected the same day)
 
-Today Portage prints neither the world-file block nor the
-"masked or don't exist" list for `dev-util/scc` and `dev-util/tokei`, while
-portuale prints both for `scc` and nothing for `tokei`. The premise of #1072
-("portuale prints nothing") does not hold with this binary; see the entry.
+The first reading of the Portage capture cut its stderr and wrongly said
+Portage printed neither block. The recapture with `--ignore-default-opts`
+(`1072-portage.err`, `1072-portuale.out`) shows: Portage prints the world-file
+block and `dev-util/scc dev-util/tokei`; portuale prints the world-file block
+and lists `dev-util/scc` only. `scc` appears because the walk masks its
+installed instance for a missing `go` binding; `tokei` resolves to its
+installed instance and stays silent, which is the gap #1072 describes.

@@ -17,7 +17,7 @@ Slot-operator eliminate/scan tests: bridge arm, lookup, eight rules, reachabilit
 - Fixture: `sounneed-1.0` records `soflag? ( souprov:0/1= )`; `souprov` upgrades 1.0(0/1) -> 2.0(0/2) in the graph.
 - Rule 3 (S5): the `souneedslot` fixture (vdb 0/1, tree 0/2) is the positive shape; rule 3 is behaviour-neutral for ebuilds (documented), and rule 6 keeps it without the flag too, so both must agree.
 - Rule 5: non-selective keeps a user-requested package; selective ignores the argument (Portage's `selective` arm).
-- Rule 7: binary halves are v2.
+- Rule 7: pinned for a binary entry by `slot_operator_eliminate_rebuilds_undoes_a_binary_rebuild_with_the_installed_record` (#1083): same record undone, changed `REQUIRES` or baked binding kept.
 
 ## fn required_set_reachable_cps_follows_the_forward_installed_dep_graph
 - Mirrors the container's CASE 2 / CASE 3. `sysmember` in @system pulls `sysdep`.

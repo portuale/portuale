@@ -140,6 +140,7 @@ pub(crate) fn step_unsatisfied_dead_end(
                 empty: ctx.empty,
                 config,
                 gate: ctx.gate(),
+                local_binpkg: &ctx.local_binpkg,
             });
             if !demoted.is_empty() {
                 for cp in &demoted {

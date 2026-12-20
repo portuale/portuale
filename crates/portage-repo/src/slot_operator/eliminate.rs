@@ -3,6 +3,27 @@
 use crate::*;
 use std::collections::BTreeMap;
 
+/// The sonames of a vdb or `Packages` `PROVIDES`/`REQUIRES` value, per
+/// architecture: `x86_64: libfoo.so.1 libbar.so.2 x86_32: libfoo.so.1`. The
+/// order of the names is not significant.
+// Portage: _emerge/Package.py, provides
+fn sonames_by_arch(text: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let mut by_arch: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut arch = String::new();
+    for token in text.split_whitespace() {
+        if let Some(name) = token.strip_suffix(':') {
+            arch = name.to_string();
+            by_arch.entry(arch.clone()).or_default();
+        } else {
+            by_arch
+                .entry(arch.clone())
+                .or_default()
+                .insert(token.to_string());
+        }
+    }
+    by_arch
+}
+
 /// Arguments of [`slot_operator_eliminate_rebuilds`].
 pub(crate) struct SlotOperatorEliminateRebuildsArgs<'a> {
     pub(crate) root: &'a Path,
@@ -16,6 +37,9 @@ pub(crate) struct SlotOperatorEliminateRebuildsArgs<'a> {
     pub(crate) empty: bool,
     pub(crate) config: &'a portage_profile::Config,
     pub(crate) gate: CategoryGate<'a>,
+    /// The local `$PKGDIR` index; a binary entry's own record is read from it
+    /// or from a binrepo index.
+    pub(crate) local_binpkg: &'a BinaryIndex,
 }
 
 /// The USE-dependency conditionals (`[flag?]`, `[flag=]`) of every atom
@@ -50,6 +74,7 @@ pub(crate) fn slot_operator_eliminate_rebuilds(
         empty,
         config,
         gate,
+        local_binpkg,
     } = args;
     let mut demoted: BTreeSet<(String, String)> = BTreeSet::new();
     if empty || replace.is_empty() {
@@ -58,7 +83,7 @@ pub(crate) fn slot_operator_eliminate_rebuilds(
     let installed_all = all_installed_packages(root);
     let libc_cps = libc_provider_cps(root);
     let dep_keys = ["BDEPEND", "DEPEND", "IDEPEND", "PDEPEND", "RDEPEND"];
-    for cp in replace {
+    'replace: for cp in replace {
         let Some(entry) = entries
             .iter()
             .find(|e| e.category == cp.0 && e.package == cp.1)
@@ -77,11 +102,27 @@ pub(crate) fn slot_operator_eliminate_rebuilds(
         else {
             continue;
         };
-        // Rule 7 first (it can only keep a rebuild): binary halves are not
-        // ported yet, so a binary entry keeps its rebuild.
-        if entry.source != CandidateSource::Ebuild {
-            continue;
-        }
+        // A binary entry is judged by its own record in the index; one that
+        // cannot be read keeps its rebuild.
+        let binary_meta = match entry.source {
+            CandidateSource::Ebuild => None,
+            CandidateSource::Binary => {
+                let Some(record) =
+                    read_binary_metadata_any_instance(ReadBinaryMetadataAnyInstanceArgs {
+                        config,
+                        root,
+                        local: local_binpkg,
+                        category: &cp.0,
+                        package: &cp.1,
+                        version,
+                        build: BinaryBuild::of_entry(entry),
+                    })
+                else {
+                    continue;
+                };
+                Some(record)
+            }
+        };
         // The installed instance in the entry's own main slot.
         let entry_slot = entry.slot.as_deref().unwrap_or("0");
         let Some(installed) = installed_all
@@ -128,54 +169,84 @@ pub(crate) fn slot_operator_eliminate_rebuilds(
         if (i_slot.as_str(), i_sub.as_str()) != (e_slot, e_sub) {
             continue;
         }
-        // Rule 8.
-        let Some(metadata) = tree_metadata_for(gate, cp, version) else {
-            continue;
+        // Rule 7: a built package keeps its rebuild when the libraries it
+        // provides or needs differ from the installed instance's.
+        if let Some(record) = &binary_meta {
+            for key in ["PROVIDES", "REQUIRES"] {
+                if sonames_by_arch(record.get(key).map_or("", String::as_str))
+                    != sonames_by_arch(&read_vdb_string(root, &cp.0, &cp.1, version, key))
+                {
+                    continue 'replace;
+                }
+            }
+        }
+        // Rule 8: the binary's baked USE and raw dependency strings, or the
+        // tree ebuild's under the resolved USE with its `:=` bound to the graph.
+        let (new_use, new_deps) = if let Some(record) = &binary_meta {
+            let baked: HashSet<String> = record
+                .get("USE")
+                .map(|u| u.split_whitespace().map(String::from).collect())
+                .unwrap_or_default();
+            let deps: Vec<String> = dep_keys
+                .iter()
+                .map(|key| record.get(*key).cloned().unwrap_or_default())
+                .collect();
+            (baked, deps)
+        } else {
+            let Some(metadata) = tree_metadata_for(gate, cp, version) else {
+                continue;
+            };
+            // The flags the entry displays plus the ones it hides (implicit arch
+            // flags): `amd64? ( ... )` would otherwise read as off and the rebuild
+            // would never look unnecessary.
+            // Portage: pkg.use.enabled (via _pkg_use_enabled)
+            let mut new_use: HashSet<String> = entry
+                .use_flags_display
+                .iter()
+                .filter(|(_, on)| *on)
+                .map(|(f, _)| f.clone())
+                .collect();
+            let keywords: Vec<String> = metadata
+                .get("KEYWORDS")
+                .map(|k| k.split_whitespace().map(String::from).collect())
+                .unwrap_or_default();
+            let repo = entry.repo_name.as_deref().unwrap_or_default();
+            // match-str-ok: the entry carries its slot, sub-slot and repo separately
+            let candidate_str = format!("{}/{}-{version}:{e_slot}/{e_sub}::{repo}", cp.0, cp.1);
+            new_use.extend(
+                effective_use_flags(EffectiveUseFlagsArgs {
+                    config,
+                    iuse: metadata.get("IUSE").map(String::as_str).unwrap_or_default(),
+                    keywords: &keywords,
+                    candidate_str: &candidate_str,
+                    build_id: None,
+                    category: &cp.0,
+                    package: &cp.1,
+                    eapi: metadata.get("EAPI").map(String::as_str).unwrap_or(""),
+                    masked_use: metadata.get("MASKED_USE").map(String::as_str).unwrap_or(""),
+                })
+                .iter()
+                .cloned(),
+            );
+            let deps: Vec<String> = dep_keys
+                .iter()
+                .map(|key| {
+                    bind_slot_operator_deps(
+                        metadata.get(*key).map(String::as_str).unwrap_or_default(),
+                        entries,
+                        root,
+                    )
+                })
+                .collect();
+            (new_use, deps)
         };
-        // The flags the entry displays plus the ones it hides (implicit arch
-        // flags): `amd64? ( ... )` would otherwise read as off and the rebuild
-        // would never look unnecessary.
-        // Portage: pkg.use.enabled (via _pkg_use_enabled)
-        let mut new_use: HashSet<String> = entry
-            .use_flags_display
-            .iter()
-            .filter(|(_, on)| *on)
-            .map(|(f, _)| f.clone())
-            .collect();
-        let keywords: Vec<String> = metadata
-            .get("KEYWORDS")
-            .map(|k| k.split_whitespace().map(String::from).collect())
-            .unwrap_or_default();
-        let repo = entry.repo_name.as_deref().unwrap_or_default();
-        // match-str-ok: the entry carries its slot, sub-slot and repo separately
-        let candidate_str = format!("{}/{}-{version}:{e_slot}/{e_sub}::{repo}", cp.0, cp.1);
-        new_use.extend(
-            effective_use_flags(EffectiveUseFlagsArgs {
-                config,
-                iuse: metadata.get("IUSE").map(String::as_str).unwrap_or_default(),
-                keywords: &keywords,
-                candidate_str: &candidate_str,
-                build_id: None,
-                category: &cp.0,
-                package: &cp.1,
-                eapi: metadata.get("EAPI").map(String::as_str).unwrap_or(""),
-                masked_use: metadata.get("MASKED_USE").map(String::as_str).unwrap_or(""),
-            })
-            .iter()
-            .cloned(),
-        );
         let mut equal = true;
-        for key in dep_keys {
+        for (key, bound) in dep_keys.into_iter().zip(&new_deps) {
             let installed_atoms =
                 flat_dep_atoms(&read_vdb_string(root, &cp.0, &cp.1, version, key), &new_use).map(
                     |atoms| strip_libc_atoms(evaluate_conditionals(atoms, &new_use), &libc_cps),
                 );
-            let bound = bind_slot_operator_deps(
-                metadata.get(key).map(String::as_str).unwrap_or_default(),
-                entries,
-                root,
-            );
-            let new_atoms = flat_dep_atoms(&bound, &new_use)
+            let new_atoms = flat_dep_atoms(bound, &new_use)
                 .map(|atoms| strip_libc_atoms(evaluate_conditionals(atoms, &new_use), &libc_cps));
             let key_equal = match (installed_atoms, new_atoms) {
                 (Some(a), Some(b)) => a == b,
