@@ -1,0 +1,249 @@
+[f1r] Local copy of remote index is up-to-date and will be used.
+BT try=1 kind=Feedback:MissingDep
+BT   masks-in []
+BT   replace-in 0 prune=false []
+BT   probe-in 0 []
+BT   abi-pass none
+BT   mask dev-util/scc neg=!=dev-util/scc-3.4.0[installed] reason=MissingDependency { parent: ("dev-util", "scc"), atom: ">=dev-lang/go-1.24.11:0/1.27.1=" }
+BT   conflict dev-libs/libgit2 parents=[("1.9.8", "dev-vcs/pkgcruft-git-0.0.5-r2:0/0::gentoo", "dev-libs/libgit2:="), ("1.9.8", "dev-util/cargo-c-0.10.28:0/0::gentoo", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("1.9.8", "dev-util/cargo-c-0.10.28:0/0::gentoo", ">=dev-libs/libgit2-1.9.7:="), ("1.9.8", "kde-plasma/kup-6.8.4:6/6::gentoo", "dev-libs/libgit2:0/1.9="), ("1.9.8", "kde-plasma/kup-6.8.4:6/6::gentoo", "dev-libs/libgit2:="), ("2.0.0", "dev-vcs/pkgcruft-git-0.0.5-r2:0/0::gentoo", "dev-libs/libgit2:0/2.0=")]
+BT   pullers dev-libs/libgit2 -> [("dev-vcs", "pkgcruft-git", "0.0.5-r2", "dev-libs/libgit2:0/2.0="), ("dev-vcs", "pkgcruft-git", "0.0.5-r2", "dev-libs/libgit2:="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:0/1.9="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:0/1.9="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:=")]
+BT   missing_dep_trigger owner=dev-util/scc neg=!=dev-util/scc-3.4.0[installed] atom=>=dev-lang/go-1.24.11:0/1.27.1=
+BT try=2 kind=Feedback:Config
+BT   masks-in ["!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 0 prune=false []
+BT   probe-in 0 []
+BT   abi-pass none
+BT   conflict dev-libs/libgit2 parents=[("1.9.8", "dev-vcs/pkgcruft-git-0.0.5-r2:0/0::gentoo", "dev-libs/libgit2:="), ("1.9.8", "dev-util/cargo-c-0.10.28:0/0::gentoo", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("1.9.8", "dev-util/cargo-c-0.10.28:0/0::gentoo", ">=dev-libs/libgit2-1.9.7:="), ("1.9.8", "kde-plasma/kup-6.8.4:6/6::gentoo", "dev-libs/libgit2:0/1.9="), ("1.9.8", "kde-plasma/kup-6.8.4:6/6::gentoo", "dev-libs/libgit2:="), ("2.0.0", "dev-vcs/pkgcruft-git-0.0.5-r2:0/0::gentoo", "dev-libs/libgit2:0/2.0=")]
+BT   pullers dev-libs/libgit2 -> [("dev-vcs", "pkgcruft-git", "0.0.5-r2", "dev-libs/libgit2:0/2.0="), ("dev-vcs", "pkgcruft-git", "0.0.5-r2", "dev-libs/libgit2:="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:0/1.9="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:0/1.9="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:=")]
+BT try=3 kind=Feedback:Config
+BT   masks-in ["!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 2 prune=false ["dev-util/cargo-c", "kde-plasma/kup"]
+BT   probe-in 3 ["dev-libs/libgit2", "dev-util/cargo-c", "kde-plasma/kup"]
+BT   abi-pass Some(2) [("dev-libs/libgit2-2.0.0", "dev-util/cargo-c-0.10.28"), ("dev-libs/libgit2-2.0.0", "kde-plasma/kup-6.8.4")]
+BT try=4 kind=Feedback:SlotConflict
+BT   masks-in ["!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 3 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "kde-plasma/kup"]
+BT   probe-in 3 ["dev-libs/libgit2", "dev-util/cargo-c", "kde-plasma/kup"]
+BT   abi-pass none
+BT   choice ("dev-libs", "libgit2", "2.0.0")
+BT   choice ("dev-libs", "libgit2", "1.9.8")
+BT   conflict dev-libs/libgit2 parents=[("1.9.8", "dev-vcs/pkgcruft-git-0.0.5-r2:0/0::gentoo", "dev-libs/libgit2:="), ("1.9.8", "dev-util/cargo-c-0.10.28:0/0::gentoo", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("2.0.0", "dev-vcs/pkgcruft-git-0.0.5-r2:0/0::gentoo", "dev-libs/libgit2:0/2.0="), ("2.0.0", "kde-plasma/kup-6.8.4:6/6::gentoo", "dev-libs/libgit2:0/2.0=")]
+BT   pullers dev-libs/libgit2 -> [("dev-vcs", "pkgcruft-git", "0.0.5-r2", "dev-libs/libgit2:0/2.0="), ("dev-vcs", "pkgcruft-git", "0.0.5-r2", "dev-libs/libgit2:="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:0/2.0="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:0/2.0=")]
+BT try=5 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.28[binary:1@1796120306] reason=MissingDependency { parent: ("dev-util", "cargo-c"), atom: ">=dev-libs/libgit2-1.9.7:0/1.9=" }
+BT   missing_dep_trigger owner=dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.28[binary:1@1796120306] atom=>=dev-libs/libgit2-1.9.7:0/1.9=
+BT try=6 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.28 reason=MissingDependency { parent: ("dev-util", "cargo-c"), atom: ">=dev-libs/libgit2-1.9.7:=" }
+BT   missing_dep_trigger owner=dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.28 atom=>=dev-libs/libgit2-1.9.7:=
+BT try=7 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.26 reason=MissingDependency { parent: ("dev-util", "cargo-c"), atom: ">=dev-libs/libgit2-1.9.7:=" }
+BT   missing_dep_trigger owner=dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.26 atom=>=dev-libs/libgit2-1.9.7:=
+BT try=8 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.4[installed] reason=MissingDependency { parent: ("gnome-base", "librsvg"), atom: ">=dev-util/cargo-c-0.10.10" }
+BT   missing_dep_trigger owner=gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.4[installed] atom=>=dev-util/cargo-c-0.10.10
+BT try=9 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]", "!=gnome-base/librsvg-2.62.4[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.4[binary:2@1797682930] reason=MissingDependency { parent: ("gnome-base", "librsvg"), atom: ">=dev-util/cargo-c-0.10.10" }
+BT   missing_dep_trigger owner=gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.4[binary:2@1797682930] atom=>=dev-util/cargo-c-0.10.10
+BT try=10 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]", "!=gnome-base/librsvg-2.62.4[binary:2@1797682930]", "!=gnome-base/librsvg-2.62.4[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.4 reason=MissingDependency { parent: ("gnome-base", "librsvg"), atom: ">=dev-util/cargo-c-0.10.10" }
+BT   missing_dep_trigger owner=gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.4 atom=>=dev-util/cargo-c-0.10.10
+BT try=11 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]", "!=gnome-base/librsvg-2.62.4", "!=gnome-base/librsvg-2.62.4[binary:2@1797682930]", "!=gnome-base/librsvg-2.62.4[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.3 reason=MissingDependency { parent: ("gnome-base", "librsvg"), atom: ">=dev-util/cargo-c-0.10.10" }
+BT   missing_dep_trigger owner=gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.3 atom=>=dev-util/cargo-c-0.10.10
+BT try=12 kind=DeadEnd
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]", "!=gnome-base/librsvg-2.62.3", "!=gnome-base/librsvg-2.62.4", "!=gnome-base/librsvg-2.62.4[binary:2@1797682930]", "!=gnome-base/librsvg-2.62.4[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass Some(0) []
+BT try=13 kind=Feedback:Config
+BT   masks-in ["!=dev-libs/libgit2-2.0.0", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.28[binary:1@1796120306] reason=SlotOperatorBuilt
+BT   mask dev-vcs/pkgcruft-git neg=!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483] reason=SlotOperatorBuilt
+BT   mask kde-plasma/kup neg=!=kde-plasma/kup-6.8.4[binary:3@1797761412] reason=SlotOperatorBuilt
+BT   missing_dep_trigger owner=dev-vcs/pkgcruft-git neg=!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483] atom=dev-libs/libgit2:0/2.0=
+BT try=14 kind=Feedback:Config
+BT   masks-in ["!=dev-libs/libgit2-2.0.0", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/scc-3.4.0[installed]", "!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483]", "!=kde-plasma/kup-6.8.4[binary:3@1797761412]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass Some(1) [("dev-libs/libgit2-1.9.8", "dev-vcs/pkgcruft-git-0.0.5-r2")]
+BT try=15 kind=Feedback:Config
+BT   masks-in ["!=dev-libs/libgit2-2.0.0", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 0 prune=true []
+BT   probe-in 0 []
+BT   abi-pass none
+BT   missing_dep_trigger owner=dev-vcs/pkgcruft-git neg=!=dev-vcs/pkgcruft-git-0.0.5-r2[installed] atom=dev-libs/libgit2:0/2.0=
+BT try=16 kind=Feedback:Config
+BT   masks-in ["!=dev-libs/libgit2-2.0.0", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 3 prune=true ["dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 0 []
+BT   abi-pass none
+BT   mask dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.28[binary:1@1796120306] reason=SlotOperatorBuilt
+BT   mask dev-vcs/pkgcruft-git neg=!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483] reason=SlotOperatorBuilt
+BT   mask kde-plasma/kup neg=!=kde-plasma/kup-6.8.4[binary:3@1797761412] reason=SlotOperatorBuilt
+BT   missing_dep_trigger owner=dev-vcs/pkgcruft-git neg=!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483] atom=dev-libs/libgit2:0/2.0=
+BT try=17 kind=Feedback:Config
+BT   masks-in ["!=dev-libs/libgit2-2.0.0", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/scc-3.4.0[installed]", "!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483]", "!=kde-plasma/kup-6.8.4[binary:3@1797761412]"]
+BT   replace-in 3 prune=true ["dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 0 []
+BT   abi-pass Some(0) []
+BT try=18 kind=Settle
+BT   masks-in ["!=dev-libs/libgit2-2.0.0", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/scc-3.4.0[installed]", "!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483]", "!=kde-plasma/kup-6.8.4[binary:3@1797761412]"]
+BT   replace-in 2 prune=true ["dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 0 []
+BT   abi-pass Some(0) []
+BT-ASSEMBLE abi taken=Some(0) scanned=0 extended=0 kept=0 []
+BT try=19 kind=Feedback:MissingDep
+BT   masks-in []
+BT   replace-in 0 prune=false []
+BT   probe-in 0 []
+BT   abi-pass none
+BT   mask dev-util/scc neg=!=dev-util/scc-3.4.0[installed] reason=MissingDependency { parent: ("dev-util", "scc"), atom: ">=dev-lang/go-1.24.11:0/1.27.1=" }
+BT   conflict dev-libs/libgit2 parents=[("1.9.8", "dev-vcs/pkgcruft-git-0.0.5-r2:0/0::gentoo", "dev-libs/libgit2:="), ("1.9.8", "dev-util/cargo-c-0.10.28:0/0::gentoo", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("1.9.8", "dev-util/cargo-c-0.10.28:0/0::gentoo", ">=dev-libs/libgit2-1.9.7:="), ("1.9.8", "kde-plasma/kup-6.8.4:6/6::gentoo", "dev-libs/libgit2:0/1.9="), ("1.9.8", "kde-plasma/kup-6.8.4:6/6::gentoo", "dev-libs/libgit2:="), ("2.0.0", "dev-vcs/pkgcruft-git-0.0.5-r2:0/0::gentoo", "dev-libs/libgit2:0/2.0=")]
+BT   pullers dev-libs/libgit2 -> [("dev-vcs", "pkgcruft-git", "0.0.5-r2", "dev-libs/libgit2:0/2.0="), ("dev-vcs", "pkgcruft-git", "0.0.5-r2", "dev-libs/libgit2:="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:0/1.9="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:0/1.9="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:=")]
+BT   missing_dep_trigger owner=dev-util/scc neg=!=dev-util/scc-3.4.0[installed] atom=>=dev-lang/go-1.24.11:0/1.27.1=
+BT try=20 kind=Feedback:Config
+BT   masks-in ["!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 0 prune=false []
+BT   probe-in 0 []
+BT   abi-pass none
+BT   conflict dev-libs/libgit2 parents=[("1.9.8", "dev-vcs/pkgcruft-git-0.0.5-r2:0/0::gentoo", "dev-libs/libgit2:="), ("1.9.8", "dev-util/cargo-c-0.10.28:0/0::gentoo", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("1.9.8", "dev-util/cargo-c-0.10.28:0/0::gentoo", ">=dev-libs/libgit2-1.9.7:="), ("1.9.8", "kde-plasma/kup-6.8.4:6/6::gentoo", "dev-libs/libgit2:0/1.9="), ("1.9.8", "kde-plasma/kup-6.8.4:6/6::gentoo", "dev-libs/libgit2:="), ("2.0.0", "dev-vcs/pkgcruft-git-0.0.5-r2:0/0::gentoo", "dev-libs/libgit2:0/2.0=")]
+BT   pullers dev-libs/libgit2 -> [("dev-vcs", "pkgcruft-git", "0.0.5-r2", "dev-libs/libgit2:0/2.0="), ("dev-vcs", "pkgcruft-git", "0.0.5-r2", "dev-libs/libgit2:="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:0/1.9="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:0/1.9="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:=")]
+BT try=21 kind=Feedback:Config
+BT   masks-in ["!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 2 prune=false ["dev-util/cargo-c", "kde-plasma/kup"]
+BT   probe-in 3 ["dev-libs/libgit2", "dev-util/cargo-c", "kde-plasma/kup"]
+BT   abi-pass Some(2) [("dev-libs/libgit2-2.0.0", "dev-util/cargo-c-0.10.28"), ("dev-libs/libgit2-2.0.0", "kde-plasma/kup-6.8.4")]
+BT try=22 kind=Feedback:SlotConflict
+BT   masks-in ["!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 3 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "kde-plasma/kup"]
+BT   probe-in 3 ["dev-libs/libgit2", "dev-util/cargo-c", "kde-plasma/kup"]
+BT   abi-pass none
+BT   choice ("dev-libs", "libgit2", "2.0.0")
+BT   choice ("dev-libs", "libgit2", "1.9.8")
+BT   conflict dev-libs/libgit2 parents=[("1.9.8", "dev-vcs/pkgcruft-git-0.0.5-r2:0/0::gentoo", "dev-libs/libgit2:="), ("1.9.8", "dev-util/cargo-c-0.10.28:0/0::gentoo", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("2.0.0", "dev-vcs/pkgcruft-git-0.0.5-r2:0/0::gentoo", "dev-libs/libgit2:0/2.0="), ("2.0.0", "kde-plasma/kup-6.8.4:6/6::gentoo", "dev-libs/libgit2:0/2.0=")]
+BT   pullers dev-libs/libgit2 -> [("dev-vcs", "pkgcruft-git", "0.0.5-r2", "dev-libs/libgit2:0/2.0="), ("dev-vcs", "pkgcruft-git", "0.0.5-r2", "dev-libs/libgit2:="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("dev-util", "cargo-c", "0.10.28", ">=dev-libs/libgit2-1.9.7:0/1.9="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:0/2.0="), ("kde-plasma", "kup", "6.8.4", "dev-libs/libgit2:0/2.0=")]
+BT try=23 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.28[binary:1@1796120306] reason=MissingDependency { parent: ("dev-util", "cargo-c"), atom: ">=dev-libs/libgit2-1.9.7:0/1.9=" }
+BT   missing_dep_trigger owner=dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.28[binary:1@1796120306] atom=>=dev-libs/libgit2-1.9.7:0/1.9=
+BT try=24 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.28 reason=MissingDependency { parent: ("dev-util", "cargo-c"), atom: ">=dev-libs/libgit2-1.9.7:=" }
+BT   missing_dep_trigger owner=dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.28 atom=>=dev-libs/libgit2-1.9.7:=
+BT try=25 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.26 reason=MissingDependency { parent: ("dev-util", "cargo-c"), atom: ">=dev-libs/libgit2-1.9.7:=" }
+BT   missing_dep_trigger owner=dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.26 atom=>=dev-libs/libgit2-1.9.7:=
+BT try=26 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.4[installed] reason=MissingDependency { parent: ("gnome-base", "librsvg"), atom: ">=dev-util/cargo-c-0.10.10" }
+BT   missing_dep_trigger owner=gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.4[installed] atom=>=dev-util/cargo-c-0.10.10
+BT try=27 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]", "!=gnome-base/librsvg-2.62.4[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.4[binary:2@1797682930] reason=MissingDependency { parent: ("gnome-base", "librsvg"), atom: ">=dev-util/cargo-c-0.10.10" }
+BT   missing_dep_trigger owner=gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.4[binary:2@1797682930] atom=>=dev-util/cargo-c-0.10.10
+BT try=28 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]", "!=gnome-base/librsvg-2.62.4[binary:2@1797682930]", "!=gnome-base/librsvg-2.62.4[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.4 reason=MissingDependency { parent: ("gnome-base", "librsvg"), atom: ">=dev-util/cargo-c-0.10.10" }
+BT   missing_dep_trigger owner=gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.4 atom=>=dev-util/cargo-c-0.10.10
+BT try=29 kind=Feedback:MissingDep
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]", "!=gnome-base/librsvg-2.62.4", "!=gnome-base/librsvg-2.62.4[binary:2@1797682930]", "!=gnome-base/librsvg-2.62.4[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.3 reason=MissingDependency { parent: ("gnome-base", "librsvg"), atom: ">=dev-util/cargo-c-0.10.10" }
+BT   missing_dep_trigger owner=gnome-base/librsvg neg=!=gnome-base/librsvg-2.62.3 atom=>=dev-util/cargo-c-0.10.10
+BT try=30 kind=DeadEnd
+BT   masks-in ["!=dev-libs/libgit2-1.9.7", "!=dev-libs/libgit2-1.9.8", "!=dev-libs/libgit2-1.9.8[installed]", "!=dev-util/cargo-c-0.10.16", "!=dev-util/cargo-c-0.10.26", "!=dev-util/cargo-c-0.10.26[binary:1]", "!=dev-util/cargo-c-0.10.26[binary:2]", "!=dev-util/cargo-c-0.10.28", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/cargo-c-0.10.28[binary:1]", "!=dev-util/scc-3.4.0[installed]", "!=gnome-base/librsvg-2.62.3", "!=gnome-base/librsvg-2.62.4", "!=gnome-base/librsvg-2.62.4[binary:2@1797682930]", "!=gnome-base/librsvg-2.62.4[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass Some(0) []
+BT try=31 kind=Feedback:Config
+BT   masks-in ["!=dev-libs/libgit2-2.0.0", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass none
+BT   mask dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.28[binary:1@1796120306] reason=SlotOperatorBuilt
+BT   mask dev-vcs/pkgcruft-git neg=!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483] reason=SlotOperatorBuilt
+BT   mask kde-plasma/kup neg=!=kde-plasma/kup-6.8.4[binary:3@1797761412] reason=SlotOperatorBuilt
+BT   missing_dep_trigger owner=dev-vcs/pkgcruft-git neg=!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483] atom=dev-libs/libgit2:0/2.0=
+BT try=32 kind=Feedback:Config
+BT   masks-in ["!=dev-libs/libgit2-2.0.0", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/scc-3.4.0[installed]", "!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483]", "!=kde-plasma/kup-6.8.4[binary:3@1797761412]"]
+BT   replace-in 4 prune=false ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 4 ["dev-libs/libgit2", "dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   abi-pass Some(1) [("dev-libs/libgit2-1.9.8", "dev-vcs/pkgcruft-git-0.0.5-r2")]
+BT try=33 kind=Feedback:Config
+BT   masks-in ["!=dev-libs/libgit2-2.0.0", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 0 prune=true []
+BT   probe-in 0 []
+BT   abi-pass none
+BT   missing_dep_trigger owner=dev-vcs/pkgcruft-git neg=!=dev-vcs/pkgcruft-git-0.0.5-r2[installed] atom=dev-libs/libgit2:0/2.0=
+BT try=34 kind=Feedback:Config
+BT   masks-in ["!=dev-libs/libgit2-2.0.0", "!=dev-util/scc-3.4.0[installed]"]
+BT   replace-in 3 prune=true ["dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 0 []
+BT   abi-pass none
+BT   mask dev-util/cargo-c neg=!=dev-util/cargo-c-0.10.28[binary:1@1796120306] reason=SlotOperatorBuilt
+BT   mask dev-vcs/pkgcruft-git neg=!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483] reason=SlotOperatorBuilt
+BT   mask kde-plasma/kup neg=!=kde-plasma/kup-6.8.4[binary:3@1797761412] reason=SlotOperatorBuilt
+BT   missing_dep_trigger owner=dev-vcs/pkgcruft-git neg=!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483] atom=dev-libs/libgit2:0/2.0=
+BT try=35 kind=Feedback:Config
+BT   masks-in ["!=dev-libs/libgit2-2.0.0", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/scc-3.4.0[installed]", "!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483]", "!=kde-plasma/kup-6.8.4[binary:3@1797761412]"]
+BT   replace-in 3 prune=true ["dev-util/cargo-c", "dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 0 []
+BT   abi-pass Some(0) []
+BT try=36 kind=Settle
+BT   masks-in ["!=dev-libs/libgit2-2.0.0", "!=dev-util/cargo-c-0.10.28[binary:1@1796120306]", "!=dev-util/scc-3.4.0[installed]", "!=dev-vcs/pkgcruft-git-0.0.5-r2[binary:3@1797761483]", "!=kde-plasma/kup-6.8.4[binary:3@1797761412]"]
+BT   replace-in 2 prune=true ["dev-vcs/pkgcruft-git", "kde-plasma/kup"]
+BT   probe-in 0 []
+BT   abi-pass Some(0) []
+BT-ASSEMBLE abi taken=Some(0) scanned=0 extended=0 kept=0 []
