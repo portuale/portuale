@@ -46,3 +46,18 @@ through `/var/tmp/t1073-gate.sh`:
 The gate plan has no `[uninstall]` row, so these runs show the change does
 not disturb the glibc+bash merge; the new code path itself is pinned by
 pmtest `test_1073_uninstall_rows_are_executed.py`.
+
+## Re-run on `85eab049` (2026-12-20, after #1077-#1082)
+
+Binary `85eab049`, release profile, `L1_SKIP_BUILD=1` (the Portage-built
+glibc and bash gpkgs of the cache), atom list `l1-merge-gate.txt`, backend
+`files` only: the owner decided on 2026-12-20 that the `files` cell is enough
+for this run, so `sqlite` and `redb` were not repeated (their last cells are
+the four above, on `d543bdd0-dirty`).
+
+- files, first run `l1-20261220T190910Z`: rc 0, merged_count 2 on both sides,
+  hard 0, explained 0, health 0 failures introduced.
+- files, re-merge (`L1_CONSUME_REINSTALL=1`) `l1-20261220T191201Z`: rc 0,
+  merged_count 2, hard 0, explained 0, health 0.
+- `l1-20261220T191357Z` is the `sqlite` first run that started and was stopped
+  by the coordinator before it finished; it is not a result.
