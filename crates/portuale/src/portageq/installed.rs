@@ -309,13 +309,18 @@ pub(super) fn metadata(args: &[String]) -> u8 {
                 return not_found();
             };
             let index = portage_repo::build_local_binpkg_index(&config);
-            portage_repo::read_binary_metadata_instance(&index, category, &pn, &version, None).map(
-                |m| {
-                    keys.iter()
-                        .map(|k| m.get(k).cloned().unwrap_or_default())
-                        .collect()
-                },
+            portage_repo::read_binary_metadata_instance(
+                &index,
+                category,
+                &pn,
+                &version,
+                portage_repo::BinaryBuild::default(),
             )
+            .map(|m| {
+                keys.iter()
+                    .map(|k| m.get(k).cloned().unwrap_or_default())
+                    .collect()
+            })
         }
         other => {
             eprintln!("Unrecognized package type: '{other}'");

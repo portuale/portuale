@@ -216,6 +216,9 @@ see `emerge_build/pretend_pass.md`.
 - Reads the same `portage_repo::cached_packages_index` cache as `local_index_record`.
 - A `BUILD_ID` matching nothing still leaves the plain `CPV` hit: Portage's `cpv_exists` passes a plain string, which `_instance_key_multi_instance` resolves to the latest instance (`virtual.py:53-68`) -- any surviving instance keeps it true.
 
+## fn local_binpkg_of
+- Backlog #1070 bug A (2026-12-20): the `$PKGDIR` file for a planned binary entry, used by `binary_entry_needs_pretend`, the pretend pass and `merge_one_binary_entry`. A binhost entry (`remote_binary`) gets none: `list_remote_binary_candidates` only keeps a remote instance the local index does not hold, so a local file with the same version and `BUILD_ID` is another build (another `BUILD_TIME`). Before, `resolve_local_binpkg` matched by version and `BUILD_ID` and the merge would have installed the local stale `libfido2-1.17.0-2.gpkg.tar` (`openssl:0/3=`) for the chosen binhost build 2 (`openssl:0/4=`). The remote file is downloaded (or reused when the binrepo download dir already has it verified, `remote_binpkg_target`). Resumed entries keep `remote_binary: false` and still use the local file. Unit pin: `a_remote_entry_does_not_take_the_local_file_with_its_build_id`.
+
 ## fn resolve_local_binpkg
 - Ports the two naming contracts (Portage `bintree.getname` / `_allocate_filename` vs `_allocate_filename_multi`): single-instance `<pkgdir>/<cat>/<pf>.{tbz2,gpkg.tar}`; `FEATURES=binpkg-multi-instance` `<pkgdir>/<cat>/<pn>/<pf>-<build_id>.{xpak,gpkg.tar}`. Without a `build_id` the `<pn>/` subdir is still scanned for a `<pf>-<id>` file (an older index with no `BUILD_ID` field), preferring the highest `<id>`.
 

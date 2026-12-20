@@ -171,7 +171,7 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
                     v.clone(),
                     x.slot.clone().unwrap_or_else(|| "0".to_string()),
                     true,
-                    x.build_id.clone(),
+                    binary_build_tag(BinaryBuild::of_entry(x)),
                 ))
             });
             let installed: Vec<(String, String, bool, Option<String>)> = match graph_binary {
@@ -194,12 +194,12 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
             if excluded_parent {
                 continue;
             }
-            for (installed_version, parent_slot, is_binary, build_id) in &installed {
+            for (installed_version, parent_slot, is_binary, tag) in &installed {
                 // An instance already in `runtime_pkg_mask` would
                 // restart-loop; for a binary parent, its own `[binary]`
                 // mask is that instance.
                 let binary_neg =
-                    binary_mask_neg(&owner.0, &owner.1, installed_version, build_id.as_deref());
+                    binary_mask_neg(&owner.0, &owner.1, installed_version, tag.as_deref());
                 if (!is_binary && masked_version(owner, installed_version))
                     || (*is_binary
                         && masked
@@ -293,7 +293,7 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
                             owner.0.clone(),
                             owner.1.clone(),
                             installed_version.clone(),
-                            build_id.clone(),
+                            tag.clone(),
                         ));
                     } else {
                         seeds.insert(owner.clone());

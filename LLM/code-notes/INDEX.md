@@ -183,6 +183,7 @@
 - [crates/portage-repo/src/resolve/pass/changed_deps_report.rs](portage-repo/resolve/pass/changed_deps_report.md) — Record one installed version for the changed-deps report.
 - [crates/portage-repo/src/resolve/pass/collect_pass_blockers.rs](portage-repo/resolve/pass/collect_pass_blockers.md) — Collect the pass blockers and flag tree-solved replacements.
 - [crates/portage-repo/src/resolve/pass/enqueue_deps.rs](portage-repo/resolve/pass/enqueue_deps.md) — Folds the entry's dependency keys and queues the atoms they name.
+- [crates/portage-repo/src/resolve/pass/enqueue_graphed.rs](portage-repo/resolve/pass/enqueue_graphed.md) — Read a graphed entry's metadata and enqueue its dependencies.
 - [crates/portage-repo/src/resolve/pass/entry_fetch.rs](portage-repo/resolve/pass/entry_fetch.md) — Records the entry's fetch restriction and the bytes left to download.
 - [crates/portage-repo/src/resolve/pass/entry_use_display.rs](portage-repo/resolve/pass/entry_use_display.md) — Records the entry's USE display: changed flags, IUSE and USE_EXPAND groups.
 - [crates/portage-repo/src/resolve/pass/entry_use_flags.rs](portage-repo/resolve/pass/entry_use_flags.md) — Computes the entry's USE flags: baked for a binary, profiled otherwise, plus any autounmask-use flip.

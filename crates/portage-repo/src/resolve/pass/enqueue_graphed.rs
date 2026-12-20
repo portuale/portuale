@@ -50,7 +50,6 @@ pub(crate) fn enqueue_graphed_entry(
         entry_idx,
         candidate_source,
         candidate_remote,
-        candidate_build_id,
         already_installed_outcome,
         candidate_str,
         repo_location,
@@ -64,7 +63,7 @@ pub(crate) fn enqueue_graphed_entry(
             category: &key.0,
             package: &key.1,
             version,
-            build_id: candidate_build_id.as_deref(),
+            build: BinaryBuild::of(resolved),
         }) else {
             return Ok(ControlFlow::Break(()));
         };

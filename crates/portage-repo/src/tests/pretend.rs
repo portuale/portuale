@@ -155,14 +155,18 @@ fn resolve_pretend_rejects_a_sub_slot_restricted_atom_that_does_not_match() {
 }
 
 /// Only a binary-marked negative hides a binary candidate, and one that names a
-/// build hides that build only (Portage masks one package object).
+/// build hides that build only (Portage masks one package object). A build
+/// time in the tag tells apart two builds sharing a `BUILD_ID`.
 #[test]
 fn binary_mask_hides_reads_only_marked_negatives_and_honours_the_build_id() {
     let mut c = candidate("1.0", &["amd64"]);
     c.build_id = Some("4".to_string());
+    c.build_time = Some(2000);
     let hides = |neg: &str| binary_mask_hides(neg, "dev-libs", "maskchild", &c);
     assert!(hides("!=dev-libs/maskchild-1.0[binary]"));
     assert!(hides("!=dev-libs/maskchild-1.0[binary:4]"));
+    assert!(hides("!=dev-libs/maskchild-1.0[binary:4@2000]"));
+    assert!(!hides("!=dev-libs/maskchild-1.0[binary:4@1000]"));
     assert!(!hides("!=dev-libs/maskchild-1.0[binary:3]"));
     assert!(!hides("!=dev-libs/maskchild-1.0"));
     assert!(!hides("!=dev-libs/other-1.0[binary]"));

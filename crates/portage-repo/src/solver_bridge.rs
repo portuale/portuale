@@ -62,7 +62,7 @@ use super::{
     visibility_changes, visible_with_relax,
 };
 use crate::{
-    BinaryIndex, CandidateSource, CategoryGate, CollectBinaryCandidatesArgs,
+    BinaryBuild, BinaryIndex, CandidateSource, CategoryGate, CollectBinaryCandidatesArgs,
     ReadBinaryMetadataAnyInstanceArgs, build_local_binpkg_index, collect_binary_candidates,
     installed_refs, read_binary_metadata_any_instance,
 };
@@ -514,7 +514,7 @@ impl LazyRepo {
                     category,
                     package,
                     version: &candidate.version,
-                    build_id: candidate.build_id.as_deref(),
+                    build: BinaryBuild::of(candidate),
                 })
             else {
                 continue;

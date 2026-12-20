@@ -77,6 +77,7 @@ The `mrg` director component contracts: traits, their filesystem-backed implemen
 - `metadata`: the `CPV`, `SLOT`, `USE`, `SIZE`, `BUILD_TIME`, dep strings, etc.
 - `metadata_with_source`: `PkgdirBinIndex` returns its `$PKGDIR` path; `RemoteBinhostIndex` returns the owning binrepo's section name, scanning the configured binrepos in order with no local fallback (Portage `bintree._populate_remote`/`_get_remote_pkg`'s fetch lookup, where the record travels with the `sync-uri`/`verify-signature` of the binrepo it came from -- see `portuale::emerge_getbinpkg::merge_one_binary_entry`).
 - `metadata_with_source_instance` (backlog #301): `Some(build_id)` must return the record with exactly that `BUILD_ID`; it replaces `portage_repo::find_remote_binpkg`'s scan on the merge path.
+- `metadata_with_source_instance` (backlog #1070 bug A, 2026-12-20): takes a `portage_repo::BinaryBuild` (`BUILD_ID` and `BUILD_TIME`) instead of the `BUILD_ID`, so the merge path downloads the record of exactly the planned build.
 
 ## trait NewsSelector
 - Grounding: Portage `portage/news/` defines the news-item model. The in-scope (`--check-news`) backend is `Item.isRelevant` (`news.py`, Portage `lib/portage/news.py`), which decides a `metadata/news/<id>` item should be shown by matching its `Display-If-Installed` atom (or `Display-If-Keyword`/`Display-If-Profile`) against the installed db; `isValid` (`news.py`) gates on `News-Item-Format`/EAPI.

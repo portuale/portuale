@@ -75,13 +75,14 @@ pub(crate) fn built_parent_update_probe(
         {
             continue;
         }
-        let Some(bin_meta) = read_binary_metadata_any(ReadBinaryMetadataAnyArgs {
+        let Some(bin_meta) = read_binary_metadata_any_instance(ReadBinaryMetadataAnyInstanceArgs {
             config,
             root,
             local: local_binpkg,
             category: &parent.0,
             package: &parent.1,
             version: bin_version,
+            build: BinaryBuild::of_entry(entry),
         }) else {
             continue;
         };
@@ -172,7 +173,7 @@ pub(crate) fn built_parent_update_probe(
                 parent.0.clone(),
                 parent.1.clone(),
                 bin_version.clone(),
-                entry.build_id.clone(),
+                binary_build_tag(BinaryBuild::of_entry(entry)),
             );
             masks.insert(current.clone());
             // Other binary packages for the slot with the same built
@@ -232,7 +233,7 @@ fn similar_built_masks(
             &parent.0,
             &parent.1,
             &candidate.version,
-            candidate.build_id.as_deref(),
+            binary_build_tag(BinaryBuild::of(&candidate)).as_deref(),
         );
         if masked
             .get(parent)
@@ -267,7 +268,7 @@ fn similar_built_masks(
                 parent.0.clone(),
                 parent.1.clone(),
                 candidate.version.clone(),
-                candidate.build_id.clone(),
+                binary_build_tag(BinaryBuild::of(&candidate)),
             ));
         }
     }

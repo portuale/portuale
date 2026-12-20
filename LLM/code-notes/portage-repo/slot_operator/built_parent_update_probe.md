@@ -23,3 +23,9 @@ The update probe for a merge-bound binary parent.
   package probe past a graph child that does not satisfy its built atom (the
   same graph child already satisfies it for the new build, which is skipped by
   `graph_child_matches`).
+
+## fn built_parent_update_probe (backlog #1070 bug A)
+- Reads the graphed binary's own build (`read_binary_metadata_any_instance` with `BinaryBuild::of_entry`), not the newest build of its version; the mask it files carries the build tag with the time (`binary_build_tag`).
+
+## fn similar_built_masks (backlog #1070 bug A)
+- Masks and compares with `binary_build_tag(BinaryBuild::of(&candidate))`, so a sibling is named by `BUILD_ID@BUILD_TIME`.

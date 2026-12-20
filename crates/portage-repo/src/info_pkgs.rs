@@ -357,7 +357,7 @@ pub fn resolve_info_binary_candidate(
             &atom.category,
             &atom.package,
             &best.version,
-            best.build_id.as_deref(),
+            BinaryBuild::of(best),
         ) else {
             continue;
         };

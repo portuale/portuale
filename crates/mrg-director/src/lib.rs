@@ -367,15 +367,15 @@ pub trait BinpkgIndex {
 
     /// [`Self::metadata_with_source`] for the build the resolver planned
     /// (binpkg-multi-instance; see notes). The default ignores
-    /// `build_id`, so single-instance backends need no change.
+    /// `build`, so single-instance backends need no change.
     fn metadata_with_source_instance(
         &self,
         category: &str,
         package: &str,
         version: &str,
-        build_id: Option<&str>,
+        build: portage_repo::BinaryBuild<'_>,
     ) -> Option<(String, std::collections::HashMap<String, String>)> {
-        let _ = build_id;
+        let _ = build;
         self.metadata_with_source(category, package, version)
     }
 
@@ -827,14 +827,17 @@ impl BinpkgIndex for RemoteBinhostIndex<'_> {
         package: &str,
         version: &str,
     ) -> Option<std::collections::HashMap<String, String>> {
-        portage_repo::read_binary_metadata_any(portage_repo::ReadBinaryMetadataAnyArgs {
-            config: self.config,
-            root: self.root,
-            local: self.local,
-            category,
-            package,
-            version,
-        })
+        portage_repo::read_binary_metadata_any_instance(
+            portage_repo::ReadBinaryMetadataAnyInstanceArgs {
+                config: self.config,
+                root: self.root,
+                local: self.local,
+                category,
+                package,
+                version,
+                build: portage_repo::BinaryBuild::default(),
+            },
+        )
     }
     fn metadata_with_source(
         &self,
@@ -844,14 +847,19 @@ impl BinpkgIndex for RemoteBinhostIndex<'_> {
     ) -> Option<(String, std::collections::HashMap<String, String>)> {
         // Remote-only, binrepos in order, first CPV hit wins, carrying
         // the owning binrepo's name for its `sync-uri`.
-        self.metadata_with_source_instance(category, package, version, None)
+        self.metadata_with_source_instance(
+            category,
+            package,
+            version,
+            portage_repo::BinaryBuild::default(),
+        )
     }
     fn metadata_with_source_instance(
         &self,
         category: &str,
         package: &str,
         version: &str,
-        build_id: Option<&str>,
+        build: portage_repo::BinaryBuild<'_>,
     ) -> Option<(String, std::collections::HashMap<String, String>)> {
         portage_repo::find_remote_binpkg_instance(portage_repo::FindRemoteBinpkgInstanceArgs {
             binrepos: &self.config.binrepos,
@@ -859,7 +867,7 @@ impl BinpkgIndex for RemoteBinhostIndex<'_> {
             category,
             package,
             version,
-            build_id,
+            build,
         })
         .map(|(binrepo, m)| (binrepo.name.clone(), m))
     }

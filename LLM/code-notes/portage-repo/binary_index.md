@@ -80,3 +80,14 @@ The binary package index (`Packages`) and binary candidates.
 
 ## 3.0.84 MASKED_USE metadata
 - `build_binary_candidates` copies the `Packages` `MASKED_USE` field into `Candidate.masked_use`; `quickpkg_direct_index_entries` reads it from the vdb entry alongside the other metadata keys.
+
+## struct BinaryBuild
+- Backlog #1070 bug A (2026-12-20): one build of a binary version, `BUILD_ID` plus `BUILD_TIME`, either may be unknown (a wildcard). Before it, a chosen instance travelled as its `BUILD_ID` alone, so a local `$PKGDIR` build and a binhost build sharing `(version, BUILD_ID)` were confused after selection. Host case: `dev-libs/libfido2-1.17.0` local build 2 (`BUILD_TIME 1791078804`, `openssl:0/3=`) shadowed the chosen binhost build 2 (`BUILD_TIME 1794615322`, `openssl:0/4=`); the walk read the local build's deps and pulled `[ebuild rS] dev-libs/openssl-3.6.5` into a slot conflict with openssl 4.
+- Portage: the instance key is `(cpv, build_id, file_size, build_time, mtime)` (`dbapi/virtual.py:53-55`, `_instance_key_multi_instance`; `bintree.py:1832-1835`), and the newest `BUILD_TIME` wins (`dbapi/__init__.py:56-65`, `_cmp_cpv`). portuale keys by `(BUILD_ID, BUILD_TIME)`: size and mtime are not in the remote index in a comparable form.
+- `of` (a `Candidate`) and `of_entry` (a `GraphEntry`) build it; the default names no build and means "the newest".
+
+## fn pick_binary_instance (BinaryBuild, backlog #1070 bug A)
+- Takes a `BinaryBuild` instead of `Option<build_id>`: a build that names anything matches every known part (`BUILD_ID` and `BUILD_TIME`); the default still picks the newest. Unit pin: `tests::binary_index::the_chosen_remote_build_is_read_not_a_local_build_with_the_same_id`.
+
+## fn find_remote_binpkg_instance (BinaryBuild, backlog #1070 bug A)
+- Takes a `BinaryBuild`: the merge path (`remote_binpkg_target`, `fetchonly`, `binary_entry_needs_pretend`, `remote::plan`) passes the planned entry's `BUILD_ID` and `BUILD_TIME`, so across binrepos the record of the chosen build is downloaded, not another binrepo's build with the same id.

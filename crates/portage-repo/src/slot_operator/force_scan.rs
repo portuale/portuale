@@ -394,7 +394,7 @@ pub(crate) fn slot_operator_slot_change_probe(args: SlotOperatorSlotChangeProbeA
                             child_cp.0.clone(),
                             child_cp.1.clone(),
                             binary_version.clone(),
-                            child_entry.build_id.clone(),
+                            binary_build_tag(BinaryBuild::of_entry(child_entry)),
                         ));
                     }
                 }

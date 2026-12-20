@@ -78,7 +78,7 @@ impl RemoteBinaryJob<'_> {
             &entry.category,
             &entry.package,
             version,
-            entry.build_id.as_deref(),
+            portage_repo::BinaryBuild::of_entry(entry),
         ) else {
             eprintln!("emerge: {cpv}: not in any binhost `Packages` index");
             return false;

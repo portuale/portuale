@@ -536,7 +536,7 @@ pub(crate) fn run_one_remote_unit(args: RunOneRemoteUnitArgs<'_>) -> Result<(), 
                 category: &entry.category,
                 package: &entry.package,
                 version,
-                build_id: entry.build_id.as_deref(),
+                build: portage_repo::BinaryBuild::of_entry(entry),
             })
             .ok_or_else(|| {
                 format!(

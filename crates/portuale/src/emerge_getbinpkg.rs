@@ -1030,13 +1030,7 @@ fn binary_entry_needs_pretend(args: BinaryEntryNeedsPretendArgs<'_>) -> bool {
     let Some(version) = crate::emerge_build::entry_version(entry) else {
         return false;
     };
-    let Some(binpkg_path) = resolve_local_binpkg(
-        pkgdir,
-        &entry.category,
-        &entry.package,
-        version,
-        entry.build_id.as_deref(),
-    ) else {
+    let Some(binpkg_path) = local_binpkg_of(pkgdir, entry, version) else {
         // No local file: only a remote entry may still pretend, from its
         // index record. A resumed or fresh local entry with no file fails
         // at merge, never in the pass.
@@ -1053,7 +1047,7 @@ fn binary_entry_needs_pretend(args: BinaryEntryNeedsPretendArgs<'_>) -> bool {
             &entry.category,
             &entry.package,
             version,
-            entry.build_id.as_deref(),
+            portage_repo::BinaryBuild::of_entry(entry),
         ) else {
             return false;
         };
@@ -1160,13 +1154,7 @@ fn pretend_one_mixed_entry(args: PretendOneMixedEntryArgs<'_>) -> Result<(), Str
     let Some(version) = crate::emerge_build::entry_version(entry) else {
         return Ok(());
     };
-    let Some(binpkg_path) = resolve_local_binpkg(
-        pkgdir,
-        &entry.category,
-        &entry.package,
-        version,
-        entry.build_id.as_deref(),
-    ) else {
+    let Some(binpkg_path) = local_binpkg_of(pkgdir, entry, version) else {
         // No local file: only a remote entry may still pretend, fetched
         // and verified up front like Portage; the merge reuses the file.
         // A resumed or fresh local entry with no file fails at merge.
@@ -1576,15 +1564,9 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
         entry, &version, progress, root, &color,
     ));
 
-    let local = resolve_local_binpkg(
-        pkgdir,
-        &entry.category,
-        &entry.package,
-        &version,
-        entry.build_id.as_deref(),
-    );
-    // A `$PKGDIR` file on disk wins; otherwise only a *remote* entry may fetch
-    // from a binhost. A resumed or fresh local entry with no file is an error,
+    let local = local_binpkg_of(pkgdir, entry, &version);
+    // A local entry's `$PKGDIR` file; only a *remote* entry fetches from a
+    // binhost. A resumed or fresh local entry with no file is an error,
     // not a refetch. A repo-fetched binary uses that repo's own signature
     // policy; a local `$PKGDIR` file keeps `merge_options.gpg_verify`.
     let mut fetched_verify = None;
@@ -2093,6 +2075,22 @@ fn local_index_record(
     candidates.into_iter().next()
 }
 
+/// The `$PKGDIR` file of a local binary entry ([`resolve_local_binpkg`]).
+/// A binhost entry has none: a local file with the same version and
+/// `BUILD_ID` is another build, so the chosen one is downloaded instead.
+fn local_binpkg_of(pkgdir: &Path, entry: &GraphEntry, version: &str) -> Option<std::path::PathBuf> {
+    if entry.remote_binary {
+        return None;
+    }
+    resolve_local_binpkg(
+        pkgdir,
+        &entry.category,
+        &entry.package,
+        version,
+        entry.build_id.as_deref(),
+    )
+}
+
 /// The on-disk binpkg for `<cat>/<package>-<version>` in `$PKGDIR`: the
 /// single-instance `<cat>/<pf>.{tbz2,gpkg.tar}`, or the multi-instance
 /// `<cat>/<pn>/<pf>-<build_id>.{xpak,gpkg.tar}` (a `<pn>/` subdir plus a
@@ -2554,7 +2552,7 @@ pub(crate) fn remote_binpkg_target(
             &entry.category,
             &entry.package,
             version,
-            entry.build_id.as_deref(),
+            portage_repo::BinaryBuild::of_entry(entry),
         )
         .ok_or_else(|| {
             format!(
@@ -2973,6 +2971,27 @@ mod tests {
         );
 
         assert!(resolve_local_binpkg(&pkgdir, "media-fonts", "absent", "1", Some("1")).is_none());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// A binhost entry never merges the `$PKGDIR` file with its version and
+    /// `BUILD_ID`: that is another build (Portage keys an instance by
+    /// `BUILD_TIME` too), so the chosen one is downloaded.
+    #[test]
+    fn a_remote_entry_does_not_take_the_local_file_with_its_build_id() {
+        let tmp = tempdir();
+        let pkgdir = tmp.join("pkgdir");
+        std::fs::create_dir_all(pkgdir.join("dev-libs/inst")).unwrap();
+        let file = pkgdir.join("dev-libs/inst/inst-1.0-2.gpkg.tar");
+        std::fs::write(&file, b"x").unwrap();
+        let mut entry = graph_entry("inst", CandidateSource::Binary, "1.0");
+        entry.build_id = Some("2".into());
+        assert_eq!(
+            local_binpkg_of(&pkgdir, &entry, "1.0").as_deref(),
+            Some(file.as_path())
+        );
+        entry.remote_binary = true;
+        assert!(local_binpkg_of(&pkgdir, &entry, "1.0").is_none());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

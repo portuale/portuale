@@ -9,3 +9,6 @@ Pick the resolved candidate and graph it, reporting slot collisions.
 
 ## gate threading (#571)
 - The `BuildSlotConflictArgs` site uses `ctx.gate()`.
+
+## struct GraphResolvedEntryOut
+- Backlog #1070 bug A (2026-12-20): the `candidate_build_id` field was removed (and from `PushGraphEntryOut`); `enqueue_graphed_entry` reads the chosen build from `resolved` (`BinaryBuild::of`), which also carries `BUILD_TIME`.

@@ -1,11 +1,11 @@
 //! Mask the other builds of a version that fail the same way.
 
 use crate::PretendOutcome;
-use crate::cached_binary_index;
 use crate::resolve::ctx::ResolveCtx;
 use crate::resolve::pass_state::PassResult;
-use crate::resolve::pretend::BinaryMask;
+use crate::resolve::pretend::{BinaryMask, binary_build_tag};
 use crate::resolve::rev_dep::is_built_slot_op;
+use crate::{BinaryBuild, cached_binary_index};
 use portage_profile::Config;
 use std::collections::{BTreeSet, HashSet};
 
@@ -51,18 +51,18 @@ pub(crate) fn sibling_masks(
 ) -> Vec<BinaryMask> {
     builds
         .iter()
-        .filter(|(id, deps)| {
-            id.is_some()
-                && *id != mask.3
+        .filter(|(tag, deps)| {
+            tag.is_some()
+                && *tag != mask.3
                 && binds_same_atom(&deps.iter().map(String::as_str).collect::<Vec<_>>(), bound)
         })
-        .map(|(id, _)| (mask.0.clone(), mask.1.clone(), mask.2.clone(), id.clone()))
+        .map(|(tag, _)| (mask.0.clone(), mask.1.clone(), mask.2.clone(), tag.clone()))
         .collect()
 }
 
 /// Every recorded build of `cat/pkg-ver` in the local `$PKGDIR` index and,
-/// under `--getbinpkg`, in each binrepo's index: its `BUILD_ID` and its
-/// dependency strings.
+/// under `--getbinpkg`, in each binrepo's index: its mask tag
+/// ([`binary_build_tag`]) and its dependency strings.
 fn builds_of(
     ctx: &ResolveCtx<'_>,
     config: &Config,
@@ -91,7 +91,10 @@ fn builds_of(
                 .filter(|e| e.get("CPV") == Some(&cpv))
                 .map(|e| {
                     (
-                        e.get("BUILD_ID").cloned(),
+                        binary_build_tag(BinaryBuild {
+                            id: e.get("BUILD_ID").map(String::as_str),
+                            time: e.get("BUILD_TIME").and_then(|t| t.trim().parse().ok()),
+                        }),
                         keys.iter().filter_map(|k| e.get(*k).cloned()).collect(),
                     )
                 })

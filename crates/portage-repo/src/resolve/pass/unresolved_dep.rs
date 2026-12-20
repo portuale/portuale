@@ -107,7 +107,8 @@ pub(crate) fn maybe_missing_dep_backtrack(args: MaybeMissingDepBacktrackArgs<'_>
             // Portage: depgraph.py, _add_dep (missing-dependency mask)
             let neg = match owner_entry {
                 Some(e) if e.source == CandidateSource::Binary => {
-                    binary_mask_neg(&pc, &pp, &pv, e.build_id.as_deref())
+                    let tag = binary_build_tag(BinaryBuild::of_entry(e));
+                    binary_mask_neg(&pc, &pp, &pv, tag.as_deref())
                 }
                 _ => format!("!={pc}/{pp}-{pv}"),
             };

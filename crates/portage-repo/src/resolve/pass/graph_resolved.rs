@@ -10,7 +10,6 @@ pub(crate) struct GraphResolvedEntryOut<'a> {
     pub(crate) entry_idx: usize,
     pub(crate) candidate_source: CandidateSource,
     pub(crate) candidate_remote: bool,
-    pub(crate) candidate_build_id: Option<String>,
     pub(crate) already_installed_outcome: bool,
     pub(crate) candidate_str: String,
     pub(crate) repo_location: PathBuf,
@@ -152,7 +151,6 @@ pub(crate) fn graph_resolved_entry<'a, 's>(
         entry_idx,
         candidate_source,
         candidate_remote,
-        candidate_build_id,
         already_installed_outcome,
         candidate_str,
     } = push_graph_entry(PushGraphEntryArgs {
@@ -176,7 +174,6 @@ pub(crate) fn graph_resolved_entry<'a, 's>(
         entry_idx,
         candidate_source,
         candidate_remote,
-        candidate_build_id,
         already_installed_outcome,
         candidate_str,
         repo_location,

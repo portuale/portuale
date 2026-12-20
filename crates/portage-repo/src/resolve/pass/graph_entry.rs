@@ -8,7 +8,6 @@ pub(crate) struct PushGraphEntryOut {
     pub(crate) entry_idx: usize,
     pub(crate) candidate_source: CandidateSource,
     pub(crate) candidate_remote: bool,
-    pub(crate) candidate_build_id: Option<String>,
     pub(crate) already_installed_outcome: bool,
     pub(crate) candidate_str: String,
 }
@@ -277,7 +276,7 @@ pub(crate) fn push_graph_entry(args: PushGraphEntryArgs<'_>) -> PushGraphEntryOu
         // The node carries its resolving root (Portage's `Package.root_config`).
         targets_running_root: item_targets_running_root,
         remote_binary: candidate_remote,
-        build_id: candidate_build_id.clone(),
+        build_id: candidate_build_id,
         build_time: resolved.build_time,
         deps: Vec::new(),
         cycle_use_changes: None,
@@ -287,7 +286,6 @@ pub(crate) fn push_graph_entry(args: PushGraphEntryArgs<'_>) -> PushGraphEntryOu
         entry_idx,
         candidate_source,
         candidate_remote,
-        candidate_build_id,
         already_installed_outcome,
         candidate_str,
     }

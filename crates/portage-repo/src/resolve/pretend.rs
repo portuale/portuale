@@ -450,23 +450,34 @@ pub(crate) fn avoid_update_outcome(
 }
 
 // Renders one `slot_operator_mask_built` negative in binary-marked form:
-// `!=cat/pkg-ver[binary:BUILD_ID]`, or `[binary]` when the build is unknown
-// (every build of that version). Portage keys the mask by package object, so
-// only the named build hides; portuale's string readers match both forms, so
-// the marker keeps them apart: tree readers skip marked entries, only the
-// binary-pool filter honours them.
+// `!=cat/pkg-ver[binary:TAG]` (see [`binary_build_tag`]), or `[binary]` when
+// the build is unknown (every build of that version). Portage keys the mask by
+// package object, so only the named build hides; portuale's string readers
+// match both forms, so the marker keeps them apart: tree readers skip marked
+// entries, only the binary-pool filter honours them.
 // Portage: depgraph.py, _slot_change_backtrack; MaskReason::SlotOperatorBuilt
-/// A stale binary to mask: `(category, package, version, build id)`.
+/// A stale binary to mask: `(category, package, version, build tag)`.
 pub(crate) type BinaryMask = (String, String, String, Option<String>);
 
-pub(crate) fn binary_mask_neg(cat: &str, pkg: &str, ver: &str, build_id: Option<&str>) -> String {
-    match build_id {
-        Some(id) => format!("!={cat}/{pkg}-{ver}[binary:{id}]"),
+pub(crate) fn binary_mask_neg(cat: &str, pkg: &str, ver: &str, tag: Option<&str>) -> String {
+    match tag {
+        Some(tag) => format!("!={cat}/{pkg}-{ver}[binary:{tag}]"),
         None => format!("!={cat}/{pkg}-{ver}[binary]"),
     }
 }
 
-// Reads one binary-marked negative: the version and the build id it names.
+/// The build a binary mask names: its `BUILD_ID`, plus `@BUILD_TIME` when
+/// known; `None` without a `BUILD_ID` (every build of the version). The time
+/// keeps apart a local and a binhost build sharing a `BUILD_ID`.
+pub(crate) fn binary_build_tag(build: BinaryBuild<'_>) -> Option<String> {
+    let id = build.id?;
+    Some(match build.time {
+        Some(time) => format!("{id}@{time}"),
+        None => id.to_string(),
+    })
+}
+
+// Reads one binary-marked negative: the version and the build tag it names.
 fn parse_binary_mask<'a>(
     neg: &'a str,
     category: &str,
@@ -474,19 +485,24 @@ fn parse_binary_mask<'a>(
 ) -> Option<(String, Option<&'a str>)> {
     let rest = neg.strip_prefix("!=")?.strip_suffix(']')?;
     let (cpv, mark) = rest.split_once('[')?;
-    let build_id = match mark.strip_prefix("binary")? {
+    let tag = match mark.strip_prefix("binary")? {
         "" => None,
-        id => Some(id.strip_prefix(':')?),
+        tag => Some(tag.strip_prefix(':')?),
     };
     let (c, p, v) = split_cpv(cpv)?;
-    (c == category && p == package).then_some((v, build_id))
+    (c == category && p == package).then_some((v, tag))
 }
 
 // Whether a binary-marked negative hides this binary candidate: same version,
 // and the same build unless the mask names none.
 pub(crate) fn binary_mask_hides(neg: &str, category: &str, package: &str, c: &Candidate) -> bool {
-    parse_binary_mask(neg, category, package).is_some_and(|(v, id)| {
-        v == c.version && id.is_none_or(|id| c.build_id.as_deref() == Some(id))
+    parse_binary_mask(neg, category, package).is_some_and(|(v, tag)| {
+        v == c.version
+            && tag.is_none_or(|tag| {
+                let (id, time) = tag.split_once('@').unwrap_or((tag, ""));
+                c.build_id.as_deref() == Some(id)
+                    && (time.is_empty() || c.build_time == time.parse().ok())
+            })
     })
 }
 

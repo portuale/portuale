@@ -587,3 +587,57 @@ fn list_remote_binary_candidates_keeps_a_newer_build_sharing_a_local_build_id() 
         "only the remote build 2 (newer than the local one) is a distinct instance"
     );
 }
+
+/// The chosen remote build's dependencies are the ones read, even when the
+/// local `$PKGDIR` holds another build with the same `(version, BUILD_ID)`.
+/// The two differ in `BUILD_TIME` and in what they were built against.
+/// Expected value from Portage: the instance key is
+/// `(cpv, build_id, file_size, build_time, mtime)` (`dbapi/virtual.py`,
+/// `_instance_key_multi_instance`), and the depgraph reads the chosen
+/// package object's own metadata. Charter property 1: walking the stale
+/// build's `openssl:0/3=` pulled the old library back next to the new one.
+#[test]
+fn the_chosen_remote_build_is_read_not_a_local_build_with_the_same_id() {
+    let tmp = portage_util::TempDir::new("same-build-id-two-instances");
+    std::fs::write(
+        tmp.path().join("Packages"),
+        "PACKAGES: 1\n\n\
+         BUILD_ID: 2\nBUILD_TIME: 2500\nCPV: dev-libs/inst-1.0\nREPO: gentoo\nSLOT: 0\n\
+         RDEPEND: dev-libs/ssl:0/4=\n\n",
+    )
+    .unwrap();
+    let binrepo = portage_profile::BinRepo {
+        sync_uri: format!("file://{}", tmp.path().display()),
+        ..fixture_binhost()
+    };
+    let local = BinaryIndex::from_entries(vec![HashMap::from([
+        ("CPV".to_string(), "dev-libs/inst-1.0".to_string()),
+        ("SLOT".to_string(), "0".to_string()),
+        ("BUILD_ID".to_string(), "2".to_string()),
+        ("BUILD_TIME".to_string(), "1000".to_string()),
+        ("RDEPEND".to_string(), "dev-libs/ssl:0/3=".to_string()),
+    ])]);
+    let config = portage_profile::Config {
+        binrepos: vec![binrepo],
+        ..test_config()
+    };
+    let chosen =
+        list_remote_binary_candidates(&config.binrepos, Path::new("/"), &local, "dev-libs", "inst")
+            .pop()
+            .expect("the remote build 2 is a distinct instance");
+    let metadata = read_binary_metadata_any_instance(ReadBinaryMetadataAnyInstanceArgs {
+        config: &config,
+        root: Path::new("/"),
+        local: &local,
+        category: "dev-libs",
+        package: "inst",
+        version: &chosen.version,
+        build: BinaryBuild::of(&chosen),
+    })
+    .expect("the chosen build is in an index");
+    assert_eq!(
+        metadata.get("RDEPEND").map(String::as_str),
+        Some("dev-libs/ssl:0/4="),
+        "the chosen remote build's own dependencies"
+    );
+}

@@ -632,42 +632,81 @@ pub fn list_remote_binary_candidates(
     out
 }
 
+/// One build of a binary version: its `BUILD_ID` and `BUILD_TIME`, either
+/// possibly unknown. A local and a binhost build can share a `BUILD_ID`;
+/// the `BUILD_TIME` tells them apart. The default names no build: the newest.
+// Portage: dbapi/virtual.py, _instance_key_multi_instance
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BinaryBuild<'a> {
+    pub id: Option<&'a str>,
+    pub time: Option<i64>,
+}
+
+impl<'a> BinaryBuild<'a> {
+    /// The build a candidate stands for.
+    #[must_use]
+    pub fn of(candidate: &'a Candidate) -> Self {
+        Self {
+            id: candidate.build_id.as_deref(),
+            time: candidate.build_time,
+        }
+    }
+
+    /// The build a graphed binary entry stands for.
+    #[must_use]
+    pub fn of_entry(entry: &'a GraphEntry) -> Self {
+        Self {
+            id: entry.build_id.as_deref(),
+            time: entry.build_time,
+        }
+    }
+
+    /// Whether one `Packages` entry is this build: every known part equal.
+    fn matches(&self, entry: &HashMap<String, String>) -> bool {
+        self.id
+            .is_none_or(|id| entry.get("BUILD_ID").map(String::as_str) == Some(id))
+            && self.time.is_none_or(|time| {
+                entry
+                    .get("BUILD_TIME")
+                    .and_then(|t| t.trim().parse::<i64>().ok())
+                    == Some(time)
+            })
+    }
+}
+
 /// Picks one `Packages` entry of `cat/pkg-version` (binpkg-multi-instance
-/// aware). `Some(id)` selects exactly that `BUILD_ID`;
-/// `None` the newest build -- highest `(BUILD_TIME, BUILD_ID)`, Portage
-/// `dbapi._cmp_cpv` order.
+/// aware): exactly `build` when it names one, else the newest build --
+/// highest `(BUILD_TIME, BUILD_ID)`, Portage `dbapi._cmp_cpv` order.
 pub(crate) fn pick_binary_instance<'a>(
     entries: impl Iterator<Item = &'a HashMap<String, String>>,
     want_cpv: &str,
-    build_id: Option<&str>,
+    build: BinaryBuild<'_>,
 ) -> Option<&'a HashMap<String, String>> {
     // The caller pre-narrows to the cp (usually via `entries_for_cp`):
     // a remote index has ~18 000 entries, so the full scan was quadratic.
     // Order among same-cp entries is insertion order either way, so `find`
     // and `max_by_key` tie-breaks are unchanged.
-    let matching = entries.filter(|e| e.get("CPV").map(String::as_str) == Some(want_cpv));
-    match build_id {
-        Some(id) => matching
-            .into_iter()
-            .find(|e| e.get("BUILD_ID").map(String::as_str) == Some(id)),
-        None => matching.max_by_key(|e| {
-            (
-                e.get("BUILD_TIME")
-                    .and_then(|t| t.trim().parse::<i64>().ok())
-                    .unwrap_or(i64::MIN),
-                e.get("BUILD_ID")
-                    .and_then(|t| t.trim().parse::<i64>().ok())
-                    .unwrap_or(i64::MIN),
-            )
-        }),
+    let mut matching = entries.filter(|e| e.get("CPV").map(String::as_str) == Some(want_cpv));
+    if build != BinaryBuild::default() {
+        return matching.find(|e| build.matches(e));
     }
+    matching.max_by_key(|e| {
+        (
+            e.get("BUILD_TIME")
+                .and_then(|t| t.trim().parse::<i64>().ok())
+                .unwrap_or(i64::MIN),
+            e.get("BUILD_ID")
+                .and_then(|t| t.trim().parse::<i64>().ok())
+                .unwrap_or(i64::MIN),
+        )
+    })
 }
 
 /// The raw `Packages` record for `category/package-version` from the first
 /// binrepo (in order) listing that exact CPV: the repo (sync URI, signature
 /// policy) plus the record (`PATH`, `SIZE`, digests). `None` if no binrepo
 /// lists it. Newest build when several exist; use
-/// [`find_remote_binpkg_instance`] for a specific `BUILD_ID`.
+/// [`find_remote_binpkg_instance`] for a specific build.
 /// Portage: gpkg per-binrepo signature policy
 pub fn find_remote_binpkg<'a>(
     binrepos: &'a [portage_profile::BinRepo],
@@ -682,7 +721,7 @@ pub fn find_remote_binpkg<'a>(
         category,
         package,
         version,
-        build_id: None,
+        build: BinaryBuild::default(),
     })
 }
 
@@ -694,12 +733,11 @@ pub struct FindRemoteBinpkgInstanceArgs<'a, 'b> {
     pub category: &'b str,
     pub package: &'b str,
     pub version: &'b str,
-    pub build_id: Option<&'b str>,
+    pub build: BinaryBuild<'b>,
 }
 
-/// [`find_remote_binpkg`] for one specific build: `Some(build_id)`
-/// scans the binrepos in order for exactly that `BUILD_ID`, falling back to
-/// the newest build of the version.
+/// [`find_remote_binpkg`] for one specific build: scans the binrepos in
+/// order for exactly `build`, falling back to the newest build of the version.
 pub fn find_remote_binpkg_instance<'a>(
     args: FindRemoteBinpkgInstanceArgs<'a, '_>,
 ) -> Option<(&'a portage_profile::BinRepo, HashMap<String, String>)> {
@@ -709,14 +747,14 @@ pub fn find_remote_binpkg_instance<'a>(
         category,
         package,
         version,
-        build_id,
+        build,
     } = args;
     let want_cpv = format!("{category}/{package}-{version}");
-    if build_id.is_some() {
+    if build != BinaryBuild::default() {
         for binrepo in binrepos {
             let index = cached_binary_index(&binrepo.packages_dir(root));
             if let Some(entry) =
-                pick_binary_instance(index.entries_for_cp(category, package), &want_cpv, build_id)
+                pick_binary_instance(index.entries_for_cp(category, package), &want_cpv, build)
             {
                 return Some((binrepo, entry.clone()));
             }
@@ -724,9 +762,11 @@ pub fn find_remote_binpkg_instance<'a>(
     }
     for binrepo in binrepos {
         let index = cached_binary_index(&binrepo.packages_dir(root));
-        if let Some(entry) =
-            pick_binary_instance(index.entries_for_cp(category, package), &want_cpv, None)
-        {
+        if let Some(entry) = pick_binary_instance(
+            index.entries_for_cp(category, package),
+            &want_cpv,
+            BinaryBuild::default(),
+        ) {
             return Some((binrepo, entry.clone()));
         }
     }

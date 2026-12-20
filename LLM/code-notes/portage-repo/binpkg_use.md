@@ -20,10 +20,17 @@
 - `read_binary_metadata` for one specific build (backlog #299): `Some(build_id)` returns the entry carrying exactly that `BUILD_ID` (`None` result if the index lacks it); `None` returns the newest build of the version (see `pick_binary_instance`) -- never merely the first entry, which under binpkg-multi-instance is usually the oldest.
 
 ## fn read_binary_metadata_any
-- `read_binary_metadata` extended to a `--getbinpkg` resolution: the local `$PKGDIR/Packages` first, then each `config.binrepos` binrepo's own cached `Packages` index (`BinRepo::packages_dir`). Used once a binary candidate -- local *or* remote -- has been chosen and its own dependency strings / `SIZE` are needed.
+- Removed for backlog #1070 bug A (2026-12-20): it read the newest build with no instance, and its only caller (`built_parent_update_probe`) now reads the graphed build through `read_binary_metadata_any_instance`. Original role: `read_binary_metadata` extended to a `--getbinpkg` resolution: the local `$PKGDIR/Packages` first, then each `config.binrepos` binrepo's own cached `Packages` index (`BinRepo::packages_dir`). Used once a binary candidate -- local *or* remote -- has been chosen and its own dependency strings / `SIZE` are needed.
 
 ## fn read_binary_metadata_any_instance
 - `read_binary_metadata_any` for the build the resolver selected (backlog #299): with `Some(build_id)` every index (local, then each binrepo) is searched for exactly that `BUILD_ID` before falling back to the newest build of the version, so a chosen instance never walks another instance's dependency strings.
 
 ## 3.0.84 MASKED_USE
 - Both `--binpkg-respect-use` arms add the candidate's (or same-version ebuild's) conditional usemask to `forced_flags`; the no-ebuild arm computes the profile selection through `effective_use_flags`, so a binonly package's own `MASKED_USE` is honoured and a masked profile-selected target does not reject the binary. The BRU memo key includes `eapi`/`masked_use`.
+
+## fn read_binary_metadata_instance (BinaryBuild, backlog #1070 bug A)
+- Takes a `BinaryBuild` (`BUILD_ID` and `BUILD_TIME`) instead of a `BUILD_ID`: see `binary_index.md`, `struct BinaryBuild`.
+
+## fn read_binary_metadata_any_instance (BinaryBuild, backlog #1070 bug A)
+- Backlog #1070 bug A: the exact lookup now matches `BUILD_TIME` too. Before, the local index was asked first for the `BUILD_ID` alone, so a stale local build with the chosen binhost build's id shadowed it and the walk read the wrong dependency strings (libfido2 build 2 `openssl:0/3=` versus `openssl:0/4=`). Callers: `enqueue_graphed_entry`, `built_parent_update_probe`, the pubgrub bridge's binary facts (`solver_bridge.rs`), `RemoteBinhostIndex::metadata`.
+- The fallback (newest build of the version) is tried only when the exact build is in no index.

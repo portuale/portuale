@@ -301,57 +301,22 @@ pub fn read_binary_metadata(
     package: &str,
     version: &str,
 ) -> Option<HashMap<String, String>> {
-    read_binary_metadata_instance(index, category, package, version, None)
+    read_binary_metadata_instance(index, category, package, version, BinaryBuild::default())
 }
 
-/// [`read_binary_metadata`] for one specific build:
-/// `Some(build_id)` returns exactly that `BUILD_ID`; `None` the newest build
-/// (see [`pick_binary_instance`]) -- never merely the first entry, which is
-/// usually the oldest under binpkg-multi-instance.
+/// [`read_binary_metadata`] for one specific build: exactly `build` when it
+/// names one, else the newest build (see [`pick_binary_instance`]) -- never
+/// merely the first entry, which is usually the oldest under
+/// binpkg-multi-instance.
 pub fn read_binary_metadata_instance(
     index: &BinaryIndex,
     category: &str,
     package: &str,
     version: &str,
-    build_id: Option<&str>,
+    build: BinaryBuild<'_>,
 ) -> Option<HashMap<String, String>> {
     let want = format!("{category}/{package}-{version}");
-    pick_binary_instance(index.entries_for_cp(category, package), &want, build_id).cloned()
-}
-
-/// Arguments of [`read_binary_metadata_any`].
-pub struct ReadBinaryMetadataAnyArgs<'a> {
-    pub config: &'a portage_profile::Config,
-    pub root: &'a Path,
-    pub local: &'a BinaryIndex,
-    pub category: &'a str,
-    pub package: &'a str,
-    pub version: &'a str,
-}
-
-/// `read_binary_metadata` extended to a `--getbinpkg` resolution: the local
-/// `$PKGDIR/Packages` first, then each binrepo's cached index. Used once a
-/// local *or* remote binary candidate is chosen.
-pub fn read_binary_metadata_any(
-    args: ReadBinaryMetadataAnyArgs<'_>,
-) -> Option<HashMap<String, String>> {
-    let ReadBinaryMetadataAnyArgs {
-        config,
-        root,
-        local,
-        category,
-        package,
-        version,
-    } = args;
-    read_binary_metadata_any_instance(ReadBinaryMetadataAnyInstanceArgs {
-        config,
-        root,
-        local,
-        category,
-        package,
-        version,
-        build_id: None,
-    })
+    pick_binary_instance(index.entries_for_cp(category, package), &want, build).cloned()
 }
 
 /// Arguments of [`read_binary_metadata_any_instance`].
@@ -362,12 +327,14 @@ pub struct ReadBinaryMetadataAnyInstanceArgs<'a> {
     pub category: &'a str,
     pub package: &'a str,
     pub version: &'a str,
-    pub build_id: Option<&'a str>,
+    pub build: BinaryBuild<'a>,
 }
 
-/// [`read_binary_metadata_any`] for the build the resolver selected:
-/// `Some(build_id)` searches every index for exactly that build first,
-/// so a chosen instance never walks another's dep strings.
+/// `read_binary_metadata` extended to a `--getbinpkg` resolution, for the
+/// build the resolver selected: the local `$PKGDIR/Packages` first, then each
+/// binrepo's cached index. Every index is searched for exactly `build` before
+/// the newest build is taken, so a chosen instance never walks the dependency
+/// strings of another build that shares its version and `BUILD_ID`.
 pub fn read_binary_metadata_any_instance(
     args: ReadBinaryMetadataAnyInstanceArgs<'_>,
 ) -> Option<HashMap<String, String>> {
@@ -378,19 +345,19 @@ pub fn read_binary_metadata_any_instance(
         category,
         package,
         version,
-        build_id,
+        build,
     } = args;
-    let lookup = |build_id: Option<&str>| {
-        if let Some(m) = read_binary_metadata_instance(local, category, package, version, build_id)
-        {
+    let lookup = |build: BinaryBuild<'_>| {
+        if let Some(m) = read_binary_metadata_instance(local, category, package, version, build) {
             return Some(m);
         }
         config.binrepos.iter().find_map(|binrepo| {
             let index = cached_binary_index(&binrepo.packages_dir(root));
-            read_binary_metadata_instance(&index, category, package, version, build_id)
+            read_binary_metadata_instance(&index, category, package, version, build)
         })
     };
-    build_id
-        .and_then(|id| lookup(Some(id)))
-        .or_else(|| lookup(None))
+    (build != BinaryBuild::default())
+        .then(|| lookup(build))
+        .flatten()
+        .or_else(|| lookup(BinaryBuild::default()))
 }

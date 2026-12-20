@@ -131,3 +131,9 @@ Selecting one atom's candidate (`resolve_pretend`).
 
 ## fn installed_matches_argument
 - Backlog numbers removed from the comment (original text): Whether the installed `category/package-version` matches a top-level argument atom: Portage `_iter_atoms_for_pkg` minus the higher-slot guard (greedy-slot territory, owned by #359 S3) and the internal-set `reset_depth=False` cases (slot-operator seeds never sit in `arg_atoms`). A match resets the update depth to 0.
+
+## fn binary_build_tag
+- Backlog #1070 bug A (2026-12-20): the build a binary mask names, `BUILD_ID@BUILD_TIME` (or `BUILD_ID` alone when the time is unknown, `None` without a `BUILD_ID`). With the id alone, `!=libfido2-1.17.0[binary:2]` masked both the local and the binhost build 2, so the walk lost the good build when the stale one was masked. Every `BinaryMask` producer (`built_parent_update_probe`, `similar_built_masks`, `force_scan`, `unsat_probe`, `unresolved_dep`'s missing-dep trigger, `peel::builds_of`) now renders this tag.
+
+## fn binary_mask_hides (build time, backlog #1070 bug A)
+- Splits the tag at `@`: the `BUILD_ID` must equal, and the time too when the tag has one. A tag without a time (an entry whose build time is unknown) still hides every build with that id, as before. Unit pin: `tests::pretend::binary_mask_hides_reads_only_marked_negatives_and_honours_the_build_id` (`4@2000` hides, `4@1000` does not).
