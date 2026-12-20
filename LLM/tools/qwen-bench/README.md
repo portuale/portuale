@@ -26,12 +26,20 @@ python3 bench.py validate          # keep those whose tests really flip
 python3 bench.py check             # the real solutions must pass the grader
 python3 bench.py run baseline      # one variant over every task
 python3 bench.py rescore           # re-judge saved logs after a grader fix
+python3 bench.py requality VARIANT # coverage and complexity of the passed tasks, niced
 python3 bench.py report
 ```
 
 Run the long ones through `LLM/tools/scope/scoperun.sh`. Results and logs go to
 `~/.cache/portuale-bench` (`PORTUALE_BENCH_WORK` overrides). The model is
 asked at `PORTUALE_BENCH_URL`, by default Strata's `http://127.0.0.1:8080/v1`.
+
+Besides pass or fail, each task stores `clippy_warnings` and `fmt_diffs` (only
+for the files the model touched, `null` if clippy or rustfmt is missing),
+`model.diff` against `real.diff` (the commit's own change) with line counts, and
+`seconds`. When `PORTUALE_BENCH_SERVER_LOG` names the llama-server log, it also
+stores `gen_tokens_per_s` and `prompt_tokens_per_s` read from the lines the
+server prints. `run --attempt N` keeps the N-th sample of a task apart.
 
 A variant is `variants/<name>.json`:
 
@@ -46,8 +54,8 @@ A variant is `variants/<name>.json`:
 
 ## Results
 
-Qwen4 35B (UD-IQ4_XS) on an RX 7900 XTX, effort high, 30 minutes a task, one run
-of each.
+Qwen4 35B (UD-IQ4_XS) on an RX 7900 XTX, effort high, 30 minutes a task unless
+the row says 2 h, one run of each.
 
 | Variant | Server | Passed | What differs |
 |---|---|---|---|
@@ -60,6 +68,9 @@ of each.
 | `qwen4-lora2` | llama.cpp | 0/18 | `llama-base` with a LoRA trained on conversations rebuilt from diffs |
 | `swift-lora` | llama.cpp | 0/18 | `swift-base` with a LoRA trained on 7 verified trajectories |
 | `fable5-distill` | llama.cpp | 7/18 | Fable-5 distilled Qwen4 (Q6_K, PLE Q8_0, context 262144), 2 h timeout per task instead of 30 min. 14 built, 3 hit the 2 h limit, median 54 min. It solved none of the 8 tasks that `llama-base` and `swift-base` both failed, and 7 of the other 10 |
+| `swift-ple` | llama.cpp | 9/18 | `swift-base` with Qwen4's PLE table at Q8_0 (`--ple`), KV cache `q8_0`, context 262144, 2 h per task. 16 built, 1 hit the 2 h limit, median 39 min. 25 clippy warnings and 4 fmt differences over the 16 builds. Passed `3a417a7d`, which no other model had, and `94b31724`; lost `a7394da5` and `404ca11f` against `swift-base` |
+| `muse-glimmer` | llama.cpp | 9/18 | Muse Glimmer 1.5 30B (UD-Q5_K_M), context 262144, 2 h per task. 15 built, no timeout, median 24 min, about 34 tokens/s. 1 clippy warning and no fmt difference over the 15 builds |
+| `llama-ple` | llama.cpp | 11/18 | `llama-base` with the PLE table at Q8_0 (from the Qwen4 UD-IQ4_XS file), context 262144, 2 h per task. 17 built, no timeout, median 40 min, about 66 tokens/s. 2 clippy warnings and no fmt difference over the 17 builds. Only model to pass `95481206` |
 
 On nine tasks that `hard` built and failed:
 
@@ -88,6 +99,23 @@ On nine tasks that `hard` built and failed:
   run in `f16` never went past 50K tokens, so the `0/18` was measured only
   below that. `swift-base` worked at 128K on the same server. The cause was not
   isolated, and a two hour retry of one task could not be completed.
+- `swift-ple`, `llama-ple` and `muse-glimmer` have 4 to 5 times the time of the
+  30 minute rows, a longer context and, for the first two, a better PLE table,
+  so their gain over `swift-base` and `llama-base` cannot be put down to one
+  of those changes. Only `llama-ple` is clearly ahead (11 against 8 and 9), by
+  two or three tasks.
+- Tokens per second: `llama-ple` about 66, `muse-glimmer` about 34, `swift-ple`
+  about 33 on the five tasks whose speed was recorded (the first tasks ran
+  before the speed parser was fixed). `swift-ple` also shared the CPU with the
+  agent's builds.
+- `a7394da5` passes with `swift-base` and breaks the build with every other
+  variant. Three probes on it with `swift-ple`'s setup (KV cache `f16` and
+  context 131072; the table stored inside the model instead of Q8_0; the same
+  setup again) all broke the build, so neither the KV cache nor the PLE table
+  explains it. One sample each: it may be chance.
+- `95481206` passed only with `llama-ple`: it can be solved.
+- `6210083f`: every model fails only one test that already existed
+  (`runner::an_adopted_kill_refuses_a_foreign_pid`).
 
 ## Limits
 
