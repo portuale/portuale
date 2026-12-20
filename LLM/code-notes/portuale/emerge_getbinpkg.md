@@ -76,7 +76,7 @@
 
 ## fn run_merge_plan
 - Portage `emerge --getbinpkg <atom>` / `--getbinpkgonly <atom>` (no `--pretend`): merge every resolved entry (already in Portage dependency-first merge order), dispatching per entry on `entry.source` -- Portage `--getbinpkg`'s own "prefer a binary package, fall back to a source build" is entirely the resolver's job (it already stamped the right `source` on each `GraphEntry`); this just executes the plan. A `Binary` entry is downloaded (if remote) and merged (`merge_one_binary_entry` -> `ebuild_merge::merge_binpkg`, all four `pkg_*` hooks + same-slot replace); anything else is built + merged from source (`emerge_build::merge_one_source_entry` -> `ebuild_merge::run_merge`); `AlreadyInstalled` is a silent no-op either way. `--getbinpkgonly` (binary-only resolve, `usepkgonly`) simply never yields a non-`Binary` entry, so the same function serves both.
-- #72 B3: a removal installs no binary (execution is a non-goal).
+- #72 B3: a removal installs no binary. #1073: the merge-loop closure runs an `Uninstall` row through `emerge_build::run_uninstall_entry` before deriving a merge unit, so the mixed path unmerges soft-blocked packages and removable orphans at their place in the plan.
 - Backlog #322: the vendored-runtime gate -- a hookless gpkg never spawns a shell, and one with hooks reports the same message at its first phase.
 - `Scheduler._pkg_count` for this run (backlog #177).
 - Backlog #197: Portage `Scheduler` owns one `JobStatusDisplay` per merge run.

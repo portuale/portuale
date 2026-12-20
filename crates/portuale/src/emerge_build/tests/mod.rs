@@ -145,6 +145,7 @@ mod resume;
 mod scheduler;
 mod source_merge;
 mod status;
+mod uninstall;
 
 /// A transient cycle-break merge stays pending until its final build lands;
 /// the end-of-run warning lists it while pending.

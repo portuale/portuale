@@ -1871,6 +1871,34 @@ pub(crate) fn run_build_scheduler(
             report: pass_report,
         });
     }
+    // The `[uninstall]` rows run once every build has landed, in plan order.
+    // Each follows its own blocker owner in the plan, so none runs early.
+    let cp_failed = |cp: &(String, String)| {
+        cp_to_indices
+            .get(cp)
+            .into_iter()
+            .flatten()
+            .any(|i| gone.contains(i) || (skip.contains(i) && !merged.contains(i)))
+    };
+    for entry in entries.iter().filter(|e| is_uninstall(e)) {
+        if uninstall_waits_on_gone(entry, cp_failed) {
+            continue;
+        }
+        let entry_root = entry_merge_root(entry, root);
+        if let Err(e) = run_uninstall_entry(RunUninstallEntryArgs {
+            entry,
+            root: &entry_root,
+            portage_tmpdir,
+            options,
+        }) {
+            if !ledger.failed(&report, entry, &e) {
+                unreported.push(e);
+            }
+            if !keep_going {
+                break;
+            }
+        }
+    }
     let first = (!unreported.is_empty()).then(|| unreported.join("\n"));
     let result = match ledger.finish(&report, keep_going, first) {
         Ok(()) => Ok(pass_report),

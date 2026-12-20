@@ -23,3 +23,26 @@ then `L1_CONSUME_REINSTALL=1` re-merge over the running pair.
 The bed merges local `$PKGDIR` binaries, so it exercises the unchanged local
 arm of `local_binpkg_of`. The binhost arm is pinned by
 `a_remote_entry_does_not_take_the_local_file_with_its_build_id`.
+
+## Backlog #1073 (2026-12-20)
+
+#1073 changed `emerge_build/` (`uninstall.rs` new, `source_merge.rs`
+`run_merge_loop` and the serial closure, `scheduler.rs` uninstall post-pass)
+and `emerge_getbinpkg.rs` (`run_merge_plan` closure): a plan's `[uninstall]`
+rows now unmerge their package through `ebuild_merge::unmerge_one_installed`.
+The unmerge itself and the VDB write order did not change. Same cells as
+above (`L1_SKIP_BUILD=1`, binary `d543bdd0-dirty`, release profile), run
+through `/var/tmp/t1073-gate.sh`:
+
+- sqlite, first run `l1-20261220T140113Z`: rc 0, merged_count 2, hard 0,
+  unexplained 0, health 0 failures introduced.
+- sqlite, re-merge `l1-20261220T140313Z`: rc 0, merged_count 2, hard 0,
+  unexplained 0, health 0.
+- redb, first run `l1-20261220T140516Z`: rc 0, merged_count 2, hard 0,
+  unexplained 0, health 0.
+- redb, re-merge `l1-20261220T140713Z`: rc 0, merged_count 2, hard 0,
+  unexplained 0, health 0.
+
+The gate plan has no `[uninstall]` row, so these runs show the change does
+not disturb the glibc+bash merge; the new code path itself is pinned by
+pmtest `test_1073_uninstall_rows_are_executed.py`.

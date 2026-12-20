@@ -19,6 +19,7 @@ mod scheduler;
 mod source_merge;
 mod stale_heal;
 mod status;
+mod uninstall;
 
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,7 @@ pub(crate) use resume::*;
 pub(crate) use scheduler::*;
 pub use source_merge::*;
 pub(crate) use status::*;
+pub(crate) use uninstall::*;
 
 use crate::ebuild_package::{self, PackageOptions};
 

@@ -169,3 +169,6 @@ the real dispatch loop without merging into the host. Production never sets it.
 
 ## `--cycle-break` merge handling (Portage 3.0.84)
 - A transient row's `cycle_use_changes` makes `merge_one_built_entry` set `MergeOptions::cycle_break_transient` (skip world record), and `note_landed` removes its own resume record on merge, drops every copy of a failed cpv, and lets `wait_edges` target the exact transient/final instance named by `cycle_targets`/`required_by`. `PendingRebuilds` records completed transient merges and clears them on the final build (`Scheduler._pending_rebuilds`).
+
+## `[uninstall]` rows in fn run_build_scheduler (#1073)
+- #1073: the `-jN` scheduler counts an `Uninstall` row as merged from the start (`scheduler_needs_build` is false), so nothing waits on it. Once the loop ends without a stuck entry, the rows run in plan order through `run_uninstall_entry`, skipping one whose anchor cp has a failed or skipped row (`uninstall_waits_on_gone`). Running them at the end instead of at their place is a narrowing: Portage dispatches the uninstall task when its graph parents have merged. The end state is the same, because each row comes after its blocker owner in the plan anyway.

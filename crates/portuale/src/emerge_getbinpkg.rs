@@ -1326,7 +1326,8 @@ pub struct RunMergePlanArgs<'a> {
 /// dispatching per entry on `entry.source` (Portage's "prefer a binary, fall
 /// back to source" is the resolver's job, stamped on each `GraphEntry`):
 /// a `Binary` entry is downloaded (if remote) and merged; anything else is
-/// built+merged from source; `AlreadyInstalled` is a silent no-op.
+/// built+merged from source; `AlreadyInstalled` is a silent no-op; an
+/// `Uninstall` row unmerges its package at its place in the list.
 /// `--getbinpkgonly` (binary-only resolve) never yields a non-`Binary` entry.
 pub fn run_merge_plan(
     args: RunMergePlanArgs<'_>,
@@ -1442,6 +1443,16 @@ pub fn run_merge_plan(
         // An `IDEPEND` dep merges into the running root, like Portage.
         let entry_root = crate::emerge_build::entry_merge_root(entry, root);
         let root = entry_root.as_path();
+        if crate::emerge_build::is_uninstall(entry) {
+            return crate::emerge_build::run_uninstall_entry(
+                crate::emerge_build::RunUninstallEntryArgs {
+                    entry,
+                    root,
+                    portage_tmpdir,
+                    options: merge_options,
+                },
+            );
+        }
         // Derive the entry's `MergeUnit` and dispatch on its kind through the
         // source/binary engines. An entry with nothing to merge stays a silent
         // no-op, exactly the merge functions' own early return.

@@ -466,6 +466,7 @@
 - [crates/portuale/src/emerge_build/tests/scheduler.rs](portuale/emerge_build/tests/scheduler.md) — Scheduler pins: merge-wait scope shapes, the cycle unblock, and the pretend replay order (#512).
 - [crates/portuale/src/emerge_build/tests/source_merge.rs](portuale/emerge_build/tests/source_merge.md) — Source-merge loop tests (serial, parallel, keep-going, and kill behavior).
 - [crates/portuale/src/emerge_build/tests/status.rs](portuale/emerge_build/tests/status.md) — Progress-line and scheduler-display unit tests.
+- [crates/portuale/src/emerge_build/uninstall.rs](portuale/emerge_build/uninstall.md) — The `[uninstall]` rows of a merge plan, executed (backlog #1073).
 - [crates/portuale/src/emerge_getbinpkg.rs](portuale/emerge_getbinpkg.md) — `emerge --getbinpkg` / `--getbinpkgonly` execution: binhost index refresh, resolve, per-entry merge.
 - [crates/portuale/src/env_update.rs](portuale/env_update.md) — Portage's `env_update()`: regenerate shell/systemd/ld.so state from `/etc/env.d` after a merge.
 - [crates/portuale/src/events.rs](portuale/events.md) — The structured events the emerge flow emits beside its text output; `merge_start`/`merge_done` bracket a package's file and VDB writes.

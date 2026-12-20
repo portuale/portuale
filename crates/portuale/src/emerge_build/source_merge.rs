@@ -28,7 +28,8 @@ pub struct RunSourceMergeArgs<'a> {
 /// phase chain plus the vdb merge. Entries are already in dependency-first
 /// merge order. `AlreadyInstalled` entries are skipped; `Upgrade` /
 /// `Downgrade` / `Reinstall` merge the new version and unmerge the replaced
-/// same-slot version.
+/// same-slot version. An `Uninstall` row unmerges its package at its place
+/// in the list (after every build under `--jobs`).
 ///
 /// A `Binary` entry is a hard error here (the mixed dispatcher routes those
 /// to `merge_binpkg`). Failure handling is `run_merge_loop`'s.
@@ -164,6 +165,14 @@ pub fn run_source_merge(args: RunSourceMergeArgs<'_>) -> Result<MergePassReport,
         // An `IDEPEND` dep merges into the running root, like Portage.
         let entry_root = entry_merge_root(entry, root);
         let root = entry_root.as_path();
+        if is_uninstall(entry) {
+            return run_uninstall_entry(RunUninstallEntryArgs {
+                entry,
+                root,
+                portage_tmpdir,
+                options,
+            });
+        }
         let engine = crate::merge_engines::SourceEngine {
             repos,
             root,
@@ -267,6 +276,8 @@ fn merge_serial_entry(
 /// Portage's resume pass (the entries that (transitively) require the failed
 /// one are dropped with a notice, the progress counter restarts over what is
 /// left) and merges the rest. Every failure is reported through `report`.
+/// An `Uninstall` row is skipped when a package it follows failed or was
+/// dropped, and its own failure drops nothing.
 /// A postinst failure needs no re-plan: its merge landed, so dependents
 /// stay satisfiable and simply continue (still under a restarted counter,
 /// like Portage's resumed pass).
@@ -318,6 +329,10 @@ where
     while pos < pending.len() {
         let idx = pending[pos];
         let entry = &entries[idx];
+        if uninstall_waits_on_gone(entry, |cp| gone.contains(cp)) {
+            pos += 1;
+            continue;
+        }
         let Err(e) = merge_one(idx, entry, progress[idx]) else {
             pending_rebuilds.note_completed(entry);
             if let Some(cpv) = resume_cpv(entry) {
@@ -347,6 +362,12 @@ where
         }
         if !keep_going {
             break;
+        }
+        if is_uninstall(entry) {
+            // A failed unmerge leaves the package installed: nothing that
+            // follows depends on its removal.
+            pos += 1;
+            continue;
         }
         // Every (transitive) dependent of a failed package can no longer be
         // merged -- except after a postinst failure, whose merge landed, so
