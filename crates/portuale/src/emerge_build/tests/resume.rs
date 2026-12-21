@@ -497,3 +497,98 @@ fn run_merge_loop_shrinks_the_saved_resume_list_per_successful_merge() {
     assert!(crate::mtimedb::read_resume_list(&root).is_none());
     let _ = fs::remove_dir_all(&root);
 }
+
+/// One installed `dev-libs/<package>-1` vdb entry under `root`.
+fn install_plain(root: &Path, package: &str) {
+    let dir = root
+        .join("var/db/pkg/dev-libs")
+        .join(format!("{package}-1"));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("SLOT"), "0\n").unwrap();
+}
+
+/// The merging `dev-libs/owner-2` whose blocker orders the removal of
+/// `dev-libs/old-1`, and that removal row.
+fn owner_and_removal() -> Vec<GraphEntry> {
+    let mut owner = source_entry(
+        "owner",
+        PretendOutcome::New {
+            version: "2".into(),
+        },
+    );
+    owner.blockers = vec![portage_repo::BlockerConflict {
+        atom_str: "!dev-libs/old".into(),
+        strong: false,
+        matched_category: "dev-libs".into(),
+        matched_package: "old".into(),
+        matched_version: "1".into(),
+        unsolvable: false,
+        satisfied_by: Some(portage_repo::BlockerSatisfiedBy::Uninstall {
+            cpv: "dev-libs/old-1".into(),
+            anchor: ("dev-libs".into(), "owner".into()),
+        }),
+        tree_scheduled_uninstall: false,
+    }];
+    let mut removal = source_entry(
+        "old",
+        PretendOutcome::Uninstall {
+            version: "1".into(),
+        },
+    );
+    removal.required_by = vec![("dev-libs".into(), "owner".into())];
+    vec![owner, removal]
+}
+
+#[test]
+fn planned_removals_names_the_package_that_blocked_the_removal() {
+    assert_eq!(
+        planned_removals(&owner_and_removal()),
+        vec![crate::mtimedb::PlannedRemoval {
+            cpv: "dev-libs/old-1".into(),
+            reason: "blocker".into(),
+            by: "dev-libs/owner".into(),
+            by_version: "2".into(),
+        }]
+    );
+}
+
+/// The notice is the only use of the record: it says what changed in both
+/// directions and stays silent when the two agree or the file has no record.
+#[test]
+fn planned_removals_notice_speaks_only_when_the_removals_differ() {
+    let root = portage_util::TempDir::new("planned-removals-notice");
+    install_plain(&root, "gone");
+    install_plain(&root, "kept");
+    let record = |package: &str| crate::mtimedb::PlannedRemoval {
+        cpv: format!("dev-libs/{package}-1"),
+        reason: "blocker".into(),
+        by: "dev-libs/owner".into(),
+        by_version: "2".into(),
+    };
+    let cause = |package: &str| portage_repo::RemovalCause {
+        cpv: format!("dev-libs/{package}-1"),
+        orphan: false,
+        by: "dev-libs/owner".into(),
+        by_version: "2".into(),
+    };
+    // The same removal: silent.
+    let planned = Some(vec![record("gone")]);
+    assert!(planned_removals_notice(&root, &planned, &[cause("gone")]).is_empty());
+    // No record (an older file): silent, whatever this run removes.
+    assert!(planned_removals_notice(&root, &None, &[cause("kept")]).is_empty());
+    // A record of no removal is a record: a new removal is news.
+    let lines = planned_removals_notice(&root, &Some(Vec::new()), &[cause("kept")]);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    // The plan removed `gone`; this run removes nothing.
+    let lines = planned_removals_notice(&root, &planned, &[]);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("original plan removed dev-libs/gone-1"));
+    assert!(lines[0].contains("dev-libs/owner-2 no longer blocks it"));
+    // This run removes `kept`, which the plan did not.
+    let lines = planned_removals_notice(&root, &planned, &[cause("gone"), cause("kept")]);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("Now also removing dev-libs/kept-1 (blocked by dev-libs/owner-2)"));
+    // A planned removal that is already done is no news.
+    let done = Some(vec![record("never-installed")]);
+    assert!(planned_removals_notice(&root, &done, &[]).is_empty());
+}

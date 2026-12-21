@@ -457,6 +457,7 @@ pub(crate) fn resave_resume_list(root: &Path, survivors: &[usize], entries: &[Gr
         &opts,
         &marks,
         &cycle_break,
+        &crate::mtimedb::read_resume_planned_removals(root),
     );
 }
 

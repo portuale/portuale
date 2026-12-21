@@ -70,6 +70,57 @@ pub struct CycleBreakRecord {
 /// The `resume["cycle_break"]` records of one resume list.
 pub type CycleBreakMarks = Vec<CycleBreakRecord>;
 
+/// One removal the original plan held, kept in `resume["planned_removals"]`.
+/// Diagnostic data only: a resume never replays it, it computes its removals
+/// afresh and compares the two to say what changed. Portage ignores the key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedRemoval {
+    /// The installed `category/package-version` the plan removed.
+    pub cpv: String,
+    /// `blocker` (a blocker ordered the removal) or `orphan` (it lost its
+    /// runtime dependency to another removal).
+    pub reason: String,
+    /// `category/package` of the package that caused the removal.
+    pub by: String,
+    /// The version of that package in the plan.
+    pub by_version: String,
+}
+
+impl PlannedRemoval {
+    /// Why a removal no longer happens, as a phrase for a notice.
+    #[must_use]
+    pub fn gone_cause(&self) -> String {
+        let by = if self.by_version.is_empty() {
+            self.by.clone()
+        } else {
+            format!("{}-{}", self.by, self.by_version)
+        };
+        match self.reason.as_str() {
+            "orphan" => format!("it no longer loses a dependency to the removal of {by}"),
+            _ => format!("{by} no longer blocks it"),
+        }
+    }
+
+    /// The cause as a phrase for a notice.
+    #[must_use]
+    pub fn cause(&self) -> String {
+        let by = if self.by_version.is_empty() {
+            self.by.clone()
+        } else {
+            format!("{}-{}", self.by, self.by_version)
+        };
+        match self.reason.as_str() {
+            "orphan" => format!("it lost a dependency when {by} was removed"),
+            _ => format!("blocked by {by}"),
+        }
+    }
+}
+
+/// The `resume["planned_removals"]` records of one resume list: `None` when
+/// the file has no such key (an older file), an empty list when the plan held
+/// no removal.
+pub type PlannedRemovals = Option<Vec<PlannedRemoval>>;
+
 /// One resume section's data (`resume` and `resume_backup` share the shape).
 #[derive(Clone)]
 struct Section {
@@ -78,6 +129,7 @@ struct Section {
     opts: ResumeOpts,
     bootstrap: BootMarks,
     cycle_break: CycleBreakMarks,
+    planned_removals: PlannedRemovals,
 }
 
 /// `<root>/var/cache/edb/mtimedb`.
@@ -398,8 +450,31 @@ fn format_section_body(root: &Path, section: &Section) -> String {
             .collect();
         format!("\t\t\"cycle_break\": [\n{}\n\t\t],\n", rows.join(",\n"))
     };
+    // `planned_removals` sorts after `myopts`.
+    let planned = if let Some(records) = &section.planned_removals {
+        let rows: Vec<String> = records
+            .iter()
+            .map(|r| {
+                format!(
+                    "\t\t\t{{\"by\": {}, \"by_version\": {}, \"cpv\": {}, \"reason\": {}}}",
+                    json_str(&r.by),
+                    json_str(&r.by_version),
+                    json_str(&r.cpv),
+                    json_str(&r.reason)
+                )
+            })
+            .collect();
+        let body = if rows.is_empty() {
+            String::new()
+        } else {
+            format!("\n{}\n\t\t", rows.join(",\n"))
+        };
+        format!(",\n\t\t\"planned_removals\": [{body}]")
+    } else {
+        String::new()
+    };
     format!(
-        "{bootstrap}{cycle_break}\t\t\"favorites\": [\n{}\n\t\t],\n\t\t\"mergelist\": [\n{}\n\t\t],\n\t\t\"myopts\": {myopts}",
+        "{bootstrap}{cycle_break}\t\t\"favorites\": [\n{}\n\t\t],\n\t\t\"mergelist\": [\n{}\n\t\t],\n\t\t\"myopts\": {myopts}{planned}",
         favs.join(",\n"),
         merges.join(",\n")
     )
@@ -760,13 +835,44 @@ fn parse_section(object: &str) -> Option<Section> {
         }
     }
 
+    let planned_removals = extract_planned_removals(object);
+
     Some(Section {
         favorites,
         mergelist,
         opts,
         bootstrap,
         cycle_break,
+        planned_removals,
     })
+}
+
+/// The `planned_removals` records of a resume object; a missing key (a file
+/// an older portuale or Portage wrote) is an empty record.
+fn extract_planned_removals(object: &str) -> PlannedRemovals {
+    let marker = object.find("\"planned_removals\"")?;
+    let rest = object[marker + "\"planned_removals\"".len()..].trim_start();
+    let rest = rest.strip_prefix(':')?.trim_start();
+    let offset = object.len() - rest.len();
+    if !rest.starts_with('[') {
+        return None;
+    }
+    let end = raw_value_end(object.as_bytes(), offset)?;
+    let block = &object[offset..end];
+    let re = Regex::new(
+        r#"\{\s*"by"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"by_version"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"cpv"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"reason"\s*:\s*"((?:[^"\\]|\\.)*)"\s*\}"#,
+    )
+    .ok()?;
+    Some(
+        re.captures_iter(block)
+            .map(|c| PlannedRemoval {
+                by: unescape_json_string(&c[1]),
+                by_version: unescape_json_string(&c[2]),
+                cpv: unescape_json_string(&c[3]),
+                reason: unescape_json_string(&c[4]),
+            })
+            .collect(),
+    )
 }
 
 /// `--merge-wait-scope` from a `myopts` block: Portage stores the scope
@@ -936,12 +1042,14 @@ pub fn write_resume_list_marked(
         opts,
         bootstrap,
         &CycleBreakMarks::new(),
+        &None,
     )
 }
 
 /// [`write_resume_list_marked`] plus the `--cycle-break` transient builds,
 /// written as the `"cycle_break"` key of `resume` so a resume rebuilds them
-/// with their reduced USE.
+/// with their reduced USE, and the original plan's removals as the
+/// diagnostic `"planned_removals"` key (never replayed).
 ///
 /// # Errors
 ///
@@ -954,6 +1062,7 @@ pub fn write_resume_list_full(
     opts: &ResumeOpts,
     bootstrap: &BootMarks,
     cycle_break: &CycleBreakMarks,
+    planned_removals: &PlannedRemovals,
 ) -> Result<(), String> {
     let resume = Section {
         favorites: favorites.iter().map(|s| s.to_string()).collect(),
@@ -961,6 +1070,7 @@ pub fn write_resume_list_full(
         opts: *opts,
         bootstrap: bootstrap.clone(),
         cycle_break: cycle_break.clone(),
+        planned_removals: planned_removals.clone(),
     };
     let object = render_resume_object(root, &resume);
     mutate_result(root, |state| {
@@ -1070,6 +1180,16 @@ pub fn read_resume_bootstrap(root: &Path) -> BootMarks {
         .and_then(parse_section)
         .map(|s| s.bootstrap)
         .unwrap_or_default()
+}
+
+/// The planned removals of `mtimedb["resume"]` (empty when the file has no
+/// record). Call after [`read_resume_list`], which promotes a backup.
+pub fn read_resume_planned_removals(root: &Path) -> PlannedRemovals {
+    silent_load(root)
+        .resume_raw
+        .as_deref()
+        .and_then(parse_section)
+        .and_then(|s| s.planned_removals)
 }
 
 /// The `--cycle-break` transient records of `mtimedb["resume"]`.
@@ -2092,6 +2212,7 @@ mod tests {
             &ResumeOpts::default(),
             &BootMarks::new(),
             &vec![record.clone()],
+            &None,
         )
         .unwrap();
         let text = std::fs::read_to_string(mtimedb_path(&root)).unwrap();
@@ -2106,6 +2227,57 @@ mod tests {
         );
         assert!(read_resume_cycle_break(&root).is_empty());
         assert_eq!(read_resume_list(&root).unwrap().1, vec![list[1].clone()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The planned removals are one nested key inside `resume`, after
+    /// `myopts`; they survive a merged row leaving the list, and a file
+    /// without the key (or a list that writes none) reads as no record.
+    #[test]
+    fn planned_removals_are_one_nested_diagnostic_key() {
+        let root = tmproot();
+        let list = [boot_cpv("p"), boot_cpv("q")];
+        let planned = Some(vec![PlannedRemoval {
+            cpv: "dev-libs/old-1".to_string(),
+            reason: "blocker".to_string(),
+            by: "dev-libs/p".to_string(),
+            by_version: "1".to_string(),
+        }]);
+        write_resume_list_full(
+            &root,
+            &[],
+            &list,
+            &ResumeOpts::default(),
+            &BootMarks::new(),
+            &CycleBreakMarks::new(),
+            &planned,
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(mtimedb_path(&root)).unwrap();
+        assert!(
+            text.contains("\"myopts\": {},\n\t\t\"planned_removals\": ["),
+            "{text}"
+        );
+        assert_eq!(read_resume_planned_removals(&root), planned);
+        assert_eq!(read_resume_list(&root).unwrap().1, list);
+        remove_merged_entry(&root, &list[0]);
+        assert_eq!(read_resume_planned_removals(&root), planned);
+        write_resume_list(&root, &[], &list, &ResumeOpts::default()).unwrap();
+        assert_eq!(read_resume_planned_removals(&root), None);
+        let text = std::fs::read_to_string(mtimedb_path(&root)).unwrap();
+        assert!(!text.contains("planned_removals"), "{text}");
+        // A plan with no removal still leaves a record: an empty list.
+        write_resume_list_full(
+            &root,
+            &[],
+            &list,
+            &ResumeOpts::default(),
+            &BootMarks::new(),
+            &CycleBreakMarks::new(),
+            &Some(Vec::new()),
+        )
+        .unwrap();
+        assert_eq!(read_resume_planned_removals(&root), Some(Vec::new()));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -108,6 +108,7 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
         &resume_opts,
         &emerge_build::boot_marks(entries),
         &emerge_build::cycle_break_marks(root, entries),
+        &Some(emerge_build::planned_removals(entries)),
     );
     // Observability publishes while the merge runs; dropping the monitor
     // removes the file and the socket on every exit path.
@@ -150,6 +151,7 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
                 &resume_opts,
                 &unmerged.boot,
                 &unmerged.cycle_break,
+                &Some(emerge_build::planned_removals(entries)),
             )
         {
             eprintln!("emerge: warning: could not save the resume list: {w}");
@@ -275,6 +277,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
         &resume_opts,
         &emerge_build::boot_marks(entries),
         &emerge_build::cycle_break_marks(root, entries),
+        &Some(emerge_build::planned_removals(entries)),
     );
     // Merge every resolved entry, per-entry `Binary` vs `Source`.
     // See `emerge_getbinpkg::run_merge_plan`.
@@ -327,6 +330,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
                 &resume_opts,
                 &unmerged.boot,
                 &unmerged.cycle_break,
+                &Some(emerge_build::planned_removals(entries)),
             )
         {
             eprintln!("emerge: warning: could not save the resume list: {w}");

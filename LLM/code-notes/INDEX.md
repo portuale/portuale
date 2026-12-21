@@ -215,6 +215,7 @@
 - [crates/portage-repo/src/resolve/request.rs](portage-repo/resolve/request.md) — A resolve request: the atoms and the emerge options.
 - [crates/portage-repo/src/resolve/resolver.rs](portage-repo/resolve/resolver.md) — The resolver trait and solver selection.
 - [crates/portage-repo/src/resolve/result.rs](portage-repo/resolve/result.md) — The resolver's result and how a run aborts.
+- [crates/portage-repo/src/resolve/resume_blockers.rs](portage-repo/resolve/resume_blockers.md) — Blocker removals for `emerge --resume`, computed again from the tree and vdb as they are at resume time.
 - [crates/portage-repo/src/resolve/rev_dep.rs](portage-repo/resolve/rev_dep.md) — Constraints that installed reverse dependencies put on an upgrade.
 - [crates/portage-repo/src/resolve/rev_dep_or.rs](portage-repo/resolve/rev_dep_or.md) — Which `||` arms of an installed consumer become parent atoms (#580 10b).
 - [crates/portage-repo/src/resolve/root_deps.rs](portage-repo/resolve/root_deps.md) — `--root-deps` build entries for the running root.

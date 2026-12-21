@@ -305,6 +305,147 @@ pub(crate) fn resume_entry(args: ResumeEntryArgs<'_>) -> GraphEntry {
     }
 }
 
+/// The removals of a plan, as the diagnostic record `--resume` compares with
+/// its own computation. Nothing replays it.
+pub(crate) fn planned_removals(entries: &[GraphEntry]) -> Vec<crate::mtimedb::PlannedRemoval> {
+    let merge_version = |e: &GraphEntry| match &e.outcome {
+        PretendOutcome::New { version } | PretendOutcome::Reinstall { version, .. } => {
+            version.clone()
+        }
+        PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } => to.clone(),
+        _ => String::new(),
+    };
+    let mut planned = Vec::new();
+    for removed in entries {
+        let PretendOutcome::Uninstall { version } = &removed.outcome else {
+            continue;
+        };
+        let cpv = format!("{}/{}-{version}", removed.category, removed.package);
+        // The row that ordered the removal: a blocker of a merging package
+        // names the installed package it removes; one of an installed package
+        // names that package itself.
+        let ordering = entries
+            .iter()
+            .chain(std::iter::once(removed))
+            .find_map(|e| {
+                e.blockers.iter().find_map(|b| match &b.satisfied_by {
+                    Some(portage_repo::BlockerSatisfiedBy::Uninstall { cpv: c, .. })
+                        if *c == cpv =>
+                    {
+                        Some((e, b))
+                    }
+                    _ => None,
+                })
+            });
+        let (reason, by, by_version) = match ordering {
+            Some((owner, b))
+                if b.matched_category == removed.category
+                    && b.matched_package == removed.package
+                    && (owner.category.as_str(), owner.package.as_str())
+                        != (removed.category.as_str(), removed.package.as_str()) =>
+            {
+                (
+                    "blocker",
+                    format!("{}/{}", owner.category, owner.package),
+                    merge_version(owner),
+                )
+            }
+            Some((_, b)) => (
+                "blocker",
+                format!("{}/{}", b.matched_category, b.matched_package),
+                b.matched_version.clone(),
+            ),
+            None => {
+                let anchor = removed.required_by.first();
+                let by = anchor.map(|(c, p)| format!("{c}/{p}")).unwrap_or_default();
+                let by_version = anchor
+                    .and_then(|(c, p)| {
+                        entries
+                            .iter()
+                            .find(|e| e.category == *c && e.package == *p)
+                            .map(merge_version)
+                    })
+                    .unwrap_or_default();
+                ("orphan", by, by_version)
+            }
+        };
+        planned.push(crate::mtimedb::PlannedRemoval {
+            cpv,
+            reason: reason.to_string(),
+            by,
+            by_version,
+        });
+    }
+    planned
+}
+
+/// The notice for a resume whose recomputed removals differ from the ones the
+/// original plan recorded: what the plan removed that this run no longer does,
+/// and what this run removes that the plan did not. Empty when they agree, and
+/// when the file has no record (`None`; an empty list is a record). A planned
+/// removal that is already done is not reported.
+pub(crate) fn planned_removals_notice(
+    root: &Path,
+    planned: &crate::mtimedb::PlannedRemovals,
+    now: &[portage_repo::RemovalCause],
+) -> Vec<String> {
+    let Some(planned) = planned else {
+        return Vec::new();
+    };
+    // A package that is already gone was removed by an earlier run: no news.
+    let installed = |cpv: &str| {
+        portage_repo::split_cpv(cpv).is_some_and(|(c, p, v)| {
+            portage_repo::installed_candidates(root, &c, &p)
+                .iter()
+                .any(|(iv, _, _)| *iv == v)
+        })
+    };
+    let mut lines = Vec::new();
+    for old in planned {
+        if installed(&old.cpv) && !now.iter().any(|n| n.cpv == old.cpv) {
+            lines.push(format!(
+                "*** The original plan removed {}, now not because {}.",
+                old.cpv,
+                old.gone_cause()
+            ));
+        }
+    }
+    for new in now {
+        if !planned.iter().any(|o| o.cpv == new.cpv) {
+            let record = crate::mtimedb::PlannedRemoval {
+                cpv: new.cpv.clone(),
+                reason: if new.orphan { "orphan" } else { "blocker" }.to_string(),
+                by: new.by.clone(),
+                by_version: new.by_version.clone(),
+            };
+            lines.push(format!(
+                "*** Now also removing {} ({}), which was not in the original plan.",
+                new.cpv,
+                record.cause()
+            ));
+        }
+    }
+    lines
+}
+
+/// Puts each blocker removal right after the last merge row it has to
+/// follow (its `required_by` names those rows by package), or at the end when
+/// none of them is in the list.
+pub(crate) fn place_removals(entries: &mut Vec<GraphEntry>, removals: Vec<GraphEntry>) {
+    for removal in removals {
+        let after = entries.iter().rposition(|e| {
+            removal
+                .required_by
+                .iter()
+                .any(|(c, p)| *c == e.category && *p == e.package)
+        });
+        match after {
+            Some(i) => entries.insert(i + 1, removal),
+            None => entries.push(removal),
+        }
+    }
+}
+
 /// Portage's `PORTAGE_LOG_FILE` resolution: `${T}/build.log` (`${T}` gains
 /// the `.gz` suffix under `compress-build-logs`). Takes the resolved
 /// `FEATURES` when the caller resolved a config, else the raw process env.

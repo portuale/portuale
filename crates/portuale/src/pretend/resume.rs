@@ -225,6 +225,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     let quiet = opts.quiet;
     let mut boot = crate::mtimedb::read_resume_bootstrap(root);
     let mut cycle_break = crate::mtimedb::read_resume_cycle_break(root);
+    let planned = crate::mtimedb::read_resume_planned_removals(root);
     if skipfirst && !mergelist.is_empty() {
         // A `--cycle-break` transient build shares its entry with the final
         // build, so skipping the first entry skips every copy of it.
@@ -286,6 +287,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
             &opts,
             &boot,
             &cycle_break,
+            &planned,
         );
         if notice {
             println!("Calculating dependencies ... done!");
@@ -373,6 +375,36 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         }));
     }
 
+    // The saved list holds merge rows only, so the blocker removals are
+    // worked out again from the current tree and vdb.
+    // Portage: depgraph.py, _resume_depgraph
+    if !emerge_opts.nodeps {
+        let seed_atoms = super::world::read_world_atoms(root).unwrap_or_default();
+        let pass = portage_repo::resume_blocker_removals(portage_repo::ResumeBlockerRemovalsArgs {
+            root,
+            config_root,
+            config,
+            repos: &repos,
+            binary_index: &resume_bin_index,
+            entries: &entries,
+            seed_atoms: &seed_atoms,
+        });
+        if !pass.unresolved.is_empty() {
+            eprintln!(
+                "\n!!! Error: The resumed package list contains packages which cannot be \
+                 installed at the same time on the same system.\n"
+            );
+            for line in &pass.unresolved {
+                eprintln!("  {line}");
+            }
+            return ExitCode::from(1);
+        }
+        emerge_build::place_removals(&mut entries, pass.removals);
+        for line in emerge_build::planned_removals_notice(root, &planned, &pass.causes) {
+            eprintln!("{line}");
+        }
+    }
+
     // `emerge --resume --pretend`: show the saved list and stop, merging
     // nothing and touching neither the resume list nor `world`. An entry
     // whose cpv is already installed renders `[ebuild R]` (Portage's
@@ -406,6 +438,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         &opts,
         &boot,
         &cycle_break,
+        &planned,
     );
 
     // Portage re-resolves the saved list (`resume_depgraph`) and then
@@ -465,6 +498,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         config,
         favorites: &favorites,
         boot: &boot,
+        planned: &planned,
         opts,
         color,
     }) {
@@ -647,6 +681,8 @@ pub(crate) struct ResumeMergeArgs<'a> {
     pub(crate) favorites: &'a [String],
     /// The saved list's boot marks, re-saved with the unmerged tail.
     pub(crate) boot: &'a crate::mtimedb::BootMarks,
+    /// The original plan's removals, re-saved unchanged.
+    pub(crate) planned: &'a crate::mtimedb::PlannedRemovals,
     pub(crate) opts: ResumeOpts,
     pub(crate) color: Colorizer,
 }
@@ -668,6 +704,7 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
         config,
         favorites,
         boot,
+        planned,
         opts,
         color,
     } = args;
@@ -724,6 +761,7 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
                 &opts,
                 &still.boot,
                 &still.cycle_break,
+                planned,
             );
         }
         // A merge-time binpkg digest/missing-file failure already printed

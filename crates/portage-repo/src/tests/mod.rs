@@ -3896,6 +3896,7 @@ mod reinstall;
 mod repo_config;
 mod resolver_trace;
 mod result;
+mod resume_blockers;
 mod rev_dep;
 mod root_deps;
 mod skipped;
