@@ -255,6 +255,26 @@ fn run_readonly_gates(
     }) {
         crate::ebuild_phases::require_phase_runtime().map_err(crate::events::remote_fail)?;
     }
+    // A server-side vdb leaves the client no vdb to unmerge from, so a plan
+    // with an `[uninstall]` row is refused before anything ships.
+    if matches!(ctx.vdb, ConfigPlacement::Server(_)) {
+        let rows: Vec<String> = entries
+            .iter()
+            .filter_map(|e| match &e.outcome {
+                PretendOutcome::Uninstall { version } => {
+                    Some(format!("{}/{}-{version}", e.category, e.package))
+                }
+                _ => None,
+            })
+            .collect();
+        if !rows.is_empty() {
+            return Err(format!(
+                "the plan unmerges {} but --remote-vdb=server: keeps no client vdb to unmerge \
+                 from; rerun with --remote-vdb=client: or unmerge it on the server",
+                rows.join(" ")
+            ));
+        }
+    }
     // Vdb shadow for the pre-ship pre-check: pulled once for client
     // placement, read directly for server placement.
     let shadow = load_vdb_shadow(ctx, control).map_err(crate::events::remote_fail)?;

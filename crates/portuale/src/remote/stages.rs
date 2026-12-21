@@ -162,9 +162,8 @@ pub(crate) fn unmerge_script(args: UnmergeScriptArgs<'_>) -> String {
 }
 
 /// Unmerges the installed package an `[uninstall]` row names on the client.
-/// Server-side vdb placement keeps no client vdb to unmerge from, so that
-/// run reports the row as left in place. `Ok(true)` when the client ran an
-/// unmerge, `Ok(false)` when there was nothing to do.
+/// `Ok(true)` when the client ran an unmerge, `Ok(false)` when there was
+/// nothing to do.
 ///
 /// # Errors
 ///
@@ -175,14 +174,7 @@ pub(crate) fn run_unmerge_stage(
     entry: &portage_repo::GraphEntry,
     pf: &str,
 ) -> Result<bool, String> {
-    let (vdb, stateless) = client_vdb_placement(ctx);
-    if stateless {
-        println!(
-            ">>> Remote unmerge {}/{pf}: left installed (stateless, no client vdb)",
-            entry.category
-        );
-        return Ok(false);
-    }
+    let (vdb, _) = client_vdb_placement(ctx);
     let portuale_bin = client_bin_abs(ctx)?.to_string();
     let script = unmerge_script(UnmergeScriptArgs {
         vdb: &vdb,
