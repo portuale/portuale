@@ -1155,7 +1155,7 @@ pub(crate) fn finalize_dep_reports(pass: &mut PassResult, ctx: &ResolveCtx<'_>) 
 
 /// A stand-in candidate for an installed version with no ebuild, carrying
 /// what `package.mask` atoms match on: version, slot, sub-slot and repository.
-fn installed_masking_candidate(
+pub(crate) fn installed_masking_candidate(
     root: &Path,
     category: &str,
     package: &str,

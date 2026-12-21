@@ -23,6 +23,39 @@ pub(crate) struct ApplyOutcomeFallbacksArgs<'a> {
     pub(crate) from_disjunction: bool,
 }
 
+/// Whether `atom` is a built `:slot/sub=` dependency whose installed match
+/// `package.mask` hides while another version of the cp is visible.
+///
+/// Such an installed instance is replaced by the best visible version rather
+/// than kept, and the slot-operator scan then rebuilds the holders.
+pub(crate) fn installed_hidden_by_package_mask(
+    ctx: &ResolveCtx<'_>,
+    config: &Config,
+    atom_root: &Path,
+    atom: &Atom,
+    current_atom: &str,
+) -> bool {
+    let key = &(atom.category.clone(), atom.package.clone());
+    if atom.slot.is_none()
+        || atom.sub_slot.is_none()
+        || atom.slot_operator != Some(portage_dep::SlotOperator::Equals)
+        || !cp_has_visible_candidate(ctx.gate(), &ctx.local_binpkg, &key.0, &key.1, config)
+    {
+        return false;
+    }
+    let Some(version) = best_installed_matching(atom_root, current_atom, config) else {
+        return false;
+    };
+    let Some(c) =
+        crate::resolve::assemble::installed_masking_candidate(atom_root, &key.0, &key.1, &version)
+    else {
+        return false;
+    };
+    crate::masked_deps::candidate_masking_reasons(&c, &key.0, &key.1, config)
+        .iter()
+        .any(|r| r == "package.mask")
+}
+
 /// The installed fallbacks and reinstall flips applied to a resolved outcome.
 ///
 /// A slot-operator miss with an installed satisfier settles `AlreadyInstalled`;
@@ -94,6 +127,41 @@ pub(crate) fn apply_outcome_fallbacks(
         item_targets_running_root,
     }) {
         outcome = PretendOutcome::AlreadyInstalled { version: kept };
+    }
+
+    // A built slot-operator dep (`lib:0/2=`) whose only matching instance is
+    // an installed one that `package.mask` hides, while another version of the
+    // cp is visible: select among the visible versions with the sub-slot bound
+    // dropped, so the slot-operator scan then rebuilds the holder.
+    if matches!(outcome, PretendOutcome::NoVisibleCandidate)
+        && owner.is_some()
+        && depth != 0
+        && !from_disjunction
+        && !ctx.empty
+        && installed_hidden_by_package_mask(ctx, config, atom_root, atom, current_atom)
+    {
+        let (slot, sub) = (
+            atom.slot.as_deref().unwrap_or(""),
+            atom.sub_slot.as_deref().unwrap_or(""),
+        );
+        let loosened = current_atom.replacen(&format!("{slot}/{sub}"), slot, 1);
+        if let ControlFlow::Continue(retry) = resolve_initial_outcome(ResolveInitialOutcomeArgs {
+            union_constraints,
+            key,
+            ctx,
+            config,
+            depth,
+            bp,
+            owner,
+            from_disjunction,
+            state: &mut *state,
+            current_atom: &loosened,
+            buildtime_hard,
+            item_targets_running_root,
+            atom_root,
+        })? {
+            outcome = retry;
+        }
     }
 
     // A dependency no ebuild or binary satisfies but an installed instance

@@ -157,6 +157,11 @@ pub(crate) fn resolve_initial_outcome(
                             &key.0,
                             &key.1,
                         ))
+                    && !parse_dep_atom(a, "pass_initial_outcome").is_some_and(|p| {
+                        super::outcome_fallbacks::installed_hidden_by_package_mask(
+                            ctx, config, atom_root, &p, a,
+                        )
+                    })
                     && let Some(version) = best_installed_matching(
                         if *running {
                             ctx.cross_root()

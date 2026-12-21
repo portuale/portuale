@@ -13,3 +13,7 @@ The initial outcome for one queued atom: complete-mode pin, sibling collapse, re
 
 ## gate threading (#571)
 - `cp_has_tree_or_binary_candidate` and the `minimize_children` site use `ctx.gate()`.
+
+## minimize_children prediction (#1089)
+
+The prediction that settles same-cp sibling atoms as `AlreadyInstalled` skips an atom for which `installed_hidden_by_package_mask` holds; otherwise the masked installed provider stayed in the plan and its holders were not rebuilt.
