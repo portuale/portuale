@@ -104,6 +104,82 @@ pub(crate) fn user_patches_abort_prefix(
     render_ignored_user_patch_binaries(&rows, ctx.root, ctx.verbose).unwrap_or_default()
 }
 
+/// The values [`note_world_member_kept_without_package`] reads from its caller.
+pub(crate) struct NoteWorldMemberArgs<'a> {
+    pub(crate) ctx: &'a ResolveCtx<'a>,
+    pub(crate) config: &'a Config,
+    pub(crate) state: &'a mut PassState,
+    pub(crate) key: &'a (String, String),
+    pub(crate) current_atom: &'a str,
+    pub(crate) outcome: &'a PretendOutcome,
+    pub(crate) depth: u32,
+    pub(crate) bp: &'a BacktrackParams,
+    pub(crate) atom: &'a Atom,
+}
+
+/// Files a `@world`/`@selected` member whose selected package is the installed
+/// instance alone: no visible ebuild or binary matches the atom any more (its
+/// overlay left, or every version is masked). The installed instance stays in
+/// the plan; the atom joins the dropped set members, so the user is told the
+/// package can no longer be updated or rebuilt. A rebuild the slot-operator
+/// scan seeded for such a package cannot happen either, so it counts too.
+/// Skipped under `--usepkgonly` and for an `--exclude`d package.
+// Portage: depgraph.py, _resolve (`_missing_args`, bug 911180)
+pub(crate) fn note_world_member_kept_without_package(args: NoteWorldMemberArgs<'_>) {
+    let NoteWorldMemberArgs {
+        ctx,
+        config,
+        state,
+        key,
+        current_atom,
+        outcome,
+        depth,
+        bp,
+        atom,
+    } = args;
+    let (PretendOutcome::AlreadyInstalled { version } | PretendOutcome::Reinstall { version, .. }) =
+        outcome
+    else {
+        return;
+    };
+    if depth != 0
+        || ctx.usepkgonly
+        || !matches!(
+            argument_label(ctx.top_level.sets, current_atom),
+            "@world" | "@selected"
+        )
+        || state.missing_args.iter().any(|s| s == current_atom)
+    {
+        return;
+    }
+    let cpv = format!("{}/{}-{version}", key.0, key.1);
+    if ctx
+        .excluded
+        .iter()
+        .any(|ex| matches_cli_option_atom(ex, &cpv))
+    {
+        return;
+    }
+    let ControlFlow::Continue(candidates) = candidate_pool(CandidatePoolArgs {
+        ctx,
+        key,
+        config,
+        current_atom,
+        atom,
+        bp,
+    }) else {
+        return;
+    };
+    let mergeable = candidates.iter().any(|c| {
+        is_visible(c, &key.0, &key.1, config)
+            && portage_dep::match_from_list(current_atom, &[c.match_str(&key.0, &key.1).as_str()])
+                .is_some_and(|m| !m.is_empty())
+    });
+    if !mergeable {
+        state.missing_args.push(current_atom.to_string());
+    }
+}
+
 /// A top-level atom with no visible candidate: Portage's drop-or-abort for arguments.
 pub(crate) fn step_top_level_unsatisfied(
     args: StepTopLevelUnsatisfiedArgs<'_>,

@@ -40,7 +40,7 @@ coordinator verifies and commits, no push.
 - #1072 scc/tokei (world, no ebuild) not reported. #1074 `--resume` and #1075
   remote plan lose `[uninstall]` rows. #1076 nine unit tests need a
   `PORTAGE_LOGDIR` (host `/var/log/portuale/build` is root-owned now).
-- Corpus drift BLESSED in pmtest `30d57c6` (cyc0z-2, cyc0z-3, cyc0w-2,
+- Corpus drift BLESSED in pmtest `edb25c2` (was `30d57c6`, reworded to say "corpus bless") (cyc0z-2, cyc0z-3, cyc0w-2,
   stage5 rebuild summaries, slotop REQUIRED_USE).
 - Remaining stale-binding NOTE: ntp (openssl 0/3, no visible ebuild),
   wine-proton, wine-staging 11.18/11.19 (libunwind, ffmpeg). `emerge

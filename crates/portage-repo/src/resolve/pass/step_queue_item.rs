@@ -164,6 +164,18 @@ pub(crate) fn step_queue_item(args: StepQueueItemArgs<'_>) -> Result<ControlFlow
         return Ok(ControlFlow::Break(()));
     }
 
+    note_world_member_kept_without_package(NoteWorldMemberArgs {
+        ctx,
+        config,
+        state: &mut *state,
+        key: &key,
+        current_atom: &current_atom,
+        outcome: &outcome,
+        depth,
+        bp,
+        atom: &atom,
+    });
+
     let ControlFlow::Continue(SelectResolvedVersionOut {
         version,
         outcome,

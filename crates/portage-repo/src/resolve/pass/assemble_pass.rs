@@ -33,7 +33,13 @@ pub(crate) fn assemble_pass_result(
         plain_miss_deps: state.plain_miss_deps,
         nvc_dep_atoms: state.nvc_dep_atoms,
         missing_dep_trigger: state.missing_dep_trigger,
-        missing_args: state.missing_args,
+        // Requested order, like Portage's argument loop; stable, so atoms absent
+        // from argv keep their walk order after it.
+        missing_args: {
+            let mut v = state.missing_args;
+            v.sort_by_key(|a| ctx.atoms.iter().position(|x| x == a).unwrap_or(usize::MAX));
+            v
+        },
         autounmask_grew: state.autounmask_grew,
         parent_flip_rescued: state.parent_flip_rescued,
         edge_kind_map: state.edge_kind_map,
