@@ -1,6 +1,6 @@
 //! S2 grammar tests: the oracle battery plus focused EAPI/conditional/build-id pins.
 //!
-//! The battery TSV is generated from Portage 3.0.83 by
+//! The battery TSV is generated from Portage 3.0.84 by
 //! `LLM/tools/atom_oracle_table.py` (re-probed live, never hand-copied).
 //! The 3.0.82.2 table is kept beside it (`testdata/atoms-3.0.82.2.tsv`).
 //! Focused tests cite `LLM/evidence/2026-10-11-341-oracle/probe2.py` and the
@@ -136,7 +136,7 @@ fn render_fields(atom: &Atom) -> String {
 #[test]
 fn grammar_matches_portage_on_the_oracle_battery() {
     let mut rows = 0;
-    for row in include_str!("testdata/atoms-3.0.83.tsv").lines().skip(1) {
+    for row in include_str!("testdata/atoms-3.0.84.tsv").lines().skip(1) {
         if row.is_empty() {
             continue;
         }

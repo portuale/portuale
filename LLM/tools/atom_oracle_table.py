@@ -2,7 +2,7 @@
 """Generate the S2 oracle TSV from the installed Portage (do not hand-copy).
 
 Re-runs the ``probe_atoms.py`` battery (86 strings x 9 modes) against the
-*installed* Portage (3.0.83, native C parser on by default) and writes
+*installed* Portage (3.0.84, native C parser on by default) and writes
 ``crates/portage-dep/src/testdata/atoms-<version>.tsv`` with columns
 ``atom \\t mode \\t verdict \\t fields-or-message``.
 
@@ -31,7 +31,7 @@ from portage.exception import InvalidAtom
 
 import portage
 
-EXPECTED_PORTAGE_VERSION = "3.0.83"
+EXPECTED_PORTAGE_VERSION = "3.0.84"
 
 ORACLE_DIR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
