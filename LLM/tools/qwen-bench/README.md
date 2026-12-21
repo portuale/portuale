@@ -41,6 +41,13 @@ for the files the model touched, `null` if clippy or rustfmt is missing),
 stores `gen_tokens_per_s` and `prompt_tokens_per_s` read from the lines the
 server prints. `run --attempt N` keeps the N-th sample of a task apart.
 
+`tasks-porting.json` is a second set: nine commits that ported Portage 3.0.84
+changes, each told by the upstream-derived prompt in `porting-prompts/` (the
+`porting-*` variants). Run it with `PORTUALE_BENCH_TASKS` (the task list),
+`PORTUALE_BENCH_VALIDATED` (its expected tests) and `PORTUALE_BENCH_TARGET` (a
+cargo target dir of its own) pointing at it, so it neither overwrites the first
+set's files nor waits for a live run's cargo lock. Validate it the same way.
+
 A variant is `variants/<name>.json`:
 
 | Key | Meaning |
@@ -51,6 +58,7 @@ A variant is `variants/<name>.json`:
 | `repairs` | how many times to send back the failing test output |
 | `hard` | `true`: commit title only and no tests in the tree; the model gets the signatures of new items the tests call |
 | `message` | with `hard`, `true` gives the whole commit message instead of the title |
+| `prompts` | with `hard`, a directory (relative to this one) whose `<task prompt>.md` replaces the commit title as the text of the task |
 
 ## Results
 

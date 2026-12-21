@@ -1,0 +1,158 @@
+[
+ {
+  "commit": "bc971146",
+  "subject": "vartree: skip preserve-libs rebuild for soname-less packages",
+  "src": [
+   "crates/portuale/src/ebuild_merge/plib_merge.rs"
+  ],
+  "tests": [
+   "crates/portuale/src/ebuild_merge/tests/plib_merge.rs"
+  ],
+  "crates": [
+   "portuale"
+  ],
+  "added": 38,
+  "prompt": "1040"
+ },
+ {
+  "commit": "1f1f9c12",
+  "subject": "output: read terminal width with TIOCGWINSZ instead of stty",
+  "src": [
+   "crates/portuale/src/ebuild_merge/from_binpkg.rs"
+  ],
+  "tests": [
+   "crates/portuale/src/ebuild_merge/tests/from_binpkg.rs"
+  ],
+  "crates": [
+   "portuale"
+  ],
+  "added": 18,
+  "prompt": "1049"
+ },
+ {
+  "commit": "4c96f813",
+  "subject": "depclean: record which packages must be unmerged first",
+  "src": [
+   "crates/portage-repo/src/depclean.rs"
+  ],
+  "tests": [
+   "crates/portage-repo/src/tests/depclean.rs"
+  ],
+  "crates": [
+   "portage-repo"
+  ],
+  "added": 52,
+  "prompt": "1072"
+ },
+ {
+  "commit": "2fd8cb76",
+  "subject": "bintree: parse the local Packages index once for digests",
+  "src": [
+   "crates/portage-repo/src/binary_index.rs",
+   "crates/portuale/src/emerge_getbinpkg.rs"
+  ],
+  "tests": [
+   "crates/portage-repo/src/tests/binary_index.rs"
+  ],
+  "crates": [
+   "portage-repo",
+   "portuale"
+  ],
+  "added": 104,
+  "prompt": "1102"
+ },
+ {
+  "commit": "458e88bc",
+  "subject": "Package: validate MASKED_USE metadata",
+  "src": [
+   "crates/portage-repo/src/dep_validate.rs"
+  ],
+  "tests": [
+   "crates/portage-repo/src/tests/dep_validate.rs"
+  ],
+  "crates": [
+   "portage-repo"
+  ],
+  "added": 34,
+  "prompt": "1212"
+ },
+ {
+  "commit": "c6559238",
+  "subject": "BinpkgVerifier: cache verified binary packages by file identity",
+  "src": [
+   "crates/portage-binpkg/src/digest.rs"
+  ],
+  "tests": [
+   "crates/portage-binpkg/src/tests/digest.rs"
+  ],
+  "crates": [
+   "portage-binpkg"
+  ],
+  "added": 68,
+  "prompt": "1096"
+ },
+ {
+  "commit": "3863c9fb",
+  "subject": "Report packages merged before their runtime dependencies",
+  "src": [
+   "crates/portage-repo/src/resolve/assemble.rs",
+   "crates/portage-repo/src/resolve/result.rs",
+   "crates/portage-repo/src/solver_bridge.rs",
+   "crates/portuale/src/pretend/final_gates.rs"
+  ],
+  "tests": [
+   "crates/portage-repo/src/tests/mod.rs",
+   "crates/portage-repo/src/tests/porting_3_0_84_backtrack.rs",
+   "crates/portuale/src/pretend/tests/gates.rs"
+  ],
+  "crates": [
+   "portage-repo",
+   "portuale"
+  ],
+  "added": 110,
+  "prompt": "1016"
+ },
+ {
+  "commit": "86e19c49",
+  "subject": "emerge: show MASKED_USE flags separately",
+  "src": [
+   "crates/portage-repo/src/resolve/conflict_use_display.rs",
+   "crates/portage-repo/src/resolve/pass/entry_use_display.rs",
+   "crates/portage-repo/src/use_display.rs",
+   "crates/portage-repo/src/use_flags.rs",
+   "crates/portuale/src/pretend/display/attrs.rs"
+  ],
+  "tests": [
+   "crates/portage-repo/src/tests/masked_use.rs",
+   "crates/portuale/src/pretend/tests/attrs.rs"
+  ],
+  "crates": [
+   "portage-repo",
+   "portuale"
+  ],
+  "added": 291,
+  "prompt": "1214"
+ },
+ {
+  "commit": "56e08276",
+  "subject": "Show what backtracking kept running into when it fails",
+  "src": [
+   "crates/portage-repo/src/resolve/assemble.rs",
+   "crates/portage-repo/src/resolve/driver.rs",
+   "crates/portage-repo/src/resolve/result.rs",
+   "crates/portage-repo/src/solver_bridge.rs",
+   "crates/portuale/src/pretend/mod.rs",
+   "crates/portuale/src/pretend/problem_reports.rs"
+  ],
+  "tests": [
+   "crates/portage-repo/src/tests/porting_3_0_84_backtrack.rs",
+   "crates/portuale/src/pretend/tests/gates.rs"
+  ],
+  "crates": [
+   "portage-repo",
+   "portuale"
+  ],
+  "added": 259,
+  "prompt": "1010"
+ }
+]

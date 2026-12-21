@@ -24,7 +24,9 @@ PMTEST = REPO.parent / "pmtest"
 WORK = Path(os.environ.get("PORTUALE_BENCH_WORK", Path.home() / ".cache/portuale-bench"))
 TASKS = Path(os.environ.get("PORTUALE_BENCH_TASKS", HERE / "tasks.json"))
 # The expected test names are large and rebuilt by `validate`, so stay outside git.
-VALIDATED = WORK / "validated.json"
+VALIDATED = Path(os.environ.get("PORTUALE_BENCH_VALIDATED", WORK / "validated.json"))
+# A second set of tasks builds in its own target dir, so it never waits on a live run's cargo lock.
+TARGET = Path(os.environ.get("PORTUALE_BENCH_TARGET", WORK / "target"))
 MODEL = "qwen4-35b-a3b-ud-iq4_xs"
 BASE_URL = os.environ.get("PORTUALE_BENCH_URL", "http://127.0.0.1:8080/v1")
 TEST_FILE = re.compile(r"/tests/|/tests\.rs$|_tests?\.rs$")
@@ -136,7 +138,7 @@ def sandbox(tree, home, cmd, *, net, timeout, log, target=None):
     """Run cmd with the tree at /work and nothing else of the user's visible."""
     cargo = WORK / "cargo"
     opencode = Path.home() / ".opencode/bin"
-    target = target or WORK / "target"
+    target = target or TARGET
     for path in (home / ".cargo/registry", home / ".cargo/git", target, tree):
         path.mkdir(parents=True, exist_ok=True)
     argv = [
@@ -352,18 +354,24 @@ def interface(task):
     return lines
 
 
-def hard_prompt(task, whole_message=False):
-    """No tests in the tree; the change is told by its title or its whole message."""
-    text = git("show", "-s", "--format=%B" if whole_message else "--format=%s", task["commit"])
-    text = re.sub(r"(?m)^Co-Authored-By:.*$", "", text).strip()
-    told = "description" if whole_message else "title"
+def hard_prompt(task, whole_message=False, prompts=None):
+    """No tests in the tree; the change is told by its title, its whole message or,
+    with `prompts`, by the text of the file named by the task's `prompt`."""
     packages = " ".join(f"-p {c}" for c in task["crates"])
-    prompt = (
-        f"Implement this change in the Rust workspace:\n\n{text}\n\n"
-        f"Only that {told} is given. Find out from the code and the documents in the "
-        "repository what has to change. Tests you cannot see will judge the result. "
-        f"Do not commit. `cargo test {packages}` must not get worse.\n"
-    )
+    if prompts and task.get("prompt"):
+        text = (HERE / prompts / f"{task['prompt']}.md").read_text().strip()
+        prompt = (f"{text}\n\nTests you cannot see will judge the result. "
+                  f"Do not commit. `cargo test {packages}` must not get worse.\n")
+    else:
+        text = git("show", "-s", "--format=%B" if whole_message else "--format=%s", task["commit"])
+        text = re.sub(r"(?m)^Co-Authored-By:.*$", "", text).strip()
+        told = "description" if whole_message else "title"
+        prompt = (
+            f"Implement this change in the Rust workspace:\n\n{text}\n\n"
+            f"Only that {told} is given. Find out from the code and the documents in the "
+            "repository what has to change. Tests you cannot see will judge the result. "
+            f"Do not commit. `cargo test {packages}` must not get worse.\n"
+        )
     needed = interface(task)
     if needed:
         prompt += ("\nThose tests call these new items, so they must exist with these "
@@ -489,7 +497,7 @@ def run(args):
         tree = out / "tree"
         hard = variant.get("hard", False)
         start_tree(task, tree, tests=not hard)
-        prompt = hard_prompt(task, variant.get("message", False)) if hard else prompt_for(task)
+        prompt = hard_prompt(task, variant.get("message", False), variant.get("prompts")) if hard else prompt_for(task)
         (out / "prompt.txt").write_text(prompt)
         if "instructions" in variant:
             shutil.copyfile(HERE / variant["instructions"], tree / "AGENTS.md")
