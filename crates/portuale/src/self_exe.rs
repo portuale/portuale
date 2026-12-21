@@ -130,6 +130,16 @@ pub(crate) fn built_portuale_bin() -> PathBuf {
     bin
 }
 
+/// A `portuale` child command for the unit tests that run `portuale ebuild`,
+/// with the build-log directory switched off (`PORTAGE_LOGDIR` empty), so a
+/// test never writes under the host's `/var/log/portuale`.
+#[cfg(test)]
+pub(crate) fn hermetic_portuale() -> std::process::Command {
+    let mut command = std::process::Command::new(built_portuale_bin());
+    command.env("PORTUALE_LOGDIR", "").env("PORTAGE_LOGDIR", "");
+    command
+}
+
 /// The first file in `<bin>.d` (cargo's dep-info: `target: dep dep ...`,
 /// spaces in paths escaped as `\ `) whose mtime is after `bin_mtime`.
 /// Cached per process: nothing under test rewrites sources. No dep-info

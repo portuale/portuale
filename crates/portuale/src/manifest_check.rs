@@ -469,7 +469,7 @@ fn is_ignored(pkg_rel: &str, name: &str, ignores: &[String]) -> bool {
 mod tests {
     use super::*;
     use portage_fetch::manifest_write::hash_file;
-    use std::process::{Command, Output};
+    use std::process::Output;
 
     const HASHES: [&str; 2] = ["BLAKE2B", "SHA512"];
 
@@ -578,7 +578,7 @@ mod tests {
         /// Runs `portuale ebuild <ebuild> <commands>` with a scratch
         /// `PORTAGE_TMPDIR`/`DISTDIR`, `FEATURES` exactly as given.
         fn run(&self, commands: &[&str], features: Option<&str>) -> Output {
-            let mut command = Command::new(crate::self_exe::built_portuale_bin());
+            let mut command = crate::self_exe::hermetic_portuale();
             command
                 .arg("ebuild")
                 .arg(self.ebuild())
@@ -976,7 +976,7 @@ mod tests {
         )
         .unwrap();
         let before = std::fs::read(s.manifest()).unwrap();
-        let mut command = Command::new(crate::self_exe::built_portuale_bin());
+        let mut command = crate::self_exe::hermetic_portuale();
         let out = command
             .arg("ebuild")
             .arg(s.ebuild())

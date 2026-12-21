@@ -180,7 +180,7 @@ pub(crate) fn run_fetch(
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
-    use std::process::{Command, Output};
+    use std::process::Output;
 
     fn fixture(rel: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -191,7 +191,7 @@ mod tests {
     /// Runs `portuale ebuild <fixture ebuild> <commands>` with a scratch
     /// `PORTAGE_TMPDIR` and `DISTDIR`.
     fn ebuild(ebuild_rel: &str, commands: &[&str], tmp: &Path, distdir: &Path) -> Output {
-        Command::new(crate::self_exe::built_portuale_bin())
+        crate::self_exe::hermetic_portuale()
             .arg("ebuild")
             .arg(fixture(ebuild_rel))
             .args(commands)
@@ -363,7 +363,7 @@ mod tests {
     fn ebuild_fetch_failure_names_the_file_and_exits_1() {
         let tmp = tempfile::tempdir().unwrap();
         let dist = tmp.path().join("dist");
-        let out = Command::new(crate::self_exe::built_portuale_bin())
+        let out = crate::self_exe::hermetic_portuale()
             .arg("ebuild")
             .arg(fixture(FETCHPKG))
             .arg("fetch")
