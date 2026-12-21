@@ -55,6 +55,29 @@ pub(crate) struct SlotOperatorRebuildScanArgs<'a> {
     pub(crate) dropped: &'a HashSet<(String, String)>,
 }
 
+/// Whether an installed package's runtime dependency records `cp:slot/sub_slot=`.
+fn binds_sub_slot(
+    root: &Path,
+    installed: &[InstalledPackage],
+    cp: &(String, String),
+    slot: &str,
+    sub_slot: &str,
+) -> bool {
+    installed.iter().any(|p| {
+        ["RDEPEND", "PDEPEND", "IDEPEND"].iter().any(|key| {
+            read_vdb_string(root, &p.category, &p.package, &p.version, key)
+                .split_whitespace()
+                .filter_map(|tok| parse_dep_atom(tok, "rebuild_scan_binds_sub_slot"))
+                .any(|a| {
+                    a.slot_operator == Some(portage_dep::SlotOperator::Equals)
+                        && (a.category.as_str(), a.package.as_str()) == (&cp.0, &cp.1)
+                        && a.slot.as_deref() == Some(slot)
+                        && a.sub_slot.as_deref() == Some(sub_slot)
+                })
+        })
+    })
+}
+
 /// Post-walk scan for consumers needing a slot-operator rebuild: the same-slot
 /// arm (bound sub-slot moved under a replacing provider), the new-slot arm
 /// (bound slot abandoned for a fresh one), and the stale-pin arm (a kept
@@ -99,6 +122,7 @@ pub(crate) fn slot_operator_rebuild_scan(
     // re-merged provider alone rebuilds no consumer).
     let mut moved: HashSet<(String, String)> = HashSet::new();
     let mut in_graph: HashSet<(String, String)> = HashSet::new();
+    let installed = all_installed_packages(root);
     for e in entries {
         // A removal installs nothing, so it is not "in graph".
         if !matches!(
@@ -118,16 +142,22 @@ pub(crate) fn slot_operator_rebuild_scan(
             (version, e.slot.clone(), e.sub_slot.clone())
         {
             let cp = (e.category.clone(), e.package.clone());
-            // Under `--update`, a downgraded non-requested provider was held
-            // back by a consumer's built `:=` pin; model the missed update
-            // from the replaced version's slot so the arm below fires.
+            // Under `--update`, a downgraded non-requested provider held
+            // back by an installed consumer's built `:=` pin to the new
+            // sub-slot is a missed update: model it from the replaced
+            // version's slot so the arm below fires. Without such a consumer
+            // the downgrade is real, and the consumers of the old sub-slot
+            // are stale against it.
             let missed = match &e.outcome {
                 PretendOutcome::Downgrade { from, .. }
                     if update && !top_level_cps.contains(&cp) =>
                 {
                     let (from_slot, from_sub) = read_vdb_slot(root, &cp.0, &cp.1, from);
-                    (!from_slot.is_empty() && from_slot == slot && from_sub != sub_slot)
-                        .then_some((from.clone(), from_slot, from_sub))
+                    (!from_slot.is_empty()
+                        && from_slot == slot
+                        && from_sub != sub_slot
+                        && binds_sub_slot(root, &installed, &cp, &slot, &sub_slot))
+                    .then_some((from.clone(), from_slot, from_sub))
                 }
                 _ => None,
             };
@@ -147,7 +177,6 @@ pub(crate) fn slot_operator_rebuild_scan(
             moved.insert((e.category.clone(), e.package.clone()));
         }
     }
-    let installed = all_installed_packages(root);
     // cp -> every installed (version, main slot).
     let mut installed_by_cp: HashMap<(String, String), Vec<(String, String)>> = HashMap::new();
     for p in installed.iter() {
