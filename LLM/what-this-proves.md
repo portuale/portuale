@@ -1387,3 +1387,7 @@ A local `portuale emerge` has no exit 255 (a panic exits 101, a signal 128+n thr
 ## #1066: the glibc/gcc "merge list cannot proceed" was a ring, not a resume bug (2026-12-21)
 
 The log of 2026-12-17 shows glibc (row 1) never dispatched in the first pass: it waited on gcc, an installed upgrade later in the plan, and gcc waited on glibc. The "Resuming merge" line is the keep-going loop, not `--resume`. `1e7176ec` cuts that wait and pins it with a unit test of the same shape. What this proves: the code path of the log is covered by the fix, by reading the plan's edges. What it does not prove: a run on the original 140-row plan; the plan is gone with the host update, so the next fs-test with a glibc and gcc upgrade is the confirmation.
+
+## #1103: withdrawn after S0 (2026-12-21)
+
+A fixture with a runtime `!!` blocker gives the same plan fresh and on `--resume --pretend`, and the resumed run removes the blocked package after the merge row. Portage's `_validate_blockers` handles a runtime `!!` like `!`. What this proves: the order is not a resume difference. What it does not prove: a run of Portage on the fixture; the playground did not run in the pmtest sandbox. The dependency-added-by-a-tree-change case moved to #1102.
