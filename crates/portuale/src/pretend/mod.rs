@@ -702,6 +702,7 @@ pub(crate) fn finish_run(args: FinishRunArgs<'_>) -> ExitCode {
         for error in set_validation_errors {
             eprintln!("{error}");
         }
+        show_installed_masked(result, config, &color);
         return code;
     }
     for error in set_validation_errors {

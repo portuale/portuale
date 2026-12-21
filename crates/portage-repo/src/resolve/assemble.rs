@@ -328,40 +328,79 @@ pub(crate) fn assemble_result(
     // Installed packages kept although `package.mask` hides them in the tree.
     // Portage: depgraph.py, display_problems (_masked_installed).
     let mut installed_masked: Vec<InstalledMaskedEntry> = Vec::new();
-    for e in &pass.entries {
-        let PretendOutcome::AlreadyInstalled { version } = &e.outcome else {
-            continue;
-        };
+    // The graph nodes: the installed rows, plus the installed closure a
+    // complete-mode walk pulls in (a run that would enter complete mode reads
+    // the blocker closure) minus what this plan has rows for.
+    let mut kept: Vec<(String, String, String)> = pass
+        .entries
+        .iter()
+        .filter_map(|e| match &e.outcome {
+            PretendOutcome::AlreadyInstalled { version } => {
+                Some((e.category.clone(), e.package.clone(), version.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    // An autounmask USE change on a reinstalled package is a USE change of an
+    // installed package: Portage's graph is complete then too.
+    let use_change_reinstall = !pass.autounmask_use_changes.is_empty()
+        && pass
+            .entries
+            .iter()
+            .any(|e| matches!(e.outcome, PretendOutcome::Reinstall { .. }));
+    let mut reached: Vec<(String, String)> =
+        if ctx.portage_complete(&pass.entries) || use_change_reinstall {
+            ctx.force_scan_reachable(&pass.entries)
+        } else {
+            HashSet::new()
+        }
+        .into_iter()
+        .filter(|cp| {
+            !pass
+                .entries
+                .iter()
+                .any(|e| (&e.category, &e.package) == (&cp.0, &cp.1))
+        })
+        .collect();
+    reached.sort();
+    for (category, package) in reached {
+        for version in crate::installed::installed_versions(ctx.root, &category, &package) {
+            kept.push((category.clone(), package.clone(), version));
+        }
+    }
+    for (category, package, version) in &kept {
+        let (category, package) = (category.as_str(), package.as_str());
         if installed_masked
             .iter()
-            .any(|m| m.category == e.category && m.package == e.package && &m.version == version)
+            .any(|m| m.category == category && m.package == package && &m.version == version)
         {
             continue;
         }
-        let Ok(candidates) = ctx.repo_candidates(&e.category, &e.package) else {
+        // The installed version may have no ebuild left in the tree (the stage3
+        // `glibc` the profile masks): Portage still tests its cpv, slot and repo.
+        let from_tree = ctx
+            .repo_candidates(category, package)
+            .ok()
+            .and_then(|cs| cs.iter().find(|c| &c.version == version).cloned());
+        let Some(c) =
+            from_tree.or_else(|| installed_masking_candidate(ctx.root, category, package, version))
+        else {
             continue;
         };
-        let Some(c) = candidates.iter().find(|c| &c.version == version) else {
-            continue;
-        };
-        if !crate::masked_deps::candidate_masking_reasons(c, &e.category, &e.package, config)
+        let c = &c;
+        if !crate::masked_deps::candidate_masking_reasons(c, category, package, config)
             .iter()
             .any(|r| r == "package.mask")
         {
             continue;
         }
         installed_masked.push(InstalledMaskedEntry {
-            category: e.category.clone(),
-            package: e.package.clone(),
+            category: category.to_string(),
+            package: package.to_string(),
             version: version.clone(),
-            repo_name: installed_pkg_repo(ctx.root, &e.category, &e.package, version),
-            mask_entry: crate::provenance::visibility_provenance(
-                c,
-                &e.category,
-                &e.package,
-                config,
-            )
-            .mask_entry,
+            repo_name: installed_pkg_repo(ctx.root, category, package, version),
+            mask_entry: crate::provenance::visibility_provenance(c, category, package, config)
+                .mask_entry,
         });
     }
     let slot_conflict_solutions = solve_slot_conflict_records(SolveRecordsArgs {
@@ -1112,4 +1151,39 @@ pub(crate) fn finalize_dep_reports(pass: &mut PassResult, ctx: &ResolveCtx<'_>) 
             atom: &atom,
         });
     }
+}
+
+/// A stand-in candidate for an installed version with no ebuild, carrying
+/// what `package.mask` atoms match on: version, slot, sub-slot and repository.
+fn installed_masking_candidate(
+    root: &Path,
+    category: &str,
+    package: &str,
+    version: &str,
+) -> Option<Candidate> {
+    let (_, slot, sub_slot) = crate::installed::installed_candidates(root, category, package)
+        .into_iter()
+        .find(|(v, _, _)| v == version)?;
+    Some(Candidate {
+        version: version.to_string(),
+        keywords: Vec::new(),
+        slot,
+        sub_slot,
+        repo_location: PathBuf::new(),
+        repo_priority: 0,
+        repo_name: installed_pkg_repo(root, category, package, version),
+        license: String::new(),
+        iuse: String::new(),
+        properties: String::new(),
+        restrict: String::new(),
+        masked_use: String::new(),
+        source: CandidateSource::Ebuild,
+        binary_use: None,
+        remote: false,
+        build_id: None,
+        build_time: None,
+        eapi: "8".to_string(),
+        binary_deps: HashMap::new(),
+        user_patches: String::new(),
+    })
 }

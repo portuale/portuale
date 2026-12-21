@@ -106,3 +106,26 @@ Assembling the final result.
 
 ## `--cycle-break` rewrite and hints (Portage 3.0.84)
 - `assemble_result` applies `apply_cycle_break` before sorting; a rewritten graph is judged by `remaining_cycles` instead of `find_hard_cycles`; automatic charter 2a bootstrap is suppressed when `cycle_break` or `cycle_break_explicit` is set. `cycle_break_hints` and `autounmask_cycle_break_hints` are computed for the final display.
+
+## fn assemble_result installed-masked notice
+
+Portage fills `_masked_installed` for every installed package that is a graph
+node and fails the visibility check (`depgraph.py`, `_validate_blockers`,
+`pkg_in_graph`). In complete mode its graph holds the installed closure of the
+required sets, not only the rows the walk printed. Portuale's complete pass
+does not walk installed dependencies (forcing `--deep` there made big upgrades
+take minutes), so a masked installed package reached only as a dependency
+(the stage3 `sys-libs/glibc-2.43-r2` in the L0 bed, 85 of 120 cells) had no
+`AlreadyInstalled` row and no notice. The scan now also reads
+`live_slot_op_reachable`, the same closure the slot-operator scans use, minus
+every cp the plan has a row for. Pin: `test_1098_masked_installed_dependency.py`
+(item 1098, found by 1093). Without `--deep` Portage prints the block too.
+
+The first version of this scan still printed nothing in the bed: the installed
+`glibc-2.43-r2` has no ebuild left in the tree (only newer versions), so the
+candidate lookup by version found nothing. Portage tests the installed
+package's own cpv, slot and repository, so `installed_masking_candidate`
+stands in for the missing ebuild. A second gap: `show_autounmask` ends the run
+before `final_gates`, so the block is also printed there
+(`show_installed_masked`), after the set errors, as Portage's
+`display_problems` orders it (autounmask, set errors, installed masked).
