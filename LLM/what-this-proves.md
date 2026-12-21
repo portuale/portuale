@@ -1383,3 +1383,7 @@ The three slot conflicts of the 2026-12-20 entry (`openssl`, `libjxl`, `go`) are
 ## #1067: the exit 255 without a message stays open, with a cause narrowed (2026-12-21)
 
 A local `portuale emerge` has no exit 255 (a panic exits 101, a signal 128+n through ssh); the only 255 in the code is the remote preflight. 255 is also what `ssh` returns for a transport error, and the fs-test step ran the merge through ssh with no keepalive and no separate log of ssh's messages. What this proves: the code cannot produce that rc on the local path. What it does not prove: that ssh dropped; the container logs of the window are not readable from here. #1104 makes the next occurrence name its side.
+
+## #1066: the glibc/gcc "merge list cannot proceed" was a ring, not a resume bug (2026-12-21)
+
+The log of 2026-12-17 shows glibc (row 1) never dispatched in the first pass: it waited on gcc, an installed upgrade later in the plan, and gcc waited on glibc. The "Resuming merge" line is the keep-going loop, not `--resume`. `1e7176ec` cuts that wait and pins it with a unit test of the same shape. What this proves: the code path of the log is covered by the fix, by reading the plan's edges. What it does not prove: a run on the original 140-row plan; the plan is gone with the host update, so the next fs-test with a glibc and gcc upgrade is the confirmation.
