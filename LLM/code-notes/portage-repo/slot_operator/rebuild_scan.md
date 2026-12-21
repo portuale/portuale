@@ -151,3 +151,6 @@ Backlog #1082 follow-up (2026-12-20). After #1079 `replacement_accepts` also rej
 
 ## fn binds_sub_slot
 - Backlog #1088: the #303 missed-update model (a downgraded non-requested provider is stored under the replaced version's sub-slot) fits only a downgrade forced by an installed holder bound to the new sub-slot. Applied to a downgrade no such holder forced, it made a holder bound to the replaced sub-slot look fresh, so `--update` dropped its rebuild while Portage's `_slot_operator_trigger_reinstalls` (`depgraph.py:3104`) plans `rR`. Now the model applies only when `binds_sub_slot` finds such a holder. Residue: mixed holders (#1090).
+
+## fn slot_op_edge_for_atom real_move (#1090)
+- Backlog #1090: with one holder bound to the new sub-slot (the #303 missed-update model) and another bound to the replaced one, the single `new_slot` entry carries the replaced sub-slot, so the second holder looked fresh. `real_move` keeps the genuine move of such a provider; a holder bound to the replaced sub-slot is judged against it. Portage `_slot_operator_trigger_reinstalls` (`depgraph.py:3104`) compares every installed holder with the graph's sub-slot. Pin: pmtest `test_1090_mixed_holders_of_a_downgraded_provider.py` (the pinning holder is installed but outside world, as the walk would otherwise rebuild the old holder through the pin's own entry).

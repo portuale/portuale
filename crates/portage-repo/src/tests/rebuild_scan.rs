@@ -160,6 +160,60 @@ fn slot_operator_rebuild_scan_rebuilds_a_holder_of_the_replaced_sub_slot_on_a_do
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// One holder bound to the new sub-slot forces the downgrade; a second one
+/// bound to the replaced sub-slot is stale against it and is rebuilt too.
+/// Portage: depgraph.py, _slot_operator_trigger_reinstalls
+#[test]
+fn slot_operator_rebuild_scan_rebuilds_the_old_holder_beside_a_pinning_one() {
+    let dir = TempDir::new("portage-repo-slotop-1090");
+    let mk = |name: &str, slot: &str, rdepend: &str| {
+        let d = dir.join("var/db/pkg/dev-libs").join(name);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("CATEGORY"), "dev-libs\n").unwrap();
+        fs::write(d.join("SLOT"), format!("{slot}\n")).unwrap();
+        if !rdepend.is_empty() {
+            fs::write(d.join("RDEPEND"), format!("{rdepend}\n")).unwrap();
+        }
+    };
+    mk("bar-2.0", "0/2", "");
+    mk("pin-1.0", "0", "dev-libs/bar:0/1=");
+    mk("old-1.0", "0", "dev-libs/bar:0/2=");
+    let bar_downgrade = GraphEntry {
+        discovery: 0,
+        dep_input: None,
+        category: "dev-libs".into(),
+        package: "bar".into(),
+        outcome: PretendOutcome::Downgrade {
+            from: "2.0".into(),
+            to: "1.0".into(),
+        },
+        slot: Some("0".into()),
+        sub_slot: Some("1".into()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
+        ..graph_entry("dev-libs", "bar", "1.0")
+    };
+    let reach: HashSet<(String, String)> = ["pin", "old"]
+        .iter()
+        .map(|n| ("dev-libs".to_string(), n.to_string()))
+        .collect();
+    let scheduled = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
+        update: true,
+        ..scan_args(
+            &dir,
+            std::slice::from_ref(&bar_downgrade),
+            &reach,
+            crate::test_gate(&[]),
+        )
+    })
+    .scheduled;
+    assert!(
+        scheduled.contains(&("dev-libs".to_string(), "old".to_string())),
+        "the holder of the replaced sub-slot is rebuilt: {scheduled:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn slot_operator_rebuild_scan_flags_only_the_stale_bindings() {
     // A throwaway vdb: `foo` (unused here), a `stale` consumer bound

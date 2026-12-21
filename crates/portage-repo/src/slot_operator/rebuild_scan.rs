@@ -113,6 +113,9 @@ pub(crate) fn slot_operator_rebuild_scan(
     // cp -> (new version, new slot, new sub-slot) for every entry that
     // replaces an installed version in that slot.
     let mut new_slot: HashMap<(String, String), (String, String, String)> = HashMap::new();
+    // cp -> the genuine move of a provider whose `new_slot` entry models a
+    // missed update instead.
+    let mut real_move: HashMap<(String, String), (String, String, String)> = HashMap::new();
     // cp -> (new version, new slot, new sub-slot) for every entry merged
     // into a fresh slot (no installed instance there).
     let mut new_slot_fresh: HashMap<(String, String), (String, String, String)> = HashMap::new();
@@ -161,7 +164,11 @@ pub(crate) fn slot_operator_rebuild_scan(
                 }
                 _ => None,
             };
-            new_slot.insert(cp, missed.unwrap_or((version.clone(), slot, sub_slot)));
+            let real = (version.clone(), slot, sub_slot);
+            if missed.is_some() {
+                real_move.insert(cp.clone(), real.clone());
+            }
+            new_slot.insert(cp, missed.unwrap_or(real));
         }
         if let PretendOutcome::New { version } = &e.outcome
             && let (Some(slot), Some(sub_slot)) = (e.slot.clone(), e.sub_slot.clone())
@@ -338,6 +345,7 @@ pub(crate) fn slot_operator_rebuild_scan(
                             same_slot_scope,
                             new_slot_scope,
                             new_slot: &new_slot,
+                            real_move: &real_move,
                             new_slot_fresh: &new_slot_fresh,
                             update,
                             greedy_cps: &greedy_cps,
@@ -1015,6 +1023,7 @@ struct SlotOpEdgeCtx<'a> {
     same_slot_scope: bool,
     new_slot_scope: bool,
     new_slot: &'a HashMap<(String, String), (String, String, String)>,
+    real_move: &'a HashMap<(String, String), (String, String, String)>,
     new_slot_fresh: &'a HashMap<(String, String), (String, String, String)>,
     update: bool,
     greedy_cps: &'a HashSet<(String, String)>,
@@ -1042,6 +1051,7 @@ fn slot_op_edge_for_atom(
         same_slot_scope,
         new_slot_scope,
         new_slot,
+        real_move,
         new_slot_fresh,
         update,
         greedy_cps,
@@ -1065,6 +1075,15 @@ fn slot_op_edge_for_atom(
     let provider_cp = (atom.category.clone(), atom.package.clone());
     if same_slot_scope {
         let (n_ver, n_slot, n_sub) = new_slot.get(&provider_cp)?;
+        // A missed-update entry covers only the holders of the new
+        // sub-slot; a holder of the replaced one is stale against the
+        // genuine move.
+        let (n_ver, n_slot, n_sub) = match real_move.get(&provider_cp) {
+            Some(real) if a_slot == real.1 && a_sub == n_sub && a_sub != real.2 => {
+                (&real.0, &real.1, &real.2)
+            }
+            _ => (n_ver, n_slot, n_sub),
+        };
         if a_slot == n_slot && a_sub != n_sub {
             let display = format!("{}/{}-{n_ver}", atom.category, atom.package);
             let cand = format!(
