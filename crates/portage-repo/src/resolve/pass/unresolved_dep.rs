@@ -143,7 +143,9 @@ pub(crate) fn maybe_missing_dep_backtrack(args: MaybeMissingDepBacktrackArgs<'_>
             }
         } else {
             // An installed parent whose dep can't be satisfied masks its highest
-            // instance instead (Portage masks by package object; `[installed]`
+            // instance instead, unless the dep is recorded in DEPEND/BDEPEND only
+            // (`record_unresolved_dep` drops that case before it gets here).
+            // Portage masks by package object; `[installed]`
             // hides only that instance, so the same-version ebuild stays visible
             // for the next pass).
             let installed_parent = owner_entry.and_then(|e| match &e.outcome {

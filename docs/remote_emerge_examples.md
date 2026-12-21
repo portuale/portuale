@@ -23,7 +23,10 @@ merge), [`feat-157-authoritative-vdb-database.md`](../LLM/feat-157-authoritative
   `--remote-vdb=client:…` (`mrg.rs`, `setup_vdb`): exit 2.
 - `sqlite` and `redb` are selectable on the merge only with
   `--remote-vdb=server:<path>`, the stateless-client mode (files merge, no
-  client VDB entry, no old hooks, fail-closed collisions).
+  client VDB entry, no old hooks, fail-closed collisions). A plan with an
+  `[uninstall]` row is refused in that mode (there is no client VDB to unmerge
+  from); with `--remote-vdb=client:…` the client unmerges each such row at its
+  place in the list.
 - To have sqlite/redb hold the **real** eix VDB, merge normally (files),
   copy the client's VDB to the server and convert it (§6).
 - Open point: `--remote-vdb=server:<path>` feeds a pre-ship ownership

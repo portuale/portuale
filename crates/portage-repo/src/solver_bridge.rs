@@ -16,7 +16,7 @@
 //!   failed strict one; USE flips go through the post-solve
 //!   validator.
 //! - `slot_conflicts` and `skipped_updates` stay empty (no missed-update
-//!   warning for a solvable plan; the route-less-holder note,, is filled
+//!   warning for a solvable plan; the route-less-holder note, is filled
 //!   from repo facts and is not this cut) and a bridge failure is one `Error::Detail`
 //!   line of engine-native text, not a Portage notice. Since S9 the pubgrub
 //!   path replays the walk's abort predicates read-only over the solved plan,
