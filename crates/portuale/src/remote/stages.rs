@@ -98,6 +98,132 @@ pub(crate) fn run_merge_stage(
     }
 }
 
+/// Arguments of [`unmerge_script`].
+pub(crate) struct UnmergeScriptArgs<'a> {
+    pub(crate) vdb: &'a str,
+    pub(crate) root: &'a str,
+    pub(crate) workdir: &'a str,
+    pub(crate) category: &'a str,
+    pub(crate) package: &'a str,
+    pub(crate) pf: &'a str,
+    pub(crate) protect_list: &'a str,
+    pub(crate) mask_list: &'a str,
+    pub(crate) portuale_bin: &'a str,
+}
+
+/// The client script that unmerges one installed package, for an
+/// `[uninstall]` row: the shipped binary's `ebuild <vdb ebuild> unmerge`,
+/// the same call the merge driver makes for a replaced instance. Prints
+/// `UNMERGE=ok` or `UNMERGE=gone` (nothing installed any more) and exits 0,
+/// or prints `UNMERGE=failed <why>` and exits 1.
+pub(crate) fn unmerge_script(args: UnmergeScriptArgs<'_>) -> String {
+    let UnmergeScriptArgs {
+        vdb,
+        root,
+        workdir,
+        category,
+        package,
+        pf,
+        protect_list,
+        mask_list,
+        portuale_bin,
+    } = args;
+    format!(
+        concat!(
+            "CAT={category}\nPKG={package}\nPF={pf}\nWORKDIR={workdir}\n",
+            "OLDVDB={vdb}/\"$CAT\"/\"$PF\"\n",
+            "if [ ! -d \"$OLDVDB\" ]; then echo \"UNMERGE=gone\"; exit 0; fi\n",
+            "if [ ! -f \"$OLDVDB/CONTENTS\" ] || [ ! -f \"$OLDVDB/$PF.ebuild\" ]; then\n",
+            "  echo \"UNMERGE=failed no CONTENTS or ebuild in $PF\"; exit 1\n",
+            "fi\n",
+            "STAGE=\"$WORKDIR/unmerge-$PF\"\n",
+            "OLDEBUILD=\"$STAGE/$CAT/$PKG/$PF.ebuild\"\n",
+            "if ! mkdir -p \"${{OLDEBUILD%/*}}\" || ! cp \"$OLDVDB/$PF.ebuild\" \"$OLDEBUILD\"; then\n",
+            "  echo \"UNMERGE=failed cannot stage the vdb ebuild\"; exit 1\n",
+            "fi\n",
+            "export PORTAGE_PYM_PATH=/\n",
+            "unset PORTAGE_IPC_DAEMON\n",
+            "ROOT={root} PORTAGE_TMPDIR=\"$WORKDIR\" CONFIG_PROTECT={protect} \\\n",
+            "  CONFIG_PROTECT_MASK={mask} {bin} ebuild \"$OLDEBUILD\" unmerge\n",
+            "rc=$?\n",
+            "rm -rf \"$STAGE\"\n",
+            "if [ \"$rc\" = 0 ]; then echo \"UNMERGE=ok\"; else echo \"UNMERGE=failed exit $rc\"; exit 1; fi\n",
+        ),
+        vdb = sh_quote(vdb),
+        category = sh_quote(category),
+        package = sh_quote(package),
+        pf = sh_quote(pf),
+        workdir = sh_quote(workdir),
+        root = sh_quote(root),
+        protect = sh_quote(protect_list),
+        mask = sh_quote(mask_list),
+        bin = sh_quote(portuale_bin),
+    )
+}
+
+/// Unmerges the installed package an `[uninstall]` row names on the client.
+/// Server-side vdb placement keeps no client vdb to unmerge from, so that
+/// run reports the row as left in place. `Ok(true)` when the client ran an
+/// unmerge, `Ok(false)` when there was nothing to do.
+///
+/// # Errors
+///
+/// The client's unmerge failure, or a transport failure.
+pub(crate) fn run_unmerge_stage(
+    ctx: &RemoteContext,
+    control: Option<&std::path::Path>,
+    entry: &portage_repo::GraphEntry,
+    pf: &str,
+) -> Result<bool, String> {
+    let (vdb, stateless) = client_vdb_placement(ctx);
+    if stateless {
+        println!(
+            ">>> Remote unmerge {}/{pf}: left installed (stateless, no client vdb)",
+            entry.category
+        );
+        return Ok(false);
+    }
+    let portuale_bin = client_bin_abs(ctx)?.to_string();
+    let script = unmerge_script(UnmergeScriptArgs {
+        vdb: &vdb,
+        root: &ctx.root,
+        workdir: &ctx.workdir,
+        category: &entry.category,
+        package: &entry.package,
+        pf,
+        protect_list: &ctx.config_protect,
+        mask_list: &ctx.config_protect_mask,
+        portuale_bin: &portuale_bin,
+    });
+    let output = run_script_stdin(ctx, control, &script)?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stderr.lines().chain(stdout.lines()) {
+        println!("{line}");
+    }
+    let values = parse_kv(&stdout);
+    match values.get("UNMERGE").map(String::as_str) {
+        Some("ok") if output.status.success() => Ok(true),
+        Some("gone") if output.status.success() => Ok(false),
+        other => Err(format!(
+            "mrg: client unmerge of {}/{pf} failed (exit {}, UNMERGE={}):\n{}",
+            entry.category,
+            output.status.code().unwrap_or(-1),
+            other.unwrap_or(""),
+            stdout
+                .lines()
+                .chain(stderr.lines())
+                .rev()
+                .take(5)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n")
+        )),
+    }
+}
+
 // --- Merge-time vdb environment regeneration ---------------------------------------
 //
 // The client regenerates uncompressed (no `bzip2` on the client) and the

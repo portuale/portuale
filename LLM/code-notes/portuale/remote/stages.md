@@ -7,6 +7,9 @@ The merge, regen, old-hook and phase stages run against the client.
 ## fn run_merge_stage
 - The success gate is the driver's own `STATUS=merged` trailer (plan §11).
 
+## fn unmerge_script
+- #1075: the client half of an `[uninstall]` row; mirrors the merge driver's replaced-instance unmerge (`merge_flow.sh`): stage a repo-layout copy of the vdb ebuild, run the shipped binary's `ebuild ... unmerge`. A package already gone is `UNMERGE=gone`, not an error.
+
 ## section: merge-time vdb environment regeneration
 - Backlog #171: Portage regenerates the vdb env from the live postinst environment of the merge (`vartree.py:5334` `PORTAGE_UPDATE_ENV=<dbpkgdir>/environment.bz2`; `bin/phase-functions.sh:1072-1082`), while `mrg` kept the binpkg's build-time env. No `bzip2` on the client (plan §6/§14.1).
 

@@ -23,7 +23,8 @@ The remote entry points: resolve, plan, and run each unit.
 - S8.2 install: after the read-only stages (the shadow, the ledger gate and the resolve above); never with an empty plan. `--pretend` never reaches here: `mrg` routes it to `run_remote_resolve`, which resolves with the placed client config but does not publish the remote exec, and `pretend::run` never reaches `take_remote_exec` under `--pretend` (it sits in the non-pretend merge path).
 
 ## fn run_remote_plan (loop)
-- #72 B3: a removal is not remotely merged (execution is a non-goal).
+- #72 B3: a removal was once not remotely merged (execution a non-goal).
+- #1075: an `[uninstall]` row is unmerged on the client at its place in the list (`run_unmerge_stage`, same `ebuild <vdb ebuild> unmerge` call as the merge driver's replaced-instance unmerge). It stays undone when a package it follows (`required_by`) failed or was dropped, like the local #1073 rule (`uninstall_waits_on_gone`). A failed unmerge fails the run (or is listed under `--keep-going`) and drops no dependent. With server-side vdb placement there is no client vdb to unmerge from, so the row is reported as left installed. Before the fix `check_binary_plan` counted the row as merge-bound and refused the whole plan (exit 2) instead of skipping it.
 
 ## fn run_remote
 - Slice-1 entry point; slice 2+ entry point with `--remote-binpkg`. Backlog #322: an explicit `--remote-binpkg` bundles the phase runtime into the unit.

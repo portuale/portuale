@@ -61,3 +61,21 @@ the four above, on `d543bdd0-dirty`).
   merged_count 2, hard 0, explained 0, health 0.
 - `l1-20261220T191357Z` is the `sqlite` first run that started and was stopped
   by the coordinator before it finished; it is not a result.
+
+## Backlog #1075 (2026-12-21)
+
+#1075 changed `crates/portuale/src/remote/` (`plan.rs`, `stages.rs`,
+`binpkg_flow.rs`): the remote binary plan now unmerges its `[uninstall]` rows
+on the client instead of refusing the plan. Binary `f9d7776d-dirty`, release
+profile, backend `files` only (the owner's 2026-12-20 decision above), atom
+list `l1-merge-gate.txt`; the first run built the glibc and bash pair.
+
+- files, first run `l1-20261221T094531Z`: rc 0, merged_count 2, hard 0,
+  explained 0, UNEXPLAINED 0.
+- files, re-merge (`L1_SKIP_BUILD=1 L1_CONSUME_REINSTALL=1`)
+  `l1-20261221T102739Z`: rc 0, merged_count 2, hard 0, explained 0,
+  UNEXPLAINED 0, health 0 failures introduced.
+
+The bed merges locally and never goes through `remote/`, so it shows only that
+the local merge is undisturbed. The remote path is pinned by pmtest
+`test_1075_remote_plan_executes_uninstall_rows.py`.

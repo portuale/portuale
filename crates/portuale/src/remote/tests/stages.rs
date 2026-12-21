@@ -1079,3 +1079,27 @@ fn old_hook_falls_back_to_legacy_plain_environment() {
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn unmerge_script_runs_the_shipped_binary_on_the_vdb_ebuild() {
+    let script = unmerge_script(UnmergeScriptArgs {
+        vdb: "/r/var/db/pkg",
+        root: "/r",
+        workdir: "/w",
+        category: "dev-libs",
+        package: "a",
+        pf: "a-1",
+        protect_list: "/etc",
+        mask_list: "",
+        portuale_bin: "/w/portuale",
+    });
+    assert!(
+        script.contains("OLDVDB='/r/var/db/pkg'/\"$CAT\"/\"$PF\""),
+        "{script}"
+    );
+    assert!(
+        script.contains("'/w/portuale' ebuild \"$OLDEBUILD\" unmerge"),
+        "{script}"
+    );
+    assert!(script.contains("UNMERGE=gone"), "{script}");
+}

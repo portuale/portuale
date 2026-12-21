@@ -244,7 +244,9 @@ pub(crate) fn check_binary_plan(entries: &[portage_repo::GraphEntry]) -> Result<
     for entry in entries {
         let merge_bound = !matches!(
             entry.outcome,
-            PretendOutcome::AlreadyInstalled { .. } | PretendOutcome::NoVisibleCandidate
+            PretendOutcome::AlreadyInstalled { .. }
+                | PretendOutcome::NoVisibleCandidate
+                | PretendOutcome::Uninstall { .. }
         );
         if merge_bound && entry.source != CandidateSource::Binary {
             let version = match &entry.outcome {

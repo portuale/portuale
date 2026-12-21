@@ -329,7 +329,8 @@ pub(crate) fn pretend_remote_preview(
 /// `>>> Remote summary: …` line. Without `--keep-going` the first unit
 /// error aborts the plan; with it, the error fails just that unit and
 /// BFS-drops its transitive dependents, merging the rest.
-/// `AlreadyInstalled` stays a silent no-op like the local plan. Anything
+/// `AlreadyInstalled` stays a silent no-op like the local plan; an
+/// `[uninstall]` row unmerges its package on the client at its place. Anything
 /// else non-`Binary` cannot occur (`check_binary_plan` gates first) and
 /// fails loudly.
 pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String> {
@@ -378,12 +379,48 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
     // Client-binary install (a client mutation, so after the read-only
     // stages): one stage per invocation, only when at least one unit
     // ships. `--pretend` never reaches here.
-    if entries.iter().any(|e| ships(&e.outcome)) {
+    if entries
+        .iter()
+        .any(|e| ships(&e.outcome) || crate::emerge_build::is_uninstall(e))
+    {
         ensure_client_binary(ctx, control).map_err(crate::events::remote_fail)?;
     }
+    // Packages whose merge failed or was dropped: an `[uninstall]` row
+    // that follows one of them stays undone.
+    let mut gone: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     for entry in entries {
+        if let PretendOutcome::Uninstall { version } = &entry.outcome {
+            let pf = format!("{}-{version}", entry.package);
+            let cpv = format!("{}/{pf}", entry.category);
+            let is_gone = |p: &(String, String)| gone.contains(p) || skip.contains_key(p);
+            if crate::emerge_build::uninstall_waits_on_gone(entry, is_gone) {
+                println!(">>> Remote {cpv}: unmerge skipped (a package it follows did not merge)");
+                crate::events::remote_unit(&cpv, "unmerge", "skipped");
+                continue;
+            }
+            match run_unmerge_stage(ctx, control, entry, &pf) {
+                Ok(unmerged) => {
+                    if unmerged {
+                        println!(">>> Remote unmerged {cpv}");
+                    }
+                    crate::events::remote_unit(&cpv, "unmerge", "unmerged");
+                }
+                Err(message) => {
+                    println!("!!! Remote {cpv}: unmerge failed");
+                    crate::events::remote_unit(&cpv, "unmerge", "failed");
+                    crate::events::remote_error(
+                        crate::events::classify_remote_error(&message),
+                        &message,
+                    );
+                    if !keep_going {
+                        return Err(message);
+                    }
+                    failures.push((cpv, message));
+                }
+            }
+            continue;
+        }
         let version = match &entry.outcome {
-            // A removal is not remotely merged (execution is a non-goal).
             PretendOutcome::AlreadyInstalled { .. } | PretendOutcome::Uninstall { .. } => continue,
             PretendOutcome::New { version } | PretendOutcome::Reinstall { version, .. } => {
                 version.clone()
@@ -445,6 +482,7 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
                     return Err(message);
                 }
                 failures.push((cpv.clone(), message));
+                gone.insert(cp.clone());
                 drop_dependents(&dependents, &mut skip, cp, &cpv);
             }
         }

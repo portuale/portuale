@@ -111,6 +111,12 @@ fn binary_plan_check_accepts_binaries_and_names_sources() {
     };
     installed.source = portage_repo::CandidateSource::Ebuild;
     assert!(check_binary_plan(&[installed]).is_ok());
+    let mut uninstall = binary_entry("u", true);
+    uninstall.outcome = PretendOutcome::Uninstall {
+        version: "1.0".to_string(),
+    };
+    uninstall.source = portage_repo::CandidateSource::Ebuild;
+    assert!(check_binary_plan(&[uninstall]).is_ok());
     let err = check_binary_plan(&[binary_entry("c", false)]).unwrap_err();
     assert!(err.contains("dev-libs/c-1.0"), "{err}");
 }
