@@ -71,6 +71,7 @@ the row says 2 h, one run of each.
 | `swift-ple` | llama.cpp | 9/18 | `swift-base` with Qwen4's PLE table at Q8_0 (`--ple`), KV cache `q8_0`, context 262144, 2 h per task. 16 built, 1 hit the 2 h limit, median 39 min. 25 clippy warnings and 4 fmt differences over the 16 builds. Passed `3a417a7d`, which no other model had, and `94b31724`; lost `a7394da5` and `404ca11f` against `swift-base` |
 | `muse-glimmer` | llama.cpp | 9/18 | Muse Glimmer 1.5 30B (UD-Q5_K_M), context 262144, 2 h per task. 15 built, no timeout, median 24 min, about 34 tokens/s. 1 clippy warning and no fmt difference over the 15 builds |
 | `llama-ple` | llama.cpp | 11/18 | `llama-base` with the PLE table at Q8_0 (from the Qwen4 UD-IQ4_XS file), context 262144, 2 h per task. 17 built, no timeout, median 40 min, about 66 tokens/s. 2 clippy warnings and no fmt difference over the 17 builds. Only model to pass `95481206` |
+| `nemochonk` | Strata | 1/3 | NemoChonk-Nano-95B-A7B Compact on Strata (HIP, context 262144, thinking up to 12288 tokens), 2 h per task, only `25e4dc3b`, `95481206` and `fbb5b319`. Passed `fbb5b319` in 8 min; `25e4dc3b` built and failed one hidden test; `95481206` ended after 23 min with a broken build and 8 added lines. About 67 tokens/s, no clippy warning or fmt difference on the two builds |
 
 On nine tasks that `hard` built and failed:
 
