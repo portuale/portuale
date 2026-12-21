@@ -1379,3 +1379,7 @@ An interrupted plan with `[merge qt-2]` then `[uninstall sens-1]` no longer ends
 ## #1070: the host `@world` pretend ends without slot conflicts (2026-12-21)
 
 The three slot conflicts of the 2026-12-20 entry (`openssl`, `libjxl`, `go`) are gone: `/Portuale/bin/portuale emerge -puDvN --with-bdeps=y --getbinpkg=y @world` on this container plans 0 packages with backtrack 6/20 and prints no conflict. The fixes are those named in the entry (the build-time-only pin rule for `go`, #1071 for the other two); the host updates since then removed the rebuilds the entry listed as left over. What this proves: one pretend run on the updated host. What it does not prove: a plan that still has work to do; the pins of #1070c and #1071 cover the mechanisms, and the host has no pending update left to exercise them.
+
+## #1067: the exit 255 without a message stays open, with a cause narrowed (2026-12-21)
+
+A local `portuale emerge` has no exit 255 (a panic exits 101, a signal 128+n through ssh); the only 255 in the code is the remote preflight. 255 is also what `ssh` returns for a transport error, and the fs-test step ran the merge through ssh with no keepalive and no separate log of ssh's messages. What this proves: the code cannot produce that rc on the local path. What it does not prove: that ssh dropped; the container logs of the window are not readable from here. #1104 makes the next occurrence name its side.
