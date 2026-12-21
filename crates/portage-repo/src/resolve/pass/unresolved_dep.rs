@@ -46,6 +46,48 @@ fn entry_version(outcome: &PretendOutcome) -> Option<&str> {
     }
 }
 
+/// The walk entry of the dependency's own parent: the expanding item's
+/// version when it is known (an installed and a merge-bound entry of one
+/// `cat/pkg` can both be in the walk), else the first entry of that `cat/pkg`.
+fn failing_parent_entry<'a>(state: &'a PassState, pc: &str, pp: &str) -> Option<&'a GraphEntry> {
+    state
+        .expanding_owner_version
+        .as_deref()
+        .and_then(|ov| {
+            state.entries.iter().find(|e| {
+                e.category == pc && e.package == pp && entry_version(&e.outcome) == Some(ov)
+            })
+        })
+        .or_else(|| {
+            state
+                .entries
+                .iter()
+                .find(|e| e.category == pc && e.package == pp)
+        })
+}
+
+/// Whether the unmet `atom` is an optional dependency: the installed parent
+/// records it in `DEPEND`/`BDEPEND` only, so it works without it.
+// Portage: depgraph.py, _add_pkg_dep_string (optional build-time deps of a built package)
+fn unmet_build_time_dep_of_installed_parent(
+    state: &PassState,
+    ctx: &ResolveCtx<'_>,
+    owner: &Option<(String, String)>,
+    atom: &str,
+) -> bool {
+    let Some((pc, pp)) = owner else {
+        return false;
+    };
+    let Some(entry) = failing_parent_entry(state, pc, pp) else {
+        return false;
+    };
+    let PretendOutcome::AlreadyInstalled { version } = &entry.outcome else {
+        return false;
+    };
+    let bare = atom.split_once('[').map_or(atom, |(b, _)| b);
+    crate::installed_binding_is_build_time_only(ctx.root, &format!("{pc}/{pp}-{version}"), bare)
+}
+
 /// Remember a missing-dep backtrack trigger for a dependency that matches
 /// nothing: with backtracking live and a merge-bound parent not yet tried,
 /// mask `!=parent-cpv` and retry. The entry still builds so an unfixable dep
@@ -75,23 +117,7 @@ pub(crate) fn maybe_missing_dep_backtrack(args: MaybeMissingDepBacktrackArgs<'_>
         && !atom_currently_satisfiable(ctx.gate(), bare_atom, config, &masked_probe)
         && let Some((pc, pp)) = owner.clone()
     {
-        // The failing dependency's own parent: the expanding item's version when
-        // it is known (an installed and a merge-bound entry of one `cat/pkg` can
-        // both be in the walk), else the first entry of that `cat/pkg`.
-        let owner_entry = state
-            .expanding_owner_version
-            .as_deref()
-            .and_then(|ov| {
-                state.entries.iter().find(|e| {
-                    e.category == pc && e.package == pp && entry_version(&e.outcome) == Some(ov)
-                })
-            })
-            .or_else(|| {
-                state
-                    .entries
-                    .iter()
-                    .find(|e| e.category == pc && e.package == pp)
-            });
+        let owner_entry = failing_parent_entry(state, &pc, &pp);
         let parent_cpv = owner_entry.and_then(|e| match &e.outcome {
             PretendOutcome::New { version } | PretendOutcome::Reinstall { version, .. } => {
                 Some(version.clone())
@@ -855,6 +881,11 @@ pub(crate) fn record_unresolved_dep(args: RecordUnresolvedDepArgs<'_>) {
         union_constraints,
         atom,
     } = args;
+    if matches!(outcome, PretendOutcome::NoVisibleCandidate)
+        && unmet_build_time_dep_of_installed_parent(state, ctx, owner, current_atom)
+    {
+        return;
+    }
     maybe_missing_dep_backtrack(MaybeMissingDepBacktrackArgs {
         current_atom,
         outcome: &outcome,
