@@ -1858,10 +1858,12 @@ fn source_merge_plan_publishes_a_socket_row_and_cleans_up() {
         assert!(!json_path.exists(), "the plan removes the status file");
         assert!(!sock_path.exists(), "the plan removes the socket");
         let lines = polled.join().expect("the poller stays up");
-        let with_phase = lines.iter().any(|l| {
-            l.contains("\"cpv\": \"dev-libs/envdreload-a-1.0\"")
-                && l.contains("\"kind\": \"build\"")
-                && !l.contains("\"phase\": null")
+        // One task object at a time: tests running beside this one share the
+        // process and put their own tasks, without a phase, on the same line.
+        let with_phase = lines.iter().flat_map(|l| l.split('}')).any(|task| {
+            task.contains("\"cpv\": \"dev-libs/envdreload-a-1.0\"")
+                && task.contains("\"kind\": \"build\"")
+                && !task.contains("\"phase\": null")
         });
         assert!(with_phase, "a build row must carry its phase: {lines:?}");
         let _ = fs::remove_dir_all(&root);
