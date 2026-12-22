@@ -261,9 +261,19 @@ pub(crate) struct RunMiscFunctionArgs<'a> {
     pub(crate) debug: bool,
     pub(crate) config_root: &'a Path,
     pub(crate) shell: ShellBackend,
-    /// Tee both streams to our stdout and the build log, like Portage's
-    /// `_spawn_phase` logging pipe; `false` inherits our stdio.
-    pub(crate) foreground: bool,
+    /// `Foreground` continues the build's own log on our stdout;
+    /// `Capture` writes to that file only.
+    pub(crate) log: PhaseLog<'a>,
+}
+
+/// The log the build's earlier phases already opened in `${T}`, following
+/// the link into the log directory.
+fn existing_build_log(t_dir: &Path) -> Option<PathBuf> {
+    ["build.log.gz", "build.log"].iter().find_map(|name| {
+        let path = t_dir.join(name);
+        std::fs::symlink_metadata(&path).ok()?;
+        Some(std::fs::read_link(&path).unwrap_or(path))
+    })
 }
 
 /// Sync entry point for `ebuild_package`'s `__dyn_package` call; mirrors
@@ -279,7 +289,7 @@ pub(crate) fn run_misc_function(args: RunMiscFunctionArgs<'_>) -> Result<i32, St
         debug,
         config_root,
         shell,
-        foreground,
+        log,
     } = args;
     let runtime = shared_runtime()?;
     runtime.block_on(async {
@@ -290,23 +300,31 @@ pub(crate) fn run_misc_function(args: RunMiscFunctionArgs<'_>) -> Result<i32, St
         // stderr lines reach stdout.
         let foreground_path: Option<PathBuf>;
         let mut extra_env = extra_env.to_vec();
-        let log_file = if foreground {
-            let (logdir, sep) = crate::emerge_build::foreground_log_env();
-            let path =
-                crate::emerge_build::foreground_log_path(crate::emerge_build::ForegroundLogArgs {
-                    t_dir: &env.t(),
-                    builddir: env.portage_builddir(),
-                    category: &env.category,
-                    pf: &env.split.pf,
-                    features: &features_string(&extra_env),
-                    logdir: logdir.as_deref(),
-                    sep: &sep,
+        let log_file = match log {
+            PhaseLog::Foreground => {
+                let path = existing_build_log(&env.t()).unwrap_or_else(|| {
+                    let (logdir, sep) = crate::emerge_build::foreground_log_env();
+                    crate::emerge_build::foreground_log_path(
+                        crate::emerge_build::ForegroundLogArgs {
+                            t_dir: &env.t(),
+                            builddir: env.portage_builddir(),
+                            category: &env.category,
+                            pf: &env.split.pf,
+                            features: &features_string(&extra_env),
+                            logdir: logdir.as_deref(),
+                            sep: &sep,
+                        },
+                    )
                 });
-            extra_env.push(("PORTAGE_LOG_FILE".to_string(), path.display().to_string()));
-            foreground_path = Some(path);
-            PhaseLog::Tee(foreground_path.as_deref().unwrap())
-        } else {
-            PhaseLog::Inherit
+                extra_env.push(("PORTAGE_LOG_FILE".to_string(), path.display().to_string()));
+                foreground_path = Some(path);
+                PhaseLog::Tee(foreground_path.as_deref().unwrap())
+            }
+            PhaseLog::Capture(path) | PhaseLog::Tee(path) => {
+                extra_env.push(("PORTAGE_LOG_FILE".to_string(), path.display().to_string()));
+                log
+            }
+            PhaseLog::Inherit => log,
         };
         run_misc_functions(RunMiscFunctionsArgs {
             env: &env,

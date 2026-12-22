@@ -1411,3 +1411,7 @@ On the host's stage1 list with an empty `ROOT`, portuale and Portage plan the sa
 ## #1107: pubgrub plans the cross-root ring (2026-12-22)
 
 The bridge built its entries without the `cross` flag of #1106. Pinned by pmtest `test_1107_cross_root_ring_pubgrub.py`. Not proven: a cross-root plan through pubgrub in general (its running root is not resolved separately).
+
+## #1108: one build log per package (2026-12-22)
+
+Packaging writes into the build's log. A unit test failed before the change and passes now, for the parallel arm too. Not proven on a real filesystem until the next fs-test run.

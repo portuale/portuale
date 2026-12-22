@@ -595,3 +595,16 @@ when a claim turns out false.
 - **Portuale**: not copied, by owner decision (2026-12-16): refusing the plan
   and naming the unmet `REQUIRED_USE` is the correct behaviour, even when the
   package that triggers it is an empty virtual.
+
+## Q39. A same-version reinstall deletes `.pyc` files that the new `CONTENTS` lists (suspect)
+
+- **What it does**: after reinstalling `dev-libs/gobject-introspection-1.86.0-r2`,
+  31 of the 84 `giscanner/__pycache__/*.pyc` files are gone from disk, while the
+  new vdb `CONTENTS` lists all of them.
+- **Observed** (2026-12-22, seed-desk, fs-test run
+  `/Portuale/2026-12-22T02:00:04-00:00`): `portage.diff.filtered` shows them as
+  `-` only; `state-portage` `CONTENTS` names them. Portuale keeps all 84.
+- **Why it looks wrong**: the installed package no longer matches its own record.
+- **First seen**: the Portage version of that run; the cause was not traced.
+- **Status**: suspect, not reported upstream.
+- **Portuale**: not copied.

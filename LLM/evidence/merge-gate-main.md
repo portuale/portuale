@@ -16,3 +16,15 @@ All six: rc 0, merged_count 2 on both sides, 0 hard findings.
 Neither merge resumes, so the bed shows only that a normal merge is
 undisturbed. The revalidation itself is pinned by pmtest
 `test_1102_resume_revalidates_rows.py`.
+
+## One build log per package (#1108, 2026-12-22)
+
+The change touches `emerge_build/scheduler.rs` and `ebuild_merge/mod.rs` (where
+packaging writes its output). No merge, unmerge or VDB write logic changed.
+Same atom list and procedure as above.
+
+- files: `l1-20261222T053250Z`, re-merge `l1-20261222T060548Z`.
+- sqlite: `l1-20261222T060741Z`, re-merge `l1-20261222T064042Z`.
+- redb: `l1-20261222T064237Z`, re-merge `l1-20261222T071539Z`.
+
+All six: rc 0, 0 hard findings, 0 failures in the installed state.

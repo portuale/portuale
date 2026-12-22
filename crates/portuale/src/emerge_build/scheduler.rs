@@ -232,6 +232,7 @@ pub(crate) fn build_source_attempt(args: &BuildOneSourceEntryArgs<'_>) -> Result
                 options: &per_entry_package_options,
                 use_flags,
                 per_entry_binpkg_multi_instance,
+                captured_log: log_path.as_deref(),
             })?;
         if status != 0 {
             return Err(format!("{cp}-{version}: binpkg build failed ({status})"));

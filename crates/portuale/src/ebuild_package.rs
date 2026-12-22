@@ -798,6 +798,7 @@ pub fn run_package(args: RunPackageArgs<'_>) -> Result<i32, String> {
         options,
         use_flags,
         per_entry_binpkg_multi_instance,
+        captured_log: None,
     })
 }
 
@@ -808,6 +809,8 @@ pub(crate) struct PackageAfterInstallArgs<'a> {
     pub(crate) options: &'a PackageOptions,
     pub(crate) use_flags: &'a str,
     pub(crate) per_entry_binpkg_multi_instance: bool,
+    /// The build log of a captured (parallel) build; `None` tees to stdout.
+    pub(crate) captured_log: Option<&'a Path>,
 }
 
 /// The packaging tail of `run_package`, also run as a side effect of a source
@@ -829,6 +832,7 @@ pub(crate) fn package_after_install(args: PackageAfterInstallArgs<'_>) -> Result
         options,
         use_flags,
         per_entry_binpkg_multi_instance,
+        captured_log,
     } = args;
     // Repeated here so the `FEATURES=buildpkg` side-effect path through
     // `ebuild_merge::run_merge` hits the gate too.
@@ -893,7 +897,10 @@ pub(crate) fn package_after_install(args: PackageAfterInstallArgs<'_>) -> Result
         // The `BUILD_ID` export follows the entry's own token, while the
         // allocation above stays run-wide.
         build_id: build_id.filter(|_| per_entry_binpkg_multi_instance),
-        foreground: true,
+        log: captured_log.map_or(
+            ebuild_phases::PhaseLog::Foreground,
+            ebuild_phases::PhaseLog::Capture,
+        ),
     })?;
     if package_status != 0 {
         let _ = std::fs::remove_file(&tmp_path);
@@ -1156,8 +1163,8 @@ struct InvokeDynPackageArgs<'a> {
     options: &'a PackageOptions,
     binpkg_path: &'a Path,
     build_id: Option<u64>,
-    /// Tee `__dyn_package` through the build log (stdout) like a merge-path run.
-    foreground: bool,
+    /// Where `__dyn_package`'s output goes.
+    log: ebuild_phases::PhaseLog<'a>,
 }
 
 /// Runs `bin/misc-functions.sh __dyn_package` against `ebuild_path` with the
@@ -1177,7 +1184,7 @@ fn invoke_dyn_package(args: InvokeDynPackageArgs<'_>) -> Result<i32, String> {
         options,
         binpkg_path,
         build_id,
-        foreground,
+        log,
     } = args;
     let binpkg_format = options.binpkg_format.as_str();
     let mut extra_env = vec![
@@ -1278,7 +1285,7 @@ fn invoke_dyn_package(args: InvokeDynPackageArgs<'_>) -> Result<i32, String> {
         debug: options.debug,
         config_root: &options.config_root,
         shell: options.shell,
-        foreground,
+        log,
     })
 }
 
@@ -1437,7 +1444,7 @@ pub fn quickpkg_from_vdb(args: QuickpkgFromVdbArgs<'_>) -> Result<Option<PathBuf
         options,
         binpkg_path: &tmp_path,
         build_id: None,
-        foreground: false,
+        log: ebuild_phases::PhaseLog::Inherit,
     })?;
     if status != 0 {
         let _ = std::fs::remove_file(&tmp_path);
@@ -2694,9 +2701,12 @@ mod tests {
             options: &options,
             use_flags: "foo bar",
             per_entry_binpkg_multi_instance: options.binpkg_multi_instance,
+            captured_log: Some(&tmp.join("captured.log")),
         })
         .expect("package_after_install succeeds");
         assert_eq!(status, 0);
+        let log = std::fs::read_to_string(tmp.join("captured.log")).unwrap();
+        assert!(log.contains("Done."), "packaging output: {log}");
 
         let index = portage_repo::BinaryIndex::from_pkgdir(&options.pkgdir);
         let metadata = portage_repo::read_binary_metadata(&index, "dev-libs", "packagepkg", "1.0")
@@ -2749,6 +2759,7 @@ mod tests {
             options: &options,
             use_flags: "",
             per_entry_binpkg_multi_instance: options.binpkg_multi_instance,
+            captured_log: None,
         })
         .expect("package_after_install succeeds");
         assert_eq!(status, 0);
@@ -3300,6 +3311,46 @@ mod tests {
                 .is_file(),
             "the packaging tail still runs"
         );
+    }
+
+    #[test]
+    fn run_package_writes_the_packaging_output_into_the_build_log() {
+        // One build, one log: `__dyn_package` must not open a second file
+        // that ignores the build's `FEATURES`.
+        let tmp = tempdir();
+        let root = tmp.join("root");
+        let portage_tmpdir = tmp.join("tmp");
+        let options = PackageOptions {
+            debug: false,
+            pkgdir: tmp.join("pkgdir"),
+            distdir: tmp.join("distdir"),
+            shell: ebuild_phases::ShellBackend::default(),
+            binpkg_compress: "bzip2".to_string(),
+            ..PackageOptions::default()
+        };
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&portage_tmpdir).unwrap();
+
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/repo");
+        let ebuild = repo_root.join("dev-libs/schedleaf-a/schedleaf-a-1.0.ebuild");
+        let features = [("FEATURES".to_string(), "compress-build-logs".to_string())];
+
+        let status = run_package(RunPackageArgs {
+            ebuild_path: &ebuild,
+            root: &root,
+            portage_tmpdir: &portage_tmpdir,
+            options: &options,
+            build_env: &features,
+            use_flags: "",
+            skip_noop_src_phases: true,
+            skip_pretend: false,
+        })
+        .expect("run_package succeeds");
+        assert_eq!(status, 0);
+
+        let t = portage_tmpdir.join("portage/dev-libs/schedleaf-a-1.0/temp");
+        assert!(t.join("build.log.gz").exists(), "the build log");
+        assert!(!t.join("build.log").exists(), "no second log");
     }
 
     #[test]

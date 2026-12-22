@@ -251,6 +251,7 @@ pub fn run_merge_with_hook(args: RunMergeWithHookArgs<'_>) -> Result<MergeOutcom
                 options: &per_entry_package_options,
                 use_flags,
                 per_entry_binpkg_multi_instance,
+                captured_log: None,
             },
         )?;
         if status != 0 {
