@@ -306,7 +306,9 @@ pub fn run(args: &[String]) -> ExitCode {
     // reloads the config, so everything below sees the moved state; only
     // the target root's force reaches the merge gate below.
     // Portage: lib/_emerge/actions.py, run_action
-    let updates_force = {
+    // A remote preview changes nothing, so it applies no updates.
+    let remote_preview = opts.pretend && crate::remote::remote_exec_pending();
+    let updates_force = !remote_preview && {
         let stdout = std::io::stdout();
         let mut handle = stdout.lock();
         global_updates_force(GlobalUpdatesArgs {

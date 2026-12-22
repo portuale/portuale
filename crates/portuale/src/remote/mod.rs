@@ -148,6 +148,17 @@ pub fn take_remote_exec() -> Option<RemoteContext> {
     REMOTE_EXEC.write().unwrap().take()
 }
 
+/// Whether this run is a remote one. A `--pretend` preview keeps the
+/// context published until it returns, and writes nothing while it is.
+pub(crate) fn remote_exec_pending() -> bool {
+    REMOTE_EXEC.read().unwrap().is_some()
+}
+
+/// A copy of the published remote execution, left in place.
+pub(crate) fn peek_remote_exec() -> Option<RemoteContext> {
+    REMOTE_EXEC.read().unwrap().clone()
+}
+
 /// Validated remote target: Ansible's `play_context` split -- connection
 /// parameters in one struct, validated once, threaded through.
 #[derive(Debug, Clone, PartialEq, Eq)]

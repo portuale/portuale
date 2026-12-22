@@ -331,6 +331,7 @@ pub(crate) fn offer_news_reading(args: OfferNewsReadingArgs<'_>) -> bool {
 
 /// On a `--pretend` run, still print the count notice at the end, even when
 /// resolution failed. `--json` stays machine-readable: no notice there.
+/// A remote preview gets none: counting the items writes the news state.
 /// Portage: post_emerge.py, post_emerge
 pub(crate) fn pretend_end_news_notice(
     pretend: bool,
@@ -339,7 +340,7 @@ pub(crate) fn pretend_end_news_notice(
     config: &portage_profile::Config,
     color: &Colorizer,
 ) {
-    if pretend {
+    if pretend && !crate::remote::remote_exec_pending() {
         display_news_notice_if_any(repos, root, config, color);
     }
 }

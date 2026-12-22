@@ -29,3 +29,7 @@ Remote binary-package merge over SSH (`mrg --remote-*`): option validation and s
 
 ## const REMOTE_OPTION_IDS (listing)
 - `remote_list_installed` rides the remote block last (OPTIONS-table order), so the flag without `--remote-hostname` is the same usage error as every other companion option.
+
+## fn remote_exec_pending and fn peek_remote_exec
+- #1119. A `--pretend` preview leaves the published `REMOTE_EXEC` in place (`pretend_remote_tail` peeks, `run_remote_resolve` clears it after `pretend::run`), so the whole run can tell it is a remote preview: `pretend::run` skips the global updates and `pretend_end_news_notice` skips the notice. The real run still takes it at the merge dispatch.
+- Open defect found with #1119: the remote resolve (preview and real run) reads the installed packages under the server's `ROOT`; `--remote-vdb` only feeds the collision shadow.

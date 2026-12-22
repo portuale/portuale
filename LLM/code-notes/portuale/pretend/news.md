@@ -47,6 +47,7 @@ GLEP 42 news.
 - When `eselect` is missing the spawn raises `OSError`, and Portage prints `Please install eselect to use this feature.` to stderr.
 
 ## fn pretend_end_news_notice
+- #1119: a remote `--pretend` preview prints no notice at all, because counting the items rewrites `news-<repo>.unread`/`.skip` (and the count would be the server's, not the client's).
 - Backlog #196 fix round 1: Portage's `_emerge/post_emerge.py:112-117` -- when the vdb did not change and the run was `--pretend`, `post_emerge` still runs `display_news_notification` before returning. Portage reaches this arm for EVERY `action_build` retval: `run_action` calls `post_emerge` unconditionally (the final `retval = action_build(...); post_emerge(...)` in the build branch, `actions.py:4289-4297`), so a failed `--pretend` resolve prints the notice too -- every `--pretend` exit of the build path below ends with this call. (Usage-error returns above the resolve never reach `post_emerge` in Portage either, so they stay silent here as well.)
 
 ## fn merge_failure_news_notice

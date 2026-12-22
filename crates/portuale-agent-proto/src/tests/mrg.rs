@@ -65,8 +65,10 @@ const GOOD: &[&str] = &[
 ];
 
 /// Every long the class admits, in OPTIONS-table order.
-const PINNED: [&str; 23] = [
+const PINNED: [&str; 25] = [
     "--getbinpkgonly",
+    "--pretend",
+    "--keep-going",
     "--remote-hostname",
     "--remote-user",
     "--remote-port",
@@ -94,7 +96,7 @@ const PINNED: [&str; 23] = [
 /// One good value per value-taking long; `None` for the two flags.
 fn mrg_value(long: &str) -> Option<&'static str> {
     match long {
-        "--getbinpkgonly" | "--remote-require-ledger-match" => None,
+        "--getbinpkgonly" | "--pretend" | "--keep-going" | "--remote-require-ledger-match" => None,
         "--remote-hostname" => Some("localtest"),
         "--remote-user" => Some("tester"),
         "--remote-port" => Some("2222"),
@@ -736,4 +738,71 @@ fn mrg_listing_flag_inside_an_option_value_is_not_the_listing() {
         &[],
     );
     assert_eq!(error.reason, "needs --getbinpkgonly");
+}
+
+/// A remote preview is admitted, with `--pretend` before or after the host.
+///
+/// Portage has no remote mode; the oracle is `docs/portuale-agent-network.md`
+/// and the `mrg.rs` OPTIONS table.
+#[test]
+fn mrg_accepts_a_remote_preview() {
+    for words in [
+        [
+            "--pretend",
+            "--getbinpkgonly",
+            "--remote-hostname",
+            "h",
+            "sys-apps/portage",
+        ],
+        [
+            "--getbinpkgonly",
+            "--remote-hostname",
+            "h",
+            "--pretend",
+            "sys-apps/portage",
+        ],
+    ] {
+        assert_eq!(accepts(&words).positionals, ["sys-apps/portage"]);
+    }
+    // A preview is a remote run: it needs a host.
+    let refused = refuses(&["--getbinpkgonly", "--pretend", "sys-apps/portage"], &[]);
+    assert_eq!(refused.reason, "needs --remote-hostname");
+    let refused = refuses(
+        &["--getbinpkgonly", "--remote-hostname", "h", "--pretend=y"],
+        &[],
+    );
+    assert_eq!(refused.reason, "not allowed for this job");
+}
+
+/// Neither the listing nor the single-file run has a preview.
+///
+/// Portage has no remote mode; the oracle is `docs/portuale-agent-network.md`
+/// and the `mrg.rs` OPTIONS table.
+#[test]
+fn mrg_refuses_pretend_with_the_listing_and_with_a_binpkg_file() {
+    for (other, extra) in [
+        ("--remote-list-installed", None),
+        ("--remote-binpkg", Some("/tmp/x.tbz2")),
+    ] {
+        for pretend_first in [true, false] {
+            let mut words = vec!["--getbinpkgonly", "--remote-hostname", "h"];
+            let mut tail = vec![other];
+            tail.extend(extra);
+            if pretend_first {
+                words.push("--pretend");
+                words.extend(&tail);
+            } else {
+                words.extend(&tail);
+                words.push("--pretend");
+            }
+            let refused = refuses(&words, &[]);
+            let index = words.iter().position(|word| *word == "--pretend").unwrap();
+            assert_eq!(refused.index, index, "{words:?}");
+            assert_eq!(
+                refused.reason,
+                format!("--pretend cannot be combined with {other}"),
+                "{words:?}"
+            );
+        }
+    }
 }

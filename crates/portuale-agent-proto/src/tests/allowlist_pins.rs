@@ -228,3 +228,42 @@ fn revdep_rebuild_without_pretend_is_refused() {
             .unwrap_or_else(|error| panic!("{words:?}: {error:?}"));
     }
 }
+
+/// The report may be asked for as JSON, still only with `--pretend`.
+#[test]
+fn revdep_rebuild_options_are_pretend_help_and_json() {
+    assert_eq!(
+        crate::rule_options("revdep-rebuild"),
+        ["--pretend", "--help", "--json"]
+    );
+    for words in [
+        &["-p", "--json"][..],
+        &["--json", "-p"],
+        &["--pretend", "--json"],
+    ] {
+        validate_argv("revdep-rebuild", &argv(words), &[])
+            .unwrap_or_else(|error| panic!("{words:?}: {error:?}"));
+    }
+    assert_eq!(
+        validate_argv("revdep-rebuild", &argv(&["--json"]), &[]),
+        Err(InvalidArg {
+            index: 0,
+            token: "--json".to_owned(),
+            reason: "needs --pretend".to_owned(),
+        })
+    );
+}
+
+/// A remote run may carry on past a failed package.
+#[test]
+fn mrg_admits_keep_going() {
+    let words = [
+        "--keep-going",
+        "--getbinpkgonly",
+        "--remote-hostname",
+        "h",
+        "@world",
+    ];
+    validate_argv("mrg", &argv(&words), &[]).unwrap_or_else(|error| panic!("{error:?}"));
+    assert!(crate::rule_options("mrg").contains(&"--keep-going"));
+}

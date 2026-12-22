@@ -9,7 +9,7 @@ Checking the binary plan and running the binpkg flow: bundle, stream, unpack, ph
 - No new dependencies: the vdb is exactly two levels deep.
 
 ## fn load_vdb_shadow
-- Plan §7's pull-once-per-run. The tmp dir is left for forensics; it carries no secrets beyond file lists.
+- Plan §7's pull-once-per-run. The pulled copy used to be kept for forensics; #1119 (owner 2026-12-22: a preview keeps no copy of the client VDB) removes it when the function returns, in the real run too. `VdbShadow::load` reads everything into memory, so nothing later needs the files (old hooks are read on the client, by `ship_old_hook_envs`).
 
 ## fn run_binpkg_flow
 - `install_mask` / `install_mask_prunes_usr_share` are the resolve's own `config_install_mask` values for the placed config; both paths resolve the client config now (backlog #170/#171b: the trial path's `run_bundle_stage` places and loads it like `run_remote_resolve` does).

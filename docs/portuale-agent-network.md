@@ -89,8 +89,9 @@ not yet implemented in portuale`. Neither class admits more than `--pretend`,
 spelling (26 spellings). Bundles such as `-qv` are refused.
 
 `revdep-rebuild` accepts only `-p` in sestante, so the agent admits
-`-p`/`--pretend` and `-h`/`--help`, needs one of them, and refuses every other
-word. A non-pretend `revdep-rebuild` would mean admitting gentoolkit's program,
+`-p`/`--pretend`, `-h`/`--help` and `--json`, needs `-p` or `-h`, and refuses
+every other word. To rebuild, a client reads `revdep-rebuild -p --json` and
+submits an ordinary `emerge --oneshot` job. A non-pretend `revdep-rebuild` would mean admitting gentoolkit's program,
 which runs `emerge` as root with its own options; it is not admitted.
 
 `dispatch-conf` and `etc-update` are admitted as config-update jobs, so a
@@ -118,10 +119,21 @@ refused. The three pins are in
 ## Threat model of the `mrg` class
 
 The `mrg` class admits exactly the remote-run surface: `--getbinpkgonly`
-(which every job must carry) and the 21 `--remote-*` longs, each with a
-value check by kind. The class is deny-by-default: a word outside that set
+(which every job must carry, except the installed listing), `--pretend`,
+`--keep-going` and the 22 `--remote-*` longs, each with a value check by kind. The class is deny-by-default: a word outside that set
 never reaches the command. Three of the admitted options hand a capability
 to whoever holds a client certificate, so they deserve plain words.
+
+`--pretend` previews a remote run: the plan, the read-only gates and the number
+of units. It needs `--remote-hostname` and is refused with
+`--remote-list-installed` and with `--remote-binpkg`. A preview applies no
+global updates, prints no news notice (so writes no news state), keeps no copy
+of the client's installed-package database, and ships, installs and records
+nothing. These may still be left behind: the ssh control socket and its
+directory, the `known_hosts` entry of a first contact, the server's binhost
+index cache and the `--remote-workdir` directory that the client check creates.
+The plan is resolved against the installed packages under the **server's**
+`ROOT`, not the client's, both in the preview and in the real run.
 
 `--remote-ssh-args` is one free-text value that is passed to ssh without
 being checked token by token. A client can therefore make the server run any

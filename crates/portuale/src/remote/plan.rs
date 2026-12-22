@@ -319,7 +319,7 @@ pub(crate) fn pretend_remote_tail(
     entries: &[portage_repo::GraphEntry],
     config: &portage_profile::Config,
 ) -> Option<ExitCode> {
-    let ctx = take_remote_exec()?;
+    let ctx = peek_remote_exec()?;
     let code = pretend_remote_preview(entries, &ctx, std::path::Path::new(&config.pkgdir));
     (code != ExitCode::SUCCESS).then_some(code)
 }

@@ -593,6 +593,16 @@ static MRG_OPTIONS: &[MrgOption] = &[
         kind: MrgValue::Loose,
     },
     MrgOption {
+        long: "--pretend",
+        takes_value: false,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
+        long: "--keep-going",
+        takes_value: false,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
         long: "--remote-hostname",
         takes_value: true,
         kind: MrgValue::Hostname,
@@ -724,7 +734,11 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
     let mut other_remote = false;
     // The listing is order-independent: a `--remote-binpkg` before the
     // flag is the same combination as one after it.
-    let listing = mrg_lists_installed(args);
+    let listing = mrg_has_option(args, "--remote-list-installed");
+    // Only a resolve run has a preview.
+    let no_preview = ["--remote-list-installed", "--remote-binpkg"]
+        .into_iter()
+        .find(|long| mrg_has_option(args, long));
     let mut index = 0;
     while index < args.len() {
         let word = args[index].as_str();
@@ -764,6 +778,15 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
         else {
             return Err(refusal(args, index, REASON_NOT_ALLOWED));
         };
+        if option.long == "--pretend"
+            && let Some(other) = no_preview
+        {
+            return Err(refusal(
+                args,
+                index,
+                &format!("--pretend cannot be combined with {other}"),
+            ));
+        }
         if option.long == "--remote-hostname" {
             hostname = true;
         } else if option.long != "--getbinpkgonly" {
@@ -832,14 +855,14 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
     })
 }
 
-/// Whether `--remote-list-installed` is an option of the argv, not the value
-/// of another option (`--remote-ssh-args --remote-list-installed`).
-fn mrg_lists_installed(args: &[String]) -> bool {
+/// Whether `wanted` is an option of the argv, not the value of another
+/// option (`--remote-ssh-args --remote-list-installed`).
+fn mrg_has_option(args: &[String], wanted: &str) -> bool {
     let mut index = 0;
     while index < args.len() {
         let word = args[index].as_str();
         let long = mrg_word_long(word);
-        if long == Some("--remote-list-installed") {
+        if long == Some(wanted) {
             return true;
         }
         let takes_value = long
@@ -958,6 +981,11 @@ pub(crate) static REVDEP_REBUILD_OPTIONS: &[SestanteOption] = &[
     SestanteOption {
         short: "-h",
         long: "--help",
+        value: false,
+    },
+    SestanteOption {
+        short: "",
+        long: "--json",
         value: false,
     },
 ];

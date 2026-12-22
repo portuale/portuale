@@ -133,11 +133,11 @@ pub(crate) fn load_vdb_shadow(
     match &ctx.vdb {
         ConfigPlacement::Server(path) => Ok(VdbShadow::load(std::path::Path::new(path))),
         ConfigPlacement::Client(path) => {
-            let tmp = TempDir::new("portuale-remote-vdb").keep();
-            // Like the etc-portage pull, the tmp dir is left for
-            // forensics; it carries no secrets beyond file lists.
-            pull_dir(ctx, control, path, &tmp)?;
-            Ok(VdbShadow::load(&tmp))
+            // The shadow is read into memory, so the pulled copy goes
+            // when this returns.
+            let tmp = TempDir::new("portuale-remote-vdb");
+            pull_dir(ctx, control, path, tmp.path())?;
+            Ok(VdbShadow::load(tmp.path()))
         }
     }
 }
