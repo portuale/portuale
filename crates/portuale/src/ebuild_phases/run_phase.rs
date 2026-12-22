@@ -143,8 +143,12 @@ pub(crate) fn real_bash_path() -> String {
 
 /// A fresh embedded brush shell with `$BASH` set to the host bash (a shell-state
 /// assignment, not an exported variable).
-pub(crate) async fn new_brush_phase_shell() -> Result<brush_core::Shell, String> {
-    let mut shell = brush_core::Shell::builder()
+pub(crate) async fn new_brush_phase_shell(leaf: Option<PathBuf>) -> Result<PhaseShell, String> {
+    let launcher = PhaseLauncher {
+        cgroup_procs: leaf.map(|leaf| leaf.join("cgroup.procs")),
+    };
+    let mut shell = brush_core::Shell::builder_with_extensions()
+        .process_launcher(launcher)
         .default_builtins(brush_builtins::BuiltinSet::BashMode)
         .build()
         .await
@@ -211,7 +215,8 @@ pub(crate) async fn run_one_phase_brush(args: RunOnePhaseBrushArgs<'_>) -> Resul
         log_file,
     } = args;
     let _umask = UmaskGuard::save();
-    let mut shell = new_brush_phase_shell().await?;
+    let leaf = crate::emerge_build::ensure_leaf_for_phase(&env.category, &env.split.pf);
+    let mut shell = new_brush_phase_shell(leaf).await?;
     let (params, pump) = brush_phase_params(&mut shell, log_file)?;
 
     let setup = phase_setup_script(PhaseSetupScriptArgs {

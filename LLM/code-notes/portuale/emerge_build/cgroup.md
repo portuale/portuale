@@ -14,11 +14,10 @@ Per-emerge cgroup manager and resource-summary emission for `FEATURES=cgroup`.
 - Bash phase spawns are placed in the package's leaf cgroup by
   `spawn_bash_script` (`write_self_to_cgroup` in `ebuild_phases/commands.rs`,
   raw `open`/`write` in `pre_exec` before namespaces/demotion, matching
-  Portage's `_exec_wrapper`). The embedded `--shell brush` backend has no child
-  process of its own, so it is not accounted yet (open: #1061, a brush
-  `ProcessLauncher` for its external commands). Phases that isolation or
-  `userpriv` sends back to bash are accounted. `pretend::cgroup_shell_notice`
-  overstates this until #1061 lands.
+  Portage's `_exec_wrapper`). The embedded `--shell brush` backend runs the
+  phase inside `emerge`, so its external commands join the leaf one by one
+  (`ebuild_phases::PhaseLauncher`); builtins and the script's interpretation
+  are not accounted.
 
 ## CgroupGuard / Runtime
 - `ACTIVE` is the process-wide handle the scheduler, build/merge callers and

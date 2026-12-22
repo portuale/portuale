@@ -116,7 +116,8 @@ pub(crate) async fn run_misc_functions_brush(
         drop_ebuild_phase,
     } = args;
     let _umask = UmaskGuard::save();
-    let mut shell = new_brush_phase_shell().await?;
+    let leaf = crate::emerge_build::ensure_leaf_for_phase(&env.category, &env.split.pf);
+    let mut shell = new_brush_phase_shell(leaf).await?;
     let (params, pump) = brush_phase_params(&mut shell, log_file)?;
 
     let setup = phase_setup_script(PhaseSetupScriptArgs {
