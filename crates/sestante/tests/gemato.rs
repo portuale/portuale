@@ -1870,9 +1870,9 @@ fn stub_tools(name: &str) -> PathBuf {
         let src = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/data/gemato-stubs")
             .join(n);
-        let dst = d.join(n);
-        fs::copy(&src, &dst).unwrap();
-        fs::set_permissions(&dst, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        // A link, not a copy: executing a file just written can fail with
+        // ETXTBSY while another test thread is spawning a process.
+        std::os::unix::fs::symlink(src, d.join(n)).unwrap();
     }
     d
 }
