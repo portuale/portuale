@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use portage_vdb::contents::{ContentsLine, parse_line};
@@ -220,6 +221,96 @@ fn ld_conf_dirs(root: &Path, conf: &str, depth: u32, dirs: &mut Vec<String>) {
     }
 }
 
+/// What the user excludes from the check.
+struct Masks {
+    /// `SEARCH_DIRS_MASK` below the root, symlinks resolved.
+    dirs: Vec<PathBuf>,
+    /// `LD_LIBRARY_MASK`: library names, file names or paths.
+    libs: BTreeSet<String>,
+}
+
+impl Masks {
+    /// Reads the environment and the files of `etc/revdep-rebuild` below
+    /// `root`.
+    // Portage: gentoolkit revdep_rebuild/settings.py, parse_revdep_config
+    fn read(root: &Path) -> Masks {
+        let env = |name| std::env::var(name).unwrap_or_default();
+        let mut dirs = env("SEARCH_DIRS_MASK");
+        let mut libs = env("LD_LIBRARY_MASK");
+        let mut confs: Vec<PathBuf> = fs::read_dir(root.join("etc/revdep-rebuild"))
+            .map(|rd| rd.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        confs.sort();
+        for conf in confs {
+            let Ok(text) = fs::read_to_string(conf) else {
+                continue;
+            };
+            for line in text.lines().map(str::trim) {
+                for (name, to) in [
+                    ("SEARCH_DIRS_MASK=\"", &mut dirs),
+                    ("LD_LIBRARY_MASK=\"", &mut libs),
+                ] {
+                    let value = line.strip_prefix(name).and_then(|r| r.split_once('"'));
+                    if let Some((value, _)) = value {
+                        to.push(' ');
+                        to.push_str(value);
+                    }
+                }
+            }
+        }
+        let dirs = ["/lib/modules", "/lib32/modules", "/lib64/modules"]
+            .into_iter()
+            .chain(dirs.split_whitespace().take_while(|d| *d != "-*"))
+            .flat_map(|d| expand(root, d))
+            .map(resolved)
+            .collect();
+        let libs = libs.split_whitespace().map(ToString::to_string).collect();
+        Masks { dirs, libs }
+    }
+
+    fn hides_file(&self, real: &Path) -> bool {
+        if real
+            .file_name()
+            .is_some_and(|n| self.libs.contains(&*n.to_string_lossy()))
+        {
+            return true;
+        }
+        let real = resolved(real.to_path_buf());
+        self.dirs.iter().any(|d| real.starts_with(d))
+    }
+}
+
+fn resolved(path: PathBuf) -> PathBuf {
+    fs::canonicalize(&path).unwrap_or(path)
+}
+
+/// The paths below `root` that match `pattern`, with `*` and `?`.
+fn expand(root: &Path, pattern: &str) -> Vec<PathBuf> {
+    let mut found = vec![root.to_path_buf()];
+    for part in pattern.split('/').filter(|p| !p.is_empty()) {
+        if !part.contains(['*', '?']) {
+            found.iter_mut().for_each(|f| f.push(part));
+            continue;
+        }
+        found = found
+            .iter()
+            .filter_map(|dir| fs::read_dir(dir).ok())
+            .flat_map(|rd| rd.flatten())
+            .filter(|e| wild(part.as_bytes(), e.file_name().as_encoded_bytes()))
+            .map(|e| e.path())
+            .collect();
+    }
+    found
+}
+
+/// Whether a file is one to check: executable, or named like a library.
+/// Firmware and other data in ELF form is neither.
+// Portage: gentoolkit revdep_rebuild/collect.py, collect_libraries_from_dir
+fn checked(path: &str, mode: u32) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    mode & 0o111 != 0 || name.ends_with(".so") || name.ends_with(".a") || name.contains(".so.")
+}
+
 /// The directories searched for `elf` found in `origin`: its run path, the
 /// `ld.so.conf` directories, then the default ones. `RPATH` counts only
 /// when there is no `RUNPATH`.
@@ -302,6 +393,7 @@ fn scan(common: &Common, db: &ReadDb) -> Result<(Vec<Broken>, BTreeSet<String>),
         }
         pkgs.push((pkg, files));
     }
+    let masks = Masks::read(root);
     let mut broken = Vec::new();
     let mut rebuild = BTreeSet::new();
     for (pkg, files) in &pkgs {
@@ -310,7 +402,10 @@ fn scan(common: &Common, db: &ReadDb) -> Result<(Vec<Broken>, BTreeSet<String>),
             let Ok(meta) = fs::symlink_metadata(&real) else {
                 continue;
             };
-            if !meta.is_file() {
+            if !meta.is_file()
+                || !checked(path, meta.permissions().mode())
+                || masks.hides_file(&real)
+            {
                 continue;
             }
             let Ok(data) = fs::read(&real) else { continue };
@@ -326,7 +421,8 @@ fn scan(common: &Common, db: &ReadDb) -> Result<(Vec<Broken>, BTreeSet<String>),
                 .needed
                 .iter()
                 .filter(|n| {
-                    !found(root, n, &dirs)
+                    !masks.libs.contains(*n)
+                        && !found(root, n, &dirs)
                         && !n.rsplit('/').next().is_some_and(|b| owned.contains(b))
                 })
                 .cloned()

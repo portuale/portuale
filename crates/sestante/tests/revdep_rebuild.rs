@@ -139,3 +139,58 @@ fn needs_pretend_and_rejects_other_options() {
     assert!(err.contains("never runs the package manager"));
     assert_eq!(support::on(&root, &["revdep-rebuild", "-p", "-i"]).0, 2);
 }
+
+#[test]
+fn only_libraries_and_executables_are_checked() {
+    let root = support::scratch("revdep-kinds");
+    let files = [
+        "lib/firmware/blob.mbn",
+        "usr/lib64/plug.so.2",
+        "usr/bin/run",
+    ];
+    for f in files {
+        put(&root, f, &elf(&["libgone.so"], None));
+    }
+    for f in &files[..2] {
+        fs::set_permissions(root.join(f), fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let c = files.map(|f| obj(&format!("/{f}"))).concat();
+    support::entry(&root, "app-misc", "fw-1", "0", &c, &[]);
+    let (rc, out, _) = support::on(&root, &["revdep-rebuild", "-p"]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(!out.contains("blob.mbn"), "{out}");
+    assert!(
+        out.contains("/usr/lib64/plug.so.2") && out.contains("/usr/bin/run"),
+        "{out}"
+    );
+}
+
+#[test]
+fn honours_the_masks_of_revdep_rebuild_conf() {
+    let root = support::scratch("revdep-masks");
+    put(&root, "opt/cuda-12/bin/tool", &elf(&["libgone.so"], None));
+    put(&root, "lib/modules/6/helper", &elf(&["libgone.so"], None));
+    put(&root, "usr/bin/java-user", &elf(&["libjvm.so"], None));
+    put(&root, "usr/bin/libskipped.so", &elf(&["libgone.so"], None));
+    put(&root, "usr/bin/bad", &elf(&["libgone.so"], None));
+    put(
+        &root,
+        "etc/revdep-rebuild/50-test",
+        b"# SEARCH_DIRS_MASK=\"/usr\"\nSEARCH_DIRS_MASK=\"/opt/cuda* /nowhere\"\nLD_LIBRARY_MASK=\"libjvm.so libskipped.so\"\n",
+    );
+    let c = [
+        obj("/opt/cuda-12/bin/tool"),
+        obj("/lib/modules/6/helper"),
+        obj("/usr/bin/java-user"),
+        obj("/usr/bin/libskipped.so"),
+        obj("/usr/bin/bad"),
+    ]
+    .concat();
+    support::entry(&root, "app-misc", "m-1", "0", &c, &[]);
+    let (rc, out, _) = support::on(&root, &["revdep-rebuild", "-p"]);
+    assert_eq!(rc, 1, "{out}");
+    assert_eq!(
+        out,
+        "broken: /usr/bin/bad (app-misc/m-1) needs libgone.so\npackages to rebuild:\n  app-misc/m:0\n"
+    );
+}

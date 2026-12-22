@@ -1443,3 +1443,5 @@ The three pins pass in a checkout the host depcache has never seen.
 ## #1114: library tests that failed now and then (2026-12-22)
 
 Four causes, all in the tests: a process-wide environment variable, a process-wide counter, a freed port given to another test's server, and a freshly written script executed while busy. Repeated runs no longer fail. Not proven: the two pseudo-terminal tests, which failed once and are filed as #1115.
+
+`sestante revdep-rebuild -p` no longer reports ELF firmware (#1122): like gentoolkit it checks only executables and files named as libraries, and it honours `SEARCH_DIRS_MASK` and `LD_LIBRARY_MASK` from the environment and `etc/revdep-rebuild/`. On the host where the three `wlanmdsp.mbn` reports were seen, it now reports nothing, as `revdep-rebuild -p` does. Tests: `crates/sestante/tests/revdep_rebuild.rs`.
