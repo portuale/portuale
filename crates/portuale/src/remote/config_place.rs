@@ -4,34 +4,35 @@ use crate::remote::*;
 
 // --- Resolve-path support ------------------------------------------------------
 
-/// Temporarily point `PORTAGE_CONFIGROOT` at `dir` for a resolve run,
-/// restoring the previous value on drop. `unsafe` because
-/// `std::env::set_var` is (edition 2024):
+/// Temporarily set an environment variable for a resolve run, restoring
+/// the previous value on drop. `unsafe` because `std::env::set_var` is
+/// (edition 2024):
 /// SAFETY: the guarded region is `mrg`'s synchronous resolve path --
 /// binary-only, so no build threads spawn, and nothing else in the
-/// process writes this variable concurrently.
-pub(crate) struct ConfigRootOverride {
-    pub(crate) previous: Option<std::ffi::OsString>,
+/// process writes these variables concurrently.
+pub(crate) struct EnvOverride {
+    key: &'static str,
+    previous: Option<std::ffi::OsString>,
 }
 
-impl ConfigRootOverride {
-    pub(crate) fn set(dir: &std::path::Path) -> Self {
-        let previous = std::env::var_os("PORTAGE_CONFIGROOT");
+impl EnvOverride {
+    pub(crate) fn set(key: &'static str, value: &std::path::Path) -> Self {
+        let previous = std::env::var_os(key);
         // SAFETY: see the struct doc comment.
         unsafe {
-            std::env::set_var("PORTAGE_CONFIGROOT", dir);
+            std::env::set_var(key, value);
         }
-        Self { previous }
+        Self { key, previous }
     }
 }
 
-impl Drop for ConfigRootOverride {
+impl Drop for EnvOverride {
     fn drop(&mut self) {
         // SAFETY: see the struct doc comment.
         unsafe {
             match &self.previous {
-                Some(value) => std::env::set_var("PORTAGE_CONFIGROOT", value),
-                None => std::env::remove_var("PORTAGE_CONFIGROOT"),
+                Some(value) => std::env::set_var(self.key, value),
+                None => std::env::remove_var(self.key),
             }
         }
     }
@@ -40,7 +41,7 @@ impl Drop for ConfigRootOverride {
 /// A placed `/etc/portage` config root for a resolve run: `Server`
 /// paths are used directly, `Client` trees are pulled once into a temp
 /// dir re-rooted as `<tmp>/etc/portage` (a valid `PORTAGE_CONFIGROOT`)
-/// with `ConfigRootOverride` held for the whole resolve. The pulled temp
+/// with `PORTAGE_CONFIGROOT` overridden for the whole resolve. The pulled temp
 /// dir is removed best-effort on drop; the pulled tree additionally
 /// carries a remapped `make.profile` (see `place_config_root`,
 /// `remap_client_make_profile`).
@@ -48,7 +49,7 @@ impl Drop for ConfigRootOverride {
 pub(crate) struct PlacedConfig {
     /// The dir to resolve from (the server path, or the pulled temp root).
     pub(crate) dir: std::path::PathBuf,
-    pub(crate) _config_guard: ConfigRootOverride,
+    pub(crate) _config_guard: EnvOverride,
     /// Temp dir holding a pulled client tree (`None` for `Server`).
     pub(crate) tmp: Option<std::path::PathBuf>,
 }
@@ -240,10 +241,98 @@ pub(crate) fn place_config_root(
             (tmp.clone(), Some(tmp.clone()))
         }
     };
-    let guard = ConfigRootOverride::set(&dir);
+    let guard = EnvOverride::set("PORTAGE_CONFIGROOT", &dir);
     Ok(PlacedConfig {
         dir,
         _config_guard: guard,
         tmp,
     })
+}
+
+/// A stand-in `ROOT` on the server that holds the client's installed state,
+/// so the resolve never reads or writes the server's own. Removed on drop.
+pub(crate) struct ClientRoot {
+    _root: EnvOverride,
+    _running_root: EnvOverride,
+    _dir: TempDir,
+}
+
+/// The client's environment files the config and the library search read,
+/// and its news read state.
+const CLIENT_FILES: &[&str] = &["etc/profile.env", "etc/ld.so.conf", "var/lib/gentoo/news"];
+
+/// Build the [`ClientRoot`] and point `ROOT` and `PORTAGE_RUNNING_ROOT` at
+/// it: the client's installed database (pulled, or the `server:` tree of
+/// `--remote-vdb`), its world files, preserved-library registry and the
+/// environment files the config reads.
+///
+/// # Errors
+///
+/// A pull that fails, or a local write under the temp dir.
+pub(crate) fn place_client_root(
+    ctx: &mut RemoteContext,
+    control: Option<&std::path::Path>,
+) -> Result<ClientRoot, String> {
+    let server_root = portage_repo::root_from_env();
+    let dir = TempDir::new("portuale-remote-root");
+    let root = dir.path();
+    let io = |e: std::io::Error| format!("mrg: preparing the client root: {e}");
+    let mut files = CLIENT_FILES.to_vec();
+    files.extend(portage_vdb::STORE_FILES);
+    pull_files(ctx, control, &ctx.root, &files, root)?;
+    let vdb = portage_vdb::for_root(root)
+        .vdb_dir()
+        .ok_or("mrg: preparing the client root: no installed database")?;
+    if let Some(parent) = vdb.parent() {
+        std::fs::create_dir_all(parent).map_err(io)?;
+    }
+    match &ctx.vdb {
+        ConfigPlacement::Client(path) => {
+            pull_dir(ctx, control, path, &vdb)?;
+            ctx.pulled_vdb = Some(vdb);
+        }
+        ConfigPlacement::Server(path) => {
+            let path = std::path::absolute(path).map_err(io)?;
+            std::os::unix::fs::symlink(path, &vdb).map_err(io)?;
+        }
+    }
+    // The binhost index cache stays the server's own.
+    let cache = server_root.join("var/cache/edb/binhost");
+    if std::fs::create_dir_all(&cache).is_ok() {
+        std::fs::create_dir_all(root.join("var/cache/edb")).map_err(io)?;
+        std::os::unix::fs::symlink(&cache, root.join("var/cache/edb/binhost")).map_err(io)?;
+    }
+    stand_in_preserved_libs(root).map_err(io)?;
+    Ok(ClientRoot {
+        _root: EnvOverride::set("ROOT", root),
+        _running_root: EnvOverride::set("PORTAGE_RUNNING_ROOT", root),
+        _dir: dir,
+    })
+}
+
+/// An empty file for every library in the client's registry: the resolve
+/// drops registry paths that do not exist under `ROOT`.
+fn stand_in_preserved_libs(root: &std::path::Path) -> std::io::Result<()> {
+    let Ok(registry) = portage_vdb::for_root(root).preserved_libs() else {
+        return Ok(());
+    };
+    for entry in registry.entries.values() {
+        for path in &entry.paths {
+            // Client text: fold `..` so nothing lands outside `root`, and
+            // never write through the linked database.
+            let path = lexical_normalize(&std::path::Path::new("/").join(path));
+            let Ok(relative) = path.strip_prefix("/") else {
+                continue;
+            };
+            if relative.starts_with("var") {
+                continue;
+            }
+            let file = root.join(relative);
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(file, "")?;
+        }
+    }
+    Ok(())
 }

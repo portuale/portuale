@@ -133,6 +133,10 @@ pub(crate) fn load_vdb_shadow(
     match &ctx.vdb {
         ConfigPlacement::Server(path) => Ok(VdbShadow::load(std::path::Path::new(path))),
         ConfigPlacement::Client(path) => {
+            // A resolve run already holds a copy.
+            if let Some(dir) = &ctx.pulled_vdb {
+                return Ok(VdbShadow::load(dir));
+            }
             // The shadow is read into memory, so the pulled copy goes
             // when this returns.
             let tmp = TempDir::new("portuale-remote-vdb");

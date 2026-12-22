@@ -197,6 +197,8 @@ pub struct RemoteContext {
     /// `client:<root>/var/db/pkg`). `server:` = stateless client: files
     /// merge with no vdb entry, no old hooks, and fail-closed collisions.
     pub vdb: ConfigPlacement,
+    /// The client database already copied to the server for the resolve.
+    pub pulled_vdb: Option<std::path::PathBuf>,
     /// Binhost-index cache side, informational (default
     /// `server:<root>/var/cache/edb`): the client has no binhosts, so
     /// only `server:` parses -- the resolve reads its own cache.
@@ -403,6 +405,7 @@ pub fn check_remote(matches: &ArgMatches) -> Result<Option<RemoteContext>, Strin
             Some(raw) => ConfigPlacement::parse("--remote-etc-portage", &raw)?,
         },
         vdb,
+        pulled_vdb: None,
         edb,
         ledger_dir: get(matches, "remote_ledger_dir").filter(|d| !d.is_empty()),
         require_ledger_match: matches.get_flag("remote_require_ledger_match"),

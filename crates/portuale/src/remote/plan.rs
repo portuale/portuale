@@ -187,6 +187,15 @@ pub fn run_remote_resolve(
             return ExitCode::from(1);
         }
     };
+    // Installed state comes from the client, never the server's `ROOT`.
+    let _client = match place_client_root(&mut ctx, control) {
+        Ok(client) => client,
+        Err(message) => {
+            crate::events::remote_error(crate::events::classify_remote_error(&message), &message);
+            eprintln!("{message}");
+            return ExitCode::from(1);
+        }
+    };
     // A `--pretend` preview names the client first; the pretend path takes
     // the published exec after the rows to run the read-only gates.
     if matches.get_flag("pretend") {

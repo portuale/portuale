@@ -1449,3 +1449,5 @@ Four causes, all in the tests: a process-wide environment variable, a process-wi
 `sestante dispatch-conf` and `etc-update` follow directory links inside a protected directory (#1124), so `._cfg*` files under `/etc/portage -> /.gentoo/etc/portage` are found. Links are read as if `--root` were `/`, loops end, and a file reached twice is listed once. This differs from `find` in the upstream tools on purpose (owner decision). Tests: `crates/sestante/tests/etc_update.rs`.
 
 The agent allows `mrg --pretend` and `mrg --keep-going` (#1119, #1128) and `revdep-rebuild -p --json` (#1123). A remote preview applies no global updates, writes no news state and keeps no copy of the client's database (pmtest `test_1119_remote_preview_changes_nothing.py`). The remote plan is still resolved against the server's installed packages (#1129).
+
+A remote `mrg --getbinpkgonly` run, preview and real, resolves against the client's installed database, world files and preserved libraries (#1129), and applies no package moves to the server. Tests run with the server `ROOT` and the client root apart (pmtest `test_1129_remote_resolve_uses_client_state.py`).

@@ -31,5 +31,5 @@ Remote binary-package merge over SSH (`mrg --remote-*`): option validation and s
 - `remote_list_installed` rides the remote block last (OPTIONS-table order), so the flag without `--remote-hostname` is the same usage error as every other companion option.
 
 ## fn remote_exec_pending and fn peek_remote_exec
-- #1119. A `--pretend` preview leaves the published `REMOTE_EXEC` in place (`pretend_remote_tail` peeks, `run_remote_resolve` clears it after `pretend::run`), so the whole run can tell it is a remote preview: `pretend::run` skips the global updates and `pretend_end_news_notice` skips the notice. The real run still takes it at the merge dispatch.
-- Open defect found with #1119: the remote resolve (preview and real run) reads the installed packages under the server's `ROOT`; `--remote-vdb` only feeds the collision shadow.
+- #1119. A `--pretend` preview leaves the published `REMOTE_EXEC` in place (`pretend_remote_tail` peeks, `run_remote_resolve` clears it after `pretend::run`). While it is published (the whole preview; a real run up to the merge dispatch, which takes it) `pretend::run` skips the global updates (#1129: the real run too) and `pretend_end_news_notice` skips the notice. The pre-resolution news notice of a real run counts the client's read state, copied into the stand-in `ROOT`; what it writes is discarded.
+- #1129: the resolve (preview and real run) reads the client's installed state through `place_client_root`; `pulled_vdb` hands that copy to the collision shadow, so a resolve run pulls the vdb once.

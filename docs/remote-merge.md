@@ -275,6 +275,16 @@ designated side before resolving (client-side files are pulled once
 over the multiplexed connection at plan start, cached server-side for
 the run; server-side files are read directly).
 
+The resolve reads installed state from the client only. For the run, the
+server builds a temporary stand-in `ROOT` holding the client's vdb (or the
+`server:` tree of `--remote-vdb`), `var/lib/portage/world`, `world_sets` and
+`preserved_libs_registry`, `etc/profile.env` and `etc/ld.so.conf`, with an
+empty file for each preserved library. The server's own `ROOT` is neither read
+for installed state nor written: a remote run applies no global updates. The
+news notice counts the client's read state (`var/lib/gentoo/news`, copied into
+the stand-in) and writes nothing back. The binhost index cache stays under the server's
+`ROOT/var/cache/edb`.
+
 | Data | Default | Notes |
 |---|---|---|
 | `/etc/portage` (profiles, `package.*`, `make.conf`) | client | Resolution models the *client*. Pull-once-per-run keeps N units to one transfer. |

@@ -4,7 +4,7 @@ Placing the client's config root on the server for resolve runs.
 ## module
 - Resolve-path support (slice 5).
 
-## struct ConfigRootOverride
+## struct EnvOverride
 - Guards `PORTAGE_CONFIGROOT` for the whole resolve; every env read inside observes one constant value.
 
 ## struct PlacedConfig
@@ -24,6 +24,15 @@ Placing the client's config root on the server for resolve runs.
 - A step-2 hit (same-named server repo) is tried first; `find_repos` already sorts main-first.
 
 ## fn place_config_root
-- Backlog #171 follow-up 3 (owner Q9 = b): the server's own `make.globals` is located exactly the way the local path locates it (`resolve_config` reads `<config_root>/usr/share/portage/config/make.globals`, which is the live `/usr/share/portage/config/make.globals` for a `/` run; Portage sources it from `global_config_path` regardless of `config_root`, `config.py:446-499,569` + `_config/LocationsManager.py:413-415`). Read before the `ConfigRootOverride` repoints `PORTAGE_CONFIGROOT` at the placed dir, so this still names the server file. Under the client profile chain and the pulled `make.conf`: Portage's `config` stacking order.
+- Backlog #171 follow-up 3 (owner Q9 = b): the server's own `make.globals` is located exactly the way the local path locates it (`resolve_config` reads `<config_root>/usr/share/portage/config/make.globals`, which is the live `/usr/share/portage/config/make.globals` for a `/` run; Portage sources it from `global_config_path` regardless of `config_root`, `config.py:446-499,569` + `_config/LocationsManager.py:413-415`). Read before the `EnvOverride` repoints `PORTAGE_CONFIGROOT` at the placed dir, so this still names the server file. Under the client profile chain and the pulled `make.conf`: Portage's `config` stacking order.
 - Backlog #171 follow-up 4 (owner Q10 = b): `Server` placements are untouched by the remap.
 - Backlog #171 follow-up 5 (l171f; review of l171d/l171e): owner Q10, the client operates without the gentoo repository. `find_repos` on the placed root fails `NoReposConf` without the user `etc/portage/repos.conf` path, so both resolving paths hard-errored after a successful remap. Portage layers the global file before the user's in one parser, so the user wins per key (`repository/config.py:1488-1508`), and the user slot is never clobbered here. Absent on the server (or a directory rather than a file): contributes nothing. Same file-copy mechanism (with tmp cleanup) as the `make.globals` seed.
+
+## fn place_client_root
+- #1129. A stand-in `ROOT` was chosen over threading a second root through the resolver: every installed-state reader already takes `root`, so no reader can be missed. `PORTAGE_RUNNING_ROOT` points there too, or `BDEPEND` would read the server's `/`. Set only for the resolve path; `--remote-binpkg` resolves nothing.
+- The client vdb is read as a files tree (the merge driver writes nothing else). `--remote-vdb=server:` is linked, not copied; `--vdb-backend` does not reach it.
+- `--remote-edb` is not used: its default is built from the client's `--remote-root`, so the index cache stays under the server's `ROOT`.
+- Global updates are not applied to the copy: the client never gets them, so a plan made on moved names would not match what is on the client.
+
+## fn stand_in_preserved_libs
+- `preserved_lib_paths` prunes entries whose files are missing under `root`. `preserved_rebuild_atoms` finds consumers from `NEEDED.ELF.2` alone, so empty files are enough. A registry entry whose libraries are already gone on the client is not pruned.

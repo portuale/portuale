@@ -270,6 +270,44 @@ pub(crate) fn pull_dir(
             output.status.code().unwrap_or(-1)
         ));
     }
+    unpack_tar(&output.stdout, local_dir)
+}
+
+/// Pull those of `files` (relative to the client's `base`) that exist,
+/// following symlinks, into `local_dir`.
+///
+/// # Errors
+///
+/// The client script or the local unpack failed.
+pub(crate) fn pull_files(
+    ctx: &RemoteContext,
+    control: Option<&std::path::Path>,
+    base: &str,
+    files: &[&str],
+    local_dir: &std::path::Path,
+) -> Result<(), String> {
+    let script = format!(
+        "cd -- {} || exit 1\nfound=\nfor f in {}; do [ -e \"$f\" ] && found=\"$found $f\"; done\n\
+         [ -z \"$found\" ] || exec tar -chf - $found\n",
+        sh_quote(base),
+        files.join(" "),
+    );
+    let output = run_script_stdin(ctx, control, &script)?;
+    if !output.status.success() {
+        return Err(format!(
+            "mrg: pulling the installed state under {base} from {} failed (exit {})",
+            ctx.hostname,
+            output.status.code().unwrap_or(-1)
+        ));
+    }
+    if output.stdout.is_empty() {
+        return Ok(());
+    }
+    unpack_tar(&output.stdout, local_dir)
+}
+
+/// Unpack a tar stream into `local_dir`, creating it.
+fn unpack_tar(bytes: &[u8], local_dir: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir_all(local_dir).map_err(|e| format!("{}: {e}", local_dir.display()))?;
     let mut child = std::process::Command::new("tar")
         .args(["-xf", "-", "-C"])
@@ -284,13 +322,13 @@ pub(crate) fn pull_dir(
         .stdin
         .take()
         .ok_or_else(|| "mrg: tar stdin unavailable".to_string())?
-        .write_all(&output.stdout)
+        .write_all(bytes)
         .map_err(|e| format!("mrg: feeding local tar: {e}"))?;
     let unpack = child
         .wait_with_output()
         .map_err(|e| format!("mrg: waiting for local tar: {e}"))?;
     if !unpack.status.success() {
-        return Err("mrg: unpacking pulled config failed".to_string());
+        return Err("mrg: unpacking the pulled files failed".to_string());
     }
     Ok(())
 }

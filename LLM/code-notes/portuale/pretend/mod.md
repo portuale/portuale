@@ -36,7 +36,7 @@
 
 ## fn run
 - The CLI parse sets `ASK_ENTER_INVALID` again from argv or the defaults. The binhost-index overrides reset is review M4: a second in-process run must resolve from its own refresh.
-- `resolve_config` needs the main repo's location for package.mask/.unmask's repo-level source -- found via the same `find_repos` parsing `resolve_pretend_graph` uses internally; called again here since portage-profile cannot depend back on portage-repo. Resolved before `@world`/`@system` expansion: `@system`'s atom list lives in `config` (see portage-profile's `system_packages`). On the remote path the resolve already runs under `ConfigRootOverride`.
+- `resolve_config` needs the main repo's location for package.mask/.unmask's repo-level source -- found via the same `find_repos` parsing `resolve_pretend_graph` uses internally; called again here since portage-profile cannot depend back on portage-repo. Resolved before `@world`/`@system` expansion: `@system`'s atom list lives in `config` (see portage-profile's `system_packages`). On the remote path the resolve already runs under the `PORTAGE_CONFIGROOT` override.
 - Backlog #19 Slice 4: Portage never calls `display()` on the abort path (`actions.py:460-462`); the abort-path spec is `docs/history/abort-path-spec.md` §4. `PORTUALE_ABORT_PATH=0` keeps the legacy full list (gate G0.4).
 - A top-level atom's own NoVisibleCandidate never reaches the display: `resolve_pretend_graph` already aborted the whole call (see its doc comment).
 - Portage resolves COLUMNWIDTH (and warns on an unparsable value) as part of general display setup, unconditionally.

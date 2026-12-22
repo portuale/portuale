@@ -38,6 +38,9 @@ const CONFIG_MEMORY_PATH: &str = "var/lib/portage/config";
 const WORLD_PATH: &str = "var/lib/portage/world";
 /// The world-sets file under a root.
 const WORLD_SETS_PATH: &str = "var/lib/portage/world_sets";
+/// The stores a `files` root keeps beside the installed database that a
+/// resolve reads, relative to the root: for copying another root's state.
+pub const STORE_FILES: [&str; 3] = [WORLD_PATH, WORLD_SETS_PATH, PRESERVED_LIBS_PATH];
 
 impl FilesDb {
     /// `<vdb>/<category>/-MERGING-<pf>`, no I/O.

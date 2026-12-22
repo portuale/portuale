@@ -132,8 +132,8 @@ of the client's installed-package database, and ships, installs and records
 nothing. These may still be left behind: the ssh control socket and its
 directory, the `known_hosts` entry of a first contact, the server's binhost
 index cache and the `--remote-workdir` directory that the client check creates.
-The plan is resolved against the installed packages under the **server's**
-`ROOT`, not the client's, both in the preview and in the real run.
+The plan is resolved against the **client's** installed state, both in the
+preview and in the real run; the server's installed packages are not read.
 
 `--remote-ssh-args` is one free-text value that is passed to ssh without
 being checked token by token. A client can therefore make the server run any
