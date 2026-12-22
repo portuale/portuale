@@ -1399,3 +1399,7 @@ A row masked, removed from the tree, or given a new unmet dependency after the f
 ## #1105: a sub-slot blocker matches only its sub-slot (2026-12-22)
 
 A merge row's blocker candidate used the main slot as its sub-slot, so `!cat/pkg:0/0` matched a `0/1` instance and the plan reported a blocker that does not exist. Pinned by pmtest `test_1105_blocker_sub_slot.py` (`0/1` no row, `0/0` row) and checked with `emerge -p dev-ml/findlib` on an empty `ROOT`; the L0 bed stays at 0 unexplained. Not proven: an installed instance rebuilt at the same version with a changed sub-slot keeps the installed sub-slot as its candidate.
+
+## #1106: a cross-root plan merges a run-time `:=` ring (2026-12-22)
+
+With `ROOT` other than `/`, Portage marks every such edge `cross` and relaxes `runtime_slot_op`; portuale had no such flag and reported `systemd` <-> `pam` as unbreakable. Pinned by pmtest `test_1106_cross_root_slot_op_ring.py`; `emerge -p sys-libs/pam` on an empty `ROOT` plans; the L0 bed stays at 0 unexplained. Not proven: the merge order of the whole ring equals Portage's (the two host plans hold the same rows in a different order), and the pubgrub/resolvo path (#1107).

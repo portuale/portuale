@@ -216,6 +216,15 @@ pub(crate) fn dep_child_root(owner_targets_running_root: bool, key: u8) -> bool 
     }
 }
 
+/// Mark the edges whose child lands outside the running root: in a cross-root
+/// run those of the run-time keys of a target-root owner.
+// Portage: depgraph.py, _cross
+pub(crate) fn mark_cross_edges(deps: &mut [DepEdge], cross_run: bool, owner_running: bool) {
+    for d in deps {
+        d.priority.cross = cross_run && !dep_child_root(owner_running, d.key);
+    }
+}
+
 /// Attribute a skipped-update row's missed node and merge parent to their resolving
 /// roots, for the per-node `to '<root>'` suffix and per-root USE. The parent sits in
 /// its entry's root (first merge-match wins); the miss sits where the rejecting

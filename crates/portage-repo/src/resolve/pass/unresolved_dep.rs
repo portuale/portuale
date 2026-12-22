@@ -925,7 +925,7 @@ pub(crate) fn record_unresolved_dep(args: RecordUnresolvedDepArgs<'_>) {
     {
         return;
     }
-    let already_installed_deps = enqueue_installed_deps(EnqueueInstalledDepsArgs {
+    let mut already_installed_deps = enqueue_installed_deps(EnqueueInstalledDepsArgs {
         outcome: &outcome,
         ctx,
         depth,
@@ -935,6 +935,11 @@ pub(crate) fn record_unresolved_dep(args: RecordUnresolvedDepArgs<'_>) {
         config,
         union_constraints,
     });
+    crate::mark_cross_edges(
+        &mut already_installed_deps,
+        ctx.cross_root().is_some(),
+        item_targets_running_root,
+    );
     let NvcSuggestionsOut {
         keyword_suggestion,
         use_suggestion,

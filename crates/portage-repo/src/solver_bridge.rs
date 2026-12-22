@@ -10294,6 +10294,7 @@ mod tests {
                 buildtime_slot_op: false,
                 runtime_slot_op: false,
                 optional: false,
+                cross: false,
                 satisfied: false,
             },
             disjunctive: false,

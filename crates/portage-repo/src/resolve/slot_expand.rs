@@ -750,8 +750,13 @@ pub(crate) fn enqueue_flipped_tokens(args: EnqueueFlippedTokensArgs<'_>) -> Cont
         })
         .collect();
     if !new_targets.is_empty() {
-        let fresh_edges =
+        let mut fresh_edges =
             merge_order::dep_edges_from_metadata(delta_meta, new_use, portage_order_keys, false);
+        crate::mark_cross_edges(
+            &mut fresh_edges,
+            ctx.cross_root().is_some(),
+            state.entries[existing_idx].targets_running_root,
+        );
         let entry_deps = &mut state.entries[existing_idx].deps;
         for edge in fresh_edges {
             if new_targets.contains(&(edge.category.clone(), edge.package.clone()))

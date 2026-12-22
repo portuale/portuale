@@ -131,7 +131,8 @@ pub(crate) fn find_hard_cycles(args: FindHardCyclesArgs<'_>) -> Vec<Vec<String>>
             (d.alt.is_none() || kept[owner_idx].contains(&ei))
                 && d.category == entries[dep_idx].category
                 && d.package == entries[dep_idx].package
-                && (d.priority.buildtime_slot_op || d.priority.runtime_slot_op)
+                && (d.priority.buildtime_slot_op
+                    || (d.priority.runtime_slot_op && !d.priority.cross))
                 && !d.priority.optional
                 && !dep_edge_satisfied_by_installed(
                     edge_check_root(
@@ -176,7 +177,8 @@ pub(crate) fn find_hard_cycles(args: FindHardCyclesArgs<'_>) -> Vec<Vec<String>>
             if dep.alt.is_some() && !kept[oi].contains(&ei) {
                 continue;
             }
-            if !(dep.priority.buildtime_slot_op || dep.priority.runtime_slot_op)
+            if !(dep.priority.buildtime_slot_op
+                || (dep.priority.runtime_slot_op && !dep.priority.cross))
                 || dep.priority.optional
             {
                 continue;

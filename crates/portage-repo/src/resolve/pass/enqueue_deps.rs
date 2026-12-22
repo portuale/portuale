@@ -159,6 +159,12 @@ pub(crate) fn record_merge_order_deps(args: RecordMergeOrderDepsArgs<'_>) {
         portage_order_keys,
         candidate_source == CandidateSource::Binary,
     );
+    let owner_running = state.entries[entry_idx].targets_running_root;
+    crate::mark_cross_edges(
+        &mut state.entries[entry_idx].deps,
+        ctx.cross_root().is_some(),
+        owner_running,
+    );
     // The running-root subgraph's own cycle scope, for the merge-order digraph
     // too: a running `BDEPEND` edge into a visited package that already leads
     // back here is dropped, like the old sidecar `seen` guard. Running `DEPEND`

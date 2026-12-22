@@ -4,8 +4,8 @@ use crate::merge_order::*;
 use crate::parse_dep_atom;
 
 /// The per-edge dependency classification driving every `ignore_priority` decision.
-/// `cross` is always `false` (one root at a time); `ignored` is expressed by
-/// dropping keys from the walk. `satisfied` is filled in by `build_digraph`.
+/// `cross` marks an edge whose child lands outside the running root; `ignored`
+/// is expressed by dropping keys from the walk. `satisfied` is filled in by `build_digraph`.
 /// Portage: _emerge/DepPriority.py, DepPriority
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DepPriority {
@@ -15,6 +15,7 @@ pub struct DepPriority {
     pub buildtime_slot_op: bool,
     pub runtime_slot_op: bool,
     pub optional: bool,
+    pub cross: bool,
     /// An already-installed package matches this atom, so the edge can be relaxed
     /// to break a cycle.
     pub satisfied: bool,
@@ -286,7 +287,7 @@ pub(crate) fn n_ignore_runtime_post(p: &DepPriority) -> bool {
 }
 
 pub(crate) fn n_ignore_runtime(p: &DepPriority) -> bool {
-    !p.runtime_slot_op && (p.optional || !p.buildtime)
+    !(p.runtime_slot_op && !p.cross) && (p.optional || !p.buildtime)
 }
 
 // `_emerge/DepPrioritySatisfiedRange.py`.
@@ -351,7 +352,7 @@ pub(crate) fn s_ignore_satisfied_buildtime_slot_op(p: &DepPriority) -> bool {
 }
 
 pub(crate) fn s_ignore_runtime(p: &DepPriority) -> bool {
-    (!p.runtime_slot_op || p.satisfied) && (p.satisfied || p.optional || !p.buildtime)
+    (!p.runtime_slot_op || p.satisfied || p.cross) && (p.satisfied || p.optional || !p.buildtime)
 }
 
 /// `ignore_priority.__name__` for the trace, so a portuale `MO_SEL` line lines up

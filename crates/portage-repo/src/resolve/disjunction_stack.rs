@@ -932,11 +932,16 @@ fn enqueue_chosen_atoms(args: EnqueueChosenAtomsArgs<'_>) {
                 } else {
                     &["RDEPEND", "IDEPEND", "PDEPEND", "DEPEND", "BDEPEND"]
                 };
-                let fresh_edges = merge_order::dep_edges_from_metadata(
+                let mut fresh_edges = merge_order::dep_edges_from_metadata(
                     delta_meta,
                     &entry.use_flags,
                     portage_order_keys,
                     false,
+                );
+                crate::mark_cross_edges(
+                    &mut fresh_edges,
+                    ctx.cross_root().is_some(),
+                    entry.owner_targets_running_root,
                 );
                 let slot_key = (
                     entry.owner.0.clone(),

@@ -10,6 +10,7 @@ fn prio(word: u64) -> DepPriority {
         buildtime_slot_op: word & 8 != 0,
         runtime_slot_op: word & 16 != 0,
         optional: word & 32 != 0,
+        cross: false,
         satisfied: word & 64 != 0,
     }
 }
