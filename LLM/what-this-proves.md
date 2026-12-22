@@ -1431,3 +1431,7 @@ Run-and-build dependencies are planned in both roots. A merge without the runnin
 ## #1113: fixture cache entries (2026-12-22)
 
 The three pins pass in a checkout the host depcache has never seen.
+
+## #1061 closed (2026-12-22)
+
+`--shell brush` puts each external command of a phase in the package's leaf cgroup. What this proves: in a container with its own cgroup namespace and a writable cgroupfs, a source build with `--shell brush` ran the phase's command in `/portage/emerge-4/test-brush_cgprobe-1` while the shell itself stayed in `/`, and the build's CPU summary (3.51s) matched the bash run (3.41s); the glibc+bash merge gate passes on the files, sqlite and redb VDB backends (`LLM/evidence/merge-gate-1061-brush-cgroup.md`). What it does not prove: CPU used by shell builtins and by interpreting the script (not counted by design), memory and I/O figures, a command that forks before it joins the cgroup, or a run under isolation or `userpriv` (`src_*` phases run in bash there). Podman mounts cgroupfs read-only by default, so the existing beds do not exercise cgroup accounting.
