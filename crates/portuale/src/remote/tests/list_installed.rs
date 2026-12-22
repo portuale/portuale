@@ -406,13 +406,11 @@ fn remote_list_installed_installs_no_client_binary() {
 }
 
 /// The client tree crosses the connection once; the server tree needs no
-/// spawn. The lock serialises against the other in-process `pull_dir`
-/// callers (every one holds it: config placements and merge stages).
+/// spawn.
 /// Portage has no remote mode; the entry's one-round-trip demand, the
 /// pull is `remote/ssh.rs` (`pull_dir`).
 #[test]
 fn list_installed_pulls_the_client_tree_once_and_reads_the_server_tree_directly() {
-    let _env_guard = PLACED_CONFIG_ENV_LOCK.lock().unwrap();
     let tree = ListTree::fresh("one-connection");
     write_vdb_entry(VdbEntryArgs {
         vdb: &tree.vdb(),

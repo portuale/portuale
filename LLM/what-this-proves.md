@@ -1431,3 +1431,7 @@ Run-and-build dependencies are planned in both roots. A merge without the runnin
 ## Shorter skipped-update block (2026-12-22)
 
 Under the unchanged `WARNING` line and slot header, portuale prints the missed package with only the USE flag at fault, then `needs:` / `by:` per parent. Pinned by the contract suite; the bed compares identities only and was not run.
+
+## #1114: library tests that failed now and then (2026-12-22)
+
+Four causes, all in the tests: a process-wide environment variable, a process-wide counter, a freed port given to another test's server, and a freshly written script executed while busy. Repeated runs no longer fail. Not proven: the two pseudo-terminal tests, which failed once and are filed as #1115.

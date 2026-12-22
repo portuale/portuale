@@ -222,22 +222,24 @@ pub(crate) fn run_raw_command(
     }
 }
 
-/// Test-only count of `pull_dir` spawns, so a test can prove the client
-/// tree crosses the connection exactly once. Release builds compile it out.
+// Test-only count of `pull_dir` spawns, so a test can prove the client
+// tree crosses the connection exactly once. It is per thread, so tests
+// running in parallel do not count each other. Release builds compile it out.
 #[cfg(test)]
-pub(crate) static PULL_DIR_CALLS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-
-/// Read the [`PULL_DIR_CALLS`] count.
-#[cfg(test)]
-pub(crate) fn pull_dir_calls() -> usize {
-    PULL_DIR_CALLS.load(std::sync::atomic::Ordering::SeqCst)
+thread_local! {
+    static PULL_DIR_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Reset the [`PULL_DIR_CALLS`] count.
+/// Read this thread's `pull_dir` count.
+#[cfg(test)]
+pub(crate) fn pull_dir_calls() -> usize {
+    PULL_DIR_CALLS.get()
+}
+
+/// Reset this thread's `pull_dir` count.
 #[cfg(test)]
 pub(crate) fn reset_pull_dir_calls() {
-    PULL_DIR_CALLS.store(0, std::sync::atomic::Ordering::SeqCst);
+    PULL_DIR_CALLS.set(0);
 }
 
 /// Pull a remote directory to a local one (`tar -c` remotely, `tar -x`
@@ -249,7 +251,7 @@ pub(crate) fn pull_dir(
     local_dir: &std::path::Path,
 ) -> Result<(), String> {
     #[cfg(test)]
-    PULL_DIR_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    PULL_DIR_CALLS.set(PULL_DIR_CALLS.get() + 1);
     let output = run_raw_command(
         ctx,
         control,

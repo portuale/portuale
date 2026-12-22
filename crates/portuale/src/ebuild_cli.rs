@@ -424,29 +424,15 @@ mod tests {
             &["foo-1.0.ebuild", "fetch"],
         );
         assert!(parse_cli(&argv).unwrap().skip_manifest);
-        // The real entry reads the variable once and parses the combined
-        // argv once: no recursion, so setting the variable twice cannot
-        // double-expand.
-        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let saved = std::env::var("EBUILD_DEFAULT_OPTS").ok();
-        // SAFETY: env mutation is unsafe on edition 2024; this serial
-        // test scopes every write behind `ENV_LOCK` (held by `_guard`)
-        // and restores the previous value before returning.
-        unsafe {
-            std::env::set_var("EBUILD_DEFAULT_OPTS", "--force");
-        }
-        let argv = prepend_default_opts(&args(&["foo-1.0.ebuild", "clean"]));
+        // The combined argv is parsed once: no recursion, so the variable
+        // cannot double-expand.
+        let argv = with_var("--force", &["foo-1.0.ebuild", "clean"]);
         assert!(parse_cli(&argv).unwrap().force);
-        let argv =
-            prepend_default_opts(&args(&["--ignore-default-opts", "foo-1.0.ebuild", "clean"]));
+        let argv = with_var(
+            "--force",
+            &["--ignore-default-opts", "foo-1.0.ebuild", "clean"],
+        );
         assert!(!parse_cli(&argv).unwrap().force);
-        unsafe {
-            match saved {
-                Some(v) => std::env::set_var("EBUILD_DEFAULT_OPTS", v),
-                None => std::env::remove_var("EBUILD_DEFAULT_OPTS"),
-            }
-        }
     }
 
     #[test]

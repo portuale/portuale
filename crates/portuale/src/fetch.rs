@@ -1199,6 +1199,8 @@ mod tests {
     #[test]
     fn fetch_src_uri_runs_a_configured_fetchcommand() {
         // A configured FETCHCOMMAND is spawned directly, with substitutions.
+        // The script runs through `sh`: executing a file another test's fork
+        // may still hold open for writing fails with "Text file busy".
         let (uri_base, handle) = serve_once(b"hello world".to_vec());
         let uri = format!("{uri_base} -> hello-1.0.tar.gz");
         let pkg_dir = tempdir();
@@ -1221,11 +1223,11 @@ mod tests {
 
         let fetch_commands = portage_fetch::FetchCommands {
             fetchcommand: Some(format!(
-                "{} \"${{DISTDIR}}/${{FILE}}\" \"${{URI}}\"",
+                "/bin/sh {} \"${{DISTDIR}}/${{FILE}}\" \"${{URI}}\"",
                 script.display()
             )),
             resumecommand: Some(format!(
-                "{} \"${{DISTDIR}}/${{FILE}}\" \"${{URI}}\"",
+                "/bin/sh {} \"${{DISTDIR}}/${{FILE}}\" \"${{URI}}\"",
                 script.display()
             )),
             ..portage_fetch::FetchCommands::default()
@@ -2578,19 +2580,18 @@ mod tests {
         );
     }
 
-    /// A definitely-closed localhost port, so the failure text pins the tried
-    /// order without any server.
-    fn closed_port() -> u16 {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    }
+    /// Localhost addresses where nothing listens, so the failure text pins the
+    /// tried order without any server. The ports are privileged: the system
+    /// never hands them to another test's server.
+    const CLOSED_HOST: &str = "http://127.0.0.1:1";
+    const OTHER_CLOSED_HOST: &str = "http://127.0.0.1:2";
 
     /// The failure report lists candidates in tried order: mirrors before
     /// literals by default, literal first under primaryuri.
     #[test]
     fn fetch_src_uri_tries_candidates_in_assembled_order() {
-        let public = format!("http://127.0.0.1:{}", closed_port());
-        let literal = format!("http://127.0.0.1:{}/f-1.0.tar.gz", closed_port());
+        let public = format!("{CLOSED_HOST}/distfiles/");
+        let literal = format!("{OTHER_CLOSED_HOST}/f-1.0.tar.gz");
         let run = |restrict_primaryuri: bool| {
             let pkg_dir = tempdir();
             let distdir = tempdir();
@@ -2600,7 +2601,7 @@ mod tests {
                 &literal,
                 &FetchOptions {
                     distdir: distdir.path().to_path_buf(),
-                    gentoo_mirrors: vec![public.clone()],
+                    gentoo_mirrors: vec![CLOSED_HOST.to_string()],
                     restrict_primaryuri,
                     ..FetchOptions::default()
                 },
@@ -2627,7 +2628,7 @@ mod tests {
     /// in both primaryuri modes.
     #[test]
     fn fetch_src_uri_attempts_a_repeated_candidate_only_once() {
-        let mirror_root = format!("http://127.0.0.1:{}", closed_port());
+        let mirror_root = CLOSED_HOST;
         let expanded = format!("{mirror_root}/foo-1.0.tar.gz");
         for restrict_primaryuri in [false, true] {
             let repo_root = tempdir();

@@ -743,6 +743,7 @@ mod tests {
                 .args(args.iter().filter(|a| a.starts_with("--")))
                 .arg(ebuild)
                 .args(args.iter().filter(|a| !a.starts_with("--")))
+                .env_remove("EBUILD_DEFAULT_OPTS")
                 .env("PORTAGE_TMPDIR", self.path("tmp"))
                 .env("DISTDIR", self.path("distdir"))
                 .env("GENTOO_MIRRORS", mirror.unwrap_or(&default_mirror));
