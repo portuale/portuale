@@ -1427,3 +1427,7 @@ The entry above closed it on a wrong reason: brush's external commands are separ
 ## #1110 and #1112: both roots planned, and the merge says where rows go (2026-12-22)
 
 Run-and-build dependencies are planned in both roots. A merge without the running-root opt-in warns before it puts those rows into `ROOT`. Not proven: that the extra running-root rebuilds are all needed (#1111), and a real cross-root build that uses the running root's copy.
+
+## Shorter skipped-update block (2026-12-22)
+
+Under the unchanged `WARNING` line and slot header, portuale prints the missed package with only the USE flag at fault, then `needs:` / `by:` per parent. Pinned by the contract suite; the bed compares identities only and was not run.

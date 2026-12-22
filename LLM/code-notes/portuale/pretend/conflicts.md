@@ -28,11 +28,12 @@ Slot-conflict text helpers. Context moved out of the code comments (#336 Phase 7
 ## fn render_pkg_use_display
 - The pairs come from `portage_repo::pkg_use_display_for`. Portage always renders a `USE=` field even with no flags (`var_order.insert(0, "USE")` + the unconditional `flag_displays.append`), so an empty slice still yields `USE=""`. Colorization of the flag tokens (Portage `UseFlagDisplay.__str__`'s `red`/`blue`) is cut -- it is a no-op under `emerge -p` without `--color=y` anyway.
 
-## fn skipped_node_suffix
-- Backlog #242 Slice D: `running` is the row's `missed_targets_running_root` / `consumer_targets_running_root`; the path comes from the display roots (target `root`, `running_root` when the row rides it). Portage's bare `/`-rooted missed line stays bare.
-- Backlog #242 Slice D: Portage `Package.__str__`'s own quoted destination (`Package.py:568-608`) for a scheduled-for-merge skipped-block node whose OWN root is not `/` — ` to '<ROOT>'`, inside the paren, or empty when that root is `/` (Portage's bare `/`-rooted missed line). `running` is the row's `missed_targets_running_root` / `consumer_targets_running_root`; the path comes from the display roots (target `root`, `running_root` when the row rides it).
+## fn skip_conflict_use_display
+- Prints only the flags that make an atom reject the missed package: a plain `[flag]` / `[-flag]` the package does not satisfy, else (nothing plain at fault and the slot matches) the flags of the conditional tokens. Portage prints the whole `pkg_use_display` here; on a real system that wraps the terminal and hides the flag (owner choice 2026-12-22).
+- `USE_EXPAND` groups are matched by putting the lowercased group name back in front of the token.
 
 ## fn skip_conflict_caret_line
+- The skipped-update block no longer prints the marker line (a wrapping terminal broke it); the `^` positions only select what to color in the `needs:` atom.
 - Backlog #90 (S2), extended by #230: Portage's `format_unmatched_atom` (`_emerge/resolver/output.py:892`) marks the leading operator chars plus the version token (`~` + `1.0` in `~dev-libs/whblocker-1.0`, staged oracle), plus a `:slot[/sub-slot][op]` span when the atom carries one that mismatches the missed package (`:967-975`). Spans are computed on the raw atom text with no color realignment -- the same deliberate divergence as the slot block's markers. No grounded case carries USE-deps on a skipped row, so USE-token spans stay cut. `highlight_version` is Portage's `highlight_version` (#270).
 - A trailing `-rN` revision is left out of the version span (no oracle covers it).
 - Portage's `highlight_slot`: the atom names a slot (or sub-slot) the missed package does not have. The span covers `:slot`, the `/sub-slot` half when present, and the trailing slot operator (`=`/`*`), anchored on its occurrence in the raw atom text.

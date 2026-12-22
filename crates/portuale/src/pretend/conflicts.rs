@@ -384,22 +384,6 @@ pub(crate) fn render_pkg_use_display(disp: &[(String, String)]) -> String {
     out
 }
 
-/// Portage's `Package.__str__` quoted destination for a skipped-block node
-/// whose own root is not `/` -- ` to '<ROOT>'`, inside the paren, or empty
-/// when that root is `/`. `running` selects which display root applies.
-/// Portage: _emerge/Package.py, Package.__str__
-pub(crate) fn skipped_node_suffix(
-    running: bool,
-    root: &Path,
-    running_root: Option<&Path>,
-) -> String {
-    let own: Option<&Path> = if running { running_root } else { Some(root) };
-    match own {
-        Some(r) if r != Path::new("/") => format!(" to '{}'", r.display()),
-        _ => String::new(),
-    }
-}
-
 /// The ` for <ROOT>/` that a skipped-update header carries when the node's own
 /// root is not `/`. A plain `ROOT != "/"` test, not the running-root rule.
 /// Portage: depgraph.py, _show_missed_update_slot_conflicts
@@ -417,9 +401,90 @@ pub(crate) fn skipped_header_root_suffix(
     }
 }
 
-/// The `^` marker line under a skip-conflict pin: operator chars plus version,
-/// plus a `:slot[/sub-slot][op]` span when the atom carries one the missed
-/// package lacks. USE-token spans are cut.
+/// The full names of the flags enabled in a package's USE display, with the
+/// `USE_EXPAND` groups put back under their prefix.
+fn enabled_display_flags(pkg_use: &[(String, String)]) -> HashSet<String> {
+    pkg_use
+        .iter()
+        .flat_map(|(group, flags)| flags.split(' ').map(move |t| (group, t)))
+        .filter(|(_, t)| !t.starts_with('-') && !t.starts_with("(-"))
+        .map(|(group, t)| display_flag_name(group, t))
+        .collect()
+}
+
+/// The flag a token of a USE display stands for.
+fn display_flag_name(group: &str, token: &str) -> String {
+    let bare = token.trim_matches(|c| matches!(c, '(' | ')' | '*' | '%' | '-'));
+    if group == "USE" {
+        bare.to_string()
+    } else {
+        format!("{}_{bare}", group.to_ascii_lowercase())
+    }
+}
+
+/// The ` USE="..."` text of a skipped package's line: only the flags that
+/// make one of `atoms` reject it, or empty when none does.
+pub(crate) fn skip_conflict_use_display(
+    atoms: &[&str],
+    pkg_slot: &str,
+    pkg_sub_slot: &str,
+    pkg_use: &[(String, String)],
+    color: &Colorizer,
+) -> String {
+    let enabled = enabled_display_flags(pkg_use);
+    let known: HashSet<String> = pkg_use
+        .iter()
+        .flat_map(|(group, flags)| flags.split(' ').map(|t| display_flag_name(group, t)))
+        .collect();
+    let mut wanted: HashSet<&str> = HashSet::new();
+    for atom in atoms {
+        let (Some(open), Some(close)) = (atom.find('['), atom.rfind(']')) else {
+            continue;
+        };
+        let mut conditional = Vec::new();
+        let mut violated = Vec::new();
+        for token in atom.get(open + 1..close).unwrap_or("").split(',') {
+            let bare = token.trim_start_matches(['!', '-']);
+            let name = bare.trim_end_matches(['=', '?']);
+            let name = name.split('(').next().unwrap_or(name);
+            if token.starts_with('!') || token.ends_with(['=', '?']) {
+                conditional.push(name);
+            } else if known.contains(name) && enabled.contains(name) == token.starts_with('-') {
+                violated.push(name);
+            }
+        }
+        if !violated.is_empty() {
+            wanted.extend(violated);
+        } else if !skip_conflict_rejects_slot(atom, pkg_slot, pkg_sub_slot) {
+            // Only a conditional token can be at fault; show what the package has.
+            wanted.extend(conditional);
+        }
+    }
+    let mut out = String::new();
+    for (group, flags) in pkg_use {
+        let kept: Vec<String> = flags
+            .split(' ')
+            .filter(|t| wanted.contains(display_flag_name(group, t).as_str()))
+            .map(|t| color.c("BAD", t))
+            .collect();
+        if !kept.is_empty() {
+            out.push_str(&format!(" {group}=\"{}\"", kept.join(" ")));
+        }
+    }
+    out
+}
+
+/// Whether `atom` names a slot or sub-slot the package does not have.
+pub(crate) fn skip_conflict_rejects_slot(atom: &str, pkg_slot: &str, pkg_sub_slot: &str) -> bool {
+    portage_dep::parse_atom(atom).is_some_and(|a| {
+        a.slot.as_deref().is_some_and(|s| s != pkg_slot)
+            || a.sub_slot.as_deref().is_some_and(|s| s != pkg_sub_slot)
+    })
+}
+
+/// The parts of a rejecting atom the missed package does not satisfy, marked
+/// with `^`: operator chars plus version, a `:slot[/sub-slot][op]` span, and
+/// `[flag]` tokens. The caller colors those parts of the atom.
 /// Portage: resolver/output.py, format_unmatched_atom
 pub(crate) fn skip_conflict_caret_line(
     atom: &str,
@@ -453,25 +518,22 @@ pub(crate) fn skip_conflict_caret_line(
         }
     }
     // The span covers `:slot`, the `/sub-slot` half, and a trailing operator.
-    if let Some(a) = parsed.as_ref() {
-        let slot_mismatch = a.slot.as_deref().is_some_and(|s| s != pkg_slot);
-        let sub_mismatch = a.sub_slot.as_deref().is_some_and(|s| s != pkg_sub_slot);
-        if (slot_mismatch || sub_mismatch)
-            && let Some(slot) = a.slot.as_deref()
-        {
-            let mut slot_str = format!(":{slot}");
-            if let Some(sub) = a.sub_slot.as_deref() {
-                slot_str.push('/');
-                slot_str.push_str(sub);
-            }
-            match a.slot_operator {
-                Some(portage_dep::SlotOperator::Star) => slot_str.push('*'),
-                Some(portage_dep::SlotOperator::Equals) => slot_str.push('='),
-                None => {}
-            }
-            if let Some(start) = atom.find(slot_str.as_str()) {
-                spans.push((start, start + slot_str.len()));
-            }
+    if let Some(a) = parsed.as_ref()
+        && skip_conflict_rejects_slot(atom, pkg_slot, pkg_sub_slot)
+        && let Some(slot) = a.slot.as_deref()
+    {
+        let mut slot_str = format!(":{slot}");
+        if let Some(sub) = a.sub_slot.as_deref() {
+            slot_str.push('/');
+            slot_str.push_str(sub);
+        }
+        match a.slot_operator {
+            Some(portage_dep::SlotOperator::Star) => slot_str.push('*'),
+            Some(portage_dep::SlotOperator::Equals) => slot_str.push('='),
+            None => {}
+        }
+        if let Some(start) = atom.find(slot_str.as_str()) {
+            spans.push((start, start + slot_str.len()));
         }
     }
     // A `[flag]` / `[-flag]` token the missed package does not satisfy.
@@ -479,13 +541,7 @@ pub(crate) fn skip_conflict_caret_line(
     if let (Some(open), Some(close)) = (atom.find('['), atom.rfind(']'))
         && open < close
     {
-        let enabled: HashSet<&str> = pkg_use
-            .iter()
-            .filter(|(name, _)| name == "USE")
-            .flat_map(|(_, flags)| flags.split(' '))
-            .filter(|t| !t.starts_with('-') && !t.starts_with("(-"))
-            .map(|t| t.trim_matches(|c| matches!(c, '(' | ')' | '*' | '%')))
-            .collect();
+        let enabled = enabled_display_flags(pkg_use);
         let mut at = open + 1;
         for token in atom[open + 1..close].split(',') {
             let bare = token.trim_end_matches(['=', '?']);

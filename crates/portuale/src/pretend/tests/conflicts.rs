@@ -291,3 +291,26 @@ fn skipped_header_root_suffix_is_a_plain_root_test() {
         ""
     );
 }
+
+#[test]
+fn skip_missed_use_names_only_the_flags_at_fault() {
+    let pkg_use = vec![
+        ("USE".to_string(), "-nginx ssl -test".to_string()),
+        ("PYTHON_TARGETS".to_string(), "python3_13".to_string()),
+    ];
+    let off = Colorizer::new(false);
+    let shown = |atoms: &[&str]| skip_conflict_use_display(atoms, "0", "0", &pkg_use, &off);
+    assert_eq!(shown(&["a/b[nginx,ssl]"]), " USE=\"-nginx\"");
+    // A USE_EXPAND flag is read from its own group.
+    assert_eq!(shown(&["a/b[python_targets_python3_13]"]), "");
+    assert_eq!(
+        shown(&["a/b[-python_targets_python3_13]"]),
+        " PYTHON_TARGETS=\"python3_13\""
+    );
+    // A conditional token names the flag without saying which way.
+    assert_eq!(shown(&["a/b[ssl?]"]), " USE=\"ssl\"");
+    // A token the package satisfies is not at fault.
+    assert_eq!(shown(&["<a/b-1.0[ssl]"]), "");
+    // Several rejecting atoms share one line, in the package's own order.
+    assert_eq!(shown(&["a/b[test]", "a/b[nginx]"]), " USE=\"-nginx -test\"");
+}

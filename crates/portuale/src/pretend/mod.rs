@@ -664,13 +664,14 @@ pub(crate) fn finish_run(args: FinishRunArgs<'_>) -> ExitCode {
 
     // Display-time gate over the run-shared allow-list (surviving entries
     // are listed, so the gate passes everything through).
-    show_skipped_updates(
+    show_skipped_updates(ShowSkippedUpdatesArgs {
         plan,
         opts,
         result,
         root,
-        portage_repo::CategoryGate::new(repos, categories, config_root),
-    );
+        gate: portage_repo::CategoryGate::new(repos, categories, config_root),
+        color: &color,
+    });
 
     show_skipped_missing_deps(opts.quiet, opts.debug, result, &color, root);
     show_circular_dependency_skips(opts.quiet, opts.debug, result, root, &color);

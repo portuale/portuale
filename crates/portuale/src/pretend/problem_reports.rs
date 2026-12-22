@@ -504,14 +504,26 @@ pub(crate) fn show_circular_dependency_skips(
     }
 }
 
+/// The values [`show_skipped_updates`] reads from its caller.
+pub(crate) struct ShowSkippedUpdatesArgs<'a> {
+    pub(crate) plan: &'a ResolvePlan,
+    pub(crate) opts: &'a EmergeOpts<'a>,
+    pub(crate) result: &'a GraphResult,
+    pub(crate) root: &'a Path,
+    pub(crate) gate: portage_repo::CategoryGate<'a>,
+    pub(crate) color: &'a Colorizer,
+}
+
 /// Updates skipped by slot conflicts or masks.
-pub(crate) fn show_skipped_updates(
-    plan: &ResolvePlan,
-    opts: &EmergeOpts<'_>,
-    result: &GraphResult,
-    root: &Path,
-    gate: portage_repo::CategoryGate<'_>,
-) {
+pub(crate) fn show_skipped_updates(args: ShowSkippedUpdatesArgs<'_>) {
+    let ShowSkippedUpdatesArgs {
+        plan,
+        opts,
+        result,
+        root,
+        gate,
+        color,
+    } = args;
     let ResolvePlan {
         root_deps_running_root,
         running_config,
@@ -520,11 +532,10 @@ pub(crate) fn show_skipped_updates(
     let &EmergeOpts { quiet, debug, .. } = opts;
     // The slot-conflict missed-update block, printed after the merge list
     // with rc 0. Rows naming the same missed package group into one block.
-    // Each package renders with its effective USE display; destinations
-    // follow the per-node rule (quoted `to '<root>'` iff the node's own
-    // root is not `/`). A top-level `(Argument)` parent renders as the bare
-    // indented arg line with no atom and no marker. Suppressed under
-    // `--quiet` unless `--debug`; `--json` and `--columns` never reach here.
+    // Each block is the missed package with the USE flags at fault, then one
+    // `needs:`/`by:` pair per rejecting parent, kept short so that a narrow
+    // terminal does not break it. Suppressed under `--quiet` unless
+    // `--debug`; `--json` and `--columns` never reach here.
     // Portage: depgraph.py, _conflict_missed_update
     if !(quiet && !debug) && !result.skipped_updates.is_empty() {
         println!(
@@ -545,13 +556,7 @@ pub(crate) fn show_skipped_updates(
                 header.category, header.package, header.slot
             );
             println!();
-            // Per-node destination and own-root USE paint, like the missed
-            // line above.
-            let missed_suffix = skipped_node_suffix(
-                header.missed_targets_running_root,
-                root,
-                root_deps_running_root.as_deref(),
-            );
+            // The root's own profile paints the USE of the node riding it.
             let missed_use = if header.missed_targets_running_root
                 && let Some(cfg) = running_config.as_ref()
             {
@@ -569,86 +574,39 @@ pub(crate) fn show_skipped_updates(
                 Some(id) => ("binary", format!("-{id}")),
                 None => ("ebuild", String::new()),
             };
+            let atoms: Vec<&str> = group
+                .iter()
+                .filter(|s| !s.consumer_cpv.is_empty())
+                .map(|s| s.atom.as_str())
+                .collect();
+            let missed_slot = if atoms.iter().any(|atom| {
+                skip_conflict_rejects_slot(atom, &header.slot, &header.skipped_sub_slot)
+            }) {
+                format!(":{}/{}", header.slot, header.skipped_sub_slot)
+            } else {
+                String::new()
+            };
             println!(
                 // match-str-ok: display line / conflict record, not a Candidate
-                "  ({}/{}-{}{}:{}/{}::{}, {} scheduled for merge{}) {} conflicts with",
+                "  {}/{}-{}{missed_build}{missed_slot} ({missed_kind}){}",
                 header.category,
                 header.package,
                 header.skipped_version,
-                missed_build,
-                header.slot,
-                header.skipped_sub_slot,
-                header.skipped_repo,
-                missed_kind,
-                missed_suffix,
-                render_pkg_use_display(&missed_use),
+                skip_conflict_use_display(
+                    &atoms,
+                    &header.slot,
+                    &header.skipped_sub_slot,
+                    &missed_use,
+                    color,
+                ),
             );
             for s in group.iter() {
                 if s.consumer_cpv.is_empty() {
-                    // The bare command-line argument: no atom and no `^` marker.
-                    // The recorded atom already is that argument text.
-                    // Portage: depgraph.py
-                    println!("    {}", s.atom);
+                    println!("    needs: {}", s.atom);
+                    println!("    by:    (command line)");
                     continue;
                 }
-                if s.consumer_installed {
-                    // The installed root is the consumer's own.
-                    // Portage: depgraph.py
-                    let installed_root: &Path = if s.consumer_targets_running_root {
-                        root_deps_running_root.as_deref().unwrap_or(root)
-                    } else {
-                        root
-                    };
-                    println!(
-                        "    {} required by ({}, installed{}) {}",
-                        s.atom,
-                        s.consumer_cpv,
-                        installed_in_root(installed_root),
-                        render_pkg_use_display(&s.consumer_use),
-                    );
-                } else {
-                    // Per-node destination + own-root USE paint, like above;
-                    // an unparsable cpv keeps the resolve-time paint.
-                    let consumer_suffix = skipped_node_suffix(
-                        s.consumer_targets_running_root,
-                        root,
-                        root_deps_running_root.as_deref(),
-                    );
-                    let consumer_use = if s.consumer_targets_running_root
-                        && let Some(cfg) = running_config.as_ref()
-                        && let Some((cc, cp2, cv)) = s
-                            .consumer_cpv
-                            .split(':')
-                            .next()
-                            .and_then(portage_repo::split_cpv)
-                    {
-                        portage_repo::skipped_update_use_display_for(gate, cfg, &cc, &cp2, &cv)
-                    } else {
-                        s.consumer_use.clone()
-                    };
-                    // A binary consumer prints `-<build id>` after its version.
-                    let (consumer_kind, consumer_cpv) = match &s.consumer_build_id {
-                        Some(id) => (
-                            "binary",
-                            match s.consumer_cpv.split_once(':') {
-                                // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
-                                Some((head, tail)) => format!("{head}-{id}:{tail}"),
-                                None => format!("{}-{id}", s.consumer_cpv),
-                            },
-                        ),
-                        None => ("ebuild", s.consumer_cpv.clone()),
-                    };
-                    println!(
-                        "    {} required by ({}, {} scheduled for merge{}) {}",
-                        s.atom,
-                        consumer_cpv,
-                        consumer_kind,
-                        consumer_suffix,
-                        render_pkg_use_display(&consumer_use),
-                    );
-                }
-                // The `^` marker spans the operator + version only when the
-                // missed package does not satisfy the version part.
+                // The `^` positions only choose what to color in the atom.
                 // Portage: output.py, highlight_version
                 let version_ok = {
                     let cpv = format!(
@@ -661,16 +619,58 @@ pub(crate) fn show_skipped_updates(
                     portage_dep::match_from_list(base, &[cpv.as_str()])
                         .is_some_and(|m| !m.is_empty())
                 };
+                let marks: HashSet<usize> = skip_conflict_caret_line(
+                    &s.atom,
+                    &header.slot,
+                    &header.skipped_sub_slot,
+                    !version_ok,
+                    &missed_use,
+                )
+                .match_indices('^')
+                .map(|(i, _)| i)
+                .collect();
                 println!(
-                    "    {}",
-                    skip_conflict_caret_line(
-                        &s.atom,
-                        &header.slot,
-                        &header.skipped_sub_slot,
-                        !version_ok,
-                        &header.skipped_use,
-                    )
+                    "    needs: {}",
+                    colorize_marked_spans(&s.atom, &marks, color).0
                 );
+
+                // The consumer's root is named only when it is not the
+                // header's.
+                let own_root: &Path = if s.consumer_targets_running_root {
+                    root_deps_running_root.as_deref().unwrap_or(root)
+                } else {
+                    root
+                };
+                let other_root =
+                    s.consumer_targets_running_root != header.missed_targets_running_root;
+                let cpv = s.consumer_cpv.split(':').next().unwrap_or(&s.consumer_cpv);
+                let state = if s.consumer_installed {
+                    let place = if other_root {
+                        format!(" in '{}'", own_root.display())
+                    } else {
+                        String::new()
+                    };
+                    format!("installed{place}")
+                } else {
+                    let place = if other_root {
+                        format!(" to '{}'", own_root.display())
+                    } else {
+                        String::new()
+                    };
+                    let binary = if s.consumer_build_id.is_some() {
+                        "binary"
+                    } else {
+                        "ebuild"
+                    };
+                    format!("{binary}, to be merged{place}")
+                };
+                let build = s
+                    .consumer_build_id
+                    .as_ref()
+                    .filter(|_| !s.consumer_installed)
+                    .map(|id| format!("-{id}"))
+                    .unwrap_or_default();
+                println!("    by:    {cpv}{build} ({state})");
             }
             let provider = format!("{}/{}", header.category, header.package);
             let holders: Vec<String> = result
