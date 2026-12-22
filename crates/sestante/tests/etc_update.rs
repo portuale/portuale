@@ -209,8 +209,101 @@ fn mask_is_merged_and_scan_paths_limit_the_scan() {
     assert_eq!(r(&root, "etc/fstab"), "new\n");
 }
 
+/// A root whose `/etc/portage` is an absolute link into `/.gentoo`.
+fn linked_tree(name: &str) -> PathBuf {
+    let root = support::scratch(name);
+    w(&root, ".gentoo/etc/portage/make.conf", "old\n");
+    w(&root, ".gentoo/etc/portage/._cfg0000_make.conf", "new\n");
+    fs::create_dir_all(root.join("etc")).unwrap();
+    symlink("/.gentoo/etc/portage", root.join("etc/portage")).unwrap();
+    root
+}
+
 #[test]
-fn symlinks_are_not_followed() {
+fn a_linked_directory_is_scanned_inside_the_root() {
+    let root = linked_tree("eu-linked");
+    let (rc, out, err) = on(&root, &["etc-update"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        out.contains("pending: /etc/portage/make.conf: ._cfg0000_make.conf"),
+        "{out}"
+    );
+    let (rc, out, _) = on(&root, &["etc-update", "--automode", "-3"]);
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, ".gentoo/etc/portage/make.conf"), "new\n");
+    assert_eq!(
+        fs::read_link(root.join("etc/portage")).unwrap(),
+        Path::new("/.gentoo/etc/portage")
+    );
+}
+
+#[test]
+fn a_file_reached_twice_is_listed_once_and_loops_end() {
+    let root = linked_tree("eu-loops");
+    w(&root, "etc/sub/x", "x\n");
+    w(&root, "etc/sub/._cfg0000_x", "y\n");
+    w(&root, "usr/._cfg0000_far", "far\n");
+    for (text, link) in [
+        ("sub", "etc/alias"),
+        ("/etc/portage", "etc/again"),
+        (".", "etc/self"),
+        ("..", "etc/sub/up"),
+        ("/", "etc/slash"),
+        ("../..", "etc/climb"),
+        ("loop", "etc/loop"),
+    ] {
+        symlink(text, root.join(link)).unwrap();
+    }
+    fs::create_dir_all(root.join("opt/a")).unwrap();
+    fs::create_dir_all(root.join("opt/b")).unwrap();
+    symlink("/opt/a", root.join("etc/a")).unwrap();
+    symlink("../b", root.join("opt/a/b")).unwrap();
+    symlink("../a", root.join("opt/b/a")).unwrap();
+    let (rc, out, err) = on(&root, &["etc-update", "/etc", "/etc/portage"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(out.lines().count(), 2, "{out}");
+    assert!(out.contains("/etc/sub/x:"), "{out}");
+    assert!(out.contains("/etc/portage/make.conf:"), "{out}");
+}
+
+#[test]
+fn a_linked_directory_cannot_leave_the_root() {
+    let root = support::scratch("eu-climb");
+    let outside = support::scratch("eu-climb-outside");
+    w(&outside, "._cfg0000_x", "pwn\n");
+    fs::create_dir_all(root.join("etc")).unwrap();
+    let climb = Path::new("../..").join(outside.file_name().unwrap());
+    symlink(climb, root.join("etc/climb")).unwrap();
+    symlink(&outside, root.join("etc/abs")).unwrap();
+    let before = snapshot(&outside);
+    let (rc, out, _) = on(&root, &["etc-update", "--automode", "-3"]);
+    assert_eq!(rc, 1, "{out}");
+    assert_eq!(snapshot(&outside), before);
+}
+
+#[test]
+fn a_hidden_linked_directory_is_not_entered() {
+    let root = support::scratch("eu-hidden-link");
+    w(&root, "store/._cfg0000_x", "y\n");
+    fs::create_dir_all(root.join("etc")).unwrap();
+    symlink("/store", root.join("etc/.hidden")).unwrap();
+    let (rc, out, _) = on(&root, &["etc-update"]);
+    assert_eq!(rc, 1, "{out}");
+}
+
+#[test]
+fn a_mask_applies_below_a_linked_directory() {
+    let root = linked_tree("eu-linkmask");
+    let (rc, out, _) = on(
+        &root,
+        &["etc-update", "-p", "--protect-mask=/etc/portage", "/etc"],
+    );
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(r(&root, ".gentoo/etc/portage/make.conf"), "new\n");
+}
+
+#[test]
+fn links_never_leave_the_root() {
     let root = support::scratch("eu-links");
     let outside = support::scratch("eu-links-outside");
     w(&outside, "evil/._cfg0000_x", "pwn\n");
@@ -922,6 +1015,20 @@ fn dispatch_auto_zaps_frozen() {
     assert!(out.contains("automatically zapped"), "{out}");
     assert!(out.contains("'/etc/pinned'"), "{out}");
     assert!(!root.join("etc/config-archive").exists());
+}
+
+#[test]
+fn a_frozen_name_holds_through_a_linked_directory() {
+    let root = linked_tree("dc-frozen-link");
+    w(
+        &root,
+        "etc/dispatch-conf.conf",
+        "frozen-files=/etc/portage/make.conf\n",
+    );
+    let (rc, out, err) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.contains("removed: /etc/portage/make.conf"), "{out}");
+    assert_eq!(r(&root, ".gentoo/etc/portage/make.conf"), "old\n");
 }
 
 #[test]

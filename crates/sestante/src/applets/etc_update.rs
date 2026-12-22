@@ -151,7 +151,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
 
 /// The output lines for one target, after `mode` was applied to it.
 fn report(common: &Common, pend: &Pending, mode: Mode, as_json: bool) -> Vec<String> {
-    let target = cfgprotect::shown(common, &pend.target);
+    let target = cfgprotect::shown(common, &pend.name);
     let names: Vec<String> = pend
         .versions
         .iter()

@@ -231,7 +231,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         let (status, left) = if (auto || keys.is_some()) && is_frozen(common, &cfg, pend) {
             match zap_all(pend) {
                 Ok(()) => {
-                    frozen.push(cfgprotect::shown(common, &pend.target));
+                    frozen.push(cfgprotect::shown(common, &pend.name));
                     ("removed", 0)
                 }
                 Err(e) => {
@@ -273,7 +273,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         } else {
             ("pending", pend.versions.len())
         };
-        let target = cfgprotect::shown(common, &pend.target);
+        let target = cfgprotect::shown(common, &pend.name);
         let names: Vec<String> = pend
             .versions
             .iter()
@@ -309,11 +309,12 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
 
 /// True when the target is frozen: its updates are zapped, never asked.
 fn is_frozen(common: &Common, cfg: &Settings, pend: &Pending) -> bool {
-    let shown = cfgprotect::shown(common, &pend.target);
-    let rel = shown.trim_start_matches('/');
-    cfg.frozen
-        .iter()
-        .any(|f| f == &shown || f.trim_start_matches('/') == rel)
+    // Either spelling counts: the listed path or the one without links.
+    [&pend.name, &pend.target].iter().any(|path| {
+        let shown = cfgprotect::shown(common, path);
+        let rel = shown.trim_start_matches('/');
+        cfg.frozen.iter().any(|f| f.trim_start_matches('/') == rel)
+    })
 }
 
 /// Removes every update of a frozen target, with its merged files.
@@ -520,10 +521,10 @@ fn replace_one(
         if let Some((path, f)) = log.as_mut() {
             let entry = format!(
                 "--- {}\n+++ {}\n{}",
-                cfgprotect::shown(ctx.common, &pend.target),
+                cfgprotect::shown(ctx.common, &pend.name),
                 cfgprotect::shown(ctx.common, update),
                 show_diff(
-                    &cfgprotect::shown(ctx.common, &pend.target),
+                    &cfgprotect::shown(ctx.common, &pend.name),
                     &current,
                     &installed
                 )
@@ -604,7 +605,7 @@ fn ask_target(
 ) -> Result<(&'static str, usize, bool), String> {
     let mut status = "removed";
     let total = pend.versions.len();
-    let shown = cfgprotect::shown(ctx.common, &pend.target);
+    let shown = cfgprotect::shown(ctx.common, &pend.name);
     for (i, (_, update)) in pend.versions.iter().enumerate() {
         let mrg = mrg_path(update);
         // The version the diff shows: the update, a merged file left by an

@@ -2,7 +2,7 @@
 //! finds the `._cfgNNNN_<name>` files a merge left beside protected files,
 //! groups them by target, and replaces or removes them safely.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
@@ -17,8 +17,11 @@ const DEFAULT_PROTECT: &str = "/etc";
 /// One protected file with the updates waiting for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Pending {
-    /// The file the updates are for (it may not exist yet).
+    /// The file the updates are for (it may not exist yet), with no
+    /// directory link in its path.
     pub target: PathBuf,
+    /// The path the scan found it under, which may go through directory links.
+    pub name: PathBuf,
     /// The updates, oldest first: `(number, path of the ._cfg file)`.
     pub versions: Vec<(u32, PathBuf)>,
     /// The target is under `CONFIG_PROTECT_MASK`.
@@ -155,36 +158,84 @@ fn parse_cfg_name(name: &str) -> Option<(u32, &str)> {
     Some((num.parse().ok()?, target))
 }
 
+/// The most links followed to resolve one path.
+const MAX_LINKS: usize = 40;
+
 /// Finds the pending updates below `dirs` (paths below the root) and tells
-/// which are masked by `masks`. A symlinked directory is never entered, and
-/// a scan directory that leaves the root is ignored.
+/// which are masked by `masks`. Directory links are followed as if the root
+/// were `/`, and each directory is scanned once.
 ///
 /// # Errors
 /// The root cannot be resolved.
 pub(super) fn scan(common: &Common, dirs: &[String], masks: &[String]) -> Result<Scan, String> {
     let root =
         fs::canonicalize(&common.root).map_err(|e| format!("{}: {e}", common.root.display()))?;
-    let masks: Vec<PathBuf> = masks.iter().map(|m| below(&root, m)).collect();
-    let mut found: BTreeMap<PathBuf, Pending> = BTreeMap::new();
-    let mut skipped = Vec::new();
+    let mut walk = Walk {
+        masks: masks.iter().map(|m| below(&root, m)).collect(),
+        root,
+        seen: BTreeSet::new(),
+        links: VecDeque::new(),
+        found: BTreeMap::new(),
+        skipped: Vec::new(),
+    };
     for d in dirs {
-        let top = below(&root, d);
-        let Ok(real) = fs::canonicalize(&top) else {
-            continue;
-        };
-        if !real.starts_with(&root) || !real.is_dir() {
-            continue;
+        let top = below(&walk.root, d);
+        if let Some(real) = resolve_dir(&walk.root, &top) {
+            walk.dir(&real, &top);
         }
-        walk(&root, &real, &masks, &mut found, &mut skipped);
     }
+    // Links wait until the plain directories are done, so a file reachable
+    // both ways keeps its own path.
+    while let Some((real, name)) = walk.links.pop_front() {
+        walk.dir(&real, &name);
+    }
+    let Walk {
+        found, mut skipped, ..
+    } = walk;
     skipped.sort();
     skipped.dedup();
     let mut pending: Vec<Pending> = found.into_values().collect();
     for p in &mut pending {
         p.versions.sort();
-        p.versions.dedup();
     }
     Ok(Scan { pending, skipped })
+}
+
+/// The directory `path` (below `root`) leads to, with every link read as if
+/// `root` were `/`: an absolute text starts at the root and `..` stops there.
+/// `None` when it is not a directory or the links do not end.
+fn resolve_dir(root: &Path, path: &Path) -> Option<PathBuf> {
+    let parts = |p: &Path| -> Vec<OsString> {
+        p.components()
+            .map(|c| c.as_os_str().to_os_string())
+            .collect()
+    };
+    let mut todo: VecDeque<OsString> = parts(path.strip_prefix(root).ok()?).into();
+    let mut real = root.to_path_buf();
+    let mut links = 0;
+    while let Some(part) = todo.pop_front() {
+        if part == "/" {
+            real = root.to_path_buf();
+        } else if part == ".." {
+            if real != root {
+                real.pop();
+            }
+        } else if part != "." {
+            let next = real.join(&part);
+            if fs::symlink_metadata(&next).ok()?.is_symlink() {
+                links += 1;
+                if links > MAX_LINKS {
+                    return None;
+                }
+                for p in parts(&fs::read_link(&next).ok()?).into_iter().rev() {
+                    todo.push_front(p);
+                }
+            } else {
+                real = next;
+            }
+        }
+    }
+    real.is_dir().then_some(real)
 }
 
 /// `path` (absolute or not) placed below `root`, without any `..` escape.
@@ -202,61 +253,88 @@ fn below(root: &Path, path: &str) -> PathBuf {
     out
 }
 
-fn walk(
-    root: &Path,
-    dir: &Path,
-    masks: &[PathBuf],
-    found: &mut BTreeMap<PathBuf, Pending>,
-    skipped: &mut Vec<(PathBuf, &'static str)>,
-) {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<_> = rd.flatten().collect();
-    entries.sort_by_key(fs::DirEntry::file_name);
-    for e in entries {
-        let path = e.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.is_dir() {
-            // The original prunes hidden directories (`-name '.*' -type d
-            // -prune`), so version-control metadata is not entered during
-            // the recursion.
-            // Portage: /usr/sbin/etc-update scan(), bin/dispatch-conf grind()
-            if e.file_name().to_string_lossy().starts_with('.') {
-                continue;
-            }
-            walk(root, &path, masks, found, skipped);
-            continue;
+/// The state of one scan.
+struct Walk {
+    root: PathBuf,
+    masks: Vec<PathBuf>,
+    /// The directories already scanned, without links.
+    seen: BTreeSet<PathBuf>,
+    /// Directory links still to scan: where they lead, and their own path.
+    links: VecDeque<(PathBuf, PathBuf)>,
+    found: BTreeMap<PathBuf, Pending>,
+    skipped: Vec<(PathBuf, &'static str)>,
+}
+
+impl Walk {
+    /// Scans the directory `dir`, reached under the path `name`.
+    fn dir(&mut self, dir: &Path, name: &Path) {
+        if !self.seen.insert(dir.to_path_buf()) {
+            return;
         }
-        let name = e.file_name().to_string_lossy().into_owned();
-        let Some((num, target_name)) = parse_cfg_name(&name) else {
-            continue;
+        let Ok(rd) = fs::read_dir(dir) else {
+            return;
         };
-        if meta.file_type().is_symlink() {
-            let leaves = fs::read_link(&path).is_ok_and(|t| link_leaves_root(root, dir, &t));
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for e in entries {
+            self.entry(dir, name, &e.file_name());
+        }
+    }
+
+    /// Handles one entry of `dir`: enters a directory, queues a directory
+    /// link, records an update.
+    fn entry(&mut self, dir: &Path, name: &Path, file: &OsString) {
+        let path = dir.join(file);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            return;
+        };
+        let text = file.to_string_lossy();
+        // The original prunes hidden directories (`-name '.*' -type d
+        // -prune`), so version-control metadata is not entered during the
+        // recursion. A hidden link is left alone too.
+        // Portage: /usr/sbin/etc-update scan(), bin/dispatch-conf grind()
+        let hidden = text.starts_with('.');
+        if meta.is_dir() {
+            if !hidden {
+                self.dir(&path, &name.join(file));
+            }
+            return;
+        }
+        let Some((num, target_name)) = parse_cfg_name(&text) else {
+            if meta.is_symlink()
+                && !hidden
+                && let Some(real) = resolve_dir(&self.root, &path)
+                // A link back to a parent would widen the scan above itself.
+                && !dir.starts_with(&real)
+            {
+                self.links.push_back((real, name.join(file)));
+            }
+            return;
+        };
+        if meta.is_symlink() {
+            let leaves = fs::read_link(&path).is_ok_and(|t| link_leaves_root(&self.root, dir, &t));
             if leaves {
-                skipped.push((path, "link leaves the root"));
-                continue;
+                self.skipped.push((path, "link leaves the root"));
+                return;
             }
         } else if !meta.is_file() {
-            skipped.push((path, "update is not a regular file"));
-            continue;
+            self.skipped.push((path, "update is not a regular file"));
+            return;
         }
         let target = dir.join(target_name);
         match fs::symlink_metadata(&target) {
-            Ok(t) if !t.file_type().is_symlink() && !t.is_file() => {
-                skipped.push((path, "target is not a regular file"));
-                continue;
+            Ok(t) if !t.is_symlink() && !t.is_file() => {
+                self.skipped.push((path, "target is not a regular file"));
+                return;
             }
             _ => {}
         }
-        let masked = masks.iter().any(|m| dir.starts_with(m));
-        found
+        let masked = self.masks.iter().any(|m| name.starts_with(m));
+        self.found
             .entry(target.clone())
             .or_insert_with(|| Pending {
                 target,
+                name: name.join(target_name),
                 versions: Vec::new(),
                 masked,
             })
