@@ -1403,3 +1403,7 @@ A merge row's blocker candidate used the main slot as its sub-slot, so `!cat/pkg
 ## #1106: a cross-root plan merges a run-time `:=` ring (2026-12-22)
 
 With `ROOT` other than `/`, Portage marks every such edge `cross` and relaxes `runtime_slot_op`; portuale had no such flag and reported `systemd` <-> `pam` as unbreakable. Pinned by pmtest `test_1106_cross_root_slot_op_ring.py`; `emerge -p sys-libs/pam` on an empty `ROOT` plans; the L0 bed stays at 0 unexplained. Not proven: the merge order of the whole ring equals Portage's (the two host plans hold the same rows in a different order), and the pubgrub/resolvo path (#1107).
+
+## #1047: installed running-root packages get no row (2026-12-22)
+
+On the host's stage1 list with an empty `ROOT`, portuale and Portage plan the same 463 rows. The extra running-root rows came from one minimize group holding atoms of both roots. Pinned by pmtest `test_1047_running_root_keeps_installed.py`. Not proven: the merge order of that plan is Portage's (it is not), and the seed-chroot run was not repeated.

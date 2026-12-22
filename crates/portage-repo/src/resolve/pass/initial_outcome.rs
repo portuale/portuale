@@ -99,9 +99,11 @@ pub(crate) fn resolve_initial_outcome(
     // Portage: depgraph.py, _minimize_children
     if let Some(o) = owner.as_ref()
         && !from_disjunction
-        && !state
-            .minimize_pins
-            .contains_key(&(o.clone(), current_atom.to_string()))
+        && !state.minimize_pins.contains_key(&(
+            o.clone(),
+            current_atom.to_string(),
+            item_targets_running_root,
+        ))
     {
         let mut group: Vec<(String, bool, bool)> = vec![(
             current_atom.to_string(),
@@ -111,6 +113,11 @@ pub(crate) fn resolve_initial_outcome(
         for it in state.queue.iter() {
             if it.owner.as_ref() != Some(o) || it.depth != depth || it.from_disjunction {
                 break;
+            }
+            // One group per resolving root: the roots have their own installed
+            // packages, and a pick must not cross them.
+            if it.targets_running_root != item_targets_running_root {
+                continue;
             }
             if let Some(a) = parse_dep_atom(&it.atom, "pass_initial_outcome")
                 && a.blocker == portage_dep::Blocker::None
@@ -183,14 +190,18 @@ pub(crate) fn resolve_initial_outcome(
             // `minimize_children` reads installed slots out of the group's own
             // resolving root.
             for (a, out) in minimize_children(ctx.gate(), atom_root, config, key, picks) {
-                state.minimize_pins.insert((o.clone(), a), out);
+                state
+                    .minimize_pins
+                    .insert((o.clone(), a, item_targets_running_root), out);
             }
         }
     }
     let pinned = owner.as_ref().and_then(|o| {
-        state
-            .minimize_pins
-            .remove(&(o.clone(), current_atom.to_string()))
+        state.minimize_pins.remove(&(
+            o.clone(),
+            current_atom.to_string(),
+            item_targets_running_root,
+        ))
     });
     let outcome = if let Some(pinned) = pinned {
         pinned

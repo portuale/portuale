@@ -17,3 +17,7 @@ The initial outcome for one queued atom: complete-mode pin, sibling collapse, re
 ## minimize_children prediction (#1089)
 
 The prediction that settles same-cp sibling atoms as `AlreadyInstalled` skips an atom for which `installed_hidden_by_package_mask` holds; otherwise the masked installed provider stayed in the plan and its holders were not rebuilt.
+
+## minimize group and resolving root (backlog #1047)
+- The `_minimize_children` group holds only items of the popped item's own root, and a pin is keyed by owner, atom and root: a target-root pick (`New`) must not answer for a running-root atom that an installed package satisfies.
+

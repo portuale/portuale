@@ -97,7 +97,7 @@ pub(crate) struct PassState {
     /// `_minimize_children` verdicts for an owner's same-cp sibling atoms, keyed
     /// `(owner cp, atom text)`: filled when the first sibling pops, consumed as each
     /// one pops (see `run_pass`).
-    pub(crate) minimize_pins: HashMap<((String, String), String), PretendOutcome>,
+    pub(crate) minimize_pins: HashMap<((String, String), String, bool), PretendOutcome>,
     /// (category, package, slot) -> index into `entries`, for New/Upgrade outcomes
     /// only. The first atom to resolve a slot wins; later atoms landing on the same
     /// slot are checked against that version (see `SlotConflict`) instead of
