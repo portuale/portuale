@@ -151,7 +151,7 @@ pub(crate) fn enqueue_dependencies(
     let cross_active =
         root_deps_running_root.is_some_and(|rr| rr.as_os_str() != target_root.as_os_str());
     let owner_is_running = root.as_os_str() != target_root.as_os_str();
-    let running_tags: HashSet<String> = if cross_active {
+    let running_tags: RootTags = if cross_active {
         dep_running_tags(&keyed_depstr, &use_flags, owner_is_running)
     } else {
         Default::default()
@@ -383,7 +383,7 @@ pub(crate) struct EnqueuePlainTokensArgs<'a> {
     pub(crate) queue: &'a mut VecDeque<QueueItem>,
     pub(crate) child_depth: u32,
     pub(crate) entries: &'a mut Vec<GraphEntry>,
-    pub(crate) running_tags: &'a HashSet<String>,
+    pub(crate) running_tags: &'a RootTags,
 }
 
 /// Queue the plain dependency tokens, recording blockers and slot pullers.
@@ -476,7 +476,7 @@ pub(crate) fn enqueue_plain_tokens(args: EnqueuePlainTokensArgs<'_>) {
                     tok.clone(),
                 ));
         }
-        queue.push_back(QueueItem {
+        let item = QueueItem {
             atom: tok,
             depth: child_depth,
             owner: Some(owner_key.clone()),
@@ -491,7 +491,13 @@ pub(crate) fn enqueue_plain_tokens(args: EnqueuePlainTokensArgs<'_>) {
             targets_running_root: running_tags.contains(&raw),
             buildtime_hard: false,
             from_disjunction,
+        };
+        let other = running_tags.needs_other_root(&raw).then(|| QueueItem {
+            targets_running_root: !item.targets_running_root,
+            ..item.clone()
         });
+        queue.push_back(item);
+        queue.extend(other);
     }
 }
 
@@ -501,7 +507,7 @@ pub(crate) struct FlattenDepsForEnqueueArgs<'a> {
     pub(crate) tokens: &'a [String],
     pub(crate) use_flags: &'a HashSet<String>,
     pub(crate) cross_active: bool,
-    pub(crate) running_tags: &'a HashSet<String>,
+    pub(crate) running_tags: &'a RootTags,
     pub(crate) root_deps_running_root: Option<&'a Path>,
     pub(crate) root: &'a Path,
     pub(crate) entries: &'a mut Vec<GraphEntry>,
@@ -636,6 +642,6 @@ pub(crate) fn flatten_deps_for_enqueue(
 }
 
 /// Whether every atom of the group belongs to the running root.
-fn group_running(atoms: &[String], cross_active: bool, running_tags: &HashSet<String>) -> bool {
+fn group_running(atoms: &[String], cross_active: bool, running_tags: &RootTags) -> bool {
     cross_active && atoms.iter().all(|a| running_tags.contains(a))
 }

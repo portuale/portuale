@@ -1128,6 +1128,32 @@ fn run_fetchonly_action(args: FetchonlyActionArgs<'_>) -> u8 {
     u8::try_from(code).unwrap_or(1)
 }
 
+/// Says before a merge that rows the plan shows for the running root will be
+/// merged into `root`.
+fn warn_running_root_rows(entries: &[portage_repo::GraphEntry], root: &std::path::Path) {
+    let running = portage_repo::running_root_from_env();
+    let moved = entries
+        .iter()
+        .filter(|e| {
+            e.targets_running_root
+                && !matches!(
+                    e.outcome,
+                    portage_repo::PretendOutcome::AlreadyInstalled { .. }
+                        | portage_repo::PretendOutcome::Uninstall { .. }
+                        | portage_repo::PretendOutcome::NoVisibleCandidate
+                )
+                && emerge_build::entry_merge_root(e, root) != running
+        })
+        .count();
+    if moved > 0 && running != root {
+        eprintln!(
+            " * {moved} package(s) planned for the running root will be merged into ROOT: \
+             set PORTUALE_ALLOW_RUNNING_ROOT_WRITES=1 to write to {}.",
+            running.display()
+        );
+    }
+}
+
 /// The warning for `FEATURES=cgroup` with a shell whose phases have no process
 /// of their own to put in a cgroup.
 fn cgroup_shell_notice(
@@ -1159,6 +1185,9 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
     } = args;
     if let Some(notice) = cgroup_shell_notice(&config_features_list(config), opts.shell) {
         eprintln!("{notice}");
+    }
+    if !(opts.pretend || opts.fetchonly || opts.buildpkgonly) {
+        warn_running_root_rows(entries, root);
     }
     // A remote `--pretend` preview: the read-only gates and the unit count.
     if opts.pretend

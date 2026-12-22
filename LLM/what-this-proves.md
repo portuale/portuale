@@ -1423,3 +1423,7 @@ A one-line warning on a merge run with `FEATURES=cgroup` and `--shell brush`. No
 ## #1061 reopened (2026-12-22)
 
 The entry above closed it on a wrong reason: brush's external commands are separate processes. Read from the code; not probed on a real cgroupfs.
+
+## #1110 and #1112: both roots planned, and the merge says where rows go (2026-12-22)
+
+Run-and-build dependencies are planned in both roots. A merge without the running-root opt-in warns before it puts those rows into `ROOT`. Not proven: that the extra running-root rebuilds are all needed (#1111), and a real cross-root build that uses the running root's copy.

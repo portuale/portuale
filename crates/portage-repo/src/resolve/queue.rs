@@ -111,6 +111,29 @@ pub(crate) fn or_group_universe(tokens: &[String]) -> HashSet<String> {
     out
 }
 
+/// The root of each atom of one owner's flattened dependencies, when the two
+/// roots differ.
+#[derive(Clone, Default)]
+pub(crate) struct RootTags {
+    /// Atoms that resolve against the running root.
+    running: HashSet<String>,
+    /// Atoms of a target-rooted owner needed in both roots: build-time and
+    /// run-time at once.
+    both: HashSet<String>,
+}
+
+impl RootTags {
+    /// Whether the atom's first dependency resolves against the running root.
+    pub(crate) fn contains(&self, atom: &str) -> bool {
+        self.running.contains(atom)
+    }
+
+    /// Whether the atom is also a dependency in the other root.
+    pub(crate) fn needs_other_root(&self, atom: &str) -> bool {
+        self.both.contains(atom)
+    }
+}
+
 /// Which atoms of one owner's flattened dependencies resolve against the running
 /// root rather than the target root, as a per-token predicate over a walk that
 /// flattens every key into one string (key provenance is recovered from per-key
@@ -120,7 +143,8 @@ pub(crate) fn or_group_universe(tokens: &[String]) -> HashSet<String> {
 /// `DEPEND`/`BDEPEND`/`IDEPEND` go to the running root; for a running-rooted
 /// owner only a `PDEPEND`-only atom stays target-rooted. Overlaps resolve by
 /// group order (`RDEPEND` first, so runtime wins over build; `IDEPEND` precedes
-/// `PDEPEND`). Tokens are keyed exactly like `enqueue_flat_deps`' `buildtime_atoms`
+/// `PDEPEND`). A target-rooted owner's atom that is in both halves is marked
+/// for both roots. Tokens are keyed exactly like `enqueue_flat_deps`' `buildtime_atoms`
 /// / `runtime_atoms` sets. Only invoked when the roots differ; otherwise the empty
 /// set is the whole answer.
 // Portage: depgraph.py, _add_pkg_deps five-group deps queue
@@ -128,7 +152,7 @@ pub(crate) fn dep_running_tags(
     metadata: &HashMap<String, String>,
     use_flags: &HashSet<String>,
     owner_targets_running_root: bool,
-) -> HashSet<String> {
+) -> RootTags {
     let flatten_key = |key: &str| -> HashSet<String> {
         let joined: String = metadata
             .get(key)
@@ -155,7 +179,19 @@ pub(crate) fn dep_running_tags(
         .chain(in_i.iter())
         .cloned()
         .collect();
-    all.into_iter()
+    let both = if owner_targets_running_root {
+        HashSet::new()
+    } else {
+        all.iter()
+            .filter(|tok| {
+                (in_d.contains(*tok) || in_b.contains(*tok) || in_i.contains(*tok))
+                    && (in_r.contains(*tok) || in_p.contains(*tok))
+            })
+            .cloned()
+            .collect()
+    };
+    let running = all
+        .into_iter()
         .filter(|tok| {
             if !owner_targets_running_root {
                 (in_d.contains(tok) || in_b.contains(tok) || in_i.contains(tok))
@@ -169,7 +205,8 @@ pub(crate) fn dep_running_tags(
                     && !in_b.contains(tok))
             }
         })
-        .collect()
+        .collect();
+    RootTags { running, both }
 }
 
 /// Arguments of [`enqueue_flat_deps`].
@@ -196,7 +233,7 @@ pub(crate) struct EnqueueFlatDepsArgs<'a> {
     /// `dep_running_tags` over the same string: atoms in this set resolve against
     /// the running root. Empty at the `--with-test-deps` call sites and wherever
     /// the roots coincide (strict no-op).
-    pub(crate) running_atoms: &'a HashSet<String>,
+    pub(crate) running_atoms: &'a RootTags,
     /// The expanding entry's own root flag. `false` for the `--with-test-deps`
     /// call sites and wherever the owner is target-rooted.
     pub(crate) owner_targets_running_root: bool,
@@ -263,6 +300,15 @@ pub(crate) fn enqueue_flat_deps(args: EnqueueFlatDepsArgs<'_>) {
         // The per-group root travels with the atom, bound on the raw token before
         // evaluation moves it, like `buildtime_hard`.
         let targets_running = targets_running_first;
+        // The other root's dependency: the build-time half is hard by the same
+        // rule, the run-time half never is.
+        let other_root = running_atoms.needs_other_root(&tok).then(|| {
+            let running = !targets_running;
+            let hard = running
+                && buildtime_atoms.contains(&tok)
+                && !(bdepend_atoms.contains(&tok) && !self_naming);
+            (running, hard)
+        });
         // Only a genuine rewrite populates `unevaluated` (compare text, not
         // `Option`): `evaluate_atom_conditionals` returns `Some` even when
         // nothing changed.
@@ -290,7 +336,7 @@ pub(crate) fn enqueue_flat_deps(args: EnqueueFlatDepsArgs<'_>) {
             });
             continue;
         }
-        queue.push_back(QueueItem {
+        let item = QueueItem {
             atom: tok,
             depth: depth + 1,
             owner: Some(key.clone()),
@@ -300,6 +346,13 @@ pub(crate) fn enqueue_flat_deps(args: EnqueueFlatDepsArgs<'_>) {
             targets_running_root: targets_running,
             buildtime_hard,
             from_disjunction,
+        };
+        let other = other_root.map(|(running, hard)| QueueItem {
+            targets_running_root: running,
+            buildtime_hard: hard,
+            ..item.clone()
         });
+        queue.push_back(item);
+        queue.extend(other);
     }
 }

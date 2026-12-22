@@ -146,7 +146,7 @@ pub(crate) enum DeferredSite {
         runtime_atoms: HashSet<String>,
         bdepend_atoms: HashSet<String>,
         or_universe: HashSet<String>,
-        running_tags: HashSet<String>,
+        running_tags: RootTags,
         /// `--root-deps` existence-split sets for the pop-time filter (both
         /// empty, and no entries, unless same-root `--root-deps`).
         root_deps_satisfied: HashSet<String>,
@@ -155,7 +155,7 @@ pub(crate) enum DeferredSite {
     Installed {
         buildtime_tokens: HashSet<String>,
         or_universe: HashSet<String>,
-        running_tags: HashSet<String>,
+        running_tags: RootTags,
         root_deps_satisfied: HashSet<String>,
         root_deps_unsatisfied: Vec<String>,
         root_deps_split: bool,
@@ -175,7 +175,7 @@ pub(crate) enum DeferredSite {
         runtime_atoms: HashSet<String>,
         bdepend_atoms: HashSet<String>,
         or_universe: HashSet<String>,
-        running_tags: HashSet<String>,
+        running_tags: RootTags,
         root_deps_satisfied: HashSet<String>,
         root_deps_unsatisfied: Vec<String>,
         /// The flipped package's own metadata, for the pop-time merge-order
@@ -288,7 +288,7 @@ pub(crate) fn pop_disjunction(args: PopDisjunctionArgs<'_>) -> bool {
 struct ResolveFlipGroupArgs<'a> {
     group: &'a [String],
     entry: &'a DeferredDisjunction,
-    running_tags: &'a HashSet<String>,
+    running_tags: &'a RootTags,
     queued: &'a [QueueItem],
     state: &'a PassState,
     ctx: &'a ResolveCtx<'a>,
@@ -341,7 +341,7 @@ struct ResolveTargetScopeGroupArgs<'a> {
     /// The effective child depth (`entry.depth + 1`), already resolved by
     /// the caller, for the upgrade-preference promotion.
     depth: u32,
-    running_tags: &'a HashSet<String>,
+    running_tags: &'a RootTags,
     circular: &'a HashMap<RootCp, Vec<CircularDepChild>>,
     queued: &'a [QueueItem],
     state: &'a PassState,
@@ -457,7 +457,7 @@ fn resolve_target_scope_group(
 struct ResolveMainGroupArgs<'a> {
     group: &'a [String],
     entry: &'a DeferredDisjunction,
-    running_tags: &'a HashSet<String>,
+    running_tags: &'a RootTags,
     queued: &'a [QueueItem],
     state: &'a PassState,
     ctx: &'a ResolveCtx<'a>,
@@ -542,7 +542,7 @@ fn resolve_main_group(args: ResolveMainGroupArgs<'_>) -> ControlFlow<(), Vec<Str
 struct ResolveInstalledGroupArgs<'a> {
     group: &'a [String],
     entry: &'a DeferredDisjunction,
-    running_tags: &'a HashSet<String>,
+    running_tags: &'a RootTags,
     resolve_root: &'a Path,
     cross_active: bool,
     root_deps_running_root: Option<&'a Path>,

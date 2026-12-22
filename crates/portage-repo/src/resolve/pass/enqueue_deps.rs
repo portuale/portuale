@@ -306,7 +306,7 @@ pub(crate) fn classify_dep_atoms(args: ClassifyDepAtomsArgs<'_>) -> ClassifyDepA
 /// What [`prepare_disjunction_scope`] hands back to its caller.
 pub(crate) struct DisjunctionScopeOut<'a> {
     pub(crate) cross_running_root: Option<&'a Path>,
-    pub(crate) running_tags: HashSet<String>,
+    pub(crate) running_tags: RootTags,
     pub(crate) self_node: RootCp,
     pub(crate) queued: Vec<QueueItem>,
     pub(crate) circ_with_pullers: Option<HashMap<RootCp, Vec<CircularDepChild>>>,
@@ -339,7 +339,7 @@ pub(crate) fn prepare_disjunction_scope<'a>(
     // This expansion's per-group roots (Portage `_add_pkg_deps`' `depend_root`
     // plus the running-root groups). `None` on same-root runs: a no-op.
     let cross_running_root: Option<&Path> = ctx.cross_root();
-    let running_tags: HashSet<String> = cross_running_root
+    let running_tags: RootTags = cross_running_root
         .map(|_| {
             dep_running_tags(
                 metadata,
@@ -415,7 +415,7 @@ pub(crate) struct FlattenDepStringArgs<'a> {
     pub(crate) use_flags: &'a HashSet<String>,
     pub(crate) metadata: &'a Arc<HashMap<String, String>>,
     pub(crate) cross_running_root: Option<&'a Path>,
-    pub(crate) running_tags: &'a HashSet<String>,
+    pub(crate) running_tags: &'a RootTags,
     pub(crate) ctx: &'a ResolveCtx<'a>,
     pub(crate) config: &'a Config,
     pub(crate) entries: &'a [GraphEntry],
@@ -693,7 +693,7 @@ pub(crate) struct RecordSlotPullersAndEnqueueArgs<'a> {
     pub(crate) runtime_atoms: &'a HashSet<String>,
     pub(crate) bdepend_atoms: &'a HashSet<String>,
     pub(crate) tokens: &'a Vec<String>,
-    pub(crate) running_tags: &'a HashSet<String>,
+    pub(crate) running_tags: &'a RootTags,
 }
 
 /// Record this package as a puller of every non-blocker `cat/pkg` its dep
@@ -824,7 +824,7 @@ pub(crate) fn enqueue_test_deps(args: EnqueueTestDepsArgs<'_>) {
                     runtime_atoms: &HashSet::new(),
                     bdepend_atoms: &HashSet::new(),
                     or_universe: &HashSet::new(),
-                    running_atoms: &HashSet::new(),
+                    running_atoms: &RootTags::default(),
                     owner_targets_running_root: state.entries[entry_idx].targets_running_root,
                 });
             }

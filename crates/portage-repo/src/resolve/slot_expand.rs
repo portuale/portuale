@@ -305,7 +305,7 @@ pub(crate) fn expand_resolved_slot_with_flipped_use(
     // The flipped entry's own per-group roots, same rule as the fresh
     // expansion.
     let cross_running_root: Option<&Path> = ctx.cross_root();
-    let running_tags: HashSet<String> = cross_running_root
+    let running_tags: RootTags = cross_running_root
         .map(|_| {
             dep_running_tags(
                 &delta_meta,
@@ -477,7 +477,7 @@ pub(crate) struct FlattenDepsForFlipArgs<'a> {
     pub(crate) new_use: &'a HashSet<String>,
     pub(crate) delta_meta: &'a Arc<HashMap<String, String>>,
     pub(crate) cross_running_root: Option<&'a Path>,
-    pub(crate) running_tags: &'a HashSet<String>,
+    pub(crate) running_tags: &'a RootTags,
     pub(crate) ctx: &'a ResolveCtx<'a>,
     pub(crate) config: &'a Config,
     pub(crate) union_constraints: &'a HashMap<(String, String), Vec<String>>,
@@ -632,7 +632,7 @@ pub(crate) struct EnqueueFlippedTokensArgs<'a> {
     pub(crate) config: &'a Config,
     pub(crate) union_constraints: &'a HashMap<(String, String), Vec<String>>,
     pub(crate) bp: &'a BacktrackParams,
-    pub(crate) running_tags: &'a HashSet<String>,
+    pub(crate) running_tags: &'a RootTags,
     pub(crate) key: &'a (String, String),
     pub(crate) existing_version: &'a str,
     pub(crate) existing_depth: u32,
@@ -854,7 +854,7 @@ pub(crate) fn enqueue_test_deps_for_flip(args: EnqueueTestDepsForFlipArgs<'_>) {
                     runtime_atoms: &HashSet::new(),
                     bdepend_atoms: &HashSet::new(),
                     or_universe: &HashSet::new(), // A `test?` dep stays target-rooted.
-                    running_atoms: &HashSet::new(),
+                    running_atoms: &RootTags::default(),
                     owner_targets_running_root: state.entries[existing_idx].targets_running_root,
                 });
             }
@@ -866,7 +866,7 @@ pub(crate) fn enqueue_test_deps_for_flip(args: EnqueueTestDepsForFlipArgs<'_>) {
 fn group_running(
     atoms: &[String],
     cross_running_root: Option<&Path>,
-    running_tags: &HashSet<String>,
+    running_tags: &RootTags,
 ) -> bool {
     cross_running_root.is_some() && atoms.iter().all(|a| running_tags.contains(a))
 }

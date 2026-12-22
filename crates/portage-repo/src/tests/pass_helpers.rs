@@ -48,7 +48,7 @@ fn onlydeps_ideps_atom_shared_with_buildtime_key_is_not_buildtime_hard() {
         runtime_atoms: &runtime_atoms,
         bdepend_atoms: &HashSet::new(),
         or_universe: &HashSet::new(),
-        running_atoms: &HashSet::new(),
+        running_atoms: &Default::default(),
         owner_targets_running_root: false,
     });
     assert_eq!(queue.len(), 1);
