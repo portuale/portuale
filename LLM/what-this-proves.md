@@ -1407,3 +1407,7 @@ With `ROOT` other than `/`, Portage marks every such edge `cross` and relaxes `r
 ## #1047: installed running-root packages get no row (2026-12-22)
 
 On the host's stage1 list with an empty `ROOT`, portuale and Portage plan the same 463 rows. The extra running-root rows came from one minimize group holding atoms of both roots. Pinned by pmtest `test_1047_running_root_keeps_installed.py`. Not proven: the merge order of that plan is Portage's (it is not), and the seed-chroot run was not repeated.
+
+## #1107: pubgrub plans the cross-root ring (2026-12-22)
+
+The bridge built its entries without the `cross` flag of #1106. Pinned by pmtest `test_1107_cross_root_ring_pubgrub.py`. Not proven: a cross-root plan through pubgrub in general (its running root is not resolved separately).

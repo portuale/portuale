@@ -47,7 +47,7 @@ Circular dependencies: hard-cycle detection, restart triggers, virtual cycles an
 - Every USE flag name referenced anywhere in a `REQUIRED_USE` string -- Portage `portage.dep.get_required_use_flags`, as a plain token scan (strip a trailing `?`, a leading `!`, skip the grouping operators).
 
 ## cross edges (backlog #1106)
-- `DepPriority::cross` marks an edge whose child lands outside the running root (Portage `depgraph._cross`, `eroot != running_root`): in a cross-root run, the `RDEPEND`/`PDEPEND` edges of a target-root owner (`mark_cross_edges`, set where `deps` are built in the walk). A cross `runtime_slot_op` edge is an ordinary runtime edge, in the hard-cycle arms here and in the `ignore_runtime` rungs (`DepPriorityNormalRange`, `DepPrioritySatisfiedRange`). Not marked: the installed closure and the pubgrub/resolvo bridge.
+- `DepPriority::cross` marks an edge whose child lands outside the running root (Portage `depgraph._cross`, `eroot != running_root`): in a cross-root run, the `RDEPEND`/`PDEPEND` edges of a target-root owner (`mark_cross_edges`, set where `deps` are built in the walk). A cross `runtime_slot_op` edge is an ordinary runtime edge, in the hard-cycle arms here and in the `ignore_runtime` rungs (`DepPriorityNormalRange`, `DepPrioritySatisfiedRange`). The pubgrub bridge marks its entries the same way (backlog #1107). Not marked: the installed closure.
 
 ## struct CircularSuggestion
 - One entry of Portage `circular_dependency_handler.suggestions`: a specific `Change USE:` fix that would break the cycle at one edge. `followup`: Portage `followup_change`: a grandparent's atom conditionally constrains one of these flags, so the fix may cascade upward.

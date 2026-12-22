@@ -1389,11 +1389,12 @@ fn bridge_entry_for(
     required_by.dedup();
     // A kept installed package that is not expanded (no `--deep`) is a leaf:
     // its dependencies are not part of the plan, so the entry has no edges.
-    let deps = if kept.is_some_and(|kept| !kept.expands(&cpv)) {
+    let mut deps = if kept.is_some_and(|kept| !kept.expands(&cpv)) {
         Vec::new()
     } else {
         bridge_entry_deps(&record, &use_set)
     };
+    super::mark_cross_edges(&mut deps, bridge_cross_root(req).is_some(), false);
     collect_bridge_blockers(&record, &use_set, version, pending_blockers, seen_blockers);
     let (fetch_restrict, fetch_restrict_satisfied) =
         bridge_fetch_restriction(&record, &use_set, &req.distdir);
@@ -1725,6 +1726,13 @@ fn bridge_slot_operator_rebuilds(
 /// What [`bridge_circular_display`] returns: the hard cycles, the large-cycle
 /// flag, the report cycles and the reduced display order.
 type BridgeCircularDisplay = (Vec<Vec<String>>, bool, Vec<Vec<String>>, Vec<String>);
+
+/// The running root of a cross-root request, as `ResolveCtx::cross_root`.
+fn bridge_cross_root(req: &ResolveRequest) -> Option<&std::path::Path> {
+    req.root_deps_running_root
+        .as_deref()
+        .filter(|r| r.as_os_str() != req.root.as_os_str())
+}
 
 /// Circular-dep notice: rebuild the walk's hard/soft edge-kind map over the
 /// entry `deps` edges and report via `find_hard_cycles`, like the walk.
