@@ -1415,3 +1415,7 @@ The bridge built its entries without the `cross` flag of #1106. Pinned by pmtest
 ## #1108: one build log per package (2026-12-22)
 
 Packaging writes into the build's log. A unit test failed before the change and passes now, for the parallel arm too. Not proven on a real filesystem until the next fs-test run.
+
+## #1061: brush says it has no cgroup summary (2026-12-22)
+
+A one-line warning on a merge run with `FEATURES=cgroup` and `--shell brush`. Not proven on a real cgroupfs; the decision to make the cut permanent is a sweep default.

@@ -1128,6 +1128,18 @@ fn run_fetchonly_action(args: FetchonlyActionArgs<'_>) -> u8 {
     u8::try_from(code).unwrap_or(1)
 }
 
+/// The warning for `FEATURES=cgroup` with a shell whose phases have no process
+/// of their own to put in a cgroup.
+fn cgroup_shell_notice(
+    features: &[String],
+    shell: ebuild_phases::ShellBackend,
+) -> Option<&'static str> {
+    let brush = matches!(shell, ebuild_phases::ShellBackend::Brush);
+    (brush && features.iter().any(|t| t == "cgroup")).then_some(
+        " * FEATURES=cgroup: no resource summary with --shell brush, its phases run inside emerge.",
+    )
+}
+
 /// Everything a non-`--pretend` run does after the display: prompts, then the merge.
 pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCode> {
     let RunAfterDisplayArgs {
@@ -1145,6 +1157,9 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
         config,
         updates_force,
     } = args;
+    if let Some(notice) = cgroup_shell_notice(&config_features_list(config), opts.shell) {
+        eprintln!("{notice}");
+    }
     // A remote `--pretend` preview: the read-only gates and the unit count.
     if opts.pretend
         && let Some(code) = crate::remote::pretend_remote_tail(entries, config)
@@ -1366,4 +1381,19 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
         }
     }
     None
+}
+
+#[cfg(test)]
+mod cgroup_notice_tests {
+    use super::*;
+
+    #[test]
+    fn only_brush_with_the_cgroup_feature_is_warned() {
+        let on = vec!["cgroup".to_string()];
+        let brush = ebuild_phases::ShellBackend::Brush;
+        let bash = ebuild_phases::ShellBackend::default();
+        assert!(cgroup_shell_notice(&on, brush).is_some());
+        assert!(cgroup_shell_notice(&on, bash).is_none());
+        assert!(cgroup_shell_notice(&[], brush).is_none());
+    }
 }

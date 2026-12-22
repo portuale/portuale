@@ -15,7 +15,9 @@ Per-emerge cgroup manager and resource-summary emission for `FEATURES=cgroup`.
   `spawn_bash_script` (`write_self_to_cgroup` in `ebuild_phases/commands.rs`,
   raw `open`/`write` in `pre_exec` before namespaces/demotion, matching
   Portage's `_exec_wrapper`). The embedded `--shell brush` backend has no child
-  process and is not accounted; this is a documented simplicity cut.
+  process and is not accounted; this is a permanent cut (#1061, sweep default of
+  2026-12-22, owner to confirm): parallel builds share one process, so their
+  usage cannot be separated. `pretend::cgroup_shell_notice` tells the user.
 
 ## CgroupGuard / Runtime
 - `ACTIVE` is the process-wide handle the scheduler, build/merge callers and
