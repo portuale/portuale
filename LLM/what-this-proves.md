@@ -1419,3 +1419,7 @@ Packaging writes into the build's log. A unit test failed before the change and 
 ## #1061: brush says it has no cgroup summary (2026-12-22)
 
 A one-line warning on a merge run with `FEATURES=cgroup` and `--shell brush`. Not proven on a real cgroupfs; the decision to make the cut permanent is a sweep default.
+
+## #1061 reopened (2026-12-22)
+
+The entry above closed it on a wrong reason: brush's external commands are separate processes. Read from the code; not probed on a real cgroupfs.
