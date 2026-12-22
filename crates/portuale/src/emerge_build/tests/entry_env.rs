@@ -279,16 +279,37 @@ fn entry_build_env_resolves_full_use_expand_and_entry_identity() {
         assert_eq!(get(&env, absent), None, "{absent}");
     }
 
-    // A declared sub-slot renders `slot/sub_slot`; a missing
-    // `entry.repo_name` falls back to the candidate's own repo.
-    entry.sub_slot = Some("5".to_string());
+    // A missing `entry.repo_name` falls back to the candidate's own repo.
     entry.repo_name = None;
     let env = entry_build_env(&options, &entry, &repos);
-    assert_eq!(get(&env, "SLOT"), Some("0/5"));
     assert!(
         get(&env, "PORTAGE_REPO_NAME").is_some_and(|v| !v.is_empty()),
         "repo fallback missing"
     );
+}
+
+/// The threaded `SLOT` is the ebuild's own string: a sub-slot declared
+/// equal to the slot stays, as `config.setcpv` keeps the metadata value
+/// that `treewalk` compares with `build-info/SLOT`.
+#[test]
+fn entry_identity_env_keeps_the_declared_sub_slot_equal_to_the_slot() {
+    let repos = find_repos(&fixtures_root()).unwrap();
+    for (version, declared) in [("1.0", "0/0"), ("2.0", "0/1")] {
+        let candidate = locate_candidate(&repos, "dev-libs", "oldslotprov", version)
+            .expect("oldslotprov fixture candidate resolves");
+        let mut entry = source_entry(
+            "oldslotprov",
+            PretendOutcome::New {
+                version: version.into(),
+            },
+        );
+        entry.sub_slot = Some(candidate.sub_slot.clone());
+        let env = entry_identity_env(&entry, Some(&candidate));
+        assert!(
+            env.contains(&("SLOT".to_string(), declared.to_string())),
+            "{version}: {env:?}"
+        );
+    }
 }
 
 /// The per-entry folded `FEATURES` list: a matched env-file value folds in

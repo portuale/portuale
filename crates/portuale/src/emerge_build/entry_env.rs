@@ -164,8 +164,8 @@ pub(crate) fn entry_package_env_vars(
 }
 
 /// `SLOT`, `PORTAGE_REPO_NAME`, `PORTAGE_REPO_REVISIONS` for `entry`.
-/// `SLOT` is `slot/sub_slot` when a sub-slot is declared, bare slot
-/// otherwise, never empty (`entry.slot` unset means `"0"`).
+/// `SLOT` is the ebuild's own string, so `0/0` stays `0/0`. Without
+/// metadata it is built from the entry, never empty (unset means `"0"`).
 /// `PORTAGE_REPO_REVISIONS` is `"{}"` until portuale tracks a revision;
 // Portage: doebuild.py, doebuild_environment
 pub(crate) fn entry_identity_env(
@@ -182,11 +182,15 @@ pub(crate) fn entry_identity_env(
         .as_deref()
         .or_else(|| candidate.map(|c| c.sub_slot.as_str()))
         .unwrap_or(slot);
-    let slot_value = if sub_slot.is_empty() || sub_slot == slot {
-        slot.to_string()
-    } else {
-        format!("{slot}/{sub_slot}")
-    };
+    let slot_value = candidate
+        .and_then(|c| declared_slot(entry, c))
+        .unwrap_or_else(|| {
+            if sub_slot.is_empty() || sub_slot == slot {
+                slot.to_string()
+            } else {
+                format!("{slot}/{sub_slot}")
+            }
+        });
     let repo_name = entry
         .repo_name
         .as_deref()
@@ -225,13 +229,31 @@ pub(crate) fn run_wide_phase_env(config: &portage_profile::Config) -> Vec<(Strin
 pub(crate) const EXPORTED_PKG_METADATA: [&str; 4] =
     ["DEFINED_PHASES", "KEYWORDS", "LICENSE", "MASKED_USE"];
 
+/// The repo metadata of `candidate`, `None` when it cannot be read.
+fn entry_metadata(
+    entry: &GraphEntry,
+    candidate: &Candidate,
+) -> Option<std::collections::HashMap<String, String>> {
+    let pf = format!("{}-{}", entry.package, candidate.version);
+    let cache = mrg_director::Md5Cache::new(&candidate.repo_location, &candidate.repo_name);
+    mrg_director::RepoCache::metadata(&cache, &entry.category, &pf).ok()
+}
+
+/// The `SLOT` string the ebuild declares. The candidate's own `sub_slot`
+/// cannot tell `0/0` from `0`.
+// Portage: config.py, setcpv
+fn declared_slot(entry: &GraphEntry, candidate: &Candidate) -> Option<String> {
+    entry_metadata(entry, candidate)?
+        .get("SLOT")
+        .filter(|slot| !slot.is_empty())
+        .cloned()
+}
+
 pub(crate) fn entry_metadata_env(
     entry: &GraphEntry,
     candidate: &Candidate,
 ) -> Vec<(String, String)> {
-    let pf = format!("{}-{}", entry.package, candidate.version);
-    let cache = mrg_director::Md5Cache::new(&candidate.repo_location, &candidate.repo_name);
-    let Ok(metadata) = mrg_director::RepoCache::metadata(&cache, &entry.category, &pf) else {
+    let Some(metadata) = entry_metadata(entry, candidate) else {
         return Vec::new();
     };
     EXPORTED_PKG_METADATA
