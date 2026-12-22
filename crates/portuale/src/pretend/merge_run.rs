@@ -97,6 +97,7 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
     let resume_opts = crate::mtimedb::ResumeOpts {
         oneshot,
         onlydeps,
+        nodeps: opts.nodeps,
         quiet,
         quiet_build,
         merge_wait_scope,
@@ -139,6 +140,7 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
         let resume_opts = crate::mtimedb::ResumeOpts {
             oneshot,
             onlydeps,
+            nodeps: opts.nodeps,
             quiet,
             quiet_build,
             merge_wait_scope,
@@ -266,6 +268,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
     let resume_opts = crate::mtimedb::ResumeOpts {
         oneshot,
         onlydeps,
+        nodeps: opts.nodeps,
         quiet,
         quiet_build,
         merge_wait_scope,
@@ -318,6 +321,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
         let resume_opts = crate::mtimedb::ResumeOpts {
             oneshot,
             onlydeps,
+            nodeps: opts.nodeps,
             quiet,
             quiet_build,
             merge_wait_scope,

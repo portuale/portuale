@@ -1391,3 +1391,7 @@ The log of 2026-12-17 shows glibc (row 1) never dispatched in the first pass: it
 ## #1103: withdrawn after S0 (2026-12-21)
 
 A fixture with a runtime `!!` blocker gives the same plan fresh and on `--resume --pretend`, and the resumed run removes the blocked package after the merge row. Portage's `_validate_blockers` handles a runtime `!!` like `!`. What this proves: the order is not a resume difference. What it does not prove: a run of Portage on the fixture; the playground did not run in the pmtest sandbox. The dependency-added-by-a-tree-change case moved to #1102.
+
+## #1102: `--resume` revalidates the saved rows (2026-12-21)
+
+A row masked, removed from the tree, or given a new unmet dependency after the failure is now dropped with the rows that need it, and a new `REQUIRED_USE` failure or a removal of a needed package refuses the resume. What this proves: eight pins, five of the cases first reproduced on the old binary, the Portage side run in `ResolverPlayground` 3.0.84, and a `--resume --pretend` over every installed package of this host with no unexplained drop. What it does not prove: no merge of a binary row was dropped in a test, cross-`ROOT` `BDEPEND` was not exercised, and the `--keep-going` loop is unchanged.

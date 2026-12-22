@@ -1,7 +1,7 @@
 //! `--resume` entries and their repositories.
 
 use crate::emerge_build::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// This entry's `mtimedb["resume"]` mergelist item, or `None` for an entry
 /// that never merges (an installed no-op, a blocker removal, or an entry
@@ -458,118 +458,264 @@ pub(crate) fn resolved_features(options: &ebuild_merge::MergeOptions) -> String 
     }
 }
 
-/// The runtime atoms of `entry` that neither an installed copy nor another
-/// row of `rows` can serve. `||` groups and blockers are left out: a
-/// partly met group is not a reason to drop a row.
-fn unserved_runtime_atoms(
-    args: &DropUnservedArgs<'_>,
-    rows: &[crate::mtimedb::ResumeCpv],
-    row: &crate::mtimedb::ResumeCpv,
-) -> Vec<String> {
-    let (_, category, package, version) = row;
-    let Some(candidate) = portage_repo::list_candidates(args.repos, category, package)
-        .ok()
-        .and_then(|cs| cs.iter().find(|c| c.version == *version).cloned())
-    else {
-        return Vec::new();
-    };
-    let pf = format!("{package}-{version}");
-    let Ok(metadata) = portage_repo::repo_aux_metadata(&candidate.repo_location, category, &pf)
-    else {
-        return Vec::new();
-    };
-    let use_flags: HashSet<String> = portage_repo::candidate_use_flags_display(
-        args.repos,
-        args.config,
-        category,
-        package,
-        version,
-    )
-    .into_iter()
-    .filter_map(|(flag, on)| on.then_some(flag))
-    .collect();
-    let tokens: Vec<String> = metadata
-        .get("RDEPEND")
-        .map(|d| d.split_whitespace().map(String::from).collect())
-        .unwrap_or_default();
-    let Ok(reduced) = portage_use_reduce::use_reduce_structured(
-        &tokens,
-        &use_flags,
-        portage_use_reduce::MatchMode::Normal,
-    ) else {
-        return Vec::new();
-    };
-    let mut unserved = Vec::new();
-    let mut skip_depth = 0usize;
-    let mut any_of_next = false;
-    for token in reduced {
-        match token.as_str() {
-            "||" => any_of_next = true,
-            "(" => {
-                if skip_depth > 0 || any_of_next {
-                    skip_depth += 1;
-                }
-                any_of_next = false;
-            }
-            ")" => skip_depth = skip_depth.saturating_sub(1),
-            _ if skip_depth > 0 => {}
-            t => {
-                let Some(atom) = portage_repo::parse_dep_atom(t, "resume skipfirst") else {
-                    continue;
-                };
-                if atom.blocker != portage_dep::Blocker::None
-                    || rows
-                        .iter()
-                        .any(|(_, c, p, _)| *c == atom.category && *p == atom.package)
-                {
-                    continue;
-                }
-                let evaluated = portage_dep::evaluate_atom_conditionals(t, &use_flags)
-                    .unwrap_or_else(|| t.to_string());
-                if portage_repo::best_installed_match(args.root, &evaluated, Some(t), &|| {
-                    args.config.iuse_effective.clone()
-                })
-                .is_none()
-                {
-                    unserved.push(t.to_string());
-                }
-            }
-        }
-    }
-    unserved
-}
-
-/// Inputs of [`drop_unserved_rows`].
-pub(crate) struct DropUnservedArgs<'a> {
+/// Inputs of [`revalidate_rows`] and [`rows_broken_by_removals`].
+pub(crate) struct RevalidateArgs<'a> {
     pub(crate) root: &'a Path,
     pub(crate) repos: &'a [portage_repo::RepoConfig],
     pub(crate) config: &'a portage_profile::Config,
+    /// The local binary pool, for the rows that resume as binary packages.
+    pub(crate) binary_index: &'a portage_repo::BinaryIndex,
+    /// `--nodeps`: a row is only checked for being available and visible.
+    pub(crate) nodeps: bool,
+    /// Rows whose build order or USE is reduced on purpose; their
+    /// dependencies are not checked.
+    pub(crate) boot: &'a crate::mtimedb::BootMarks,
+    pub(crate) cycle_break: &'a crate::mtimedb::CycleBreakMarks,
 }
 
-/// After `--skipfirst`, removes every source row of `mergelist` whose runtime
-/// dependency is neither installed nor listed later, repeating until the list
-/// is stable, and prints Portage's "dropped due to" notice for them.
-// Portage: _emerge/actions.py, action_build (dropped_tasks); depgraph.py, _resume_depgraph
-pub(crate) fn drop_unserved_rows(
-    args: &DropUnservedArgs<'_>,
+/// The tree (or binary) candidate of one saved row.
+fn row_candidate(
+    args: &RevalidateArgs<'_>,
+    row: &crate::mtimedb::ResumeCpv,
+) -> Option<portage_repo::Candidate> {
+    let (kind, category, package, version) = row;
+    let candidates = match kind {
+        crate::mtimedb::ResumeEntryKind::Binary => std::sync::Arc::new(
+            portage_repo::list_binary_candidates(args.binary_index, category, package),
+        ),
+        crate::mtimedb::ResumeEntryKind::Ebuild => {
+            portage_repo::list_candidates(args.repos, category, package).unwrap_or_default()
+        }
+    };
+    candidates
+        .iter()
+        .filter(|c| c.version == *version)
+        .max_by_key(|c| c.repo_priority)
+        .cloned()
+}
+
+/// Whether the row itself can no longer be merged: its ebuild left the tree,
+/// or the configuration now masks it. A binary row whose package is not in
+/// the local pool is kept: it may still be fetched.
+fn row_unavailable(args: &RevalidateArgs<'_>, row: &crate::mtimedb::ResumeCpv) -> bool {
+    match row_candidate(args, row) {
+        Some(candidate) => !portage_repo::is_visible(&candidate, &row.1, &row.2, args.config),
+        None => row.0 == crate::mtimedb::ResumeEntryKind::Ebuild,
+    }
+}
+
+/// One dependency of a row, with its `||` structure kept.
+enum Need {
+    Atom(String),
+    All(Vec<Need>),
+    Any(Vec<Need>),
+}
+
+fn parse_needs<'a>(tokens: &mut impl Iterator<Item = &'a str>) -> Vec<Need> {
+    let mut needs = Vec::new();
+    while let Some(token) = tokens.next() {
+        match token {
+            ")" => break,
+            "(" => needs.push(Need::All(parse_needs(tokens))),
+            "||" => {
+                // The token after `||` is its opening parenthesis.
+                tokens.next();
+                needs.push(Need::Any(parse_needs(tokens)));
+            }
+            atom => needs.push(Need::Atom(atom.to_string())),
+        }
+    }
+    needs
+}
+
+/// The atoms of `need` that `served` rejects. An any-of group is met by one
+/// met alternative.
+fn unmet(need: &Need, served: &dyn Fn(&str) -> bool) -> Vec<String> {
+    match need {
+        Need::Atom(atom) if served(atom) => Vec::new(),
+        Need::Atom(atom) => vec![atom.clone()],
+        Need::All(needs) => needs.iter().flat_map(|n| unmet(n, served)).collect(),
+        Need::Any(needs) => {
+            let missing: Vec<Vec<String>> = needs.iter().map(|n| unmet(n, served)).collect();
+            if missing.is_empty() || missing.iter().any(Vec::is_empty) {
+                Vec::new()
+            } else {
+                missing.concat()
+            }
+        }
+    }
+}
+
+/// `category/package` -> the `cpv` and match string of each row of it.
+type RowIndex = HashMap<(String, String), Vec<(String, String)>>;
+
+fn row_index(args: &RevalidateArgs<'_>, rows: &[crate::mtimedb::ResumeCpv]) -> RowIndex {
+    let mut index = RowIndex::new();
+    for row in rows {
+        if let Some(candidate) = row_candidate(args, row) {
+            index
+                .entry((row.1.clone(), row.2.clone()))
+                .or_default()
+                .push((
+                    format!("{}/{}-{}", row.1, row.2, row.3),
+                    candidate.match_str(&row.1, &row.2),
+                ));
+        }
+    }
+    index
+}
+
+/// The dependency atoms of `row` that neither a package of `rows` nor an
+/// installed package outside `removed` can serve. Blockers are left out.
+/// A source row is checked for all its dependency keys, a binary row for the
+/// ones it needs at run time.
+fn unserved_atoms(
+    args: &RevalidateArgs<'_>,
+    rows: &RowIndex,
+    row: &crate::mtimedb::ResumeCpv,
+    removed: &HashSet<String>,
+) -> Vec<String> {
+    let cpv = format!("{}/{}-{}", row.1, row.2, row.3);
+    if args.boot.contains_key(&cpv) || args.cycle_break.iter().any(|r| r.package == cpv) {
+        return Vec::new();
+    }
+    let Some(candidate) = row_candidate(args, row) else {
+        return Vec::new();
+    };
+    let (metadata, use_flags): (HashMap<String, String>, HashSet<String>) = if let Some(baked) =
+        &candidate.binary_use
+    {
+        (candidate.binary_deps.clone(), baked.clone())
+    } else {
+        let pf = format!("{}-{}", row.2, row.3);
+        let Ok(metadata) = portage_repo::repo_aux_metadata(&candidate.repo_location, &row.1, &pf)
+        else {
+            return Vec::new();
+        };
+        // The full set: `elibc_*` and other hidden flags gate dependencies.
+        let flags = portage_repo::candidate_effective_use_flags(
+            args.repos,
+            args.config,
+            &row.1,
+            &row.2,
+            &row.3,
+        )
+        .into_iter()
+        .collect();
+        ((*metadata).clone(), flags)
+    };
+    let provided: Vec<&str> = args
+        .config
+        .package_provided
+        .iter()
+        .map(String::as_str)
+        .collect();
+
+    let source = row.0 == crate::mtimedb::ResumeEntryKind::Ebuild;
+    let running_root = Path::new("/");
+    let mut unserved = Vec::new();
+    // The flag marks the keys installed on the running root.
+    for (key, build_only, on_running_root) in [
+        ("DEPEND", true, false),
+        ("BDEPEND", true, true),
+        ("RDEPEND", false, false),
+        ("IDEPEND", false, true),
+        ("PDEPEND", false, false),
+    ] {
+        if build_only && !source {
+            continue;
+        }
+        let Some(raw) = metadata.get(key) else {
+            continue;
+        };
+        let tokens: Vec<String> = raw.split_whitespace().map(String::from).collect();
+        let Ok(reduced) = portage_use_reduce::use_reduce_structured(
+            &tokens,
+            &use_flags,
+            portage_use_reduce::MatchMode::Normal,
+        ) else {
+            continue;
+        };
+        let served = |token: &str| -> bool {
+            let Some(atom) = portage_repo::parse_dep_atom(token, "resume revalidation") else {
+                return true;
+            };
+            if atom.blocker != portage_dep::Blocker::None || atom.category == "__const__" {
+                return true;
+            }
+            let evaluated = portage_dep::evaluate_atom_conditionals(token, &use_flags)
+                .unwrap_or_else(|| token.to_string());
+            // Rows and `package.provided` carry no USE, so match without it.
+            let bare = evaluated.split('[').next().unwrap_or(&evaluated);
+            let listed = |refs: &[&str]| {
+                portage_dep::match_from_list(bare, refs).is_some_and(|m| !m.is_empty())
+            };
+            let others: Vec<&str> = rows
+                .get(&(atom.category.clone(), atom.package.clone()))
+                .into_iter()
+                .flatten()
+                .filter(|(other, _)| *other != cpv)
+                .map(|(_, match_str)| match_str.as_str())
+                .collect();
+            if listed(&others) || listed(&provided) {
+                return true;
+            }
+            let installed_at = |root: &Path| {
+                portage_repo::best_installed_match(root, &evaluated, Some(token), &|| {
+                    args.config.iuse_effective.clone()
+                })
+                .is_some_and(|v| {
+                    !removed.contains(&format!("{}/{}-{v}", atom.category, atom.package))
+                })
+            };
+            installed_at(args.root) || (on_running_root && installed_at(running_root))
+        };
+        let needs = Need::All(parse_needs(&mut reduced.iter().map(String::as_str)));
+        unserved.extend(unmet(&needs, &served));
+    }
+    unserved.sort();
+    unserved.dedup();
+    unserved
+}
+
+/// Removes every row of `mergelist` that can no longer be merged, or whose
+/// dependencies neither the other rows nor the installed packages serve,
+/// repeating until the list is stable, and prints the "dropped due to"
+/// notice for them.
+// Portage: depgraph.py, _resume_depgraph
+pub(crate) fn revalidate_rows(
+    args: &RevalidateArgs<'_>,
     mergelist: &mut Vec<crate::mtimedb::ResumeCpv>,
 ) {
     let mut dropped: Vec<(String, Vec<String>)> = Vec::new();
-    loop {
-        let found = mergelist.iter().find_map(|row| {
-            if row.0 != crate::mtimedb::ResumeEntryKind::Ebuild {
-                return None;
+    let cpv = |row: &crate::mtimedb::ResumeCpv| format!("{}/{}-{}", row.1, row.2, row.3);
+    mergelist.retain(|row| {
+        let gone = row_unavailable(args, row);
+        if gone && !dropped.iter().any(|(c, _)| *c == cpv(row)) {
+            dropped.push((cpv(row), Vec::new()));
+        }
+        !gone
+    });
+    if !args.nodeps {
+        loop {
+            let index = row_index(args, mergelist);
+            let found: Vec<(crate::mtimedb::ResumeCpv, Vec<String>)> = mergelist
+                .iter()
+                .filter_map(|row| {
+                    let atoms = unserved_atoms(args, &index, row, &HashSet::new());
+                    (!atoms.is_empty()).then(|| (row.clone(), atoms))
+                })
+                .collect();
+            if found.is_empty() {
+                break;
             }
-            let atoms = unserved_runtime_atoms(args, mergelist, row);
-            (!atoms.is_empty()).then(|| (row.clone(), atoms))
-        });
-        let Some((row, mut atoms)) = found else {
-            break;
-        };
-        mergelist.retain(|r| *r != row);
-        atoms.sort();
-        atoms.dedup();
-        dropped.push((format!("{}/{}-{}", row.1, row.2, row.3), atoms));
+            for (row, atoms) in found {
+                mergelist.retain(|r| *r != row);
+                if !dropped.iter().any(|(c, _)| *c == cpv(&row)) {
+                    dropped.push((cpv(&row), atoms));
+                }
+            }
+        }
     }
     if dropped.is_empty() {
         return;
@@ -577,7 +723,93 @@ pub(crate) fn drop_unserved_rows(
     eprintln!("!!! One or more packages have been dropped due to");
     eprintln!("!!! masking or unsatisfied dependencies:\n");
     for (cpv, atoms) in dropped {
-        eprintln!("  {cpv} requires {}", atoms.join(", "));
+        if atoms.is_empty() {
+            eprintln!("  {cpv} is masked or unavailable");
+        } else {
+            eprintln!("  {cpv} requires {}", atoms.join(", "));
+        }
     }
     eprintln!();
+}
+
+/// One line per source row whose `REQUIRED_USE` the configured USE no longer
+/// satisfies.
+// Portage: depgraph.py, _add_pkg
+pub(crate) fn rows_breaking_required_use(
+    args: &RevalidateArgs<'_>,
+    mergelist: &[crate::mtimedb::ResumeCpv],
+) -> Vec<String> {
+    if args.nodeps {
+        return Vec::new();
+    }
+    mergelist
+        .iter()
+        .filter_map(|row| {
+            let cpv = format!("{}/{}-{}", row.1, row.2, row.3);
+            if row.0 != crate::mtimedb::ResumeEntryKind::Ebuild
+                || args.boot.contains_key(&cpv)
+                || args.cycle_break.iter().any(|r| r.package == cpv)
+            {
+                return None;
+            }
+            let candidate = row_candidate(args, row)?;
+            let pf = format!("{}-{}", row.2, row.3);
+            let metadata =
+                portage_repo::repo_aux_metadata(&candidate.repo_location, &row.1, &pf).ok()?;
+            let required = metadata.get("REQUIRED_USE")?;
+            let iuse: HashSet<String> = metadata
+                .get("IUSE")
+                .map(|i| {
+                    i.split_whitespace()
+                        .map(|t| t.trim_start_matches(['+', '-']).to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let enabled = portage_repo::candidate_effective_use_flags(
+                args.repos,
+                args.config,
+                &row.1,
+                &row.2,
+                &row.3,
+            )
+            .into_iter()
+            .collect();
+            // A malformed expression is left for the build to report.
+            portage_required_use::check_required_use(required, &enabled, &iuse)
+                .is_ok_and(|met| !met)
+                .then(|| {
+                    format!(
+                        "{cpv} no longer satisfies REQUIRED_USE: {}",
+                        portage_required_use::human_readable(required)
+                    )
+                })
+        })
+        .collect()
+}
+
+/// One line per row that needs a package the removals of the plan take away.
+pub(crate) fn rows_broken_by_removals(
+    args: &RevalidateArgs<'_>,
+    mergelist: &[crate::mtimedb::ResumeCpv],
+    removed: &HashSet<String>,
+) -> Vec<String> {
+    if args.nodeps || removed.is_empty() {
+        return Vec::new();
+    }
+    let index = row_index(args, mergelist);
+    mergelist
+        .iter()
+        .filter_map(|row| {
+            let atoms = unserved_atoms(args, &index, row, removed);
+            (!atoms.is_empty()).then(|| {
+                format!(
+                    "{}/{}-{} requires {}, which the plan removes",
+                    row.1,
+                    row.2,
+                    row.3,
+                    atoms.join(", ")
+                )
+            })
+        })
+        .collect()
 }

@@ -42,6 +42,8 @@ pub type ResumeCpv = (ResumeEntryKind, String, String, String);
 pub struct ResumeOpts {
     pub oneshot: bool,
     pub onlydeps: bool,
+    /// `--nodeps`: the resume does not check the rows' dependencies.
+    pub nodeps: bool,
     pub quiet: bool,
     /// `--quiet-build`: `Some(true)` bare/`=y`, `Some(false)` `=n`.
     pub quiet_build: Option<bool>,
@@ -392,6 +394,9 @@ fn format_section_body(root: &Path, section: &Section) -> String {
             json_str("--merge-wait-scope"),
             scope.as_str()
         ));
+    }
+    if section.opts.nodeps {
+        opt_pairs.push(format!("\t\t\t{}: true", json_str("--nodeps")));
     }
     if section.opts.oneshot {
         opt_pairs.push(format!("\t\t\t{}: true", json_str("--oneshot")));
@@ -786,6 +791,7 @@ fn parse_section(object: &str) -> Option<Section> {
     let opts = ResumeOpts {
         oneshot: myopts_block.contains("\"--oneshot\""),
         onlydeps: myopts_block.contains("\"--onlydeps\""),
+        nodeps: myopts_block.contains("\"--nodeps\""),
         quiet: myopts_block.contains("\"--quiet\""),
         quiet_build: parse_quiet_build(myopts_block),
         merge_wait_scope: parse_merge_wait_scope(myopts_block),
@@ -1507,6 +1513,7 @@ mod tests {
             &ResumeOpts {
                 oneshot: true,
                 onlydeps: false,
+                nodeps: false,
                 ..Default::default()
             },
         )
@@ -1536,6 +1543,7 @@ mod tests {
             ResumeOpts {
                 oneshot: true,
                 onlydeps: false,
+                nodeps: false,
                 ..Default::default()
             }
         );
@@ -1588,6 +1596,7 @@ mod tests {
             &ResumeOpts {
                 oneshot: false,
                 onlydeps: true,
+                nodeps: false,
                 ..Default::default()
             },
         )
@@ -1597,6 +1606,7 @@ mod tests {
             ResumeOpts {
                 oneshot: false,
                 onlydeps: true,
+                nodeps: false,
                 ..Default::default()
             }
         );
@@ -1616,6 +1626,7 @@ mod tests {
             let opts = ResumeOpts {
                 oneshot: true,
                 onlydeps: true,
+                nodeps: false,
                 quiet: true,
                 quiet_build,
                 merge_wait_scope: None,

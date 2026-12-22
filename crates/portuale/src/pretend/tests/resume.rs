@@ -4,7 +4,19 @@ use super::*;
 fn resume_pretend_end_notice_prints_once_like_portage() {
     // Portage: actions.py, post_emerge.py. `--resume --pretend` prints the end notice exactly once.
     let portuale_bin = built_portuale_bin();
-    let (root, _) = stale_resume_root("news_pretend");
+    let root = TempDir::new("resume_news_pretend_root");
+    crate::mtimedb::write_resume_list(
+        &root,
+        &["dev-libs/schedok"],
+        &[(
+            crate::mtimedb::ResumeEntryKind::Ebuild,
+            "dev-libs".to_string(),
+            "schedok".to_string(),
+            "1.0".to_string(),
+        )],
+        &crate::mtimedb::ResumeOpts::default(),
+    )
+    .unwrap();
     let tmp = TempDir::new("resume_news_pretend");
     let output = std::process::Command::new(&portuale_bin)
         .args(["emerge", "--resume", "--pretend"])
@@ -21,7 +33,7 @@ fn resume_pretend_end_notice_prints_once_like_portage() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("dev-libs/stale-a-1"), "{stdout}");
+    assert!(stdout.contains("dev-libs/schedok-1.0"), "{stdout}");
     assert_eq!(
         stdout.matches("news items need reading").count(),
         1,

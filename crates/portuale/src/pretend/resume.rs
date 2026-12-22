@@ -231,27 +231,34 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         // build, so skipping the first entry skips every copy of it.
         let first = mergelist[0].clone();
         mergelist.retain(|e| *e != first);
-        // The skipped rows may have provided a runtime dependency of a later
-        // row: drop those rows too, as Portage's resume re-resolution does.
-        emerge_build::drop_unserved_rows(
-            &emerge_build::DropUnservedArgs {
-                root,
-                repos: &repos,
-                config,
-            },
-            &mut mergelist,
-        );
-        // Skipping the boot row keeps the mark (the definitive row still
-        // has to replace the reduced build); skipping the definitive one
-        // drops it.
-        boot = emerge_build::marks_in(&boot, &mergelist);
-        cycle_break = emerge_build::cycle_break_marks_in(&cycle_break, &mergelist, root);
-    } else {
-        cycle_break = emerge_build::cycle_break_marks_in(&cycle_break, &mergelist, root);
     }
+    // The local binary pool for resumed `Binary` rows, so a resumed binary
+    // names the same `::repo` a fresh merge would. Built once even when the
+    // list turns out all-source.
+    // Portage: depgraph.py, _loadResumeCommand
+    let resume_bin_index = portage_repo::build_local_binpkg_index(config);
+    // The tree and the configuration may have changed since the list was
+    // saved, and `--skipfirst` may have dropped a row another one needs.
+    let nodeps = emerge_opts.nodeps || opts.nodeps;
+    emerge_build::revalidate_rows(
+        &emerge_build::RevalidateArgs {
+            root,
+            repos: &repos,
+            config,
+            binary_index: &resume_bin_index,
+            nodeps,
+            boot: &boot,
+            cycle_break: &cycle_break,
+        },
+        &mut mergelist,
+    );
+    // Dropping the boot row keeps the mark (the definitive row still has to
+    // replace the reduced build); dropping the definitive one drops it.
+    boot = emerge_build::marks_in(&boot, &mergelist);
+    cycle_break = emerge_build::cycle_break_marks_in(&cycle_break, &mergelist, root);
     if mergelist.is_empty() {
-        // `--skipfirst` dropped the only entry. Portage still re-resolves the
-        // empty list: a display run (`--pretend`, `--tree`, `--verbose`)
+        // `--skipfirst` or the revalidation dropped every entry. Portage
+        // still re-resolves the empty list: a display run (`--pretend`, `--tree`, `--verbose`)
         // prints the banner and then says there is nothing to resume, while
         // a merge run prints `*** Resuming merge...`, merges nothing and
         // re-saves the empty list.
@@ -296,11 +303,6 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         println!("{}", color.c("GOOD", "*** Resuming merge..."));
         return ExitCode::SUCCESS;
     }
-    // The local binary pool for resumed `Binary` entries, so a resumed
-    // binary names the same `::repo` a fresh merge would. Built once even
-    // when the list turns out all-source.
-    // Portage: depgraph.py, _loadResumeCommand
-    let resume_bin_index = portage_repo::build_local_binpkg_index(config);
     let mut entries: Vec<portage_repo::GraphEntry> = mergelist
         .iter()
         .map(|(kind, c, p, v)| {
@@ -375,10 +377,30 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         }));
     }
 
+    let broken = emerge_build::rows_breaking_required_use(
+        &emerge_build::RevalidateArgs {
+            root,
+            repos: &repos,
+            config,
+            binary_index: &resume_bin_index,
+            nodeps,
+            boot: &boot,
+            cycle_break: &cycle_break,
+        },
+        &mergelist,
+    );
+    if !broken.is_empty() {
+        eprintln!("\n!!! Error: The resumed package list cannot be built as configured.\n");
+        for line in &broken {
+            eprintln!("  {line}");
+        }
+        return ExitCode::from(1);
+    }
+
     // The saved list holds merge rows only, so the blocker removals are
     // worked out again from the current tree and vdb.
     // Portage: depgraph.py, _resume_depgraph
-    if !emerge_opts.nodeps {
+    if !nodeps {
         let seed_atoms = super::world::read_world_atoms(root).unwrap_or_default();
         let pass = portage_repo::resume_blocker_removals(portage_repo::ResumeBlockerRemovalsArgs {
             root,
@@ -389,12 +411,27 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
             entries: &entries,
             seed_atoms: &seed_atoms,
         });
-        if !pass.unresolved.is_empty() {
+        let removed = pass.causes.iter().map(|c| c.cpv.clone()).collect();
+        let mut unresolved = pass.unresolved;
+        unresolved.extend(emerge_build::rows_broken_by_removals(
+            &emerge_build::RevalidateArgs {
+                root,
+                repos: &repos,
+                config,
+                binary_index: &resume_bin_index,
+                nodeps,
+                boot: &boot,
+                cycle_break: &cycle_break,
+            },
+            &mergelist,
+            &removed,
+        ));
+        if !unresolved.is_empty() {
             eprintln!(
                 "\n!!! Error: The resumed package list contains packages which cannot be \
                  installed at the same time on the same system.\n"
             );
-            for line in &pass.unresolved {
+            for line in &unresolved {
                 eprintln!("  {line}");
             }
             return ExitCode::from(1);

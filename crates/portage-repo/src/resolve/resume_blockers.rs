@@ -88,7 +88,8 @@ pub fn resume_blocker_removals(args: ResumeBlockerRemovalsArgs<'_>) -> ResumeBlo
             else {
                 continue;
             };
-            let flags = candidate_use_flags_display(
+            // The full set: `elibc_*` and other hidden flags gate dependencies.
+            let flags = candidate_effective_use_flags(
                 repos,
                 config,
                 &entry.category,
@@ -96,7 +97,6 @@ pub fn resume_blocker_removals(args: ResumeBlockerRemovalsArgs<'_>) -> ResumeBlo
                 &version,
             )
             .into_iter()
-            .filter_map(|(flag, on)| on.then_some(flag))
             .collect();
             ((*metadata).clone(), flags)
         };
