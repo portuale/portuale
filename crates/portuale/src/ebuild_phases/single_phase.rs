@@ -7,7 +7,7 @@ use crate::ebuild_phases::*;
 /// (parallel builds run through `bash` instead; this brush path is only
 /// for a forced backend), teed to our stdout and the file for `Tee`.
 pub(crate) fn brush_phase_params(
-    shell: &mut brush_core::Shell,
+    shell: &mut PhaseShell,
     log: PhaseLog<'_>,
 ) -> Result<(brush_core::ExecutionParameters, TeePump), String> {
     let mut guard = TeePump {

@@ -377,6 +377,19 @@ fn cleanup_stale_for_test(root: &Path) {
     cgroup::cleanup_stale(root);
 }
 
+/// Test seam: make a manager on a plain directory the active one until the
+/// guard drops. Hold `portageq::TEST_ACTIVE` around it.
+#[cfg(test)]
+pub(crate) fn activate_forced_for_test(root: &Path) -> CgroupGuard {
+    let runtime = Arc::new(Runtime {
+        manager: Arc::new(setup_forced_at(root)),
+        background: true,
+        verbose_level: 0,
+    });
+    *ACTIVE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(&runtime));
+    CgroupGuard { runtime }
+}
+
 /// Test seam for the manager's leaf creation without cgroupfs.
 #[cfg(test)]
 fn setup_forced_at(root: &Path) -> CgroupManager {

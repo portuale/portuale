@@ -411,6 +411,7 @@
 - [crates/portuale/src/ebuild_merge/vdb_entry.rs](portuale/ebuild_merge/vdb_entry.md) — Writing and publishing the VDB entry; env.d updates.
 - [crates/portuale/src/ebuild_options.rs](portuale/ebuild_options.md) — Portage's `ebuild` CLI option and command surface, recognized but not executed.
 - [crates/portuale/src/ebuild_package.rs](portuale/ebuild_package.md) — Binary-package building (`ebuild package`, `--buildpkg`, quickpkg).
+- [crates/portuale/src/ebuild_phases/brush_launcher.rs](portuale/ebuild_phases/brush_launcher.md) — The brush `ProcessLauncher` of a phase shell.
 - [crates/portuale/src/ebuild_phases/commands.rs](portuale/ebuild_phases/commands.md) — Runs a phase command list (with logging): fetch once, then each command's phase chain.
 - [crates/portuale/src/ebuild_phases/depend_phase.rs](portuale/ebuild_phases/depend_phase.md) — The `depend` phase and its metadata cache (run + depcachedir rung).
 - [crates/portuale/src/ebuild_phases/environment.rs](portuale/ebuild_phases/environment.md) — One package's build environment: paths, directories, fake DISTDIR.

@@ -15,6 +15,7 @@
 
 use crate::fetch::{self, FetchOptions};
 
+mod brush_launcher;
 mod commands;
 mod depend_phase;
 mod environment;
@@ -36,6 +37,7 @@ mod standalone_config;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use brush_launcher::*;
 pub use commands::*;
 pub(crate) use depend_phase::*;
 pub(crate) use environment::*;
