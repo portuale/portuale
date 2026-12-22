@@ -63,6 +63,7 @@ Blocker collection and resolution.
 - `set_seed_atoms`: #289: the set seed atoms (`@world`/`@selected` members) Portage adds as `SetArg` parents in its complete graph; see `set_seed_holds_instance`.
 
 ## fn resolve_blockers_with_seeds
+- A merge-bound candidate carries the entry's own sub-slot (the main slot only when the entry records none), so a `slot/sub-slot` blocker atom is matched as the PMS says (backlog #1105).
 - #284: cp -> slots with a merge-bound entry this run. Portage's per-instance test (`depgraph.py:9218-9223`) holds an uninstall candidate only while it is a digraph node with parents; a cp the run re-resolves into another slot leaves its old instance parentless (the request parents the merge, and merging parents rebind their live `:=` to the new slot -- see `graph_has_parent`).
 - #143 S1: under `--buildpkgonly` a blocker that is not strong-buildtime never pairs an uninstall (Portage's `depends_on_order.clear()` → `_irrelevant_blockers`).
 

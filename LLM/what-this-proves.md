@@ -1395,3 +1395,7 @@ A fixture with a runtime `!!` blocker gives the same plan fresh and on `--resume
 ## #1102: `--resume` revalidates the saved rows (2026-12-21)
 
 A row masked, removed from the tree, or given a new unmet dependency after the failure is now dropped with the rows that need it, and a new `REQUIRED_USE` failure or a removal of a needed package refuses the resume. What this proves: eight pins, five of the cases first reproduced on the old binary, the Portage side run in `ResolverPlayground` 3.0.84, and a `--resume --pretend` over every installed package of this host with no unexplained drop. What it does not prove: no merge of a binary row was dropped in a test, cross-`ROOT` `BDEPEND` was not exercised, and the `--keep-going` loop is unchanged.
+
+## #1105: a sub-slot blocker matches only its sub-slot (2026-12-22)
+
+A merge row's blocker candidate used the main slot as its sub-slot, so `!cat/pkg:0/0` matched a `0/1` instance and the plan reported a blocker that does not exist. Pinned by pmtest `test_1105_blocker_sub_slot.py` (`0/1` no row, `0/0` row) and checked with `emerge -p dev-ml/findlib` on an empty `ROOT`; the L0 bed stays at 0 unexplained. Not proven: an installed instance rebuilt at the same version with a changed sub-slot keeps the installed sub-slot as its candidate.

@@ -615,7 +615,8 @@ pub(crate) fn resolve_blockers_with_seeds(
                 .iter()
                 .any(|(v, s, _ss)| *v == version && *s == slot)
             {
-                candidates.push((version, slot.clone(), slot));
+                let sub_slot = entry.sub_slot.clone().unwrap_or_else(|| slot.clone());
+                candidates.push((version, slot, sub_slot));
             }
         }
         let candidate_strs: Vec<String> = candidates
