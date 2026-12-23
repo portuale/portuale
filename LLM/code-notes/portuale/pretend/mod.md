@@ -94,3 +94,6 @@
 
 ## fn run_after_display (remote preview)
 - Backlog #1021 S2. Under `--pretend` the remote exec is consumed here, right after the rows, by `remote::pretend_remote_tail` (read-only gates and `would ship N unit(s)`). `pretend::run` returns no entries and never reaches `run_binary_merge_plan`, so this is the only point that has both the resolved entries and the config. Without a published exec (every non-remote pretend) it is a no-op.
+
+## fn executed_entries
+- Backlog #1172. Every step after the display (final gates, the prompt's merge count, source and binary merge, `--buildpkgonly`, `--fetchonly`, the resume list, the remote plan) and the progress `plan` event read this list. `--json` keeps the whole graph. See `portage_repo::onlydeps_leaves_out`.

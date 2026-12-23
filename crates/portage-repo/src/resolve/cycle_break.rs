@@ -240,7 +240,7 @@ fn entry_candidate_string(entry: &GraphEntry) -> Option<String> {
 
 /// Whether `atom_text` (already conditionally evaluated) names and accepts
 /// `child`, including its USE dependencies against the child's USE flags.
-fn atom_matches_entry(atom_text: &str, child: &GraphEntry) -> bool {
+pub(crate) fn atom_matches_entry(atom_text: &str, child: &GraphEntry) -> bool {
     let Some(atom) = parse_dep_atom(atom_text, "cycle_break") else {
         return false;
     };

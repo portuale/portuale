@@ -65,3 +65,9 @@ Graph entries and their edges: blocker rows, per-entry display facts, and merge-
 - Returns the sorted entries plus, per sorted position, the entry's rank in the scheduler digraph's pre-bias insertion order (backlog #278: Portage `digraph`'s node insertion order, which `get_cycles` iterates -- the cycle reporter threads it to `find_hard_cycles`). Short-circuited inputs (< 2 entries) never reach the scheduler, so their rank is plain array position.
 - Backlog #155 S1: stamp BFS discovery order before the merge sort consumes it -- the input vec IS discovery order (a package's entry is pushed before its dependencies are ever queued; see the caller), and the `--tree` display walk needs it to order display parents the way Portage's resolution-insertion edge order does.
 - Portage still emits the `digraph:` dump for a single-package merge (its scheduler runs regardless); portuale short-circuits the scheduler, so dump here explicitly under `--pretend --debug`.
+
+## fn onlydeps_leaves_out
+- Backlog #1172. The one rule for what `--onlydeps` leaves out, shared by the merge list and the merge, so both agree.
+- Portage gives each `Package` an `onlydeps` flag that is part of its identity (`Package.py`, `_gen_hash_key`): an argument selects an `onlydeps` node, a dependency on the same package creates an ordinary node that merges (`depgraph.py`, `_pkg`). Portuale has one entry per slot, so the edge is looked for instead.
+- Edges are matched per entry (slot, version, USE), not by `required_by`, which is the union over every slot of a package. The package's own edges do not count, and unchosen `||` branches do not count.
+- An installed, unrequested parent keeps only a package that is not installed yet: for a reinstall or upgrade of a target, its dependency is already met.

@@ -21,6 +21,7 @@ use crate::color::{self, Colorizer};
 use portage_profile::Config;
 use portage_repo::GraphResult;
 use portage_repo::RepoConfig;
+use std::borrow::Cow;
 
 mod args;
 mod atoms;
@@ -613,7 +614,28 @@ pub fn run(args: &[String]) -> ExitCode {
         system_atoms,
         updates_force,
         categories: &categories,
+        top_level_pkgs: &top_level_pkgs,
     })
+}
+
+/// The rows of `entries` a run executes: all of them, or under `--onlydeps`
+/// those the merge list shows.
+pub(crate) fn executed_entries<'a>(
+    entries: &'a [GraphEntry],
+    onlydeps: bool,
+    requested: &HashSet<(String, String)>,
+) -> Cow<'a, [GraphEntry]> {
+    if !onlydeps {
+        return Cow::Borrowed(entries);
+    }
+    Cow::Owned(
+        entries
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !portage_repo::onlydeps_leaves_out(entries, *i, requested))
+            .map(|(_, e)| e.clone())
+            .collect(),
+    )
 }
 
 /// The values [`finish_run`] reads from its caller.
@@ -637,6 +659,8 @@ pub(crate) struct FinishRunArgs<'a> {
     pub(crate) updates_force: bool,
     /// The run-shared allow-list, built once by the caller.
     pub(crate) categories: &'a portage_repo::Categories,
+    /// The requested `(category, package)` pairs.
+    pub(crate) top_level_pkgs: &'a HashSet<(String, String)>,
 }
 
 /// After the report: the skipped-update notices, the failure gates and the merge.
@@ -659,6 +683,7 @@ pub(crate) fn finish_run(args: FinishRunArgs<'_>) -> ExitCode {
         system_atoms,
         updates_force,
         categories,
+        top_level_pkgs,
     } = args;
     // A failed backtracking search names the packages whose conflicts
     // caused its restarts, before the missed-update notices.
@@ -725,6 +750,16 @@ pub(crate) fn finish_run(args: FinishRunArgs<'_>) -> ExitCode {
     }
 
     print_resolver_debug(root, entries, &opts.reinstall_atoms, result);
+
+    // Everything from here on acts on the plan, not on the whole graph.
+    let shown;
+    let entries = if opts.onlydeps {
+        shown = executed_entries(entries, true, top_level_pkgs).into_owned();
+        &shown
+    } else {
+        entries
+    };
+    let display_entries = &executed_entries(display_entries, opts.onlydeps, top_level_pkgs);
 
     if let Some(code) = final_gates(FinalGatesArgs {
         opts,
@@ -815,7 +850,7 @@ pub(crate) fn show_resolution_report(args: ShowResolutionReportArgs<'_>) {
     // A `--fetchonly` list is not a plan to merge, so that run emits none.
     if !opts.fetchonly && crate::progress::has_sink() {
         crate::events::plan(&entries_json(
-            display_entries,
+            &executed_entries(display_entries, opts.onlydeps, top_level_pkgs),
             top_level_pkgs,
             opts.verbose > 0,
             plan.root_deps_running_root.as_deref(),

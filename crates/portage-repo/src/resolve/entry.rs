@@ -181,6 +181,34 @@ impl GraphEntry {
     }
 }
 
+/// Whether `--onlydeps` leaves `entries[index]` out of the merge: it is a
+/// `requested` package and no other package in the plan depends on it.
+// Portage: depgraph.py, _pkg
+pub fn onlydeps_leaves_out(
+    entries: &[GraphEntry],
+    index: usize,
+    requested: &HashSet<(String, String)>,
+) -> bool {
+    let is_requested =
+        |e: &GraphEntry| requested.contains(&(e.category.clone(), e.package.clone()));
+    let child = &entries[index];
+    if !is_requested(child) {
+        return false;
+    }
+    // An installed parent only pulls in a package that is not installed yet.
+    let new = matches!(child.outcome, PretendOutcome::New { .. });
+    !entries.iter().enumerate().any(|(i, parent)| {
+        i != index
+            && (new || is_requested(parent) || merge_bound_version(&parent.outcome).is_some())
+            && parent.deps.iter().any(|d| {
+                (d.alt.is_none() || d.walk_chosen)
+                    && d.category == child.category
+                    && d.package == child.package
+                    && atom_matches_entry(&d.evaluated, child)
+            })
+    })
+}
+
 /// What one entry's dependency strings were evaluated against.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DepInput {

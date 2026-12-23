@@ -182,10 +182,7 @@ pub(crate) fn print_tree(args: PrintTreeArgs<'_>) -> Vec<(usize, bool)> {
         .into_iter()
         .filter(|n| {
             !matches!(n, TreeNode::Entry(i)
-            if onlydeps && top_level_pkgs.contains(&(
-                entries[*i].category.clone(),
-                entries[*i].package.clone(),
-            )))
+            if onlydeps && portage_repo::onlydeps_leaves_out(entries, *i, top_level_pkgs))
         })
         .collect();
 

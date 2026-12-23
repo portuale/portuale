@@ -45,9 +45,9 @@ pub(crate) fn package_counters_summary(args: PackageCountersSummaryArgs<'_>) -> 
     let (mut restrict_fetch, mut restrict_fetch_satisfied) = (0u64, 0u64);
     let mut totalsize: u64 = 0;
     let mut fetched: HashSet<&str> = HashSet::new();
-    for entry in entries {
+    for (index, entry) in entries.iter().enumerate() {
         let suppressed =
-            onlydeps && top_level_pkgs.contains(&(entry.category.clone(), entry.package.clone()));
+            onlydeps && portage_repo::onlydeps_leaves_out(entries, index, top_level_pkgs);
         if suppressed {
             continue;
         }

@@ -1481,3 +1481,5 @@ A remote `mrg` can remove packages (`--unmerge`, `--depclean`) from the client's
 A remote install records the requested atoms in the client's world (#1170), so remote depclean keeps them. Proof: `test_1170_remote_world_record.py` failed before the change; `cargo test --release` rc 0 and the full contract suite (5388 passed, no failures), local transport only.
 
 `mrg --remote-list-ledger` prints a client's ledger (#1169). Proof: a contract test that installs remotely and then lists, `cargo test --release` (5537 passed) and the full contract suite (5389 passed, no failures), local transport only.
+
+`emerge --onlydeps` merges what it lists (#1172): the requested package is left out unless another package of the plan depends on it. Proof: 15 contract cases on temporary roots (13 of the first 14 failed before the change), `cargo test --release` (5537 passed) and the full contract suite (5404 passed, no failures). No container bed; no merge-path file changed.

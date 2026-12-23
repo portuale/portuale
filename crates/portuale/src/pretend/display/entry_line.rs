@@ -75,7 +75,7 @@ fn fetch_bytes_not_yet_listed(entry: &GraphEntry, restart: bool) -> u64 {
 
 /// One `GraphEntry`'s display line, shared by flat and `--tree` modes so they
 /// cannot drift apart. A directly-requested top-level atom's own line is
-/// hidden under `--onlydeps`, whatever its outcome. `columns` switches the
+/// hidden under `--onlydeps` unless another package needs it. `columns` switches the
 /// merge arms to `columns_line`'s layout (never combined with `--tree`).
 /// The entry's own trailing blocker rows are filtered here; the inline ones
 /// are printed by the caller right after this line.
@@ -112,7 +112,7 @@ pub(crate) fn print_entry_line(args: PrintEntryLineArgs<'_>) {
     // Portage: output.py, _DisplayConfig
     let v3 = verbose && !quiet;
     let onlydeps_suppressed =
-        onlydeps && top_level_pkgs.contains(&(entry.category.clone(), entry.package.clone()));
+        onlydeps && portage_repo::onlydeps_leaves_out(entries, index, top_level_pkgs);
     // `world` when this package already matches a `world` atom, OR when it's
     // a directly-requested target `create_world_atom` would actually add
     // (not `--oneshot`/`--onlydeps`, not an unslotted `@system` member).

@@ -17,7 +17,7 @@ The three tables that decide the caller's "recognized, but not yet implemented" 
 - Implemented (`--nodeps`/`-O`): disables the dependency walk entirely (portage-repo's `resolve_pretend_graph`).
 
 ## flag --onlydeps
-- Implemented (`--onlydeps`/`-o`, Portage's complement to `--nodeps`; man/emerge.1: "Only merge (or pretend to merge) the dependencies of the packages specified, not the packages themselves"). Only pretend.rs's print loop changes: `resolve_pretend_graph` needs no changes at all, since dependency recursion already happens identically regardless of which top-level entries end up printed.
+- Implemented (`--onlydeps`/`-o`, Portage's complement to `--nodeps`; man/emerge.1: "Only merge (or pretend to merge) the dependencies of the packages specified, not the packages themselves"). `resolve_pretend_graph` keeps the whole graph, targets included; the display and the execution both drop the targets `onlydeps_leaves_out` names. Until 2026-12-23 only the print loop dropped them, so a run merged the targets it had not listed.
 
 ## flag --update
 - Implemented (`--update`/`-u`): ports the `avoid_update`/`dont_miss_updates` behaviour (portage-repo's `resolve_pretend`): without it, an already-installed version that still satisfies the requested atom is kept as-is, never upgraded to a newer visible version just because one exists.
