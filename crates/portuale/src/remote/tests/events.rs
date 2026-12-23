@@ -539,9 +539,7 @@ fn remote_error_clock_skew_for_a_lying_client_clock() {
     let tree = S8Tree::fresh("events-clock-skew");
     let fakedir = tree.tmp.join("fakebin");
     std::fs::create_dir_all(&fakedir).unwrap();
-    std::fs::write(fakedir.join("date"), "#!/bin/sh\necho 1\n").unwrap();
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(fakedir.join("date"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    portage_util::write_exec(&fakedir.join("date"), "#!/bin/sh\necho 1\n");
     let path = format!(
         "{}:{}",
         fakedir.display(),
@@ -765,13 +763,10 @@ fn remote_error_host_key_changed_for_a_changed_host_key() {
     // sentences the classifier parses, exit 255.
     let fakedir = tmp.join("fakebin");
     std::fs::create_dir_all(&fakedir).unwrap();
-    std::fs::write(
-        fakedir.join("ssh"),
+    portage_util::write_exec(
+        &fakedir.join("ssh"),
         "#!/bin/sh\necho 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!' >&2\necho 'Host key verification failed.' >&2\nexit 255\n",
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(fakedir.join("ssh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let path = format!(
         "{}:{}",
         fakedir.display(),

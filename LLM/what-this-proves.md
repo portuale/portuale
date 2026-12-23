@@ -1453,3 +1453,5 @@ The agent allows `mrg --pretend` and `mrg --keep-going` (#1119, #1128) and `revd
 A remote `mrg --getbinpkgonly` run, preview and real, resolves against the client's installed database, world files and preserved libraries (#1129), and applies no package moves to the server. Tests run with the server `ROOT` and the client root apart (pmtest `test_1129_remote_resolve_uses_client_state.py`).
 
 Remote-run residues: rows name the client's root (#1136), `--remote-binpkg` reads only the client's `profile.env` (#1135), a preserved library gone on the client is not rebuilt for (#1134), and `--remote-edb` holds the server's index cache (#1132), which an agent job may not choose.
+
+The agent no longer answers a `cancel` or `kill` with success and then lets the job run (#1138): both wait until the command holds the terminal. Tests in `crates/portuale-agent/tests/runner.rs` start the job through a slow wrapper.

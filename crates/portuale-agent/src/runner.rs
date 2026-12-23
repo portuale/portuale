@@ -35,6 +35,10 @@ use crate::views::Views;
 /// job's master.
 const INTERRUPT: u8 = 0x03;
 
+/// How long `cancel` and `kill` wait for a new job's command to take over the
+/// terminal.
+const START_DEADLINE: Duration = Duration::from_secs(5);
+
 /// How long an input write waits for a full terminal buffer to drain.
 const INPUT_DEADLINE: Duration = Duration::from_secs(1);
 
@@ -381,6 +385,9 @@ struct State {
     attach: Option<Arc<AttachFeed>>,
     /// The running wrapper, under [`JobScope::None`].
     wrapper: Option<Wrapper>,
+    /// The new wrapper's process group, until its command is seen holding the
+    /// terminal.
+    starting: Option<Pid>,
     /// The job a client asked to cancel; its end is recorded as cancelled.
     cancel_requested: Option<JobId>,
     /// The job a client asked to force-kill; its end is recorded as killed.
@@ -780,6 +787,36 @@ impl Runner {
         log::read(&self.job_dir(&request.job), request)
     }
 
+    /// Lock the state once `job`'s command holds the terminal's foreground.
+    ///
+    /// Before that the wrapper holds it: an interrupt would reach the wrapper
+    /// only, and the command is not yet in a group of its own to kill. The
+    /// flag is false when the command did not get there within
+    /// [`START_DEADLINE`]. A job that is not the running one is not waited for.
+    fn lock_started(&self, job: &JobId) -> (MutexGuard<'_, State>, bool) {
+        let deadline = Instant::now() + START_DEADLINE;
+        loop {
+            let mut state = lock(&self.shared.state);
+            if state.running.as_ref() != Some(job) {
+                return (state, true);
+            }
+            let waiting = match (state.starting, &state.master) {
+                (Some(wrapper), Some(master)) => rustix::termios::tcgetpgrp(master)
+                    .map_or(true, |foreground| foreground == wrapper),
+                _ => false,
+            };
+            if !waiting {
+                state.starting = None;
+                return (state, true);
+            }
+            if Instant::now() >= deadline {
+                return (state, false);
+            }
+            drop(state);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// Ask `job` to stop by typing the terminal's interrupt character into its
     /// master, exactly as a person at a terminal would.
     ///
@@ -794,9 +831,11 @@ impl Runner {
     ///
     /// Returns [`Error::UnknownJob`] for a job this runner never accepted, and
     /// [`Error::JobNotRunning`] for a known job that is not the running one.
-    /// Returns [`Error::Io`] when the interrupt cannot be written.
+    /// Returns [`Error::Io`] when the interrupt cannot be written, or when the
+    /// command has not taken over the terminal in time; no request is recorded
+    /// then. A job that has only just started is waited for.
     pub fn cancel(&self, job: &JobId) -> Result<()> {
-        let mut state = lock(&self.shared.state);
+        let (mut state, started) = self.lock_started(job);
         if !state.known.contains(job) {
             return Err(Error::UnknownJob(job.clone()));
         }
@@ -807,6 +846,12 @@ impl Runner {
             .master
             .as_ref()
             .ok_or_else(|| Error::JobNotRunning(job.clone()))?;
+        if !started {
+            return Err(Error::Io(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the job's command has not started yet",
+            )));
+        }
         match write_interrupt(master) {
             Ok(()) => {}
             // No slave is left: the command ended between the check above and
@@ -949,7 +994,8 @@ impl Runner {
         let argv = JobMeta::load(&self.job_dir(job))
             .map(|record| record.argv)
             .unwrap_or_default();
-        let mut state = lock(&self.shared.state);
+        // A command that never starts can still be killed after the wait.
+        let (mut state, _started) = self.lock_started(job);
         if state.running.as_ref() != Some(job) {
             return Err(Error::JobNotRunning(job.clone()));
         }
@@ -1672,6 +1718,7 @@ fn run_adopted(shared: &Shared, stored: StoredJob) -> JobInfo {
     {
         let mut state = lock(&shared.state);
         state.wrapper = wrapper;
+        state.starting = None;
         state.master = Some(Arc::clone(&master));
         state.emulator = Some(Arc::clone(&emulator));
         state.attach = Some(Arc::clone(&attach));
@@ -1934,6 +1981,7 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
         state.merge = Some(watch);
         state.attach = Some(attach);
         state.wrapper = wrapper;
+        state.starting = Pid::from_raw(child.id() as i32);
         state.kill_requested = None;
 
         record.state = JobState::Running;
@@ -1962,6 +2010,7 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
         let mut state = lock(&shared.state);
         state.master = None;
         state.wrapper = None;
+        state.starting = None;
         state.merge = None;
         (
             state.cancel_requested.take().as_ref() == Some(job),

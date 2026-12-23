@@ -2178,6 +2178,7 @@ name = "portuale-agent"
 version = "300.84.0"
 dependencies = [
  "libc",
+ "portage-util",
  "portuale-agent-proto",
  "rcgen",
  "ring",

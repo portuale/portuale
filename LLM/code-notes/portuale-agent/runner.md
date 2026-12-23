@@ -18,6 +18,15 @@ The FIFO job runner: one job at a time, each in its own PTY.
 ## Locking summary
 - `state` → nothing else. `registry` → `state` when a frame needs the live emulator. No path takes `state` and then `registry`; `prune_finished` is only ever reached with both already held in the registry → state order.
 
+## fn lock_started / State.starting
+- #1138. A job reads `running` as soon as the wrapper is spawned, before the command holds the terminal. A `^C` typed then reached the wrapper, which ignores it: `cancel` answered success and the job ran on. `kill` under `JobScope::None` had the same hole, since the command was still in the wrapper's process group, which the kill skips; it answered success and recorded `killed` for a job that finished normally.
+- The sign that the command has started is `tcgetpgrp` on the master no longer naming the wrapper's pid (the wrapper leads the session made in `pty`; `systemd-run --scope` execs in place, so the pid holds there too). An error from the call counts as not started. No protocol with the wrapper is needed, so an older wrapper works the same.
+- `State::starting` is cleared the first time the handover is seen, so a command that later gives the terminal back (an interactive shell exiting) is not waited for again. An adopted job has none.
+- The wait is bounded by `START_DEADLINE`. After it `cancel` returns an I/O error and records nothing; `kill` goes on, so the escalation still works on a wrapper that hangs.
+- `job_exec` restores `SIGINT` and `SIGQUIT` before `tcsetpgrp`, not after: the agent may send the interrupt as soon as the foreground group changes, and an ignored signal is discarded.
+- `write_input` does not wait: a client that types `^C` as raw input in the first milliseconds can still lose it.
+- The regression tests (`*_before_the_command_has_the_terminal_is_not_lost` in `tests/runner.rs`) hold the wrapper back with a script that ignores `SIGINT`, sleeps, then execs the real binary.
+
 ## fn kill / struct Wrapper
 - The merge check happens under the state lock after the `cancel`-style `known`/`running` checks, so a job that is not the running one answers `JobNotRunning` before any refusal. Under `JobScope::None` the wrapper's liveness is checked through its pidfd with `pidfd_send_signal(fd, 0)`: a pidfd keeps the identity across a pid recycle, where `kill(pid, 0)` does not. Only then is `kill_requested` set, so a refusal or a wrapper that already ended signals nothing and records no kill.
 - The systemd path signals the scope by name, so it needs no pid and works for an adopted job too. A `systemctl` that cannot be spawned clears `kill_requested` again, because no signal was sent.

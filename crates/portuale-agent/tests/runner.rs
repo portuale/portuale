@@ -71,13 +71,8 @@ fn request(argv: &[&str]) -> RunRequest {
 /// An executable `/bin/sh` script named `name` in the test directory, so a job
 /// can be given a program whose file name the agent recognises.
 fn script(dir: &TestDir, name: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let path = dir.path().join(name);
-    fs::write(&path, b"#!/bin/sh\nexit 0\n").unwrap();
-    let mut permissions = fs::metadata(&path).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&path, permissions).unwrap();
+    portage_util::write_exec(&path, b"#!/bin/sh\nexit 0\n");
     path
 }
 
@@ -871,13 +866,8 @@ fn event_script(events: &[&str], tail: &str) -> String {
 
 /// An executable `/bin/sh` script named `name` that sleeps until it is killed.
 fn sleeping_script(dir: &TestDir, name: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let path = dir.path().join(name);
-    fs::write(&path, b"#!/bin/sh\nsleep 60\n").unwrap();
-    let mut permissions = fs::metadata(&path).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&path, permissions).unwrap();
+    portage_util::write_exec(&path, b"#!/bin/sh\nsleep 60\n");
     path
 }
 
@@ -1209,8 +1199,6 @@ fn attach_after_exit_ends_at_once() {
 /// and the `mrg.rs` OPTIONS table.
 #[test]
 fn mrg_local_transport_job_runs_to_exit_zero() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = TestDir::new("mrg-local");
     let runner = start_runner(&dir);
     // The release `portuale` binary beside the agent binary cargo built.
@@ -1262,7 +1250,7 @@ fn mrg_local_transport_job_runs_to_exit_zero() {
     let agentbin = dir.path().join("agentbin");
     fs::create_dir_all(&agentbin).unwrap();
     let wrapper = agentbin.join("portuale");
-    fs::write(
+    portage_util::write_exec(
         &wrapper,
         format!(
             "#!/bin/sh\nexport PORTAGE_CONFIGROOT=\"{}\"\nexport ROOT=\"{}\"\nexport DISTDIR=\"{}\"\nexport PORTAGE_TMPDIR=\"{}\"\nexport FEATURES=\"sandbox\"\nexec \"{}\" \"$@\"\n",
@@ -1272,11 +1260,7 @@ fn mrg_local_transport_job_runs_to_exit_zero() {
             dir.path().join("pt").display(),
             portuale.display(),
         ),
-    )
-    .unwrap();
-    let mut permissions = fs::metadata(&wrapper).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&wrapper, permissions).unwrap();
+    );
     let request = RunRequest {
         argv: [
             wrapper.to_str().unwrap().to_owned(),
@@ -1312,4 +1296,45 @@ fn mrg_local_transport_job_runs_to_exit_zero() {
     let info = runner.wait(&job.job).unwrap();
     assert_eq!(info.state, JobState::Done, "{info:?}");
     assert_eq!(info.exit, Some(0), "{info:?}");
+}
+
+/// A runner whose wrapper is slow to put the command in the foreground, as a
+/// loaded host can be. Until then an interrupt reaches the wrapper only.
+fn start_slow_runner(dir: &TestDir) -> Runner {
+    let wrapper = dir.path().join("slow-wrapper");
+    portage_util::write_exec(
+        &wrapper,
+        format!(
+            "#!/bin/sh\ntrap '' INT\nsleep 0.5\nexec '{}' \"$@\"\n",
+            env!("CARGO_BIN_EXE_portuale-agent")
+        ),
+    );
+    Runner::with_executable(dir.path().join("jobs"), wrapper).unwrap()
+}
+
+#[test]
+fn cancel_sent_before_the_command_has_the_terminal_is_not_lost() {
+    let dir = TestDir::new("cancel-early");
+    let runner = start_slow_runner(&dir);
+    let job = runner.submit(sh("sleep 3")).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+
+    runner.cancel(&job.job).unwrap();
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Cancelled, "{info:?}");
+}
+
+#[test]
+fn kill_sent_before_the_command_has_the_terminal_is_not_lost() {
+    let dir = TestDir::new("kill-early");
+    let runner = start_slow_runner(&dir);
+    let job = runner.submit(sh("sleep 3")).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+
+    runner.kill(&job.job).unwrap();
+
+    runner.wait(&job.job).unwrap();
+    let meta = read_meta(&runner, &job.job);
+    assert_eq!(meta.signal, Some(libc::SIGKILL), "{meta:?}");
 }

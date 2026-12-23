@@ -2645,15 +2645,13 @@ mod tests {
         std::fs::create_dir_all(&fakebin).unwrap();
         let log = w.join("zstd.log");
         let script = fakebin.join("zstd");
-        std::fs::write(
+        portage_util::write_exec(
             &script,
             format!(
                 "#!/bin/sh\necho \"zstd $*\" >> {}\nexec /usr/bin/zstd \"$@\"\n",
                 log.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         // a config root: the fixtures' etc/ (make.conf + repos.conf) with
         // MAKEOPTS appended and the repo locations made absolute
         let fixtures_root = Path::new(env!("CARGO_MANIFEST_DIR"))

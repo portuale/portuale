@@ -1073,17 +1073,10 @@ fn real_merge_invokes_a_real_root_scoped_ldconfig_when_one_is_present() {
     std::fs::create_dir_all(&portage_tmpdir).unwrap();
 
     std::fs::create_dir_all(root.join("sbin")).unwrap();
-    std::fs::write(
-        root.join("sbin/ldconfig"),
+    portage_util::write_exec(
+        &root.join("sbin/ldconfig"),
         "#!/bin/sh\necho \"$@\" > \"$3/ldconfig-was-invoked\"\n",
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(
-        root.join("sbin/ldconfig"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    );
 
     let status = run_merge(
         &env_update_fixture(),

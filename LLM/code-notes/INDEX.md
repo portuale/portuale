@@ -335,6 +335,7 @@
 - [crates/portage-util/src/profile.rs](portage-util/profile.md) — Context moved out of the code comments.
 - [crates/portage-util/src/temp_dir.rs](portage-util/temp_dir.md) — A scratch directory that removes itself, plus a process-level stale sweep.
 - [crates/portage-util/tests/shuffle_seed_freeze.rs](portage-util/tests/shuffle_seed_freeze.md) — Context moved out of the code comments.
+- [crates/portage-util/src/write_exec.rs](portage-util/write_exec.md) — Test helper shared by the multi-threaded test binaries.
 
 ## portage-vdb
 - [crates/portage-vdb/src/contents.rs](portage-vdb/contents.md) — One shared `CONTENTS` line parser (#357); every backend and caller uses it.

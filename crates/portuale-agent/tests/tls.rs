@@ -9,7 +9,6 @@
 use std::fs;
 use std::io;
 use std::net::SocketAddr;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -525,12 +524,10 @@ async fn tcp_root_shell_probe() {
     let prefix = fixture.dir.path().join("prefix");
     let shell = prefix.join("bin/bash");
     fs::create_dir_all(shell.parent().unwrap()).unwrap();
-    fs::write(
+    portage_util::write_exec(
         &shell,
         "#!/bin/sh\nprintf 'root shell over tcp\\n'; exit 0\n",
-    )
-    .unwrap();
-    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let validator = Arc::new(AllowlistValidator::with_prefix(&prefix).with_root_shell(true));
     let harness = Harness::start_with(&fixture.tls, &fixture.jobs(), validator);
 

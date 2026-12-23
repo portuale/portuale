@@ -1764,12 +1764,11 @@ mod tests {
     /// sequential, and `temp_env` serializes the env side.
     #[test]
     fn mail_modules_deliver_through_a_sendmail_binary() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = TempDir::new("elog-mail-test");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sendmail = dir.join("sendmail");
-        std::fs::write(
+        portage_util::write_exec(
             &sendmail,
             format!(
                 "#!/bin/sh\n\
@@ -1778,9 +1777,7 @@ mod tests {
                 dir.join("args").display(),
                 dir.join("body").display(),
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&sendmail, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
 
         temp_env(
             &[

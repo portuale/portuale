@@ -148,15 +148,12 @@ fn fixture_repos_conf_text() -> String {
 /// stub dir (to prepend to `PATH`) and the marker path.
 #[cfg(unix)]
 fn eselect_stub(tag: &str) -> (TempDir, std::path::PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = TempDir::new(&format!("eselect_stub_{tag}"));
     let marker = dir.join("eselect.log");
-    std::fs::write(
-        dir.join("eselect"),
+    portage_util::write_exec(
+        &dir.join("eselect"),
         format!("#!/bin/sh\necho \"$@\" >> {}\n", marker.display()),
-    )
-    .unwrap();
-    std::fs::set_permissions(dir.join("eselect"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     (dir, marker)
 }
 

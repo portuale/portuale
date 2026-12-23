@@ -327,12 +327,10 @@ fn regen_unit(
     assert!(status.success());
     // Mirror `build_bundle`: the regen run's
     // `${PORTAGE_BZIP2_COMMAND}` stand-in rides `bin/`.
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let passthrough = unit.join("bin").join("bzip2-passthrough");
-        std::fs::write(&passthrough, crate::remote_bundle::BZIP2_PASSTHROUGH).unwrap();
-        std::fs::set_permissions(&passthrough, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    portage_util::write_exec(
+        &unit.join("bin").join("bzip2-passthrough"),
+        crate::remote_bundle::BZIP2_PASSTHROUGH,
+    );
     let entries = crate::remote_bundle::collect_filemeta(&image).unwrap();
     let filemeta = crate::remote_bundle::render_filemeta(&entries).unwrap();
     std::fs::write(unit.join("filemeta"), &filemeta).unwrap();

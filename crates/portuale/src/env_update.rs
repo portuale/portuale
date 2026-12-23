@@ -545,17 +545,10 @@ mod tests {
         .unwrap();
 
         std::fs::create_dir_all(tmp.join("sbin")).unwrap();
-        std::fs::write(
-            tmp.join("sbin/ldconfig"),
+        portage_util::write_exec(
+            &tmp.join("sbin/ldconfig"),
             "#!/bin/sh\necho \"$@\" > \"$3/ldconfig-was-invoked\"\n",
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(
-            tmp.join("sbin/ldconfig"),
-            std::fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
+        );
 
         run_env_update(&tmp).expect("run_env_update succeeds");
 

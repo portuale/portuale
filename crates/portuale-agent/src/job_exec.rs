@@ -41,14 +41,19 @@ pub fn execute(dir: &Path, argv: &[String]) -> Result<JobStatus> {
             unsafe {
                 command.pre_exec(move || {
                     rustix::process::setpgid(None, None).map_err(io::Error::from)?;
-                    rustix::termios::tcsetpgrp(&terminal, rustix::process::getpid())
-                        .map_err(io::Error::from)?;
                     // The wrapper's ignored dispositions are inherited across
                     // `exec`; give the command the defaults a terminal user
                     // expects, or it could not trap or handle an interrupt.
-                    for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGTTOU] {
+                    // The agent sends one as soon as the command holds the
+                    // terminal, so these come before the handover.
+                    for signal in [libc::SIGINT, libc::SIGQUIT] {
                         libc::signal(signal, libc::SIG_DFL);
                     }
+                    rustix::termios::tcsetpgrp(&terminal, rustix::process::getpid())
+                        .map_err(io::Error::from)?;
+                    // Only now: a background group needs it ignored to take
+                    // the terminal.
+                    libc::signal(libc::SIGTTOU, libc::SIG_DFL);
                     Ok(())
                 });
             }

@@ -12,12 +12,14 @@ mod event;
 pub mod profile;
 mod temp_dir;
 mod varexpand;
+mod write_exec;
 pub use event::{
     EventSink, EventValue, Phase, ProgressCounters, ProgressSnapshot, format_event,
     format_progress_line,
 };
 pub use temp_dir::{TEMP_DIR_PREFIX, TempDir};
 pub use varexpand::varexpand;
+pub use write_exec::write_exec;
 
 /// The seed from `PORTUALE_SHUFFLE_DIRS` (test/CI-only), if set. Read
 /// once at first use and frozen for the life of the process.

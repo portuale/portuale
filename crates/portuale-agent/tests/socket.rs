@@ -374,8 +374,7 @@ fn the_binary_serves_run_list_get_view_and_log_over_socket_flag() {
     // from its own `EPREFIX/usr/bin` (a harmless stand-in script).
     let qcheck = prefix.join("usr/bin/qcheck");
     fs::create_dir_all(qcheck.parent().unwrap()).unwrap();
-    fs::write(&qcheck, "#!/bin/sh\nprintf 'hello agent\\n'; exit 0\n").unwrap();
-    fs::set_permissions(&qcheck, fs::Permissions::from_mode(0o755)).unwrap();
+    portage_util::write_exec(&qcheck, "#!/bin/sh\nprintf 'hello agent\\n'; exit 0\n");
     let job_request = Request::Run(RunRequest {
         argv: vec![qcheck.display().to_string(), "sys-apps/portage".to_owned()],
         user_extra: None,
@@ -1358,13 +1357,11 @@ fn root_shell_queues_like_any_job() {
     // A stand-in allowed applet runs long enough for the shell to queue.
     let first = prefix.join("usr/bin/qcheck");
     fs::create_dir_all(first.parent().unwrap()).unwrap();
-    fs::write(&first, "#!/bin/sh\nprintf 'first job\\n'; exec sleep 30\n").unwrap();
-    fs::set_permissions(&first, fs::Permissions::from_mode(0o755)).unwrap();
+    portage_util::write_exec(&first, "#!/bin/sh\nprintf 'first job\\n'; exec sleep 30\n");
     // The root shell is `<EPREFIX>/bin/bash`, not the bin directory's bash.
     let shell = prefix.join("bin/bash");
     fs::create_dir_all(shell.parent().unwrap()).unwrap();
-    fs::write(&shell, "#!/bin/sh\nprintf 'root shell\\n'; exit 0\n").unwrap();
-    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+    portage_util::write_exec(&shell, "#!/bin/sh\nprintf 'root shell\\n'; exit 0\n");
 
     runtime().block_on(async {
         let mut client = connect(&socket).await;
@@ -1475,8 +1472,7 @@ fn root_shell_start_is_logged_with_the_peer() {
     let prefix = dir.path().join("prefix");
     let shell = prefix.join("bin/bash");
     fs::create_dir_all(shell.parent().unwrap()).unwrap();
-    fs::write(&shell, "#!/bin/sh\nprintf 'root shell ran\\n'; exit 0\n").unwrap();
-    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+    portage_util::write_exec(&shell, "#!/bin/sh\nprintf 'root shell ran\\n'; exit 0\n");
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_portuale-agent"));
     command
@@ -1541,12 +1537,10 @@ fn reattach_to_a_running_shell() {
     let dir = TestDir::new("reattach");
     let prompt = "stand-in-prompt>";
     let shell = dir.path().join("bash");
-    fs::write(
+    portage_util::write_exec(
         &shell,
         "#!/bin/sh\nprintf 'stand-in-prompt> '\nexec /bin/cat\n",
-    )
-    .unwrap();
-    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+    );
 
     let agent = Agent::start(Arc::new(AllowAll));
     agent.block_on(async {
