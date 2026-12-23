@@ -43,7 +43,7 @@ pub(crate) struct SlotOperatorRebuildScanArgs<'a> {
     pub(crate) excluded: &'a [String],
     pub(crate) config: &'a portage_profile::Config,
     pub(crate) gate: CategoryGate<'a>,
-    /// `--emptytree`: Portage files no slot-operator rebuild, so the stale-pin arm stays out.
+    /// `--emptytree`: Portage files no slot-operator rebuild, so no installed consumer is scanned.
     pub(crate) empty: bool,
     /// Refuse a stale-pin rebuild whose tree ebuild rejects the provider
     /// version the run leaves behind. Set by a caller that cannot walk the
@@ -257,7 +257,6 @@ pub(crate) fn slot_operator_rebuild_scan(
         update,
         with_bdeps,
         usepkg,
-        empty,
         tree_pin_refuses,
         config,
         gate,
@@ -269,7 +268,9 @@ pub(crate) fn slot_operator_rebuild_scan(
         installed: &installed,
         provided: std::cell::OnceCell::new(),
     };
-    if !new_slot.is_empty() || !new_slot_fresh.is_empty() || want_probe {
+    // Under `--emptytree` no installed consumer is scanned.
+    // Portage: depgraph.py, _slot_operator_update_probe
+    if !empty && (!new_slot.is_empty() || !new_slot_fresh.is_empty() || want_probe) {
         for pkg in installed.iter() {
             let cp = (pkg.category.clone(), pkg.package.clone());
             if undone.contains(&cp) {
@@ -515,7 +516,6 @@ struct StalePinCtx<'a> {
     update: bool,
     with_bdeps: bool,
     usepkg: bool,
-    empty: bool,
     tree_pin_refuses: bool,
     config: &'a portage_profile::Config,
     gate: CategoryGate<'a>,
@@ -864,10 +864,6 @@ fn stale_pin_for_consumer(
     cp: &(String, String),
     out: &mut StalePinOut<'_>,
 ) {
-    // `--emptytree` files no slot-operator rebuild.
-    if ctx.empty {
-        return;
-    }
     // Without --update only a consumer outside the walk fires; re-emitting
     // the pair for an already-scheduled consumer is scope-free.
     if !ctx.update

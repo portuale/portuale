@@ -990,8 +990,14 @@ pub(crate) fn collect_withheld_updates(
     };
     // The withhold rows keep alphabetical order; the direct solve's rows
     // ahead of them keep Portage's first-seen block order.
-    let mut withheld =
-        constraint_withheld_updates(ctx.gate(), ctx.root, config, &pass.entries, enforced_pins);
+    let mut withheld = constraint_withheld_updates(
+        ctx.gate(),
+        ctx.root,
+        config,
+        &pass.entries,
+        enforced_pins,
+        &params.masked_rebuilds,
+    );
     withheld.sort_by(|a, b| {
         (
             &a.category,

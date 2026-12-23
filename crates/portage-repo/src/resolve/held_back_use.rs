@@ -137,7 +137,14 @@ pub(crate) fn held_back_use_updates(
         }
     }
     let mut out: Vec<HeldBackUse> = Vec::new();
-    for row in constraint_withheld_updates(ctx.gate(), ctx.root, config, entries, &pins) {
+    for row in constraint_withheld_updates(
+        ctx.gate(),
+        ctx.root,
+        config,
+        entries,
+        &pins,
+        &HashMap::new(),
+    ) {
         let wanted = format!("{}/{}-{}", row.category, row.package, row.skipped_version);
         let Some(rows) = use_unsat_candidates_for_atom(UseUnsatCandidatesForAtomArgs {
             root: ctx.root,

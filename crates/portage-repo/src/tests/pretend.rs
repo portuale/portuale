@@ -530,3 +530,102 @@ fn installed_matches_argument_index_tracks_changed_arguments() {
     assert!(hit(&b, "bbb") && !hit(&b, "aaa"));
     assert!(hit(&a, "aaa") && !hit(&[], "aaa"));
 }
+
+/// The dependency outcome for `atom` with `category/package-version` installed
+/// (empty `USE`) and `constraints` from the backtracking node.
+fn resolve_masked(
+    installed: &str,
+    atom: &str,
+    constraints: &[&str],
+    empty: bool,
+    is_top_level: bool,
+) -> PretendOutcome {
+    let repo_root = fixtures_root();
+    let repos = find_repos(&repo_root).expect("fixture repos.conf must resolve");
+    let root = tmp_vdb("dev-libs", installed, &[("USE", b"\n")]);
+    let constraints: Vec<String> = constraints.iter().map(ToString::to_string).collect();
+    resolve_pretend(
+        &SelectSource {
+            root: &root,
+            config: &test_config(),
+            local_binpkg: &build_local_binpkg_index(&test_config()),
+            gate: crate::test_gate(&repos),
+        },
+        atom,
+        &SelectOptions {
+            extra_constraints: &constraints,
+            empty,
+            is_top_level,
+            update: true,
+            ..SelectOptions::default()
+        },
+    )
+    .expect("resolve_pretend failed")
+}
+
+fn installed(version: &str) -> PretendOutcome {
+    PretendOutcome::AlreadyInstalled {
+        version: version.to_string(),
+    }
+}
+
+/// A mask on the ebuild of the installed version leaves the installed package,
+/// with or without `--emptytree`.
+#[test]
+fn masked_ebuild_keeps_the_installed_package_for_a_dependency() {
+    let masked = &["!=dev-libs/samepkg-1.0"];
+    for empty in [false, true] {
+        assert_eq!(
+            resolve_masked("samepkg-1.0", "dev-libs/samepkg", masked, empty, false),
+            installed("1.0")
+        );
+    }
+    // Asked for by name under `--emptytree` it must be merged: no fallback.
+    assert_eq!(
+        resolve_masked("samepkg-1.0", "dev-libs/samepkg", masked, true, true),
+        PretendOutcome::NoVisibleCandidate
+    );
+    // The installed package itself is masked too.
+    let both = &[
+        "!=dev-libs/samepkg-1.0",
+        "!=dev-libs/samepkg-1.0[installed]",
+    ];
+    assert_eq!(
+        resolve_masked("samepkg-1.0", "dev-libs/samepkg", both, false, false),
+        PretendOutcome::NoVisibleCandidate
+    );
+    // A required version the installed one does not meet.
+    let newer = &["!=dev-libs/samepkg-1.0", ">=dev-libs/samepkg-2"];
+    assert_eq!(
+        resolve_masked("samepkg-1.0", "dev-libs/samepkg", newer, false, false),
+        PretendOutcome::NoVisibleCandidate
+    );
+}
+
+/// The installed version is preferred to an older ebuild, not to a newer one.
+#[test]
+fn masked_ebuild_prefers_installed_to_a_downgrade_only() {
+    assert_eq!(
+        resolve_masked(
+            "whblocker-2.0",
+            "dev-libs/whblocker",
+            &["!=dev-libs/whblocker-2.0"],
+            false,
+            false,
+        ),
+        installed("2.0")
+    );
+    assert_eq!(
+        resolve_masked(
+            "whblocker-1.0",
+            "dev-libs/whblocker",
+            &["!=dev-libs/whblocker-1.0"],
+            false,
+            false,
+        ),
+        PretendOutcome::Upgrade {
+            from: "1.0".to_string(),
+            to: "2.0".to_string()
+        }
+    );
+}

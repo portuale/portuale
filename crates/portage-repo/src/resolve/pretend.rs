@@ -720,7 +720,91 @@ impl ResolveCtx<'_> {
     }
 }
 
+/// The version to merge or keep for `atom_str`.
+///
+/// # Errors
+///
+/// [`Error::InvalidAtom`] for an unparsable atom, or a repository read error.
 pub fn resolve_pretend(
+    source: &SelectSource,
+    atom_str: &str,
+    opts: &SelectOptions,
+) -> Result<PretendOutcome, Error> {
+    let selected = select_outcome(source, atom_str, opts)?;
+    Ok(
+        match installed_kept_over_masked_ebuild(source, atom_str, opts) {
+            Some(kept)
+                if matches!(selected, PretendOutcome::NoVisibleCandidate)
+                    || merge_bound_version(&selected).is_some_and(|version| {
+                        vercmp_ordering(version, &kept) == std::cmp::Ordering::Less
+                    }) =>
+            {
+                PretendOutcome::AlreadyInstalled { version: kept }
+            }
+            _ => selected,
+        },
+    )
+}
+
+/// The highest installed version that still satisfies the request while the
+/// ebuild of the same version is masked for this backtracking node.
+///
+/// A mask on the ebuild does not mask the installed package.
+// Portage: depgraph.py, _solve_non_slot_operator_slot_conflicts
+fn installed_kept_over_masked_ebuild(
+    source: &SelectSource,
+    atom_str: &str,
+    opts: &SelectOptions,
+) -> Option<String> {
+    let SelectSource { root, config, .. } = *source;
+    let extra = opts.extra_constraints;
+    let selective = opts.selective && !opts.empty;
+    if extra.is_empty() || (opts.is_top_level && !selective) {
+        return None;
+    }
+    // drop-ok: an unparsable atom is reported by `select_outcome`
+    let atom = portage_dep::parse_atom(atom_str)?;
+    let (category, package) = (&atom.category, &atom.package);
+    installed_candidates(root, category, package)
+        .into_iter()
+        .filter(|(version, slot, sub_slot)| {
+            let masked = format!("!={category}/{package}-{version}");
+            if !extra.contains(&masked)
+                || installed_version_masked(extra, category, package, version)
+            {
+                return false;
+            }
+            let repo = installed_pkg_repo(root, category, package, version);
+            // match-str-ok: installed instance (vdb slot/repo), not a Candidate
+            let probe = format!("{category}/{package}-{version}:{slot}/{sub_slot}::{repo}");
+            std::iter::once(atom_str)
+                .chain(
+                    extra
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|c| !c.starts_with('!')),
+                )
+                .all(|wanted| {
+                    extra_constraint_admits(wanted, &probe)
+                        && parse_dep_atom(wanted, "kept_installed")
+                            .and_then(|a| a.use_deps)
+                            .is_none_or(|deps| {
+                                installed_entry_satisfies_use(
+                                    root,
+                                    category,
+                                    package,
+                                    version,
+                                    &deps,
+                                    &config.iuse_effective,
+                                )
+                            })
+                })
+        })
+        .map(|(version, _, _)| version)
+        .max_by(|a, b| vercmp_ordering(a, b))
+}
+
+fn select_outcome(
     source: &SelectSource,
     atom_str: &str,
     opts: &SelectOptions,

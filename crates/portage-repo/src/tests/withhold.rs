@@ -38,6 +38,7 @@ fn reverse_pin_withhold_reports_a_skip_notice() {
         &config,
         &entries,
         &enforced,
+        &HashMap::new(),
     );
     assert_eq!(skipped.len(), 1);
     let s = &skipped[0];
@@ -96,6 +97,7 @@ fn two_consumers_of_the_same_pin_atom_each_get_a_row() {
         &test_config(),
         &[puller, blocker],
         &enforced,
+        &HashMap::new(),
     );
     let mut consumers: Vec<&str> = skipped
         .iter()
@@ -109,4 +111,66 @@ fn two_consumers_of_the_same_pin_atom_each_get_a_row() {
     );
     assert_eq!(skipped.len(), 2);
     assert!(skipped.iter().all(|s| s.skipped_version == "2.0"));
+}
+
+/// A dropped rebuild of the installed version is a missed update unless it is a
+/// binary built before the installed instance; the row names what was planned.
+#[test]
+fn a_dropped_rebuild_is_reported_unless_an_older_binary() {
+    let root = tmp_vdb("dev-libs", "samepkg-1.0", &[("BUILD_TIME", b"2000\n")]);
+    let mut entry = graph_entry("dev-libs", "samepkg", "1.0");
+    entry.outcome = PretendOutcome::Reinstall {
+        version: "1.0".into(),
+        changed_flags: Vec::new(),
+        deps_changed: false,
+        slot_changed: false,
+        rebuilt_binary: false,
+        new_repo: false,
+        slot_operator_rebuild: false,
+    };
+    assert_eq!(masked_rebuild(&root, &entry).unwrap().build_id, None);
+    entry.source = CandidateSource::Binary;
+    entry.build_time = Some(1000);
+    assert_eq!(masked_rebuild(&root, &entry), None);
+    entry.build_time = Some(3000);
+    let rebuild = masked_rebuild(&root, &entry).unwrap();
+    assert_eq!(rebuild.build_id.as_deref(), Some(""));
+
+    // The pin's row carries the planned binary, not the tree ebuild.
+    let mut settled = graph_entry("dev-libs", "samepkg", "1.0");
+    settled.outcome = PretendOutcome::AlreadyInstalled {
+        version: "1.0".into(),
+    };
+    let pin = RevDepPin {
+        cp: ("dev-libs".to_string(), "samepkg".to_string()),
+        atom: "dev-libs/samepkg[nginx]".to_string(),
+        raw_atom: "dev-libs/samepkg[nginx]".to_string(),
+        built_render: Vec::new(),
+        holder_open: false,
+        consumer: (
+            "dev-libs".to_string(),
+            "whtarget".to_string(),
+            "1.0".to_string(),
+        ),
+    };
+    let rebuilds = HashMap::from([(
+        (pin.cp.clone(), pin.atom.clone(), pin.consumer.clone()),
+        rebuild,
+    )]);
+    let repos = find_repos(&fixtures_root()).expect("fixture repos.conf must resolve");
+    let rows = |rebuilds| {
+        constraint_withheld_updates(
+            crate::test_gate(&repos),
+            &root,
+            &test_config(),
+            std::slice::from_ref(&settled),
+            std::slice::from_ref(&pin),
+            rebuilds,
+        )
+    };
+    let skipped = rows(&rebuilds);
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    assert_eq!(skipped[0].skipped_version, "1.0");
+    assert_eq!(skipped[0].skipped_build_id.as_deref(), Some(""));
+    assert!(rows(&HashMap::new()).is_empty(), "nothing was planned");
 }

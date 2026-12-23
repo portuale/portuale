@@ -22,14 +22,18 @@ pub(crate) fn installed_version_with_build_id(
 
 /// An enforced holdable pin settling the installed version while a higher
 /// visible candidate exists is a withhold, reported with the removal rows
-/// (no slot conflict forms: the re-resolve picks installed up front).
+/// (no slot conflict forms: the re-resolve picks installed up front). So is a
+/// planned rebuild of the installed version the pin dropped, in `rebuilds`.
 // Portage: depgraph.py, _conflict_missed_update
+// Six inputs ride an explicit allow instead of a one-use args struct.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn constraint_withheld_updates(
     gate: CategoryGate<'_>,
     root: &Path,
     config: &portage_profile::Config,
     entries: &[GraphEntry],
     enforced: &[RevDepPin],
+    rebuilds: &HashMap<MaskParentKey, MaskedRebuild>,
 ) -> Vec<SkippedUpdate> {
     let mut out: Vec<SkippedUpdate> = Vec::new();
     // Two consumers recording the same atom are two parents (Portage's
@@ -37,7 +41,8 @@ pub(crate) fn constraint_withheld_updates(
     // atom), so the consumer is part of the key.
     let mut seen: HashSet<MaskParentKey> = HashSet::new();
     for pin in enforced {
-        if !seen.insert((pin.cp.clone(), pin.atom.clone(), pin.consumer.clone())) {
+        let key = (pin.cp.clone(), pin.atom.clone(), pin.consumer.clone());
+        if !seen.insert(key.clone()) {
             continue;
         }
         // An upgrade went through: nothing was withheld.
@@ -67,7 +72,8 @@ pub(crate) fn constraint_withheld_updates(
             }
             None => continue,
         };
-        let mut withheld: Vec<(String, String, String)> = Vec::new();
+        // (version, sub-slot, repo, build id of a binary)
+        let mut withheld: Vec<(String, String, String, Option<String>)> = Vec::new();
         if let Ok(cands) = gate.repo_candidates(&pin.cp.0, &pin.cp.1) {
             for cand in cands.iter() {
                 if cand.slot != settled_slot {
@@ -127,10 +133,20 @@ pub(crate) fn constraint_withheld_updates(
                     cand.version.clone(),
                     cand.sub_slot.clone(),
                     cand.repo_name.clone(),
+                    None,
                 ));
             }
         }
-        if let Some((wver, wsub, wrepo)) = withheld
+        // The planned instance itself, after any tree row of its version.
+        if let Some(rebuild) = rebuilds.get(&key).filter(|r| r.version == settled_ver) {
+            withheld.push((
+                rebuild.version.clone(),
+                rebuild.sub_slot.clone(),
+                rebuild.repo.clone(),
+                rebuild.build_id.clone(),
+            ));
+        }
+        if let Some((wver, wsub, wrepo, wbuild)) = withheld
             .into_iter()
             .max_by(|x, y| vercmp_ordering(&x.0, &y.0))
         {
@@ -149,7 +165,7 @@ pub(crate) fn constraint_withheld_updates(
                 skipped_version: wver.clone(),
                 skipped_sub_slot: wsub,
                 skipped_repo: wrepo.clone(),
-                skipped_build_id: None,
+                skipped_build_id: wbuild,
                 skipped_use: skipped_update_use_display_for(
                     gate, config, &pin.cp.0, &pin.cp.1, &wver,
                 ),
@@ -186,6 +202,40 @@ pub(crate) fn constraint_withheld_updates(
     });
     out.dedup();
     out
+}
+
+/// A planned rebuild of an installed version that a reverse-dependency pin
+/// dropped, and that Portage would report as a missed update.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MaskedRebuild {
+    pub(crate) version: String,
+    pub(crate) sub_slot: String,
+    pub(crate) repo: String,
+    /// `Some` for a binary, empty when the binary records no build id.
+    pub(crate) build_id: Option<String>,
+}
+
+/// The record for `entry` when a pin drops it, or `None` when nothing is missed:
+/// not a rebuild, or a binary built before the installed instance.
+// Portage: depgraph.py, _get_missed_updates (`chosen_pkg > pkg`)
+pub(crate) fn masked_rebuild(root: &Path, entry: &GraphEntry) -> Option<MaskedRebuild> {
+    let PretendOutcome::Reinstall { version, .. } = &entry.outcome else {
+        return None;
+    };
+    let binary = entry.source == CandidateSource::Binary;
+    let installed_is_newer = binary
+        && entry.build_time.is_some_and(|planned| {
+            read_vdb_string(root, &entry.category, &entry.package, version, "BUILD_TIME")
+                .trim()
+                .parse::<i64>()
+                .is_ok_and(|installed| installed > planned)
+        });
+    (!installed_is_newer).then(|| MaskedRebuild {
+        version: version.clone(),
+        sub_slot: entry.sub_slot.clone().unwrap_or_else(|| "0".to_string()),
+        repo: entry.repo_name.clone().unwrap_or_default(),
+        build_id: binary.then(|| entry.build_id.clone().unwrap_or_default()),
+    })
 }
 
 /// Highest missed version per `(cat, pkg, slot)` while deriving

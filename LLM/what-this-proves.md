@@ -1527,3 +1527,7 @@ build is not planned, and that the valid breaks still work, including a real
 merge and `--resume` on temporary roots. Full cargo and contract suites passed;
 L0 had 0 unexplained. No merge-path file changed, so the glibc and bash gate was
 not run.
+
+A rebuild masked because it would break an installed reverse dependency no longer
+hides the installed package of the same version (#1193): the run keeps it, warns
+that the update was skipped, and does not downgrade to an older ebuild instead.

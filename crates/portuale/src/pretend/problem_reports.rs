@@ -570,7 +570,8 @@ pub(crate) fn show_skipped_updates(args: ShowSkippedUpdatesArgs<'_>) {
                 header.skipped_use.clone()
             };
             let (missed_kind, missed_build) = match &header.skipped_build_id {
-                Some(id) => ("binary", format!("-{id}")),
+                Some(id) if !id.is_empty() => ("binary", format!("-{id}")),
+                Some(_) => ("binary", String::new()),
                 None => ("ebuild", String::new()),
             };
             let atoms: Vec<&str> = group

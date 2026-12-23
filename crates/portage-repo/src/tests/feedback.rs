@@ -708,14 +708,26 @@ fn enforced_pin_is_filed_under_the_broken_slot() {
     let mut pass = pass_161();
     pass.entries = vec![upgrade("3", "2.0")];
     let mut grown = BacktrackParams::default();
-    assert!(apply_enforced_pin(&mut grown, &pass, &pin, 20));
+    assert!(apply_enforced_pin(
+        Path::new("/"),
+        &mut grown,
+        &pass,
+        &pin,
+        20
+    ));
     assert_eq!(
         grown.slot_constraints.get(&cp),
         Some(&vec!["~dev-libs/souprov-1.0:3".to_string()])
     );
     pass.entries = vec![upgrade("3", "2.0"), upgrade("4", "5.0")];
     let mut grown = BacktrackParams::default();
-    assert!(apply_enforced_pin(&mut grown, &pass, &pin, 20));
+    assert!(apply_enforced_pin(
+        Path::new("/"),
+        &mut grown,
+        &pass,
+        &pin,
+        20
+    ));
     assert_eq!(
         grown.slot_constraints.get(&cp),
         Some(&vec!["~dev-libs/souprov-1.0".to_string()])

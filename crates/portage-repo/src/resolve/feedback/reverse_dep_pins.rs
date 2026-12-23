@@ -527,6 +527,7 @@ pub(crate) fn slot_scoped_pin_atom(entries: &[GraphEntry], pin: &RevDepPin) -> S
 /// through `reverse_dep_masked`, so a pin applied early is a no-op later.
 // Portage: depgraph.py, _slot_operator_check_reverse_dependencies.
 pub(crate) fn apply_enforced_pin(
+    root: &Path,
     grown: &mut BacktrackParams,
     pass: &PassResult,
     pin: &RevDepPin,
@@ -567,6 +568,16 @@ pub(crate) fn apply_enforced_pin(
             }) && merge_use_meets_pin(pass, pin, &ver)
             {
                 continue;
+            }
+            if let Some(rebuild) = pass
+                .entries
+                .iter()
+                .filter(|e| (&e.category, &e.package) == (&pin.cp.0, &pin.cp.1))
+                .filter(|e| merge_bound_version(&e.outcome) == Some(&ver))
+                .find_map(|e| masked_rebuild(root, e))
+            {
+                let key = (pin.cp.clone(), pin.atom.clone(), pin.consumer.clone());
+                grown.masked_rebuilds.insert(key, rebuild);
             }
             let bucket = grown.runtime_pkg_mask.entry(pin.cp.clone()).or_default();
             match bucket.iter_mut().find(|m| m.neg == neg) {
@@ -648,7 +659,7 @@ pub(crate) fn step_reverse_dep_pins(
     for pin in &enforced {
         // Holder-open pins applied before the seed feed re-arrive here; the
         // latch inside keeps the re-apply a no-op.
-        added |= apply_enforced_pin(grown, pass, pin, ctx.backtrack_max);
+        added |= apply_enforced_pin(ctx.root, grown, pass, pin, ctx.backtrack_max);
     }
     // Portage's missed-update tail records every parent atom that does not match
     // the skipped package, including one the *kept* instance still satisfies

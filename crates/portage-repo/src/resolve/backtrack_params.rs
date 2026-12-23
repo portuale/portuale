@@ -513,6 +513,8 @@ pub(crate) struct BacktrackParams {
     /// so `assemble_result` can report the upgrades they withhold through the
     /// same skip-conflict `WARNING` (no conflict ever forms on that path).
     pub(crate) reverse_dep_pins: Vec<RevDepPin>,
+    /// The planned rebuilds those pins dropped, by the pin that dropped them.
+    pub(crate) masked_rebuilds: HashMap<MaskParentKey, MaskedRebuild>,
     /// The cross-pass constraint map (keyed by `cat/pkg`): the union of every
     /// atom text that targeted a conflicted package. Only this map and the
     /// other accumulators survive across attempts; `entries` and every other

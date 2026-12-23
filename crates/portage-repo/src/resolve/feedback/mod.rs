@@ -364,7 +364,7 @@ fn collect_feedback_inner(
         .iter()
         .filter(|pin| pin.holder_open || holder_open_cps.contains(&pin.cp))
     {
-        holder_open_added |= apply_enforced_pin(&mut grown, pass, pin, ctx.backtrack_max);
+        holder_open_added |= apply_enforced_pin(ctx.root, &mut grown, pass, pin, ctx.backtrack_max);
     }
     if !pass.slot_conflicts.is_empty() {
         for pin in &scan.dropped {

@@ -157,6 +157,20 @@ fn slot_operator_rebuild_scan_rebuilds_a_holder_of_the_replaced_sub_slot_on_a_do
         scheduled.contains(&("dev-libs".to_string(), "holder".to_string())),
         "the holder of the replaced sub-slot is rebuilt: {scheduled:?}"
     );
+    let emptytree = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
+        update: true,
+        empty: true,
+        ..scan_args(
+            &dir,
+            std::slice::from_ref(&bar_downgrade),
+            &reach,
+            crate::test_gate(&[]),
+        )
+    });
+    assert!(
+        emptytree.scheduled.is_empty() && emptytree.abi_rebuilds.is_empty(),
+        "--emptytree scans no installed consumer"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

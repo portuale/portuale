@@ -48,6 +48,13 @@ Selecting one atom's candidate (`resolve_pretend`).
 - --usepkg/--usepkgonly (Portage depgraph.py's own `dbs` candidate-pool construction, `if "--usepkgonly" not in myopts: dbs.append(("ebuild" ...)); if myopts.get("--usepkg") is True: dbs.append(("binary" ...))`, confirmed by reading it -- see `list_binary_candidates`'s own doc comment): `--usepkgonly` excludes ebuild candidates from the pool entirely; either flag alone makes binary candidates (`<PKGDIR>/Packages`) eligible alongside them.
 - Original comment citations: Portage: depgraph.py:8259-8288; gate reinstall_use or (not installed and respect_use) Portage: create_depgraph_params.py:196-203; depgraph.py:8288 ignored_binaries Portage: depgraph.py:8015-8025,8027
 
+## fn resolve_pretend (installed kept over a masked ebuild)
+- A `!=cpv` negative without an instance mark masks the ebuild (or binary) only, as Portage's `_runtime_pkg_mask` is keyed by package object. The string filters of `select_outcome` apply it to the installed probe too, so `installed_kept_over_masked_ebuild` puts the installed package back.
+- Shape (`emerge -pe @system`, `app-misc/mime-types[nginx]`): a rebuild drops a flag an installed consumer requires, the reverse-dependency pin masks the ebuild, and a parent with a plain atom then had no candidate ("there are no ebuilds to satisfy").
+- Portage drops the ebuild from the slot conflict instead (`_solve_non_slot_operator_slot_conflicts`, `depgraph.py:1897`); its `--emptytree` only keeps installed packages out of the first selection (`depgraph.py:8280`), so the kept installed package applies under `--emptytree` for dependencies.
+- The installed version is also kept over a lower merge version: without that an older ebuild was planned (a downgrade) once the installed version's ebuild was masked. A higher version still wins.
+- A named (top-level) atom needs `selective`; an `[installed]`-marked negative masks the installed package itself.
+
 ## fn resolve_pretend (avoid_update)
 - Confirmed live: `sys-fs/fuse`'s `sys-libs/liburing:=[abi_x86_64(-)?,...]` needs the early return -- the tree's only *visible* `liburing` candidate lacks the USE profile to satisfy the atom while the installed version satisfies it via its own vdb `USE`.
 - #57: `dev-libs/paired` staying on installed 1.0 while a sibling's `>=paired-2.0` forces 2.0 reconciles on the backtracking retry instead of re-deriving the same conflict.
