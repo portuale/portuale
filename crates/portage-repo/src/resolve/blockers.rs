@@ -874,25 +874,30 @@ pub(crate) fn classify_blocker_match(args: ClassifyBlockerMatchArgs<'_>) -> Cont
     if !owner_merging && installed_match && !merge_bound_match {
         return ControlFlow::Break(());
     }
-    let unsolvable = blocker_unsolvable(BlockerUnsolvableArgs {
-        owner_merging,
-        merge_slots,
-        target_key: &target_key,
-        slot,
-        merge_bound_match,
-        installed_match,
-        pb,
-        version,
-        sub_slot,
-        entries,
-        blocker_retry_closure,
-        hold_atoms,
-        live_closure_targets,
-        set_seed_atoms,
-        roots,
-        root,
-        owner_entry,
-    });
+    // A `!!` blocker allows no temporary overlap on the running root, so
+    // no removal may satisfy it there.
+    // Portage: depgraph.py, _serialize_tasks
+    let no_overlap = pb.strong && crate::is_running_root(root);
+    let unsolvable = no_overlap
+        || blocker_unsolvable(BlockerUnsolvableArgs {
+            owner_merging,
+            merge_slots,
+            target_key: &target_key,
+            slot,
+            merge_bound_match,
+            installed_match,
+            pb,
+            version,
+            sub_slot,
+            entries,
+            blocker_retry_closure,
+            hold_atoms,
+            live_closure_targets,
+            set_seed_atoms,
+            roots,
+            root,
+            owner_entry,
+        });
     conflicts.push(FiledBlocker {
         owner: pb.owner_key.clone(),
         owner_version: pb.owner_version.clone(),

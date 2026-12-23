@@ -78,6 +78,11 @@ pub fn running_root_from_env() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
+/// Whether `root` is the running system's own root.
+pub(crate) fn is_running_root(root: &Path) -> bool {
+    root == running_root_from_env()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

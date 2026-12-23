@@ -1498,3 +1498,13 @@ order is Portage 3.0.84's (`_validate_blockers`, `_serialize_tasks`). Full
 cargo and contract suites passed; L0 had 0 unexplained and no moved plan row.
 The glibc and bash gate was not run (no merge-path file changed), and `!!` on
 the running root is still merged with the overlap (#1183).
+
+## No strong-blocker overlap on the running root (#1183, 2026-12-23)
+
+`test_1183_running_root_strong_blockers.py` (pmtest `89e2293`) shows that on the
+running root a plan needing a `!!` overlap is refused with nothing merged or
+removed, locally, on `--resume` and through `mrg`, while an upgrade that merges
+first, a weak `!` and another `ROOT` still work. The tests declare a temporary
+root as the running one; no run against the real `/` was made. Full cargo and
+contract suites passed; L0 had 0 unexplained. No merge-path file changed, so
+the glibc and bash gate was not run.

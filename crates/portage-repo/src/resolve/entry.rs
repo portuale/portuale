@@ -373,9 +373,12 @@ pub(crate) fn topological_merge_order(
         });
     let mut slots: Vec<Option<GraphEntry>> = entries.into_iter().map(Some).collect();
     let rank: Vec<usize> = order.iter().map(|&i| insertion_rank[i]).collect();
-    let entries = order
+    let mut entries: Vec<GraphEntry> = order
         .into_iter()
         .map(|i| slots[i].take().expect("each index emitted once"))
         .collect();
+    if crate::is_running_root(root) {
+        merge_order::refuse_early_owners(&mut entries);
+    }
     (entries, rank)
 }

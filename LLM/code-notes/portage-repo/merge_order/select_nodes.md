@@ -17,7 +17,7 @@ Choosing the next nodes to merge (Portage `_serialize_tasks`).
 - Portage raises `_unknown_internal_error` here (an unresolved blocker, or a cycle none of the `ignore_priority` rungs could break). Portuale reports a genuinely unbreakable cycle separately via `find_hard_cycles` and still has to produce a list either way, so it keeps going instead: prefer a node whose every remaining dependency is one the widest filter (`DepPrioritySatisfiedRange.ignore_medium`, i.e. everything except an unsatisfied build-time dep) would drop -- the same "break the cycle at a run-time edge" preference the pre-digraph implementation used -- and only fall back to plain bias order when even that finds nothing.
 - Backlog #1180: a blocker solved by an upgrade or downgrade in the same slot has no `Uninstall` row, so nothing held its owner back and it merged first when named first. Portage files the same uninstall task for it (`depgraph.py:9612-9651`: `digraph.addnode(uninst_task, inst_task, BlockerDepPriority.instance)`, a child of the owner that no priority filter ignores), and merging the replacement discards that task (`:10733-10741`). Portuale keeps the wait as a `(replacement, owner)` pair: the owner stays out of every leaf set and the cycle search while the replacement is alive. Weak and strong blockers alike, as in Portage.
 - The pair is dropped only when nothing else can move: first for an owner with no unmet hard dependency (Portage's `mergeable_parent` test before it schedules an uninstall, `:10480-10576`), and after the `drop_satisfied` escalation for any pair (Portage drops an uninstall task rather than raise, `:10636-10656`). Portage picks the task with the fewest parent dependencies; portuale takes the first pair.
-- Not ported: Portage never schedules that uninstall for a `!!` blocker on the running root (`:10436-10438`), so there an impossible order is refused. Portuale merges with the overlap, as it does for `Uninstall` rows.
+- On the running root a `!!` blocker allows no overlap, so dropping such a wait refuses the plan: see `fn refuse_early_owners`.
 
 ## fn select_first_rung
 - F4b: waiting owners never compete (Portage's validation edge keeps them out of the leaf set), and an unadmitted removal is only a leaf once its owner is gone — which admission below always precedes, so filter defensively all the same. #131 S1: an admitted removal waiting on its owner (see `admitted_waiting` above) never competes either.
@@ -44,6 +44,11 @@ Choosing the next nodes to merge (Portage `_serialize_tasks`).
 
 ## fn replacement_waits
 - The blocker row is filed on the first entry of the owner's cp (`file_blocker_conflicts`), which under `ROOT != /` can be the running-root copy; every target-root merge of that cp waits.
+
+## fn refuse_early_owners
+- Backlog #1183: Portage never schedules the uninstall of a `!!` blocker on the running root (`depgraph.py:10436-10438`), so an owner that depends on it can only be freed by dropping the task, which leaves the blocker unresolved. Probed with `ResolverPlayground` (3.0.84-r1), 2026-12-23.
+- Read off the finished order rather than from `select_nodes`: an owner ahead of its replacement means the wait was dropped. Holds for the walk and the pubgrub bridge, which share `topological_merge_order`. `--resume` does not sort, but its saved list already passed this.
+- A package that `!!`-blocks an older version of itself has no pair here, so the upgrade goes ahead. Portage refuses that one too; not ported.
 
 ## fn release_wait
 - `ready_only` is Portage's `parent in mergeable_nodes and gather_deps(ignore_uninst_or_med_soft, ..)`.

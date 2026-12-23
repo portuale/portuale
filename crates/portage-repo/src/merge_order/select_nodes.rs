@@ -1,6 +1,7 @@
 //! Choosing the next nodes to merge.
 //! Portage: _emerge/depgraph.py, _serialize_tasks
 
+use crate::BlockerConflict;
 use crate::merge_order::*;
 use std::ops::ControlFlow;
 
@@ -258,38 +259,77 @@ pub(crate) fn select_nodes(
 /// `(replacement, owner)` for every blocker an upgrade or downgrade in the
 /// blocked package's slot solves. Both sides are target-root merges.
 fn replacement_waits(entries: &[GraphEntry]) -> Vec<(usize, usize)> {
-    let merges = |e: &GraphEntry| {
-        !e.targets_running_root && crate::merge_bound_version(&e.outcome).is_some()
-    };
     let mut waits = Vec::new();
     for carrier in entries {
         for b in &carrier.blockers {
-            let Some(BlockerSatisfiedBy::Replacement { cp, slot }) = &b.satisfied_by else {
-                continue;
-            };
-            let Some(repl) = entries.iter().position(|e| {
-                merges(e)
-                    && (&e.category, &e.package) == (&cp.0, &cp.1)
-                    && e.slot.as_deref() == Some(slot.as_str())
-                    && crate::merge_bound_version(&e.outcome)
-                        .is_some_and(|v| v != b.matched_version.as_str())
-            }) else {
-                continue;
-            };
-            // The row is filed on the first entry of the owner's cp, which can
-            // be the running-root copy: hold back every target-root one.
-            for (owner, e) in entries.iter().enumerate() {
-                if owner != repl
-                    && merges(e)
-                    && (&e.category, &e.package) == (&carrier.category, &carrier.package)
-                    && !waits.contains(&(repl, owner))
-                {
-                    waits.push((repl, owner));
+            for pair in blocker_waits(entries, carrier, b) {
+                if !waits.contains(&pair) {
+                    waits.push(pair);
                 }
             }
         }
     }
     waits
+}
+
+/// A merge the merge order can hold back, or hold another one back for.
+fn target_root_merge(e: &GraphEntry) -> bool {
+    !e.targets_running_root && crate::merge_bound_version(&e.outcome).is_some()
+}
+
+/// The `(replacement, owner)` pairs of one blocker row filed on `carrier`.
+fn blocker_waits(
+    entries: &[GraphEntry],
+    carrier: &GraphEntry,
+    b: &BlockerConflict,
+) -> Vec<(usize, usize)> {
+    let Some(BlockerSatisfiedBy::Replacement { cp, slot }) = &b.satisfied_by else {
+        return Vec::new();
+    };
+    let Some(repl) = entries.iter().position(|e| {
+        target_root_merge(e)
+            && (&e.category, &e.package) == (&cp.0, &cp.1)
+            && e.slot.as_deref() == Some(slot.as_str())
+            && crate::merge_bound_version(&e.outcome)
+                .is_some_and(|v| v != b.matched_version.as_str())
+    }) else {
+        return Vec::new();
+    };
+    // The row is filed on the first entry of the owner's cp, which can
+    // be the running-root copy: hold back every target-root one.
+    entries
+        .iter()
+        .enumerate()
+        .filter(|&(owner, e)| {
+            owner != repl
+                && target_root_merge(e)
+                && (&e.category, &e.package) == (&carrier.category, &carrier.package)
+        })
+        .map(|(owner, _)| (repl, owner))
+        .collect()
+}
+
+/// Mark unsolvable each `!!` blocker whose owner `entries`, in merge order,
+/// places before the replacement. Only for the running root.
+// Portage: depgraph.py, _serialize_tasks (no uninstall task there)
+pub(crate) fn refuse_early_owners(entries: &mut [GraphEntry]) {
+    let mut refused = Vec::new();
+    for (i, carrier) in entries.iter().enumerate() {
+        for (j, b) in carrier.blockers.iter().enumerate() {
+            if b.strong
+                && blocker_waits(entries, carrier, b)
+                    .iter()
+                    .any(|&(repl, owner)| owner < repl)
+            {
+                refused.push((i, j));
+            }
+        }
+    }
+    for (i, j) in refused {
+        let b = &mut entries[i].blockers[j];
+        b.unsolvable = true;
+        b.satisfied_by = None;
+    }
 }
 
 /// Forget the first live wait, so its owner may merge before the replacement.
