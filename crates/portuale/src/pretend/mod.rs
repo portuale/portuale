@@ -462,15 +462,10 @@ pub fn run(args: &[String]) -> ExitCode {
     // remainder). Everything else keeps the full graph; with the gate off the
     // legacy full list renders.
     // Portage: _emerge/actions.py, action_build
-    let gated_abort_partial: Option<&Vec<portage_repo::GraphEntry>> =
-        if portage_repo::abort_path_enabled(opts.pretend) {
-            match &result.outcome {
-                portage_repo::ResolveOutcome::Aborted { partial, .. } => Some(partial),
-                portage_repo::ResolveOutcome::Complete => None,
-            }
-        } else {
-            None
-        };
+    let gated_abort_partial: Option<&Vec<portage_repo::GraphEntry>> = match &result.outcome {
+        portage_repo::ResolveOutcome::Aborted { partial, .. } => Some(partial),
+        portage_repo::ResolveOutcome::Complete => None,
+    };
     let display_entries: &[portage_repo::GraphEntry] =
         gated_abort_partial.map_or(entries.as_slice(), Vec::as_slice);
     // `Total:` prints only when the merge list is displayed at all.
@@ -478,7 +473,7 @@ pub fn run(args: &[String]) -> ExitCode {
     // JSON document, so no list is shown at all.
     // Portage: _emerge/depgraph.py, _show_circular_deps
     let circular_json = opts.circular_deps_report == Some(CircularDepsReport::Json)
-        && circular_report_shown(&result, opts.pretend);
+        && circular_report_shown(&result);
     let display_list_suppressed =
         (gated_abort_partial.is_some() && display_entries.is_empty()) || circular_json;
 
@@ -720,7 +715,6 @@ pub(crate) fn finish_run(args: FinishRunArgs<'_>) -> ExitCode {
         repos,
         config,
         circular_deps_report: opts.circular_deps_report,
-        pretend: opts.pretend,
     });
 
     if let Some(code) = show_autounmask(ShowAutounmaskArgs {

@@ -81,6 +81,17 @@ fn dep_input_fields_carry_raw_strings_and_testable_use() {
 }
 
 #[test]
+fn json_source_is_omitted_for_an_atom_with_no_visible_candidate() {
+    let mut entry = world_entry("dev-libs", "foo", "0");
+    let top = HashSet::new();
+    let resolved = entry_to_json(&entry, 0, &top, false, None);
+    assert!(resolved.contains(r#""source":"ebuild""#), "{resolved}");
+    entry.outcome = PretendOutcome::NoVisibleCandidate;
+    let missing = entry_to_json(&entry, 0, &top, false, None);
+    assert!(!missing.contains("\"source\""), "{missing}");
+}
+
+#[test]
 fn verbose_json_adds_dep_input_to_merge_bound_entries_only() {
     let mut entry = world_entry("dev-libs", "foo", "0");
     entry.dep_input = Some(std::sync::Arc::new(input(

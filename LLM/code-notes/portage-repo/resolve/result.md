@@ -31,11 +31,6 @@ The resolver's result and how a run aborts.
 - Portage shows no list at all for masked/unsat shapes.
 - Original comment citations: falsy-success paths as data. The `Aborted` partial list is what Slice 4 renders Portage: depgraph.py:5676-5683
 
-## fn abort_path_enabled
-- #1182: the switch applies to `--pretend` only (`pretend` argument). It used to apply to real runs too: with `PORTUALE_ABORT_PATH=0` an aborted resolve went on, `-jN` installed a package without its dependency and returned 0 (a serial run merged the other rows and returned 0). Portage has no such switch.
-- Same pattern as `PORTAGE_SERIALIZE_FRONTIER_DISABLE` in `merge_order.rs`; avoids growing `ResolveRequest` and the ~60-arg `resolve_pretend_graph` marshaller.
-- Original comment citations: Rollout gate for the abort path (Gate G0.4, flag-gated): unset or any value but `0` enables the Slice-5 abort rendering + exit codes; `PORTUALE_ABORT_PATH=0`
-
 ## fn abort_outcome
 - Portage's `_backtrack_depgraph` vs portuale's `'backtrack` loop (which rebuilds `entries` per pass).
 - Oracle `abort-masked-cycle` (no list, no circular block). Backlog #244 closed the cut where it shows: the `aub0` two-losing-deps shape the fixtures once lacked.

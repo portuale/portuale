@@ -508,20 +508,18 @@ pub(crate) struct ShowAbortDisclosuresArgs<'a> {
 /// autounmask block: Portage's `display_problems` shows the autounmask changes
 /// before the unsatisfied dependencies.
 // Portage: depgraph.py, display_problems (_display_autounmask, then _unsatisfied_deps_for_display)
-pub(crate) fn abort_unsat_after_autounmask(result: &GraphResult, pretend: bool) -> bool {
-    portage_repo::abort_path_enabled(pretend)
-        && matches!(
-            &result.outcome,
-            portage_repo::ResolveOutcome::Aborted {
-                reason: portage_repo::AbortReason::MaskedDep { .. }
-                    | portage_repo::AbortReason::UnsatisfiedAtom { .. },
-                ..
-            }
-        )
-        && (!result.autounmask_keyword_changes.is_empty()
-            || !result.autounmask_mask_changes.is_empty()
-            || !result.autounmask_use_changes.is_empty()
-            || !result.autounmask_license_changes.is_empty())
+pub(crate) fn abort_unsat_after_autounmask(result: &GraphResult) -> bool {
+    matches!(
+        &result.outcome,
+        portage_repo::ResolveOutcome::Aborted {
+            reason: portage_repo::AbortReason::MaskedDep { .. }
+                | portage_repo::AbortReason::UnsatisfiedAtom { .. },
+            ..
+        }
+    ) && (!result.autounmask_keyword_changes.is_empty()
+        || !result.autounmask_mask_changes.is_empty()
+        || !result.autounmask_use_changes.is_empty()
+        || !result.autounmask_license_changes.is_empty())
 }
 
 /// The `NoVisibleCandidate` entries an aborted resolve discloses: not folded
@@ -596,7 +594,7 @@ pub(crate) fn show_abort_disclosures(args: ShowAbortDisclosuresArgs<'_>) {
             // (the USE-changes block below is its whole output).
             if abort_unsat_disclosed(result, entry) {
                 // After the autounmask block, printed by `show_autounmask`.
-                if abort_unsat_after_autounmask(result, pretend) {
+                if abort_unsat_after_autounmask(result) {
                     continue;
                 }
                 // With a slot conflict recorded, this line waits until after
