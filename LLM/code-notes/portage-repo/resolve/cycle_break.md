@@ -7,3 +7,11 @@
 - The rewrite keeps the charter 2a bootstrap separate: a plain resolve still bootstraps a single-flag cycle; `--cycle-break=y` uses this module's transient rewrite, and an explicit `--cycle-break=n` leaves the bootstrap off so the circular report and its hint are visible.
 - Limits: `MAX_CYCLE_BREAKS = 10`, `MAX_CYCLE_BREAK_DEPTH = 5` (Portage `_max_cycle_breaks`, `_max_cycle_break_depth`); the refusal line is printed once per run through `ResolveCtx::cycle_break_limit_shown`.
 - `cycle_break_hint` is the exact two-line `Alternatively, emerge --cycle-break=y might build ...` message shared by the circular report and the autounmask note. The flags are sorted as rendered tokens (`-a` before `b`), as Portage sorts them.
+
+## fn cycle_break_candidates
+- `cycle_break_adds_deps` is asked for every candidate (#1191), not only when the solution enables a flag as Portage's `_cycle_break_candidates` does (quirk Q40). Turning a flag off can add a dependency (`!flag? ( dep )`) or a USE dependency (`dep[flag=]`, `dep[!flag?]`), and `apply_cycle_break` only drops edges, so the temporary build would miss it. A rejected candidate falls back to another candidate, the autounmask USE change, or the circular report.
+- Nothing pulls the new dependency into the graph. A candidate is also rejected when the added atom happens to be installed already.
+
+## fn cycle_break_adds_deps
+- An atom is not added when the current USE already requires the same atom with at least the same USE dependencies (`atom_requires`). A plain string comparison, as Portage's `_adds_deps` uses, would call `dep` new when the current USE asks for `dep[flag]` (from `dep[flag?]`), and refuse a valid break once it is asked for turned-off flags too.
+

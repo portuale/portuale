@@ -190,7 +190,24 @@ pub(crate) fn cycle_break_adds_deps(entry: &GraphEntry, new_use: &HashSet<String
     ) else {
         return true;
     };
-    !new_atoms.is_subset(&old_atoms)
+    new_atoms
+        .iter()
+        .any(|new| !old_atoms.iter().any(|old| atom_requires(old, new)))
+}
+
+/// Whether the requirement `old` already includes `new`: the same atom, with
+/// no USE dependency that `old` lacks.
+fn atom_requires(old: &str, new: &str) -> bool {
+    let (old_base, old_use) = split_use_deps(old);
+    let (new_base, mut new_use) = split_use_deps(new);
+    old_base == new_base && new_use.all(|dep| old_use.clone().any(|o| o == dep))
+}
+
+/// An atom without its `[...]`, and the USE dependencies inside it.
+fn split_use_deps(atom: &str) -> (&str, impl Iterator<Item = &str> + Clone) {
+    let (base, deps) = atom.split_once('[').unwrap_or((atom, ""));
+    let deps = deps.trim_end_matches(']').split(',');
+    (base, deps.filter(|dep| !dep.is_empty()))
 }
 
 /// The `(declared, enabled)` USE sets of an entry.
@@ -627,7 +644,9 @@ pub(crate) fn cycle_break_candidates(
                 continue;
             }
             let new_use = cycle_break_use(entry, &solution);
-            if solution.iter().any(|(_, state)| *state) && cycle_break_adds_deps(entry, &new_use) {
+            // The transient build only drops dependencies, so whichever way
+            // a flag is turned, it must not need a new one.
+            if cycle_break_adds_deps(entry, &new_use) {
                 continue;
             }
             let targets: HashSet<String> = cycle_set

@@ -608,3 +608,25 @@ when a claim turns out false.
 - **First seen**: the Portage version of that run; the cause was not traced.
 - **Status**: suspect, not reported upstream.
 - **Portuale**: not copied.
+
+## Q40. `--cycle-break` builds the temporary package without a dependency that turning a flag off adds (suspect)
+
+- **What it does**: `_cycle_break_candidates` (`_emerge/depgraph.py`) calls
+  `_adds_deps` only when the solution enables a flag
+  (`any(state for _flag, state in solution)`), while `_apply_cycle_break` only
+  drops children. A flag turned off can add a dependency (`!flag? ( dep )`) or
+  change a USE dependency (`dep[flag=]`, `dep[!flag?]`); the temporary build
+  then runs without it.
+- **Observed**: in Portage 3.0.84 by reading the source above; the report came
+  from another session against Portage. The same logic in portuale planned
+  `ft(-harfbuzz, temporary), hb, ft` for `harfbuzz? ( hb ) !harfbuzz? ( gnutls )`
+  with `gnutls` missing (2026-12-23). Portage itself was not run here.
+- **Why it looks wrong**: the temporary package is built with a `DEPEND` that
+  is not met.
+- **First seen**: Portage 3.0.84, the version that added `--cycle-break` (only
+  this version checked).
+- **Status**: suspect, not reported upstream.
+- **Portuale**: not copied by `emerge` or `mrg`. A candidate that adds a
+  requirement is not used, whichever way its flags turn; an atom that only loses
+  a USE dependency (`dep[flag?]`) is not counted as added.
+

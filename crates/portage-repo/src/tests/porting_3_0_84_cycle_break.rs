@@ -1059,3 +1059,104 @@ fn cycle_break_hint_sorts_rendered_flags() {
         "Alternatively, emerge --cycle-break=y might build d/p-1 twice,\nfirst with USE=\"-a -z b c\" and then as requested.\n"
     );
 }
+
+/// The freetype/harfbuzz cycle with `deps` as freetype's DEPEND, plus gnutls.
+fn turned_off_flag_world(tag: &str, deps: &str, hb_fields: &[(&str, &str)]) -> TempDir {
+    let root = scratch_root(tag);
+    write_ebuild(
+        &root,
+        "media-libs/freetype-1",
+        "0",
+        &[("IUSE", "+harfbuzz"), ("DEPEND", deps)],
+    );
+    write_ebuild(&root, "media-libs/harfbuzz-1", "0", hb_fields);
+    write_ebuild(&root, "net-libs/gnutls-1", "0", &[("IUSE", "harfbuzz")]);
+    root
+}
+
+fn resolve_harfbuzz(root: &Path) -> GraphResult {
+    request_with_use(root, &["media-libs/harfbuzz"], &["harfbuzz"])
+        .resolve()
+        .unwrap_or_else(|e| panic!("resolve: {e}"))
+}
+
+#[test]
+fn turned_off_flag_that_adds_a_dependency_is_not_used() {
+    for (tag, deps) in [
+        (
+            "offnegated",
+            "harfbuzz? ( media-libs/harfbuzz ) !harfbuzz? ( net-libs/gnutls )",
+        ),
+        (
+            "offusedep",
+            "harfbuzz? ( media-libs/harfbuzz ) net-libs/gnutls[harfbuzz=]",
+        ),
+        (
+            "offnegatedusedep",
+            "harfbuzz? ( media-libs/harfbuzz ) net-libs/gnutls[!harfbuzz?]",
+        ),
+    ] {
+        let root = turned_off_flag_world(tag, deps, &[("DEPEND", "media-libs/freetype")]);
+        let result = resolve_harfbuzz(&root);
+        assert!(
+            !matches!(result.outcome, ResolveOutcome::Complete),
+            "{tag}: {:?}",
+            merged(&result)
+        );
+        assert!(
+            result.entries.iter().all(|e| e.cycle_use_changes.is_none()),
+            "{tag}"
+        );
+        assert!(result.cycle_break_hints.is_empty(), "{tag}");
+    }
+}
+
+#[test]
+fn another_candidate_is_used_when_a_turned_off_flag_adds_a_dependency() {
+    let root = turned_off_flag_world(
+        "offother",
+        "harfbuzz? ( media-libs/harfbuzz ) !harfbuzz? ( net-libs/gnutls )",
+        &[
+            ("IUSE", "+harfbuzz"),
+            ("DEPEND", "harfbuzz? ( media-libs/freetype )"),
+        ],
+    );
+    assert_eq!(
+        merged(&resolve_harfbuzz(&root)),
+        vec![
+            "[cycle-break]media-libs/harfbuzz-1",
+            "media-libs/freetype-1",
+            "media-libs/harfbuzz-1",
+        ]
+    );
+}
+
+#[test]
+fn turned_off_flag_that_adds_no_requirement_still_breaks_the_cycle() {
+    for (tag, deps) in [
+        // The atom is already needed, so it is not new.
+        (
+            "offalreadyneeded",
+            "harfbuzz? ( media-libs/harfbuzz ) !harfbuzz? ( net-libs/gnutls ) net-libs/gnutls",
+        ),
+        // The atom only loses a USE dependency.
+        (
+            "offweakened",
+            "harfbuzz? ( media-libs/harfbuzz ) net-libs/gnutls[harfbuzz?]",
+        ),
+    ] {
+        let root = turned_off_flag_world(tag, deps, &[("DEPEND", "media-libs/freetype")]);
+        let result = resolve_harfbuzz(&root);
+        assert_eq!(
+            merged(&result),
+            vec![
+                "net-libs/gnutls-1",
+                "[cycle-break]media-libs/freetype-1",
+                "media-libs/harfbuzz-1",
+                "media-libs/freetype-1",
+            ],
+            "{tag}: {:?}",
+            result.circular_deps
+        );
+    }
+}

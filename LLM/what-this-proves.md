@@ -1518,3 +1518,12 @@ of an installed package, and that `PORTUALE_ABORT_PATH=0` no longer lets a real
 run go on. The #1181 cases are skipped as root and use the files database only.
 Full cargo and contract suites passed, L0 had 0 unexplained, and the glibc and
 bash gate passed on files, sqlite and redb.
+
+## `--cycle-break` keeps every dependency of the temporary build (#1191, 2026-12-23)
+
+`test_1191_cycle_break_turned_off_flag.py` (pmtest `f586b4b`) shows that when
+turning a flag off would add a dependency or a USE dependency, the temporary
+build is not planned, and that the valid breaks still work, including a real
+merge and `--resume` on temporary roots. Full cargo and contract suites passed;
+L0 had 0 unexplained. No merge-path file changed, so the glibc and bash gate was
+not run.
