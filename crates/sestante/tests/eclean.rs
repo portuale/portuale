@@ -338,3 +338,132 @@ fn missing_directories() {
     assert_eq!(support::on(&root, &["eclean-pkg"]).0, 2);
     assert_eq!(support::on(&root, &["eclean-pkg", "-i"]).0, 0);
 }
+
+/// Writes `/etc/eclean/<name>.exclude` below `root`.
+fn exclude_file(root: &Path, name: &str, text: &str) {
+    let dir = root.join("etc/eclean");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(format!("{name}.exclude")), text).unwrap();
+}
+
+/// Declares the categories of the scratch repository.
+fn categories(root: &Path) {
+    let dir = root.join("var/db/repos/gentoo/profiles");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("categories"), "app-misc\nvirtual\n").unwrap();
+}
+
+/// `/etc/eclean/distfiles.exclude` is read by default, and `-e` replaces it:
+/// format and default path from `man eclean`, "EXCLUSION FILES".
+#[test]
+fn default_distfiles_exclude_file_is_honoured() {
+    let root = dist_root("ec-ex-dist");
+    put(&root, &format!("{DIST}/layout.conf"), 3);
+    put(&root, &format!("{DIST}/gone-1.0.tar.gz"), 3);
+    let repo = root.join("var/db/repos/gentoo");
+    support::ebuild(&repo, "app-misc", "gone-2", &[]);
+    exclude_file(
+        &root,
+        "distfiles",
+        "# comment\n\nlayout.conf\nportage-\\d\\d\\d\\d\\d\\d\\d\\d\\.tar\\.bz2\napp-misc/gone\nother\n",
+    );
+    let (rc, out, err) = support::on(&root, &["eclean-dist"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let d = root.join(DIST);
+    for kept in ["layout.conf", "gone-1.0.tar.gz", "other.zip"] {
+        assert!(d.join(kept).exists(), "{kept}: {out}");
+    }
+    assert!(!d.join("stray-1.tar.gz").exists(), "{out}");
+
+    let (_, out, _) = support::on(&root, &["eclean-dist", "-p", "-e", "/dev/null"]);
+    assert!(out.contains("layout.conf"), "{out}");
+}
+
+/// Categories, `cat/*`, packages and `!cat/pkg` protect binary packages, from
+/// `man eclean`, "EXCLUSION FILES".
+#[test]
+fn packages_exclude_file_is_honoured() {
+    for (line, gone, kept) in [
+        ("app-misc/gone\n", "inst-0.9", "gone-3"),
+        ("app-misc\n!app-misc/inst\n", "inst-0.9", "gone-3"),
+        ("app-misc/*\n!app-misc/inst\n", "inst-0.9", "gone-3"),
+    ] {
+        let root = pkg_root("ec-ex-pkg");
+        categories(&root);
+        exclude_file(&root, "packages", line);
+        let (rc, out, err) = support::on(&root, &["eclean-pkg", "-p"]);
+        assert_eq!(rc, 0, "{line}: {err}");
+        assert!(out.contains(gone) && !out.contains(kept), "{line}: {out}");
+    }
+}
+
+/// A line that protects nothing sestante understands stops the run before
+/// anything is deleted: cleaning must not remove what the user meant to keep
+/// (the charter's installation-health rule).
+#[test]
+fn uninterpretable_exclude_lines_delete_nothing() {
+    for line in [
+        ">=app-misc/gone-3",
+        "=app-misc/gone-3",
+        "app-misc/gone-3",
+        "app-misc/gone:0",
+        "app-misc/g*",
+        "*.tar.gz",
+        "no-such",
+        "gone # why",
+        "(?=x)",
+        "!layout.conf",
+    ] {
+        for (applet, name) in [("eclean-dist", "distfiles"), ("eclean-pkg", "packages")] {
+            let root = if name == "distfiles" {
+                dist_root("ec-ex-bad-dist")
+            } else {
+                pkg_root("ec-ex-bad-pkg")
+            };
+            categories(&root);
+            exclude_file(&root, name, &format!("{line}\n"));
+            let before = snapshot(&root);
+            let (rc, out, err) = support::on(&root, &[applet]);
+            assert_eq!(rc, 2, "{applet} {line}: {out}{err}");
+            assert!(err.contains(line), "{err}");
+            assert_eq!(snapshot(&root), before, "{applet} {line}");
+        }
+    }
+    // A file name is meaningless for binary packages.
+    let root = pkg_root("ec-ex-bad-name");
+    exclude_file(&root, "packages", "layout.conf\n");
+    assert_eq!(support::on(&root, &["eclean-pkg"]).0, 2);
+}
+
+/// An exclude file that exists but cannot be read stops the run, from the same
+/// installation-health rule.
+#[test]
+fn unreadable_exclude_file_deletes_nothing() {
+    let root = dist_root("ec-ex-unreadable");
+    fs::create_dir_all(root.join("etc/eclean/distfiles.exclude")).unwrap();
+    let before = snapshot(&root);
+    assert_eq!(support::on(&root, &["eclean-dist"]).0, 2);
+    assert_eq!(snapshot(&root), before);
+}
+
+/// An installed package's distfiles survive `-d` when its database entry records
+/// no `SRC_URI`: gentoolkit's `eclean` reads it from the ebuild (read for
+/// behaviour only).
+#[test]
+fn deep_keeps_installed_distfiles_named_by_the_tree() {
+    let root = support::scratch("ec-deep-tree-uri");
+    support::entry(&root, "app-misc", "inst-1", "0", "", &[]);
+    let repo = support::repo(&root, "gentoo");
+    support::ebuild(
+        &repo,
+        "app-misc",
+        "inst-1",
+        &[("SRC_URI", "https://h/inst-1.tar.gz")],
+    );
+    put(&root, &format!("{DIST}/inst-1.tar.gz"), 10);
+    put(&root, &format!("{DIST}/stray-1.tar.gz"), 10);
+    let (rc, out, err) = support::on(&root, &["eclean-dist", "-d"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(root.join(DIST).join("inst-1.tar.gz").exists(), "{out}");
+    assert!(!root.join(DIST).join("stray-1.tar.gz").exists(), "{out}");
+}

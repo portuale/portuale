@@ -125,7 +125,8 @@ matched whole: no bundles, a value is the next word.
 - `eclean-pkg` takes `-p/--pretend`, `-d/--deep`, `-n/--package-names`,
   `-t/--time-limit NUMBER(y|m|w|d|h)` and `-q/--quiet`; `eclean-dist` also
   `-s/--size-limit NUMBER[G|M|K|B]` and `-f/--fetch-restricted`. `-e FILE`
-  reads any path. Without `-p` files are deleted, and no exclude file applies.
+  reads any path. Without `-p` files are deleted; what
+  `/etc/eclean/distfiles.exclude` or `packages.exclude` lists is kept.
 
 None of them takes `--root`, `--vdb`, `--host`, `--json` or help.
 
@@ -234,7 +235,8 @@ never leaves a half-merged package. The agent knows the merge state from the
 `merge_start`/`merge_done` boundaries `portuale` writes on the job's event
 pipe. A job whose merge state is unknown (an adopted job, or a program that
 never wrote an event) is refused when its program can merge (`portuale`,
-`mrg`, `emerge`, `sestante`) and allowed otherwise; an adopted job under
+`mrg`, `emerge`, `revdep-rebuild`, `crossdev`, `catalyst`; for `sestante` the
+applet counts) and allowed otherwise; an adopted job under
 `--job-scope none` has no pidfd, so a kill that passes the merge check still
 answers `JobNotRunning`.
 
@@ -493,7 +495,7 @@ residue), not part of this repository.
   `merge_start`/`merge_done` boundaries `portuale` writes on the job's event
   pipe. A job whose merge state is unknown (an adopted job, or a program that
   has never written an event) is refused when its program can merge
-  (`portuale`, `mrg`, `emerge`, `sestante`) and allowed otherwise; an adopted
+  (the programs listed under "Forced kill") and allowed otherwise; an adopted
   job under `--job-scope none` has no pidfd, so a kill that passes the merge
   check still answers `JobNotRunning`. Two windows remain: a process that
   called `setsid` has left the job's session and is not reached under

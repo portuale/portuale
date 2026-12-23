@@ -18,6 +18,7 @@ mod crossdev;
 mod deps;
 mod dispatch_conf;
 mod eclean;
+mod eclean_exclude;
 mod eix;
 mod eix_update;
 pub(crate) mod eixdb;

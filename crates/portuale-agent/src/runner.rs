@@ -1171,21 +1171,20 @@ fn write_bytes(job: &JobId, master: &File, bytes: &[u8]) -> Result<()> {
 
 /// Whether `argv` names a program that can write a package into `$ROOT`.
 ///
-/// These are the programs the allowlist admits that can install, remove or
-/// merge packages. A job whose program is one of them and whose merge state is
-/// unknown is refused a forced kill; any other program cannot merge, so an
-/// unknown state is safe.
+/// A job of such a program whose merge state is unknown is refused a forced
+/// kill. For `sestante` the applet decides, so `sestante <applet>` and the
+/// `<applet>` symlink are treated alike. `revdep-rebuild` is listed because
+/// gentoolkit's program of that name runs `emerge`.
 fn merges_packages(argv: &[String]) -> bool {
-    let Some(program) = argv.first() else {
-        return false;
-    };
-    let Some(name) = Path::new(program)
-        .file_name()
-        .and_then(|name| name.to_str())
-    else {
-        return false;
-    };
-    matches!(name, "portuale" | "mrg" | "emerge" | "sestante")
+    let base = |word: &String| Path::new(word).file_name()?.to_str().map(str::to_owned);
+    let mut name = argv.first().and_then(base);
+    if name.as_deref() == Some("sestante") {
+        name = argv.get(1).cloned();
+    }
+    matches!(
+        name.as_deref(),
+        Some("portuale" | "mrg" | "emerge" | "revdep-rebuild" | "crossdev" | "catalyst")
+    )
 }
 
 /// The command that kills a job's systemd scope.
@@ -2356,24 +2355,46 @@ mod tests {
 
     #[test]
     fn only_a_merger_program_makes_an_unknown_state_unsafe() {
-        for program in [
-            "/usr/bin/emerge",
-            "/usr/bin/portuale",
-            "/usr/bin/mrg",
-            "/usr/bin/sestante",
-        ] {
-            assert!(
-                merges_packages(&[program.to_owned()]),
-                "{program} can merge"
-            );
+        for program in ["emerge", "portuale", "mrg"] {
+            assert!(merges(&[&format!("/usr/bin/{program}")]), "{program}");
         }
         for program in ["/bin/sh", "/bin/sleep", "/usr/bin/qcheck"] {
-            assert!(
-                !merges_packages(&[program.to_owned()]),
-                "{program} cannot merge"
+            assert!(!merges(&[program]), "{program} cannot merge");
+        }
+        assert!(!merges(&[]));
+    }
+
+    #[test]
+    fn a_sestante_applet_decides_the_same_in_both_spellings() {
+        for (applet, expected) in [
+            ("revdep-rebuild", true),
+            ("crossdev", true),
+            ("catalyst", true),
+            ("qcheck", false),
+            ("dispatch-conf", false),
+            ("etc-update", false),
+            ("euse", false),
+            ("eix-update", false),
+            ("eclean-pkg", false),
+            ("eclean-dist", false),
+        ] {
+            let link = format!("/usr/bin/{applet}");
+            assert_eq!(merges(&[&link]), expected, "{link}");
+            assert_eq!(
+                merges(&["/usr/bin/sestante", applet, "-q"]),
+                expected,
+                "sestante {applet}"
             );
         }
-        assert!(!merges_packages(&[]));
+    }
+
+    fn merges(argv: &[&str]) -> bool {
+        merges_packages(
+            &argv
+                .iter()
+                .map(|word| (*word).to_owned())
+                .collect::<Vec<_>>(),
+        )
     }
 
     #[test]

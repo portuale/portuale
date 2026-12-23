@@ -12,11 +12,17 @@ snapshot of the whole tree). `--json` rows: action, path, bytes, removed.
 - Keep rules. distfiles: files named by `SRC_URI` of installed packages (the vdb `SRC_URI` file), and unless
   `-d/--deep` also of every tree ebuild (md5-cache). With `-d`: `-n` adds tree ebuilds of installed
   package names, `-f` adds tree ebuilds with `RESTRICT=fetch`. packages: cpv installed, and unless `-d` cpv
-  in the tree; with `-d -n` same package name installed. `-e FILE`: regexes (file name, or cpv / cat/name).
+  in the tree; with `-d -n` same package name installed. Exclude files: see `eclean_exclude.md`.
 - `-t` keeps files modified within the limit; `-s` (distfiles only) keeps files bigger than the size, both as the
   original does, not "stop when freed".
 - Not done: `--changed-deps`, `--changed-subslot`, `--changed-iuse`, `--unreachable`, `--no-clean-invalid`,
   `-u`, `--skip-vcs` (refused as unknown options). SRC_URI conditionals are ignored (superset kept).
+
+## fn distfiles (installed `SRC_URI`)
+Portage records no `SRC_URI` file in the database (none of 2200 entries on the dev host), and gentoolkit's
+`_unrestricted` asks the tree first. So an installed cpv is also read from its ebuild's md5-cache, or `-d`
+would delete every installed distfile. Still not covered: an ebuild without md5-cache (gentoolkit generates
+the metadata), and an installed version gone from the tree with no vdb `SRC_URI`.
 
 ## fn remove
 Step 8 review of the delete sites. There are two, both through `remove`, and nothing else unlinks a file here.

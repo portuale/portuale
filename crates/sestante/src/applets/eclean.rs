@@ -3,7 +3,8 @@
 //!
 //! Without `-p` the files are deleted; there is no prompt. `-p` writes
 //! nothing at all. Only plain files directly inside `DISTDIR`, or the plain
-//! files a `PKGDIR` index names, are ever removed.
+//! files a `PKGDIR` index names, are ever removed. `/etc/eclean/*.exclude`
+//! is read unless `-e` names another file.
 
 use std::collections::HashSet;
 use std::fs;
@@ -11,9 +12,8 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use regex::Regex;
-
 use super::args::{self, Parsed};
+use super::eclean_exclude::Exclude;
 use super::pkgmatch::Pkg;
 use crate::common::{Common, Output};
 use crate::ctx::ReadDb;
@@ -68,7 +68,7 @@ struct Opts {
     ignore_failure: bool,
     older_than: Option<Duration>,
     size_limit: Option<u64>,
-    exclude: Vec<Regex>,
+    exclude: Exclude,
 }
 
 /// One file to delete.
@@ -124,7 +124,12 @@ fn go(
     if let Some(a) = p.pos.first() {
         return fail(err, &format!("{a}: no arguments are taken\n{USAGE}"));
     }
-    let opts = match options(&p) {
+    let name = match mode {
+        Mode::Distfiles => "distfiles",
+        Mode::Packages => "packages",
+    };
+    let given = p.value(&["e", "exclude-file"]);
+    let opts = match Exclude::load(&common.root, name, given).and_then(|e| options(&p, e)) {
         Ok(o) => o,
         Err(e) => return fail(err, &e),
     };
@@ -140,22 +145,12 @@ fn go(
     report(common, (mode, &opts, &dir), victims, out, err)
 }
 
-fn options(p: &Parsed) -> Result<Opts, String> {
+fn options(p: &Parsed, exclude: Exclude) -> Result<Opts, String> {
     let older_than = p
         .value(&["t", "time-limit"])
         .map(parse_duration)
         .transpose()?;
     let size_limit = p.value(&["s", "size-limit"]).map(parse_size).transpose()?;
-    let mut exclude = Vec::new();
-    if let Some(file) = p.value(&["e", "exclude-file"]) {
-        let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
-        for line in text.lines().map(str::trim) {
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            exclude.push(Regex::new(line).map_err(|e| format!("{file}: {line}: {e}"))?);
-        }
-    }
     Ok(Opts {
         pretend: p.has(&["p", "pretend"]),
         deep: p.has(&["d", "D", "deep", "destructive"]),
@@ -238,6 +233,11 @@ fn distfiles(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>
         .iter()
         .map(|p| format!("{}/{}", p.key.category, p.pn))
         .collect();
+    let installed_cpvs: HashSet<String> = installed.iter().map(Pkg::cpv).collect();
+    let tree_cps: HashSet<String> = tree.iter().map(|e| e.cp()).collect();
+    let excluded_names = o
+        .exclude
+        .package_names(tree_cps.union(&installed_cps).map(String::as_str));
     let mut keep: HashSet<String> = HashSet::new();
     for pkg in &installed {
         if let Some(bytes) = db.file(&pkg.key, "SRC_URI")? {
@@ -249,7 +249,11 @@ fn distfiles(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>
         let restricted = meta
             .get("RESTRICT")
             .is_some_and(|r| r.split_whitespace().any(|t| t == "fetch"));
+        // The database often records no `SRC_URI`, so an installed version
+        // is also read from its ebuild.
         let wanted = !o.deep
+            || installed_cpvs.contains(&e.cpv())
+            || o.exclude.protects(&e.cp())
             || (o.package_names && installed_cps.contains(&e.cp()))
             || (o.fetch_restricted && restricted);
         if wanted && let Some(s) = meta.get("SRC_URI") {
@@ -272,7 +276,7 @@ fn distfiles(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>
         if !meta.is_file()
             || name.starts_with('.')
             || keep.contains(&name)
-            || o.exclude.iter().any(|r| r.is_match(&name))
+            || o.exclude.protects_file(&name, &excluded_names)
             || o.size_limit.is_some_and(|l| meta.len() > l)
             || !old_enough(&meta, o, now)
         {
@@ -337,7 +341,7 @@ fn packages(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>,
         let path = dir.join(rel);
         if keep.contains(cpv)
             || (o.deep && o.package_names && installed_cps.contains(&cp))
-            || o.exclude.iter().any(|r| r.is_match(cpv) || r.is_match(&cp))
+            || o.exclude.protects(&cp)
             || !seen.insert(path.clone())
         {
             continue;
