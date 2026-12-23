@@ -1722,6 +1722,7 @@ fn ctx_161<'a>(
             .map(|(c, p)| format!("{c}/{p}"))
             .collect(),
         installed_graph: InstalledReachability::new(root),
+        running_installed_graph: std::cell::OnceCell::new(),
         world_reachable: o.reachable.clone(),
         report_reachable: HashSet::new(),
         blocker_retry_closure: o.blocker_closure.clone(),

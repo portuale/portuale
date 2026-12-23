@@ -236,7 +236,7 @@ struct LazyRepo {
     loaded: RefCell<HashMap<String, Vec<LoadedVersion>>>,
     uses: RefCell<HashMap<String, HashSet<String>>>,
     /// Per-run memo for the installed-deps reader below.
-    installed_dep_memo: RefCell<HashMap<(String, String, String, String), String>>,
+    installed_dep_memo: RefCell<crate::MetaMemo>,
     /// The autounmask level the pool is relaxed to (strict unless a retry set it).
     relax: Relax,
     /// The binary pool, when `--usepkg`/`--usepkgonly` asks for one.

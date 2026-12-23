@@ -1467,3 +1467,5 @@ The agent admits `euse` with one mode and one `-p` atom, `eix-update -q` and the
 `PORTAGE_ELOG_*` set in the profile or `make.conf` now works (#1116), tested on source merge, binpkg merge, `ebuild merge`, `emerge -C`, custom command and mail. The sestante query applets warn about unreadable paths (#1148), and the two that delete from the tree list refuse. `eixprofile` walks profile parents with the same code as the resolver (#1149). Proof: `cargo test --release` rc 0 and the pmtest `elog` tests; the full contract suite was not run.
 
 Hard links in an image stay hard links after a merge (#1117), the declared `SLOT` is kept (#1118) and the `CHOST`/`SLOT` notice reaches elog (#1125). Proof: unit and contract tests, and the glibc+bash merge gate on the files, sqlite and redb backends, merge and re-merge, all rc 0 (`LLM/evidence/merge-gate-backlog-open-1222.md`).
+
+The slot-operator replace set and reverse-dependency pins are kept per root (#1111), and the update probe's replaced packages read `r` (#1109). Proof: probed against Portage 3.0.84, `cargo test --release` and the full contract suite (5347 passed, no failures). The L0 bed had not run at this commit.

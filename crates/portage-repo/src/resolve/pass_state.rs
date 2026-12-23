@@ -136,7 +136,7 @@ pub(crate) struct PassState {
     /// `run_pass` moves the ctx map in here at pass start and back at every
     /// exit, so the per-pass readers below share one memo across passes.
     // Portage: FakeVartree._apply_dynamic_deps dynamic_deps_applied
-    pub(crate) installed_meta_memo: HashMap<(String, String, String, String), String>,
+    pub(crate) installed_meta_memo: crate::MetaMemo,
     /// Backtracking: every atom text (bare or constrained) that targeted a given
     /// `cat/pkg` this pass. On a solvable slot conflict the whole set becomes that
     /// package's `slot_constraints` entry for the next attempt.

@@ -153,7 +153,7 @@ struct DepMetaCache<'a> {
     dynamic_deps: bool,
     ignore_built_slot_operator_deps: bool,
     live: LiveView,
-    memo: HashMap<(String, String, String, String), String>,
+    memo: crate::MetaMemo,
 }
 
 impl<'a> DepMetaCache<'a> {

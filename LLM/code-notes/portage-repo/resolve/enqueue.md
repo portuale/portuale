@@ -42,3 +42,6 @@ Queueing one package's dependencies.
 
 ## gate threading (#571)
 - `enqueue_dependencies` destructures `SelectSource.gate` into `FlattenDepsForEnqueueArgs`/`DisjunctionPreferenceArgs`/`ResolveRootDepsBuildEntriesArgs` and the `root_deps_*` arg structs.
+
+## fn drop_stale_built_build_atoms
+- #1111: a target-root installed package's `DEPEND` goes to the running root. Its recorded `:S/SS=` binding describes the target root, so an unsatisfied one moved (downgraded) the running root's provider and then rebuilt it. Portage 3.0.84 plans no running row (build deps of a built package are `optional`, `depgraph.py` `_add_pkg_deps`). A token the run-time keys also record stays, for the target root.

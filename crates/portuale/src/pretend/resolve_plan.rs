@@ -29,6 +29,7 @@ pub(crate) struct ResolvePlan {
     pub(crate) complete_if_new_use: bool,
     pub(crate) complete_if_new_ver: bool,
     pub(crate) complete_seed_atoms: Vec<String>,
+    pub(crate) running_seed_atoms: Vec<String>,
 }
 
 /// The values [`plan_resolve`] reads from its caller.
@@ -313,6 +314,15 @@ pub(crate) fn plan_resolve(args: PlanResolveArgs<'_, '_>) -> Result<ResolvePlan,
             v
         }
     };
+    // The complete walk pulls in each root's own required sets.
+    let running_seed_atoms: Vec<String> = match &root_deps_running_root {
+        Some(running) if running != root && !ignore_world => {
+            let mut v = expand_selected(running, config_root).unwrap_or_default();
+            v.extend(config.system_packages.iter().cloned());
+            v
+        }
+        _ => Vec::new(),
+    };
     // The GLEP 42 news-count notice prints before resolution on a
     // non-`--pretend` run, so it fires even when resolution later fails.
     // Not gated on `--quiet`, `--ask`, or `--nodeps`.
@@ -355,5 +365,6 @@ pub(crate) fn plan_resolve(args: PlanResolveArgs<'_, '_>) -> Result<ResolvePlan,
         complete_if_new_use,
         complete_if_new_ver,
         complete_seed_atoms,
+        running_seed_atoms,
     })
 }

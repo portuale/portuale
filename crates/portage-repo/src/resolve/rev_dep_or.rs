@@ -36,7 +36,8 @@ pub(crate) struct DepSource<'a> {
 }
 
 /// The per-pass memo of `Effective`-layer dependency strings.
-pub(crate) type MetaMemo = HashMap<(String, String, String, String), String>;
+/// Installed dependency strings by `(vdb root, category, package, version, key)`.
+pub(crate) type MetaMemo = HashMap<(PathBuf, String, String, String, String), String>;
 
 /// An installed consumer's *effective* dependency strings: live metadata when it
 /// is still in the tree, the raw vdb record otherwise. Empty strings are left out.

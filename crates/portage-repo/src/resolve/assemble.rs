@@ -37,11 +37,12 @@ pub(crate) fn assemble_result(
         None if ctx.ignore_built_slot_operator_deps || !ctx.rebuild_if_new_slot => Vec::new(),
         None => {
             // Raw request atoms for the scan's top-level gate.
+            let entries = crate::resolve::feedback::target_entries(ctx, &pass.entries);
             let top_atoms: HashSet<String> =
                 ctx.top_level.iter().map(|s| (*s).to_string()).collect();
-            let scan_scope = ctx.scan_reachable(&pass.entries);
-            let live_reachable = ctx.live_slot_op_reachable(&pass.entries);
-            let dropped = ctx.dropped_slot_op_consumers(&pass.entries);
+            let scan_scope = ctx.scan_reachable(&entries);
+            let live_reachable = ctx.live_slot_op_reachable(&entries);
+            let dropped = ctx.dropped_slot_op_consumers(&entries);
             // Portage files the walked-consumer rebuild only while it may backtrack.
             // Portage: depgraph.py, _slot_conflict_backtrack_abi (_allow_backtracking)
             let walked = match ctx.backtrack_max {
@@ -51,7 +52,7 @@ pub(crate) fn assemble_result(
             let scan = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
                 effective: Some(ctx.effective_deps()),
                 root: ctx.root,
-                entries: &pass.entries,
+                entries: &entries,
                 reachable: &live_reachable,
                 scope: Some(&scan_scope),
                 walked_installed: &walked,
@@ -80,7 +81,7 @@ pub(crate) fn assemble_result(
     if slot_op_pairs {
         abi_rebuilds.extend(slot_conflict_abi_display_pairs(
             ctx.root,
-            &pass.entries,
+            &crate::resolve::feedback::target_entries(ctx, &pass.entries),
             &params.slot_operator_replace_installed,
             ctx.with_bdeps,
         ));

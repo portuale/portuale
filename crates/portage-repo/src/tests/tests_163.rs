@@ -2705,6 +2705,7 @@ fn ctx_163<'a>(args: Ctx163Args<'a>) -> ResolveCtx<'a> {
         slot_op_reachable: reachable.clone(),
         slot_op_seeds: reachable.iter().map(|(c, p)| format!("{c}/{p}")).collect(),
         installed_graph: InstalledReachability::new(root),
+        running_installed_graph: std::cell::OnceCell::new(),
         world_reachable: reachable,
         report_reachable: HashSet::new(),
         blocker_retry_closure: HashSet::new(),

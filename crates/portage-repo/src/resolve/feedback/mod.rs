@@ -13,6 +13,7 @@ mod no_leaf_restart;
 mod rebuild_if_restart;
 mod removal_orphans;
 mod reverse_dep_pins;
+mod running_root;
 mod slot_conflict_abi;
 pub(super) mod slot_conflict_backtrack;
 mod slot_operator_probe;
@@ -40,6 +41,7 @@ pub(crate) use removal_orphans::{
     removal_orphans, removal_owners,
 };
 pub(crate) use reverse_dep_pins::*;
+pub(crate) use running_root::*;
 pub(crate) use slot_conflict_abi::*;
 pub(crate) use slot_conflict_backtrack::*;
 pub(crate) use slot_operator_probe::*;
@@ -466,6 +468,10 @@ fn collect_feedback_inner(
         ControlFlow::Continue(out) => out,
         ControlFlow::Break(decision) => return decision,
     };
+
+    if let Some(decision) = step_running_reverse_pins(ctx, pass, &mut grown) {
+        return decision;
+    }
 
     let has_nvc = match step_unsatisfied_dead_end(pass, ctx, &mut grown, config, &reverse_pins) {
         ControlFlow::Continue(out) => out,

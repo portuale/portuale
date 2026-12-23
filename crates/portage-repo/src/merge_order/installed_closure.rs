@@ -271,7 +271,7 @@ pub(crate) fn add_installed_dependency_closure(args: AddInstalledDependencyClosu
         // Live md5-cache metadata for this installed cpv, from the vdb-recorded repo.
         let live = crate::live_metadata_for_installed(repos, root, cat, pkg, ver);
         let mut md: HashMap<String, String> = HashMap::new();
-        let mut memo: HashMap<(String, String, String, String), String> = HashMap::new();
+        let mut memo: crate::MetaMemo = HashMap::new();
         // The closure stays on Raw under every option set.
         let layer = crate::InstalledMetaLayer::Raw;
         for k in ["RDEPEND", "IDEPEND", "PDEPEND", "DEPEND", "BDEPEND"] {

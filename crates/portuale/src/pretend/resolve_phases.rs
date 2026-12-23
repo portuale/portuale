@@ -141,6 +141,7 @@ pub(crate) fn resolve_once(args: ResolveOnceArgs<'_>) -> Result<GraphResult, por
     } = args;
     let &ResolvePlan {
         ref complete_seed_atoms,
+        ref running_seed_atoms,
         selective,
         autounmask_suggest_keywords,
         autounmask_suggest_use,
@@ -201,23 +202,26 @@ pub(crate) fn resolve_once(args: ResolveOnceArgs<'_>) -> Result<GraphResult, por
         ..
     } = opts;
     let verbose = verbose > 0;
-    let cfg: std::borrow::Cow<portage_profile::Config> =
-        if !complete_seed_atoms.is_empty() || !locked.is_empty() {
-            let mut c = config.clone();
-            // Blocker classification follows the complete-mode retry even
-            // on a non-complete pass, while `complete_seed_atoms` stays
-            // gated on `with_seeds`: filling that field here would switch
-            // the slot-operator-rebuild scan on for every plain resolve.
-            // Portage: depgraph.py, _complete_graph
-            c.blocker_retry_seed_atoms = complete_seed_atoms.to_vec();
-            if with_seeds {
-                c.complete_seed_atoms = complete_seed_atoms.to_vec();
-                c.complete_locked_merges = locked.to_vec();
-            }
-            std::borrow::Cow::Owned(c)
-        } else {
-            std::borrow::Cow::Borrowed(config)
-        };
+    let cfg: std::borrow::Cow<portage_profile::Config> = if !complete_seed_atoms.is_empty()
+        || !running_seed_atoms.is_empty()
+        || !locked.is_empty()
+    {
+        let mut c = config.clone();
+        c.running_seed_atoms = running_seed_atoms.to_vec();
+        // Blocker classification follows the complete-mode retry even
+        // on a non-complete pass, while `complete_seed_atoms` stays
+        // gated on `with_seeds`: filling that field here would switch
+        // the slot-operator-rebuild scan on for every plain resolve.
+        // Portage: depgraph.py, _complete_graph
+        c.blocker_retry_seed_atoms = complete_seed_atoms.to_vec();
+        if with_seeds {
+            c.complete_seed_atoms = complete_seed_atoms.to_vec();
+            c.complete_locked_merges = locked.to_vec();
+        }
+        std::borrow::Cow::Owned(c)
+    } else {
+        std::borrow::Cow::Borrowed(config)
+    };
     // `repos.conf`'s per-repo `usepkg-exclude`/`usepkg-include` join the CLI lists.
     // Portage: _emerge/depgraph.py:384-392
     let (repo_exclude, repo_include) = portage_repo::repo_usepkg_atoms(config_root);

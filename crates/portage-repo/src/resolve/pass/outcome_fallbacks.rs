@@ -265,10 +265,13 @@ pub(crate) fn apply_outcome_fallbacks(
     // selects the probe's candidate (like `force_reinstall` excluding the
     // installed instance).
     if let PretendOutcome::AlreadyInstalled { version } = &outcome
-        && let Some((_, _, target)) = bp
-            .slot_operator_forced_upgrade
-            .iter()
-            .find(|(c, p, _)| *c == key.0 && *p == key.1)
+        && let Some((_, _, target)) = if item_targets_running_root {
+            &bp.running_forced_upgrade
+        } else {
+            &bp.slot_operator_forced_upgrade
+        }
+        .iter()
+        .find(|(c, p, _)| *c == key.0 && *p == key.1)
         && target != version
     {
         let forced = resolve_queue_atom(ResolveQueueAtomArgs {
@@ -286,6 +289,14 @@ pub(crate) fn apply_outcome_fallbacks(
             outcome = forced;
         }
     }
+    // Each root has its own replace set.
+    let replaces = |version: &str| {
+        if item_targets_running_root {
+            bp.replaces_running(atom_root, key, version)
+        } else {
+            bp.replaces_installed(atom_root, key, version)
+        }
+    };
     // A rebuilt package selected like an argument may come back as a plain
     // reinstall of the best version: it is still the slot-operator rebuild.
     if let PretendOutcome::Reinstall {
@@ -293,7 +304,7 @@ pub(crate) fn apply_outcome_fallbacks(
         slot_operator_rebuild,
         ..
     } = &mut outcome
-        && bp.replaces_installed(atom_root, key, version)
+        && replaces(version)
     {
         *slot_operator_rebuild = true;
     }
@@ -313,7 +324,7 @@ pub(crate) fn apply_outcome_fallbacks(
                 new_repo: false,
                 slot_operator_rebuild: false,
             };
-        } else if bp.replaces_installed(atom_root, key, version) {
+        } else if replaces(version) {
             outcome = PretendOutcome::Reinstall {
                 version: version.clone(),
                 changed_flags: Vec::new(),

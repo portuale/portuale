@@ -48,6 +48,9 @@ pub(crate) fn params_equal(a: &BacktrackParams, b: &BacktrackParams) -> bool {
         && a.autounmask_disabled == b.autounmask_disabled
         && a.slot_operator_replace_installed == b.slot_operator_replace_installed
         && a.slot_operator_replace_slots == b.slot_operator_replace_slots
+        && a.running_replace_installed == b.running_replace_installed
+        && a.running_forced_upgrade == b.running_forced_upgrade
+        && a.running_constraints == b.running_constraints
         && a.rebuild_if_replace_installed == b.rebuild_if_replace_installed
         && a.slot_operator_forced_upgrade == b.slot_operator_forced_upgrade
         && a.virtual_expansion_seeds == b.virtual_expansion_seeds

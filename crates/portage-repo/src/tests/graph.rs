@@ -2129,9 +2129,11 @@ fn cross_root_installed_running_root_packages_get_no_row() {
     }
     .resolve()
     .unwrap_or_else(|e| panic!("resolving the xrcc pair failed: {e}"));
+    // An installed node stays in the graph; it is no row.
     let rows: Vec<(String, bool)> = result
         .entries
         .iter()
+        .filter(|e| !matches!(e.outcome, PretendOutcome::AlreadyInstalled { .. }))
         .map(|e| {
             (
                 format!("{}/{}", e.category, e.package),

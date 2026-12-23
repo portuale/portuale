@@ -70,7 +70,7 @@ pub(crate) fn collect_probe_parents(
         }
     }
     let mut parents: HashMap<(String, String), Vec<ProbeParent>> = HashMap::new();
-    let mut memo: HashMap<(String, String, String, String), String> = HashMap::new();
+    let mut memo: crate::MetaMemo = HashMap::new();
     for pkg in all_installed_packages(root).iter() {
         let qcp = (pkg.category.clone(), pkg.package.clone());
         if !reachable.contains(&qcp) && !walked.contains(&qcp) {

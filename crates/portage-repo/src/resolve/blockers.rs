@@ -376,7 +376,7 @@ pub(crate) struct CollectUnwalkedInstalledBlockersArgs<'a> {
     pub(crate) root_deps_running_root: Option<&'a Path>,
     pub(crate) entries: &'a [GraphEntry],
     pub(crate) pending_blockers: &'a mut Vec<PendingBlocker>,
-    pub(crate) installed_meta_memo: &'a mut HashMap<(String, String, String, String), String>,
+    pub(crate) installed_meta_memo: &'a mut crate::MetaMemo,
     pub(crate) gate: CategoryGate<'a>,
 }
 

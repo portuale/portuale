@@ -100,6 +100,10 @@ pub(crate) fn run_pass(
     // Portage: depgraph.py, _backtrack_depgraph.
     let union_constraints =
         drop_stale_positives(bp.union_constraints(), ctx.gate(), ctx.root, config);
+    // Running-root atoms read their own pins.
+    let running_constraints = ctx.cross_root().map(|running| {
+        drop_stale_positives(bp.running_union_constraints(), ctx.gate(), running, config)
+    });
     if resolver_debug() && first_pass {
         for a in ctx.atoms {
             resolver_trace::tr!("\n      Arg: {a}\n     Atom: {a}\n");
@@ -167,7 +171,10 @@ pub(crate) fn run_pass(
             ctx,
             config,
             bp,
-            union_constraints: &union_constraints,
+            union_constraints: running_constraints
+                .as_ref()
+                .filter(|_| item_targets_running_root)
+                .unwrap_or(&union_constraints),
             pprovided_refs: &pprovided_refs,
             state: &mut state,
         }) {

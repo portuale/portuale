@@ -91,9 +91,11 @@ pub(crate) struct ReverseScan {
 /// The pass's one reverse-dependency scan.
 // Portage: depgraph.py, _complete_graph reaching _slot_operator_check_reverse_dependencies.
 pub(crate) fn scan_reverse_dependencies(ctx: &ResolveCtx<'_>, pass: &PassResult) -> ReverseScan {
-    let live_reachable = live_reachable_consumers(ctx, &pass.entries);
-    let portage_complete = ctx.portage_complete(&pass.entries);
-    let mut scan = scan_reverse_dependencies_inner(ctx, pass, &live_reachable, portage_complete);
+    let entries = target_entries(ctx, &pass.entries);
+    let live_reachable = live_reachable_consumers(ctx, &entries);
+    let portage_complete = ctx.portage_complete(&entries);
+    let mut scan =
+        scan_reverse_dependencies_inner(ctx, pass, &entries, &live_reachable, portage_complete);
     // A built package's build-time binding neither holds the provider back
     // nor files a conflict: the package keeps working without it.
     scan.enforced
@@ -117,13 +119,14 @@ pub(crate) fn scan_reverse_dependencies(ctx: &ResolveCtx<'_>, pass: &PassResult)
 fn scan_reverse_dependencies_inner(
     ctx: &ResolveCtx<'_>,
     pass: &PassResult,
+    entries: &[GraphEntry],
     live_reachable: &HashSet<(String, String)>,
     portage_complete: bool,
 ) -> ReverseScan {
     let (enforced, dropped, report, merge_parents) =
         reverse_dependency_scan(ReverseDependencyConstraintsArgs {
             root: ctx.root,
-            entries: &pass.entries,
+            entries,
             with_bdeps: ctx.with_bdeps,
             excluded: ctx.excluded,
             hard_want: &pass.slot_want,
@@ -221,7 +224,7 @@ fn fresh_pin_conflicts(
 /// `DEPEND`/`BDEPEND` only. A built package does not need its build
 /// dependencies to keep working, so such a pin constrains nothing.
 // Portage: depgraph.py, _add_pkg_deps (optional=pkg.built for build-time deps)
-fn pin_is_build_time_only(root: &Path, pin: &RevDepPin) -> bool {
+pub(crate) fn pin_is_build_time_only(root: &Path, pin: &RevDepPin) -> bool {
     let (category, package, version) = &pin.consumer;
     let cpv = format!("{category}/{package}-{version}");
     let head = pin.raw_atom.split('[').next().unwrap_or(&pin.raw_atom);
@@ -476,8 +479,8 @@ fn merge_use_meets_pin(pass: &PassResult, pin: &RevDepPin, version: &str) -> boo
 }
 
 /// The candidate string this pass would merge for `cp` at `version`.
-fn merge_candidate(pass: &PassResult, cp: &(String, String), version: &str) -> Option<String> {
-    pass.entries
+fn merge_candidate(entries: &[GraphEntry], cp: &(String, String), version: &str) -> Option<String> {
+    entries
         .iter()
         .find(|e| {
             e.category == cp.0
@@ -497,17 +500,16 @@ fn merge_candidate(pass: &PassResult, cp: &(String, String), version: &str) -> O
 /// one slot whose merge entry it breaks, so the constraint leaves the other
 /// slots of the package alone. Two broken slots (or none) keep it unscoped.
 // Portage: depgraph.py, _slot_operator_check_reverse_dependencies (the slot node's parents)
-fn slot_scoped_pin_atom(pass: &PassResult, pin: &RevDepPin) -> String {
+pub(crate) fn slot_scoped_pin_atom(entries: &[GraphEntry], pin: &RevDepPin) -> String {
     if parse_dep_atom(&pin.atom, "pin_scope").is_none_or(|a| a.slot.is_some()) {
         return pin.atom.clone();
     }
-    let broken_slots: HashSet<&str> = pass
-        .entries
+    let broken_slots: HashSet<&str> = entries
         .iter()
         .filter(|e| e.category == pin.cp.0 && e.package == pin.cp.1)
         .filter_map(|e| {
             let version = merge_bound_version(&e.outcome)?;
-            let candidate = merge_candidate(pass, &pin.cp, version)?;
+            let candidate = merge_candidate(entries, &pin.cp, version)?;
             let holds = portage_dep::match_from_list(&pin.atom, &[candidate.as_str()])
                 .is_some_and(|m| !m.is_empty());
             (!holds).then(|| e.slot.as_deref().unwrap_or("0"))
@@ -559,7 +561,7 @@ pub(crate) fn apply_enforced_pin(
             .chain(std::iter::once((pin.consumer.clone(), pin.atom.clone())))
             .collect();
         for (neg, ver) in masked_versions(pass, &pin.cp) {
-            let candidate = merge_candidate(pass, &pin.cp, &ver);
+            let candidate = merge_candidate(&pass.entries, &pin.cp, &ver);
             if candidate.as_deref().is_some_and(|candidate| {
                 portage_dep::match_from_list(&pin.atom, &[candidate]).is_some_and(|m| !m.is_empty())
             }) && merge_use_meets_pin(pass, pin, &ver)
@@ -589,6 +591,7 @@ pub(crate) fn apply_enforced_pin(
                             parents: parents.clone(),
                         },
                     });
+                    grown.target_pin_filed.insert((pin.cp.clone(), neg.clone()));
                     grown.mask_order.push((pin.cp.clone(), neg));
                 }
             }
@@ -597,11 +600,15 @@ pub(crate) fn apply_enforced_pin(
     if fresh_atom {
         // Enforced pins are positive enforcement atoms, not masks -- exactly like
         // the solvable-conflict wants above.
+        let atom = slot_scoped_pin_atom(&pass.entries, pin);
+        grown
+            .target_pin_filed
+            .insert((pin.cp.clone(), atom.clone()));
         grown
             .slot_constraints
             .entry(pin.cp.clone())
             .or_default()
-            .push(slot_scoped_pin_atom(pass, pin));
+            .push(atom);
         return true;
     }
     false
@@ -656,7 +663,7 @@ pub(crate) fn step_reverse_dep_pins(
             continue;
         }
         for (neg, ver) in masked_versions(pass, &pin.cp) {
-            let candidate = merge_candidate(pass, &pin.cp, &ver);
+            let candidate = merge_candidate(&pass.entries, &pin.cp, &ver);
             if candidate.as_deref().is_some_and(|candidate| {
                 portage_dep::match_from_list(&pin.atom, &[candidate]).is_some_and(|m| !m.is_empty())
             }) {

@@ -238,6 +238,8 @@ pub(crate) struct ResolveCtx<'a> {
     /// without the packages that pass replaces.
     pub(crate) slot_op_seeds: Vec<String>,
     pub(crate) installed_graph: InstalledReachability,
+    /// The same index for the running root, built on first use.
+    pub(crate) running_installed_graph: std::cell::OnceCell<InstalledReachability>,
     /// The progress counters of the run (`ResolveRequest::progress`), cloned
     /// so every pass and worker sees the same atomics. Read nowhere here.
     pub(crate) progress: Option<std::sync::Arc<portage_util::ProgressCounters>>,
@@ -288,8 +290,7 @@ pub(crate) struct ResolveCtx<'a> {
     /// Set once a pass of this walk holds a slot conflict while backtracking is
     /// allowed (`GraphResult::slot_conflict_backtracking`).
     pub(crate) slot_conflict_seen: std::cell::Cell<bool>,
-    pub(crate) installed_meta_memo:
-        std::cell::RefCell<HashMap<(String, String, String, String), String>>,
+    pub(crate) installed_meta_memo: std::cell::RefCell<crate::MetaMemo>,
     /// `--cycle-break=y`: build a package twice, first with reduced USE,
     /// to break a circular dependency. Off by default.
     pub(crate) cycle_break: bool,
@@ -558,6 +559,7 @@ impl<'a> ResolveCtx<'a> {
             slot_op_reachable,
             slot_op_seeds,
             installed_graph,
+            running_installed_graph: std::cell::OnceCell::new(),
             progress: req.progress.clone(),
             world_reachable,
             report_reachable,

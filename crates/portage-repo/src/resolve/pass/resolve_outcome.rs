@@ -52,7 +52,12 @@ pub(crate) fn resolve_queue_atom(args: ResolveQueueAtomArgs<'_>) -> Result<Prete
         },
         atom_text,
         &SelectOptions {
-            is_top_level: depth == 0 || bp.slot_operator_replace_installed.contains(key),
+            is_top_level: depth == 0
+                || if running {
+                    bp.running_replace_installed.contains_key(key)
+                } else {
+                    bp.slot_operator_replace_installed.contains(key)
+                },
             depth,
             deep: ctx.deep,
             complete_mode: ctx.complete,

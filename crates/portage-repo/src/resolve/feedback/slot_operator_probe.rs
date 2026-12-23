@@ -19,7 +19,7 @@ pub(crate) fn step_slot_operator_probe(
         let (_, binary_masks, fresh_slots) =
             slot_operator_unsatisfied_probe_full(SlotOperatorUnsatisfiedProbeFullArgs {
                 root: ctx.root,
-                entries: &pass.entries,
+                entries: &target_entries(ctx, &pass.entries),
                 slot_want: &pass.slot_want,
                 pullers: &pass.slot_pullers,
                 masked: &grown.runtime_pkg_mask,
@@ -77,15 +77,15 @@ pub(crate) fn step_built_parent_update_probe(
     let live = if ctx.slot_op_reachable.is_empty() {
         ctx.blocker_retry_closure.clone()
     } else {
-        live_reachable_consumers(ctx, &pass.entries)
+        live_reachable_consumers(ctx, &target_entries(ctx, &pass.entries))
     };
-    let walked = request_walk_consumers(ctx, &pass.entries);
+    let walked = request_walk_consumers(ctx, &target_entries(ctx, &pass.entries));
     let (fresh, masks) = built_parent_update_probe(BuiltParentUpdateProbeArgs {
         root: ctx.root,
         config,
         local_binpkg: &ctx.local_binpkg,
         getbinpkg: ctx.getbinpkg,
-        entries: &pass.entries,
+        entries: &target_entries(ctx, &pass.entries),
         with_bdeps: ctx.with_bdeps,
         excluded: ctx.excluded,
         masked: &grown.runtime_pkg_mask,
@@ -142,14 +142,14 @@ pub(crate) fn step_installed_parent_update_probe(
     let live = if ctx.slot_op_reachable.is_empty() {
         ctx.blocker_retry_closure.clone()
     } else {
-        live_reachable_consumers(ctx, &pass.entries)
+        live_reachable_consumers(ctx, &target_entries(ctx, &pass.entries))
     };
-    let walked = request_walk_consumers(ctx, &pass.entries);
+    let walked = request_walk_consumers(ctx, &target_entries(ctx, &pass.entries));
     let top_atoms: HashSet<String> = ctx.top_level.iter().map(|s| (*s).to_string()).collect();
     let fresh = installed_parent_update_probe(InstalledParentUpdateProbeArgs {
         root: ctx.root,
         config,
-        entries: &pass.entries,
+        entries: &target_entries(ctx, &pass.entries),
         with_bdeps: ctx.with_bdeps,
         excluded: ctx.excluded,
         masked: &grown.runtime_pkg_mask,

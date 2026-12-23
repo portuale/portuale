@@ -575,6 +575,18 @@ pub(crate) struct BacktrackParams {
     /// only those. A member absent here is rebuilt in whatever slot resolves.
     /// Portage: depgraph.py, _replace_installed_atom (the slot atom).
     pub(crate) slot_operator_replace_slots: BTreeMap<(String, String), BTreeSet<String>>,
+    /// The running root's own replace set, filled only when the running root
+    /// differs from the target root: a `cat/pkg` and its stale installed slots
+    /// (empty means any slot). The set above then applies to the target root only.
+    pub(crate) running_replace_installed: BTreeMap<(String, String), BTreeSet<String>>,
+    /// The running root's own forced child upgrades, like
+    /// `slot_operator_forced_upgrade` for the target root.
+    pub(crate) running_forced_upgrade: BTreeSet<(String, String, String)>,
+    /// Atoms the running root's installed consumers pin, per `cat/pkg`.
+    pub(crate) running_constraints: BTreeMap<(String, String), BTreeSet<String>>,
+    /// The constraints and `!=cpv` negatives that target-root pins filed, so
+    /// that running-root atoms can leave them out.
+    pub(crate) target_pin_filed: BTreeSet<((String, String), String)>,
     /// The members of the set above that the built-parent update probe filed
     /// (Portage's `_slot_operator_update_backtrack` results). Only these become the `__auto_slot_operator_replace_installed__`
     /// force-reinstall argument that renders the red `r`; members the rebuild
@@ -743,6 +755,50 @@ impl BacktrackParams {
             .is_none_or(|r| slots.contains(&r.slot))
     }
 
+    /// Whether the running root's replace set rebuilds `cp`'s installed
+    /// instance `version`.
+    pub(crate) fn replaces_running(
+        &self,
+        running_root: &Path,
+        cp: &(String, String),
+        version: &str,
+    ) -> bool {
+        self.running_replace_installed.get(cp).is_some_and(|slots| {
+            slots.is_empty()
+                || installed_refs(running_root, &cp.0, &cp.1)
+                    .iter()
+                    .find(|r| r.version == version)
+                    .is_none_or(|r| slots.contains(&r.slot))
+        })
+    }
+
+    /// The seed atoms of the running root's replace set.
+    pub(crate) fn running_seed_atoms(&self) -> Vec<String> {
+        let mut atoms = Vec::new();
+        for ((cat, pkg), slots) in &self.running_replace_installed {
+            if slots.is_empty() {
+                atoms.push(format!("{cat}/{pkg}"));
+            }
+            atoms.extend(slots.iter().map(|slot| format!("{cat}/{pkg}:{slot}")));
+        }
+        atoms
+    }
+
+    /// [`Self::union_constraints`] for running-root atoms: without what the
+    /// target root's pins filed, with the running root's own pins.
+    pub(crate) fn running_union_constraints(&self) -> HashMap<(String, String), Vec<String>> {
+        let mut out = self.union_constraints();
+        for (cp, atoms) in &mut out {
+            atoms.retain(|a| !self.target_pin_filed.contains(&(cp.clone(), a.clone())));
+        }
+        for (cp, atoms) in &self.running_constraints {
+            out.entry(cp.clone())
+                .or_default()
+                .extend(atoms.iter().cloned());
+        }
+        out
+    }
+
     /// The root node's params: the caller's suggestion flags, everything
     /// else default.
     pub(crate) fn initial(req: &ResolveRequest) -> Self {
@@ -777,13 +833,25 @@ impl BacktrackParams {
     /// root could only fail, and the dead end it caused ended the whole search.
     /// Portage: depgraph.py, `_slot_operator_update_probe` (re-run on every pass)
     pub(crate) fn live_forced_upgrades(&self) -> impl Iterator<Item = &(String, String, String)> {
-        self.slot_operator_forced_upgrade
-            .iter()
-            .filter(|(cat, pkg, ver)| {
-                !self
-                    .masked_negatives_for(&(cat.clone(), pkg.clone()))
-                    .contains(&format!("!={cat}/{pkg}-{ver}"))
-            })
+        self.unmasked(&self.slot_operator_forced_upgrade)
+    }
+
+    /// [`Self::live_forced_upgrades`] of the running root.
+    pub(crate) fn live_running_forced_upgrades(
+        &self,
+    ) -> impl Iterator<Item = &(String, String, String)> {
+        self.unmasked(&self.running_forced_upgrade)
+    }
+
+    fn unmasked<'s>(
+        &'s self,
+        forced: &'s BTreeSet<(String, String, String)>,
+    ) -> impl Iterator<Item = &'s (String, String, String)> {
+        forced.iter().filter(|(cat, pkg, ver)| {
+            !self
+                .masked_negatives_for(&(cat.clone(), pkg.clone()))
+                .contains(&format!("!={cat}/{pkg}-{ver}"))
+        })
     }
 
     /// Just the `runtime_pkg_mask` negatives for one `cat/pkg` (no

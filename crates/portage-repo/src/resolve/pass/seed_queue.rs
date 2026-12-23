@@ -66,6 +66,20 @@ pub(crate) fn seed_queue(
             from_disjunction: false,
         });
     }
+    // The running root's replace set, resolved in the running root.
+    for atom in bp.running_seed_atoms() {
+        state.queue.push_back(QueueItem {
+            atom,
+            depth: 1,
+            owner: None,
+            owner_version: None,
+            owner_targets_running_root: false,
+            unevaluated: None,
+            targets_running_root: true,
+            buildtime_hard: false,
+            from_disjunction: false,
+        });
+    }
     // The `--rebuild-if-*` restart parents ride the same internal-arg shape:
     // no parent, out of `--deep` accounting, never an `(Argument)` puller.
     // Portage: depgraph.py, _gen_reinstall_sets (`__auto_rebuild__`,
@@ -85,7 +99,9 @@ pub(crate) fn seed_queue(
     }
     // The probe's upgraded child rides the same auto set, seeded at the exact
     // candidate the probe chose (Portage's `abi_reinstalls`).
-    for (cat, pkg, ver) in bp.live_forced_upgrades() {
+    let target = bp.live_forced_upgrades().map(|cpv| (cpv, false));
+    let running = bp.live_running_forced_upgrades().map(|cpv| (cpv, true));
+    for ((cat, pkg, ver), targets_running_root) in target.chain(running) {
         state.queue.push_back(QueueItem {
             atom: format!("={cat}/{pkg}-{ver}"),
             depth: 1,
@@ -93,7 +109,7 @@ pub(crate) fn seed_queue(
             owner_version: None,
             owner_targets_running_root: false,
             unevaluated: None,
-            targets_running_root: false,
+            targets_running_root,
             buildtime_hard: false,
             from_disjunction: false,
         });

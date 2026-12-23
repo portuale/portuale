@@ -35,3 +35,6 @@ Installed packages' metadata as the resolver sees it: raw vdb records vs the dyn
 
 ## fn live_metadata_from_recorded_repo
 - The first half of `live_metadata_for_installed`: the recorded repo only, no priority-search fallback. Depclean/prune use it (see the depclean note, `DepMetaCache`); the resolver keeps the fallback.
+
+## the memo key
+- #1111: the key starts with the vdb root. Without it the running root's walk of an installed package read the dependency strings cached for the target root's instance of the same version.

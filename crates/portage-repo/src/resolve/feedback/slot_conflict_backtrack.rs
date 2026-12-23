@@ -85,14 +85,15 @@ pub(crate) fn fold_rebuild_scan(
     {
         return;
     }
+    let entries = target_entries(ctx, &pass.entries);
     let top_atoms: HashSet<String> = ctx.top_level.iter().map(|s| (*s).to_string()).collect();
-    let scan_scope = ctx.scan_reachable(&pass.entries);
-    let live_reachable = ctx.live_slot_op_reachable(&pass.entries);
-    let dropped = ctx.dropped_slot_op_consumers(&pass.entries);
+    let scan_scope = ctx.scan_reachable(&entries);
+    let live_reachable = ctx.live_slot_op_reachable(&entries);
+    let dropped = ctx.dropped_slot_op_consumers(&entries);
     let scan = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
         effective: Some(ctx.effective_deps()),
         root: ctx.root,
-        entries: &pass.entries,
+        entries: &entries,
         reachable: &live_reachable,
         scope: Some(&scan_scope),
         walked_installed: &installed_walked_cps(&pass.installed_walked),
@@ -111,13 +112,13 @@ pub(crate) fn fold_rebuild_scan(
         dropped: &dropped,
     });
     let mut scheduled = scan.scheduled;
-    let force_reachable = ctx.force_scan_reachable(&pass.entries);
+    let force_reachable = ctx.force_scan_reachable(&entries);
     let (force_consumers, forced) =
         slot_operator_update_force_scan(SlotOperatorUpdateForceScanArgs {
             effective: Some(ctx.effective_deps()),
             root: ctx.root,
             config,
-            entries: &pass.entries,
+            entries: &entries,
             reachable: &force_reachable,
             already: &scheduled,
             undone: &grown.slot_operator_undone,

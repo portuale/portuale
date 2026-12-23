@@ -26,7 +26,7 @@ The walk queue.
 - Track X Slice B (#242). Native builds: `ESYSROOT` collapses to the running root, and the pre-EAPI-7 `DEPEND`-against-running-root branch lands in the same place, so no EAPI gate is needed. Scope-backlog's permanent non-gap for the running-rooted `PDEPEND` case, not reopened.
 - Same per-key `use_reduce_flat` over the same `use_flags` as `enqueue_flat_deps`, so the same raw-text `contains` comparisons apply -- including the shared assumption that a merged-flatten token matches its per-key flatten textually.
 
-- #1110: one root per token lost the build-time half of an atom that is also run-time (`RootTags::both`). Running-root state that is still keyed by `cat/pkg` alone is #1111.
+- #1110: one root per token lost the build-time half of an atom that is also run-time (`RootTags::both`). The slot-operator replace sets and the reverse-dependency pins are per root since #1111 (see `feedback/running_root.md`).
 
 ## struct EnqueueFlatDepsArgs
 - `buildtime_atoms`/`runtime_atoms`: `DEPEND`/`BDEPEND` vs `RDEPEND`/`PDEPEND`/`IDEPEND`. A `test?` dep is `DepPriority.optional`, never a hard cycle contributor.

@@ -194,6 +194,8 @@ pub(crate) fn apply_prune_rebuilds(params: &mut BacktrackParams) {
     params.slot_operator_replace_installed.clear();
     params.slot_operator_replace_slots.clear();
     params.probe_replaced.clear();
+    params.running_replace_installed.clear();
+    params.running_forced_upgrade.clear();
     // The forcing half goes with the set.
     params.slot_operator_forced_upgrade.clear();
     let mut removed: Vec<((String, String), String)> = Vec::new();

@@ -165,6 +165,7 @@
 - [crates/portage-repo/src/resolve/feedback/rebuild_if_restart.rs](portage-repo/resolve/feedback/rebuild_if_restart.md) — The `--rebuild-if-*` restart: an installed parent's build-time dep merged this run.
 - [crates/portage-repo/src/resolve/feedback/removal_orphans.rs](portage-repo/resolve/feedback/removal_orphans.md) — Installed packages that a plan's blocker removals leave unmet (backlog #844).
 - [crates/portage-repo/src/resolve/feedback/reverse_dep_pins.rs](portage-repo/resolve/feedback/reverse_dep_pins.md) — Reverse-dependency pins: an upgrade breaking an installed consumer's recorded dep is pinned or dropped.
+- [crates/portage-repo/src/resolve/feedback/running_root.rs](portage-repo/resolve/feedback/running_root.md) — The installed state of each root, read apart when the running root differs from the target root.
 - [crates/portage-repo/src/resolve/feedback/slot_conflict_abi.rs](portage-repo/resolve/feedback/slot_conflict_abi.md) — ABI backtrack arm: rebuild a built parent whose soname/`:=` conflict atom the update probe resolves.
 - [crates/portage-repo/src/resolve/feedback/slot_conflict_backtrack.rs](portage-repo/resolve/feedback/slot_conflict_backtrack.md) — Mask-feedback arm for the first conflicting slot's ranked choices.
 - [crates/portage-repo/src/resolve/feedback/slot_operator_probe.rs](portage-repo/resolve/feedback/slot_operator_probe.md) — Dead-end-pass trigger seeding an installed parent's unsatisfiable built `:=` dep into the replace set.

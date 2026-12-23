@@ -40,7 +40,7 @@ pub(crate) struct EnqueueSinks<'a> {
     pub root_deps_build_seen: &'a mut HashSet<(String, String)>,
     /// Per-pass `installed_dep_string` memo: keyed
     /// `(category, package, version, key)`, Effective results only.
-    pub installed_meta_memo: &'a mut HashMap<(String, String, String, String), String>,
+    pub installed_meta_memo: &'a mut crate::MetaMemo,
     /// This installed package's own flattened non-blocker atoms become
     /// slot-conflict pullers, like the main loop's own recording.
     pub slot_pullers: &'a mut SlotPullers,
@@ -120,7 +120,7 @@ pub(crate) fn enqueue_dependencies(
     let use_flags = read_vdb_flag_set(root, category, package, version, "USE");
     // Per-key strings for the group-root tags below.
     let mut keyed_depstr: HashMap<String, String> = HashMap::new();
-    let depstr = {
+    let mut depstr = {
         let mut depstr = String::new();
         for dep_key in dep_keys {
             let layer = if dynamic_deps {
@@ -146,11 +146,15 @@ pub(crate) fn enqueue_dependencies(
         }
         depstr
     };
-    let tokens: Vec<String> = depstr.split_whitespace().map(String::from).collect();
     // This installed owner's own per-group roots. Inactive on same-root runs.
     let cross_active =
         root_deps_running_root.is_some_and(|rr| rr.as_os_str() != target_root.as_os_str());
     let owner_is_running = root.as_os_str() != target_root.as_os_str();
+    if let Some(running_root) = root_deps_running_root.filter(|_| cross_active && !owner_is_running)
+    {
+        drop_stale_built_build_atoms(&mut depstr, &mut keyed_depstr, running_root, config);
+    }
+    let tokens: Vec<String> = depstr.split_whitespace().map(String::from).collect();
     let running_tags: RootTags = if cross_active {
         dep_running_tags(&keyed_depstr, &use_flags, owner_is_running)
     } else {
@@ -313,7 +317,7 @@ pub(crate) struct CollectBuildtimeTokensArgs<'a> {
     pub(crate) package: &'a str,
     pub(crate) version: &'a str,
     pub(crate) metadata: &'a Arc<HashMap<String, String>>,
-    pub(crate) installed_meta_memo: &'a mut HashMap<(String, String, String, String), String>,
+    pub(crate) installed_meta_memo: &'a mut crate::MetaMemo,
     pub(crate) use_flags: &'a HashSet<String>,
 }
 
@@ -644,4 +648,54 @@ pub(crate) fn flatten_deps_for_enqueue(
 /// Whether every atom of the group belongs to the running root.
 fn group_running(atoms: &[String], cross_active: bool, running_tags: &RootTags) -> bool {
     cross_active && atoms.iter().all(|a| running_tags.contains(a))
+}
+
+/// Drops from a target-root installed package's build-time dependencies the
+/// built `:S/SS=` atoms the running root does not satisfy. They record what the
+/// package was linked against in the target root, so they must not move a
+/// package of the running root.
+// Portage: depgraph.py, _add_pkg_deps (built packages' build deps are optional)
+fn drop_stale_built_build_atoms(
+    depstr: &mut String,
+    keyed: &mut HashMap<String, String>,
+    running_root: &Path,
+    config: &portage_profile::Config,
+) {
+    let mut stale: HashSet<String> = HashSet::new();
+    for key in ["DEPEND", "BDEPEND", "IDEPEND"] {
+        let Some(value) = keyed.get_mut(key) else {
+            continue;
+        };
+        let kept: Vec<&str> = value
+            .split_whitespace()
+            .filter(|token| {
+                let built = parse_dep_atom(token, "installed build dep")
+                    .is_some_and(|a| is_built_slot_op(&a));
+                let drop = built && best_installed_matching(running_root, token, config).is_none();
+                if drop {
+                    stale.insert((*token).to_string());
+                }
+                !drop
+            })
+            .collect();
+        *value = kept.join(" ");
+    }
+    if stale.is_empty() {
+        return;
+    }
+    // A stale atom a run-time key also records stays, for the target root.
+    for key in ["RDEPEND", "PDEPEND"] {
+        for token in keyed
+            .get(key)
+            .into_iter()
+            .flat_map(|v| v.split_whitespace())
+        {
+            stale.remove(token);
+        }
+    }
+    *depstr = depstr
+        .split_whitespace()
+        .filter(|token| !stale.contains(*token))
+        .collect::<Vec<_>>()
+        .join(" ");
 }

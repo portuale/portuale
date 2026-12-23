@@ -146,6 +146,7 @@ fn installed_dep_string_effective_is_the_live_ebuild_value() {
     });
     assert_eq!(eff, "");
     assert!(memo.contains_key(&(
+        root.to_path_buf(),
         "dev-libs".to_string(),
         "revdepslotconsumer".to_string(),
         "1.0".to_string(),

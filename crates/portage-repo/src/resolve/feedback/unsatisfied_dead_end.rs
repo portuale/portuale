@@ -43,13 +43,14 @@ pub(crate) fn step_unsatisfied_dead_end(
         let abi_rebuilds = scan.abi_rebuilds;
         pass.stale_pin_refusals = scan.refused;
         let masked_binaries = scan.masked;
-        let force_reachable = ctx.force_scan_reachable(&pass.entries);
+        let entries = target_entries(ctx, &pass.entries);
+        let force_reachable = ctx.force_scan_reachable(&entries);
         let (force_consumers, forced) =
             slot_operator_update_force_scan(SlotOperatorUpdateForceScanArgs {
                 effective: Some(ctx.effective_deps()),
                 root: ctx.root,
                 config,
-                entries: &pass.entries,
+                entries: &entries,
                 reachable: &force_reachable,
                 already: &scheduled,
                 undone: &grown.slot_operator_undone,
@@ -84,8 +85,20 @@ pub(crate) fn step_unsatisfied_dead_end(
                 masks_new = true;
             }
         }
-        if scheduled != grown.slot_operator_replace_installed || masks_new || forced_new {
+        let running_new = file_running_rebuilds(pass, ctx, grown, config);
+        if scheduled != grown.slot_operator_replace_installed
+            || masks_new
+            || forced_new
+            || running_new
+        {
             grown.file_replace_set(scheduled, &scan_slots, &force_consumers);
+            // The update probe's replaced packages read `r` in the merge list.
+            // Portage: depgraph.py, _slot_operator_update_backtrack
+            grown.probe_replaced.extend(
+                force_consumers
+                    .intersection(&grown.slot_operator_replace_installed)
+                    .cloned(),
+            );
             return ControlFlow::Break(PassDecision::Feedback(BacktrackFeedback::Config {
                 params: Box::new(std::mem::take(grown)),
             }));
@@ -130,7 +143,7 @@ pub(crate) fn step_unsatisfied_dead_end(
         if pass.slot_conflicts.is_empty() {
             let demoted = slot_operator_eliminate_rebuilds(SlotOperatorEliminateRebuildsArgs {
                 root: ctx.root,
-                entries: &pass.entries,
+                entries: &target_entries(ctx, &pass.entries),
                 replace: &grown.slot_operator_replace_installed,
                 slot_want: &pass.slot_want,
                 reverse_pins,
@@ -146,6 +159,7 @@ pub(crate) fn step_unsatisfied_dead_end(
                 for cp in &demoted {
                     grown.slot_operator_replace_installed.remove(cp);
                     grown.slot_operator_replace_slots.remove(cp);
+                    grown.probe_replaced.remove(cp);
                     grown.slot_operator_undone.insert(cp.clone());
                 }
                 return ControlFlow::Break(PassDecision::Feedback(BacktrackFeedback::Config {
@@ -165,14 +179,15 @@ fn rebuild_scan(
     config: &Config,
 ) -> SlotOpRebuildScan {
     // Raw request atoms behind `top_level_cps` (explicit slot/version atoms pin nothing).
+    let entries = target_entries(ctx, &pass.entries);
     let top_atoms: HashSet<String> = ctx.top_level.iter().map(|s| (*s).to_string()).collect();
-    let scan_scope = ctx.scan_reachable(&pass.entries);
-    let live_reachable = ctx.live_slot_op_reachable(&pass.entries);
-    let dropped = ctx.dropped_slot_op_consumers(&pass.entries);
+    let scan_scope = ctx.scan_reachable(&entries);
+    let live_reachable = ctx.live_slot_op_reachable(&entries);
+    let dropped = ctx.dropped_slot_op_consumers(&entries);
     slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
         effective: Some(ctx.effective_deps()),
         root: ctx.root,
-        entries: &pass.entries,
+        entries: &entries,
         reachable: &live_reachable,
         scope: Some(&scan_scope),
         walked_installed: &installed_walked_cps(&pass.installed_walked),

@@ -1022,7 +1022,7 @@ fn unwalked_scan_skips_without_merge_bound_entries_and_blocker_free_owners() {
     });
     let config = portage_profile::Config::default();
     let constraints: HashMap<(String, String), Vec<String>> = HashMap::new();
-    let mut memo: HashMap<(String, String, String, String), String> = HashMap::new();
+    let mut memo: crate::MetaMemo = HashMap::new();
 
     // (a): installed-only entry, so the scan returns before the vdb.
     let mut installed = graph_entry("dev-libs", "blocked", "1.0");

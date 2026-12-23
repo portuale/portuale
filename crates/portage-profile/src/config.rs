@@ -184,6 +184,9 @@ pub struct Config {
     /// `@world ∪ @selected ∪ @system` atoms (complete-graph mode only).
     /// Gates the slot-operator-rebuild scan; empty disables it.
     pub complete_seed_atoms: Vec<String>,
+    /// The running root's `@world ∪ @selected ∪ @system` atoms, filled only
+    /// when it differs from the target root.
+    pub running_seed_atoms: Vec<String>,
     /// Same atoms, populated on every pass; only for blocker
     /// classification, never fed into `complete_seed_atoms`.
     pub blocker_retry_seed_atoms: Vec<String>,

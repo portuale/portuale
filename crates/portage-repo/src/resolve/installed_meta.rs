@@ -130,7 +130,7 @@ pub(crate) struct InstalledDepStringArgs<'a> {
     /// Caches the Effective result only, per pass, keyed `(category, package, version,
     /// key)`. The key stays valid with the overlay inputs: the ignore flag is a
     /// run-constant CLI flag, and both EAPIs are stable per package within a run.
-    pub(crate) memo: &'a mut HashMap<(String, String, String, String), String>,
+    pub(crate) memo: &'a mut crate::MetaMemo,
 }
 
 /// One installed package's `*DEPEND` string for `key`, at `layer`. One shared view for
@@ -162,6 +162,7 @@ pub(crate) fn installed_dep_string(args: InstalledDepStringArgs<'_>) -> String {
         return raw;
     }
     let memo_key = (
+        root.to_path_buf(),
         category.to_string(),
         package.to_string(),
         version.to_string(),
