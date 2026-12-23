@@ -147,15 +147,16 @@ pub enum ResolveOutcome {
     },
 }
 
-/// Rollout gate for the abort path (flag-gated): unset or any value but
-/// `0` enables the abort rendering + exit codes; `PORTUALE_ABORT_PATH=0`
-/// keeps the legacy "report, don't enforce" list and exit 0. Read off the environment
-/// at the use site, so neither `ResolveRequest` nor the marshaller grows a parameter.
-pub fn abort_path_enabled() -> bool {
-    match std::env::var("PORTUALE_ABORT_PATH") {
-        Ok(v) => v != "0",
-        Err(_) => true,
-    }
+/// Whether an aborted resolve shows its partial list and exits 1. A run that
+/// acts always does; `PORTUALE_ABORT_PATH=0` only gives a preview the full
+/// "report, don't enforce" list and exit 0. Read off the environment at the
+/// use site, so neither `ResolveRequest` nor the marshaller grows a parameter.
+pub fn abort_path_enabled(pretend: bool) -> bool {
+    !pretend
+        || match std::env::var("PORTUALE_ABORT_PATH") {
+            Ok(v) => v != "0",
+            Err(_) => true,
+        }
 }
 
 /// Arguments of [`abort_outcome`].

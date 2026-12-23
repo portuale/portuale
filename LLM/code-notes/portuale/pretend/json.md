@@ -20,6 +20,7 @@
   carry neither key (byte-identical by construction).
 
 ## fn print_json
+- #1182: `orphan_blockers` (only when non-empty, so other documents stay byte-identical) holds the unsolvable blockers of installed packages that have no entry. Without it such a run returned 1 and the document said nothing about why.
 - `backtrack_restarts`: backlog #59 S2 (K1 option (a)) -- the deterministic `(backtrack: N/M)` count Portage's `_show_resolution_report` prints on every run.
 
 ## fn autounmask_change_to_json

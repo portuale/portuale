@@ -463,7 +463,7 @@ pub fn run(args: &[String]) -> ExitCode {
     // legacy full list renders.
     // Portage: _emerge/actions.py, action_build
     let gated_abort_partial: Option<&Vec<portage_repo::GraphEntry>> =
-        if portage_repo::abort_path_enabled() {
+        if portage_repo::abort_path_enabled(opts.pretend) {
             match &result.outcome {
                 portage_repo::ResolveOutcome::Aborted { partial, .. } => Some(partial),
                 portage_repo::ResolveOutcome::Complete => None,
@@ -478,7 +478,7 @@ pub fn run(args: &[String]) -> ExitCode {
     // JSON document, so no list is shown at all.
     // Portage: _emerge/depgraph.py, _show_circular_deps
     let circular_json = opts.circular_deps_report == Some(CircularDepsReport::Json)
-        && circular_report_shown(&result);
+        && circular_report_shown(&result, opts.pretend);
     let display_list_suppressed =
         (gated_abort_partial.is_some() && display_entries.is_empty()) || circular_json;
 
@@ -720,6 +720,7 @@ pub(crate) fn finish_run(args: FinishRunArgs<'_>) -> ExitCode {
         repos,
         config,
         circular_deps_report: opts.circular_deps_report,
+        pretend: opts.pretend,
     });
 
     if let Some(code) = show_autounmask(ShowAutounmaskArgs {

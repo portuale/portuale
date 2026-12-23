@@ -13,19 +13,20 @@ fn abort_path_gate_truth_table() {
     unsafe {
         std::env::remove_var("PORTUALE_ABORT_PATH");
     }
-    assert!(abort_path_enabled());
+    assert!(abort_path_enabled(true));
     unsafe {
         std::env::set_var("PORTUALE_ABORT_PATH", "1");
     }
-    assert!(abort_path_enabled());
+    assert!(abort_path_enabled(true));
     unsafe {
         std::env::set_var("PORTUALE_ABORT_PATH", "yes");
     }
-    assert!(abort_path_enabled());
+    assert!(abort_path_enabled(true));
     unsafe {
         std::env::set_var("PORTUALE_ABORT_PATH", "0");
     }
-    assert!(!abort_path_enabled());
+    assert!(!abort_path_enabled(true));
+    assert!(abort_path_enabled(false));
     unsafe {
         std::env::remove_var("PORTUALE_ABORT_PATH");
     }

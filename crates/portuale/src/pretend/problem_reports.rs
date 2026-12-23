@@ -14,6 +14,7 @@ pub(crate) struct ShowMissingArgsAndAbortsArgs<'a> {
     pub(crate) repos: &'a [RepoConfig],
     pub(crate) config: &'a Config,
     pub(crate) circular_deps_report: Option<CircularDepsReport>,
+    pub(crate) pretend: bool,
 }
 
 /// Missing arguments, and the abort reports for cycles and unsatisfied dependencies.
@@ -25,6 +26,7 @@ pub(crate) fn show_missing_args_and_aborts(args: ShowMissingArgsAndAbortsArgs<'_
         repos,
         config,
         circular_deps_report,
+        pretend,
     } = args;
     // The world-file tail for dropped set members: the notice fires only for
     // a missing member of the world file itself; the masked-or-don't-exist
@@ -53,7 +55,7 @@ pub(crate) fn show_missing_args_and_aborts(args: ShowMissingArgsAndAbortsArgs<'_
     // before the autounmask section, matching Portage's `display_problems`
     // order. A masked/unsat abort prints no circular block at all.
     // Portage: depgraph.py, display_problems
-    if portage_repo::abort_path_enabled()
+    if portage_repo::abort_path_enabled(pretend)
         && let portage_repo::ResolveOutcome::Aborted {
             reason: portage_repo::AbortReason::UnserializableCycle { members: _ },
             ..
@@ -81,7 +83,7 @@ pub(crate) fn show_missing_args_and_aborts(args: ShowMissingArgsAndAbortsArgs<'_
     // to stderr, mid-resolution. No merge list, no counters, no trailing
     // error block; the shared abort gate below exits 1. Uncoloured.
     // Portage: lib/_emerge/depgraph.py, select_files
-    if portage_repo::abort_path_enabled()
+    if portage_repo::abort_path_enabled(pretend)
         && let portage_repo::ResolveOutcome::Aborted {
             reason: portage_repo::AbortReason::VirtualCycle { members },
             ..
@@ -1463,13 +1465,13 @@ pub(crate) fn show_cycle_redisplay(args: ShowCycleRedisplayArgs<'_>) {
 /// Whether the circular-dependency report is printed for `result`: a hard
 /// cycle exists and the resolve did not abort for another reason first.
 // Portage: depgraph.py, display_problems
-pub(crate) fn circular_report_shown(result: &GraphResult) -> bool {
+pub(crate) fn circular_report_shown(result: &GraphResult, pretend: bool) -> bool {
     if result.circular_deps.is_empty() {
         return false;
     }
     match &result.outcome {
         portage_repo::ResolveOutcome::Aborted { reason, .. }
-            if portage_repo::abort_path_enabled() =>
+            if portage_repo::abort_path_enabled(pretend) =>
         {
             matches!(
                 reason,

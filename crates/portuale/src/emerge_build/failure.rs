@@ -155,6 +155,7 @@ pub(crate) struct Ledger {
     rows: Vec<String>,
     elog: Vec<ElogItem>,
     reported: bool,
+    removal_failed: bool,
 }
 
 /// The chunks `textwrap.wrap` breaks between: whitespace runs, and words split
@@ -310,14 +311,23 @@ impl Ledger {
     /// One failed `entry`: prints the `Failed to emerge` block when it is a source
     /// phase failure (or the `Failed to install` block for a postinst failure
     /// whose merge landed), keeps its summary row and its elog for the end of
-    /// the run. Returns whether the failure is fully reported (no `emerge:`
-    /// line wanted).
+    /// the run. A failed removal is only named here, and fails the run.
+    /// Returns whether the failure is fully reported (no `emerge:` line
+    /// wanted).
     pub(crate) fn failed(
         &mut self,
         report: &FailReport<'_>,
         entry: &GraphEntry,
         err: &str,
     ) -> bool {
+        if let PretendOutcome::Uninstall { version } = &entry.outcome {
+            eprintln!(
+                "!!! Failed to unmerge {}/{}-{version}: {err}",
+                entry.category, entry.package
+            );
+            self.removal_failed = true;
+            return true;
+        }
         let Some(version) = entry_version(entry) else {
             return false;
         };
@@ -569,6 +579,10 @@ impl Ledger {
         first_error: Option<String>,
     ) -> Result<(), String> {
         if self.rows.is_empty() {
+            // A failed removal has no summary row but still fails the run.
+            if self.removal_failed {
+                return Err(REPORTED_FAILURE.to_string());
+            }
             return Ok(());
         }
         self.show_lone_failure_log(report);

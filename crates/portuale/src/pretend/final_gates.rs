@@ -209,7 +209,7 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
     //
     // The `Change USE:` suggestion branch is shipped; fixtures `usecyclea`,
     // `gpcyclec` and `fucyclec` pin its outcomes.
-    let gated_abort = portage_repo::abort_path_enabled()
+    let gated_abort = portage_repo::abort_path_enabled(pretend)
         && matches!(
             &result.outcome,
             portage_repo::ResolveOutcome::Aborted { .. }
@@ -251,7 +251,7 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
     // prints circular deps first. `mrg` needs no separate wiring: it hands its
     // argv to this same `pretend::run`, so output and exit codes are `emerge`'s.
     // Portage: _emerge/actions.py, action_build
-    if portage_repo::abort_path_enabled()
+    if portage_repo::abort_path_enabled(pretend)
         && let portage_repo::ResolveOutcome::Aborted { .. } = &result.outcome
     {
         pretend_end_news_notice(pretend, repos, root, config, color);
@@ -463,7 +463,7 @@ pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
     // Portage: _emerge/depgraph.py, _show_unsatisfied_blockers
     // A run that would act on the plan is refused whether or not the list
     // printed. An aborted resolve is left to `final_gates`, which names why.
-    let aborted = portage_repo::abort_path_enabled()
+    let aborted = portage_repo::abort_path_enabled(pretend)
         && matches!(result.outcome, portage_repo::ResolveOutcome::Aborted { .. });
     if has_unsolvable_blockers(result) && (show_merge_list || (!pretend && !aborted)) {
         eprintln!();

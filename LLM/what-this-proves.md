@@ -1508,3 +1508,13 @@ first, a weak `!` and another `ROOT` still work. The tests declare a temporary
 root as the running one; no run against the real `/` was made. Full cargo and
 contract suites passed; L0 had 0 unexplained. No merge-path file changed, so
 the glibc and bash gate was not run.
+
+## Failed removals and refusals are reported (#1181, #1182, 2026-12-23)
+
+`test_1181_failed_removal_is_reported.py` and
+`test_1182_refusals_say_why_and_hold.py` (pmtest `ffb7c47`) show that a removal
+that fails ends the run with a message and rc 1, that `--json` names the blocker
+of an installed package, and that `PORTUALE_ABORT_PATH=0` no longer lets a real
+run go on. The #1181 cases are skipped as root and use the files database only.
+Full cargo and contract suites passed, L0 had 0 unexplained, and the glibc and
+bash gate passed on files, sqlite and redb.

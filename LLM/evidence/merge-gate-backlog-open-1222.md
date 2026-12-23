@@ -26,3 +26,11 @@ Binary built from portuale `202b907ec` plus the uncommitted #1176 change
 (blockers refuse a run that printed no list; `--keep-going` drops blocker
 owners). Same two atoms, same six cells (files, sqlite, redb; first merge and
 re-merge): all rc 0, 0 hard, 0 unexplained.
+
+## Fourth run, 2026-12-23
+
+Binary built from portuale `98c03c990` plus the uncommitted #1181/#1182
+change (a failed `[uninstall]` row is reported and fails the run;
+`emerge_build/failure.rs`), pmtest `89e2293`. Same two atoms, same six cells
+(files, sqlite, redb; first merge and re-merge): all rc 0, merged 2/2 on both
+sides, 0 hard, 0 payload diffs, 0 health failures introduced.

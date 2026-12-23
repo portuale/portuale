@@ -266,20 +266,43 @@ pub(crate) fn entry_to_json(
     let blockers: Vec<String> = entry
         .blockers
         .iter()
-        .map(|b| {
-            format!(
-                "{{\"atom\":{},\"strong\":{},\"matched_category\":{},\"matched_package\":{},\"matched_version\":{},\"unsolvable\":{}}}",
-                json_string(&b.atom_str),
-                b.strong,
-                json_string(&b.matched_category),
-                json_string(&b.matched_package),
-                json_string(&b.matched_version),
-                b.unsolvable
-            )
-        })
+        .map(|b| format!("{{{}}}", blocker_fields(b)))
         .collect();
     fields.push(format!("\"blockers\":[{}]", blockers.join(",")));
     format!("{{{}}}", fields.join(","))
+}
+
+fn blocker_fields(b: &portage_repo::BlockerConflict) -> String {
+    format!(
+        "\"atom\":{},\"strong\":{},\"matched_category\":{},\"matched_package\":{},\"matched_version\":{},\"unsolvable\":{}",
+        json_string(&b.atom_str),
+        b.strong,
+        json_string(&b.matched_category),
+        json_string(&b.matched_package),
+        json_string(&b.matched_version),
+        b.unsolvable
+    )
+}
+
+/// `,"orphan_blockers":[...]`: the unsolvable blockers of installed packages
+/// that have no entry to sit on. Empty without one.
+fn orphan_blockers_json(orphans: &[portage_repo::OrphanBlocker]) -> String {
+    if orphans.is_empty() {
+        return String::new();
+    }
+    let rows: Vec<String> = orphans
+        .iter()
+        .map(|o| {
+            format!(
+                "{{\"owner_category\":{},\"owner_package\":{},\"owner_version\":{},{}}}",
+                json_string(&o.owner_category),
+                json_string(&o.owner_package),
+                json_string(&o.owner_version),
+                blocker_fields(&o.conflict)
+            )
+        })
+        .collect();
+    format!(",\"orphan_blockers\":[{}]", rows.join(","))
 }
 
 fn is_merge_bound(outcome: &PretendOutcome) -> bool {
@@ -560,6 +583,7 @@ pub(crate) struct PrintJsonArgs<'a> {
     pub(crate) autounmask_license_changes: &'a [portage_repo::AutounmaskChange],
     pub(crate) autounmask_mask_changes: &'a [portage_repo::AutounmaskChange],
     pub(crate) abi_rebuilds: &'a [(String, String)],
+    pub(crate) orphan_blockers: &'a [portage_repo::OrphanBlocker],
     pub(crate) stale_pin_refusals: &'a [portage_repo::StalePinRefusal],
     pub(crate) outcome: &'a portage_repo::ResolveOutcome,
     pub(crate) top_level_pkgs: &'a HashSet<(String, String)>,
@@ -608,6 +632,7 @@ pub(crate) fn print_json(args: PrintJsonArgs<'_>) {
         autounmask_license_changes,
         autounmask_mask_changes,
         abi_rebuilds,
+        orphan_blockers,
         stale_pin_refusals,
         outcome,
         top_level_pkgs,
@@ -688,7 +713,7 @@ pub(crate) fn print_json(args: PrintJsonArgs<'_>) {
         String::new()
     };
     println!(
-        "{{\"entries\":{},\"backtrack\":{{\"restarts\":{},\"max\":{}}},\"slot_conflicts\":[{}],\"changed_deps_report\":[{}],\"autounmask_keyword_changes\":[{}],\"autounmask_use_changes\":[{}],\"autounmask_license_changes\":[{}],\"autounmask_mask_changes\":[{}],\"abi_rebuilds\":[{}]{},\"aborted\":{}{}}}",
+        "{{\"entries\":{},\"backtrack\":{{\"restarts\":{},\"max\":{}}},\"slot_conflicts\":[{}],\"changed_deps_report\":[{}],\"autounmask_keyword_changes\":[{}],\"autounmask_use_changes\":[{}],\"autounmask_license_changes\":[{}],\"autounmask_mask_changes\":[{}],\"abi_rebuilds\":[{}]{}{},\"aborted\":{}{}}}",
         entries_json,
         backtrack_restarts,
         backtrack_max,
@@ -699,6 +724,7 @@ pub(crate) fn print_json(args: PrintJsonArgs<'_>) {
         autounmask_license_json.join(","),
         autounmask_mask_json.join(","),
         abi_rebuilds_json.join(","),
+        orphan_blockers_json(orphan_blockers),
         stale_json,
         aborted_json,
         kept_json

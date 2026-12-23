@@ -161,7 +161,7 @@ pub(crate) fn show_autounmask(args: ShowAutounmaskArgs<'_>) -> Option<ExitCode> 
 
     // The aborted resolve's dependency disclosures follow the autounmask
     // block. Portage: depgraph.py, display_problems
-    if abort_unsat_after_autounmask(result) {
+    if abort_unsat_after_autounmask(result, pretend) {
         for entry in result
             .entries
             .iter()

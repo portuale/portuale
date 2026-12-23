@@ -508,8 +508,8 @@ pub(crate) struct ShowAbortDisclosuresArgs<'a> {
 /// autounmask block: Portage's `display_problems` shows the autounmask changes
 /// before the unsatisfied dependencies.
 // Portage: depgraph.py, display_problems (_display_autounmask, then _unsatisfied_deps_for_display)
-pub(crate) fn abort_unsat_after_autounmask(result: &GraphResult) -> bool {
-    portage_repo::abort_path_enabled()
+pub(crate) fn abort_unsat_after_autounmask(result: &GraphResult, pretend: bool) -> bool {
+    portage_repo::abort_path_enabled(pretend)
         && matches!(
             &result.outcome,
             portage_repo::ResolveOutcome::Aborted {
@@ -596,7 +596,7 @@ pub(crate) fn show_abort_disclosures(args: ShowAbortDisclosuresArgs<'_>) {
             // (the USE-changes block below is its whole output).
             if abort_unsat_disclosed(result, entry) {
                 // After the autounmask block, printed by `show_autounmask`.
-                if abort_unsat_after_autounmask(result) {
+                if abort_unsat_after_autounmask(result, pretend) {
                     continue;
                 }
                 // With a slot conflict recorded, this line waits until after
@@ -851,6 +851,7 @@ pub(crate) fn print_json_result(args: PrintJsonResultArgs<'_>) -> Option<ExitCod
             autounmask_license_changes: &result.autounmask_license_changes,
             autounmask_mask_changes: &result.autounmask_mask_changes,
             abi_rebuilds: &result.abi_rebuilds,
+            orphan_blockers: &result.orphan_blockers,
             stale_pin_refusals: &result.stale_pin_refusals,
             outcome: &result.outcome,
             top_level_pkgs,
