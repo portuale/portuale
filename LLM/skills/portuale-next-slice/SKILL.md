@@ -55,7 +55,7 @@ rhythm every time.
    - Here: `cargo fmt --check`, `cargo clippy --release --all-targets` (zero
      warnings), `cargo build --release`, `cargo test --release` (whole
      workspace; the tests run the built binary and panic at
-     `crates/portuale/src/self_exe.rs:56` if it is missing or stale).
+     `crates/portuale/src/self_exe.rs` if it is missing or stale).
    - In `../pmtest`: `scripts/pytest-parallel.sh` (8 workers; it rebuilds the
      binary itself; `JOBS=n` changes the workers, extra arguments go to pytest;
      a plain `python3 -m pytest pytests-contract-suite -q` is the serial

@@ -70,8 +70,8 @@ integrity boundary -- see §9).
 
 ## 3. Grounding in Portage code
 
-Local binpkg merge today (`rust/portuale/src/emerge_getbinpkg.rs`,
-`rust/portuale/src/ebuild_merge.rs::merge_binpkg`):
+Local binpkg merge today (`crates/portuale/src/emerge_getbinpkg.rs`,
+`crates/portuale/src/ebuild_merge/`, `merge_binpkg`):
 
 1. `merge_one_binary_entry`: `AlreadyInstalled` is a no-op; else locate
    the binpkg (local `$PKGDIR` or `download_and_verify` remote:
@@ -322,8 +322,8 @@ record *which* repos the resolved binpkgs were built from:
   appended to a ledger; each side keeps the **last 50** ledger entries
   (append + trim -- same rotation shape as `mtimedb["resume"]`).
 - Server ledger: alongside `$PKGDIR` (or `--remote-ledger-dir`);
-  client ledger: under the vdb side (`<vdb>/../remote-repos` or the
-  server-shadow when the vdb lives server-side -- §7).
+  client ledger: `<--remote-root>/var/db/remote-repos` on the client, a
+  plain file written by the merge driver.
 - Format: one line per install,
   `<timestamp> <repo> <commit> <cpv>…` (human-greppable, no new
   serialization format to version).
@@ -630,7 +630,7 @@ disables -- only for labs with no NTP).
 - **Placement matrix**: `server:`/`client:` combos for vdb +
   etc-portage over the local transport, including the stateless-client
   degrade (fail-closed collision, skipped prerm/postrm, report notes).
-- **Ledger tests**: last-10 rotation on both sides, `unknown` commit
+- **Ledger tests**: last-50 rotation on both sides, `unknown` commit
   honesty for non-git repos.
 - Rust unit tests for `sh_quote`, status-line parsing, option
   validation, and the `--pretend` preview
@@ -675,9 +675,9 @@ disables -- only for labs with no NTP).
    warn like the local unmerge, postinst non-fatal, `ldconfig -r`
    best-effort)
 5. **Placement + ledger**: `server:`/`client:` matrix, vdb shadow,
-   stateless degrade, last-10 ledger both sides, `--getbinpkgonly`
+   stateless degrade, last-50 ledger both sides, `--getbinpkgonly`
    enforcement. (shipped 2026-09-08 except the re-scoped cuts: the
-   etc-portage matrix, both ledgers with last-10 rotation, and the
+   etc-portage matrix, both ledgers with last-50 rotation, and the
    enforcement are in; the vdb shadow + stateless degrade +
    `--remote-vdb`/`--remote-edb` moved to slice 6 with keep-going, and
    CONFIG_PROTECT derivation is deferred -- `Config` doesn't model it.

@@ -74,7 +74,7 @@ with [`docs/architecture.md`](docs/architecture.md) and
 - **Verification before "done"**: `cargo fmt --check`, `cargo clippy --release
   --all-targets` (zero warnings), `cargo build --release`, `cargo test
   --release` (whole workspace; the tests run the built binary and panic at
-  `crates/portuale/src/self_exe.rs:56` if it is missing or stale), then
+  `crates/portuale/src/self_exe.rs` if it is missing or stale), then
   `scripts/pytest-parallel.sh` in `../pmtest` (the full suite takes minutes).
   `LLM/tools/gate.sh` runs all of it.
 - **Merge-path safety gate**: any change to the merge path also needs a
