@@ -1120,6 +1120,16 @@ const OPTIONS: &[Opt] = &[
         missing: "",
         help: "print the client installed packages as one JSON array (refused with atoms, --remote-binpkg or actions)",
     },
+    Opt {
+        id: "remote_list_ledger",
+        long: "--remote-list-ledger",
+        alias: None,
+        short: None,
+        kind: Kind::Flag,
+        choices: &[],
+        missing: "",
+        help: "print the client's ledger as one JSON array (alone: no atoms, actions, --pretend or other run options)",
+    },
     // mrg-only: which installed-package database backend the run reads.
     // Never reaches `to_emerge_argv` (ids start with `vdb_`) and is not an
     // `emerge` option.
@@ -1532,7 +1542,11 @@ pub fn run(args: &[String]) -> ExitCode {
                     }
                     // `--pretend` takes the remote front half (preflight,
                     // client config) and prints the plan; nothing ships.
-                    Some(ctx) if matches.get_flag("pretend") => {
+                    // The ledger listing refuses `--pretend` itself.
+                    Some(ctx)
+                        if matches.get_flag("pretend")
+                            && !matches.get_flag("remote_list_ledger") =>
+                    {
                         let argv = to_emerge_argv(&matches);
                         crate::remote::run_remote_resolve(&matches, ctx, argv)
                     }

@@ -8,6 +8,13 @@ use crate::remote::*;
 /// `run_remote_resolve`.
 pub fn run_remote_cli(matches: &ArgMatches, ctx: RemoteContext, argv: Vec<String>) -> ExitCode {
     let json = matches.get_flag("json");
+    if matches.get_flag("remote_list_ledger") {
+        if let Some(other) = not_with_list_ledger(matches, &ctx) {
+            eprintln!("mrg: --remote-list-ledger cannot be combined with {other}");
+            return ExitCode::from(2);
+        }
+        return run_list_ledger(&ctx);
+    }
     if matches.get_flag("remote_list_installed") {
         if matches.get_many::<String>("package").is_some() {
             eprintln!("mrg: --remote-list-installed cannot be combined with target atoms");
@@ -42,6 +49,30 @@ pub fn run_remote_cli(matches: &ArgMatches, ctx: RemoteContext, argv: Vec<String
     run_remote_resolve(matches, ctx, argv)
 }
 
+/// What the ledger listing was asked to run with, if anything.
+fn not_with_list_ledger(matches: &ArgMatches, ctx: &RemoteContext) -> Option<String> {
+    if matches.get_many::<String>("package").is_some() {
+        return Some("target atoms".to_string());
+    }
+    if ctx.binpkg.is_some() {
+        return Some("--remote-binpkg".to_string());
+    }
+    if let Some(action) = crate::mrg::actions_selected(matches).next() {
+        return Some(format!("--{action}"));
+    }
+    [
+        "remote_list_installed",
+        "pretend",
+        "update",
+        "deep",
+        "newuse",
+        "oneshot",
+    ]
+    .into_iter()
+    .find(|id| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine))
+    .map(|id| format!("--{}", id.replace('_', "-")))
+}
+
 // --- Resolve-path support ----------------------------------------------------------
 
 /// The installed listing: read the placed VDB (pulled once for the
@@ -53,6 +84,26 @@ fn run_list_installed(ctx: &RemoteContext) -> ExitCode {
     match load_installed_list(ctx, control) {
         Ok((list, _guard)) => {
             println!("{}", installed_list_json(&list));
+            ExitCode::from(0)
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// The ledger listing: read the client's ledger and print one JSON array.
+/// Reads only: no preflight and no client binary.
+fn run_list_ledger(ctx: &RemoteContext) -> ExitCode {
+    let control_dir = control_dir();
+    match read_client_ledger(ctx, control_dir.as_deref()) {
+        Ok(text) => {
+            let (json, warnings) = ledger_json(&text);
+            for warning in warnings {
+                eprintln!("{warning}");
+            }
+            println!("{json}");
             ExitCode::from(0)
         }
         Err(message) => {

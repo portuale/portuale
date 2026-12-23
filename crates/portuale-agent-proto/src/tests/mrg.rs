@@ -65,7 +65,7 @@ const GOOD: &[&str] = &[
 ];
 
 /// Every long the class admits, in OPTIONS-table order.
-const PINNED: [&str; 31] = [
+const PINNED: [&str; 32] = [
     "--getbinpkgonly",
     "--pretend",
     "--keep-going",
@@ -97,6 +97,7 @@ const PINNED: [&str; 31] = [
     "--remote-portuale-binary",
     "--remote-portuale-dir",
     "--remote-list-installed",
+    "--remote-list-ledger",
 ];
 
 /// One good value per value-taking long; `None` for the two flags.
@@ -124,7 +125,7 @@ fn mrg_value(long: &str) -> Option<&'static str> {
         "--remote-ledger-dir" => Some("/var/cache/remote-ledger"),
         "--remote-portuale-binary" => Some("/opt/portuale"),
         "--remote-portuale-dir" => Some("/opt/bin"),
-        "--remote-list-installed" => None,
+        "--remote-list-installed" | "--remote-list-ledger" => None,
         _ => panic!("no good value for {long}"),
     }
 }
@@ -760,6 +761,78 @@ fn mrg_listing_flag_inside_an_option_value_is_not_the_listing() {
     assert_eq!(error.reason, "needs --getbinpkgonly");
 }
 
+/// `--remote-list-ledger` is admitted alone, and only with a host.
+#[test]
+fn mrg_accepts_remote_list_ledger_and_needs_a_hostname() {
+    let validated = accepts(&["--remote-hostname", "localtest", "--remote-list-ledger"]);
+    assert!(validated.positionals.is_empty(), "{validated:?}");
+    let refused = refuses(&["--remote-list-ledger"], &[]);
+    assert_eq!(refused.reason, "needs --remote-hostname");
+    let refused = refuses(
+        &[
+            "--remote-hostname",
+            "h",
+            "--remote-ssh-args",
+            "--remote-list-ledger",
+        ],
+        &[],
+    );
+    assert_eq!(refused.reason, "needs --getbinpkgonly");
+}
+
+/// Atoms, actions, the other listing, `--remote-binpkg` and the update
+/// options are refused with the ledger listing, in either order.
+#[test]
+fn mrg_refuses_remote_list_ledger_combined() {
+    let base = ["--remote-hostname", "h"];
+    for extra in [
+        &["dev-libs/a"][..],
+        &["--status"],
+        &["--remote-binpkg", "/x.tbz2"],
+        &["--remote-list-installed"],
+        &["--update"],
+        &["--deep"],
+        &["--newuse"],
+        &["--oneshot"],
+        &["-uDN"],
+        &["--unmerge"],
+        &["--depclean"],
+        &["--pretend"],
+    ] {
+        for first in [true, false] {
+            let mut words = base.to_vec();
+            if first {
+                words.push("--remote-list-ledger");
+                words.extend(extra);
+            } else {
+                words.extend(extra);
+                words.push("--remote-list-ledger");
+            }
+            refuses(&words, &[]);
+        }
+    }
+    let refused = refuses(
+        &[
+            "--remote-hostname",
+            "h",
+            "--remote-list-ledger",
+            "dev-libs/a",
+        ],
+        &[],
+    );
+    assert_eq!(
+        refused.reason,
+        "--remote-list-ledger cannot be combined with target atoms"
+    );
+}
+
+/// A user-typed listing word changes the command.
+#[test]
+fn mrg_refuses_a_typed_remote_list_ledger() {
+    let refused = refuses(&["--remote-hostname", "h", "--remote-list-ledger"], &[2]);
+    assert_eq!(refused.reason, "changes the command");
+}
+
 /// A remote preview is admitted, with `--pretend` before or after the host.
 ///
 /// Portage has no remote mode; the oracle is `docs/portuale-agent-network.md`
@@ -802,6 +875,7 @@ fn mrg_accepts_a_remote_preview() {
 fn mrg_refuses_pretend_with_the_listing_and_with_a_binpkg_file() {
     for (other, extra) in [
         ("--remote-list-installed", None),
+        ("--remote-list-ledger", None),
         ("--remote-binpkg", Some("/tmp/x.tbz2")),
     ] {
         for pretend_first in [true, false] {
@@ -962,6 +1036,7 @@ fn mrg_refuses_a_widened_unmerge() {
         &["-uDN"],
         &["--remote-binpkg", "/x.gpkg.tar"],
         &["--remote-list-installed"],
+        &["--remote-list-ledger"],
         &["--remote-vdb", "server:/x"],
         &["--depclean"],
         &["--prune"],

@@ -764,6 +764,11 @@ static MRG_OPTIONS: &[MrgOption] = &[
         takes_value: false,
         kind: MrgValue::Loose,
     },
+    MrgOption {
+        long: "--remote-list-ledger",
+        takes_value: false,
+        kind: MrgValue::Loose,
+    },
 ];
 
 /// A user-typed word with one of these longs changes the command.
@@ -777,6 +782,7 @@ static MRG_CHANGES_COMMAND: &[&str] = &[
     "--vdb-path",
     "--future-options",
     "--remote-list-installed",
+    "--remote-list-ledger",
 ];
 
 /// The update options, which a short word or `--deep=N` may also spell.
@@ -791,6 +797,7 @@ const MRG_NOT_WITH_REMOVAL: &[&str] = &[
     "--keep-going",
     "--remote-binpkg",
     "--remote-list-installed",
+    "--remote-list-ledger",
 ];
 
 /// Reads a short word or a `--deep` spelling made of update options only,
@@ -835,13 +842,20 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
     let mut getbinpkgonly = false;
     let mut hostname = false;
     let mut other_remote = false;
-    // The listing is order-independent: a `--remote-binpkg` before the
+    // A listing is order-independent: a `--remote-binpkg` before the
     // flag is the same combination as one after it.
-    let listing = mrg_has_option(args, "--remote-list-installed");
-    // Only a resolve run has a preview.
-    let no_preview = ["--remote-list-installed", "--remote-binpkg"]
+    let ledger = mrg_has_option(args, "--remote-list-ledger");
+    let listing = ["--remote-list-installed", "--remote-list-ledger"]
         .into_iter()
         .find(|long| mrg_has_option(args, long));
+    // Only a resolve run has a preview.
+    let no_preview = [
+        "--remote-list-installed",
+        "--remote-list-ledger",
+        "--remote-binpkg",
+    ]
+    .into_iter()
+    .find(|long| mrg_has_option(args, long));
     let unmerge = mrg_has_option(args, "--unmerge");
     let depclean = mrg_has_option(args, "--depclean");
     let removal = unmerge || depclean;
@@ -849,11 +863,11 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
     while index < args.len() {
         let word = args[index].as_str();
         if !word.starts_with('-') {
-            if listing {
+            if let Some(listing) = listing {
                 return Err(refusal(
                     args,
                     index,
-                    "--remote-list-installed cannot be combined with target atoms",
+                    &format!("{listing} cannot be combined with target atoms"),
                 ));
             }
             // A removal takes atoms, never a set.
@@ -868,7 +882,7 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
             continue;
         }
         if let Some((longs, used)) = parse_mrg_short(&args[index..]) {
-            if removal {
+            if removal || ledger {
                 return Err(refusal(args, index, REASON_NOT_ALLOWED));
             }
             other_remote = true;
@@ -885,7 +899,7 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
         {
             return Err(refusal(args, index, REASON_CHANGES_COMMAND));
         }
-        if listing
+        if let Some(listing) = listing
             && long
                 .is_some_and(|long| lookup_long(long).is_some_and(|spec| spec.kind == Kind::Action))
         {
@@ -894,7 +908,7 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
                 args,
                 index,
                 &format!(
-                    "--remote-list-installed cannot be combined with {long} (remote runs install, not actions)"
+                    "{listing} cannot be combined with {long} (remote runs install, not actions)"
                 ),
             ));
         }
@@ -909,6 +923,16 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
                 args,
                 index,
                 &format!("--pretend cannot be combined with {other}"),
+            ));
+        }
+        if ledger && MRG_SHORT_OPTIONS.contains(&option.long) {
+            return Err(refusal(args, index, REASON_NOT_ALLOWED));
+        }
+        if ledger && option.long == "--remote-list-installed" {
+            return Err(refusal(
+                args,
+                index,
+                "--remote-list-ledger cannot be combined with --remote-list-installed",
             ));
         }
         if removal && MRG_NOT_WITH_REMOVAL.contains(&option.long)
@@ -935,11 +959,13 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
             index += 1;
             continue;
         }
-        if listing && option.long == "--remote-binpkg" {
+        if let Some(listing) = listing
+            && option.long == "--remote-binpkg"
+        {
             return Err(refusal(
                 args,
                 index,
-                "--remote-list-installed cannot be combined with --remote-binpkg",
+                &format!("{listing} cannot be combined with --remote-binpkg"),
             ));
         }
         let (value, value_at) = match word.split_once('=') {
@@ -982,7 +1008,7 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
     }
     // The listing and a removal install nothing, so the install-semantics
     // flag is unnecessary with them (but accepted alongside).
-    if !getbinpkgonly && !listing && !removal {
+    if !getbinpkgonly && listing.is_none() && !removal {
         return Err(InvalidArg {
             index: 0,
             token: args.first().cloned().unwrap_or_else(|| "mrg".to_owned()),

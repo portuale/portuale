@@ -155,20 +155,26 @@ checked against its closed table. The pins are in
 ## Threat model of the `mrg` class
 
 The `mrg` class admits exactly the remote-run surface: `--getbinpkgonly`
-(which every job must carry, except the installed listing and a removal),
+(which every job must carry, except the two listings and a removal),
 `--pretend`, `--keep-going`, the update options `--update`, `--deep` and
 `--newuse` (also as `-u`, `-D`, `-N`, bundled or not), `--oneshot` (or `-1`,
 also in the same bundle), the removals
-`--unmerge` and `--depclean`, and the 22 `--remote-*` longs, each with a value check by kind (`--remote-edb` takes `server:` only). The class is deny-by-default: a word outside that set
+`--unmerge` and `--depclean`, and the 23 `--remote-*` longs, each with a value check by kind (`--remote-edb` takes `server:` only). The class is deny-by-default: a word outside that set
 never reaches the command. Three of the admitted options hand a capability
 to whoever holds a client certificate, so they deserve plain words.
 
 `--unmerge` and `--depclean` are accepted only with `--remote-hostname`, so
 an `mrg` job never removes packages from the agent's own machine. Both
 refuse sets, the update options, `--oneshot`, `--keep-going`, `--remote-binpkg`,
-`--remote-list-installed`, a `server:` `--remote-vdb` and each other;
+`--remote-list-installed`, `--remote-list-ledger`, a `server:` `--remote-vdb`
+and each other;
 `--unmerge` needs at least one atom. An allowlist file narrows them like any
 other `mrg` option.
+
+The listings `--remote-list-installed` and `--remote-list-ledger` only read.
+Both need `--remote-hostname` and refuse atoms, actions, removals,
+`--remote-binpkg` and `--pretend`. `--remote-list-ledger` also refuses the
+update options, `--oneshot` and `--remote-list-installed`.
 
 A job without `--remote-hostname` carries no remote option at all, and it is
 accepted: `mrg --getbinpkgonly ATOM` installs binary packages on the agent's
@@ -180,7 +186,7 @@ runs, when the selected backend is `redb` or `sqlite` (`--vdb-backend`,
 
 `--pretend` previews a remote run: the plan, the read-only gates and the number
 of units. It needs `--remote-hostname` and is refused with
-`--remote-list-installed` and with `--remote-binpkg`. A preview applies no
+`--remote-list-installed`, `--remote-list-ledger` and with `--remote-binpkg`. A preview applies no
 global updates, prints no news notice (so writes no news state), keeps no copy
 of the client's installed-package database, and ships, installs and records
 nothing. These may still be left behind: the ssh control socket and its

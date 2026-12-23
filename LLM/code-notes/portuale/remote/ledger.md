@@ -26,3 +26,15 @@ The server/client merge ledger: per-host provenance lines on both sides.
   client writes unless the client's and server's newest ledger line agree.
 - Emits a typed `remote_error` with `ledger_mismatch` before returning the
   failure: the gate knows its own reason, so no message matching is needed.
+
+## fn LedgerEntry::parse
+- Reverse of `line`. Splits on whitespace: no field can hold a space. Exactly four fields and a `u64` timestamp.
+
+## fn run_ledger_script
+- Shared by the strict gate (`read_client_latest_ledger`, newest line) and the listing (`read_client_ledger`, whole file), so both report transport failures the same way. A failed read says "reading the client ledger failed".
+
+## fn read_client_ledger
+- Backlog #1169 (ponte P63). `-e`, not `-f`: a ledger path that is not a readable file fails `cat` and exits 1 instead of reading as empty.
+
+## fn ledger_json
+- Backlog #1169. A malformed or non-UTF-8 line is warned about and skipped, so one bad line neither breaks the JSON nor hides the rest. Rows are formatted by hand because `serde_json::Value` objects sort their keys.

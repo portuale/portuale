@@ -786,6 +786,7 @@ mod events;
 mod host_keys;
 mod ledger;
 mod list_installed;
+mod list_ledger;
 mod merge_script;
 mod plan;
 mod preflight;

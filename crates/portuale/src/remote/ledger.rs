@@ -15,6 +15,18 @@ impl LedgerEntry {
     pub(crate) fn line(&self) -> String {
         format!("{} {} {} {}", self.ts, self.repo, self.commit, self.cpv)
     }
+
+    /// The reverse of [`Self::line`]; `None` for any other shape.
+    pub(crate) fn parse(line: &str) -> Option<Self> {
+        let mut fields = line.split_whitespace();
+        let entry = Self {
+            ts: fields.next()?.parse().ok()?,
+            repo: fields.next()?.to_string(),
+            commit: fields.next()?.to_string(),
+            cpv: fields.next()?.to_string(),
+        };
+        fields.next().is_none().then_some(entry)
+    }
 }
 
 /// Number of ledger lines kept on each side after rotation.
@@ -100,18 +112,14 @@ pub(crate) fn ledger_lines_match(client: Option<&str>, server: Option<&str>) -> 
     }
 }
 
-/// Read the client ledger's newest line over the transport.
-/// Missing/empty reads as `None`; only a transport or command
-/// failure is an `Err`.
-pub(crate) fn read_client_latest_ledger(
+/// Run `script` against the client's ledger file, named `$f` in it, and
+/// return its stdout. Only a transport or command failure is an `Err`.
+fn run_ledger_script(
     ctx: &RemoteContext,
     control: Option<&std::path::Path>,
-) -> Result<Option<String>, String> {
-    let file = client_ledger_file(ctx);
-    let script = format!(
-        "f={};\nif [ -f \"$f\" ]; then tail -n 1 \"$f\"; fi\n",
-        sh_quote(&file)
-    );
+    script: &str,
+) -> Result<Vec<u8>, String> {
+    let script = format!("f={};\n{script}\n", sh_quote(&client_ledger_file(ctx)));
     let output = run_script_stdin(ctx, control, &script).map_err(|message| {
         if ctx.transport == RemoteTransport::Local {
             format!("mrg: local ledger read failed: {message}")
@@ -145,7 +153,59 @@ pub(crate) fn read_client_latest_ledger(
         crate::events::remote_error(crate::events::classify_remote_error(&message), &message);
         return Err(message);
     }
-    Ok(newest_ledger_line(&String::from_utf8_lossy(&output.stdout)))
+    Ok(output.stdout)
+}
+
+/// Read the client ledger's newest line over the transport.
+/// Missing/empty reads as `None`.
+///
+/// # Errors
+/// The transport or the read failed.
+pub(crate) fn read_client_latest_ledger(
+    ctx: &RemoteContext,
+    control: Option<&std::path::Path>,
+) -> Result<Option<String>, String> {
+    let out = run_ledger_script(ctx, control, "if [ -f \"$f\" ]; then tail -n 1 \"$f\"; fi")?;
+    Ok(newest_ledger_line(&String::from_utf8_lossy(&out)))
+}
+
+/// Read the whole client ledger. A missing file reads as empty.
+///
+/// # Errors
+/// The transport failed, or the file exists and cannot be read.
+pub(crate) fn read_client_ledger(
+    ctx: &RemoteContext,
+    control: Option<&std::path::Path>,
+) -> Result<Vec<u8>, String> {
+    run_ledger_script(ctx, control, "if [ -e \"$f\" ]; then cat -- \"$f\"; fi")
+}
+
+/// The ledger as one JSON array, in file order, plus one warning for each
+/// line that is not a ledger line. Blank lines are ignored.
+pub(crate) fn ledger_json(text: &[u8]) -> (String, Vec<String>) {
+    let mut rows = Vec::new();
+    let mut warnings = Vec::new();
+    for (index, raw) in text.split(|byte| *byte == b'\n').enumerate() {
+        if raw.trim_ascii().is_empty() {
+            continue;
+        }
+        match std::str::from_utf8(raw).ok().and_then(LedgerEntry::parse) {
+            // Built by hand to keep the documented key order.
+            Some(entry) => rows.push(format!(
+                "{{\"ts\":{},\"repo\":{},\"commit\":{},\"cpv\":{}}}",
+                entry.ts,
+                serde_json::Value::from(entry.repo),
+                serde_json::Value::from(entry.commit),
+                serde_json::Value::from(entry.cpv),
+            )),
+            None => warnings.push(format!(
+                "mrg: ledger line {} is malformed, skipped: {:?}",
+                index + 1,
+                String::from_utf8_lossy(raw)
+            )),
+        }
+    }
+    (format!("[{}]", rows.join(",")), warnings)
 }
 
 /// The strict-mode gate: abort with no client writes unless the client's

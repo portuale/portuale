@@ -41,6 +41,11 @@ fn refusal(
             "--{action} cannot be combined with --remote-list-installed"
         ));
     }
+    if matches.get_flag("remote_list_ledger") {
+        return Some(format!(
+            "--{action} cannot be combined with --remote-list-ledger"
+        ));
+    }
     if ctx.binpkg.is_some() {
         return Some(format!(
             "--{action} cannot be combined with --remote-binpkg"

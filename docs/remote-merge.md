@@ -404,6 +404,7 @@ Required values are clap-required; unknown values exit 2 via clap.
 | `--remote-transport` | Value `ssh\|local` | `ssh` | how driver scripts and files reach the client; `local` runs the identical generated driver against local paths (offline debugging, SSH-free driver tests). |
 | `--remote-binpkg` | Value | — | bundle, stream and unpack one explicit binpkg file, bypassing resolution (slices 2-4 trials; later an escape hatch). |
 | `--remote-list-installed` | Flag | off | print the client installed packages as one JSON array on stdout (always JSON; refused with atoms, `--remote-binpkg` or actions). See below. |
+| `--remote-list-ledger` | Flag | off | print the client's ledger as one JSON array on stdout (refused with atoms, actions, `--pretend`, `--remote-binpkg`, `--remote-list-installed` and the update options). See below. |
 | `--json` | Flag | off | with the preflight-only remote run (no atoms, no `--remote-binpkg`, no `--pretend`): print the preflight report as one JSON object on stdout instead of the text lines (see below). Refused without `--check-world`/`--plan-world` anywhere else except with `--status`. |
 
 `--getbinpkgonly` is **forced**: a remote run without it (or with a
@@ -455,7 +456,7 @@ would unmerge <N> package(s)
 
 `--unmerge` needs atoms, and one atom matching nothing removes nothing
 (exit 1). `--depclean` without atoms covers the whole client. Sets, other
-actions, `--remote-binpkg`, `--remote-list-installed`,
+actions, `--remote-binpkg`, `--remote-list-installed`, `--remote-list-ledger`,
 `--remote-vdb=server:` and a client database outside `--remote-root` are
 refused (exit 2).
 
@@ -504,6 +505,29 @@ The run is read-only: nothing is written on the client, in the ledger
 or in `PKGDIR`, and the client binary is not installed; with
 `--remote-vdb=server:<path>` the server-side tree is read directly.
 Refused with atoms, `--remote-binpkg` or actions (exit 2).
+
+### Ledger listing
+
+`mrg --remote-hostname=H --remote-list-ledger` prints the client's ledger
+(`<--remote-root>/var/db/remote-repos`, §8) as one line holding a JSON array,
+oldest entry first, keys in this order:
+
+```
+[{"ts":1700000000,"repo":"gentoo","commit":"0a1b2c","cpv":"dev-libs/alpha-1.2"}]
+```
+
+`ts` is a number (epoch seconds), the rest are strings; `repo` may be
+`__unknown__` and `commit` may be `unknown`. A missing or empty ledger is
+`[]` (exit 0). A line that is not `<ts> <repo> <commit> <cpv>` is left out of
+the array and named on stderr as
+`mrg: ledger line <N> is malformed, skipped: "<line>"`; the exit code stays 0.
+Blank lines are ignored. A ledger that exists but cannot be read, or an
+unreachable client, exits 1 and prints no array.
+
+The run only reads: no preflight, no config or database pull and no client
+binary. It is refused (exit 2) with atoms, actions, `--deselect`,
+`--pretend`, `--remote-binpkg`, `--remote-list-installed`, `--update`,
+`--deep`, `--newuse` or `--oneshot`.
 
 ### Preflight report
 

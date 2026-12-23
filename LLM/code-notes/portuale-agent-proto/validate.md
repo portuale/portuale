@@ -92,3 +92,6 @@ write) are admitted.
 
 ## static MRG_OPTIONS (`--oneshot`, #1170)
 - A remote install records in the client's world, so ponte must be able to ask for a one-shot install. `--oneshot` is refused with `--unmerge` and `--depclean` (`MRG_NOT_WITH_REMOVAL`). `mrg` itself had no `--oneshot` row before #1170.
+
+## listings (#1169)
+- `--remote-list-ledger` is admitted like `--remote-list-installed` and, unlike it, also refuses the update options and `--oneshot`. `MRG_OPTIONS` now has 23 `--remote-*` rows.

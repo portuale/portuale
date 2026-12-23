@@ -64,3 +64,9 @@ The remote entry points: resolve, plan, and run each unit.
 
 ## fn run_on_client_state
 - #1167: the shared half of a resolve run and a removal run (preflight, binary gates, config and installed-state placement, published exec, `pretend::run`).
+
+## fn run_remote_cli (ledger listing branch)
+- Backlog #1169. Checked before the installed listing. Stricter than it: also refuses `--deselect`, `--pretend` and the update options (`not_with_list_ledger`). `mrg::run` sends `--pretend` here, not to `run_remote_resolve`, so the refusal is reached.
+
+## fn run_list_ledger
+- Backlog #1169. One plain read over the transport; no preflight, placement pull or client binary.
