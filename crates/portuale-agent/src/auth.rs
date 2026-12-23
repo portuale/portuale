@@ -333,6 +333,10 @@ fn split_program(argv: &[String], bin_dir: &str) -> Result<(&'static str, usize)
             Some("qcheck") => Ok(("qcheck", 2)),
             Some("dispatch-conf") => Ok(("dispatch-conf", 2)),
             Some("etc-update") => Ok(("etc-update", 2)),
+            Some("euse") => Ok(("euse", 2)),
+            Some("eix-update") => Ok(("eix-update", 2)),
+            Some("eclean-pkg") => Ok(("eclean-pkg", 2)),
+            Some("eclean-dist") => Ok(("eclean-dist", 2)),
             _ => Err(refused()),
         }
     } else if normalized == at("revdep-rebuild") {
@@ -343,6 +347,14 @@ fn split_program(argv: &[String], bin_dir: &str) -> Result<(&'static str, usize)
         Ok(("dispatch-conf", 1))
     } else if normalized == at("etc-update") {
         Ok(("etc-update", 1))
+    } else if normalized == at("euse") {
+        Ok(("euse", 1))
+    } else if normalized == at("eix-update") {
+        Ok(("eix-update", 1))
+    } else if normalized == at("eclean-pkg") {
+        Ok(("eclean-pkg", 1))
+    } else if normalized == at("eclean-dist") {
+        Ok(("eclean-dist", 1))
     } else {
         Err(refused())
     }
@@ -763,6 +775,31 @@ mod tests {
             .unwrap_err();
         assert_eq!(refused.index, 2);
         assert_eq!(refused.token, "/etc/portage");
+    }
+
+    /// The writing applets are admitted under both program spellings and need
+    /// no root shell.
+    #[test]
+    fn allowlist_validator_admits_the_writing_applets() {
+        for words in [
+            &["euse", "-E", "-p", "dev-lang/python", "sqlite"][..],
+            &["eix-update", "-q"],
+            &["eclean-pkg", "-p"],
+            &["eclean-dist", "-p"],
+        ] {
+            let multicall = [&["/usr/bin/sestante"], words].concat();
+            validator().validate(&request(&multicall, None)).unwrap();
+            let program = format!("/usr/bin/{}", words[0]);
+            let link = [&[program.as_str()], &words[1..]].concat();
+            validator().validate(&request(&link, None)).unwrap();
+        }
+        let refused = validator()
+            .validate(&request(
+                &["/usr/bin/sestante", "eix-update", "-o", "/etc/passwd"],
+                None,
+            ))
+            .unwrap_err();
+        assert_eq!((refused.index, refused.token.as_str()), (2, "-o"));
     }
 
     /// Without the flag the two applets are refused at the program word, and

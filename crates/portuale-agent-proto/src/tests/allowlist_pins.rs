@@ -267,3 +267,256 @@ fn mrg_admits_keep_going() {
     validate_argv("mrg", &argv(&words), &[]).unwrap_or_else(|error| panic!("{error:?}"));
     assert!(crate::rule_options("mrg").contains(&"--keep-going"));
 }
+
+/// The (short, long) spellings of every option the four writing applets admit.
+#[test]
+fn the_writing_applets_options_are_the_pinned_sets() {
+    let pinned: [(&str, &[&str]); 4] = [
+        (
+            "euse",
+            &[
+                "--enable",
+                "--disable",
+                "--remove",
+                "--prune",
+                "--package",
+                "--pretend",
+            ],
+        ),
+        ("eix-update", &["--quiet"]),
+        (
+            "eclean-pkg",
+            &[
+                "--pretend",
+                "--deep",
+                "--package-names",
+                "--time-limit",
+                "--quiet",
+            ],
+        ),
+        (
+            "eclean-dist",
+            &[
+                "--pretend",
+                "--deep",
+                "--package-names",
+                "--time-limit",
+                "--quiet",
+                "--size-limit",
+                "--fetch-restricted",
+            ],
+        ),
+    ];
+    for (applet, longs) in pinned {
+        assert_eq!(crate::rule_options(applet), longs, "{applet}");
+        assert!(crate::RULES.contains(&applet), "{applet}");
+    }
+}
+
+fn admitted(applet: &'static str, words: &[&str]) -> crate::Validated {
+    let validated = validate_argv(applet, &argv(words), &[])
+        .unwrap_or_else(|error| panic!("{applet} {words:?}: {error:?}"));
+    assert_eq!(validated.class, JobClass::Sestante(applet), "{words:?}");
+    validated
+}
+
+fn refused(applet: &str, words: &[&str], index: usize, reason: &str) {
+    let token = words.get(index).copied().unwrap_or(applet);
+    assert_eq!(
+        validate_argv(applet, &argv(words), &[]),
+        Err(InvalidArg {
+            index,
+            token: token.to_owned(),
+            reason: reason.to_owned(),
+        }),
+        "{applet} {words:?}"
+    );
+}
+
+#[test]
+fn euse_edits_one_packages_flags() {
+    for mode in [
+        "-E",
+        "-D",
+        "-R",
+        "-P",
+        "--enable",
+        "--disable",
+        "--remove",
+        "--prune",
+    ] {
+        for package in ["-p", "--package"] {
+            admitted("euse", &[mode, package, "dev-lang/python", "sqlite"]);
+        }
+    }
+    let validated = admitted(
+        "euse",
+        &[
+            "--pretend",
+            "-D",
+            "-p",
+            "=dev-lang/python-3.13.0",
+            "abi_x86_32",
+            "x264",
+            "a+b@c-d",
+            "3dnow",
+        ],
+    );
+    assert_eq!(
+        validated.positionals,
+        ["abi_x86_32", "x264", "a+b@c-d", "3dnow"]
+    );
+}
+
+#[test]
+fn euse_refuses_everything_else() {
+    let not_allowed = "not allowed for this job";
+    // Without a package `euse` writes `make.conf`.
+    refused("euse", &["-E", "sqlite"], 0, "needs --package");
+    refused(
+        "euse",
+        &["-p", "a/b", "sqlite"],
+        0,
+        "needs -E, -D, -R or -P",
+    );
+    refused("euse", &["-E", "-p", "a/b"], 0, "needs a USE flag");
+    refused("euse", &["-E", "-D", "-p", "a/b", "x"], 1, not_allowed);
+    refused(
+        "euse",
+        &["-E", "-p", "a/b", "-p", "c/d", "x"],
+        3,
+        not_allowed,
+    );
+    refused("euse", &["-E", "-p"], 1, "missing value");
+    // A word starting with `-` is read by the applet as options, never as a flag.
+    for word in [
+        "-sqlite",
+        "--sqlite",
+        "-i",
+        "-I",
+        "-a",
+        "-g",
+        "-l",
+        "-h",
+        "-V",
+        "-v",
+        "--json",
+        "--root",
+        "--root=/x",
+        "--host",
+        "--vdb",
+        "--package=a/b",
+        "-pa/b",
+        "-ED",
+        "--",
+        "-",
+    ] {
+        refused("euse", &["-E", "-p", "a/b", "x", word], 4, not_allowed);
+    }
+    let bad = "not a USE flag";
+    for word in [
+        "Sqlite", "+x", "_x", "@x", "a=b", "a b", "a/b", "../x", "x\ny", "x#", "",
+    ] {
+        refused("euse", &["-E", "-p", "a/b", word], 3, bad);
+    }
+    let atom = "not a valid atom for this job";
+    for word in ["@world", "python", "a/b x", "a/b\nc/d x", "!a/b", "-E"] {
+        refused("euse", &["-E", "-p", word, "x"], 2, atom);
+    }
+    for word in ["/etc/passwd", "./x", "a/b.ebuild"] {
+        refused(
+            "euse",
+            &["-E", "-p", word, "x"],
+            2,
+            "path argument not allowed",
+        );
+    }
+}
+
+#[test]
+fn a_typed_euse_mode_changes_the_command() {
+    let words = argv(&["-E", "-p", "a/b", "x"]);
+    let refused = validate_argv("euse", &words, &[0]).unwrap_err();
+    assert_eq!(refused.reason, "changes the command");
+    validate_argv("euse", &words, &[3]).unwrap();
+}
+
+#[test]
+fn eix_update_takes_only_quiet() {
+    for words in [&[][..], &["-q"], &["--quiet"]] {
+        admitted("eix-update", words);
+    }
+    for word in [
+        "-o",
+        "--output",
+        "-o/x",
+        "--output=/x",
+        "-qo",
+        "--root",
+        "--json",
+        "-h",
+    ] {
+        refused("eix-update", &["-q", word], 1, "not allowed for this job");
+    }
+    refused(
+        "eix-update",
+        &["sys-apps/portage"],
+        0,
+        "not allowed for this job",
+    );
+}
+
+#[test]
+fn eclean_takes_no_path_and_no_argument() {
+    for applet in ["eclean-pkg", "eclean-dist"] {
+        admitted(applet, &[]);
+        admitted(applet, &["-p", "-d", "-n", "-t", "2w", "-q"]);
+        admitted(
+            applet,
+            &[
+                "--pretend",
+                "--deep",
+                "--package-names",
+                "--time-limit",
+                "10D",
+                "--quiet",
+            ],
+        );
+        for word in [
+            "-e",
+            "--exclude-file",
+            "--exclude-file=/x",
+            "-e/x",
+            "-pd",
+            "-i",
+            "-h",
+            "-C",
+            "-D",
+            "--destructive",
+            "--root",
+            "--root=/x",
+            "--vdb=sqlite:/x",
+            "--host",
+            "--json",
+            "sys-apps/portage",
+            "/var/cache/distfiles",
+        ] {
+            refused(applet, &["-p", word], 1, "not allowed for this job");
+        }
+        refused(applet, &["-t"], 0, "missing value");
+        for value in ["2", "w", "-2w", "+2w", "2x", "--root", "/x", ""] {
+            refused(applet, &["-t", value], 1, "not allowed for this job");
+        }
+    }
+    admitted("eclean-dist", &["-f", "-s", "10M"]);
+    admitted(
+        "eclean-dist",
+        &["--fetch-restricted", "--size-limit", "100"],
+    );
+    for value in ["M", "-1M", "1T", "--root", "/x", ""] {
+        refused("eclean-dist", &["-s", value], 1, "not allowed for this job");
+    }
+    for word in ["-f", "-s", "--size-limit", "--fetch-restricted"] {
+        refused("eclean-pkg", &[word, "10M"], 0, "not allowed for this job");
+    }
+}

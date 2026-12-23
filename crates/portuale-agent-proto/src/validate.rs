@@ -11,6 +11,8 @@ use portage_emerge_args::{Kind, Token, lookup_long, lookup_short, parse_recogniz
 
 use crate::InvalidArg;
 
+mod write_applets;
+
 /// The command a `run` request asks the agent to perform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum JobClass {
@@ -132,6 +134,10 @@ pub const ALLOWLIST_EXAMPLES: &[(&str, &[&str])] = &[
     ("qcheck", &["-q", "sys-apps/portage"]),
     ("dispatch-conf", &["--auto"]),
     ("etc-update", &["-p"]),
+    ("euse", &["-E", "-p", "dev-lang/python", "sqlite"]),
+    ("eix-update", &["-q"]),
+    ("eclean-pkg", &["-p"]),
+    ("eclean-dist", &["-p", "-d"]),
 ];
 
 /// Every rule an allowlist file may keep, one per class the validator returns.
@@ -147,6 +153,10 @@ pub const RULES: &[&str] = &[
     "dispatch-conf",
     "etc-update",
     "mrg",
+    "euse",
+    "eix-update",
+    "eclean-pkg",
+    "eclean-dist",
 ];
 
 /// The rule name for `class`.
@@ -180,6 +190,7 @@ pub fn rule_options(rule: &str) -> Vec<&'static str> {
             .map(|option| option.long)
             .collect(),
         "mrg" => MRG_OPTIONS.iter().map(|option| option.long).collect(),
+        "euse" | "eix-update" | "eclean-pkg" | "eclean-dist" => write_applets::options(rule),
         _ => ALLOWED
             .iter()
             .find(|(class, _)| rule_name(*class) == rule)
@@ -229,6 +240,10 @@ pub fn validate_argv(
         "qcheck" => validate_sestante("qcheck", args, user_extra),
         "dispatch-conf" => validate_sestante("dispatch-conf", args, user_extra),
         "etc-update" => validate_sestante("etc-update", args, user_extra),
+        "euse" => validate_sestante("euse", args, user_extra),
+        "eix-update" => validate_sestante("eix-update", args, user_extra),
+        "eclean-pkg" => validate_sestante("eclean-pkg", args, user_extra),
+        "eclean-dist" => validate_sestante("eclean-dist", args, user_extra),
         _ => Err(InvalidArg {
             index: 0,
             token: applet.to_owned(),
@@ -1134,10 +1149,10 @@ fn validate_sestante(
 
 /// Whether an option of `applet` changes which command runs.
 ///
-/// Every option of both applets is read-only today; a new applet or option
-/// must decide here, and a test pins today's answer.
-pub(crate) fn sestante_changes_command(_applet: &str, _long: &str) -> bool {
-    false
+/// Only the four `euse` modes do; a new applet or option must decide here,
+/// and a test pins the answer.
+pub(crate) fn sestante_changes_command(applet: &str, long: &str) -> bool {
+    applet == "euse" && matches!(long, "--enable" | "--disable" | "--remove" | "--prune")
 }
 
 /// Checks a sestante applet's words with an injected command-change predicate.
@@ -1174,6 +1189,9 @@ pub(crate) fn validate_sestante_with(
             },
             changes_command,
         ),
+        "euse" | "eix-update" | "eclean-pkg" | "eclean-dist" => {
+            write_applets::validate(applet, args, user_extra, changes_command)
+        }
         _ => Err(InvalidArg {
             index: 0,
             token: applet.to_owned(),

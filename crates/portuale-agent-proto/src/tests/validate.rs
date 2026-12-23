@@ -649,7 +649,11 @@ fn sestante_typed_unknown_option_is_refused() {
 /// A future applet or option must decide in the helper, so widening it breaks
 /// this test and the decision is revisited.
 #[test]
-fn sestante_changes_command_is_empty_today() {
+fn sestante_changes_command_is_only_the_euse_modes() {
+    for long in ["--enable", "--disable", "--remove", "--prune"] {
+        assert!(sestante_changes_command("euse", long), "{long}");
+    }
+    assert!(!sestante_changes_command("euse", "--pretend"));
     for option in QCHECK_OPTIONS {
         assert!(
             !sestante_changes_command("qcheck", option.long),

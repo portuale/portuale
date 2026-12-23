@@ -24,7 +24,7 @@ The FIFO job runner: one job at a time, each in its own PTY.
 - `State::starting` is cleared the first time the handover is seen, so a command that later gives the terminal back (an interactive shell exiting) is not waited for again. An adopted job has none.
 - The wait is bounded by `START_DEADLINE`. After it `cancel` returns an I/O error and records nothing; `kill` goes on, so the escalation still works on a wrapper that hangs.
 - `job_exec` restores `SIGINT` and `SIGQUIT` before `tcsetpgrp`, not after: the agent may send the interrupt as soon as the foreground group changes, and an ignored signal is discarded.
-- `write_input` does not wait: a client that types `^C` as raw input in the first milliseconds can still lose it.
+- #1140. `write_input` waits the same way (and fails with the same error after `START_DEADLINE`, writing nothing): a `^C` typed as raw input in the first milliseconds reached only the wrapper. All input waits, not just `^C`; the agent does not inspect the bytes.
 - The regression tests (`*_before_the_command_has_the_terminal_is_not_lost` in `tests/runner.rs`) hold the wrapper back with a script that ignores `SIGINT`, sleeps, then execs the real binary.
 
 ## fn kill / struct Wrapper
@@ -43,7 +43,7 @@ The FIFO job runner: one job at a time, each in its own PTY.
 - A job that ends after `kill_requested` is `Cancelled` with `last_event` `killed` whatever the wrapper reported, and keeps the wrapper's error (or the signal-derived reason) in `reason`. This covers the systemd scope, where the wrapper dies before writing `status.json`. A cancel still needs an actual `SIGINT` or exit 130, or the job is recorded by its own outcome.
 
 ## fn write_input / fn resize
-- `write_input` takes the `cancel`-style checks under the state lock, clones the master `Arc`, and writes outside it: a full terminal input queue must not block the runner queue. The master is non-blocking, so `WouldBlock` is retried until a one-second deadline; `EIO` means the slave closed and answers `JobNotRunning` as in `cancel`.
+- `write_input` takes the `cancel`-style checks under the state lock taken by `lock_started`, clones the master `Arc`, and writes outside it: a full terminal input queue must not block the runner queue. The master is non-blocking, so `WouldBlock` is retried until a one-second deadline; `EIO` means the slave closed and answers `JobNotRunning` as in `cancel`.
 - `resize` sets the kernel size first (`tcsetwinsize` sends `SIGWINCH` to the foreground group), then, under the emulator lock, sets the same size on the parser and records `processed_bytes` as `at_byte`. The two calls are adjacent under the lock, so the record names exactly the byte the new width begins at.
 - The record is loaded and saved under the state lock, and `run_job` merges the on-disk `resizes` back into its in-memory record under the same lock before saving the final state: the runner loaded that record before the job started, and a routine final save must not erase a resize or resurrect `running` after the job ended.
 - An adopted job rebuilds the emulator with `replay_with_resizes`, so the recorded sizes apply at their bytes; `settle_resizes` covers a size recorded at the end of `pty.raw`.

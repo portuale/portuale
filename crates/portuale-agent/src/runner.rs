@@ -847,10 +847,7 @@ impl Runner {
             .as_ref()
             .ok_or_else(|| Error::JobNotRunning(job.clone()))?;
         if !started {
-            return Err(Error::Io(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "the job's command has not started yet",
-            )));
+            return Err(command_not_started());
         }
         match write_interrupt(master) {
             Ok(()) => {}
@@ -871,27 +868,32 @@ impl Runner {
     ///
     /// The bytes reach the PTY master unchanged: a `^C` is delivered to the
     /// job's line discipline, which may send `SIGINT`, and the agent records
-    /// no cancel request.
+    /// no cancel request. A job that has only just started is waited for, so
+    /// a `^C` reaches the command.
     ///
     /// # Errors
     ///
     /// Returns [`Error::UnknownJob`] and [`Error::JobNotRunning`] exactly as
     /// [`Self::cancel`], including a job that ends mid-write, and
-    /// [`Error::Io`] when the bytes cannot be written before the deadline.
+    /// [`Error::Io`] when the command has not taken over the terminal in time
+    /// or the bytes cannot be written before the deadline.
     pub fn write_input(&self, job: &JobId, bytes: &[u8]) -> Result<()> {
         let master = {
-            let state = lock(&self.shared.state);
+            let (state, started) = self.lock_started(job);
             if !state.known.contains(job) {
                 return Err(Error::UnknownJob(job.clone()));
             }
             if state.running.as_ref() != Some(job) {
                 return Err(Error::JobNotRunning(job.clone()));
             }
-            state
+            let master = state
                 .master
                 .as_ref()
-                .ok_or_else(|| Error::JobNotRunning(job.clone()))?
-                .clone()
+                .ok_or_else(|| Error::JobNotRunning(job.clone()))?;
+            if !started {
+                return Err(command_not_started());
+            }
+            master.clone()
         };
         write_bytes(job, &master, bytes)
     }
@@ -1110,6 +1112,14 @@ impl Shared {
             state,
         });
     }
+}
+
+/// The error for a command that did not take the terminal over in time.
+fn command_not_started() -> Error {
+    Error::Io(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "the job's command has not started yet",
+    ))
 }
 
 /// Write one interrupt character to the master of `job`'s terminal.

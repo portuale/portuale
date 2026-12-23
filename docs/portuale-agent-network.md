@@ -111,9 +111,27 @@ editor key is a root shell`), and each start writes the same audit line as the
 root shell. A live run of `dispatch-conf` over `attach` is recorded in
 [`../LLM/evidence/02.995/probe-1019.md`](../LLM/evidence/02.995/probe-1019.md).
 
-The sestante applets still ignore `user_extra`; that residue is #1000, plan
+Four applets that write are admitted as ordinary root jobs; the owner accepts
+the risk of `euse` and `eclean` as root. As everywhere in sestante, words are
+matched whole: no bundles, a value is the next word.
+
+- `euse` takes exactly one of `-E/--enable`, `-D/--disable`, `-R/--remove`,
+  `-P/--prune`, exactly one `-p/--package ATOM`, at least one flag
+  (`[a-z0-9][a-z0-9+_@-]*`) and optionally `--pretend`. Without a package
+  `euse` would write `make.conf`, so it is refused. A flag cannot start with
+  `-`: the applet reads such a word as options (disable with `-D`). A mode the
+  user typed (`user_extra`) is refused as changing the command.
+- `eix-update` takes `-q/--quiet` only; `-o FILE` writes to any path.
+- `eclean-pkg` takes `-p/--pretend`, `-d/--deep`, `-n/--package-names`,
+  `-t/--time-limit NUMBER(y|m|w|d|h)` and `-q/--quiet`; `eclean-dist` also
+  `-s/--size-limit NUMBER[G|M|K|B]` and `-f/--fetch-restricted`. `-e FILE`
+  reads any path. Without `-p` files are deleted, and no exclude file applies.
+
+None of them takes `--root`, `--vdb`, `--host`, `--json` or help.
+
+No sestante applet but `euse` uses `user_extra`; that residue is #1000, plan
 `02.997` Task 2, and is safe while every sestante word that starts with `-` is
-refused. The three pins are in
+checked against its closed table. The pins are in
 [`../crates/portuale-agent-proto/src/tests/allowlist_pins.rs`](../crates/portuale-agent-proto/src/tests/allowlist_pins.rs).
 
 ## Threat model of the `mrg` class
@@ -173,7 +191,8 @@ qcheck --quiet
 
 A rule is one of `emerge update`, `emerge unmerge`, `emerge depclean`,
 `emerge sync`, `emerge select`, `emerge deselect`, `revdep-rebuild`, `qcheck`,
-`dispatch-conf`, `etc-update` and `mrg`. With no options the rule keeps all of its built-in options; with
+`dispatch-conf`, `etc-update`, `mrg`, `euse`, `eix-update`, `eclean-pkg` and
+`eclean-dist`. With no options the rule keeps all of its built-in options; with
 options it keeps only those, so `emerge update --pretend --verbose` admits
 `-p`/`--pretend` and `-v`/`--verbose` and refuses `--deep`. Blank lines and
 `#` comments are ignored.

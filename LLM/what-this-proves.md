@@ -1455,3 +1455,5 @@ A remote `mrg --getbinpkgonly` run, preview and real, resolves against the clien
 Remote-run residues: rows name the client's root (#1136), `--remote-binpkg` reads only the client's `profile.env` (#1135), a preserved library gone on the client is not rebuilt for (#1134), and `--remote-edb` holds the server's index cache (#1132), which an agent job may not choose.
 
 The agent no longer answers a `cancel` or `kill` with success and then lets the job run (#1138): both wait until the command holds the terminal. Tests in `crates/portuale-agent/tests/runner.rs` start the job through a slow wrapper.
+
+The agent admits `euse` with one mode and one `-p` atom, `eix-update -q` and the two `eclean`s, and no option that takes a path (#1121); raw input waits for a new job's command to hold the terminal (#1140). Pins in `allowlist_pins.rs`.

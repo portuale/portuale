@@ -1338,3 +1338,16 @@ fn kill_sent_before_the_command_has_the_terminal_is_not_lost() {
     let meta = read_meta(&runner, &job.job);
     assert_eq!(meta.signal, Some(libc::SIGKILL), "{meta:?}");
 }
+
+#[test]
+fn a_typed_ctrl_c_before_the_command_has_the_terminal_is_not_lost() {
+    let dir = TestDir::new("input-early");
+    let runner = start_slow_runner(&dir);
+    let job = runner.submit(sh("sleep 3")).unwrap();
+    wait_for_state(&runner, &job.job, JobState::Running);
+
+    runner.write_input(&job.job, b"\x03").unwrap();
+
+    let info = runner.wait(&job.job).unwrap();
+    assert_eq!(info.state, JobState::Failed, "{info:?}");
+}
