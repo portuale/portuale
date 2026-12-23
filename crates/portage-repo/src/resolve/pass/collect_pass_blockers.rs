@@ -11,6 +11,17 @@ pub(crate) fn collect_pass_blockers(
     state: &mut PassState,
     bp: &BacktrackParams,
 ) -> Vec<OrphanBlocker> {
+    let no_cps = HashSet::new();
+    let left_out = LeftOut::hide(
+        &mut state.entries,
+        &mut state.pending_blockers,
+        if ctx.onlydeps {
+            &ctx.top_level_cps
+        } else {
+            &no_cps
+        },
+    );
+    let set_seed_atoms = left_out.holding(&ctx.config.blocker_retry_seed_atoms, ctx.atoms);
     if !ctx.nodeps {
         collect_unwalked_installed_blockers(CollectUnwalkedInstalledBlockersArgs {
             root: ctx.root,
@@ -20,6 +31,7 @@ pub(crate) fn collect_pass_blockers(
             disj_constraints: union_constraints,
             root_deps_running_root: ctx.root_deps_running_root,
             entries: &state.entries,
+            left_out: &left_out.cps,
             pending_blockers: &mut state.pending_blockers,
             installed_meta_memo: &mut state.installed_meta_memo,
             gate: ctx.gate(),
@@ -32,7 +44,7 @@ pub(crate) fn collect_pass_blockers(
         entries: &state.entries,
         blocker_retry_closure: &ctx.blocker_retry_closure,
         buildpkgonly: ctx.buildpkgonly,
-        set_seed_atoms: &ctx.config.blocker_retry_seed_atoms,
+        set_seed_atoms: &set_seed_atoms,
         roots: Some(&ClosureRoots {
             seeds: {
                 let mut seeds = ctx.config.blocker_retry_seed_atoms.clone();
@@ -51,6 +63,7 @@ pub(crate) fn collect_pass_blockers(
         conflicts,
         &mut orphan_blockers,
     );
+    left_out.restore(&mut state.entries);
     fill_uninstall_displays(&mut state.entries, ctx.root, config);
 
     // Tree-mode solved verdicts: only Replacement rows can a scheduled uninstall

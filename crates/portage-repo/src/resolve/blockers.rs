@@ -293,10 +293,10 @@ pub(crate) fn file_blocker_conflicts(
             }
             _ => None,
         };
-        if let Some(entry) = entries
-            .iter_mut()
-            .find(|e| (e.category.clone(), e.package.clone()) == owner_key)
-        {
+        if let Some(entry) = entries.iter_mut().find(|e| {
+            (e.category.clone(), e.package.clone()) == owner_key
+                && e.outcome != PretendOutcome::NoVisibleCandidate
+        }) {
             entry.blockers.push(conflict);
         } else if let Some((cpv, _)) = &removal {
             // No owner entry -- attach the row to its removal.
@@ -362,6 +362,71 @@ pub(crate) fn file_blocker_conflicts(
     }));
 }
 
+/// The requested packages `--onlydeps` leaves out, hidden from the blocker
+/// checks. [`LeftOut::restore`] shows them again.
+pub(crate) struct LeftOut {
+    pub(crate) cps: HashSet<(String, String)>,
+    outcomes: Vec<(usize, PretendOutcome)>,
+}
+
+impl LeftOut {
+    /// Hides the merge of each package in `requested` that
+    /// [`onlydeps_leaves_out`] drops, and drops the blockers it declared.
+    // Portage: depgraph.py, _add_dep
+    pub(crate) fn hide(
+        entries: &mut [GraphEntry],
+        pending: &mut Vec<PendingBlocker>,
+        requested: &HashSet<(String, String)>,
+    ) -> Self {
+        let hidden: Vec<usize> = (0..entries.len())
+            .filter(|&i| merge_bound_version(&entries[i].outcome).is_some())
+            .filter(|&i| onlydeps_leaves_out(entries, i, requested))
+            .collect();
+        let mut left_out = Self {
+            cps: HashSet::new(),
+            outcomes: Vec::new(),
+        };
+        for i in hidden {
+            let entry = &mut entries[i];
+            let outcome = std::mem::replace(&mut entry.outcome, PretendOutcome::NoVisibleCandidate);
+            let version = merge_bound_version(&outcome);
+            pending.retain(|p| {
+                p.owner_installed
+                    || (&p.owner_key.0, &p.owner_key.1) != (&entry.category, &entry.package)
+                    || Some(&p.owner_version) != version
+            });
+            left_out
+                .cps
+                .insert((entry.category.clone(), entry.package.clone()));
+            left_out.outcomes.push((i, outcome));
+        }
+        left_out
+    }
+
+    /// `set_seed_atoms` plus the requested atoms of the hidden packages: a
+    /// requested atom still holds the installed instance it names.
+    pub(crate) fn holding(&self, set_seed_atoms: &[String], atoms: &[String]) -> Vec<String> {
+        let mut seeds = set_seed_atoms.to_vec();
+        seeds.extend(
+            atoms
+                .iter()
+                .filter(|a| {
+                    parse_dep_atom(a, "onlydeps blockers")
+                        .is_some_and(|p| self.cps.contains(&(p.category, p.package)))
+                })
+                .cloned(),
+        );
+        seeds
+    }
+
+    /// Gives the hidden entries their outcomes back.
+    pub(crate) fn restore(self, entries: &mut [GraphEntry]) {
+        for (i, outcome) in self.outcomes {
+            entries[i].outcome = outcome;
+        }
+    }
+}
+
 /// Arguments of [`collect_unwalked_installed_blockers`].
 pub(crate) struct CollectUnwalkedInstalledBlockersArgs<'a> {
     pub(crate) root: &'a Path,
@@ -375,6 +440,9 @@ pub(crate) struct CollectUnwalkedInstalledBlockersArgs<'a> {
     /// empty map is exactly faithful here.
     pub(crate) root_deps_running_root: Option<&'a Path>,
     pub(crate) entries: &'a [GraphEntry],
+    /// The cps [`LeftOut`] hid: their installed instance stays, so it is
+    /// scanned although the walk visited the cp.
+    pub(crate) left_out: &'a HashSet<(String, String)>,
     pub(crate) pending_blockers: &'a mut Vec<PendingBlocker>,
     pub(crate) installed_meta_memo: &'a mut crate::MetaMemo,
     pub(crate) gate: CategoryGate<'a>,
@@ -394,6 +462,7 @@ pub(crate) fn collect_unwalked_installed_blockers(args: CollectUnwalkedInstalled
         disj_constraints,
         root_deps_running_root,
         entries,
+        left_out,
         pending_blockers,
         installed_meta_memo,
         gate,
@@ -411,6 +480,7 @@ pub(crate) fn collect_unwalked_installed_blockers(args: CollectUnwalkedInstalled
     let walked: HashSet<(&str, &str)> = entries
         .iter()
         .map(|e| (e.category.as_str(), e.package.as_str()))
+        .filter(|(c, p)| !left_out.contains(&(c.to_string(), p.to_string())))
         .collect();
     for pkg in all_installed_packages(root).iter() {
         // Already walked (any outcome): the walk's own blockers are

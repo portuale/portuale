@@ -1483,3 +1483,5 @@ A remote install records the requested atoms in the client's world (#1170), so r
 `mrg --remote-list-ledger` prints a client's ledger (#1169). Proof: a contract test that installs remotely and then lists, `cargo test --release` (5537 passed) and the full contract suite (5389 passed, no failures), local transport only.
 
 `emerge --onlydeps` merges what it lists (#1172): the requested package is left out unless another package of the plan depends on it. Proof: 15 contract cases on temporary roots (13 of the first 14 failed before the change), `cargo test --release` (5537 passed) and the full contract suite (5404 passed, no failures). No container bed; no merge-path file changed.
+
+`emerge --onlydeps` ignores the blockers of the package it leaves out (#1175), so that package no longer removes or blocks anything. Proof: contract cases on temporary roots compared with Portage 3.0.84, `cargo test --release` (5537 passed), the full contract suite (5429 passed, no failures) and the L0 bed (672 explained, 0 unexplained, 0 invariant violations). No L1 bed and no glibc and bash gate; no merge-path file changed.

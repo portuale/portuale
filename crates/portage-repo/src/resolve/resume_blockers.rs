@@ -117,6 +117,7 @@ pub fn resume_blocker_removals(args: ResumeBlockerRemovalsArgs<'_>) -> ResumeBlo
         disj_constraints: &HashMap::new(),
         root_deps_running_root: None,
         entries: &work,
+        left_out: &HashSet::new(),
         pending_blockers: &mut pending,
         installed_meta_memo: &mut installed_meta_memo,
         gate: CategoryGate::new(repos, &categories, config_root),

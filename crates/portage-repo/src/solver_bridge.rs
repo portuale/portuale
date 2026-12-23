@@ -1553,6 +1553,15 @@ fn file_bridge_blocker_conflicts(
         with_bdeps: req.with_bdeps,
     };
     let mut pending: Vec<super::PendingBlocker> = pending_blockers.to_vec();
+    let requested: HashSet<(String, String)> = req
+        .atoms
+        .iter()
+        .filter(|_| req.onlydeps)
+        .filter_map(|a| super::parse_dep_atom(a, "onlydeps blockers"))
+        .map(|a| (a.category, a.package))
+        .collect();
+    let left_out = super::LeftOut::hide(entries, &mut pending, &requested);
+    let set_seed_atoms = left_out.holding(&req.config.blocker_retry_seed_atoms, &req.atoms);
     if kept.is_some() {
         // The blockers an installed package outside the solve records count too.
         super::collect_unwalked_installed_blockers(super::CollectUnwalkedInstalledBlockersArgs {
@@ -1563,6 +1572,7 @@ fn file_bridge_blocker_conflicts(
             disj_constraints: &HashMap::new(),
             root_deps_running_root: req.root_deps_running_root.as_deref(),
             entries,
+            left_out: &left_out.cps,
             pending_blockers: &mut pending,
             installed_meta_memo: &mut HashMap::new(),
             gate: super::CategoryGate::new(&repo.repos, &repo.categories, &repo.config_root),
@@ -1575,11 +1585,7 @@ fn file_bridge_blocker_conflicts(
         blocker_retry_closure: &blocker_retry_closure,
         // Never runs under `--buildpkgonly`, so the gate is inert here.
         buildpkgonly: false,
-        set_seed_atoms: if kept.is_some() {
-            &req.config.blocker_retry_seed_atoms
-        } else {
-            &[]
-        },
+        set_seed_atoms: if kept.is_some() { &set_seed_atoms } else { &[] },
         roots: kept.is_some().then_some(&roots),
     });
     if kept.is_some() {
@@ -1625,6 +1631,7 @@ fn file_bridge_blocker_conflicts(
         // Orphans ride the same field rather than being dropped.
         &mut orphan_blockers,
     );
+    left_out.restore(entries);
     super::fill_uninstall_displays(entries, &req.root, &req.config);
     orphan_blockers
 }

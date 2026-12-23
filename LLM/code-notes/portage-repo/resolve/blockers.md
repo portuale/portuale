@@ -87,3 +87,12 @@ Blocker collection and resolution.
 
 ## fn live_closure_targets_of
 - #483: the `blocker_retry_closure` veto (target in the required sets' installed closure, slot not moving) used the closure as built from the *installed* state, so an installed parent this run replaces (plasma-meta-6.7.5 -> 6.8.0, which no longer needs plasma-login-sessions) still made the block unsolvable. Portage's `_validate_blockers` (`depgraph.py:9216-9224`) vetoes only a blocked installed node that has parents in the digraph, and a replaced installed package is not in it. The helper takes the cps the non-merge-bound closure members depend on (`InstalledReachability::targets_of`: blockers and self-edges are not dependencies; the installed plasma-login-sessions carries `!plasma-login-sessions:5`). Built lazily, once per `resolve_blockers_with_seeds`, only when a blocker reaches that arm. Pin: pmtest `f483-*`.
+
+## struct LeftOut
+- Backlog #1175. `--onlydeps` leaves a requested package out of the merge (`onlydeps_leaves_out`), but its entry was still a merge to the blocker checks: its blockers unmerged packages or aborted the run, and a blocker on its new version counted.
+- Portage: `_add_dep` returns early for a blocker whose parent has `onlydeps`, and an `onlydeps` node is not in the package tracker, so nothing matches it as a future package.
+- The entry is hidden as `NoVisibleCandidate` rather than removed: its dependency edges still make it a parent (Portage adds those edges "even for onlydeps").
+- Its installed instance stays, so the installed scan reads that instance's blockers although the walk visited the cp, and `file_blocker_conflicts` never files a row on a `NoVisibleCandidate` entry (the merge and the gates drop the hidden entry's rows with it; an ownerless unsolvable row is an orphan, which the gate counts).
+- `holding`: the requested atom is a parent of the installed instance it names. `--onlydeps cat/app` keeps the installed `app-1` against a blocker (block reported or dependency held); `--onlydeps =cat/app-2` does not name it, so it may be unmerged, as Portage does.
+- Residue: the nomerge-owner arm (installed target blocks a new dependency) reads the cp-keyed required-set closure, which holds `app-1` even under `=cat/app-2`; portuale aborts there, Portage unmerges `app-1`.
+

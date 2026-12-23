@@ -207,6 +207,10 @@ pub(crate) fn run_pass(
     // complete and before classification; `--nodeps` is its only early exit.
     // Portage: depgraph.py.
     let blockers_span = portage_util::profile::span("collect_pass_blockers");
+    // Which requested packages are left out depends on the chosen `||` edges.
+    if ctx.onlydeps {
+        mark_walk_or_choices(&mut state.entries, &state.walk_or_choices);
+    }
     let orphan_blockers = collect_pass_blockers(ctx, config, &union_constraints, &mut state, bp);
     drop(blockers_span);
 

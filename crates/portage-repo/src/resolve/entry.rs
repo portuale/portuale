@@ -192,7 +192,8 @@ pub fn onlydeps_leaves_out(
     let is_requested =
         |e: &GraphEntry| requested.contains(&(e.category.clone(), e.package.clone()));
     let child = &entries[index];
-    if !is_requested(child) {
+    // A removal is not a merge of the requested package.
+    if matches!(child.outcome, PretendOutcome::Uninstall { .. }) || !is_requested(child) {
         return false;
     }
     // An installed parent only pulls in a package that is not installed yet.
