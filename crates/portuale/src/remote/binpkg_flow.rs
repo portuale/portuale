@@ -294,7 +294,7 @@ pub(crate) struct RunBinpkgFlowArgs<'a> {
 /// shadow) and the resolve path (ledger per merged entry, shadow
 /// pre-check before anything ships). Prints the stage report lines;
 /// `Ok(cpv)` is the merged `category/package-version`.
-pub(crate) fn run_binpkg_flow(args: RunBinpkgFlowArgs<'_>) -> Result<String, String> {
+pub(crate) fn run_binpkg_flow(args: RunBinpkgFlowArgs<'_>) -> Result<bool, String> {
     let RunBinpkgFlowArgs {
         ctx,
         control,
@@ -504,8 +504,9 @@ pub(crate) struct FinishPostinstRegenArgs<'a> {
     pub(crate) regen_bzip2: Option<&'a str>,
 }
 
-/// The client postinst and info-regen stage, then the success line.
-pub(crate) fn finish_postinst_regen(args: FinishPostinstRegenArgs<'_>) -> Result<String, String> {
+/// The client postinst and info-regen stage, then the success line. `false`
+/// when `pkg_postinst` failed; the merge is kept either way.
+pub(crate) fn finish_postinst_regen(args: FinishPostinstRegenArgs<'_>) -> Result<bool, String> {
     let FinishPostinstRegenArgs {
         staged,
         ctx,
@@ -521,6 +522,7 @@ pub(crate) fn finish_postinst_regen(args: FinishPostinstRegenArgs<'_>) -> Result
     // process, so forward its set locale variables (never invented
     // defaults).
     let server_locale = collect_server_locale(|name| std::env::var(name).ok());
+    let mut postinst_ok = true;
     match run_postinst_regen_stage(RunPostinstRegenStageArgs {
         ctx,
         control,
@@ -539,6 +541,7 @@ pub(crate) fn finish_postinst_regen(args: FinishPostinstRegenArgs<'_>) -> Result
                 if report.phase_rc == 0 {
                     println!(">>> Remote postinst {cpv}: ok");
                 } else {
+                    postinst_ok = false;
                     println!(
                         ">>> Remote postinst {cpv}: FAILED (exit {}) -- merge kept (as Portage's _postinst_failure)",
                         report.phase_rc
@@ -574,7 +577,7 @@ pub(crate) fn finish_postinst_regen(args: FinishPostinstRegenArgs<'_>) -> Result
         }
     }
     println!(">>> Remote merged {cpv}");
-    Ok(cpv)
+    Ok(postinst_ok)
 }
 
 pub(crate) fn run_bundle_stage(

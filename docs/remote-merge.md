@@ -413,6 +413,22 @@ discovered mid-merge. Without `--remote-hostname`, `--pretend` stays
 local (it prints the local plan). `--unmerge` and `--depclean` install
 nothing and do not need `--getbinpkgonly`.
 
+### The client's world file
+
+A remote install records in the client's `var/lib/portage/world` and
+`world_sets` what a local `emerge` would record: the requested atoms and sets,
+not their dependencies. `--oneshot` (`-1`), `--onlydeps` and `--pretend`
+record nothing. A requested package that is already installed is recorded too,
+like a local `--noreplace`. Each package is recorded right after it merges, so a
+run that stops keeps what it installed. After a failed run, or a package whose
+`pkg_postinst` failed, only what merged is recorded, and that package is not.
+
+The server computes the lines with the local code on its copy of the client's
+state; the client's portuale binary writes them (`__helper record-world`). With
+`--remote-vdb=server:` the world files are still the client's own and are
+written there. `--remote-binpkg` takes no atoms and records nothing, so a later
+`--depclean` may remove what it installed.
+
 ### Removing packages: `--unmerge` and `--depclean`
 
 ```

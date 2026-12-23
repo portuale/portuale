@@ -30,6 +30,7 @@ mod preflight;
 mod removal;
 mod ssh;
 mod stages;
+mod world;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -47,6 +48,7 @@ pub(crate) use preflight::*;
 pub(crate) use removal::*;
 pub use ssh::*;
 pub(crate) use stages::*;
+pub(crate) use world::*;
 
 use portage_util::TempDir;
 

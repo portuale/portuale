@@ -15,7 +15,7 @@ Remote `--unmerge` and `--depclean` (#1167).
 - `--depclean-lib-check` (`lib_consumer_scan`) stats the files to key objects and follow soname links; the stand-in has no files, so running it there would be an approximation. The `NEEDED.ELF.2` sonames alone prove the scan empty (no scanned package provides a soname a kept package needs); otherwise the run is refused. Running the scan on the client would need the client binary installed, which `--pretend` must not do.
 
 ## fn run_deselect_helper
-- A remote merge leaves the client's world alone; a removal drops the atom with the same `deselect_from_world` the local unmerge uses, run on the client.
+- A remote merge records in the client's world (see `world.md`); a removal drops the atom with the same `deselect_from_world` the local unmerge uses, run on the client.
 
 ## Residues
 - `unmerge-backup`, elog modules, the info-dir regen and the preserved-libs notice of a local unmerge are not run on the server side of a remote removal; the client's `ebuild unmerge` does what it does for an `[uninstall]` row.

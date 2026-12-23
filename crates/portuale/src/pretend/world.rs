@@ -248,6 +248,17 @@ pub(crate) fn record_world_atoms(args: UpdateWorldFileArgs<'_>) -> Result<Vec<St
     commit_world_atoms(root, current, added)
 }
 
+/// Writes the atoms of `atoms` the world file does not have yet.
+pub(crate) fn add_world_atoms(root: &Path, atoms: &[String]) -> Result<(), String> {
+    let current = read_world_atoms(root)?;
+    let added = atoms
+        .iter()
+        .filter(|atom| !current.contains(atom))
+        .cloned()
+        .collect();
+    commit_world_atoms(root, current, added).map(|_| ())
+}
+
 /// Writes `added` (computed against `current`) into the world file and
 /// returns the atoms, sorted; prints nothing.
 fn commit_world_atoms(

@@ -201,12 +201,13 @@ pub(crate) struct FinishFailedMergeArgs<'a> {
     pub(crate) color: Colorizer,
 }
 
-/// After a failed merge run: what did land (a `--keep-going` run, or a failure
-/// after earlier packages) is recorded in `world`, then the info index and the
-/// GLEP 42 notice run when the vdb changed, like the end of a good run. A
-/// failure that merged nothing is silent; one whose only landed package failed
-/// its `pkg_postinst` skips the world record but still runs the info index and
-/// the notice.
+/// The end of a failed merge run, and of every remote one. What did land (a
+/// `--keep-going` run, or a failure after earlier packages) is recorded in
+/// `world`, then the info index and the GLEP 42 notice run when the vdb
+/// changed, like the end of a good run. A failure that merged nothing is
+/// silent; one whose only landed package failed its `pkg_postinst` skips the
+/// world record but still runs the info index and the notice. A remote run only
+/// records.
 // Portage: Scheduler.py (world update per merged package), post_emerge.py
 pub(crate) fn finish_failed_merge(args: FinishFailedMergeArgs<'_>) -> ExitCode {
     let FinishFailedMergeArgs {
@@ -220,6 +221,28 @@ pub(crate) fn finish_failed_merge(args: FinishFailedMergeArgs<'_>) -> ExitCode {
         selected_set_args,
         color,
     } = args;
+    // A remote run records on the stand-in `ROOT`, then on the client. The
+    // post-merge steps below are for a `ROOT` merged here.
+    if let Some(mut client) = failed.client {
+        if client.record
+            && let Some(code) = record_world_after_merge(RecordWorldAfterMergeArgs {
+                opts,
+                root,
+                entries: &failed.merged,
+                system_atoms,
+                repos,
+                config_root,
+                selected_set_args,
+            })
+        {
+            return code;
+        }
+        if let Err(e) = client.send() {
+            eprintln!("emerge: {e}");
+            return ExitCode::from(1);
+        }
+        return failed.code;
+    }
     if failed.merged.is_empty() && !failed.postinst_landed {
         return failed.code;
     }

@@ -136,6 +136,29 @@ pub(crate) struct ShowNothingToMergeArgs<'a> {
 
 /// An empty plan: Portage's "Nothing to merge" notices and exit.
 pub(crate) fn show_nothing_to_merge(args: ShowNothingToMergeArgs<'_>) -> Option<ExitCode> {
+    // An empty plan can still record favorites: a remote run sends them.
+    let client = crate::remote::peek_remote_exec()
+        .map(|ctx| crate::remote::ClientWorld::new(ctx, args.root, None))
+        .transpose();
+    let client = match client {
+        Ok(client) => client,
+        Err(e) => {
+            eprintln!("emerge: {e}");
+            return Some(ExitCode::from(1));
+        }
+    };
+    let code = record_nothing_to_merge(args)?;
+    if let Some(mut client) = client
+        && let Err(e) = client.send()
+    {
+        eprintln!("emerge: {e}");
+        return Some(ExitCode::from(1));
+    }
+    Some(code)
+}
+
+/// [`show_nothing_to_merge`] on the local `ROOT`.
+fn record_nothing_to_merge(args: ShowNothingToMergeArgs<'_>) -> Option<ExitCode> {
     let ShowNothingToMergeArgs {
         opts,
         show_merge_list,

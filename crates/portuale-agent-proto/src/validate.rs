@@ -640,6 +640,11 @@ static MRG_OPTIONS: &[MrgOption] = &[
         kind: MrgValue::Loose,
     },
     MrgOption {
+        long: "--oneshot",
+        takes_value: false,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
         long: "--unmerge",
         takes_value: false,
         kind: MrgValue::Loose,
@@ -775,13 +780,14 @@ static MRG_CHANGES_COMMAND: &[&str] = &[
 ];
 
 /// The update options, which a short word or `--deep=N` may also spell.
-const MRG_UPDATE_OPTIONS: &[&str] = &["--update", "--deep", "--newuse"];
+const MRG_SHORT_OPTIONS: &[&str] = &["--update", "--deep", "--newuse", "--oneshot"];
 
 /// What `--unmerge` and `--depclean` cannot be combined with.
 const MRG_NOT_WITH_REMOVAL: &[&str] = &[
     "--update",
     "--deep",
     "--newuse",
+    "--oneshot",
     "--keep-going",
     "--remote-binpkg",
     "--remote-list-installed",
@@ -789,7 +795,7 @@ const MRG_NOT_WITH_REMOVAL: &[&str] = &[
 
 /// Reads a short word or a `--deep` spelling made of update options only,
 /// with the shared option table. Returns the longs and the words used.
-fn parse_mrg_update(words: &[String]) -> Option<(Vec<&'static str>, usize)> {
+fn parse_mrg_short(words: &[String]) -> Option<(Vec<&'static str>, usize)> {
     let first = words.first()?;
     let short = first.starts_with('-') && !first.starts_with("--");
     if !short && first != "--deep" && !first.starts_with("--deep=") {
@@ -811,7 +817,7 @@ fn parse_mrg_update(words: &[String]) -> Option<(Vec<&'static str>, usize)> {
         if index != 0 {
             continue;
         }
-        if !MRG_UPDATE_OPTIONS.contains(&spec.long)
+        if !MRG_SHORT_OPTIONS.contains(&spec.long)
             || value.is_some_and(|value| value.parse::<u64>().is_err())
         {
             return None;
@@ -861,7 +867,7 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
             index += 1;
             continue;
         }
-        if let Some((longs, used)) = parse_mrg_update(&args[index..]) {
+        if let Some((longs, used)) = parse_mrg_short(&args[index..]) {
             if removal {
                 return Err(refusal(args, index, REASON_NOT_ALLOWED));
             }

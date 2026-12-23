@@ -1477,3 +1477,5 @@ A remote `mrg` applies package moves on the client (#1131): the preview changes 
 The agent's update class admits `--complete-graph` (#1166, ponte request). Proof: the new allowlist example failed before the change; the `portuale-agent-proto` and `portuale-agent` tests pass. No end-to-end agent job was run.
 
 A remote `mrg` can remove packages (`--unmerge`, `--depclean`) from the client's own state and update `@world` through the agent (#1167, #1168). Proof: new contract tests, `cargo test --release` (5528 passed) and the full contract suite (5378 passed, no failures), all with temporary roots over the local transport. No ssh client and no container bed were tried. Until #1170 is closed, a remote depclean can remove a package installed by `mrg`.
+
+A remote install records the requested atoms in the client's world (#1170), so remote depclean keeps them. Proof: `test_1170_remote_world_record.py` failed before the change; `cargo test --release` rc 0 and the full contract suite (5388 passed, no failures), local transport only.

@@ -246,6 +246,8 @@ pub(crate) struct RunRemotePlanArgs<'a> {
     pub(crate) portage_tmpdir: &'a std::path::Path,
     pub(crate) ctx: &'a RemoteContext,
     pub(crate) keep_going: bool,
+    /// Told what merged, to record it on the client.
+    pub(crate) world: &'a mut ClientWorld,
 }
 
 /// The read-only stages every remote plan passes before anything ships,
@@ -379,6 +381,7 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
         portage_tmpdir,
         ctx,
         keep_going,
+        world,
     } = args;
     use portage_repo::PretendOutcome;
     use std::collections::HashMap;
@@ -421,6 +424,7 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
             .any(|e| ships(&e.outcome) || crate::emerge_build::is_uninstall(e))
     {
         ensure_client_binary(ctx, control).map_err(crate::events::remote_fail)?;
+        world.binary_ready = true;
     }
     // The plan was made on the moved state: move the client first.
     if let Some(moves) = &ctx.moves {
@@ -510,6 +514,7 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
             install_mask_prunes_usr_share,
             regen_features: Some(&regen_features),
             regen_bzip2: Some(&regen_bzip2),
+            world: &mut *world,
         });
         match unit {
             Ok(()) => {
@@ -589,6 +594,7 @@ pub(crate) struct RunOneRemoteUnitArgs<'a> {
     pub(crate) install_mask_prunes_usr_share: bool,
     pub(crate) regen_features: Option<&'a str>,
     pub(crate) regen_bzip2: Option<&'a str>,
+    pub(crate) world: &'a mut ClientWorld,
 }
 
 /// One merge-bound plan entry end to end: locate the binpkg (binhost
@@ -613,6 +619,7 @@ pub(crate) fn run_one_remote_unit(args: RunOneRemoteUnitArgs<'_>) -> Result<(), 
         install_mask_prunes_usr_share,
         regen_features,
         regen_bzip2,
+        world,
     } = args;
     let binpkg_path = if entry.remote_binary {
         let (binrepo, record) =
@@ -679,7 +686,7 @@ pub(crate) fn run_one_remote_unit(args: RunOneRemoteUnitArgs<'_>) -> Result<(), 
         file: client_ledger_file(ctx),
         line: ledger_entry.line(),
     };
-    run_binpkg_flow(RunBinpkgFlowArgs {
+    let postinst_ok = run_binpkg_flow(RunBinpkgFlowArgs {
         ctx,
         control,
         binpkg_path: &binpkg_path,
@@ -691,6 +698,12 @@ pub(crate) fn run_one_remote_unit(args: RunOneRemoteUnitArgs<'_>) -> Result<(), 
         regen_features,
         regen_bzip2,
     })?;
+    // As locally, a failed `pkg_postinst` records no world entry.
+    if postinst_ok {
+        world.unit_merged(entry);
+    } else {
+        world.postinst_failed = true;
+    }
     record_server_ledger(server_ledger_base, &ctx.hostname, &ledger_entry)?;
     Ok(())
 }

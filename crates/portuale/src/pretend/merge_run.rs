@@ -15,6 +15,8 @@ pub(crate) struct FailedMerge {
     /// A `pkg_postinst` failure still merged its files, so the post-merge
     /// steps run for it although it has no world entry.
     pub(crate) postinst_landed: bool,
+    /// Set by a remote run: the client's world files to update.
+    pub(crate) client: Option<Box<crate::remote::ClientWorld>>,
 }
 
 impl FailedMerge {
@@ -23,6 +25,7 @@ impl FailedMerge {
             code,
             merged: Vec::new(),
             postinst_landed: false,
+            client: None,
         })
     }
 }
@@ -171,6 +174,7 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
             code: ExitCode::from(1),
             merged: merged_entries(entries, &unmerged.mergelist, &e.report.postinst_failed),
             postinst_landed: !e.report.postinst_failed.is_empty(),
+            client: None,
         });
     }
     None
@@ -217,7 +221,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
     } = opts;
     // Remote execution (`mrg --remote-hostname` + `--getbinpkgonly`): the same
     // entries run through the remote plan instead. Binary-only is enforced
-    // (exit 2); resume/world bookkeeping is skipped (the client owns it).
+    // (exit 2); no resume list is saved, and the world files are the client's.
     // The `$PKGDIR` is the placed config's own, not the process env's.
     if let Some(mut rctx) = crate::remote::take_remote_exec() {
         if let Err(e) = crate::remote::check_binary_plan(entries) {
@@ -225,7 +229,15 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
             return FailedMerge::plain(ExitCode::from(2));
         }
         crate::remote::protect_from_config(&mut rctx, config);
-        if let Err(e) = crate::remote::run_remote_plan(crate::remote::RunRemotePlanArgs {
+        let recorder = merge_options.world_recorder.clone();
+        let mut world = match crate::remote::ClientWorld::new(rctx.clone(), root, recorder) {
+            Ok(world) => Box::new(world),
+            Err(e) => {
+                eprintln!("emerge: {e}");
+                return FailedMerge::plain(ExitCode::from(1));
+            }
+        };
+        let result = crate::remote::run_remote_plan(crate::remote::RunRemotePlanArgs {
             entries,
             config,
             repos,
@@ -234,15 +246,34 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
             portage_tmpdir,
             ctx: &rctx,
             keep_going,
-        }) {
-            eprintln!("emerge: {e}");
-            return FailedMerge::plain(ExitCode::from(1));
-        }
+            world: &mut world,
+        });
+        let code = match &result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("emerge: {e}");
+                ExitCode::from(1)
+            }
+        };
         // No post-merge notice here by construction: the remote plan merges onto
         // the remote host (the local vdb is never touched), so Portage's
         // vdb-changed gate evaluates false; and this path is never `--pretend`.
         // Portage: post_emerge.py
-        return FailedMerge::plain(ExitCode::from(0));
+        // The world record of a local run: the whole plan after a success,
+        // else only what merged.
+        let whole = result.is_ok() && !world.postinst_failed;
+        let merged = if whole {
+            entries.clone()
+        } else {
+            std::mem::take(&mut world.merged)
+        };
+        world.record = whole || !merged.is_empty();
+        return Some(FailedMerge {
+            code,
+            merged,
+            postinst_landed: false,
+            client: Some(world),
+        });
     }
     // Persist the full mergelist BEFORE the first merge runs, so a SIGKILL
     // mid-merge still leaves `--resume` something to replay. Unconditional:
@@ -333,6 +364,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
             code: ExitCode::from(1),
             merged: merged_entries(entries, &unmerged.mergelist, &e.report.postinst_failed),
             postinst_landed: !e.report.postinst_failed.is_empty(),
+            client: None,
         });
     }
     None

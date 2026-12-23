@@ -608,6 +608,7 @@
 - [crates/portuale/src/remote/tests/preflight.rs](portuale/remote/tests/preflight.md) — Preflight-gate, unpack-driver and merge-driver behaviour tests.
 - [crates/portuale/src/remote/tests/ssh.rs](portuale/remote/tests/ssh.md) — Context moved out of the code comments.
 - [crates/portuale/src/remote/tests/stages.rs](portuale/remote/tests/stages.md) — Merge-driver and regen-stage behaviour tests.
+- [crates/portuale/src/remote/world.rs](portuale/remote/world.md) — The client's world files on a remote install (#1170).
 - [crates/portuale/src/remote_bundle.rs](portuale/remote_bundle.md) — Remote-merge wire bundles: one binpkg prepared for stdin streaming.
 - [crates/portuale/src/self_exe.rs](portuale/self_exe.md) — The running binary's path, resolved once for `PORTUALE_BIN` re-execs.
 - [crates/portuale/src/sys_types.rs](portuale/sys_types.md) — Context moved out of the code comments.

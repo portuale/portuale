@@ -68,3 +68,6 @@ The world and world_sets files.
 ## fn collect_installed_sets
 - Portage `_unmerge_display`'s own `installed_sets` -- every custom set directly or indirectly selected via `world_sets` (Portage `WorldSelectedSetsSet`), paired with its *direct* atoms only (not recursively flattened, unlike `resolve_custom_set` -- the "still listed in the following package sets" warning names the set that *directly* contains the package). BFS over the `@`-references, cycle-guarded. A referenced-but-missing set is dropped silently here (Portage `eerror`s "Unknown set" and moves on) -- a documented narrowing.
 - Backlog #341 S8: direct atoms are filtered with `is_valid_set_atom` (the loader drops them in Portage too); nested `@` references still queue.
+
+## fn add_world_atoms
+- #1170: the client half of a remote install (`__helper record-world`): the atoms were chosen on the server by `world_file_additions`; only the ones already present are skipped here.

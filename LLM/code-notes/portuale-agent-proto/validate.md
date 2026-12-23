@@ -87,5 +87,8 @@ write) are admitted.
 
 ## validate_mrg: update options and removals (#1168, #1167)
 
-- `parse_mrg_update` reads a short word or a `--deep` spelling with `portage_emerge_args::parse_recognized`, the emerge table. Every option in the word must be `--update`, `--deep` or `--newuse`, and a `--deep` value a number; otherwise the word falls through to the exact-long rows and is refused. `-D2` is not a row of that table and stays refused, as for the `emerge` classes. They count as `other_remote`, so they still need `--remote-hostname`.
+- `parse_mrg_short` (was `parse_mrg_update`; `-1`/`--oneshot` joined the set in #1170) reads a short word or a `--deep` spelling with `portage_emerge_args::parse_recognized`, the emerge table. Every option in the word must be `--update`, `--deep`, `--newuse` or `--oneshot` (`MRG_SHORT_OPTIONS`), and a `--deep` value a number; otherwise the word falls through to the exact-long rows and is refused. `-D2` is not a row of that table and stays refused, as for the `emerge` classes. They count as `other_remote`, so they still need `--remote-hostname`.
 - `--unmerge` / `--depclean` (owner, 2026-12-23; ponte): a hostname is required as an option of its own (a host spelled inside another option's value does not count), so an agent job cannot remove packages from the server through `mrg`. Atoms only (`JobClass::Unmerge` positional check refuses sets). `--keep-going` is refused: a remote removal stops at the first failure.
+
+## static MRG_OPTIONS (`--oneshot`, #1170)
+- A remote install records in the client's world, so ponte must be able to ask for a one-shot install. `--oneshot` is refused with `--unmerge` and `--depclean` (`MRG_NOT_WITH_REMOVAL`). `mrg` itself had no `--oneshot` row before #1170.

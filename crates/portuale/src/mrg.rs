@@ -345,6 +345,16 @@ const OPTIONS: &[Opt] = &[
         help: "suppress the spinner",
     },
     Opt {
+        id: "oneshot",
+        long: "--oneshot",
+        alias: None,
+        short: Some('1'),
+        kind: Kind::Flag,
+        choices: &[],
+        missing: "",
+        help: "do not add the packages to the world file",
+    },
+    Opt {
         id: "onlydeps",
         long: "--onlydeps",
         alias: None,
@@ -1249,6 +1259,7 @@ fn emerge_handles(long: &str) -> bool {
             | "--newuse"
             | "--nodeps"
             | "--noreplace"
+            | "--oneshot"
             | "--onlydeps"
             | "--pretend"
             | "--resume"

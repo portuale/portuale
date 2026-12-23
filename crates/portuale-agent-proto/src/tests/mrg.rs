@@ -65,13 +65,14 @@ const GOOD: &[&str] = &[
 ];
 
 /// Every long the class admits, in OPTIONS-table order.
-const PINNED: [&str; 30] = [
+const PINNED: [&str; 31] = [
     "--getbinpkgonly",
     "--pretend",
     "--keep-going",
     "--update",
     "--deep",
     "--newuse",
+    "--oneshot",
     "--unmerge",
     "--depclean",
     "--remote-hostname",
@@ -102,7 +103,7 @@ const PINNED: [&str; 30] = [
 fn mrg_value(long: &str) -> Option<&'static str> {
     match long {
         "--getbinpkgonly" | "--pretend" | "--keep-going" | "--remote-require-ledger-match" => None,
-        "--update" | "--deep" | "--newuse" | "--unmerge" | "--depclean" => None,
+        "--update" | "--deep" | "--newuse" | "--oneshot" | "--unmerge" | "--depclean" => None,
         "--remote-hostname" => Some("localtest"),
         "--remote-user" => Some("tester"),
         "--remote-port" => Some("2222"),
@@ -842,6 +843,34 @@ fn mrg_accepts_the_update_options_in_every_spelling() {
         words.push("@world");
         assert_eq!(accepts(&words).positionals, ["@world"], "{words:?}");
     }
+}
+
+/// A one-shot install is asked for in any spelling, alone or bundled, and
+/// never with a removal.
+#[test]
+fn mrg_admits_oneshot() {
+    for options in [
+        &["--oneshot"][..],
+        &["-1"],
+        &["-1uDN"],
+        &["--oneshot", "--keep-going"],
+    ] {
+        let mut words = vec!["--getbinpkgonly", "--remote-hostname", "h"];
+        words.extend(options);
+        words.push("dev-libs/a");
+        let validated = accepts(&words);
+        assert!(
+            validated.options.iter().any(|o| o.long == "--oneshot"),
+            "{words:?}"
+        );
+    }
+    for action in ["--unmerge", "--depclean"] {
+        for flag in ["--oneshot", "-1"] {
+            refuses(&[action, "--remote-hostname", "h", flag, "dev-libs/a"], &[]);
+        }
+    }
+    let words = ["--getbinpkgonly", "--oneshot=y", "dev-libs/a"];
+    assert_eq!(refuses(&words, &[]).index, 1);
 }
 
 /// A short word stays refused unless every letter in it is an update option.
