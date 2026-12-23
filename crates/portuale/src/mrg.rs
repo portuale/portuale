@@ -1058,7 +1058,7 @@ const OPTIONS: &[Opt] = &[
         kind: Kind::Value,
         choices: &[],
         missing: "",
-        help: "binhost-index cache side, informational: server:<path> only (default server:<root>/var/cache/edb); the client has no binhosts",
+        help: "where the server keeps the binhost index cache: server:<path> (default the server's <ROOT>/var/cache/edb); the client has no binhosts",
     },
     Opt {
         id: "remote_ledger_dir",
@@ -2336,10 +2336,7 @@ mod tests {
             ctx.vdb,
             crate::remote::ConfigPlacement::Client("/var/db/pkg".to_string())
         );
-        assert_eq!(
-            ctx.edb,
-            crate::remote::ConfigPlacement::Server("/var/cache/edb".to_string())
-        );
+        assert_eq!(ctx.edb, None);
         assert_eq!(ctx.ledger_dir, None);
         assert!(!ctx.require_ledger_match);
         assert!(!ctx.config_protect_explicit);
@@ -2389,10 +2386,10 @@ mod tests {
             ctx.vdb,
             crate::remote::ConfigPlacement::Server("/srv/vdb".to_string())
         );
-        assert_eq!(
-            ctx.edb,
-            crate::remote::ConfigPlacement::Server("/client-root/var/cache/edb".to_string())
-        );
+        assert_eq!(ctx.edb, None);
+        let m = parse(&["--remote-hostname", "h", "--remote-edb=server:/srv/edb"]).unwrap();
+        let edb = check_remote(&m).unwrap().expect("remote mode").edb;
+        assert_eq!(edb, Some(std::path::PathBuf::from("/srv/edb")));
         assert_eq!(ctx.ledger_dir.as_deref(), Some("/srv/ledgers"));
         assert_eq!(ctx.config_protect, "/custom");
         assert!(ctx.config_protect_explicit);

@@ -433,7 +433,8 @@ fn circular_package_str(
     );
     let kind = if binary { "binary" } else { "ebuild" };
     let mut out = format!("({head}, {kind} scheduled for merge");
-    if root != Path::new("/") {
+    let root = crate::remote::shown_root(root);
+    if *root != *Path::new("/") {
         out.push_str(&format!(" to '{}'", root.display()));
     }
     out.push(')');
@@ -646,14 +647,14 @@ pub(crate) fn show_skipped_updates(args: ShowSkippedUpdatesArgs<'_>) {
                 let cpv = s.consumer_cpv.split(':').next().unwrap_or(&s.consumer_cpv);
                 let state = if s.consumer_installed {
                     let place = if other_root {
-                        format!(" in '{}'", own_root.display())
+                        format!(" in '{}'", crate::remote::shown_root(own_root).display())
                     } else {
                         String::new()
                     };
                     format!("installed{place}")
                 } else {
                     let place = if other_root {
-                        format!(" to '{}'", own_root.display())
+                        format!(" to '{}'", crate::remote::shown_root(own_root).display())
                     } else {
                         String::new()
                     };

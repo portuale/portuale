@@ -428,8 +428,8 @@ pub(crate) fn root_suffix(
     } else {
         Some(target_root)
     };
-    match own_root {
-        Some(root) if root != Path::new("/") => format!("to {}", root.display()),
+    match own_root.map(crate::remote::shown_root) {
+        Some(root) if *root != *Path::new("/") => format!("to {}", root.display()),
         _ => String::new(),
     }
 }

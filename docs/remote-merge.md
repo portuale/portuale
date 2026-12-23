@@ -279,11 +279,11 @@ The resolve reads installed state from the client only. For the run, the
 server builds a temporary stand-in `ROOT` holding the client's vdb (or the
 `server:` tree of `--remote-vdb`), `var/lib/portage/world`, `world_sets` and
 `preserved_libs_registry`, `etc/profile.env` and `etc/ld.so.conf`, with an
-empty file for each preserved library. The server's own `ROOT` is neither read
+empty file for each preserved library the client still has. The server's own `ROOT` is neither read
 for installed state nor written: a remote run applies no global updates. The
 news notice counts the client's read state (`var/lib/gentoo/news`, copied into
-the stand-in) and writes nothing back. The binhost index cache stays under the server's
-`ROOT/var/cache/edb`.
+the stand-in) and writes nothing back. The binhost index cache stays on the
+server: its `ROOT/var/cache/edb`, or the `--remote-edb` directory.
 
 | Data | Default | Notes |
 |---|---|---|
@@ -376,7 +376,7 @@ Required values are clap-required; unknown values exit 2 via clap.
 | `--remote-workdir` | Value | `/var/tmp/portage-remote` | client per-unit work area. |
 | `--remote-etc-portage` | Value | `client:/etc/portage` | `server:<path>` pulls from server instead (§7). |
 | `--remote-vdb` | Value | `client:/var/db/pkg` | `server:<path>` = stateless-client degrade (§7). |
-| `--remote-edb` | Value | `server:<edb-cache>` | informational; always server. |
+| `--remote-edb` | Value | `server:<edb-cache>` | binhost index cache directory on the server; default its `ROOT/var/cache/edb`. |
 | `--remote-timeout` | Value | `10` | ssh connect timeout (ansible `timeout`). |
 | `--remote-max-clock-skew` | Value | `900` | abort if `|server - client|` clock differs by more seconds (`0` disables; §5.5). |
 | `--remote-ssh-args` | Value | `-o ControlMaster=auto -o ControlPersist=60s` | passthrough (ansible `ssh_args`). |

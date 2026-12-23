@@ -257,6 +257,21 @@ pub(crate) struct ClientRoot {
     _dir: TempDir,
 }
 
+/// A temp dir holding the client's `etc/profile.env`, to load the config
+/// from without the server's `ROOT`.
+///
+/// # Errors
+///
+/// The pull failed.
+pub(crate) fn place_client_env(
+    ctx: &RemoteContext,
+    control: Option<&std::path::Path>,
+) -> Result<TempDir, String> {
+    let dir = TempDir::new("portuale-remote-env");
+    pull_files(ctx, control, &ctx.root, &["etc/profile.env"], dir.path())?;
+    Ok(dir)
+}
+
 /// The client's environment files the config and the library search read,
 /// and its news read state.
 const CLIENT_FILES: &[&str] = &["etc/profile.env", "etc/ld.so.conf", "var/lib/gentoo/news"];
@@ -296,13 +311,18 @@ pub(crate) fn place_client_root(
             std::os::unix::fs::symlink(path, &vdb).map_err(io)?;
         }
     }
-    // The binhost index cache stays the server's own.
-    let cache = server_root.join("var/cache/edb/binhost");
+    // The binhost index cache stays on the server.
+    let cache = match &ctx.edb {
+        Some(edb) => std::path::absolute(edb).map_err(io)?,
+        None => server_root.join("var/cache/edb"),
+    }
+    .join("binhost");
     if std::fs::create_dir_all(&cache).is_ok() {
         std::fs::create_dir_all(root.join("var/cache/edb")).map_err(io)?;
         std::os::unix::fs::symlink(&cache, root.join("var/cache/edb/binhost")).map_err(io)?;
     }
-    stand_in_preserved_libs(root).map_err(io)?;
+    stand_in_preserved_libs(ctx, control, root)?;
+    ctx.stand_in = Some(root.to_path_buf());
     Ok(ClientRoot {
         _root: EnvOverride::set("ROOT", root),
         _running_root: EnvOverride::set("PORTAGE_RUNNING_ROOT", root),
@@ -310,29 +330,41 @@ pub(crate) fn place_client_root(
     })
 }
 
-/// An empty file for every library in the client's registry: the resolve
-/// drops registry paths that do not exist under `ROOT`.
-fn stand_in_preserved_libs(root: &std::path::Path) -> std::io::Result<()> {
+/// An empty file for every library of the client's registry that the client
+/// still has: the resolve drops registry paths that do not exist under `ROOT`.
+fn stand_in_preserved_libs(
+    ctx: &RemoteContext,
+    control: Option<&std::path::Path>,
+    root: &std::path::Path,
+) -> Result<(), String> {
     let Ok(registry) = portage_vdb::for_root(root).preserved_libs() else {
         return Ok(());
     };
-    for entry in registry.entries.values() {
-        for path in &entry.paths {
-            // Client text: fold `..` so nothing lands outside `root`, and
-            // never write through the linked database.
-            let path = lexical_normalize(&std::path::Path::new("/").join(path));
-            let Ok(relative) = path.strip_prefix("/") else {
-                continue;
-            };
-            if relative.starts_with("var") {
-                continue;
-            }
-            let file = root.join(relative);
-            if let Some(parent) = file.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(file, "")?;
+    let mut wanted = Vec::new();
+    for path in registry.entries.values().flat_map(|entry| &entry.paths) {
+        // Client text: fold `..` so nothing lands outside `root`, and
+        // never write through the linked database.
+        let path = lexical_normalize(&std::path::Path::new("/").join(path));
+        if let Ok(relative) = path.strip_prefix("/")
+            && !relative.starts_with("var")
+        {
+            wanted.push(relative.to_string_lossy().into_owned());
         }
+    }
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let io = |e: std::io::Error| format!("mrg: preparing the client root: {e}");
+    for relative in client_files(ctx, control, &ctx.root, &wanted)? {
+        // Only names that were asked for.
+        if !wanted.contains(&relative) {
+            continue;
+        }
+        let file = root.join(relative);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).map_err(io)?;
+        }
+        std::fs::write(file, "").map_err(io)?;
     }
     Ok(())
 }

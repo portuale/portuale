@@ -25,7 +25,10 @@ Remote binary-package merge over SSH (`mrg --remote-*`): option validation and s
 - The `REMOTE_OPTION_IDS` presence check must see both `Value` string options and `Flag` bools (which `get_one::<String>` would panic on).
 
 ## fn check_remote (edb)
-- Informational (plan §7/§10): the client has no binhosts. Records intent for a future slice that threads it through.
+- The client has no binhosts, so only `server:` parses (plan §7/§10). #1132: the value is read by `place_client_root`; `None` means the server's own `ROOT/var/cache/edb`, resolved there and not at parse time.
+
+## fn shown_root
+- #1136: a remote run resolves on a stand-in `ROOT`; rows and the `to '<root>'` notes must name `--remote-root`, as Portage would on the client. Only the exact stand-in path is replaced, so other roots are untouched. The ` for <root>/` suffix of `set_display_root` stays empty (target and running root are the same stand-in).
 
 ## const REMOTE_OPTION_IDS (listing)
 - `remote_list_installed` rides the remote block last (OPTIONS-table order), so the flag without `--remote-hostname` is the same usage error as every other companion option.

@@ -120,7 +120,7 @@ refused. The three pins are in
 
 The `mrg` class admits exactly the remote-run surface: `--getbinpkgonly`
 (which every job must carry, except the installed listing), `--pretend`,
-`--keep-going` and the 22 `--remote-*` longs, each with a value check by kind. The class is deny-by-default: a word outside that set
+`--keep-going` and 21 of the `--remote-*` longs (not `--remote-edb`, which names a server directory to write), each with a value check by kind. The class is deny-by-default: a word outside that set
 never reaches the command. Three of the admitted options hand a capability
 to whoever holds a client certificate, so they deserve plain words.
 

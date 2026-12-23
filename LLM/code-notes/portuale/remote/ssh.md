@@ -18,3 +18,6 @@ The ssh transport: argv, control sockets, running scripts, copying files.
 
 ## static PULL_DIR_CALLS (test-only)
 - Counts `pull_dir` spawns so the listing test proves the client tree crosses the connection exactly once (test-only counter, compiled out of release builds).
+
+## fn client_files
+- #1134: asks the client which preserved-library paths are still files; the list goes on stdin with the script, so its length is not bounded by argv.

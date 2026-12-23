@@ -154,6 +154,17 @@ pub(crate) fn remote_exec_pending() -> bool {
     REMOTE_EXEC.read().unwrap().is_some()
 }
 
+/// The root to name in output: the client's `--remote-root` when `root` is
+/// the stand-in a remote run resolves on.
+pub(crate) fn shown_root(root: &Path) -> std::borrow::Cow<'_, Path> {
+    match REMOTE_EXEC.read().unwrap().as_ref() {
+        Some(ctx) if ctx.stand_in.as_deref() == Some(root) => {
+            std::path::PathBuf::from(format!("{}/", ctx.root.trim_end_matches('/'))).into()
+        }
+        _ => root.into(),
+    }
+}
+
 /// A copy of the published remote execution, left in place.
 pub(crate) fn peek_remote_exec() -> Option<RemoteContext> {
     REMOTE_EXEC.read().unwrap().clone()
@@ -199,10 +210,11 @@ pub struct RemoteContext {
     pub vdb: ConfigPlacement,
     /// The client database already copied to the server for the resolve.
     pub pulled_vdb: Option<std::path::PathBuf>,
-    /// Binhost-index cache side, informational (default
-    /// `server:<root>/var/cache/edb`): the client has no binhosts, so
-    /// only `server:` parses -- the resolve reads its own cache.
-    pub edb: ConfigPlacement,
+    /// The server's stand-in `ROOT` for this resolve.
+    pub stand_in: Option<std::path::PathBuf>,
+    /// Where the server keeps the binhost index cache (`--remote-edb`);
+    /// `None` is its own `<ROOT>/var/cache/edb`.
+    pub edb: Option<std::path::PathBuf>,
     /// Server ledger directory override (`None` =
     /// `<placed-PKGDIR>/remote-ledger`).
     pub ledger_dir: Option<String>,
@@ -354,12 +366,11 @@ pub fn check_remote(matches: &ArgMatches) -> Result<Option<RemoteContext>, Strin
         None => ConfigPlacement::Client(format!("{}/var/db/pkg", root.trim_end_matches('/'))),
         Some(raw) => ConfigPlacement::parse("--remote-vdb", &raw)?,
     };
-    // Informational: the client has no binhosts, so only `server:`
-    // parses; the resolve reads its own cache.
+    // The client has no binhosts, so only `server:` parses.
     let edb = match get(matches, "remote_edb") {
-        None => ConfigPlacement::Server(format!("{}/var/cache/edb", root.trim_end_matches('/'))),
+        None => None,
         Some(raw) => match ConfigPlacement::parse("--remote-edb", &raw)? {
-            placement @ ConfigPlacement::Server(_) => placement,
+            ConfigPlacement::Server(path) => Some(std::path::PathBuf::from(path)),
             ConfigPlacement::Client(_) => {
                 return Err(
                     "mrg: --remote-edb must be server:<path> (the client has no binhosts)"
@@ -406,6 +417,7 @@ pub fn check_remote(matches: &ArgMatches) -> Result<Option<RemoteContext>, Strin
         },
         vdb,
         pulled_vdb: None,
+        stand_in: None,
         edb,
         ledger_dir: get(matches, "remote_ledger_dir").filter(|d| !d.is_empty()),
         require_ledger_match: matches.get_flag("remote_require_ledger_match"),

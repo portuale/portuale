@@ -393,8 +393,8 @@ pub(crate) fn skipped_header_root_suffix(
     running_root: Option<&Path>,
 ) -> String {
     let own: Option<&Path> = if running { running_root } else { Some(root) };
-    match own {
-        Some(r) if r != Path::new("/") => {
+    match own.map(crate::remote::shown_root) {
+        Some(r) if *r != *Path::new("/") => {
             format!(" for {}/", r.display().to_string().trim_end_matches('/'))
         }
         _ => String::new(),

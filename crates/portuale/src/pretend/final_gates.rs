@@ -93,7 +93,8 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
                 ),
             );
         }
-        let root_suffix = if root == Path::new("/") {
+        let root = crate::remote::shown_root(root);
+        let root_suffix = if *root == *Path::new("/") {
             String::new()
         } else {
             format!(" to '{}'", root.display())

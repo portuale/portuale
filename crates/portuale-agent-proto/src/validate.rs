@@ -575,11 +575,8 @@ enum MrgValue {
     FreeText,
     /// One of a closed set.
     Choice(&'static [&'static str]),
-    /// `server:<path>` or `client:<path>`; edb takes `server:` only.
-    Placement {
-        /// Whether `client:` is refused.
-        server_only: bool,
-    },
+    /// `server:<path>` or `client:<path>`.
+    Placement,
     /// Whatever the runtime accepts today; the value must be present.
     Loose,
 }
@@ -675,17 +672,12 @@ static MRG_OPTIONS: &[MrgOption] = &[
     MrgOption {
         long: "--remote-etc-portage",
         takes_value: true,
-        kind: MrgValue::Placement { server_only: false },
+        kind: MrgValue::Placement,
     },
     MrgOption {
         long: "--remote-vdb",
         takes_value: true,
-        kind: MrgValue::Placement { server_only: false },
-    },
-    MrgOption {
-        long: "--remote-edb",
-        takes_value: true,
-        kind: MrgValue::Placement { server_only: true },
+        kind: MrgValue::Placement,
     },
     MrgOption {
         long: "--remote-ledger-dir",
@@ -918,11 +910,9 @@ fn check_mrg_value(check: MrgValueArgs<'_>) -> Result<(), InvalidArg> {
         MrgValue::Uint => value.parse::<u64>().is_ok(),
         MrgValue::FreeText => !value.is_empty(),
         MrgValue::Choice(choices) => choices.contains(&value),
-        MrgValue::Placement { server_only } => match value.split_once(':') {
-            Some(("server", path)) => !path.is_empty(),
-            Some(("client", path)) => !path.is_empty() && !server_only,
-            _ => false,
-        },
+        MrgValue::Placement => value
+            .split_once(':')
+            .is_some_and(|(side, path)| matches!(side, "server" | "client") && !path.is_empty()),
         MrgValue::Loose => !value.is_empty(),
     };
     if ok {

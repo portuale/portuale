@@ -306,6 +306,40 @@ pub(crate) fn pull_files(
     unpack_tar(&output.stdout, local_dir)
 }
 
+/// Which of `files` (relative to the client's `base`) are files there,
+/// following symlinks.
+///
+/// # Errors
+///
+/// The client script failed.
+pub(crate) fn client_files(
+    ctx: &RemoteContext,
+    control: Option<&std::path::Path>,
+    base: &str,
+    files: &[String],
+) -> Result<Vec<String>, String> {
+    let words: Vec<String> = files.iter().map(|f| sh_quote(f)).collect();
+    let script = format!(
+        "cd -- {} || exit 1\nfor f in {}; do [ -f \"$f\" ] && printf '%s\\0' \"$f\"; done\nexit 0\n",
+        sh_quote(base),
+        words.join(" "),
+    );
+    let output = run_script_stdin(ctx, control, &script)?;
+    if !output.status.success() {
+        return Err(format!(
+            "mrg: checking the preserved libraries under {base} on {} failed (exit {})",
+            ctx.hostname,
+            output.status.code().unwrap_or(-1)
+        ));
+    }
+    Ok(output
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|name| !name.is_empty())
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+        .collect())
+}
+
 /// Unpack a tar stream into `local_dir`, creating it.
 fn unpack_tar(bytes: &[u8], local_dir: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir_all(local_dir).map_err(|e| format!("{}: {e}", local_dir.display()))?;

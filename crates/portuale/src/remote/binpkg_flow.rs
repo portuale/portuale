@@ -600,14 +600,21 @@ pub(crate) fn run_bundle_stage(
         }
     };
     let config_dir = _placed.dir.to_path_buf();
-    let (_repos, config) =
-        match crate::pretend::load_repos_and_config(&config_dir, &portage_repo::root_from_env()) {
-            Ok(loaded) => loaded,
-            Err(message) => {
-                eprintln!("mrg: --remote-binpkg: cannot resolve the client config: {message}");
-                return ExitCode::from(1);
-            }
-        };
+    let env_root = match place_client_env(ctx, control) {
+        Ok(dir) => dir,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(1);
+        }
+    };
+    let (_repos, config) = match crate::pretend::load_repos_and_config(&config_dir, env_root.path())
+    {
+        Ok(loaded) => loaded,
+        Err(message) => {
+            eprintln!("mrg: --remote-binpkg: cannot resolve the client config: {message}");
+            return ExitCode::from(1);
+        }
+    };
     let (install_mask, install_mask_prunes_usr_share) =
         crate::pretend::config_install_mask(&config);
     let regen_features = crate::pretend::config_features_string(&config);
