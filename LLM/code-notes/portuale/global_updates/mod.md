@@ -8,6 +8,7 @@ The `_do_global_updates` port (backlog #576): the mtime-gated scan, the per-root
 - The main repo's name for the `DEFAULT` alias and the matchers, extracted once per run.
 
 ## struct GlobalUpdatesSettings
+- #1131: `key_root` is set only by the client helper of a remote run, so the `mtimedb["updates"]` keys are the server repo paths, not the unpack dir.
 - The per-root settings halves `_do_global_updates` reads: the two `CONFIG_PROTECT` lists, the case flag, `$PKGDIR`, and the binpkg writer halves (`binpkg-multi-instance`, `BINPKG_COMPRESS` + flags, `MAKEOPTS`, bzip2 command, `compress-index`).
 
 ## fn settings_for

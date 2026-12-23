@@ -296,6 +296,7 @@ mod tests {
             portage_bzip2_command: None,
             makeopts: None,
             compress_index: true,
+            key_root: None,
         };
         let mut out = Vec::new();
         let applied = run_global_updates(RunGlobalUpdatesArgs {

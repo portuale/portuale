@@ -284,6 +284,7 @@ fn run_readonly_gates(
             ));
         }
     }
+    check_moves_reach_vdb(ctx)?;
     // Vdb shadow for the pre-ship pre-check: pulled once for client
     // placement, read directly for server placement.
     let shadow = load_vdb_shadow(ctx, control).map_err(crate::events::remote_fail)?;
@@ -408,11 +409,16 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
     // Client-binary install (a client mutation, so after the read-only
     // stages): one stage per invocation, only when at least one unit
     // ships. `--pretend` never reaches here.
-    if entries
-        .iter()
-        .any(|e| ships(&e.outcome) || crate::emerge_build::is_uninstall(e))
+    if ctx.moves.is_some()
+        || entries
+            .iter()
+            .any(|e| ships(&e.outcome) || crate::emerge_build::is_uninstall(e))
     {
         ensure_client_binary(ctx, control).map_err(crate::events::remote_fail)?;
+    }
+    // The plan was made on the moved state: move the client first.
+    if let Some(moves) = &ctx.moves {
+        ship_moves(ctx, control, moves).map_err(crate::events::remote_fail)?;
     }
     // Packages whose merge failed or was dropped: an `[uninstall]` row
     // that follows one of them stays undone.

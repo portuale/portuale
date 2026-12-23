@@ -80,7 +80,11 @@ pub(crate) fn updates_force_for_roots(args: UpdatesForRootsArgs<'_>) -> bool {
     // Portage: lib/portage/data.py, _unprivileged_mode
     let privileged = crate::privileges::is_privileged(target);
     let sandboxed = std::env::var_os("SANDBOX_ACTIVE").is_some();
-    let target_settings = crate::global_updates::settings_for(config);
+    let mut target_settings = crate::global_updates::settings_for(config);
+    // A remote run moves the client's copy, never the server's own binpkgs.
+    if crate::remote::remote_exec_pending() {
+        target_settings.pkgdir = target.join("var/cache/no-binpkgs");
+    }
     let target_applied = match run_global_updates(RunGlobalUpdatesArgs {
         root: target,
         repos,

@@ -24,6 +24,7 @@ mod config_place;
 mod host_keys;
 mod ledger;
 mod merge_script;
+mod moves;
 mod plan;
 mod preflight;
 mod ssh;
@@ -38,6 +39,8 @@ pub(crate) use config_place::*;
 pub(crate) use host_keys::*;
 pub(crate) use ledger::*;
 pub(crate) use merge_script::*;
+pub use moves::PendingMoves;
+pub(crate) use moves::*;
 pub use plan::*;
 pub(crate) use preflight::*;
 pub use ssh::*;
@@ -212,6 +215,8 @@ pub struct RemoteContext {
     pub pulled_vdb: Option<std::path::PathBuf>,
     /// The server's stand-in `ROOT` for this resolve.
     pub stand_in: Option<std::path::PathBuf>,
+    /// Package moves the client has not applied, found while resolving.
+    pub moves: Option<PendingMoves>,
     /// Where the server keeps the binhost index cache (`--remote-edb`);
     /// `None` is its own `<ROOT>/var/cache/edb`.
     pub edb: Option<std::path::PathBuf>,
@@ -418,6 +423,7 @@ pub fn check_remote(matches: &ArgMatches) -> Result<Option<RemoteContext>, Strin
         vdb,
         pulled_vdb: None,
         stand_in: None,
+        moves: None,
         edb,
         ledger_dir: get(matches, "remote_ledger_dir").filter(|d| !d.is_empty()),
         require_ledger_match: matches.get_flag("remote_require_ledger_match"),

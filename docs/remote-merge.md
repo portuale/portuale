@@ -280,10 +280,24 @@ server builds a temporary stand-in `ROOT` holding the client's vdb (or the
 `server:` tree of `--remote-vdb`), `var/lib/portage/world`, `world_sets` and
 `preserved_libs_registry`, `etc/profile.env` and `etc/ld.so.conf`, with an
 empty file for each preserved library the client still has. The server's own `ROOT` is neither read
-for installed state nor written: a remote run applies no global updates. The
+for installed state nor written. The
 news notice counts the client's read state (`var/lib/gentoo/news`, copied into
 the stand-in) and writes nothing back. The binhost index cache stays on the
 server: its `ROOT/var/cache/edb`, or the `--remote-edb` directory.
+
+**Package moves.** The stand-in also holds the client's `var/cache/edb/mtimedb`.
+The `profiles/updates` files that record has not seen are applied to the stand-in
+before the resolve, so the plan (preview or real) is made on the moved state. A
+real run then ships those files and the client's portuale binary applies them
+(`__helper global-updates`) under `--remote-root`: vdb, world,
+`etc/portage` `package.*` (protected files get a `._cfg` sibling, as on a local
+run) and the record. This happens after every read-only gate and before the first
+unit, also when no unit ships. A preview, a refused run or a failed resolve
+leaves the client alone. `--package-moves=n` skips it. A client vdb other than
+`<remote-root>/var/db/pkg` with pending moves is refused. The server's own vdb and
+binary packages are not touched. With `--remote-vdb=server:` no moves are applied,
+neither to the server tree nor to the client; keep that tree up to date with a
+local run. `--remote-binpkg` resolves nothing and applies no moves.
 
 | Data | Default | Notes |
 |---|---|---|

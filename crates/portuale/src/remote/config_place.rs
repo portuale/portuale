@@ -294,6 +294,10 @@ pub(crate) fn place_client_root(
     let io = |e: std::io::Error| format!("mrg: preparing the client root: {e}");
     let mut files = CLIENT_FILES.to_vec();
     files.extend(portage_vdb::STORE_FILES);
+    // The client's record of the package moves it has applied.
+    if matches!(ctx.vdb, ConfigPlacement::Client(_)) {
+        files.push("var/cache/edb/mtimedb");
+    }
     pull_files(ctx, control, &ctx.root, &files, root)?;
     let vdb = portage_vdb::for_root(root)
         .vdb_dir()

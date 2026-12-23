@@ -33,7 +33,7 @@ Placing the client's config root on the server for resolve runs.
 - The client vdb is read as a files tree (the merge driver writes nothing else). `--remote-vdb=server:` is linked, not copied; `--vdb-backend` does not reach it.
 - #1132: `--remote-edb=server:<dir>` names the server directory of the binhost index cache; unset, it is the server's own `ROOT/var/cache/edb`. It used to be parsed and dropped, with a default built from the client's `--remote-root`.
 - #1136: `stand_in` records the temp path so that `shown_root` can name the client's root in output.
-- Global updates are not applied to the copy: the client never gets them, so a plan made on moved names would not match what is on the client.
+- #1131: the client's `mtimedb` is pulled so that the copy is moved by exactly the updates the client still lacks (see `remote/moves.md`). Not for a `server:` vdb, which is never moved.
 
 ## fn stand_in_preserved_libs
 - `preserved_lib_paths` prunes entries whose files are missing under `root`. `preserved_rebuild_atoms` finds consumers from `NEEDED.ELF.2` alone, so empty files are enough. #1134: only paths that are files on the client (`client_files`, `test -f`, so symlinks are followed) get a stand-in; `pruneNonExisting` then drops the rest. A registry symlink that resolves only from the client's own `/` (absolute target with `--remote-root` not `/`) would count as gone.

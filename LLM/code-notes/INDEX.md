@@ -593,6 +593,7 @@
 - [crates/portuale/src/remote/merge_flow.sh](portuale/remote/merge_flow.sh.md) — The client-side merge driver for one remote unit (backlog #382: one unmerge path).
 - [crates/portuale/src/remote/merge_script.rs](portuale/remote/merge_script.md) — The phase and merge shell scripts sent to the client.
 - [crates/portuale/src/remote/mod.rs](portuale/remote/mod.md) — Remote binary-package merge over SSH (`mrg --remote-*`): option validation and shared context.
+- [crates/portuale/src/remote/moves.rs](portuale/remote/moves.md) — 
 - [crates/portuale/src/remote/plan.rs](portuale/remote/plan.md) — The remote entry points: resolve, plan, and run each unit.
 - [crates/portuale/src/remote/preflight.rs](portuale/remote/preflight.md) — Read-only preflight gates checked before a remote merge, plus the bundle unpack driver.
 - [crates/portuale/src/remote/ssh.rs](portuale/remote/ssh.md) — The ssh transport: argv, control sockets, running scripts, copying files.

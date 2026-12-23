@@ -306,8 +306,9 @@ pub fn run(args: &[String]) -> ExitCode {
     // reloads the config, so everything below sees the moved state; only
     // the target root's force reaches the merge gate below.
     // Portage: lib/_emerge/actions.py, run_action
-    // A remote run applies none: `root` is a throwaway copy of the client's.
-    let updates_force = !crate::remote::remote_exec_pending() && {
+    // On a remote run `root` is a throwaway copy of the client's state.
+    let may_update = crate::remote::prepare_moves(&repos, &config, &root, opts.package_moves);
+    let updates_force = may_update && {
         let stdout = std::io::stdout();
         let mut handle = stdout.lock();
         global_updates_force(GlobalUpdatesArgs {

@@ -74,6 +74,9 @@ pub(crate) struct GlobalUpdatesSettings {
     pub portage_bzip2_command: Option<String>,
     pub makeopts: Option<String>,
     pub compress_index: bool,
+    /// Where shipped updates files are unpacked; the record names them
+    /// without it.
+    pub key_root: Option<PathBuf>,
 }
 
 /// Resolve the driver halves from one root's config: the incremental
@@ -104,6 +107,7 @@ pub(crate) fn settings_for(config: &portage_profile::Config) -> GlobalUpdatesSet
         portage_bzip2_command: Some(crate::ebuild_package::resolve_portage_bzip2_command(chain)),
         makeopts: chain("MAKEOPTS"),
         compress_index: has("compress-index"),
+        key_root: None,
     }
 }
 /// `vartree._aux_get`'s collapse, shared by the vdb and binpkg halves:
@@ -132,6 +136,7 @@ pub(crate) fn repo_update_map(repos: &[RepoConfig]) -> Vec<(String, Vec<UpdateCm
         repos,
         prev: &prev,
         printer: &printer,
+        key_root: None,
     })
     .map
 }
@@ -143,6 +148,7 @@ pub(crate) struct ScanUpdatesArgs<'a, 'b> {
     pub repos: &'a [RepoConfig],
     pub prev: &'a BTreeMap<String, i64>,
     pub printer: &'b GlobalUpdatesPrinter<'b>,
+    pub key_root: Option<&'a Path>,
 }
 
 /// The mtime-gated grab: the per-repo command lists (with the `DEFAULT`
@@ -176,7 +182,7 @@ pub(crate) fn scan_updates(args: ScanUpdatesArgs<'_, '_>) -> ScannedUpdates {
         }
         let mut myupd = Vec::new();
         let mut valid_total = 0usize;
-        for (key, mtime, text) in changed_updates_files(&updpath, args.prev) {
+        for (key, mtime, text) in changed_updates_files(&updpath, args.prev, args.key_root) {
             args.printer.notice();
             let parsed = portage_repo::parse_updates_with_errors(&text);
             args.printer.file(&key, parsed.valid);
@@ -217,9 +223,10 @@ pub(crate) fn main_repo_name(repos: &[RepoConfig]) -> Option<String> {
 /// Every changed updates file under `updpath`: dotfiles, non-files,
 /// record-current files and unreadable files are skipped, in sorted
 /// name order.
-fn changed_updates_files(
+pub(crate) fn changed_updates_files(
     updpath: &Path,
     prev: &BTreeMap<String, i64>,
+    key_root: Option<&Path>,
 ) -> Vec<(String, i64, String)> {
     let Ok(entries) = portage_util::read_dir_entries(updpath) else {
         return Vec::new();
@@ -237,7 +244,10 @@ fn changed_updates_files(
         let Some(mtime) = updates_file_mtime(&path) else {
             continue;
         };
-        let key = path.display().to_string();
+        let key = match key_root.and_then(|root| path.strip_prefix(root).ok()) {
+            Some(relative) => Path::new("/").join(relative).display().to_string(),
+            None => path.display().to_string(),
+        };
         if prev.get(&key) == Some(&mtime) {
             continue;
         }
@@ -303,6 +313,7 @@ pub(crate) fn run_global_updates(args: RunGlobalUpdatesArgs<'_>) -> Result<bool,
         repos: args.repos,
         prev: &prev_mtimes,
         printer: &printer,
+        key_root: args.settings.key_root.as_deref(),
     });
     if !scanned.retupd {
         return Ok(false);
@@ -890,6 +901,7 @@ mod tests {
             portage_bzip2_command: None,
             makeopts: None,
             compress_index: true,
+            key_root: None,
         }
     }
 
