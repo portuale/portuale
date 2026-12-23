@@ -12,3 +12,10 @@ app-shells/bash), on a frozen copy of the binary.
 
 Last cell: merged 2/2 on both sides, 0 hard, 0 unexplained, 0 payload diffs,
 0 health failures introduced.
+
+## Second run, 2026-12-23
+
+Binary built from portuale `b1c86c253` (after the remote removal and world
+items), pmtest `test_1170` commit. Same two atoms, same six cells (files,
+sqlite, redb; first merge and re-merge): all rc 0, gate rc 0. The later
+commit `dea3c4fca` adds a read-only ledger listing and touches no merge code.
