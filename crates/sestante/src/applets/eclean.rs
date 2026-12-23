@@ -4,7 +4,8 @@
 //! Without `-p` the files are deleted; there is no prompt. `-p` writes
 //! nothing at all. Only plain files directly inside `DISTDIR`, or the plain
 //! files a `PKGDIR` index names, are ever removed. `/etc/eclean/*.exclude`
-//! is read unless `-e` names another file.
+//! is read unless `-e` names another file. A distfile run stops when the
+//! distfiles of a wanted package cannot be learnt.
 
 use std::collections::HashSet;
 use std::fs;
@@ -14,11 +15,12 @@ use std::time::{Duration, SystemTime};
 
 use super::args::{self, Parsed};
 use super::eclean_exclude::Exclude;
+use super::eclean_keep;
 use super::pkgmatch::Pkg;
 use crate::common::{Common, Output};
 use crate::ctx::ReadDb;
 use crate::json;
-use crate::tree::Tree;
+use crate::tree::{Ebuild, Tree};
 
 const USAGE: &str = "usage: eclean-dist [-p] [-d] [-n] [-t TIME] [-s SIZE] [-f] [-e FILE] [-q]\n       eclean-pkg [-p] [-d] [-n] [-t TIME] [-e FILE] [-q]";
 const COMMON_KNOWN: &[&str] = &[
@@ -196,26 +198,6 @@ fn parse_size(s: &str) -> Result<u64, String> {
         .map_err(|_| bad())
 }
 
-/// The distfile names a `SRC_URI` value names: the last part of each URL, or
-/// the name after `->`. Conditions are ignored, so the result is a superset.
-fn src_uri_names(src_uri: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    let mut toks = src_uri.split_whitespace();
-    while let Some(t) = toks.next() {
-        if t == "->" {
-            if let (Some(new), Some(last)) = (toks.next(), names.last_mut()) {
-                *last = new.to_string();
-            }
-        } else if !matches!(t, "(" | ")" | "||") && !t.ends_with('?') {
-            let name = t.rsplit('/').next().unwrap_or(t);
-            if !name.is_empty() {
-                names.push(name.to_string());
-            }
-        }
-    }
-    names
-}
-
 /// `DISTDIR` and the files in it nothing keeps. `None`: nothing to look at.
 fn distfiles(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>, String> {
     let cfg = super::useflags::profile_config(&common.root);
@@ -233,33 +215,23 @@ fn distfiles(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>
         .iter()
         .map(|p| format!("{}/{}", p.key.category, p.pn))
         .collect();
-    let installed_cpvs: HashSet<String> = installed.iter().map(Pkg::cpv).collect();
     let tree_cps: HashSet<String> = tree.iter().map(|e| e.cp()).collect();
     let excluded_names = o
         .exclude
         .package_names(tree_cps.union(&installed_cps).map(String::as_str));
-    let mut keep: HashSet<String> = HashSet::new();
-    for pkg in &installed {
-        if let Some(bytes) = db.file(&pkg.key, "SRC_URI")? {
-            keep.extend(src_uri_names(&String::from_utf8_lossy(&bytes)));
-        }
-    }
-    for e in &tree {
-        let meta = e.metadata();
-        let restricted = meta
-            .get("RESTRICT")
-            .is_some_and(|r| r.split_whitespace().any(|t| t == "fetch"));
-        // The database often records no `SRC_URI`, so an installed version
-        // is also read from its ebuild.
-        let wanted = !o.deep
-            || installed_cpvs.contains(&e.cpv())
-            || o.exclude.protects(&e.cp())
-            || (o.package_names && installed_cps.contains(&e.cp()))
-            || (o.fetch_restricted && restricted);
-        if wanted && let Some(s) = meta.get("SRC_URI") {
-            keep.extend(src_uri_names(s));
-        }
-    }
+    let wanted_package = |e: &Ebuild| {
+        o.exclude.protects(&e.cp()) || (o.package_names && installed_cps.contains(&e.cp()))
+    };
+    let keep = eclean_keep::distfiles(
+        &db,
+        &installed,
+        &tree,
+        &eclean_keep::Rules {
+            deep: o.deep,
+            fetch_restricted: o.fetch_restricted,
+            package: &wanted_package,
+        },
+    )?;
     let now = SystemTime::now();
     let mut victims = Vec::new();
     let mut names: Vec<_> = fs::read_dir(&dir)
@@ -277,7 +249,7 @@ fn distfiles(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>
             || name.starts_with('.')
             || keep.contains(&name)
             || o.exclude.protects_file(&name, &excluded_names)
-            || o.size_limit.is_some_and(|l| meta.len() > l)
+            || o.size_limit.is_some_and(|l| meta.len() >= l)
             || !old_enough(&meta, o, now)
         {
             continue;
@@ -500,12 +472,6 @@ fn human(bytes: u64) -> (u64, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn src_uri_gives_file_names() {
-        let s = "https://a/b/x-1.tar.gz mirror://gnu/y.tgz -> z.tgz foo? ( http://q/w.zip ) || ( a.bz2 )";
-        assert_eq!(src_uri_names(s), ["x-1.tar.gz", "z.tgz", "w.zip", "a.bz2"]);
-    }
 
     #[test]
     fn durations_and_sizes() {

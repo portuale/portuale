@@ -361,7 +361,7 @@ fn default_distfiles_exclude_file_is_honoured() {
     put(&root, &format!("{DIST}/layout.conf"), 3);
     put(&root, &format!("{DIST}/gone-1.0.tar.gz"), 3);
     let repo = root.join("var/db/repos/gentoo");
-    support::ebuild(&repo, "app-misc", "gone-2", &[]);
+    support::ebuild(&repo, "app-misc", "gone-2", &[("EAPI", "8")]);
     exclude_file(
         &root,
         "distfiles",
@@ -466,4 +466,176 @@ fn deep_keeps_installed_distfiles_named_by_the_tree() {
     assert_eq!(rc, 0, "{out}{err}");
     assert!(root.join(DIST).join("inst-1.tar.gz").exists(), "{out}");
     assert!(!root.join(DIST).join("stray-1.tar.gz").exists(), "{out}");
+}
+
+/// A `Manifest` with one `DIST` line per name in `package`.
+fn manifest(root: &Path, package: &str, names: &[&str]) {
+    let d = root.join("var/db/repos/gentoo").join(package);
+    fs::create_dir_all(&d).unwrap();
+    let text: String = names
+        .iter()
+        .map(|n| format!("DIST {n} 10 BLAKE2B aa SHA512 bb\n"))
+        .collect();
+    fs::write(d.join("Manifest"), text).unwrap();
+}
+
+/// An ebuild with no md5-cache entry.
+fn uncached_ebuild(root: &Path, package: &str, pf: &str) {
+    let d = root.join("var/db/repos/gentoo").join(package);
+    fs::create_dir_all(&d).unwrap();
+    fs::write(d.join(format!("{pf}.ebuild")), "EAPI=8\n").unwrap();
+}
+
+/// An ebuild whose distfiles are unknown keeps everything its package
+/// `Manifest` lists: from the charter's installation-health rule that a file
+/// goes only when it is known not to be wanted.
+#[test]
+fn uncached_ebuild_keeps_its_manifest_distfiles() {
+    let root = dist_root("ec-uncached");
+    uncached_ebuild(&root, "app-misc/local", "local-1");
+    manifest(&root, "app-misc/local", &["local-1.tar.gz"]);
+    put(&root, &format!("{DIST}/local-1.tar.gz"), 10);
+    let (rc, out, err) = support::on(&root, &["eclean-dist", "-p"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(!out.contains("local-1") && out.contains("stray-1"), "{out}");
+    // With `-d` the version is not wanted unless installed.
+    let (_, out, _) = support::on(&root, &["eclean-dist", "-p", "-d"]);
+    assert!(out.contains("local-1"), "{out}");
+    support::entry(&root, "app-misc", "local-1", "0", "", &[("SRC_URI", "")]);
+    let (_, out, _) = support::on(&root, &["eclean-dist", "-p", "-d"]);
+    assert!(!out.contains("local-1"), "{out}");
+}
+
+/// With neither metadata nor a `Manifest` the run stops and deletes nothing:
+/// the same installation-health rule.
+#[test]
+fn uncached_ebuild_without_manifest_deletes_nothing() {
+    let root = dist_root("ec-unknown-uri");
+    uncached_ebuild(&root, "app-misc/local", "local-1");
+    let before = snapshot(&root);
+    for args in [&["eclean-dist"][..], &["eclean-dist", "-d", "-f"]] {
+        let (rc, out, err) = support::on(&root, args);
+        assert_eq!(rc, 2, "{out}{err}");
+        assert!(
+            err.contains("app-misc/local-1") && err.contains("nothing was deleted"),
+            "{err}"
+        );
+        assert_eq!(snapshot(&root), before);
+    }
+    // A version `-d` would not keep anyway does not matter.
+    assert_eq!(support::on(&root, &["eclean-dist", "-d", "-p"]).0, 0);
+}
+
+/// A cache entry made for another content of the ebuild is not believed: the
+/// `_md5_` rule of PMS's md5-dict cache.
+#[test]
+fn stale_cache_entry_falls_back_to_the_manifest() {
+    let root = dist_root("ec-stale");
+    let repo = root.join("var/db/repos/gentoo");
+    support::ebuild(
+        &repo,
+        "app-misc",
+        "local-1",
+        &[
+            ("SRC_URI", "https://h/old.tar.gz"),
+            ("_md5_", "00000000000000000000000000000000"),
+        ],
+    );
+    manifest(&root, "app-misc/local", &["new.tar.gz"]);
+    put(&root, &format!("{DIST}/new.tar.gz"), 10);
+    let (rc, out, err) = support::on(&root, &["eclean-dist", "-p"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(!out.contains("new.tar.gz"), "{out}");
+}
+
+/// A fresh depcachedir entry answers for an ebuild with no md5-cache entry:
+/// Portage's `/var/cache/edb/dep` layout.
+#[test]
+fn depcache_entry_answers_for_an_uncached_ebuild() {
+    let root = dist_root("ec-depcache");
+    uncached_ebuild(&root, "app-misc/local", "local-1");
+    put(&root, &format!("{DIST}/local-1.tar.gz"), 10);
+    let cache = root.join("depcache");
+    let repo = root.join("var/db/repos/gentoo");
+    let entry = cache
+        .join(repo.strip_prefix("/").unwrap())
+        .join("app-misc/local-1");
+    fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    // The md5 of "EAPI=8\n".
+    let sum = std::process::Command::new("md5sum")
+        .arg(repo.join("app-misc/local/local-1.ebuild"))
+        .output()
+        .unwrap();
+    let sum = String::from_utf8(sum.stdout).unwrap();
+    fs::write(
+        &entry,
+        format!(
+            "EAPI=8\nSLOT=0\nSRC_URI=https://h/local-1.tar.gz\n_md5_={}\n",
+            &sum[..32]
+        ),
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_sestante"))
+        .args(["eclean-dist", "--root", root.to_str().unwrap(), "-p"])
+        .env("PORTAGE_DEPCACHEDIR", &cache)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{text}");
+    assert!(
+        !text.contains("local-1") && text.contains("stray-1"),
+        "{text}"
+    );
+}
+
+/// Writes `environment.bz2` of an installed package.
+fn environment(root: &Path, cpv: &str, text: &str) {
+    let d = root.join("var/db/pkg").join(cpv);
+    fs::write(d.join("environment"), text).unwrap();
+    support::sh(&d, "bzip2", &["environment"]);
+}
+
+/// An installed version that left the tree keeps the files its saved
+/// environment names in `A` (PMS, "A"), with and without `-d`.
+#[test]
+fn installed_version_gone_from_the_tree_keeps_its_distfiles() {
+    let root = dist_root("ec-gone");
+    support::entry(&root, "app-misc", "gone-1", "0", "", &[]);
+    environment(
+        &root,
+        "app-misc/gone-1",
+        "declare -- A=\"gone-1.tar.gz gone-patch\"\n",
+    );
+    put(&root, &format!("{DIST}/gone-1.tar.gz"), 10);
+    put(&root, &format!("{DIST}/gone-patch"), 10);
+    for args in [&["eclean-dist", "-p"][..], &["eclean-dist", "-p", "-d"]] {
+        let (rc, out, err) = support::on(&root, args);
+        assert_eq!(rc, 0, "{err}");
+        assert!(!out.contains("gone-") && out.contains("stray-1"), "{out}");
+    }
+}
+
+/// An installed version with no ebuild, no `SRC_URI` and no readable
+/// environment stops the run: the installation-health rule.
+#[test]
+fn installed_version_with_unknown_distfiles_deletes_nothing() {
+    let root = dist_root("ec-gone-unknown");
+    support::entry(&root, "app-misc", "gone-1", "0", "", &[]);
+    let before = snapshot(&root);
+    let (rc, out, err) = support::on(&root, &["eclean-dist"]);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(err.contains("app-misc/gone-1"), "{err}");
+    assert_eq!(snapshot(&root), before);
+}
+
+/// `-s` keeps files of the limit size or larger, as `man eclean` and
+/// gentoolkit do.
+#[test]
+fn size_limit_keeps_a_file_of_exactly_that_size() {
+    let root = dist_root("ec-size-exact");
+    let (_, out, _) = support::on(&root, &["eclean-dist", "-p", "-s", "3000"]);
+    assert!(
+        !out.contains("stray-1") && out.contains("other.zip"),
+        "{out}"
+    );
 }

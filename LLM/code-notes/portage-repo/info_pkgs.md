@@ -46,6 +46,9 @@ Package rows for `emerge --info`.
 - Portage `vartree._aux_env_search` (`dbapi/vartree.py:1059-1126`): the saved build-time environment of an installed package, read from its vdb `environment.bz2` -- a bzip2-compressed bash `set`-style env dump.
 - Portage decompresses by spawning `bzip2 -d -c` (or `PORTAGE_BUNZIP2_COMMAND -c`); this crate is subprocess-free, so it decompresses in-process with the pure-Rust `bzip2` backend instead (see this crate's `Cargo.toml` -- zero C linkage, musl story untouched). Portage's own `if not os.path.isfile(env_file): return {}` covers missing files; a corrupt archive breaks Portage's pipe the same effective way (empty map).
 
+## fn env_vars_from_bz2
+- The decompress half of `read_vdb_env_vars`, public so `sestante eclean-dist` can read `A` through its own VDB handle; `None` tells a corrupt archive from one without the variable.
+
 ## fn parse_env_assignments
 - Scanner regexps: `var_assign_re = (^|^declare\s+-\S+\s+|^declare\s+|^export\s+)([^=\s]+)=("|\')?(.*)$` with `close_quote_re = (\\"|"|\')\s*$` (`vartree.py:1082-1123`). A quoted value whose closer is not on the same line consumes following lines verbatim until the closer (or EOF); the value is right-stripped with the closing quote dropped -- even at EOF without a closer, Portage still drops the last char. Portage alternation order, longest first (regex backtracking reaches the same): `<ws>` is any whitespace run (Portage `\s+`), and a failed dash-form backtracks to the plain `declare<ws>` form. Portage builds the value before its `if key in variables` check.
 

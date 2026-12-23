@@ -1459,3 +1459,5 @@ The agent no longer answers a `cancel` or `kill` with success and then lets the 
 The agent admits `euse` with one mode and one `-p` atom, `eix-update -q` and the two `eclean`s, and no option that takes a path (#1121); raw input waits for a new job's command to hold the terminal (#1140). Pins in `allowlist_pins.rs`.
 
 `sestante eclean-dist` and `eclean-pkg` read `/etc/eclean/*.exclude` and delete nothing when a line cannot be read (#1141); `eclean-dist -d` keeps the distfiles of installed versions. The agent decides a forced kill by the applet name in both spellings (#1143).
+
+`sestante eclean-dist` deletes a distfile only when it knows no ebuild wants it (#1144): metadata from md5-cache or depcache, else every `Manifest` name is kept, else it refuses. Installed versions gone from the tree keep their files (#1145).

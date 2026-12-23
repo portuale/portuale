@@ -454,18 +454,23 @@ pub fn read_vdb_env_vars(
     version: &str,
     wanted: &[&str],
 ) -> HashMap<String, String> {
-    use std::io::Read as _;
     let key = resolve_vdb_entry(root, category, package, version);
     let Ok(Some(compressed)) = portage_vdb::for_root(root).read_file(&key, "environment.bz2")
     else {
         return HashMap::new();
     };
-    let mut decoder = bzip2::read::BzDecoder::new(&compressed[..]);
+    env_vars_from_bz2(&compressed, wanted).unwrap_or_default()
+}
+
+/// The `wanted` vars of the bytes of an `environment.bz2`; `None` when they
+/// cannot be decompressed into text.
+pub fn env_vars_from_bz2(compressed: &[u8], wanted: &[&str]) -> Option<HashMap<String, String>> {
+    use std::io::Read as _;
     let mut text = String::new();
-    if decoder.read_to_string(&mut text).is_err() {
-        return HashMap::new();
-    }
-    parse_env_assignments(&text, wanted)
+    bzip2::read::BzDecoder::new(compressed)
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(parse_env_assignments(&text, wanted))
 }
 
 /// The `environment.bz2` assignment scanner: `declare`/`export`-prefixed or plain `KEY=value`

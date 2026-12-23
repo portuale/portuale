@@ -651,6 +651,7 @@
 - [crates/sestante/src/applets/dispatch_conf.rs](sestante/applets/dispatch_conf.md) — `dispatch-conf`: `--auto`, `--list` and the interactive walk (plan 09.861 slice A, interactive per owner decision). Engine in `cfgprotect.rs`.
 - [crates/sestante/src/applets/eclean.rs](sestante/applets/eclean.md) — `eclean-dist`/`eclean-pkg`: delete the distfiles and binary packages nothing needs, after gentoolkit's `eclean`; `-p` writes nothing.
 - [crates/sestante/src/applets/eclean_exclude.rs](sestante/applets/eclean_exclude.md) — Exclude files of `eclean-dist`/`eclean-pkg` (#1141). Oracle: gentoolkit `eclean/exclude.py` `parseExcludeFile`,
+- [crates/sestante/src/applets/eclean_keep.rs](sestante/applets/eclean_keep.md) — Which distfiles `eclean-dist` keeps (#1144, #1145). Rule: a file is deleted only when the program knows it is
 - [crates/sestante/src/applets/eix.rs](sestante/applets/eix.md) — `eix`: searches the index written by `eix-update` (or by the real `eix-update`: both are read).
 - [crates/sestante/src/applets/eix_update.rs](sestante/applets/eix_update.md) — `eix-update`: writes the eix index from the repositories' md5-cache.
 - [crates/sestante/src/applets/eixdb.rs](sestante/applets/eixdb.md) — Reader and writer of the eix index file, format version 39 (eix 0.36.9), written from `doc/eix-db.txt` of the eix tarball and checked against real files.
