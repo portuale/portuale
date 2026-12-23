@@ -410,7 +410,47 @@ Required values are clap-required; unknown values exit 2 via clap.
 plan containing any non-`Binary` entry) is a usage error, exit 2 --
 "No source build on client" is enforced at the CLI layer, not
 discovered mid-merge. Without `--remote-hostname`, `--pretend` stays
-local (it prints the local plan).
+local (it prints the local plan). `--unmerge` and `--depclean` install
+nothing and do not need `--getbinpkgonly`.
+
+### Removing packages: `--unmerge` and `--depclean`
+
+```
+mrg --remote-hostname=H --unmerge  [--pretend] [--ask] <category/package or atom>...
+mrg --remote-hostname=H --depclean [--pretend] [--ask] [<category/package or atom>...]
+```
+
+Both run the local action's selection on a copy of the **client's**
+installed database, world files and `/etc/portage` (with the server's
+repositories, as for a resolve), so its warnings and refusals apply
+unchanged. The server's installed packages are not read. Each selected
+package is then unmerged on the client, in the local action's order, by
+the client's `ebuild <vdb ebuild> unmerge` (hooks, `CONFIG_PROTECT`,
+preserved libraries), and dropped from the client's world file. The first
+failure stops the run.
+
+`--pretend` prints the local display, then one line per package and a
+count, and changes nothing on the client:
+
+```
+would unmerge <category>/<package>-<version>
+would unmerge <N> package(s)
+```
+
+`--unmerge` needs atoms, and one atom matching nothing removes nothing
+(exit 1). `--depclean` without atoms covers the whole client. Sets, other
+actions, `--remote-binpkg`, `--remote-list-installed`,
+`--remote-vdb=server:` and a client database outside `--remote-root` are
+refused (exit 2).
+
+A remote `--depclean` also removes nothing and exits 1 when:
+
+- the client's profile gives no system packages (an unresolved profile
+  would leave them unprotected);
+- the local `--depclean-lib-check` would need the client's files: a
+  package to be removed will not have its libraries preserved
+  (`FEATURES=-preserve-libs` or `RESTRICT=preserve-libs`) and provides a
+  soname that a kept package needs.
 
 ### `--pretend` preview
 

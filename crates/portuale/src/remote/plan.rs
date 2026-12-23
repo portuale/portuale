@@ -95,11 +95,7 @@ pub(crate) fn repo_position(
 /// `/etc/portage`, hand the resolve to `pretend::run` with the remote
 /// execution published (under `--pretend`: print `Remote: <host>` first;
 /// the pretend path then runs the read-only gates and stops). Exit 2 = usage error, else pretend's own code.
-pub fn run_remote_resolve(
-    matches: &ArgMatches,
-    mut ctx: RemoteContext,
-    argv: Vec<String>,
-) -> ExitCode {
+pub fn run_remote_resolve(matches: &ArgMatches, ctx: RemoteContext, argv: Vec<String>) -> ExitCode {
     if !matches.get_flag("getbinpkgonly") {
         eprintln!("mrg: remote execution requires --getbinpkgonly (no source build on client)");
         return ExitCode::from(2);
@@ -116,6 +112,16 @@ pub fn run_remote_resolve(
         );
         return ExitCode::from(2);
     }
+    run_on_client_state(ctx, matches.get_flag("pretend"), &argv)
+}
+
+/// Checks the client, places its config and installed state, and runs the
+/// emerge codepath on them with the remote execution published.
+pub(crate) fn run_on_client_state(
+    mut ctx: RemoteContext,
+    pretend: bool,
+    argv: &[String],
+) -> ExitCode {
     let control_dir = control_dir();
     let control = control_dir.as_deref();
     // Fail-early: client sanity before resolving.
@@ -198,11 +204,11 @@ pub fn run_remote_resolve(
     };
     // A `--pretend` preview names the client first; the pretend path takes
     // the published exec after the rows to run the read-only gates.
-    if matches.get_flag("pretend") {
+    if pretend {
         println!("Remote: {}", ctx.hostname);
     }
     set_remote_exec(ctx);
-    let code = crate::pretend::run(&argv);
+    let code = crate::pretend::run(argv);
     // Defensive: the dispatch site takes the handoff, but an early return
     // (resolve error, unexpected action) must not leak it in-process.
     let _ = take_remote_exec();
@@ -433,7 +439,14 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
                 crate::events::remote_unit(&cpv, "unmerge", "skipped");
                 continue;
             }
-            match run_unmerge_stage(ctx, control, entry, &pf) {
+            match run_unmerge_stage(RunUnmergeStageArgs {
+                ctx,
+                control,
+                category: &entry.category,
+                package: &entry.package,
+                pf: &pf,
+                keep_libs: false,
+            }) {
                 Ok(unmerged) => {
                     if unmerged {
                         println!(">>> Remote unmerged {cpv}");

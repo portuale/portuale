@@ -61,3 +61,6 @@ The remote entry points: resolve, plan, and run each unit.
 
 ## fn pretend_remote_tail (no writes)
 - #1119. The preview reads the client VDB, reads the ledgers and runs the preflight. It may still leave: the ssh control socket and directory, a `known_hosts` entry, the binhost index cache and the preflight's `mkdir -p` of the workdir. Pin: `pmtest` `test_1119_remote_preview_changes_nothing.py`.
+
+## fn run_on_client_state
+- #1167: the shared half of a resolve run and a removal run (preflight, binary gates, config and installed-state placement, published exec, `pretend::run`).

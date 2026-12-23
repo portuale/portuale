@@ -27,6 +27,7 @@ mod merge_script;
 mod moves;
 mod plan;
 mod preflight;
+mod removal;
 mod ssh;
 mod stages;
 
@@ -43,6 +44,7 @@ pub use moves::PendingMoves;
 pub(crate) use moves::*;
 pub use plan::*;
 pub(crate) use preflight::*;
+pub(crate) use removal::*;
 pub use ssh::*;
 pub(crate) use stages::*;
 

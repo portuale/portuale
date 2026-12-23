@@ -51,3 +51,6 @@ The merge, regen, old-hook and phase stages run against the client.
 
 ## fn client_bin_abs
 - The S8.1-resolved absolute client binary (#326 D5/S8.3).
+
+## fn unmerge_script (keep_libs)
+- #1167: a remote `--unmerge`/`--depclean` exports `FEATURES=preserve-libs` when the placed config has it, so a client config that differs (`--remote-etc-portage=server:`) cannot drop a library the server's decision relied on being preserved. `[uninstall]` rows pass `false` (unchanged).

@@ -1092,6 +1092,7 @@ fn unmerge_script_runs_the_shipped_binary_on_the_vdb_ebuild() {
         protect_list: "/etc",
         mask_list: "",
         portuale_bin: "/w/portuale",
+        keep_libs: false,
     });
     assert!(
         script.contains("OLDVDB='/r/var/db/pkg'/\"$CAT\"/\"$PF\""),

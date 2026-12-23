@@ -84,3 +84,8 @@ write) are admitted.
 - `--json` is taken by `common::split` wherever it stands before `--`.
 - `eclean-dist -i` is not admitted although parsed: the applet refuses it (never prompts). `-i` is
   `eclean-pkg`'s `--ignore-failure`.
+
+## validate_mrg: update options and removals (#1168, #1167)
+
+- `parse_mrg_update` reads a short word or a `--deep` spelling with `portage_emerge_args::parse_recognized`, the emerge table. Every option in the word must be `--update`, `--deep` or `--newuse`, and a `--deep` value a number; otherwise the word falls through to the exact-long rows and is refused. `-D2` is not a row of that table and stays refused, as for the `emerge` classes. They count as `other_remote`, so they still need `--remote-hostname`.
+- `--unmerge` / `--depclean` (owner, 2026-12-23; ponte): a hostname is required as an option of its own (a host spelled inside another option's value does not count), so an agent job cannot remove packages from the server through `mrg`. Atoms only (`JobClass::Unmerge` positional check refuses sets). `--keep-going` is refused: a remote removal stops at the first failure.

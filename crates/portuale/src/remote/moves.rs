@@ -106,6 +106,16 @@ fn pending_moves(
     }))
 }
 
+/// Whether the client's database is the one under its root, which is all a
+/// helper on the client reads.
+pub(crate) fn client_vdb_under_root(ctx: &RemoteContext) -> bool {
+    let (vdb, _) = client_vdb_placement(ctx);
+    // The client's database is a files tree, whatever backend the server uses.
+    portage_vdb::FilesDb::new(Path::new(&ctx.root))
+        .vdb_dir()
+        .is_some_and(|dir| lexical_normalize(&dir) == lexical_normalize(Path::new(&vdb)))
+}
+
 /// The client helper only moves the database under the client root, so a plan with moves
 /// for a client vdb elsewhere is refused before anything ships.
 ///
@@ -113,16 +123,8 @@ fn pending_moves(
 ///
 /// The client vdb is not under the client root.
 pub(crate) fn check_moves_reach_vdb(ctx: &RemoteContext) -> Result<(), String> {
-    if ctx.moves.is_none() {
-        return Ok(());
-    }
     let (vdb, _) = client_vdb_placement(ctx);
-    // The client's database is a files tree, whatever backend the server uses.
-    let under_root = portage_vdb::FilesDb::new(Path::new(&ctx.root)).vdb_dir();
-    if under_root
-        .as_deref()
-        .is_some_and(|dir| lexical_normalize(dir) == lexical_normalize(Path::new(&vdb)))
-    {
+    if ctx.moves.is_none() || client_vdb_under_root(ctx) {
         return Ok(());
     }
     Err(format!(

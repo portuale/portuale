@@ -65,10 +65,15 @@ const GOOD: &[&str] = &[
 ];
 
 /// Every long the class admits, in OPTIONS-table order.
-const PINNED: [&str; 25] = [
+const PINNED: [&str; 30] = [
     "--getbinpkgonly",
     "--pretend",
     "--keep-going",
+    "--update",
+    "--deep",
+    "--newuse",
+    "--unmerge",
+    "--depclean",
     "--remote-hostname",
     "--remote-user",
     "--remote-port",
@@ -97,6 +102,7 @@ const PINNED: [&str; 25] = [
 fn mrg_value(long: &str) -> Option<&'static str> {
     match long {
         "--getbinpkgonly" | "--pretend" | "--keep-going" | "--remote-require-ledger-match" => None,
+        "--update" | "--deep" | "--newuse" | "--unmerge" | "--depclean" => None,
         "--remote-hostname" => Some("localtest"),
         "--remote-user" => Some("tester"),
         "--remote-port" => Some("2222"),
@@ -431,6 +437,9 @@ fn mrg_options_are_the_pinned_set() {
     assert_eq!(rule_options("mrg").as_slice(), &PINNED[..]);
     for long in PINNED {
         let mut words = vec!["--getbinpkgonly", "--remote-hostname", "localtest"];
+        if long == "--unmerge" {
+            words.push("sys-apps/portage");
+        }
         if !["--getbinpkgonly", "--remote-hostname"].contains(&long) {
             words.push(long);
             if let Some(value) = mrg_value(long) {
@@ -815,4 +824,169 @@ fn mrg_refuses_pretend_with_the_listing_and_with_a_binpkg_file() {
             );
         }
     }
+}
+
+/// The update options of a `@world` run, long, short and bundled.
+#[test]
+fn mrg_accepts_the_update_options_in_every_spelling() {
+    for options in [
+        &["--update", "--deep", "--newuse"][..],
+        &["-u", "-D", "-N"],
+        &["-uDN"],
+        &["--deep=2"],
+        &["--deep", "2"],
+        &["-D", "2"],
+    ] {
+        let mut words = vec!["--getbinpkgonly", "--remote-hostname", "h"];
+        words.extend(options);
+        words.push("@world");
+        assert_eq!(accepts(&words).positionals, ["@world"], "{words:?}");
+    }
+}
+
+/// A short word stays refused unless every letter in it is an update option.
+#[test]
+fn mrg_refuses_every_other_short_word() {
+    for word in [
+        "-p",
+        "-uDNp",
+        "-C",
+        "-uC",
+        "-g",
+        "-G",
+        "-r",
+        "--deep=x",
+        "--update=y",
+    ] {
+        let words = ["--getbinpkgonly", "--remote-hostname", "h", word, "@world"];
+        let refused = refuses(&words, &[]);
+        assert_eq!(refused.index, 3, "{word}");
+        assert_eq!(refused.reason, "not allowed for this job", "{word}");
+    }
+    let refused = refuses(&["--getbinpkgonly", "-uDN", "@world"], &[]);
+    assert_eq!(refused.reason, "needs --remote-hostname");
+}
+
+/// A remote unmerge needs no `--getbinpkgonly`, and always a host.
+#[test]
+fn mrg_accepts_a_remote_unmerge_with_atoms() {
+    for words in [
+        &["--unmerge", "--remote-hostname", "h", "dev-libs/a"][..],
+        &[
+            "--pretend",
+            "--remote-hostname=h",
+            "--unmerge",
+            "=dev-libs/a-1",
+            "dev-libs/b",
+        ],
+    ] {
+        assert!(!accepts(words).positionals.is_empty(), "{words:?}");
+    }
+}
+
+/// An agent job never unmerges on the server: without a host every unmerge
+/// is refused, also when the host is only the value of another option.
+#[test]
+fn mrg_never_unmerges_without_a_hostname() {
+    for words in [
+        &["--unmerge", "dev-libs/a"][..],
+        &["--getbinpkgonly", "--unmerge", "dev-libs/a"],
+        &["--unmerge", "--pretend", "dev-libs/a"],
+        &[
+            "--unmerge",
+            "--remote-ssh-args",
+            "--remote-hostname=h",
+            "dev-libs/a",
+        ],
+        &["--unmerge"],
+    ] {
+        assert_eq!(
+            refuses(words, &[]).reason,
+            "needs --remote-hostname",
+            "{words:?}"
+        );
+    }
+    for word in ["--remote-hostname=", "--remote-hostname"] {
+        refuses(&["--unmerge", "dev-libs/a", word], &[]);
+    }
+}
+
+/// Unmerge takes atoms only, and no option of another run shape.
+#[test]
+fn mrg_refuses_a_widened_unmerge() {
+    let base = ["--unmerge", "--remote-hostname", "h"];
+    let refused_after = |extra: &[&str]| {
+        let mut words = base.to_vec();
+        words.extend(extra);
+        refuses(&words, &[])
+    };
+    assert_eq!(refused_after(&[]).reason, "needs a package atom");
+    for set in ["@world", "@system"] {
+        assert_eq!(
+            refused_after(&[set]).reason,
+            "not a valid atom for this job"
+        );
+    }
+    for extra in [
+        &["--update"][..],
+        &["--keep-going"],
+        &["-uDN"],
+        &["--remote-binpkg", "/x.gpkg.tar"],
+        &["--remote-list-installed"],
+        &["--remote-vdb", "server:/x"],
+        &["--depclean"],
+        &["--prune"],
+        &["--fetchonly"],
+        &["--rage-clean"],
+        &["--deselect"],
+        &["-C"],
+    ] {
+        let mut words = extra.to_vec();
+        words.push("dev-libs/a");
+        refused_after(&words);
+    }
+    let words = ["--unmerge", "--remote-hostname", "h", "dev-libs/a"];
+    assert_eq!(refuses(&words, &[0]).reason, "changes the command");
+}
+
+/// A remote depclean runs with or without atoms, and only for a client.
+#[test]
+fn mrg_accepts_depclean_only_with_a_hostname() {
+    for words in [
+        &["--depclean", "--remote-hostname", "h"][..],
+        &["--depclean", "--pretend", "--remote-hostname", "h"],
+        &["--remote-hostname=h", "--depclean", "dev-libs/a"],
+    ] {
+        accepts(words);
+    }
+    for words in [
+        &["--depclean"][..],
+        &["--depclean", "--pretend"],
+        &["--getbinpkgonly", "--depclean", "dev-libs/a"],
+        &["--depclean", "--remote-ssh-args", "--remote-hostname=h"],
+    ] {
+        assert_eq!(
+            refuses(words, &[]).reason,
+            "needs --remote-hostname",
+            "{words:?}"
+        );
+    }
+    for extra in [
+        &["@world"][..],
+        &["--unmerge"],
+        &["--prune"],
+        &["--update"],
+        &["-uDN"],
+        &["--keep-going"],
+        &["--exclude", "dev-libs/a"],
+        &["--with-bdeps", "n"],
+        &["--remote-binpkg", "/x.gpkg.tar"],
+        &["--remote-vdb", "server:/x"],
+    ] {
+        let mut words = vec!["--depclean", "--remote-hostname", "h"];
+        words.extend(extra);
+        refuses(&words, &[]);
+    }
+    let words = ["--depclean", "--remote-hostname", "h"];
+    assert_eq!(refuses(&words, &[0]).reason, "changes the command");
 }

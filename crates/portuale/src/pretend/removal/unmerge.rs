@@ -210,8 +210,9 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
     // be unmerged:` header share one helper with the `--clean`/`--prune`
     // path, each carrying Portage's leading blank line.
     // Portage: unmerge.py, _unmerge_display
+    // A remote run selects on the stand-in root and names the client's.
     print_unmerge_display_header(UnmergeDisplayHeaderArgs {
-        root,
+        root: &crate::remote::shown_root(root),
         pretend,
         quiet,
         color,
@@ -237,6 +238,7 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
         per_cp: &mut per_cp,
         order: &mut order,
         all_selected: &mut all_selected,
+        all_must_match: crate::remote::remote_exec_pending(),
     }) {
         return code;
     }
@@ -343,6 +345,18 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
         color.c("GOOD", "'Protected'"),
         color.c("GOOD", "'omitted'")
     );
+
+    // `mrg --remote-hostname --unmerge`: the selection leaves the client.
+    if let Some(remote) = crate::remote::take_remote_exec() {
+        return crate::remote::remove_on_client(crate::remote::RemoveOnClientArgs {
+            ctx: remote,
+            removal_list: &removal_list,
+            config,
+            pretend,
+            ask,
+            color,
+        });
+    }
 
     // Once the display is accepted and we're not in `--pretend`, the
     // packages are actually removed.
@@ -507,6 +521,8 @@ pub(crate) struct SelectUnmergeTargetsArgs<'a> {
     pub(crate) per_cp: &'a mut PerCpSelection,
     pub(crate) order: &'a mut Vec<(String, String)>,
     pub(crate) all_selected: &'a mut HashSet<(String, String, String)>,
+    /// Whether one atom matching nothing fails the whole selection.
+    pub(crate) all_must_match: bool,
 }
 
 /// Select the installed versions each unmerge atom removes.
@@ -518,7 +534,9 @@ pub(crate) fn select_unmerge_targets(args: SelectUnmergeTargetsArgs<'_>) -> Opti
         per_cp,
         order,
         all_selected,
+        all_must_match,
     } = args;
+    let mut unmatched = false;
     for atom_str in expanded {
         // A bare name (no `/`) borrows its category from the vdb.
         // Ambiguous (installed under >1 category) is a hard error.
@@ -572,6 +590,7 @@ pub(crate) fn select_unmerge_targets(args: SelectUnmergeTargetsArgs<'_>) -> Opti
             // Portage's `writemsg` (`noiselevel=-1`): stderr, with the
             // leading blank line. Portage: _emerge/unmerge.py, unmerge
             eprintln!("\n--- Couldn't find '{atom_str}' to {action}.");
+            unmatched = true;
             continue;
         }
 
@@ -587,7 +606,7 @@ pub(crate) fn select_unmerge_targets(args: SelectUnmergeTargetsArgs<'_>) -> Opti
             }
         }
     }
-    None
+    (all_must_match && unmatched).then(|| ExitCode::from(1))
 }
 
 /// Whether a `FEATURES` token is on in the raw process env. This is the

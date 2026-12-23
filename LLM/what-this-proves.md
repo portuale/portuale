@@ -1475,3 +1475,5 @@ The owner's decisions on the agent and remote items are in (#1130, #1133, #1142,
 A remote `mrg` applies package moves on the client (#1131): the preview changes nothing and plans the same packages as the real run. Proof: `test_1131_remote_applies_package_moves.py`, `cargo test --release` (5522 passed) and the full contract suite (5361 passed, no failures), all over the local transport; no ssh client was tried.
 
 The agent's update class admits `--complete-graph` (#1166, ponte request). Proof: the new allowlist example failed before the change; the `portuale-agent-proto` and `portuale-agent` tests pass. No end-to-end agent job was run.
+
+A remote `mrg` can remove packages (`--unmerge`, `--depclean`) from the client's own state and update `@world` through the agent (#1167, #1168). Proof: new contract tests, `cargo test --release` (5528 passed) and the full contract suite (5378 passed, no failures), all with temporary roots over the local transport. No ssh client and no container bed were tried. Until #1170 is closed, a remote depclean can remove a package installed by `mrg`.

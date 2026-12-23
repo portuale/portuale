@@ -224,20 +224,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
             eprintln!("emerge: {e}");
             return FailedMerge::plain(ExitCode::from(2));
         }
-        // `CONFIG_PROTECT` comes from the placed config unless explicitly
-        // flagged, so the client merge protects what the client config protects.
-        if !rctx.config_protect_explicit
-            && let Some(v) = config.resolved_incremental("CONFIG_PROTECT")
-            && !v.is_empty()
-        {
-            rctx.config_protect = v.join(" ");
-        }
-        if !rctx.config_protect_mask_explicit
-            && let Some(v) = config.resolved_incremental("CONFIG_PROTECT_MASK")
-            && !v.is_empty()
-        {
-            rctx.config_protect_mask = v.join(" ");
-        }
+        crate::remote::protect_from_config(&mut rctx, config);
         if let Err(e) = crate::remote::run_remote_plan(crate::remote::RunRemotePlanArgs {
             entries,
             config,

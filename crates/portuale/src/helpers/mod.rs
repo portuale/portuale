@@ -39,6 +39,7 @@ pub(crate) fn run(argv: &[std::ffi::OsString]) -> i32 {
             eprintln!("portuale: ebuild-ipc is not supported (no IPC daemon)");
             127
         }
+        "deselect-world" => crate::remote::run_deselect_helper(&argv[1..]),
         "global-updates" => crate::remote::run_updates_helper(&argv[1..]),
         "ping" => {
             println!("{PING_TOKEN}");

@@ -219,6 +219,7 @@ const REASON_MISSING_VALUE: &str = "missing value";
 const REASON_PRETEND: &str = "needs --pretend";
 const REASON_GETBINPKGONLY: &str = "needs --getbinpkgonly";
 const REASON_HOSTNAME: &str = "needs --remote-hostname";
+const REASON_ATOM: &str = "needs a package atom";
 
 /// The highest accepted `--jobs` value.
 const MAX_JOBS: u64 = 16;
@@ -624,6 +625,31 @@ static MRG_OPTIONS: &[MrgOption] = &[
         kind: MrgValue::Loose,
     },
     MrgOption {
+        long: "--update",
+        takes_value: false,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
+        long: "--deep",
+        takes_value: false,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
+        long: "--newuse",
+        takes_value: false,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
+        long: "--unmerge",
+        takes_value: false,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
+        long: "--depclean",
+        takes_value: false,
+        kind: MrgValue::Loose,
+    },
+    MrgOption {
         long: "--remote-hostname",
         takes_value: true,
         kind: MrgValue::Hostname,
@@ -737,6 +763,8 @@ static MRG_OPTIONS: &[MrgOption] = &[
 
 /// A user-typed word with one of these longs changes the command.
 static MRG_CHANGES_COMMAND: &[&str] = &[
+    "--unmerge",
+    "--depclean",
     "--remote-hostname",
     "--remote-transport",
     "--remote-binpkg",
@@ -745,6 +773,54 @@ static MRG_CHANGES_COMMAND: &[&str] = &[
     "--future-options",
     "--remote-list-installed",
 ];
+
+/// The update options, which a short word or `--deep=N` may also spell.
+const MRG_UPDATE_OPTIONS: &[&str] = &["--update", "--deep", "--newuse"];
+
+/// What `--unmerge` and `--depclean` cannot be combined with.
+const MRG_NOT_WITH_REMOVAL: &[&str] = &[
+    "--update",
+    "--deep",
+    "--newuse",
+    "--keep-going",
+    "--remote-binpkg",
+    "--remote-list-installed",
+];
+
+/// Reads a short word or a `--deep` spelling made of update options only,
+/// with the shared option table. Returns the longs and the words used.
+fn parse_mrg_update(words: &[String]) -> Option<(Vec<&'static str>, usize)> {
+    let first = words.first()?;
+    let short = first.starts_with('-') && !first.starts_with("--");
+    if !short && first != "--deep" && !first.starts_with("--deep=") {
+        return None;
+    }
+    let tokens = parse_recognized(&words[..words.len().min(2)]).ok()?;
+    let mut longs = Vec::new();
+    let mut used = 1;
+    for token in tokens {
+        let Token::Opt {
+            spec,
+            value,
+            index,
+            value_index,
+        } = token
+        else {
+            continue;
+        };
+        if index != 0 {
+            continue;
+        }
+        if !MRG_UPDATE_OPTIONS.contains(&spec.long)
+            || value.is_some_and(|value| value.parse::<u64>().is_err())
+        {
+            return None;
+        }
+        longs.push(spec.long);
+        used = used.max(value_index.map_or(1, |at| at + 1));
+    }
+    (!longs.is_empty()).then_some((longs, used))
+}
 
 /// Checks an `mrg` argv against the closed remote-run set.
 fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, InvalidArg> {
@@ -760,6 +836,9 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
     let no_preview = ["--remote-list-installed", "--remote-binpkg"]
         .into_iter()
         .find(|long| mrg_has_option(args, long));
+    let unmerge = mrg_has_option(args, "--unmerge");
+    let depclean = mrg_has_option(args, "--depclean");
+    let removal = unmerge || depclean;
     let mut index = 0;
     while index < args.len() {
         let word = args[index].as_str();
@@ -771,9 +850,27 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
                     "--remote-list-installed cannot be combined with target atoms",
                 ));
             }
-            check_positional(index, word, JobClass::Mrg, args)?;
+            // A removal takes atoms, never a set.
+            let class = if removal {
+                JobClass::Unmerge
+            } else {
+                JobClass::Mrg
+            };
+            check_positional(index, word, class, args)?;
             positionals.push(word.to_owned());
             index += 1;
+            continue;
+        }
+        if let Some((longs, used)) = parse_mrg_update(&args[index..]) {
+            if removal {
+                return Err(refusal(args, index, REASON_NOT_ALLOWED));
+            }
+            other_remote = true;
+            options.extend(longs.into_iter().map(|long| ValidatedOption {
+                long: long.to_owned(),
+                index,
+            }));
+            index += used;
             continue;
         }
         let long = mrg_word_long(word);
@@ -807,6 +904,11 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
                 index,
                 &format!("--pretend cannot be combined with {other}"),
             ));
+        }
+        if removal && MRG_NOT_WITH_REMOVAL.contains(&option.long)
+            || unmerge && option.long == "--depclean"
+        {
+            return Err(refusal(args, index, REASON_NOT_ALLOWED));
         }
         if option.long == "--remote-hostname" {
             hostname = true;
@@ -847,15 +949,34 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
             value_at,
             args,
         })?;
+        // A server-side database leaves the client none to unmerge from.
+        if removal && option.long == "--remote-vdb" && !value.starts_with("client:") {
+            return Err(refusal(args, value_at, REASON_NOT_ALLOWED));
+        }
         options.push(ValidatedOption {
             long: option.long.to_owned(),
             index,
         });
         index = value_at + 1;
     }
-    // The listing reads, it installs nothing, so the install-semantics
-    // flag is unnecessary with it (but accepted alongside it).
-    if !getbinpkgonly && !listing {
+    // A removal is for a client, never for the machine the agent runs on.
+    if removal && !hostname {
+        return Err(InvalidArg {
+            index: 0,
+            token: args.first().cloned().unwrap_or_else(|| "mrg".to_owned()),
+            reason: REASON_HOSTNAME.to_owned(),
+        });
+    }
+    if unmerge && positionals.is_empty() {
+        return Err(InvalidArg {
+            index: 0,
+            token: args.first().cloned().unwrap_or_else(|| "mrg".to_owned()),
+            reason: REASON_ATOM.to_owned(),
+        });
+    }
+    // The listing and a removal install nothing, so the install-semantics
+    // flag is unnecessary with them (but accepted alongside).
+    if !getbinpkgonly && !listing && !removal {
         return Err(InvalidArg {
             index: 0,
             token: args.first().cloned().unwrap_or_else(|| "mrg".to_owned()),

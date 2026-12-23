@@ -155,10 +155,19 @@ checked against its closed table. The pins are in
 ## Threat model of the `mrg` class
 
 The `mrg` class admits exactly the remote-run surface: `--getbinpkgonly`
-(which every job must carry, except the installed listing), `--pretend`,
-`--keep-going` and the 22 `--remote-*` longs, each with a value check by kind (`--remote-edb` takes `server:` only). The class is deny-by-default: a word outside that set
+(which every job must carry, except the installed listing and a removal),
+`--pretend`, `--keep-going`, the update options `--update`, `--deep` and
+`--newuse` (also as `-u`, `-D`, `-N`, bundled or not), the removals
+`--unmerge` and `--depclean`, and the 22 `--remote-*` longs, each with a value check by kind (`--remote-edb` takes `server:` only). The class is deny-by-default: a word outside that set
 never reaches the command. Three of the admitted options hand a capability
 to whoever holds a client certificate, so they deserve plain words.
+
+`--unmerge` and `--depclean` are accepted only with `--remote-hostname`, so
+an `mrg` job never removes packages from the agent's own machine. Both
+refuse sets, the update options, `--keep-going`, `--remote-binpkg`,
+`--remote-list-installed`, a `server:` `--remote-vdb` and each other;
+`--unmerge` needs at least one atom. An allowlist file narrows them like any
+other `mrg` option.
 
 A job without `--remote-hostname` carries no remote option at all, and it is
 accepted: `mrg --getbinpkgonly ATOM` installs binary packages on the agent's

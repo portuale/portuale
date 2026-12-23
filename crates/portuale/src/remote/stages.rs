@@ -109,6 +109,8 @@ pub(crate) struct UnmergeScriptArgs<'a> {
     pub(crate) protect_list: &'a str,
     pub(crate) mask_list: &'a str,
     pub(crate) portuale_bin: &'a str,
+    /// Whether to turn `preserve-libs` on for the client's unmerge.
+    pub(crate) keep_libs: bool,
 }
 
 /// The client script that unmerges one installed package, for an
@@ -127,7 +129,13 @@ pub(crate) fn unmerge_script(args: UnmergeScriptArgs<'_>) -> String {
         protect_list,
         mask_list,
         portuale_bin,
+        keep_libs,
     } = args;
+    let features = if keep_libs {
+        "export FEATURES=\"${FEATURES:+$FEATURES }preserve-libs\"\n"
+    } else {
+        ""
+    };
     format!(
         concat!(
             "CAT={category}\nPKG={package}\nPF={pf}\nWORKDIR={workdir}\n",
@@ -143,6 +151,7 @@ pub(crate) fn unmerge_script(args: UnmergeScriptArgs<'_>) -> String {
             "fi\n",
             "export PORTAGE_PYM_PATH=/\n",
             "unset PORTAGE_IPC_DAEMON\n",
+            "{features}",
             "ROOT={root} PORTAGE_TMPDIR=\"$WORKDIR\" CONFIG_PROTECT={protect} \\\n",
             "  CONFIG_PROTECT_MASK={mask} {bin} ebuild \"$OLDEBUILD\" unmerge\n",
             "rc=$?\n",
@@ -158,34 +167,49 @@ pub(crate) fn unmerge_script(args: UnmergeScriptArgs<'_>) -> String {
         protect = sh_quote(protect_list),
         mask = sh_quote(mask_list),
         bin = sh_quote(portuale_bin),
+        features = features,
     )
 }
 
-/// Unmerges the installed package an `[uninstall]` row names on the client.
+/// Arguments of [`run_unmerge_stage`].
+pub(crate) struct RunUnmergeStageArgs<'a> {
+    pub(crate) ctx: &'a RemoteContext,
+    pub(crate) control: Option<&'a std::path::Path>,
+    pub(crate) category: &'a str,
+    pub(crate) package: &'a str,
+    pub(crate) pf: &'a str,
+    pub(crate) keep_libs: bool,
+}
+
+/// Unmerges one installed package on the client.
 /// `Ok(true)` when the client ran an unmerge, `Ok(false)` when there was
 /// nothing to do.
 ///
 /// # Errors
 ///
 /// The client's unmerge failure, or a transport failure.
-pub(crate) fn run_unmerge_stage(
-    ctx: &RemoteContext,
-    control: Option<&std::path::Path>,
-    entry: &portage_repo::GraphEntry,
-    pf: &str,
-) -> Result<bool, String> {
+pub(crate) fn run_unmerge_stage(args: RunUnmergeStageArgs<'_>) -> Result<bool, String> {
+    let RunUnmergeStageArgs {
+        ctx,
+        control,
+        category,
+        package,
+        pf,
+        keep_libs,
+    } = args;
     let (vdb, _) = client_vdb_placement(ctx);
     let portuale_bin = client_bin_abs(ctx)?.to_string();
     let script = unmerge_script(UnmergeScriptArgs {
         vdb: &vdb,
         root: &ctx.root,
         workdir: &ctx.workdir,
-        category: &entry.category,
-        package: &entry.package,
+        category,
+        package,
         pf,
         protect_list: &ctx.config_protect,
         mask_list: &ctx.config_protect_mask,
         portuale_bin: &portuale_bin,
+        keep_libs,
     });
     let output = run_script_stdin(ctx, control, &script)?;
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -198,8 +222,7 @@ pub(crate) fn run_unmerge_stage(
         Some("ok") if output.status.success() => Ok(true),
         Some("gone") if output.status.success() => Ok(false),
         other => Err(format!(
-            "mrg: client unmerge of {}/{pf} failed (exit {}, UNMERGE={}):\n{}",
-            entry.category,
+            "mrg: client unmerge of {category}/{pf} failed (exit {}, UNMERGE={}):\n{}",
             output.status.code().unwrap_or(-1),
             other.unwrap_or(""),
             stdout

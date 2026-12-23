@@ -1203,12 +1203,21 @@ pub fn command() -> Command {
 
 /// The action flag set on this invocation, if any (the `actions` frozenset
 /// members that select something other than a merge). Remote execution only
-/// runs installs: any action with `--remote-hostname` is a usage error
-/// (checked in `remote.rs`).
+/// runs installs, `--unmerge` and `--depclean`: any other action with `--remote-hostname`
+/// is a usage error (checked in `remote/`).
 pub(crate) fn action_selected(matches: &ArgMatches) -> Option<&'static str> {
     ACTION_IDS
         .iter()
         .find(|id| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine))
+        .copied()
+}
+
+/// Every action flag set on this invocation, and `--deselect`.
+pub(crate) fn actions_selected(matches: &ArgMatches) -> impl Iterator<Item = &'static str> {
+    ACTION_IDS
+        .iter()
+        .chain(&["deselect"])
+        .filter(|id| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine))
         .copied()
 }
 
@@ -1507,6 +1516,9 @@ pub fn run(args: &[String]) -> ExitCode {
                     }
                 };
                 let code = match remote {
+                    Some(ctx) if matches.get_flag("unmerge") || matches.get_flag("depclean") => {
+                        crate::remote::run_remote_removal(&matches, ctx)
+                    }
                     // `--pretend` takes the remote front half (preflight,
                     // client config) and prints the plan; nothing ships.
                     Some(ctx) if matches.get_flag("pretend") => {

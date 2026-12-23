@@ -596,6 +596,7 @@
 - [crates/portuale/src/remote/moves.rs](portuale/remote/moves.md) — 
 - [crates/portuale/src/remote/plan.rs](portuale/remote/plan.md) — The remote entry points: resolve, plan, and run each unit.
 - [crates/portuale/src/remote/preflight.rs](portuale/remote/preflight.md) — Read-only preflight gates checked before a remote merge, plus the bundle unpack driver.
+- [crates/portuale/src/remote/removal.rs](portuale/remote/removal.md) — Remote `--unmerge` and `--depclean` (#1167).
 - [crates/portuale/src/remote/ssh.rs](portuale/remote/ssh.md) — The ssh transport: argv, control sockets, running scripts, copying files.
 - [crates/portuale/src/remote/stages.rs](portuale/remote/stages.md) — The merge, regen, old-hook and phase stages run against the client.
 - [crates/portuale/src/remote/tests/binpkg_flow.rs](portuale/remote/tests/binpkg_flow.md) — Context moved out of the code comments.

@@ -137,6 +137,28 @@ pub(crate) fn print_cleanlist_blocks(args: CleanlistBlocksArgs<'_>) {
     }
 }
 
+/// The cleanlist packages `--depclean-lib-check` looks at: with
+/// `preserve-libs` on, only those that restrict it.
+fn lib_scan_targets(
+    root: &Path,
+    cleanlist: &[portage_repo::InstalledPackage],
+    lib_check: LibCheck,
+) -> Vec<portage_repo::InstalledPackage> {
+    let LibCheck { on, preserve_libs } = lib_check;
+    cleanlist
+        .iter()
+        .filter(|pkg| {
+            on && (!preserve_libs
+                || crate::ebuild_merge::installed_restricts_preserve_libs(
+                    root,
+                    &pkg.category,
+                    &format!("{}-{}", pkg.package, pkg.version),
+                ))
+        })
+        .cloned()
+        .collect()
+}
+
 /// The `--depclean-lib-check` phase: run `lib_consumer_scan` on the
 /// tentative cleanlist, warn about providers that must be kept, and hand
 /// them to `recompute` (a second pass seeding them as roots so their own
@@ -156,19 +178,7 @@ pub(crate) fn apply_depclean_lib_check(
     if !on || result.cleanlist.is_empty() {
         return (result, false);
     }
-    let scanned: Vec<portage_repo::InstalledPackage> = result
-        .cleanlist
-        .iter()
-        .filter(|pkg| {
-            !preserve_libs
-                || crate::ebuild_merge::installed_restricts_preserve_libs(
-                    root,
-                    &pkg.category,
-                    &format!("{}-{}", pkg.package, pkg.version),
-                )
-        })
-        .cloned()
-        .collect();
+    let scanned = lib_scan_targets(root, &result.cleanlist, lib_check);
     if preserve_libs && scanned.is_empty() {
         return (result, false);
     }
@@ -515,6 +525,16 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         on: lib_check,
         preserve_libs: config_has_preserve_libs(config),
     };
+    // A remote run computes on a root without the client's files.
+    if crate::remote::remote_exec_pending() {
+        let scanned = lib_scan_targets(root, &result.cleanlist, lib_check_phase);
+        if let Some(why) =
+            crate::remote::depclean_refusal(root, config, &scanned, &result.cleanlist)
+        {
+            eprintln!("mrg: --depclean removes nothing: {why}");
+            return ExitCode::from(1);
+        }
+    }
     let (result, recomputed) =
         apply_depclean_lib_check(root, result, lib_check_phase, color, |providers| {
             portage_repo::depclean_cleanlist(portage_repo::DepcleanCleanlistArgs {
@@ -574,6 +594,9 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
             return ExitCode::from(1);
         }
         stats();
+        if pretend && crate::remote::remote_exec_pending() {
+            crate::remote::print_would_unmerge(&[]);
+        }
         return ExitCode::SUCCESS;
     }
 
