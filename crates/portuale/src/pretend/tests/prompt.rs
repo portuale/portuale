@@ -436,7 +436,7 @@ fn prompt_line_buffer_drains_the_kernel_so_a_child_cannot_steal_the_next_answer(
         assert!(master >= 0, "posix_openpt");
         assert_eq!(libc::grantpt(master), 0, "grantpt");
         assert_eq!(libc::unlockpt(master), 0, "unlockpt");
-        let cname = pty_slave_path(master);
+        let cname = crate::test_pty::slave_path(master);
         let slave = libc::open(
             cname.as_ptr(),
             libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,

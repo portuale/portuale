@@ -1136,8 +1136,7 @@ fn mtree_at(root: &Path, extra_conf: &str) {
     w(root, "etc/._cfg0000_f", "new\n");
     let stub = root.join("bin/merge.sh");
     fs::create_dir_all(stub.parent().unwrap()).unwrap();
-    fs::write(&stub, "#!/bin/sh\nprintf 'merged\\n' > \"$1\"\n").unwrap();
-    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    support::write_exec(&stub, "#!/bin/sh\nprintf 'merged\\n' > \"$1\"\n");
     w(
         root,
         "etc/dispatch-conf.conf",
@@ -1280,15 +1279,13 @@ fn dispatch_ask_merge_scratch_is_private() {
     let mode = root.join("scratch-mode");
     let stub = root.join("bin/merge.sh");
     fs::create_dir_all(stub.parent().unwrap()).unwrap();
-    fs::write(
+    support::write_exec(
         &stub,
         format!(
             "#!/bin/sh\nprintf 'merged\\n' > \"$1\"\nstat -c '%a' \"$1\" > '{}'\n",
             mode.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     w(
         &root,
         "etc/dispatch-conf.conf",
@@ -1490,8 +1487,7 @@ fn dispatch_ask_edit_then_use() {
     w(&root, "etc/._cfg0000_f", "new\n");
     let editor = root.join("bin/edit.sh");
     fs::create_dir_all(editor.parent().unwrap()).unwrap();
-    fs::write(&editor, "#!/bin/sh\nprintf 'edited\\n' >> \"$1\"\n").unwrap();
-    fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
+    support::write_exec(&editor, "#!/bin/sh\nprintf 'edited\\n' >> \"$1\"\n");
     let _editor = EditorVar::set(&editor);
     let (rc, out, _) = answers(&root, "eu");
     assert_eq!(rc, 0, "{out}");
@@ -1512,8 +1508,7 @@ fn dispatch_ask_editor_deleted_update_is_zapped() {
     let root = itree("dc-ask-edel");
     let editor = root.join("bin/rm.sh");
     fs::create_dir_all(editor.parent().unwrap()).unwrap();
-    fs::write(&editor, "#!/bin/sh\nrm -f \"$1\"\n").unwrap();
-    fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
+    support::write_exec(&editor, "#!/bin/sh\nrm -f \"$1\"\n");
     let _editor = EditorVar::set(&editor);
     let (rc, out, err) = answers(&root, "eu");
     assert_eq!(rc, 0, "{out}{err}");

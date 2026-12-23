@@ -4,7 +4,7 @@
 mod support;
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -42,7 +42,7 @@ fn fixture(name: &str) -> Fixture {
         "CHOST=\"x86_64-pc-linux-gnu\"\n",
     )
     .unwrap();
-    fs::write(
+    support::write_exec(
         &fake,
         format!(
             r#"#!/bin/sh
@@ -116,9 +116,7 @@ exit 0
 "#,
             log = log.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     Fixture { root, fake, log }
 }
 
@@ -734,8 +732,7 @@ fn healthy(name: &str) -> PathBuf {
     let bin = root.join("usr/bin");
     fs::create_dir_all(&bin).unwrap();
     let gcc = bin.join(format!("{TUPLE}-gcc"));
-    fs::write(&gcc, format!("#!/bin/sh\necho {TUPLE}\n")).unwrap();
-    fs::set_permissions(&gcc, fs::Permissions::from_mode(0o755)).unwrap();
+    support::write_exec(&gcc, format!("#!/bin/sh\necho {TUPLE}\n"));
     root
 }
 

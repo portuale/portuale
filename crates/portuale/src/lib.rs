@@ -272,6 +272,9 @@ pub fn run() -> ExitCode {
     }
 }
 
+#[cfg(all(test, unix))]
+mod test_pty;
+
 #[cfg(all(test, target_os = "linux"))]
 mod test_watchdog;
 

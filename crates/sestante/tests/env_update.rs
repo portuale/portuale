@@ -110,16 +110,11 @@ fn leaves_no_temp_files() {
 
 fn stub(root: &Path, exit: i32) -> PathBuf {
     let log = root.join("ldconfig.log");
-    w(
-        root,
-        "sbin/ldconfig",
-        &format!("#!/bin/sh\necho \"$@\" > {}\nexit {exit}\n", log.display()),
+    fs::create_dir_all(root.join("sbin")).unwrap();
+    support::write_exec(
+        &root.join("sbin/ldconfig"),
+        format!("#!/bin/sh\necho \"$@\" > {}\nexit {exit}\n", log.display()),
     );
-    fs::set_permissions(
-        root.join("sbin/ldconfig"),
-        fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
     log
 }
 

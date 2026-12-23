@@ -13,6 +13,20 @@ pub fn scratch(name: &str) -> PathBuf {
     d
 }
 
+/// Writes an executable script. A child process does the writing: a file
+/// this process had open for writing can be inherited by another test's
+/// fork, and running it then fails with "Text file busy".
+pub fn write_exec(path: &Path, text: impl AsRef<[u8]>) {
+    let mut child = Command::new("sh")
+        .args(["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), text.as_ref()).unwrap();
+    assert!(child.wait().unwrap().success(), "{}", path.display());
+}
+
 /// Stops the `gpg-agent` (and `dirmngr`, `keyboxd`) that `gpg` leaves running
 /// for a scratch `GNUPGHOME`, when dropped, so an early return or a failed
 /// assertion does not leak the daemon.

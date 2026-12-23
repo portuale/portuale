@@ -201,6 +201,18 @@ async fn recv_serving(stream: &mut UnixStream) -> Response {
     }
 }
 
+/// Read until the answer to a `cancel` sent on an attached connection. The
+/// job may end first, so its `attach_end` can overtake the answer.
+async fn recv_cancel(stream: &mut UnixStream) {
+    loop {
+        match recv_serving(stream).await {
+            Response::AttachEnd { .. } => {}
+            Response::Cancel { .. } => return,
+            other => panic!("cancel returned {other:?}"),
+        }
+    }
+}
+
 /// Send `attach` and return the terminal it reports.
 async fn attach(stream: &mut UnixStream, job: &JobId) -> (u16, u16, String) {
     send(stream, &Request::Attach { job: job.clone() }).await;
@@ -1129,10 +1141,7 @@ fn second_attach_is_busy() {
         }
 
         send(&mut first, &Request::Cancel { job }).await;
-        assert!(matches!(
-            recv_serving(&mut first).await,
-            Response::Cancel { .. }
-        ));
+        recv_cancel(&mut first).await;
     });
 }
 
@@ -1189,10 +1198,7 @@ fn input_while_attached_is_busy() {
         }
 
         send(&mut owner, &Request::Cancel { job }).await;
-        assert!(matches!(
-            recv_serving(&mut owner).await,
-            Response::Cancel { .. }
-        ));
+        recv_cancel(&mut owner).await;
     });
 }
 
@@ -1233,10 +1239,7 @@ fn resize_while_attached_is_allowed() {
         }
 
         send(&mut owner, &Request::Cancel { job }).await;
-        assert!(matches!(
-            recv_serving(&mut owner).await,
-            Response::Cancel { .. }
-        ));
+        recv_cancel(&mut owner).await;
     });
 }
 
@@ -1585,9 +1588,6 @@ fn reattach_to_a_running_shell() {
         assert!(screen.contains(prompt), "second screen: {screen:?}");
 
         send(&mut again, &Request::Cancel { job }).await;
-        assert!(matches!(
-            recv_serving(&mut again).await,
-            Response::Cancel { .. }
-        ));
+        recv_cancel(&mut again).await;
     });
 }

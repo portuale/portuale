@@ -4,7 +4,7 @@ mod support;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
@@ -184,15 +184,13 @@ fn prepare_runtime() {
             symlink(entry.path(), dir.join(entry.file_name())).unwrap();
         }
         let shim = dir.join("portuale-python");
-        fs::write(
+        support::write_exec(
             &shim,
             format!(
                 "#!/bin/sh\nexec '{}' __helper python \"$@\"\n",
                 built_portuale_bin().display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         // SAFETY: set once, before any thread in this test file triggers the
         // phase runtime; no other test file shares this process.
         unsafe { std::env::set_var("PORTUALE_BIN_DIR", &dir) };

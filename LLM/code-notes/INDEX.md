@@ -625,6 +625,7 @@
 - [crates/portuale-agent/src/retention.rs](portuale-agent/retention.md) — Pruning the job directories of jobs that ended long ago.
 - [crates/portuale-agent/src/runner.rs](portuale-agent/runner.md) — The FIFO job runner: one job at a time, each in its own PTY.
 - [crates/portuale-agent/src/server.rs](portuale-agent/server.md) — The connection server: socket activation, the Unix accept loop, peer authorization and v0 dispatch.
+- [crates/portuale-agent/tests/socket.rs](portuale-agent/tests/socket.md) — Context for the socket server tests.
 - [crates/portuale-agent/src/tls.rs](portuale-agent/tls.md) — The TCP listener: mutual TLS, then the same connection handler as the Unix socket.
 - [crates/portuale-agent/src/views.rs](portuale-agent/views.md) — Terminal views: windows over a job's frozen rows and its active screen.
 
@@ -713,6 +714,8 @@
 - [crates/sestante/src/json.rs](sestante/json.md) — The few JSON writers the applets need; no dependency for them (plan `09.857-sestante-multicall.opus.md` §2).
 - [crates/sestante/src/lib.rs](sestante/lib.md) — The multicall front end: choose the applet, take off the shared options and the remote host, run it (#857, plan `09.857-sestante-multicall.opus.md` §1.1 and §2).
 - [sestante test scratch discipline](sestante/test-scratch.md) — Unit-test scratch roots use `portage-util::TempDir` guards; the exceptions and the retention policy are below.
+- [crates/sestante/tests/genlop.rs](sestante/tests/genlop.md) — Context for the sestante genlop tests.
+- [crates/sestante/tests/support/mod.rs](sestante/tests/support/mod.md) — Context for the shared test helpers.
 
 ## use-reduce-harness
 - [crates/use-reduce-harness/src/main.rs](use-reduce-harness/main.md) — Neutral CLI test-harness binary for `use_reduce(flat=True)`.

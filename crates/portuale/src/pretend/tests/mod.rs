@@ -506,18 +506,6 @@ fn fixture_resolve_env(
     ]
 }
 
-/// The slave path of `master`, through the reentrant `ptsname_r`: plain
-/// `ptsname` shares one static buffer across threads.
-#[cfg(unix)]
-fn pty_slave_path(master: libc::c_int) -> std::ffi::CString {
-    let mut buf = [0 as libc::c_char; 128];
-    // SAFETY: `buf` is a valid writable buffer of the stated length.
-    let rc = unsafe { libc::ptsname_r(master, buf.as_mut_ptr(), buf.len()) };
-    assert_eq!(rc, 0, "ptsname_r failed");
-    // SAFETY: `ptsname_r` nul-terminated `buf` on success.
-    unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_owned()
-}
-
 /// A pty pair: the child answers `--ask` through the slave (its stdin), while
 /// the test writes the answer into the master.
 #[cfg(unix)]
@@ -528,7 +516,7 @@ fn pty_pair() -> (std::fs::File, std::process::Stdio) {
         assert!(master >= 0, "posix_openpt failed");
         assert_eq!(libc::grantpt(master), 0, "grantpt failed");
         assert_eq!(libc::unlockpt(master), 0, "unlockpt failed");
-        let cname = pty_slave_path(master);
+        let cname = crate::test_pty::slave_path(master);
         let slave = libc::open(
             cname.as_ptr(),
             libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,

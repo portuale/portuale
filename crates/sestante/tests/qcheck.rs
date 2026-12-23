@@ -7,7 +7,7 @@
 mod support;
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use support::{entry, on, scratch};
@@ -220,8 +220,7 @@ fn prelink_flag_undoes_prelinking_through_the_tool() {
     let root = scratch("qcheck-undop");
     let stub = root.join("stubbin");
     fs::create_dir_all(&stub).unwrap();
-    fs::write(stub.join("prelink"), "#!/bin/sh\nexec tr X Y\n").unwrap();
-    fs::set_permissions(stub.join("prelink"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::write_exec(&stub.join("prelink"), "#!/bin/sh\nexec tr X Y\n");
     let mut elf = vec![
         0x7fu8, b'E', b'L', b'F', 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0,
     ];

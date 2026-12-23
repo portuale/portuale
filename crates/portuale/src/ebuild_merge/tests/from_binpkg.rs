@@ -284,7 +284,7 @@ fn get_term_size_reads_the_tty_width_and_returns_zero_off_a_tty() {
         assert!(master >= 0, "posix_openpt");
         assert_eq!(libc::grantpt(master), 0);
         assert_eq!(libc::unlockpt(master), 0);
-        let name = std::ffi::CStr::from_ptr(libc::ptsname(master)).to_owned();
+        let name = crate::test_pty::slave_path(master);
         let slave = libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY);
         assert!(slave >= 0, "open pty slave");
         let size = libc::winsize {

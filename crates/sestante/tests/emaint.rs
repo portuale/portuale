@@ -501,7 +501,7 @@ fn sync_guard() -> std::sync::MutexGuard<'static, ()> {
 fn stub(name: &str, log: &Path, body: &str) -> String {
     let dir = support::scratch(name);
     let p = dir.join("stub");
-    fs::write(
+    support::write_exec(
         &p,
         format!(
             "#!/bin/sh\n\
@@ -512,13 +512,7 @@ fn stub(name: &str, log: &Path, body: &str) -> String {
              exit 0\n",
             log.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(
-        &p,
-        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
-    )
-    .unwrap();
+    );
     p.to_str().unwrap().to_string()
 }
 

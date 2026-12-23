@@ -9,6 +9,7 @@ mod support;
 
 use std::fs;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 
 use support::{on, scratch};
 
@@ -465,8 +466,17 @@ fn pretend_without_history_names_the_package() {
 #[test]
 fn pretend_without_packages_reports_nothing_pretended() {
     let r = root_log("gl-preempty", INFO_LOG);
-    let (rc, out, err) = run_g(&r, &["-p"]);
-    assert_eq!(rc, 1);
+    // A process of its own: in-process, `-p` would read the harness's stdin.
+    let o = Command::new(env!("CARGO_BIN_EXE_sestante"))
+        .args(["genlop", "--root"])
+        .arg(&r)
+        .args(["-g", "-p"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert_eq!(o.status.code(), Some(1));
     assert_eq!(
         out,
         "These are the pretended packages: (this may take a while; wait...)\n\n"

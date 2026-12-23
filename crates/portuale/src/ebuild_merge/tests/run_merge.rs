@@ -1439,3 +1439,56 @@ fn run_qmerge_of_a_package_with_a_failing_tree_check_still_merges() {
     let vdb_dir = root.join("var/db/pkg/dev-libs/treecheckabort-1.0");
     assert!(vdb_dir.join("CONTENTS").is_file());
 }
+
+/// A source merge whose installed `CHOST` or `SLOT` differs from the
+/// settings value logs a QA notice for each, where elog reads it.
+/// Portage: vartree.py, treewalk.
+#[test]
+fn a_changed_chost_or_slot_reaches_elog_as_a_qa_notice() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    let portage_tmpdir = tmp.join("tmp");
+    let pkg = tmp.join("repo/dev-libs/chostpkg");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&portage_tmpdir).unwrap();
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::create_dir_all(tmp.join("repo/profiles")).unwrap();
+    std::fs::write(tmp.join("repo/profiles/repo_name"), "chostrepo\n").unwrap();
+    let ebuild = pkg.join("chostpkg-1.0.ebuild");
+    std::fs::write(
+        &ebuild,
+        "EAPI=8\nSLOT=\"0\"\nS=\"${WORKDIR}\"\nsrc_install() { CHOST=new-host; }\n",
+    )
+    .unwrap();
+    let log = tmp.join("build.log");
+    let options = MergeOptions {
+        features: "noclean".to_string(),
+        build_env: vec![
+            ("CHOST".to_string(), "old-host".to_string()),
+            ("SLOT".to_string(), "9".to_string()),
+        ],
+        log_file: Some(log.clone()),
+        ..MergeOptions::default()
+    };
+
+    let status =
+        run_merge(&ebuild, &root, &portage_tmpdir, &options, None).expect("run_merge succeeds");
+    assert_eq!(status, 0);
+
+    let t_dir = portage_tmpdir.join("portage/dev-libs/chostpkg-1.0/temp");
+    let notices: Vec<(String, String)> = crate::elog::collect_all(&t_dir)
+        .into_iter()
+        .filter(|m| m.level == "QA")
+        .map(|m| (m.phase, m.text))
+        .collect();
+    let preinst = |text: &str| ("preinst".to_string(), text.to_string());
+    assert_eq!(
+        notices,
+        [
+            preinst("QA Notice: Expected CHOST='old-host', got 'new-host'"),
+            preinst("QA Notice: Expected SLOT='9', got '0'"),
+        ]
+    );
+    let log = std::fs::read_to_string(log).unwrap();
+    assert!(log.contains("Expected CHOST='old-host'"), "{log}");
+}

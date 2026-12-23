@@ -12,6 +12,7 @@
 
 use super::*;
 use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::io::{AsRawFd as _, FromRawFd as _};
 use std::os::unix::process::CommandExt as _;
 use std::time::{Duration, Instant};
@@ -26,7 +27,7 @@ fn open_pty() -> (std::fs::File, std::ffi::CString) {
         assert!(fd >= 0, "posix_openpt");
         assert_eq!(libc::grantpt(fd), 0);
         assert_eq!(libc::unlockpt(fd), 0);
-        let name = std::ffi::CStr::from_ptr(libc::ptsname(fd)).to_owned();
+        let name = crate::test_pty::slave_path(fd);
         (std::fs::File::from_raw_fd(fd), name)
     }
 }
@@ -39,6 +40,8 @@ fn run_with_pty(name: &str, dir: &Path, to_master: &str, limit: Duration) -> (bo
     let slave = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
+        // Only the child may take it as its controlling terminal.
+        .custom_flags(libc::O_NOCTTY)
         .open(std::ffi::OsStr::from_bytes(slave_path.to_bytes()))
         .unwrap();
     let slave_fd = slave.as_raw_fd();

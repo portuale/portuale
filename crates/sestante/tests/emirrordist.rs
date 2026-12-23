@@ -1605,8 +1605,7 @@ fn stub_wget(dir: &Path, mode: &str) {
          esac\n"
     );
     let p = dir.join("wget");
-    fs::write(&p, script).unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    support::write_exec(&p, script);
 }
 
 /// A root with one package whose Manifest names `files` and whose SRC_URI

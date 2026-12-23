@@ -5,16 +5,12 @@
 //! never-fall-back rule is the owner decision recorded in
 //! `LLM/code-notes/sestante/host.md`.
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-
 mod support;
 
 fn stub(name: &str, body: &str) -> String {
     let dir = support::scratch(name);
     let p = dir.join("ssh");
-    fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    support::write_exec(&p, format!("#!/bin/sh\n{body}\n"));
     p.to_str().unwrap().to_string()
 }
 

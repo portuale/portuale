@@ -38,22 +38,39 @@ pub(crate) fn merge_after_install(
     // The evaluated slot comes from `build-info/SLOT` (written by
     // `__dyn_install`, so a computed `SLOT` is already evaluated),
     // falling back to the resolved settings value and back into the
-    // inforoot; still empty aborts. A known settings value differing
-    // from the inforoot value gets a QA Notice. Guarded on a non-empty
-    // settings value so the fixture path (empty `build_env`) stays quiet.
+    // inforoot; still empty aborts. A known settings `CHOST` or `SLOT`
+    // differing from the inforoot value gets a QA Notice; an empty
+    // `build_env` (standalone merges) stays quiet.
     // Portage: vartree.py, treewalk
-    let info_root_slot = std::fs::read_to_string(env.build_info().join("SLOT"))
-        .ok()
-        .and_then(|text| text.lines().next().map(str::to_string))
-        .map(|line| line.trim().to_string())
-        .unwrap_or_default();
-    let settings_slot = options
-        .build_env
-        .iter()
-        .find(|(name, _)| name == "SLOT")
-        .map(|(_, value)| value.clone())
-        .unwrap_or_default();
+    let settings = |var: &str| {
+        options
+            .build_env
+            .iter()
+            .rev()
+            .find(|(name, _)| name == var)
+            .map_or("", |(_, value)| value.as_str())
+    };
+    let built = |var: &str| {
+        std::fs::read_to_string(env.build_info().join(var))
+            .ok()
+            .and_then(|text| text.lines().next().map(|line| line.trim().to_string()))
+            .unwrap_or_default()
+    };
+    let check_built = |var: &str, actual: &str| {
+        let expected = settings(var);
+        if expected.is_empty() || actual == expected {
+            return Ok(());
+        }
+        record_preinst_qa_notice(
+            &env.t(),
+            options.log_file.as_deref(),
+            &format!("QA Notice: Expected {var}='{expected}', got '{actual}'"),
+        )
+    };
+    check_built("CHOST", &built("CHOST"))?;
+    let info_root_slot = built("SLOT");
     let full_slot = if info_root_slot.is_empty() {
+        let settings_slot = settings("SLOT").to_string();
         if settings_slot.is_empty() {
             eprintln!("!!! SLOT is undefined");
             return Ok(MergeOutcome {
@@ -65,9 +82,7 @@ pub(crate) fn merge_after_install(
         let _ = std::fs::write(env.build_info().join("SLOT"), format!("{settings_slot}\n"));
         settings_slot
     } else {
-        if !settings_slot.is_empty() && info_root_slot != settings_slot {
-            eprintln!("QA Notice: Expected SLOT='{settings_slot}', got '{info_root_slot}'");
-        }
+        check_built("SLOT", &info_root_slot)?;
         info_root_slot
     };
     let repository = repository_name_for(&env.pkg_dir).unwrap_or_else(|| "__unknown__".to_string());
@@ -442,6 +457,38 @@ pub(crate) fn merge_after_install_finish(
         postinst_failed: postinst_status != 0,
         world_lines,
     })
+}
+
+/// Logs a QA notice of the merge itself: into `${T}/logging/preinst`, where
+/// elog reads it, and into the build log, or onto the terminal without one.
+// Portage: vartree.py, dblink._eqawarn
+fn record_preinst_qa_notice(
+    t_dir: &Path,
+    log_file: Option<&Path>,
+    line: &str,
+) -> Result<(), String> {
+    use std::io::Write;
+    let append = |path: &Path, text: &str| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut f| writeln!(f, "{text}"))
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let logging = t_dir.join("logging");
+    std::fs::create_dir_all(&logging).map_err(|e| format!("{}: {e}", logging.display()))?;
+    append(&logging.join("preinst"), &format!("QA {line}"))?;
+    // Coloured like the shell's own `eqawarn`.
+    let rendered = format!(
+        "{}{line}",
+        crate::color::Colorizer::new(true).c("QAWARN", " * ")
+    );
+    match log_file {
+        Some(path) => append(path, &rendered)?,
+        None => println!("{rendered}"),
+    }
+    Ok(())
 }
 
 /// The `FAILED postinst` elog of the merge finish: appends
