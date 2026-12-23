@@ -118,3 +118,8 @@ is gentoolkit 0.8.2, `/usr/bin/euse` on this host):
   original starts from the portageq-merged `USE`, so profile and environment
   contributions get written back into `make.conf` (the port never
   duplicates them there).
+
+## fn signed_flag (#1142)
+A `-flag` word reaches the applet only after `--` (before it, `args::parse` reads options). `-E` then records
+`-flag` as `-D` does; `-D` is unchanged; `-R`/`-P` prune the flag. The original has no such form: its shell
+option loop takes every `-` word as an option. `--json` reports the action done (`disable` for `-E -- -flag`).

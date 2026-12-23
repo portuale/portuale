@@ -117,25 +117,33 @@ matched whole: no bundles, a value is the next word.
 
 - `euse` takes exactly one of `-E/--enable`, `-D/--disable`, `-R/--remove`,
   `-P/--prune`, exactly one `-p/--package ATOM`, at least one flag
-  (`[a-z0-9][a-z0-9+_@-]*`) and optionally `--pretend`. Without a package
-  `euse` would write `make.conf`, so it is refused. A flag cannot start with
-  `-`: the applet reads such a word as options (disable with `-D`). A mode the
-  user typed (`user_extra`) is refused as changing the command.
+  (`[A-Za-z0-9][A-Za-z0-9+_@-]*`) and optionally `--pretend` and `--json`.
+  Without a package `euse` would write `make.conf`, so it is refused. A
+  `-flag` word is admitted only after `--`
+  (`euse -E -p cat/pkg -- -nls ssl`): there the applet reads every word as a
+  flag, never as an option, and `-flag` turns the flag off (`-E` and `-D`
+  record `-flag`, `-R` and `-P` drop it). Before `--` a word starting with `-`
+  must be one of the options above. A mode the user typed (`user_extra`) is
+  refused as changing the command.
 - `eix-update` takes `-q/--quiet` only; `-o FILE` writes to any path.
-- `eclean-pkg` takes `-p/--pretend`, `-d/--deep`, `-n/--package-names`,
-  `-t/--time-limit NUMBER(y|m|w|d|h)` and `-q/--quiet`; `eclean-dist` also
-  `-s/--size-limit NUMBER[G|M|K|B]` and `-f/--fetch-restricted`. `-e FILE`
+- `eclean-pkg` takes `-p/--pretend`, `-d/--deep`, `-D/--destructive` (the
+  same as `-d`), `-n/--package-names`, `-t/--time-limit NUMBER(y|m|w|d|h)`,
+  `-q/--quiet`, `-C/--nocolor` and `-i/--ignore-failure`; `eclean-dist` takes
+  the same but `-i` (there it means interactive, which sestante never is) and
+  also `-s/--size-limit NUMBER[G|M|K|B]` and `-f/--fetch-restricted`. `-e FILE`
   reads any path. Without `-p` files are deleted; what
   `/etc/eclean/distfiles.exclude` or `packages.exclude` lists is kept.
 
-None of them takes `--root`, `--vdb`, `--host`, `--json` or help.
+None of them takes `--root`, `--vdb`, `--host` or help, and only `euse` takes
+`--json`.
 
 `sestante profile` is admitted with exactly `show`, `list`, or `set TARGET`;
 `TARGET` is a number of `list` or `[repo:]name` (a repository of
 `[A-Za-z0-9_-]+`, a name starting with a letter or digit, without `..`). No
 option is admitted, so neither `--force` nor `--root`. `show` and `list` only
 read. `set` changes what root builds and needs `--allow-root-shell`, as
-`dispatch-conf` does; it writes no "root shell" audit line. An allowlist file
+`dispatch-conf` does, and each start writes the same audit line, under either
+program spelling. An allowlist file
 can remove the whole `profile` row, not one action of it.
 
 No sestante applet but `euse` uses `user_extra` for an option (`profile`
@@ -148,9 +156,17 @@ checked against its closed table. The pins are in
 
 The `mrg` class admits exactly the remote-run surface: `--getbinpkgonly`
 (which every job must carry, except the installed listing), `--pretend`,
-`--keep-going` and 21 of the `--remote-*` longs (not `--remote-edb`, which names a server directory to write), each with a value check by kind. The class is deny-by-default: a word outside that set
+`--keep-going` and the 22 `--remote-*` longs, each with a value check by kind (`--remote-edb` takes `server:` only). The class is deny-by-default: a word outside that set
 never reaches the command. Three of the admitted options hand a capability
 to whoever holds a client certificate, so they deserve plain words.
+
+A job without `--remote-hostname` carries no remote option at all, and it is
+accepted: `mrg --getbinpkgonly ATOM` installs binary packages on the agent's
+own machine, as root.
+
+`--remote-vdb=server:` names a `files` tree. `mrg` refuses it, before anything
+runs, when the selected backend is `redb` or `sqlite` (`--vdb-backend`,
+`PORTUALE_VDB_BACKEND` or `make.conf`).
 
 `--pretend` previews a remote run: the plan, the read-only gates and the number
 of units. It needs `--remote-hostname` and is refused with

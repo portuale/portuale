@@ -506,24 +506,90 @@ fn uncached_ebuild_keeps_its_manifest_distfiles() {
     assert!(!out.contains("local-1"), "{out}");
 }
 
-/// With neither metadata nor a `Manifest` the run stops and deletes nothing:
-/// the same installation-health rule.
+/// An ebuild with neither metadata nor a `Manifest` uses no distfiles: none
+/// could be checked or fetched for it.
 #[test]
-fn uncached_ebuild_without_manifest_deletes_nothing() {
+fn uncached_ebuild_without_manifest_uses_no_distfiles() {
     let root = dist_root("ec-unknown-uri");
     uncached_ebuild(&root, "app-misc/local", "local-1");
-    let before = snapshot(&root);
-    for args in [&["eclean-dist"][..], &["eclean-dist", "-d", "-f"]] {
+    put(&root, &format!("{DIST}/local-1.tar.gz"), 10);
+    for args in [
+        &["eclean-dist", "-p"][..],
+        &["eclean-dist", "-p", "-d", "-f"],
+    ] {
         let (rc, out, err) = support::on(&root, args);
-        assert_eq!(rc, 2, "{out}{err}");
-        assert!(
-            err.contains("app-misc/local-1") && err.contains("nothing was deleted"),
-            "{err}"
-        );
-        assert_eq!(snapshot(&root), before);
+        assert_eq!(rc, 0, "{args:?}: {err}");
+        assert!(out.contains("local-1") && out.contains("stray-1"), "{out}");
     }
-    // A version `-d` would not keep anyway does not matter.
-    assert_eq!(support::on(&root, &["eclean-dist", "-d", "-p"]).0, 0);
+}
+
+/// An installed version whose ebuild now tells nothing keeps the files its
+/// saved environment names in `A`, and stops the run when that tells nothing
+/// either.
+#[test]
+fn installed_version_with_a_silent_ebuild_keeps_its_saved_distfiles() {
+    let root = dist_root("ec-silent");
+    uncached_ebuild(&root, "app-misc/local", "local-1");
+    support::entry(&root, "app-misc", "local-1", "0", "", &[]);
+    put(&root, &format!("{DIST}/local-1.tar.gz"), 10);
+    let before = snapshot(&root);
+    let (rc, out, err) = support::on(&root, &["eclean-dist"]);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(err.contains("app-misc/local-1"), "{err}");
+    assert_eq!(snapshot(&root), before);
+
+    environment(
+        &root,
+        "app-misc/local-1",
+        "declare -- A=\"local-1.tar.gz\"\n",
+    );
+    for args in [&["eclean-dist", "-p"][..], &["eclean-dist", "-p", "-d"]] {
+        let (rc, out, err) = support::on(&root, args);
+        assert_eq!(rc, 0, "{args:?}: {err}");
+        assert!(!out.contains("local-1") && out.contains("stray-1"), "{out}");
+    }
+}
+
+/// A `Manifest` or cache entry that is there but tells nothing still stops
+/// the run: a file goes only when it is known not to be wanted.
+#[test]
+fn unreadable_distfile_lists_delete_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let refuses = |root: &Path| {
+        let before = snapshot(&root.join(DIST));
+        let (rc, out, err) = support::on(root, &["eclean-dist"]);
+        assert_eq!(rc, 2, "{out}{err}");
+        assert!(err.contains("nothing was deleted"), "{err}");
+        assert_eq!(snapshot(&root.join(DIST)), before);
+    };
+    let package = "var/db/repos/gentoo/app-misc/local";
+
+    let root = dist_root("ec-manifest-empty");
+    uncached_ebuild(&root, "app-misc/local", "local-1");
+    manifest(&root, "app-misc/local", &[]);
+    refuses(&root);
+
+    let root = dist_root("ec-manifest-dangling");
+    uncached_ebuild(&root, "app-misc/local", "local-1");
+    std::os::unix::fs::symlink("/nonexistent/x", root.join(package).join("Manifest")).unwrap();
+    refuses(&root);
+
+    let root = dist_root("ec-manifest-closed");
+    uncached_ebuild(&root, "app-misc/local", "local-1");
+    manifest(&root, "app-misc/local", &["local-1.tar.gz"]);
+    let file = root.join(package).join("Manifest");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    // Root reads it anyway.
+    if fs::read(&file).is_err() {
+        refuses(&root);
+    }
+
+    // A cache entry is there but cannot be read as one.
+    let root = dist_root("ec-cache-broken");
+    uncached_ebuild(&root, "app-misc/local", "local-1");
+    let cache = root.join("var/db/repos/gentoo/metadata/md5-cache/app-misc/local-1");
+    fs::create_dir_all(&cache).unwrap();
+    refuses(&root);
 }
 
 /// A cache entry made for another content of the ebuild is not believed: the

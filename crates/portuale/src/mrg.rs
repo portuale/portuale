@@ -1494,7 +1494,12 @@ pub fn run(args: &[String]) -> ExitCode {
                         && matches!(ctx.vdb, crate::remote::ConfigPlacement::Client(_)));
                 // Held for the whole run: the redb parent pipe stops and its
                 // socket is removed when this drops.
-                let vdb_ipc = match setup_vdb(&matches, client_vdb) {
+                // A `server:` VDB is read as a files tree.
+                let server_vdb = matches!(&remote, Some(ctx)
+                    if matches!(ctx.vdb, crate::remote::ConfigPlacement::Server(_)));
+                let vdb_ipc = match refuse_server_vdb_database(&matches, server_vdb)
+                    .and_then(|()| setup_vdb(&matches, client_vdb))
+                {
                     Ok(server) => server,
                     Err((message, code)) => {
                         eprintln!("{message}");
@@ -1833,6 +1838,39 @@ pub(crate) fn make_conf_lookup_at(
     }
 }
 
+/// Refuses `--remote-vdb=server:` with a database backend: the resolve reads
+/// that path as a files tree, while the backend would be the database of the
+/// server's own `ROOT`.
+///
+/// # Errors
+///
+/// The selected backend is not `files`, or the selection is not valid.
+fn refuse_server_vdb_database(matches: &ArgMatches, server_vdb: bool) -> Result<(), (String, u8)> {
+    if !server_vdb {
+        return Ok(());
+    }
+    let root = portage_repo::root_from_env();
+    let sel = resolve_vdb_selection(
+        matches.get_one::<String>("vdb_backend").map(String::as_str),
+        matches.get_one::<String>("vdb_path").map(String::as_str),
+        &|k| std::env::var(k).ok(),
+        &mut make_conf_lookup(&root),
+        &root,
+    )
+    .map_err(|(m, code)| (format!("mrg: {m}"), code))?;
+    if sel.backend == BackendKind::Files {
+        return Ok(());
+    }
+    Err((
+        format!(
+            "mrg: --remote-vdb=server: names a files tree and cannot be used with the {} VDB \
+             backend (--vdb-backend, PORTUALE_VDB_BACKEND or make.conf)",
+            sel.backend
+        ),
+        2,
+    ))
+}
+
 /// `mrg`'s backend selection: `--vdb-backend` / `--vdb-path`, then the
 /// shared rule [`select_vdb`] applies (environment, then make.conf).
 /// `client_vdb` is a remote run whose VDB is the client's own `client:`
@@ -1847,8 +1885,7 @@ fn setup_vdb(
         if flag_backend.is_some() || flag_path.is_some() {
             return Err((
                 "mrg: --vdb-backend/--vdb-path cannot be combined with a client: VDB \
-                 (--remote-vdb=client:...): the client's VDB stays a files tree; \
-                 use --remote-vdb=server:<path> to select a backend for the server's copy"
+                 (--remote-vdb=client:...): the client's VDB stays a files tree"
                     .to_string(),
                 2,
             ));

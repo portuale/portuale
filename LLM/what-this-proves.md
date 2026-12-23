@@ -1469,3 +1469,5 @@ The agent admits `euse` with one mode and one `-p` atom, `eix-update -q` and the
 Hard links in an image stay hard links after a merge (#1117), the declared `SLOT` is kept (#1118) and the `CHOST`/`SLOT` notice reaches elog (#1125). Proof: unit and contract tests, and the glibc+bash merge gate on the files, sqlite and redb backends, merge and re-merge, all rc 0 (`LLM/evidence/merge-gate-backlog-open-1222.md`).
 
 The slot-operator replace set and reverse-dependency pins are kept per root (#1111), and the update probe's replaced packages read `r` (#1109). Proof: probed against Portage 3.0.84, `cargo test --release` and the full contract suite (5347 passed, no failures). The L0 bed had not run at this commit.
+
+The owner's decisions on the agent and remote items are in (#1130, #1133, #1142, #1147, #1155, #1156). Proof: `cargo test --release` (5521 passed) and the full contract suite (5355 passed, no failures); after the last `eclean-dist` change only the sestante tests ran again (991 passed). The L0 bed on the resolver work before it: 672 allowlisted, 0 unexplained.

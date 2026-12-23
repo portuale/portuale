@@ -281,6 +281,7 @@ fn the_writing_applets_options_are_the_pinned_sets() {
                 "--prune",
                 "--package",
                 "--pretend",
+                "--json",
             ],
         ),
         ("eix-update", &["--quiet"]),
@@ -292,6 +293,9 @@ fn the_writing_applets_options_are_the_pinned_sets() {
                 "--package-names",
                 "--time-limit",
                 "--quiet",
+                "--destructive",
+                "--nocolor",
+                "--ignore-failure",
             ],
         ),
         (
@@ -302,6 +306,8 @@ fn the_writing_applets_options_are_the_pinned_sets() {
                 "--package-names",
                 "--time-limit",
                 "--quiet",
+                "--destructive",
+                "--nocolor",
                 "--size-limit",
                 "--fetch-restricted",
             ],
@@ -400,7 +406,7 @@ fn euse_refuses_everything_else() {
         "-h",
         "-V",
         "-v",
-        "--json",
+        "--json=x",
         "--root",
         "--root=/x",
         "--host",
@@ -408,14 +414,13 @@ fn euse_refuses_everything_else() {
         "--package=a/b",
         "-pa/b",
         "-ED",
-        "--",
         "-",
     ] {
         refused("euse", &["-E", "-p", "a/b", "x", word], 4, not_allowed);
     }
     let bad = "not a USE flag";
     for word in [
-        "Sqlite", "+x", "_x", "@x", "a=b", "a b", "a/b", "../x", "x\ny", "x#", "",
+        "+x", "_x", "@x", "a=b", "a b", "a/b", "../x", "x\ny", "x#", "",
     ] {
         refused("euse", &["-E", "-p", "a/b", word], 3, bad);
     }
@@ -430,6 +435,58 @@ fn euse_refuses_everything_else() {
             2,
             "path argument not allowed",
         );
+    }
+}
+
+#[test]
+fn euse_takes_upper_case_flags_and_json() {
+    let validated = admitted(
+        "euse",
+        &["--json", "-E", "-p", "a/b", "l10n_pt-BR", "Sqlite"],
+    );
+    assert_eq!(validated.positionals, ["l10n_pt-BR", "Sqlite"]);
+    admitted("euse", &["-E", "-p", "a/b", "x", "--json"]);
+}
+
+/// After `--` the applet reads every word as a flag, so a `-flag` word is
+/// admitted there and nowhere else.
+#[test]
+fn euse_takes_a_negative_flag_after_the_end_of_options() {
+    let validated = admitted(
+        "euse",
+        &["-E", "-p", "a/b", "x", "--", "-nls", "-l10n_pt-BR", "ssl"],
+    );
+    assert_eq!(validated.positionals, ["x", "-nls", "-l10n_pt-BR", "ssl"]);
+    // After `--` there are no options, only flags.
+    for word in [
+        "--nls",
+        "--json",
+        "--root=/x",
+        "-",
+        "-+x",
+        "a/b",
+        "/x",
+        "",
+        "--",
+    ] {
+        refused(
+            "euse",
+            &["-E", "-p", "a/b", "--", word],
+            4,
+            "not a USE flag",
+        );
+    }
+    refused("euse", &["-E", "--", "-p", "a/b"], 3, "not a USE flag");
+    refused("euse", &["-E", "--", "x"], 0, "needs --package");
+    refused("euse", &["-E", "-p", "a/b", "--"], 0, "needs a USE flag");
+    refused(
+        "euse",
+        &["-E", "-p", "--", "x"],
+        2,
+        "not a valid atom for this job",
+    );
+    for applet in ["eix-update", "eclean-pkg", "eclean-dist"] {
+        refused(applet, &["--"], 0, "not allowed for this job");
     }
 }
 
@@ -488,11 +545,7 @@ fn eclean_takes_no_path_and_no_argument() {
             "--exclude-file=/x",
             "-e/x",
             "-pd",
-            "-i",
             "-h",
-            "-C",
-            "-D",
-            "--destructive",
             "--root",
             "--root=/x",
             "--vdb=sqlite:/x",
@@ -503,10 +556,18 @@ fn eclean_takes_no_path_and_no_argument() {
         ] {
             refused(applet, &["-p", word], 1, "not allowed for this job");
         }
+        admitted(applet, &["-p", "-D", "-C"]);
+        admitted(applet, &["--destructive", "--nocolor"]);
         refused(applet, &["-t"], 0, "missing value");
         for value in ["2", "w", "-2w", "+2w", "2x", "--root", "/x", ""] {
             refused(applet, &["-t", value], 1, "not allowed for this job");
         }
+    }
+    // `-i` is interactive for distfiles, which sestante never is.
+    admitted("eclean-pkg", &["-p", "-i"]);
+    admitted("eclean-pkg", &["--ignore-failure"]);
+    for word in ["-i", "--interactive", "--ignore-failure"] {
+        refused("eclean-dist", &[word], 0, "not allowed for this job");
     }
     admitted("eclean-dist", &["-f", "-s", "10M"]);
     admitted(

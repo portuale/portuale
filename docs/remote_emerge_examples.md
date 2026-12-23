@@ -21,18 +21,14 @@ merge), [`feat-157-authoritative-vdb-database.md`](../LLM/feat-157-authoritative
 - The client's VDB is always a **files** tree. `mrg` refuses
   `--vdb-backend`/`--vdb-path` together with the default
   `--remote-vdb=client:…` (`mrg.rs`, `setup_vdb`): exit 2.
-- `sqlite` and `redb` are selectable on the merge only with
-  `--remote-vdb=server:<path>`, the stateless-client mode (files merge, no
-  client VDB entry, no old hooks, fail-closed collisions). A plan with an
-  `[uninstall]` row is refused in that mode (there is no client VDB to unmerge
-  from); with `--remote-vdb=client:…` the client unmerges each such row at its
-  place in the list.
+- `--remote-vdb=server:<path>` is the stateless-client mode (files merge, no
+  client VDB entry, no old hooks, fail-closed collisions). `<path>` is a
+  files tree: `mrg` refuses it with a `sqlite` or `redb` backend (exit 2). A
+  plan with an `[uninstall]` row is refused in that mode (there is no client
+  VDB to unmerge from); with `--remote-vdb=client:…` the client unmerges each
+  such row at its place in the list.
 - To have sqlite/redb hold the **real** eix VDB, merge normally (files),
   copy the client's VDB to the server and convert it (§6).
-- Open point: `--remote-vdb=server:<path>` feeds a pre-ship ownership
-  shadow that reads `<path>/<cat>/<pf>/CONTENTS` as a files tree
-  (`remote.rs`, `VdbShadow::load`). Whether it consults a sqlite/redb file
-  is not established; §5 observes it.
 
 ## 1. Host setup
 
@@ -194,26 +190,23 @@ podman exec client bash -c '
 podman exec server bash -c 'tail -3 /var/cache/binpkgs/remote-ledger/* 2>/dev/null'  # server ledger
 ```
 
-### 6.2 `sqlite` and `redb` (stateless client, database on the server)
+### 6.2 A server-side files tree (stateless client)
 
-Recreate the client (§2) before each, then:
+Recreate the client (§2), then:
 
 ```bash
-for B in sqlite redb; do
-  podman exec server mkdir -p /srv/vdb-$B
-  podman exec server portuale mrg -v --getbinpkgonly \
-    --remote-hostname=client --remote-user=root --remote-key-file=/root/id \
-    --remote-vdb=server:/srv/vdb-$B --vdb-backend=$B --vdb-path=/srv/vdb-$B/vdb.$B \
-    app-portage/eix
-  podman exec client bash -c 'command -v eix; ls /var/db/pkg/app-portage 2>&1'
-done
+podman exec server mkdir -p /srv/vdb-files
+podman exec server portuale mrg -v --getbinpkgonly \
+  --remote-hostname=client --remote-user=root --remote-key-file=/root/id \
+  --remote-vdb=server:/srv/vdb-files app-portage/eix
+podman exec client bash -c 'command -v eix; ls /var/db/pkg/app-portage 2>&1'
 ```
 
 Expected from the source: eix's files land on the client (`eix --version`
-works), there is **no** client VDB entry, and `redb` starts the parent IPC
-pipe (`PORTUALE_VDB_IPC`) so its single-process lock holds. Negative test:
-`--vdb-backend=sqlite` with `--remote-vdb=client:/var/db/pkg` must exit 2
-with "cannot be combined with a client: VDB".
+works) and there is **no** client VDB entry. Negative tests, both exit 2:
+`--vdb-backend=sqlite` with `--remote-vdb=client:/var/db/pkg` ("cannot be
+combined with a client: VDB"), and with `--remote-vdb=server:/srv/vdb-files`
+("names a files tree").
 
 ### 6.3 Check eix is in the databases
 
@@ -246,6 +239,7 @@ unverified in this example; see
 | Clock skew | `podman exec client date -s '+20 min'` (client needs `--cap-add SYS_TIME`) | aborts at preflight; `--remote-max-clock-skew=0` disables |
 | Not binary-only | drop `--getbinpkgonly` | exit 2 |
 | Backend vs `client:` VDB | `--vdb-backend=sqlite` with default placement | exit 2 |
+| Backend vs `server:` VDB | `--vdb-backend=sqlite` with `--remote-vdb=server:<path>` | exit 2 |
 
 ## 8. Known caveats
 

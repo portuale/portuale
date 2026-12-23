@@ -97,3 +97,9 @@
 
 ## (see source)
 - Backlog numbers removed from the comment (original text): mrg-only: behaviour that is not a plain option yet (`future_options.rs`, #706). Consumed by the action that uses it; never reaches `emerge`.
+
+## fn refuse_server_vdb_database
+#1133, owner decision 2026-12-23. `place_client_root` links the `server:` path as the stand-in's files tree,
+while `select_vdb` opens the backend for the server's own `ROOT`, read-write in a real run. Checked before
+`setup_vdb`, so no database is opened and nothing is pulled. The selection is the one `select_vdb` would make
+(flag, environment, the server's `make.conf`).

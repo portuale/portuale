@@ -170,6 +170,16 @@ impl Action {
     }
 }
 
+/// The flag a word names and what to do with it. A `-flag` word (given after
+/// `--`) asks for the flag to be off, so enabling it records the negative.
+fn signed_flag(word: &str, action: Action) -> (String, Action) {
+    match word.strip_prefix('-') {
+        Some(flag) if action == Action::Add => (flag.to_string(), Action::Remove),
+        Some(flag) => (flag.to_string(), action),
+        None => (word.to_string(), action),
+    }
+}
+
 /// The `-E`/`-D`/`-R`/`-P` forms, with or without `-p package`.
 #[allow(clippy::too_many_arguments)]
 fn edit(
@@ -471,8 +481,10 @@ fn edit_global(
     let is_dir = base.is_dir();
     let files = make_conf_files(&base)?;
     let mut work = read_use_tokens(&files)?;
-    let mut plan: Vec<String> = Vec::new();
-    for flag in flags {
+    let mut plan: Vec<(String, Action)> = Vec::new();
+    for word in flags {
+        let (flag, action) = signed_flag(word, action);
+        let flag = &flag;
         match action {
             Action::Add | Action::Remove => {
                 if !known_flag(world, flag) {
@@ -511,12 +523,12 @@ fn edit_global(
             }
             Action::Prune => {
                 drop_flag(&mut work, flag);
-                plan.push(flag.clone());
+                plan.push((flag.clone(), action));
             }
             _ => {
                 drop_flag(&mut work, flag);
                 work.push(signed.clone());
-                plan.push(flag.clone());
+                plan.push((flag.clone(), action));
             }
         }
     }
@@ -526,7 +538,8 @@ fn edit_global(
     // Pruning a directory must scrub every file: a merged rewrite of one
     // file cannot unset a flag an earlier file still sets.
     if is_dir && matches!(action, Action::Prune) {
-        return prune_dir(c, &files, &plan, pretend, json, out, err);
+        let names: Vec<String> = plan.into_iter().map(|(flag, _)| flag).collect();
+        return prune_dir(c, &files, &names, pretend, json, out, err);
     }
     let line = render_use(&work);
     let target = if !is_dir {
@@ -545,11 +558,11 @@ fn edit_global(
     };
     let target_display = target.display().to_string();
     if json {
-        for flag in &plan {
+        for (flag, action) in &plan {
             let _ = writeln!(
                 out,
                 "{}",
-                edit_json(action, flag, &target_display, None, pretend)
+                edit_json(*action, flag, &target_display, None, pretend)
             );
         }
     } else if pretend {
@@ -559,7 +572,7 @@ fn edit_global(
         return Ok(());
     }
     if !json {
-        for flag in &plan {
+        for (flag, action) in &plan {
             match action {
                 Action::Add => warn(err, &format!("Adding flag {flag:?} to make.conf")),
                 Action::Remove => warn(err, &format!("Removing flag {flag:?} from make.conf")),
@@ -684,7 +697,9 @@ fn edit_package(
     let pu = c.root.join("etc/portage/package.use");
     let is_dir = pu.is_dir();
     let pn = pkg.rsplit('/').next().unwrap_or(pkg.as_str());
-    for flag in flags {
+    for word in flags {
+        let (flag, action) = signed_flag(word, action);
+        let flag = &flag;
         if !known_flag(world, flag) {
             warn(err, &format!("USE flag {flag:?} does not exist"));
             continue;

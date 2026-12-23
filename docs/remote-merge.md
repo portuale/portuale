@@ -375,7 +375,7 @@ Required values are clap-required; unknown values exit 2 via clap.
 | `--remote-root` | Value | `/` | client `${ROOT}`. |
 | `--remote-workdir` | Value | `/var/tmp/portage-remote` | client per-unit work area. |
 | `--remote-etc-portage` | Value | `client:/etc/portage` | `server:<path>` pulls from server instead (§7). |
-| `--remote-vdb` | Value | `client:/var/db/pkg` | `server:<path>` = stateless-client degrade (§7). |
+| `--remote-vdb` | Value | `client:/var/db/pkg` | `server:<path>` = stateless-client degrade (§7); a `files` tree, refused with a `redb` or `sqlite` backend. |
 | `--remote-edb` | Value | `server:<edb-cache>` | binhost index cache directory on the server; default its `ROOT/var/cache/edb`. |
 | `--remote-timeout` | Value | `10` | ssh connect timeout (ansible `timeout`). |
 | `--remote-max-clock-skew` | Value | `900` | abort if `|server - client|` clock differs by more seconds (`0` disables; §5.5). |

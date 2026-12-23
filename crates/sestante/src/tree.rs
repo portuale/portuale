@@ -45,15 +45,18 @@ impl Ebuild {
             .join(format!("{}.ebuild", self.pf()))
     }
 
+    /// Where the repository's cache entry of this ebuild is, if it has one.
+    pub fn cache_path(&self) -> PathBuf {
+        self.location
+            .join("metadata/md5-cache")
+            .join(&self.category)
+            .join(self.pf())
+    }
+
     /// The cached metadata (`KEY=value` lines of `metadata/md5-cache`):
     /// empty when the repository has no cache entry for this ebuild.
     pub fn metadata(&self) -> HashMap<String, String> {
-        let p = self
-            .location
-            .join("metadata/md5-cache")
-            .join(&self.category)
-            .join(self.pf());
-        let text = fs::read_to_string(p).unwrap_or_default();
+        let text = fs::read_to_string(self.cache_path()).unwrap_or_default();
         text.lines()
             .filter_map(|l| l.split_once('='))
             .map(|(k, v)| (k.to_string(), v.to_string()))

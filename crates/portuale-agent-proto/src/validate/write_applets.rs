@@ -2,7 +2,8 @@
 //! `profile`.
 //!
 //! No admitted option takes a path or moves the target system, and every
-//! word is matched whole: no bundles and no `--option=value`.
+//! word is matched whole: no bundles and no `--option=value`. After `--`,
+//! which only `euse` takes, every word is a USE flag.
 
 use super::{
     JobClass, REASON_CHANGES_COMMAND, REASON_MISSING_VALUE, REASON_NOT_ALLOWED, REASON_POSITIONAL,
@@ -28,31 +29,43 @@ static EUSE: &[SestanteOption] = &[
     row("-P", "--prune", false),
     row("-p", "--package", true),
     row("", "--pretend", false),
+    row("", "--json", false),
 ];
 
 /// The options `eix-update` may run with; `-o` writes to any path.
 static EIX_UPDATE: &[SestanteOption] = &[row("-q", "--quiet", false)];
 
-/// The options of both `eclean`s, then those of `eclean-dist` alone.
-/// `-e` reads any path.
+/// The options of `eclean-pkg`; `-e` reads any path.
+static ECLEAN_PKG: &[SestanteOption] = &[
+    row("-p", "--pretend", false),
+    row("-d", "--deep", false),
+    row("-n", "--package-names", false),
+    row("-t", "--time-limit", true),
+    row("-q", "--quiet", false),
+    row("-D", "--destructive", false),
+    row("-C", "--nocolor", false),
+    row("-i", "--ignore-failure", false),
+];
+
+/// The options of `eclean-dist`. Its `-i` would ask before each file, which
+/// sestante never does.
 static ECLEAN_DIST: &[SestanteOption] = &[
     row("-p", "--pretend", false),
     row("-d", "--deep", false),
     row("-n", "--package-names", false),
     row("-t", "--time-limit", true),
     row("-q", "--quiet", false),
+    row("-D", "--destructive", false),
+    row("-C", "--nocolor", false),
     row("-s", "--size-limit", true),
     row("-f", "--fetch-restricted", false),
 ];
-
-/// How many rows of [`ECLEAN_DIST`] `eclean-pkg` shares.
-const ECLEAN_SHARED: usize = 5;
 
 fn table(applet: &str) -> &'static [SestanteOption] {
     match applet {
         "euse" => EUSE,
         "eix-update" => EIX_UPDATE,
-        "eclean-pkg" => &ECLEAN_DIST[..ECLEAN_SHARED],
+        "eclean-pkg" => ECLEAN_PKG,
         "eclean-dist" => ECLEAN_DIST,
         _ => &[],
     }
@@ -74,14 +87,28 @@ pub(super) fn validate(
     let mut positionals = Vec::new();
     let mut options = Vec::new();
     let (mut mode, mut package) = (false, false);
+    // Set by `--`: the applet then reads no more options.
+    let mut flags_only = false;
     let mut index = 0;
     while index < args.len() {
         let word = args[index].as_str();
-        if !word.starts_with('-') {
+        if applet == "euse" && word == "--" && !flags_only {
+            flags_only = true;
+            index += 1;
+            continue;
+        }
+        if flags_only || !word.starts_with('-') {
             if applet != "euse" {
                 return Err(refusal(args, index, REASON_NOT_ALLOWED));
             }
-            if !is_use_flag(word) {
+            // A `-flag` word turns the flag off; before `--` the applet
+            // would read it as options.
+            let flag = if flags_only {
+                word.strip_prefix('-').unwrap_or(word)
+            } else {
+                word
+            };
+            if !is_use_flag(flag) {
                 return Err(refusal(args, index, REASON_FLAG));
             }
             positionals.push(word.to_owned());
@@ -237,10 +264,9 @@ fn is_number(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// `[a-z0-9][a-z0-9+_@-]*`. A leading `-` is never a flag here: `euse` reads
-/// such a word as options.
+/// `[A-Za-z0-9][A-Za-z0-9+_@-]*`, the name of a USE flag.
 fn is_use_flag(word: &str) -> bool {
-    let start = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    let start = |byte: u8| byte.is_ascii_alphanumeric();
     word.bytes().next().is_some_and(start)
         && word
             .bytes()

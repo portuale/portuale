@@ -61,7 +61,7 @@ pub trait Validator: Send + Sync + 'static {
         false
     }
 
-    /// Whether the request is the administrator's root shell.
+    /// Whether an accepted request writes the root-shell audit line.
     ///
     /// Defaults to false, so validators that never admit a root shell need no
     /// method of their own. The server uses it for the audit line.
@@ -189,11 +189,18 @@ impl AllowlistValidator {
 }
 
 impl AllowlistValidator {
-    /// Whether the request is a `dispatch-conf` or `etc-update` job.
-    fn runs_config_update(&self, request: &RunRequest) -> bool {
-        split_program(&request.argv, &self.bin_dir)
-            .is_ok_and(|(applet, _)| is_config_update(applet))
+    /// Whether the job writes the audit line: `dispatch-conf`, `etc-update`
+    /// or `profile set`.
+    fn runs_audited_applet(&self, request: &RunRequest) -> bool {
+        split_program(&request.argv, &self.bin_dir).is_ok_and(|(applet, program_words)| {
+            is_config_update(applet) || is_profile_set(applet, &request.argv[program_words..])
+        })
     }
+}
+
+/// Whether the words ask `profile` to change the profile.
+fn is_profile_set(applet: &str, args: &[String]) -> bool {
+    applet == "profile" && args.first().is_some_and(|word| word == "set")
 }
 
 /// Whether the applet is one of the two config-file update programs.
@@ -229,7 +236,7 @@ impl Validator for AllowlistValidator {
                 .root_shell_program
                 .as_deref()
                 .is_some_and(|program| is_root_shell_argv(request, program))
-                || self.runs_config_update(request))
+                || self.runs_audited_applet(request))
     }
 
     fn validate(&self, request: &RunRequest) -> Result<(), InvalidArg> {
@@ -251,7 +258,7 @@ impl Validator for AllowlistValidator {
             });
         }
         let args = &request.argv[program_words..];
-        if !self.root_shell && applet == "profile" && args.first().is_some_and(|w| w == "set") {
+        if !self.root_shell && is_profile_set(applet, args) {
             return Err(InvalidArg {
                 index: 0,
                 token: request.argv.first().cloned().unwrap_or_default(),
@@ -831,6 +838,20 @@ mod tests {
         let forced = request(&["/usr/bin/profile", "set", "--force", "1"], None);
         let refused = allowed.validate(&forced).unwrap_err();
         assert_eq!((refused.index, refused.token.as_str()), (2, "--force"));
+    }
+
+    /// `profile set` writes the audit line; the reads do not.
+    #[test]
+    fn profile_set_is_audited() {
+        let allowed = validator().with_root_shell(true);
+        for program in [&["/usr/bin/sestante", "profile"][..], &["/usr/bin/profile"]] {
+            let set = [program, &["set", "1"]].concat();
+            assert!(allowed.is_root_shell(&request(&set, None)), "{set:?}");
+            for action in ["show", "list"] {
+                let read = [program, &[action]].concat();
+                assert!(!allowed.is_root_shell(&request(&read, None)), "{read:?}");
+            }
+        }
     }
 
     /// Without the flag the two applets are refused at the program word, and

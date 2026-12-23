@@ -53,6 +53,8 @@ const GOOD: &[&str] = &[
     "server:/etc/portage",
     "--remote-vdb",
     "client:/var/db/pkg",
+    "--remote-edb",
+    "server:/var/cache/edb",
     "--remote-ledger-dir",
     "/var/cache/remote-ledger",
     "--remote-require-ledger-match",
@@ -63,7 +65,7 @@ const GOOD: &[&str] = &[
 ];
 
 /// Every long the class admits, in OPTIONS-table order.
-const PINNED: [&str; 24] = [
+const PINNED: [&str; 25] = [
     "--getbinpkgonly",
     "--pretend",
     "--keep-going",
@@ -83,6 +85,7 @@ const PINNED: [&str; 24] = [
     "--remote-config-protect-mask",
     "--remote-etc-portage",
     "--remote-vdb",
+    "--remote-edb",
     "--remote-ledger-dir",
     "--remote-require-ledger-match",
     "--remote-portuale-binary",
@@ -110,6 +113,7 @@ fn mrg_value(long: &str) -> Option<&'static str> {
         "--remote-config-protect-mask" => Some("/etc/env.d"),
         "--remote-etc-portage" => Some("server:/etc/portage"),
         "--remote-vdb" => Some("client:/var/db/pkg"),
+        "--remote-edb" => Some("server:/var/cache/edb"),
         "--remote-ledger-dir" => Some("/var/cache/remote-ledger"),
         "--remote-portuale-binary" => Some("/opt/portuale"),
         "--remote-portuale-dir" => Some("/opt/bin"),
@@ -188,7 +192,7 @@ fn mrg_refuses_a_relative_key_file() {
 }
 
 /// A placement outside `server:`/`client:` is refused, and the edb takes
-/// `server:` only; `--remote-edb` is not admitted at all.
+/// `server:` only.
 ///
 /// Portage has no remote mode; the oracle is `docs/portuale-agent-network.md`
 /// and the `mrg.rs` OPTIONS table.
@@ -213,17 +217,26 @@ fn mrg_refuses_a_placement_outside_server_or_client() {
         "--remote-hostname",
         "localtest",
         "--remote-edb",
-        "server:/x",
+        "client:/x",
     ];
-    // The server writes its index cache there, so a job may not choose it.
     assert_eq!(
         refuses(&words, &[]),
         InvalidArg {
-            index: 3,
-            token: "--remote-edb".to_owned(),
+            index: 4,
+            token: "client:/x".to_owned(),
             reason: "not allowed for this job".to_owned(),
         }
     );
+}
+
+/// Without `--remote-hostname` the job is accepted and installs on the
+/// agent's own machine.
+///
+/// Portage has no remote mode; the oracle is `docs/portuale-agent-network.md`.
+#[test]
+fn mrg_accepts_a_binary_only_job_for_the_server_itself() {
+    let validated = accepts(&["--getbinpkgonly", "sys-apps/portage"]);
+    assert_eq!(validated.positionals, ["sys-apps/portage"]);
 }
 
 /// A complete remote run is accepted, and a resolve run keeps its atom.

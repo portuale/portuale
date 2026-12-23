@@ -255,6 +255,31 @@ fn euse_pretend_shows_the_plan_and_writes_nothing() {
     assert!(!root.join("etc/portage/package.use").exists());
 }
 
+/// After `--` a `-flag` word turns the flag off, in `package.use` and in
+/// `make.conf`; pruning drops it.
+#[test]
+fn euse_takes_a_negative_flag_after_the_end_of_options() {
+    let root = world("euse-negative");
+    let (rc, _, err) = on(
+        &root,
+        &["euse", "-E", "-p", "app-misc/foo", "--", "-nls", "ssl"],
+    );
+    assert_eq!(rc, 0, "{err}");
+    let pu = fs::read_to_string(root.join("etc/portage/package.use")).unwrap();
+    assert!(pu.contains("-nls") && pu.contains("ssl"), "{pu}");
+    assert!(!pu.contains("--nls") && !pu.contains("-ssl"), "{pu}");
+    let (rc, _, err) = on(&root, &["euse", "-R", "-p", "app-misc/foo", "--", "-nls"]);
+    assert_eq!(rc, 0, "{err}");
+    let pu = fs::read_to_string(root.join("etc/portage/package.use")).unwrap();
+    assert!(!pu.contains("nls"), "{pu}");
+
+    let (rc, out, err) = on(&root, &["euse", "--json", "-E", "--", "-ssl"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(out.contains("\"disable\""), "{out}");
+    let conf = fs::read_to_string(root.join("etc/portage/make.conf")).unwrap();
+    assert!(conf.contains("-ssl") && !conf.contains("--ssl"), "{conf}");
+}
+
 #[test]
 fn euse_edits_report_json() {
     let root = world("euse-json");

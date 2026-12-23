@@ -1,10 +1,13 @@
 //! Which distfiles `eclean-dist` must keep.
 //!
 //! A file is deleted only when it is known not to be wanted. When the list of
-//! distfiles of a wanted package cannot be learnt, nothing is deleted.
+//! distfiles of a wanted package cannot be learnt, nothing is deleted. An
+//! ebuild with neither metadata nor a `Manifest` uses none; an installed
+//! version of it is read from its saved environment.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::ErrorKind;
 
 use md5::{Digest, Md5};
 
@@ -37,19 +40,30 @@ pub(super) fn distfiles(
     let mut keep = HashSet::new();
     let mut unknown: Vec<String> = Vec::new();
     let in_tree: HashSet<String> = tree.iter().map(Ebuild::cpv).collect();
+    let installed_cpvs: HashSet<String> = installed.iter().map(Pkg::cpv).collect();
+    // Installed versions with an ebuild that tells nothing about them.
+    let silent: HashSet<String> = tree
+        .iter()
+        .filter(|e| {
+            installed_cpvs.contains(&e.cpv())
+                && nothing_recorded(e)
+                && current_metadata(e, &HashMap::new()).is_none()
+        })
+        .map(Ebuild::cpv)
+        .collect();
     for pkg in installed {
         let recorded = db.file(&pkg.key, "SRC_URI")?;
         if let Some(bytes) = &recorded {
             keep.extend(src_uri_names(&String::from_utf8_lossy(bytes)));
         }
-        if recorded.is_none() && !in_tree.contains(&pkg.cpv()) {
+        let cpv = pkg.cpv();
+        if recorded.is_none() && (!in_tree.contains(&cpv) || silent.contains(&cpv)) {
             match saved_distfiles(db, pkg)? {
                 Some(names) => keep.extend(names),
-                None => unknown.push(pkg.cpv()),
+                None => unknown.push(cpv),
             }
         }
     }
-    let installed_cpvs: HashSet<String> = installed.iter().map(Pkg::cpv).collect();
     for e in tree {
         // The database often records no `SRC_URI`, so an installed version
         // is also read from its ebuild.
@@ -74,7 +88,7 @@ pub(super) fn distfiles(
         // cache entry names.
         keep.extend(cached.get("SRC_URI").iter().flat_map(|s| src_uri_names(s)));
         let listed = manifest_distfiles(e)?;
-        if listed.is_empty() {
+        if listed.is_empty() && !nothing_recorded(e) {
             unknown.push(e.cpv());
         }
         keep.extend(listed);
@@ -100,6 +114,15 @@ fn current_metadata(
         return Some(cached.clone());
     }
     portage_repo::depcache_aux_metadata(&e.location, &e.category, &e.pf()).ok()
+}
+
+/// Whether nothing at all says what `e` fetches: its repository has neither a
+/// cache entry for it nor a `Manifest` for its package. A file that is there
+/// but cannot be read counts as present.
+fn nothing_recorded(e: &Ebuild) -> bool {
+    [e.cache_path(), e.path().with_file_name("Manifest")]
+        .iter()
+        .all(|path| fs::symlink_metadata(path).is_err_and(|err| err.kind() == ErrorKind::NotFound))
 }
 
 /// The `DIST` names of the package's `Manifest`.
