@@ -54,3 +54,7 @@ Merging the image tree onto ROOT. Context moved out of the code comments (#336 P
   `write_dest` so a diverted write names the `._cfgNNNN_` path),
   `>>>`/`--- ... -> ...` for symlinks (moved or not), `>>>`/`!!!` for
   fifos/devices (created or already there). Portage: vartree.py, `mergeme`.
+
+## fn merge_tree (hard links, #1117)
+- Image names sharing an inode are linked to each other on `ROOT` through `Hardlinks::install` (`hardlinks.rs`). Portage: `dblink.mergeme`'s `_hardlink_merge_map`, `vartree.py:5907-5926`.
+- As in Portage, only a destination written by this merge is a link source. A name left in place by `needs_move` (identical on disk) or rejected by confmem is not, so two identical copies already on disk stay two files until their content changes.

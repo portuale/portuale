@@ -1007,3 +1007,140 @@ fn create_special_node_reports_a_permission_failure_cleanly_rather_than_panickin
         "a failed mknod must not leave a partial node behind"
     );
 }
+
+/// `merge_tree` with `/etc` config-protected.
+fn merge_linked(d: &Path, root: &Path, cfg: &mut BTreeMap<String, String>) -> String {
+    merge_tree(MergeTreeArgs {
+        d,
+        root,
+        category: "dev-libs",
+        installed_instance_pf: None,
+        protect_if_modified: false,
+        config_protect: "/etc",
+        config_protect_mask: "",
+        noconfmem: false,
+        cfgfiledict: cfg,
+        xattrs: &XattrPolicy::default(),
+        listing: &mut MergeListing::new(false),
+    })
+    .expect("merge_tree succeeds")
+}
+
+/// `names` under `dir`, the first written and the rest hard-linked to it.
+fn linked_files(dir: &Path, names: &[&str]) {
+    for name in names {
+        std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+    }
+    std::fs::write(dir.join(names[0]), b"payload").unwrap();
+    for name in &names[1..] {
+        std::fs::hard_link(dir.join(names[0]), dir.join(name)).unwrap();
+    }
+}
+
+fn inode(path: &Path) -> (u64, u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).unwrap();
+    (meta.dev(), meta.ino(), meta.nlink())
+}
+
+fn assert_no_merge_temporaries(dir: &Path) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!name.contains("_portage_merge_"), "left over: {name}");
+    }
+}
+
+/// Hard links of the image stay hard links, on the image's filesystem and
+/// on another one; a same-content file already on disk is left alone.
+#[test]
+fn merge_tree_keeps_the_hard_links_of_the_image() {
+    let tmp = tempdir();
+    let other = std::path::PathBuf::from("/dev/shm")
+        .join(format!("portuale-hardlink-merge-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&other);
+    std::fs::create_dir_all(&other).unwrap();
+    let names = ["usr/a/one", "usr/a/two", "usr/b/three"];
+    for (case, image_base) in [("same", tmp.to_path_buf()), ("other", other.clone())] {
+        let d = image_base.join(format!("D-{case}"));
+        linked_files(&d, &names);
+        let root = tmp.join(format!("ROOT-{case}"));
+        std::fs::create_dir_all(root.join("usr/a")).unwrap();
+        std::fs::write(root.join("usr/a/unrelated"), b"payload").unwrap();
+
+        let contents = merge_linked(&d, &root, &mut BTreeMap::new());
+
+        let first = inode(&root.join(names[0]));
+        assert_eq!(first.2, 3, "{case}");
+        for name in &names {
+            assert_eq!(inode(&root.join(name)), first, "{case} {name}");
+            assert_eq!(std::fs::read(root.join(name)).unwrap(), b"payload");
+        }
+        assert_eq!(inode(&root.join("usr/a/unrelated")).2, 1, "{case}");
+        // The image keeps its own files and inode.
+        assert_eq!(inode(&d.join(names[0])).2, 3, "{case}");
+        assert_ne!(inode(&d.join(names[0])).1, first.1, "{case}");
+        let md5 = md5_hex_bytes(b"payload");
+        let mtime = mtime_secs(&std::fs::metadata(d.join(names[0])).unwrap()).unwrap();
+        for name in &names {
+            let line = format!("obj /{name} {md5} {mtime}\n");
+            assert!(contents.contains(&line), "{case}: {contents}");
+        }
+        assert_no_merge_temporaries(&root.join("usr/a"));
+    }
+    let _ = std::fs::remove_dir_all(&other);
+}
+
+/// A config-protected name is diverted and keeps its link to the other
+/// names; the protected live file is never linked or rewritten.
+#[test]
+fn merge_tree_hard_links_with_a_protected_destination() {
+    let tmp = tempdir();
+    let d = tmp.join("D");
+    linked_files(&d, &["etc/conf", "etc/conf.alias", "usr/copy"]);
+    let root = tmp.join("ROOT");
+    std::fs::create_dir_all(root.join("etc")).unwrap();
+    std::fs::write(root.join("etc/conf"), b"edited by the admin").unwrap();
+    let live = inode(&root.join("etc/conf"));
+    let mut cfg = BTreeMap::new();
+
+    merge_linked(&d, &root, &mut cfg);
+
+    assert_eq!(inode(&root.join("etc/conf")), live);
+    assert_eq!(
+        std::fs::read(root.join("etc/conf")).unwrap(),
+        b"edited by the admin"
+    );
+    let diverted = root.join("etc/._cfg0000_conf");
+    let merged = inode(&diverted);
+    assert_eq!(merged.2, 3);
+    assert_eq!(inode(&root.join("etc/conf.alias")), merged);
+    assert_eq!(inode(&root.join("usr/copy")), merged);
+
+    // Offered once already: the protected name is now left alone, and the
+    // other names are linked among themselves, not to the live file.
+    std::fs::remove_file(&diverted).unwrap();
+    std::fs::remove_file(root.join("etc/conf.alias")).unwrap();
+    std::fs::remove_file(root.join("usr/copy")).unwrap();
+    merge_linked(&d, &root, &mut cfg);
+    assert_eq!(inode(&root.join("etc/conf")), live);
+    let alias = inode(&root.join("etc/conf.alias"));
+    assert_eq!(alias.2, 2);
+    assert_eq!(inode(&root.join("usr/copy")), alias);
+}
+
+/// Two names of the image that reach one file through a directory symlink
+/// leave no temporary behind.
+#[test]
+fn merge_tree_hard_links_through_a_directory_symlink() {
+    let tmp = tempdir();
+    let d = tmp.join("D");
+    linked_files(&d, &["usr/lib/x", "usr/lib64/x"]);
+    let root = tmp.join("ROOT");
+    std::fs::create_dir_all(root.join("usr/lib64")).unwrap();
+    std::os::unix::fs::symlink("lib64", root.join("usr/lib")).unwrap();
+
+    merge_linked(&d, &root, &mut BTreeMap::new());
+
+    assert_eq!(inode(&root.join("usr/lib64/x")).2, 1);
+    assert_no_merge_temporaries(&root.join("usr/lib64"));
+}

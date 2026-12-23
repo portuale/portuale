@@ -33,6 +33,7 @@ done
 rm -f "$UNIT/scan.list"
 fi
 : > "$NEWCONTENTS"
+rm -f "$UNIT"/links.*
 ROOTUID=$(id -u)
 while read -r line; do
   [ -n "$line" ] || continue
@@ -91,10 +92,24 @@ while read -r line; do
       # opens fine, and rewriting it kills every process mapping it.
       tmp="${dest%/*}/.${dest##*/}._portage_merge_.$$"
       rm -f "$tmp"
-      cp -p "$src" "$tmp" || { rm -f "$tmp"; mfail copy "$apath"; }
-      [ "$ROOTUID" = 0 ] && chown --reference "$src" "$tmp" || true
-      chmod --reference "$src" "$tmp" || { rm -f "$tmp"; mfail copy "chmod $apath"; }
-      mv -f "$tmp" "$dest" || { rm -f "$tmp"; mfail copy "$apath"; }
+      # A later name of a hard-linked image file links to what this merge
+      # already wrote for it; a failed link (another filesystem) copies.
+      links=""
+      if [ "$(stat -c %h "$src")" -gt 1 ]; then links="$UNIT/links.$(stat -c %d-%i "$src")"; fi
+      if [ -n "$links" ] && [ -f "$links" ]; then
+        while IFS= read -r first; do
+          ln "$first" "$tmp" 2>/dev/null && break
+        done < "$links"
+      fi
+      if [ ! -e "$tmp" ]; then
+        cp -p "$src" "$tmp" || { rm -f "$tmp"; mfail copy "$apath"; }
+        [ "$ROOTUID" = 0 ] && chown --reference "$src" "$tmp" || true
+        chmod --reference "$src" "$tmp" || { rm -f "$tmp"; mfail copy "chmod $apath"; }
+      fi
+      # `mv` refuses two names of one file.
+      if [ "$tmp" -ef "$dest" ]; then rm -f "$tmp"
+      else mv -f "$tmp" "$dest" || { rm -f "$tmp"; mfail copy "$apath"; }; fi
+      if [ -n "$links" ]; then printf '%s\n' "$dest" >> "$links"; fi
       echo "obj $apath $md5 $mtime" >> "$NEWCONTENTS"
       ;;
     sym)

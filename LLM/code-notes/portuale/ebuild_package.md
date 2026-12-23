@@ -178,6 +178,9 @@ Binary-package building (`ebuild package`, `--buildpkg`, quickpkg). Context move
 ## fn stage_contents_for_quickpkg
 - Split out of `quickpkg_from_vdb` (#339 M1): the per-CONTENTS-line staging into the image. The fifo/device skip and the CONFIG_PROTECT rule are described under `quickpkg_from_vdb` above.
 
+## fn stage_quickpkg_file
+- Installed names sharing an inode are staged linked (#1117), so the archive carries hard-link members as Portage's `quickpkg` does (`tarfile.add` detects them by inode). Only paths in this package's own `CONTENTS` are joined.
+
 ## fn copy_dir_recursive
 - Stages the vdb dir as `${PORTAGE_BUILDDIR}/build-info` for `quickpkg_from_vdb`; files, symlinks-as-symlinks, subdirs.
 

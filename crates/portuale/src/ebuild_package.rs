@@ -15,6 +15,7 @@
 use crate::binpkg;
 use crate::ebuild_merge;
 use crate::ebuild_phases;
+use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -1560,6 +1561,9 @@ pub(crate) fn stage_contents_for_quickpkg(
     config_protect: &str,
     config_protect_mask: &str,
 ) -> Result<(), String> {
+    // The staged copy of each installed file with several names, so the
+    // package keeps them linked.
+    let mut staged: HashMap<(u64, u64), PathBuf> = HashMap::new();
     for line in contents.lines() {
         let Some(entry) = portage_vdb::parse_line(line) else {
             continue;
@@ -1579,7 +1583,7 @@ pub(crate) fn stage_contents_for_quickpkg(
                     std::fs::create_dir_all(parent)
                         .map_err(|e| format!("{}: {e}", parent.display()))?;
                 }
-                std::fs::copy(&src, &dst)
+                stage_quickpkg_file(&src, &dst, &mut staged)
                     .map_err(|e| format!("quickpkg: {}: {e}", src.display()))?;
             }
             portage_vdb::ContentsLine::Sym { .. } => {
@@ -1597,6 +1601,25 @@ pub(crate) fn stage_contents_for_quickpkg(
         }
     }
     Ok(())
+}
+
+/// Copies `src` to `dst`, or links `dst` to the copy already staged for
+/// another name of the same file.
+fn stage_quickpkg_file(
+    src: &Path,
+    dst: &Path,
+    staged: &mut HashMap<(u64, u64), PathBuf>,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(src)?;
+    if meta.nlink() > 1 {
+        let id = (meta.dev(), meta.ino());
+        if let Some(first) = staged.get(&id) {
+            return std::fs::hard_link(first, dst);
+        }
+        staged.insert(id, dst.to_path_buf());
+    }
+    std::fs::copy(src, dst).map(drop)
 }
 
 /// Recursively copy `src` -> `dst` (files, symlinks-as-symlinks,
@@ -1631,6 +1654,25 @@ mod tests {
 
     fn tempdir() -> TempDir {
         TempDir::new("portuale-ebuild-package-test")
+    }
+
+    #[test]
+    fn stage_contents_for_quickpkg_keeps_hard_links_between_listed_files() {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = portage_util::TempDir::new("quickpkg-hardlink");
+        let root = tmp.join("root");
+        std::fs::create_dir_all(root.join("usr/share")).unwrap();
+        std::fs::write(root.join("usr/share/a"), b"x").unwrap();
+        for other in ["usr/share/b", "usr/share/not-owned"] {
+            std::fs::hard_link(root.join("usr/share/a"), root.join(other)).unwrap();
+        }
+        let image = tmp.join("image");
+        let contents = "obj /usr/share/a 0 0\nobj /usr/share/b 0 0\n";
+        stage_contents_for_quickpkg(contents, &root, &image, "", "").unwrap();
+        let a = std::fs::metadata(image.join("usr/share/a")).unwrap();
+        let b = std::fs::metadata(image.join("usr/share/b")).unwrap();
+        assert_eq!((a.ino(), a.nlink()), (b.ino(), 2));
+        assert!(!image.join("usr/share/not-owned").exists());
     }
 
     /// Expected value from Portage (container bed): `make.conf MAKEOPTS=-j5`

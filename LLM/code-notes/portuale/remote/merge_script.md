@@ -44,6 +44,7 @@ The phase and merge shell scripts sent to the client.
 - Pure bash, no placeholders except the colormap/PATH roots baked by the caller template below.
 
 ## const MERGE_FLOW
+- Hard links (#1117): for an image file with several names, `$UNIT/links.<dev>-<ino>` lists the destinations this merge wrote for it; a later name is `ln`ed from one of them, the shell form of `Hardlinks::install` (Portage `movefile`'s `hardlink_candidates`). The list starts empty on every run.
 - Client merge flow (slice 4). Shell vars (`UNIT`, `ROOT`, `VDB`, `VDBROOT`, `NEWPF`, `PKG`, `MAINS`, `PROTECT`, `MASK`, `STATELESS`, …) come from `merge_script`'s header.
 - Any existing file/symlink destination outside the `CONFIG_PROTECT` divert is a fail-closed collision, and old hooks never run in stateless mode.
 - Since #382 the old instance is retired by the shipped Rust binary (`$PORTUALE_BIN ebuild … unmerge`), which reads and writes the client vdb through `portage-vdb` like any local unmerge; the "no portuale code on the client" shape (feat#157 design §6.3) now covers only the copy/vdb-write half of the driver. Only the server-side `VdbShadow` read goes through `portage-vdb` from the server. New-postinst runs separately afterwards (see `run_bundle_stage`).

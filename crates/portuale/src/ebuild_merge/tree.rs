@@ -102,6 +102,7 @@ pub(crate) fn merge_tree(args: MergeTreeArgs<'_>) -> Result<String, String> {
         listing,
     } = args;
     let mut contents = String::new();
+    let mut hardlinks = Hardlinks::default();
     let mut stack: Vec<PathBuf> = vec![PathBuf::new()];
     while let Some(relative_dir) = stack.pop() {
         let src_dir = d.join(&relative_dir);
@@ -258,7 +259,7 @@ pub(crate) fn merge_tree(args: MergeTreeArgs<'_>) -> Result<String, String> {
                         // Atomic replacement: the destination's existing inode is
                         // never opened for write (a safety requirement, not an
                         // optimization).
-                        replace_file_atomic(&src, &write_dest, mtime, xattrs)?;
+                        hardlinks.install(&src, &write_dest, mtime, xattrs)?;
                         listing.merge_file(&write_dest, MergeFileKind::New);
                     }
                 } else {

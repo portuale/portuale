@@ -382,6 +382,7 @@
 - [crates/portuale/src/ebuild_merge/collisions.rs](portuale/ebuild_merge/collisions.md) — Blockers against installed packages and file collisions.
 - [crates/portuale/src/ebuild_merge/from_binpkg.rs](portuale/ebuild_merge/from_binpkg.md) — Merging a binary package.
 - [crates/portuale/src/ebuild_merge/fs_lock.rs](portuale/ebuild_merge/fs_lock.md) — The unmerge filesystem lock and its group form.
+- [crates/portuale/src/ebuild_merge/hardlinks.rs](portuale/ebuild_merge/hardlinks.md) — Keeping the image's hard links on the merged filesystem (#1117).
 - [crates/portuale/src/ebuild_merge/installed_instance.rs](portuale/ebuild_merge/installed_instance.md) — INSTALL_MASK and what is already installed.
 - [crates/portuale/src/ebuild_merge/listing.rs](portuale/ebuild_merge/listing.md) — One listing printer for the direct-path merge and unmerge (backlog #403):
 - [crates/portuale/src/ebuild_merge/mod.rs](portuale/ebuild_merge/mod.md) — The merge driver: `merge`/`qmerge` entry points, shared helpers, submodules.
