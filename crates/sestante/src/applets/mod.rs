@@ -45,6 +45,7 @@ mod genlop;
 mod imlate;
 mod mirrorselect;
 pub(crate) mod pkgmatch;
+mod profile;
 mod qatom;
 mod qcheck;
 mod qdepends;
@@ -104,6 +105,10 @@ static APPLETS: &[Applet] = &[
     Applet {
         name: "eclean-pkg",
         run: eclean::run_pkg,
+    },
+    Applet {
+        name: "profile",
+        run: profile::run,
     },
     Applet {
         name: "eread",

@@ -520,3 +520,41 @@ fn eclean_takes_no_path_and_no_argument() {
         refused("eclean-pkg", &[word, "10M"], 0, "not allowed for this job");
     }
 }
+
+#[test]
+fn profile_takes_an_action_and_for_set_one_target() {
+    admitted("profile", &["show"]);
+    admitted("profile", &["list"]);
+    for target in [
+        "1",
+        "42",
+        "default/linux/amd64/23.0",
+        "buildovl:vivo/desktop",
+        "my_repo-2:a.b+c",
+    ] {
+        admitted("profile", &["set", target]);
+    }
+    for target in [
+        "", "--force", "-f", "/etc", "../x", "a/../b", "a..b", ":a", "repo:", "re.po:a", "a:b:c",
+        "repo:/a", "a b", "a;id",
+    ] {
+        refused("profile", &["set", target], 1, "not allowed for this job");
+    }
+    refused("profile", &["set"], 0, "missing value");
+    refused("profile", &["set", "1", "2"], 2, "not allowed for this job");
+    refused(
+        "profile",
+        &["set", "--force", "1"],
+        1,
+        "not allowed for this job",
+    );
+    for word in ["--brief", "--root", "--json", "x"] {
+        refused("profile", &["list", word], 1, "not allowed for this job");
+        refused("profile", &[word], 0, "not allowed for this job");
+    }
+    refused("profile", &[], 0, "not allowed for this job");
+    let added = validate_argv("profile", &argv(&["set", "1"]), &[0]).unwrap_err();
+    assert_eq!(added.reason, "changes the command");
+    assert!(crate::RULES.contains(&"profile"));
+    assert!(crate::rule_options("profile").is_empty());
+}

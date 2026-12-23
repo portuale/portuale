@@ -31,3 +31,7 @@ The peer authorizer and the argv validator.
 
 ## fn is_config_update / AllowlistValidator::validate (#1016)
 - `dispatch-conf` and `etc-update` are refused at the program word unless the agent runs with `--allow-root-shell`, because their editor key is a root shell. With the flag they validate like any row and `is_root_shell` is true, so the server writes the `root shell started by <peer>` audit line. Test: `config_update_needs_the_root_shell_flag`.
+
+## const REASON_PROFILE_SET
+`sestante profile set` is gated like `dispatch-conf` (#1120, owner decision relayed by ponte, P36), but it
+is not a shell: `is_root_shell` stays false, so no "root shell started" audit line.

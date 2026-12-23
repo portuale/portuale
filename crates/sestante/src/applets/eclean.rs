@@ -5,7 +5,8 @@
 //! nothing at all. Only plain files directly inside `DISTDIR`, or the plain
 //! files a `PKGDIR` index names, are ever removed. `/etc/eclean/*.exclude`
 //! is read unless `-e` names another file. A distfile run stops when the
-//! distfiles of a wanted package cannot be learnt.
+//! distfiles of a wanted package cannot be learnt, and both stop when a
+//! repository or a directory in one cannot be read.
 
 use std::collections::HashSet;
 use std::fs;
@@ -210,7 +211,7 @@ fn distfiles(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>
     }
     let db = ReadDb::open(common)?;
     let installed = Pkg::all(&db)?;
-    let tree = Tree::open(&common.root)?.ebuilds();
+    let tree = Tree::ebuilds_of_all(&common.root)?;
     let installed_cps: HashSet<String> = installed
         .iter()
         .map(|p| format!("{}/{}", p.key.category, p.pn))
@@ -297,7 +298,7 @@ fn packages(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>,
         .map(|p| format!("{}/{}", p.key.category, p.pn))
         .collect();
     if !o.deep {
-        keep.extend(Tree::open(&common.root)?.ebuilds().iter().map(|e| e.cpv()));
+        keep.extend(Tree::ebuilds_of_all(&common.root)?.iter().map(Ebuild::cpv));
     }
     let now = SystemTime::now();
     let mut victims: Vec<Victim> = Vec::new();

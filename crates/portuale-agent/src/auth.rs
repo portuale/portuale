@@ -28,8 +28,11 @@ use tokio::net::UnixStream;
 
 use crate::allowlist_file::RuleSet;
 
-/// The refusal for a class or option the allowlist file removed.
+/// Why a config update is refused without the flag.
 const REASON_NEEDS_ROOT_SHELL: &str = "needs --allow-root-shell: its editor key is a root shell";
+/// Why `profile set` is refused without the flag.
+const REASON_PROFILE_SET: &str = "needs --allow-root-shell: the profile decides what root builds";
+/// The refusal for a class or option the allowlist file removed.
 const REASON_DISABLED_BY_FILE: &str = "disabled by the allowlist file";
 
 /// Decides whether a newly accepted peer may send requests.
@@ -248,6 +251,13 @@ impl Validator for AllowlistValidator {
             });
         }
         let args = &request.argv[program_words..];
+        if !self.root_shell && applet == "profile" && args.first().is_some_and(|w| w == "set") {
+            return Err(InvalidArg {
+                index: 0,
+                token: request.argv.first().cloned().unwrap_or_default(),
+                reason: REASON_PROFILE_SET.to_owned(),
+            });
+        }
         let user_extra: Vec<usize> = request
             .user_extra
             .as_deref()
@@ -337,6 +347,7 @@ fn split_program(argv: &[String], bin_dir: &str) -> Result<(&'static str, usize)
             Some("eix-update") => Ok(("eix-update", 2)),
             Some("eclean-pkg") => Ok(("eclean-pkg", 2)),
             Some("eclean-dist") => Ok(("eclean-dist", 2)),
+            Some("profile") => Ok(("profile", 2)),
             _ => Err(refused()),
         }
     } else if normalized == at("revdep-rebuild") {
@@ -355,6 +366,8 @@ fn split_program(argv: &[String], bin_dir: &str) -> Result<(&'static str, usize)
         Ok(("eclean-pkg", 1))
     } else if normalized == at("eclean-dist") {
         Ok(("eclean-dist", 1))
+    } else if normalized == at("profile") {
+        Ok(("profile", 1))
     } else {
         Err(refused())
     }
@@ -800,6 +813,24 @@ mod tests {
             ))
             .unwrap_err();
         assert_eq!((refused.index, refused.token.as_str()), (2, "-o"));
+    }
+
+    /// `profile show` and `list` are reads; `set` needs the root shell flag.
+    #[test]
+    fn profile_set_needs_the_root_shell_flag() {
+        for action in ["show", "list"] {
+            let read = request(&["/usr/bin/sestante", "profile", action], None);
+            validator().validate(&read).unwrap();
+        }
+        let set = request(&["/usr/bin/sestante", "profile", "set", "1"], None);
+        let refused = validator().validate(&set).unwrap_err();
+        assert_eq!(refused.index, 0);
+        assert!(refused.reason.contains("--allow-root-shell"));
+        let allowed = validator().with_root_shell(true);
+        allowed.validate(&set).unwrap();
+        let forced = request(&["/usr/bin/profile", "set", "--force", "1"], None);
+        let refused = allowed.validate(&forced).unwrap_err();
+        assert_eq!((refused.index, refused.token.as_str()), (2, "--force"));
     }
 
     /// Without the flag the two applets are refused at the program word, and

@@ -130,7 +130,16 @@ matched whole: no bundles, a value is the next word.
 
 None of them takes `--root`, `--vdb`, `--host`, `--json` or help.
 
-No sestante applet but `euse` uses `user_extra`; that residue is #1000, plan
+`sestante profile` is admitted with exactly `show`, `list`, or `set TARGET`;
+`TARGET` is a number of `list` or `[repo:]name` (a repository of
+`[A-Za-z0-9_-]+`, a name starting with a letter or digit, without `..`). No
+option is admitted, so neither `--force` nor `--root`. `show` and `list` only
+read. `set` changes what root builds and needs `--allow-root-shell`, as
+`dispatch-conf` does; it writes no "root shell" audit line. An allowlist file
+can remove the whole `profile` row, not one action of it.
+
+No sestante applet but `euse` uses `user_extra` for an option (`profile`
+refuses a `set` the user typed); that residue is #1000, plan
 `02.997` Task 2, and is safe while every sestante word that starts with `-` is
 checked against its closed table. The pins are in
 [`../crates/portuale-agent-proto/src/tests/allowlist_pins.rs`](../crates/portuale-agent-proto/src/tests/allowlist_pins.rs).
@@ -192,8 +201,8 @@ qcheck --quiet
 
 A rule is one of `emerge update`, `emerge unmerge`, `emerge depclean`,
 `emerge sync`, `emerge select`, `emerge deselect`, `revdep-rebuild`, `qcheck`,
-`dispatch-conf`, `etc-update`, `mrg`, `euse`, `eix-update`, `eclean-pkg` and
-`eclean-dist`. With no options the rule keeps all of its built-in options; with
+`dispatch-conf`, `etc-update`, `mrg`, `euse`, `eix-update`, `eclean-pkg`,
+`eclean-dist` and `profile`. With no options the rule keeps all of its built-in options; with
 options it keeps only those, so `emerge update --pretend --verbose` admits
 `-p`/`--pretend` and `-v`/`--verbose` and refuses `--deep`. Blank lines and
 `#` comments are ignored.

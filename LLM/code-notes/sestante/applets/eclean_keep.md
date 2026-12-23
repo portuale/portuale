@@ -13,9 +13,9 @@ not wanted (charter property 5). Oracle read for behaviour: gentoolkit `eclean/s
   no cache and no fresh depcache entry also refuses; telling it apart would mean running ebuild code.
   gentoolkit generates the metadata instead.
 - With `-f` an ebuild with unknown `RESTRICT` counts as fetch restricted.
-- Not covered: a repository that `repos.conf` names but whose directory is missing or unreadable, and
-  unreadable package directories, are silently empty (`tree::Tree::ebuilds`). An installed version whose
-  ebuild in the tree now names other files than it was built from.
+- A repository that `repos.conf` names but that is missing, empty, unused or holds a directory that cannot
+  be read stops the run (#1146, `tree::Tree::ebuilds_of_all`; see `tree.md`).
+- Not covered: an installed version whose ebuild in the tree now names other files than it was built from.
 
 ## fn current_metadata
 An md5-cache entry whose `_md5_` is not the ebuild's is not believed; its eclass checksums are not checked

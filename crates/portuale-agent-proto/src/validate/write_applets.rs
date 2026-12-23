@@ -1,4 +1,5 @@
-//! The applets that write: `euse`, `eix-update` and the two `eclean`s.
+//! The applets that write: `euse`, `eix-update`, the two `eclean`s and
+//! `profile`.
 //!
 //! No admitted option takes a path or moves the target system, and every
 //! word is matched whole: no bundles and no `--option=value`.
@@ -141,6 +142,69 @@ pub(super) fn validate(
         positionals,
         options,
     })
+}
+
+/// `profile show`, `profile list` or `profile set TARGET`, and nothing else:
+/// no option, so no `--force` and no `--root`.
+pub(super) fn validate_profile(
+    args: &[String],
+    user_extra: &[usize],
+) -> Result<Validated, InvalidArg> {
+    let takes = match args.first().map(String::as_str) {
+        Some("show" | "list") => 1,
+        Some("set") => 2,
+        Some(_) => return Err(refusal(args, 0, REASON_NOT_ALLOWED)),
+        None => {
+            return Err(InvalidArg {
+                index: 0,
+                token: "profile".to_owned(),
+                reason: REASON_NOT_ALLOWED.to_owned(),
+            });
+        }
+    };
+    if takes == 2 {
+        // A word the user added must not turn the job into a write.
+        if user_extra.contains(&0) {
+            return Err(refusal(args, 0, REASON_CHANGES_COMMAND));
+        }
+        let Some(target) = args.get(1) else {
+            return Err(refusal(args, 0, REASON_MISSING_VALUE));
+        };
+        if !is_profile_target(target) {
+            return Err(refusal(args, 1, REASON_NOT_ALLOWED));
+        }
+    }
+    if args.len() > takes {
+        return Err(refusal(args, takes, REASON_NOT_ALLOWED));
+    }
+    Ok(Validated {
+        class: JobClass::Sestante("profile"),
+        positionals: args.to_vec(),
+        options: Vec::new(),
+    })
+}
+
+/// A number of `profile list`, or `[repo:]name`.
+fn is_profile_target(word: &str) -> bool {
+    let (repo, name) = match word.split_once(':') {
+        Some((repo, name)) => (Some(repo), name),
+        None => (None, word),
+    };
+    let repo_ok = repo.is_none_or(|repo| {
+        !repo.is_empty()
+            && repo
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    });
+    repo_ok
+        && name
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_./+-".contains(&b))
+        && !name.contains("..")
 }
 
 /// Checks the value word of `long`.

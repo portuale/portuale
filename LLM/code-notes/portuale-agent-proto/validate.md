@@ -65,3 +65,6 @@ The closed allowlist applied to an agent job's `emerge` and `mrg` argv.
 - Third `MRG_OPTIONS` row, long spelling only. The remote plan honours it (`remote/plan.rs`, `run_remote_plan`): a failed unit drops its dependents and the rest merge; pinned by `pmtest` `test_mrg_remote_keep_going_*`. Like every word but `--getbinpkgonly` it needs `--remote-hostname`. A missing binary for a row (`NoVisibleCandidate`) still aborts.
 
 - The writing applets (`euse`, `eix-update`, `eclean-pkg`, `eclean-dist`) live in the `write_applets` submodule (see its note). `sestante_changes_command` is now true for the four `euse` modes.
+
+## fn validate_profile (validate/write_applets.rs)
+The `profile` row (#1120): action words, no options. `--brief` is not admitted.

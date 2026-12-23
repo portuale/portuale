@@ -691,6 +691,7 @@
 - [crates/sestante/src/applets/imlate.rs](sestante/applets/imlate.md) — gentoolkit's `imlate` (#858). On Portage 3.0.83 the host's copy dies in `get_settings` (`portdbapi` has no `porttree_root`), so the oracle is a scratch patched copy: one `sed` line swaps the dead attribute for `porttrees[0]`, and the copy is never committed (gentoolkit is GPL-2). The captures, the recipe (`PORTDIR` + `PORTAGE_CONFIGROOT`) and the settings caveat are in `LLM/evidence/09.877/imlate-findings.md`; the follow-up slices are plan `09.1009-sestante-imlate-slices.opus.md`.
 - [crates/sestante/src/applets/mirrorselect.rs](sestante/applets/mirrorselect.md) — `mirrorselect`: ranks distfile mirrors and prints `GENTOO_MIRRORS="url url"`; with `-r` it ranks rsync mirrors and prints or stores (`-o`) the fastest as `sync-uri`. Owner decision 2026-11-30: in scope, low priority; only the legacy `/etc/make.*` files are out of scope, `/etc/portage/make.conf` is not; writes only with an explicit flag. The GPL original (mirrorselect 2.7.0) was read for behaviour only, nothing is copied.
 - [crates/sestante/src/applets/pkgmatch.rs](sestante/applets/pkgmatch.md) — Which installed packages a command-line name stands for, shared by the applets that take package names (#857, #879).
+- [crates/sestante/src/applets/profile.rs](sestante/applets/profile.md) — `profile show|list|set` (#1120; ponte request P36). Behaviour source, read only:
 - [crates/sestante/src/applets/qatom.rs](sestante/applets/qatom.md) — `qatom` (#857, S0): splits atoms, needs no database.
 - [crates/sestante/src/applets/qcheck.rs](sestante/applets/qcheck.md) — `qcheck` (#857, S2): every `CONTENTS` line against the file system under `--root`.
 - [crates/sestante/src/applets/qdepends.rs](sestante/applets/qdepends.md) — `qdepends` on the installed-package database (#857, S2). Dependency strings come from the VDB files `DEPEND`, `RDEPEND`, `PDEPEND`, `BDEPEND`, `IDEPEND`, parsed by `deps.rs`.
@@ -720,6 +721,7 @@
 - [sestante test scratch discipline](sestante/test-scratch.md) — Unit-test scratch roots use `portage-util::TempDir` guards; the exceptions and the retention policy are below.
 - [crates/sestante/tests/genlop.rs](sestante/tests/genlop.md) — Context for the sestante genlop tests.
 - [crates/sestante/tests/support/mod.rs](sestante/tests/support/mod.md) — Context for the shared test helpers.
+- [crates/sestante/src/tree.rs](sestante/tree.md) — The package repositories, shared by the applets that look at the tree.
 
 ## use-reduce-harness
 - [crates/use-reduce-harness/src/main.rs](use-reduce-harness/main.md) — Neutral CLI test-harness binary for `use_reduce(flat=True)`.

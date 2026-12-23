@@ -23,8 +23,9 @@ dated, and a later decision wins.
 | Tool | Decision (owner, 2026-11-30) |
 |---|---|
 | `env-update` | In. sestante has its own implementation (`/etc/env.d` to `profile.env`, `ld.so.conf`, the ldconfig run). It rewrites a file only when the content changes. |
+| `eselect profile` | In, as the `profile` applet (owner, 2026-12-07): `show`, `list`, `set`. No other eselect module. |
 | `ebuild` | Out. It belongs to portuale (`crates/portuale/src/ebuild.rs`). |
-| `eselect` | Out: depends on bash and is very modular. |
+| `eselect` | Out apart from `profile`: depends on bash and is very modular. |
 | `/etc/make.*` (legacy files) | Out. `/etc/portage/make.conf` is not out of scope. |
 | `catalyst`, `crossdev`, `emirrordist`, `mirrorselect` | In, low priority. Start with the read-only or dry-run subset; writes only with an explicit flag. `crossdev` prints the plan by default; `--execute` builds the cross toolchain into a given root by calling `portuale` (a live `/` needs an extra flag), `--clean` removes it, `--check` reports its health and `--spec` reads a toolchain spec file. |
 

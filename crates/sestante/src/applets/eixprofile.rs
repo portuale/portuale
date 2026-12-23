@@ -6,19 +6,29 @@ use std::path::{Path, PathBuf};
 
 /// The profile directories, parents first, ending with the selected profile.
 pub fn chain(root: &Path) -> Vec<PathBuf> {
-    let repos = portage_repo::find_repos(root).unwrap_or_default();
-    let start = ["etc/portage/make.profile", "etc/make.profile"]
+    let repos: Vec<(String, PathBuf)> = portage_repo::find_repos(root)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| (r.name, r.location))
+        .collect();
+    ["etc/portage/make.profile", "etc/make.profile"]
         .iter()
         .map(|p| root.join(p))
-        .find_map(|p| fs::canonicalize(p).ok());
+        .find(|p| p.exists())
+        .map_or_else(Vec::new, |link| chain_from(&link, &repos))
+}
+
+/// [`chain`] of the profile `link` points at, with these `(name, location)`
+/// repositories for `repo:path` parents.
+pub fn chain_from(link: &Path, repos: &[(String, PathBuf)]) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Some(s) = start {
-        walk(&s, &repos, &mut out, 0);
+    if let Ok(start) = fs::canonicalize(link) {
+        walk(&start, repos, &mut out, 0);
     }
     out
 }
 
-fn walk(dir: &Path, repos: &[portage_repo::RepoConfig], out: &mut Vec<PathBuf>, depth: usize) {
+fn walk(dir: &Path, repos: &[(String, PathBuf)], out: &mut Vec<PathBuf>, depth: usize) {
     if depth > 32 || out.iter().any(|d| d == dir) {
         return;
     }
@@ -26,8 +36,8 @@ fn walk(dir: &Path, repos: &[portage_repo::RepoConfig], out: &mut Vec<PathBuf>, 
         let parent = match line.split_once(':') {
             Some((repo, rel)) => repos
                 .iter()
-                .find(|r| r.name == repo)
-                .map(|r| r.location.join("profiles").join(rel)),
+                .find(|(name, _)| name == repo)
+                .map(|(_, location)| location.join("profiles").join(rel)),
             None => Some(dir.join(&line)),
         };
         if let Some(p) = parent.and_then(|p| fs::canonicalize(p).ok()) {

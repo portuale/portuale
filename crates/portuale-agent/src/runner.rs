@@ -2377,6 +2377,7 @@ mod tests {
             ("eix-update", false),
             ("eclean-pkg", false),
             ("eclean-dist", false),
+            ("profile", false),
         ] {
             let link = format!("/usr/bin/{applet}");
             assert_eq!(merges(&[&link]), expected, "{link}");

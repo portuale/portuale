@@ -138,6 +138,8 @@ pub const ALLOWLIST_EXAMPLES: &[(&str, &[&str])] = &[
     ("eix-update", &["-q"]),
     ("eclean-pkg", &["-p"]),
     ("eclean-dist", &["-p", "-d"]),
+    ("profile", &["list"]),
+    ("profile", &["set", "1"]),
 ];
 
 /// Every rule an allowlist file may keep, one per class the validator returns.
@@ -157,6 +159,7 @@ pub const RULES: &[&str] = &[
     "eix-update",
     "eclean-pkg",
     "eclean-dist",
+    "profile",
 ];
 
 /// The rule name for `class`.
@@ -244,6 +247,7 @@ pub fn validate_argv(
         "eix-update" => validate_sestante("eix-update", args, user_extra),
         "eclean-pkg" => validate_sestante("eclean-pkg", args, user_extra),
         "eclean-dist" => validate_sestante("eclean-dist", args, user_extra),
+        "profile" => validate_sestante("profile", args, user_extra),
         _ => Err(InvalidArg {
             index: 0,
             token: applet.to_owned(),
@@ -1192,6 +1196,7 @@ pub(crate) fn validate_sestante_with(
         "euse" | "eix-update" | "eclean-pkg" | "eclean-dist" => {
             write_applets::validate(applet, args, user_extra, changes_command)
         }
+        "profile" => write_applets::validate_profile(args, user_extra),
         _ => Err(InvalidArg {
             index: 0,
             token: applet.to_owned(),

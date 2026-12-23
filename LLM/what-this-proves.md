@@ -1461,3 +1461,5 @@ The agent admits `euse` with one mode and one `-p` atom, `eix-update -q` and the
 `sestante eclean-dist` and `eclean-pkg` read `/etc/eclean/*.exclude` and delete nothing when a line cannot be read (#1141); `eclean-dist -d` keeps the distfiles of installed versions. The agent decides a forced kill by the applet name in both spellings (#1143).
 
 `sestante eclean-dist` deletes a distfile only when it knows no ebuild wants it (#1144): metadata from md5-cache or depcache, else every `Manifest` name is kept, else it refuses. Installed versions gone from the tree keep their files (#1145).
+
+`sestante profile {show,list,set}` replaces the eselect profile module (#1120); `list` and `show` are byte-identical to `eselect --colour=no` on the development host, and `set` never leaves the system without `make.profile`. `eclean` refuses when a repository or package directory cannot be read (#1146).

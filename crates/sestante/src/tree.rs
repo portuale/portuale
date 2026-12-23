@@ -83,21 +83,72 @@ impl Tree {
     }
 
     /// Every ebuild of every repository, sorted by category, name, version, repository.
+    /// What cannot be read is left out.
     pub fn ebuilds(&self) -> Vec<Ebuild> {
+        self.walk(&mut Vec::new())
+    }
+
+    /// Like [`Tree::open`] and [`Tree::ebuilds`], for a caller that deletes
+    /// what the tree does not name.
+    ///
+    /// # Errors
+    /// A repository `repos.conf` names is missing, empty or unused, or a
+    /// directory in one cannot be read.
+    pub fn ebuilds_of_all(root: &Path) -> Result<Vec<Ebuild>, String> {
+        let tree = Tree::open(root)?;
+        let mut bad = tree.missing_repos(root)?;
+        let ebuilds = tree.walk(&mut bad);
+        if bad.is_empty() {
+            Ok(ebuilds)
+        } else {
+            Err(format!(
+                "cannot read the whole tree, nothing was deleted: {}",
+                bad.join("; ")
+            ))
+        }
+    }
+
+    /// The configured repositories that would contribute nothing by mistake.
+    fn missing_repos(&self, root: &Path) -> Result<Vec<String>, String> {
+        let configured = portage_repo::configured_repos(root).map_err(|e| e.to_string())?;
+        let mut bad = Vec::new();
+        for (name, location) in configured {
+            let Some(location) = location else {
+                bad.push(format!("repository {name}: no location in repos.conf"));
+                continue;
+            };
+            // Relative locations are below the config root, as in `find_repos`.
+            let location = root.join(location);
+            let shown = location.display();
+            match fs::read_dir(&location) {
+                Err(e) => bad.push(format!("repository {name}: {shown}: {e}")),
+                // An unmounted file system leaves an empty directory.
+                Ok(_) if is_bare(&location) => {
+                    bad.push(format!("repository {name}: {shown} is empty"));
+                }
+                Ok(_) if !self.repos.iter().any(|(_, l)| *l == location) => {
+                    bad.push(format!("repository {name}: {shown} is not used"));
+                }
+                Ok(_) => {}
+            }
+        }
+        Ok(bad)
+    }
+
+    /// Every ebuild; what cannot be read is added to `bad`.
+    fn walk(&self, bad: &mut Vec<String>) -> Vec<Ebuild> {
         let mut all = Vec::new();
         for (repo, loc) in &self.repos {
-            for cat in dirs(loc) {
-                if cat.starts_with('.')
-                    || matches!(cat.as_str(), "profiles" | "metadata" | "eclass")
-                {
-                    continue;
-                }
-                for pn in dirs(&loc.join(&cat)) {
-                    let Ok(rd) = fs::read_dir(loc.join(&cat).join(&pn)) else {
-                        continue;
-                    };
-                    for f in rd.flatten() {
-                        let name = f.file_name().to_string_lossy().into_owned();
+            let not_categories = |name: &str| {
+                matches!(
+                    name,
+                    "profiles" | "metadata" | "eclass" | "distfiles" | "packages" | "lost+found"
+                )
+            };
+            for cat in dirs(loc, &not_categories, bad) {
+                for pn in dirs(&loc.join(&cat), &|_| false, bad) {
+                    let dir = loc.join(&cat).join(&pn);
+                    for name in names(&dir, bad) {
                         let Some(pf) = name.strip_suffix(".ebuild") else {
                             continue;
                         };
@@ -126,15 +177,44 @@ impl Tree {
     }
 }
 
-/// The sub-directory names of `p`, sorted.
-fn dirs(p: &Path) -> Vec<String> {
-    let mut v: Vec<String> = fs::read_dir(p)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
+/// Whether the directory `p` holds no visible entry.
+fn is_bare(p: &Path) -> bool {
+    fs::read_dir(p).is_ok_and(|rd| {
+        rd.flatten()
+            .all(|e| e.file_name().as_encoded_bytes().starts_with(b"."))
+    })
+}
+
+/// The entry names of `p`, sorted.
+fn names(p: &Path, bad: &mut Vec<String>) -> Vec<String> {
+    let listed = fs::read_dir(p).and_then(|rd| {
+        rd.map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect::<std::io::Result<Vec<_>>>()
+    });
+    let mut v = listed.unwrap_or_else(|e| {
+        bad.push(format!("{}: {e}", p.display()));
+        Vec::new()
+    });
     v.sort();
+    v
+}
+
+/// The sub-directory names of `p` that are not hidden and not `skipped`, sorted.
+fn dirs(p: &Path, skipped: &dyn Fn(&str) -> bool, bad: &mut Vec<String>) -> Vec<String> {
+    let mut v = names(p, bad);
+    v.retain(|name| {
+        if name.starts_with('.') || skipped(name) {
+            return false;
+        }
+        let path = p.join(name);
+        // A dangling link or a closed parent: it may hold packages.
+        fs::metadata(&path).map_or_else(
+            |e| {
+                bad.push(format!("{}: {e}", path.display()));
+                false
+            },
+            |m| m.is_dir(),
+        )
+    });
     v
 }

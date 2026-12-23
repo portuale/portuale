@@ -320,6 +320,28 @@ pub(crate) fn read_repo_sections_impl(
     Ok((sections, order))
 }
 
+/// Every repository section of `repos.conf` with its `location` as written,
+/// in file order. Unlike [`find_repos`] nothing is dropped, so a caller can
+/// tell a repository that is missing from one that was never named.
+///
+/// # Errors
+/// `repos.conf` is missing or cannot be read.
+pub fn configured_repos(config_root: &Path) -> Result<Vec<(String, Option<PathBuf>)>, Error> {
+    let (sections, order) = read_repo_sections_impl(
+        config_root,
+        Path::new(GLOBAL_REPOS_CONF),
+        std::env::var("PORTAGE_REPOSITORIES").ok(),
+    )?;
+    Ok(order
+        .into_iter()
+        .filter(|name| name != "DEFAULT")
+        .map(|name| {
+            let location = sections[&name].get("location").map(PathBuf::from);
+            (name, location)
+        })
+        .collect())
+}
+
 /// Per-repo `usepkg-exclude` / `usepkg-include` atoms from `repos.conf`, each
 /// rewritten to `atom::reponame` (invalid atoms dropped with Portage's
 /// warning; an atom in both lists is dropped from both).

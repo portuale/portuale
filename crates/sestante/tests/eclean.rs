@@ -639,3 +639,58 @@ fn size_limit_keeps_a_file_of_exactly_that_size() {
         "{out}"
     );
 }
+
+/// Runs both modes and expects a refusal naming `what`, with nothing deleted.
+fn assert_refused(root: &Path, what: &str) {
+    let files = || [snapshot(&root.join(DIST)), snapshot(&root.join(PKG))];
+    let before = files();
+    for args in [
+        &["eclean-dist"][..],
+        &["eclean-dist", "-d"],
+        &["eclean-dist", "-p"],
+        &["eclean-pkg"],
+    ] {
+        let (rc, out, err) = support::on(root, args);
+        assert_eq!(rc, 2, "{args:?}: {out}{err}");
+        assert!(err.contains(what), "{args:?}: {err}");
+    }
+    assert_eq!(files(), before);
+}
+
+fn overlay_root(name: &str) -> (PathBuf, PathBuf) {
+    let root = dist_root(name);
+    put(&root, &format!("{PKG}/keep-me"), 1);
+    let overlay = support::repo(&root, "over");
+    support::ebuild(&overlay, "app-misc", "over-1", &[("SRC_URI", "o.tar.gz")]);
+    (root, overlay)
+}
+
+/// An overlay that is not mounted must not make its files look unwanted.
+#[test]
+fn a_repository_that_is_not_there_stops_the_run() {
+    let (root, overlay) = overlay_root("ec-repo-gone");
+    fs::remove_dir_all(&overlay).unwrap();
+    assert_refused(&root, "var/db/repos/over");
+    // An empty mount point is the same.
+    fs::create_dir(&overlay).unwrap();
+    assert_refused(&root, "var/db/repos/over");
+}
+
+/// A package directory that cannot be looked at is not an empty one.
+#[test]
+fn a_package_directory_that_cannot_be_read_stops_the_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, overlay) = overlay_root("ec-dir-dangling");
+    std::os::unix::fs::symlink("/nonexistent/x", overlay.join("app-misc/away")).unwrap();
+    assert_refused(&root, "app-misc/away");
+
+    let (root, overlay) = overlay_root("ec-dir-closed");
+    let dir = overlay.join("app-misc/over");
+    let mode = |m| fs::set_permissions(&dir, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    // Root reads it anyway.
+    if fs::read_dir(&dir).is_err() {
+        assert_refused(&root, "app-misc/over");
+    }
+    mode(0o755);
+}

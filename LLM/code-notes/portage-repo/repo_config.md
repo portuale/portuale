@@ -95,3 +95,7 @@ repos.conf discovery and per-repository configuration.
 
 ## fn repo_tree_chain_from_parts
 - Backlog #927 S1. The parts-based form of the chain (`masters` slice then the repo location) so callers without a `RepoConfig` (the md5 validator's `masters: &[PathBuf]` + `repo_location: &Path`) share the exact order instead of copying it. Non-transitive by construction: only the given direct masters appear, never their masters. Pinned at both ends by `repo_tree_chain_is_masters_then_repo_not_transitive` (order) and `md5_chain_uses_the_shared_order` (validator shadowing).
+
+## fn configured_repos
+The raw sections, for callers that must see what `find_repos` drops: `eclean` (#1146) and the `profile`
+applet (#1120), which puts `ROOT` in front of absolute locations.
