@@ -145,6 +145,15 @@ fn real_buildpkgonly_aborts_on_a_failing_thick_tree() {
     );
 }
 
+/// Sets the flag when dropped, so a panic still ends the thread reading it.
+struct StopOnDrop<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 #[test]
 fn real_buildpkgonly_builds_a_real_binary_package_end_to_end() {
     let config_root = fixtures_root();
@@ -220,6 +229,8 @@ fn real_buildpkgonly_builds_a_real_binary_package_end_to_end() {
             }
             lines
         });
+        // The scope joins the poller even when the build panics.
+        let stopper = StopOnDrop(&stop);
         let result = run_buildpkgonly(RunBuildpkgonlyArgs {
             entries: &entries,
             config: &portage_profile::Config::default(),
@@ -240,7 +251,7 @@ fn real_buildpkgonly_builds_a_real_binary_package_end_to_end() {
             mode: StatusMode::for_tests(),
         });
         assert!(result.is_ok(), "{result:?}");
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        drop(stopper);
         poller.join().unwrap()
     });
     drop(monitor);

@@ -1805,7 +1805,9 @@ fn source_merge_plan_publishes_a_socket_row_and_cleans_up() {
         // Reads the socket directly until the merge is over.
         let polled = scope.spawn(|| {
             let mut lines: Vec<String> = Vec::new();
-            while !sock_path.exists() {
+            // Bounded: the scope joins this thread even when the test panics.
+            let give_up = std::time::Instant::now() + std::time::Duration::from_secs(120);
+            while !sock_path.exists() && std::time::Instant::now() < give_up {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             while sock_path.exists() {
