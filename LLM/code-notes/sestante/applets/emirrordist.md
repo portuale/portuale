@@ -33,6 +33,9 @@ names), then a summary line. `--json`: one object per row plus `{"status":"summa
   run (a note goes to stderr). Without `--distfiles-db` a line is a bare name; with it the line is
   `cpv<TAB>file<TAB>msg` (see "logs, -v and counters").
 
+## fn manifest_dists
+- With `--delete` the scan must be whole: an unreadable directory of the repository, or a `Manifest` that exists and cannot be read, is an error (`nothing was deleted`), because the files it names would look unused (backlog #1148, charter property 5). Without `--delete` it is a warning.
+
 ## fetch S2 (2026-11-30, plan 09.870; read-only options honoured, #870)
 
 `-j/--jobs` is real: the Manifest check phase runs on that many threads

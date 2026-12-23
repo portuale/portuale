@@ -133,7 +133,7 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
         .as_deref()
         .and_then(|pkg_dir| ebuild_phases::resolve_standalone_config(pkg_dir, &config_root, &root));
     if let Some(config) = &standalone_config {
-        crate::elog::set_configured_logdir(&root, config.logdir.as_deref());
+        crate::elog::set_configured(&root, config);
     }
     // `PORTAGE_TMPDIR`/`DISTDIR` from the resolved config, calling
     // environment highest (Portage's top layer). Without a config the
@@ -487,6 +487,10 @@ pub(crate) fn unmerge_and_package_options(
             owned_unmerge_config.as_ref()
         }
     };
+    // A vdb ebuild has no standalone config; its elog settings are here.
+    if let Some(config) = unmerge_config {
+        crate::elog::set_configured(root, config);
+    }
     // `unmerge-orphans` from the resolved `FEATURES` when a config
     // resolves (the same folded chain `emerge -C` reads, embedded make.globals
     // included); else the incremental fold of the calling env.

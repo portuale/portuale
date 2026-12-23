@@ -55,15 +55,8 @@ pub fn resolve_config(args: ResolveConfigArgs<'_>) -> Result<Config, Error> {
             .chain(overlay_repos.iter().cloned())
             .collect();
 
-    // `layout.conf` `profile-formats = portage-2` gate on a profile `parent`
-    // line's cross-repo syntax, read here directly so this gate and the
-    // `masters` resolution in `portage_repo::find_repos` stay minimal.
-    // Portage: _config/LocationsManager.py
-    let parent_colon_repos: HashSet<String> = all_repos
-        .iter()
-        .filter(|(_, loc)| repo_profile_formats(loc).iter().any(|f| f == "portage-2"))
-        .map(|(name, _)| name.clone())
-        .collect();
+    // Which repos may write `repo:path` in a profile `parent` line.
+    let parent_colon_repos = crate::parent_colon_repos(&all_repos);
 
     // Profile atom warnings, collected per file above: Portage order is by
     // manager (`packages`, `package.use`, `package.license` /

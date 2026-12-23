@@ -120,7 +120,7 @@ pub fn build(root: &Path, warn: &mut dyn Write) -> Result<Db, String> {
         ..Db::default()
     };
     let overlay_of = |e: &Ebuild| repos.iter().position(|r| r.name == e.repo).unwrap_or(0) as u64;
-    let chain = eixprofile::chain(root);
+    let chain = eixprofile::chain(root)?;
     let masks = Masks::new(
         eixprofile::mask_atoms(
             &repos

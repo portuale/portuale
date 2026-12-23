@@ -3,10 +3,11 @@
 //! After a merge, per-phase `${T}/logging/` files are filtered by class
 //! and handed to the modules in `PORTAGE_ELOG_SYSTEM` (`echo`, `save`,
 //! `save_summary`, `syslog`, `custom`, `mail`, `mail_summary`).
-//! Settings come from the env only; the logdir is root-relative.
+//! Settings come from the calling env over the profile and `make.conf`;
+//! the logdir is root-relative.
 
 use crate::color::Colorizer;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Phase order for message printing, regardless of file mtime.
@@ -74,9 +75,36 @@ pub(crate) fn echo_logfile_for(t_dir: &Path) -> Option<String> {
     None
 }
 
+/// The `PORTAGE_ELOG_*` values of the loaded configuration, kept for the
+/// whole run like [`CONFIGURED_LOGDIR`].
+static CONFIGURED_SETTINGS: std::sync::OnceLock<HashMap<String, String>> =
+    std::sync::OnceLock::new();
+
+/// Remembers what a loaded configuration says about logs: the log directory
+/// and the `PORTAGE_ELOG_*` variables. The first call wins.
+pub(crate) fn set_configured(root: &Path, config: &portage_profile::Config) {
+    set_configured_logdir(root, config.logdir.as_deref());
+    let _ = CONFIGURED_SETTINGS.set(
+        config
+            .other_vars
+            .iter()
+            .filter(|(name, _)| name.starts_with("PORTAGE_ELOG_"))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
+    );
+}
+
+/// A `PORTAGE_ELOG_*` variable: the calling environment, else the profile
+/// and `make.conf`.
+fn setting(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .or_else(|| CONFIGURED_SETTINGS.get()?.get(name).cloned())
+}
+
 fn elog_system_tokens() -> Vec<String> {
-    std::env::var("PORTAGE_ELOG_SYSTEM")
-        .unwrap_or_else(|_| "save_summary:log,warn,error,qa echo".to_string())
+    setting("PORTAGE_ELOG_SYSTEM")
+        .unwrap_or_else(|| "save_summary:log,warn,error,qa echo".to_string())
         .split_whitespace()
         .map(str::to_string)
         .collect()
@@ -97,8 +125,8 @@ pub fn echo_enabled() -> bool {
 
 /// `PORTAGE_ELOG_CLASSES`, uppercased (default `"log warn error"`).
 fn portage_elog_classes() -> HashSet<String> {
-    std::env::var("PORTAGE_ELOG_CLASSES")
-        .unwrap_or_else(|_| "log warn error".to_string())
+    setting("PORTAGE_ELOG_CLASSES")
+        .unwrap_or_else(|| "log warn error".to_string())
         .split_whitespace()
         .map(|c| c.to_uppercase())
         .collect()
@@ -218,7 +246,7 @@ static CONFIGURED_LOGDIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::Once
 /// is `PORTUALE_LOGDIR`, else `PORTAGE_LOGDIR`, else `PORT_LOGDIR`, each
 /// from the environment over `make.conf`; `None` selects `<root>/var/log/portuale`
 /// and `Some("")` selects no directory. The first call wins.
-pub(crate) fn set_configured_logdir(root: &Path, config_logdir: Option<&str>) {
+fn set_configured_logdir(root: &Path, config_logdir: Option<&str>) {
     let dir = match config_logdir {
         None => Some(root.join(DEFAULT_LOGDIR)),
         Some("") => None,
@@ -390,7 +418,7 @@ pub fn custom_process(
     split_elog: bool,
 ) -> Result<PathBuf, String> {
     let logfile = save_process(logdir, key, fulltext, split_elog)?;
-    let cmd_template = std::env::var("PORTAGE_ELOG_COMMAND").unwrap_or_default();
+    let cmd_template = setting("PORTAGE_ELOG_COMMAND").unwrap_or_default();
     if cmd_template.trim().is_empty() {
         return Err("Custom logging requested but PORTAGE_ELOG_COMMAND is not defined".to_string());
     }
@@ -415,16 +443,16 @@ pub fn custom_process(
 
 /// `PORTAGE_ELOG_MAILURI` (default `root@localhost`).
 fn elog_mailuri() -> String {
-    std::env::var("PORTAGE_ELOG_MAILURI").unwrap_or_else(|_| "root@localhost".to_string())
+    setting("PORTAGE_ELOG_MAILURI").unwrap_or_else(|| "root@localhost".to_string())
 }
 
 fn elog_mailfrom() -> String {
-    std::env::var("PORTAGE_ELOG_MAILFROM").unwrap_or_else(|_| "portage@localhost".to_string())
+    setting("PORTAGE_ELOG_MAILFROM").unwrap_or_else(|| "portage@localhost".to_string())
 }
 
 fn elog_mailsubject() -> String {
-    std::env::var("PORTAGE_ELOG_MAILSUBJECT")
-        .unwrap_or_else(|_| "[portage] ebuild log for ${PACKAGE} on ${HOST}".to_string())
+    setting("PORTAGE_ELOG_MAILSUBJECT")
+        .unwrap_or_else(|| "[portage] ebuild log for ${PACKAGE} on ${HOST}".to_string())
 }
 
 /// `${HOST}` for subject/from substitution: the local hostname via

@@ -153,8 +153,10 @@ impl Places {
     /// `ARCH` of the selected profile; on the running system without one, the
     /// architecture this program was built for.
     fn arch(&self, link: &Path, repos: &[Repo]) -> Result<String, String> {
-        let chain = eixprofile::chain_from(link, repos);
-        if let Some(arch) = eixprofile::variable(&chain, "ARCH").filter(|a| !a.is_empty()) {
+        let chain = eixprofile::chain_from(link, repos, &aliases(repos));
+        if let Ok(chain) = &chain
+            && let Some(arch) = eixprofile::variable(chain, "ARCH").filter(|a| !a.is_empty())
+        {
             return Ok(arch);
         }
         if self.root == Path::new("/")
@@ -162,7 +164,10 @@ impl Places {
         {
             return Ok(arch.to_string());
         }
-        Err("cannot determine the architecture; is the make.profile symlink valid?".into())
+        let why = chain.err().map(|e| format!(" ({e})")).unwrap_or_default();
+        Err(format!(
+            "cannot determine the architecture; is the make.profile symlink valid?{why}"
+        ))
     }
 
     /// Every profile of the current architecture, in `list` order.
@@ -187,6 +192,18 @@ impl Places {
         }
         Ok(targets)
     }
+}
+
+/// The `layout.conf` aliases of `repos`, at their locations.
+fn aliases(repos: &[Repo]) -> Vec<Repo> {
+    repos
+        .iter()
+        .flat_map(|(_, location)| {
+            portage_repo::layout_aliases(location)
+                .into_iter()
+                .map(|alias| (alias, location.clone()))
+        })
+        .collect()
 }
 
 /// Gentoo's name for the architecture of this build.

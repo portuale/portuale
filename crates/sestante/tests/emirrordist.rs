@@ -2515,3 +2515,24 @@ fn symlinks_option_links_after_fetch() {
     assert!(meta.file_type().is_symlink(), "not a symlink");
     assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from("../f.tar"));
 }
+
+#[test]
+fn delete_refuses_when_part_of_the_tree_cannot_be_read() {
+    let (root, dist) = setup("emd-partial");
+    std::os::unix::fs::symlink("nowhere", root.join("var/db/repos/gentoo/dev-libs")).unwrap();
+    let before = snapshot(&dist);
+    let args = |delete: bool| {
+        let mut a = vec!["emirrordist", "--mirror", "--distfiles"];
+        a.push(dist.to_str().unwrap());
+        if delete {
+            a.push("--delete");
+        }
+        support::on(&root, &a)
+    };
+    let (rc, out, err) = args(true);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(err.contains("nothing was deleted"), "{err}");
+    assert_eq!(snapshot(&dist), before);
+    let (_, _, err) = args(false);
+    assert!(err.contains("warning: cannot read"), "{err}");
+}

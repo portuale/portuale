@@ -50,13 +50,20 @@ pub(super) fn manifest_dists(
     let strict = opts.strict_manifests == Some(true);
     let mut seen = BTreeSet::new();
     let mut dists = BTreeMap::new();
-    for e in tree.ebuilds() {
+    let (ebuilds, mut unread) = tree.ebuilds_and_unread();
+    for e in ebuilds {
         let manifest = e.location.join(e.cp()).join("Manifest");
         if !seen.insert(manifest.clone()) {
             continue;
         }
-        let Ok(text) = fs::read_to_string(&manifest) else {
-            continue;
+        let text = match fs::read_to_string(&manifest) {
+            Ok(text) => text,
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    unread.push(format!("{}: {e}", manifest.display()));
+                }
+                continue;
+            }
         };
         for line in text.lines() {
             let t: Vec<&str> = line.split_whitespace().collect();
@@ -108,6 +115,13 @@ pub(super) fn manifest_dists(
                 meta: e.metadata(),
             });
         }
+    }
+    // An incomplete list would make wanted files look unused.
+    if opts.delete && !unread.is_empty() {
+        return Err(format!(
+            "cannot read the whole tree, nothing was deleted: {}",
+            unread.join("; ")
+        ));
     }
     Ok(dists)
 }

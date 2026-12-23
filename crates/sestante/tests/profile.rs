@@ -116,6 +116,43 @@ fn list_shows_this_arch_with_gentoo_first_and_marks_the_active_one() {
 }
 
 #[test]
+fn a_parent_line_with_a_repository_prefix_is_followed() {
+    let root = tree("profile-parent-prefix");
+    let gentoo = root.join(GENTOO);
+    write(
+        &gentoo.join("metadata/layout.conf"),
+        "profile-formats = portage-2\naliases = older-name\n",
+    );
+    for (leaf, parent) in [
+        ("same-repo", ":default/a\n"),
+        ("by-alias", "older-name:default/a\n"),
+        ("by-name", "gentoo:default/a\n"),
+    ] {
+        write(&gentoo.join("profiles").join(leaf).join("parent"), parent);
+        fs::remove_file(root.join(LINK)).unwrap();
+        symlink(format!("../../{GENTOO}/profiles/{leaf}"), root.join(LINK)).unwrap();
+        let (rc, out, err) = run(&root, &["list", "--brief"]);
+        assert_eq!(
+            (rc, out.as_str()),
+            (0, "default/a\ndefault/b\naaa:mine\n"),
+            "{parent:?}: {err}"
+        );
+    }
+}
+
+#[test]
+fn a_parent_that_does_not_resolve_is_named() {
+    let root = tree("profile-parent-broken");
+    write(
+        &root.join(GENTOO).join("profiles/default/a/parent"),
+        "nowhere:base\n",
+    );
+    let (rc, _, err) = run(&root, &["list"]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("nowhere:base"), "{err}");
+}
+
+#[test]
 fn show_names_the_active_profile() {
     let root = tree("profile-show");
     let (rc, out, err) = run(&root, &["show"]);

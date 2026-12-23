@@ -1463,3 +1463,5 @@ The agent admits `euse` with one mode and one `-p` atom, `eix-update -q` and the
 `sestante eclean-dist` deletes a distfile only when it knows no ebuild wants it (#1144): metadata from md5-cache or depcache, else every `Manifest` name is kept, else it refuses. Installed versions gone from the tree keep their files (#1145).
 
 `sestante profile {show,list,set}` replaces the eselect profile module (#1120); `list` and `show` are byte-identical to `eselect --colour=no` on the development host, and `set` never leaves the system without `make.profile`. `eclean` refuses when a repository or package directory cannot be read (#1146).
+
+`PORTAGE_ELOG_*` set in the profile or `make.conf` now works (#1116), tested on source merge, binpkg merge, `ebuild merge`, `emerge -C`, custom command and mail. The sestante query applets warn about unreadable paths (#1148), and the two that delete from the tree list refuse. `eixprofile` walks profile parents with the same code as the resolver (#1149). Proof: `cargo test --release` rc 0 and the pmtest `elog` tests; the full contract suite was not run.

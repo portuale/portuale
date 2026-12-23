@@ -296,14 +296,14 @@ fn search(
     let bytes = fs::read(&file)
         .map_err(|e| format!("cannot read {}: {e} (run eix-update first)", file.display()))?;
     let db = eixdb::read(&bytes).map_err(|e| format!("{}: {e}", file.display()))?;
-    let chain = eixprofile::chain(&common.root);
+    let chain = eixprofile::chain(&common.root)?;
     let setting = Setting {
         arch: eixprofile::variable(&chain, "ARCH").unwrap_or_default(),
         expand: eixprofile::incremental(&chain, "USE_EXPAND"),
     };
     let repo_names: Vec<&str> = db.overlays.iter().map(|o| o.1.as_str()).collect();
     let installed = load_installed(common, &setting, &repo_names);
-    let masks = Masks::load(common, &db, p.has(&["l", "versionlines"]));
+    let masks = Masks::load(&chain, &db, p.has(&["l", "versionlines"]));
     let tests = tests(argv)?;
     let only_installed = p.has(&["I", "installed"]);
     let quiet = p.has(&["q", "quiet"]);
@@ -500,7 +500,7 @@ struct Masks(HashMap<String, Vec<(portage_dep::Atom, Vec<String>)>>);
 
 impl Masks {
     /// Reads the mask files, but only when `wanted`.
-    fn load(common: &Common, db: &Db, wanted: bool) -> Masks {
+    fn load(chain: &[PathBuf], db: &Db, wanted: bool) -> Masks {
         let mut map: HashMap<String, Vec<(portage_dep::Atom, Vec<String>)>> = HashMap::new();
         if !wanted {
             return Masks(map);
@@ -510,11 +510,7 @@ impl Masks {
             .iter()
             .map(|(path, _)| PathBuf::from(path).join("profiles/package.mask"))
             .collect();
-        paths.extend(
-            eixprofile::chain(&common.root)
-                .iter()
-                .map(|d| d.join("package.mask")),
-        );
+        paths.extend(chain.iter().map(|d| d.join("package.mask")));
         for (atom, comment) in eixprofile::mask_entries(&paths) {
             if let Some(a) = portage_dep::parse_match_atom(&atom) {
                 map.entry(format!("{}/{}", a.category, a.package))

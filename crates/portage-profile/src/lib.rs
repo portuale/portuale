@@ -82,6 +82,7 @@ pub use incrementals::*;
 pub(crate) use make_conf::*;
 pub(crate) use package_files::*;
 pub use pkgindex_header::*;
+pub use profile_chain::profile_dirs;
 pub(crate) use profile_chain::*;
 pub use resolve::*;
 pub use user_patches::*;

@@ -2,7 +2,8 @@
 //! metadata says. Shared by every applet that looks at the tree rather than
 //! at the installed packages.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -60,6 +61,17 @@ impl Ebuild {
     }
 }
 
+thread_local! {
+    /// What [`Tree::ebuilds`] could not read during the applet now running.
+    static UNREAD: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+/// The `path: error` of everything left out since the last call, once each.
+/// The caller of the applet prints these as warnings.
+pub(crate) fn take_unread() -> BTreeSet<String> {
+    UNREAD.with_borrow_mut(std::mem::take)
+}
+
 /// The configured repositories, lowest priority first.
 pub struct Tree {
     repos: Vec<(String, PathBuf)>,
@@ -83,9 +95,18 @@ impl Tree {
     }
 
     /// Every ebuild of every repository, sorted by category, name, version, repository.
-    /// What cannot be read is left out.
+    /// What cannot be read is left out and noted for a warning.
     pub fn ebuilds(&self) -> Vec<Ebuild> {
-        self.walk(&mut Vec::new())
+        self.ebuilds_and_unread().0
+    }
+
+    /// [`Tree::ebuilds`] and what it could not read, for a caller that must
+    /// not act on an incomplete list.
+    pub fn ebuilds_and_unread(&self) -> (Vec<Ebuild>, Vec<String>) {
+        let mut bad = Vec::new();
+        let ebuilds = self.walk(&mut bad);
+        UNREAD.with_borrow_mut(|unread| unread.extend(bad.iter().cloned()));
+        (ebuilds, bad)
     }
 
     /// Like [`Tree::open`] and [`Tree::ebuilds`], for a caller that deletes

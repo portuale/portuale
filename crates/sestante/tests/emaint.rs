@@ -1131,3 +1131,14 @@ fn sync_reports_failures_and_keeps_json_clean() {
     let (rc, out, err) = support::on(&root, &["emaint", "sync"]);
     assert_eq!((rc, out.as_str(), err.as_str()), (0, "", ""));
 }
+
+#[test]
+fn world_fix_refuses_when_part_of_the_tree_cannot_be_read() {
+    let root = world_root("em-world-partial");
+    std::os::unix::fs::symlink("nowhere", root.join("var/db/repos/gentoo/dev-libs")).unwrap();
+    let before = r(&root, WORLD);
+    let (rc, _, err) = support::on(&root, &["emaint", "--fix", "world"]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("cannot read"), "{err}");
+    assert_eq!(r(&root, WORLD), before);
+}

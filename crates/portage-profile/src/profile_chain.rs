@@ -176,6 +176,31 @@ pub(crate) fn expand_parent_colon(args: ExpandParentColonArgs<'_>) -> Result<Str
         .into_owned())
 }
 
+/// The names of the `repos` whose `layout.conf` declares `portage-2`, which
+/// a profile `parent` line needs for its `repo:path` form.
+// Portage: _config/LocationsManager.py
+pub(crate) fn parent_colon_repos(repos: &[(String, PathBuf)]) -> HashSet<String> {
+    repos
+        .iter()
+        .filter(|(_, loc)| repo_profile_formats(loc).iter().any(|f| f == "portage-2"))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// The directories of the profile at `leaf`, parents first, as
+/// [`resolve_config`] walks them. `repos` and `repo_aliases` are
+/// `(name, location)` pairs for `repo:path` parents.
+///
+/// # Errors
+/// A `parent` file cannot be read, or one of its lines does not resolve.
+pub fn profile_dirs(
+    leaf: &Path,
+    repos: &[(String, PathBuf)],
+    repo_aliases: &[(String, PathBuf)],
+) -> Result<Vec<PathBuf>, Error> {
+    resolve_profile_chain(leaf, repos, repo_aliases, &parent_colon_repos(repos))
+}
+
 /// Recursively resolves the profile inheritance chain starting at `leaf`,
 /// ancestors before descendants (parents in the order given),
 /// cycle/diamond-safe via a visited set on the canonicalized directory.

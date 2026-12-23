@@ -77,5 +77,14 @@ pub fn run_with(
             return EXIT_ERROR;
         }
     };
-    applet.run(&common, &rest, out, err)
+    // Drop what an earlier run on this thread left behind.
+    tree::take_unread();
+    let code = applet.run(&common, &rest, out, err);
+    for unread in tree::take_unread() {
+        let _ = writeln!(
+            err,
+            "{name}: warning: cannot read {unread}; the answer may be incomplete"
+        );
+    }
+    code
 }

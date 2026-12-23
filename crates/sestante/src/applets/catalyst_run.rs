@@ -105,7 +105,7 @@ pub fn exec_in_chroot(chroot: &Path, call: &Call) -> Result<(), String> {
 /// # Errors
 /// The list is empty: the profile is broken.
 pub fn build_packages(chroot: &Path) -> Result<Vec<String>, String> {
-    let chain = super::eixprofile::chain(chroot);
+    let chain = super::eixprofile::chain(chroot)?;
     let stack = |file: &str| -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for dir in &chain {
@@ -229,7 +229,8 @@ impl Ctx<'_, '_> {
         }
         self.setting("chost")
             .or_else(|| {
-                super::eixprofile::variable(&super::eixprofile::chain(self.chroot), "CHOST")
+                let chain = super::eixprofile::chain(self.chroot).ok()?;
+                super::eixprofile::variable(&chain, "CHOST")
             })
             .unwrap_or_default()
     }
@@ -415,9 +416,8 @@ impl Ctx<'_, '_> {
             fs::copy(self.make_conf(), stage.join(MAKE_CONF)).map_err(|e| e.to_string())?;
         }
         let packages = build_packages(self.chroot)?;
-        let bootstrap =
-            super::eixprofile::variable(&super::eixprofile::chain(self.chroot), "BOOTSTRAP_USE")
-                .unwrap_or_default();
+        let chain = super::eixprofile::chain(self.chroot)?;
+        let bootstrap = super::eixprofile::variable(&chain, "BOOTSTRAP_USE").unwrap_or_default();
         self.globals_to_zstd();
         let use_line = format!("USE=\"{bindist} \"");
         if self.make_conf_exists() {

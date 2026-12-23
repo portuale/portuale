@@ -20,7 +20,7 @@ use super::args;
 use crate::common::{Common, Output};
 use crate::ctx::ReadDb;
 use crate::json;
-use crate::tree::Tree;
+use crate::tree::{Ebuild, Tree};
 
 const USAGE: &str = "usage: emaint [-c|--check] [-f|--fix] [-t DAYS] \
      world|cleanresume|cleanconfmem|logs|merges|binhost\n       \
@@ -255,7 +255,7 @@ fn world(common: &Common, fix: bool) -> Result<Vec<Finding>, String> {
     };
     let known = Known::load(common)?;
     if fix && !known.tree {
-        return Err("no readable repository, refusing to remove world entries".into());
+        return Err("cannot read the whole tree, refusing to remove world entries".into());
     }
     let mut findings = Vec::new();
     let mut kept = String::new();
@@ -297,7 +297,7 @@ fn world(common: &Common, fix: bool) -> Result<Vec<Finding>, String> {
 struct Known {
     cps: HashSet<String>,
     cpvs: Vec<String>,
-    /// Whether the repositories could be read.
+    /// Whether all of the repositories could be read.
     tree: bool,
 }
 
@@ -309,11 +309,13 @@ impl Known {
             .into_iter()
             .map(|k| format!("{}/{}", k.category, k.pf))
             .collect();
-        // Without a readable tree only the installed packages count.
+        // Without a readable tree only the installed packages count. A tree
+        // read in part is not enough to remove anything.
         let mut tree_ok = false;
         if let Ok(tree) = Tree::open(&common.root) {
-            cpvs.extend(tree.ebuilds().iter().map(|e| e.cpv()));
-            tree_ok = !tree.ebuilds().is_empty();
+            let (ebuilds, unread) = tree.ebuilds_and_unread();
+            tree_ok = !ebuilds.is_empty() && unread.is_empty();
+            cpvs.extend(ebuilds.iter().map(Ebuild::cpv));
         }
         let cps = cpvs
             .iter()

@@ -220,6 +220,14 @@ pub(crate) fn parse_layout_conf(repo_location: &Path) -> HashMap<String, String>
     out
 }
 
+/// The `aliases` a repository's own `layout.conf` declares.
+pub fn layout_aliases(repo_location: &Path) -> Vec<String> {
+    parse_layout_conf(repo_location)
+        .get("aliases")
+        .map(|v| v.split_whitespace().map(String::from).collect())
+        .unwrap_or_default()
+}
+
 /// Reads `<repo_location>/profiles/repo_name`, the first line trimmed.
 /// `None` when the file is absent or empty (the caller falls back to the
 /// `repos.conf` `[section]` name).

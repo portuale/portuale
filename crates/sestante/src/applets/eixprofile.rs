@@ -4,47 +4,46 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The profile directories, parents first, ending with the selected profile.
-pub fn chain(root: &Path) -> Vec<PathBuf> {
-    let repos: Vec<(String, PathBuf)> = portage_repo::find_repos(root)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| (r.name, r.location))
+/// The profile directories, parents first, ending with the selected profile;
+/// none without a `make.profile`.
+///
+/// # Errors
+/// A `parent` line of the profile does not resolve.
+pub fn chain(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let found = portage_repo::find_repos(root).unwrap_or_default();
+    let repos: Vec<(String, PathBuf)> = found
+        .iter()
+        .map(|r| (r.name.clone(), r.location.clone()))
+        .collect();
+    let aliases: Vec<(String, PathBuf)> = found
+        .iter()
+        .flat_map(|r| r.aliases.iter().map(|a| (a.clone(), r.location.clone())))
         .collect();
     ["etc/portage/make.profile", "etc/make.profile"]
         .iter()
         .map(|p| root.join(p))
         .find(|p| p.exists())
-        .map_or_else(Vec::new, |link| chain_from(&link, &repos))
+        .map_or_else(
+            || Ok(Vec::new()),
+            |link| chain_from(&link, &repos, &aliases),
+        )
 }
 
 /// [`chain`] of the profile `link` points at, with these `(name, location)`
-/// repositories for `repo:path` parents.
-pub fn chain_from(link: &Path, repos: &[(String, PathBuf)]) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Ok(start) = fs::canonicalize(link) {
-        walk(&start, repos, &mut out, 0);
-    }
-    out
-}
-
-fn walk(dir: &Path, repos: &[(String, PathBuf)], out: &mut Vec<PathBuf>, depth: usize) {
-    if depth > 32 || out.iter().any(|d| d == dir) {
-        return;
-    }
-    for line in lines(&dir.join("parent")) {
-        let parent = match line.split_once(':') {
-            Some((repo, rel)) => repos
-                .iter()
-                .find(|(name, _)| name == repo)
-                .map(|(_, location)| location.join("profiles").join(rel)),
-            None => Some(dir.join(&line)),
-        };
-        if let Some(p) = parent.and_then(|p| fs::canonicalize(p).ok()) {
-            walk(&p, repos, out, depth + 1);
-        }
-    }
-    out.push(dir.to_path_buf());
+/// repositories and aliases for `repo:path` parents. A dangling `link` has
+/// no chain.
+///
+/// # Errors
+/// A `parent` line of the profile does not resolve.
+pub fn chain_from(
+    link: &Path,
+    repos: &[(String, PathBuf)],
+    aliases: &[(String, PathBuf)],
+) -> Result<Vec<PathBuf>, String> {
+    let Ok(start) = fs::canonicalize(link) else {
+        return Ok(Vec::new());
+    };
+    portage_profile::profile_dirs(&start, repos, aliases).map_err(|e| e.to_string())
 }
 
 /// The meaningful lines of a file: no comments, no blanks.

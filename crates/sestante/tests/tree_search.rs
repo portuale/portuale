@@ -385,3 +385,28 @@ fn qkeyword_dropped_finds_a_keyword_the_newest_version_lost() {
     let (_, out, _) = on(&r, &["qkeyword", "-i", "arm", "-p", "tool"]);
     assert_eq!(out, "");
 }
+
+/// A category that cannot be read: the answer is given, and says it may be
+/// incomplete.
+#[test]
+fn a_query_says_what_it_could_not_read() {
+    let r = tree("tree-unreadable");
+    let broken = r.join("var/db/repos/gentoo/dev-libs");
+    std::os::unix::fs::symlink("nowhere", &broken).unwrap();
+    for args in [
+        &["qsearch", "less"][..],
+        &["eshowkw", "sys-apps/sed"],
+        &["equery", "meta", "sys-apps/sed"],
+    ] {
+        let (rc, out, err) = on(&r, args);
+        assert_eq!(rc, 0, "{args:?}: {out}{err}");
+        assert!(
+            err.contains(&format!("warning: cannot read {}", broken.display())),
+            "{args:?}: {err}"
+        );
+        assert_eq!(err.matches("cannot read").count(), 1, "{args:?}: {err}");
+    }
+    fs::remove_file(&broken).unwrap();
+    let (_, _, err) = on(&r, &["qsearch", "less"]);
+    assert_eq!(err, "");
+}
