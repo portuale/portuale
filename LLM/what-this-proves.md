@@ -1487,3 +1487,14 @@ A remote install records the requested atoms in the client's world (#1170), so r
 `emerge --onlydeps` ignores the blockers of the package it leaves out (#1175), so that package no longer removes or blocks anything. Proof: contract cases on temporary roots compared with Portage 3.0.84, `cargo test --release` (5537 passed), the full contract suite (5429 passed, no failures) and the L0 bed (672 explained, 0 unexplained, 0 invariant violations). No L1 bed and no glibc and bash gate; no merge-path file changed.
 
 An unsolvable blocker stops a real run even when no merge list was asked for, and `--keep-going` no longer merges the owner of a blocker whose replacement or removal failed (#1176). Proof: 70 contract cases on temporary roots (44 of the first 58 failed before the change), `cargo test --release` (5537 passed), the full contract suite (5499 passed, no failures), the L0 bed (672 explained, 0 unexplained) and the glibc and bash gate (six cells, rc 0). No L2 or L3 bed; `--keep-going` not compared with a live Portage run.
+
+## Upgrade before the blocker owner (#1180, 2026-12-23)
+
+`test_1180_upgrade_before_blocker_owner.py` (pmtest `4810ef0`, 44 cases,
+18 failing without the fix) shows that the merge which removes a blocked
+version is listed and run before the package that blocks it, whichever is
+named first, and that a failed upgrade no longer leaves both installed. The
+order is Portage 3.0.84's (`_validate_blockers`, `_serialize_tasks`). Full
+cargo and contract suites passed; L0 had 0 unexplained and no moved plan row.
+The glibc and bash gate was not run (no merge-path file changed), and `!!` on
+the running root is still merged with the overlap (#1183).

@@ -15,6 +15,9 @@ Choosing the next nodes to merge (Portage `_serialize_tasks`).
 - Portage leaves `ignore_priority` at `None` here, so the `medium_post` PDEPEND-asap promotion above (gated on `ignore_priority is not None`) does not apply -- and it has already run for this iteration regardless.
 - #131 S1: Portage selects `get_nodes()` here -- its `leaf_nodes()` order, i.e. graph order, not heap order (`depgraph.py:10230-10231`; p2b's round-2 batch is `[newpkg, p2bowner]` in graph order). The heap only collects the set; the sequence follows `g.order`.
 - Portage raises `_unknown_internal_error` here (an unresolved blocker, or a cycle none of the `ignore_priority` rungs could break). Portuale reports a genuinely unbreakable cycle separately via `find_hard_cycles` and still has to produce a list either way, so it keeps going instead: prefer a node whose every remaining dependency is one the widest filter (`DepPrioritySatisfiedRange.ignore_medium`, i.e. everything except an unsatisfied build-time dep) would drop -- the same "break the cycle at a run-time edge" preference the pre-digraph implementation used -- and only fall back to plain bias order when even that finds nothing.
+- Backlog #1180: a blocker solved by an upgrade or downgrade in the same slot has no `Uninstall` row, so nothing held its owner back and it merged first when named first. Portage files the same uninstall task for it (`depgraph.py:9612-9651`: `digraph.addnode(uninst_task, inst_task, BlockerDepPriority.instance)`, a child of the owner that no priority filter ignores), and merging the replacement discards that task (`:10733-10741`). Portuale keeps the wait as a `(replacement, owner)` pair: the owner stays out of every leaf set and the cycle search while the replacement is alive. Weak and strong blockers alike, as in Portage.
+- The pair is dropped only when nothing else can move: first for an owner with no unmet hard dependency (Portage's `mergeable_parent` test before it schedules an uninstall, `:10480-10576`), and after the `drop_satisfied` escalation for any pair (Portage drops an uninstall task rather than raise, `:10636-10656`). Portage picks the task with the fewest parent dependencies; portuale takes the first pair.
+- Not ported: Portage never schedules that uninstall for a `!!` blocker on the running root (`:10436-10438`), so there an impossible order is refused. Portuale merges with the overlap, as it does for `Uninstall` rows.
 
 ## fn select_first_rung
 - F4b: waiting owners never compete (Portage's validation edge keeps them out of the leaf set), and an unadmitted removal is only a leaf once its owner is gone — which admission below always precedes, so filter defensively all the same. #131 S1: an admitted removal waiting on its owner (see `admitted_waiting` above) never competes either.
@@ -38,3 +41,9 @@ Choosing the next nodes to merge (Portage `_serialize_tasks`).
 ## fn commit_selection
 - Keep the frontier in sync at the loop's one removal site (Portage's `_FrontierDigraph.remove`); counts/edges are read off the adjacency as it stands.
 - Backlog #81: selecting the blocked package while its uninstall is scheduled solves the blocker (Portage's `:10351-10358` appends it to the retlist here); selecting the synthetic uninstall itself discards it the same way (`myblocker_uninstalls.remove`). Either way the row's verdict is recorded once.
+
+## fn replacement_waits
+- The blocker row is filed on the first entry of the owner's cp (`file_blocker_conflicts`), which under `ROOT != /` can be the running-root copy; every target-root merge of that cp waits.
+
+## fn release_wait
+- `ready_only` is Portage's `parent in mergeable_nodes and gather_deps(ignore_uninst_or_med_soft, ..)`.

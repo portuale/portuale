@@ -60,6 +60,10 @@ pub(crate) fn select_nodes(
             })
             .collect();
     let mut scheduled: HashSet<usize> = HashSet::new();
+    // (replacement, owner) pairs: the owner merges after the upgrade that
+    // removes what it blocks. Released only when nothing else can move.
+    // Portage: depgraph.py, _validate_blockers (uninstall task)
+    let mut replacements: Vec<(usize, usize)> = replacement_waits(entries);
 
     // One `MO_NODES` snapshot of the post-prune graph for the trace aligner.
     if mo_sel_enabled() {
@@ -83,6 +87,12 @@ pub(crate) fn select_nodes(
             .iter()
             .filter(|(r, _)| !scheduled.contains(r) && g.alive[*r])
             .map(|(_, o)| *o)
+            .chain(
+                replacements
+                    .iter()
+                    .filter(|(r, _)| g.alive[*r])
+                    .map(|(_, o)| *o),
+            )
             .filter(|o| g.alive[*o])
             .collect();
         // An admitted removal waits on its owner in tree mode (the reversed edge).
@@ -181,6 +191,14 @@ pub(crate) fn select_nodes(
             continue 'select;
         }
 
+        // The order the blocker asks for cannot be had: give up one wait whose
+        // owner could merge now, like Portage scheduling the uninstall.
+        if selected.is_none() && release_wait(g, &mut frontier, &mut replacements, true) {
+            prefer_asap = true;
+            drop_satisfied = false;
+            continue;
+        }
+
         // Roots last-resort: isolated leftovers and parentless leaves the scan
         // skipped. Runs before the `drop_satisfied` escalation.
         if selected.is_none() {
@@ -199,6 +217,12 @@ pub(crate) fn select_nodes(
 
         if selected.is_none() && !drop_satisfied {
             drop_satisfied = true;
+            continue;
+        }
+        // Still stuck: drop any remaining wait before breaking a cycle by force.
+        if selected.is_none() && release_wait(g, &mut frontier, &mut replacements, false) {
+            prefer_asap = true;
+            drop_satisfied = false;
             continue;
         }
         let selected = match selected {
@@ -229,6 +253,72 @@ pub(crate) fn select_nodes(
         });
     }
     retlist
+}
+
+/// `(replacement, owner)` for every blocker an upgrade or downgrade in the
+/// blocked package's slot solves. Both sides are target-root merges.
+fn replacement_waits(entries: &[GraphEntry]) -> Vec<(usize, usize)> {
+    let merges = |e: &GraphEntry| {
+        !e.targets_running_root && crate::merge_bound_version(&e.outcome).is_some()
+    };
+    let mut waits = Vec::new();
+    for carrier in entries {
+        for b in &carrier.blockers {
+            let Some(BlockerSatisfiedBy::Replacement { cp, slot }) = &b.satisfied_by else {
+                continue;
+            };
+            let Some(repl) = entries.iter().position(|e| {
+                merges(e)
+                    && (&e.category, &e.package) == (&cp.0, &cp.1)
+                    && e.slot.as_deref() == Some(slot.as_str())
+                    && crate::merge_bound_version(&e.outcome)
+                        .is_some_and(|v| v != b.matched_version.as_str())
+            }) else {
+                continue;
+            };
+            // The row is filed on the first entry of the owner's cp, which can
+            // be the running-root copy: hold back every target-root one.
+            for (owner, e) in entries.iter().enumerate() {
+                if owner != repl
+                    && merges(e)
+                    && (&e.category, &e.package) == (&carrier.category, &carrier.package)
+                    && !waits.contains(&(repl, owner))
+                {
+                    waits.push((repl, owner));
+                }
+            }
+        }
+    }
+    waits
+}
+
+/// Forget the first live wait, so its owner may merge before the replacement.
+/// With `ready_only`, only a wait whose owner has no unmet hard dependency:
+/// Portage's `mergeable_parent` test.
+// Portage: depgraph.py, _serialize_tasks (choosing an uninstall task)
+fn release_wait(
+    g: &Digraph,
+    frontier: &mut Option<SerializeFrontier>,
+    waits: &mut Vec<(usize, usize)>,
+    ready_only: bool,
+) -> bool {
+    if waits.is_empty() {
+        return false;
+    }
+    let mut mergeable = vec![false; g.alive.len()];
+    if ready_only {
+        for i in leaves_via(frontier.as_mut(), g, NORMAL.ig_medium()) {
+            mergeable[i] = true;
+        }
+    }
+    let mut seen = Stamps::new(mergeable);
+    let found = waits.iter().position(|&(r, o)| {
+        g.alive[r]
+            && g.alive[o]
+            && (!ready_only
+                || gather_bounded(g, o, NORMAL.ig_medium_soft(), &mut seen, None).is_some())
+    });
+    found.map(|i| waits.remove(i)).is_some()
 }
 
 /// The values [`select_first_rung`] reads from its caller.
