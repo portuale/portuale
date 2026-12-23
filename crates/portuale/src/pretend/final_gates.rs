@@ -429,6 +429,16 @@ pub(crate) struct FailureGatesArgs<'a> {
     pub(crate) config: &'a Config,
 }
 
+/// Whether the plan holds a blocker nothing resolves. An orphan row is
+/// unsolvable by construction, so it counts like an entry-owned one.
+pub(crate) fn has_unsolvable_blockers(result: &GraphResult) -> bool {
+    result
+        .entries
+        .iter()
+        .any(|e| e.blockers.iter().any(|b| b.unsolvable))
+        || !result.orphan_blockers.is_empty()
+}
+
 /// Unsolvable blockers, unresolved slot conflicts with backtracking off, and an unresolved --prune.
 pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
     let FailureGatesArgs {
@@ -451,14 +461,11 @@ pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
     // unmerge fails the run (exit 1). The per-parent detail is a documented
     // cut; the sentence, the docs link and the exit code are what matters.
     // Portage: _emerge/depgraph.py, _show_unsatisfied_blockers
-    let unsolvable_blockers = result
-        .entries
-        .iter()
-        .any(|e| e.blockers.iter().any(|b| b.unsolvable))
-        // An orphan row is unsolvable by construction, so it fails the run
-        // exactly like an entry-owned one.
-        || !result.orphan_blockers.is_empty();
-    if unsolvable_blockers && show_merge_list {
+    // A run that would act on the plan is refused whether or not the list
+    // printed. An aborted resolve is left to `final_gates`, which names why.
+    let aborted = portage_repo::abort_path_enabled()
+        && matches!(result.outcome, portage_repo::ResolveOutcome::Aborted { .. });
+    if has_unsolvable_blockers(result) && (show_merge_list || (!pretend && !aborted)) {
         eprintln!();
         for line in [
             "Error: The above package list contains packages which cannot be",

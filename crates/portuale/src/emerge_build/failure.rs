@@ -437,6 +437,31 @@ impl Ledger {
         let Some(version) = entry_version(entry) else {
             return;
         };
+        let why = if atoms.is_empty() {
+            "it is masked or unavailable".to_string()
+        } else {
+            format!("it requires {}", atoms.join(", "))
+        };
+        self.dropped_because(report, entry, version, &why);
+    }
+
+    /// Like [`Ledger::dropped`], for a package that would merge beside one it
+    /// blocks, because what was to take `blocked` away did not happen.
+    pub(crate) fn blocked(&mut self, report: &FailReport<'_>, entry: &GraphEntry, blocked: &str) {
+        let Some(version) = entry_version(entry) else {
+            return;
+        };
+        let why = format!("it blocks {blocked}, which stays installed");
+        self.dropped_because(report, entry, version, &why);
+    }
+
+    fn dropped_because(
+        &mut self,
+        report: &FailReport<'_>,
+        entry: &GraphEntry,
+        version: &str,
+        why: &str,
+    ) {
         let cpv = format!("{}/{}-{version}", entry.category, entry.package);
         let mut msg = format!("emerge --keep-going: {cpv}");
         if report.root != Path::new("/") {
@@ -445,14 +470,7 @@ impl Ledger {
                 portage_repo::root_with_trailing_slash(report.root)
             ));
         }
-        if atoms.is_empty() {
-            msg.push_str(" dropped because it is masked or unavailable");
-        } else {
-            msg.push_str(&format!(
-                " dropped because it requires {}",
-                atoms.join(", ")
-            ));
-        }
+        msg.push_str(&format!(" dropped because {why}"));
         let lines = wrap_words(&msg, 75);
         let star = progress_color().c("BAD", " * ");
         for line in &lines {

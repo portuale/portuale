@@ -9,3 +9,6 @@ The `[uninstall]` rows of a merge plan, executed (backlog #1073).
 
 ## fn uninstall_waits_on_gone
 - An `Uninstall` row's `required_by` holds its ordering anchors: the blocker owner (`resolve/blockers.rs`, `uninstall_entry`) or, for a removable orphan, the packages whose replacement makes it an orphan (`insert_orphan_removals`). If one of them failed or was dropped under `--keep-going`, its old version stays and may still need the package, so the removal is skipped. Portage's uninstall task is a graph node after the blocker owner; a failed owner drops it with the rest of the resume list.
+
+## fn blocker_left_standing
+- #1176: `--keep-going` dropped only the dependents of a failed package, so the owner of a blocker merged beside the package the failed one was to replace (or whose removal was then skipped). Portage recomputes the resume list and refuses the unsatisfied blocker; portuale drops the owner (and its dependents) and merges the rest. Used by the serial and mixed loop, the `-jN` scheduler and the remote plan. A blocker owner ordered before the failing package has already merged and stays.

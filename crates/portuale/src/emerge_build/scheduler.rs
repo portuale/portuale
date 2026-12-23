@@ -1,7 +1,7 @@
 //! The parallel build scheduler (`--jobs`).
 
 use crate::emerge_build::*;
-use portage_repo::dep_edge_satisfied_by_installed;
+use portage_repo::{BlockerSatisfiedBy, dep_edge_satisfied_by_installed};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 /// Whether the space-separated `features` list holds `token`.
@@ -356,6 +356,24 @@ pub(crate) fn merge_one_built_entry(args: MergeOneBuiltEntryArgs<'_>) -> Result<
     display.status(&completed_line(entry, &version, progress, root, &color));
     finish_install(&cpv, install_log.as_deref(), display);
     Ok(())
+}
+
+/// Holds the owner of a blocker behind the earlier row that replaces the
+/// blocked version, so a failed replacement is known before the owner builds.
+pub(crate) fn add_blocker_edges(
+    entries: &[GraphEntry],
+    cp_to_indices: &std::collections::HashMap<(String, String), Vec<usize>>,
+    deps: &mut [std::collections::HashSet<usize>],
+) {
+    for (i, entry) in entries.iter().enumerate() {
+        for blocker in &entry.blockers {
+            let Some(BlockerSatisfiedBy::Replacement { cp, .. }) = &blocker.satisfied_by else {
+                continue;
+            };
+            let earlier = cp_to_indices.get(cp).into_iter().flatten();
+            deps[i].extend(earlier.copied().filter(|&j| j < i));
+        }
+    }
 }
 
 /// Arguments of [`scheduler_skip_dependents`].
@@ -877,6 +895,34 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
                     skip,
                     skipped: &mut skipped,
                 });
+                // What would merge beside a package the lost ones were to
+                // take away.
+                loop {
+                    let next = (0..entries.len()).find(|i| {
+                        entry_counts_toward_progress(&entries[*i])
+                            && !merged.contains(i)
+                            && !skip.contains(i)
+                            && !gone.contains(i)
+                            && blocker_left_standing(&entries[*i], entries, |cp| {
+                                entries.iter().enumerate().any(|(j, e)| {
+                                    (e.category == cp.0 && e.package == cp.1)
+                                        && (gone.contains(&j)
+                                            || (skip.contains(&j) && !merged.contains(&j)))
+                                })
+                            })
+                            .is_some()
+                    });
+                    let Some(blocked) = next else { break };
+                    skip.insert(blocked);
+                    scheduler_skip_dependents(SchedulerSkipDependentsArgs {
+                        idx: blocked,
+                        entries,
+                        cp_to_idx,
+                        report,
+                        skip,
+                        skipped: &mut skipped,
+                    });
+                }
             }
         }
     }
@@ -1356,6 +1402,7 @@ pub(crate) fn run_build_scheduler(
         }
     }
     add_build_dep_edges(entries, &cp_to_indices, &mut deps, stage_build);
+    add_blocker_edges(entries, &cp_to_indices, &mut deps);
     // Add the order edges that run through installed packages, except where
     // they would close a cycle the plan itself does not have.
     // A bridge dependency that fails or is skipped leaves its old version
@@ -1845,6 +1892,16 @@ pub(crate) fn run_build_scheduler(
             .collect();
         dropped.sort_unstable();
         for i in dropped {
+            let cp_gone = |cp: &(String, String)| {
+                entries.iter().enumerate().any(|(j, e)| {
+                    (e.category == cp.0 && e.package == cp.1)
+                        && (gone.contains(&j) || (skip.contains(&j) && !merged.contains(&j)))
+                })
+            };
+            if let Some(blocker) = blocker_left_standing(&entries[i], entries, cp_gone) {
+                ledger.blocked(&report, &entries[i], &blocked_cpv(blocker));
+                continue;
+            }
             let mut atoms: Vec<String> = gone
                 .iter()
                 .chain(skip.iter())

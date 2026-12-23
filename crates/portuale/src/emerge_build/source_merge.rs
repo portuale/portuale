@@ -373,6 +373,9 @@ where
         // merged -- except after a postinst failure, whose merge landed, so
         // the dependents stay satisfiable and simply continue.
         let mut dropped_cps: HashSet<(String, String)> = HashSet::new();
+        // The dropped cps that would merge beside a package they block, each
+        // with that package.
+        let mut blocked: HashMap<(String, String), String> = HashMap::new();
         if !postinst {
             let mut queue = vec![cp_of(entry)];
             gone.insert(cp_of(entry));
@@ -386,6 +389,22 @@ where
                         queue.push(p.clone());
                     }
                 }
+                if !queue.is_empty() {
+                    continue;
+                }
+                // Nothing left to follow: what the lost packages blocked.
+                for e in pending[pos + 1..].iter().map(|&i| &entries[i]) {
+                    let cp = cp_of(e);
+                    if !merging.contains(&cp) || gone.contains(&cp) {
+                        continue;
+                    }
+                    if let Some(b) = blocker_left_standing(e, entries, |cp| gone.contains(cp)) {
+                        blocked.insert(cp.clone(), blocked_cpv(b));
+                        gone.insert(cp.clone());
+                        dropped_cps.insert(cp.clone());
+                        queue.push(cp);
+                    }
+                }
             }
         }
         let rest: Vec<usize> = pending[pos + 1..].to_vec();
@@ -397,7 +416,9 @@ where
         let mut survivors = Vec::new();
         for i in rest {
             let e = &entries[i];
-            if dropped_cps.contains(&cp_of(e)) {
+            if let Some(blocked) = blocked.get(&cp_of(e)) {
+                ledger.blocked(report, e, blocked);
+            } else if dropped_cps.contains(&cp_of(e)) {
                 let atoms: Vec<String> = {
                     let mut atoms: Vec<String> =
                         gone.iter().flat_map(|cp| atoms_requiring(e, cp)).collect();

@@ -877,12 +877,7 @@ pub(crate) fn print_json_result(args: PrintJsonResultArgs<'_>) -> Option<ExitCod
         // An unsolvable blocker fails the run for a `--json` consumer's `$?`
         // check too -- entry-owned rows and orphans alike.
         // Portage: _emerge/actions.py, action_build
-        if result
-            .entries
-            .iter()
-            .any(|e| e.blockers.iter().any(|b| b.unsolvable))
-            || !result.orphan_blockers.is_empty()
-        {
+        if has_unsolvable_blockers(result) {
             return Some(ExitCode::from(1));
         }
         // Same slot-conflict rule as the text path (see `failure_gates` for the

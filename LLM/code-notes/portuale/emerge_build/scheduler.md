@@ -172,3 +172,6 @@ the real dispatch loop without merging into the host. Production never sets it.
 
 ## `[uninstall]` rows in fn run_build_scheduler (#1073)
 - #1073: the `-jN` scheduler counts an `Uninstall` row as merged from the start (`scheduler_needs_build` is false), so nothing waits on it. Once the loop ends without a stuck entry, the rows run in plan order through `run_uninstall_entry`, skipping one whose anchor cp has a failed or skipped row (`uninstall_waits_on_gone`). Running them at the end instead of at their place is a narrowing: Portage dispatches the uninstall task when its graph parents have merged. The end state is the same, because each row comes after its blocker owner in the plan anyway.
+
+## fn add_blocker_edges
+- #1176: the wait graph had no edge between a blocker owner and the package replacing the blocked version, so under `--jobs` the owner could merge before the replacement failed. The edge follows the plan's order only, so it adds no ordering the serial path lacks.

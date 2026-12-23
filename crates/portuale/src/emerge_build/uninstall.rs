@@ -3,7 +3,7 @@
 //! merge list.
 
 use crate::ebuild_merge;
-use portage_repo::{GraphEntry, PretendOutcome};
+use portage_repo::{BlockerConflict, BlockerSatisfiedBy, GraphEntry, PretendOutcome};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -21,6 +21,33 @@ pub(crate) fn uninstall_waits_on_gone(
     gone: impl Fn(&(String, String)) -> bool,
 ) -> bool {
     is_uninstall(entry) && entry.required_by.iter().any(gone)
+}
+
+/// The blocker of `entry` whose planned resolution `--keep-going` lost: the
+/// package replacing the blocked version failed, or the removal of the blocked
+/// package is skipped. `entry` must then not merge.
+pub(crate) fn blocker_left_standing<'a>(
+    entry: &'a GraphEntry,
+    entries: &[GraphEntry],
+    gone: impl Fn(&(String, String)) -> bool,
+) -> Option<&'a BlockerConflict> {
+    entry.blockers.iter().find(|b| match &b.satisfied_by {
+        Some(BlockerSatisfiedBy::Replacement { cp, .. }) => gone(cp),
+        Some(BlockerSatisfiedBy::Uninstall { cpv, .. }) => entries.iter().any(|row| {
+            matches!(&row.outcome, PretendOutcome::Uninstall { version }
+                if *cpv == format!("{}/{}-{version}", row.category, row.package))
+                && uninstall_waits_on_gone(row, &gone)
+        }),
+        None => false,
+    })
+}
+
+/// The installed package `blocker` matched, as `category/package-version`.
+pub(crate) fn blocked_cpv(blocker: &BlockerConflict) -> String {
+    format!(
+        "{}/{}-{}",
+        blocker.matched_category, blocker.matched_package, blocker.matched_version
+    )
 }
 
 /// Arguments of [`run_uninstall_entry`].

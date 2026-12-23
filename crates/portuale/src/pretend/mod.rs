@@ -507,7 +507,14 @@ pub fn run(args: &[String]) -> ExitCode {
             autounmask_only: opts.autounmask_only,
             has_changes: has_autounmask_changes,
         });
-    let show_merge_list = show_merge_list && !circular_json;
+    // A run refused for a blocker prints its list even without the display
+    // flags, so the rows name the packages.
+    // Portage: _emerge/depgraph.py, _show_unsatisfied_blockers
+    let refused_unlisted = !opts.pretend
+        && !opts.autounmask_only
+        && gated_abort_partial.is_none()
+        && has_unsolvable_blockers(&result);
+    let show_merge_list = (show_merge_list || refused_unlisted) && !circular_json;
     show_resolution_header(
         &opts,
         &result,

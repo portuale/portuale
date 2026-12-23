@@ -549,6 +549,16 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
             crate::events::remote_unit(&cpv, "merge", &format!("skipped:{culprit}"));
             continue;
         }
+        let is_gone = |p: &(String, String)| gone.contains(p) || skip.contains_key(p);
+        if let Some(blocker) = crate::emerge_build::blocker_left_standing(entry, entries, is_gone) {
+            let blocked = crate::emerge_build::blocked_cpv(blocker);
+            skipped.push(cpv.clone());
+            println!(">>> Remote {cpv}: skipped (it blocks {blocked}, which stays installed)");
+            crate::events::remote_unit(&cpv, "merge", &format!("skipped:{blocked}"));
+            gone.insert(cp.clone());
+            drop_dependents(&dependents, &mut skip, cp, &cpv);
+            continue;
+        }
         let unit = run_one_remote_unit(RunOneRemoteUnitArgs {
             entry,
             version: &version,

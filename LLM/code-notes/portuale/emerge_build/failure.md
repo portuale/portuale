@@ -47,3 +47,6 @@ History: #986 added the version-only matcher (`match_atom_matches_candidate` aga
 
 ## struct PendingRebuilds
 - Portage 3.0.84 `--cycle-break` end-of-run warning (`Scheduler.py`, `_pending_rebuilds`): `_task_complete` records a completed transient merge keyed by `(root, slot_atom)` and clears it on the final build of the same slot; `Scheduler.merge` prints the `ewarn` block after the failed-package list unless `--buildpkgonly`. Portuale keys by `(targets_running_root, category, package, slot)` and prints from `run_build_scheduler` / `run_source_merge` after `Ledger::finish`.
+
+## fn Ledger::blocked
+- #1176: the `dropped because` notice for a package `--keep-going` leaves out because of a blocker, not a missing requirement. Portage has no such line.
