@@ -465,6 +465,8 @@ pub(crate) struct RevalidateArgs<'a> {
     pub(crate) config: &'a portage_profile::Config,
     /// The local binary pool, for the rows that resume as binary packages.
     pub(crate) binary_index: &'a portage_repo::BinaryIndex,
+    /// The saved build of each binary row that has one.
+    pub(crate) saved_binpkgs: &'a SavedBinpkgs,
     /// `--nodeps`: a row is only checked for being available and visible.
     pub(crate) nodeps: bool,
     /// Rows whose build order or USE is reduced on purpose; their
@@ -479,6 +481,13 @@ fn row_candidate(
     row: &crate::mtimedb::ResumeCpv,
 ) -> Option<portage_repo::Candidate> {
     let (kind, category, package, version) = row;
+    if *kind == crate::mtimedb::ResumeEntryKind::Binary
+        && let Some(found) = args
+            .saved_binpkgs
+            .get(&format!("{category}/{package}-{version}"))
+    {
+        return found.found.as_ref().map(|f| f.candidate.clone());
+    }
     let candidates = match kind {
         crate::mtimedb::ResumeEntryKind::Binary => std::sync::Arc::new(
             portage_repo::list_binary_candidates(args.binary_index, category, package),
@@ -494,10 +503,23 @@ fn row_candidate(
         .cloned()
 }
 
+/// Whether the row saved a binary build that is gone or has changed.
+fn saved_build_lost(args: &RevalidateArgs<'_>, row: &crate::mtimedb::ResumeCpv) -> bool {
+    row.0 == crate::mtimedb::ResumeEntryKind::Binary
+        && args
+            .saved_binpkgs
+            .get(&format!("{}/{}-{}", row.1, row.2, row.3))
+            .is_some_and(|saved| saved.found.is_none())
+}
+
 /// Whether the row itself can no longer be merged: its ebuild left the tree,
-/// or the configuration now masks it. A binary row whose package is not in
-/// the local pool is kept: it may still be fetched.
+/// the configuration now masks it, or its saved binary build is lost. A binary
+/// row saved without a build identity whose package is not in the local pool
+/// is kept: it may still be fetched.
 fn row_unavailable(args: &RevalidateArgs<'_>, row: &crate::mtimedb::ResumeCpv) -> bool {
+    if saved_build_lost(args, row) {
+        return true;
+    }
     match row_candidate(args, row) {
         Some(candidate) => !portage_repo::is_visible(&candidate, &row.1, &row.2, args.config),
         None => row.0 == crate::mtimedb::ResumeEntryKind::Ebuild,
@@ -723,7 +745,15 @@ pub(crate) fn revalidate_rows(
     eprintln!("!!! One or more packages have been dropped due to");
     eprintln!("!!! masking or unsatisfied dependencies:\n");
     for (cpv, atoms) in dropped {
-        if atoms.is_empty() {
+        if let Some(saved) = args.saved_binpkgs.get(&cpv).filter(|s| s.found.is_none()) {
+            let build = saved
+                .build_id
+                .map(|id| format!(" (BUILD_ID {id})"))
+                .unwrap_or_default();
+            eprintln!(
+                "  {cpv}: the saved binary package{build} is gone or no longer matches its index record"
+            );
+        } else if atoms.is_empty() {
             eprintln!("  {cpv} is masked or unavailable");
         } else {
             eprintln!("  {cpv} requires {}", atoms.join(", "));

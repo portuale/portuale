@@ -133,3 +133,42 @@ fn unsatisfied_root_deps_counts_an_unparseable_token_as_dropped() {
     assert!(!got.iter().any(|t| t.contains("bad")), "got {got:?}");
     assert!(site_count("root_deps") > before);
 }
+
+#[test]
+fn root_deps_leaves_a_binarys_build_deps_out_when_bdeps_are_off() {
+    // A binary's BDEPEND joins the `--root-deps` split only with bdeps on.
+    let root = fixtures_root();
+    let mut config = test_config();
+    config.scanned_binpkgs = Some(vec![HashMap::from(
+        [
+            ("CPV", "dev-libs/rootdepsbin-1"),
+            ("SLOT", "0"),
+            ("EAPI", "8"),
+            ("KEYWORDS", "amd64"),
+            ("BDEPEND", "dev-libs/pg367-top"),
+        ]
+        .map(|(k, v)| (k.to_string(), v.to_string())),
+    )]);
+    let planned = |with_bdeps: bool| -> Vec<String> {
+        ResolveRequest {
+            usepkg: true,
+            with_bdeps,
+            root_deps_running_root: Some(root.clone()),
+            ..ResolveRequest::new(
+                &root,
+                &root,
+                &["dev-libs/rootdepsbin".to_string()],
+                &config,
+                &root.join("distfiles"),
+            )
+        }
+        .resolve()
+        .expect("resolves")
+        .entries
+        .into_iter()
+        .map(|e| format!("{}/{}", e.category, e.package))
+        .collect()
+    };
+    assert_eq!(planned(false), ["dev-libs/rootdepsbin"]);
+    assert!(planned(true).contains(&"dev-libs/pg367-top".to_string()));
+}

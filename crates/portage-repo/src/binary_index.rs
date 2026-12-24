@@ -166,6 +166,31 @@ impl BinaryIndex {
             .flatten()
             .map(move |&i| &self.entries[i])
     }
+
+    /// The `Packages` record of one build of `category/package-version`:
+    /// exactly `build` when it names one, else the newest.
+    #[must_use]
+    pub fn instance(
+        &self,
+        category: &str,
+        package: &str,
+        version: &str,
+        build: BinaryBuild<'_>,
+    ) -> Option<&HashMap<String, String>> {
+        pick_binary_instance(
+            self.entries_for_cp(category, package),
+            &format!("{category}/{package}-{version}"),
+            build,
+        )
+    }
+
+    /// This index with `records` added after its own.
+    #[must_use]
+    pub fn with_records(&self, records: Vec<HashMap<String, String>>) -> Self {
+        let mut entries = self.entries.clone();
+        entries.extend(records);
+        Self::from_entries(entries)
+    }
 }
 
 /// `BinaryIndex::from_pkgdir`, memoised by directory: a ~20 MB index re-parsed

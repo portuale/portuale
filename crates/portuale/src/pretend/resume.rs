@@ -236,7 +236,37 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     // names the same `::repo` a fresh merge would. Built once even when the
     // list turns out all-source.
     // Portage: depgraph.py, _loadResumeCommand
+    // A binary row saved with its build resumes that build or none.
+    let saved = crate::mtimedb::read_resume_binpkgs(root);
+    // The saved identity comes from a `$PKGDIR` scan, so scan it again: the
+    // index file alone may lack the size and time of a package.
+    let scanned;
+    let config = if saved.is_empty() || config.scanned_binpkgs.is_some() {
+        config
+    } else {
+        let mut with_scan = config.clone();
+        match crate::binpkg::populate_local_pkgdir(
+            Path::new(&config.pkgdir),
+            super::pkgdir_index_trusted(config),
+            super::pkgdir_gpkg_only(config),
+        ) {
+            Ok(entries) => with_scan.scanned_binpkgs = Some(entries),
+            Err(e) => {
+                eprintln!("emerge: scanning {}: {e}", config.pkgdir);
+                return ExitCode::from(1);
+            }
+        }
+        scanned = with_scan;
+        &scanned
+    };
     let resume_bin_index = portage_repo::build_local_binpkg_index(config);
+    let found = emerge_build::find_saved_binpkgs(emerge_build::FindSavedBinpkgsArgs {
+        config,
+        root,
+        local: &resume_bin_index,
+        saved: &saved,
+        mergelist: &mergelist,
+    });
     // The tree and the configuration may have changed since the list was
     // saved, and `--skipfirst` may have dropped a row another one needs.
     let nodeps = emerge_opts.nodeps || opts.nodeps;
@@ -246,6 +276,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
             repos: &repos,
             config,
             binary_index: &resume_bin_index,
+            saved_binpkgs: &found,
             nodeps,
             boot: &boot,
             cycle_break: &cycle_break,
@@ -295,6 +326,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
             &boot,
             &cycle_break,
             &planned,
+            &saved,
         );
         if notice {
             println!("Calculating dependencies ... done!");
@@ -313,7 +345,14 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
             // A resumed binary entry re-resolves its `::repo` from the
             // binary pool, never from the ebuild repos.
             // Portage: depgraph.py, _loadResumeCommand
-            let binary_repo = if source == portage_repo::CandidateSource::Binary {
+            let build = found
+                .get(&format!("{c}/{p}-{v}"))
+                .filter(|_| source == portage_repo::CandidateSource::Binary)
+                .and_then(|saved| saved.found.as_ref())
+                .map(|f| &f.candidate);
+            let binary_repo = if let Some(candidate) = build {
+                Some(candidate.repo_name.clone())
+            } else if source == portage_repo::CandidateSource::Binary {
                 emerge_build::resume_binary_repo(emerge_build::ResumeBinaryRepoArgs {
                     local: &resume_bin_index,
                     binrepos: &config.binrepos,
@@ -333,6 +372,11 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
                 repos: &repos,
                 binary_repo: binary_repo.as_deref(),
             });
+            if let Some(candidate) = build {
+                entry.build_id = candidate.build_id.clone();
+                entry.build_time = candidate.build_time;
+                entry.remote_binary = candidate.remote;
+            }
             // The `mtimedb` resume list records only `cat/pkg-ver`, so the
             // resolver's `use_flags_display` population is skipped here.
             // Recompute it for a source build: an empty one makes a
@@ -383,6 +427,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
             repos: &repos,
             config,
             binary_index: &resume_bin_index,
+            saved_binpkgs: &found,
             nodeps,
             boot: &boot,
             cycle_break: &cycle_break,
@@ -402,12 +447,21 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     // Portage: depgraph.py, _resume_depgraph
     if !nodeps {
         let seed_atoms = super::world::read_world_atoms(root).unwrap_or_default();
+        // The saved binhost builds are not in the local pool.
+        let blocker_index = resume_bin_index.with_records(
+            found
+                .values()
+                .filter_map(|saved| saved.found.as_ref())
+                .filter(|f| f.candidate.remote)
+                .map(|f| f.record.clone())
+                .collect(),
+        );
         let pass = portage_repo::resume_blocker_removals(portage_repo::ResumeBlockerRemovalsArgs {
             root,
             config_root,
             config,
             repos: &repos,
-            binary_index: &resume_bin_index,
+            binary_index: &blocker_index,
             entries: &entries,
             seed_atoms: &seed_atoms,
         });
@@ -419,6 +473,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
                 repos: &repos,
                 config,
                 binary_index: &resume_bin_index,
+                saved_binpkgs: &found,
                 nodeps,
                 boot: &boot,
                 cycle_break: &cycle_break,
@@ -476,6 +531,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         &boot,
         &cycle_break,
         &planned,
+        &saved,
     );
 
     // Portage re-resolves the saved list (`resume_depgraph`) and then
@@ -536,6 +592,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         favorites: &favorites,
         boot: &boot,
         planned: &planned,
+        binpkgs: &saved,
         opts,
         color,
     }) {
@@ -720,6 +777,8 @@ pub(crate) struct ResumeMergeArgs<'a> {
     pub(crate) boot: &'a crate::mtimedb::BootMarks,
     /// The original plan's removals, re-saved unchanged.
     pub(crate) planned: &'a crate::mtimedb::PlannedRemovals,
+    /// The saved binary builds, re-saved with the unmerged tail.
+    pub(crate) binpkgs: &'a [crate::mtimedb::ResumeBinpkg],
     pub(crate) opts: ResumeOpts,
     pub(crate) color: Colorizer,
 }
@@ -742,6 +801,7 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
         favorites,
         boot,
         planned,
+        binpkgs,
         opts,
         color,
     } = args;
@@ -799,6 +859,7 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
                 &still.boot,
                 &still.cycle_break,
                 planned,
+                binpkgs,
             );
         }
         // A merge-time binpkg digest/missing-file failure already printed

@@ -310,3 +310,6 @@ Backlog #511. The loop runs `binrepos.iter().rev()`: Portage processes `reversed
 
 ## fn verified_digest_names_sort_uppercase_hashes_before_size
 - Backlog numbers removed from the comment (original text): Backlog #436 (d): PORTAGE_CHECKSUM_FILTER filters hashes while preserving at least one.
+
+## fn indexed_binpkg
+- #1194: `resolve_local_binpkg` tries the single-instance file name before the numbered one, so a `$PKGDIR` holding both would hand a build the wrong file. The index `PATH` of the entry's `(BUILD_ID, BUILD_TIME)` wins.

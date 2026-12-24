@@ -67,22 +67,6 @@ pub(crate) fn use_ebuild_visibility() -> bool {
     USE_EBUILD_VISIBILITY.load(AtomicOrdering::Relaxed)
 }
 
-/// `--usepkgonly=n`: Portage's `"--usepkgonly" not in myopts` still fails, so
-/// the ebuild database is left out of the dbs list although binaries are not
-/// exclusive. Off by default.
-// Portage: _emerge/depgraph.py:809
-pub(crate) static EBUILD_DB_DROPPED: AtomicBool = AtomicBool::new(false);
-
-/// Set by `pretend.rs` from `--usepkgonly=n` before any resolution.
-pub fn set_ebuild_db_dropped(dropped: bool) {
-    EBUILD_DB_DROPPED.store(dropped, AtomicOrdering::Relaxed);
-}
-
-/// Whether `--usepkgonly=n` dropped the ebuild database from the run.
-pub fn ebuild_db_dropped() -> bool {
-    EBUILD_DB_DROPPED.load(AtomicOrdering::Relaxed)
-}
-
 /// ` for <root>` appended to the quoted atom of an unsatisfied-dependency
 /// message when the target root is not `/`. Process-global, set once by the CLI.
 // Portage: _emerge/depgraph.py:6502-6503 (`root != _running_root.root`)

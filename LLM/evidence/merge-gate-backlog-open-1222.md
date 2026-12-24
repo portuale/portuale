@@ -34,3 +34,13 @@ change (a failed `[uninstall]` row is reported and fails the run;
 `emerge_build/failure.rs`), pmtest `89e2293`. Same two atoms, same six cells
 (files, sqlite, redb; first merge and re-merge): all rc 0, merged 2/2 on both
 sides, 0 hard, 0 payload diffs, 0 health failures introduced.
+
+## Fifth run, 2026-12-24
+
+Binary built from portuale `02d8050d3` plus the uncommitted #1194/#1195/#1196
+changes (`--resume` installs the saved binary build; `emerge_getbinpkg.rs`,
+`emerge_build/`, `mtimedb.rs`), pmtest with the new `test_1194`/`1195`/`1196`
+files. Same two atoms from the existing pkgcache (`L1_SKIP_BUILD=1`), same six
+cells (files, sqlite, redb; first merge and re-merge): all rc 0, merged 2/2 on
+both sides, 0 hard, 0 unexplained, 0 payload diffs, 0 health failures
+introduced.

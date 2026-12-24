@@ -125,3 +125,6 @@
 
 ## type PlannedRemovals (#1074)
 - The nested `resume["planned_removals"]` key: the original plan's removals as `{by, by_version, cpv, reason}` objects, written after `myopts`. Diagnostic only, never replayed; see `emerge_build/resume.md`. `None` is no key; `Some(vec![])` is a plan with no removal. `write_resume_list_full` takes it as its last argument and every re-save passes the record through unchanged, so a second resume compares with the original plan.
+
+## struct ResumeBinpkg
+- #1194, Portage `Scheduler.py:2738` (`_save_resume_list`): `CPV`, `BUILD_ID`, `BUILD_TIME`, `MTIME`, `SIZE`, `EROOT`. Portage writes `binpkgs` even when empty; portuale leaves the key out then. `format_binpkgs` drops the records of rows that left the mergelist.

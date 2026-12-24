@@ -159,13 +159,7 @@ fn features_getbinpkg_implies_the_key_unless_cmdline_said_n() {
 
 #[test]
 fn usepkgonly_n_leaves_bdeps_auto_on() {
-    // S0 `s0-c-usepkgonly-n.txt`: the bdeps rule
-    // (`create_depgraph_params.py:97-103`) tests only the `--usepkg`
-    // key, and `--usepkgonly=n` (stored `False`) implies nothing
-    // (`actions.py` implications need `is True`), so bdeps-auto stays
-    // on. Portage still prints `Total: 0` there, but through the
-    // ebuild-db drop (`depgraph.py:809`, `"--usepkgonly" not in myopts`),
-    // which `EmergeOpts::ebuild_db_dropped` models — not a bdeps rule.
+    // Unlike `--usepkg=n`, `--usepkgonly=n` leaves bdeps-auto on.
     assert!(bdeps_for_argv(
         &["-pvuD", "--usepkgonly=n", "dev-libs/pg34-blib"],
         &[]
@@ -202,18 +196,19 @@ fn with_bdeps_auto_n_disables_the_auto_bit() {
 }
 
 #[test]
-fn usepkgonly_n_keeps_the_key_so_the_ebuild_database_is_dropped() {
-    // Portage `depgraph.py:809`: the key stays present as `False`.
-    for (argv, dropped) in [
-        (vec!["--usepkgonly=n"], true),
-        (vec!["--usepkgonly", "n"], true),
-        (vec!["--usepkgonly=n", "--usepkgonly=y"], false),
-        (vec!["-K"], false),
-        (vec!["--usepkg=n"], false),
-    ] {
+fn usepkgonly_n_parses_like_no_option() {
+    let parse = |argv: &[&str]| {
         let args: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
         let opts = parse_emerge_args(&args).expect("parses");
-        assert_eq!(opts.ebuild_db_dropped, dropped, "{argv:?}");
+        format!("{opts:?}")
+    };
+    let none = parse(&[]);
+    for argv in [
+        &["--usepkgonly=n"][..],
+        &["--usepkgonly", "n"],
+        &["--usepkgonly", "--usepkgonly=n"],
+    ] {
+        assert_eq!(parse(argv), none, "{argv:?}");
     }
 }
 

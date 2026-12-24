@@ -414,7 +414,7 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
             }
             let pkgdir = std::path::PathBuf::from(&config.pkgdir);
             let dbs = SimilarNameDbs {
-                ebuild: !(plan.usepkgonly || portage_repo::ebuild_db_dropped()),
+                ebuild: !plan.usepkgonly,
                 // `--usepkgonly` and `--getbinpkg` each imply `--usepkg`.
                 // Portage: actions.py, run_action
                 pkgdir: (plan.usepkg || plan.usepkgonly || plan.getbinpkg)

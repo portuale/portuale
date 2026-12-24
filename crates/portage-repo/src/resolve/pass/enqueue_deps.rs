@@ -575,11 +575,13 @@ pub(crate) struct FilterRootDepsArgs<'a> {
     pub(crate) key: &'a (String, String),
     pub(crate) state: &'a mut PassState,
     pub(crate) cross_running_root: Option<&'a Path>,
+    pub(crate) candidate_source: CandidateSource,
 }
 
-/// Apply the `--root-deps` existence split: atoms one root satisfies never
-/// reach the ordinary queue, atoms neither satisfies become their own
-/// running-root entries. No-op unless cross-root with a split root.
+/// Apply the `--root-deps` existence split: atoms the running root satisfies
+/// never reach the ordinary queue, the others become their own running-root
+/// entries. It acts only under `--root-deps` when `ROOT` is the running root.
+/// A binary with build dependencies off keeps only its `IDEPEND` here.
 pub(crate) fn filter_root_deps(args: FilterRootDepsArgs<'_>) -> FilterRootDepsOut {
     let FilterRootDepsArgs {
         flat_deps,
@@ -590,7 +592,14 @@ pub(crate) fn filter_root_deps(args: FilterRootDepsArgs<'_>) -> FilterRootDepsOu
         key,
         state,
         cross_running_root,
+        candidate_source,
     } = args;
+    // The keys `select_dep_tokens` walks for this package.
+    let dep_keys: &[&str] = if candidate_source == CandidateSource::Binary && !ctx.with_bdeps {
+        &["IDEPEND"]
+    } else {
+        &["DEPEND", "BDEPEND", "IDEPEND"]
+    };
     // The existence-check split only runs for flag-on coinciding-roots builds;
     // on a cross-root run the per-group walk above already resolved every build
     // atom against its own root, so filtering here would double-resolve them.
@@ -606,7 +615,7 @@ pub(crate) fn filter_root_deps(args: FilterRootDepsArgs<'_>) -> FilterRootDepsOu
                 use_flags,
                 config,
                 running_root: root,
-                dep_keys: &["DEPEND", "BDEPEND", "IDEPEND"],
+                dep_keys,
                 empty_groups_always_true: md5_dict::eapi_empty_groups_always_true(
                     metadata.get("EAPI").map(String::as_str).unwrap_or("0"),
                 ),
@@ -625,7 +634,7 @@ pub(crate) fn filter_root_deps(args: FilterRootDepsArgs<'_>) -> FilterRootDepsOu
                 use_flags,
                 config,
                 running_root: root,
-                dep_keys: &["DEPEND", "BDEPEND", "IDEPEND"],
+                dep_keys,
                 empty_groups_always_true: md5_dict::eapi_empty_groups_always_true(
                     metadata.get("EAPI").map(String::as_str).unwrap_or("0"),
                 ),
@@ -930,6 +939,7 @@ pub(crate) fn enqueue_entry_deps(args: EnqueueEntryDepsArgs<'_>) {
         satisfied,
         unsatisfied,
     } = filter_root_deps(FilterRootDepsArgs {
+        candidate_source,
         flat_deps,
         ctx,
         config,

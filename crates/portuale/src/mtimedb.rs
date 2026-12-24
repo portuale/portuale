@@ -118,6 +118,20 @@ impl PlannedRemoval {
     }
 }
 
+/// The build of one binary row of a resume list, kept in
+/// `resume["binpkgs"]` with Portage's keys.
+// Portage: Scheduler.py, _save_resume_list
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResumeBinpkg {
+    /// `category/package-version`.
+    pub cpv: String,
+    pub build_id: Option<i64>,
+    pub build_time: Option<i64>,
+    pub mtime: Option<i64>,
+    pub size: Option<i64>,
+    pub eroot: String,
+}
+
 /// The `resume["planned_removals"]` records of one resume list: `None` when
 /// the file has no such key (an older file), an empty list when the plan held
 /// no removal.
@@ -132,6 +146,7 @@ struct Section {
     bootstrap: BootMarks,
     cycle_break: CycleBreakMarks,
     planned_removals: PlannedRemovals,
+    binpkgs: Vec<ResumeBinpkg>,
 }
 
 /// `<root>/var/cache/edb/mtimedb`.
@@ -417,6 +432,7 @@ fn format_section_body(root: &Path, section: &Section) -> String {
     } else {
         format!("{{\n{}\n\t\t}}", opt_pairs.join(",\n"))
     };
+    let binpkgs = format_binpkgs(&section.binpkgs, &section.mergelist);
     // `bootstrap` sorts before `favorites`; absent when no row is a boot row.
     let bootstrap = if section.bootstrap.is_empty() {
         String::new()
@@ -479,10 +495,96 @@ fn format_section_body(root: &Path, section: &Section) -> String {
         String::new()
     };
     format!(
-        "{bootstrap}{cycle_break}\t\t\"favorites\": [\n{}\n\t\t],\n\t\t\"mergelist\": [\n{}\n\t\t],\n\t\t\"myopts\": {myopts}{planned}",
+        "{binpkgs}{bootstrap}{cycle_break}\t\t\"favorites\": [\n{}\n\t\t],\n\t\t\"mergelist\": [\n{}\n\t\t],\n\t\t\"myopts\": {myopts}{planned}",
         favs.join(",\n"),
         merges.join(",\n")
     )
+}
+
+/// The `"binpkgs"` key of `resume`: the records of the binary rows still in
+/// `mergelist`, keys in sorted order. Empty when there is none.
+fn format_binpkgs(records: &[ResumeBinpkg], mergelist: &[ResumeCpv]) -> String {
+    let number = |value: Option<i64>| value.map_or_else(|| "null".to_string(), |v| v.to_string());
+    let rows: Vec<String> = records
+        .iter()
+        .filter(|record| {
+            mergelist.iter().any(|(kind, cat, pkg, ver)| {
+                *kind == ResumeEntryKind::Binary && format!("{cat}/{pkg}-{ver}") == record.cpv
+            })
+        })
+        .map(|record| {
+            format!(
+                "\t\t\t{{\"BUILD_ID\": {}, \"BUILD_TIME\": {}, \"CPV\": {}, \"EROOT\": {}, \"MTIME\": {}, \"SIZE\": {}}}",
+                number(record.build_id),
+                number(record.build_time),
+                json_str(&record.cpv),
+                json_str(&record.eroot),
+                number(record.mtime),
+                number(record.size)
+            )
+        })
+        .collect();
+    if rows.is_empty() {
+        String::new()
+    } else {
+        format!("\t\t\"binpkgs\": [\n{}\n\t\t],\n", rows.join(",\n"))
+    }
+}
+
+/// The `binpkgs` records of a resume object, as portuale or Portage wrote
+/// them; a missing key is an empty list.
+fn extract_binpkgs(object: &str) -> Vec<ResumeBinpkg> {
+    let Some(marker) = object.find("\"binpkgs\"") else {
+        return Vec::new();
+    };
+    let rest = object[marker + "\"binpkgs\"".len()..].trim_start();
+    let Some(rest) = rest.strip_prefix(':').map(str::trim_start) else {
+        return Vec::new();
+    };
+    if !rest.starts_with('[') {
+        return Vec::new();
+    }
+    let offset = object.len() - rest.len();
+    let Some(end) = raw_value_end(object.as_bytes(), offset) else {
+        return Vec::new();
+    };
+    let block = &object[offset + 1..end - 1];
+    let mut records = Vec::new();
+    let mut at = 0;
+    while let Some(open) = block[at..].find('{').map(|i| at + i) {
+        let Some(close) = raw_value_end(block.as_bytes(), open) else {
+            break;
+        };
+        records.extend(parse_binpkg(&block[open..close]));
+        at = close;
+    }
+    records
+}
+
+fn parse_binpkg(record: &str) -> Option<ResumeBinpkg> {
+    let value = |key: &str| {
+        let after = record.split(&format!("\"{key}\"")).nth(1)?;
+        Some(after.trim_start().strip_prefix(':')?.trim_start())
+    };
+    let text = |key: &str| {
+        let raw = value(key)?;
+        let end = string_end(raw.as_bytes(), 0)?;
+        raw.starts_with('"')
+            .then(|| unescape_json_string(&raw[1..end - 1]))
+    };
+    let number = |key: &str| {
+        let raw = value(key)?;
+        let digits: String = raw.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse::<i64>().ok()
+    };
+    Some(ResumeBinpkg {
+        cpv: text("CPV")?,
+        build_id: number("BUILD_ID"),
+        build_time: number("BUILD_TIME"),
+        mtime: number("MTIME"),
+        size: number("SIZE"),
+        eroot: text("EROOT").unwrap_or_default(),
+    })
 }
 
 /// Writes the whole mtimedb file at once. The write is atomic: a
@@ -842,6 +944,7 @@ fn parse_section(object: &str) -> Option<Section> {
     }
 
     let planned_removals = extract_planned_removals(object);
+    let binpkgs = extract_binpkgs(object);
 
     Some(Section {
         favorites,
@@ -850,6 +953,7 @@ fn parse_section(object: &str) -> Option<Section> {
         bootstrap,
         cycle_break,
         planned_removals,
+        binpkgs,
     })
 }
 
@@ -1049,13 +1153,15 @@ pub fn write_resume_list_marked(
         bootstrap,
         &CycleBreakMarks::new(),
         &None,
+        &[],
     )
 }
 
 /// [`write_resume_list_marked`] plus the `--cycle-break` transient builds,
 /// written as the `"cycle_break"` key of `resume` so a resume rebuilds them
 /// with their reduced USE, and the original plan's removals as the
-/// diagnostic `"planned_removals"` key (never replayed).
+/// diagnostic `"planned_removals"` key (never replayed). `binpkgs` names the
+/// build of each binary row.
 ///
 /// # Errors
 ///
@@ -1069,8 +1175,10 @@ pub fn write_resume_list_full(
     bootstrap: &BootMarks,
     cycle_break: &CycleBreakMarks,
     planned_removals: &PlannedRemovals,
+    binpkgs: &[ResumeBinpkg],
 ) -> Result<(), String> {
     let resume = Section {
+        binpkgs: binpkgs.to_vec(),
         favorites: favorites.iter().map(|s| s.to_string()).collect(),
         mergelist: mergelist.to_vec(),
         opts: *opts,
@@ -1196,6 +1304,17 @@ pub fn read_resume_planned_removals(root: &Path) -> PlannedRemovals {
         .as_deref()
         .and_then(parse_section)
         .and_then(|s| s.planned_removals)
+}
+
+/// The saved binary builds of `mtimedb["resume"]` (empty for a list saved
+/// without them).
+pub fn read_resume_binpkgs(root: &Path) -> Vec<ResumeBinpkg> {
+    silent_load(root)
+        .resume_raw
+        .as_deref()
+        .and_then(parse_section)
+        .map(|s| s.binpkgs)
+        .unwrap_or_default()
 }
 
 /// The `--cycle-break` transient records of `mtimedb["resume"]`.
@@ -2224,6 +2343,7 @@ mod tests {
             &BootMarks::new(),
             &vec![record.clone()],
             &None,
+            &[],
         )
         .unwrap();
         let text = std::fs::read_to_string(mtimedb_path(&root)).unwrap();
@@ -2262,6 +2382,7 @@ mod tests {
             &BootMarks::new(),
             &CycleBreakMarks::new(),
             &planned,
+            &[],
         )
         .unwrap();
         let text = std::fs::read_to_string(mtimedb_path(&root)).unwrap();
@@ -2286,9 +2407,64 @@ mod tests {
             &BootMarks::new(),
             &CycleBreakMarks::new(),
             &Some(Vec::new()),
+            &[],
         )
         .unwrap();
         assert_eq!(read_resume_planned_removals(&root), Some(Vec::new()));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resume_binpkgs_keep_portages_keys_and_follow_the_mergelist() {
+        let root = tmproot();
+        let list = vec![
+            (
+                ResumeEntryKind::Binary,
+                "app-misc".to_string(),
+                "foo".to_string(),
+                "1".to_string(),
+            ),
+            (
+                ResumeEntryKind::Binary,
+                "app-misc".to_string(),
+                "bar".to_string(),
+                "1".to_string(),
+            ),
+        ];
+        let record = |cpv: &str, build_id| ResumeBinpkg {
+            cpv: cpv.to_string(),
+            build_id,
+            build_time: Some(5),
+            mtime: Some(6),
+            size: Some(7),
+            eroot: "/r/".to_string(),
+        };
+        // `BUILD_ID` is `null` for a single-instance package.
+        let records = vec![
+            record("app-misc/foo-1", Some(2)),
+            record("app-misc/bar-1", None),
+        ];
+        write_resume_list_full(
+            &root,
+            &[],
+            &list,
+            &ResumeOpts::default(),
+            &BootMarks::new(),
+            &CycleBreakMarks::new(),
+            &None,
+            &records,
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(mtimedb_path(&root)).unwrap();
+        assert!(
+            text.contains(
+                r#"{"BUILD_ID": null, "BUILD_TIME": 5, "CPV": "app-misc/bar-1", "EROOT": "/r/", "MTIME": 6, "SIZE": 7}"#
+            ),
+            "{text}"
+        );
+        assert_eq!(read_resume_binpkgs(&root), records);
+        assert_eq!(read_resume_list(&root).unwrap().1, list);
+        remove_merged_entry(&root, &list[0]);
+        assert_eq!(read_resume_binpkgs(&root), records[1..]);
     }
 }

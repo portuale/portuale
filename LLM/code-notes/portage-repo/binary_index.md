@@ -91,3 +91,6 @@ The binary package index (`Packages`) and binary candidates.
 
 ## fn find_remote_binpkg_instance (BinaryBuild, backlog #1070 bug A)
 - Takes a `BinaryBuild`: the merge path (`remote_binpkg_target`, `fetchonly`, `binary_entry_needs_pretend`, `remote::plan`) passes the planned entry's `BUILD_ID` and `BUILD_TIME`, so across binrepos the record of the chosen build is downloaded, not another binrepo's build with the same id.
+
+## fn instance
+- #1194: the resume lookup of one build, `pick_binary_instance` over the cp's records. `with_records` lets `resume_blocker_removals` see the saved binhost builds, which are not in the local pool.

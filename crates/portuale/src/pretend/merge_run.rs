@@ -113,6 +113,7 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
         &emerge_build::boot_marks(entries),
         &emerge_build::cycle_break_marks(root, entries),
         &Some(emerge_build::planned_removals(entries)),
+        &[],
     );
     // Observability publishes while the merge runs; dropping the monitor
     // removes the file and the socket on every exit path.
@@ -157,6 +158,7 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
                 &unmerged.boot,
                 &unmerged.cycle_break,
                 &Some(emerge_build::planned_removals(entries)),
+                &[],
             )
         {
             eprintln!("emerge: warning: could not save the resume list: {w}");
@@ -291,6 +293,8 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
         quiet_build,
         merge_wait_scope,
     };
+    // Looked up once, before the merge can change the indexes.
+    let binpkgs = emerge_build::saved_binpkgs(config, root, entries);
     let _ = crate::mtimedb::write_resume_list_full(
         root,
         atom_args,
@@ -299,6 +303,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
         &emerge_build::boot_marks(entries),
         &emerge_build::cycle_break_marks(root, entries),
         &Some(emerge_build::planned_removals(entries)),
+        &binpkgs,
     );
     // Merge every resolved entry, per-entry `Binary` vs `Source`.
     // See `emerge_getbinpkg::run_merge_plan`.
@@ -353,6 +358,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
                 &unmerged.boot,
                 &unmerged.cycle_break,
                 &Some(emerge_build::planned_removals(entries)),
+                &binpkgs,
             )
         {
             eprintln!("emerge: warning: could not save the resume list: {w}");

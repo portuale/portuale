@@ -280,7 +280,7 @@ impl LazyRepo {
             uses: RefCell::new(HashMap::new()),
             installed_dep_memo: RefCell::new(HashMap::new()),
             relax,
-            ebuilds: !(req.usepkgonly || crate::globals::ebuild_db_dropped()),
+            ebuilds: !req.usepkgonly,
             bin: (req.usepkg || req.usepkgonly).then(|| BinPool {
                 index: build_local_binpkg_index(&req.config),
                 usepkg: req.usepkg,

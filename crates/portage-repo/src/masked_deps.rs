@@ -960,7 +960,7 @@ pub(crate) fn masked_rows_for_dep(args: MaskedRowsForDepArgs<'_>) -> Vec<(String
     if !(usepkg || usepkgonly) && !getbinpkg {
         return merged;
     }
-    let ebuilds: Vec<Candidate> = if usepkgonly || crate::globals::ebuild_db_dropped() {
+    let ebuilds: Vec<Candidate> = if usepkgonly {
         Vec::new()
     } else {
         gate.repo_candidates(category, package)

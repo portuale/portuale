@@ -1531,3 +1531,11 @@ not run.
 A rebuild masked because it would break an installed reverse dependency no longer
 hides the installed package of the same version (#1193): the run keeps it, warns
 that the update was skipped, and does not downgrade to an older ebuild instead.
+
+## Saved binary builds, `--usepkgonly=n` and `--root-deps` with bdeps off (#1194, #1195, #1196, 2026-12-24)
+
+Three contract files show that `--resume` installs the saved binary build or
+says that it is gone, that `--usepkgonly=n` behaves like no option with both
+solvers, and that a binary's build dependencies stay out under `--root-deps`
+with bdeps off. Each failed before its fix. The glibc and bash merge gate passed
+on files, sqlite and redb, as recorded in the merge-gate evidence file.

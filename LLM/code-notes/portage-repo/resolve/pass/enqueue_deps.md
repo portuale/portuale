@@ -32,6 +32,7 @@ Folds the entry's dependency keys and queues the atoms they name.
 - Review 2026-09-11 F1/F2: the `dep_zapdeps` choice-bin classification used to be two hand-maintained copies (this closure and `enqueue_dependencies`'s); only this one got the fine `unsat_use_*` bins, so they were unified into `disjunction_preference`.
 
 ## fn filter_root_deps
+- #1196: the split reads the metadata keys itself, so it must apply the same "binary without bdeps" cut as `select_dep_tokens`. Without it `--root-deps` brought a binary's `DEPEND`/`BDEPEND` back under `--with-bdeps=n` (and `--usepkg`/`--usepkgonly`, which turn bdeps off).
 - `--root-deps` limitation (documented in `LLM/agent-context.md`'s `--root-deps` backlog entry, the "recursive second-root graph" gap): portuale's single-unified-graph architecture merges the five dep keys into one string before flattening, so the closure can't tell which key an atom came from while Portage applies `--root-deps` only to `DEPEND`/`BDEPEND`.
 
 ## fn record_slot_pullers_and_enqueue

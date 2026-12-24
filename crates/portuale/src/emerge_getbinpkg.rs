@@ -2093,6 +2093,9 @@ fn local_binpkg_of(pkgdir: &Path, entry: &GraphEntry, version: &str) -> Option<s
     if entry.remote_binary {
         return None;
     }
+    if let Some(path) = indexed_binpkg(pkgdir, entry, version) {
+        return Some(path);
+    }
     resolve_local_binpkg(
         pkgdir,
         &entry.category,
@@ -2100,6 +2103,24 @@ fn local_binpkg_of(pkgdir: &Path, entry: &GraphEntry, version: &str) -> Option<s
         version,
         entry.build_id.as_deref(),
     )
+}
+
+/// The file the `Packages` index names for the entry's build. A `$PKGDIR` may
+/// hold a single-instance file beside the numbered ones, so the name alone
+/// does not say which build a file is.
+fn indexed_binpkg(pkgdir: &Path, entry: &GraphEntry, version: &str) -> Option<std::path::PathBuf> {
+    let id = entry.build_id.as_deref()?;
+    let cpv = format!("{}/{}-{version}", entry.category, entry.package);
+    let entries = portage_repo::cached_packages_index(pkgdir);
+    let record = entries.iter().find(|e| {
+        e.get("CPV") == Some(&cpv)
+            && e.get("BUILD_ID").map(String::as_str) == Some(id)
+            && entry.build_time.is_none_or(|time| {
+                e.get("BUILD_TIME").and_then(|t| t.trim().parse().ok()) == Some(time)
+            })
+    })?;
+    let path = pkgdir.join(record.get("PATH").filter(|p| !p.is_empty())?);
+    path.is_file().then_some(path)
 }
 
 /// The on-disk binpkg for `<cat>/<package>-<version>` in `$PKGDIR`: the
@@ -2934,6 +2955,33 @@ mod tests {
         assert_eq!(
             stamp_download_timestamp(stamped, 9),
             "TIMESTAMP: 1\nDOWNLOAD_TIMESTAMP: 9\n\nCPV: a/b-1\n\n"
+        );
+    }
+
+    #[test]
+    fn local_binpkg_of_takes_the_file_the_index_names_for_the_build() {
+        let pkgdir = portage_util::TempDir::new("indexed-binpkg");
+        let dir = pkgdir.join("media-fonts/noto");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A single-instance file beside the numbered build.
+        std::fs::write(pkgdir.join("media-fonts/noto-1.gpkg.tar"), "other").unwrap();
+        std::fs::write(dir.join("noto-1-1.gpkg.tar"), "saved").unwrap();
+        std::fs::write(
+            pkgdir.join("Packages"),
+            "VERSION: 0\n\nBUILD_ID: 1\nBUILD_TIME: 3\nCPV: media-fonts/noto-1\nPATH: media-fonts/noto/noto-1-1.gpkg.tar\n",
+        )
+        .unwrap();
+        let mut entry = portage_repo::GraphEntry::installed_rebuild(
+            "media-fonts".to_string(),
+            "noto".to_string(),
+            "1".to_string(),
+            "0".to_string(),
+        );
+        entry.build_id = Some("1".to_string());
+        entry.build_time = Some(3);
+        assert_eq!(
+            local_binpkg_of(&pkgdir, &entry, "1"),
+            Some(dir.join("noto-1-1.gpkg.tar"))
         );
     }
 

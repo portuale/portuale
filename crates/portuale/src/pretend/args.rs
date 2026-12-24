@@ -44,10 +44,6 @@ pub(crate) struct EmergeOpts<'a> {
     pub(crate) rebuild_if_new_ver: Option<bool>,
     pub(crate) binpkg_changed_deps_override: Option<bool>,
     pub(crate) use_ebuild_visibility: bool,
-    /// `--usepkgonly=n` given: the key stays in Portage's `myopts`, so the
-    /// ebuild database is dropped although `usepkgonly` is false.
-    /// Portage: _emerge/depgraph.py:809 (`"--usepkgonly" not in myopts`)
-    pub(crate) ebuild_db_dropped: bool,
     pub(crate) rebuild_exclude: Vec<String>,
     pub(crate) rebuild_ignore: Vec<String>,
     pub(crate) complete_graph: bool,
@@ -221,7 +217,6 @@ impl<'a> Default for EmergeOpts<'a> {
             // `--use-ebuild-visibility[=y|n]` (default off).
             binpkg_changed_deps_override: None,
             use_ebuild_visibility: false,
-            ebuild_db_dropped: false,
             // --rebuild-exclude (parent skipped) / --rebuild-ignore (dep never
             // triggers): same repeatable/space-separated shape as --exclude.
             rebuild_exclude: Vec::new(),
@@ -1149,14 +1144,8 @@ fn apply_binpkg_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
             }
         }
         "--usepkgonly" => match a.value {
-            None | Some("y") => {
-                a.opts.usepkgonly = true;
-                a.opts.ebuild_db_dropped = false;
-            }
-            Some("n") => {
-                a.opts.usepkgonly = false;
-                a.opts.ebuild_db_dropped = true;
-            }
+            None | Some("y") => a.opts.usepkgonly = true,
+            Some("n") => a.opts.usepkgonly = false,
             Some(_) => return Err(report_option(a.word)),
         },
         "--getbinpkg" => {

@@ -240,12 +240,12 @@ pub(crate) fn step_top_level_unsatisfied(
             complete_mode_withheld_version(ctx.root, &key.0, &key.1, current_atom, &positives)
         })
         .flatten()
-        // Without an ebuild pool (`--usepkgonly`, or `=n`'s dropped database)
-        // an `--update` argument that matches an installed instance selects
-        // it: nothing to merge, not an error.
+        // Without an ebuild pool (`--usepkgonly`) an `--update` argument that
+        // matches an installed instance selects it: nothing to merge, not an
+        // error.
         // Portage: _emerge/depgraph.py, _select_files (installed db in `dbs`)
         .or_else(|| {
-            (ctx.update && (ctx.usepkgonly || crate::globals::ebuild_db_dropped()))
+            (ctx.update && ctx.usepkgonly)
                 .then(|| {
                     complete_mode_withheld_version(ctx.root, &key.0, &key.1, current_atom, &[])
                 })
@@ -339,8 +339,7 @@ pub(crate) fn step_top_level_unsatisfied(
             // one rejected for stale baked deps reports `changed deps`
             // under `binpkg_changed_deps_active`; the gates compare
             // against the same-version ebuild, or nothing under
-            // `--usepkgonly`/a dropped ebuild db, exactly like selection's
-            // `retain`.
+            // `--usepkgonly`, exactly like selection's `retain`.
             // Portage: _show_unsatisfied_dep over the bintree;
             // S0 cell `g07-partly-excluded`.
             if ctx.getbinpkg {
@@ -352,16 +351,15 @@ pub(crate) fn step_top_level_unsatisfied(
                     &key.1,
                 );
                 let ebuilds;
-                let ebuild_pool: &[Candidate] =
-                    if ctx.usepkgonly || crate::globals::ebuild_db_dropped() {
-                        &[]
-                    } else {
-                        ebuilds = ctx
-                            .repo_candidates(&key.0, &key.1)
-                            .map(|c| c.to_vec())
-                            .unwrap_or_default();
-                        &ebuilds
-                    };
+                let ebuild_pool: &[Candidate] = if ctx.usepkgonly {
+                    &[]
+                } else {
+                    ebuilds = ctx
+                        .repo_candidates(&key.0, &key.1)
+                        .map(|c| c.to_vec())
+                        .unwrap_or_default();
+                    &ebuilds
+                };
                 if let Some(report) =
                     all_binary_masked_report_with_respect_use(AllBinaryMaskedReportArgs {
                         binaries: &remote,

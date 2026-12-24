@@ -187,12 +187,11 @@ fn greedy_pool(
     atom_str: &str,
     extra: &[String],
 ) -> Vec<GreedyEntry> {
-    let ebuilds_shared: Option<std::sync::Arc<Vec<Candidate>>> =
-        if ctx.usepkgonly || crate::globals::ebuild_db_dropped() {
-            None
-        } else {
-            ctx.repo_candidates(&atom.category, &atom.package).ok()
-        };
+    let ebuilds_shared: Option<std::sync::Arc<Vec<Candidate>>> = if ctx.usepkgonly {
+        None
+    } else {
+        ctx.repo_candidates(&atom.category, &atom.package).ok()
+    };
     let mut candidates = ebuilds_shared.as_deref().cloned().unwrap_or_default();
     crate::resolve::pool_memo::collect_memoized(
         CollectBinaryCandidatesArgs {

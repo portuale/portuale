@@ -865,12 +865,11 @@ fn select_outcome(
     // cp, so the same atom re-asked on a later pass hands over the same
     // allocation. The owned copy stays: binaries are `extend`ed in and
     // `retain`ed below.
-    let ebuilds_shared: Option<std::sync::Arc<Vec<Candidate>>> =
-        if usepkgonly || crate::globals::ebuild_db_dropped() {
-            None
-        } else {
-            Some(gate.repo_candidates(&atom.category, &atom.package)?)
-        };
+    let ebuilds_shared: Option<std::sync::Arc<Vec<Candidate>>> = if usepkgonly {
+        None
+    } else {
+        Some(gate.repo_candidates(&atom.category, &atom.package)?)
+    };
     let mut candidates = ebuilds_shared.as_deref().cloned().unwrap_or_default();
     crate::resolve::pool_memo::collect_memoized(
         CollectBinaryCandidatesArgs {
@@ -1387,7 +1386,7 @@ pub(crate) fn relax_until_usable(
         // Portage: depgraph.py _iter_match_pkgs installed
         if !empty
             && !is_top_level
-            && (usepkg || usepkgonly || crate::globals::ebuild_db_dropped())
+            && (usepkg || usepkgonly)
             && let Some(version) =
                 best_installed_for_atom(root, atom_str, &atom.category, &atom.package).filter(|v| {
                     !installed_version_masked(extra_constraints, &atom.category, &atom.package, v)

@@ -75,7 +75,17 @@ pub fn resume_blocker_removals(args: ResumeBlockerRemovalsArgs<'_>) -> ResumeBlo
         } else {
             list_candidates(repos, &entry.category, &entry.package).unwrap_or_default()
         };
-        let Some(candidate) = candidates.iter().find(|c| c.version == version) else {
+        // A resumed binary row names its build.
+        let Some(candidate) = candidates.iter().find(|c| {
+            c.version == version
+                && entry
+                    .build_id
+                    .as_ref()
+                    .is_none_or(|id| c.build_id.as_ref() == Some(id))
+                && entry
+                    .build_time
+                    .is_none_or(|time| c.build_time == Some(time))
+        }) else {
             continue;
         };
         entry.slot = Some(candidate.slot.clone());

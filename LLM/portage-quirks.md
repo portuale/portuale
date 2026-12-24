@@ -630,3 +630,32 @@ when a claim turns out false.
   requirement is not used, whichever way its flags turn; an atom that only loses
   a USE dependency (`dep[flag?]`) is not counted as added.
 
+
+## Q41. `--usepkgonly=n` still leaves the ebuilds out (suspect)
+
+- **What it does**: `_load_vdb` and the dbs list in `_emerge/depgraph.py:809`
+  test `"--usepkgonly" not in myopts`. `--usepkgonly=n` stores `False` under
+  the key, so the test fails and the ebuild database is not used, although
+  binaries are not exclusive either.
+- **Observed**: Portage 3.0.82.2, `-pv --usepkgonly=n <new package>` is rc 1
+  `there are no ebuilds to satisfy` (`LLM/evidence/2026-10-18-s8/out/c396-*.txt`).
+- **Why it looks wrong**: `=n` is the way to turn off `--usepkgonly` set in
+  `EMERGE_DEFAULT_OPTS`, and it leaves the user with no candidate at all.
+- **First seen**: 3.0.82.2 (only this version checked).
+- **Status**: suspect, not reported upstream.
+- **Portuale**: not copied by `emerge` or `mrg`: `--usepkgonly=n` is the same
+  as not giving the option.
+
+## Q42. `--resume` takes another build when the saved binary is gone (suspect)
+
+- **What it does**: `_loadResumeCommand` (`_emerge/depgraph.py`, around
+  12575-12590) loops over the matches and `continue`s past those that are not
+  the saved build. When none matches, the loop variable still holds the last
+  rejected candidate, so `if pkg is None` does not fire and that candidate is
+  merged.
+- **Observed**: by reading the source (3.0.84). Portage was not run here.
+- **Why it looks wrong**: the user resumes one build and another is installed,
+  without a word.
+- **First seen**: 3.0.84 (only this version checked).
+- **Status**: suspect, not reported upstream.
+- **Portuale**: not copied. The row is dropped with a message.
