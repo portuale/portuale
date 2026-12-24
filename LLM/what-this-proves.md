@@ -1609,3 +1609,5 @@ second.
 blocker is reported, with exit 1 and under the installed version that declares
 it, also when another slot of the same package is being merged. Before, the run
 exited 0 with no block.
+
+**#1232 (2026-12-24).** `test_1232_or_consumer_keeps_the_upgraded_lib.py`: an installed `|| ( <lib-2 z )` with `z` not installed, then `-u lib`, plans `lib-2` and `z` on both solvers, so no installed dependency is left unmet. Portage 3.0.84 keeps `lib-1`; the difference is accepted by the owner.

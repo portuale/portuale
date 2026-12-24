@@ -6385,7 +6385,9 @@ fn holder_fix(
         } else {
             for (((c, p, v), _), route) in broken.iter().zip(routes) {
                 fix.parents.push(((c.clone(), p.clone()), provider.clone()));
-                let target = route.expect("every holder has a route");
+                let route = route.expect("every holder has a route");
+                fix.atoms.extend(route.asks);
+                let target = route.version;
                 let request = if target == *v {
                     fix.rebuilt.push((
                         format!("{}/{}-{new_ver}", e.category, e.package),

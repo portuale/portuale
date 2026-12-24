@@ -1,6 +1,9 @@
 # crates/portage-repo/src/resolve/feedback/co_upgrade.rs
 Co-upgrade (#698): installed holders of a pin follow an upgrade when each has a route; the route-less ones are named (#703).
 
+## struct Route / fn can_merge
+- #1232: a `||` group with an arm off the provider lets the holder follow, but the arm's packages must then be merged. A holder whose only way is a `||` arm got a plain rebuild, and the walk kept the installed arm on the old provider: `|| ( <lib-2 z )` with `z` not installed ended unmet after `-u lib`. `holder_has_route` now returns the atoms of `tree_follow_atoms` that nothing installed meets, and both solvers ask for them. A version whose arm has no visible ebuild is not a route. Owner 2026-12-24: merge the other arm rather than keep the provider back as Portage does. pubgrub merges `z` without rebuilding the holder; the default solver also rebuilds it.
+
 ## fn holder_routes
 - Backlog #703: the one computation both solvers share. For one withheld provider it returns each holder's route and, when some holder has none, the `HeldBackNoRoute` record behind the "cannot follow" note. `co_upgrade_request` (default solver, holders from the skipped-update rows) and `holder_fix` in `solver_bridge.rs` (pubgrub, holders from the recorded deps the move breaks) both call it, so the rule "any route-less holder withholds the upgrade" and the note's content have one source.
 - Record shape: a new `GraphResult::held_back_no_route` rather than a reason on `HeldBackUse` (#699). One group lists several holders and its closing sentence is a fact about the holder ("No visible version of X accepts ..."), whereas #699 has one consumer and a `Change USE:` command; a shared record would need an enum and two printer branches. The printer is `show_held_back_no_route` in `pretend/problem_reports.rs`, same quiet rule.

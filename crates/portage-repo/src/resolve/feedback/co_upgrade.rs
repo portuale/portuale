@@ -23,6 +23,31 @@ pub(crate) struct HolderRouteArgs<'a> {
 /// A holder that follows an upgrade: `(holder, provider)` as `(category, package)`.
 pub(crate) type Followers = ((String, String), (String, String));
 
+/// How an installed holder follows an upgrade.
+pub(crate) struct Route {
+    /// The version the holder moves to (its own for a rebuild).
+    pub(crate) version: String,
+    /// What the holder's `||` groups need merged so that no arm on the old
+    /// provider is relied on.
+    pub(crate) asks: Vec<String>,
+}
+
+/// Whether some visible ebuild satisfies `atom`.
+fn can_merge(gate: CategoryGate<'_>, config: &portage_profile::Config, atom: &str) -> bool {
+    let Some(parsed) = parse_dep_atom(atom, "co_upgrade") else {
+        return false;
+    };
+    let (cat, pkg) = (&parsed.category, &parsed.package);
+    gate.repo_candidates(cat, pkg).is_ok_and(|candidates| {
+        candidates.iter().any(|c| {
+            let found = c.match_str(cat, pkg);
+            crate::visibility::is_visible(c, cat, pkg, config)
+                && portage_dep::match_from_list(portage_dep::without_use(atom), &[found.as_str()])
+                    .is_some_and(|m| !m.is_empty())
+        })
+    })
+}
+
 /// The version the installed holder `(category, package, version)` should move to so it can follow an
 /// upgrade of `provider` to the versions rendered in `new_provider`
 /// (`cat/pkg-ver:slot/sub::repo`): some visible candidate of the holder (a masked
@@ -33,7 +58,7 @@ pub(crate) type Followers = ((String, String), (String, String));
 /// A versioned atom on `provider` is a menu of acceptable versions (the
 /// `virtual/perl-*` shape): one of them must match. Unversioned atoms
 /// (`cat/pkg:=`, `cat/pkg:0`) must all match.
-pub(crate) fn holder_has_route(args: HolderRouteArgs<'_>) -> Option<String> {
+pub(crate) fn holder_has_route(args: HolderRouteArgs<'_>) -> Option<Route> {
     let HolderRouteArgs {
         gate,
         config,
@@ -52,35 +77,48 @@ pub(crate) fn holder_has_route(args: HolderRouteArgs<'_>) -> Option<String> {
     ordered.sort_by(|a, b| {
         vercmp(&b.version, &a.version).map_or(std::cmp::Ordering::Equal, |o| o.cmp(&0))
     });
-    ordered
-        .into_iter()
-        .find(|c| {
-            if (!installed_slot.is_empty() && installed_slot != c.slot)
-                || vercmp(&c.version, ver).is_none_or(|o| o < 0)
-                || !crate::visibility::is_visible(c, cat, pkg, config)
-            {
-                return false;
-            }
-            let Ok(meta) =
-                repo_aux_metadata(&c.repo_location, cat, &format!("{pkg}-{}", c.version))
-            else {
-                return false;
-            };
-            let keys: &[&str] = if with_bdeps {
-                &["RDEPEND", "DEPEND", "PDEPEND", "BDEPEND", "IDEPEND"]
-            } else {
-                &["RDEPEND", "PDEPEND", "IDEPEND"]
-            };
-            let texts: Vec<&str> = keys
-                .iter()
-                .filter_map(|k| meta.get(*k).map(String::as_str))
-                .collect();
-            let atoms = tree_route_atoms(&texts, &use_flags, provider);
-            new_provider
-                .iter()
-                .all(|new| provider_atoms_accept(&atoms, new))
-        })
-        .map(|c| c.version.clone())
+    ordered.into_iter().find_map(|c| {
+        if (!installed_slot.is_empty() && installed_slot != c.slot)
+            || vercmp(&c.version, ver).is_none_or(|o| o < 0)
+            || !crate::visibility::is_visible(c, cat, pkg, config)
+        {
+            return None;
+        }
+        let Ok(meta) = repo_aux_metadata(&c.repo_location, cat, &format!("{pkg}-{}", c.version))
+        else {
+            return None;
+        };
+        let keys: &[&str] = if with_bdeps {
+            &["RDEPEND", "DEPEND", "PDEPEND", "BDEPEND", "IDEPEND"]
+        } else {
+            &["RDEPEND", "PDEPEND", "IDEPEND"]
+        };
+        let texts: Vec<&str> = keys
+            .iter()
+            .filter_map(|k| meta.get(*k).map(String::as_str))
+            .collect();
+        let atoms = tree_route_atoms(&texts, &use_flags, provider);
+        if !new_provider
+            .iter()
+            .all(|new| provider_atoms_accept(&atoms, new))
+        {
+            return None;
+        }
+        let mut asks: Vec<String> = new_provider
+            .iter()
+            .filter_map(|new| tree_follow_atoms(&texts, &use_flags, provider, new))
+            .flatten()
+            .filter(|a| !a.starts_with('!') && !atom_matches_installed(root, a, config))
+            .collect();
+        asks.sort();
+        asks.dedup();
+        asks.iter()
+            .all(|a| can_merge(gate, config, a))
+            .then(|| Route {
+                version: c.version.clone(),
+                asks,
+            })
+    })
 }
 
 /// Arguments of [`holder_follows`].
@@ -134,8 +172,8 @@ pub(crate) struct WithheldProvider<'a> {
 /// the holders without one (`None` when all can follow). Shared by every solver.
 pub(crate) fn holder_routes(
     args: WithheldProvider<'_>,
-) -> (Vec<Option<String>>, Option<HeldBackNoRoute>) {
-    let routes: Vec<Option<String>> = args
+) -> (Vec<Option<Route>>, Option<HeldBackNoRoute>) {
+    let routes: Vec<Option<Route>> = args
         .holders
         .iter()
         .map(|(holder, _)| {
@@ -288,7 +326,15 @@ pub(crate) fn co_upgrade_request(
             continue;
         }
         for (((cat, pkg, ver), _), route) in holders.iter().zip(routes) {
-            let target = route.expect("every holder has a route");
+            let route = route.expect("every holder has a route");
+            for ask in route.asks {
+                followers.extend(
+                    parse_dep_atom(&ask, "co_upgrade")
+                        .map(|a| ((a.category, a.package), cp.clone())),
+                );
+                extra.atoms.push(ask);
+            }
+            let target = route.version;
             if target == *ver {
                 extra.atoms.push(format!("{cat}/{pkg}"));
                 extra.reinstall_atoms.push(format!("{cat}/{pkg}"));
