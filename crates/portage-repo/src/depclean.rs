@@ -158,19 +158,21 @@ struct DepMetaCache<'a> {
 
 impl<'a> DepMetaCache<'a> {
     fn dep_string(&mut self, category: &str, package: &str, version: &str, key: &str) -> String {
-        let live = self
-            .live
-            .entry((
-                category.to_string(),
-                package.to_string(),
-                version.to_string(),
-            ))
-            .or_insert_with(|| {
-                crate::resolve::live_metadata_from_recorded_repo(
-                    self.repos, self.root, category, package, version,
-                )
-            })
-            .clone();
+        // Only the overlay reads the ebuild: the vdb snapshot needs none.
+        let live = self.dynamic_deps.then(|| {
+            self.live
+                .entry((
+                    category.to_string(),
+                    package.to_string(),
+                    version.to_string(),
+                ))
+                .or_insert_with(|| {
+                    crate::resolve::live_metadata_from_recorded_repo(
+                        self.repos, self.root, category, package, version,
+                    )
+                })
+                .clone()
+        });
         let layer = if self.dynamic_deps {
             crate::resolve::InstalledMetaLayer::Effective
         } else {
@@ -183,7 +185,7 @@ impl<'a> DepMetaCache<'a> {
             category,
             package,
             version,
-            live: live.as_deref(),
+            live: live.flatten().as_deref(),
             key,
             layer,
             memo: &mut self.memo,
@@ -388,7 +390,8 @@ pub(crate) fn topological_removal_order_with_deps(
 
 /// Portage `show_parents`' per-package rendering (Portage actions): one
 /// `"<parent> requires <atom>, <atom>"` line per parent (atoms sorted by atom
-/// package-name descending), then the lines sorted. Shared by both cleanlists.
+/// package-name descending, then by text), then the lines sorted. Shared by both
+/// cleanlists.
 pub(crate) fn render_show_parents(edges: &[(String, String)]) -> Vec<String> {
     let mut by_parent: HashMap<&str, Vec<&str>> = HashMap::new();
     for (par, atom) in edges {
@@ -407,7 +410,7 @@ pub(crate) fn render_show_parents(edges: &[(String, String)]) -> Vec<String> {
                 let pb = portage_dep::parse_atom(b)
                     .map(|x| x.package)
                     .unwrap_or_default();
-                pb.cmp(&pa)
+                pb.cmp(&pa).then_with(|| a.cmp(b))
             });
             format!("{par} requires {}", atoms.join(", "))
         })

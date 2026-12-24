@@ -1579,3 +1579,8 @@ top slot is taken; a named atom still upgrades the lower installed one too.
 
 `a_build_the_index_names_is_not_replaced_by_another_file` fails on the old
 lookup, which took a similarly named file of another build.
+
+#1199 and #1209 (2026-12-24): `--depclean --dynamic-deps=n` no longer reads the
+live ebuild of every installed package (0.41 s to 0.30 s on the host), with the
+same output. The `requires` line of `-pcv` is the same on every run
+(`show_parents_line_does_not_depend_on_the_order_of_the_edges`).

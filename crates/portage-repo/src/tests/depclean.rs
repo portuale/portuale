@@ -1465,3 +1465,14 @@ fn depclean_kept_sees_a_no_revbump_rdepend_addition() {
     );
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn show_parents_line_does_not_depend_on_the_order_of_the_edges() {
+    let edge = |atom: &str| ("dev-libs/app-1".to_string(), atom.to_string());
+    let one = [edge("dev-libs/lib:="), edge("dev-libs/lib:0/1=")];
+    let other = [edge("dev-libs/lib:0/1="), edge("dev-libs/lib:=")];
+    assert_eq!(
+        crate::depclean::render_show_parents(&one),
+        crate::depclean::render_show_parents(&other)
+    );
+}

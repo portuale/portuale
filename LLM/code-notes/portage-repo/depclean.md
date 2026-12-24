@@ -29,6 +29,7 @@ depclean, prune and clean selection.
 
 ## fn render_show_parents
 - Portage `show_parents`'s own per-package rendering (`actions.py:1274-1291`): group a kept package's recorded `(parent descriptor, atom)` edges by parent, render one `"<parent> requires <atom>, <atom>"` line each with the atoms sorted by atom package-name descending (`sorted(atoms, reverse=True, key=attrgetter("package"))`), then sort the lines. Dedupes identical `(parent, atom)` edges before rendering. Shared by `depclean_cleanlist` and `prune_cleanlist`.
+- Atoms of one package are ordered by their text: the walk collects them from a set, so the input order changes from run to run.
 
 ## fn pprovided_matches
 - `package.provided` (`pkgsettings.pprovideddict`): true when `atom_str`'s `cat/pkg` is listed and its constraint matches one of that cp's provided CPVs (Portage `portage.match_from_list(atom, pprovided)`, e.g. `depgraph.py:5497-5503` for a top-level target, `dep_check.py:1052` area for a dependency -- the same check the main resolver's own `pprovided_refs` logic performs).
@@ -81,6 +82,7 @@ depclean, prune and clean selection.
 - The depclean/prune walks read an installed package's `*DEPEND` through the live ebuild (Portage `FakeVartree._apply_dynamic_deps`, bug 368725) so a no-revbump `RDEPEND` change keeps its provider. Backlog #950 is the resolve-feedback half still on the snapshot.
 - The live ebuild comes from `live_metadata_from_recorded_repo`: the repo the vdb `repository` file names, and no other. The resolver's `live_metadata_for_installed` falls back to a priority search when there is no recorded repo; a removal decision must not, because a vdb entry without `repository` (minimal fixtures, a removed repo) would read another repo's package of the same name. The first version of this change used the fallback and broke six pmtest pins that way (2026-12-02: `keeper`, `mm`, ... in the pin roots collide with the shared fixture repo).
 - Pinned by `depclean_cleanlist_dynamic_deps_sees_a_no_revbump_rdepend_addition` (portage-repo) and pmtest `test_depclean_reads_dependencies_added_to_an_ebuild_without_a_revision_bump`. The shared-vdb `--prune` pin's stderr was blessed once: its synthetic installed packages have live ebuilds that need uninstalled packages, which the live view now lists.
+- The live ebuild is read only under `dynamic_deps`: the vdb snapshot never uses it, and reading 2188 of them takes about 0.1 s on the host.
 
 ## fn depclean_cleanlist_after, struct DepcleanPlanEnd (#1069)
 - `depclean_cleanlist` is `depclean_cleanlist_after` with an empty plan end. `replaced`: installed cpvs stay for matching but their dependencies keep nothing. `needed`: extra roots. Used by the removal-orphan keeps-check to judge the end state of a plan; `emerge --depclean` itself passes empty sets.
