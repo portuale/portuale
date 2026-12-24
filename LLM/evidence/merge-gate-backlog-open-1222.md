@@ -44,3 +44,12 @@ files. Same two atoms from the existing pkgcache (`L1_SKIP_BUILD=1`), same six
 cells (files, sqlite, redb; first merge and re-merge): all rc 0, merged 2/2 on
 both sides, 0 hard, 0 unexplained, 0 payload diffs, 0 health failures
 introduced.
+
+## Sixth run, 2026-12-24
+
+Binary built from portuale `56a26b5c3` plus the uncommitted #1205 change
+(env-update renames a temporary over its generated files; `env_update.rs`, run
+after every merge). pmtest `c3980e7`. Same two atoms from the existing pkgcache
+(`L1_SKIP_BUILD=1`), same six cells (files, sqlite, redb; first merge and
+re-merge): all rc 0, merged 2/2 on both sides, 0 hard, 0 unexplained, 0 payload
+diffs, 0 health failures introduced.

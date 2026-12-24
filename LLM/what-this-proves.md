@@ -1552,3 +1552,9 @@ provider moving to a new sub-slot still does.
 `fixture_blocker_named_by_two_dependency_keys_is_one_row` and
 `test_1204_duplicate_blocker_row.py` show one `[blocks` row for a blocker in
 both `RDEPEND` and `DEPEND`.
+
+## env-update replaces its files instead of rewriting them (#1205, 2026-12-24)
+
+`generated_file_is_replaced_by_rename_keeping_mode_and_link` fails on the old
+in-place write. A second name for the old file still reads the old content, the
+symlink stays a symlink, and the mode is kept.

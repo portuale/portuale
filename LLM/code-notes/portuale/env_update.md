@@ -10,10 +10,13 @@ Portage's `env_update()`: regenerate shell/systemd/ld.so state from `/etc/env.d`
 - No `EPREFIX` support anywhere in portuale -- the bfd-linker alternate `/usr/etc/ld.so.conf` is never written.
 - env.d files declaring their own extra `SPACE_SEPARATED`/`COLON_SEPARATED` keys are not honoured -- only the two hardcoded default sets (`CONFIG_PROTECT`/`CONFIG_PROTECT_MASK`; `PATH`/`LDPATH`/`MANPATH`/etc.) are treated as cumulative.
 - `getconfig()`'s shlex-based parser is not reproduced -- env.d files use the same simple per-line `KEY="value"` shortcut `ebuild_merge::parse_slot` takes for `SLOT`.
-- `/etc/ld.so.conf` is unconditionally rewritten every run (Portage's `env_update()` only rewrites it -- and only then considers `ldconfig` worth running for that specific reason -- when its content actually changed); moot here since portuale's `ldconfig`-triggering decision doesn't depend on that comparison at all, and `/etc/ld.so.conf` itself isn't vdb-tracked (no `CONFIG_PROTECT`/unmerge interaction to preserve).
+- `/etc/ld.so.conf` is rewritten only when its content differs, as are the other three generated files; portuale's `ldconfig`-triggering decision does not depend on that comparison (Portage's `env_update()` does use it).
 
 ## fn parse_env_d_line
 - Same shortcut `ebuild_merge::parse_slot` takes for `SLOT`; Portage's `getconfig()` shlex parser (multi-line values, embedded escapes) is not reproduced.
+
+## fn write_generated / replace_file
+Backlog #1205 (2026-12-24). The four generated files were written in place, so an interrupted run or a full disk left a truncated `profile.env` or `ld.so.conf`. Portage uses `atomic_ofstream` (`lib/portage/util/__init__.py`): temporary file in the target's directory, symlink followed, owner, group and mode copied, rename. A new file gets the umask's mode on both sides. Kept: an identical file is not rewritten (Portage always rewrites). Not ported: `atomic_ofstream`'s fallback that replaces a dangling link whose directory is missing; portuale reports the write error. An absolute symlink is resolved on the host, not under `ROOT`, as in Portage and as the in-place write did. Pin: `tests::generated_file_is_replaced_by_rename_keeping_mode_and_link`.
 
 ## fn info_dir_values
 - Collates the same way `run_env_update` collates every other `COLON_SEPARATED` key. Order is `_emerge/post_emerge.py::post_emerge`'s `infodirs = INFOPATH.split(":") + INFODIR.split(":")`, read from the settings reloaded after `env_update`. Empty entries are dropped (Portage's `chk_updated_info_files` skips `""` itself); duplicates are kept (Portage passes them through -- the dir-mtime memo makes a second visit a no-op). Shared by `info_dirs_inodes` (the unmerge-time inode set) and `info_files` (the post-merge regeneration list) so there is exactly one env.d parser for both.

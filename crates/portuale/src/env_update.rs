@@ -11,6 +11,8 @@
 //! rewritten.
 
 use std::collections::BTreeMap;
+use std::io::Write;
+use std::os::unix::fs::{MetadataExt, fchown};
 use std::path::{Path, PathBuf};
 
 const SPACE_SEPARATED: [&str; 2] = ["CONFIG_PROTECT", "CONFIG_PROTECT_MASK"];
@@ -240,7 +242,37 @@ fn write_generated(path: &Path, text: &str) -> Result<(), String> {
     if std::fs::read(path).is_ok_and(|current| current == text.as_bytes()) {
         return Ok(());
     }
-    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    // A symlink stays a symlink: the file it names is the one replaced.
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    replace_file(&target, text).map_err(|e| format!("{}: {e}", target.display()))
+}
+
+/// Writes `text` to a temporary file beside `target`, then renames it over,
+/// so a reader sees the old content or the new one. An existing file keeps
+/// its mode and, when permitted, its owner.
+///
+/// # Errors
+///
+/// Any failure to create, write or rename; `target` is then unchanged.
+fn replace_file(target: &Path, text: &str) -> std::io::Result<()> {
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.env-update-tmp", std::process::id()));
+    let tmp = target.with_file_name(name);
+    // Left over from an interrupted run that had the same process id.
+    let _ = std::fs::remove_file(&tmp);
+    let written = std::fs::File::create_new(&tmp).and_then(|mut file| {
+        file.write_all(text.as_bytes())?;
+        if let Ok(old) = std::fs::metadata(target) {
+            // Owner first: changing it can clear mode bits.
+            let _ = fchown(&file, Some(old.uid()), Some(old.gid()));
+            file.set_permissions(old.permissions())?;
+        }
+        std::fs::rename(&tmp, target)
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// Collate env.d and write the four generated files, then run
@@ -372,10 +404,31 @@ pub fn run_env_update(root: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use portage_util::TempDir;
-    use std::os::unix::fs::MetadataExt;
 
     fn tempdir() -> TempDir {
         TempDir::new("portuale-env-update-test")
+    }
+
+    #[test]
+    fn generated_file_is_replaced_by_rename_keeping_mode_and_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempdir();
+        let real = tmp.join("real.env");
+        let link = tmp.join("profile.env");
+        std::fs::write(&real, "old").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::os::unix::fs::symlink("real.env", &link).unwrap();
+        // A second name for the old file: an in-place write would change it too.
+        let old = tmp.join("old");
+        std::fs::hard_link(&real, &old).unwrap();
+
+        write_generated(&link, "new").unwrap();
+
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::metadata(&real).unwrap().mode() & 0o7777, 0o640);
+        assert_eq!(std::fs::read_dir(&*tmp).unwrap().count(), 3);
     }
 
     #[test]
