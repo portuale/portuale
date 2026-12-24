@@ -1563,3 +1563,9 @@ symlink stays a symlink, and the mode is kept.
 
 `env_update_writes_nothing_outside_the_root` fails on the old write: a link out
 of the root, to a file or to a directory, now leaves the outside untouched.
+
+## pubgrub upgrades no lower slot for a set member (#1203, 2026-12-24)
+
+`pg34_gs_pubgrub_set_member_upgrades_no_lower_slot` and
+`test_1203_set_member_slots.py` fail without the fix: with `@world`, only the
+top slot is taken; a named atom still upgrades the lower installed one too.

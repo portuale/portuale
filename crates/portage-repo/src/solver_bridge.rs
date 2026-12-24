@@ -1927,7 +1927,7 @@ fn root_target_slots(
     req: &ResolveRequest,
     lazy: &LazyRepo,
     installed: &[super::InstalledPackage],
-    dep: &portage_solver::Dep,
+    (atom, dep): (&str, &portage_solver::Dep),
     versions: &portage_atom_pubgrub::PortageVersionSet,
 ) -> Vec<String> {
     match target_slot(dep) {
@@ -1939,7 +1939,10 @@ fn root_target_slots(
                 .filter(|i| format!("{}/{}", i.category, i.package) == cp)
                 .map(|i| i.slot.clone())
                 .collect();
-            target_slots(lazy, &cp, versions, &installed_slots, req.update)
+            // A set member never expands to lower slots.
+            // Portage: depgraph.py, select_files (`isinstance(arg, AtomArg)`)
+            let update = req.update && !req.set_args.contains(atom);
+            target_slots(lazy, &cp, versions, &installed_slots, update)
         }
     }
 }
@@ -2460,7 +2463,7 @@ fn installed_root_targets(
         let Ok(loaded) = lazy.load_versions(&cp) else {
             continue;
         };
-        for slot in root_target_slots(req, lazy, installed, &dep, &versions) {
+        for slot in root_target_slots(req, lazy, installed, (atom, &dep), &versions) {
             let mut best: Option<portage_solver::Version> = None;
             for record in &loaded {
                 if record.slot != slot {
@@ -4654,7 +4657,7 @@ fn pubgrub_targets(
             }
             None => {
                 let nodes = provider.packages_for_cpn(&dep.cpn);
-                let slots = root_target_slots(req, lazy, installed, &dep, &versions);
+                let slots = root_target_slots(req, lazy, installed, (atom, &dep), &versions);
                 let picked: Vec<PortagePackage> = slots
                     .iter()
                     .map(|slot| PortagePackage::slotted(dep.cpn, interned(slot)))
@@ -7295,6 +7298,23 @@ mod tests {
         );
     }
 
+    /// A set member selects no extra slot: Portage expands slots only for
+    /// atoms written on the command line.
+    // Portage: depgraph.py, select_files (`isinstance(arg, AtomArg)`)
+    #[test]
+    fn pg34_gs_pubgrub_set_member_upgrades_no_lower_slot() {
+        let mut req = fixture_request(&["dev-libs/pg34-gs"]);
+        req.solver = super::super::SolverKind::PubGrub;
+        req.set_args = req.atoms.iter().cloned().collect();
+        req.selective = true;
+        req.update = true;
+        req.with_bdeps = true;
+        let result = active_resolver_for(super::super::SolverKind::PubGrub)
+            .resolve(&req)
+            .expect("pg34-gs resolves");
+        assert_eq!(pg34_plan(&result), ["dev-libs/pg34-gs-2:2"]);
+    }
+
     /// #34 S2: request + closure + installed set for the pg34 arg/app fixtures.
     /// `with_bdeps` on (like `-pv`); each test sets `selective`/`update`/`empty`
     /// explicitly before resolving or computing `KeptInstalled::of`, mirroring
@@ -9888,7 +9908,7 @@ mod tests {
             &req,
             &lazy,
             &installed,
-            &dep,
+            ("dev-libs/pg34-multi", &dep),
             &portage_atom_pubgrub::PortageVersionSet::any(),
         );
         assert_eq!(

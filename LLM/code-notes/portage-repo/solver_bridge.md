@@ -452,3 +452,6 @@ The `--autounmask-use` flip that plans a rebuild (config USE misses the atom) ap
 ## fn file_bridge_blocker_conflicts (#854, #856)
 - #854: the pubgrub path now runs the default solver's `collect_unwalked_installed_blockers` before resolving the blockers, so an installed package outside the solve that records a blocker on a planned row is seen (root `i850r`: `p850tgt-2` was planned beside the installed `p850inst-1`; now `p850inst-1` is unmerged, a new `health_checker.py --vdb` failure gone). Gated on `kept.is_some()` like the closure.
 - #856: `set_seed_atoms` is the request's `blocker_retry_seed_atoms` (was empty), as in the default solver, so a world package an owner would unmerge is an unresolved block here too (root `k856`: pubgrub unmerged the world's `p856kept`).
+
+## fn root_target_slots: set members
+Backlog #1203 (2026-12-24). The bridge expanded every unslotted request atom to the lower installed slots, set members included, so `-puD @world` upgraded `postgresql:17` and `pwsh-bin:7.6`, which no atom selects. Portage expands `AtomArg` only (`depgraph.py`, `select_files`), as `greedy_slot_atoms` of the default solver already did through `set_args`. Pins: `tests::pg34_gs_pubgrub_set_member_upgrades_no_lower_slot`, pmtest `test_1203_set_member_slots.py`.
