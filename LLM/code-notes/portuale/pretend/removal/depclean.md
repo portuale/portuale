@@ -23,6 +23,9 @@
 ## fn depclean_unresolved_halt
 - Ports Portage's `_calc_depclean` `unresolved_deps()` halt (`actions.py:1177-1248`): depclean/prune print the `bad(" * ")`-prefixed `Dependencies could not be completely resolved ...` block (`logging.ERROR` -> stderr) and exit 1 without removing anything. `is_prune` adds the prune-only `use --nodeps` trailer. Wrap: Portage's `textwrap.wrap(..., 65)` -- pinned, it never changes.
 
+## fn halting_unresolved
+- Portage sets `allow_missing_deps` whenever arguments are given. That would remove a package from under a stale record naming it, so an unmet atom naming a package in the cleanlist still stops the run.
+
 ## struct RunDepcleanPretendArgs
 - `repos`: threaded into the post-removal GLEP 42 count notice (backlog #196 fix round 1).
 - `deselect`: Portage's `action_depclean` `deselect = myopts.get("--deselect") != "n"`. See `depclean_cleanlist`'s `deselect` param.

@@ -75,7 +75,8 @@ pub(crate) fn run_prune_pretend(args: RunPrunePretendArgs<'_>) -> ExitCode {
     // The `unresolved_deps()` safety halt applies here too (with the
     // prune-only trailer).
     // Portage: _emerge/actions.py, _calc_depclean
-    if let Some(code) = depclean_unresolved_halt(&result.unresolved, true, color) {
+    let halting = halting_unresolved(&result.unresolved, !args.is_empty(), &result.cleanlist);
+    if let Some(code) = depclean_unresolved_halt(&halting, true, color) {
         return code;
     }
     // `--depclean-lib-check` applies to `--prune` too.

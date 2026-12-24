@@ -1584,3 +1584,9 @@ lookup, which took a similarly named file of another build.
 live ebuild of every installed package (0.41 s to 0.30 s on the host), with the
 same output. The `requires` line of `-pcv` is the same on every run
 (`show_parents_line_does_not_depend_on_the_order_of_the_edges`).
+
+#1208 and #1210 (2026-12-24): on the host `-pc` and `-pc gnome-base/gnome-common`
+list what Portage 3.0.84 lists. A blocker keeps nothing
+(`test_1210_depclean_blocker_keeps_nothing.py`); with an argument an unmet
+dependency stops the run only when it names a package about to be removed
+(`test_1208_depclean_atom_unrelated_stale_record.py`).

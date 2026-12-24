@@ -277,6 +277,10 @@ pub(crate) fn topological_removal_order_with_deps(
                 let Some(atom) = portage_dep::parse_atom(atom_str) else {
                     continue;
                 };
+                // A blocker is no dependency: it orders nothing.
+                if atom.blocker != portage_dep::Blocker::None {
+                    continue;
+                }
                 // Portage `Atom.slot_operator_built`: `:=` with a sub-slot.
                 let slot_op_built = atom.slot_operator == Some(portage_dep::SlotOperator::Equals)
                     && atom.sub_slot.is_some();
@@ -778,9 +782,10 @@ pub fn depclean_cleanlist_after(
                 .iter()
                 .chain(chosen_arms.flatten().filter(|a| !a.starts_with('!')));
             for atom_str in atoms {
+                // A blocker is no dependency: it keeps nothing.
                 // `package.provided`: satisfied without adding a graph edge to the
                 // installed provider (Portage dep_check intercept).
-                if pprovided_matches(atom_str, package_provided) {
+                if atom_str.starts_with('!') || pprovided_matches(atom_str, package_provided) {
                     continue;
                 }
                 for dep in required_by(atom_str) {
@@ -1097,8 +1102,8 @@ pub fn prune_cleanlist(args: PruneCleanlistArgs<'_>) -> DepcleanResult {
                 continue;
             };
             for atom_str in atoms {
-                // `package.provided`: same dependency-walk intercept as above.
-                if pprovided_matches(&atom_str, package_provided) {
+                // Blockers and `package.provided`: as in the walk above.
+                if atom_str.starts_with('!') || pprovided_matches(&atom_str, package_provided) {
                     continue;
                 }
                 for dep in matches_atom(&atom_str) {

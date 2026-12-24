@@ -238,6 +238,30 @@ pub(crate) fn depclean_unreadable_halt(
     Some(ExitCode::from(1))
 }
 
+/// The unmet dependencies that stop a removal. Without arguments, all of them.
+/// With arguments, only those naming a package in `cleanlist`: the rest cannot
+/// be helped or hurt by what is removed.
+/// Portage: _emerge/actions.py, _calc_depclean
+pub(crate) fn halting_unresolved(
+    unresolved: &[(String, String)],
+    with_args: bool,
+    cleanlist: &[portage_repo::InstalledPackage],
+) -> Vec<(String, String)> {
+    unresolved
+        .iter()
+        .filter(|(atom, _)| {
+            // An atom that cannot be read stops the run.
+            !with_args
+                || portage_dep::parse_atom(atom).is_none_or(|a| {
+                    cleanlist
+                        .iter()
+                        .any(|p| p.category == a.category && p.package == a.package)
+                })
+        })
+        .cloned()
+        .collect()
+}
+
 /// The unresolved-dependency halt: when a kept installed package has a hard
 /// runtime dependency nothing installed satisfies, print the block and exit
 /// 1 without removing anything. Returns `Some(exit 1)` when it halted,
@@ -504,7 +528,8 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
     });
     // The `unresolved_deps()` safety halt, checked before the lib scan.
     // Portage: _emerge/actions.py, _calc_depclean
-    if let Some(code) = depclean_unresolved_halt(&result.unresolved, false, color) {
+    let halting = halting_unresolved(&result.unresolved, !args.is_empty(), &result.cleanlist);
+    if let Some(code) = depclean_unresolved_halt(&halting, false, color) {
         return code;
     }
     if let Some(code) = depclean_unreadable_halt(&result.unreadable, color) {
