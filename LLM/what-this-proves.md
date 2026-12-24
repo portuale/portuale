@@ -1590,3 +1590,7 @@ list what Portage 3.0.84 lists. A blocker keeps nothing
 (`test_1210_depclean_blocker_keeps_nothing.py`); with an argument an unmet
 dependency stops the run only when it names a package about to be removed
 (`test_1208_depclean_atom_unrelated_stale_record.py`).
+
+#1211 (2026-12-24): `--prune` and `--depclean` follow dependencies with one walk
+(`test_1211_prune_keeps_what_depclean_keeps.py`); on the host `-pc`, `-pP` and
+`-pP dev-lang/rust` list what Portage 3.0.84 lists.
