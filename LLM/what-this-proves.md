@@ -1574,3 +1574,8 @@ top slot is taken; a named atom still upgrades the lower installed one too.
 
 `test_1207_two_atoms_one_slot.py` fails without the fix: with `>=lib-1` and
 `<lib-2`, and `lib-1` installed, pubgrub added `lib-2` in a second slot.
+
+## A build the index names is that file or none (#1201, 2026-12-24)
+
+`a_build_the_index_names_is_not_replaced_by_another_file` fails on the old
+lookup, which took a similarly named file of another build.

@@ -2093,8 +2093,10 @@ fn local_binpkg_of(pkgdir: &Path, entry: &GraphEntry, version: &str) -> Option<s
     if entry.remote_binary {
         return None;
     }
+    // A build the index names is that file or none: a file with a similar
+    // name is another build.
     if let Some(path) = indexed_binpkg(pkgdir, entry, version) {
-        return Some(path);
+        return path.is_file().then_some(path);
     }
     resolve_local_binpkg(
         pkgdir,
@@ -2105,7 +2107,7 @@ fn local_binpkg_of(pkgdir: &Path, entry: &GraphEntry, version: &str) -> Option<s
     )
 }
 
-/// The file the `Packages` index names for the entry's build. A `$PKGDIR` may
+/// The file the `Packages` index names for the entry's build, present or not. A `$PKGDIR` may
 /// hold a single-instance file beside the numbered ones, so the name alone
 /// does not say which build a file is.
 fn indexed_binpkg(pkgdir: &Path, entry: &GraphEntry, version: &str) -> Option<std::path::PathBuf> {
@@ -2119,8 +2121,7 @@ fn indexed_binpkg(pkgdir: &Path, entry: &GraphEntry, version: &str) -> Option<st
                 e.get("BUILD_TIME").and_then(|t| t.trim().parse().ok()) == Some(time)
             })
     })?;
-    let path = pkgdir.join(record.get("PATH").filter(|p| !p.is_empty())?);
-    path.is_file().then_some(path)
+    Some(pkgdir.join(record.get("PATH").filter(|p| !p.is_empty())?))
 }
 
 /// The on-disk binpkg for `<cat>/<package>-<version>` in `$PKGDIR`: the
@@ -3051,6 +3052,26 @@ mod tests {
         );
         entry.remote_binary = true;
         assert!(local_binpkg_of(&pkgdir, &entry, "1.0").is_none());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_build_the_index_names_is_not_replaced_by_another_file() {
+        let tmp = tempdir();
+        let pkgdir = tmp.join("pkgdir");
+        std::fs::create_dir_all(pkgdir.join("dev-libs/inst")).unwrap();
+        std::fs::write(
+            pkgdir.join("Packages"),
+            "VERSION: 0\n\nBUILD_ID: 2\nCPV: dev-libs/inst-1.0\n\
+             PATH: dev-libs/inst/inst-1.0-2.gpkg.tar\n\n",
+        )
+        .unwrap();
+        // Another file of the same version: not the build that was chosen.
+        std::fs::write(pkgdir.join("dev-libs/inst-1.0.gpkg.tar"), b"x").unwrap();
+        let mut entry = graph_entry("inst", CandidateSource::Binary, "1.0");
+        entry.build_id = Some("2".into());
+
+        assert_eq!(local_binpkg_of(&pkgdir, &entry, "1.0"), None);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
