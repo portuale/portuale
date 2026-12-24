@@ -227,7 +227,8 @@ pub(crate) struct UseBreakSource {
     pub(crate) candidate: String,
     pub(crate) merge_use: HashSet<String>,
     pub(crate) merge_iuse: HashSet<String>,
-    /// A same-version reinstall nobody asked for by name: only
+    /// A same-version reinstall that the installed instance can stand in for
+    /// (not asked for by name, or the run is selective): only
     /// dependencies pull it, and the installed instance meets those too, so holding
     /// the reinstall back resolves the break (Portage removes the merge instance).
     // Portage: depgraph.py, _solve_non_slot_operator_slot_conflicts
@@ -441,7 +442,7 @@ pub(crate) fn reverse_dependency_scan(
             use_breaks.insert(
                 (cp.clone(), slot.clone()),
                 UseBreakSource {
-                    reinstall: !top_level_cps.contains(&cp),
+                    reinstall: selective || !top_level_cps.contains(&cp),
                     candidate: format!(
                         // match-str-ok: merge-list entry (Option slot/repo), not a Candidate
                         "{}/{}-{version}:{slot}/{}::{}",

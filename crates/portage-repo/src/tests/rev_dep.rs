@@ -502,11 +502,12 @@ fn reverse_dependency_constraints_drops_a_use_break_from_a_use_change_reinstall(
         "complete mode off must yield no USE-break pin, got enforced={enforced:?} dropped={dropped:?}"
     );
 
-    // Complete mode on, the package requested by name: the broken pin drops for
-    // the residual report (Portage's `(Argument)` excludes the installed twin).
+    // Complete mode on, the package requested by name in a run that is not
+    // selective: the broken pin drops for the residual report (Portage's
+    // `(Argument)` excludes the installed twin).
     let (enforced, dropped) = reverse_dependency_constraints(ReverseDependencyConstraintsArgs {
         root: &root,
-        entries: &[entry],
+        entries: std::slice::from_ref(&entry),
         with_bdeps: false,
         excluded: &[],
         hard_want: &hard_want,
@@ -521,7 +522,7 @@ fn reverse_dependency_constraints_drops_a_use_break_from_a_use_change_reinstall(
         portage_complete: false,
         installed_walked: &HashMap::new(),
         update: false,
-        selective: true,
+        selective: false,
         backtrack_allowed: true,
         arg_atoms: &[],
         root_deps_running_root: None,
@@ -583,6 +584,35 @@ fn reverse_dependency_constraints_drops_a_use_break_from_a_use_change_reinstall(
     assert!(
         enforced.is_empty() && dropped.is_empty(),
         "an unreachable consumer must yield no pin, got enforced={enforced:?} dropped={dropped:?}"
+    );
+
+    // A selective run lets the installed instance stand in: the pin holds.
+    let (enforced, dropped) = reverse_dependency_constraints(ReverseDependencyConstraintsArgs {
+        root: &root,
+        entries: std::slice::from_ref(&entry),
+        with_bdeps: false,
+        excluded: &[],
+        hard_want: &hard_want,
+        reachable: &reachable,
+        dynamic_deps: true,
+        ignore_built_slot_operator_deps: false,
+        top_level_cps: &HashSet::from([("dev-libs".to_string(), "cgp0x".to_string())]),
+        world_reachable: &reachable,
+        report_reachable: &HashSet::new(),
+        config: &portage_profile::Config::default(),
+        complete: true,
+        portage_complete: false,
+        installed_walked: &HashMap::new(),
+        update: false,
+        selective: true,
+        backtrack_allowed: true,
+        arg_atoms: &[],
+        root_deps_running_root: None,
+        gate: crate::test_gate(&repos),
+    });
+    assert!(
+        enforced.len() == 1 && dropped.is_empty(),
+        "a selective run must hold the reinstall back, got enforced={enforced:?} dropped={dropped:?}"
     );
 }
 

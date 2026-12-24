@@ -125,6 +125,7 @@ Constraints that installed reverse dependencies put on an upgrade.
 - Backlog numbers removed from the comment (original text): A kept virtual's `||`-selected arm (own or leaked) constrains the merge only when a version it contradicts is forced by a versioned requirement: a top-level request atom or a merge-bound entry's dep matching only that version (Q19: xpull-2's `=5.44*` forces the transient the virtuals' arms block, so the skip stands). Otherwise the seed feed owns the fall-through and the arm is tolerated instead of masking the merge (backlog #652 leg B: TH's perl arm under the walk-selected transient; Portage keeps TH and merges perl), unless installed, tree-present requirers carry the pin (backlog #656 leg (a): the bed cell's 48 holders; the treeless N2 pin stays tolerated). Portage: depgraph.py, _slot_operator_check_reverse_dependencies. Whether this atom files through the holder-open branch (leg (a)): read by the pin site below, which marks the pin for the seed-preempted early apply.
 
 ## struct UseBreakSource
+- #1197: `reinstall` is also true for an argument in a selective run (`-u`, `--noreplace`): `_want_installed_pkg` lets the installed instance meet the argument atom there.
 - The candidate string this run installs (same shape as `reverse_dependency_constraints`' own `upgrading` values), plus the merge's own effective USE set and declared IUSE -- Portage's `violated_conditionals(child_use, parent_use)` needs both sides.
 
 ## fn merge_use_state

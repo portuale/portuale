@@ -1594,3 +1594,11 @@ dependency stops the run only when it names a package about to be removed
 #1211 (2026-12-24): `--prune` and `--depclean` follow dependencies with one walk
 (`test_1211_prune_keeps_what_depclean_keeps.py`); on the host `-pc`, `-pP` and
 `-pP dev-lang/rust` list what Portage 3.0.84 lists.
+
+## A rebuild that would break an installed package is dropped without a search too (#1197, 2026-12-24)
+
+`test_skipped_rebuild_keeps_installed.py` shows that with `--backtrack=0`, and
+when the package is itself the argument of `-uDN`, the rebuild that would remove
+a flag an installed package needs is not planned and the skip is reported. It
+was planned silently in the first case and ended as a slot conflict in the
+second.

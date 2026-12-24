@@ -109,7 +109,11 @@ pub(crate) fn scan_reverse_dependencies(ctx: &ResolveCtx<'_>, pass: &PassResult)
     if ctx.backtrack_max == 0 {
         let (split, kept): (Vec<RevDepPin>, Vec<RevDepPin>) = std::mem::take(&mut scan.enforced)
             .into_iter()
-            .partition(|p| !p.holder_open && pin_splits_the_slot(ctx, pass, p));
+            .partition(|p| {
+                !p.holder_open
+                    && !holds_back_a_rebuild(ctx.root, pass, p)
+                    && pin_splits_the_slot(ctx, pass, p)
+            });
         scan.enforced = kept;
         scan.dropped.extend(split);
     }
@@ -250,6 +254,16 @@ fn pin_splits_the_slot(ctx: &ResolveCtx<'_>, pass: &PassResult, pin: &RevDepPin)
     pin_records(ctx, pass, std::slice::from_ref(pin))
         .iter()
         .any(installed_misses_a_merge_atom)
+}
+
+/// Whether all that `pin` rejects is a rebuild of the installed version, which
+/// needs no search to drop.
+// Portage: depgraph.py, _solve_non_slot_operator_slot_conflicts
+fn holds_back_a_rebuild(root: &Path, pass: &PassResult, pin: &RevDepPin) -> bool {
+    pass.entries
+        .iter()
+        .filter(|e| (&e.category, &e.package) == (&pin.cp.0, &pin.cp.1))
+        .any(|e| masked_rebuild(root, e).is_some())
 }
 
 /// Whether the record's installed instance fails an atom of its merge instance.
@@ -552,7 +566,10 @@ pub(crate) fn apply_enforced_pin(
         pin.atom.clone(),
         pin.consumer.clone(),
     ));
-    if backtrack_max > 0 && (fresh_atom || fresh_parents) {
+    // Without a search only a rebuild is dropped: the installed instance takes
+    // its place.
+    if (backtrack_max > 0 || holds_back_a_rebuild(root, pass, pin)) && (fresh_atom || fresh_parents)
+    {
         // The built `:S/SS=` form renders first, like Portage's missed-update
         // parents; a second consumer's rows append after the first one's.
         let parents: Vec<((String, String, String), String)> = pin
