@@ -1616,3 +1616,5 @@ exited 0 with no block.
 
 **#1250 (2026-12-24).** `test_1250_autounmask_suggests_the_double_star.py`: with empty, `-*` or foreign-arch `KEYWORDS`, `--autounmask` proposes `=cat/pkg-1 **` and exits 1, as Portage 3.0.84 does.
 
+**#1227 (2026-12-24).** `test_1227_cycle_break_keeps_both_slots_first.py`: with `DEPEND` on two slots of one package and a cycle broken through one of them, the other slot is merged before the final build.
+

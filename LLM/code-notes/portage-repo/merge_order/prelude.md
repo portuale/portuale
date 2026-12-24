@@ -30,3 +30,7 @@ Per-run lookups shared by the digraph build.
 
 ## fn digraph_prelude
 - Builds the `cat/pkg` index, installed flags and per-entry candidate strings (version plus slot/sub-slot from the entry or the vdb, default repo `gentoo`).
+
+## fn match_candidates (#1227, cycle redirect per atom)
+- `cycle_targets` is keyed by `(category, package)`, so a `--cycle-break` redirect for `curl:1` also caught the parent's edge on `curl:2`: no instance matched both the atom and the redirect, the edge vanished and the final build was ordered before a slot it needs to build. The redirect now applies only to an atom the transient instance matches.
+

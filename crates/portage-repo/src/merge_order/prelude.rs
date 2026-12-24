@@ -150,7 +150,15 @@ impl DigraphPrelude<'_> {
             .cycle_targets
             .iter()
             .find(|(c, p, _)| c == edge.category.as_str() && p == edge.package.as_str())
-            .map(|(_, _, solution)| solution.clone());
+            .map(|(_, _, solution)| solution.clone())
+            // The redirect is per package: an atom on another slot or version
+            // than the transient's keeps its own target.
+            .filter(|target| {
+                idxs.iter().any(|&j| {
+                    entries[j].cycle_use_changes.as_ref() == Some(target)
+                        && self.edge_matches(&edge.atom, j)
+                })
+            });
         let cands: Vec<usize> = idxs
             .iter()
             .copied()
