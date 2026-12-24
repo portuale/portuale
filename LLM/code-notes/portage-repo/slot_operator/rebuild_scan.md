@@ -132,6 +132,20 @@ pair on `GraphResult::slot_operator_replaced`.
 ## fn slot_operator_rebuild_scan same-slot scope (#1080)
 - `same_slot_scope` also takes a merge-bound consumer (an upgrade this run makes). Since `e30656d9` (#1068) `assemble_result` scans with the live reachable set, and on `test_oracle_slotop_complete` / `_runtime_pkg_mask` `socb` was reachable only through the replaced `socmeta-1`, so the `causing rebuilds` block lost `socb-2`. A merge-bound consumer only adds the display pair (`if !survived || merge_bound_consumer { ... continue }`), never a schedule. Oracle: ResolverPlayground on upstream `test_slot_operator_complete_graph.py` lists B-2 and D-1 under foo-2.
 
+## block kept providers in slot_operator_rebuild_scan
+
+Backlog #1200 (2026-12-24). A provider reinstalled at the slot and sub-slot it
+already has no longer fires the same-slot arm. PMS (slot operator dependencies)
+gives `:=` its "will break" meaning for runtime dependencies only, and a
+rebuild of the provider changes nothing about an older stale binding. The arm
+fired for `dev-vcs/pkgcruft-git` (`DEPEND=libgit2:0/2.0=`, libgit2 1.9 rebuilt
+in an intermediate pass) without the `libraries_still_provided` check the
+stale-pin arm has; the consumer then stayed in the replace set. A stale binding
+is left to the stale-pin arm. Only the same-slot arm changed; the new-slot arm
+and the stale-pin arm are as before. A provider whose sub-slot really moves
+still rebuilds its consumers, build-time keys included (static linking).
+Pin: `test_1200_reinstalled_provider_keeps_build_binding.py`.
+
 ## fn StalePinCtx::libraries_still_provided
 
 Backlog #1082 (2026-12-20). The stale-pin arm under `--update` took every installed

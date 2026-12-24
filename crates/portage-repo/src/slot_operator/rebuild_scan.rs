@@ -124,6 +124,8 @@ pub(crate) fn slot_operator_rebuild_scan(
     // sub-slot, so it moves nothing (the unsatisfied-oneshot oracle: a
     // re-merged provider alone rebuilds no consumer).
     let mut moved: HashSet<(String, String)> = HashSet::new();
+    // Providers rebuilt with the slot and sub-slot they are installed with.
+    let mut kept: HashSet<(String, String)> = HashSet::new();
     let mut in_graph: HashSet<(String, String)> = HashSet::new();
     let installed = all_installed_packages(root);
     for e in entries {
@@ -164,6 +166,13 @@ pub(crate) fn slot_operator_rebuild_scan(
                 }
                 _ => None,
             };
+            if matches!(e.outcome, PretendOutcome::Reinstall { .. })
+                && read_vdb_slot(root, &cp.0, &cp.1, version) == (slot.clone(), sub_slot.clone())
+            {
+                kept.insert(cp.clone());
+            } else {
+                kept.remove(&cp);
+            }
             let real = (version.clone(), slot, sub_slot);
             if missed.is_some() {
                 real_move.insert(cp.clone(), real.clone());
@@ -347,6 +356,7 @@ pub(crate) fn slot_operator_rebuild_scan(
                             new_slot_scope,
                             new_slot: &new_slot,
                             real_move: &real_move,
+                            kept: &kept,
                             new_slot_fresh: &new_slot_fresh,
                             update,
                             greedy_cps: &greedy_cps,
@@ -1020,6 +1030,7 @@ struct SlotOpEdgeCtx<'a> {
     new_slot_scope: bool,
     new_slot: &'a HashMap<(String, String), (String, String, String)>,
     real_move: &'a HashMap<(String, String), (String, String, String)>,
+    kept: &'a HashSet<(String, String)>,
     new_slot_fresh: &'a HashMap<(String, String), (String, String, String)>,
     update: bool,
     greedy_cps: &'a HashSet<(String, String)>,
@@ -1048,6 +1059,7 @@ fn slot_op_edge_for_atom(
         new_slot_scope,
         new_slot,
         real_move,
+        kept,
         new_slot_fresh,
         update,
         greedy_cps,
@@ -1069,7 +1081,9 @@ fn slot_op_edge_for_atom(
     }
     let (a_slot, a_sub) = (atom.slot.as_deref()?, atom.sub_slot.as_deref()?);
     let provider_cp = (atom.category.clone(), atom.package.clone());
-    if same_slot_scope {
+    // A provider that keeps its sub-slot changes nothing: an older stale
+    // binding is left to the stale-pin arm.
+    if same_slot_scope && !kept.contains(&provider_cp) {
         let (n_ver, n_slot, n_sub) = new_slot.get(&provider_cp)?;
         // A missed-update entry covers only the holders of the new
         // sub-slot; a holder of the replaced one is stale against the

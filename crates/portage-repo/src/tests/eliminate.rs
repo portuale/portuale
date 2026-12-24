@@ -113,8 +113,7 @@ fn slot_operator_bridge_entries_run_the_new_slot_arm() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// The replace-cp lookup matches the cp being decided: a decoy and a foreign pin
-/// never satisfy it.
+/// The replace-cp lookup matches the cp being decided: a decoy never satisfies it.
 #[test]
 fn slot_operator_eliminate_rebuilds_lookup_matches_the_replace_cp() {
     let dir = slotundo_temp_dir("161-elim");
@@ -143,24 +142,10 @@ fn slot_operator_eliminate_rebuilds_lookup_matches_the_replace_cp() {
     let provider = slotundo_provider_entry();
     let entry = slotundo_rebuild_entry("sounneed", "1.0", "0", "1", &[("soflag", false)]);
     let sounneed = ("dev-libs".to_string(), "sounneed".to_string());
-    let other_pin = RevDepPin {
-        cp: ("app-arch".to_string(), "aadecoy".to_string()),
-        atom: "=app-arch/aadecoy-1.0".to_string(),
-        raw_atom: "=app-arch/aadecoy-1.0".to_string(),
-        built_render: Vec::new(),
-        holder_open: false,
-        consumer: (
-            "app-arch".to_string(),
-            "aadecoy".to_string(),
-            "9.9".to_string(),
-        ),
-    };
     let demoted = slot_operator_eliminate_rebuilds(SlotOperatorEliminateRebuildsArgs {
         root: &dir,
         entries: &[provider, entry],
         replace: &BTreeSet::from([sounneed.clone()]),
-        slot_want: &HashMap::from([(sounneed.clone(), vec!["dev-libs/sounneed".to_string()])]),
-        reverse_pins: &[other_pin],
         selective: false,
         changed_slot: false,
         top_level_cps: &HashSet::new(),
@@ -173,7 +158,7 @@ fn slot_operator_eliminate_rebuilds_lookup_matches_the_replace_cp() {
     assert_eq!(
         demoted,
         BTreeSet::from([sounneed]),
-        "rule 8 demotes with a decoy installed and a foreign pin present"
+        "rule 8 demotes with a decoy installed"
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -317,8 +302,6 @@ fn slot_operator_eliminate_rebuilds_applies_the_eight_rules_in_order() {
     let provider = slotundo_provider_entry();
     let sounneed = ("dev-libs".to_string(), "sounneed".to_string());
     let replace = BTreeSet::from([sounneed.clone()]);
-    let slot_want = HashMap::from([(sounneed.clone(), vec!["dev-libs/sounneed".to_string()])]);
-    let no_pins: Vec<RevDepPin> = Vec::new();
     let no_top: HashSet<(String, String)> = HashSet::new();
 
     let undo = |entries: &[GraphEntry],
@@ -330,8 +313,6 @@ fn slot_operator_eliminate_rebuilds_applies_the_eight_rules_in_order() {
             root: &dir,
             entries,
             replace: &replace,
-            slot_want: &slot_want,
-            reverse_pins: &no_pins,
             selective,
             changed_slot,
             top_level_cps: top,
@@ -381,18 +362,12 @@ fn slot_operator_eliminate_rebuilds_applies_the_eight_rules_in_order() {
         installed_use: "",
     });
     let entry_slotmove = slotundo_rebuild_entry("souneedslot", "1.0", "0", "2", &[]);
-    let want_slotmove = HashMap::from([(
-        ("dev-libs".to_string(), "souneedslot".to_string()),
-        vec!["dev-libs/souneedslot".to_string()],
-    )]);
     let replace_slotmove = BTreeSet::from([("dev-libs".to_string(), "souneedslot".to_string())]);
     let rule3 = |changed_slot: bool| {
         slot_operator_eliminate_rebuilds(SlotOperatorEliminateRebuildsArgs {
             root: &dir,
             entries: &[provider.clone(), entry_slotmove.clone()],
             replace: &replace_slotmove,
-            slot_want: &want_slotmove,
-            reverse_pins: &no_pins,
             selective: false,
             changed_slot,
             top_level_cps: &no_top,
@@ -433,25 +408,6 @@ fn slot_operator_eliminate_rebuilds_applies_the_eight_rules_in_order() {
         )
         .is_empty()
     );
-
-    // Rule 4: a parent atom missing the installed instance.
-    let bad_want = HashMap::from([(sounneed.clone(), vec!["=dev-libs/sounneed-2.0".to_string()])]);
-    let demoted = slot_operator_eliminate_rebuilds(SlotOperatorEliminateRebuildsArgs {
-        root: &dir,
-        entries: &[provider.clone(), entry.clone()],
-        replace: &replace,
-        slot_want: &bad_want,
-        reverse_pins: &no_pins,
-        selective: false,
-        changed_slot: false,
-        top_level_cps: &no_top,
-        empty: false,
-        config: &portage_profile::Config::default(),
-        gate: crate::test_gate(&repos),
-
-        local_binpkg: &BinaryIndex::default(),
-    });
-    assert!(demoted.is_empty());
 
     // Rule 5: non-selective keeps a user-requested package.
     let top = HashSet::from([sounneed.clone()]);
@@ -704,8 +660,6 @@ fn slot_operator_eliminate_rebuilds_resolves_arch_flags_and_use_dep_conditionals
             root: &dir,
             entries: &[provider.clone(), entry.clone()],
             replace: &BTreeSet::from([souarch.clone()]),
-            slot_want: &HashMap::from([(souarch.clone(), vec!["dev-libs/souarch".to_string()])]),
-            reverse_pins: &[],
             selective: false,
             changed_slot: false,
             top_level_cps: &HashSet::new(),
@@ -839,8 +793,6 @@ fn slot_operator_eliminate_rebuilds_undoes_a_binary_rebuild_with_the_installed_r
     let repos = find_repos(&fixtures_root()).expect("fixture repos");
     let cp = ("dev-libs".to_string(), "sobin".to_string());
     let replace = BTreeSet::from([cp.clone()]);
-    let slot_want = HashMap::from([(cp.clone(), vec!["dev-libs/sobin".to_string()])]);
-    let no_pins: Vec<RevDepPin> = Vec::new();
     let no_top: HashSet<(String, String)> = HashSet::new();
     let mut entry = slotundo_rebuild_entry("sobin", "1.0", "0", "1", &[]);
     entry.source = CandidateSource::Binary;
@@ -862,8 +814,6 @@ fn slot_operator_eliminate_rebuilds_undoes_a_binary_rebuild_with_the_installed_r
             root: &dir,
             entries: std::slice::from_ref(&entry),
             replace: &replace,
-            slot_want: &slot_want,
-            reverse_pins: &no_pins,
             selective: false,
             changed_slot: false,
             top_level_cps: &no_top,

@@ -464,16 +464,15 @@ fn collect_feedback_inner(
         return decision;
     }
 
-    let reverse_pins = match step_reverse_dep_pins(ctx, pass, &mut grown, scan) {
-        ControlFlow::Continue(out) => out,
-        ControlFlow::Break(decision) => return decision,
-    };
+    if let ControlFlow::Break(decision) = step_reverse_dep_pins(ctx, pass, &mut grown, scan) {
+        return decision;
+    }
 
     if let Some(decision) = step_running_reverse_pins(ctx, pass, &mut grown) {
         return decision;
     }
 
-    let has_nvc = match step_unsatisfied_dead_end(pass, ctx, &mut grown, config, &reverse_pins) {
+    let has_nvc = match step_unsatisfied_dead_end(pass, ctx, &mut grown, config) {
         ControlFlow::Continue(out) => out,
         ControlFlow::Break(decision) => return decision,
     };

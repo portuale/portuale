@@ -9,7 +9,6 @@ pub(crate) fn step_unsatisfied_dead_end(
     ctx: &ResolveCtx<'_>,
     grown: &mut BacktrackParams,
     config: &Config,
-    reverse_pins: &[RevDepPin],
 ) -> ControlFlow<PassDecision, bool> {
     // No feedback fired: a dead end, not a report -- settling here would abort on the
     // masked graph instead of the best run. A conflict-only fall-through still settles.
@@ -145,8 +144,6 @@ pub(crate) fn step_unsatisfied_dead_end(
                 root: ctx.root,
                 entries: &target_entries(ctx, &pass.entries),
                 replace: &grown.slot_operator_replace_installed,
-                slot_want: &pass.slot_want,
-                reverse_pins,
                 selective: ctx.selective,
                 changed_slot: ctx.changed_slot,
                 top_level_cps: &ctx.top_level_cps,

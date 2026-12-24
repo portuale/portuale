@@ -631,7 +631,7 @@ pub(crate) fn step_reverse_dep_pins(
     pass: &PassResult,
     grown: &mut BacktrackParams,
     scan: ReverseScan,
-) -> ControlFlow<PassDecision, Vec<RevDepPin>> {
+) -> ControlFlow<PassDecision> {
     // Portage: depgraph.py, _complete_graph reaching _slot_operator_check_reverse_dependencies.
     // An upgrade this pass picked breaks a dep an *installed* package records against
     // it. Portuale finds those atoms with a direct vdb reverse scan and feeds them back
@@ -652,10 +652,6 @@ pub(crate) fn step_reverse_dep_pins(
         holder_open: _,
         merge_parents: _,
     } = scan;
-    // Rule 4 of `_eliminate_rebuilds` reads every parent atom of the rebuilt pkg, and
-    // the complete-graph nomerge consumers are part of `_parent_atoms`; these pins
-    // carry their atoms. Cloned before the loops consume the vectors.
-    let reverse_pins: Vec<RevDepPin> = enforced.iter().chain(dropped.iter()).cloned().collect();
     for pin in &enforced {
         // Holder-open pins applied before the seed feed re-arrive here; the
         // latch inside keeps the re-apply a no-op.
@@ -709,5 +705,5 @@ pub(crate) fn step_reverse_dep_pins(
             params: Box::new(std::mem::take(grown)),
         }));
     }
-    ControlFlow::Continue(reverse_pins)
+    ControlFlow::Continue(())
 }

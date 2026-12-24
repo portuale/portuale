@@ -1539,3 +1539,10 @@ says that it is gone, that `--usepkgonly=n` behaves like no option with both
 solvers, and that a binary's build dependencies stay out under `--root-deps`
 with bdeps off. Each failed before its fix. The glibc and bash merge gate passed
 on files, sqlite and redb, as recorded in the merge-gate evidence file.
+
+## A reinstalled provider keeps a build-time slot binding (#1200, 2026-12-24)
+
+`test_1200_reinstalled_provider_keeps_build_binding.py` shows, with both
+solvers, that a provider reinstalled at its installed sub-slot does not rebuild
+a package whose only stale `:=` binding is a build dependency, and that a
+provider moving to a new sub-slot still does.

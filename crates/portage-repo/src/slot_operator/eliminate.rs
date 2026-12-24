@@ -29,8 +29,6 @@ pub(crate) struct SlotOperatorEliminateRebuildsArgs<'a> {
     pub(crate) root: &'a Path,
     pub(crate) entries: &'a [GraphEntry],
     pub(crate) replace: &'a BTreeSet<(String, String)>,
-    pub(crate) slot_want: &'a HashMap<(String, String), Vec<String>>,
-    pub(crate) reverse_pins: &'a [RevDepPin],
     pub(crate) selective: bool,
     pub(crate) changed_slot: bool,
     pub(crate) top_level_cps: &'a HashSet<(String, String)>,
@@ -55,8 +53,10 @@ fn evaluate_conditionals(atoms: HashSet<String>, use_flags: &HashSet<String>) ->
 
 /// Portage's `_eliminate_rebuilds`: the undo path. For every cp in the replace
 /// set whose walked entry is a `slot_operator_rebuild` reinstall at the
-/// installed version, apply rules 1-8 in Portage's order and return the cps
-/// whose rebuild is unnecessary (rules 6/8 keep a genuine ABI rebuild).
+/// installed version, apply Portage's rules in its order and return the cps
+/// whose rebuild is unnecessary (rules 6/8 keep a genuine ABI rebuild). Its
+/// rule 4 (parent atoms) is left out: after rules 1 and 6 the rebuild and the
+/// installed instance have one version and slot, so no atom tells them apart.
 /// Skipped under `--emptytree` and under any live slot conflict.
 // Portage: _emerge/depgraph.py, _eliminate_rebuilds
 pub(crate) fn slot_operator_eliminate_rebuilds(
@@ -66,8 +66,6 @@ pub(crate) fn slot_operator_eliminate_rebuilds(
         root,
         entries,
         replace,
-        slot_want,
-        reverse_pins,
         selective,
         changed_slot,
         top_level_cps,
@@ -145,19 +143,6 @@ pub(crate) fn slot_operator_eliminate_rebuilds(
             continue;
         }
         let (i_slot, i_sub) = read_vdb_slot(root, &cp.0, &cp.1, version);
-        // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
-        let installed_str = format!("{}/{}-{version}:{i_slot}/{i_sub}", cp.0, cp.1);
-        // Rule 4.
-        let parents_match = slot_want
-            .get(cp)
-            .is_none_or(|atoms| atoms.iter().all(|a| atom_matches_str(a, &installed_str)))
-            && reverse_pins
-                .iter()
-                .filter(|pin| &pin.cp == cp)
-                .all(|pin| atom_matches_str(&pin.atom, &installed_str));
-        if !parents_match {
-            continue;
-        }
         // Rule 5.
         if !selective && top_level_cps.contains(cp) {
             continue;
