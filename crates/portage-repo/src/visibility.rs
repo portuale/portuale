@@ -741,15 +741,24 @@ pub(crate) fn license_masked_only(
     invalid_dep_reasons(candidate, category, package, config).is_empty()
 }
 
-/// The keyword `--autounmask` would suggest for `candidate`: the first
-/// non-`-`-prefixed `KEYWORDS` token (`None` if empty or all `-`). A
-/// `-`-prefixed token means "explicitly unsupported", never a suggestion.
-pub(crate) fn suggested_keyword(candidate: &Candidate) -> Option<&str> {
-    candidate
-        .keywords
-        .iter()
-        .find(|k| !k.starts_with('-'))
-        .map(String::as_str)
+/// The keyword `--autounmask` would suggest for `candidate`: its `~arch` when
+/// that arch is accepted stable, `**` when no keyword of an accepted arch
+/// exists, and `None` when it says `-arch`.
+// Portage: getmaskingstatus.py, _getmaskingstatus (unmask_hint)
+pub(crate) fn suggested_keyword(
+    candidate: &Candidate,
+    config: &portage_profile::Config,
+) -> Option<String> {
+    let accepted = |arch: &str| config.accept_keywords.iter().any(|a| a == arch);
+    for keyword in &candidate.keywords {
+        if keyword.strip_prefix('~').is_some_and(accepted) {
+            return Some(keyword.clone());
+        }
+        if keyword.strip_prefix('-').is_some_and(accepted) {
+            return None;
+        }
+    }
+    Some("**".to_string())
 }
 
 /// The best `--autounmask` keyword suggestion for `category/package`,
@@ -767,11 +776,11 @@ pub(crate) fn suggested_keyword_candidate(
     candidates
         .iter()
         .filter(|c| keyword_masked_only(c, category, package, config))
-        .filter_map(|c| suggested_keyword(c).map(|k| (c, k)))
+        .filter_map(|c| suggested_keyword(c, config).map(|k| (c, k)))
         .max_by(|(a, _), (b, _)| {
             vercmp_ordering(&a.version, &b.version).then(a.repo_priority.cmp(&b.repo_priority))
         })
-        .map(|(c, k)| (c.version.clone(), k.to_string()))
+        .map(|(c, k)| (c.version.clone(), k))
 }
 
 /// The `--autounmask-license` analogue: among the candidates masked

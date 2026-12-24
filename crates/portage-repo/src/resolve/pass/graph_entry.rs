@@ -87,11 +87,11 @@ pub(crate) fn visibility_changes(args: VisibilityChangesArgs<'_>) -> VisibilityC
             accept_keywords: &config.accept_keywords,
             package_accept_keywords: &config.package_accept_keywords,
         })
-        && let Some(kw) = suggested_keyword(resolved)
+        && let Some(kw) = suggested_keyword(resolved, config)
     {
         out.keyword = Some(AutounmaskChange {
             atom: format!("={category}/{package}-{version}"),
-            token: kw.to_string(),
+            token: kw,
             dep_chain: Vec::new(),
             trigger: None,
             mask_entry: None,

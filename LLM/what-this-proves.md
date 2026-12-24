@@ -1614,3 +1614,5 @@ exited 0 with no block.
 
 **#1236 (2026-12-24).** `test_1236_two_linked_conflicts_without_backtracking.py`: two linked slot conflicts plan `x-1` with `z-1` with and without a search; at `--backtrack=0` the plan used to hold `z-2`, which `x-1` rejects, with rc 0.
 
+**#1250 (2026-12-24).** `test_1250_autounmask_suggests_the_double_star.py`: with empty, `-*` or foreign-arch `KEYWORDS`, `--autounmask` proposes `=cat/pkg-1 **` and exits 1, as Portage 3.0.84 does.
+

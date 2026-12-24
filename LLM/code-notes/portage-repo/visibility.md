@@ -39,8 +39,7 @@ Keyword, mask and license visibility of a candidate.
 - Portage keeps masks by default (`autounmask_keep_masks` defaults `True`); only `--autounmask-keep-masks=n` unmasks. Portuale's v1 doesn't reproduce Portage's `# <filename>:` + masking-comment lines (the `package_mask` list carries no source-file / comment provenance), only the `#required by` dep chain + `=<cpv>`.
 
 ## fn suggested_keyword
-- The keyword portuale's own `--autounmask` v1 would suggest adding to `package.accept_keywords` for `candidate` -- the first of its own (non-`-`-prefixed; a `-`-prefixed KEYWORDS token means "explicitly unsupported here", never a valid suggestion) `KEYWORDS` tokens.
-- Deliberately simpler than Portage's own `_get_masking_status` (which picks between the unstable (`~arch`) form, a different arch entirely, or `**`, based on exactly what's already accepted) -- see `keyword_masked_only`'s doc for the shared scope writeup. `None` only if `KEYWORDS` is empty or every token is `-`-prefixed (unusual, but not impossible).
+- #1250: follows Portage's `getmaskingstatus` hint: `~arch` when `KEYWORDS` has it and the arch is accepted, no suggestion when `KEYWORDS` says `-arch`, `**` otherwise. It used to take the first token not starting with `-`, so empty or `-*` keywords proposed nothing (the package was planned with exit 0) and another arch was proposed as if it helped.
 
 ## fn suggested_keyword_candidate
 - The best `--autounmask` keyword suggestion for `category/package`, if any: among every candidate masked by `KEYWORDS` alone (`keyword_masked_only`), the highest-versioned one (repo priority breaking a tie), paired with its own `suggested_keyword`. Shared by both call sites that need this exact "what would I suggest here" question -- a top-level atom's own fatal `NoVisibleCandidate`, and a *dependency's* own `NoVisibleCandidate`.
