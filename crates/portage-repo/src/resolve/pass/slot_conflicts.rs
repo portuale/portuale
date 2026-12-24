@@ -110,6 +110,15 @@ pub(crate) fn solve_pass_slot_conflicts(
             state.slot_conflicts = solved.surviving;
             state.skipped_updates.extend(solved.skipped);
         }
+        // A repointed keeper was never walked, so nothing checked its
+        // dependencies against the plan either.
+        for (c, p, removed, keeper) in &solved.removed {
+            if !keeper.is_empty() && keeper_contradicts_plan(state, ctx, config, (c, p, keeper)) {
+                state
+                    .keeper_needs_walk
+                    .push((c.clone(), p.clone(), removed.clone()));
+            }
+        }
         // A repointed keeper was never walked, so its blockers are not pending:
         // flatten the keeper's ebuild dep strings for blocker tokens before
         // `resolve_blockers` runs. Only blockers (a merge dep would need a
@@ -177,5 +186,77 @@ pub(crate) fn solve_pass_slot_conflicts(
                 }
             }
         }
+    }
+}
+
+/// Whether a merge keeper has a dependency, outside `||` groups, on a package
+/// the plan merges at a version it rejects.
+fn keeper_contradicts_plan(
+    state: &PassState,
+    ctx: &ResolveCtx<'_>,
+    config: &Config,
+    (category, package, version): (&str, &str, &str),
+) -> bool {
+    if installed_candidates(ctx.root, category, package)
+        .iter()
+        .any(|(v, _, _)| v == version)
+    {
+        return false;
+    }
+    let Some(candidate) = ctx.repo_candidates(category, package).ok().and_then(|cs| {
+        cs.iter()
+            .filter(|c| c.version == version && c.source == CandidateSource::Ebuild)
+            .max_by_key(|c| c.repo_priority)
+            .cloned()
+    }) else {
+        return false;
+    };
+    let pf = format!("{package}-{version}");
+    let Ok(meta) = repo_aux_metadata(&candidate.repo_location, category, &pf) else {
+        return false;
+    };
+    let (_declared, enabled) =
+        slot_conflict_flag_sets(ctx.gate(), config, category, package, version);
+    ["DEPEND", "RDEPEND", "BDEPEND", "PDEPEND", "IDEPEND"]
+        .iter()
+        .filter_map(|key| meta.get(*key))
+        .filter_map(|text| {
+            let tokens: Vec<String> = text.split_whitespace().map(String::from).collect();
+            crate::resolve::cycle_report::reduced_dep_tree(&tokens, &enabled)
+        })
+        .any(|tree| tree.iter().any(|node| plan_rejects(state, node)))
+}
+
+fn plan_rejects(state: &PassState, node: &DepTree) -> bool {
+    match node {
+        DepTree::Atom(text) => parse_dep_atom(text, "keeper_walk").is_some_and(|atom| {
+            atom.blocker == portage_dep::Blocker::None
+                && state.entries.iter().any(|e| {
+                    let (Some(version), Some(slot)) =
+                        (merge_bound_version(&e.outcome), e.slot.as_deref())
+                    else {
+                        return false;
+                    };
+                    // Only the slot the atom asks for, when it names one.
+                    if e.category != atom.category
+                        || e.package != atom.package
+                        || atom.slot.as_deref().is_some_and(|s| s != slot)
+                    {
+                        return false;
+                    }
+                    let found = format!(
+                        // match-str-ok: merge-list entry (Option slot/sub-slot), not a Candidate
+                        "{}/{}-{version}:{slot}/{}",
+                        e.category,
+                        e.package,
+                        e.sub_slot.as_deref().unwrap_or(slot)
+                    );
+                    let probe = portage_dep::without_use(text);
+                    portage_dep::match_from_list(probe, &[found.as_str()])
+                        .is_some_and(|m| m.is_empty())
+                })
+        }),
+        DepTree::AllOf(children) => children.iter().any(|n| plan_rejects(state, n)),
+        DepTree::AnyOf(_) => false,
     }
 }

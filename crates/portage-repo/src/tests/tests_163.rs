@@ -2591,6 +2591,7 @@ fn pass_163() -> PassResult {
         nvc_dep_atoms: HashMap::new(),
         missing_dep_trigger: None,
         missing_args: Vec::new(),
+        keeper_needs_walk: Vec::new(),
         autounmask_grew: false,
         parent_flip_rescued: false,
         edge_kind_map: HashMap::new(),

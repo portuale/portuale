@@ -88,3 +88,7 @@ The backtracking loop: one pass per node, settle or feed back.
   dependency with its parent CPV) and attach the counts to a failed result.
   Portage `depgraph.py::_backtrack_restart_causes`; suppressed when a config
   change alone would solve the failure.
+
+## fn backtrack_search_inner (#1236, kept instance never walked)
+- The direct slot-conflict solve can replace a merge row with a second instance that the walk recorded but never expanded, so nothing checked its dependencies: `x-1` needing `<z-2` was planned beside `z-2` with rc 0. With a search the mask on the loser makes the next pass walk `x-1`; at `--backtrack=0` there was no next pass. Portage walks both instances before it solves. `keeper_needs_walk` (only for a keeper whose plain dependency the plan contradicts; `||` groups are not looked at) asks for one feed pass with the loser masked. It is not a retry. The missed-update row for the loser is not printed, as with the search.
+

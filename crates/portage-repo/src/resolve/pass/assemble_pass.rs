@@ -24,6 +24,7 @@ pub(crate) fn assemble_pass_result(
         suppressed_nvc: state.suppressed_nvc,
         slot_conflicts: state.slot_conflicts,
         skipped_updates: state.skipped_updates,
+        keeper_needs_walk: state.keeper_needs_walk,
         orphan_blockers,
         slot_want: state.slot_want,
         slot_pullers: state.slot_pullers,

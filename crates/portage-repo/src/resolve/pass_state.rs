@@ -25,6 +25,9 @@ pub(crate) struct PassResult {
     pub(crate) missing_dep_trigger: Option<((String, String), String, String)>,
     /// The pass's dropped set-member atoms (see `PassState::missing_args`).
     pub(crate) missing_args: Vec<String>,
+    /// Removed `(category, package, version)`s whose kept instance was never
+    /// walked and has a dependency the plan does not meet.
+    pub(crate) keeper_needs_walk: Vec<(String, String, String)>,
     pub(crate) autounmask_grew: bool,
     /// Set when the pass rescued a failed dependency via a parent USE flip with
     /// `--autounmask-backtrack` off. Rides into
@@ -88,6 +91,7 @@ pub(crate) struct PassState {
     /// Skip-conflict rows from the direct-solve hook at this pass's tail. The
     /// constraint-withhold rows join in `collect_feedback`; both ride out through
     /// `PassResult::skipped_updates`.
+    pub(crate) keeper_needs_walk: Vec<(String, String, String)>,
     pub(crate) skipped_updates: Vec<SkippedUpdate>,
     /// Guards against infinite requeuing (e.g. a dependency cycle): the exact same
     /// atom *text* is only ever resolved once per root (see [`visited_key`]). Deliberately coarser than the

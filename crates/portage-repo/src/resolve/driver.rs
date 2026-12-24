@@ -384,6 +384,16 @@ fn backtrack_search_inner(
             }
             Err(e) => return Err(e),
         };
+        // With no search, a kept instance that was never walked still has to
+        // be: one more pass without the version it replaces, not a retry.
+        if ctx.backtrack_max == 0 && !from_feed && !pass.keeper_needs_walk.is_empty() {
+            let mut grown = params.clone();
+            for (category, package, version) in &pass.keeper_needs_walk {
+                grown.mask_version(category, package, version);
+            }
+            feed_params = Some(grown);
+            continue;
+        }
         let was_first = first_pass;
         first_pass = false;
         // The per-pass config view: the accumulator's autounmask-use changes
