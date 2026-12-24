@@ -455,3 +455,6 @@ The `--autounmask-use` flip that plans a rebuild (config USE misses the atom) ap
 
 ## fn root_target_slots: set members
 Backlog #1203 (2026-12-24). The bridge expanded every unslotted request atom to the lower installed slots, set members included, so `-puD @world` upgraded `postgresql:17` and `pwsh-bin:7.6`, which no atom selects. Portage expands `AtomArg` only (`depgraph.py`, `select_files`), as `greedy_slot_atoms` of the default solver already did through `set_args`. Pins: `tests::pg34_gs_pubgrub_set_member_upgrades_no_lower_slot`, pmtest `test_1203_set_member_slots.py`.
+
+## fn join_same_package_atoms / only_joint_slot
+Backlog #1207 (2026-12-24). The engine solves each atom alone, so `>=gexiv2-0.14.0` beside `<gexiv2-0.15.0` got the new 0.16 slot for the first one. When every visible or installed version satisfying all the slotless atoms of one package in one group is in one slot, that slot is written into each of them. PMS lets two atoms be satisfied by two slots, so nothing is changed when no version satisfies all, or they span slots. Not joined: an atom in a group with one outside it, and members of `||`. Pin: pmtest `test_1207_two_atoms_one_slot.py`.

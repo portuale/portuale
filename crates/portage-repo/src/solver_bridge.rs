@@ -1947,6 +1947,126 @@ fn root_target_slots(
     }
 }
 
+/// The version range one atom allows.
+fn atom_versions(dep: &portage_solver::Dep) -> portage_atom_pubgrub::PortageVersionSet {
+    match (&dep.op, &dep.version) {
+        (Some(op), Some(version)) => {
+            portage_atom_pubgrub::PortageVersionSet::from_operator(*op, dep.glob, version.clone())
+        }
+        _ => portage_atom_pubgrub::PortageVersionSet::any(),
+    }
+}
+
+/// Atoms of one package written side by side (`>=x-1` and `<x-2`) are pinned
+/// to a slot when every version satisfying all of them is in that slot. The
+/// engine solves each atom alone and would add another slot for one of them.
+fn join_same_package_atoms(
+    lazy: &LazyRepo,
+    installed: &[super::InstalledPackage],
+    classes: [Vec<portage_solver::DepEntry>; 5],
+) -> [Vec<portage_solver::DepEntry>; 5] {
+    classes.map(|entries| join_in_group(lazy, installed, entries))
+}
+
+/// [`join_same_package_atoms`] over one group and the groups inside it. `||`
+/// and its relatives are left alone: their members are alternatives.
+fn join_in_group(
+    lazy: &LazyRepo,
+    installed: &[super::InstalledPackage],
+    mut entries: Vec<portage_solver::DepEntry>,
+) -> Vec<portage_solver::DepEntry> {
+    use portage_solver::DepEntry;
+    let mut atoms: HashMap<String, Vec<portage_solver::Dep>> = HashMap::new();
+    for entry in &entries {
+        if let DepEntry::Atom(dep) = entry
+            && dep.blocker.is_none()
+            && !names_a_slot(dep)
+        {
+            atoms
+                .entry(format!("{}", dep.cpn))
+                .or_default()
+                .push(dep.clone());
+        }
+    }
+    let joint: HashMap<String, String> = atoms
+        .into_iter()
+        .filter(|(_, atoms)| atoms.len() > 1)
+        .filter_map(|(cp, atoms)| {
+            let slot = only_joint_slot(lazy, installed, &cp, &atoms)?;
+            Some((cp, slot))
+        })
+        .collect();
+    for entry in &mut entries {
+        match entry {
+            DepEntry::Atom(dep) if dep.blocker.is_none() && !names_a_slot(dep) => {
+                if let Some(slot) = joint.get(&format!("{}", dep.cpn)) {
+                    pin_slot(dep, slot);
+                }
+            }
+            DepEntry::AllOf(children) | DepEntry::UseConditional { children, .. } => {
+                *children = join_in_group(lazy, installed, std::mem::take(children));
+            }
+            _ => {}
+        }
+    }
+    entries
+}
+
+fn names_a_slot(dep: &portage_solver::Dep) -> bool {
+    target_slot(dep).is_some()
+}
+
+/// The one slot holding every version of `cp` that all `atoms` allow. `None`
+/// when no version does, or when they are spread over several slots.
+fn only_joint_slot(
+    lazy: &LazyRepo,
+    installed: &[super::InstalledPackage],
+    cp: &str,
+    atoms: &[portage_solver::Dep],
+) -> Option<String> {
+    let ranges: Vec<_> = atoms.iter().map(atom_versions).collect();
+    let loaded = lazy.load_versions(cp).ok()?;
+    let known = loaded
+        .iter()
+        .map(|v| (v.version.as_str(), v.slot.as_str()))
+        .chain(
+            installed
+                .iter()
+                .filter(|i| format!("{}/{}", i.category, i.package) == cp)
+                .map(|i| (i.version.as_str(), i.slot.as_str())),
+        );
+    let mut joint = None;
+    for (version, slot) in known {
+        let Ok(version) = portage_solver::Version::parse(version) else {
+            continue;
+        };
+        if !ranges.iter().all(|range| range.contains(&version)) {
+            continue;
+        }
+        if joint.is_some_and(|other| other != slot) {
+            return None;
+        }
+        joint = Some(slot);
+    }
+    joint.map(str::to_string)
+}
+
+/// Adds `:slot` to an atom that names none, keeping a `:=` operator.
+fn pin_slot(dep: &mut portage_solver::Dep, slot: &str) {
+    use portage_atom::{Slot, SlotDep};
+    let Ok(slot) = Slot::parse(slot) else {
+        return;
+    };
+    let op = match dep.slot_dep {
+        Some(SlotDep::Operator(op)) => Some(op),
+        _ => None,
+    };
+    dep.slot_dep = Some(SlotDep::Slot {
+        slot: Some(slot),
+        op,
+    });
+}
+
 /// One dep class with direct self-cycle `||` alternatives removed: a `||`
 /// branch naming the candidate's own cp-slot is dropped unless an installed
 /// instance satisfies it (Portage then builds against the installed self, no
@@ -3657,10 +3777,14 @@ fn or_member_view(
     // What the engine converts: the G3 self-cycle strip, then the current
     // `||` overrides (the shared traversal, so group indices line up with
     // the facts `versions_for` hands the engine).
-    let stripped = without_absent_alternatives(
+    let stripped = join_same_package_atoms(
         lazy,
         installed,
-        &without_self_alternatives(cp, &slot, installed, &classes),
+        without_absent_alternatives(
+            lazy,
+            installed,
+            &without_self_alternatives(cp, &slot, installed, &classes),
+        ),
     );
     Some((
         apply_or_overrides_to_classes(&stripped, &cpv, overrides),
@@ -4378,10 +4502,14 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                     } else {
                         classes
                     };
-                let stripped = without_absent_alternatives(
+                let stripped = join_same_package_atoms(
                     &self.lazy,
                     &self.installed,
-                    &without_self_alternatives(&cp, &record.slot, &self.installed, classes),
+                    without_absent_alternatives(
+                        &self.lazy,
+                        &self.installed,
+                        &without_self_alternatives(&cp, &record.slot, &self.installed, classes),
+                    ),
                 );
                 apply_or_overrides_to_classes(&stripped, &record.cpv(), &self.or_overrides)
             };
@@ -4448,14 +4576,18 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                         // #34 S5 G3: same self-cycle rule as the repo path above.
                         // #34 S5 G5/G6: same `||` reorder/drop pass.
                         apply_or_overrides_to_classes(
-                            &without_absent_alternatives(
+                            &join_same_package_atoms(
                                 &self.lazy,
                                 &self.installed,
-                                &without_self_alternatives(
-                                    &cp,
-                                    &record.slot,
+                                without_absent_alternatives(
+                                    &self.lazy,
                                     &self.installed,
-                                    source,
+                                    &without_self_alternatives(
+                                        &cp,
+                                        &record.slot,
+                                        &self.installed,
+                                        source,
+                                    ),
                                 ),
                             ),
                             &record.cpv(),
