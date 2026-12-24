@@ -1546,3 +1546,9 @@ on files, sqlite and redb, as recorded in the merge-gate evidence file.
 solvers, that a provider reinstalled at its installed sub-slot does not rebuild
 a package whose only stale `:=` binding is a build dependency, and that a
 provider moving to a new sub-slot still does.
+
+## A blocker named by two dependency keys is one row (#1204, 2026-12-24)
+
+`fixture_blocker_named_by_two_dependency_keys_is_one_row` and
+`test_1204_duplicate_blocker_row.py` show one `[blocks` row for a blocker in
+both `RDEPEND` and `DEPEND`.

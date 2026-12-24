@@ -658,10 +658,15 @@ pub(crate) fn resolve_blockers_with_seeds(
     // merges). One vdb scan, only when a blocker reaches that test.
     let hold_atoms: std::cell::OnceCell<Vec<String>> = std::cell::OnceCell::new();
     let live_closure_targets: OnceCell<HashSet<(String, String)>> = OnceCell::new();
+    // Two dependency keys of one owner can name the same atom: one block.
+    let mut seen: HashSet<(&(String, String), &str, &str)> = HashSet::new();
     for pb in pending {
         // Under `--buildpkgonly` a blocker that is not strong-buildtime never
         // pairs an uninstall.
         if buildpkgonly && !(pb.strong && pb.buildtime) {
+            continue;
+        }
+        if !seen.insert((&pb.owner_key, &pb.owner_version, &pb.atom_str)) {
             continue;
         }
         let target_key = (pb.target_category.clone(), pb.target_package.clone());

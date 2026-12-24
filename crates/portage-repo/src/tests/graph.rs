@@ -4454,6 +4454,13 @@ fn fixture_strong_blocker_matches_an_installed_package() {
 }
 
 #[test]
+fn fixture_blocker_named_by_two_dependency_keys_is_one_row() {
+    // `DEPEND="${RDEPEND}"` names the blocker twice; it is one block.
+    let entries = graph_entries_real("dev-libs/dupblockerpkg");
+    assert_eq!(entries[0].blockers.len(), 1, "{:?}", entries[0].blockers);
+}
+
+#[test]
 fn blocker_retry_seeds_make_an_uninstall_resolved_block_unsolvable() {
     // Complete mode re-runs the serialize in the retry walk covering
     // `@selected ∪ @profile ∪ @system`, so an installed blocked instance

@@ -97,3 +97,11 @@ Blocker collection and resolution.
 - `holding`: the requested atom is a parent of the installed instance it names. `--onlydeps cat/app` keeps the installed `app-1` against a blocker (block reported or dependency held); `--onlydeps =cat/app-2` does not name it, so it may be unmerged, as Portage does.
 - Residue: the nomerge-owner arm (installed target blocks a new dependency) reads the cp-keyed required-set closure, which holds `app-1` even under `=cat/app-2`; portuale aborts there, Portage unmerges `app-1`.
 
+
+## fn resolve_blockers_with_seeds: one block per owner and atom
+
+Backlog #1204 (2026-12-24). The main walk records one pending blocker per
+dependency token, so `DEPEND="${RDEPEND}"` records the same blocker twice and
+the list showed two identical rows. Deduplicating here covers every producer.
+Duplicates from the walk carry the same `buildtime` value, because it is looked
+up by the atom's text. Pin: `test_1204_duplicate_blocker_row.py`.
