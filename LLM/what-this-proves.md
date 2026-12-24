@@ -1602,3 +1602,10 @@ when the package is itself the argument of `-uDN`, the rebuild that would remove
 a flag an installed package needs is not planned and the skip is reported. It
 was planned silently in the first case and ended as a slot conflict in the
 second.
+
+## An installed blocker of another slot is still respected (#1231, 2026-12-24)
+
+`test_1231_blocker_of_an_unwalked_slot.py` shows that an installed package's
+blocker is reported, with exit 1 and under the installed version that declares
+it, also when another slot of the same package is being merged. Before, the run
+exited 0 with no block.

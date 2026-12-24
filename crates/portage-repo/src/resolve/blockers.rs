@@ -293,9 +293,20 @@ pub(crate) fn file_blocker_conflicts(
             }
             _ => None,
         };
+        // The installed owner's slot: an entry for another slot is a different
+        // package, and the row must not be shown under it.
+        let owner_slot = installed_candidates(root, &owner_key.0, &owner_key.1)
+            .into_iter()
+            .find(|(version, _, _)| *version == owner_version)
+            .map(|(_, slot, _)| slot);
         if let Some(entry) = entries.iter_mut().find(|e| {
             (e.category.clone(), e.package.clone()) == owner_key
                 && e.outcome != PretendOutcome::NoVisibleCandidate
+                && (merge_bound_version(&e.outcome) == Some(&owner_version)
+                    || e.slot
+                        .as_ref()
+                        .zip(owner_slot.as_ref())
+                        .is_none_or(|(entry_slot, slot)| entry_slot == slot))
         }) {
             entry.blockers.push(conflict);
         } else if let Some((cpv, _)) = &removal {
@@ -476,18 +487,31 @@ pub(crate) fn collect_unwalked_installed_blockers(args: CollectUnwalkedInstalled
     {
         return;
     }
-    // Hoisted cp-keyed walked test (same test, out of the per-package loop).
-    let walked: HashSet<(&str, &str)> = entries
-        .iter()
-        .map(|e| (e.category.as_str(), e.package.as_str()))
-        .filter(|(c, p)| !left_out.contains(&(c.to_string(), p.to_string())))
-        .collect();
+    // The walked instances of each cp, hoisted out of the per-package loop.
+    let mut walked: HashMap<(&str, &str), Vec<&GraphEntry>> = HashMap::new();
+    for e in entries {
+        let cp = (e.category.clone(), e.package.clone());
+        if !left_out.contains(&cp) {
+            walked
+                .entry((e.category.as_str(), e.package.as_str()))
+                .or_default()
+                .push(e);
+        }
+    }
     for pkg in all_installed_packages(root).iter() {
         // Already walked (any outcome): the walk's own blockers are
-        // pending, and the cp-keyed owner lookup in `resolve_blockers`
-        // ties them to the right entry.
-        if walked.contains(&(pkg.category.as_str(), pkg.package.as_str())) {
-            continue;
+        // pending, and the owner lookup in `resolve_blockers` ties them to
+        // the right entry. An entry for another slot says nothing about
+        // this instance.
+        if let Some(rows) = walked.get(&(pkg.category.as_str(), pkg.package.as_str())) {
+            let slot = read_vdb_slot(root, &pkg.category, &pkg.package, &pkg.version).0;
+            let covered = rows.iter().any(|e| {
+                e.slot.as_ref().is_none_or(|s| *s == slot)
+                    || merge_bound_version(&e.outcome) == Some(&pkg.version)
+            });
+            if covered {
+                continue;
+            }
         }
         // The live view comes from the vdb-recorded repo, never a priority search.
         let live = live_metadata_for_installed(
