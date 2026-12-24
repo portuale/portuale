@@ -1558,3 +1558,8 @@ both `RDEPEND` and `DEPEND`.
 `generated_file_is_replaced_by_rename_keeping_mode_and_link` fails on the old
 in-place write. A second name for the old file still reads the old content, the
 symlink stays a symlink, and the mode is kept.
+
+## env-update writes nothing outside `ROOT` (#1206, 2026-12-24)
+
+`env_update_writes_nothing_outside_the_root` fails on the old write: a link out
+of the root, to a file or to a directory, now leaves the outside untouched.
