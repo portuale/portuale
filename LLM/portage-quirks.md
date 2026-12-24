@@ -1,23 +1,20 @@
 # Portage quirks and suspected bugs
 
-Portuale tracks Portage 3.0.84 closely, because Portage is a teacher and comparison. But
-knowing where Portage itself looks wrong has value: for users who hit the same
+Portuale compares itself with Portage 3.0.84, which is a teacher and not a
+specification. But knowing where Portage itself looks wrong has value: for users who hit the same
 surprise, for upstream reports, and for deciding later whether to copy a quirk
 or fix it. Every place where a Portage behaviour looks unintended gets an entry
 here, whether or not portuale copies it.
 
-**Version wording.** `portage.VERSION` and `emerge --version` read `3.0.84`
-(the reference tree pin); the host's installed ebuild is still
-`sys-apps/portage-3.0.83-r1` (tag 3.0.83 with one downstream patch, bug
-984255). Entries written before 2026-10-24 used the ebuild revision as the
-version; 3.0.83 entries say `3.0.83` (backlog #530).
+**Version wording.** The host now has `sys-apps/portage-3.0.84-r1`. Each entry
+names the version it was observed on. Entries written before 2026-10-24 used
+the ebuild revision as the version; 3.0.83 entries say `3.0.83`.
 
-**Important: which applet follows Portage.** `portuale emerge` is bound to
-Portage's behaviour strictly: it copies every quirk below, because its output
-must match Portage's. `portuale mrg` (the Mrg interface) is free to differ
-where Portage is suspected to be buggy: an entry here is where that
-divergence would be decided. Until a `mrg` divergence is implemented, the entry
-says "copied by `emerge`" and nothing more.
+**Which applet copies a quirk.** Each entry says so itself. `portuale emerge`
+keeps Portage's options and their meaning, and copies a quirk unless the entry
+says it does not: several are not copied, because copying them would leave the
+user worse off (`docs/charter.md`). `portuale mrg` (the Mrg interface) is free
+to differ wherever Portage is suspected to be buggy.
 
 Each entry says: what Portage does (with source citation and how it was
 observed), the **first Portage version where it was seen**, why it looks wrong,
@@ -541,7 +538,7 @@ when a claim turns out false.
 - **Why it looks wrong**: `portage(5)` (`man 5 portage`, the `package.use` section) says "if you need to remove earlier assignments or defaults, you need to explicitly specify '-*'", i.e. the lines are applied in order and a later line overrides an earlier one. The Devmanual has no statement on user `package.use` line order. The reversal makes the first conflicting line win instead.
 - **First seen**: Portage 3.0.83 (only this version checked).
 - **Status**: confirmed against the man page; not reported upstream.
-- **Portuale**: not copied. `user_package_use_tokens` (`crates/portage-repo/src/use_flags.rs:545-563`) sorts by atom specificity with a stable sort, so equal-specificity atoms keep file order and the last line wins, as the man page describes. Backlog #959 CLOSED on the owner decision of 2026-12-03; no code change.
+- **Portuale**: not copied. `user_package_use_tokens` (`crates/portage-repo/src/use_flags.rs`) sorts by atom specificity with a stable sort, so equal-specificity atoms keep file order and the last line wins, as the man page describes. Backlog #959 CLOSED on the owner decision of 2026-12-03; no code change.
 
 ## Q37. `emirrordist --tries 0` is documented as unlimited but skips every mirror (suspect)
 
