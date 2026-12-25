@@ -236,6 +236,14 @@
 - [crates/portage-repo/src/slot_operator/rebuild_scan.rs](portage-repo/slot_operator/rebuild_scan.md) — Rebuilds triggered by slot-operator dependencies.
 - [crates/portage-repo/src/slot_operator/unsat_probe.rs](portage-repo/slot_operator/unsat_probe.md) — The unsatisfied slot-operator dependency probe.
 - [crates/portage-repo/src/solver_bridge.rs](portage-repo/solver_bridge.md) — Alternate `--solver=` backend: PubGrub over the same repo facts.
+- [crates/portage-repo/src/solver_bridge/deps.rs](portage-repo/solver_bridge/deps.md) — Target slot choice, atom slot pinning, dep-tree arm filtering and bounded-deep reachability.
+- [crates/portage-repo/src/solver_bridge/kept.rs](portage-repo/solver_bridge/kept.md) — Installed keep/rebuild sets (KeptInstalled) and post-solve USE-dep parent reinstalls.
+- [crates/portage-repo/src/solver_bridge/or_overrides.rs](portage-repo/solver_bridge/or_overrides.md) — Post-solve || branch order and drop overrides computed from the simulated Portage walk order.
+- [crates/portage-repo/src/solver_bridge/outcome.rs](portage-repo/solver_bridge/outcome.md) — Mapping of solved picks into GraphResult entries, USE columns, blockers, fetch metadata and notices.
+- [crates/portage-repo/src/solver_bridge/pool.rs](portage-repo/solver_bridge/pool.md) — Lazy repo, vdb and binary fact loading, candidate pool options and the LazyRepo reachability closure.
+- [crates/portage-repo/src/solver_bridge/provider.rs](portage-repo/solver_bridge/provider.md) — PubGrub engine boundary: PubGrubResolver, the BridgeRepo package repository and trace helpers.
+- [crates/portage-repo/src/solver_bridge/solve.rs](portage-repo/solver_bridge/solve.md) — PubGrub solve driver: autounmask relaxation, stale-binary masking, holder/tree-pin holds and round fixpoints.
+- [crates/portage-repo/src/solver_bridge/validation.rs](portage-repo/solver_bridge/validation.md) — Post-solve abort validation (REQUIRED_USE, USE flips, miss disclosure) and filing into GraphResult.
 - [crates/portage-repo/src/stale_pins.rs](portage-repo/stale_pins.md) — Installed packages built before a dependency they are pinned to.
 - [crates/portage-repo/src/tests/abi_probe.rs](portage-repo/tests/abi_probe.md) — ABI conflict probe tests: rebuild-vs-report gates and display continuity.
 - [crates/portage-repo/src/tests/autounmask.rs](portage-repo/tests/autounmask.md) — Autounmask suggestion, abort-path, cascade, and breakage tests.
