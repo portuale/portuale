@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 import urllib.request
 from pathlib import Path
 
@@ -178,6 +179,30 @@ def sandbox(tree, home, cmd, *, net, timeout, log, target=None):
             return 124
 
 
+def add_dev_dependencies(task, tree):
+    """Add to the tree the dev-dependencies the commit's tests came with, which no
+    prompt names. Returns {manifest: earlier text} to put them back."""
+    commit, earlier = task["commit"], {}
+    names = git("diff", "--name-only", f"{commit}^", commit, "--", "crates/*/Cargo.toml")
+    for path in names.split():
+        manifest = tree / path
+        if not manifest.is_file() or not exists(commit, path):
+            continue
+        wanted = git("show", f"{commit}:{path}")
+        old = git("show", f"{commit}^:{path}") if exists(f"{commit}^", path) else ""
+        text = manifest.read_text()
+        dev = lambda source: tomllib.loads(source).get("dev-dependencies", {})
+        lines = [re.search(rf"(?m)^{re.escape(name)}\b.*$", wanted)
+                 for name in dev(wanted).keys() - dev(old).keys() - dev(text).keys()]
+        added = "".join(f"{line[0]}\n" for line in lines if line)
+        if added:
+            head = "[dev-dependencies]\n"
+            earlier[manifest] = text
+            manifest.write_text(text.replace(head, head + added, 1) if head in text
+                                else f"{text}\n{head}{added}")
+    return earlier
+
+
 def run_tests(task, tree, home, log):
     """Return {test name: passed}; an empty dict means the tests did not build."""
     packages = [arg for crate in task["crates"] for arg in ("-p", crate)]
@@ -189,8 +214,12 @@ def run_tests(task, tree, home, log):
     # RUSTC_BOOTSTRAP lets a stable libtest report results as JSON.
     script = ('export RUSTC_BOOTSTRAP=1; cargo build -p portuale && '
               'exec cargo test --no-fail-fast "$@" -- -Z unstable-options --format json')
+    earlier = add_dev_dependencies(task, tree)
     sandbox(tree, home, ["sh", "-c", script, "sh", *packages],
             net=False, timeout=600, log=log)
+    # The patch is measured and shown as the model wrote it.
+    for manifest, text in earlier.items():
+        manifest.write_text(text)
     return parse_results(log)
 
 
