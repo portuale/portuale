@@ -39,6 +39,13 @@ pub struct BinRepo {
 }
 
 impl BinRepo {
+    /// Whether the entry comes from `PORTAGE_BINHOST` and not from a section:
+    /// it has no `location` and is named after its URI.
+    pub fn is_implicit(&self) -> bool {
+        let uri = self.sync_uri.as_str();
+        self.location.is_none() && self.name == uri.split_once("://").map_or(uri, |(_, rest)| rest)
+    }
+
     /// This binrepo's on-disk `Packages` index dir under `root`. A
     /// missing index means "no candidates" (`--pretend` never fetches).
     // Portage: bintree.py, _populate_remote

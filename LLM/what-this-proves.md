@@ -1618,3 +1618,5 @@ exited 0 with no block.
 
 **#1227 (2026-12-24).** `test_1227_cycle_break_keeps_both_slots_first.py`: with `DEPEND` on two slots of one package and a cycle broken through one of them, the other slot is merged before the final build.
 
+
+**#1378 (2026-12-25).** With `FEATURES=binpkg-ignore-signature`, xpak packages from a host named only in `PORTAGE_BINHOST` are offered and merged, like gpkg. By default they stay ignored (#1377, owner decision) and both refusals say how to accept the package.

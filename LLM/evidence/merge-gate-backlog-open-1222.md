@@ -71,3 +71,13 @@ pmtest `54fdcfb`. Same two atoms from the existing pkgcache (`L1_SKIP_BUILD=1`),
 same six cells (files, sqlite, redb; first merge and re-merge): all rc 0, merged
 2/2 on both sides, 0 hard, 0 unexplained, 0 payload diffs, 0 health failures
 introduced.
+
+## Ninth run, 2026-12-25
+
+Binary built from portuale `450175dec` plus the uncommitted #1378 change
+(`binpkg-ignore-signature` reaches a `PORTAGE_BINHOST` host, and the refusal
+of an unsigned package says how to accept it; `emerge_getbinpkg.rs`,
+`binrepo.rs`, `resolve/mod.rs`). pmtest `ed76a96` plus the new #1378 test.
+`sys-libs/glibc` and `app-shells/bash`, six cells (files, sqlite, redb; first
+merge and re-merge): all rc 0. L0 resolver bed: 120 probes, 0 unexplained,
+0 portuale invariant violations.

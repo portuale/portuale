@@ -314,3 +314,7 @@ Backlog #511. The loop runs `binrepos.iter().rev()`: Portage processes `reversed
 ## fn indexed_binpkg
 - #1194: `resolve_local_binpkg` tries the single-instance file name before the numbered one, so a `$PKGDIR` holding both would hand a build the wrong file. The index `PATH` of the entry's `(BUILD_ID, BUILD_TIME)` wins.
 - #1201 (2026-12-24): when that file is gone the answer is "no file", so the merge reports the stale index (as for #187) and does not take a similarly named file, which is another build. The name fallback remains for an entry the index does not name. Pin: `tests::a_build_the_index_names_is_not_replaced_by_another_file`.
+
+## const ACCEPT_UNSIGNED_HINT (#1377, #1378)
+Printed after the ignored-xpak warning of an implicit binrepo, and before the error for an unsigned gpkg at merge. Explicit sections keep Portage's warning alone: `binpkg-ignore-signature` would not list their xpak entries. Never printed under `binpkg-request-signature`, which neither setting overrides.
+

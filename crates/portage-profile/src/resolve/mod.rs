@@ -214,6 +214,16 @@ pub fn resolve_config(args: ResolveConfigArgs<'_>) -> Result<Config, Error> {
             .unwrap_or(""),
         &mut warnings,
     );
+    // A `PORTAGE_BINHOST` host has no section to turn verification off in, so
+    // `binpkg-ignore-signature` does it, for the index listing too.
+    let ignore_signature = config
+        .resolved_incremental("FEATURES")
+        .is_some_and(|flags| flags.iter().any(|f| f == "binpkg-ignore-signature"));
+    if ignore_signature {
+        for repo in config.binrepos.iter_mut().filter(|r| r.is_implicit()) {
+            repo.verify_signature = false;
+        }
+    }
 
     // `PORTAGE_CONFIGROOT` is stamped into the settings, and `CBUILD`
     // defaults to `CHOST` when unset. Both surface in `emerge --info`.

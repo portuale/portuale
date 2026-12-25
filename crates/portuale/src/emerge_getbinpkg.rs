@@ -150,6 +150,7 @@ pub fn refresh_binhost_indexes(args: RefreshBinhostIndexesArgs<'_>) {
             pretend,
             filter: &filter,
             gpkg_only,
+            accept_hint: !binpkg_request_signature && binrepo.is_implicit(),
             seen: &mut seen,
             prefetched: &mut prefetched,
         });
@@ -284,6 +285,10 @@ pub(crate) fn remote_xpak_ignored_warning(binrepo_name: &str, remote_base_uri: &
         "[{binrepo_name}] Remote XPAK binpkgs in '{remote_base_uri}' ignored: signatures are missing (FEATURES=binpkg-request-signature or verify-signature in binrepos.conf).\n"
     )
 }
+
+/// How to accept a binary package refused for lacking a signature. Not for
+/// `binpkg-request-signature`, which neither setting overrides.
+const ACCEPT_UNSIGNED_HINT: &str = "To accept them, set FEATURES=binpkg-ignore-signature, or add a binrepos.conf section for this host with verify-signature = false.\n";
 
 /// Portage's `InvalidBinaryPackageFormat` text for a remote `PATH` with an
 /// unknown extension (an absent `PATH` reads as `''`): one line per entry,
@@ -469,6 +474,8 @@ struct RefreshOneBinrepoArgs<'a> {
     pretend: bool,
     filter: &'a GetbinpkgFilter,
     gpkg_only: bool,
+    /// Say how to accept ignored xpak packages.
+    accept_hint: bool,
     seen: &'a mut std::collections::HashSet<RemoteInstanceKey>,
     /// Index fetches already done ahead of time, by (fetch URL, `If-Modified-Since`).
     prefetched: &'a mut PrefetchedIndexes,
@@ -562,6 +569,7 @@ fn refresh_one_binrepo(args: RefreshOneBinrepoArgs<'_>) -> RefreshOutcome {
         pretend,
         filter,
         gpkg_only,
+        accept_hint,
         seen,
         prefetched,
     } = args;
@@ -608,6 +616,9 @@ fn refresh_one_binrepo(args: RefreshOneBinrepoArgs<'_>) -> RefreshOutcome {
             }
             if !gpkg_warning.is_empty() {
                 eprint!("{gpkg_warning}");
+                if accept_hint && gpkg_warning.contains("Remote XPAK binpkgs") {
+                    eprint!("{ACCEPT_UNSIGNED_HINT}");
+                }
             }
             ok(portage_repo::BinaryIndex::from_entries(entries));
         };
@@ -1827,6 +1838,12 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
         Ok(outcome) => outcome,
         Err(e) => {
             crate::emerge_build::finish_install(&cpv_full, Some(&install_log), display);
+            let requested = crate::emerge_build::resolved_features(&per_entry)
+                .split_whitespace()
+                .any(|f| f == "binpkg-request-signature");
+            if !requested && e.to_string().contains("binpkg appears unsigned") {
+                eprint!("{ACCEPT_UNSIGNED_HINT}");
+            }
             return Err(e);
         }
     };
@@ -4328,6 +4345,7 @@ mod tests {
             pretend: false,
             filter: &GetbinpkgFilter::for_binrepo(&binrepo, &[], &[]),
             gpkg_only: false,
+            accept_hint: false,
             seen: &mut std::collections::HashSet::new(),
             prefetched: &mut PrefetchedIndexes::new(),
         });
@@ -4979,6 +4997,7 @@ mod tests {
             pretend: false,
             filter: &GetbinpkgFilter::for_binrepo(&binrepo, &[], &[]),
             gpkg_only: false,
+            accept_hint: false,
             seen: &mut std::collections::HashSet::new(),
             prefetched: &mut PrefetchedIndexes::new(),
         })
@@ -5519,6 +5538,7 @@ mod tests {
             pretend,
             filter: &GetbinpkgFilter::for_binrepo(&binrepo, &[], &[]),
             gpkg_only: false,
+            accept_hint: false,
             seen: &mut std::collections::HashSet::new(),
             prefetched: &mut PrefetchedIndexes::new(),
         });
@@ -5585,6 +5605,7 @@ mod tests {
             pretend: true,
             filter: &GetbinpkgFilter::for_binrepo(&binrepo, &[], &[]),
             gpkg_only: false,
+            accept_hint: false,
             seen: &mut std::collections::HashSet::new(),
             prefetched: &mut PrefetchedIndexes::new(),
         });
@@ -5652,6 +5673,7 @@ mod tests {
             pretend: false,
             filter: &GetbinpkgFilter::for_binrepo(&binrepo, &[], &[]),
             gpkg_only: false,
+            accept_hint: false,
             seen: &mut std::collections::HashSet::new(),
             prefetched: &mut PrefetchedIndexes::new(),
         });
@@ -5709,6 +5731,7 @@ mod tests {
             pretend: true,
             filter: &GetbinpkgFilter::for_binrepo(&binrepo, &[], &[]),
             gpkg_only: false,
+            accept_hint: false,
             seen: &mut std::collections::HashSet::new(),
             prefetched: &mut PrefetchedIndexes::new(),
         });
@@ -5761,6 +5784,7 @@ mod tests {
             pretend: false,
             filter: &GetbinpkgFilter::for_binrepo(&binrepo, &[], &[]),
             gpkg_only: false,
+            accept_hint: false,
             seen: &mut std::collections::HashSet::new(),
             prefetched: &mut PrefetchedIndexes::new(),
         });
@@ -5816,6 +5840,7 @@ mod tests {
             pretend: false,
             filter: &GetbinpkgFilter::for_binrepo(&binrepo, &[], &[]),
             gpkg_only: false,
+            accept_hint: false,
             seen: &mut std::collections::HashSet::new(),
             prefetched: &mut PrefetchedIndexes::new(),
         });
@@ -5861,6 +5886,7 @@ mod tests {
             pretend: true,
             filter: &GetbinpkgFilter::for_binrepo(&binrepo, &[], &[]),
             gpkg_only: false,
+            accept_hint: false,
             seen: &mut std::collections::HashSet::new(),
             prefetched: &mut PrefetchedIndexes::new(),
         });
@@ -5983,6 +6009,7 @@ mod tests {
             pretend,
             filter: &GetbinpkgFilter::for_binrepo(&binrepo, &[], &[]),
             gpkg_only: false,
+            accept_hint: false,
             seen: &mut std::collections::HashSet::new(),
             prefetched: &mut PrefetchedIndexes::new(),
         });
