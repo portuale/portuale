@@ -30,6 +30,7 @@ of work, loaded on demand:
 | printed output | `portuale-output-contract` |
 | Rust style, comments, code notes | `portuale-code-conventions` |
 | Portage source locations | `portage-source-map` |
+| backlog items filed as "portage-atlas comparison", side-by-side Portage/Portuale scenarios | `portage-atlas` |
 | plans, backlog, status headers, doc checkers | `portuale-docs-and-charter` |
 
 Paths under `LLM/` that older text cites but the tree no longer has (finished
