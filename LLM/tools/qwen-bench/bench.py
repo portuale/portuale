@@ -443,6 +443,30 @@ def hard_prompt(task, whole_message=False, prompts=None):
     return prompt
 
 
+def adapt_tests(task, tree, clean):
+    """Take the model's test files and add the commit's changes to them, so a changed
+    signature is not a failure when the model updated its callers. False if the
+    commit's changes do not apply."""
+    commit = task["commit"]
+    ours = {p.relative_to(tree).as_posix() for p in tree.glob("crates/**/*.rs") if p.is_file()}
+    wanted = changed(task, tests=True)
+    for path in {p for p in ours if TEST_FILE.search(p)} | set(wanted):
+        target = clean / path
+        if path in ours:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(tree / path, target)
+        else:
+            target.unlink(missing_ok=True)
+    for path in wanted:
+        diff = git("diff", f"{commit}^", commit, "--", path)
+        applied = subprocess.run(
+            ["patch", "-p1", "-F3", "--forward", "--no-backup-if-mismatch", "-r", "-"],
+            input=diff, text=True, cwd=clean, capture_output=True)
+        if applied.returncode:
+            return False
+    return True
+
+
 def grade(task, tree, home, out):
     """Judge only the model's non-test sources, on a clean copy of the start tree."""
     clean = out / "grade"
@@ -458,21 +482,25 @@ def grade(task, tree, home, out):
             shutil.copyfile(source, target)
             touched.append(path)
     results = run_tests(task, clean, home, out / "grade.log")
+    adapted = False
+    if not results and adapt_tests(task, tree, clean):
+        results = run_tests(task, clean, home, out / "grade.log")
+        adapted = bool(results)
     quality = measure_quality(task, clean, home, out, touched, bool(results))
     shutil.rmtree(clean)
     failed = [n for n in task["must_pass"] if not results.get(n)]
     broken = [n for n in task["must_keep"] if not results.get(n)]
     return {"passed": not failed and not broken, "built": bool(results),
-            "failed": len(failed), "broken": len(broken), "touched": touched} | quality
+            "failed": len(failed), "broken": len(broken), "touched": touched,
+            "adapted_tests": adapted} | quality
 
 
-def measure_quality(task, clean, home, out, touched, built, target=None):
-    """Beyond pass/fail: clippy and rustfmt on what the model touched, and its
-    patch next to the real one. Saves model.diff and real.diff for a reader."""
-    crates = sorted({p.split("/")[1] for p in touched})
+def lint(clean, home, out, touched, target=None):
+    """Clippy warnings and errors, and rustfmt differences, in the touched crates."""
+    crates = sorted({p.split("/")[1] for p in touched if p.startswith("crates/")})
     packages = [arg for crate in crates for arg in ("-p", crate)]
     quality = {}
-    if built and packages:
+    if packages:
         sandbox(clean, home, ["cargo", "clippy", "--offline", "--all-targets", *packages,
                               "--message-format", "short"],
                 net=False, timeout=1800, log=out / "clippy.log", target=target)
@@ -491,6 +519,13 @@ def measure_quality(task, clean, home, out, touched, built, target=None):
         fmt = (out / "fmt.log").read_text(errors="replace")
         quality["fmt_diffs"] = None if "no such command" in fmt or "not installed" in fmt \
             else fmt.count("Diff in ")
+    return quality
+
+
+def measure_quality(task, clean, home, out, touched, built, target=None):
+    """Beyond pass/fail: clippy and rustfmt on what the model touched, and its
+    patch next to the real one. Saves model.diff and real.diff for a reader."""
+    quality = lint(clean, home, out, touched, target) if built else {}
     chunks = []
     for path in touched:
         old = subprocess.run(["git", "-C", REPO, "show", f"{task['commit']}^:{path}"],

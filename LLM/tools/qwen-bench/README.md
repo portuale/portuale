@@ -142,13 +142,19 @@ except 131072 for `porting-swift-base`.
 
 | Variant | Passed | Minutes, all tasks | Score, 9 tasks | Score, passed tasks | Concise / readable / fit, passed tasks |
 |---|---|---|---|---|---|
-| `porting-swift-base` | 7/9 | 240 | 15.4 | 17.6 | 3.1 / 3.4 / 3.6 |
+| `porting-swift-base` | 9/9 | 240 | 17.4 | 17.4 | 3.1 / 3.3 / 3.4 |
+| `porting-swift-ple` | 8/9 | 208 | 15.8 | 16.9 | 2.9 / 3.1 / 3.1 |
 | `porting-nemochonk` | 8/9 | 210 | 15.3 | 16.5 | 2.6 / 3.1 / 3.0 |
-| `porting-swift-ple` | 6/9 | 208 | 13.9 | 17.3 | 3.0 / 3.3 / 3.3 |
+| `porting-llama-ple` | 6/9 | 367 | 13.7 | 17.2 | 2.7 / 3.2 / 3.3 |
 | `porting-muse-glimmer` | 6/9 | 149 | 12.9 | 15.5 | 2.7 / 3.0 / 2.5 |
-| `porting-llama-ple` | 4/9 | 367 | 11.8 | 18.0 | 2.8 / 3.5 / 3.8 |
 
 `porting-nemochonk-ultra` ran one task only (`c6559238`): failed, score 6.
+
+Six of these passes were first counted as broken builds: the patch changed a
+signature and updated the old tests, and the grader dropped the model's test
+files. They pass the whole suite with those files (see Limits). The three
+failures on `3863c9fb` are one test that wants a blank line before a warning,
+which the prompt does not ask for.
 
 The score is a blind judgement of each patch against the real one, out of 20:
 correctness (0 to 4, counted twice), conciseness, readability and fit with the
@@ -156,20 +162,66 @@ codebase (0 to 4 each). Conciseness is 0 for an incorrect patch, and a failed or
 broken patch gets at most 1 for correctness, so the score on all nine tasks
 mostly follows passed and failed.
 
-- On the five tasks passed by all of `porting-swift-base`, `porting-nemochonk`
-  and `porting-swift-ple` they score 17.8, 17.4 and 17.2: no ranking.
-  `porting-muse-glimmer` is about 2 points behind on the tasks all four passed.
-- `porting-nemochonk` passes the most tasks and writes somewhat heavier code.
-  The extreme is `86e19c49`: about three times the lines of the real patch.
-- The `porting-llama-ple` score on passed tasks rests on four tasks, not the
-  same ones as the others.
+- On the seven tasks passed by all of `porting-swift-base`, `porting-nemochonk`
+  and `porting-swift-ple` they score 17.6, 16.7 and 16.7: about one point, no
+  ranking on quality. `porting-muse-glimmer` is about 2 points behind the first
+  on the tasks all four passed.
+- `porting-nemochonk` writes somewhat heavier code. The extreme is `86e19c49`:
+  about three times the lines of the real patch.
 - The judge is a model (Claude), so this is a second opinion, not a
   measurement, and a difference of one point means nothing. It was not fully
   blind: the judge saw whether each patch passed and its added lines, and had
-  seen the pass table by model before.
+  seen the pass table by model before. Correctness and conciseness of the six
+  patches above were judged again knowing which model wrote them.
+
+## Council: three models on one task
+
+`council.py` gives one task to the members of `council.json` (Swift base,
+NemoChonk Compact, Muse Glimmer), one model on the GPU at a time:
+
+1. each does the task alone;
+2. each reads the other two patches and takes over what is better;
+3. each scores the three patches, without names and in its own order, for
+   concision, readability, style, cyclomatic complexity and consistency with
+   Portuale, says whether each behaves as asked and whether it follows the
+   instructions (two separate answers), and picks one to keep.
+
+The winner is chosen by these keys, in order: it builds; at least half of the
+other voters find it complete; two or three members want to keep it; the mean score
+the other two gave it (out of 20, a member's own score does not count). A second
+round that breaks the build is dropped for that member's first patch.
+
+```
+sh LLM/tools/scope/scoperun.sh council /var/tmp/council.log \
+  python3 LLM/tools/qwen-bench/council.py run NAME --prompt task.md
+```
+
+`--task COMMIT --tasks FILE` takes a validated bench task instead; its hidden
+tests are run after rounds 1 and 2 and shown only in the report, so it tells
+whether the second round helps. Running the same `NAME` again goes on where it
+stopped. Results are in `~/.cache/portuale-bench/council/NAME/`: `report.md`,
+`winner.diff` (apply with `git apply`) and one directory per step.
+
+A patch made elsewhere, by another agent or a person, can be judged with the
+others. It does not vote and has no second round:
+
+```
+council.py add NAME WHO --tree DIR        # DIR is the start tree with the patch
+council.py vote NAME BALLOT --with WHO    # report-BALLOT.md, winner-BALLOT.diff
+```
+
+Each of the nine steps can take up to 2 hours (`--timeout`), the votes 1
+(`--vote-timeout`). The server scripts named in `council.json` are local to this
+machine. With `thermal_guard` it caps the GPU memory clock above 98 C (needs
+`sudo`, only inside the development container) and unloads the model at 104 C.
+A model can recognise its own patch, so the own-score column shows the bias.
 
 ## Limits
 
+- When the hidden tests do not build on a patch, they are tried again on the
+  model's own test files with the commit's test changes added (`adapted_tests`
+  in the result). A patch that changes a signature and updates the callers then
+  passes. Read its test changes: a weakened assertion would pass too.
 - A test added inside a source file never reaches the model, so it is not
   required of it; a task with no other expected test is dropped.
 - The commit message often says how the change was made, so scores are higher

@@ -1,0 +1,8 @@
+{
+  "thermal_guard": true,
+  "members": {
+    "swift-base": {"server": "~/.cache/portuale-bench/logs/swift-server.sh", "port": 8080, "context": 131072},
+    "nemochonk": {"server": "~/.cache/portuale-bench/logs/nemochonk-server.sh", "port": 8081, "context": 262144},
+    "muse": {"server": "~/.cache/portuale-bench/logs/muse-server.sh", "port": 8080, "context": 262144}
+  }
+}
