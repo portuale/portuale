@@ -354,6 +354,62 @@ def interface(task):
     return lines
 
 
+def declarations(source):
+    """{(kind, name): [text]} of a Rust file: a fn's signature, a struct's or enum's
+    whole definition. Line comments are dropped."""
+    source = re.sub(r"(?m)^[ \t]*//.*\n", "", source)
+    found = {}
+    head = r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(fn|struct|enum)[ \t]+(\w+)"
+    for match in re.finditer(head, source):
+        kind, depth, end = match[1], 0, match.end()
+        while end < len(source):
+            char = source[end]
+            if char in "([":
+                depth += 1
+            elif char in ")]":
+                depth -= 1
+            elif depth == 0 and char in "{;":
+                break
+            end += 1
+        if kind != "fn" and source[end:end + 1] == "{":
+            braces = 0
+            while end < len(source):
+                braces += {"{": 1, "}": -1}.get(source[end], 0)
+                end += 1
+                if not braces:
+                    break
+        text = " ".join(source[match.start():end].split())
+        found.setdefault((kind, match[2]), []).append(text)
+    return found
+
+
+def shapes(task):
+    """Every fn signature and struct or enum definition the commit adds or changes
+    and the hidden tests depend on: what a prompt needs so the tests can compile."""
+    commit = task["commit"]
+    diff = git("diff", "-U0", f"{commit}^", commit, "--", *changed(task, tests=True))
+    called = set(re.findall(r"\w+", "\n".join(l for l in diff.split("\n") if l.startswith("+"))))
+    # A changed item may be called on a line the commit left alone.
+    named = called | {word for path in changed(task, tests=True) if exists(commit, path)
+                      for word in re.findall(r"\w+", git("show", f"{commit}:{path}"))}
+    lines = []
+    for path in changed(task, tests=False):
+        if not path.endswith(".rs"):
+            continue
+        old = declarations(git("show", f"{commit}^:{path}") if exists(f"{commit}^", path) else "")
+        for key, texts in declarations(git("show", f"{commit}:{path}")).items():
+            before = old.get(key, [])
+            fields = set()
+            # A new type the tests never name is the model's own business.
+            if key[0] != "fn" and before:
+                fields = set(re.findall(r"\w+", " ".join(texts))) - set(
+                    re.findall(r"\w+", " ".join(before)))
+            lines += [f"{path}: {text}" for text in texts
+                      if text not in before
+                      and (key[1] in (named if before else called) or fields & called)]
+    return lines
+
+
 def hard_prompt(task, whole_message=False, prompts=None):
     """No tests in the tree; the change is told by its title, its whole message or,
     with `prompts`, by the text of the file named by the task's `prompt`."""
@@ -361,7 +417,11 @@ def hard_prompt(task, whole_message=False, prompts=None):
     if prompts and task.get("prompt"):
         text = (HERE / prompts / f"{task['prompt']}.md").read_text().strip()
         prompt = (f"{text}\n\nTests you cannot see will judge the result. "
-                  f"Do not commit. `cargo test {packages}` must not get worse.\n")
+                  f"Do not commit. `cargo test {packages}` must not get worse. You do not "
+                  "have to check that yourself: do not run the whole test suite, it is run "
+                  "for you afterwards, and some of its tests hang in this sandbox. Build "
+                  "your change and run only the tests that concern it, by name or module, "
+                  "under `timeout 600`.\n")
     else:
         text = git("show", "-s", "--format=%B" if whole_message else "--format=%s", task["commit"])
         text = re.sub(r"(?m)^Co-Authored-By:.*$", "", text).strip()
@@ -372,10 +432,14 @@ def hard_prompt(task, whole_message=False, prompts=None):
             "repository what has to change. Tests you cannot see will judge the result. "
             f"Do not commit. `cargo test {packages}` must not get worse.\n"
         )
-    needed = interface(task)
+    if prompts:
+        needed, told = shapes(task), ("Those tests depend on these items, so they must "
+                                      "exist exactly as written here:")
+    else:
+        needed, told = interface(task), ("Those tests call these new items, so they must "
+                                         "exist with these signatures:")
     if needed:
-        prompt += ("\nThose tests call these new items, so they must exist with these "
-                   "signatures:\n" + "\n".join(f"- {line}" for line in needed) + "\n")
+        prompt += f"\n{told}\n" + "\n".join(f"- {line}" for line in needed) + "\n"
     return prompt
 
 
@@ -603,12 +667,15 @@ def deep_quality(task, clean, home, out, touched, target):
     quality = {}
     packages = [arg for crate in sorted({p.split("/")[1] for p in touched}) for arg in ("-p", crate)]
     lcov = clean / "lcov.info"
+    # Tests that hang in the sandbox can be left out of the coverage run.
+    names = os.environ.get("PORTUALE_BENCH_COV_SKIP", "").split()
+    skip = " -- " + " ".join(f"--skip {name}" for name in names) if names else ""
     # The tests run on the model's code, so keep them inside the sandbox.
     sandbox(clean, home, ["sh", "-c", "export RUSTC_BOOTSTRAP=1; cargo build -p portuale && "
             "cargo llvm-cov --offline --ignore-run-fail --lcov "
             # The portuale crate's integration tests are too slow to instrument.
             f"{'--lib ' if 'portuale' in packages else ''}"
-            f"--output-path /work/lcov.info {' '.join(packages)}"],
+            f"--output-path /work/lcov.info {' '.join(packages)}{skip}"],
             net=False, timeout=3600, log=out / "coverage.log", target=target)
     if lcov.exists():
         table = covered_lines(lcov)
@@ -673,7 +740,7 @@ def requality(args):
             verdict |= deep_quality(task, clean, home, out, verdict["touched"], WORK / "target-cov")
         shutil.rmtree(clean)
         path.write_text(json.dumps(verdict, indent=1))
-        print(verdict["commit"], {k: verdict[k] for k in ("clippy_warnings", "clippy_errors", "fmt_diffs")},
+        print(verdict["commit"], {k: verdict.get(k) for k in ("clippy_warnings", "clippy_errors", "fmt_diffs")},
               flush=True)
 
 
