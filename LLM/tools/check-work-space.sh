@@ -1,7 +1,8 @@
 #!/bin/sh
 # Preflight before a test run that writes a lot (parallel pytest, an L0/L1 bed,
-# a corpus run): /tmp and /var/tmp must each have at least MIN_PERCENT of their
-# space and MIN_INODES free inodes.
+# a corpus run): /tmp and /var/tmp must each have enough free space and
+# MIN_INODES free inodes. Enough space is MIN_PERCENT on a tmpfs, which lives in
+# memory, and MIN_DISK_FREE_GB on any other filesystem.
 #
 # usage: sh LLM/tools/check-work-space.sh [min_percent]        (default 50)
 #        sh LLM/tools/check-work-space.sh --require-inodes <path> [min]
@@ -25,6 +26,7 @@
 # actually use.
 set -u
 MIN_INODES=${PORTUALE_MIN_FREE_INODES:-200000}
+MIN_DISK_FREE_GB=5
 
 usage() {
     echo "check-work-space: $1" >&2
@@ -122,7 +124,11 @@ for d in /tmp /var/tmp; do
     fi
     pc=$(( free * 100 / total ))
     verdict=ok
-    [ "$pc" -lt "$MIN" ] && { verdict=LOW; status=1; }
+    if [ "$(stat -f -c %T "$d" 2>/dev/null)" = tmpfs ]; then
+        [ "$pc" -lt "$MIN" ] && { verdict=LOW; status=1; }
+    else
+        [ "$free" -lt $(( MIN_DISK_FREE_GB * 1048576 )) ] && { verdict=LOW; status=1; }
+    fi
     printf '%-10s %8s %8s %5s%% %s\n' "$d" \
         "$(awk -v k="$total" 'BEGIN {printf "%.1fG", k/1048576}')" \
         "$(awk -v k="$free" 'BEGIN {printf "%.1fG", k/1048576}')" \

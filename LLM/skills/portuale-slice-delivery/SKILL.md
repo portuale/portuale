@@ -72,7 +72,8 @@ kill it: the scope tools are the read-only answer and the reliable kill
 boundary (containers escape a process tree, not a cgroup).
 
 Before a run that writes a lot, `sh LLM/tools/check-work-space.sh` must pass —
-`/tmp` and `/var/tmp` each at least 50% free. A full contract-suite run leaves
+`/tmp` and `/var/tmp` each at least 50% free if tmpfs, otherwise at least 5 GB
+free. A full contract-suite run leaves
 ~11 GB in its `PMTEST_BASETEMP` under `/var/tmp`; a nearly full mount fails the
 suite with ENOSPC, which reads like a real test failure. `pytest-parallel.sh`
 and `gate.sh` run the check themselves; clean finished basetemps, never one a

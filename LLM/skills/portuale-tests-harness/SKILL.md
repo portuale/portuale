@@ -113,8 +113,9 @@ sh LLM/tools/scope/ocstop.sh <slug>             # TERM then KILL the whole scope
 
 Before a run that writes a lot (parallel suite, an L0/L1 bed, a corpus run),
 `sh LLM/tools/check-work-space.sh` must pass: `/tmp` and `/var/tmp` each need
-at least 50% free **and** at least 200 000 free inodes. One full suite leaves
-~11 GB in its `PMTEST_BASETEMP` under `/var/tmp` (48 GB), so stale runs fill it
+at least 50% free if tmpfs (otherwise at least 5 GB free) **and** at least
+200 000 free inodes. One full suite leaves ~11 GB in its `PMTEST_BASETEMP`
+under `/var/tmp`, so stale runs can fill it
 and the next suite fails with ENOSPC, not with a real test failure.
 
 Inodes are the other half (backlog #756): a complete run's basetemp needs

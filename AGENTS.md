@@ -100,9 +100,11 @@ sh LLM/tools/scope/ocstop.sh   <slug>                         # TERM then KILL
 
 Never use `ps`, `pgrep` or `pkill -f` to decide whether a job runs or to kill
 it (`LLM/tools/scope/README.md` says why). Before a run that writes a lot, run
-`sh LLM/tools/check-work-space.sh` (`/tmp` and `/var/tmp` each at least 50%
-free). A full suite run leaves about 11 GB in its `PMTEST_BASETEMP`; delete
-finished scratch dirs only, never one a live run uses.
+`sh LLM/tools/check-work-space.sh`. A `/tmp` or `/var/tmp` that is a tmpfs must
+be at least 50% free before a test starts. On any other filesystem that limit
+does not apply, but never fill the disk: always leave at least 5 GB free. A full
+suite run leaves about 11 GB in its `PMTEST_BASETEMP`; delete finished scratch
+dirs only, never one a live run uses.
 
 ## Code comments
 
