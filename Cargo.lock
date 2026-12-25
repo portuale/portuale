@@ -2051,7 +2051,6 @@ version = "300.84.0"
 dependencies = [
  "portage-dep",
  "portage-util",
- "regex",
  "sha2",
 ]
 
@@ -2184,7 +2183,6 @@ dependencies = [
  "ring",
  "rustix",
  "rustls",
- "rustls-pki-types",
  "serde",
  "serde_json",
  "tokio",
