@@ -23,10 +23,17 @@ worktree give the absolute path.
 | `.cache/src-<commit>/` (pinned Portage) | scenarios | README |
 | unprivileged user namespaces (`unshare -rm`) | merge scenarios | cannot run them here |
 
-`SOURCES.md` records the commits the databases were built from. Check it before
-trusting a line number; rebuild Portuale's side (seconds, from a commit, not
-from the working tree) with `.venv/bin/python -m atlas.portuale ../portuale HEAD`
-and update `SOURCES.md`.
+Before looking anything up, check that the Portuale commit in `SOURCES.md` is
+the one you are working on. If it is not, rebuild from `../portage-atlas` and
+update `SOURCES.md`:
+
+```
+.venv/bin/python -m atlas.portuale ../portuale HEAD
+```
+
+It takes seconds and reads a commit, so uncommitted changes are left out.
+Check `SOURCES.md` too before trusting a line number. The Portage database is
+updated from `portage-atlas`, not from here: see its `UPDATING.md`.
 
 ## Look up a behaviour
 
