@@ -58,9 +58,11 @@ ATLAS_DB=portuale.db .venv/bin/python -m atlas.ask func NAME    # the Rust side
 ## Work on a filed difference
 
 Rows are numbered in `reports/portuale-compare-pilot.md`, which names each row's
-case. Take the backlog number of a row from `LLM/backlog-tasks.md` (match the
-`fixture` name and title). For rows 114-190 it is row + 1205: check the title
-anyway, a slip of one group of rows has happened.
+case. `scenarios/backlog.tsv` maps each row to its backlog number (`-`: not
+filed); `run.py --backlog 1397,1401-1403` selects rows by those numbers. After
+filing new rows, add their numbers to that file, or send them to the session
+that owns the repo. Check the title of the backlog entry anyway: a slip has
+happened.
 
 Build first, then copy the binaries, so that a later `cargo build` does not
 change what is being run:
@@ -76,9 +78,9 @@ python3 -B scenarios/run.py --rows 173 "$B"/emerge
 
 `B` is a private scratch directory. `present`: Portuale still behaves as
 reported. `gone`: it no longer does. `unclear`: the run failed where the check
-needs a result. The last line names the log directory; `<case>.log` has both
-programs' output and `<case>.json` the runs, where `run N` is the Nth entry
-(the log does not number them: read `argv` there).
+needs a result. Each row's line names its log and command, and `[run N]` marks
+that command in `<case>.log`, which has both programs' output. The last line
+names the log directory; `<case>.json` has the runs.
 
 1. Before editing, confirm the row reads `present`.
 2. Read the case in `scenarios/cases/` and its log. Note the configuration it
