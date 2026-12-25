@@ -134,6 +134,40 @@ On nine tasks that `hard` built and failed:
   alone. A fairer variant would show the existing tests and hide only the new
   ones.
 
+## Porting results
+
+The nine tasks of `tasks-porting.json`, run as `porting-*` variants: `hard`, the
+upstream-derived prompt, 2 hours a task, one run of each. Context is 262144,
+except 131072 for `porting-swift-base`.
+
+| Variant | Passed | Minutes, all tasks | Score, 9 tasks | Score, passed tasks | Concise / readable / fit, passed tasks |
+|---|---|---|---|---|---|
+| `porting-swift-base` | 7/9 | 240 | 15.4 | 17.6 | 3.1 / 3.4 / 3.6 |
+| `porting-nemochonk` | 8/9 | 210 | 15.3 | 16.5 | 2.6 / 3.1 / 3.0 |
+| `porting-swift-ple` | 6/9 | 208 | 13.9 | 17.3 | 3.0 / 3.3 / 3.3 |
+| `porting-muse-glimmer` | 6/9 | 149 | 12.9 | 15.5 | 2.7 / 3.0 / 2.5 |
+| `porting-llama-ple` | 4/9 | 367 | 11.8 | 18.0 | 2.8 / 3.5 / 3.8 |
+
+`porting-nemochonk-ultra` ran one task only (`c6559238`): failed, score 6.
+
+The score is a blind judgement of each patch against the real one, out of 20:
+correctness (0 to 4, counted twice), conciseness, readability and fit with the
+codebase (0 to 4 each). Conciseness is 0 for an incorrect patch, and a failed or
+broken patch gets at most 1 for correctness, so the score on all nine tasks
+mostly follows passed and failed.
+
+- On the five tasks passed by all of `porting-swift-base`, `porting-nemochonk`
+  and `porting-swift-ple` they score 17.8, 17.4 and 17.2: no ranking.
+  `porting-muse-glimmer` is about 2 points behind on the tasks all four passed.
+- `porting-nemochonk` passes the most tasks and writes somewhat heavier code.
+  The extreme is `86e19c49`: about three times the lines of the real patch.
+- The `porting-llama-ple` score on passed tasks rests on four tasks, not the
+  same ones as the others.
+- The judge is a model (Claude), so this is a second opinion, not a
+  measurement, and a difference of one point means nothing. It was not fully
+  blind: the judge saw whether each patch passed and its added lines, and had
+  seen the pass table by model before.
+
 ## Limits
 
 - A test added inside a source file never reaches the model, so it is not
