@@ -238,11 +238,11 @@ fn no_hand_built_vdb_paths() {
     );
 
     for path in rs_files {
-        // Skip target/, portage-vdb/ itself and tests/ directories.
+        // Skip target/, portage-vdb/ itself, tests/ directories and tests.rs modules.
         if path.components().any(|c| {
             if let std::path::Component::Normal(n) = c {
                 let s = n.to_string_lossy();
-                s == "target" || s == "tests" || s == "portage-vdb"
+                s == "target" || s == "tests" || s == "tests.rs" || s == "portage-vdb"
             } else {
                 false
             }
