@@ -5,10 +5,13 @@
 //! with a blocking `flock` on a sibling lockfile per distfile.
 //!
 //! Scope cuts a caller must know: resume means any non-empty partial (no
-//! size threshold); `mirror://` resolution, `RESTRICT=mirror/fetch/
-//! primaryuri`, `force-mirror`, on-filesystem mirrors and `pkg_nofetch`
-//! are modelled; third-party mirrors are never shuffled (deterministic);
-//! no `FEATURES=verify-sig` (a `gpkg`/sync concept, not distfile-fetch).
+//! size threshold); unverified bytes stay in a `.__download__` sibling until
+//! they verify, so a wrong final distfile is moved aside and a failed
+//! download's partial survives for the next candidate or run;
+//! `mirror://` resolution, `RESTRICT=mirror/fetch/primaryuri`,
+//! `force-mirror`, on-filesystem mirrors and `pkg_nofetch` are modelled;
+//! third-party mirrors are never shuffled (deterministic); no
+//! `FEATURES=verify-sig` (a `gpkg`/sync concept, not distfile-fetch).
 use mrg_director::{FetchRequest, Fetcher, WgetFetcher};
 use portage_fetch::{
     SrcUriEntry, flatten_src_uri, parse_manifest, parse_thirdpartymirrors,
@@ -475,6 +478,79 @@ fn has_enough_space(distdir: &Path, bytes: u64) -> bool {
     available_bytes >= bytes
 }
 
+/// Portage's `_download_suffix`: unverified bytes land beside the final
+/// distfile, never under its name.
+// Portage: lib/portage/package/ebuild/fetch.py, fetch
+const DOWNLOAD_SUFFIX: &str = ".__download__";
+
+/// The in-progress download path for `dest`.
+fn download_path(dest: &Path) -> PathBuf {
+    let mut name = dest.as_os_str().to_os_string();
+    name.push(DOWNLOAD_SUFFIX);
+    PathBuf::from(name)
+}
+
+/// Rename target for a bad distfile or partial: the final name with the
+/// partial suffix dropped, then `._checksum_failure_<n>`.
+// Portage: lib/portage/package/ebuild/fetch.py, _checksum_failure_temp_file
+fn checksum_failure_path(path: &Path, failure_index: usize) -> PathBuf {
+    let display = path.to_string_lossy();
+    let base = display.strip_suffix(DOWNLOAD_SUFFIX).unwrap_or(&display);
+    PathBuf::from(format!("{base}._checksum_failure_{failure_index}"))
+}
+
+/// Move an existing bad final distfile or a useless leftover partial aside:
+/// a wrong final file and a full or longer partial become
+/// `._checksum_failure_<n>`, while a shorter partial is kept to resume.
+// Portage: lib/portage/package/ebuild/fetch.py, _check_distfile
+fn discard_bad_distfile_state(
+    dest: &Path,
+    partial: &Path,
+    expected_size: u64,
+    failure_names: &mut usize,
+) {
+    if dest.exists() && !dest.is_dir() {
+        *failure_names += 1;
+        let bad = checksum_failure_path(dest, *failure_names);
+        let _ = std::fs::rename(dest, &bad);
+        eprintln!("Refetching... File renamed to '{}'", bad.display());
+    }
+    if let Ok(meta) = std::fs::metadata(partial)
+        && meta.is_file()
+    {
+        if meta.len() == 0 {
+            let _ = std::fs::remove_file(partial);
+        } else if meta.len() >= expected_size {
+            *failure_names += 1;
+            let bad = checksum_failure_path(partial, *failure_names);
+            let _ = std::fs::rename(partial, &bad);
+            eprintln!("Refetching... File renamed to '{}'", bad.display());
+        }
+    }
+}
+
+/// Place an on-filesystem mirror copy at `dest` when it verifies; a short
+/// copy stays as the resume partial, a full corrupt one moves aside.
+fn accept_fsmirror_copy(
+    partial: &Path,
+    dest: &Path,
+    checked: &portage_fetch::DistfileDigests,
+    expected_size: u64,
+    failure_names: &mut usize,
+) -> bool {
+    match verify_digests(partial, checked) {
+        Ok(()) => std::fs::rename(partial, dest).is_ok(),
+        Err(_) if std::fs::metadata(partial).is_ok_and(|m| m.len() < expected_size) => false,
+        Err(_) => {
+            *failure_names += 1;
+            let bad = checksum_failure_path(partial, *failure_names);
+            let _ = std::fs::rename(partial, &bad);
+            eprintln!("Refetching... File renamed to '{}'", bad.display());
+            false
+        }
+    }
+}
+
 /// Runs one download, reporting its progress when the run has an event sink.
 ///
 /// `run` receives the size callback the transport polls while its child runs;
@@ -569,6 +645,14 @@ pub fn fetch_src_uri(
         };
 
         let mut already_verified = dest.is_file() && verify_digests(&dest, &checked).is_ok();
+        let partial = download_path(&dest);
+        let mut failure_names = 0usize;
+
+        // A final distfile that does not verify is wrong, not a partial;
+        // a leftover partial resumes only while shorter than the distfile.
+        if !already_verified && distdir_writable(&options.distdir) {
+            discard_bad_distfile_state(&dest, &partial, digests.size, &mut failure_names);
+        }
 
         // `PORTAGE_RO_DISTDIRS`: a verified read-only copy is symlinked into a
         // writable DISTDIR -- before the fsmirrors copy and every download.
@@ -603,16 +687,20 @@ pub fn fetch_src_uri(
         // on-filesystem mirror that has it, given enough free space.
         if !already_verified && !dest.exists() && has_enough_space(&options.distdir, digests.size) {
             let fsmirrors = fsmirrors(&custommirrors, &options.gentoo_mirrors);
-            if copy_from_fsmirrors(&fsmirrors, &entry.filename, &digests.hashes, options, &dest)? {
-                match verify_digests(&dest, &checked) {
-                    Ok(()) => already_verified = true,
-                    // A short copy is kept to resume from; a full-size corrupt
-                    // one is replaced by the download.
-                    Err(_) if std::fs::metadata(&dest).is_ok_and(|m| m.len() < digests.size) => {}
-                    Err(_) => {
-                        let _ = std::fs::remove_file(&dest);
-                    }
-                }
+            if copy_from_fsmirrors(
+                &fsmirrors,
+                &entry.filename,
+                &digests.hashes,
+                options,
+                &partial,
+            )? {
+                already_verified = accept_fsmirror_copy(
+                    &partial,
+                    &dest,
+                    &checked,
+                    digests.size,
+                    &mut failure_names,
+                );
             }
         }
 
@@ -666,8 +754,9 @@ pub fn fetch_src_uri(
             // ahead of what is left.
             let mut uri_list: Vec<Candidate> = candidates.iter().rev().cloned().collect();
             let mut checksum_failures = 0;
-            // One resolved candidate URI -> `dest`, fresh or resumed, with no
-            // Manifest context; digest verification stays here, which holds it.
+            // One resolved candidate URI -> `partial`, fresh or resumed, with
+            // no Manifest context; digest verification stays here, which holds
+            // it. Only a verified `partial` is renamed to `dest`.
             let digests_var = portage_fetch::digests_variable(digests);
             let fetcher: &dyn Fetcher = &WgetFetcher;
             while let Some(candidate) = uri_list.pop() {
@@ -690,20 +779,20 @@ pub fn fetch_src_uri(
                 println!(">>> Downloading '{candidate}'");
                 // A non-empty partial on disk switches from `FETCHCOMMAND` to
                 // `RESUMECOMMAND` (`wget -c` continues it).
-                let has_partial = std::fs::metadata(&dest)
+                let has_partial = std::fs::metadata(&partial)
                     .map(|m| m.len() > 0)
                     .unwrap_or(false);
                 let attempt = with_fetch_events(
                     options.cpv.as_deref(),
                     &entry.filename,
                     Some(digests.size),
-                    &dest,
+                    &partial,
                     |progress| {
                         fetcher.fetch_with_progress(
                             &FetchRequest {
                                 filename: entry.filename.as_str(),
                                 uri: candidate,
-                                dest: &dest,
+                                dest: &partial,
                                 resume: has_partial,
                                 commands: options.fetch_commands.as_ref(),
                                 vars: portage_fetch::FetchCommandVars {
@@ -716,23 +805,23 @@ pub fn fetch_src_uri(
                     },
                 );
                 match attempt {
-                    Ok(()) => match verify_digests(&dest, &checked) {
+                    Ok(()) => match verify_digests(&partial, &checked) {
                         Ok(()) => {
+                            std::fs::rename(&partial, &dest)
+                                .map_err(|e| format!("{}: {e}", dest.display()))?;
                             fetched = true;
                             break;
                         }
                         Err(e) => {
                             errors.push(format!("{candidate}: digest verification failed: {e}"));
                             checksum_failures += 1;
-                            // Rename the corrupt file aside with a deterministic
-                            // counter suffix, preserving it as evidence.
-                            let bad_file = format!(
-                                "{}._checksum_failure_{}",
-                                dest.display(),
-                                checksum_failures
-                            );
-                            let _ = std::fs::rename(&dest, &bad_file);
-                            eprintln!("Refetching... File renamed to '{bad_file}'");
+                            failure_names += 1;
+                            // Rename the corrupt partial aside with a
+                            // deterministic counter suffix, preserving it as
+                            // evidence.
+                            let bad_file = checksum_failure_path(&partial, failure_names);
+                            let _ = std::fs::rename(&partial, &bad_file);
+                            eprintln!("Refetching... File renamed to '{}'", bad_file.display());
                             // The second failure jumps to the primary URIs; the cap
                             // stops trying further locations at all.
                             if checksum_failures == 2 {
@@ -748,13 +837,12 @@ pub fn fetch_src_uri(
                             }
                         }
                     },
-                    // A transport failure may have left a resumable partial for
-                    // the next candidate.
+                    // A transport failure leaves a resumable partial for the
+                    // next candidate.
                     Err(e) => errors.push(e),
                 }
             }
             if !fetched {
-                let _ = std::fs::remove_file(&dest);
                 return Err(format!(
                     "{}: every candidate failed:\n{}",
                     entry.filename,

@@ -2535,6 +2535,31 @@ struct FetchPlaceArgs<'a, 'b> {
     filter: Option<&'a str>,
 }
 
+/// The one-line binpkg digest failure error, naming the moved-aside file.
+fn digest_mismatch_error(
+    dest: &Path,
+    mismatch: &crate::binpkg::BinpkgDigestMismatch,
+    renamed: &Path,
+) -> DownloadError {
+    if mismatch.name == "size" {
+        return DownloadError::Other(format!(
+            "{}: downloaded size {} != index SIZE {} (file renamed to '{}')",
+            dest.display(),
+            mismatch.got,
+            mismatch.expected,
+            renamed.display()
+        ));
+    }
+    DownloadError::Other(format!(
+        "{}: {} mismatch (index {}, got {}) (file renamed to '{}')",
+        dest.display(),
+        mismatch.name,
+        mismatch.expected,
+        mismatch.got,
+        renamed.display()
+    ))
+}
+
 /// Fetch `<sync_uri>/<PATH>` into `<final_dest>.partial` and rename it to
 /// `final_dest` once verified against the index record.
 // Portage: _emerge/BinpkgVerifier.py, _start
@@ -2573,26 +2598,13 @@ fn fetch_verify_and_place(args: FetchPlaceArgs<'_, '_>) -> Result<(), DownloadEr
     }
     // The downloaded bytes are verified against the remote record exactly
     // like a local binpkg: `SIZE` first, then every digest the record
-    // carries that survives `PORTAGE_CHECKSUM_FILTER`. A mismatch removes
-    // the `.partial` and fails.
+    // carries that survives `PORTAGE_CHECKSUM_FILTER`. A mismatch renames the
+    // `.partial` to `._checksum_failure_.<rand>` and fails, leaving it as
+    // evidence and never under the real name.
     // Portage: _emerge/BinpkgVerifier.py, _start
     if let Err(mismatch) = crate::binpkg::verify_binpkg_against_index(&dest, dl.record, filter) {
-        let _removed = std::fs::remove_file(&dest);
-        if mismatch.name == "size" {
-            return Err(DownloadError::Other(format!(
-                "{}: downloaded size {} != index SIZE {}",
-                dest.display(),
-                mismatch.got,
-                mismatch.expected
-            )));
-        }
-        return Err(DownloadError::Other(format!(
-            "{}: {} mismatch (index {}, got {})",
-            dest.display(),
-            mismatch.name,
-            mismatch.expected,
-            mismatch.got
-        )));
+        let renamed = crate::binpkg::checksum_failure_rename(&dest).unwrap_or_else(|| dest.clone());
+        return Err(digest_mismatch_error(&dest, &mismatch, &renamed));
     }
     std::fs::rename(&dest, final_dest).map_err(|e| format!("{}: {e}", final_dest.display()))?;
     Ok(())

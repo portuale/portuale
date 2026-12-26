@@ -592,8 +592,8 @@ fn shell_split(s: &str) -> Vec<String> {
 /// Portage `fetch.py`: select `FETCHCOMMAND`
 /// (or its protocol variant) and `RESUMECOMMAND`, substitute the
 /// variables, and spawn the subprocess (never an in-process HTTP
-/// client). A failed fresh fetch removes its partial; a failed resume
-/// keeps it for the next candidate.
+/// client). A failed fetch keeps a non-empty partial so the next
+/// candidate or run can resume it; an empty file is removed.
 ///
 /// The `${FILE}` refusal is Portage's (see notes): each command missing
 /// the parameter is reported, and the fetch aborts only when the
@@ -706,6 +706,14 @@ fn size_of(path: &Path) -> u64 {
     std::fs::metadata(path).map_or(0, |metadata| metadata.len())
 }
 
+/// A failed fetch keeps a non-empty partial so the next candidate or run
+/// can resume it; an empty file is not worth keeping.
+fn drop_empty_partial(dest: &Path) {
+    if std::fs::metadata(dest).is_ok_and(|metadata| metadata.len() == 0) {
+        let _ = std::fs::remove_file(dest);
+    }
+}
+
 /// Waits for `child`, reporting the size of `dest` every [`PROGRESS_INTERVAL`]
 /// and once more after it exits. Without a callback this is a plain wait.
 ///
@@ -776,9 +784,7 @@ pub fn download_with_commands(args: DownloadWithCommandsArgs<'_>) -> Result<(), 
     let status = wait_reporting(&mut child, dest, progress)
         .map_err(|e| format!("failed to spawn {}: {e}", planned.prog))?;
     if !status.success() {
-        if !resume {
-            let _ = std::fs::remove_file(dest);
-        }
+        drop_empty_partial(dest);
         return Err(format!(
             "{} failed to fetch {uri:?} ({status})",
             planned.prog
@@ -827,9 +833,7 @@ pub fn download_with_commands_stdout(args: DownloadWithCommandsArgs<'_>) -> Resu
     let status = wait_reporting(&mut child, dest, progress)
         .map_err(|e| format!("failed to spawn {}: {e}", planned.prog))?;
     if !status.success() {
-        if !resume {
-            let _ = std::fs::remove_file(dest);
-        }
+        drop_empty_partial(dest);
         return Err(format!(
             "{} failed to fetch {uri:?} ({status})",
             planned.prog
@@ -911,9 +915,7 @@ pub fn download_with_commands_quiet(
         progress(size_of(dest));
     }
     if !output.status.success() {
-        if !resume {
-            let _ = std::fs::remove_file(dest);
-        }
+        drop_empty_partial(dest);
         let mut stderr = planned.file_param_warning.clone().unwrap_or_default();
         stderr.push_str(&String::from_utf8_lossy(&output.stderr));
         return Err(QuietFetchError {
@@ -1636,7 +1638,7 @@ mod tests {
     }
 
     #[test]
-    fn download_with_commands_removes_a_fresh_partial_but_keeps_a_resumed_one() {
+    fn download_with_commands_keeps_a_nonempty_partial_and_drops_an_empty_one() {
         let dir = tempdir();
         let dest = dir.join("dest.tar.gz");
         let script = stub_fetch_script(&dir, "fail.sh", "echo partial > \"$1\"; exit 1");
@@ -1658,7 +1660,11 @@ mod tests {
             progress: None,
         })
         .unwrap_err();
-        assert!(!dest.exists(), "a failed fresh fetch removes the partial");
+        assert_eq!(
+            fs::read(&dest).unwrap(),
+            b"partial\n",
+            "a failed fresh fetch keeps the partial for resume"
+        );
         download_serialized(DownloadSerializedArgs {
             uri: "file:///nonexistent",
             dest: &dest,
@@ -1669,9 +1675,33 @@ mod tests {
             progress: None,
         })
         .unwrap_err();
-        assert!(
-            dest.exists(),
+        assert_eq!(
+            fs::read(&dest).unwrap(),
+            b"partial\n",
             "a failed resume keeps it for the next candidate"
+        );
+        fs::remove_file(&dest).unwrap();
+        let empty = stub_fetch_script(&dir, "empty.sh", ": > \"$1\"; exit 1");
+        let commands = FetchCommands {
+            fetchcommand: Some(format!(
+                "{} \"${{DISTDIR}}/${{FILE}}\" \"${{URI}}\"",
+                empty.display()
+            )),
+            ..FetchCommands::default()
+        };
+        download_serialized(DownloadSerializedArgs {
+            uri: "file:///nonexistent",
+            dest: &dest,
+            resume: false,
+            distdir: &dir,
+            vars: FetchCommandVars::default(),
+            commands: &commands,
+            progress: None,
+        })
+        .unwrap_err();
+        assert!(
+            !dest.exists(),
+            "an empty file from a failed fetch is dropped"
         );
     }
 
@@ -1724,7 +1754,7 @@ mod tests {
     }
 
     /// Without a callback the wait is a plain `Child::wait`: the same result
-    /// and exit status, and the same partial removal.
+    /// and exit status, and the same partial handling.
     #[test]
     fn no_progress_keeps_the_plain_wait() {
         let dir = tempdir();
@@ -1750,7 +1780,11 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("failed to fetch"), "{err}");
         assert!(err.contains("exit status: 1"), "{err}");
-        assert!(!dest.exists(), "a failed fresh fetch removes the partial");
+        assert_eq!(
+            fs::read(&dest).unwrap(),
+            b"partial\n",
+            "a failed fresh fetch keeps the partial"
+        );
 
         let source = dir.join("source.tar.gz");
         fs::write(&source, b"payload").unwrap();

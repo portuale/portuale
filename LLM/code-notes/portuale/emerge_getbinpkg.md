@@ -193,7 +193,10 @@ see `emerge_build/pretend_pass.md`.
 - The fetch half split out of `download_and_verify`: copy/wget to
   `<dest>.partial` with resume. Verification, the missing-digests guard
   and the rename stay with each caller (the merge flattens mismatches to
-  one line; the pass prints the block).
+  one line; the pass prints the block). A failed transfer keeps a non-empty
+  `.partial` (the transport removes only an empty one), so the next run can
+  resume it; a verification failure renames the `.partial` to
+  `._checksum_failure_.<rand>` rather than leaving it at the real name.
 - Backlog #1362: `FetchBinpkgBytesArgs` gained `dest_rel`. `rel` is now only
   the URL path (`<sync_uri>/<rel>`), while `final_dest` is `dest_dir.join(dest_rel)`
   and `.partial` sits beside it. Before the split, when `dest_rel == rel` it
@@ -218,7 +221,7 @@ see `emerge_build/pretend_pass.md`.
 - Ports `BinpkgVerifier._start` / `_display_success`: uppercase hash names present in the index record (filtered by `PORTAGE_CHECKSUM_FILTER`) plus `size`, ASCII-sorted (`MD5 SHA1 size`); `None` without a parseable `SIZE` (backlog #428, #436d).
 
 ## fn download_and_verify
-- Portage `bintree.gettbz2` / `_get_digests` + `digestCheck` (#578 rewrote the digest half): uses per-binrepo `fetchcommand`/`resumecommand` when set in `binrepos.conf` (backlog #436a), else `FETCHCOMMAND`/`RESUMECOMMAND` from config (backlog #428). After the missing-digests guard, the `.partial` is verified by the shared `verify_binpkg_against_index` -- `SIZE` first, then every digest the record carries that survives `PORTAGE_CHECKSUM_FILTER` (previously MD5/SHA1 only, untrimmed-`u64` size). A mismatch removes the file and fails, keeping the established (Portage-divergent) one-line text: `downloaded size {got} != index SIZE {expected}` for size, `{ALGO} mismatch (index {expected}, got {got})` for hashes (pinned in pmtest `test_mrg_remote_keep_going_*` and the Rust tests). A record without both `SIZE` and a checksum is refused first (see `enum DownloadError`, backlog #501).
+- Portage `bintree.gettbz2` / `_get_digests` + `digestCheck` (#578 rewrote the digest half): uses per-binrepo `fetchcommand`/`resumecommand` when set in `binrepos.conf` (backlog #436a), else `FETCHCOMMAND`/`RESUMECOMMAND` from config (backlog #428). After the missing-digests guard, the `.partial` is verified by the shared `verify_binpkg_against_index` -- `SIZE` first, then every digest the record carries that survives `PORTAGE_CHECKSUM_FILTER` (previously MD5/SHA1 only, untrimmed-`u64` size). A mismatch renames the `.partial` with `checksum_failure_rename` to `<partial>._checksum_failure_.<rand>` (Portage `_emerge/BinpkgVerifier._digest_exception` / `fetch.py::_checksum_failure_temp_file`, leaving the failed file as evidence and never under the real name) and fails, keeping the established (Portage-divergent) one-line text with the renamed path appended: `downloaded size {got} != index SIZE {expected} (file renamed to '<renamed>')` for size, `{ALGO} mismatch (index {expected}, got {got}) (file renamed to '<renamed>')` for hashes (pinned in pmtest `test_mrg_remote_keep_going_*` and the Rust tests). A record without both `SIZE` and a checksum is refused first (see `enum DownloadError`, backlog #501).
 - The destination lock (`.{basename}.portage_lockfile` from `crate::portage_lock`) is held across fetch, verify and rename, so two runs that land the same file -- two `mrg` hosts sharing one `PKGDIR`, or the pretend pass and the merge -- serialize instead of racing a half-written `.partial` or deleting the winner's bytes. Under the lock a final file that still verifies against the record is reused and the download is skipped; a non-verifying final falls through to the unchanged fetch flow (so the `.partial` resume and every pinned leftover shape stay byte-identical). Portage's `BinpkgFetcher` holds the same distlock around the allocated path (`_emerge/BinpkgFetcher.py:77-79`).
 - Backlog #1362 (2026-12-26): when `pkgdir` (the download directory, which
   callers pass as `binrepo_download_dir(...)`) is `$PKGDIR` (`config.pkgdir`,

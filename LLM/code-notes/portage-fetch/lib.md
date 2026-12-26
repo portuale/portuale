@@ -55,7 +55,7 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 
 ## struct PlannedFetch
 - Portage `fetch.py:1652-1716` through `:1830`: select `FETCHCOMMAND` (or its protocol variant) and `RESUMECOMMAND` (both are selected and checked, regardless of which one this attempt runs), warn about a command without `${FILE}`, substitute `${URI}`/`${FILE}`/`${DIGESTS}`/`${DISTDIR}`/`${PORTAGE_SSH_OPTS}`, and spawn the subprocess (never an in-process HTTP client).
-- A failed fresh fetch removes whatever partial file it left behind; a failed resume keeps it for the next candidate -- the split `portuale::fetch::fetch_src_uri`'s candidate loop relies on.
+- A failed fetch (fresh or resumed) keeps a non-empty partial for the next candidate or run; an empty file is removed -- Portage `fetch.py` leaves a short partial so the retry and next run resume it.
 
 ## const MANIFEST_HASH_NAMES
 - The exact 10-name table S0 recorded for Portage 3.0.83
@@ -84,7 +84,7 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 ## fn plan_fetch_command
 - Both `FETCHCOMMAND` and `RESUMECOMMAND` are selected and `${FILE}`-checked regardless of which one this attempt runs (`fetch.py:1667-1716`).
 - The `${FILE}` refusal, verbatim: each command missing the parameter prints its own `!!! <VAR> does not contain the required ${FILE} parameter.` line, then the shared make.conf(5) hint, and the fetch aborts only when the distfile name differs from the URL basename (`fetch.py:1713-1715`: `if myfile != os.path.basename(loc): return 0`). When the names match, Portage falls through and runs the command anyway (`wget -P "${DISTDIR}" "${URI}"` still lands the right file).
-- `FILE` divergence: Portage downloads to `<myfile>.__download__` (`_download_suffix`, `fetch.py:63`) and renames after verification, while portuale writes `dest` directly. This slice deliberately does not change portuale's download path. Recorded in `docs/history/02.68-74.md` §6.
+- `FILE` divergence: Portage downloads to `<myfile>.__download__` (`_download_suffix`, `fetch.py:63`) and renames after verification. The transport still writes to the `dest` its caller passes; `portuale/src/fetch.rs`'s verified source fetch now passes `<myfile>.__download__` so the final name only appears after verification, while `fetch_unverified` still writes `dest` directly. The original cut is recorded in `docs/history/02.68-74.md` §6.
 
 ## struct QuietFetchError
 - Carries the transcript as data so the caller can shape a Portage-style message from it instead of leaking it onto the terminal.

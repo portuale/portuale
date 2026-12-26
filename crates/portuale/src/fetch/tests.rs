@@ -563,6 +563,149 @@ fn fetch_src_uri_resumes_a_dropped_download_with_wget_c() {
     handle.join().unwrap();
 }
 
+/// Serves `body[split..]` to one `wget -c` request asking for
+/// `Range: bytes=split-`.
+fn serve_range(body: Vec<u8>, split: usize) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let request = String::from_utf8_lossy(&buf[..n]);
+            assert!(
+                request.contains(&format!("Range: bytes={split}-")),
+                "wget -c must send a Range header, got:\n{request}"
+            );
+            let total = body.len();
+            let header = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n\
+                 Content-Range: bytes {split}-{}/{total}\r\nConnection: close\r\n\r\n",
+                total - split,
+                total - 1
+            );
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(&body[split..]);
+            let _ = stream.flush();
+        }
+    });
+    (format!("http://127.0.0.1:{port}/file"), handle)
+}
+
+#[test]
+fn download_path_and_checksum_failure_path_use_portages_names() {
+    let dest = Path::new("/distdir/a.bin");
+    assert_eq!(
+        download_path(dest),
+        Path::new("/distdir/a.bin.__download__")
+    );
+    assert_eq!(
+        checksum_failure_path(&download_path(dest), 2),
+        Path::new("/distdir/a.bin._checksum_failure_2")
+    );
+}
+
+#[test]
+fn fetch_src_uri_moves_a_wrong_distfile_aside_instead_of_resuming_it() {
+    let (uri_base, handle) = serve_once(b"hello world".to_vec());
+    let uri = format!("{uri_base} -> hello-1.0.tar.gz");
+    let pkg_dir = tempdir();
+    let distdir = tempdir();
+    write_manifest(&pkg_dir, "hello-1.0.tar.gz", 11);
+    fs::write(distdir.join("hello-1.0.tar.gz"), b"WRONG WORLD").unwrap();
+
+    let result = fetch_src_uri(
+        &pkg_dir,
+        &uri,
+        &FetchOptions {
+            distdir: distdir.path().to_path_buf(),
+            gentoo_mirrors: vec![],
+            ..FetchOptions::default()
+        },
+    )
+    .expect("a wrong distfile must be moved aside and re-fetched");
+    assert_eq!(result, vec!["hello-1.0.tar.gz".to_string()]);
+    assert_eq!(
+        fs::read(distdir.join("hello-1.0.tar.gz")).unwrap(),
+        b"hello world"
+    );
+    assert_eq!(
+        fs::read(distdir.join("hello-1.0.tar.gz._checksum_failure_1")).unwrap(),
+        b"WRONG WORLD"
+    );
+    assert!(!distdir.join("hello-1.0.tar.gz.__download__").exists());
+    handle.join().unwrap();
+}
+
+#[test]
+fn fetch_src_uri_keeps_a_failed_download_as_a_partial_for_the_next_run() {
+    let pkg_dir = tempdir();
+    let distdir = tempdir();
+    write_manifest(&pkg_dir, "hello-1.0.tar.gz", 11);
+    let script = distdir.join("partial.sh");
+    fs::write(&script, "#!/bin/sh\nprintf hello > \"$1\"\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let mut perms = fs::metadata(&script).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&script, perms).unwrap();
+    let command = format!(
+        "/bin/sh {} \"${{DISTDIR}}/${{FILE}}\" \"${{URI}}\"",
+        script.display()
+    );
+    let commands = portage_fetch::FetchCommands {
+        fetchcommand: Some(command.clone()),
+        resumecommand: Some(command),
+        ..portage_fetch::FetchCommands::default()
+    };
+    let err = fetch_src_uri(
+        &pkg_dir,
+        "http://127.0.0.1:1/hello-1.0.tar.gz -> hello-1.0.tar.gz",
+        &FetchOptions {
+            distdir: distdir.path().to_path_buf(),
+            gentoo_mirrors: vec![],
+            fetch_commands: Some(commands),
+            ..FetchOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert!(err.contains("every candidate failed"), "{err}");
+    assert_eq!(
+        fs::read(distdir.join("hello-1.0.tar.gz.__download__")).unwrap(),
+        b"hello",
+        "a failed download keeps the partial for the next run"
+    );
+    assert!(!distdir.join("hello-1.0.tar.gz").exists());
+}
+
+#[test]
+fn fetch_src_uri_resumes_a_leftover_partial_from_a_previous_run() {
+    let body = b"hello world".to_vec();
+    let (uri_base, handle) = serve_range(body.clone(), 5);
+    let uri = format!("{uri_base} -> hello-1.0.tar.gz");
+    let pkg_dir = tempdir();
+    let distdir = tempdir();
+    write_manifest(&pkg_dir, "hello-1.0.tar.gz", 11);
+    fs::write(distdir.join("hello-1.0.tar.gz.__download__"), b"hello").unwrap();
+
+    let result = fetch_src_uri(
+        &pkg_dir,
+        &uri,
+        &FetchOptions {
+            distdir: distdir.path().to_path_buf(),
+            gentoo_mirrors: vec![],
+            ..FetchOptions::default()
+        },
+    )
+    .expect("a leftover partial must be resumed, not restarted");
+    assert_eq!(result, vec!["hello-1.0.tar.gz".to_string()]);
+    assert_eq!(fs::read(distdir.join("hello-1.0.tar.gz")).unwrap(), body);
+    assert!(!distdir.join("hello-1.0.tar.gz.__download__").exists());
+    handle.join().unwrap();
+}
+
 #[test]
 fn fetch_src_uri_rejects_a_real_download_that_fails_digest_verification() {
     // Serves content that mismatches the Manifest's digests/size.

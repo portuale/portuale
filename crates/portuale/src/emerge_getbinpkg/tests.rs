@@ -1706,6 +1706,49 @@ fn download_and_verify_fetches_then_size_and_md5_checks() {
 }
 
 #[test]
+fn download_and_verify_renames_a_digest_mismatch_to_the_failure_name() {
+    let tmp = tempdir();
+    let pkgdir = tmp.join("pkgdir");
+    let body = std::fs::read(fixtures_root().join("pkgdir/dev-libs/packagepkg-1.0.tbz2")).unwrap();
+    let mut routes = HashMap::new();
+    routes.insert("/dev-libs/packagepkg-1.0.tbz2".to_string(), body.clone());
+    let (base, handle) = serve(routes, 1);
+    let record: HashMap<String, String> = [
+        ("SIZE", "4618"),
+        ("MD5", "00000000000000000000000000000000"),
+        ("PATH", "dev-libs/packagepkg-1.0.tbz2"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    let err = download_and_verify(DownloadAndVerifyArgs {
+        sync_uri: &base,
+        record: &record,
+        category: "dev-libs",
+        package: "packagepkg",
+        version: "1.0",
+        pkgdir: &pkgdir,
+        config: &Config::default(),
+    })
+    .unwrap_err()
+    .to_string();
+    handle.join().unwrap();
+    assert!(err.contains("MD5 mismatch"), "{err}");
+    assert!(err.contains("_checksum_failure_"), "{err}");
+    let dir = pkgdir.join("dev-libs");
+    let failures: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("packagepkg-1.0.tbz2.partial._checksum_failure_."))
+        .collect();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(std::fs::read(dir.join(&failures[0])).unwrap(), body);
+    assert!(!dir.join("packagepkg-1.0.tbz2").exists());
+    assert!(!dir.join("packagepkg-1.0.tbz2.partial").exists());
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn download_and_verify_refuses_a_record_without_size_and_checksum_after_the_fetch() {
     // The file IS fetched, then refused with rc 1, and the `.partial`
     // stays. The same for no digest at all, SIZE only and checksum only.
