@@ -41,6 +41,7 @@
 
 ## fn put_entry_file / copy_entry_file
 - As `populate_vdb_tmp` / `write_vdb_tmp_contents` did.
+- Backlog #1395: Portage 327efffc9 `lib/portage/dbapi/vartree.py` `dblink.copyfile` uses `shutil.copyfile`, which copies only the bytes; the destination takes its mode from Portage's process umask, and `lib/portage/_legacy_globals.py` sets that to `0o22` ("Portage needs to ensure a sane umask for the files it creates"). So `/var/db/pkg/<cat>/<pf>/<pf>.ebuild` is `0644`, never the source ebuild's mode. `copy_entry_file` previously carried the source mode (the old implementation was `std::fs::copy(src, <pending>/<name>)`, mode copied, mtime not; the source `mode()` on the database backends), so a `0600` repo ebuild under caller umask 077 landed as `0600` (atlas `g23_env` row 190; Portage `file 0o644`). All three backends now store the content with mode `0644` (files: `fs::copy` then `set_mode(0o644)`; sqlite/redb: `FILE_MODE` as `put_entry_file` already did). Pinned by Rust `merge_sequence_publishes_a_stamped_entry` and `copy_entry_file_stores_the_content_as_a_readable_file`, plus pmtest `test_1395_installed_ebuild_is_readable.py`.
 
 ## fn next_counter
 - Portage `counter_tick_core` (`vartree.py:1372-1397`) over `get_counter_tick_core` (`1304-1370`): `vardbapi.lock()` -> `lockdir(<vdb>)`. A counter file that fell behind (corrupt, restored, lost) cannot hand out a value below an installed package's, which would trip AUTOCLEAN.

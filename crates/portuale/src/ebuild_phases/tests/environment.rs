@@ -156,6 +156,34 @@ fn compute_environment_links_builddir_files_to_the_repo_filesdir() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// `create_directories` sets both `${PORTAGE_BUILDDIR}` and `WORKDIR` to
+/// 0700, replacing an existing wider mode as Portage's `_prepare_workdir`
+/// does.
+/// Portage: prepare_build_dirs.py, _prepare_workdir
+#[test]
+fn create_directories_makes_builddir_and_workdir_private() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = TempDir::new("ebuild-phases-test-create-directories-private");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let pkg_dir = tmp.join("repo/dev-libs/dirprivpkg");
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+    std::fs::write(pkg_dir.join("dirprivpkg-1.0.ebuild"), "EAPI=8\nSLOT=0\n").unwrap();
+    let portage_tmp = tmp.join("ptmp");
+    let env = compute_environment(&pkg_dir.join("dirprivpkg-1.0.ebuild"), &portage_tmp).unwrap();
+    std::fs::create_dir_all(env.workdir()).unwrap();
+    std::fs::set_permissions(env.workdir(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(
+        env.portage_builddir(),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    create_directories(&env).unwrap();
+    let mode = |p: &Path| std::fs::symlink_metadata(p).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode(env.portage_builddir()), 0o700);
+    assert_eq!(mode(&env.workdir()), 0o700);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 #[test]
 fn compute_environment_links_builddir_files_even_without_a_repo_filesdir() {
     // A missing repo `files/` yields a dangling symlink, never a

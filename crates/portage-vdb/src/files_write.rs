@@ -491,11 +491,12 @@ impl WriteTxn for FilesTxn<'_> {
         fs::write(&path, data).map_err(|e| Error::io(path, e))
     }
 
-    /// `std::fs::copy(src, <pending>/<name>)` (mode copied, mtime not).
-    /// The error names `src`.
+    /// Copies `src`'s bytes into `<pending>/<name>` as `0644`; the source
+    /// mode is ignored (Portage `shutil.copyfile` under its sane umask).
     fn copy_entry_file(&mut self, key: &EntryKey, name: &str, src: &Path) -> Result<()> {
-        fs::copy(src, self.db.pending_dir(key).join(name)).map_err(|e| Error::io(src, e))?;
-        Ok(())
+        let path = self.db.pending_dir(key).join(name);
+        fs::copy(src, &path).map_err(|e| Error::io(src, e))?;
+        set_mode(&path, 0o644)
     }
 
     /// Portage's `counter_tick_core`: under the VDB lock, the next value
@@ -904,6 +905,7 @@ mod tests {
         fs::write(live.join("OLD"), b"x").unwrap();
         let src = root.join("SLOT.src");
         fs::write(&src, b"0\n").unwrap();
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o600)).unwrap();
 
         let mut txn = db.begin_write().unwrap();
         txn.begin_entry(&key).unwrap();
@@ -931,6 +933,14 @@ mod tests {
         assert_eq!(db.counter().unwrap(), Some(Counter(1)));
         let meta = fs::read_to_string(live.join("metadata")).unwrap();
         assert!(meta.starts_with("#format=1\nCOUNTER=1\nSLOT=0\n#dir_mtime="));
+        assert_eq!(
+            fs::metadata(live.join("SLOT"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o644
+        );
         assert_eq!(db.aux_get(&key, "SLOT").unwrap().as_deref(), Some("0"));
         let st = fs::metadata(&live).unwrap();
         let ns = st.mtime() as i128 * 1_000_000_000 + st.mtime_nsec() as i128;

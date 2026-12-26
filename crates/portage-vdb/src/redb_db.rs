@@ -3141,7 +3141,7 @@ bad line\nX86_64;/usr/bin/x;;  -  ;liba.so.1\n";
     }
 
     #[test]
-    fn copy_entry_file_reads_the_source_and_its_mode() {
+    fn copy_entry_file_stores_the_content_as_a_readable_file() {
         use std::os::unix::fs::PermissionsExt as _;
         let t = Tmp::new();
         let db = RedbDb::open(t.db()).unwrap();
@@ -3159,6 +3159,6 @@ bad line\nX86_64;/usr/bin/x;;  -  ;liba.so.1\n";
         tx.finish_entry(&k).unwrap();
         tx.commit().unwrap();
         assert_eq!(db.read_file(&k, "f").unwrap().unwrap(), b"hello");
-        assert_eq!(db.file_meta(&k, "f").unwrap().unwrap().mode & 0o777, 0o600);
+        assert_eq!(db.file_meta(&k, "f").unwrap().unwrap().mode & 0o777, 0o644);
     }
 }

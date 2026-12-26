@@ -292,7 +292,8 @@ pub trait WriteTxn {
     fn put_entry_file(&mut self, key: &EntryKey, name: &str, data: &[u8]) -> Result<()>;
 
     /// Copy the regular file `src` into the pending entry for `key` as
-    /// `name` (the mode comes with it).
+    /// `name` (content only; the mode is `0644`).
+    // Portage: vartree.py, dblink.copyfile (`shutil.copyfile`)
     fn copy_entry_file(&mut self, key: &EntryKey, name: &str, src: &Path) -> Result<()>;
 
     /// Tick the counter store and return the new value: the larger of the

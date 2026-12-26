@@ -303,6 +303,7 @@ pub(crate) fn prepare_fake_distdir(
 }
 
 pub(crate) fn create_directories(env: &Environment) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
     // `WORKDIR` is created up front like the rest: Portage's
     // `prepare_build_dirs` (`_prepare_workdir`) brings it to life for every
     // build-dir phase, which is what lets a later `unpack` notice it
@@ -328,6 +329,13 @@ pub(crate) fn create_directories(env: &Environment) -> Result<(), String> {
             continue;
         }
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    // Portage's `_prepare_workdir` forces the workdir mode (default 0700) on
+    // both directories, whatever the caller's umask or an earlier run left.
+    // Portage: prepare_build_dirs.py, _prepare_workdir
+    for dir in [env.portage_builddir().to_path_buf(), env.workdir()] {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     Ok(())
 }
