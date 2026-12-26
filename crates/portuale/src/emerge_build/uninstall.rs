@@ -120,8 +120,7 @@ pub(crate) fn run_uninstall_entry(args: RunUninstallEntryArgs<'_>) -> Result<(),
     removed?;
     // The removed package's `pkg_prerm`/`pkg_postrm` elog output reaches the
     // modules, as for `emerge -C`.
-    let t_dir = portage_tmpdir
-        .join("portage")
+    let t_dir = crate::ebuild_phases::unmerge_build_prefix(portage_tmpdir)
         .join(category)
         .join(&pf)
         .join("temp");

@@ -189,7 +189,7 @@ fn postrm_without_prerm_uses_the_saved_environment_and_ignores_a_stale_temp_env(
     std::fs::write(entry.join("environment.bz2"), bz2(&patched)).unwrap();
 
     // keeptemp can leave a stale ${T}/environment from an earlier run.
-    let t_dir = portage_tmpdir.join("portage/dev-libs/hookpkg-1.0/temp");
+    let t_dir = portage_tmpdir.join("portage/._unmerge_/dev-libs/hookpkg-1.0/temp");
     std::fs::create_dir_all(&t_dir).unwrap();
     std::fs::write(
         t_dir.join("environment"),

@@ -1046,8 +1046,7 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
         .iter()
         .map(|(category, package, version)| {
             let pf = format!("{package}-{version}");
-            let t_dir = portage_tmpdir
-                .join("portage")
+            let t_dir = ebuild_phases::unmerge_build_prefix(&portage_tmpdir)
                 .join(category)
                 .join(&pf)
                 .join("temp");

@@ -44,7 +44,7 @@ pub(crate) enum Route {
 
 const RPM_REFUSAL: &str = "ebuild: rpm is not supported by portuale (no rpmbuild integration); use \"package\" for a binary package";
 const DEPEND_REFUSAL: &str = "ebuild: depend is an internal command (Portage's own bin/ebuild cannot run it); use \"emerge --regen\" to write metadata";
-const CLEANRM_REFUSAL: &str = "ebuild: cleanrm is not supported by portuale (prerm/postrm/unmerge keep no separate scratch directory); use \"clean\"";
+const CLEANRM_REFUSAL: &str = "ebuild: cleanrm is not supported by portuale; use \"clean\"";
 
 /// The route of `cmd`, which must be one of `ebuild_options::COMMANDS`.
 pub(crate) fn route(cmd: &str) -> Route {

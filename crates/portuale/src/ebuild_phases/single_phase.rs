@@ -85,7 +85,11 @@ pub(crate) fn run_single_phase(args: RunSinglePhaseArgs<'_>) -> Result<i32, Stri
     } = args;
     let runtime = shared_runtime()?;
     runtime.block_on(async {
-        let env = compute_environment(ebuild_path, portage_tmpdir)?;
+        let env = compute_phase_environment(PhaseEnvironmentArgs {
+            ebuild_path,
+            portage_tmpdir,
+            phase,
+        })?;
         create_directories(&env)?;
         // Every caller of this entry point is a source-merge hook or a
         // direct `ebuild <file> <phase>` run (both `EMERGE_FROM=ebuild`):
@@ -362,7 +366,11 @@ pub(crate) fn run_phase_from_saved_env(args: RunPhaseFromSavedEnvArgs<'_>) -> Re
     } = args;
     let runtime = shared_runtime()?;
     runtime.block_on(async {
-        let env = compute_environment(ebuild_path, portage_tmpdir)?;
+        let env = compute_phase_environment(PhaseEnvironmentArgs {
+            ebuild_path,
+            portage_tmpdir,
+            phase,
+        })?;
         create_directories(&env)?;
         if seed {
             seed_saved_environment(&env, saved_env_bz2)?;

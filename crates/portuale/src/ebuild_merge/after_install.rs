@@ -718,8 +718,7 @@ pub(crate) fn unmerge_replaced_same_slot(
         .map(|old_pf| {
             (
                 format!("{category}/{old_pf}"),
-                portage_tmpdir
-                    .join("portage")
+                ebuild_phases::unmerge_build_prefix(portage_tmpdir)
                     .join(category)
                     .join(old_pf)
                     .join("temp"),
@@ -913,8 +912,7 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
         // earlier run, which postrm would use instead of extracting
         // environment.bz2.
         // Portage: dbapi/vartree.py, dblink.unmerge
-        let t_env = portage_tmpdir
-            .join("portage")
+        let t_env = ebuild_phases::unmerge_build_prefix(portage_tmpdir)
             .join(category)
             .join(pf)
             .join("temp")
@@ -1016,8 +1014,12 @@ pub(crate) fn run_vdb_saved_env_phase(args: RunVdbSavedEnvPhaseArgs<'_>) -> Resu
     std::fs::create_dir_all(&src_dir).map_err(|e| format!("{}: {e}", src_dir.display()))?;
     let dst = src_dir.join(format!("{pf}.ebuild"));
     std::fs::copy(&ebuild, &dst).map_err(|e| format!("{}: {e}", ebuild.display()))?;
-    let dest_env = portage_tmpdir
-        .join("portage")
+    let build_prefix = if ebuild_phases::phase_uses_unmerge_builddir(phase) {
+        ebuild_phases::unmerge_build_prefix(portage_tmpdir)
+    } else {
+        portage_tmpdir.join("portage")
+    };
+    let dest_env = build_prefix
         .join(category)
         .join(pf)
         .join("temp")

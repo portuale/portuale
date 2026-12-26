@@ -18,9 +18,65 @@ pub(crate) struct Environment {
     pub(crate) inherited: Option<String>,
 }
 
+/// Where Portage keeps unmerge hooks' scratch build directories, separate
+/// from the package being merged so their `${T}` trees cannot collide.
+/// Portage: doebuild.py, doebuild_environment (`PKG_TMPDIR`)
+pub(crate) fn unmerge_build_prefix(portage_tmpdir: &Path) -> PathBuf {
+    portage_tmpdir.join("portage").join("._unmerge_")
+}
+
+/// Whether `phase` runs in the separate `._unmerge_` build directory.
+/// Portage: doebuild.py, doebuild_environment
+pub(crate) fn phase_uses_unmerge_builddir(phase: &str) -> bool {
+    matches!(phase, "unmerge" | "prerm" | "postrm" | "cleanrm")
+}
+
+/// Arguments of [`compute_phase_environment`].
+pub(crate) struct PhaseEnvironmentArgs<'a> {
+    pub(crate) ebuild_path: &'a Path,
+    pub(crate) portage_tmpdir: &'a Path,
+    pub(crate) phase: &'a str,
+}
+
+/// The environment for `phase`: unmerge hooks run under the separate
+/// `._unmerge_` tree.
+/// Portage: doebuild.py, doebuild_environment
+pub(crate) fn compute_phase_environment(
+    args: PhaseEnvironmentArgs<'_>,
+) -> Result<Environment, String> {
+    let PhaseEnvironmentArgs {
+        ebuild_path,
+        portage_tmpdir,
+        phase,
+    } = args;
+    compute_environment_in(
+        ebuild_path,
+        portage_tmpdir,
+        phase_uses_unmerge_builddir(phase),
+    )
+}
+
 pub(crate) fn compute_environment(
     ebuild_path: &Path,
     portage_tmpdir: &Path,
+) -> Result<Environment, String> {
+    compute_environment_in(ebuild_path, portage_tmpdir, false)
+}
+
+/// Like [`compute_environment`], with the unmerge hooks' separate
+/// `._unmerge_` build directory.
+/// Portage: doebuild.py, doebuild_environment
+pub(crate) fn compute_unmerge_environment(
+    ebuild_path: &Path,
+    portage_tmpdir: &Path,
+) -> Result<Environment, String> {
+    compute_environment_in(ebuild_path, portage_tmpdir, true)
+}
+
+fn compute_environment_in(
+    ebuild_path: &Path,
+    portage_tmpdir: &Path,
+    unmerge: bool,
 ) -> Result<Environment, String> {
     // The identity comes from the lexical repository path: a symlinked
     // package directory keeps its own category, while every read below still
@@ -56,10 +112,12 @@ pub(crate) fn compute_environment(
     let head_eapi = parse_eapi(&ebuild_text);
     let split = split_package(&ebuild_abs, package_dir_name)?;
 
-    let portage_builddir = portage_tmpdir
-        .join("portage")
-        .join(&category)
-        .join(&split.pf);
+    let build_prefix = if unmerge {
+        unmerge_build_prefix(portage_tmpdir)
+    } else {
+        portage_tmpdir.join("portage")
+    };
+    let portage_builddir = build_prefix.join(&category).join(&split.pf);
 
     // `INHERITED` is the md5-cache `_eclasses_` names in order (stored tab-separated
     // with md5s); older caches carry a plain space list. Absent outside a repo.

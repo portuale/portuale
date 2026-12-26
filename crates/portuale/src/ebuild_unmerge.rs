@@ -5,8 +5,8 @@
 //! Portage: dbapi/vartree.py, dblink.unmerge.
 //!
 //! Gaps: no `bsd_chflags` handling (dead code on Linux); other I/O errors
-//! fail hard where Portage counts per-file failures; the builddir is
-//! recomputed fresh instead of reusing a prior merge's.
+//! fail hard where Portage counts per-file failures; the unmerge builddir is
+//! recomputed fresh under `._unmerge_` instead of reusing a prior merge's.
 
 use crate::ebuild_merge;
 use crate::ebuild_merge::{
@@ -1306,7 +1306,7 @@ pub fn run_unmerge(
     portage_tmpdir: &Path,
     options: &UnmergeOptions,
 ) -> Result<i32, String> {
-    let env = ebuild_phases::compute_environment(ebuild_path, portage_tmpdir)?;
+    let env = ebuild_phases::compute_unmerge_environment(ebuild_path, portage_tmpdir)?;
     let db = portage_vdb::for_root(root);
     let key = portage_vdb::EntryKey::new(env.category.as_str(), env.split.pf.as_str());
     let installed = db.has_entry(&key).unwrap_or(false);

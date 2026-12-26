@@ -279,6 +279,53 @@ fn compute_environment_builds_the_builddir_under_the_given_tmpdir() {
     std::fs::remove_dir_all(&probe).ok();
 }
 
+/// Unmerge hooks run in their own `._unmerge_` build directory so they never
+/// share `${T}` with the package being merged.
+/// Portage: doebuild.py, doebuild_environment (`PKG_TMPDIR`)
+#[test]
+fn compute_phase_environment_puts_unmerge_hooks_in_a_separate_builddir() {
+    let probe = TempDir::new("ebuild-phases-test-phase_environment_unmerge");
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/repo");
+    let ebuild = repo_root.join("dev-libs/envdumppkg/envdumppkg-1.0.ebuild");
+    let prerm = compute_phase_environment(PhaseEnvironmentArgs {
+        ebuild_path: &ebuild,
+        portage_tmpdir: &probe,
+        phase: "prerm",
+    })
+    .expect("fixture parses");
+    assert_eq!(
+        prerm.portage_builddir,
+        probe.join("portage/._unmerge_/dev-libs/envdumppkg-1.0")
+    );
+    assert_eq!(
+        prerm.t(),
+        probe.join("portage/._unmerge_/dev-libs/envdumppkg-1.0/temp")
+    );
+    for phase in ["postrm", "unmerge", "cleanrm"] {
+        let env = compute_phase_environment(PhaseEnvironmentArgs {
+            ebuild_path: &ebuild,
+            portage_tmpdir: &probe,
+            phase,
+        })
+        .expect("fixture parses");
+        assert_eq!(env.portage_builddir, prerm.portage_builddir, "{phase}");
+    }
+    for phase in ["preinst", "postinst", "install", "clean"] {
+        let env = compute_phase_environment(PhaseEnvironmentArgs {
+            ebuild_path: &ebuild,
+            portage_tmpdir: &probe,
+            phase,
+        })
+        .expect("fixture parses");
+        assert_eq!(
+            env.portage_builddir,
+            probe.join("portage/dev-libs/envdumppkg-1.0"),
+            "{phase}"
+        );
+    }
+    std::fs::remove_dir_all(&probe).ok();
+}
+
 /// The vendored `__filter_readonly_variables` drops `LOCPATH` with the
 /// other locale variables under `--filter-locale`, keeps an ebuild-set
 /// `QEMU_*` variable, and the vendored `phase-functions.sh` keeps both of
