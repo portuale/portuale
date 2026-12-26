@@ -475,6 +475,21 @@ pub(crate) fn merge_after_install_finish(
         }
     }
 
+    // `success_hooks` runs after the merge body (and even when postinst
+    // failed: treewalk still returns EX_OK) and before `elog_process`.
+    // Portage: vartree.py, dblink.merge (`success_hooks`)
+    if let Err(e) = ebuild_phases::run_success_hooks(ebuild_phases::RunSuccessHooksArgs {
+        env,
+        root,
+        debug: options.debug,
+        config_root: &options.config_root,
+        shell: options.shell,
+        build_env: &options.build_env,
+        log_file: ebuild_phases::PhaseLog::capture(options.log_file.as_deref()),
+    }) {
+        eprintln!("{e}");
+    }
+
     // `elog_process` runs here, after the merge body and before the
     // clean removes `${T}`; it must not be deferred to a batch after
     // the whole `emerge` returns. Skipped after a postinst failure:
@@ -860,19 +875,19 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
     }
 
     let version = pf.strip_prefix(&format!("{package}-")).unwrap_or(pf);
-    let run_phases: BTreeSet<String> =
-        if entry_file_is_regular(root, category, pf, &format!("{pf}.ebuild")) {
-            unmerge_phases_to_run(UnmergePhasesToRunArgs {
-                root,
-                category,
-                package,
-                version,
-                pf,
-                options,
-            })
-        } else {
-            BTreeSet::new()
-        };
+    let has_ebuild = entry_file_is_regular(root, category, pf, &format!("{pf}.ebuild"));
+    let run_phases: BTreeSet<String> = if has_ebuild {
+        unmerge_phases_to_run(UnmergePhasesToRunArgs {
+            root,
+            category,
+            package,
+            version,
+            pf,
+            options,
+        })
+    } else {
+        BTreeSet::new()
+    };
     let run_hook = |phase: &str| -> Result<i32, String> {
         if !run_phases.contains(phase) {
             return Ok(0);
@@ -935,6 +950,31 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
     let postrm_status = run_hook("postrm")?;
     if postrm_status != 0 {
         eprintln!("{category}/{pf}: FAILED postrm ({postrm_status}) -- unmerge continues");
+    }
+    // `cleanrm` runs after a successful unmerge while the entry's ebuild
+    // is still present; its `EBUILD_PHASE` sources the hook files without
+    // loading the saved environment or the ebuild.
+    // Portage: dbapi/vartree.py, dblink.unmerge (`cleanrm`)
+    if has_ebuild && postrm_status == 0 {
+        match run_vdb_saved_env_phase(RunVdbSavedEnvPhaseArgs {
+            root,
+            category,
+            package,
+            pf,
+            phase: "cleanrm",
+            scratch_dir,
+            portage_tmpdir,
+            options,
+            replaced_by_version,
+        }) {
+            Ok(0) => {}
+            Ok(code) => {
+                eprintln!("{category}/{pf}: FAILED cleanrm ({code}) -- unmerge continues");
+            }
+            Err(e) => {
+                eprintln!("{category}/{pf}: FAILED cleanrm: {e} -- unmerge continues");
+            }
+        }
     }
     if deferred_delete.is_none() {
         crate::ebuild_unmerge::retire_entry(root, category, pf, retire)?;
@@ -999,7 +1039,7 @@ pub(crate) fn run_vdb_saved_env_phase(args: RunVdbSavedEnvPhaseArgs<'_>) -> Resu
     let ebuild_name = format!("{pf}.ebuild");
     let saved_env_exists = entry_file_is_regular(root, category, pf, "environment.bz2");
     if !entry_file_is_regular(root, category, pf, &ebuild_name)
-        || (!saved_env_exists && !matches!(phase, "prerm" | "postrm"))
+        || (!saved_env_exists && !matches!(phase, "prerm" | "postrm" | "cleanrm"))
     {
         return Err(format!(
             "{}: no saved build environment (installed before portuale kept one?)",
@@ -1045,7 +1085,9 @@ pub(crate) fn run_vdb_saved_env_phase(args: RunVdbSavedEnvPhaseArgs<'_>) -> Resu
     }
     // PMS requires postrm to see what pkg_prerm set, so a postrm only
     // extracts the saved environment when prerm left no ${T}/environment.
-    let seed = saved_env_exists && !(phase == "postrm" && dest_env.exists());
+    // `cleanrm` never reads the saved environment or the ebuild.
+    // Portage: bin/ebuild.sh
+    let seed = saved_env_exists && phase != "cleanrm" && !(phase == "postrm" && dest_env.exists());
     // A saved environment the decompressor rejects skips an unmerge hook
     // rather than failing the removal; Portage logs the failed phase and
     // still finishes the unmerge.

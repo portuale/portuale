@@ -133,6 +133,9 @@ Runs a phase command list (with logging): fetch once, then each command's phase 
 - Here the pumps (gzip pump of a `Capture` `.gz` log, tee thread of a `Tee` log) end only when every write end closes, so a leftover `sleep 30 &` used to block the join forever. After the phase exits the pumps get one shared 10 s deadline (`LogPump::wait_until`, `TeePump::wait_until`, via an mpsc "done" signal); a late pump is detached, the warning goes to stderr and, for a plain log, is appended to it. The phase status is returned as usual. Nothing is killed: Portage's `cancel()` signals the phase pid, which already exited. A plain `Capture` log has no pump, so there is nothing to wait for or warn about.
 - Pinned by `tests/orphan_pump.rs` with a 1 s timeout through `spawn_bash_script_with_timeout`.
 
+## fn run_commands_async (build-log QA, #1388)
+- After a successful `install` and before `run_post_install_image_checks`, `report_build_log_qa` scans the phase log (`PhaseLog::Tee`/`Capture` path; `Inherit` has no `PORTAGE_LOG_FILE`, as in Portage's `mysettings.get("PORTAGE_LOG_FILE") is None`). This mirrors `_emerge/EbuildPhase.py`'s `_ebuild_exit_unlocked` order: `_check_build_log` runs before `_post_src_install_write_metadata`/`_post_src_install_uid_fix`. Atlas `g23_qa` row 183; pin `test_1388_build_log_qa_notices.py`.
+
 ## fn run_commands_async (kept build state, #1364/#1365)
 - Runs `reset_stale_kept_state` once after `extra_env` has the resolved
   flow and before resolving `PhaseLog::Foreground`/writing the task paths;

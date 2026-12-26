@@ -330,6 +330,16 @@ pub(crate) async fn run_commands_async(args: RunCommandsAsyncArgs<'_>) -> Result
             // re-splits its args on whitespace, so one space-joined string
             // equals three argv entries.
             if phase == "install" {
+                // Portage: EbuildPhase.py, _ebuild_exit_unlocked — the build-log
+                // scan runs right after `install`, before metadata and the uid fix.
+                let build_log = match log_file {
+                    PhaseLog::Tee(path) | PhaseLog::Capture(path) => Some(path),
+                    PhaseLog::Inherit | PhaseLog::Foreground => None,
+                };
+                report_build_log_qa(ReportBuildLogQaArgs {
+                    log_path: build_log,
+                    build_info: &env.build_info(),
+                })?;
                 // Portage: EbuildPhase.py, _ebuild_exit_unlocked — metadata and the
                 // uid fix run before the QA sequence, so `SIZE` describes the
                 // pre-transform image.

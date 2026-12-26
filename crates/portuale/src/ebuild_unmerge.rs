@@ -1375,6 +1375,23 @@ pub fn run_unmerge(
         .any(|t| t == "split-elog");
     process_unmerge_elog(root, &env, Some(cpv_slot), split_elog);
 
+    if postrm_status == 0 {
+        let cleanrm_status = ebuild_phases::run_single_phase(ebuild_phases::RunSinglePhaseArgs {
+            ebuild_path,
+            phase: "cleanrm",
+            root,
+            portage_tmpdir,
+            debug: options.debug,
+            config_root: &options.config_root,
+            shell: options.shell,
+            build_env: &[],
+            log_file: crate::ebuild_phases::PhaseLog::Foreground,
+        })?;
+        if cleanrm_status != 0 {
+            eprintln!("!!! FAILED cleanrm: {cleanrm_status}");
+        }
+    }
+
     retire_entry(root, &env.category, &env.split.pf, retire)?;
     merge.finish();
     if has_contents {

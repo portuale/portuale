@@ -795,6 +795,31 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
         }
     }
 
+    // `success_hooks` after the binary merge body and before `elog_process`
+    // (and the builddir removal below); a binpkg without an extracted
+    // ebuild runs no hook code, the same cut as its phases.
+    // Portage: vartree.py, dblink.merge (`success_hooks`)
+    if let Some(ebuild) = hooks.extracted_ebuild.as_ref() {
+        match ebuild_phases::compute_environment(ebuild, portage_tmpdir) {
+            Ok(env) => {
+                if let Err(e) =
+                    ebuild_phases::run_success_hooks(ebuild_phases::RunSuccessHooksArgs {
+                        env: &env,
+                        root,
+                        debug: options.debug,
+                        config_root: &options.config_root,
+                        shell: options.shell,
+                        build_env: hooks.build_env,
+                        log_file: ebuild_phases::PhaseLog::capture(options.log_file.as_deref()),
+                    })
+                {
+                    eprintln!("{e}");
+                }
+            }
+            Err(e) => eprintln!("{e}"),
+        }
+    }
+
     // `_elog_process` before the builddir removal below: the hooks'
     // output lives in this builddir's `${T}/logging`, which the removal
     // would take with it. Empty for a binpkg with no saved env. Skipped

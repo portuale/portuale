@@ -268,6 +268,13 @@ impl Drop for UmaskGuard {
         unsafe { libc::umask(self.0) };
     }
 }
+/// The `ebuild.sh` argument for `phase`: `cleanrm` runs the `clean` step
+/// while `EBUILD_PHASE` stays `cleanrm`.
+/// Portage: doebuild.py, _doebuild_spawn
+fn shell_phase_arg(phase: &str) -> &str {
+    if phase == "cleanrm" { "clean" } else { phase }
+}
+
 /// Arguments of [`run_one_phase_brush`].
 pub(crate) struct RunOnePhaseBrushArgs<'a> {
     pub(crate) env: &'a Environment,
@@ -339,7 +346,7 @@ pub(crate) async fn run_one_phase_brush(args: RunOnePhaseBrushArgs<'_>) -> Resul
         }
 
         shell
-            .invoke_function("__ebuild_main", [phase], params)
+            .invoke_function("__ebuild_main", [shell_phase_arg(phase)], params)
             .await
             .map_err(|e| format!("phase {phase} failed: {e}"))
             .map(|result| i32::from(u8::from(result.exit_code)))
@@ -400,7 +407,7 @@ pub(crate) fn run_one_phase_bash(args: RunOnePhaseBashArgs<'_>) -> Result<i32, S
     });
     spawn_bash_script(SpawnBashScriptArgs {
         script: &bin_dir.join("ebuild.sh"),
-        argv_word: phase,
+        argv_word: shell_phase_arg(phase),
         vars,
         iso,
         category: &env.category,
@@ -429,6 +436,14 @@ mod tests {
         )
         .unwrap();
         path
+    }
+
+    #[test]
+    fn cleanrm_runs_the_clean_step() {
+        assert_eq!(shell_phase_arg("cleanrm"), "clean");
+        for phase in ["clean", "install", "postrm"] {
+            assert_eq!(shell_phase_arg(phase), phase);
+        }
     }
 
     #[test]

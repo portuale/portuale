@@ -28,6 +28,9 @@ Running one phase on brush or bash.
 
 - `|| result.is_exit()` on the setup and source checks: brush's `exit` builtin returns `Ok(ExecutionResult)` with `next_control_flow = ExitShell` and `exit_code` (`brush-builtins/src/exit.rs`), not `Err`, and `invoke_shell_function` only converts `ReturnFromFunctionOrScript` back to `Normal` (`brush-core/src/commands.rs:827-836`). Without `is_exit()`, an `exit 0` at an ebuild's global scope during `source_script` returned exit code 0 (`is_success() == true`) and brush went on to call `__ebuild_main` and touch the marker. `die` also sets `ExitShell`, but with exit code 1 and after touching `PORTAGE_EBUILD_EXIT_FILE`, so returning its code early keeps `die` unchanged and lets the `run_one_phase` marker check turn marker-less `exit` into 1. After `invoke_function("__ebuild_main")` no `is_exit()` check is needed: `exit 0` never wrote the marker, `die` did.
 
+## fn shell_phase_arg
+- Backlog #1386 (2026-12-26): Portage `doebuild.py::_doebuild_spawn` runs `EBUILD_PHASE=cleanrm` but passes `clean` as the `ebuild.sh` argument (`phase == "cleanrm"` branch), so `__ebuild_main` reaches `__dyn_clean` while `bashrc` still sees `EBUILD_PHASE=cleanrm`. Both backends use this one mapping: brush's `invoke_function("__ebuild_main", ..)` and bash's `argv_word`. `phase_setup_script`/`phase_env_vars` still receive the real `phase`, so `EBUILD_PHASE` stays `cleanrm`. Unit pin `cleanrm_runs_the_clean_step`; atlas `g23_hooks` run 1 (`@@ bashrc phase=cleanrm`).
+
 ## fn phase_exit_marker_path
 - Pure path decision mirroring Portage `AbstractEbuildProcess`: `${PORTAGE_BUILDDIR}/.exit_status` (same file name `__dyn_clean` already cleans) or `None` for `clean`/`cleanrm`/`depend`/`help`. Unit-tested in `exit_marker_exempts_only_phases_without_a_builddir`.
 
