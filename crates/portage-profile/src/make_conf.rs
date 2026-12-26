@@ -359,8 +359,8 @@ fn apply_make_conf_assignment(
 /// Read one `/etc/portage/env/<name>` file as ordered `(KEY, value)`
 /// pairs, expanding `source` lines in place and accepting `export`.
 /// `${VAR}` in values stays literal for the caller to substitute. A
-/// missing file yields an empty list; a syntax error or missing `source`
-/// inside it is an error naming the file and line.
+/// missing file yields an empty list (the caller warns); a syntax error
+/// or missing `source` inside it is an error naming the file and line.
 pub(crate) fn read_env_file_kv(
     path: &Path,
     config_root: &Path,

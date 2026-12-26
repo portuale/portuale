@@ -49,6 +49,7 @@ pub(crate) fn fold_package_env(
     // `expand_package_env_files`); the two halves split it afterwards.
     let mut package_env_expanded = Vec::with_capacity(config.package_env.len());
     for (atom, files) in &config.package_env {
+        warn_missing_package_env_files(config_root, &env_dir, files, warnings);
         let pairs = expand_package_env_files(&env_dir, files, config_root, scalars)?;
         package_env_expanded.push((atom.clone(), pairs));
     }
@@ -81,14 +82,43 @@ pub(crate) fn fold_package_env(
             (!vars.is_empty()).then(|| (atom.clone(), vars))
         })
         .collect();
-    fold_package_env_accepts(config, &package_env_expanded);
+    fold_package_env_accepts(config, &package_env_expanded, warnings);
     Ok(())
+}
+
+/// Report each file named by `package.env` that does not exist under
+/// `<config_root>/etc/portage/env/`.
+// Portage: package/ebuild/config.py, _grab_pkg_env
+fn warn_missing_package_env_files(
+    config_root: &Path,
+    env_dir: &Path,
+    files: &[String],
+    warnings: &mut Vec<ProfileWarning>,
+) {
+    let package_env_file = config_root.join("etc/portage/package.env");
+    for name in files {
+        let env_file = env_dir.join(name);
+        if !env_file.exists() {
+            warnings.push(ProfileWarning {
+                rank: WARN_RANK_LICENSE,
+                text: format!(
+                    "!!! {} references non-existent file: {}",
+                    package_env_file.display(),
+                    env_file.display()
+                ),
+            });
+        }
+    }
 }
 
 /// Add matching `package.env` files' `ACCEPT_*` values as per-package accept
 /// layers. Just like a scalar assignment in an env file, the last assignment
 /// for a key wins within one package's expanded files.
-fn fold_package_env_accepts(config: &mut Config, expanded: &[(String, Vec<(String, String)>)]) {
+fn fold_package_env_accepts(
+    config: &mut Config,
+    expanded: &[(String, Vec<(String, String)>)],
+    warnings: &mut Vec<ProfileWarning>,
+) {
     let mut license_entries = Vec::new();
     let mut property_entries = Vec::new();
     let mut restrict_entries = Vec::new();
@@ -105,7 +135,7 @@ fn fold_package_env_accepts(config: &mut Config, expanded: &[(String, Vec<(Strin
             if !tokens.is_empty() {
                 license_entries.push((
                     atom.clone(),
-                    expand_license_tokens(&tokens, &config.license_groups),
+                    expand_license_tokens_reporting(&tokens, &config.license_groups, warnings),
                 ));
             }
         }

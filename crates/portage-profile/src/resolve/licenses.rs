@@ -25,7 +25,7 @@ pub(crate) fn fold_licenses_and_accepts(
         license_groups.entry(name).or_default().extend(members);
     }
     config.license_groups = license_groups;
-    fold_accept_values(config);
+    fold_accept_values(config, warnings);
 
     // package.license: user-level only (no profile format replicated).
     // Lines validate with `eapi=None`, wildcards and repo on, but WITHOUT
@@ -41,7 +41,12 @@ pub(crate) fn fold_licenses_and_accepts(
     );
     config.package_license = parse_package_license_lines(&package_license_lines)
         .into_iter()
-        .map(|(atom, tokens)| (atom, expand_license_tokens(&tokens, &config.license_groups)))
+        .map(|(atom, tokens)| {
+            (
+                atom,
+                expand_license_tokens_reporting(&tokens, &config.license_groups, warnings),
+            )
+        })
         .collect();
 
     // ACCEPT_PROPERTIES/ACCEPT_RESTRICT: same stack, no `@group` expansion.
@@ -80,14 +85,15 @@ fn stack_accept_value(config: &Config, key: &str) -> Vec<String> {
 /// `-token` stays in the list for the per-candidate check to remove only that
 /// token; `ACCEPT_LICENSE` defaults to `* -@EULA` and the other two to `*`.
 // Portage: config.py, regenerate (ACCEPT_LICENSE, ACCEPT_PROPERTIES, ACCEPT_RESTRICT)
-fn fold_accept_values(config: &mut Config) {
+fn fold_accept_values(config: &mut Config, warnings: &mut Vec<ProfileWarning>) {
     let license = stack_accept_value(config, "ACCEPT_LICENSE");
     let license = if license.is_empty() {
         vec!["*".to_string(), "-@EULA".to_string()]
     } else {
         license
     };
-    config.accept_license = expand_license_tokens(&license, &config.license_groups);
+    config.accept_license =
+        expand_license_tokens_reporting(&license, &config.license_groups, warnings);
     config.accept_properties = nonempty_or_star(stack_accept_value(config, "ACCEPT_PROPERTIES"));
     config.accept_restrict = nonempty_or_star(stack_accept_value(config, "ACCEPT_RESTRICT"));
 }

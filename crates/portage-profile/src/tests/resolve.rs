@@ -3040,7 +3040,7 @@ fn user_profile_eapi_gates_package_use_wildcards() {
     // file (S0 u11) the same line is kept, silently.
     let root = user_profile_test_root(
         "portage-profile-test-user-eapi5",
-        &[],
+        &[("make.defaults", "ARCH=\"amd64\"\n")],
         &[("eapi", "5\n"), ("package.use", "*/t341-dep x\n")],
     );
     let config = resolve_user_profile_test_root(&root);
@@ -3054,7 +3054,7 @@ fn user_profile_eapi_gates_package_use_wildcards() {
 
     let root = user_profile_test_root(
         "portage-profile-test-user-noeapi",
-        &[],
+        &[("make.defaults", "ARCH=\"amd64\"\n")],
         &[("package.use", "*/t341-dep x\n")],
     );
     let config = resolve_user_profile_test_root(&root);

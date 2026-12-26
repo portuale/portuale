@@ -197,7 +197,8 @@ pub struct Config {
     /// into [`Config::package_env_use`], scalars into [`Config::package_env_vars`].
     pub package_env: Vec<(String, Vec<String>)>,
     /// `package.env` files' `USE=` values, applied in `pkg` just
-    /// before [`Config::package_use_user`]. Missing files are silent.
+    /// before [`Config::package_use_user`]. A missing named file is
+    /// reported in [`Config::config_warnings`].
     pub package_env_use: Vec<(String, Vec<String>)>,
     /// `package.env` files' non-`USE` assignments for the build-phase
     /// env. Not consumed by `--pretend`.

@@ -26,6 +26,9 @@ pub(crate) const WARN_RANK_MASK: u8 = 5;
 /// `virtuals` files read through the profile chain: Portage's
 /// `VirtualsManager` warns after the `package.mask` reads of the same run.
 pub(crate) const WARN_RANK_VIRTUALS_PROFILE: u8 = 6;
+/// Portage's `Settings.validate()` warnings (`INVALID ACCEPT_KEYWORDS`,
+/// `BINPKG_*`, the broken-profile notice): after config-load warnings.
+pub(crate) const WARN_RANK_VALIDATE: u8 = 7;
 
 /// One collected config-load warning plus its file-kind rank.
 #[derive(Debug, Clone, PartialEq, Eq)]

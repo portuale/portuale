@@ -142,8 +142,14 @@ fn user_profile_virtuals_need_a_profile_chain() {
     })
     .expect("resolves");
     assert!(!config.user_virtuals_deprecated);
+    assert_eq!(
+        config.config_warnings.len(),
+        1,
+        "{:?}",
+        config.config_warnings
+    );
     assert!(
-        config.config_warnings.is_empty(),
+        config.config_warnings[0].contains("is not a symlink"),
         "{:?}",
         config.config_warnings
     );

@@ -12,6 +12,7 @@ mod use_expand;
 mod use_force_mask;
 mod use_levels;
 mod use_masks;
+mod validate;
 pub(crate) use licenses::*;
 pub(crate) use package_env::*;
 pub use package_masks::masking_file_comment;
@@ -23,6 +24,7 @@ pub(crate) use use_expand::*;
 pub(crate) use use_force_mask::*;
 pub(crate) use use_levels::*;
 pub(crate) use use_masks::*;
+pub(crate) use validate::*;
 /// Arguments of [`resolve_config`].
 pub struct ResolveConfigArgs<'a> {
     pub config_root: &'a Path,
@@ -105,7 +107,13 @@ pub fn resolve_config(args: ResolveConfigArgs<'_>) -> Result<Config, Error> {
         &level_scalar_deltas,
     );
 
-    fold_profile_use_masks(&chain, user_node.as_ref(), &mut config)?;
+    fold_profile_use_masks(
+        &chain,
+        user_node.as_ref(),
+        &all_repos,
+        config_root,
+        &mut config,
+    )?;
 
     fold_package_masks_and_keywords(FoldPackageMasksAndKeywordsArgs {
         main_repo_location,
@@ -249,6 +257,14 @@ pub fn resolve_config(args: ResolveConfigArgs<'_>) -> Result<Config, Error> {
     }
 
     config.other_vars = scalars;
+
+    fold_validation_warnings(ValidateArgs {
+        config: &config,
+        chain: &chain,
+        config_root,
+        all_repos: &all_repos,
+        warnings: &mut warnings,
+    });
 
     // The `Packages`-index `PROFILE`: the selected profile relative to the
     // main repo's `profiles/`, falling back to the absolute path when the

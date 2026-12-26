@@ -76,6 +76,7 @@
 - [crates/portage-profile/src/resolve/use_force_mask.rs](portage-profile/resolve/use_force_mask.md) — package.use.force/mask and their stable variants, repo and profile levels.
 - [crates/portage-profile/src/resolve/use_levels.rs](portage-profile/resolve/use_levels.md) — The per-level use.mask/use.force stack the USE-flip suggestions read.
 - [crates/portage-profile/src/resolve/use_masks.rs](portage-profile/resolve/use_masks.md) — Profile `use.mask`, `use.force` and `arch.list`.
+- [crates/portage-profile/src/resolve/validate.rs](portage-profile/resolve/validate.md) — Portage `Settings.validate()` warning-only checks.
 - [crates/portage-profile/src/tests/binrepo.rs](portage-profile/tests/binrepo.md) — `parse_binrepos` pins: frozen defaults and `[DEFAULT]` inheritance.
 - [crates/portage-profile/src/tests/env_layer.rs](portage-profile/tests/env_layer.md) — Context moved out of the code comments.
 - [crates/portage-profile/src/tests/fingerprints.rs](portage-profile/tests/fingerprints.md) — Context moved out of the code comments.
