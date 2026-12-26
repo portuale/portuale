@@ -7,17 +7,13 @@
 //! on this host 2026-12-01. `-t` and `-U` stay stubs: the tree search and
 //! the profile USE stack they need live behind backlog #858/#860.
 
+mod support;
+
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A scratch root under the target directory, removed first.
-fn scratch(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sestante-{name}"));
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).unwrap();
-    d
-}
+use support::scratch;
 
 /// One installed package under `root/var/db/pkg`; `extra` are more metadata files.
 fn entry(root: &Path, cat: &str, pf: &str, slot: &str, extra: &[(&str, &str)]) {

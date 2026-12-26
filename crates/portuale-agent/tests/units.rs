@@ -109,9 +109,7 @@ fn systemd_analyze_accepts_the_units_when_available() {
         eprintln!("systemd-analyze is missing; only the structural checks ran");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("portuale-agent-units-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = portage_util::TempDir::new("portuale-agent-units");
 
     let socket = read_unit(SOCKET_UNIT)
         .replace("SocketGroup=ponte", "SocketGroup=root")
@@ -140,7 +138,6 @@ fn systemd_analyze_accepts_the_units_when_available() {
         .arg(dir.join(SERVICE_UNIT))
         .output()
         .unwrap();
-    let _ = fs::remove_dir_all(&dir);
     assert!(
         output.status.success(),
         "systemd-analyze verify failed:\n{}{}",

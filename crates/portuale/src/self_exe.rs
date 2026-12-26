@@ -189,10 +189,8 @@ mod tests {
     }
 
     /// A scratch dir with an optional `portuale` file in it.
-    fn scratch_dir(name: &str, with_bin: bool) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("portuale-self-exe-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn scratch_dir(name: &str, with_bin: bool) -> portage_util::TempDir {
+        let dir = portage_util::TempDir::new(&format!("portuale-self-exe-{name}"));
         if with_bin {
             std::fs::write(dir.join("portuale"), "#!/bin/sh\n").unwrap();
         }
@@ -212,7 +210,6 @@ mod tests {
             env_override_path(Some(dir.join("missing").as_os_str())),
             None
         );
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -228,14 +225,14 @@ mod tests {
         std::fs::write(inner.join("portuale"), "#!/bin/sh\n").unwrap();
         assert_eq!(beside_portuale(&exe), Some(inner.join("portuale")));
         assert_eq!(beside_portuale(&own), Some(top.join("portuale")));
-        std::fs::remove_dir_all(&top).ok();
     }
 
     #[test]
     fn path_lookup_finds_portuale_without_touching_the_process_env() {
         let dir = scratch_dir("on-path", true);
         let path =
-            std::env::join_paths([dir.as_os_str(), std::ffi::OsStr::new("/nonexistent")]).unwrap();
+            std::env::join_paths([dir.path().as_os_str(), std::ffi::OsStr::new("/nonexistent")])
+                .unwrap();
         assert_eq!(
             path_portuale_on(Some(path.as_os_str())),
             Some(dir.join("portuale"))
@@ -245,6 +242,5 @@ mod tests {
             path_portuale_on(Some(std::ffi::OsStr::new("/nonexistent"))),
             None
         );
-        std::fs::remove_dir_all(&dir).ok();
     }
 }

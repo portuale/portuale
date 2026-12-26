@@ -828,6 +828,8 @@ fn make_conf_backend_reaches_emerge_ebuild_and_portageq() {
             .env("PORTAGE_CONFIGROOT", config_root)
             .env("ROOT", root)
             .env("PORTAGE_TMPDIR", tmp.join("pt"))
+            .env("PORTUALE_LOGDIR", "")
+            .env("PORTAGE_LOGDIR", "")
             .env_remove("PORTUALE_VDB_BACKEND")
             .env_remove("PORTUALE_VDB_PATH")
             .env_remove("PORTUALE_VDB_ROOT")

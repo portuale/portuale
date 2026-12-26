@@ -54,9 +54,7 @@ mod tests {
 
     #[test]
     fn both_directions_stay_in_sync() {
-        let dir = std::env::temp_dir().join(format!("sestante-content-db-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = portage_util::TempDir::new("sestante-content-db");
         let path = dir.join("content.db");
         let mut db = ContentDb::open(&path, false).unwrap();
         db.add("SHA256:aa", "a.tar");

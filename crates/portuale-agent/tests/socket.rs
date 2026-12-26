@@ -14,9 +14,9 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use portage_util::TempDir as TestDir;
 use portuale_agent::Runner;
 use portuale_agent::auth::{Authorizer, UnixPeerAuthorizer, Validator};
 use portuale_agent::server::{self, Limits};
@@ -26,34 +26,6 @@ use portuale_agent_proto::{
     read_frame, write_frame,
 };
 use tokio::net::UnixStream;
-
-/// A scratch directory removed when the test ends.
-struct TestDir {
-    path: PathBuf,
-}
-
-impl TestDir {
-    fn new(name: &str) -> Self {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "portuale-agent-socket-{}-{name}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&path).unwrap();
-        Self { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
 
 /// An in-process agent on a fresh runtime, with an injected authoriser.
 struct Agent {

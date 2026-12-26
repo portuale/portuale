@@ -4,6 +4,7 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::ops::Deref;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1312,6 +1313,36 @@ fn dispatch_ask_zap_removes_a_stale_merge_scratch() {
     assert!(!root.join("etc/._cfg0000_f").exists());
 }
 
+/// A scratch root removed as root when the guard drops, so files the
+/// `sudo` child leaves behind do not survive a failed test.
+struct SudoScratch(portage_util::TempDir);
+
+impl SudoScratch {
+    fn new(name: &str) -> Self {
+        let root = portage_util::TempDir::new(name);
+        fs::create_dir_all(&root).unwrap();
+        mtree_at(&root, "");
+        Self(root)
+    }
+}
+
+impl Deref for SudoScratch {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+impl Drop for SudoScratch {
+    fn drop(&mut self) {
+        let _ = Command::new("sudo")
+            .args(["-n", "rm", "-rf"])
+            .arg(self.0.path())
+            .status();
+    }
+}
+
 /// The original copies the current file's `security.selinux` label onto the
 /// merged file when `selinux` is in `FEATURES`, and the later rename carries
 /// it to the installed file. This port copies it whenever the current file
@@ -1361,40 +1392,20 @@ fn dispatch_ask_merge_copies_the_security_label() {
     let label = "system_u:object_r:etc_t:s0";
     // The target directory's filesystem (ZFS here) may refuse a
     // `security.selinux` label; the system temporary directory can hold it.
-    let tree = |name: &str| {
-        let root = std::env::temp_dir().join(format!("sestante-{name}-{}", std::process::id()));
-        let _ = Command::new("sudo")
-            .args(["-n", "rm", "-rf"])
-            .arg(&root)
-            .status();
-        fs::create_dir_all(&root).unwrap();
-        mtree_at(&root, "");
-        root
-    };
-    let merge_root = tree("dispatch-label-m");
+    let merge_root = SudoScratch::new("sestante-dispatch-label-m");
     if !set_label(&merge_root.join("etc/f"), label) {
-        let _ = Command::new("sudo")
-            .args(["-n", "rm", "-rf"])
-            .arg(&merge_root)
-            .status();
         eprintln!("skipped: this filesystem cannot set security.selinux");
         return;
     }
     let merged = run(&merge_root, "mq");
     let merged_label = label_of(&merge_root.join("etc/._mrg0000_f"));
 
-    let install_root = tree("dispatch-label-u");
+    let install_root = SudoScratch::new("sestante-dispatch-label-u");
     if set_label(&install_root.join("etc/f"), label) {
         let _ = run(&install_root, "mu");
     }
     let installed_label = label_of(&install_root.join("etc/f"));
 
-    for root in [&merge_root, &install_root] {
-        let _ = Command::new("sudo")
-            .args(["-n", "rm", "-rf"])
-            .arg(root)
-            .status();
-    }
     assert!(
         merged.status.success(),
         "{}{}",

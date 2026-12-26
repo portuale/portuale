@@ -821,13 +821,8 @@ impl InstalledDb for FilesDb {
 mod tests {
     use super::*;
 
-    /// A fresh scratch root, removed by the caller.
-    fn scratch(tag: &str) -> PathBuf {
-        let root =
-            std::env::temp_dir().join(format!("portage-vdb-s12-{}-{tag}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        root
+    fn scratch(tag: &str) -> portage_util::TempDir {
+        portage_util::TempDir::new(&format!("portage-vdb-s12-{tag}"))
     }
 
     // Only deterministic oracles pin the hash: absence (0), presence
@@ -838,7 +833,6 @@ mod tests {
     fn generation_of_a_missing_vdb_is_zero() {
         let root = scratch("fp-missing");
         assert_eq!(FilesDb::new(&root).generation().unwrap(), 0);
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// An existing (even empty) vdb never fingerprints to 0 or 1.
@@ -849,7 +843,6 @@ mod tests {
         let fp = FilesDb::new(&root).generation().unwrap();
         assert_ne!(fp, 0);
         assert_ne!(fp, 1);
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// Adding a category changes the fingerprint.
@@ -861,7 +854,6 @@ mod tests {
         let before = db.generation().unwrap();
         fs::create_dir_all(root.join("var/db/pkg/dev-libs")).unwrap();
         assert_ne!(before, db.generation().unwrap());
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -871,7 +863,6 @@ mod tests {
         let db = FilesDb::new(&root);
         assert_eq!(db.category_generation("sys-apps").unwrap(), 0);
         assert_ne!(db.category_generation("dev-libs").unwrap(), 0);
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -890,7 +881,6 @@ mod tests {
         );
         assert!(db.has_entry(&EntryKey::new("dev-libs", "a-1.0")).unwrap());
         assert!(!db.has_entry(&EntryKey::new("dev-libs", "stray")).unwrap());
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -924,7 +914,6 @@ mod tests {
         // Outside a scope every read revalidates.
         assert_eq!(db.aux_get(&k, "RDEPEND").unwrap().as_deref(), Some("newer"));
         assert_ne!(db.category_generation("dev-libs").unwrap(), gen0);
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -972,6 +961,5 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let _ = fs::remove_dir_all(&root);
     }
 }

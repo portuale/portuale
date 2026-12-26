@@ -550,9 +550,7 @@ fn binary_candidates_memo_equals_a_fresh_build() {
 /// build_time, mtime)`; `bintree.isremote` drops only an equal key.
 #[test]
 fn list_remote_binary_candidates_keeps_a_newer_build_sharing_a_local_build_id() {
-    let dir = std::env::temp_dir().join(format!("portuale-remote-instance-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = portage_util::TempDir::new("portuale-remote-instance");
     std::fs::write(
         dir.join("Packages"),
         "PACKAGES: 2\n\n\
@@ -577,7 +575,6 @@ fn list_remote_binary_candidates_keeps_a_newer_build_sharing_a_local_build_id() 
     let local = BinaryIndex::from_entries(vec![local_entry("2", "1000"), local_entry("1", "1500")]);
     let cands =
         list_remote_binary_candidates(&[binrepo], Path::new("/"), &local, "dev-libs", "inst");
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
         cands
             .iter()

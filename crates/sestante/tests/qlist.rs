@@ -3,17 +3,13 @@
 //! Every expectation below was read off portage-utils 0.97.1 on this host
 //! (`qlist --help`, `man qlist`, direct probes 2026-12-01), not invented.
 
+mod support;
+
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A scratch root under the target directory, removed first.
-fn scratch(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sestante-{name}"));
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).unwrap();
-    d
-}
+use support::scratch;
 
 /// One installed package under `root/var/db/pkg`.
 fn entry(root: &Path, cat: &str, pf: &str, slot: &str, contents: &str) {

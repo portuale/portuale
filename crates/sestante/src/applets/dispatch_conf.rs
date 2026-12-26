@@ -961,10 +961,7 @@ mod tests {
     /// label is pinned by the sudo-gated test in `tests/etc_update.rs`.
     #[test]
     fn xattr_copy_round_trips_a_settable_attribute() {
-        let dir =
-            std::env::temp_dir().join(format!("sestante-dispatch-xattr-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = portage_util::TempDir::new("sestante-dispatch-xattr");
         let a = dir.join("a");
         let b = dir.join("b");
         fs::write(&a, "a").unwrap();
@@ -978,6 +975,5 @@ mod tests {
             read_xattr(&b, "user.sestante-label").unwrap().as_deref(),
             Some(&b"staff_u:object_r:etc_t:s0"[..])
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 }

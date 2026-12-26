@@ -10,7 +10,7 @@ use std::process::Command;
 use std::sync::Once;
 
 use md5::{Digest, Md5};
-use support::{ebuild, entry, on, repo, scratch};
+use support::{ebuild, entry, on, repo, scratch, scratch_process};
 
 /// A `$PKGDIR` with an index and a file of `size` bytes for each `cat/pf`.
 fn pkgdir(dir: &Path, pkgs: &[(&str, &str, usize)]) {
@@ -175,7 +175,7 @@ fn prepare_runtime() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin");
-        let dir = scratch("qpkg-runtime-bin");
+        let dir = scratch_process("qpkg-runtime-bin");
         for entry in fs::read_dir(&source).unwrap() {
             let entry = entry.unwrap();
             if entry.file_name() == "portuale-python" {

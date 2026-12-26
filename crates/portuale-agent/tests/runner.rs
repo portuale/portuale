@@ -4,42 +4,14 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use portage_util::TempDir as TestDir;
 use portuale_agent::auth::{AllowlistValidator, Validator};
 use portuale_agent::meta::{JobMeta, LINES_FILE, LINES_INDEX_FILE, PTY_FILE, STATUS_FILE};
 use portuale_agent::{AttachEvent, Error, JobScope, Retention, Runner, StoredJob};
 use portuale_agent_proto::{JobEvent, JobId, JobState, RunRequest};
-
-/// A scratch directory removed when the test ends.
-struct TestDir {
-    path: PathBuf,
-}
-
-impl TestDir {
-    fn new(name: &str) -> Self {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "portuale-agent-{}-{name}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&path).unwrap();
-        Self { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
 
 /// A runner whose wrapper is the binary this test package built.
 fn start_runner(dir: &TestDir) -> Runner {

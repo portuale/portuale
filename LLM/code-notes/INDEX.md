@@ -732,7 +732,7 @@
 - [crates/sestante/src/host.rs](sestante/host.md) — `--host=NAME`: run the applet over SSH and relay its answer, never falling back to a local query.
 - [crates/sestante/src/json.rs](sestante/json.md) — The few JSON writers the applets need; no dependency for them (plan `09.857-sestante-multicall.opus.md` §2).
 - [crates/sestante/src/lib.rs](sestante/lib.md) — The multicall front end: choose the applet, take off the shared options and the remote host, run it (#857, plan `09.857-sestante-multicall.opus.md` §1.1 and §2).
-- [sestante test scratch discipline](sestante/test-scratch.md) — Unit-test scratch roots use `portage-util::TempDir` guards; the exceptions and the retention policy are below.
+- [sestante test scratch discipline](sestante/test-scratch.md) — Scratch roots use `portage-util::TempDir` guards; the exceptions and the retention policy are below.
 - [crates/sestante/tests/genlop.rs](sestante/tests/genlop.md) — Context for the sestante genlop tests.
 - [crates/sestante/tests/support/mod.rs](sestante/tests/support/mod.md) — Context for the shared test helpers.
 - [crates/sestante/src/tree.rs](sestante/tree.md) — The package repositories, shared by the applets that look at the tree.

@@ -394,17 +394,10 @@ mod redb_tests {
 
     #[test]
     fn test_redb_smoke() {
-        let temp_dir = std::env::temp_dir().join("redb-smoke-test");
+        let temp_dir = portage_util::TempDir::new("redb-smoke-test");
         let db_path = temp_dir.join("test.db");
-
-        let _ = std::fs::remove_file(&db_path);
-        let _ = std::fs::remove_dir(&temp_dir);
-        let _ = std::fs::create_dir_all(&temp_dir);
 
         let result = redb_smoke(&db_path);
         assert!(result.is_ok(), "redb_smoke failed: {:?}", result);
-
-        let _ = std::fs::remove_file(&db_path);
-        let _ = std::fs::remove_dir(&temp_dir);
     }
 }

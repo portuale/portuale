@@ -687,9 +687,7 @@ mod tests {
 
     #[test]
     fn osdir_links_follow_the_riscv_layout() {
-        let root = std::env::temp_dir().join(format!("sestante-osdir-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = portage_util::TempDir::new("sestante-osdir");
         let t = |tuple: &str| parse_tuple(tuple).unwrap();
 
         osdir_links(&root, &t("riscv32-unknown-linux-gnu")).unwrap();
@@ -711,7 +709,6 @@ mod tests {
 
         osdir_links(&root, &t("x86_64-pc-linux-gnu")).unwrap();
         assert!(!root.join("usr/x86_64-pc-linux-gnu").exists());
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

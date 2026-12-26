@@ -12,15 +12,8 @@ use std::sync::Arc;
 
 use portage_vdb::{FilesDb, InstalledDb, copy_all, verify};
 
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!(
-        "portage-vdb-corpus-{}-{}",
-        name,
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn scratch(name: &str) -> portage_util::TempDir {
+    portage_util::TempDir::new(&format!("portage-vdb-corpus-{name}"))
 }
 
 /// `verify(src, copy)` finds nothing.
@@ -39,7 +32,6 @@ fn via(name: &str, tag: &str, src: &dyn InstalledDb, from: &dyn InstalledDb, to:
     let back = FilesDb::new(&dir);
     copy_all(to, &back, false).unwrap();
     assert_equal(name, &format!("files vs files copy via {tag}"), src, &back);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// files(`src`) -> each backend -> files, verifying every leg.
@@ -63,7 +55,6 @@ fn round_trip(name: &str, src: Arc<dyn InstalledDb>) {
         let redb = portage_vdb::RedbDb::open(dir.join("from-sqlite.redb")).unwrap();
         via(name, "sqlite-redb", src.as_ref(), &sqlite, &redb);
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn fixtures() -> PathBuf {
