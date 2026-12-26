@@ -919,11 +919,7 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
             .join(pf)
             .join("temp")
             .join("environment");
-        match std::fs::remove_file(&t_env) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("{}: {e}", t_env.display())),
-        }
+        remove_temp_environment(&t_env)?;
     }
     let postrm_status = run_hook("postrm")?;
     if postrm_status != 0 {
@@ -939,6 +935,15 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
         env_update::run_env_update(root)?;
     }
     Ok(())
+}
+
+/// Remove `${T}/environment`, ignoring a file that is already absent.
+pub(crate) fn remove_temp_environment(dest_env: &Path) -> Result<(), String> {
+    match std::fs::remove_file(dest_env) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", dest_env.display())),
+    }
 }
 
 /// Arguments of [`run_vdb_saved_env_phase`].
@@ -1017,6 +1022,12 @@ pub(crate) fn run_vdb_saved_env_phase(args: RunVdbSavedEnvPhaseArgs<'_>) -> Resu
         .join(pf)
         .join("temp")
         .join("environment");
+    if !saved_env_exists && phase == "prerm" {
+        // Without a saved environment the hook must source the vdb ebuild,
+        // not a leftover ${T}/environment from an earlier run.
+        // Portage: package/ebuild/prepare_build_dirs.py, prepare_build_dirs
+        remove_temp_environment(&dest_env)?;
+    }
     // PMS requires postrm to see what pkg_prerm set, so a postrm only
     // extracts the saved environment when prerm left no ${T}/environment.
     let seed = saved_env_exists && !(phase == "postrm" && dest_env.exists());

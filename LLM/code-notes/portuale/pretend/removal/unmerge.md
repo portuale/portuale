@@ -58,6 +58,7 @@
 - `repos` + `config` feed the GLEP 42 count notice; the vdb-changed gate is structural (every caller only reaches here with a non-empty `removal_list` and `pretend == false`).
 
 ## fn execute_unmerge
+- `PORTAGE_TMPDIR` for the removal phases comes from the resolved config, calling environment highest (backlog #1335, `g20_unmergetmp`): the calling env wins over `make.conf`, matching `portage_tmpdir_from_env_or_config` and the merge path.
 - `FEATURES=unmerge-orphans` keeps what the resolved `CONFIG_PROTECT` protects (Portage's `dblink.isprotected`); #333.
 - `FEATURES=unmerge-backup` -> a `quickpkg` of each package before it's removed (`dblink._pre_unmerge_backup`). Its `BINPKG_FORMAT` follows the same resolved chain as every other `PackageOptions` construction site (backlog #173: calling env over `make.conf`/profile/`make.globals`, Portage's `config` precedence) -- resolved here, since this path carries no graph entry. A failed resolution keeps the old env-only fallback inside `package_options_from_env`'s `None` arm. `resolved_features` stays `None` on purpose: the `FEATURES` tokens keep their raw process-env fallback (only the format joins the chain).
 - Standalone `emerge -C`: no replacing package, so neither feed (backlog #224). The entry is deleted at once, as before (S4.1 defers only the replace loop's deletes).

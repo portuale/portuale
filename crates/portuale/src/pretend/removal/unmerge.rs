@@ -843,7 +843,7 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
     // `^C` / `SIGTERM` stop the removal and exit 128+N, like the merge runs.
     let _exit_on_signal =
         crate::ebuild_phases::ExitOnSignalGuard::install(|code| std::process::exit(code));
-    let portage_tmpdir = portage_repo::portage_tmpdir_from_env();
+    let portage_tmpdir = portage_repo::portage_tmpdir_from_env_or_config(config);
     let mut options = ebuild_merge::MergeOptions::from_env(shell, debug);
     // `FEATURES=unmerge-orphans` keeps what the resolved `CONFIG_PROTECT`
     // protects, not the process env's value.

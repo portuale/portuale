@@ -11,7 +11,7 @@
 use crate::ebuild_merge;
 use crate::ebuild_merge::{
     contents_isowner, contents_match_contents, installed_slot_is_invalid, read_entry_text,
-    recorded_parent_inodes,
+    recorded_parent_inodes, remove_temp_environment,
 };
 use crate::ebuild_phases;
 use crate::env_update;
@@ -1297,8 +1297,8 @@ pub(crate) fn warn_invalid_db_entry(root: &Path, category: &str, pf: &str) {
     );
 }
 
-/// `prerm` -> delete files -> `postrm`, then the vdb entry itself, but
-/// only on success.
+/// prerm -> delete files -> postrm, then the vdb entry itself.
+/// A failing hook is reported and does not stop the removal.
 /// Portage: top-level `unmerge()`.
 pub fn run_unmerge(
     ebuild_path: &Path,
@@ -1316,6 +1316,7 @@ pub fn run_unmerge(
             entry_path_for_message(root, &env.category, &env.split.pf).display()
         ));
     }
+    remove_temp_environment(&env.t().join("environment"))?;
 
     let merge = crate::events::MergeBracket::start(&format!("{}/{}", env.category, env.split.pf));
     let prerm_status = ebuild_phases::run_single_phase(ebuild_phases::RunSinglePhaseArgs {
@@ -1330,7 +1331,7 @@ pub fn run_unmerge(
         log_file: crate::ebuild_phases::PhaseLog::Inherit,
     })?;
     if prerm_status != 0 {
-        return Ok(prerm_status);
+        eprintln!("!!! FAILED prerm: {prerm_status}");
     }
 
     let mut retire = ebuild_merge::RetireWrites::for_root(root);
@@ -1364,7 +1365,7 @@ pub fn run_unmerge(
         log_file: crate::ebuild_phases::PhaseLog::Inherit,
     })?;
     if postrm_status != 0 {
-        return Ok(postrm_status);
+        eprintln!("!!! FAILED postrm: {postrm_status}");
     }
 
     retire_entry(root, &env.category, &env.split.pf, retire)?;
