@@ -549,9 +549,9 @@ fn same_repo_colon_profile_parent_outside_any_known_repo_is_a_clear_error() {
 }
 
 #[test]
-fn diamond_profile_inheritance_does_not_double_apply_a_shared_ancestor() {
-    // Diamond: "shared" must contribute its USE flag once, and the
-    // visited-set mechanism must not block a legitimate multi-path DAG.
+fn diamond_profile_inheritance_sources_a_shared_ancestor_on_each_visit() {
+    // Diamond: PMS 5.2.1 sources a shared ancestor on every visit, so
+    // `shared` runs again after `left` removed `sharedflag`.
     let root = TempDir::new("portage-profile-test-diamond");
     let profile_dir = root.join("etc/portage");
     fs::create_dir_all(&profile_dir).unwrap();
@@ -560,6 +560,7 @@ fn diamond_profile_inheritance_does_not_double_apply_a_shared_ancestor() {
     }
     fs::write(root.join("shared/make.defaults"), "USE=\"sharedflag\"\n").unwrap();
     fs::write(root.join("left/parent"), "../shared\n").unwrap();
+    fs::write(root.join("left/make.defaults"), "USE=\"-sharedflag\"\n").unwrap();
     fs::write(root.join("right/parent"), "../shared\n").unwrap();
     fs::write(root.join("top/parent"), "../left\n../right\n").unwrap();
     fs::write(root.join("top/make.defaults"), "USE=\"${USE} topflag\"\n").unwrap();

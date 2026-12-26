@@ -28,8 +28,9 @@
 ## fn colon_profile_parent_is_not_expanded_when_the_repo_lacks_portage_2
 - Portage `_allow_parent_colon` gate.
 
-## fn diamond_profile_inheritance_does_not_double_apply_a_shared_ancestor
-- Since flags are a set, double-application isn't observable via membership; the test proves the visited-set/cycle-safety mechanism (which also protects genuine cycles) doesn't block a legitimate multi-path DAG.
+## fn diamond_profile_inheritance_sources_a_shared_ancestor_on_each_visit
+- Renamed from `diamond_profile_inheritance_does_not_double_apply_a_shared_ancestor` for backlog #1289: the old test encoded the non-PMS assumption that a shared ancestor is applied once (its comment said "`shared` must contribute its USE flag once" and relied on the global `visited` set).
+- PMS 5.2.1 requires sourcing a duplicate parent every time it is encountered (depth first, left to right). To make double sourcing observable in the set-valued `use_flags`, `left` now has `make.defaults` `USE="-sharedflag"` in addition to `parent` `../shared`, so order is `shared` (`+sharedflag`) -> `left` (`-sharedflag`) -> `shared` (`+sharedflag` again) -> `right` -> `top` (`+topflag`). Final `use_flags` must be `{sharedflag, topflag}`; under the old deduplicated chain `[shared, left, right, top]` `left` removed `sharedflag` permanently and the test fails with `{topflag}`.
 
 ## fn package_mask_unmask_accept_keywords_load_correctly
 - Fixture sets no global ACCEPT_KEYWORDS, so the bare atom's Portage `accept_keywords_defaults` substitution has nothing to derive a "~arch" set from; see the dedicated accept_keywords_defaults tests for the substitution producing tokens.

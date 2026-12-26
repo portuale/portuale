@@ -48,6 +48,7 @@ pub(crate) fn process_lines(
     }
 }
 
+/// Reads `parent` as non-comment paths; an existing file with none is an error.
 pub(crate) fn read_parent_lines(profile_dir: &Path) -> Result<Vec<String>, Error> {
     let parent_path = profile_dir.join("parent");
     if !parent_path.is_file() {
@@ -57,12 +58,23 @@ pub(crate) fn read_parent_lines(profile_dir: &Path) -> Result<Vec<String>, Error
         path: parent_path.display().to_string(),
         source: e,
     })?;
-    Ok(text
+    // Portage: grabfile (tokens before the first token starting with `#`)
+    let parents: Vec<String> = text
         .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(String::from)
-        .collect())
+        .map(|line| {
+            line.split_whitespace()
+                .take_while(|tok| !tok.starts_with('#'))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|line| !line.is_empty())
+        .collect();
+    if parents.is_empty() {
+        return Err(Error::EmptyParentFile {
+            path: parent_path.display().to_string(),
+        });
+    }
+    Ok(parents)
 }
 
 /// Finds which of `repos` (each `(name, location)`) `dir` lives inside,
@@ -192,7 +204,8 @@ pub(crate) fn parent_colon_repos(repos: &[(String, PathBuf)]) -> HashSet<String>
 /// `(name, location)` pairs for `repo:path` parents.
 ///
 /// # Errors
-/// A `parent` file cannot be read, or one of its lines does not resolve.
+/// A `parent` file cannot be read or is empty, a parent does not resolve,
+/// or the parent chain contains a cycle.
 pub fn profile_dirs(
     leaf: &Path,
     repos: &[(String, PathBuf)],
@@ -202,8 +215,9 @@ pub fn profile_dirs(
 }
 
 /// Recursively resolves the profile inheritance chain starting at `leaf`,
-/// ancestors before descendants (parents in the order given),
-/// cycle/diamond-safe via a visited set on the canonicalized directory.
+/// depth first, left to right (parents in the order given), sourcing a
+/// shared parent on every visit (PMS 5.2.1). Cycles are rejected via the
+/// `active` recursion stack.
 /// `repos` is only needed for cross-repo `parent` entries (see
 /// `expand_parent_colon`); a chain with none never consults it.
 pub(crate) fn resolve_profile_chain(
@@ -212,14 +226,14 @@ pub(crate) fn resolve_profile_chain(
     repo_aliases: &[(String, PathBuf)],
     parent_colon_repos: &HashSet<String>,
 ) -> Result<Vec<PathBuf>, Error> {
-    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut active: HashSet<PathBuf> = HashSet::new();
     let mut chain: Vec<PathBuf> = Vec::new();
     visit_profile(VisitProfileArgs {
         dir: leaf,
         repos,
         repo_aliases,
         parent_colon_repos,
-        visited: &mut visited,
+        active: &mut active,
         chain: &mut chain,
     })?;
     Ok(chain)
@@ -230,7 +244,7 @@ pub(crate) struct VisitProfileArgs<'a> {
     pub(crate) repos: &'a [(String, PathBuf)],
     pub(crate) repo_aliases: &'a [(String, PathBuf)],
     pub(crate) parent_colon_repos: &'a HashSet<String>,
-    pub(crate) visited: &'a mut HashSet<PathBuf>,
+    pub(crate) active: &'a mut HashSet<PathBuf>,
     pub(crate) chain: &'a mut Vec<PathBuf>,
 }
 
@@ -240,15 +254,17 @@ pub(crate) fn visit_profile(args: VisitProfileArgs<'_>) -> Result<(), Error> {
         repos,
         repo_aliases,
         parent_colon_repos,
-        visited,
+        active,
         chain,
     } = args;
     let canon = dir.canonicalize().map_err(|e| Error::ResolveProfile {
         path: dir.display().to_string(),
         source: e,
     })?;
-    if !visited.insert(canon.clone()) {
-        return Ok(());
+    if !active.insert(canon.clone()) {
+        return Err(Error::ParentCycle {
+            path: canon.display().to_string(),
+        });
     }
     let current_repo = repo_containing(&canon, repos);
     let parents_file = canon.join("parent");
@@ -266,10 +282,11 @@ pub(crate) fn visit_profile(args: VisitProfileArgs<'_>) -> Result<(), Error> {
             repos,
             repo_aliases,
             parent_colon_repos,
-            visited,
+            active,
             chain,
         })?;
     }
+    active.remove(&canon);
     chain.push(canon);
     Ok(())
 }

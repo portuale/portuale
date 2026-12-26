@@ -64,3 +64,79 @@ PORTAGE_GPG_SIGNING_COMMAND="gpg --sign --digest-algo SHA512 --clearsign --yes -
         assert_eq!(scalars.get(key).map(String::as_str), Some(want), "{key}");
     }
 }
+
+#[test]
+fn read_parent_lines_strips_trailing_comments_only_at_token_start() {
+    let root = TempDir::new("portage-profile-test-parent-comments");
+    fs::create_dir_all(&root).unwrap();
+    assert_eq!(read_parent_lines(&root).unwrap(), Vec::<String>::new());
+
+    fs::write(
+        root.join("parent"),
+        "# full line\n\n  ../a  # comment\n\t../b\t# another\n../c#d\n",
+    )
+    .unwrap();
+    assert_eq!(
+        read_parent_lines(&root).unwrap(),
+        vec!["../a", "../b", "../c#d"]
+    );
+}
+
+#[test]
+fn read_parent_lines_rejects_parent_files_without_parent_paths() {
+    for (label, content) in [
+        ("empty", ""),
+        ("blank", "\n  \n\t\n"),
+        ("comments", "# one\n  # two\n"),
+    ] {
+        let root = TempDir::new(&format!("portage-profile-test-parent-{label}"));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("parent"), content).unwrap();
+        assert!(
+            matches!(read_parent_lines(&root), Err(Error::EmptyParentFile { .. })),
+            "{label} parent must be rejected"
+        );
+    }
+}
+
+#[test]
+fn profile_chain_visits_shared_and_repeated_parents_per_occurrence() {
+    let root = TempDir::new("portage-profile-test-chain-multiplicity");
+    for name in ["d", "b", "c", "top"] {
+        fs::create_dir_all(root.join(name)).unwrap();
+    }
+    fs::write(root.join("b/parent"), "../d\n").unwrap();
+    fs::write(root.join("c/parent"), "../d\n").unwrap();
+    fs::write(root.join("top/parent"), "../b\n../c\n").unwrap();
+
+    let canon = |name: &str| root.join(name).canonicalize().unwrap();
+    let chain = profile_dirs(&root.join("top"), &[], &[]).unwrap();
+    assert_eq!(
+        chain,
+        vec![canon("d"), canon("b"), canon("d"), canon("c"), canon("top")]
+    );
+
+    fs::write(root.join("top/parent"), "../d\n../d\n").unwrap();
+    let chain = profile_dirs(&root.join("top"), &[], &[]).unwrap();
+    assert_eq!(chain, vec![canon("d"), canon("d"), canon("top")]);
+}
+
+#[test]
+fn profile_chain_rejects_cycles_instead_of_looping() {
+    let root = TempDir::new("portage-profile-test-chain-cycle");
+    for name in ["a", "b"] {
+        fs::create_dir_all(root.join(name)).unwrap();
+    }
+    fs::write(root.join("a/parent"), "../b\n").unwrap();
+    fs::write(root.join("b/parent"), "../a\n").unwrap();
+    assert!(matches!(
+        profile_dirs(&root.join("a"), &[], &[]),
+        Err(Error::ParentCycle { .. })
+    ));
+
+    fs::write(root.join("a/parent"), "../a\n").unwrap();
+    assert!(matches!(
+        profile_dirs(&root.join("a"), &[], &[]),
+        Err(Error::ParentCycle { .. })
+    ));
+}

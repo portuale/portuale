@@ -81,6 +81,7 @@
 - [crates/portage-profile/src/tests/incrementals.rs](portage-profile/tests/incrementals.md) — Incremental-variable folding tests (USE token replay, wildcard removal, snapshots).
 - [crates/portage-profile/src/tests/make_conf.rs](portage-profile/tests/make_conf.md) — Context moved out of the code comments.
 - [crates/portage-profile/src/tests/make_globals.rs](portage-profile/tests/make_globals.md) — Context moved out of the code comments.
+- [crates/portage-profile/src/tests/profile_chain.rs](portage-profile/tests/profile_chain.md) — 
 - [crates/portage-profile/src/tests/resolve.rs](portage-profile/tests/resolve.md) — `resolve_config` end-to-end and per-file folding tests over hand-built and fixture trees.
 - [crates/portage-profile/src/tests/user_patches.rs](portage-profile/tests/user_patches.md) — Local user-patch digest pins against the host oracle and the upstream NIST vectors.
 - [crates/portage-profile/src/tests/virtuals.rs](portage-profile/tests/virtuals.md) — Deprecated `virtuals` file pins: the grabdict gate, the chain-order warnings, and the unreadable-file abort.
