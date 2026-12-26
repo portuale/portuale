@@ -76,3 +76,19 @@ diffs, 0 health failures:
 Logs: `/home/vivo/repo/PORTUALE/olanes/.batch/logs/w5-gate-*.log`.
 A later test-only portuale commit (`d8b412f92`, sestante qpkg test update)
 follows this gate.
+
+## Wave 1 — P-2 (#1360), 2026-12-26
+
+Lane binary built from integration `d5d89fda6` plus P-2 (integrated as
+`portuale 217b893e9`, pmtest `c726e65`), sha256
+`dd1f1d600dc23c0987092d60e8b7a9156a8825842a8ada95d9fc44480097b635`.
+All six cells rc 0, `merged_count 2` both sides, 0 hard findings, 0
+unexplained, 0 payload diffs, 0 health failures:
+
+| VDB backend | first merge | re-merge |
+|---|---|---|
+| files | rc 0, `l1-20261226T172021Z` | rc 0, `l1-20261226T170931Z` |
+| sqlite | rc 0, `l1-20261226T171126Z` | rc 0, `l1-20261226T171322Z` |
+| redb | rc 0, `l1-20261226T171517Z` | rc 0, `l1-20261226T171714Z` |
+
+Logs: `/home/vivo/repo/PORTUALE/olanes/p/pmtest/differential-test-bed/logs/`.
