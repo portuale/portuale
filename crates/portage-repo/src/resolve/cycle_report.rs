@@ -84,6 +84,8 @@ impl CycleParent {
             package: &package,
             eapi: &candidate.eapi,
             masked_use: &candidate.masked_use,
+            restrict: &candidate.restrict,
+            properties: &candidate.properties,
         })
         .as_ref()
         .clone();

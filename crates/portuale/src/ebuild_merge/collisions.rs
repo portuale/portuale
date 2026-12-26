@@ -72,6 +72,8 @@ pub(crate) fn blocked_installed_packages(
             package: &env.split.pn,
             eapi: metadata.get("EAPI").map(String::as_str).unwrap_or(""),
             masked_use: metadata.get("MASKED_USE").map(String::as_str).unwrap_or(""),
+            restrict: metadata.get("RESTRICT").map(String::as_str).unwrap_or(""),
+            properties: metadata.get("PROPERTIES").map(String::as_str).unwrap_or(""),
         });
 
         let dep_keys = ["DEPEND", "RDEPEND", "BDEPEND", "PDEPEND", "IDEPEND"];

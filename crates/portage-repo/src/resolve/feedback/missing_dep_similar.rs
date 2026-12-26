@@ -135,6 +135,8 @@ pub(crate) fn missing_dep_similar_parents(
                     masked_use: &c.masked_use,
                     category: &owner.0,
                     package: &owner.1,
+                    restrict: &c.restrict,
+                    properties: &c.properties,
                 });
                 (meta.as_ref().clone(), use_flags.as_ref().clone())
             }

@@ -204,6 +204,8 @@ pub(crate) fn delta_atom_cleanly_reuses_resolved_slot(
             package: &key2.1,
             eapi: &existing_cand.eapi,
             masked_use: &existing_cand.masked_use,
+            restrict: &existing_cand.restrict,
+            properties: &existing_cand.properties,
         });
         if !portage_dep::use_deps_satisfied_union(
             use_deps,

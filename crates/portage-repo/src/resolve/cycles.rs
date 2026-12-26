@@ -812,6 +812,8 @@ pub fn circular_dep_search(args: CircularDepSearchArgs<'_>) -> CircularDepSearch
             package: &ppkg,
             eapi: &pc.eapi,
             masked_use: &pc.masked_use,
+            restrict: &pc.restrict,
+            properties: &pc.properties,
         })
         .as_ref()
         .clone();

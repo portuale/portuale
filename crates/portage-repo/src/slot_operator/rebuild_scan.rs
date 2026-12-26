@@ -992,6 +992,8 @@ fn replacement_names_provider(args: ReplacementNamesProviderArgs<'_>) -> bool {
                 package,
                 eapi: meta.get("EAPI").map(String::as_str).unwrap_or(""),
                 masked_use: meta.get("MASKED_USE").map(String::as_str).unwrap_or(""),
+                restrict: meta.get("RESTRICT").map(String::as_str).unwrap_or(""),
+                properties: meta.get("PROPERTIES").map(String::as_str).unwrap_or(""),
             });
             dep_keys
                 .iter()

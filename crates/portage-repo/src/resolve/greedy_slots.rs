@@ -358,6 +358,8 @@ fn greedy_use_sets(
         package: &key.1,
         eapi: &cand.eapi,
         masked_use: &cand.masked_use,
+        restrict: &cand.restrict,
+        properties: &cand.properties,
     })
     .as_ref()
     .clone();
@@ -392,6 +394,8 @@ fn blocker_atoms_for(
         package: &key.1,
         eapi: &cand.eapi,
         masked_use: &cand.masked_use,
+        restrict: &cand.restrict,
+        properties: &cand.properties,
     });
     let flat = flat_dep_atoms(&depstr, &use_flags)?;
     Some(

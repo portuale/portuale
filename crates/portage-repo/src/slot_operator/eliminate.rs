@@ -209,6 +209,8 @@ pub(crate) fn slot_operator_eliminate_rebuilds(
                     package: &cp.1,
                     eapi: metadata.get("EAPI").map(String::as_str).unwrap_or(""),
                     masked_use: metadata.get("MASKED_USE").map(String::as_str).unwrap_or(""),
+                    restrict: metadata.get("RESTRICT").map(String::as_str).unwrap_or(""),
+                    properties: metadata.get("PROPERTIES").map(String::as_str).unwrap_or(""),
                 })
                 .iter()
                 .cloned(),

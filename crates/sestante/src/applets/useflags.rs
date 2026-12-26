@@ -437,6 +437,8 @@ impl Settings {
             package: pkg.pn,
             eapi: pkg.eapi,
             masked_use: pkg.masked_use,
+            restrict: pkg.restrict,
+            properties: pkg.properties,
         })
     }
 
@@ -485,6 +487,9 @@ pub struct PkgRef<'a> {
     /// Raw `EAPI` and `MASKED_USE` metadata.
     pub eapi: &'a str,
     pub masked_use: &'a str,
+    /// Raw `RESTRICT` and `PROPERTIES` metadata for the `test` USE rule.
+    pub restrict: &'a str,
+    pub properties: &'a str,
 }
 
 impl PkgRef<'_> {

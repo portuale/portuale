@@ -33,6 +33,8 @@ pub(crate) struct LoadedVersion {
     pub(crate) repo_location: PathBuf,
     /// Raw `RESTRICT` (empty for a binary or an installed-only record).
     pub(crate) restrict: String,
+    /// Raw `PROPERTIES` (empty for a binary or an installed-only record).
+    pub(crate) properties: String,
     /// Raw `EAPI` (gates `MASKED_USE`).
     pub(crate) eapi: String,
     /// Raw `MASKED_USE` metadata (empty for installed-only records).
@@ -379,6 +381,7 @@ impl LazyRepo {
                     src_uri: metadata.get("SRC_URI").cloned().unwrap_or_default(),
                     repo_location: candidate.repo_location.clone(),
                     restrict: candidate.restrict.clone(),
+                    properties: metadata.get("PROPERTIES").cloned().unwrap_or_default(),
                     eapi: metadata.get("EAPI").cloned().unwrap_or_default(),
                     masked_use: metadata.get("MASKED_USE").cloned().unwrap_or_default(),
                 });
@@ -518,6 +521,7 @@ impl LazyRepo {
                 src_uri: String::new(),
                 repo_location: PathBuf::new(),
                 restrict: String::new(),
+                properties: String::new(),
                 eapi: metadata.get("EAPI").cloned().unwrap_or_default(),
                 masked_use: metadata.get("MASKED_USE").cloned().unwrap_or_default(),
             });
@@ -631,6 +635,7 @@ impl LazyRepo {
             src_uri: String::new(),
             repo_location: PathBuf::new(),
             restrict: String::new(),
+            properties: read_vdb_string(&self.root, category, package, version, "PROPERTIES"),
             eapi: read_vdb_string(&self.root, category, package, version, "EAPI"),
             masked_use: String::new(),
         })
@@ -657,6 +662,8 @@ impl LazyRepo {
             package: &version.package,
             eapi: &version.eapi,
             masked_use: &version.masked_use,
+            restrict: &version.restrict,
+            properties: &version.properties,
         });
         // One clone per miss; the memo keeps its own copy.
         self.uses.borrow_mut().insert(cpv, use_set.as_ref().clone());

@@ -956,6 +956,8 @@ fn flattened_deps_change(
             package: &cp.1,
             eapi: &cand.eapi,
             masked_use: &cand.masked_use,
+            restrict: &cand.restrict,
+            properties: &cand.properties,
         });
         let mut new_use: HashSet<String> = old_use.as_ref().clone();
         for (flag, want) in changed {

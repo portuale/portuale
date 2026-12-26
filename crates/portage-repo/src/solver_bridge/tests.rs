@@ -2307,6 +2307,7 @@ fn s735_fetch_restriction_follows_restrict_and_use() {
         src_uri: String::new(),
         repo_location: std::path::PathBuf::new(),
         restrict: "mirror cond? ( fetch )".to_string(),
+        properties: String::new(),
 
         eapi: "8".to_string(),
         masked_use: String::new(),
@@ -2351,6 +2352,7 @@ fn s6_version_row_marks_a_shared_sub_slot_as_absent() {
         src_uri: String::new(),
         repo_location: std::path::PathBuf::new(),
         restrict: String::new(),
+        properties: String::new(),
 
         eapi: "8".to_string(),
         masked_use: String::new(),
@@ -2395,6 +2397,7 @@ fn s6_bridge_outcome_for_sorts_same_slot_versions() {
         src_uri: String::new(),
         repo_location: std::path::PathBuf::new(),
         restrict: String::new(),
+        properties: String::new(),
 
         eapi: "8".to_string(),
         masked_use: String::new(),
@@ -2524,6 +2527,7 @@ fn s6_bridge_outcome_for_new_slot_reads_sub_slot_and_repo_from_vdb() {
         src_uri: String::new(),
         repo_location: std::path::PathBuf::new(),
         restrict: String::new(),
+        properties: String::new(),
 
         eapi: "8".to_string(),
         masked_use: String::new(),
@@ -2569,6 +2573,7 @@ fn s6_bridge_use_columns_paints_reinstall_drift() {
         src_uri: String::new(),
         repo_location: std::path::PathBuf::new(),
         restrict: String::new(),
+        properties: String::new(),
 
         eapi: "8".to_string(),
         masked_use: String::new(),
@@ -2623,6 +2628,7 @@ fn s6_collect_bridge_blockers_marks_buildtime_keys() {
         src_uri: String::new(),
         repo_location: std::path::PathBuf::new(),
         restrict: String::new(),
+        properties: String::new(),
 
         eapi: "8".to_string(),
         masked_use: String::new(),

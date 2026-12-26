@@ -718,6 +718,11 @@ pub(crate) fn slot_conflict_abi_probe_full(
                                     .get("MASKED_USE")
                                     .map(String::as_str)
                                     .unwrap_or(""),
+                                restrict: live.get("RESTRICT").map(String::as_str).unwrap_or(""),
+                                properties: live
+                                    .get("PROPERTIES")
+                                    .map(String::as_str)
+                                    .unwrap_or(""),
                             },
                         ))
                     }) else {
@@ -1005,6 +1010,8 @@ pub(crate) fn greedy_pin_survives_revision(
             package: &provider_cp.1,
             eapi: meta.get("EAPI").map(String::as_str).unwrap_or(""),
             masked_use: meta.get("MASKED_USE").map(String::as_str).unwrap_or(""),
+            restrict: meta.get("RESTRICT").map(String::as_str).unwrap_or(""),
+            properties: meta.get("PROPERTIES").map(String::as_str).unwrap_or(""),
         });
         let mut out = HashSet::new();
         for key in ["BDEPEND", "DEPEND", "IDEPEND", "PDEPEND", "RDEPEND"] {
@@ -1092,6 +1099,8 @@ pub(crate) fn replacement_parent_accepts(args: ReplacementParentAcceptsArgs<'_>)
             package: pkg,
             eapi: meta.get("EAPI").map(String::as_str).unwrap_or(""),
             masked_use: meta.get("MASKED_USE").map(String::as_str).unwrap_or(""),
+            restrict: meta.get("RESTRICT").map(String::as_str).unwrap_or(""),
+            properties: meta.get("PROPERTIES").map(String::as_str).unwrap_or(""),
         });
         for tok in dep_keys
             .iter()

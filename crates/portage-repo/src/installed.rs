@@ -525,6 +525,8 @@ pub fn candidate_use_flags_display(
         package,
         eapi: &candidate.eapi,
         masked_use: &candidate.masked_use,
+        restrict: &candidate.restrict,
+        properties: &candidate.properties,
     });
     let mut seen: HashSet<String> = HashSet::new();
     let mut display: Vec<(String, bool)> = iuse
@@ -604,6 +606,8 @@ pub fn candidate_effective_use_flags(
         package,
         eapi: &candidate.eapi,
         masked_use: &candidate.masked_use,
+        restrict: &candidate.restrict,
+        properties: &candidate.properties,
     });
     let mut sorted: Vec<String> = use_flags.iter().cloned().collect();
     sorted.sort_by_key(|f| alnum_sort_key(f));

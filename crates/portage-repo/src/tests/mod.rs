@@ -2387,6 +2387,8 @@ fn euf_flat(args: EufFlatArgs<'_>) -> HashSet<String> {
 
         eapi: "",
         masked_use: "",
+        restrict: "",
+        properties: "",
     })
     .as_ref()
     .clone()
@@ -3783,6 +3785,8 @@ fn euf_layers(args: EufLayersArgs<'_>) -> HashSet<String> {
 
         eapi: "",
         masked_use: "",
+        restrict: "",
+        properties: "",
     })
     .as_ref()
     .clone()

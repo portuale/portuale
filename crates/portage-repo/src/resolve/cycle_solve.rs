@@ -125,6 +125,8 @@ pub(crate) fn solve_cycle_with_use_changes(
             masked_use: &cand.masked_use,
             category: &cat,
             package: &pkg,
+            restrict: &cand.restrict,
+            properties: &cand.properties,
         });
         let mut new_use = old_use.as_ref().clone();
         let declared: HashSet<String> = cand
@@ -517,6 +519,8 @@ fn candidate_use_flags(
         masked_use: &candidate.masked_use,
         category,
         package,
+        restrict: &candidate.restrict,
+        properties: &candidate.properties,
     })
     .as_ref()
     .clone()

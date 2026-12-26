@@ -57,6 +57,14 @@ pub(crate) fn entry_use_flags(args: EntryUseFlagsArgs<'_>) -> HashSet<String> {
                 .get("MASKED_USE")
                 .map(String::as_str)
                 .unwrap_or_default(),
+            restrict: metadata
+                .get("RESTRICT")
+                .map(String::as_str)
+                .unwrap_or_default(),
+            properties: metadata
+                .get("PROPERTIES")
+                .map(String::as_str)
+                .unwrap_or_default(),
         })
         .as_ref()
         .clone()

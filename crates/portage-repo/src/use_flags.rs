@@ -18,6 +18,12 @@ pub struct EffectiveUseFlagsArgs<'a> {
     pub masked_use: &'a str,
     pub category: &'a str,
     pub package: &'a str,
+    /// Raw `RESTRICT` metadata; `test` (with `FEATURES=test`) is turned off
+    /// at the `pkginternal` tier when tests are restricted.
+    pub restrict: &'a str,
+    /// Raw `PROPERTIES` metadata; `ALLOW_TEST=network`/`privileged` lift a
+    /// `test_network`/`test_privileged` restriction.
+    pub properties: &'a str,
 }
 
 /// The USE flags in effect for one package: one continuous incremental
@@ -31,7 +37,8 @@ pub struct EffectiveUseFlagsArgs<'a> {
 /// per-level interleaved (see `resolved_use_mask_or_force`).
 ///
 /// Only the candidate's identity (`iuse`, `keywords`, `candidate_str`,
-/// `category`, `package`) is passed separately.
+/// `category`, `package`) and its raw `RESTRICT`/`PROPERTIES` metadata are
+/// passed separately.
 /// Portage: ebuild/config.py, regenerate over USE_ORDER
 pub fn effective_use_flags(args: EffectiveUseFlagsArgs<'_>) -> Rc<HashSet<String>> {
     let EffectiveUseFlagsArgs {
@@ -44,10 +51,12 @@ pub fn effective_use_flags(args: EffectiveUseFlagsArgs<'_>) -> Rc<HashSet<String
         masked_use,
         category,
         package,
+        restrict,
+        properties,
     } = args;
     // Memoised per (config USE context, candidate): the reference
     // workload calls this ~20k times for a few hundred distinct
-    // candidates. Pure in its six args; thread-local, lock-free.
+    // candidates. Pure in its arguments; thread-local, lock-free.
     // `category`/`package`/`iuse`/`keywords` all join the key even
     // though `candidate_str` usually implies them (`--dynamic-deps=n`
     // can pass vdb-built metadata for a tree cpv). `build_id` joins too:
@@ -64,6 +73,8 @@ pub fn effective_use_flags(args: EffectiveUseFlagsArgs<'_>) -> Rc<HashSet<String
         keywords.hash(&mut h);
         eapi.hash(&mut h);
         masked_use.hash(&mut h);
+        restrict.hash(&mut h);
+        properties.hash(&mut h);
         (
             h.finish(),
             build_id.map(str::to_string),
@@ -86,6 +97,8 @@ pub fn effective_use_flags(args: EffectiveUseFlagsArgs<'_>) -> Rc<HashSet<String
             masked_use,
             category,
             package,
+            restrict,
+            properties,
         },
     ));
     EUF_CACHE.with(|c| {
@@ -114,8 +127,89 @@ pub(crate) fn use_context_fingerprint(config: &portage_profile::Config) -> u64 {
     };
     base.hash(&mut h);
     config.autounmask_use.hash(&mut h);
+    config.package_env_vars.hash(&mut h);
+    config.pkgindex_env_raw.get("FEATURES").hash(&mut h);
+    config.other_vars.get("ALLOW_TEST").hash(&mut h);
     h.finish()
 }
+
+/// The candidate's `features` USE tokens: global `FEATURES=test` folded
+/// with matching `package.env` `FEATURES=` assignments, the calling
+/// environment last. Only `test` is modelled, as in Portage.
+// Portage: config.py, _grab_pkg_env; setcpv
+fn candidate_features_use(config: &portage_profile::Config, candidate_str: &str) -> Vec<String> {
+    let mut flags: HashSet<String> = config.features_use.iter().cloned().collect();
+    if !config.package_env_vars.is_empty() {
+        for (atom, vars) in &config.package_env_vars {
+            if !portage_dep::match_from_list(atom, &[candidate_str]).is_some_and(|m| !m.is_empty())
+            {
+                continue;
+            }
+            for (key, value) in vars {
+                if key == "FEATURES" {
+                    portage_profile::apply_incremental(value, &mut flags);
+                }
+            }
+        }
+        if let Some(calling) = config.pkgindex_env_raw.get("FEATURES") {
+            portage_profile::apply_incremental(calling, &mut flags);
+        }
+    }
+    if flags.contains("test") {
+        vec!["test".to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether the evaluated `RESTRICT` forbids tests for this candidate,
+/// honoring the `ALLOW_TEST` exceptions.
+// Portage: config.py, setcpv (`restrict_test`)
+fn test_restricted(
+    config: &portage_profile::Config,
+    iuse: &str,
+    use_flags: &HashSet<String>,
+    restrict: &str,
+    properties: &str,
+) -> bool {
+    if restrict.trim().is_empty() {
+        return false;
+    }
+    let valid = implicit_iuse_set(iuse, config);
+    let uselist: HashSet<String> = use_flags
+        .iter()
+        .filter(|flag| valid.contains(*flag))
+        .cloned()
+        .collect();
+    let reduce = |raw: &str| -> HashSet<String> {
+        if raw.trim().is_empty() {
+            return HashSet::new();
+        }
+        let tokens: Vec<String> = raw.split_whitespace().map(String::from).collect();
+        portage_use_reduce::use_reduce_flat(
+            &tokens,
+            &uselist,
+            portage_use_reduce::MatchMode::Normal,
+        )
+        .map(|flat| flat.into_iter().filter(|t| t != "||").collect())
+        .unwrap_or_default()
+    };
+    if !reduce(restrict).contains("test") {
+        return false;
+    }
+    let allow: HashSet<String> = config
+        .other_vars
+        .get("ALLOW_TEST")
+        .map(|v| v.split_whitespace().map(String::from).collect())
+        .unwrap_or_default();
+    if allow.contains("all") {
+        return false;
+    }
+    let props = reduce(properties);
+    !(props.contains("test_network") && allow.contains("network")
+        || props.contains("test_privileged") && allow.contains("privileged"))
+}
+
 pub(crate) struct EffectiveUseFlagsUncachedArgs<'a> {
     pub(crate) config: &'a portage_profile::Config,
     pub(crate) iuse: &'a str,
@@ -126,6 +220,8 @@ pub(crate) struct EffectiveUseFlagsUncachedArgs<'a> {
     pub(crate) masked_use: &'a str,
     pub(crate) category: &'a str,
     pub(crate) package: &'a str,
+    pub(crate) restrict: &'a str,
+    pub(crate) properties: &'a str,
 }
 
 pub(crate) fn effective_use_flags_uncached(
@@ -141,28 +237,19 @@ pub(crate) fn effective_use_flags_uncached(
         masked_use,
         category,
         package,
+        restrict,
+        properties,
     } = args;
     // The per-package walk, weakest layer first (see the fn doc):
     // env.d -> repo -> features -> pkginternal -> defaults -> conf ->
     // pkg -> env, then autounmask_use and the force/mask step.
-    let mut use_flags: HashSet<String> = HashSet::new();
-
-    // `env.d`: the lowest tier (see `Config::envd_use_tokens`).
-    for token in &config.envd_use_tokens {
-        portage_profile::apply_use_incremental(token, &mut use_flags);
-    }
-
-    // `repo`: `make.defaults` USE then `package.use`, before IUSE
-    // defaults. An empty repo name applies to every package; a named
-    // one only to that repo's candidates.
-    let candidate_repo = candidate_str.rsplit_once("::").map_or("", |(_, r)| r);
-    for (repo, tokens) in &config.repo_make_defaults_use {
-        if repo.is_empty() || repo == candidate_repo {
-            for token in tokens {
-                portage_profile::apply_use_incremental(token, &mut use_flags);
-            }
-        }
-    }
+    let features_use = candidate_features_use(config, candidate_str);
+    let features_has_test = features_use.iter().any(|t| t == "test");
+    let iuse_defaults: String = iuse
+        .split_whitespace()
+        .filter(|tok| tok.starts_with('+') || tok.starts_with('-'))
+        .collect::<Vec<_>>()
+        .join(" ");
     let apply_matching = |flags: &mut HashSet<String>, entries: &[(String, Vec<String>)]| {
         let mut matching = config_entries_matching_with_build_id(
             entries,
@@ -176,58 +263,82 @@ pub(crate) fn effective_use_flags_uncached(
             portage_profile::apply_use_incremental_iter(tokens, flags);
         }
     };
-    apply_matching(&mut use_flags, &config.package_use_repo);
+    let walk = |drop_test: bool| -> HashSet<String> {
+        let mut use_flags: HashSet<String> = HashSet::new();
 
-    // `features`: only `test` is modelled; a masked `test` still
-    // drops out in the force/mask step below.
-    for token in &config.features_use {
-        portage_profile::apply_use_incremental(token, &mut use_flags);
-    }
-
-    // `pkginternal`: only an explicit `+`/`-` marker contributes; a
-    // markerless IUSE token is a deliberate no-op.
-    let iuse_defaults: String = iuse
-        .split_whitespace()
-        .filter(|tok| tok.starts_with('+') || tok.starts_with('-'))
-        .collect::<Vec<_>>()
-        .join(" ");
-    portage_profile::apply_use_incremental(&iuse_defaults, &mut use_flags);
-
-    // `defaults`: one profile level at a time (that level's
-    // `make.defaults`, then its `package.use`); the flat tokens are the
-    // hand-built-`Config` fallback.
-    if config.profile_use_layers.is_empty() {
-        for token in &config.use_tokens {
+        // `env.d`: the lowest tier (see `Config::envd_use_tokens`).
+        for token in &config.envd_use_tokens {
             portage_profile::apply_use_incremental(token, &mut use_flags);
         }
-        apply_matching(&mut use_flags, &config.package_use);
-    } else {
-        for layer in &config.profile_use_layers {
-            for token in &layer.make_defaults_use {
+
+        // `repo`: `make.defaults` USE then `package.use`, before IUSE
+        // defaults. An empty repo name applies to every package; a named
+        // one only to that repo's candidates.
+        let candidate_repo = candidate_str.rsplit_once("::").map_or("", |(_, r)| r);
+        for (repo, tokens) in &config.repo_make_defaults_use {
+            if repo.is_empty() || repo == candidate_repo {
+                for token in tokens {
+                    portage_profile::apply_use_incremental(token, &mut use_flags);
+                }
+            }
+        }
+        apply_matching(&mut use_flags, &config.package_use_repo);
+
+        // `features`: only `test` is modelled; a masked `test` still
+        // drops out in the force/mask step below.
+        for token in &features_use {
+            portage_profile::apply_use_incremental(token, &mut use_flags);
+        }
+
+        // `pkginternal`: only an explicit `+`/`-` marker contributes; a
+        // markerless IUSE token is a deliberate no-op. `-test` from
+        // `RESTRICT=test` sits in this tier, below `defaults`/`conf`/`pkg`.
+        portage_profile::apply_use_incremental(&iuse_defaults, &mut use_flags);
+        if drop_test {
+            use_flags.remove("test");
+        }
+
+        // `defaults`: one profile level at a time (that level's
+        // `make.defaults`, then its `package.use`); the flat tokens are the
+        // hand-built-`Config` fallback.
+        if config.profile_use_layers.is_empty() {
+            for token in &config.use_tokens {
                 portage_profile::apply_use_incremental(token, &mut use_flags);
             }
-            apply_matching(&mut use_flags, &layer.package_use);
+            apply_matching(&mut use_flags, &config.package_use);
+        } else {
+            for layer in &config.profile_use_layers {
+                for token in &layer.make_defaults_use {
+                    portage_profile::apply_use_incremental(token, &mut use_flags);
+                }
+                apply_matching(&mut use_flags, &layer.package_use);
+            }
         }
+
+        // `conf`: `make.conf` USE, then the USE_EXPAND-folded values.
+        for token in &config.conf_use_tokens {
+            portage_profile::apply_use_incremental(token, &mut use_flags);
+        }
+
+        // `pkg`: `package.env` USE first, then user `package.use` on top.
+        apply_matching(&mut use_flags, &config.package_env_use);
+        apply_matching(&mut use_flags, &config.package_use_user);
+
+        // `env`: the process-environment `USE`, the strongest layer before
+        // force/mask.
+        for token in &config.env_use_tokens {
+            portage_profile::apply_use_incremental(token, &mut use_flags);
+        }
+
+        // `autounmask_use`: the resolver's already-decided USE changes, as
+        // the top tier (normally empty; see `Config::autounmask_use`).
+        apply_matching(&mut use_flags, &config.autounmask_use);
+        use_flags
+    };
+    let mut use_flags = walk(false);
+    if features_has_test && test_restricted(config, iuse, &use_flags, restrict, properties) {
+        use_flags = walk(true);
     }
-
-    // `conf`: `make.conf` USE, then the USE_EXPAND-folded values.
-    for token in &config.conf_use_tokens {
-        portage_profile::apply_use_incremental(token, &mut use_flags);
-    }
-
-    // `pkg`: `package.env` USE first, then user `package.use` on top.
-    apply_matching(&mut use_flags, &config.package_env_use);
-    apply_matching(&mut use_flags, &config.package_use_user);
-
-    // `env`: the process-environment `USE`, the strongest layer before
-    // force/mask.
-    for token in &config.env_use_tokens {
-        portage_profile::apply_use_incremental(token, &mut use_flags);
-    }
-
-    // `autounmask_use`: the resolver's already-decided USE changes, as
-    // the top tier (normally empty; see `Config::autounmask_use`).
-    apply_matching(&mut use_flags, &config.autounmask_use);
 
     // `_*` wildcards enable every `prefix_*` flag this candidate's
     // own IUSE declares; masked ones drop out below, and the `_*`
@@ -329,6 +440,8 @@ pub(crate) struct MaskedUseDecisionArgs<'a> {
     pub masked_use: &'a str,
     pub category: &'a str,
     pub package: &'a str,
+    pub restrict: &'a str,
+    pub properties: &'a str,
 }
 
 /// The candidate's profile `use.mask` stack (profile/package/stable), used
@@ -386,6 +499,8 @@ pub(crate) fn candidate_masked_use_decision(
         masked_use: &candidate.masked_use,
         category,
         package,
+        restrict: &candidate.restrict,
+        properties: &candidate.properties,
     })
 }
 
@@ -400,6 +515,8 @@ pub(crate) fn masked_use_decision(args: MaskedUseDecisionArgs<'_>) -> MaskedUseD
         masked_use,
         category,
         package,
+        restrict,
+        properties,
     } = args;
     if !md5_dict::eapi_has_masked_use(eapi) || masked_use.trim().is_empty() {
         return MaskedUseDecision {
@@ -417,6 +534,8 @@ pub(crate) fn masked_use_decision(args: MaskedUseDecisionArgs<'_>) -> MaskedUseD
         masked_use: "",
         category,
         package,
+        restrict,
+        properties,
     });
     let Ok(conditional_usemask) =
         portage_use_reduce::get_masked_use(masked_use, &pre_masked_use, None, false)

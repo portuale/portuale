@@ -57,6 +57,8 @@ pub(crate) fn flag_is_settable(args: FlagIsSettableArgs<'_>) -> bool {
         package,
         eapi: &candidate.eapi,
         masked_use: &candidate.masked_use,
+        restrict: &candidate.restrict,
+        properties: &candidate.properties,
     });
     use_flags.contains(flag) == desired
 }

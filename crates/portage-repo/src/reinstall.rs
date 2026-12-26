@@ -605,6 +605,8 @@ pub(crate) fn candidate_iuse_and_use(
         package,
         eapi: &candidate.eapi,
         masked_use: &candidate.masked_use,
+        restrict: &candidate.restrict,
+        properties: &candidate.properties,
     });
     Some((iuse, use_flags))
 }

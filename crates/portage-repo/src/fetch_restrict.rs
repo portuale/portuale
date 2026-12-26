@@ -37,6 +37,8 @@ pub(crate) fn use_flags_if_conditional(args: UseFlagsIfConditionalArgs<'_>) -> H
         package,
         eapi: &candidate.eapi,
         masked_use: &candidate.masked_use,
+        restrict: &candidate.restrict,
+        properties: &candidate.properties,
     })
     .as_ref()
     .clone()

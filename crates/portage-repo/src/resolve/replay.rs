@@ -43,6 +43,8 @@ pub(crate) fn replay_use_of(
             package: &e.package,
             eapi: &cand.eapi,
             masked_use: &cand.masked_use,
+            restrict: &cand.restrict,
+            properties: &cand.properties,
         })
         .as_ref()
         .clone(),

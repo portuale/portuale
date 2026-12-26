@@ -118,15 +118,23 @@ pub(crate) async fn run_one_phase(args: RunOnePhaseArgs<'_>) -> Result<i32, Stri
     if let Some(marker) = &exit_marker {
         let _ = std::fs::remove_file(marker);
     }
+    // Portage: EbuildPhase.py:417-426 — a failed `test` with
+    // `test-fail-continue` marks the phase complete and succeeds.
+    let result = match result {
+        Ok(code)
+            if code != 0
+                && phase == "test"
+                && feature_token_present(&features, "test-fail-continue") =>
+        {
+            let _ = std::fs::write(env.portage_builddir().join(".tested"), []);
+            Ok(0)
+        }
+        other => other,
+    };
     // Portage: EbuildPhase.py:389-420 returns on a failed phase before calling
     // `_post_phase_userpriv_perms` (:420), so the fixup runs only on success. The
-    // perms themselves are doebuild.py:2485-2498. `test` with `test-fail-continue`
-    // counts as success (EbuildPhase.py:393-402).
-    let failed = match &result {
-        Ok(0) => false,
-        Ok(_) => !(phase == "test" && feature_token_present(&features, "test-fail-continue")),
-        Err(_) => true,
-    };
+    // perms themselves are doebuild.py:2485-2498.
+    let failed = !matches!(&result, Ok(0));
     if userpriv_run && !failed {
         match build_ids {
             Some(ids) => apply_userpriv_post_perms(&env.t(), &env.home(), &ids),

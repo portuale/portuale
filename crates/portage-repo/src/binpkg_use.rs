@@ -240,6 +240,8 @@ pub(crate) fn binpkg_respect_use_ok_uncached(args: BinpkgRespectUseOkUncachedArg
                 package,
                 eapi: &candidate.eapi,
                 masked_use: &candidate.masked_use,
+                restrict: &candidate.restrict,
+                properties: &candidate.properties,
             });
             (old_iuse.clone(), cur_use, forced)
         }

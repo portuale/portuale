@@ -111,6 +111,8 @@ pub(crate) fn constraint_withheld_updates(
                                 package: &pin.cp.1,
                                 eapi: &cand.eapi,
                                 masked_use: &cand.masked_use,
+                                restrict: &cand.restrict,
+                                properties: &cand.properties,
                             });
                             let declared: HashSet<String> = cand
                                 .iuse

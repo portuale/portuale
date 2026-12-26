@@ -240,6 +240,8 @@ impl<'a> Memos<'a> {
                         package,
                         eapi: &c.eapi,
                         masked_use: &c.masked_use,
+                        restrict: &c.restrict,
+                        properties: &c.properties,
                     })
                     .as_ref()
                     .clone(),
@@ -420,6 +422,8 @@ impl<'a> Memos<'a> {
             package,
             eapi: &best.eapi,
             masked_use: &best.masked_use,
+            restrict: &best.restrict,
+            properties: &best.properties,
         });
         let mut out = BTreeMap::new();
         for key in keys {
@@ -1104,6 +1108,8 @@ fn planned_use(
             package,
             eapi: &best.eapi,
             masked_use: &best.masked_use,
+            restrict: &best.restrict,
+            properties: &best.properties,
         });
         out.insert(slot.node(), flags.iter().cloned().collect());
     }
