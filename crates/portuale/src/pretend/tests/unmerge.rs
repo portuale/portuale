@@ -38,6 +38,8 @@ fn execute_unmerge_forwards_quiet_and_noinfo_to_the_info_regen() {
         load_average: None,
         ordered: false,
         unmerge_deps: None,
+        clean_world: true,
+        active_sets: &[],
     });
     assert_eq!(format!("{rc:?}"), success);
     assert!(
@@ -62,6 +64,8 @@ fn execute_unmerge_forwards_quiet_and_noinfo_to_the_info_regen() {
         load_average: None,
         ordered: false,
         unmerge_deps: None,
+        clean_world: true,
+        active_sets: &[],
     });
     assert_eq!(format!("{rc:?}"), success);
     assert!(crate::mtimedb::read_info_mtimes(&root).is_empty());
@@ -88,6 +92,8 @@ fn unmerge_end_notice_skips_an_empty_removal_list() {
         load_average: None,
         ordered: false,
         unmerge_deps: None,
+        clean_world: true,
+        active_sets: &[],
     });
     assert_eq!(format!("{rc:?}"), format!("{:?}", ExitCode::SUCCESS));
     assert!(

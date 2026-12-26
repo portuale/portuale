@@ -667,6 +667,7 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         config,
         repos,
         preserve_order: result.ordered,
+        clean_world: deselect,
         pretend,
         json,
         ask,

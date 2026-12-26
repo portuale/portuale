@@ -6,6 +6,7 @@
 
 ## struct RunUnmergePretendArgs
 - `action`: Portage's `unmerge_action` -- threaded into the messages via Portage's `f"... {unmerge_action}"`. `--rage-clean` only differs by skipping `CLEAN_DELAY` + prerm/postrm.
+- `clean_world`: Portage's `unmerge()` `clean_world = myopts.get("--deselect") != "n"` (`unmerge.py:600-601`). `-C`/`--rage-clean` pass `!deselect_n`; `--depclean` passes its own `deselect` (`!deselect_n`); `--prune` stays true. False skips both per-package `deselect_from_world` and the active-set removal from `world_sets` (backlog #1332, `g18_sel` `deselect-n`).
 - `repos`: threaded into the post-removal GLEP 42 count notice (backlog #196 fix round 1: Portage's `post_emerge` after uninstall actions, `actions.py:4164-4175`).
 - `preserve_order`: Portage's `_unmerge_display` `ordered` flag (`unmerge.py:459`). Only `--depclean`'s own topologically-sorted cleanlist sets this (`run_depclean_pretend`).
 - `pretend`: `false` for a Portage `emerge -C <atom>` (no `--pretend`).
@@ -25,12 +26,16 @@
 - Header: Portage's `_unmerge_display` (`unmerge.py:195`) prints it only under `--pretend`/`--ask`, before the per-atom matching loop.
 - Accumulators: Portage's own `pkgmap` entry with its `selected`/`protected`/`omitted` sets; Portage's `unordered` dedup.
 - Removal: Portage's `unmerge()` (`unmerge.py:637-699`): once `_unmerge_display` returns EX_OK and we're not in `--pretend`, the packages are actually removed. The removal loop walks `pkgmap` in exactly the preview order.
-- Portage's `root_config.setconfig.active` -- the sets the user passed as `-C` targets. Excluded from the "still listed in package sets" check (their members are being removed from the set anyway).
+- Portage's `root_config.setconfig.active` -- the sets the user passed as `-C` targets. Excluded from the "still listed in package sets" check (their members are being removed from the set anyway). The same target order is carried as `active_sets` into `execute_unmerge`, which removes those names from `world_sets` after the loop (backlog #1331, `g18_sel` `unmerge-set`).
+- Wildcard target: when a non-set target contains `*` and is not a valid package atom (`is_valid_package_atom`), Portage's `action_uninstall` wildcard branch runs before `unmerge` (backlog #1340, `g18_sel` `wildcard-and-bare`): `expand_wildcard_target` parses it with `allow_wildcard`, filters installed packages through `match_from_list`, and emits `cat/pkg` (or `=cat/pkg-version` for `=*`) atoms, adding `:slot`/`::repo` and re-matching the recorded metadata when present.
 
 ## fn select_unmerge_targets
 - The one package `unmerge` always refuses: Portage's `PORTAGE_PACKAGE_ATOM`.
 - Bare name: Portage's `vartree.dep_match` "null category" lookup; ambiguous is Portage's `AmbiguousPackageName`.
 - Omitted: Portage's `vartree.dep_match(cp)` minus selected/protected.
+
+## fn expand_wildcard_target
+- Portage `_emerge/actions.py` `action_uninstall`'s `elif "*" in x` branch (`actions.py:2874-2910`): `Atom(x, allow_repo=True, allow_wildcard=True)`, reject with `!!! '<x>' is not a valid package atom.` / `Please check ebuild(5) for full details.` on `InvalidAtom`, then for each `vardb.cpv_all()` that matches via `match_from_list` build `cpv_getkey(cpv)` (`=` + version for the `=*` operator), append `:slot`/`::repo` when the wildcard atom carries them, and when slot or repo metadata is needed re-match against the installed metadata (`_pkg_str(cpv, repo)`), skipping candidates that fail. Portuale uses `all_installed_packages`, `installed_pkg_repo`, and `InstalledPackage::match_str`.
 
 ## fn unmerge_display_header_text (#521)
 - `_unmerge_display`'s two opening lines, as text so the unit test can pin them: for a non-`/` ROOT, `newline + ">>> Using system located in ROOT tree <ROOT>/"` (Portage's `settings["ROOT"]` already carries the trailing slash); under `--pretend`/`--ask`, `newline + ">>> These are the packages that would be unmerged:"`. `newline` is `"\n"` unless `--quiet`, hence the leading blank line on both. Shared by `-C`, `--clean`/`--rage-clean`, `--prune` and `--depclean`; `print_unmerge_display_header` is the printing wrapper. The legend block closes with a blank line (`unmerge.py:563-569` prints `...will not be removed.\n\n`).
@@ -45,6 +50,7 @@
 - This is the **raw process-env fallback**, for the CLI boundaries with no resolved config (`ebuild <file>`) and for the two `execute_unmerge` reads (`unmerge-backup`, `split-elog`) that predate its resolved `config` param (backlog #196 fix round 1) and keep the old fallback. Every build/merge path reads the resolved list instead: `config_features_list`/`config_features_string` here, `MergeOptions::set_resolved_features`, and `ebuild_phases::features_string`/`emerge_build::resolved_features`.
 
 ## struct ExecuteUnmergeArgs
+- `clean_world` / `active_sets`: Portage `unmerge()`'s `clean_world` gate and `setconfig.active` list (`unmerge.py:600,656,717-726`). `clean_world` is `--deselect != n`; false skips both per-package world cleanup (serial and the parallel worker) and the active-set removal after the loop. `active_sets` carries the `@name` targets in argument order for `deselect_sets_from_world`.
 - Portage 3.0.84 1075 fields: `jobs`/`load_average` come from `--jobs`/
   `--load-average` (threaded through `dispatch_queries` -> `dispatch_maintenance`
   -> `dispatch_removal`, and through the autoclean path), `ordered` is Portage's
@@ -70,6 +76,10 @@
 ## fn deselect_from_world
 - Ports Portage's `WorldSelectedPackagesSet.cleanPackage` (`_sets/files.py:336`), called by Portage's `unmerge()` right after each package is removed. The file rewrite matches Portage and `update_world_file` (Portage's `.write`). A world file that ends up empty is written empty (Portage's `replace([])`).
 - Parallel unmerge workers call it from several threads, so the read-modify-write runs under `root_unmerge_lock(root)`; Portage does the same under `sets["selected"].lock()`. Without it two removals can read the same file and one is lost.
+- Skipped when `clean_world` is false (`--deselect=n`), matching `clean_selected` (`unmerge.py:656-665`).
+
+## fn deselect_sets_from_world
+- Ports Portage's post-loop `for s in root_config.setconfig.active: sets["selected"].remove(SETPREFIX + s)` (`unmerge.py:718-726`; `EditablePackageSet.remove` discards the atom from `_nonatoms` and `WorldSelectedSetsSet.write` rewrites sorted). Removes only the `@name` entries actually targeted by this removal from `world_sets`, leaves the world file and unrelated sets alone, runs under `root_unmerge_lock`, and is skipped with `clean_world` false. No output; a no-match leaves the file untouched. Backlog #1331 (`g18_sel` `unmerge-set`).
 
 ## fn parallel_failure_report
 - Builds the `!!! unmerge FAILURE` / `!!! Log file` / `!!! Not unmerged:` text and the exit code (the first failure's own `returncode`, as `failures[0][1]`) so the failure path is testable.
@@ -91,8 +101,8 @@
   across the run, and gives each package a per-package `MergeOptions` clone
   with `log_file = build_log_path(...)` (so hook output and the failure message
   land in the reported log). Each worker takes `merge_critical_section()` around
-  `unmerge_one_installed` and `deselect_from_world` after success. Failure
-  reporting matches `_unmerge_parallel`: `!!! unmerge FAILURE: cpv`, optional
+  `unmerge_one_installed` and, when `clean_world`, `deselect_from_world` after
+  success. Failure reporting matches `_unmerge_parallel`: `!!! unmerge FAILURE: cpv`, optional
   `!!! Log file: 'path'` when it exists, `!!! Not unmerged: ...`, first failure
   return code (1) as exit; no further tasks start after a failure.
 - `_symlink_deps` is applied inside `run_parallel_unmerge` before the scheduler

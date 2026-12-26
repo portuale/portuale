@@ -70,6 +70,9 @@ pub(crate) struct RunUnmergePretendArgs<'a> {
     /// regrouped by `cat/pn`. Only `--depclean`'s topologically-sorted
     /// cleanlist sets this; a plain `--unmerge`/`-C` is always unordered.
     pub(crate) preserve_order: bool,
+    /// `--deselect` is not `n`: removal drops the packages' `world` entries
+    /// and any `@set` targets from `world_sets`.
+    pub(crate) clean_world: bool,
     /// `false` for a non-`--pretend` run: the header is suppressed and the
     /// removal runs after the display. `true` for `-pC` and for the
     /// `--depclean`/`--prune` preview reuse.
@@ -129,6 +132,7 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
         config,
         repos,
         preserve_order,
+        clean_world,
         pretend,
         json,
         ask,
@@ -187,10 +191,12 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
     let mut expanded: Vec<String> = Vec::new();
     // The sets passed as `-C` targets are excluded from the "still listed
     // in package sets" check below (their members are being removed anyway).
-    let mut active_sets: HashSet<String> = HashSet::new();
+    let mut active_sets: Vec<String> = Vec::new();
     for target in targets {
-        if let Some(name) = target.strip_prefix('@') {
-            active_sets.insert(name.to_string());
+        if let Some(name) = target.strip_prefix('@')
+            && !active_sets.iter().any(|n| n == name)
+        {
+            active_sets.push(name.to_string());
         }
         match *target {
             "@world" | "@selected" => match expand_selected(root, config_root) {
@@ -216,6 +222,12 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
             }
             other => match resolve_vdb_path_arg(other, root) {
                 Ok(Some(atom)) => expanded.push(atom),
+                Ok(None) if other.contains('*') && !is_valid_package_atom(other) => {
+                    match expand_wildcard_target(other, root) {
+                        Ok(atoms) => expanded.extend(atoms),
+                        Err(code) => return code,
+                    }
+                }
                 Ok(None) => expanded.push(other.to_string()),
                 Err(code) => return code,
             },
@@ -302,7 +314,7 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
     {
         Ok(sets) => sets
             .into_iter()
-            .filter(|(name, _)| !active_sets.contains(name))
+            .filter(|(name, _)| !active_sets.iter().any(|n| n == name))
             .collect(),
         Err(e) => {
             eprintln!("emerge: {e}");
@@ -398,6 +410,8 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
             load_average,
             ordered,
             unmerge_deps,
+            clean_world,
+            active_sets: &active_sets,
         });
     }
     if json {
@@ -656,6 +670,7 @@ pub(crate) struct ParallelUnmergeArgs<'a> {
     pub(crate) color: &'a Colorizer,
     pub(crate) jobs: usize,
     pub(crate) load_average: Option<f64>,
+    pub(crate) clean_world: bool,
 }
 
 fn append_failure_log(path: &Path, error: &str) {
@@ -686,6 +701,7 @@ pub(crate) fn run_parallel_unmerge(args: ParallelUnmergeArgs<'_>) -> Result<(), 
         color,
         jobs,
         load_average,
+        clean_world,
     } = args;
     let cpvs: Vec<String> = removal_list
         .iter()
@@ -754,7 +770,11 @@ pub(crate) fn run_parallel_unmerge(args: ParallelUnmergeArgs<'_>) -> Result<(), 
             deferred_delete: None,
         });
         drop(section);
-        let status = removed.and_then(|()| deselect_from_world(root, category, &package));
+        let status = if clean_world {
+            removed.and_then(|()| deselect_from_world(root, category, &package))
+        } else {
+            removed
+        };
         if let Err(e) = &status {
             append_failure_log(&log_path, e);
         }
@@ -794,6 +814,60 @@ pub(crate) fn parallel_failure_report(scheduler: &UnmergeScheduler) -> (String, 
     (report, retval)
 }
 
+/// Expand an unmerge target containing `*` like Portage's `action_uninstall`:
+/// keep the installed packages matching the wildcard atom, and turn each into
+/// the `cat/pkg` atom the unmerge selection matches (versioned for `=*`, with
+/// slot and repo when the wildcard carried them).
+/// Portage: _emerge/actions.py, action_uninstall
+fn expand_wildcard_target(target: &str, root: &Path) -> Result<Vec<String>, ExitCode> {
+    let opts = portage_dep::AtomOptions {
+        eapi: portage_dep::AtomEapi::None,
+        allow_wildcard: true,
+        allow_repo: Some(true),
+        allow_build_id: None,
+    };
+    let Ok(ext_atom) = portage_dep::parse_atom_with(target, &opts, "") else {
+        eprintln!("!!! '{target}' is not a valid package atom.");
+        eprintln!("!!! Please check ebuild(5) for full details.");
+        return Err(ExitCode::from(1));
+    };
+    let mut out = Vec::new();
+    let installed = portage_repo::all_installed_packages(root);
+    for pkg in installed.iter() {
+        let cpv = pkg.cpv();
+        if !portage_dep::match_from_list(target, &[cpv.as_str()]).is_some_and(|m| !m.is_empty()) {
+            continue;
+        }
+        let cp = format!("{}/{}", pkg.category, pkg.package);
+        let mut atom = if ext_atom.operator == portage_dep::Operator::EqGlob {
+            format!("={cp}-{}", pkg.version)
+        } else {
+            cp
+        };
+        let mut need_metadata = false;
+        if let Some(slot) = &ext_atom.slot {
+            atom = format!("{atom}:{slot}");
+            need_metadata = true;
+        }
+        if let Some(repo) = &ext_atom.repo {
+            atom = format!("{atom}::{repo}");
+            need_metadata = true;
+        }
+        if need_metadata {
+            let repo =
+                portage_repo::installed_pkg_repo(root, &pkg.category, &pkg.package, &pkg.version);
+            let candidate = format!("{}::{repo}", pkg.match_str(root));
+            if !portage_dep::match_from_list(&atom, &[candidate.as_str()])
+                .is_some_and(|m| !m.is_empty())
+            {
+                continue;
+            }
+        }
+        out.push(atom);
+    }
+    Ok(out)
+}
+
 /// Arguments of [`execute_unmerge`].
 pub(crate) struct ExecuteUnmergeArgs<'a> {
     pub(crate) removal_list: &'a [(String, String, String)],
@@ -821,6 +895,10 @@ pub(crate) struct ExecuteUnmergeArgs<'a> {
     pub(crate) ordered: bool,
     pub(crate) unmerge_deps:
         Option<&'a std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
+    /// `--deselect` is not `n`: clean removed packages from the world files.
+    pub(crate) clean_world: bool,
+    /// `@name` set targets given to this removal, dropped from `world_sets`.
+    pub(crate) active_sets: &'a [String],
 }
 
 pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
@@ -839,6 +917,8 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
         load_average,
         ordered,
         unmerge_deps,
+        clean_world,
+        active_sets,
     } = args;
     // `^C` / `SIGTERM` stop the removal and exit 128+N, like the merge runs.
     let _exit_on_signal =
@@ -894,6 +974,7 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
             color,
             jobs,
             load_average,
+            clean_world,
         }) {
             return code;
         }
@@ -941,7 +1022,7 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
                 eprintln!("emerge: {e}");
                 return ExitCode::from(1);
             }
-            if let Err(e) = deselect_from_world(root, category, package) {
+            if clean_world && let Err(e) = deselect_from_world(root, category, package) {
                 // The package itself is already removed above, so the notice prints.
                 // Portage: post_emerge.py, post_emerge
                 display_news_notice_if_any(repos, root, config, color);
@@ -949,6 +1030,13 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
                 return ExitCode::from(1);
             }
         }
+    }
+    if clean_world
+        && !active_sets.is_empty()
+        && let Err(e) = deselect_sets_from_world(root, active_sets)
+    {
+        eprintln!("emerge: {e}");
+        return ExitCode::from(1);
     }
     // Hand each removed package's `pkg_prerm`/`pkg_postrm` elog output to
     // the `echo`/`save`/`save_summary` modules.
@@ -1038,6 +1126,28 @@ pub(crate) fn deselect_from_world(
     let db = portage_vdb::for_root(root);
     let mut txn = db.begin_write().map_err(|e| e.to_string())?;
     txn.set_world(&portage_vdb::World { atoms: current })
+        .map_err(|e| e.to_string())?;
+    txn.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Drop the `@name` references a removal targeted from `world_sets`, leaving
+/// every other world atom and set alone.
+/// Portage: _emerge/unmerge.py, unmerge
+fn deselect_sets_from_world(root: &Path, active_sets: &[String]) -> Result<(), String> {
+    let lock = ebuild_merge::root_unmerge_lock(root);
+    let _held = lock.lock().unwrap_or_else(|p| p.into_inner());
+    let mut current = read_world_sets(root)?;
+    let before = current.len();
+    current.retain(|name| !active_sets.iter().any(|active| active == name));
+    if current.len() == before {
+        return Ok(());
+    }
+    current.sort();
+    current.dedup();
+    let db = portage_vdb::for_root(root);
+    let mut txn = db.begin_write().map_err(|e| e.to_string())?;
+    txn.set_world_sets(&portage_vdb::WorldSets { sets: current })
         .map_err(|e| e.to_string())?;
     txn.commit().map_err(|e| e.to_string())?;
     Ok(())

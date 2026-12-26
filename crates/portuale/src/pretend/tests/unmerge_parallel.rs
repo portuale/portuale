@@ -130,6 +130,7 @@ fn run_parallel(case: ParallelCase<'_>) -> Result<(), ExitCode> {
         color: &color,
         jobs,
         load_average: None,
+        clean_world: true,
     })
 }
 

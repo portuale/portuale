@@ -140,6 +140,7 @@ pub(crate) fn run_prune_pretend(args: RunPrunePretendArgs<'_>) -> ExitCode {
         config,
         repos,
         preserve_order: result.ordered,
+        clean_world: true,
         pretend,
         json,
         ask,
@@ -490,6 +491,8 @@ pub(crate) fn run_prune_nodeps_or_clean(args: RunPruneNodepsOrCleanArgs<'_>) -> 
             load_average,
             ordered: false,
             unmerge_deps: None,
+            clean_world: true,
+            active_sets: &[],
         });
     }
     if json {
