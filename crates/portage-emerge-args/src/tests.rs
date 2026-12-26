@@ -664,6 +664,22 @@ fn does_not_recognize_the_three_3_0_83_options() {
     }
 }
 
+/// Portage: lib/portage/dbapi/vartree.py, dblink._protect (`NOCONFMEM`).
+#[test]
+fn noconfmem_parses_as_a_flag() {
+    let args = argv(&["--noconfmem", "cat/pkg"]);
+    assert_eq!(
+        parse(&args).unwrap(),
+        vec![
+            opt(spec("--noconfmem"), None, 0, None),
+            Token::Positional {
+                text: "cat/pkg",
+                index: 1,
+            },
+        ]
+    );
+}
+
 /// Portage: lib/_emerge/main.py:18 (the options list).
 #[test]
 fn does_not_recognize_a_bundled_short_flag() {

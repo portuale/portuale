@@ -217,6 +217,14 @@ pub(crate) fn merge_tree(args: MergeTreeArgs<'_>) -> Result<String, String> {
                 stack.push(relative_path);
             } else if file_type.is_file() {
                 let src_md5 = md5_hex(&src)?;
+                let src_meta =
+                    std::fs::metadata(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+                // Portage exempts an empty `.keep*` marker from config protection.
+                // Portage: vartree.py, dblink.mergeme
+                let keep_marker = src_meta.len() == 0
+                    && dest
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with(".keep"));
                 // A protected path whose on-disk content differs is diverted to
                 // a fresh ._cfgNNNN_ sibling, unless cfgfiledict already
                 // remembers this src_md5 for this path (`NOCONFMEM` forces
@@ -224,7 +232,8 @@ pub(crate) fn merge_tree(args: MergeTreeArgs<'_>) -> Result<String, String> {
                 // Portage: dblink._protect
                 let mut write_dest = dest.to_path_buf();
                 let mut moveme = true;
-                let protected_path = is_protected(root, config_protect, config_protect_mask, &dest);
+                let protected_path =
+                    is_protected(root, config_protect, config_protect_mask, &dest) && !keep_marker;
                 if protected_path {
                     (write_dest, moveme) = protect_decision(ProtectDecisionArgs {
                         root,
@@ -246,9 +255,7 @@ pub(crate) fn merge_tree(args: MergeTreeArgs<'_>) -> Result<String, String> {
                     write_dest = backup;
                 }
 
-                let mtime = mtime_secs(
-                    &std::fs::metadata(&src).map_err(|e| format!("{}: {e}", src.display()))?,
-                )?;
+                let mtime = mtime_secs(&src_meta)?;
                 // `moveme == false` (confmem rejected this update): skip the copy
                 // entirely. `mtime` still uses the source's mtime for CONTENTS.
                 // Portage: vartree.py, mergeme

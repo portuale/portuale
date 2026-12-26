@@ -887,15 +887,15 @@ pub static OPTIONS: &[OptSpec] = &[
         kind: Kind::Value,
         implemented: true,
     },
+    OptSpec {
+        long: "--noconfmem",
+        short: None,
+        kind: Kind::Flag,
+        implemented: true,
+    },
     // Recognized by Portage but not accepted here.
     OptSpec {
         long: "--digest",
-        short: None,
-        kind: Kind::Flag,
-        implemented: false,
-    },
-    OptSpec {
-        long: "--noconfmem",
         short: None,
         kind: Kind::Flag,
         implemented: false,

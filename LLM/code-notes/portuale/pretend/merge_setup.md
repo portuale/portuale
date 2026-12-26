@@ -2,6 +2,7 @@
 The options every merge path shares: status mode, package and merge options, PORTAGE_TMPDIR.
 
 ## fn merge_setup
+- `--noconfmem` (Portage `actions.py:3094-3097`, `settings["NOCONFMEM"] = "1"`) is ORed into `MergeOptions::noconfmem` after `from_env`, so both the CLI flag and an exported `NOCONFMEM` force re-protection of remembered config updates.
 - Also rotates the resume list to its backup, as Portage does before a merge.
 - Backlog #185/#197: Portage `Scheduler._status_msg` (`Scheduler.py:2387-2397`) precedes every status line -- the first `>>> Emerging ...` among them -- with a blank line, unless the scheduler is in background mode (Portage `_background_mode`: parallel `--jobs`, `--quiet`, or `--quiet-build=y`, except a one-package mergelist without `--quiet` -- see `emerge_build::scheduler_status_mode`). Backlog #185 ported only the first blank with a `jobs`/`quiet` approximation; backlog #197 generalizes the rule to every status line, and the merge functions own every blank through their `StatusDisplay::status()` -- including the first, so no blank prints here (fix round 1 removed the duplicate that printed a second blank before the first `>>>` line).
 - `build_env`: the deterministic build-var set only, not every scalar (`PATH`/`HOME`/… are handled by `phase_env_vars` itself); `merge_one_source_entry` appends the per-entry `USE` on top.

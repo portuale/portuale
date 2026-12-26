@@ -392,6 +392,7 @@
 - [crates/portuale/src/ebuild_digest.rs](portuale/ebuild_digest.md) — `ebuild digest` / `manifest` (#863 S5-S6).
 - [crates/portuale/src/ebuild_direct.rs](portuale/ebuild_direct.md) — The `ebuild` commands that are not phases of the build chain (#863 S2-S4).
 - [crates/portuale/src/ebuild_merge/after_install.rs](portuale/ebuild_merge/after_install.md) — The post-install merge driver and same-slot unmerge.
+- [crates/portuale/src/ebuild_merge/cfg_notice.rs](portuale/ebuild_merge/cfg_notice.md) — The pending `._cfgNNNN_` update notice printed after a merge.
 - [crates/portuale/src/ebuild_merge/collisions.rs](portuale/ebuild_merge/collisions.md) — Blockers against installed packages and file collisions.
 - [crates/portuale/src/ebuild_merge/from_binpkg.rs](portuale/ebuild_merge/from_binpkg.md) — Merging a binary package.
 - [crates/portuale/src/ebuild_merge/fs_lock.rs](portuale/ebuild_merge/fs_lock.md) — The unmerge filesystem lock and its group form.

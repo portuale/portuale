@@ -711,6 +711,10 @@ fn merge_tree_force_protects_a_path_the_installed_instance_recorded_but_the_admi
         std::fs::read_to_string(root.join("etc/._cfg0000_foo.conf")).unwrap(),
         "new content"
     );
+    assert!(
+        !cfgfiledict.contains_key("/etc/foo.conf"),
+        "a missing destination does not record the offered update in config memory"
+    );
 }
 
 #[test]
@@ -823,6 +827,41 @@ fn merge_tree_noconfmem_reprotects_an_already_offered_update() {
         std::fs::read_to_string(root.join("etc/foo.conf")).unwrap(),
         "user's own edits"
     );
+}
+
+#[test]
+fn merge_tree_exempts_an_empty_keep_marker_from_protection() {
+    let tmp = tempdir();
+    let d = tmp.join("D");
+    let root = tmp.join("ROOT");
+    std::fs::create_dir_all(d.join("etc")).unwrap();
+    std::fs::write(d.join("etc/.keep_a"), b"").unwrap();
+    std::fs::create_dir_all(root.join("etc")).unwrap();
+    std::fs::write(root.join("etc/.keep_a"), b"user\n").unwrap();
+
+    let mut cfgfiledict = BTreeMap::new();
+    let contents = merge_tree(MergeTreeArgs {
+        d: &d,
+        root: &root,
+        category: "dev-libs",
+        installed_instance_pf: None,
+        protect_if_modified: false,
+        config_protect: "/etc",
+        config_protect_mask: "",
+        noconfmem: false,
+        cfgfiledict: &mut cfgfiledict,
+        xattrs: &XattrPolicy::default(),
+        listing: &mut MergeListing::new(false),
+    })
+    .expect("merge_tree succeeds");
+
+    assert!(!root.join("etc/._cfg0000_.keep_a").exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join("etc/.keep_a")).unwrap(),
+        ""
+    );
+    assert!(cfgfiledict.is_empty());
+    assert!(contents.contains("obj /etc/.keep_a "));
 }
 
 #[test]

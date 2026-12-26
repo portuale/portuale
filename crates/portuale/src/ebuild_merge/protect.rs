@@ -341,8 +341,8 @@ pub(crate) fn protect_decision(args: ProtectDecisionArgs<'_>) -> Result<(PathBuf
         // Portage's `dest_mode is None` (the live destination is missing).
         if matched.is_some() {
             // A previous instance recorded this path, so divert into a fresh
-            // `._cfgNNNN_` sibling instead of re-creating a removed path.
-            cfgfiledict.insert(abs_path.to_string(), src_md5.to_string());
+            // `._cfgNNNN_` sibling instead of re-creating a removed path. The
+            // config memory is not updated for a missing destination.
             return Ok((new_protect_filename(dest, src_md5)?, true));
         }
         return Ok((dest.to_path_buf(), true));

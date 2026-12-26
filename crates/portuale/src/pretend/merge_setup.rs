@@ -72,6 +72,7 @@ pub(crate) fn merge_setup(
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| portage_repo::portage_tmpdir_from_config(config));
     let mut merge_options = ebuild_merge::MergeOptions::from_env(shell, debug);
+    merge_options.noconfmem |= opts.noconfmem;
     // The compiler/make flags for every build phase's environment, from the
     // resolved config. `FEATURES` stays out (portuale models it separately).
     merge_options.build_env = crate::emerge_build::run_wide_phase_env(config);

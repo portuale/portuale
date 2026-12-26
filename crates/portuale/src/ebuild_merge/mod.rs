@@ -17,6 +17,7 @@
 use crate::ebuild_phases;
 
 mod after_install;
+mod cfg_notice;
 mod collisions;
 mod from_binpkg;
 mod fs_lock;
@@ -38,6 +39,7 @@ mod vdb_entry;
 mod tests;
 
 pub(crate) use after_install::*;
+pub(crate) use cfg_notice::*;
 pub(crate) use collisions::*;
 pub use from_binpkg::*;
 pub(crate) use fs_lock::*;

@@ -544,6 +544,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     }
     println!("{}", color.c("GOOD", "*** Resuming merge..."));
     let mut merge_options = ebuild_merge::MergeOptions::from_env(shell, debug);
+    merge_options.noconfmem |= emerge_opts.noconfmem;
     // Real `preinst_mask()`: config-resolved `INSTALL_MASK` + the
     // `no{man,info,doc}` `FEATURES` fold (the env read `from_env` did is
     // the `ebuild <file> merge` fallback -- override it here like the

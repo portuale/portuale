@@ -75,7 +75,8 @@ Parsing `emerge` arguments into `EmergeOpts`. Context moved out of the code comm
 - Portage "--changed-slot": `true_y_or_n` choices (`_emerge/main.py:413-415`, normalized `in true_y` at `:860-863`), the identical optional-value shape "--changed-deps" already has -- a bare occurrence inserts `"True"` via `insert_optional_args` (`:153` is in the `y_or_n` insert set, so only a separate `y`/`n` is consumed). No short alias (Portage main.py declares none).
 
 ## fn apply_build_opts
-- Owns `--changed-slot`, `--newrepo`, `--emptytree`, `--buildpkgonly`, `--buildpkg`, `--quiet-build`, `--keep-going`, `--debug`, `--resume`, in source order; the optional-value grounding is `## value-shape conventions`.
+- Owns `--changed-slot`, `--newrepo`, `--noconfmem`, `--emptytree`, `--buildpkgonly`, `--buildpkg`, `--quiet-build`, `--keep-going`, `--debug`, `--resume`, in source order; the optional-value grounding is `## value-shape conventions`.
+- `--noconfmem` (Portage boolean option, `main.py:18`): sets `EmergeOpts::noconfmem`, later ORed into `MergeOptions::noconfmem` so a remembered `._cfgNNNN_` update is offered again (#1349).
 
 ## fn apply_query_opts
 - --fuzzy-search (Portage `true_y_or_n`): `emerge --search`'s own `difflib.SequenceMatcher` fuzzy matching. Portage `action_search`: `fuzzy = myopts.get("--fuzzy-search") != "n"` -- ON by default, only `--fuzzy-search=n` disables it.

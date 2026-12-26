@@ -48,6 +48,14 @@ pub(crate) fn show_post_merge_notices(args: ShowPostMergeNoticesArgs<'_>) -> Opt
         // at `emerge @preserved-rebuild`, once the merge changed the vdb.
         // Portage: post_emerge.py, post_emerge
         crate::preserved_libs::show_preserved_libs_notice(root, &color, quiet, verbose > 0);
+        // Warn about pending `._cfgNNNN_` config updates the merge left.
+        // Portage: post_emerge.py, post_emerge; chk_updated_cfg_files.py
+        let reloaded = crate::emerge_build::env_d_reloaded(config);
+        let protect_config = reloaded.as_ref().unwrap_or(config);
+        let protect = protect_config
+            .resolved_incremental("CONFIG_PROTECT")
+            .unwrap_or_default();
+        crate::ebuild_merge::show_updated_cfg_files_notice(root, &protect, &color);
         // Print the GLEP 42 count notice a second time once the merge
         // changed the vdb. A merge failure prints it too when the vdb
         // changed; see `merge_failure_news_notice` on the failure arms.

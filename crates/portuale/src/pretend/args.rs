@@ -28,6 +28,7 @@ pub(crate) struct EmergeOpts<'a> {
     pub(crate) unordered_display: bool,
     pub(crate) columns: bool,
     pub(crate) alphabetical: bool,
+    pub(crate) noconfmem: bool,
     pub(crate) color_opt: Option<bool>,
     pub(crate) lib_check: bool,
     pub(crate) update: bool,
@@ -190,6 +191,8 @@ impl<'a> Default for EmergeOpts<'a> {
             columns: false,
             // --alphabetical: display-only USE ordering (see `use_suffix`).
             alphabetical: false,
+            // --noconfmem: ignore config memory and re-offer protected updates.
+            noconfmem: false,
             // --color y|n: a REQUIRED value, not an optional-value flag. `None` =
             // not given (fall through to the NO_COLOR/NOCOLOR/isatty gate).
             color_opt: None,
@@ -931,6 +934,7 @@ fn apply_build_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
             Some(_) => return Err(report_option(a.word)),
         },
         "--newrepo" => a.opts.newrepo = true,
+        "--noconfmem" => a.opts.noconfmem = true,
         "--emptytree" => a.opts.emptytree = true,
         "--buildpkgonly" => a.opts.buildpkgonly = true,
         "--fetchonly" => a.opts.fetchonly = true,
