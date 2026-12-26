@@ -89,7 +89,7 @@ fn directory_target_symlink_over_a_real_directory_is_ignored_and_backed_up() {
 
     let empty_plib = HashMap::new();
     let empty_blocked = HashSet::new();
-    let (collisions, symlink_collisions, _, image_files, image_symlinks) =
+    let (collisions, symlink_collisions, _, image_files, image_symlinks, _) =
         find_collisions(FindCollisionsArgs {
             d: &image,
             root: &root,
@@ -178,9 +178,8 @@ fn blockers_from_flat_deps_matches_only_blocker_atoms_against_the_vdb() {
     );
 }
 
-/// `find_owners`/`owns_path` read each vdb entry's file list through the
-/// `PackagesDb` seam, splitting the `pf` directory name back into its
-/// `(package, version)` key and stripping the `CONTENTS` leading `/`.
+/// `find_owners`/`owns_path` read each installed entry's `CONTENTS`
+/// through the installed-db seam.
 #[test]
 fn find_owners_reads_contents_through_the_packages_db_seam() {
     let tmp = tempdir();
@@ -219,5 +218,224 @@ fn find_owners_reads_contents_through_the_packages_db_seam() {
     assert!(
         find_owners(&root, &["/usr/share/findownerspkg/stray.txt".to_string()]).is_empty(),
         "a path no installed entry recorded stays unclaimed"
+    );
+}
+
+/// Portage `dblink._match_contents` and `_owners_db` `_dir_aliases`: two
+/// spellings of one directory behind a symlink are the same target path.
+#[test]
+fn collision_and_owner_match_across_symlinked_parent_directory() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    let image = tmp.join("image");
+    std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+    std::os::unix::fs::symlink("usr/bin", root.join("bin")).unwrap();
+    std::fs::write(root.join("usr/bin/x"), b"from a\n").unwrap();
+    let vdb = root.join("var/db/pkg/dev-libs/coll-a-1");
+    std::fs::create_dir_all(&vdb).unwrap();
+    std::fs::write(vdb.join("SLOT"), "0\n").unwrap();
+    std::fs::write(vdb.join("CONTENTS"), "dir /bin\nobj /bin/x abc 123\n").unwrap();
+
+    std::fs::create_dir_all(image.join("usr/bin")).unwrap();
+    std::fs::write(image.join("usr/bin/x"), b"from b\n").unwrap();
+
+    let empty_plib = HashMap::new();
+    let empty_blocked = HashSet::new();
+    let (collisions, symlink_collisions, _, _, _, internal) = find_collisions(FindCollisionsArgs {
+        d: &image,
+        root: &root,
+        category: "dev-libs",
+        package: "coll-b",
+        slot: "0",
+        config_protect: "/etc",
+        config_protect_mask: "/etc/env.d",
+        plib_inodes: &empty_plib,
+        blocked: &empty_blocked,
+    })
+    .unwrap();
+    assert_eq!(collisions, vec!["/usr/bin/x".to_string()]);
+    assert!(symlink_collisions.is_empty());
+    assert!(internal.is_empty());
+    assert_eq!(
+        find_owners(&root, &collisions),
+        BTreeMap::from([(
+            "dev-libs/coll-a-1".to_string(),
+            vec!["/usr/bin/x".to_string()]
+        )])
+    );
+    assert!(owns_path(&root, "dev-libs", "coll-a", "1", "/usr/bin/x"));
+    assert!(owns_path_pf(&root, "dev-libs", "coll-a-1", "/usr/bin/x"));
+
+    // Same package in the same slot (`own_versions`) and a blocker both
+    // exclude the path through `isowner`, so an upgrade is not a collision.
+    let (own_collisions, _, _, _, _, _) = find_collisions(FindCollisionsArgs {
+        d: &image,
+        root: &root,
+        category: "dev-libs",
+        package: "coll-a",
+        slot: "0",
+        config_protect: "/etc",
+        config_protect_mask: "/etc/env.d",
+        plib_inodes: &empty_plib,
+        blocked: &empty_blocked,
+    })
+    .unwrap();
+    assert!(
+        own_collisions.is_empty(),
+        "own upgrade excluded: {own_collisions:?}"
+    );
+
+    let blocked = HashSet::from([("dev-libs".to_string(), "coll-a-1".to_string())]);
+    let (blocker_collisions, _, _, _, _, _) = find_collisions(FindCollisionsArgs {
+        d: &image,
+        root: &root,
+        category: "dev-libs",
+        package: "coll-b",
+        slot: "0",
+        config_protect: "/etc",
+        config_protect_mask: "/etc/env.d",
+        plib_inodes: &empty_plib,
+        blocked: &blocked,
+    })
+    .unwrap();
+    assert!(
+        blocker_collisions.is_empty(),
+        "blocker excluded: {blocker_collisions:?}"
+    );
+}
+
+/// Portage `_collision_protect` `internal_collisions` and `_compare_files`
+/// skipped types (`vartree.py`, `dblink._collision_protect`).
+#[test]
+fn internal_collision_via_lib64_symlink_ignores_identical_files() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    let image = tmp.join("image");
+    std::fs::create_dir_all(root.join("usr/lib")).unwrap();
+    std::os::unix::fs::symlink("lib", root.join("usr/lib64")).unwrap();
+    std::fs::create_dir_all(image.join("usr/lib")).unwrap();
+    std::fs::create_dir_all(image.join("usr/lib64")).unwrap();
+    std::fs::write(image.join("usr/lib/f"), b"one\n").unwrap();
+    std::fs::write(image.join("usr/lib64/f"), b"two\n").unwrap();
+
+    let run = |d: &Path| {
+        find_collisions(FindCollisionsArgs {
+            d,
+            root: &root,
+            category: "dev-libs",
+            package: "icol",
+            slot: "0",
+            config_protect: "/etc",
+            config_protect_mask: "/etc/env.d",
+            plib_inodes: &HashMap::new(),
+            blocked: &HashSet::new(),
+        })
+        .unwrap()
+    };
+    let (collisions, _, _, files, _, internal) = run(&image);
+    assert!(collisions.is_empty(), "nothing pre-exists on ROOT");
+    assert_eq!(files, 2);
+    assert_eq!(
+        internal,
+        vec![(
+            "/usr/lib/f".to_string(),
+            vec!["/usr/lib/f".to_string(), "/usr/lib64/f".to_string()]
+        )]
+    );
+    let msg = internal_collision_message(InternalCollisionMessageArgs {
+        cpv: "dev-libs/icol-1",
+        root: &root,
+        internal: &internal,
+    });
+    assert!(
+        msg.contains("internal collisions between non-identical files"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("NOT merged due to internal collisions"),
+        "{msg}"
+    );
+
+    // Identical content with different mtimes: no internal collision.
+    std::fs::write(image.join("usr/lib64/f"), b"one\n").unwrap();
+    filetime::set_file_mtime(
+        image.join("usr/lib/f"),
+        filetime::FileTime::from_unix_time(1000000, 0),
+    )
+    .unwrap();
+    filetime::set_file_mtime(
+        image.join("usr/lib64/f"),
+        filetime::FileTime::from_unix_time(2000000, 0),
+    )
+    .unwrap();
+    assert!(run(&image).5.is_empty(), "identical content ignores mtime");
+
+    // One hardlinked inode in ${D}: also identical.
+    std::fs::remove_file(image.join("usr/lib64/f")).unwrap();
+    std::fs::hard_link(image.join("usr/lib/f"), image.join("usr/lib64/f")).unwrap();
+    assert!(
+        run(&image).5.is_empty(),
+        "same inode is never an internal collision"
+    );
+}
+
+/// Removal never deletes a file another installed package still claims,
+/// even with `unmerge-orphans` on; once the other package is removed too,
+/// the file goes.
+#[test]
+fn unmerge_keeps_a_file_still_claimed_by_another_package() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+    std::os::unix::fs::symlink("usr/bin", root.join("bin")).unwrap();
+    std::fs::write(root.join("usr/bin/x"), b"shared\n").unwrap();
+    let meta = std::fs::symlink_metadata(root.join("usr/bin/x")).unwrap();
+    let mtime = mtime_secs(&meta).unwrap();
+    let md5 = md5_hex(&root.join("usr/bin/x")).unwrap();
+
+    for (pf, dir, path) in [
+        ("unm-a-1", "/bin", "/bin/x"),
+        ("unm-b-1", "/usr/bin", "/usr/bin/x"),
+    ] {
+        let dir_path = root.join("var/db/pkg/app-misc").join(pf);
+        std::fs::create_dir_all(&dir_path).unwrap();
+        std::fs::write(dir_path.join("SLOT"), "0\n").unwrap();
+        std::fs::write(
+            dir_path.join("CONTENTS"),
+            format!("dir /usr\ndir {dir}\nobj {path} {md5} {mtime}\n"),
+        )
+        .unwrap();
+    }
+
+    let unmerge = |pf: &str, pn: &str| {
+        crate::ebuild_unmerge::unmerge_pkgfiles_into(
+            crate::ebuild_unmerge::UnmergePkgfilesIntoArgs {
+                root: &root,
+                category: "app-misc",
+                pn,
+                pf,
+                also_keep: &[],
+                options: &crate::ebuild_unmerge::UnmergeOptions::default(),
+                is_replacement: false,
+                replacement_preserved: &BTreeMap::new(),
+                replacement_needed: &[],
+                retire: None,
+                listing: &mut MergeListing::new(false),
+            },
+        )
+        .unwrap();
+    };
+
+    unmerge("unm-a-1", "unm-a");
+    assert!(
+        root.join("usr/bin/x").is_file(),
+        "b still owns the live file"
+    );
+    assert!(root.join("var/db/pkg/app-misc/unm-b-1").is_dir());
+
+    unmerge("unm-b-1", "unm-b");
+    assert!(
+        !root.join("usr/bin/x").exists(),
+        "last owner removes the file"
     );
 }

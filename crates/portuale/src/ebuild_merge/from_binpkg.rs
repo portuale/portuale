@@ -398,6 +398,7 @@ pub fn merge_binpkg(
         plib_collisions,
         image_files,
         image_symlinks,
+        internal_collisions,
     } = merge_binpkg_find_collisions(MergeBinpkgFindCollisionsArgs {
         root,
         build_info: &build_info,
@@ -412,6 +413,14 @@ pub fn merge_binpkg(
     // Portage: vartree.py, dblink._collision_protect, dblink.treewalk
     let mut listing = MergeListing::new(options.direct);
     listing.collision_line(image_files + image_symlinks);
+    let cpv = format!("{category}/{pf}");
+    if !internal_collisions.is_empty() {
+        return Err(internal_collision_message(InternalCollisionMessageArgs {
+            cpv: &cpv,
+            root,
+            internal: &internal_collisions,
+        }));
+    }
     let protect_owned_abort = options.protect_owned
         && !collisions.is_empty()
         && !find_owners(root, &collisions).is_empty();
@@ -419,7 +428,6 @@ pub fn merge_binpkg(
         || (options.collision_protect && !collisions.is_empty())
         || protect_owned_abort
     {
-        let cpv = format!("{category}/{pf}");
         return Err(collision_message(
             root,
             &cpv,
@@ -504,6 +512,7 @@ pub(crate) struct MergeBinpkgFindCollisionsOut {
     pub(crate) plib_collisions: BTreeMap<String, BTreeSet<String>>,
     pub(crate) image_files: usize,
     pub(crate) image_symlinks: usize,
+    pub(crate) internal_collisions: Vec<(String, Vec<String>)>,
 }
 
 /// The values [`merge_binpkg_find_collisions`] reads from its caller.
@@ -539,18 +548,24 @@ pub(crate) fn merge_binpkg_find_collisions(
         }
     }
     let blocked = blockers_from_flat_deps(root, &flat_deps);
-    let (collisions, symlink_collisions, plib_collisions, image_files, image_symlinks) =
-        find_collisions(FindCollisionsArgs {
-            d: image,
-            root,
-            category,
-            package,
-            slot: main_slot,
-            config_protect: &options.config_protect,
-            config_protect_mask: &options.config_protect_mask,
-            plib_inodes: &plib_inodes,
-            blocked: &blocked,
-        })?;
+    let (
+        collisions,
+        symlink_collisions,
+        plib_collisions,
+        image_files,
+        image_symlinks,
+        internal_collisions,
+    ) = find_collisions(FindCollisionsArgs {
+        d: image,
+        root,
+        category,
+        package,
+        slot: main_slot,
+        config_protect: &options.config_protect,
+        config_protect_mask: &options.config_protect_mask,
+        plib_inodes: &plib_inodes,
+        blocked: &blocked,
+    })?;
     Ok(MergeBinpkgFindCollisionsOut {
         plib_registry,
         collisions,
@@ -558,6 +573,7 @@ pub(crate) fn merge_binpkg_find_collisions(
         plib_collisions,
         image_files,
         image_symlinks,
+        internal_collisions,
     })
 }
 

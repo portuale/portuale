@@ -9,6 +9,7 @@
 //! recomputed fresh instead of reusing a prior merge's.
 
 use crate::ebuild_merge;
+use crate::ebuild_merge::{contents_isowner, contents_match_contents, recorded_parent_inodes};
 use crate::ebuild_phases;
 use crate::env_update;
 use std::collections::{BTreeMap, BTreeSet};
@@ -159,81 +160,6 @@ fn uninstall_ignore_matches(patterns: &[String], abs_path: &str) -> bool {
         .any(|p| crate::install_mask::fnmatch(abs_path, p))
 }
 
-/// Live `(dev, ino)` of every recorded path's parent directory, each with
-/// the recorded parents behind it. Portage builds the same map per dblink
-/// to match a path through a symlinked directory by inode.
-/// Portage: dbapi/vartree.py, dblink._match_contents (`_contents_inodes`)
-fn recorded_parent_inodes(root: &Path, text: &str) -> BTreeMap<(u64, u64), Vec<String>> {
-    let mut map: BTreeMap<(u64, u64), Vec<String>> = BTreeMap::new();
-    let mut stat_done: BTreeSet<String> = BTreeSet::new();
-    for (_, recorded) in portage_vdb::paths(text) {
-        let parent = Path::new(recorded.trim_start_matches('/'))
-            .parent()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if !stat_done.insert(parent.clone()) {
-            continue;
-        }
-        if let Ok(meta) = std::fs::metadata(root.join(&parent)) {
-            map.entry((meta.dev(), meta.ino()))
-                .or_default()
-                .push(parent);
-        }
-    }
-    map
-}
-
-/// The recorded path Portage's `dblink._match_contents` returns for
-/// `abs_path`: the exact path, or the path rebuilt under a recorded
-/// parent whose live `(dev, ino)` equals the queried parent's (both
-/// stats follow symlinks, so either spelling of one directory matches).
-/// `None` is "not owned". Portage also consults implicit parent `dir`
-/// entries and shortcuts on the basename; with real merges every
-/// ancestor is recorded explicitly, so neither changes the verdict.
-/// Portage: dbapi/vartree.py, dblink._match_contents.
-fn contents_match_contents(
-    root: &Path,
-    text: &str,
-    abs_path: &str,
-    inodes: &BTreeMap<(u64, u64), Vec<String>>,
-) -> Option<String> {
-    if ebuild_merge::contents_text_owns(text, abs_path) {
-        return Some(abs_path.to_string());
-    }
-    let rel = abs_path.trim_start_matches('/');
-    let path = Path::new(rel);
-    let (Some(parent), Some(base)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
-    else {
-        return None;
-    };
-    let Ok(parent_meta) = std::fs::metadata(root.join(parent)) else {
-        return None;
-    };
-    let parents = inodes.get(&(parent_meta.dev(), parent_meta.ino()))?;
-    parents.iter().find_map(|dir| {
-        let rebuilt = if dir.is_empty() {
-            format!("/{base}")
-        } else {
-            format!("/{dir}/{base}")
-        };
-        ebuild_merge::contents_text_owns(text, &rebuilt).then_some(rebuilt)
-    })
-}
-
-/// Whether the package whose `CONTENTS` is `text` owns `abs_path`: the
-/// exact path, or Portage's narrow parent-inode form — the live parent
-/// directory's `(dev, ino)` equals a recorded parent's, and the path
-/// rebuilt under that recorded parent is itself recorded.
-/// Portage: dbapi/vartree.py, dblink._match_contents.
-fn contents_isowner(
-    root: &Path,
-    text: &str,
-    abs_path: &str,
-    inodes: &BTreeMap<(u64, u64), Vec<String>>,
-) -> bool {
-    contents_match_contents(root, text, abs_path, inodes).is_some()
-}
-
 /// Whether `text` owns `abs_path`: the exact path, or any recorded path
 /// holding it as a proper prefix component. Portage's `getcontents`
 /// materialises implicit parent `dir` entries, so a file installed
@@ -256,6 +182,9 @@ struct RemoveContentsArgs<'a> {
     category: &'a str,
     pf: &'a str,
     others_in_slot: &'a [String],
+    /// `CONTENTS` texts of other installed packages sharing basenames with
+    /// this package; consulted so removal never deletes their files.
+    other_owner_texts: &'a [String],
     /// The members of `others_in_slot` that are the package being merged
     /// over this one; their ownership comes from the new image's `CONTENTS`.
     replacing: &'a [String],
@@ -293,6 +222,7 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
         category,
         pf,
         others_in_slot,
+        other_owner_texts,
         replacing,
         config_protect,
         config_protect_mask,
@@ -314,7 +244,7 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
     let mut protected_symlinks: ProtectedSymlinks = BTreeMap::new();
     let mut dirs: Vec<(PathBuf, (u64, u64))> = Vec::new();
 
-    // Each other instance's `CONTENTS`, read once.
+    // Each other instance's `CONTENTS`, read once, plus other packages' claims.
     let owner_texts: Vec<Option<String>> = others_in_slot
         .iter()
         .map(|other_pf| {
@@ -324,6 +254,7 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
                 ebuild_merge::read_contents_pf(root, category, other_pf)
             }
         })
+        .chain(other_owner_texts.iter().cloned().map(Some))
         .collect();
     // Portage memoizes `_contents_inodes` per dblink; the maps are built
     // once here so the per-entry `is_owned` check stats nothing itself.
@@ -409,8 +340,7 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
         }
 
         if is_owned {
-            // Another same-slot instance claims this path: skip before
-            // the mtime check (most often an in-place upgrade).
+            // Another package claims this path: skip before the mtime check.
             listing.unmerge_replaced(&entry.node_type, &dest);
             continue;
         } else if cfgfiledict.contains_key(&entry.abs_path) {
@@ -604,6 +534,75 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
         elog.push(String::new());
     }
     Ok(elog)
+}
+
+/// Arguments of [`other_owner_texts`].
+struct OtherOwnerTextsArgs<'a> {
+    root: &'a Path,
+    category: &'a str,
+    pf: &'a str,
+    others_in_slot: &'a [String],
+    already_unmerged: &'a [String],
+    contents_text: &'a str,
+}
+
+/// The path field of a `CONTENTS` line without full metadata parsing.
+fn contents_line_path(line: &str) -> Option<&str> {
+    let (kind, rest) = line.split_once(' ')?;
+    let end = if kind == "sym" {
+        rest.rfind(" -> ")
+    } else {
+        rest.find(' ')
+    }
+    .unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
+/// `CONTENTS` texts of other installed packages listing at least one of the
+/// same basenames as `contents_text` (excluding self, `others_in_slot`
+/// already read by the caller, and `already_unmerged`).
+fn other_owner_texts(args: OtherOwnerTextsArgs<'_>) -> Vec<String> {
+    let OtherOwnerTextsArgs {
+        root,
+        category,
+        pf,
+        others_in_slot,
+        already_unmerged,
+        contents_text,
+    } = args;
+    let basenames: BTreeSet<&str> = contents_text
+        .lines()
+        .filter_map(contents_line_path)
+        .map(|p| p.rsplit_once('/').map_or(p, |(_, b)| b))
+        .collect();
+    if basenames.is_empty() {
+        return Vec::new();
+    }
+    let Ok(all) = portage_vdb::for_root(root).read_file_all("CONTENTS") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (key, bytes) in all {
+        if key.category == category
+            && (key.pf == pf
+                || others_in_slot.contains(&key.pf)
+                || already_unmerged.contains(&key.pf))
+        {
+            continue;
+        }
+        let Some(bytes) = bytes else { continue };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        if text
+            .lines()
+            .filter_map(contents_line_path)
+            .any(|p| basenames.contains(p.rsplit_once('/').map_or(p, |(_, b)| b)))
+        {
+            out.push(text.to_string());
+        }
+    }
+    out
 }
 
 /// Arguments of [`unmerge_protected_symlinks`].
@@ -1132,11 +1131,20 @@ pub(crate) fn unmerge_pkgfiles_into(
         })?
     };
 
+    let other_owners = other_owner_texts(OtherOwnerTextsArgs {
+        root,
+        category,
+        pf,
+        others_in_slot: &others_in_slot,
+        already_unmerged: &options.already_unmerged,
+        contents_text: &contents_text,
+    });
     let elog = remove_contents(RemoveContentsArgs {
         root,
         category,
         pf,
         others_in_slot: &others_in_slot,
+        other_owner_texts: &other_owners,
         replacing: also_keep,
         config_protect: &options.config_protect,
         config_protect_mask: &options.config_protect_mask,

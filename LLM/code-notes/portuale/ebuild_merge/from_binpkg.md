@@ -23,6 +23,7 @@ Merging a binary package.
 
 ## fn merge_binpkg_find_collisions
 - `FEATURES=collision-protect` / `protect-owned`, Portage's blocker exclusion (`mypkglist = others_in_slot + blockers` -- the blocker term reads the binpkg's already-USE-reduced `*DEPEND` build-info files, `blockers_from_flat_deps`), and preserve-libs collision exclusion + `unregister_preserved_libs` all run, identical to the source `merge_after_install`.
+- #1322: `MergeBinpkgFindCollisionsOut` also carries `internal_collisions` from `find_collisions`; `merge_binpkg` aborts with `internal_collision_message` before `protect-owned`/`collision-protect`, identical to `merge_after_install` (Portage `vartree.py:4803-4840`).
 
 ## fn merge_binpkg_finish
 - Postinst is Portage's `treewalk()` order with Portage's `_postinst_failure` semantics ("It's stupid to bail out here"): non-zero exit is logged, never fatal. `PORTAGE_UPDATE_ENV` points at the vdb entry's own `environment.bz2` (just written, verbatim from the binpkg); `phase-functions.sh` regenerates it from the live merge-time environment (Portage `vartree.py:5334`), so the vdb env carries the resolved merge-time `FEATURES` and drops stale build-host locals (see `ebuild_phases::run_phase_from_saved_env`). The live entry's own path is `InstalledDb::entry_path` (N9), or a scratch copy on a database backend (see `merge_after_install`).

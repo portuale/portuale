@@ -164,12 +164,14 @@ pub(crate) fn blockers_from_flat_deps(
 /// function's `collisions` plus `find_owners`, not inside. Walks `d`
 /// read-only and file/symlink-only (directories merging into existing
 /// directories are normal). Returns `(collisions, symlink_collisions,
-/// plib_collisions, file_count, symlink_count)` as `ROOT`-relative
-/// absolute paths; only the caller decides whether `collisions` aborts,
-/// `symlink_collisions` always should, `plib_collisions` never does.
+/// plib_collisions, file_count, symlink_count, internal_collisions)` as
+/// `ROOT`-relative absolute paths; `symlink_collisions` and
+/// `internal_collisions` always abort, `plib_collisions` never does, and
+/// the caller decides whether `collisions` aborts. Each internal
+/// collision is `(target path, image paths landing on it)`.
 // Portage: vartree.py, dblink._collision_protect
 //
-// The trailing `(usize, usize)` is the collision line's `N`: regular
+// The `(usize, usize)` pair is the collision line's `N`: regular
 // files in the image (`file_list`) plus non-directory symlinks
 // (`symlink_list`) — directories are never counted.
 pub(crate) type CollisionsResult = Result<
@@ -179,6 +181,7 @@ pub(crate) type CollisionsResult = Result<
         BTreeMap<String, BTreeSet<String>>,
         usize,
         usize,
+        Vec<(String, Vec<String>)>,
     ),
     String,
 >;
@@ -222,6 +225,8 @@ pub(crate) fn find_collisions(args: FindCollisionsArgs<'_>) -> CollisionsResult 
     // Portage: vartree.py, `dblink.treewalk` (`filelist`/`linklist`).
     let mut file_count = 0usize;
     let mut symlink_count = 0usize;
+    let canon_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut image_targets: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
     let mut stack: Vec<PathBuf> = vec![PathBuf::new()];
     while let Some(relative_dir) = stack.pop() {
         let src_dir = d.join(&relative_dir);
@@ -261,6 +266,12 @@ pub(crate) fn find_collisions(args: FindCollisionsArgs<'_>) -> CollisionsResult 
                 file_count += 1;
             }
 
+            let target = resolved_image_target(ImageTargetArgs {
+                root: &canon_root,
+                relative_path: &relative_path,
+            });
+            image_targets.entry(target).or_default().push(relative_path);
+
             let Ok(dest_meta) = std::fs::symlink_metadata(&dest) else {
                 continue;
             };
@@ -292,41 +303,274 @@ pub(crate) fn find_collisions(args: FindCollisionsArgs<'_>) -> CollisionsResult 
             collisions.push(abs_path);
         }
     }
+    let internal_collisions = find_internal_collisions(FindInternalCollisionsArgs {
+        d,
+        targets: &image_targets,
+    });
     Ok((
         collisions,
         symlink_collisions,
         plib_collisions,
         file_count,
         symlink_count,
+        internal_collisions,
     ))
 }
 
-/// For each collision, the installed packages claiming it. A fresh scan
-/// of every installed `CONTENTS` per abort (an error path only); no
-/// persistent reverse index.
-///
-/// Above `portage-vdb`, two behaviours stay here: an entry name that is
-/// not `<package>-<version>` claims nothing, and the result is regrouped
-/// as `category/pf` -> matched collision strings. `owns_path` reads
-/// through the `PackagesDb` seam.
-pub(crate) fn find_owners(root: &Path, collisions: &[String]) -> BTreeMap<String, Vec<String>> {
-    let mut owners: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let paths: Vec<&[u8]> = collisions.iter().map(|c| c.as_bytes()).collect();
-    let Ok(claims) = portage_vdb::for_root(root).owners(&paths) else {
-        return owners;
+struct ImageTargetArgs<'a> {
+    root: &'a Path,
+    relative_path: &'a Path,
+}
+
+/// The `ROOT`-relative target path of an image entry: its parent directory
+/// resolved through `ROOT`'s symlinks (like Portage's `os.path.realpath` on
+/// the parent), joined to its basename.
+/// Portage: vartree.py, dblink._collision_protect (`real_relative_path`)
+fn resolved_image_target(args: ImageTargetArgs<'_>) -> String {
+    let ImageTargetArgs {
+        root,
+        relative_path,
+    } = args;
+    let mut missing = Vec::new();
+    let mut cur = relative_path.parent().unwrap_or_else(|| Path::new(""));
+    let mut target = loop {
+        if let Ok(real) = std::fs::canonicalize(root.join(cur)) {
+            break real;
+        }
+        let Some(name) = cur.file_name() else {
+            break root.to_path_buf();
+        };
+        missing.push(name);
+        cur = cur.parent().unwrap_or_else(|| Path::new(""));
     };
+    for name in missing.iter().rev() {
+        target.push(name);
+    }
+    if let Some(base) = relative_path.file_name() {
+        target.push(base);
+    }
+    let rel = target.strip_prefix(root).unwrap_or(&target);
+    format!("/{}", rel.display())
+}
+
+struct ImageFilesDifferArgs<'a> {
+    a: &'a Path,
+    b: &'a Path,
+}
+
+/// Whether two image files differ for Portage's internal-collision check:
+/// same inode is never a difference; otherwise type, mode, owner, group,
+/// device number and content (link target for symlinks) are compared, never
+/// atime/mtime/ctime.
+/// Portage: util/_compare_files.py, compare_files
+fn image_files_differ(args: ImageFilesDifferArgs<'_>) -> bool {
+    let (Ok(ma), Ok(mb)) = (
+        std::fs::symlink_metadata(args.a),
+        std::fs::symlink_metadata(args.b),
+    ) else {
+        return true;
+    };
+    if (ma.dev(), ma.ino()) == (mb.dev(), mb.ino()) {
+        return false;
+    }
+    let kind_a = ma.mode() & 0o170000;
+    if kind_a != mb.mode() & 0o170000
+        || ma.mode() & 0o7777 != mb.mode() & 0o7777
+        || ma.uid() != mb.uid()
+        || ma.gid() != mb.gid()
+        || ma.rdev() != mb.rdev()
+    {
+        return true;
+    }
+    if kind_a == 0o120000 {
+        return match (std::fs::read_link(args.a), std::fs::read_link(args.b)) {
+            (Ok(ta), Ok(tb)) => ta != tb,
+            _ => true,
+        };
+    }
+    if ma.len() != mb.len() {
+        return true;
+    }
+    match (std::fs::read(args.a), std::fs::read(args.b)) {
+        (Ok(da), Ok(db)) => da != db,
+        _ => true,
+    }
+}
+
+struct FindInternalCollisionsArgs<'a> {
+    d: &'a Path,
+    targets: &'a BTreeMap<String, Vec<PathBuf>>,
+}
+
+/// Non-identical image files that resolve to one `ROOT` path, sorted by
+/// target. Identical duplicates (same content and metadata, ignoring times)
+/// are left alone, like Portage.
+/// Portage: vartree.py, dblink._collision_protect (`internal_collisions`)
+fn find_internal_collisions(args: FindInternalCollisionsArgs<'_>) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    for (target, paths) in args.targets {
+        if paths.len() < 2 {
+            continue;
+        }
+        let mut sorted = paths.clone();
+        sorted.sort();
+        let differs = sorted.windows(2).any(|pair| {
+            image_files_differ(ImageFilesDifferArgs {
+                a: &args.d.join(&pair[0]),
+                b: &args.d.join(&pair[1]),
+            })
+        });
+        if differs {
+            out.push((
+                target.clone(),
+                sorted.iter().map(|p| format!("/{}", p.display())).collect(),
+            ));
+        }
+    }
+    out
+}
+
+/// Arguments of [`internal_collision_message`].
+pub(crate) struct InternalCollisionMessageArgs<'a> {
+    pub(crate) cpv: &'a str,
+    pub(crate) root: &'a Path,
+    pub(crate) internal: &'a [(String, Vec<String>)],
+}
+
+/// The abort message for non-identical image files landing on one target.
+/// Portage: vartree.py, dblink.treewalk (`internal_collisions`)
+pub(crate) fn internal_collision_message(args: InternalCollisionMessageArgs<'_>) -> String {
+    let InternalCollisionMessageArgs {
+        cpv,
+        root,
+        internal,
+    } = args;
+    let mut lines = vec![
+        format!(
+            "Package '{cpv}' has internal collisions between non-identical files \
+             (located in separate directories in the installation image (${{D}}) \
+             corresponding to merged directories in the target filesystem (${{ROOT}})):"
+        ),
+        String::new(),
+    ];
+    for (target, sources) in internal {
+        lines.push(format!(
+            "\t{}",
+            root.join(target.trim_start_matches('/')).display()
+        ));
+        for src in sources {
+            lines.push(format!(
+                "\t\t{}",
+                root.join(src.trim_start_matches('/')).display()
+            ));
+        }
+        lines.push(String::new());
+    }
+    lines.push(format!(
+        "Package '{cpv}' NOT merged due to internal collisions between non-identical files."
+    ));
+    lines.join("\n")
+}
+
+struct OwnerAliasQueriesArgs<'a> {
+    root: &'a Path,
+    collisions: &'a [String],
+}
+
+/// Query spellings for [`find_owners`]: each collision path plus, for every
+/// recorded parent directory with the same live `(dev, ino)`, that path
+/// rebuilt under the recorded parent. Maps each query spelling back to the
+/// collision string asked about (literal spellings win ties).
+/// Portage: vartree.py, _owners_db._dir_aliases, iter_owners
+fn owner_alias_queries(args: OwnerAliasQueriesArgs<'_>) -> (Vec<String>, BTreeMap<String, String>) {
+    let OwnerAliasQueriesArgs { root, collisions } = args;
+    let mut inode_dirs: BTreeMap<(u64, u64), BTreeSet<String>> = BTreeMap::new();
+    if let Ok(all) = portage_vdb::for_root(root).read_file_all("CONTENTS") {
+        let mut seen_parents = HashSet::new();
+        for (_, bytes) in all {
+            let Some(bytes) = bytes else { continue };
+            let Ok(text) = std::str::from_utf8(&bytes) else {
+                continue;
+            };
+            for (_, path) in portage_vdb::paths(text) {
+                let Some(parent_path) = Path::new(path).parent() else {
+                    continue;
+                };
+                let parent = parent_path.to_string_lossy().into_owned();
+                if !seen_parents.insert(parent.clone()) {
+                    continue;
+                }
+                if let Ok(meta) = std::fs::metadata(
+                    root.join(parent_path.strip_prefix("/").unwrap_or(parent_path)),
+                ) {
+                    inode_dirs
+                        .entry((meta.dev(), meta.ino()))
+                        .or_default()
+                        .insert(parent);
+                }
+            }
+        }
+    }
+    let mut query_for: BTreeMap<String, String> = BTreeMap::new();
+    for collision in collisions {
+        query_for.insert(collision.clone(), collision.clone());
+    }
+    for collision in collisions {
+        let path = Path::new(collision);
+        let (Some(parent), Some(base)) = (path.parent(), path.file_name()) else {
+            continue;
+        };
+        let parent_rel = parent.strip_prefix("/").unwrap_or(parent);
+        if let Ok(meta) = std::fs::metadata(root.join(parent_rel))
+            && let Some(dirs) = inode_dirs.get(&(meta.dev(), meta.ino()))
+        {
+            for dir in dirs {
+                let rebuilt = if dir == "/" {
+                    format!("/{}", base.to_string_lossy())
+                } else {
+                    format!("{dir}/{}", base.to_string_lossy())
+                };
+                query_for
+                    .entry(rebuilt)
+                    .or_insert_with(|| collision.clone());
+            }
+        }
+    }
+    (query_for.keys().cloned().collect(), query_for)
+}
+
+/// For each collision, the installed packages claiming it (by exact path
+/// or under a symlinked parent directory of the same inode). A fresh scan
+/// per abort (an error path only); no persistent reverse index here.
+///
+/// An entry name that is not `<package>-<version>` claims nothing, and
+/// each value lists the matched collision strings from `collisions`.
+pub(crate) fn find_owners(root: &Path, collisions: &[String]) -> BTreeMap<String, Vec<String>> {
+    if collisions.is_empty() {
+        return BTreeMap::new();
+    }
+    let (queries, query_for) = owner_alias_queries(OwnerAliasQueriesArgs { root, collisions });
+    let paths: Vec<&[u8]> = queries.iter().map(|q| q.as_bytes()).collect();
+    let Ok(claims) = portage_vdb::for_root(root).owners(&paths) else {
+        return BTreeMap::new();
+    };
+    let mut grouped: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (path, key) in claims {
-        // The old walk skipped a non-`<package>-<version>` entry name
-        // before reading its `CONTENTS`.
         if portage_repo::split_pf(&key.pf).is_none() {
             continue;
         }
-        owners
-            .entry(format!("{}/{}", key.category, key.pf))
-            .or_default()
-            .push(String::from_utf8_lossy(&path).into_owned());
+        let query = String::from_utf8_lossy(&path).into_owned();
+        if let Some(collision) = query_for.get(&query) {
+            grouped
+                .entry(format!("{}/{}", key.category, key.pf))
+                .or_default()
+                .insert(collision.clone());
+        }
     }
-    owners
+    grouped
+        .into_iter()
+        .map(|(owner, paths)| (owner, paths.into_iter().collect()))
+        .collect()
 }
 
 /// The "package NOT merged due to file collisions" abort message: every
