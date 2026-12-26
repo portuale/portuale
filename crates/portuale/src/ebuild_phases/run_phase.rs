@@ -74,6 +74,8 @@ pub(crate) async fn run_one_phase(args: RunOnePhaseArgs<'_>) -> Result<i32, Stri
         apply_userpriv_pre_perms(ids, env);
     }
 
+    let (exit_marker, extra_env_with_marker) = arm_phase_exit_marker(env, phase, extra_env);
+    let extra_env = extra_env_with_marker.as_slice();
     let result = match effective_shell {
         ShellBackend::Brush => {
             run_one_phase_brush(RunOnePhaseBrushArgs {
@@ -103,6 +105,19 @@ pub(crate) async fn run_one_phase(args: RunOnePhaseArgs<'_>) -> Result<i32, Stri
             droppriv,
         }),
     };
+    // A phase that exits before its end (`exit 0`, fatal shell error) leaves
+    // no marker and `die` is not involved, so it failed whatever it returned.
+    // Portage: AbstractEbuildProcess.py, _async_wait
+    let result = match result {
+        Ok(_) if exit_marker.as_ref().is_some_and(|m| !m.exists()) => {
+            report_unexpected_phase_exit(phase, log_file);
+            Ok(1)
+        }
+        other => other,
+    };
+    if let Some(marker) = &exit_marker {
+        let _ = std::fs::remove_file(marker);
+    }
     // Portage: EbuildPhase.py:389-420 returns on a failed phase before calling
     // `_post_phase_userpriv_perms` (:420), so the fixup runs only on success. The
     // perms themselves are doebuild.py:2485-2498. `test` with `test-fail-continue`
@@ -119,6 +134,62 @@ pub(crate) async fn run_one_phase(args: RunOnePhaseArgs<'_>) -> Result<i32, Stri
         }
     }
     result
+}
+
+/// The end-marker path for `phase`, or `None` for phases without a builddir
+/// (`clean`, `cleanrm`, `depend`, `help`), which can run before `PORTAGE_BUILDDIR`
+/// exists or delete it.
+// Portage: AbstractEbuildProcess.py, _phases_without_builddir and _start
+fn phase_exit_marker_path(env: &Environment, phase: &str) -> Option<PathBuf> {
+    if matches!(phase, "clean" | "cleanrm" | "depend" | "help") {
+        return None;
+    }
+    Some(env.portage_builddir().join(".exit_status"))
+}
+
+/// Removes any stale marker and appends `PORTAGE_EBUILD_EXIT_FILE` to `extra_env`.
+/// `__ebuild_main` writes it after the phase completes and `die` writes it before
+/// exiting, so a missing file afterwards means neither reached its end.
+// Portage: AbstractEbuildProcess.py, _start; bin/phase-functions.sh, __ebuild_main
+fn arm_phase_exit_marker(
+    env: &Environment,
+    phase: &str,
+    extra_env: &[(String, String)],
+) -> (Option<PathBuf>, Vec<(String, String)>) {
+    let Some(marker) = phase_exit_marker_path(env, phase) else {
+        return (None, extra_env.to_vec());
+    };
+    let _ = std::fs::remove_file(&marker);
+    let mut vars = extra_env.to_vec();
+    vars.push((
+        "PORTAGE_EBUILD_EXIT_FILE".to_string(),
+        marker.display().to_string(),
+    ));
+    (Some(marker), vars)
+}
+
+/// Reports a phase that exited without reaching its end marker, like Portage's
+/// `_unexpected_exit` (wrapped to 72 columns, `eerror` star prefix).
+// Portage: AbstractEbuildProcess.py, _unexpected_exit
+fn report_unexpected_phase_exit(phase: &str, log_file: PhaseLog<'_>) {
+    let msg = format!(
+        "The ebuild phase '{phase}' has exited unexpectedly. This type of behavior is known to be \
+         triggered by things such as failed variable assignments (bug #190128) or bad substitution \
+         errors (bug #200313). Normally, before exiting, bash should have displayed an error message \
+         above. If bash did not produce an error message above, it's possible that the ebuild has \
+         called `exit` when it should have called `die` instead. This behavior may also be triggered \
+         by a corrupt bash binary or a hardware problem such as memory or cpu malfunction. If the \
+         problem is not reproducible or it appears to occur randomly, then it is likely to be \
+         triggered by a hardware problem. If you suspect a hardware problem then you should try \
+         some basic hardware diagnostics such as memtest. Please do not report this as a bug unless \
+         it is consistently reproducible and you are sure that your bash binary and hardware are \
+         functioning properly."
+    );
+    let color = crate::color::Colorizer::new(crate::color::resolve_havecolor(None));
+    let star = color.c("BAD", " * ");
+    for line in crate::emerge_build::wrap_words(&msg, 72) {
+        emit_phase_line(&format!("{star}{line}"), log_file);
+    }
 }
 
 /// The host `bash` binary, as a phase's `$BASH` (brush never sets it, which broke
@@ -237,9 +308,9 @@ pub(crate) async fn run_one_phase_brush(args: RunOnePhaseBrushArgs<'_>) -> Resul
             .run_string(&setup, &brush_core::SourceInfo::default(), &params)
             .await
             .map_err(|e| format!("environment setup failed: {e}"))?;
-        // A non-zero setup is a hard stop: the environment never loaded, so the
-        // ebuild's own functions must not run.
-        if !setup_result.is_success() {
+        // A non-zero setup or shell exit is a hard stop: the environment never
+        // loaded, so the ebuild's own functions must not run.
+        if !setup_result.is_success() || setup_result.is_exit() {
             return Ok(i32::from(u8::from(setup_result.exit_code)));
         }
 
@@ -253,9 +324,9 @@ pub(crate) async fn run_one_phase_brush(args: RunOnePhaseBrushArgs<'_>) -> Resul
             )
             .await
             .map_err(|e| format!("sourcing bin/ebuild.sh failed: {e}"))?;
-        // A non-zero source means a top-level guard died (notably `source
-        // "${T}"/environment`); `__ebuild_main` must not run half-loaded.
-        if !source_result.is_success() {
+        // A non-zero source or shell exit means a top-level guard died or ran
+        // `exit`; `__ebuild_main` must not run on a half-loaded environment.
+        if !source_result.is_success() || source_result.is_exit() {
             return Ok(i32::from(u8::from(source_result.exit_code)));
         }
 
@@ -331,4 +402,113 @@ pub(crate) fn run_one_phase_bash(args: RunOnePhaseBashArgs<'_>) -> Result<i32, S
         interactive: properties_name_interactive(env),
         droppriv,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use portage_util::TempDir;
+
+    const NO_SANDBOX_FEATURES: &str =
+        "-sandbox -usersandbox -network-sandbox -ipc-sandbox -pid-sandbox -userpriv";
+
+    fn write_test_ebuild(pkg_dir: &Path, name: &str, body: &str) -> PathBuf {
+        std::fs::create_dir_all(pkg_dir).unwrap();
+        let path = pkg_dir.join(format!("{name}.ebuild"));
+        std::fs::write(
+            &path,
+            format!("EAPI=8\nSLOT=\"0\"\nS=\"${{WORKDIR}}\"\n{body}\n"),
+        )
+        .unwrap();
+        path
+    }
+
+    #[test]
+    fn exit_marker_exempts_only_phases_without_a_builddir() {
+        let tmp = TempDir::new("portuale-exit-marker-path");
+        let ebuild = write_test_ebuild(
+            &tmp.join("repo/app-misc/m1359"),
+            "m1359-1",
+            "src_install() { :; }",
+        );
+        let env = compute_environment(&ebuild, &tmp.join("pt")).unwrap();
+        for phase in ["clean", "cleanrm", "depend", "help"] {
+            assert_eq!(phase_exit_marker_path(&env, phase), None, "{phase}");
+        }
+        for phase in [
+            "pretend",
+            "setup",
+            "unpack",
+            "prepare",
+            "configure",
+            "compile",
+            "test",
+            "install",
+            "preinst",
+            "postinst",
+            "prerm",
+            "postrm",
+        ] {
+            assert_eq!(
+                phase_exit_marker_path(&env, phase),
+                Some(env.portage_builddir().join(".exit_status")),
+                "{phase}"
+            );
+        }
+    }
+
+    #[test]
+    fn exit0_fails_and_die_keeps_its_status_on_bash_and_brush() {
+        let tmp = TempDir::new("portuale-exit-marker-outcomes");
+        let root = tmp.join("root");
+        let config_root = tmp.join("cfg");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&config_root).unwrap();
+        let extra_env = vec![("FEATURES".to_string(), NO_SANDBOX_FEATURES.to_string())];
+        let runtime = shared_runtime().unwrap();
+
+        let cases = [
+            ("exit_install", "src_install() { exit 0; }", "install", 1),
+            ("exit_global", "exit 0", "install", 1),
+            ("die_install", "src_install() { die stop; }", "install", 1),
+            (
+                "normal_install",
+                "src_install() { dodir /usr/s; }",
+                "install",
+                0,
+            ),
+            ("clean_exit", "src_install() { :; }", "clean", 0),
+        ];
+        for (label, body, phase, want_rc) in cases {
+            let pt = tmp.join(label);
+            let ebuild = write_test_ebuild(
+                &tmp.join(format!("src-{label}/app-misc/m1359{label}")),
+                &format!("m1359{label}-1"),
+                body,
+            );
+            let env = compute_environment(&ebuild, &pt).unwrap();
+            create_directories(&env).unwrap();
+            for (shell, shell_name) in
+                [(ShellBackend::Bash, "bash"), (ShellBackend::Brush, "brush")]
+            {
+                let status = runtime
+                    .block_on(run_one_phase(RunOnePhaseArgs {
+                        env: &env,
+                        root: &root,
+                        phase,
+                        debug: false,
+                        extra_env: &extra_env,
+                        config_root: &config_root,
+                        shell,
+                        log_file: PhaseLog::Inherit,
+                    }))
+                    .unwrap();
+                assert_eq!(status, want_rc, "{label} on {shell_name}");
+                assert!(
+                    !env.portage_builddir().join(".exit_status").exists(),
+                    "marker cleaned up after {label} on {shell_name}"
+                );
+            }
+        }
+    }
 }
