@@ -194,8 +194,12 @@ pub(crate) fn merge_tree(args: MergeTreeArgs<'_>) -> Result<String, String> {
                 // A newly created directory takes the source's mode/owner; an
                 // existing one is left alone (a shared `/usr/lib` must never
                 // have ownership clobbered by every package installing into it).
+                // An existing non-directory is renamed aside first.
                 // Portage: vartree.py, mergeme
                 let dir_existed = dest.is_dir();
+                if !dir_existed && std::fs::symlink_metadata(&dest).is_ok() {
+                    rename_blocking_object(&dest)?;
+                }
                 std::fs::create_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
                 listing.merge_dir(&dest, dir_existed);
                 if !dir_existed {
@@ -220,7 +224,8 @@ pub(crate) fn merge_tree(args: MergeTreeArgs<'_>) -> Result<String, String> {
                 // Portage: dblink._protect
                 let mut write_dest = dest.to_path_buf();
                 let mut moveme = true;
-                if is_protected(root, config_protect, config_protect_mask, &dest) {
+                let protected_path = is_protected(root, config_protect, config_protect_mask, &dest);
+                if protected_path {
                     (write_dest, moveme) = protect_decision(ProtectDecisionArgs {
                         root,
                         category,
@@ -232,6 +237,13 @@ pub(crate) fn merge_tree(args: MergeTreeArgs<'_>) -> Result<String, String> {
                         cfgfiledict,
                         noconfmem,
                     })?;
+                }
+                // A regular file cannot replace a directory: the directory is
+                // kept and the file lands at the first `dest.backup.NNNN`.
+                // Portage: vartree.py, mergeme
+                if !protected_path && let Some(backup) = backup_for_file_blocked_by_directory(&dest)
+                {
+                    write_dest = backup;
                 }
 
                 let mtime = mtime_secs(
@@ -302,6 +314,40 @@ pub(crate) fn merge_tree(args: MergeTreeArgs<'_>) -> Result<String, String> {
         }
     }
     Ok(contents)
+}
+
+/// A directory cannot replace an existing non-directory: the old object is
+/// renamed to the first `dest.backup.NNNN` sibling so the directory can take
+/// its place. Portage: vartree.py, dblink.mergeme
+fn rename_blocking_object(dest: &Path) -> Result<(), String> {
+    let backup = new_backup_path(dest);
+    eprintln!("Installation of a directory is blocked by a file:");
+    eprintln!("  '{}'", dest.display());
+    eprintln!("This file will be renamed to a different name:");
+    eprintln!("  '{}'", backup.display());
+    eprintln!();
+    std::fs::rename(dest, &backup)
+        .map_err(|e| format!("{} -> {}: {e}", dest.display(), backup.display()))
+}
+
+/// A regular file cannot replace a directory: it lands at the first
+/// `dest.backup.NNNN` sibling instead, keeping the directory. `None` when
+/// `dest` is not a real directory (a symlink to one is replaceable).
+/// Portage: vartree.py, dblink.mergeme
+fn backup_for_file_blocked_by_directory(dest: &Path) -> Option<PathBuf> {
+    if !std::fs::symlink_metadata(dest)
+        .map(|m| m.is_dir())
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let backup = new_backup_path(dest);
+    eprintln!("Installation of a regular file is blocked by a directory:");
+    eprintln!("  '{}'", dest.display());
+    eprintln!("This file will be merged with a different name:");
+    eprintln!("  '{}'", backup.display());
+    eprintln!();
+    Some(backup)
 }
 
 /// Creates a fresh FIFO or device node at `dest`, matching `src`'s type,

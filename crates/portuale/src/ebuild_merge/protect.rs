@@ -108,8 +108,8 @@ pub(crate) fn new_protect_filename(dest: &Path, newmd5: &str) -> Result<PathBuf,
 }
 
 /// Portage's `dblink._new_backup_path`: the first `dest.backup.NNNN` (from
-/// `0000`) with no file, symlink or directory yet. Used where a symlink
-/// would otherwise overwrite a directory.
+/// `0000`) with no file, symlink or directory yet. Used where a merge target
+/// of the wrong type cannot be replaced (file/directory, symlink/directory).
 /// Portage: lib/portage/dbapi/vartree.py, dblink._new_backup_path
 pub(crate) fn new_backup_path(dest: &Path) -> PathBuf {
     let dest_str = dest.display().to_string();

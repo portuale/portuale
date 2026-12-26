@@ -14,7 +14,7 @@ CONFIG_PROTECT decisions, `._cfgNNNN_` allocation, atomic replaces and xattr com
 
 ## fn new_backup_path
 - Portage `dblink._new_backup_path` (`vartree.py:_new_backup_path`): the first `dest.backup.NNNN` (zero-padded 4 digits from `0000`) whose `lstat` fails -- no file, symlink, or directory there yet.
-- Used by `merge_tree`'s symlink-over-directory branch: Portage `mergeme()` never overwrites a real directory with a symlink; it merges the symlink under the backup name and keeps the directory.
+- Used where a merge target of the wrong type cannot be replaced: a symlink over a directory (`merge_tree`'s symlink branch), a directory over a non-directory (`rename_blocking_object`), and a regular file over a directory (`backup_for_file_blocked_by_directory`), all Portage `mergeme()` backup branches.
 
 ## fn unique_sibling_path
 - Named like Portage `movefile()`'s own merge temporary: `.{basename}._portage_merge_.{pid}` (lib/portage/util/movefile.py:322's `NamedTemporaryFile` prefix), with a counter suffix only on the (pid-reuse / parallel-merge) collision case.
