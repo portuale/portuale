@@ -47,6 +47,7 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
         .filter(|e| scheduler_needs_build(e) && e.cycle_use_changes.is_none())
         .count();
     let display = StatusDisplay::new(mode, total_builds, progress_color());
+    let flush_elog = || crate::elog::flush_echo_summary(&progress_color());
     // This loop fires no `>>> Jobs:` events; the observability counters are
     // kept here.
     let observed = ObservedRun::new(total_builds);
@@ -126,6 +127,7 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
                 failures.push(failure);
                 continue;
             }
+            flush_elog();
             return Err(failure);
         };
         let path = ebuild_path(&candidate, &entry.category, &entry.package, version);
@@ -159,6 +161,7 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
                     failures.push(failure);
                     continue;
                 }
+                flush_elog();
                 return Err(failure);
             }
         };
@@ -237,6 +240,7 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
                 failures.push(failure);
                 continue;
             }
+            flush_elog();
             return Err(failure);
         }
         observed.start(entry, root, false);
@@ -285,9 +289,11 @@ pub fn run_buildpkgonly(args: RunBuildpkgonlyArgs<'_>) -> Result<(), String> {
                 failures.push(failure);
                 continue;
             }
+            flush_elog();
             return Err(failure);
         }
     }
+    flush_elog();
     if failures.is_empty() {
         Ok(())
     } else {

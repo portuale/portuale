@@ -1317,6 +1317,7 @@ pub fn run_unmerge(
         ));
     }
     remove_temp_environment(&env.t().join("environment"))?;
+    let cpv_slot = crate::ebuild_merge::installed_cpv_slot(root, &env.category, &env.split.pf);
 
     let merge = crate::events::MergeBracket::start(&format!("{}/{}", env.category, env.split.pf));
     let prerm_status = ebuild_phases::run_single_phase(ebuild_phases::RunSinglePhaseArgs {
@@ -1328,7 +1329,7 @@ pub fn run_unmerge(
         config_root: &options.config_root,
         shell: options.shell,
         build_env: &[],
-        log_file: crate::ebuild_phases::PhaseLog::Inherit,
+        log_file: crate::ebuild_phases::PhaseLog::Foreground,
     })?;
     if prerm_status != 0 {
         eprintln!("!!! FAILED prerm: {prerm_status}");
@@ -1362,11 +1363,17 @@ pub fn run_unmerge(
         config_root: &options.config_root,
         shell: options.shell,
         build_env: &[],
-        log_file: crate::ebuild_phases::PhaseLog::Inherit,
+        log_file: crate::ebuild_phases::PhaseLog::Foreground,
     })?;
     if postrm_status != 0 {
         eprintln!("!!! FAILED postrm: {postrm_status}");
     }
+
+    let split_elog = std::env::var("FEATURES")
+        .unwrap_or_default()
+        .split_whitespace()
+        .any(|t| t == "split-elog");
+    process_unmerge_elog(root, &env, Some(cpv_slot), split_elog);
 
     retire_entry(root, &env.category, &env.split.pf, retire)?;
     merge.finish();
@@ -1374,6 +1381,26 @@ pub fn run_unmerge(
         env_update::run_env_update(root)?;
     }
     Ok(0)
+}
+
+/// Hands the removed package's `prerm`/`postrm` logging to the elog modules.
+fn process_unmerge_elog(
+    root: &Path,
+    env: &ebuild_phases::Environment,
+    cpv_slot: Option<String>,
+    split_elog: bool,
+) {
+    crate::elog::process_batch(crate::elog::ProcessBatchArgs {
+        logdir: &crate::elog::logdir(root),
+        root_display: &root.display().to_string(),
+        items: &[crate::elog::ElogTarget::new(
+            format!("{}/{}", env.category, env.split.pf),
+            env.t(),
+            cpv_slot,
+        )],
+        phases: Some(&["prerm", "postrm"]),
+        split_elog,
+    });
 }
 
 #[cfg(test)]

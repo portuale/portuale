@@ -21,11 +21,20 @@ Merging a binary package.
 - Portage's `_emerge/Binpkg._start_task`: "Store the md5sum in the vdb."
 - Portage's `dblink.treewalk()`: `preinst_mask` + `install_mask_dir` run before `_collision_protect` and before any file is copied -- so a masked path (e.g. `/usr/share/info` under `FEATURES=noinfo`) never reaches `${ROOT}` and never shows up in the vdb `CONTENTS`. The resolved `INSTALL_MASK` also lands in `build-info`, so `populate_vdb_tmp` copies it into the vdb entry.
 
+## fn merge_binpkg (elog target, #1150)
+- `merge_binpkg`'s post-merge `process_batch` builds an `ElogTarget` with `installed_cpv_slot` from the published vdb entry, so per-package `package.env` `PORTAGE_ELOG_*` values apply; its echo block is queued for the end-of-run flush (#1390).
+
 ## fn merge_binpkg_find_collisions
 - Backlog #1339 (wave W-3): passes `options.collision_ignore` into `find_collisions`, so the binpkg merge honours the same patterns as the source merge.
 - Backlog #1323 (wave W-3): `merge_binpkg` calls `package_empty_abort_message` right after the line-ending refusal and before `merge_binpkg_find_collisions`; backlog #1351 prints the non-abort `collision_message(..., false)` warning before `>>> Merging`, identical to `merge_after_install`.
 - `FEATURES=collision-protect` / `protect-owned`, Portage's blocker exclusion (`mypkglist = others_in_slot + blockers` -- the blocker term reads the binpkg's already-USE-reduced `*DEPEND` build-info files, `blockers_from_flat_deps`), and preserve-libs collision exclusion + `unregister_preserved_libs` all run, identical to the source `merge_after_install`.
 - #1322: `MergeBinpkgFindCollisionsOut` also carries `internal_collisions` from `find_collisions`; `merge_binpkg` aborts with `internal_collision_message` before `protect-owned`/`collision-protect`, identical to `merge_after_install` (Portage `vartree.py:4803-4840`).
+
+## fn pretend_binary_entry
+- Backlog #1384: on a successful `pretend` hook, `process_pretend_binary_elog` hands `${T}/logging` to the elog modules with the binpkg's `full_slot` identity, like Portage's `_run_pkg_pretend_one` `finally` (`elog_process` before `clean`); the binary mixed pass therefore keeps `pkg_pretend` `elog` lines too. Its `logdir` and `root_display` come from the merge root; `split-elog` from the resolved options. A failed pretend stays with `Ledger::flush_elog` (no duplicate save).
+
+## fn process_pretend_binary_elog
+- Builds an `ElogTarget` for the binpkg's `category/pf` and `${T}`, with `cpv_slot_from_slot` over the binpkg's full `SLOT`, and calls `process_batch`; queued for the end-of-run echo summary (#1390). A `pkg_pretend` failure still calls it before returning the error, matching Portage's `finally`.
 
 ## fn merge_binpkg_finish
 - Postinst is Portage's `treewalk()` order with Portage's `_postinst_failure` semantics ("It's stupid to bail out here"): non-zero exit is logged, never fatal. `PORTAGE_UPDATE_ENV` points at the vdb entry's own `environment.bz2` (just written, verbatim from the binpkg); `phase-functions.sh` regenerates it from the live merge-time environment (Portage `vartree.py:5334`), so the vdb env carries the resolved merge-time `FEATURES` and drops stale build-host locals (see `ebuild_phases::run_phase_from_saved_env`). The live entry's own path is `InstalledDb::entry_path` (N9), or a scratch copy on a database backend (see `merge_after_install`).

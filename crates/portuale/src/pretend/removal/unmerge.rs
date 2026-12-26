@@ -952,6 +952,12 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
         )
     });
     let scratch = portage_tmpdir.join("portage").join("_unmerge_src");
+    let cpv_slots: Vec<String> = removal_list
+        .iter()
+        .map(|(category, package, version)| {
+            crate::ebuild_merge::installed_cpv_slot(root, category, &format!("{package}-{version}"))
+        })
+        .collect();
     let parallel_deps: Option<
         std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     > = if ordered {
@@ -1053,16 +1059,21 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
             (format!("{category}/{pf}"), t_dir)
         })
         .collect();
+    let targets: Vec<crate::elog::ElogTarget> = items
+        .into_iter()
+        .zip(cpv_slots)
+        .map(|((cpv, t_dir), slot)| crate::elog::ElogTarget::new(cpv, t_dir, Some(slot)))
+        .collect();
     crate::elog::process_batch(crate::elog::ProcessBatchArgs {
         logdir: &crate::elog::logdir(root),
         root_display: &root.display().to_string(),
-        items: &items,
+        items: &targets,
         phases: Some(&["prerm", "postrm"]),
-        color,
         split_elog: resolved_features
             .split_whitespace()
             .any(|t| t == "split-elog"),
     });
+    crate::elog::flush_echo_summary(color);
 
     // After the removal, regenerate any stale GNU info directory index,
     // then warn about any library the removal preserved -- unless this is

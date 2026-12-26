@@ -109,10 +109,18 @@ pub(crate) fn process_merge_elog(
             crate::events::elog(&cpv, &message.level.to_ascii_lowercase(), &message.text);
         }
     }
-    crate::elog::process_batch(
-        crate::elog::ProcessBatchArgs { logdir: &crate::elog::logdir(root), root_display: &root.display().to_string(), items: &[(cpv, env.t())], phases: None, color: &crate::color::Colorizer::new(crate::color::resolve_havecolor(None)), split_elog: // The merge's resolved list when set; else the raw env.
-        feature_enabled(options, "split-elog") },
-    );
+    crate::elog::process_batch(crate::elog::ProcessBatchArgs {
+        logdir: &crate::elog::logdir(root),
+        root_display: &root.display().to_string(),
+        items: &[crate::elog::ElogTarget::new(
+            cpv,
+            env.t(),
+            Some(installed_cpv_slot(root, &env.category, &env.split.pf)),
+        )],
+        phases: None,
+        split_elog: // The merge's resolved list when set; else the raw env.
+            feature_enabled(options, "split-elog"),
+    });
 }
 
 /// `merge` always runs after the `install` phase chain has completed.

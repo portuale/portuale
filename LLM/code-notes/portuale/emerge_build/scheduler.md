@@ -80,8 +80,11 @@ the real dispatch loop without merging into the host. Production never sets it.
 
 ## fn pretend_needs_run, fn pretend_one_entry, `Running pre-merge checks` (#544-#546)
 - `pretend_needs_run` (New/Upgrade/Downgrade/Reinstall, either source) is the shared filter for every up-front pass (scheduler `-jN`, serial `-j1`, `--buildpkgonly`, mixed plan); the EAPI/`DEFINED_PHASES` half stays with the phase run itself (no hook file = no-op), like Portage's `_pkg_needs_pretend` minus its EAPI gate (pre-existing narrowing, unchanged).
-- `pretend_one_entry` (capture path) is what `SourcePretendEntry::run_pretend` stages; the mixed plan's source arm delegates to the same impl instead of duplicating it.
+- `pretend_one_entry` (capture path) is what `SourcePretendEntry::run_pretend` stages; the mixed plan's source arm delegates to the same impl instead of duplicating it. On a successful pretend it calls `process_pretend_elog` to hand the pretend `${T}/logging` to the elog modules, like Portage's `_run_pkg_pretend_one` `finally` (`portage.elog.elog_process(x.cpv, settings)` before `clean`); without it the next build's `clean` wiped `${T}` and `pkg_pretend` elog lines never reached the end-of-run summary or saved logs (#1384). A failed pretend stays with `Ledger::flush_elog`, which already processes the failed entry's `${T}`, so it is not saved twice. `process_pretend_elog` builds the `ElogTarget` with `entry_cpv_slot` and `split-elog` from options; the binary mixed path does the same on success in `ebuild_merge::from_binpkg::pretend_binary_entry` (`process_pretend_binary_elog`).
 - Each entry's capture log is composed by its own `run_pretend` after `clean` (status line first, then the staged `clean`+`pretend` output), so the line heads every block in the replayed output (task-8 ruling: the line is pass output this task owns; 3 lines, no pins broken).
+
+## fn process_pretend_elog (#1384)
+- `pretend_one_entry` calls the helper after a successful pretend phase run, before returning, so `pkg_pretend`'s `elog` output reaches modules before the build's `clean` deletes `${T}`. Portage `_emerge/Scheduler.py::_run_pkg_pretend_one` calls `elog_process(x.cpv, settings)` in its `finally`; `process_batch` then queues the block for the end-of-run flush. A failed pretend is left to `Ledger::flush_elog`'s failed-entry processing of the same `${T}`, avoiding a second save.
 
 ## fn entry_features, pretend tree check
 - One derivation for the entry's resolved `FEATURES`: the last `FEATURES`

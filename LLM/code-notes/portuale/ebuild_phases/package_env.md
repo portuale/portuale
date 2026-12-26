@@ -19,6 +19,9 @@
 ## fn match_package_env_scalar_raw / incremental_raw
 - The gated phase-env path (`match_package_env_vars`) keeps its own loop; per-key recomputes where a flat pair would corrupt — `PORTAGE_TMPDIR` and `FEATURES` (both `PORTUALE_COMPUTED`) — match raw and re-derive instead.
 
+## fn cpv_slot_from_slot
+- Backlog #1150: builds `cat/pf:slot/sub` from `SLOT` text for entities without a `GraphEntry` (installed vdb entries, fetch/pretend targets); empty `SLOT` -> `0/0`, a missing sub-slot repeats the main slot, matching `entry_cpv_slot`'s shape. Unit pin: `tests/package_env.rs::cpv_slot_from_slot_follows_the_match_identity_shape`.
+
 ## fn standalone_package_env_lookup
 - Shared by the standalone `PORTAGE_TMPDIR` and resolved-`FEATURES` lookups so path-parsing happens once. Uses `resolve_standalone_config` (the `package_env_vars` table) and `standalone_cpv_slot` (md5-cache `SLOT`).
 - The resolved `Config` and `cat/pkg-ver:slot/sub` identity Portage `_grab_pkg_env` would match, for an ebuild with no resolved graph entry (standalone `ebuild <file>`/`qmerge`): the ebuild's own path gives the `category`/`pf`, [`resolve_standalone_config`] the `package_env_vars` table, [`standalone_cpv_slot`] the md5-cache `SLOT`. `None` outside a repo checkout or on an unparsable path -- shared by [`resolve_standalone_portage_tmpdir`] (#99) and [`resolve_standalone_resolved_features`] (#130) so the path-parsing only happens once.

@@ -48,4 +48,6 @@ INSTALL_MASK and what is already installed.
 - `entry/<name>.is_file()` of old: one `stat` (following symlinks) through the root's [`portage_vdb::InstalledDb::file_meta`]; a missing entry or file, or any error, is `false`.
 
 ## fn read_entry_text
+- Reads one live entry file through `portage_vdb::for_root` (`read_file`), lossy UTF-8; the shared helper for metadata fields that must work on both `files` and database backends.
+- Backlog #1391: `installed_repo_name` reads the entry's `repository` file (first line trimmed) for `run_vdb_saved_env_phase`'s `PORTAGE_REPO_NAME`; `installed_cpv_slot` builds `cat/pf:slot/sub` from the entry's `SLOT` (missing/empty -> `0/0`) for `package.env` matching (#1150). Both are `pub(crate)` and re-exported through `ebuild_merge::*`.
 - One file of the live entry `category/pf` as lossy UTF-8 text, through the root's [`portage_vdb::InstalledDb::read_file`] (`files`: one `open` of `var/db/pkg/<category>/<pf>/<name>`). `None` when the entry or the file is missing or unreadable; invalid UTF-8 becomes U+FFFD, matching Portage's `errors="replace"` metadata reads. `read_contents_pf`/`read_replacing_contents_pf` use the same lossy decode.

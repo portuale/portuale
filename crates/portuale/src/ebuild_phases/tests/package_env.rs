@@ -283,3 +283,19 @@ fn package_env_raw_matchers_follow_the_container_semantics() {
         None
     );
 }
+
+/// The slot text -> `cat/pf:slot/sub` identity used when there is no graph
+/// entry (vdb entries, fetch/pretend targets).
+#[test]
+fn cpv_slot_from_slot_follows_the_match_identity_shape() {
+    assert_eq!(
+        cpv_slot_from_slot("dev-libs/a-1", "0/2"),
+        "dev-libs/a-1:0/2"
+    );
+    assert_eq!(cpv_slot_from_slot("dev-libs/a-1", "0"), "dev-libs/a-1:0/0");
+    assert_eq!(cpv_slot_from_slot("dev-libs/a-1", ""), "dev-libs/a-1:0/0");
+    assert_eq!(
+        cpv_slot_from_slot("dev-libs/a-1", " 3 \n"),
+        "dev-libs/a-1:3/3"
+    );
+}

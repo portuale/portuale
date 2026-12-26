@@ -140,6 +140,7 @@ pub(crate) fn source_paths_for(
 enum ElogItem {
     Failed {
         cpv: String,
+        cpv_slot: String,
         t_dir: PathBuf,
         log: PathBuf,
     },
@@ -333,6 +334,7 @@ impl Ledger {
         };
         let cpv = format!("{}/{}-{version}", entry.category, entry.package);
         let cpv_slot = label_cpv_slot(entry, version);
+        let elog_slot = entry_cpv_slot(entry, version);
         let color = progress_color();
         let paths = (report.source_paths)(entry);
         let mut label = failed_pkg_label(entry, &cpv_slot, report.root);
@@ -367,6 +369,7 @@ impl Ledger {
             ));
             self.elog.push(ElogItem::Failed {
                 cpv,
+                cpv_slot: elog_slot,
                 t_dir: paths.t_dir.clone(),
                 log: paths.log.clone(),
             });
@@ -400,6 +403,7 @@ impl Ledger {
             ));
             self.elog.push(ElogItem::Failed {
                 cpv,
+                cpv_slot: elog_slot,
                 t_dir: paths.t_dir.clone(),
                 log: paths.log.clone(),
             });
@@ -531,13 +535,17 @@ impl Ledger {
         let root = report.root.display().to_string();
         for item in std::mem::take(&mut self.elog) {
             match item {
-                ElogItem::Failed { cpv, t_dir, .. } => {
+                ElogItem::Failed {
+                    cpv,
+                    cpv_slot,
+                    t_dir,
+                    ..
+                } => {
                     crate::elog::process_batch(crate::elog::ProcessBatchArgs {
                         logdir: &crate::elog::logdir(report.root),
                         root_display: &root,
-                        items: &[(cpv, t_dir)],
+                        items: &[crate::elog::ElogTarget::new(cpv, t_dir, Some(cpv_slot))],
                         phases: None,
-                        color: &color,
                         split_elog: report
                             .features
                             .split_whitespace()
@@ -556,18 +564,16 @@ impl Ledger {
                             text,
                         })
                         .collect();
-                    crate::elog::echo_summary(
-                        &[crate::elog::ElogPackage {
-                            cpv,
-                            root: root.clone(),
-                            logfile: None,
-                            messages,
-                        }],
-                        &color,
-                    );
+                    crate::elog::queue_echo_package(crate::elog::ElogPackage {
+                        cpv,
+                        root: root.clone(),
+                        logfile: None,
+                        messages,
+                    });
                 }
             }
         }
+        crate::elog::flush_echo_summary(&color);
     }
 
     /// The stderr list of failed packages; the error to return when anything failed
@@ -579,6 +585,7 @@ impl Ledger {
         first_error: Option<String>,
     ) -> Result<(), String> {
         if self.rows.is_empty() {
+            crate::elog::flush_echo_summary(&progress_color());
             // A failed removal has no summary row but still fails the run.
             if self.removal_failed {
                 return Err(REPORTED_FAILURE.to_string());

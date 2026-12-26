@@ -807,9 +807,12 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
         crate::elog::process_batch(crate::elog::ProcessBatchArgs {
             logdir: &crate::elog::logdir(root),
             root_display: &root.display().to_string(),
-            items: &[(format!("{category}/{pf}"), builddir.join("temp"))],
+            items: &[crate::elog::ElogTarget::new(
+                format!("{category}/{pf}"),
+                builddir.join("temp"),
+                Some(crate::ebuild_merge::installed_cpv_slot(root, category, pf)),
+            )],
             phases: None,
-            color: &crate::color::Colorizer::new(crate::color::resolve_havecolor(None)),
             split_elog: feature_enabled(options, "split-elog"),
         });
     }
@@ -1232,5 +1235,49 @@ pub(crate) fn pretend_binary_entry(args: PretendBinaryEntryArgs<'_>) -> Result<(
     if status != 0 {
         return Err(format!("{category}/{pf}: pkg_pretend failed ({status})"));
     }
+    process_pretend_binary_elog(ProcessPretendBinaryElogArgs {
+        root,
+        portage_tmpdir,
+        category: &category,
+        pf: &pf,
+        full_slot: &full_slot,
+        options,
+    });
     Ok(())
+}
+
+/// Arguments of [`process_pretend_binary_elog`].
+struct ProcessPretendBinaryElogArgs<'a> {
+    root: &'a Path,
+    portage_tmpdir: &'a Path,
+    category: &'a str,
+    pf: &'a str,
+    full_slot: &'a str,
+    options: &'a MergeOptions,
+}
+
+/// Hands a binpkg `pkg_pretend` run's logging to the elog modules.
+fn process_pretend_binary_elog(args: ProcessPretendBinaryElogArgs<'_>) {
+    let ProcessPretendBinaryElogArgs {
+        root,
+        portage_tmpdir,
+        category,
+        pf,
+        full_slot,
+        options,
+    } = args;
+    let cpv = format!("{category}/{pf}");
+    let cpv_slot = crate::ebuild_phases::cpv_slot_from_slot(&cpv, full_slot);
+    let t_dir = portage_tmpdir
+        .join("portage")
+        .join(category)
+        .join(pf)
+        .join("temp");
+    crate::elog::process_batch(crate::elog::ProcessBatchArgs {
+        logdir: &crate::elog::logdir(root),
+        root_display: &root.display().to_string(),
+        items: &[crate::elog::ElogTarget::new(cpv, t_dir, Some(cpv_slot))],
+        phases: None,
+        split_elog: feature_enabled(options, "split-elog"),
+    });
 }

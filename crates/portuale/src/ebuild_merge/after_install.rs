@@ -689,6 +689,10 @@ pub(crate) fn unmerge_replaced_same_slot(
     // `>>> Original …` after its vdb entry is deleted. A disabled
     // listing is a no-op (the emerge path).
     // Portage: vartree.py, dblink.treewalk
+    let mut old_slots: Vec<String> = Vec::with_capacity(replaced.len());
+    for old_pf in &replaced {
+        old_slots.push(installed_cpv_slot(root, category, old_pf));
+    }
     let mut replace_listing = MergeListing::new(options.direct);
     for (i, old_pf) in replaced.iter().enumerate() {
         replace_listing.safely_unmerging();
@@ -725,13 +729,22 @@ pub(crate) fn unmerge_replaced_same_slot(
             )
         })
         .collect();
-    crate::elog::process_batch(
-        crate::elog::ProcessBatchArgs { logdir: &crate::elog::logdir(root), root_display: &root.display().to_string(), items: &items, phases: Some(&["prerm", "postrm"]), color: &crate::color::Colorizer::new(crate::color::resolve_havecolor(None)), split_elog: // The merge path's resolved list when set; else the raw env.
-        options
-            .features
-            .split_whitespace()
-            .any(|t| t == "split-elog") },
-    );
+    let targets: Vec<crate::elog::ElogTarget> = items
+        .into_iter()
+        .zip(old_slots)
+        .map(|((cpv, t_dir), slot)| crate::elog::ElogTarget::new(cpv, t_dir, Some(slot)))
+        .collect();
+    crate::elog::process_batch(crate::elog::ProcessBatchArgs {
+        logdir: &crate::elog::logdir(root),
+        root_display: &root.display().to_string(),
+        items: &targets,
+        phases: Some(&["prerm", "postrm"]),
+        split_elog: // The merge path's resolved list when set; else the raw env.
+            options
+                .features
+                .split_whitespace()
+                .any(|t| t == "split-elog"),
+    });
 
     Ok(replaced)
 }
@@ -1042,6 +1055,11 @@ pub(crate) fn run_vdb_saved_env_phase(args: RunVdbSavedEnvPhaseArgs<'_>) -> Resu
             return Ok(2);
         }
     }
+    let repo_name = installed_repo_name(root, category, pf);
+    let log_file = match options.log_file.as_deref() {
+        Some(path) => ebuild_phases::PhaseLog::Capture(path),
+        None => ebuild_phases::PhaseLog::Foreground,
+    };
     crate::ebuild_phases::run_phase_from_saved_env(crate::ebuild_phases::RunPhaseFromSavedEnvArgs {
         ebuild_path: &dst,
         saved_env_bz2: &env,
@@ -1052,16 +1070,15 @@ pub(crate) fn run_vdb_saved_env_phase(args: RunVdbSavedEnvPhaseArgs<'_>) -> Resu
         debug: options.debug,
         config_root: &options.config_root,
         shell: options.shell,
-        log_file: ebuild_phases::PhaseLog::capture(options.log_file.as_deref()),
+        log_file,
         update_env: None,
         refresh_features: None,
         replacing_versions: None,
         // No `MERGE_TYPE`/`EMERGE_FROM` on an unmerge hook either: both
         // stay unset and `ebuild.sh` re-creates them readonly-empty.
-        // `PORTAGE_REPO_NAME` likewise keeps today's behavior (no oracle).
         merge_type: None,
         replaced_by_version,
-        repo_name: None,
+        repo_name: repo_name.as_deref(),
         build_env: &[],
     })
 }

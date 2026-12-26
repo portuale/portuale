@@ -527,7 +527,7 @@ pub(crate) fn pretend_one_entry(args: PretendOneEntryArgs<'_>) -> Result<(), Str
     if clean_status != 0 {
         return Err(format!("{cp}-{version}: clean failed ({clean_status})"));
     }
-    let status = ebuild_phases::run_commands_logged(ebuild_phases::RunCommandsLoggedArgs {
+    let run = ebuild_phases::run_commands_logged(ebuild_phases::RunCommandsLoggedArgs {
         ebuild_path: &path,
         commands: &["pretend"],
         root,
@@ -540,11 +540,58 @@ pub(crate) fn pretend_one_entry(args: PretendOneEntryArgs<'_>) -> Result<(), Str
         build_env: &build_env,
         skip_noop_src_phases: false,
         skip_pretend: false,
-    })?;
+    });
+    let status = run?;
     if status != 0 {
         return Err(format!("{cp}-{version}: pkg_pretend failed ({status})"));
     }
+    process_pretend_elog(PretendElogArgs {
+        entry,
+        version: &version,
+        root,
+        portage_tmpdir,
+        options,
+    });
     Ok(())
+}
+
+/// Arguments of [`process_pretend_elog`].
+struct PretendElogArgs<'a> {
+    entry: &'a GraphEntry,
+    version: &'a str,
+    root: &'a Path,
+    portage_tmpdir: &'a Path,
+    options: &'a ebuild_merge::MergeOptions,
+}
+
+/// Hands one entry's `pkg_pretend` `${T}/logging` to the elog modules, like
+/// Portage's `_run_pkg_pretend_one` `finally` (`elog_process` before the
+/// clean).
+fn process_pretend_elog(args: PretendElogArgs<'_>) {
+    let PretendElogArgs {
+        entry,
+        version,
+        root,
+        portage_tmpdir,
+        options,
+    } = args;
+    let cpv = format!("{}/{}-{version}", entry.category, entry.package);
+    let t_dir = portage_tmpdir
+        .join("portage")
+        .join(&entry.category)
+        .join(format!("{}-{version}", entry.package))
+        .join("temp");
+    crate::elog::process_batch(crate::elog::ProcessBatchArgs {
+        logdir: &crate::elog::logdir(root),
+        root_display: &root.display().to_string(),
+        items: &[crate::elog::ElogTarget::new(
+            cpv,
+            t_dir,
+            Some(entry_cpv_slot(entry, version)),
+        )],
+        phases: None,
+        split_elog: crate::ebuild_merge::feature_enabled(options, "split-elog"),
+    });
 }
 
 /// Whether the up-front `pkg_pretend` pass must run for this entry: a

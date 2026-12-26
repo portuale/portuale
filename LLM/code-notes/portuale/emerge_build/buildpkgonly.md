@@ -31,6 +31,8 @@
 ## fn buildpkgonly_entry_build_env (MERGE_TYPE, #348 S2 E3)
 - Threads `MERGE_TYPE=buildonly` (a `--buildpkgonly` build is neither a source merge nor a binary install); `exports_merge_type` is enforced centrally in `apply_eapi_phase_env`. Portage: `_emerge/EbuildBuild.py`.
 
+- Backlog #1384/#1390: the up-front pretend pass's messages are queued by `process_pretend_elog`; `run_buildpkgonly` calls `elog::flush_echo_summary` before each return and at the final success/error result, so a `--buildpkgonly` run that only pretended still prints its `Messages for package` block at the end.
+
 ## up-front pretend pass (#546, #577)
 - `run_buildpkgonly` builds a minimal `MergeOptions` (distdir/config_root/shell/debug from `PackageOptions`, `build_env` = run-wide, `resolved_config` = the run config, `package_env_vars` from the config) and runs the shared pass over it before the serial build loop; `run_package` gets `skip_pretend: true` (`RunPackageArgs::skip_pretend`, new). Confirmed against Portage: `_merge` gates the pass on `fetchonly` only, and `_run_pkg_pretend_one` sets `MERGE_TYPE=buildonly` for it -- so the pass covers `--buildpkgonly`. A pretend failure aborts before any build (`finish_failed_pretend`, already-reported). Since #577 the pass takes `--jobs` through the new `RunBuildpkgonlyArgs::jobs` field (clamped `max(1, min(jobs, len))`, see `pretend_pass.md`) instead of always parallelizing.
 

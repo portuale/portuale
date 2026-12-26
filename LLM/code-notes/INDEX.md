@@ -466,7 +466,7 @@
 - [crates/portuale/src/emerge_build/cgroup.rs](portuale/emerge_build/cgroup.md) — Per-emerge cgroup manager and resource-summary emission for `FEATURES=cgroup`.
 - [crates/portuale/src/emerge_build/entry_env.rs](portuale/emerge_build/entry_env.md) — The per-entry build environment: tmpdir, FEATURES, USE, identity and metadata rows.
 - [crates/portuale/src/emerge_build/failure.rs](portuale/emerge_build/failure.md) — The failed-build endgame (backlog #426). Ground truth: `LLM/evidence/2026-10-19-b423/portage.txt`, design `LLM/evidence/2026-10-19-b426-design.md`.
-- [emerge_build/fetchonly.rs](portuale/emerge_build/fetchonly.md) — 
+- [crates/portuale/src/emerge_build/fetchonly.rs](portuale/emerge_build/fetchonly.md) — `--fetchonly`/`--fetch-all-uri`: download sources of a merge list, or list where they come from.
 - [crates/portuale/src/emerge_build/logs.rs](portuale/emerge_build/logs.md) — Build logs: per-package `build.log` placement, `PORTAGE_LOGDIR` symlinks, and failure tails.
 - [crates/portuale/src/emerge_build/merge_wait.rs](portuale/emerge_build/merge_wait.md) — Merge-wait barriers and cycle-aware build readiness for the `-j` scheduler (backlog #512).
 - [crates/portuale/src/emerge_build/mod.rs](portuale/emerge_build/mod.md) — `--buildpkgonly` execution without `--pretend`: builds a binary package per entry the pretend gate proved safe.

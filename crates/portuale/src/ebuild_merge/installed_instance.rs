@@ -395,6 +395,20 @@ pub(crate) fn read_entry_text(root: &Path, category: &str, pf: &str, name: &str)
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// The installed entry's `cat/pf:slot/sub` identity, for matching
+/// `package.env` against it.
+pub(crate) fn installed_cpv_slot(root: &Path, category: &str, pf: &str) -> String {
+    let slot = read_entry_text(root, category, pf, "SLOT").unwrap_or_default();
+    crate::ebuild_phases::cpv_slot_from_slot(&format!("{category}/{pf}"), &slot)
+}
+
+/// The installed entry's repository name from its `repository` file.
+pub(crate) fn installed_repo_name(root: &Path, category: &str, pf: &str) -> Option<String> {
+    read_entry_text(root, category, pf, "repository")
+        .and_then(|text| text.lines().next().map(|line| line.trim().to_string()))
+        .filter(|name| !name.is_empty())
+}
+
 /// Same `CONTENTS`-ownership check as `owns_path`, but keyed by a bare
 /// `category`/`pf` pair (the vdb directory-name convention) for callers
 /// holding only the directory name.

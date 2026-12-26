@@ -127,9 +127,12 @@ pub(crate) fn run_uninstall_entry(args: RunUninstallEntryArgs<'_>) -> Result<(),
     crate::elog::process_batch(crate::elog::ProcessBatchArgs {
         logdir: &crate::elog::logdir(root),
         root_display: &root.display().to_string(),
-        items: &[(format!("{category}/{pf}"), t_dir)],
+        items: &[crate::elog::ElogTarget::new(
+            format!("{category}/{pf}"),
+            t_dir,
+            Some(crate::emerge_build::entry_cpv_slot(entry, version)),
+        )],
         phases: Some(&["prerm", "postrm"]),
-        color: &crate::color::Colorizer::new(crate::color::resolve_havecolor(None)),
         split_elog: features.split_whitespace().any(|t| t == "split-elog"),
     });
     Ok(())

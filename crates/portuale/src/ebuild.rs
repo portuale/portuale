@@ -429,14 +429,26 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
         };
         match result {
             Ok(0) => {}
-            Ok(_) => return ExitCode::from(1),
+            Ok(_) => {
+                flush_ebuild_elog();
+                return ExitCode::from(1);
+            }
             Err(e) => {
+                flush_ebuild_elog();
                 eprintln!("ebuild: {e}");
                 return ExitCode::from(1);
             }
         }
     }
+    flush_ebuild_elog();
     ExitCode::SUCCESS
+}
+
+/// Flushes the direct `ebuild` command's accumulated echo summary.
+fn flush_ebuild_elog() {
+    crate::elog::flush_echo_summary(&crate::color::Colorizer::new(
+        crate::color::resolve_havecolor(None),
+    ));
 }
 
 /// What [`unmerge_and_package_options`] hands back to its caller.

@@ -32,14 +32,17 @@ fn print_fetch_failure_elog(
     cpv: &str,
     root: &Path,
     features: &str,
-    color: &crate::color::Colorizer,
 ) {
+    let slot = crate::ebuild_phases::md5_slot(env).unwrap_or_default();
     crate::elog::process_batch(crate::elog::ProcessBatchArgs {
         logdir: &crate::elog::logdir(root),
         root_display: &root.display().to_string(),
-        items: &[(cpv.to_string(), env.t())],
+        items: &[crate::elog::ElogTarget::new(
+            cpv.to_string(),
+            env.t(),
+            Some(crate::ebuild_phases::cpv_slot_from_slot(cpv, &slot)),
+        )],
         phases: None,
-        color,
         split_elog: features.split_whitespace().any(|t| t == "split-elog"),
     });
     ebuild_phases::remove_nofetch_scratch(env);
@@ -322,7 +325,7 @@ pub fn run_fetchonly(args: RunFetchonlyArgs<'_>) -> i32 {
                             "{}",
                             crate::emerge_getbinpkg::failed_pkg_msg(&cpv, root, None)
                         );
-                        print_fetch_failure_elog(&env, &cpv, root, &features, &color);
+                        print_fetch_failure_elog(&env, &cpv, root, &features);
                         failed_pkgs.push(failed_pkg_label(entry, &cpv_slot, root));
                         failed = true;
                     }
@@ -347,6 +350,7 @@ pub fn run_fetchonly(args: RunFetchonlyArgs<'_>) -> i32 {
         let runtime = match ebuild_phases::shared_runtime() {
             Ok(runtime) => runtime,
             Err(e) => {
+                crate::elog::flush_echo_summary(&color);
                 eprintln!("emerge: {e}");
                 return 1;
             }
@@ -375,11 +379,12 @@ pub fn run_fetchonly(args: RunFetchonlyArgs<'_>) -> i32 {
                 "{}",
                 crate::emerge_getbinpkg::failed_pkg_msg(&cpv, root, None)
             );
-            print_fetch_failure_elog(&env, &cpv, root, &features, &color);
+            print_fetch_failure_elog(&env, &cpv, root, &features);
             failed_pkgs.push(failed_pkg_label(entry, &cpv_slot, root));
             failed = true;
         }
     }
+    crate::elog::flush_echo_summary(&color);
     print_failed_pkgs_summary(&failed_pkgs, keep_going, &color);
     i32::from(failed)
 }
