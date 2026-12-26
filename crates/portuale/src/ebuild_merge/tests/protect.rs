@@ -93,6 +93,63 @@ fn new_protect_filename_allocates_sequential_numbers() {
 }
 
 #[test]
+fn drop_setid_bits_if_hardlinked_strips_setid_only_from_a_shared_inode() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempdir();
+    for (bits, expected) in [
+        (0o4755, 0o755),
+        (0o2755, 0o755),
+        (0o6755, 0o755),
+        (0o755, 0o755),
+    ] {
+        let path = tmp.join(format!("shared-{bits:o}"));
+        let outside = tmp.join(format!("outside-{bits:o}"));
+        std::fs::write(&path, b"x").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(bits)).unwrap();
+        std::fs::hard_link(&path, &outside).unwrap();
+        drop_setid_bits_if_hardlinked(&path).unwrap();
+        assert_eq!(
+            std::fs::metadata(&outside).unwrap().permissions().mode() & 0o7777,
+            expected,
+            "mode for {bits:o}"
+        );
+    }
+    // Single-link setuid file is left alone: no other hard link survives.
+    let single = tmp.join("single");
+    std::fs::write(&single, b"x").unwrap();
+    std::fs::set_permissions(&single, std::fs::Permissions::from_mode(0o4755)).unwrap();
+    drop_setid_bits_if_hardlinked(&single).unwrap();
+    assert_eq!(
+        std::fs::metadata(&single).unwrap().permissions().mode() & 0o7777,
+        0o4755
+    );
+    // A path whose parent is no longer a directory has no file to chmod.
+    drop_setid_bits_if_hardlinked(&single.join("child")).unwrap();
+}
+
+#[test]
+fn replace_file_atomic_drops_setid_from_the_replaced_files_other_hardlink() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempdir();
+    let src = tmp.join("src");
+    let dest = tmp.join("dest");
+    let outside = tmp.join("outside");
+    std::fs::write(&src, b"new\n").unwrap();
+    std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o4755)).unwrap();
+    std::fs::write(&dest, b"old\n").unwrap();
+    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o4755)).unwrap();
+    std::fs::hard_link(&dest, &outside).unwrap();
+
+    replace_file_atomic(&src, &dest, 100, &XattrPolicy::default()).unwrap();
+
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode(&dest), 0o4755);
+    assert_eq!(std::fs::read_to_string(&dest).unwrap(), "new\n");
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "old\n");
+    assert_eq!(mode(&outside), 0o755);
+}
+
+#[test]
 fn new_protect_filename_reuses_last_file_with_matching_content() {
     let tmp = tempdir();
     std::fs::create_dir_all(&tmp).unwrap();

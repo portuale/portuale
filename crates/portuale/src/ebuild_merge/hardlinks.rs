@@ -31,6 +31,7 @@ impl Hardlinks {
         if meta.nlink() < 2 {
             return replace_file_atomic(src, dest, mtime, xattrs);
         }
+        drop_setid_bits_if_hardlinked(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
         let written = self.0.entry((meta.dev(), meta.ino())).or_default();
         if !link_atomic(written, dest)? {
             replace_file_atomic(src, dest, mtime, xattrs)?;

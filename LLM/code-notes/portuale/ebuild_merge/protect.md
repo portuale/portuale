@@ -28,15 +28,24 @@ CONFIG_PROTECT decisions, `._cfgNNNN_` allocation, atomic replaces and xattr com
 - Portage's same-device `rename` keeps every attribute and cannot fail on one, so neither does this copy: a failure only warns (`eprintln!("!!! ...")`).
 - Cross-device failure message quotes Portage's text: `Failed to copy extended attributes. In order to avoid this error, set FEATURES="-xattr" in make.conf.`
 
+## fn drop_setid_bits_if_hardlinked
+- Backlog #1324. Portage `_unmerge_pkgfiles` `unlink()` (`vartree.py:2902-2917`) runs `os.chmod(file_name, 0)` before `os.unlink` on a non-symlink "to ensure that any hardlinks to suid/sgid files are rendered harmless". That blanket `chmod` also turns an ordinary file's remaining hard link to mode 000, which the fifth-round pilot recorded as a Portage defect ("Better in Portuale: a user's hard link keeps its mode on removal (Portage leaves it 000)").
+- Under the charter's healthy-installation goal and without copying the Portage bug: only a regular file with `st_nlink > 1` and `S_ISUID | S_ISGID` set has those two bits cleared (`mode & !0o6000`), preserving every other permission bit. Ordinary files, single-link files and non-regular files keep their mode; a path whose `lstat` is `ENOENT`/`ENOTDIR` is a no-op, keeping `unlink_tolerant`'s type-confusion tolerance.
+- Callers: `ebuild_unmerge::unlink_tolerant` (and `cleanup_info_dir`'s direct removal) before unlinking; `replace_file_atomic` and `replace_symlink_atomic` before `rename(2)` over `dest`; `Hardlinks::install` before the image-hardlink branch writes `dest` (the plain-copy branch goes through `replace_file_atomic`).
+- Atlas `g18_files` (`suid-hardlink`) and `g17_collide` (`suid`, run 2026-12-24): portuale removed/replaced `/usr/bin/s` and left the outside `/keep-hardlink` at 04755; Portage aborted rc 1 with `suid/sgid file(s) with suspicious hardlink(s)` (`_security_check`, `vartree.py:4201-4252`).
+- Pinned by `drop_setid_bits_if_hardlinked_strips_setid_only_from_a_shared_inode`, `replace_file_atomic_drops_setid_from_the_replaced_files_other_hardlink`, `remove_contents_drops_setid_bits_from_an_unlinked_files_other_hardlink`, and pmtest `test_1324_setuid_hardlink_keeps_mode.py`.
+
 ## fn replace_file_atomic
 - Portage `movefile()` (lib/portage/util/movefile.py): same-device `os.rename` (movefile.py:231); cross-device copy to `dest + "#new"` then rename (:346); `_apply_stat` sets owner/group/mode.
 - The existing `dest` inode is never opened for write -- the module doc's "KNOWN, DOCUMENTED GAPS" and backlog #96, and load-bearing: an in-place `std::fs::copy` truncates the live inode, which is `ETXTBSY` for a running executable but succeeds for an mmap'd shared library, so a `sys-libs/readline` merge rewrote `libreadline.so.8.3` underneath every running bash and a `glibc` merge would rewrite `libc.so.6` underneath the entire system. Portage is safe by construction.
 - `mtime` is the source's own mtime in seconds, already computed by the caller for `CONTENTS`, so the temporary gets exactly the value the caller will record -- never a second stat that could disagree.
 - `std::fs::copy` already carries the mode bits over on Unix; the chown is not redundant (`copy` never touches ownership; see `lchown_or_chown`).
+- Before `rename(2)`, `drop_setid_bits_if_hardlinked(dest)` clears set-id bits on a replaced file whose inode another hard link still keeps (#1324).
 
 ## fn replace_symlink_atomic
 - Portage `movefile()` (lib/portage/util/movefile.py:213-265): create the new link at the temporary, apply `lchown` + the source's mtime, then `rename(2)` it over `dest`.
 - Replaces the remove-then-symlink pair, which could leave the path briefly absent and, more importantly, was the second in-place mutation `merge_tree` had. One rule now covers both branches: never write through an existing inode. `rename(2)` replaces an existing file or symlink atomically.
+- Before `rename(2)`, `drop_setid_bits_if_hardlinked(dest)` clears set-id bits when the destination being replaced is a hard-linked regular file (#1324).
 
 ## fn protect_decision
 - `dest_md5`/`dest_link` are computed from the live destination's own lstat'd on-disk type, independent of the incoming source's type: a type-changing update (a symlink replacing a previously-installed regular file at the same path, or vice versa) is protected too, closing the "like-for-like only" v1 cut the module doc used to document.

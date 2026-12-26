@@ -2146,3 +2146,46 @@ fn unmerge_one_installed_unlinks_a_dir_entry_replaced_by_a_symlink() {
     assert!(root.join("opt/t355/d").symlink_metadata().is_err());
     assert!(root.join("opt/t355/other").is_dir());
 }
+
+#[test]
+fn remove_contents_drops_setid_bits_from_an_unlinked_files_other_hardlink() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+    let live = root.join("usr/bin/s");
+    std::fs::write(&live, b"x\n").unwrap();
+    std::fs::set_permissions(&live, std::fs::Permissions::from_mode(0o4755)).unwrap();
+    let outside = root.join("keep-hardlink");
+    std::fs::hard_link(&live, &outside).unwrap();
+    let mtime = ebuild_merge::mtime_secs(&std::fs::metadata(&live).unwrap()).unwrap();
+    let md5 = ebuild_merge::md5_hex(&live).unwrap();
+    let contents = format!("dir /usr\ndir /usr/bin\nobj /usr/bin/s {md5} {mtime}\n");
+
+    remove_contents(RemoveContentsArgs {
+        root: &root,
+        category: "dev-libs",
+        others_in_slot: &[],
+        other_owner_texts: &[],
+        replacing: &[],
+        pf: "",
+        uninstall_ignore: "",
+        config_protect: "/etc",
+        config_protect_mask: "",
+        unmerge_orphans: false,
+        infodirs_inodes: &BTreeSet::new(),
+        cfgfiledict: &BTreeMap::new(),
+        stale_confmem: &mut Vec::new(),
+        preserved_paths: &BTreeSet::new(),
+        contents_text: &contents,
+        listing: &mut ebuild_merge::MergeListing::new(false),
+    })
+    .expect("remove_contents succeeds");
+
+    assert!(!live.exists());
+    assert_eq!(std::fs::read(&outside).unwrap(), b"x\n");
+    assert_eq!(
+        std::fs::metadata(&outside).unwrap().permissions().mode() & 0o7777,
+        0o755
+    );
+}

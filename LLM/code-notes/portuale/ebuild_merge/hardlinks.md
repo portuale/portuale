@@ -9,6 +9,7 @@ Keeping the image's hard links on the merged filesystem (#1117).
 
 ## fn Hardlinks::install
 - Portage `movefile`, `hardlink_candidates` branch (`movefile.py:314-360`): `os.link` to a temporary, then `rename`; `os.link` failures try the next candidate, then the plain move or copy.
+- Before a destination is replaced through the image-hardlink branch, `drop_setid_bits_if_hardlinked(dest)` clears set-id bits on an old hard-linked inode (#1324); the plain-copy branch does the same inside `replace_file_atomic`.
 
 ## fn link_atomic
 - One difference from Portage: each candidate must still have the inode recorded when it was written. Two image paths that reach one destination through a directory symlink can replace a candidate with other content before it is used.

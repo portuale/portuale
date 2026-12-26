@@ -778,6 +778,7 @@ pub(crate) fn emit_unmerge_elog(root: &Path, category: &str, pf: &str, lines: &[
 /// mid-unmerge), so a stale `CONTENTS` line can never abort the removal.
 /// Portage: dbapi/vartree.py, `_ignored_unlink_errnos`.
 fn unlink_tolerant(dest: &Path) -> std::io::Result<()> {
+    ebuild_merge::drop_setid_bits_if_hardlinked(dest)?;
     match std::fs::remove_file(dest) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -823,6 +824,7 @@ fn cleanup_info_dir(
     for name in &names {
         let child = dest.join(name);
         if std::fs::symlink_metadata(&child).is_ok_and(|m| m.is_file()) {
+            let _ = ebuild_merge::drop_setid_bits_if_hardlinked(&child);
             match std::fs::remove_file(&child) {
                 Ok(()) => listing.unmerge_removed("obj", &child),
                 Err(_) => listing.show_unmerge("!!!", "", "obj", &child),
