@@ -175,15 +175,16 @@ pub(crate) fn args_with_emerge_defaults(
 }
 
 /// Applies `PORTAGE_NICENESS`, `PORTAGE_IONICE_COMMAND` and scheduling policy to
-/// this process for later subprocesses to inherit. Called once, unconditionally.
+/// this process for later subprocesses to inherit, reading each from the
+/// calling environment over the resolved config. Called once, unconditionally.
 /// Portage: _emerge/actions.py, apply_priorities
 ///
 /// No forkserver equivalent: `-jN` parallelism is threads, and thread creation
 /// inherits the creator's policy.
-pub(crate) fn apply_portage_scheduling_policy() {
+pub(crate) fn apply_portage_scheduling_policy(config: &portage_profile::Config) {
     let pid = std::process::id().to_string();
-    apply_scheduling_policy();
-    if let Ok(niceness) = std::env::var("PORTAGE_NICENESS") {
+    apply_scheduling_policy(config);
+    if let Some(niceness) = portage_profile::env_over_config_scalar(config, "PORTAGE_NICENESS") {
         let niceness = niceness.trim();
         if !niceness.is_empty() {
             match std::process::Command::new("renice")
@@ -204,7 +205,7 @@ pub(crate) fn apply_portage_scheduling_policy() {
             }
         }
     }
-    if let Ok(cmd) = std::env::var("PORTAGE_IONICE_COMMAND") {
+    if let Some(cmd) = portage_profile::env_over_config_scalar(config, "PORTAGE_IONICE_COMMAND") {
         let parts: Vec<String> = shell_split(&cmd)
             .into_iter()
             .map(|p| p.replace("${PID}", &pid).replace("$PID", &pid))
@@ -228,11 +229,15 @@ pub(crate) fn apply_portage_scheduling_policy() {
     }
 }
 
-/// Maps `PORTAGE_SCHEDULING_POLICY` to `SCHED_*` and applies it. Unknown policy,
-/// out-of-range priority, or syscall failure prints and returns; unset is a no-op.
+/// Maps `PORTAGE_SCHEDULING_POLICY` to `SCHED_*` and applies it, reading it
+/// and `PORTAGE_SCHEDULING_PRIORITY` from the calling environment over the
+/// resolved config. Unknown policy, out-of-range priority, or syscall failure
+/// prints and returns; unset is a no-op.
 /// Portage: _emerge/actions.py, set_scheduling_policy
-pub(crate) fn apply_scheduling_policy() {
-    let Ok(policy_name) = std::env::var("PORTAGE_SCHEDULING_POLICY") else {
+pub(crate) fn apply_scheduling_policy(config: &portage_profile::Config) {
+    let Some(policy_name) =
+        portage_profile::env_over_config_scalar(config, "PORTAGE_SCHEDULING_POLICY")
+    else {
         return;
     };
     let policy_name = policy_name.trim();
@@ -258,8 +263,11 @@ pub(crate) fn apply_scheduling_policy() {
     // SAFETY: both take a plain `int` policy and have no memory effects.
     let min_prio = unsafe { libc::sched_get_priority_min(policy) };
     let max_prio = unsafe { libc::sched_get_priority_max(policy) };
-    let priority = match std::env::var("PORTAGE_SCHEDULING_PRIORITY") {
-        Ok(p) if !p.trim().is_empty() => match p.trim().parse::<libc::c_int>() {
+    let priority = match portage_profile::env_over_config_scalar(
+        config,
+        "PORTAGE_SCHEDULING_PRIORITY",
+    ) {
+        Some(p) if !p.trim().is_empty() => match p.trim().parse::<libc::c_int>() {
             Ok(n) if n >= min_prio && n <= max_prio => n,
             _ => {
                 eprintln!(" * Invalid priority in PORTAGE_SCHEDULING_PRIORITY.");

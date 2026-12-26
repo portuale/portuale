@@ -356,7 +356,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
     // Renice / ionice this process so every build subprocess inherits the policy.
     // Portage: _emerge/actions.py, apply_priorities
-    apply_portage_scheduling_policy();
+    apply_portage_scheduling_policy(&config);
 
     if let Some(code) = dispatch_standalone_actions(DispatchStandaloneActionsArgs {
         opts: &opts,
