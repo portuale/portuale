@@ -1778,12 +1778,13 @@ fn remove_contents_keeps_a_protected_symlink_another_package_owns() {
     let other_vdb = root.join("var/db/pkg/app-misc/t355-eb2-1");
     std::fs::create_dir_all(&other_vdb).unwrap();
     std::fs::write(other_vdb.join("CONTENTS"), &contents).unwrap();
+    let other_texts = vec![contents.clone()];
     let elog = remove_contents(RemoveContentsArgs {
         root: &root,
         category: "app-misc",
         pf: "t355-ea-1",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        other_owner_texts: &other_texts,
         replacing: &[],
         uninstall_ignore: "",
         config_protect: "/etc",

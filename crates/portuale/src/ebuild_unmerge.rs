@@ -245,6 +245,7 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
     let mut dirs: Vec<(PathBuf, (u64, u64))> = Vec::new();
 
     // Each other instance's `CONTENTS`, read once, plus other packages' claims.
+    let slot_owner_count = others_in_slot.len();
     let owner_texts: Vec<Option<String>> = others_in_slot
         .iter()
         .map(|other_pf| {
@@ -286,15 +287,23 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
         let stat = std::fs::metadata(&dest).ok();
         let stat_is_dir = stat.as_ref().is_some_and(|m| m.is_dir());
 
-        let is_owned = owner_texts
-            .iter()
-            .zip(owner_inodes.iter())
-            .any(|(text, inodes)| {
+        let is_owned_by = |texts: &[Option<String>],
+                           inodes: &[BTreeMap<(u64, u64), Vec<String>>]| {
+            texts.iter().zip(inodes.iter()).any(|(text, inodes)| {
                 text.as_deref()
                     .is_some_and(|t| contents_isowner(root, t, &entry.abs_path, inodes))
-            });
+            })
+        };
+        let is_owned = is_owned_by(&owner_texts, &owner_inodes);
+        let is_owned_slot = is_owned_by(
+            &owner_texts[..slot_owner_count],
+            &owner_inodes[..slot_owner_count],
+        );
+        let is_live_dir_symlink =
+            (entry.node_type == "sym" || entry.node_type == "dir") && islink && stat_is_dir;
         // A live symlink-to-directory claimed as a literal `dir` entry
         // elsewhere defers to `remove_dirs` (Portage: _unmerge_pkgfiles).
+        let mut symlink_orphan = false;
         if is_owned
             && (entry.node_type == "sym" || entry.node_type == "dir")
             && let Ok(link_meta) = std::fs::symlink_metadata(&dest)
@@ -302,20 +311,17 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
             && let Ok(target_meta) = std::fs::metadata(&dest)
             && target_meta.is_dir()
         {
-            let symlink_orphan =
-                owner_texts
-                    .iter()
-                    .zip(owner_inodes.iter())
-                    .any(|(text, inodes)| {
-                        text.as_deref().is_some_and(|t| {
-                            contents_match_contents(root, t, &entry.abs_path, inodes)
-                                .and_then(|matched| {
-                                    ebuild_merge::contents_text_node_type(t, &matched)
-                                })
-                                .as_deref()
-                                == Some("dir")
-                        })
-                    });
+            symlink_orphan = owner_texts
+                .iter()
+                .zip(owner_inodes.iter())
+                .any(|(text, inodes)| {
+                    text.as_deref().is_some_and(|t| {
+                        contents_match_contents(root, t, &entry.abs_path, inodes)
+                            .and_then(|matched| ebuild_merge::contents_text_node_type(t, &matched))
+                            .as_deref()
+                            == Some("dir")
+                    })
+                });
             if symlink_orphan {
                 protected_symlinks
                     .entry((target_meta.dev(), target_meta.ino()))
@@ -323,6 +329,10 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
                     .push(entry.abs_path.clone());
             }
         }
+        // A directory symlink another package owns is reported and preserved
+        // by the R4 owners search instead of taking the early replaced skip.
+        let defer_other_owned_dir_symlink =
+            is_owned && !is_owned_slot && is_live_dir_symlink && !symlink_orphan;
 
         // R1 (`UNINSTALL_IGNORE` fnmatch, packdebug folded) and R2 (live
         // `/lib`, `/usr/lib`, `/usr/local/lib` symlinks never go): both
@@ -339,7 +349,7 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
             continue;
         }
 
-        if is_owned {
+        if is_owned && !defer_other_owned_dir_symlink {
             // Another package claims this path: skip before the mtime check.
             listing.unmerge_replaced(&entry.node_type, &dest);
             continue;
@@ -475,6 +485,12 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
                         }
                     }
                 }
+                if is_owned {
+                    // A cross-package owner keeps an empty or all-owned
+                    // directory symlink from being unlinked here.
+                    listing.unmerge_replaced(&entry.node_type, &dest);
+                    continue;
+                }
                 unlink_tolerant(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
                 listing.unmerge_removed(&entry.node_type, &dest);
             }
@@ -504,7 +520,7 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
         root,
         category,
         pf,
-        others_in_slot: &owner_texts,
+        others_in_slot: &owner_texts[..slot_owner_count],
         infodirs_inodes,
         protected_symlinks: &mut protected_symlinks,
         listing,
