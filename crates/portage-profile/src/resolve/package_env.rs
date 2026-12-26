@@ -38,16 +38,11 @@ pub(crate) fn fold_package_env(
     let env_dir = config_root.join("etc/portage/env");
     // Each `package.env` entry's files share one expand-map copy (see
     // `expand_package_env_files`); the two halves split it afterwards.
-    let package_env_expanded: Vec<(String, Vec<(String, String)>)> = config
-        .package_env
-        .iter()
-        .map(|(atom, files)| {
-            (
-                atom.clone(),
-                expand_package_env_files(&env_dir, files, config_root, scalars),
-            )
-        })
-        .collect();
+    let mut package_env_expanded = Vec::with_capacity(config.package_env.len());
+    for (atom, files) in &config.package_env {
+        let pairs = expand_package_env_files(&env_dir, files, config_root, scalars)?;
+        package_env_expanded.push((atom.clone(), pairs));
+    }
     config.package_env_use = package_env_expanded
         .iter()
         .filter_map(|(atom, pairs)| {

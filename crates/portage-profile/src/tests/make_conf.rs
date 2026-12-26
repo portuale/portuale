@@ -176,7 +176,8 @@ fn env_file_continuation_lines_expand_like_portage() {
         &["llvm-lto".to_string()],
         dir.path(),
         &HashMap::new(),
-    );
+    )
+    .expect("env files expand");
     let get = |k: &str| out.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
     assert_eq!(get("CFLAGS"), Some("-O3"));
     assert_eq!(
@@ -185,4 +186,182 @@ fn env_file_continuation_lines_expand_like_portage() {
             "-C target-cpu=znver3 -C opt-level=3 -Clinker=clang -Clinker-plugin-lto -Clink-arg=-fuse-ld=lld"
         )
     );
+}
+
+fn resolve_root(
+    name: &str,
+    config_root: &Path,
+    eroot: &Path,
+    repo: &Path,
+) -> Result<Config, Error> {
+    resolve_config(ResolveConfigArgs {
+        config_root,
+        main_repo_location: repo,
+        overlay_repos: &[],
+        repo_aliases: &[],
+        main_repo_name: name,
+        repo_masters: &HashMap::new(),
+        eroot,
+    })
+}
+
+#[test]
+fn parse_kv_line_handles_export_and_rejects_trailing_words() {
+    assert_eq!(
+        parse_kv_line("export FOO=\"a b\""),
+        Some(("FOO", "a b".to_string()))
+    );
+    assert_eq!(
+        parse_kv_line("export\tFOO=1"),
+        Some(("FOO", "1".to_string()))
+    );
+    assert_eq!(
+        parse_kv_line("exportFOO=keep"),
+        Some(("exportFOO", "keep".to_string()))
+    );
+    assert_eq!(parse_kv_line("CFLAGS=-O2 -g"), None);
+    assert_eq!(parse_kv_line("USE= foo bar"), None);
+    assert_eq!(parse_kv_line("if true; then X=1; fi"), None);
+}
+
+#[test]
+fn make_conf_export_and_eroot_portdir_expansion() {
+    let root = TempDir::new("portage-profile-test-export-eroot");
+    let repo = root.join("repo");
+    let eroot = root.join("eroot");
+    fs::create_dir_all(&repo).unwrap();
+    let portage_dir = root.join("etc/portage");
+    fs::create_dir_all(&portage_dir).unwrap();
+    fs::write(
+        portage_dir.join("make.conf"),
+        "export ACCEPT_KEYWORDS=\"~amd64\"\nexport CFLAGS=\"-O3\"\nXX=\"${EROOT}|${PORTDIR}\"\n",
+    )
+    .unwrap();
+    let config = with_test_env(&[], || {
+        resolve_root("testrepo", &root, &eroot, &repo).expect("resolves")
+    });
+    assert_eq!(
+        config.other_vars.get("CFLAGS").map(String::as_str),
+        Some("-O3")
+    );
+    assert!(config.accept_keywords.contains("~amd64"));
+    let eroot_str = eroot
+        .display()
+        .to_string()
+        .trim_end_matches('/')
+        .to_string();
+    assert_eq!(
+        config.other_vars.get("XX").map(String::as_str),
+        Some(format!("{eroot_str}/|{}", repo.display()).as_str())
+    );
+    assert_eq!(config.other_vars.get("EROOT"), None);
+    assert_eq!(config.other_vars.get("PORTDIR"), None);
+}
+
+#[test]
+fn make_conf_syntax_and_missing_source_errors_carry_file_and_line() {
+    let root = TempDir::new("portage-profile-test-mc-errors");
+    let repo = root.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let portage_dir = root.join("etc/portage");
+    fs::create_dir_all(&portage_dir).unwrap();
+    let mc = portage_dir.join("make.conf");
+
+    for (text, line_no, needle) in [
+        (
+            "# comment\n\nUSE=\"foo\nCFLAGS=-O2\n",
+            3,
+            "No closing quotation",
+        ),
+        ("\nUSE= foo bar\n", 2, "Invalid token 'bar' (not '=')"),
+        (
+            "source /etc/portage/nothere_c1.conf\n",
+            1,
+            "No such file or directory",
+        ),
+        ("if true; then X=1; fi\n", 1, "Invalid variable name"),
+    ] {
+        fs::write(&mc, text).unwrap();
+        let err = with_test_env(&[], || {
+            resolve_root("testrepo", &root, &root, &repo).expect_err("must fail")
+        });
+        assert!(
+            matches!(err, Error::ConfigSyntax { line, ref detail, .. } if line == line_no && detail.contains(needle)),
+            "text={text:?} err={err:?}"
+        );
+        assert_eq!(
+            err.to_string(),
+            format!("\"{}\", line {line_no}: ", mc.display())
+                + match &err {
+                    Error::ConfigSyntax { detail, .. } => detail.as_str(),
+                    _ => unreachable!(),
+                }
+        );
+    }
+}
+
+#[test]
+fn valid_source_and_missing_package_env_files_and_env_export() {
+    let root = TempDir::new("portage-profile-test-env-export-source");
+    let repo = root.join("repo");
+    let env_dir = root.join("etc/portage/env");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&env_dir).unwrap();
+    fs::write(
+        root.join("etc/portage/make.conf"),
+        "source extra.conf\nXX=\"${PORTDIR}\"\n",
+    )
+    .unwrap();
+    fs::write(root.join("etc/portage/extra.conf"), "CFLAGS=\"-O3\"\n").unwrap();
+    fs::write(
+        env_dir.join("e"),
+        "export USE=\"foo\"\nCXXFLAGS=\"${XX}/flags\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("etc/portage/package.env"),
+        "app-misc/b e gone\napp-misc/c missingonly\n",
+    )
+    .unwrap();
+
+    let config = with_test_env(&[], || {
+        resolve_root("testrepo", &root, &root, &repo)
+            .expect("valid sources and missing env files resolve")
+    });
+    assert_eq!(
+        config.other_vars.get("CFLAGS").map(String::as_str),
+        Some("-O3")
+    );
+    assert!(
+        config
+            .package_env_vars
+            .iter()
+            .any(|(atom, vars)| atom == "app-misc/b"
+                && vars.contains(&("CXXFLAGS".to_string(), format!("{}/flags", repo.display()))))
+    );
+
+    fs::write(env_dir.join("e"), "source missing_inner\n").unwrap();
+    let err = with_test_env(&[], || {
+        resolve_root("testrepo", &root, &root, &repo)
+            .expect_err("missing sourced file in env file must fail")
+    });
+    match &err {
+        Error::ConfigSyntax { path, line, detail } => {
+            assert_eq!(
+                path,
+                &env_dir
+                    .join("e")
+                    .canonicalize()
+                    .unwrap()
+                    .display()
+                    .to_string()
+            );
+            assert_eq!(*line, 1);
+            assert!(
+                detail.contains("missing_inner: No such file or directory"),
+                "{detail}"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
 }

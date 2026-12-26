@@ -244,6 +244,16 @@ pub fn resolve_config(args: ResolveConfigArgs<'_>) -> Result<Config, Error> {
         scalars.insert("CBUILD".to_string(), chost);
     }
 
+    // Drop expand-only EROOT/PORTDIR seeds that no file assigned (env.d keeps its own).
+    for key in ["EROOT", "PORTDIR"] {
+        if !config.envd_higher_keys.contains(key) {
+            match config.envd_vars.get(key) {
+                Some(v) => scalars.insert(key.to_string(), v.clone()),
+                None => scalars.remove(key),
+            };
+        }
+    }
+
     config.other_vars = scalars;
 
     // The `Packages`-index `PROFILE`: the selected profile relative to the

@@ -17,9 +17,7 @@ pub(crate) fn parse_envd_text(text: &str) -> EnvdParse {
     let mut vars: HashMap<String, String> = HashMap::new();
     let mut incremental_layers: HashMap<String, Vec<String>> = HashMap::new();
     for line in logical_lines(text) {
-        let t = line.trim();
-        let l = t.strip_prefix("export ").unwrap_or(t);
-        if let Some((key, raw_value)) = parse_kv_line(l) {
+        if let Some((key, raw_value)) = parse_kv_line(&line) {
             let value = substitute(&raw_value, &seed);
             seed.insert(key.to_string(), value.clone());
             if TRACKED_INCREMENTALS.contains(&key) {
@@ -54,10 +52,8 @@ pub(crate) fn read_envd_use_tokens(eroot: &Path) -> Vec<String> {
 pub(crate) fn read_envd_use_tokens_text(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|line| {
-            let line = line.trim();
-            let line = line.strip_prefix("export ").unwrap_or(line);
             let (key, value) = parse_kv_line(line)?;
-            (key == "USE").then(|| value.to_string())
+            (key == "USE").then_some(value)
         })
         .collect()
 }

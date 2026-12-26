@@ -66,6 +66,7 @@
 - [crates/portage-profile/src/profile_chain.rs](portage-profile/profile_chain.md) — The profile inheritance chain: `parent` files, per-profile `make.defaults`, cross-repo `reponame:path` expansion.
 - [crates/portage-profile/src/resolve/licenses.rs](portage-profile/resolve/licenses.md) — ACCEPT_LICENSE, ACCEPT_PROPERTIES, ACCEPT_RESTRICT and their `package.*` files.
 - [crates/portage-profile/src/resolve/mod.rs](portage-profile/resolve/mod.md) — `resolve_config`: building the full `Config` from disk and the environment.
+- [crates/portage-profile/src/resolve/package_env.rs](portage-profile/resolve/package_env.md) — `package.env` and the `etc/portage/env` files it names.
 - [crates/portage-profile/src/resolve/package_masks.rs](portage-profile/resolve/package_masks.md) — `package.mask`/`package.unmask` and `package.accept_keywords`.
 - [crates/portage-profile/src/resolve/package_sets.rs](portage-profile/resolve/package_sets.md) — The profile's `packages` (system and @profile sets) and `package.provided`.
 - [crates/portage-profile/src/resolve/package_use.rs](portage-profile/resolve/package_use.md) — `package.use` from repos, profiles and the user, plus the FEATURES=test and env.d USE.

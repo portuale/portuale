@@ -35,3 +35,4 @@ Profile-chain + make.conf + package.* resolution for USE, ACCEPT_KEYWORDS and vi
 
 ## enum Error
 - Distinct variants mirror the Portage message shapes so `Display` reproduces them byte-for-byte.
+- `ConfigSyntax { path, line, detail }` (backlog #1298): syntax error or missing `source` in `make.conf` (or a file it sources) or a `/etc/portage/env/<name>` file read by `package.env`. `Display` is `"<path>", line <N>: <detail>`, mirroring `shlex.error_leader()` (`"\"%s\", line %d: "`). `emerge` prints it via the non-`!!!` branch of `pretend/mod.rs` as `emerge: "<path>", line N: <detail>` and returns exit code 1 (same exit code and file/line/cause as Portage `bin/emerge:73-75` `ParseError` -> exit 1; Portage's unclosed-quote `ValueError` also exits 1 via `bin/emerge`'s generic exception handler after `getconfig` already `writemsg`'d `"<path>", line N: No closing quotation` to stderr).

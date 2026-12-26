@@ -6,17 +6,29 @@ use crate::*;
 /// and lines inside an unclosed quote. Quote characters are kept for
 /// `parse_kv_line` to strip.
 pub(crate) fn logical_lines(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+    logical_lines_numbered(text)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect()
+}
+
+/// [`logical_lines`] paired with each line's 1-based starting line number.
+fn logical_lines_numbered(text: &str) -> Vec<(usize, String)> {
+    let mut out: Vec<(usize, String)> = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;
     // The previous line ended in a `\` that continues an unquoted word.
     let mut word_bs = false;
-    for raw in text.lines() {
+    let mut start_lineno = 1;
+    for (idx, raw) in text.lines().enumerate() {
         // A full-line `#` comment outside any continuation is skipped whole;
         // without this a `#` in prose (e.g. `Don't`) would open a bogus
         // quote swallowing the rest of the file.
         if quote.is_none() && cur.is_empty() && raw.trim_start().starts_with('#') {
             continue;
+        }
+        if cur.is_empty() {
+            start_lineno = idx + 1;
         }
         let mut line = raw;
         let ends_with_escape = line.ends_with('\\') && !line.ends_with("\\\\");
@@ -74,20 +86,27 @@ pub(crate) fn logical_lines(text: &str) -> Vec<String> {
         }
         cur.push_str(line);
         if quote.is_none() && !cont {
-            out.push(std::mem::take(&mut cur));
+            out.push((start_lineno, std::mem::take(&mut cur)));
         }
     }
     if !cur.is_empty() {
-        out.push(cur);
+        out.push((start_lineno, cur));
     }
     out
 }
 
+struct ShlexToken {
+    value: String,
+    end: usize,
+    unclosed: bool,
+}
+
 /// Tokenize a `KEY=VALUE` right-hand side with POSIX-shlex semantics
-/// (quote removal, backslash handling); the value token is processed
-/// *before* [`substitute`] ever sees it.
+/// (quote removal, backslash handling), stopping at unquoted whitespace
+/// or `#`. `end` is the byte offset where the token stopped; `unclosed`
+/// is true when a quote is still open at the end of `raw`.
 // Portage: portage.util.getconfig (shlex lexer)
-pub(crate) fn shlex_token(raw: &str) -> String {
+fn shlex_token(raw: &str) -> ShlexToken {
     const WHITESPACE: [char; 4] = [' ', '\t', '\r', '\n'];
     let chars: Vec<char> = raw.chars().collect();
     let mut out = String::new();
@@ -146,7 +165,12 @@ pub(crate) fn shlex_token(raw: &str) -> String {
             }
         }
     }
-    out
+    let end = chars[..pos].iter().map(|c| c.len_utf8()).sum();
+    ShlexToken {
+        value: out,
+        end,
+        unclosed: quote.is_some(),
+    }
 }
 
 /// Expand `${VAR}`/`$VAR` in a [`shlex_token`]-processed value: config
@@ -162,28 +186,111 @@ pub(crate) fn substitute(value: &str, scalars: &HashMap<String, String>) -> Stri
     })
 }
 
-/// Parse one `KEY=value` line, returning the shlex-tokenized value.
-/// `None` for comments, blanks, or non-assignments (conditionals,
-/// function defs, …).
-pub(crate) fn parse_kv_line(line: &str) -> Option<(&str, String)> {
-    let line = line.trim();
+enum ConfLine<'a> {
+    Skip,
+    Source(String),
+    Assign(&'a str, String),
+}
+
+/// Classify one logical `getconfig` line: comment/blank, `source <path>`,
+/// or `[export] KEY=value`. Rejects unclosed quotes, invalid variable
+/// names, and trailing tokens after the value with a short cause string.
+// Portage: portage/util/__init__.py, getconfig
+fn parse_conf_line(line: &str) -> Result<ConfLine<'_>, String> {
+    let mut line = line.trim();
     if line.is_empty() || line.starts_with('#') {
-        return None;
+        return Ok(ConfLine::Skip);
     }
-    let eq = line.find('=')?;
-    let key = line[..eq].trim();
-    if key.is_empty()
-        || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        || key.chars().next().unwrap().is_ascii_digit()
+    if let Some(rest) = line.strip_prefix("export")
+        && rest.starts_with(char::is_whitespace)
     {
-        return None;
+        line = rest.trim_start();
     }
-    Some((key, shlex_token(&line[eq + 1..])))
+    if let Some(rest) = line.strip_prefix("source")
+        && rest.starts_with(char::is_whitespace)
+    {
+        let rhs = rest.trim_start();
+        let tok = shlex_token(rhs);
+        if tok.unclosed {
+            return Err("No closing quotation".to_string());
+        }
+        if tok.value.is_empty() {
+            return Err("source without a file name".to_string());
+        }
+        check_token_tail(rhs, tok.end)?;
+        return Ok(ConfLine::Source(tok.value));
+    }
+    let Some(eq) = line.find('=') else {
+        return Err("expected KEY=value assignment".to_string());
+    };
+    let key = line[..eq].trim();
+    let mut key_chars = key.chars();
+    let valid_key = key_chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && key_chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valid_key {
+        return Err(format!("Invalid variable name '{key}'"));
+    }
+    let rhs = &line[eq + 1..];
+    let tok = shlex_token(rhs);
+    if tok.unclosed {
+        return Err("No closing quotation".to_string());
+    }
+    check_token_tail(rhs, tok.end)?;
+    Ok(ConfLine::Assign(key, tok.value))
+}
+
+/// After a value or source token, only whitespace and a `#` comment may follow.
+fn check_token_tail(rhs: &str, end: usize) -> Result<(), String> {
+    let tail = rhs[end..].trim_start();
+    if tail.is_empty() || tail.starts_with('#') {
+        return Ok(());
+    }
+    let word = tail.split_whitespace().next().unwrap_or(tail);
+    Err(format!("Invalid token '{word}' (not '=')"))
+}
+
+/// Parse one `KEY=value` or `export KEY=value` line, returning the
+/// shlex-tokenized value. `None` for comments, blanks, or non-assignments.
+pub(crate) fn parse_kv_line(line: &str) -> Option<(&str, String)> {
+    match parse_conf_line(line).ok()? {
+        ConfLine::Assign(key, value) => Some((key, value)),
+        _ => None,
+    }
+}
+
+fn conf_line_error(path: &Path, line: usize, detail: String) -> Error {
+    Error::ConfigSyntax {
+        path: path.display().to_string(),
+        line,
+        detail,
+    }
+}
+
+fn missing_source_error(path: &Path, line: usize, sourced: &str) -> Error {
+    conf_line_error(path, line, format!("{sourced}: No such file or directory"))
+}
+
+/// Resolve a `source` path. Absolute paths try `config_root` chroot-style
+/// first, then the literal host path (which Portage always opens); relative
+/// paths resolve against the sourcing file's directory.
+fn resolve_source_path(sourced: &Path, parent: &Path, config_root: &Path) -> Option<PathBuf> {
+    if sourced.is_absolute() {
+        let chrooted = config_root.join(sourced.strip_prefix("/").unwrap_or(sourced));
+        if chrooted.exists() {
+            return Some(chrooted);
+        }
+        return sourced.exists().then(|| sourced.to_path_buf());
+    }
+    let joined = parent.join(sourced);
+    joined.exists().then_some(joined)
 }
 
 /// Process one make.conf-style file, following `source <path>` directives
-/// (absolute paths resolve against `config_root` chroot-style). A missing
-/// sourced file is silently skipped; cycles are visited once.
+/// (absolute paths try `config_root` chroot-style, then the literal path).
+/// A syntax error or missing sourced file aborts with file and line;
+/// cycles are visited once.
 pub(crate) fn process_make_conf_file(
     path: &Path,
     config_root: &Path,
@@ -193,7 +300,7 @@ pub(crate) fn process_make_conf_file(
 ) -> Result<(), Error> {
     let canon = match path.canonicalize() {
         Ok(c) => c,
-        Err(_) => return Ok(()), // missing file: lenient no-op
+        Err(_) => return Ok(()),
     };
     if !visited_sources.insert(canon.clone()) {
         return Ok(());
@@ -202,94 +309,99 @@ pub(crate) fn process_make_conf_file(
         path: canon.display().to_string(),
         source: e,
     })?;
-    for line in logical_lines(&text) {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("source ") {
-            let sourced = rest.trim();
-            let sourced_path = Path::new(sourced);
-            let resolved = if sourced_path.is_absolute() {
-                config_root.join(sourced_path.strip_prefix("/").unwrap_or(sourced_path))
-            } else {
-                canon
-                    .parent()
-                    .map(|p| p.join(sourced_path))
-                    .unwrap_or_else(|| sourced_path.to_path_buf())
-            };
-            process_make_conf_file(&resolved, config_root, scalars, config, visited_sources)?;
-            continue;
-        }
-        let Some((key, raw_value)) = parse_kv_line(trimmed) else {
-            continue;
-        };
-        let value = substitute(&raw_value, scalars);
-        note_incremental(config, key, &value);
-        note_higher(config, key);
-        if matches!(
-            key,
-            "ACCEPT_LICENSE" | "ACCEPT_PROPERTIES" | "ACCEPT_RESTRICT"
-        ) {
-            config.accept_raw_layers.push((
-                AcceptRawLayer::Conf,
-                key.to_string(),
-                value.split_whitespace().map(String::from).collect(),
-            ));
-        }
-        match key {
-            "USE" => {
-                apply_use_incremental(&value, &mut config.use_flags);
-                config.conf_use_tokens.push(value.clone());
+    let parent = canon.parent().unwrap_or_else(|| Path::new("/"));
+    for (line_no, line) in logical_lines_numbered(&text) {
+        let parsed =
+            parse_conf_line(&line).map_err(|detail| conf_line_error(&canon, line_no, detail))?;
+        match parsed {
+            ConfLine::Skip => {}
+            ConfLine::Source(sourced) => {
+                let sourced = substitute(&sourced, scalars);
+                let resolved = resolve_source_path(Path::new(&sourced), parent, config_root)
+                    .ok_or_else(|| missing_source_error(&canon, line_no, &sourced))?;
+                process_make_conf_file(&resolved, config_root, scalars, config, visited_sources)?;
             }
-            "ACCEPT_KEYWORDS" => apply_incremental(&value, &mut config.accept_keywords),
-            "USE_EXPAND" => apply_incremental(&value, &mut config.use_expand),
-            "USE_EXPAND_UNPREFIXED" => apply_incremental(&value, &mut config.use_expand_unprefixed),
-            "USE_EXPAND_IMPLICIT" => apply_incremental(&value, &mut config.use_expand_implicit),
-            "IUSE_IMPLICIT" => apply_incremental(&value, &mut config.iuse_implicit),
-            "USE_EXPAND_HIDDEN" => apply_incremental(&value, &mut config.use_expand_hidden),
-            _ => {}
+            ConfLine::Assign(key, raw_value) => {
+                apply_make_conf_assignment(key, &raw_value, scalars, config);
+            }
         }
-        scalars.insert(key.to_string(), value);
     }
     Ok(())
 }
 
+/// Apply one make.conf assignment to `scalars`, `config`, and the conf layers.
+fn apply_make_conf_assignment(
+    key: &str,
+    raw_value: &str,
+    scalars: &mut HashMap<String, String>,
+    config: &mut Config,
+) {
+    let value = substitute(raw_value, scalars);
+    note_incremental(config, key, &value);
+    note_higher(config, key);
+    if matches!(
+        key,
+        "ACCEPT_LICENSE" | "ACCEPT_PROPERTIES" | "ACCEPT_RESTRICT"
+    ) {
+        config.accept_raw_layers.push((
+            AcceptRawLayer::Conf,
+            key.to_string(),
+            value.split_whitespace().map(String::from).collect(),
+        ));
+    }
+    match key {
+        "USE" => {
+            apply_use_incremental(&value, &mut config.use_flags);
+            config.conf_use_tokens.push(value.clone());
+        }
+        "ACCEPT_KEYWORDS" => apply_incremental(&value, &mut config.accept_keywords),
+        "USE_EXPAND" => apply_incremental(&value, &mut config.use_expand),
+        "USE_EXPAND_UNPREFIXED" => apply_incremental(&value, &mut config.use_expand_unprefixed),
+        "USE_EXPAND_IMPLICIT" => apply_incremental(&value, &mut config.use_expand_implicit),
+        "IUSE_IMPLICIT" => apply_incremental(&value, &mut config.iuse_implicit),
+        "USE_EXPAND_HIDDEN" => apply_incremental(&value, &mut config.use_expand_hidden),
+        _ => {}
+    }
+    scalars.insert(key.to_string(), value);
+}
+
 /// Read one `/etc/portage/env/<name>` file as ordered `(KEY, value)`
-/// pairs, expanding `source` lines in place. `${VAR}` stays literal for
-/// the caller to substitute. A missing file yields an empty list.
+/// pairs, expanding `source` lines in place and accepting `export`.
+/// `${VAR}` in values stays literal for the caller to substitute. A
+/// missing file yields an empty list; a syntax error or missing `source`
+/// inside it is an error naming the file and line.
 pub(crate) fn read_env_file_kv(
     path: &Path,
     config_root: &Path,
+    scalars: &HashMap<String, String>,
     visited: &mut HashSet<PathBuf>,
-) -> Vec<(String, String)> {
+) -> Result<Vec<(String, String)>, Error> {
     let Ok(canon) = path.canonicalize() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if !visited.insert(canon.clone()) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let Ok(text) = fs::read_to_string(&canon) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
+    let parent = canon.parent().unwrap_or_else(|| Path::new("/"));
     let mut out: Vec<(String, String)> = Vec::new();
-    for line in logical_lines(&text) {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("source ") {
-            let sourced = Path::new(rest.trim());
-            let resolved = if sourced.is_absolute() {
-                config_root.join(sourced.strip_prefix("/").unwrap_or(sourced))
-            } else {
-                canon
-                    .parent()
-                    .map(|p| p.join(sourced))
-                    .unwrap_or_else(|| sourced.to_path_buf())
-            };
-            out.extend(read_env_file_kv(&resolved, config_root, visited));
-            continue;
-        }
-        if let Some((key, raw_value)) = parse_kv_line(trimmed) {
-            out.push((key.to_string(), raw_value));
+    for (line_no, line) in logical_lines_numbered(&text) {
+        let parsed =
+            parse_conf_line(&line).map_err(|detail| conf_line_error(&canon, line_no, detail))?;
+        match parsed {
+            ConfLine::Skip => {}
+            ConfLine::Source(sourced) => {
+                let sourced = substitute(&sourced, scalars);
+                let resolved = resolve_source_path(Path::new(&sourced), parent, config_root)
+                    .ok_or_else(|| missing_source_error(&canon, line_no, &sourced))?;
+                out.extend(read_env_file_kv(&resolved, config_root, scalars, visited)?);
+            }
+            ConfLine::Assign(key, raw_value) => out.push((key.to_string(), raw_value)),
         }
     }
-    out
+    Ok(out)
 }
 
 /// Expand one `package.env` entry's env files in order, threading each
@@ -300,16 +412,17 @@ pub(crate) fn expand_package_env_files(
     files: &[String],
     config_root: &Path,
     scalars: &HashMap<String, String>,
-) -> Vec<(String, String)> {
+) -> Result<Vec<(String, String)>, Error> {
     let mut map = scalars.clone();
     let mut out = Vec::new();
     for name in files {
         let mut visited = HashSet::new();
-        for (key, raw_value) in read_env_file_kv(&env_dir.join(name), config_root, &mut visited) {
+        let pairs = read_env_file_kv(&env_dir.join(name), config_root, &map, &mut visited)?;
+        for (key, raw_value) in pairs {
             let value = substitute(&raw_value, &map);
             map.insert(key.clone(), value.clone());
             out.push((key, value));
         }
     }
-    out
+    Ok(out)
 }

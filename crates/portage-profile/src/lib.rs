@@ -129,6 +129,13 @@ pub enum Error {
     /// `Permission denied: '<path>'` verbatim and exits 13. `Display`
     /// already carries the full line, so the CLI prints it verbatim too.
     VirtualsPermissionDenied { path: String },
+    /// A syntax error or missing `source` in `make.conf` or an env file.
+    /// `Display` uses the `"<path>", line <N>: <detail>` leader.
+    ConfigSyntax {
+        path: String,
+        line: usize,
+        detail: String,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -167,6 +174,9 @@ impl std::fmt::Display for Error {
             }
             Error::VirtualsPermissionDenied { path } => {
                 write!(f, "Permission denied: '{path}'")
+            }
+            Error::ConfigSyntax { path, line, detail } => {
+                write!(f, "\"{path}\", line {line}: {detail}")
             }
         }
     }
