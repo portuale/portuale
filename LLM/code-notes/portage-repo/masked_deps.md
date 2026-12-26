@@ -110,6 +110,9 @@ Masked-dependency reports.
 ## fn render_all_masked_block (binary header, backlog #509)
 - Under `--usepkgonly` the binary pool aborts with Portage's own header `All binary packages that could satisfy` (`depgraph.py:7018-7023`; oracle shape 03). The `binary` flag threads through `all_binary_masked_report_with_respect_use` (`binary_header`) and `usepkg_dropped_binary_report` (`usepkgonly` mode, same header rule); the ebuild-side `all_masked_report` keeps `All ebuilds`. Five existing pins moved with the header (`test_s4_binary_rewritten_*`, `test_s9_build_id_*`, `test_t348_s5_binpkg_*`, `test_changed_deps_top_level_*`, `test_s3_bid_*`); their oracles had pinned only the mask rows, and the header is now Portage-verified.
 
+## fn usepkg_dropped_binary_report
+- #416/#1394: the `--usepkg-exclude`/`--usepkg-include` drop of the only binaries that match the atom. Portage keeps them in the pool as masked (`_show_unsatisfied_dep` `break`), and the old Portage shape printed each as `- <cpv>::<repo> (masked by: )`; owner decision for #1394: the row names the option that dropped it, so the mask reason is `--usepkg-exclude` (or `--usepkg-include` when a non-matching include list dropped it), not Portage's empty reason, satisfying charter property 5. `None` when no version-matching binary was dropped. `top_level_unsatisfied` calls it with local binaries plus the remote pool under `--getbinpkg` so remote-only drops report the block (`test_1394_usepkg_exclude_reports_masked.py`).
+
 ## fn is_all_masked_abort_report (binary header, backlog #509)
 - Accepts both headers, matched at a line start: the user-patches abort prepends the ignored block ahead of the header. Only used for the abort-path resolution notice (`pretend/gates.rs`); success paths never carry the text.
 

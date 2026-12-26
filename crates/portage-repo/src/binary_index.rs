@@ -797,3 +797,100 @@ pub fn find_remote_binpkg_instance<'a>(
     }
     None
 }
+
+/// Where a binrepo's packages are downloaded: its `location`, else (only when
+/// `PORTAGE_BINHOST` is unset) `<eprefix>/var/cache/binhost/<name>`, else
+/// `$PKGDIR`. `eprefix` is Portage's `EPREFIX` ([`eprefix_from_env`]); `ROOT`
+/// plays no part.
+// Portage: lib/portage/binrepo/config.py (BinRepoConfigLoader), bintree.py (get_local_repo_location)
+pub fn binrepo_download_dir(
+    config: &portage_profile::Config,
+    binrepo: &portage_profile::BinRepo,
+    eprefix: &str,
+    pkgdir: &Path,
+) -> PathBuf {
+    if let Some(location) = binrepo.location.as_deref() {
+        return PathBuf::from(location);
+    }
+    if config
+        .other_vars
+        .get("PORTAGE_BINHOST")
+        .is_some_and(|v| !v.trim().is_empty())
+    {
+        return pkgdir.to_path_buf();
+    }
+    Path::new(&format!("{eprefix}/var/cache/binhost")).join(&binrepo.name)
+}
+
+/// Portage's `EPREFIX`: `PORTAGE_OVERRIDE_EPREFIX` without trailing slashes,
+/// else empty.
+// Portage: lib/portage/const.py (EPREFIX)
+pub fn eprefix_from_env() -> String {
+    std::env::var("PORTAGE_OVERRIDE_EPREFIX")
+        .map(|v| v.trim_end_matches('/').to_string())
+        .unwrap_or_default()
+}
+
+/// The default binpkg file name when the index carries no `PATH`.
+pub fn default_binpkg_rel(category: &str, package: &str, version: &str) -> String {
+    format!("{category}/{package}-{version}.tbz2")
+}
+
+/// Arguments of [`remote_binpkg_download_required`].
+pub struct RemoteBinpkgDownloadRequiredArgs<'a> {
+    pub config: &'a portage_profile::Config,
+    pub root: &'a Path,
+    pub category: &'a str,
+    pub package: &'a str,
+    pub version: &'a str,
+    pub build: BinaryBuild<'a>,
+    pub size: Option<u64>,
+    pub mtime: Option<i64>,
+    pub path: Option<&'a str>,
+}
+
+/// Whether a remote index record still needs downloading: Portage
+/// `bintree.download_required` -- the file in the owning binrepo's download
+/// directory matches the record's `SIZE` and `MTIME` (either key spelling).
+// Portage: lib/portage/dbapi/bintree.py, download_required
+pub fn remote_binpkg_download_required(args: RemoteBinpkgDownloadRequiredArgs<'_>) -> bool {
+    let RemoteBinpkgDownloadRequiredArgs {
+        config,
+        root,
+        category,
+        package,
+        version,
+        build,
+        size,
+        mtime,
+        path,
+    } = args;
+    let (Some(size), Some(mtime)) = (size, mtime) else {
+        return true;
+    };
+    let Some((binrepo, _)) = find_remote_binpkg_instance(FindRemoteBinpkgInstanceArgs {
+        binrepos: &config.binrepos,
+        root,
+        category,
+        package,
+        version,
+        build,
+    }) else {
+        return true;
+    };
+    let dir = binrepo_download_dir(
+        config,
+        binrepo,
+        &eprefix_from_env(),
+        Path::new(&config.pkgdir),
+    );
+    let rel = path
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| default_binpkg_rel(category, package, version));
+    let Ok(meta) = std::fs::metadata(dir.join(rel)) else {
+        return true;
+    };
+    use std::os::unix::fs::MetadataExt;
+    meta.len() != size || meta.mtime() != mtime
+}

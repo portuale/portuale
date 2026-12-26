@@ -520,7 +520,15 @@ pub(crate) fn bridge_entry_for(
         interactive: false,
         fetch_restrict,
         fetch_restrict_satisfied,
-        download_files: bridge_download_files(&record, cp, version, &use_set, &req.distdir),
+        download_files: bridge_download_files(BridgeDownloadFilesArgs {
+            record: &record,
+            cp,
+            version,
+            use_set: &use_set,
+            distdir: &req.distdir,
+            config: &repo.config,
+            root: &repo.root,
+        }),
         required_by,
         source: if record.binary.is_some() {
             super::CandidateSource::Binary
@@ -595,23 +603,55 @@ pub(crate) fn bridge_fetch_restriction(
     (restricted, satisfied)
 }
 
+/// Arguments of [`bridge_download_files`].
+pub(crate) struct BridgeDownloadFilesArgs<'a> {
+    pub(crate) record: &'a LoadedVersion,
+    pub(crate) cp: &'a str,
+    pub(crate) version: &'a str,
+    pub(crate) use_set: &'a HashSet<String>,
+    pub(crate) distdir: &'a Path,
+    pub(crate) config: &'a portage_profile::Config,
+    pub(crate) root: &'a Path,
+}
+
 /// The bytes still to fetch for one pick, per distfile: the missing `SRC_URI`
-/// files of an ebuild, the `SIZE` of a remote binary, nothing for a local one.
+/// files of an ebuild, the `SIZE` of a remote binary not yet in the binrepo
+/// download directory, nothing for a local or already-downloaded one.
 // Portage: output.py, _calc_size (getfetchsizes)
-pub(crate) fn bridge_download_files(
-    record: &LoadedVersion,
-    cp: &str,
-    version: &str,
-    use_set: &HashSet<String>,
-    distdir: &Path,
-) -> Vec<(String, u64)> {
+pub(crate) fn bridge_download_files(args: BridgeDownloadFilesArgs<'_>) -> Vec<(String, u64)> {
+    let BridgeDownloadFilesArgs {
+        record,
+        cp,
+        version,
+        use_set,
+        distdir,
+        config,
+        root,
+    } = args;
     match &record.binary {
-        Some(binary) => binary
-            .remote
-            .then_some(binary.size)
-            .flatten()
-            .map(|size| vec![(format!("{cp}-{version}"), size)])
-            .unwrap_or_default(),
+        Some(binary) => {
+            let need = binary.remote
+                && crate::remote_binpkg_download_required(
+                    crate::RemoteBinpkgDownloadRequiredArgs {
+                        config,
+                        root,
+                        category: &record.category,
+                        package: &record.package,
+                        version,
+                        build: crate::BinaryBuild {
+                            id: binary.build_id.as_deref(),
+                            time: binary.build_time,
+                        },
+                        size: binary.size,
+                        mtime: binary.mtime,
+                        path: binary.path.as_deref(),
+                    },
+                );
+            need.then_some(binary.size)
+                .flatten()
+                .map(|size| vec![(format!("{cp}-{version}"), size)])
+                .unwrap_or_default()
+        }
         None => super::fetch_bytes_to_download(super::FetchBytesToDownloadArgs {
             src_uri: &record.src_uri,
             use_flags: use_set,

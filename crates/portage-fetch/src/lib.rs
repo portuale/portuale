@@ -325,6 +325,19 @@ pub fn resolve_mirror_candidates(
     candidates
 }
 
+/// The `<name>` of a `mirror://<name>/<path>` URI that neither mirror map
+/// knows, for Portage's `No known mirror by the name` warning. `None` for a
+/// non-`mirror://` URI, a malformed one, or a known name.
+pub fn unknown_mirror_name<'a>(
+    uri: &'a str,
+    custommirrors: &HashMap<String, Vec<String>>,
+    thirdpartymirrors: &HashMap<String, Vec<String>>,
+) -> Option<&'a str> {
+    let rest = uri.strip_prefix("mirror://")?;
+    let (name, _) = rest.split_once('/')?;
+    (!custommirrors.contains_key(name) && !thirdpartymirrors.contains_key(name)).then_some(name)
+}
+
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -869,12 +882,13 @@ pub struct DownloadWithCommandsQuietArgs<'a> {
 
 /// The capturing sibling of [`download_with_commands`]: the same command
 /// selection, `${FILE}` check, and substitution, but the child's stdout
-/// is dropped and its stderr captured -- never inherited. For callers
-/// whose failure message is shaped from the transcript (Portage
-/// `bintree._populate_remote`'s `!!! [repo] Error fetching ...` shape).
+/// is dropped and its stderr captured -- never inherited. Returns the
+/// captured stderr on success, for callers that read response headers
+/// from it (Portage `bintree._populate_remote_repo`'s `Last-Modified`),
+/// and a [`QuietFetchError`] carrying it on failure.
 pub fn download_with_commands_quiet(
     args: DownloadWithCommandsQuietArgs<'_>,
-) -> Result<(), QuietFetchError> {
+) -> Result<String, QuietFetchError> {
     let DownloadWithCommandsQuietArgs {
         uri,
         dest,
@@ -926,7 +940,7 @@ pub fn download_with_commands_quiet(
             stderr,
         });
     }
-    Ok(())
+    Ok(String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
 /// The `make.globals` default transport, for callers with no resolved
@@ -961,7 +975,7 @@ pub fn download_via_wget_with_progress(
 /// -- for callers that shape the failure themselves (a binhost index
 /// refresh prints Portage's `!!! [repo] ...` lines, never wget's raw
 /// transcript).
-pub fn download_via_wget_quiet(uri: &str, dest: &Path) -> Result<(), QuietFetchError> {
+pub fn download_via_wget_quiet(uri: &str, dest: &Path) -> Result<String, QuietFetchError> {
     download_via_wget_quiet_with(uri, dest, &[])
 }
 
@@ -971,7 +985,7 @@ pub fn download_via_wget_quiet_with(
     uri: &str,
     dest: &Path,
     extra_args: &[String],
-) -> Result<(), QuietFetchError> {
+) -> Result<String, QuietFetchError> {
     download_via_wget_quiet_with_progress(uri, dest, extra_args, None)
 }
 
@@ -981,7 +995,7 @@ pub fn download_via_wget_quiet_with_progress(
     dest: &Path,
     extra_args: &[String],
     progress: Option<FetchProgress<'_>>,
-) -> Result<(), QuietFetchError> {
+) -> Result<String, QuietFetchError> {
     let distdir = dest.parent().unwrap_or_else(|| Path::new("."));
     download_with_commands_quiet(DownloadWithCommandsQuietArgs {
         uri,
@@ -2286,6 +2300,50 @@ mod tests {
             &HashMap::new(),
         );
         assert!(candidates.is_empty());
+    }
+
+    #[test]
+    fn unknown_mirror_name_reports_only_an_unknown_named_mirror() {
+        let mut custommirrors = HashMap::new();
+        custommirrors.insert("mine".to_string(), vec!["https://a".to_string()]);
+        let mut thirdpartymirrors = HashMap::new();
+        thirdpartymirrors.insert("gentoo".to_string(), vec!["https://b".to_string()]);
+        assert_eq!(
+            unknown_mirror_name(
+                "mirror://unknown/foo.tar.gz",
+                &custommirrors,
+                &thirdpartymirrors
+            ),
+            Some("unknown")
+        );
+        assert_eq!(
+            unknown_mirror_name(
+                "mirror://mine/foo.tar.gz",
+                &custommirrors,
+                &thirdpartymirrors
+            ),
+            None
+        );
+        assert_eq!(
+            unknown_mirror_name(
+                "mirror://gentoo/foo.tar.gz",
+                &custommirrors,
+                &thirdpartymirrors
+            ),
+            None
+        );
+        assert_eq!(
+            unknown_mirror_name("mirror://gentoo", &custommirrors, &thirdpartymirrors),
+            None
+        );
+        assert_eq!(
+            unknown_mirror_name(
+                "https://example.com/foo",
+                &custommirrors,
+                &thirdpartymirrors
+            ),
+            None
+        );
     }
 
     #[test]

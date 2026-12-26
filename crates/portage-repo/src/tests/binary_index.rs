@@ -47,6 +47,86 @@ fn cached_packages_index_parses_once_and_reparses_after_a_rewrite() {
 
 /// `build_local_binpkg_index` honours the CLI `$PKGDIR` scan when one exists.
 #[test]
+fn remote_binpkg_download_required_checks_size_and_mtime_in_the_location() {
+    let tmp = portage_util::TempDir::new("remote-download-required");
+    let binhost = tmp.path().join("binhost");
+    let dl = tmp.path().join("dl");
+    std::fs::create_dir_all(&binhost).unwrap();
+    std::fs::create_dir_all(dl.join("dev-libs")).unwrap();
+    std::fs::write(
+        binhost.join("Packages"),
+        "TIMESTAMP: 0\nVERSION: 0\nPACKAGES: 1\n\n\
+         CPV: dev-libs/a-1\nSLOT: 0\nSIZE: 3\nMTIME: 100\nPATH: dev-libs/a-1.gpkg.tar\n",
+    )
+    .unwrap();
+    let binrepo = portage_profile::BinRepo {
+        name: "h".to_string(),
+        sync_uri: format!("file://{}", binhost.display()),
+        priority: 1,
+        location: Some(dl.to_string_lossy().into_owned()),
+        verify_signature: false,
+        frozen: false,
+        fetchcommand: None,
+        resumecommand: None,
+        getbinpkg_exclude: Vec::new(),
+        getbinpkg_include: Vec::new(),
+    };
+    let config = portage_profile::Config {
+        pkgdir: tmp.path().join("pkgdir").to_string_lossy().into_owned(),
+        binrepos: vec![binrepo],
+        ..portage_profile::Config::default()
+    };
+    let record = read_packages_index(&binhost).remove(0);
+    let need = |config: &portage_profile::Config, record: &HashMap<String, String>| {
+        remote_binpkg_download_required(RemoteBinpkgDownloadRequiredArgs {
+            config,
+            root: tmp.path(),
+            category: "dev-libs",
+            package: "a",
+            version: "1",
+            build: BinaryBuild {
+                id: record.get("BUILD_ID").map(String::as_str),
+                time: record
+                    .get("BUILD_TIME")
+                    .and_then(|s| s.trim().parse::<i64>().ok()),
+            },
+            size: record
+                .get("SIZE")
+                .and_then(|s| s.trim().parse::<u64>().ok()),
+            mtime: record
+                .get("MTIME")
+                .or_else(|| record.get("_mtime_"))
+                .and_then(|s| s.trim().parse::<i64>().ok()),
+            path: record.get("PATH").map(String::as_str),
+        })
+    };
+    assert!(need(&config, &record), "no local file yet");
+    let path = dl.join("dev-libs/a-1.gpkg.tar");
+    std::fs::write(&path, b"abc").unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_times(
+        std::fs::FileTimes::new()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(100)),
+    )
+    .unwrap();
+    drop(file);
+    assert!(!need(&config, &record), "size and mtime match");
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_times(
+        std::fs::FileTimes::new()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(101)),
+    )
+    .unwrap();
+    drop(file);
+    assert!(need(&config, &record), "mtime differs");
+    std::fs::write(&path, b"abcd").unwrap();
+    assert!(need(&config, &record), "size differs");
+    let mut without_mtime = record.clone();
+    without_mtime.remove("MTIME");
+    assert!(need(&config, &without_mtime), "no MTIME to compare");
+}
+
+#[test]
 fn build_local_binpkg_index_uses_the_cli_scanned_binpkgs() {
     let config = portage_profile::Config {
         scanned_binpkgs: Some(vec![HashMap::from([

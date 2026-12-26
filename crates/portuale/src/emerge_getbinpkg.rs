@@ -18,6 +18,8 @@ use portage_repo::{GraphEntry, PretendOutcome, RepoConfig};
 use std::path::Path;
 use std::sync::OnceLock;
 
+pub(crate) use portage_repo::{binrepo_download_dir, default_binpkg_rel, eprefix_from_env};
+
 /// Portage's `fetch._hide_url_passwd`, verbatim: mask `//user:secret@` as
 /// `//user:*password*@` with a single global substitution, so edge behaviour
 /// matches (a password with whitespace is left alone; a user with `/` is
@@ -36,18 +38,44 @@ pub(crate) fn hide_binhost_passwd(url: &str) -> String {
 /// server sent a reason phrase. `None` when the transcript holds no response
 /// line: the caller falls back to the fetch summary (documented, not parity).
 pub(crate) fn wget_http_error(stderr: &str) -> Option<String> {
-    for line in stderr.lines() {
-        let Some((_, rest)) = line.split_once("awaiting response... ") else {
-            continue;
-        };
-        let rest = rest.trim();
-        let (code, reason) = rest.split_once(' ')?;
-        if code.len() == 3 && code.bytes().all(|b| b.is_ascii_digit()) && !reason.trim().is_empty()
-        {
-            return Some(format!("HTTP Error {code}: {}", reason.trim()));
-        }
+    let status = wget_status_lines(stderr).into_iter().last()?;
+    let (code, reason) = status.split_once(' ')?;
+    if code.len() == 3 && code.bytes().all(|b| b.is_ascii_digit()) && !reason.trim().is_empty() {
+        return Some(format!("HTTP Error {code}: {}", reason.trim()));
     }
     None
+}
+
+/// Every HTTP status line in a wget transcript, in order: the plain
+/// `awaiting response... <status>` form and the `--server-response` header
+/// block (a trimmed line starting `HTTP/`).
+fn wget_status_lines(stderr: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for line in stderr.lines() {
+        if let Some((_, rest)) = line.split_once("awaiting response...") {
+            let rest = rest.trim();
+            if is_status_line(rest) {
+                out.push(rest);
+                continue;
+            }
+        }
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("HTTP/")
+            && let Some((_, status)) = rest.split_once(' ')
+            && is_status_line(status)
+        {
+            out.push(status);
+        }
+    }
+    out
+}
+
+fn is_status_line(status: &str) -> bool {
+    let mut parts = status.splitn(2, ' ');
+    parts
+        .next()
+        .is_some_and(|code| code.len() == 3 && code.bytes().all(|b| b.is_ascii_digit()))
+        && parts.next().is_some_and(|reason| !reason.trim().is_empty())
 }
 
 /// The leading-blank-line `!!! [<name>] Error fetching binhost package info`
@@ -484,8 +512,15 @@ struct RefreshOneBinrepoArgs<'a> {
 /// What [`fetch_remote_index_text`] returned, by the arguments it was given.
 type PrefetchedIndexes = std::collections::HashMap<(String, Option<i64>), FetchedIndex>;
 
-/// The result of one [`fetch_remote_index_text`].
-type FetchedIndex = Result<Option<String>, Vec<portage_fetch::QuietFetchError>>;
+/// The plain body of one fetched remote index and the HTTP `Last-Modified`
+/// timestamp (Unix seconds) from its response, if any.
+struct FetchedRemoteIndex {
+    text: String,
+    last_modified: Option<i64>,
+}
+
+/// The result of one [`fetch_remote_index_text`]: `Ok(None)` is a 304.
+type FetchedIndex = Result<Option<FetchedRemoteIndex>, Vec<portage_fetch::QuietFetchError>>;
 
 /// Why a binrepo's cached index is used with no fetch: a frozen repo keeps
 /// whatever it has, and an index inside its `TTL` is still valid.
@@ -685,15 +720,15 @@ fn refresh_one_binrepo(args: RefreshOneBinrepoArgs<'_>) -> RefreshOutcome {
                 stdout_note: Some(use_cached_note(&binrepo.name, "up-to-date")),
             }
         }
-        Ok(Some(remote_text)) => {
-            let (remote_header, remote_entries) = portage_repo::parse_packages_index(&remote_text);
-            // Drop a fetched index with no (or unparseable) `TIMESTAMP` with the
-            // warning.
-            if remote_header
+        Ok(Some(remote)) => {
+            let (remote_header, remote_entries) = portage_repo::parse_packages_index(&remote.text);
+            let remote_ts = remote_header
                 .get("TIMESTAMP")
                 .and_then(|s| s.parse::<i64>().ok())
-                .is_none()
-            {
+                .or(remote.last_modified);
+            // Drop a fetched index with no (or unparseable) `TIMESTAMP` and no
+            // HTTP `Last-Modified` with the warning.
+            if remote_ts.is_none() {
                 portage_repo::set_remote_binary_index_override(&binrepo.packages_dir(root), None);
                 return RefreshOutcome {
                     stderr_warning: Some(binhost_no_timestamp_warning(&binrepo.name)),
@@ -721,9 +756,6 @@ fn refresh_one_binrepo(args: RefreshOneBinrepoArgs<'_>) -> RefreshOutcome {
             let local_ts = cached_header
                 .get("TIMESTAMP")
                 .and_then(|s| s.parse::<i64>().ok());
-            let remote_ts = remote_header
-                .get("TIMESTAMP")
-                .and_then(|s| s.parse::<i64>().ok());
             let stale_remote = match (local_ts, remote_ts) {
                 (Some(local), Some(remote)) => local >= remote,
                 _ => false,
@@ -738,7 +770,7 @@ fn refresh_one_binrepo(args: RefreshOneBinrepoArgs<'_>) -> RefreshOutcome {
                 };
             }
             let now = unix_now() as u64;
-            let staged = stamp_download_timestamp(&remote_text, now);
+            let staged = stamp_download_timestamp(&remote.text, now);
             ok_entries(&remote_header, remote_entries);
             // Best-effort cache write: an unwritable cache dir is ignored; only a
             // write error on a writable dir warns (refreshes stay non-fatal).
@@ -823,10 +855,7 @@ fn stamp_download_timestamp(text: &str, now_secs: u64) -> String {
 /// (`Packages.gz`, then the `Packages.zst` superset, then plain `Packages`).
 /// Every attempt runs quiet: the transcript is captured for message shaping.
 // Portage: lib/portage/dbapi/bintree.py, _populate_remote
-fn fetch_remote_index_text(
-    uri: &str,
-    if_modified_since: Option<i64>,
-) -> Result<Option<String>, Vec<portage_fetch::QuietFetchError>> {
+fn fetch_remote_index_text(uri: &str, if_modified_since: Option<i64>) -> FetchedIndex {
     if let Some(rest) = uri.strip_prefix("file://") {
         let dir = Path::new(rest);
         let gz = dir.join("Packages.gz");
@@ -836,9 +865,10 @@ fn fetch_remote_index_text(
                 .arg(&gz)
                 .output();
             return match out {
-                Ok(out) if out.status.success() => {
-                    Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
-                }
+                Ok(out) if out.status.success() => Ok(Some(FetchedRemoteIndex {
+                    text: String::from_utf8_lossy(&out.stdout).into_owned(),
+                    last_modified: None,
+                })),
                 Ok(out) => Err(vec![portage_fetch::QuietFetchError {
                     summary: "gzip -dc Packages.gz failed".to_string(),
                     stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
@@ -850,12 +880,19 @@ fn fetch_remote_index_text(
             };
         }
         let plain = dir.join("Packages");
-        return std::fs::read_to_string(&plain).map(Some).map_err(|e| {
-            vec![portage_fetch::QuietFetchError {
-                summary: format!("{}: {e}", plain.display()),
-                stderr: String::new(),
-            }]
-        });
+        return std::fs::read_to_string(&plain)
+            .map(|text| {
+                Some(FetchedRemoteIndex {
+                    text,
+                    last_modified: None,
+                })
+            })
+            .map_err(|e| {
+                vec![portage_fetch::QuietFetchError {
+                    summary: format!("{}: {e}", plain.display()),
+                    stderr: String::new(),
+                }]
+            });
     }
 
     static FETCH_TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -878,9 +915,10 @@ fn fetch_remote_index_text(
     // plain-`Packages` attempt: Portage's `gzip.BadGzipFile` subclasses
     // `OSError` (verified against the stdlib), so it escapes the fetch loop
     // straight to the outer handler.
-    let extra_args: Vec<String> = if_modified_since
-        .map(|ts| vec![format!("--header=If-Modified-Since: {}", http_date(ts + 5))])
-        .unwrap_or_default();
+    let mut extra_args: Vec<String> = vec!["--server-response".to_string()];
+    if let Some(ts) = if_modified_since {
+        extra_args.push(format!("--header=If-Modified-Since: {}", http_date(ts + 5)));
+    }
     let mut failures: Vec<portage_fetch::QuietFetchError> = Vec::new();
     for (ext, tool) in [("gz", "gzip"), ("zst", "zstd")] {
         let compressed = tmp(&mut tmps, ext);
@@ -894,7 +932,7 @@ fn fetch_remote_index_text(
                 return Ok(None);
             }
             Err(e) => failures.push(e),
-            Ok(()) => {
+            Ok(transcript) => {
                 let plain_tmp = tmp(&mut tmps, "plain");
                 let decompressed = match std::fs::File::create(&plain_tmp) {
                     Err(e) => {
@@ -914,8 +952,12 @@ fn fetch_remote_index_text(
                 };
                 match std::fs::read_to_string(&plain_tmp) {
                     Ok(text) if decompressed => {
+                        let last_modified = last_modified_from_transcript(&transcript);
                         cleanup(&tmps);
-                        return Ok(Some(text));
+                        return Ok(Some(FetchedRemoteIndex {
+                            text,
+                            last_modified,
+                        }));
                     }
                     _ => {
                         cleanup(&tmps);
@@ -931,13 +973,21 @@ fn fetch_remote_index_text(
     }
     let plain_tmp = tmp(&mut tmps, "plain");
     match crate::fetch::wget_fetch_quiet(&format!("{uri}/Packages"), &plain_tmp, &extra_args) {
-        Ok(()) => {
-            let result = std::fs::read_to_string(&plain_tmp).map(Some).map_err(|e| {
-                vec![portage_fetch::QuietFetchError {
-                    summary: format!("{}: {e}", plain_tmp.display()),
-                    stderr: String::new(),
-                }]
-            });
+        Ok(transcript) => {
+            let last_modified = last_modified_from_transcript(&transcript);
+            let result = std::fs::read_to_string(&plain_tmp)
+                .map(|text| {
+                    Some(FetchedRemoteIndex {
+                        text,
+                        last_modified,
+                    })
+                })
+                .map_err(|e| {
+                    vec![portage_fetch::QuietFetchError {
+                        summary: format!("{}: {e}", plain_tmp.display()),
+                        stderr: String::new(),
+                    }]
+                });
             cleanup(&tmps);
             result
         }
@@ -956,9 +1006,76 @@ fn fetch_remote_index_text(
 /// The wget transcript of a conditional GET the server answered with 304.
 // Portage: lib/portage/dbapi/bintree.py, _populate_remote (`err.code == 304`)
 fn is_not_modified(stderr: &str) -> bool {
-    stderr
-        .lines()
-        .any(|l| l.contains("awaiting response... 304"))
+    wget_status_lines(stderr)
+        .last()
+        .is_some_and(|status| status.starts_with("304 "))
+}
+
+/// The HTTP `Last-Modified` header from a `--server-response` wget
+/// transcript as Unix seconds. The final occurrence wins when a redirect
+/// printed more than one response.
+// Portage: lib/portage/util/_urlopen.py, http_to_timestamp
+fn last_modified_from_transcript(transcript: &str) -> Option<i64> {
+    transcript.lines().rev().find_map(|line| {
+        let (key, value) = line.trim().split_once(':')?;
+        key.eq_ignore_ascii_case("Last-Modified")
+            .then(|| parse_http_date(value.trim()))
+            .flatten()
+    })
+}
+
+/// Parse an IMF-fixdate HTTP date (`Sat, 26 Dec 2026 13:04:07 GMT`) as Unix
+/// seconds, the inverse of [`http_date`].
+// Portage: lib/portage/util/_urlopen.py, http_to_timestamp
+fn parse_http_date(value: &str) -> Option<i64> {
+    let rest = value.split_once(',').map_or(value, |(_, rest)| rest).trim();
+    let mut parts = rest.split_whitespace();
+    let day: i64 = parts.next()?.parse().ok()?;
+    let month = match parts.next()? {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let year: i64 = parts.next()?.parse().ok()?;
+    let mut clock = parts.next()?.split(':');
+    let hour: i64 = clock.next()?.parse().ok()?;
+    let minute: i64 = clock.next()?.parse().ok()?;
+    let second: i64 = clock.next()?.parse().ok()?;
+    if clock.next().is_some()
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=60).contains(&second)
+    {
+        return None;
+    }
+    if let Some(zone) = parts.next()
+        && !zone.eq_ignore_ascii_case("GMT")
+        && !zone.eq_ignore_ascii_case("UTC")
+    {
+        return None;
+    }
+    Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 /// RFC 1123 GMT date of a Unix timestamp, as Python's `formatdate(usegmt=True)`.
@@ -2208,37 +2325,6 @@ pub(crate) fn resolve_local_binpkg(
     candidates.into_iter().map(|(_, p)| p).next()
 }
 
-/// Where a binrepo's packages are downloaded: its `location`, else (only when
-/// `PORTAGE_BINHOST` is unset) `<eprefix>/var/cache/binhost/<name>`, else `$PKGDIR`.
-/// `eprefix` is Portage's `EPREFIX` ([`eprefix_from_env`]); `ROOT` plays no part.
-// Portage: lib/portage/binrepo/config.py (BinRepoConfigLoader), bintree.py (get_local_repo_location)
-pub(crate) fn binrepo_download_dir(
-    config: &portage_profile::Config,
-    binrepo: &portage_profile::BinRepo,
-    eprefix: &str,
-    pkgdir: &Path,
-) -> std::path::PathBuf {
-    if let Some(location) = binrepo.location.as_deref() {
-        return std::path::PathBuf::from(location);
-    }
-    if config
-        .other_vars
-        .get("PORTAGE_BINHOST")
-        .is_some_and(|v| !v.trim().is_empty())
-    {
-        return pkgdir.to_path_buf();
-    }
-    Path::new(&format!("{eprefix}/var/cache/binhost")).join(&binrepo.name)
-}
-
-/// Portage's `EPREFIX`: `PORTAGE_OVERRIDE_EPREFIX` without trailing slashes, else empty.
-// Portage: lib/portage/const.py (EPREFIX)
-pub(crate) fn eprefix_from_env() -> String {
-    std::env::var("PORTAGE_OVERRIDE_EPREFIX")
-        .map(|v| v.trim_end_matches('/').to_string())
-        .unwrap_or_default()
-}
-
 /// Arguments of [`download_and_verify`].
 pub(crate) struct DownloadAndVerifyArgs<'a> {
     pub(crate) sync_uri: &'a str,
@@ -2377,11 +2463,6 @@ impl std::fmt::Display for DownloadError {
     }
 }
 
-/// The default binpkg file name when the index carries no `PATH`.
-fn default_binpkg_rel(category: &str, package: &str, version: &str) -> String {
-    format!("{category}/{package}-{version}.tbz2")
-}
-
 /// Arguments of [`fetch_binpkg_bytes`].
 pub(crate) struct FetchBinpkgBytesArgs<'a> {
     /// The owning binrepo's `sync-uri`.
@@ -2518,6 +2599,7 @@ pub(crate) fn download_and_verify(
             filter: filter.as_deref(),
         })?;
     }
+    sync_binpkg_timestamp(&final_dest, args.record);
     record_pkgdir_download(DownloadRecordArgs {
         dest_dir: args.pkgdir,
         binpkg_path: &final_dest,
@@ -2525,6 +2607,27 @@ pub(crate) fn download_and_verify(
         config: args.config,
     })?;
     Ok(final_dest)
+}
+
+/// Set the downloaded binpkg's mtime to the index record's `MTIME` (or
+/// `_mtime_`), so the next run's download-required check sees it present.
+// Portage: lib/_emerge/BinpkgFetcher.py, sync_timestamp
+fn sync_binpkg_timestamp(path: &Path, record: &std::collections::HashMap<String, String>) {
+    let Some(mtime) = record
+        .get("MTIME")
+        .or_else(|| record.get("_mtime_"))
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .filter(|m| *m >= 0)
+    else {
+        return;
+    };
+    let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
+        return;
+    };
+    let _ = file.set_times(
+        std::fs::FileTimes::new()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime as u64)),
+    );
 }
 
 /// Arguments of [`fetch_verify_and_place`]. Callers hold the destination lock.

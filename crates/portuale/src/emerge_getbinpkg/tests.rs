@@ -2289,6 +2289,161 @@ fn http_date_matches_pythons_formatdate() {
 }
 
 #[test]
+fn sync_binpkg_timestamp_sets_the_index_mtime() {
+    let tmp = tempdir();
+    let path = tmp.join("a.gpkg.tar");
+    std::fs::write(&path, b"x").unwrap();
+    let mtime = || {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(&path).unwrap().mtime()
+    };
+    let mut record = std::collections::HashMap::new();
+    record.insert("MTIME".to_string(), "100".to_string());
+    sync_binpkg_timestamp(&path, &record);
+    assert_eq!(mtime(), 100);
+    let mut record = std::collections::HashMap::new();
+    record.insert("_mtime_".to_string(), "101".to_string());
+    sync_binpkg_timestamp(&path, &record);
+    assert_eq!(mtime(), 101);
+    sync_binpkg_timestamp(&path, &std::collections::HashMap::new());
+    assert_eq!(mtime(), 101);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn parse_http_date_is_the_inverse_of_http_date() {
+    for ts in [0, 1, 1_792_496_587, 951_782_400] {
+        assert_eq!(parse_http_date(&http_date(ts)), Some(ts), "ts={ts}");
+    }
+    assert_eq!(
+        parse_http_date("Sat, 26 Dec 2026 13:04:07 GMT"),
+        Some(1_798_290_247)
+    );
+    assert_eq!(parse_http_date("not a date"), None);
+    assert_eq!(parse_http_date("Sat, 32 Dec 2026 13:04:07 GMT"), None);
+}
+
+#[test]
+fn last_modified_from_transcript_reads_the_final_response_header() {
+    let transcript = "--2026-12-26 13:04:07--  http://127.0.0.1:8765/Packages\n\
+             Connecting to 127.0.0.1:8765... connected.\n\
+             HTTP request sent, awaiting response... \n\
+             \x20 HTTP/1.0 200 OK\n\
+             \x20 Server: SimpleHTTP/0.6 Python/3.14.11\n\
+             \x20 Last-Modified: Sat, 26 Dec 2026 13:04:07 GMT\n\
+             Length: 3 [text/plain]\n";
+    assert_eq!(
+        last_modified_from_transcript(transcript),
+        Some(1_798_290_247)
+    );
+    assert_eq!(last_modified_from_transcript("no headers here\n"), None);
+}
+
+#[test]
+fn wget_http_error_and_304_read_server_response_headers() {
+    // `wget --server-response` puts the status line on the next line after
+    // `awaiting response...`; both parsers must see it exactly like the plain
+    // single-line transcript.
+    let with_headers = "--2026-12-26 13:04:07--  http://127.0.0.1:8765/Packages\n\
+             HTTP request sent, awaiting response... \n\
+             \x20 HTTP/1.0 500 Internal Server Error\n\
+             2026-12-26 13:04:07 ERROR 500: Internal Server Error.\n";
+    assert_eq!(
+        wget_http_error(with_headers).as_deref(),
+        Some("HTTP Error 500: Internal Server Error")
+    );
+    let not_modified = "HTTP request sent, awaiting response... \n\
+             \x20 HTTP/1.1 304 Not Modified\n\
+             2026-12-26 13:04:07 ERROR 304: Not Modified.\n";
+    assert!(is_not_modified(not_modified));
+    let plain = "HTTP request sent, awaiting response... 304 Not Modified\n";
+    assert!(is_not_modified(plain));
+    assert!(!is_not_modified(
+        "HTTP request sent, awaiting response... 200 OK\n"
+    ));
+}
+
+#[test]
+fn refresh_accepts_a_remote_index_with_last_modified_and_no_timestamp() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    let binrepo = BinRepo {
+        name: "lm".to_string(),
+        sync_uri: "http://example.invalid/binhost".to_string(),
+        priority: 1,
+        location: None,
+        verify_signature: false,
+        frozen: false,
+        fetchcommand: None,
+        resumecommand: None,
+        getbinpkg_exclude: Vec::new(),
+        getbinpkg_include: Vec::new(),
+    };
+    let body = "VERSION: 0\nPACKAGES: 1\n\nCPV: dev-libs/foo-1.0\nSLOT: 0\n\n";
+    let mut prefetched = PrefetchedIndexes::new();
+    prefetched.insert(
+        (binrepo.sync_uri.clone(), None),
+        Ok(Some(FetchedRemoteIndex {
+            text: body.to_string(),
+            last_modified: Some(1_798_290_247),
+        })),
+    );
+    let outcome = refresh_one_binrepo(RefreshOneBinrepoArgs {
+        binrepo: &binrepo,
+        root: &root,
+        pretend: false,
+        filter: &GetbinpkgFilter::for_binrepo(&binrepo, &[], &[]),
+        gpkg_only: false,
+        accept_hint: false,
+        seen: &mut std::collections::HashSet::new(),
+        prefetched: &mut prefetched,
+    });
+    assert!(
+        outcome.stderr_warning.is_none(),
+        "{:?}",
+        outcome.stderr_warning
+    );
+    let index = portage_repo::list_remote_binary_candidates(
+        std::slice::from_ref(&binrepo),
+        &root,
+        &portage_repo::BinaryIndex::default(),
+        "dev-libs",
+        "foo",
+    );
+    assert_eq!(index.len(), 1);
+    let cached = std::fs::read_to_string(binrepo.packages_dir(&root).join("Packages")).unwrap();
+    assert!(
+        !cached.lines().any(|line| line.starts_with("TIMESTAMP:")),
+        "{cached}"
+    );
+
+    // With neither header the index is still dropped with the warning.
+    let mut prefetched = PrefetchedIndexes::new();
+    prefetched.insert(
+        (binrepo.sync_uri.clone(), None),
+        Ok(Some(FetchedRemoteIndex {
+            text: body.to_string(),
+            last_modified: None,
+        })),
+    );
+    let outcome = refresh_one_binrepo(RefreshOneBinrepoArgs {
+        binrepo: &binrepo,
+        root: &root,
+        pretend: false,
+        filter: &GetbinpkgFilter::for_binrepo(&binrepo, &[], &[]),
+        gpkg_only: false,
+        accept_hint: false,
+        seen: &mut std::collections::HashSet::new(),
+        prefetched: &mut prefetched,
+    });
+    assert_eq!(
+        outcome.stderr_warning.as_deref(),
+        Some(binhost_no_timestamp_warning("lm").as_str())
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn refresh_binhost_indexes_sends_if_modified_since_and_keeps_cache_on_304() {
     // Portage `_urlopen(if_modified_since=TIMESTAMP)` adds TIMESTAMP + 5 s;
     // the 304 keeps the cache (no rewrite). Without the header the server

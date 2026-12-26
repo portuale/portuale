@@ -49,6 +49,10 @@ pub(crate) struct BinaryFacts {
     pub(crate) build_time: Option<i64>,
     /// `SIZE` from the `Packages` index (the download size of a remote binary).
     pub(crate) size: Option<u64>,
+    /// The index record's `PATH` and `MTIME` (`_mtime_` accepted), for the
+    /// already-downloaded check.
+    pub(crate) path: Option<String>,
+    pub(crate) mtime: Option<i64>,
 }
 
 /// The `--usepkg` request options the binary pool needs, with the local index.
@@ -505,6 +509,11 @@ impl LazyRepo {
                     build_id: candidate.build_id.clone(),
                     build_time: candidate.build_time,
                     size: metadata.get("SIZE").and_then(|s| s.parse().ok()),
+                    path: metadata.get("PATH").filter(|s| !s.is_empty()).cloned(),
+                    mtime: metadata
+                        .get("MTIME")
+                        .or_else(|| metadata.get("_mtime_"))
+                        .and_then(|s| s.trim().parse::<i64>().ok()),
                 }),
                 src_uri: String::new(),
                 repo_location: PathBuf::new(),

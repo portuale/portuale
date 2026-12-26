@@ -94,3 +94,15 @@ The binary package index (`Packages`) and binary candidates.
 
 ## fn instance
 - #1194: the resume lookup of one build, `pick_binary_instance` over the cp's records. `with_records` lets `resume_blocker_removals` see the saved binhost builds, which are not in the local pool.
+
+## fn binrepo_download_dir
+- Backlog #428, moved here from `portuale/src/emerge_getbinpkg.rs` for #1393 so the resolver can check the local copy. Portage `BinRepoConfigLoader` gives a `location`-less binrepo `<EPREFIX>/var/cache/binhost/<name>` only when `PORTAGE_BINHOST` is unset (`lib/portage/binrepo/config.py:157-162`); this does the same, with `EPREFIX` = `PORTAGE_OVERRIDE_EPREFIX` (else empty, so `ROOT` plays no part; tests set the override to their root so they never write to the host) -- #436(b). Both `merge_one_binary_entry` and fetch-only use it, so the two paths agree. `Binpkg._verifier_exit` only renames `.partial` there, and no `Packages` index is written into a `location` other than `$PKGDIR` (b428 captures).
+
+## fn eprefix_from_env
+- Portage `const.py::EPREFIX` hook: `PORTAGE_OVERRIDE_EPREFIX` without trailing slashes, else empty. Moved here with `binrepo_download_dir` (#1393).
+
+## fn default_binpkg_rel
+- The default binpkg file name (`<cat>/<pf>.tbz2`) when a remote index record carries no `PATH`; moved here so both the downloader and the downloaded-copy check agree (#1393).
+
+## fn remote_binpkg_download_required
+- Ports Portage `bintree.download_required` (`lib/portage/dbapi/bintree.py:2721-2747`) for #1393: true when the file in the owning binrepo's download directory (`binrepo_download_dir`, using the passed `PATH` or `default_binpkg_rel`) is missing or its `SIZE`/`MTIME` (`_mtime_` accepted too) differ; false when both match, so `_calc_size` counts nothing. Missing `SIZE`/`MTIME` stays required. The owning binrepo is found through `find_remote_binpkg_instance` with the passed build, mirroring `list_remote_binary_candidates`'s order. Both the walk (`entry_fetch`) and the pubgrub bridge (`bridge_download_files`) pass the record facts, so both solvers put an already-downloaded remote binary at 0 KiB. Unit pin: `remote_binpkg_download_required_checks_size_and_mtime_in_the_location`.

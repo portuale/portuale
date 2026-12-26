@@ -35,9 +35,12 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 
 ## fn resolve_mirror_candidates
 - Portage `fetch.py:1136-1160`: `<name>` is looked up in `custommirrors` first, then `thirdpartymirrors`, expanding to `<mirror_root>/<path>` per root (Portage's comment: "Try user-defined mirrors first", `fetch.py:1143`).
-- A `mirror://` token whose name isn't known to either map, or that's malformed (`mirror://` with no further `/` at all), yields no candidates -- Portage's own `writemsg` warning, not a hard error; the caller still fails loudly if this leaves a file with no working candidate at all, the same Portage end result.
+- A `mirror://` token whose name isn't known to either map, or that's malformed (`mirror://` with no further `/` at all), yields no candidates -- Portage's own `writemsg` warning, not a hard error; the caller still fails loudly if this leaves a file with no working candidate at all, the same Portage end result. The unknown-name warning is emitted by `unknown_mirror_name`'s caller (`portuale::fetch::expand_mirror_entries`).
 - Order is Portage's exact order (its comment: "Try user-defined mirrors first"): `custommirrors` roots for the name, then `thirdpartymirrors` roots; each side string-built identically (`cmirr.rstrip("/") + "/" + path` / `locmirr.rstrip("/") + "/" + path`). Portage `random.shuffle`s the `thirdpartymirrors` half only (deliberately not replicated; see module notes).
 - Usable uniformly for every `SrcUriEntry.uri`: a non-`mirror://` URI returns unchanged as its own single candidate.
+
+## fn unknown_mirror_name
+- Ports the condition behind Portage `fetch.py:1159-1162` (`!!! No known mirror by the name: <name>`): for a `mirror://<name>/<path>` URI, returns `<name>` when it is in neither `custommirrors` nor `thirdpartymirrors`. `None` for a non-`mirror://` URI, a malformed token with no slash (Portage's separate `Invalid mirror definition` warning is not modelled), or a known name. Added for #1392; pinned by `unknown_mirror_name_reports_only_an_unknown_named_mirror` and the pmtest `test_1392_unknown_mirror_warns.py`.
 
 ## fn digests_variable
 - Portage `fetch.py:1797-1803`: `" ".join(f"{k.lower()}:{v}")` over every hash (the `size` entry excluded), e.g. `blake2b:<hex> sha512:<hex>`.
@@ -89,6 +92,9 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 ## struct QuietFetchError
 - Carries the transcript as data so the caller can shape a Portage-style message from it instead of leaking it onto the terminal.
 
+## fn download_with_commands_quiet
+- The capturing sibling of `download_with_commands`: same command selection, `${FILE}` check, substitution and spawn, but the child's stdout is dropped and stderr captured. On success it now returns the captured stderr (`String`) so the binhost index refresh can read `--server-response` headers (`Last-Modified`); on failure the same transcript travels in [`QuietFetchError::stderr`] (#1383). `download_via_wget_quiet`, `download_via_wget_quiet_with` and `download_via_wget_quiet_with_progress` return the transcript too. The captured stream also shapes Portage's `!!! [repo] Error fetching ...` pair for the binhost refresh.
+
 ## mod tests
 - `SPAWN_SERIAL` (#128): `ETXTBSY` here is a cross-thread fd race, not a name collision, and `fs::write`'s own handle is not the one that matters: it closes before the spawn. All threads of one test process share a single fd table, so a `Command` fork that happens while any thread still has a script open `O_WRONLY` copies that fd into the child. `fork` shares the file description, so the writer's own close does not drop the inode's write count -- the child's copy still pins it until that child itself execs (dropping the `O_CLOEXEC` fd). Captured with `strace -f -tt` (2026-09-21): thread A opens `wget-p.sh` for write at t0 and closes at t2; thread B's `clone3(CLONE_VM|CLONE_VFORK)` for another test's child lands at t1, between them; A's own child then `execve`s `wget-p.sh` before B's child has exec'd, and the kernel answers `Text file busy` even though A's write handle is long closed. Holding the lock across each script write (`stub_fetch_script`) and each spawn (`download_serialized`, which returns only after the child has exited) makes fork-during-write impossible. Data-file writes (`source.tar.gz`, manifests, ...) stay outside the lock: pinning those is harmless, since `execve` only checks the exec'd file.
 - `tempdir`: the clock alone cannot discriminate two tests (parallel threads share the pid and can start within the same tick), so a process-wide counter makes the name unique by construction whatever the clock resolution is. Uniqueness alone does not fix #128's `ETXTBSY` (see `SPAWN_SERIAL`); a shared dir would still break the tests' file assertions.
@@ -101,6 +107,7 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 - `apply_checksum_filter_matches_portage` / `filter_distfile_digests_keeps_the_size_and_the_surviving_hash`: the `PORTAGE_CHECKSUM_FILTER` token grammar (`-* SHA512`, `* -SHA512`, `sha512`, lone-hash survival, transparent `*`/empty/absent) and the entry-level narrowing (size kept, filtered hash dropped).
 - `parse_thirdpartymirrors_reads_a_real_grabdict_style_file`: `bare-name-no-urls` pins the `empty=0` skip.
 - `resolve_mirror_candidates_tries_custommirrors_before_thirdpartymirrors`: Portage's "Try user-defined mirrors first".
+- `unknown_mirror_name_reports_only_an_unknown_named_mirror`: #1392, the unknown-name predicate for Portage's `No known mirror by the name` warning (known names, malformed and non-mirror URIs return `None`).
 - `shell_split`: inside double quotes only `\"`/`\\` lose the backslash; `\$`, `` \` ``, `\ ` keep it (fetch commands run through `shlex.split`, not a shell).
 
 ## type FetchProgress

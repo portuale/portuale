@@ -81,10 +81,27 @@ pub(crate) fn record_entry_fetch(args: RecordEntryFetchArgs<'_>) {
                 package: &key.1,
                 distdir: ctx.distdir,
             });
-    } else if candidate_remote {
+    } else if candidate_remote
+        && crate::remote_binpkg_download_required(crate::RemoteBinpkgDownloadRequiredArgs {
+            config,
+            root: ctx.root,
+            category: &key.0,
+            package: &key.1,
+            version,
+            build: crate::BinaryBuild::of(resolved),
+            size: metadata
+                .get("SIZE")
+                .and_then(|s| s.trim().parse::<u64>().ok()),
+            mtime: metadata
+                .get("MTIME")
+                .or_else(|| metadata.get("_mtime_"))
+                .and_then(|s| s.trim().parse::<i64>().ok()),
+            path: metadata.get("PATH").map(String::as_str),
+        })
+    {
         // A `--getbinpkg` remote binary not yet downloaded: size from the
-        // binhost `Packages` index. A local `$PKGDIR` binary is already
-        // present, so nothing to fetch.
+        // binhost `Packages` index. A downloaded copy in the binrepo location
+        // (or a local `$PKGDIR` binary) has nothing to fetch.
         let cpv = format!("{}/{}-{version}", key.0, key.1);
         let size = metadata.get("SIZE").and_then(|s| s.parse::<u64>().ok());
         if let Some(size) = size {

@@ -130,13 +130,13 @@ pub(crate) fn wget_fetch(uri: &str, dest: &Path) -> Result<(), String> {
 }
 
 /// Output-captured sibling of [`wget_fetch`] for the binhost index refresh,
-/// whose failure message is shaped from the transcript, never inherited.
-/// `extra_args` are appended to the wget command line.
+/// whose failure message and response headers are read from the transcript,
+/// never inherited. `extra_args` are appended to the wget command line.
 pub(crate) fn wget_fetch_quiet(
     uri: &str,
     dest: &Path,
     extra_args: &[String],
-) -> Result<(), portage_fetch::QuietFetchError> {
+) -> Result<String, portage_fetch::QuietFetchError> {
     portage_fetch::download_via_wget_quiet_with(uri, dest, extra_args)
 }
 
@@ -221,15 +221,11 @@ fn assemble_candidates(
                 .map(|root| Candidate::Mirror(root.trim_end_matches('/').to_string())),
         );
     }
-    for entry in group {
-        if entry.uri.starts_with("mirror://") {
-            filedict.extend(
-                resolve_mirror_candidates(&entry.uri, custommirrors, thirdpartymirrors)
-                    .into_iter()
-                    .map(Candidate::Uri),
-            );
-        }
-    }
+    filedict.extend(expand_mirror_entries(
+        group,
+        custommirrors,
+        thirdpartymirrors,
+    ));
     let primary: Vec<Candidate> = primary_uris(group, thirdpartymirrors, options)
         .into_iter()
         .map(Candidate::Uri)
@@ -239,6 +235,33 @@ fn assemble_candidates(
     } else {
         [filedict, primary].concat()
     }
+}
+
+/// The `mirror://` expansions for one file's entries, warning for a name
+/// neither mirror map knows.
+// Portage: lib/portage/package/ebuild/fetch.py, fetch
+fn expand_mirror_entries(
+    group: &[&SrcUriEntry],
+    custommirrors: &std::collections::HashMap<String, Vec<String>>,
+    thirdpartymirrors: &std::collections::HashMap<String, Vec<String>>,
+) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    for entry in group {
+        if !entry.uri.starts_with("mirror://") {
+            continue;
+        }
+        if let Some(name) =
+            portage_fetch::unknown_mirror_name(&entry.uri, custommirrors, thirdpartymirrors)
+        {
+            eprintln!("!!! No known mirror by the name: {name}");
+        }
+        out.extend(
+            resolve_mirror_candidates(&entry.uri, custommirrors, thirdpartymirrors)
+                .into_iter()
+                .map(Candidate::Uri),
+        );
+    }
+    out
 }
 
 /// The file's fetchable literals in reverse `SRC_URI` order (tried
@@ -704,9 +727,8 @@ pub fn fetch_src_uri(
             }
         }
 
+        let candidates = assemble_candidates(&group, &custommirrors, &thirdpartymirrors, options);
         if !already_verified {
-            let candidates =
-                assemble_candidates(&group, &custommirrors, &thirdpartymirrors, options);
             // A plain URI barred by `RESTRICT=fetch`/`force-mirror` never enters
             // the list; a `fetch+`/`mirror+` prefix re-permits it (except under
             // `force-mirror`). `mirror://` candidates come only from expansions.

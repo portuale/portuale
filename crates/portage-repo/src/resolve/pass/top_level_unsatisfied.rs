@@ -316,10 +316,19 @@ pub(crate) fn step_top_level_unsatisfied(
                 return Err(Error::Detail(report));
             }
             // A binary the `--usepkg-exclude`/`--usepkg-include` filters dropped is
-            // reported as a reason-less masked row, not as a miss.
+            // reported with the option named as its mask reason, not as a miss.
             // Portage: _show_unsatisfied_dep
             if ctx.usepkg || ctx.usepkgonly {
-                let binaries = list_binary_candidates(&ctx.local_binpkg, &key.0, &key.1);
+                let mut binaries = list_binary_candidates(&ctx.local_binpkg, &key.0, &key.1);
+                if ctx.getbinpkg {
+                    binaries.extend(list_remote_binary_candidates(
+                        &config.binrepos,
+                        ctx.root,
+                        &ctx.local_binpkg,
+                        &key.0,
+                        &key.1,
+                    ));
+                }
                 if let Some(report) = usepkg_dropped_binary_report(
                     &binaries,
                     current_atom,

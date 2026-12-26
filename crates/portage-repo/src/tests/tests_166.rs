@@ -93,10 +93,11 @@ fn filter_usepkg_166_include_drops_a_non_match() {
     assert_eq!(out.len(), 1);
 }
 
-/// A binary dropped by the filters is a reason-less masked row; the
-/// surviving version is not listed, and nothing dropped means no report.
+/// A binary dropped by the filters is a masked row naming the option that
+/// dropped it; the surviving version is not listed, and nothing dropped
+/// means no report.
 #[test]
-fn usepkg_dropped_report_lists_only_the_dropped_matches_without_a_reason() {
+fn usepkg_dropped_report_lists_only_the_dropped_matches_with_a_reason() {
     let binaries = vec![cand_166("1.0"), cand_166("2.0")];
     let exclude = vec!["=dev-libs/foo-1.0".to_string()];
     let report = usepkg_dropped_binary_report(
@@ -108,12 +109,24 @@ fn usepkg_dropped_report_lists_only_the_dropped_matches_without_a_reason() {
     )
     .expect("a dropped match");
     assert!(
-        report.contains("- dev-libs/foo-1.0::testrepo (masked by: )\n"),
+        report.contains("- dev-libs/foo-1.0::testrepo (masked by: --usepkg-exclude)\n"),
         "{report}"
     );
     assert!(!report.contains("foo-2.0"), "{report}");
     assert!(
         usepkg_dropped_binary_report(&binaries, "dev-libs/foo", "x", (&[], &[]), false).is_none()
+    );
+    let report = usepkg_dropped_binary_report(
+        &binaries,
+        "dev-libs/foo",
+        "\"dev-libs/foo\"",
+        (&[] as &[String], &["dev-libs/other".to_string()]),
+        false,
+    )
+    .expect("a non-matching include drops it");
+    assert!(
+        report.contains("- dev-libs/foo-1.0::testrepo (masked by: --usepkg-include)\n"),
+        "{report}"
     );
 }
 

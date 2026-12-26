@@ -1005,8 +1005,8 @@ pub(crate) fn masked_rows_for_dep(args: MaskedRowsForDepArgs<'_>) -> Vec<(String
 }
 
 /// The `--usepkg-exclude`/`--usepkg-include` drop of the only binaries that match the
-/// atom: Portage keeps them in the pool as masked with no reason, so the block lists each
-/// as `- <cpv>::<repo> (masked by: )`. `None` when no version-matching binary was dropped.
+/// atom: the block lists each dropped binary with the option that dropped it as its
+/// mask reason. `None` when no version-matching binary was dropped.
 // Portage: lib/_emerge/depgraph.py, _show_unsatisfied_dep (usepkg-exclude/include `break`)
 pub(crate) fn usepkg_dropped_binary_report(
     binaries: &[Candidate],
@@ -1042,7 +1042,20 @@ pub(crate) fn usepkg_dropped_binary_report(
     dropped.sort_by(|a, b| vercmp_ordering(&b.version, &a.version));
     let rows = dropped
         .into_iter()
-        .map(|c| (output_cpv_for_masked_row(c, &atom, &[]), Vec::new()))
+        .map(|c| {
+            let candidate_str = c.match_str(&atom.category, &atom.package);
+            let excluded = filters
+                .0
+                .iter()
+                .any(|ex| matches_cli_option_atom(ex, &candidate_str));
+            let reason = if excluded {
+                "--usepkg-exclude"
+            } else {
+                "--usepkg-include"
+            };
+            let reasons = vec![reason.to_string()];
+            (output_cpv_for_masked_row(c, &atom, &reasons), reasons)
+        })
         .collect();
     render_all_masked_block(xinfo, rows, &[], None, usepkgonly)
 }

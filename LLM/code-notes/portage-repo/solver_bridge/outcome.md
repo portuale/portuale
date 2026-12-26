@@ -40,7 +40,7 @@ Mapping of solved picks into GraphResult entries, USE columns, blockers, fetch m
 
 ## fn bridge_download_files
 
-#714: `LoadedVersion` now carries the raw `SRC_URI` and the repo directory; the bytes still to fetch come from `fetch_bytes_to_download`, as in `resolve/pass/entry_fetch.rs`. A remote binary keeps its `SIZE`.
+#714: `LoadedVersion` now carries the raw `SRC_URI` and the repo directory; the bytes still to fetch come from `fetch_bytes_to_download`, as in `resolve/pass/entry_fetch.rs`. A remote binary keeps its `SIZE` only when `remote_binpkg_download_required` says the binrepo `location` copy is missing or differs (`SIZE`/`MTIME`), matching the walk path (#1393). Both solvers therefore show 0 KiB for an already-downloaded remote binary; the caller passes `config`/`root` through `BridgeDownloadFilesArgs`.
 
 ## fn bridge_fetch_restriction
 
