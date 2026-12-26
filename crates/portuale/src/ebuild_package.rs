@@ -1630,7 +1630,8 @@ pub struct QuickpkgFromVdbArgs<'a> {
 /// may no longer be in any repo).
 ///
 /// A CONFIG_PROTECT'd (not -MASK'd) file is left out of the image
-/// (`include_config=False`); fifo/device nodes are skipped. Returns `Ok(None)`
+/// (`include_config=False`); fifo/device nodes are skipped, and a missing
+/// installed path is reported and skipped. Returns `Ok(None)`
 /// -- silently building no backup -- only when the target archive path already
 /// exists (Portage overwrites; this is a conservative cut against clobbering a
 /// user-placed binpkg). Portage's `BUILD_TIME` idempotency check is
@@ -1740,7 +1741,11 @@ pub fn quickpkg_from_vdb(args: QuickpkgFromVdbArgs<'_>) -> Result<Option<PathBuf
     let image = env.d();
     let _ = std::fs::remove_dir_all(&image);
     std::fs::create_dir_all(&image).map_err(|e| format!("{}: {e}", image.display()))?;
-    stage_contents_for_quickpkg(&contents, root, &image, config_protect, config_protect_mask)?;
+    let missing =
+        stage_contents_for_quickpkg(&contents, root, &image, config_protect, config_protect_mask)?;
+    for path in missing {
+        eprintln!("Missing file from local system: \"{}\"", path.display());
+    }
 
     // build-info/ is a verbatim copy of the vdb dir.
     let build_info = env.build_info();
@@ -1881,17 +1886,19 @@ pub fn quickpkg_from_vdb(args: QuickpkgFromVdbArgs<'_>) -> Result<Option<PathBuf
 }
 
 /// Stage the installed files named by CONTENTS for the binary package.
+/// Returns the installed paths their CONTENTS names that are gone.
 pub(crate) fn stage_contents_for_quickpkg(
     contents: &str,
     root: &Path,
     image: &Path,
     config_protect: &str,
     config_protect_mask: &str,
-) -> Result<(), String> {
+) -> Result<Vec<PathBuf>, String> {
     // The staged copy of each installed file with several names, so the
     // package keeps them linked.
     let mut staged: HashMap<(u64, u64), PathBuf> = HashMap::new();
     let mut dirs: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut missing = Vec::new();
     for line in contents.lines() {
         let Some(entry) = portage_vdb::parse_line(line) else {
             continue;
@@ -1899,6 +1906,13 @@ pub(crate) fn stage_contents_for_quickpkg(
         let abs = entry.path();
         let src = root.join(abs.trim_start_matches('/'));
         let dst = image.join(abs.trim_start_matches('/'));
+        if let Err(e) = std::fs::symlink_metadata(&src) {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                missing.push(src);
+                continue;
+            }
+            return Err(format!("quickpkg: {}: {e}", src.display()));
+        }
         match entry {
             portage_vdb::ContentsLine::Dir { .. } => {
                 ensure_staged_dir(image, &dst, &mut dirs)?;
@@ -1926,7 +1940,8 @@ pub(crate) fn stage_contents_for_quickpkg(
             _ => {}
         }
     }
-    apply_staged_dir_metadata(root, image, &dirs)
+    apply_staged_dir_metadata(root, image, &dirs)?;
+    Ok(missing)
 }
 
 /// Creates `dst` and records every directory between it and `image` so

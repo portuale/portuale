@@ -98,6 +98,33 @@ fn stage_contents_for_quickpkg_keeps_hard_links_between_listed_files() {
     assert!(!image.join("usr/share/not-owned").exists());
 }
 
+#[test]
+fn stage_contents_for_quickpkg_skips_and_reports_missing_paths() {
+    let tmp = portage_util::TempDir::new("quickpkg-missing");
+    let root = tmp.join("root");
+    std::fs::create_dir_all(root.join("usr/share/a")).unwrap();
+    std::fs::write(root.join("usr/share/a/kept"), b"x").unwrap();
+    std::os::unix::fs::symlink("kept", root.join("usr/share/a/live-link")).unwrap();
+    let image = tmp.join("image");
+    let contents = "dir /usr/share/a\ndir /gone/dir\n\
+                    obj /usr/share/a/kept 0 0\nobj /usr/share/a/missing-obj 0 0\n\
+                    sym /usr/share/a/live-link -> kept 0\nsym /usr/share/a/missing-link -> x 0\n";
+    let missing = stage_contents_for_quickpkg(contents, &root, &image, "", "").unwrap();
+    assert_eq!(
+        missing,
+        [
+            root.join("gone/dir"),
+            root.join("usr/share/a/missing-obj"),
+            root.join("usr/share/a/missing-link"),
+        ]
+    );
+    assert!(image.join("usr/share/a/kept").is_file());
+    assert!(std::fs::symlink_metadata(image.join("usr/share/a/live-link")).is_ok());
+    assert!(!image.join("usr/share/a/missing-obj").exists());
+    assert!(!image.join("usr/share/a/missing-link").exists());
+    assert!(!image.join("gone").exists());
+}
+
 /// Expected value from Portage (container bed): `make.conf MAKEOPTS=-j5`
 /// must reach the gpkg compressor even outside a repo.
 #[test]

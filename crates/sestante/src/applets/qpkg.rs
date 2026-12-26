@@ -268,7 +268,11 @@ pub(crate) fn build(
     if made > 0 {
         let _ = writeln!(out, " * Packages can be found in {}", o.pkgdir.display());
     }
-    if failed || made == 0 { 1 } else { 0 }
+    if failed || !unmatched.is_empty() || made == 0 {
+        1
+    } else {
+        0
+    }
 }
 
 /// The installed packages `atoms` select, in atom order; `world` selects all
