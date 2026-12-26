@@ -901,16 +901,15 @@ fn effective_use_flags_skips_stable_force_and_mask_when_not_stable() {
 }
 
 #[test]
-fn specificity_ordered_flags_processes_entries_in_source_order() {
-    // Entries fold in source order: a later `-flag` cancels an
-    // earlier `flag`, regardless of relative specificity.
-    let parent_masks_child_unmasks = vec![
+fn specificity_ordered_flags_puts_the_more_specific_atom_last() {
+    // The more specific atom is applied last and wins whatever its line.
+    let specific_first = vec![
         (">=dev-libs/bar-1".to_string(), vec!["flag".to_string()]),
         ("dev-libs/bar".to_string(), vec!["-flag".to_string()]),
     ];
     assert!(
-        !specificity_ordered_flags(
-            &parent_masks_child_unmasks,
+        specificity_ordered_flags(
+            &specific_first,
             "dev-libs/bar-1.0:0",
             None,
             "dev-libs",
@@ -918,17 +917,16 @@ fn specificity_ordered_flags_processes_entries_in_source_order() {
             HashSet::new(),
         )
         .contains("flag"),
-        "a later `-flag` cancels an earlier mask"
+        "the more specific atom must win even when written first"
     );
 
-    // ...and the reverse order keeps the flag (last source wins).
-    let child_masks = vec![
+    let specific_last = vec![
         ("dev-libs/bar".to_string(), vec!["-flag".to_string()]),
         (">=dev-libs/bar-1".to_string(), vec!["flag".to_string()]),
     ];
     assert!(
         specificity_ordered_flags(
-            &child_masks,
+            &specific_last,
             "dev-libs/bar-1.0:0",
             None,
             "dev-libs",
@@ -937,6 +935,98 @@ fn specificity_ordered_flags_processes_entries_in_source_order() {
         )
         .contains("flag")
     );
+
+    // Equal specificity keeps line order: the later line wins.
+    let equal_specificity = vec![
+        (">=dev-libs/bar-1".to_string(), vec!["flag".to_string()]),
+        ("<=dev-libs/bar-2".to_string(), vec!["-flag".to_string()]),
+    ];
+    assert!(
+        !specificity_ordered_flags(
+            &equal_specificity,
+            "dev-libs/bar-1.0:0",
+            None,
+            "dev-libs",
+            "bar",
+            HashSet::new(),
+        )
+        .contains("flag"),
+        "equal specificity keeps line order"
+    );
+
+    let equal_specificity_reversed = vec![
+        ("<=dev-libs/bar-2".to_string(), vec!["-flag".to_string()]),
+        (">=dev-libs/bar-1".to_string(), vec!["flag".to_string()]),
+    ];
+    assert!(
+        specificity_ordered_flags(
+            &equal_specificity_reversed,
+            "dev-libs/bar-1.0:0",
+            None,
+            "dev-libs",
+            "bar",
+            HashSet::new(),
+        )
+        .contains("flag")
+    );
+}
+
+#[test]
+fn effective_use_flags_orders_package_use_and_package_env_by_specificity() {
+    let flags = |package_use_user: &[(String, Vec<String>)],
+                 package_env_use: &[(String, Vec<String>)]| {
+        let config = portage_profile::Config {
+            package_use_user: package_use_user.to_vec(),
+            package_env_use: package_env_use.to_vec(),
+            accept_keywords: HashSet::from(["amd64".to_string()]),
+            ..Default::default()
+        };
+        effective_use_flags(EffectiveUseFlagsArgs {
+            config: &config,
+            iuse: "foo",
+            keywords: &["amd64".to_string()],
+            candidate_str: "dev-libs/pkg-1.0:0/0::testrepo",
+            build_id: None,
+            category: "dev-libs",
+            package: "pkg",
+            eapi: "",
+            masked_use: "",
+        })
+        .contains("foo")
+    };
+    let specific_first = || {
+        vec![
+            ("dev-libs/pkg".to_string(), vec!["-foo".to_string()]),
+            ("dev-libs/*".to_string(), vec!["foo".to_string()]),
+        ]
+    };
+    let specific_second = || {
+        vec![
+            ("dev-libs/*".to_string(), vec!["foo".to_string()]),
+            ("dev-libs/pkg".to_string(), vec!["-foo".to_string()]),
+        ]
+    };
+    for entries in [specific_first(), specific_second()] {
+        assert!(!flags(&entries, &[]), "user package.use: specific wins");
+        assert!(!flags(&[], &entries), "package.env USE: specific wins");
+    }
+    // Equal specificity keeps line order (the later line wins).
+    let equal_later_off = || {
+        vec![
+            (">=dev-libs/pkg-0".to_string(), vec!["foo".to_string()]),
+            ("<=dev-libs/pkg-2".to_string(), vec!["-foo".to_string()]),
+        ]
+    };
+    let equal_later_on = || {
+        vec![
+            ("<=dev-libs/pkg-2".to_string(), vec!["-foo".to_string()]),
+            (">=dev-libs/pkg-0".to_string(), vec!["foo".to_string()]),
+        ]
+    };
+    assert!(!flags(&equal_later_off(), &[]));
+    assert!(!flags(&[], &equal_later_off()));
+    assert!(flags(&equal_later_on(), &[]));
+    assert!(flags(&[], &equal_later_on()));
 }
 
 #[test]

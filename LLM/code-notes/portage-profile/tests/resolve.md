@@ -113,6 +113,9 @@
 ## fn package_env_resolves_env_file_use_including_source_and_missing_files
 - Fixture: `debug` sources `common` (which sets "commonflag"); `debug` itself sets "dbgflag" plus a non-USE var; `shared` sets "sharedflag -commonflag". Non-USE scalar half: `debug`'s CFLAGS only.
 
+## fn package_env_orders_entries_by_atom_specificity
+- `package.env` entries are stable-sorted ascending by `atom_specificity` before expansion: wildcard first, plain atom next, then two equal-specificity atoms in file order. All three derived fields (`package_env`, `package_env_use`, `package_env_vars`) keep that order.
+
 ## fn package_env_expands_dollar_vars_against_the_global_map_with_chaining
 - Portage `_grab_pkg_env`'s per-package expand map: `${SHARED}` from make.conf (already global), `INNER` from the same file's earlier line, `ACROSS` from an earlier file of the same entry.
 

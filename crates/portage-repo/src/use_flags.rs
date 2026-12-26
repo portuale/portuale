@@ -164,13 +164,15 @@ pub(crate) fn effective_use_flags_uncached(
         }
     }
     let apply_matching = |flags: &mut HashSet<String>, entries: &[(String, Vec<String>)]| {
-        for (_, tokens) in config_entries_matching_with_build_id(
+        let mut matching = config_entries_matching_with_build_id(
             entries,
             candidate_str,
             build_id,
             category,
             package,
-        ) {
+        );
+        matching.sort_by_key(|(atom, _)| atom_specificity(atom));
+        for (_, tokens) in matching {
             portage_profile::apply_use_incremental_iter(tokens, flags);
         }
     };
@@ -451,14 +453,12 @@ pub(crate) fn masked_use_decision(args: MaskedUseDecisionArgs<'_>) -> MaskedUseD
     }
 }
 
-/// Folds matching `entries` (raw `(atom, tokens)` pairs, already in
-/// profile-chain / source order) onto `seed` in source order, with
-/// `package.use` incremental semantics -- so a later `-flag` cancels an
-/// earlier `flag`. Plain file order, not a specificity sort (correct
-/// for the `targets/*` child-unmask pattern).
-/// Portage: stack_lists(incremental=True) over getUseMask/getUseForce
-/// The candidate's binary build-id (if any) reaches the match, like
-/// every `_pkg_str` comparison in Portage (dep:2994-3008).
+/// Folds matching `entries` onto `seed` with `package.use` incremental
+/// semantics, least specific atom first so the more specific atom wins
+/// whatever its line. Equal-specificity atoms keep file order, so a later
+/// `-flag` cancels an earlier `flag`.
+/// Portage: ordered_by_atom_specificity over _config/UseManager.py,
+/// getUseMask/getUseForce/getPUSE.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn specificity_ordered_flags(
     entries: &[(String, Vec<String>)],
@@ -468,9 +468,10 @@ pub(crate) fn specificity_ordered_flags(
     package: &str,
     mut seed: HashSet<String>,
 ) -> HashSet<String> {
-    for (_, tokens) in
-        config_entries_matching_with_build_id(entries, candidate_str, build_id, category, package)
-    {
+    let mut matching =
+        config_entries_matching_with_build_id(entries, candidate_str, build_id, category, package);
+    matching.sort_by_key(|(atom, _)| atom_specificity(atom));
+    for (_, tokens) in matching {
         portage_profile::apply_incremental_iter(tokens, &mut seed);
     }
     seed

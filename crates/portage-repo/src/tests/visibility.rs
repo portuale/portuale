@@ -526,9 +526,8 @@ fn package_accept_keywords_dash_star_clears_every_globally_accepted_keyword() {
 }
 
 #[test]
-fn package_accept_keywords_entries_fold_in_source_order() {
-    // Entries fold in file / profile-chain order: a later `-amd64`
-    // revoke wins over an earlier grant, whatever the specificity.
+fn package_accept_keywords_more_specific_entry_wins_and_ties_keep_line_order() {
+    // The more specific atom is applied last and wins whatever its line.
     let config = portage_profile::Config {
         accept_keywords: HashSet::from(["amd64".to_string()]),
         package_accept_keywords: vec![
@@ -540,20 +539,43 @@ fn package_accept_keywords_entries_fold_in_source_order() {
         ],
         ..Default::default()
     };
-    // Both entries match 2.0; the later `-amd64` wins -> revoked.
-    assert!(!is_visible(
+    assert!(is_visible(
         &candidate("2.0", &["amd64"]),
         "dev-libs",
         "regrant",
         &config
     ));
-    // Reverse the order: the later `amd64` grant wins -> visible.
-    let config_rev = portage_profile::Config {
+    // Equal specificity keeps line order: the later `-amd64` wins -> revoked,
+    // and swapping the lines makes the later grant win -> visible.
+    let equal_off = portage_profile::Config {
         accept_keywords: HashSet::from(["amd64".to_string()]),
         package_accept_keywords: vec![
-            ("dev-libs/regrant".to_string(), vec!["-amd64".to_string()]),
             (
-                "=dev-libs/regrant-2.0".to_string(),
+                ">=dev-libs/regrant-1".to_string(),
+                vec!["amd64".to_string()],
+            ),
+            (
+                "<=dev-libs/regrant-3".to_string(),
+                vec!["-amd64".to_string()],
+            ),
+        ],
+        ..Default::default()
+    };
+    assert!(!is_visible(
+        &candidate("2.0", &["amd64"]),
+        "dev-libs",
+        "regrant",
+        &equal_off
+    ));
+    let equal_on = portage_profile::Config {
+        accept_keywords: HashSet::from(["amd64".to_string()]),
+        package_accept_keywords: vec![
+            (
+                "<=dev-libs/regrant-3".to_string(),
+                vec!["-amd64".to_string()],
+            ),
+            (
+                ">=dev-libs/regrant-1".to_string(),
                 vec!["amd64".to_string()],
             ),
         ],
@@ -563,7 +585,7 @@ fn package_accept_keywords_entries_fold_in_source_order() {
         &candidate("2.0", &["amd64"]),
         "dev-libs",
         "regrant",
-        &config_rev
+        &equal_on
     ));
 }
 

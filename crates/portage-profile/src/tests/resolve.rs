@@ -2230,6 +2230,75 @@ fn package_env_resolves_env_file_use_including_source_and_missing_files() {
 }
 
 #[test]
+fn package_env_orders_entries_by_atom_specificity() {
+    let root = TempDir::new("portage-profile-test-package-env-specificity");
+    let repo = root.join("repo");
+    let portage_dir = root.join("etc/portage");
+    let env_dir = portage_dir.join("env");
+    fs::create_dir_all(repo.join("profiles")).unwrap();
+    fs::create_dir_all(&env_dir).unwrap();
+    for name in ["on", "off", "on2", "off2"] {
+        fs::write(
+            env_dir.join(name),
+            format!("USE=\"{name}\"\nVAR=\"{name}\"\n"),
+        )
+        .unwrap();
+    }
+    // Specific line first, wildcard after; two equal-specificity lines keep
+    // their file order.
+    fs::write(
+        portage_dir.join("package.env"),
+        "dev-libs/a off\n\
+         dev-libs/* on\n\
+         <=dev-libs/a-1 on2\n\
+         >=dev-libs/a-0 off2\n",
+    )
+    .unwrap();
+
+    let config = resolve_config(ResolveConfigArgs {
+        config_root: &root,
+        main_repo_location: &repo,
+        overlay_repos: &[],
+        repo_aliases: &[],
+        main_repo_name: "testrepo",
+        repo_masters: &HashMap::new(),
+        eroot: &root,
+    })
+    .expect("config must resolve");
+
+    let expected = vec![
+        "dev-libs/*",
+        "dev-libs/a",
+        "<=dev-libs/a-1",
+        ">=dev-libs/a-0",
+    ];
+    assert_eq!(
+        config
+            .package_env
+            .iter()
+            .map(|(atom, _)| atom.as_str())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(
+        config
+            .package_env_use
+            .iter()
+            .map(|(atom, _)| atom.as_str())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(
+        config
+            .package_env_vars
+            .iter()
+            .map(|(atom, _)| atom.as_str())
+            .collect::<Vec<_>>(),
+        expected
+    );
+}
+
+#[test]
 fn package_env_expands_dollar_vars_against_the_global_map_with_chaining() {
     // Portage `_grab_pkg_env`'s per-package expand map: make.conf values plus
     // same-file and earlier-file chaining. The scalar half expands the same way.

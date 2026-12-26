@@ -35,6 +35,15 @@ pub(crate) fn fold_package_env(
         .into_iter()
         .filter(|(_, files)| !files.is_empty())
         .collect();
+    // Portage applies package.env entries through
+    // `ordered_by_atom_specificity`: least specific atom first, so the more
+    // specific atom wins whatever its line; equal specificity keeps file
+    // order.
+    // Portage: config.py, setcpv (`_penv`), _config/helper.py,
+    // ordered_by_atom_specificity
+    config
+        .package_env
+        .sort_by_key(|(atom, _)| portage_dep::atom_specificity(atom));
     let env_dir = config_root.join("etc/portage/env");
     // Each `package.env` entry's files share one expand-map copy (see
     // `expand_package_env_files`); the two halves split it afterwards.
