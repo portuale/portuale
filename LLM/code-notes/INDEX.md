@@ -23,7 +23,7 @@
 - [crates/portage-binpkg/src/inner.rs](portage-binpkg/inner.md) — The gpkg inner `metadata.tar`: limits and members.
 - [crates/portage-binpkg/src/lib.rs](portage-binpkg/lib.md) — The `$PKGDIR` directory-scan fallback: per-format binpkg readers and shared helpers.
 - [crates/portage-binpkg/src/local_index.rs](portage-binpkg/local_index.md) — The local `$PKGDIR` scan: per-file entries with index fast-path, stale vouching, and orphan re-injection.
-- [crates/portage-binpkg/src/manifest.rs](portage-binpkg/manifest.md) — Verifying a gpkg `Manifest` at merge time.
+- [crates/portage-binpkg/src/manifest.rs](portage-binpkg/manifest.md) — Verifying a gpkg `Manifest` at merge time and during the `$PKGDIR` scan.
 - [crates/portage-binpkg/src/metadata.rs](portage-binpkg/metadata.md) — Reading gpkg and xpak metadata for the `$PKGDIR` scan.
 - [crates/portage-binpkg/src/outer.rs](portage-binpkg/outer.md) — The gpkg outer-tar reader: member enumeration and single-member streaming.
 - [crates/portage-binpkg/src/tests/digest.rs](portage-binpkg/tests/digest.md) — Binpkg digest-verification tests: structure guards, xattr restore, index checks.

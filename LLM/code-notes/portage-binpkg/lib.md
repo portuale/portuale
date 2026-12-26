@@ -11,7 +11,7 @@ The `$PKGDIR` directory-scan fallback: per-format binpkg readers and shared help
 - The two classes Portage's `bintree._populate_local` caller distinguishes (`bintree.py:1185`).
 - `Invalid` is Portage's `(PortagePackageException, SignatureException)` catch: the `$PKGDIR` scan prints Portage's own `!!! Invalid binary package: '<path>', <msg>` and skips the file (`populate_local_pkgdir`).
 - `Fatal` is what Portage lets propagate (a `KeyError`/`AttributeError`/`RecursionError` from `tarfile`, an inner `tarfile.ReadError`, an `OSError`); the scan aborts.
-- The classification mirrors Portage's exception families site by site; the per-site table is `LLM/07.60-gpkg-populate-read-errors.opus.md` section 4. Every `.xpak` read error is `Fatal`: Portage's `tbz2.get_data()` returns `None` on any scan failure and the caller then raises `AttributeError` on `None.get`.
+- The classification mirrors Portage's exception families site by site; the per-site table is `LLM/07.60-gpkg-populate-read-errors.opus.md` section 4. A malformed `.xpak` is the skip class, not `Fatal`: Portage's `tbz2.scan()` returns 0 and `tbz2.get_data()` returns `{}`, then `_populate_local` rejects the missing metadata keys with `InvalidBinaryPackageFormat` and continues. Only a real open/seek/read I/O failure on the xpak stays `Fatal`.
 
 ## fn gpkg_compressions
 - The `.tar<ext>` suffixes Portage `gpkg.gpkg.ext_list` (`lib/portage/gpkg.py:821-829`) maps to a compression method, paired with that method's own Portage `_compressors` decompress argv (`lib/portage/util/compression_probe.py:10-53`; `{JOBS}` -> `0` = "all cores", Portage's own substitution).

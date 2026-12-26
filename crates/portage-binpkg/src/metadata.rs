@@ -8,15 +8,21 @@ use crate::*;
 /// UTF-8 with surrounding whitespace trimmed; a member whose bytes aren't
 /// valid UTF-8 (`environment.bz2`) is skipped, not an error.
 ///
-/// This is the "populate the pool" path: it trusts the container the same
-/// way the `Packages`-index reader trusts the index. The *merge* path
-/// runs the `Manifest` digest check first (see [`verify_gpkg_manifest`]).
-/// Still required here: the `gpkg-1` version marker's *presence*, and that
-/// every trusted member name is a **regular member** (a symlinked
-/// marker/metadata/`Manifest` is an error, never a follow).
+/// This is the "populate the pool" path: like Portage's
+/// `gpkg.get_metadata()` / `unpack_metadata`, it runs the Manifest
+/// structure and digest checks (`_verify_binpkg(metadata_only=True)`):
+/// a missing `Manifest` or a truncated/tampered non-image member is
+/// [`BinpkgError::Invalid`] (the scan warns and skips the file, so the
+/// ebuild resolves the atom). The image member's digest is not checked
+/// here, as Portage's `metadata_only` skips it too; the merge path runs
+/// the full check (see [`verify_gpkg_manifest`]). Still required here:
+/// the `gpkg-1` version marker's *presence*, and that every trusted
+/// member name is a **regular member** (a symlinked marker/metadata/
+/// `Manifest` is an error, never a follow).
 ///
-/// **Deliberate cut**: no GPG `.sig` check here; the merge enforces the
-/// signature policy via the system `gpg` (see [`GpgVerify`).
+/// **Deliberate cut**: no GPG `.sig` verification here; the merge
+/// enforces the signature policy via the system `gpg` (see
+/// [`GpgVerify`]).
 // Portage: `gpkg.get_metadata`, `gpkg.unpack_metadata`,
 // `gpkg._strip_metadata_prefix`, `tarfile.extractfile`.
 pub fn read_gpkg_metadata(gpkg_path: &Path) -> Result<HashMap<String, String>, BinpkgError> {
@@ -49,6 +55,7 @@ pub fn read_gpkg_metadata(gpkg_path: &Path) -> Result<HashMap<String, String>, B
                 gpkg_path.display()
             ))
         })?;
+    verify_gpkg_manifest_metadata(gpkg_path, &members)?;
 
     // Read the inner `metadata.tar` in process: symlinks resolve inside
     // the archive only, so no host path is ever read.
@@ -94,8 +101,11 @@ pub fn read_xpak_metadata(binpkg_path: &Path) -> Result<HashMap<String, String>,
 pub fn read_xpak_segment(binpkg_path: &Path) -> Result<Vec<u8>, BinpkgError> {
     use std::io::{Read, Seek, SeekFrom};
 
-    // Every xpak read error is Fatal: Portage swallows the scan failure
-    // and then raises on `None`, so it aborts, never skips, a broken file.
+    // Malformed xpak content is the skip class: Portage's `tbz2.scan()`
+    // returns 0 and `get_data()` returns {}, so `_populate_local` skips
+    // the file as an invalid binary package. Only a real I/O failure is
+    // Fatal.
+    let invalid = |e: String| BinpkgError::Invalid(e);
     let fatal = |e: String| BinpkgError::Fatal(e);
     let mut f = fs::File::open(binpkg_path)
         .map_err(|e| fatal(format!("{}: {e}", binpkg_path.display())))?;
@@ -103,7 +113,7 @@ pub fn read_xpak_segment(binpkg_path: &Path) -> Result<Vec<u8>, BinpkgError> {
         .seek(SeekFrom::End(0))
         .map_err(|e| fatal(format!("{}: {e}", binpkg_path.display())))?;
     if file_len < 16 {
-        return Err(fatal(format!(
+        return Err(invalid(format!(
             "{}: too small to be an xpak binpkg",
             binpkg_path.display()
         )));
@@ -114,15 +124,15 @@ pub fn read_xpak_segment(binpkg_path: &Path) -> Result<Vec<u8>, BinpkgError> {
         .and_then(|_| f.read_exact(&mut trailer))
         .map_err(|e| fatal(format!("{}: {e}", binpkg_path.display())))?;
     if &trailer[12..16] != b"STOP" || &trailer[0..8] != b"XPAKSTOP" {
-        return Err(fatal(format!(
-            "{}: not an xpak binary package (no XPAKSTOP trailer)",
+        return Err(invalid(format!(
+            "{}: missing XPAKSTOP trailer",
             binpkg_path.display()
         )));
     }
     let infosize = be32(&trailer[8..12]) as u64;
     let xpaksize = infosize + 8;
     if xpaksize > file_len {
-        return Err(fatal(format!(
+        return Err(invalid(format!(
             "{}: xpak trailer size exceeds the file",
             binpkg_path.display()
         )));
@@ -140,16 +150,14 @@ pub fn read_xpak_segment(binpkg_path: &Path) -> Result<Vec<u8>, BinpkgError> {
 // Portage: `portage.xpak.getindex_mem`, `searchindex`.
 pub fn parse_xpak_members(seg: &[u8]) -> Result<Vec<(String, &[u8])>, BinpkgError> {
     if seg.len() < 16 || &seg[0..8] != b"XPAKPACK" {
-        return Err(BinpkgError::Fatal(
-            "not an xpak binary package (no XPAKPACK header)".to_string(),
-        ));
+        return Err(BinpkgError::Invalid("missing XPAKPACK header".to_string()));
     }
     let indexsize = be32(&seg[8..12]) as usize;
     let datasize = be32(&seg[12..16]) as usize;
     let index_start = 16;
     let data_start = index_start + indexsize;
     if data_start + datasize > seg.len() {
-        return Err(BinpkgError::Fatal(
+        return Err(BinpkgError::Invalid(
             "xpak index/data segments overrun the file".to_string(),
         ));
     }
