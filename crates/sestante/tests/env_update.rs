@@ -203,3 +203,91 @@ fn bad_usage() {
     assert_eq!(support::on(&root, &["env-update", "--bogus"]).0, 2);
     assert_eq!(support::on(&root, &["env-update", "extra"]).0, 2);
 }
+
+#[test]
+fn declared_colon_and_space_keys_accumulate_across_files() {
+    let root = support::scratch("eu-declared");
+    w(
+        &root,
+        "etc/env.d/00a",
+        "COLON_SEPARATED=\"XDG_DATA_DIRS\"\nXDG_DATA_DIRS=\"/usr/share\"\n\
+         SPACE_SEPARATED=\"FOOFLAGS\"\nFOOFLAGS=\"a\"\n",
+    );
+    w(
+        &root,
+        "etc/env.d/50b",
+        "XDG_DATA_DIRS=\"/opt/share\"\nFOOFLAGS=\"b\"\n",
+    );
+    let (rc, out, err) = support::on(&root, &["env-update", "-n"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let profile = r(&root, "etc/profile.env");
+    assert!(
+        profile.contains("export XDG_DATA_DIRS='/usr/share:/opt/share'\n"),
+        "{profile}"
+    );
+    assert!(profile.contains("export FOOFLAGS='a b'\n"), "{profile}");
+    assert!(!profile.contains("COLON_SEPARATED"), "{profile}");
+    assert!(!profile.contains("SPACE_SEPARATED"), "{profile}");
+}
+
+#[test]
+fn continuations_export_quotes_and_comments_are_parsed() {
+    let root = support::scratch("eu-syntax");
+    w(
+        &root,
+        "etc/env.d/10a",
+        "export EDITOR=\"vi\"\n\
+         export PATH=/opt/bin\n\
+         LDPATH=\"/opt/a:\\\n/opt/b\"\n\
+         Q=\"say \\\"hi\\\"\"\n\
+         R=a\\ b\n\
+         V=\"a\"\"b\"\n\
+         W=a\"b c\"\n\
+         X=1#no\n\
+         Y=${HOME}/y\n",
+    );
+    let (rc, out, err) = support::on(&root, &["env-update", "-n"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let profile = r(&root, "etc/profile.env");
+    for line in [
+        "export EDITOR='vi'\n",
+        "export PATH='/opt/bin'\n",
+        "export Q='say \"hi\"'\n",
+        "export R='a b'\n",
+        "export V='ab'\n",
+        "export W='ab c'\n",
+        "export X='1'\n",
+        "export Y='${HOME}/y'\n",
+    ] {
+        assert!(profile.contains(line), "missing {line:?} in {profile}");
+    }
+    let ldso = r(&root, "etc/ld.so.conf");
+    assert!(ldso.ends_with("/opt/a\n/opt/b\n"), "{ldso}");
+}
+
+#[test]
+fn invalid_env_d_lines_are_reported_and_valid_files_still_merge() {
+    let root = support::scratch("eu-invalid");
+    w(&root, "etc/env.d/50good", "GOOD=1\n");
+    w(&root, "etc/env.d/99bad", "content of x/f\n");
+    w(&root, "etc/env.d/98broken", "A=\"unterminated\n");
+    let (rc, out, err) = support::on(&root, &["env-update", "-n"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(err.contains("99bad"), "{err}");
+    assert!(err.contains("line 1"), "{err}");
+    assert!(err.contains("Invalid token 'of' (not '=')"), "{err}");
+    assert!(err.contains("98broken"), "{err}");
+    assert!(err.contains("No closing quotation"), "{err}");
+    let profile = r(&root, "etc/profile.env");
+    assert!(profile.contains("export GOOD='1'\n"), "{profile}");
+    assert!(!profile.contains("export A="), "{profile}");
+}
+
+#[test]
+fn valid_env_d_reports_no_syntax_errors() {
+    let root = base("eu-valid-syntax");
+    let (rc, out, err) = support::on(&root, &["env-update", "-n"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(!err.contains("Invalid token"), "{err}");
+    assert!(!err.contains("No closing quotation"), "{err}");
+}

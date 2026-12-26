@@ -6,64 +6,18 @@
 //!
 //! Scope cuts a caller must know: no cross-process mtime cache, so every
 //! run is treated as a first run (`ldconfig` may run redundantly but never
-//! wrongly); no `ld.so.conf.d` includes, `CHOST`/`CBUILD`, `EPREFIX`,
-//! extra cumulative keys, or shlex parsing; `/etc/ld.so.conf` is always
-//! rewritten.
+//! wrongly); no `ld.so.conf.d` includes, `CHOST`/`CBUILD`, or `EPREFIX`;
+//! `/etc/ld.so.conf` is always rewritten.
 
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, fchown};
 use std::path::{Path, PathBuf};
 
-const SPACE_SEPARATED: [&str; 2] = ["CONFIG_PROTECT", "CONFIG_PROTECT_MASK"];
-const COLON_SEPARATED: [&str; 12] = [
-    "ADA_INCLUDE_PATH",
-    "ADA_OBJECTS_PATH",
-    "CLASSPATH",
-    "INFODIR",
-    "INFOPATH",
-    "KDEDIRS",
-    "LDPATH",
-    "MANPATH",
-    "PATH",
-    "PKG_CONFIG_PATH",
-    "PYTHONPATH",
-    "ROOTPATH",
-];
-
-/// One `KEY="value"`/`KEY='value'`/`KEY=value` assignment per line,
-/// trailing `# comment` allowed. No shlex (multi-line values, escapes).
-fn parse_env_d_line(line: &str) -> Option<(String, String)> {
-    let re = regex::Regex::new(
-        r#"^[ \t]*([A-Za-z_][A-Za-z0-9_]*)=(?:"([^"]*)"|'([^']*)'|(\S*))[ \t]*(#.*)?$"#,
-    )
-    .expect("static regex is valid");
-    let caps = re.captures(line)?;
-    let key = caps.get(1)?.as_str().to_string();
-    let value = caps
-        .get(2)
-        .or_else(|| caps.get(3))
-        .or_else(|| caps.get(4))
-        .map(|m| m.as_str())
-        .unwrap_or("");
-    Some((key, value.to_string()))
-}
-
-/// At least 3 chars, starting with two digits, not a dotfile/backup.
-// Portage: lib/portage/util/env_update.py, env_update
-fn is_env_d_filename(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    name.len() >= 3
-        && bytes[0].is_ascii_digit()
-        && bytes[1].is_ascii_digit()
-        && !name.starts_with('.')
-        && !name.ends_with('~')
-        && !name.ends_with(".bak")
-}
+use crate::env_d::{collate_env_d, is_env_d_filename, parse_env_d};
 
 /// `INFOPATH` entries first, then `INFODIR` entries; empty entries
-/// dropped, duplicates kept. Shared by `info_dirs_inodes` and `info_files`
-/// so there is exactly one env.d parser for both.
+/// dropped, duplicates kept. Shared by `info_dirs_inodes` and `info_files`.
 // Portage: lib/_emerge/post_emerge.py, post_emerge
 pub fn info_dir_values(root: &Path) -> Vec<String> {
     let mut infopath: Vec<String> = Vec::new();
@@ -79,15 +33,12 @@ pub fn info_dir_values(root: &Path) -> Vec<String> {
             let Ok(text) = std::fs::read_to_string(envd_dir.join(fname)) else {
                 continue;
             };
-            for line in text.lines() {
-                let Some((key, value)) = parse_env_d_line(line) else {
-                    continue;
-                };
-                if key == "INFOPATH" {
-                    infopath.extend(value.split(':').filter(|s| !s.is_empty()).map(String::from));
-                } else if key == "INFODIR" {
-                    infodir.extend(value.split(':').filter(|s| !s.is_empty()).map(String::from));
-                }
+            let (vars, _) = parse_env_d(&text);
+            if let Some(value) = vars.get("INFOPATH") {
+                infopath.extend(value.split(':').filter(|s| !s.is_empty()).map(String::from));
+            }
+            if let Some(value) = vars.get("INFODIR") {
+                infodir.extend(value.split(':').filter(|s| !s.is_empty()).map(String::from));
             }
         }
     }
@@ -322,54 +273,31 @@ pub fn run_env_update(root: &Path) -> Result<(), String> {
         .filter(|name| is_env_d_filename(name))
         .collect();
 
-    let mut space_values: BTreeMap<&str, Vec<String>> =
-        SPACE_SEPARATED.iter().map(|k| (*k, Vec::new())).collect();
-    let mut colon_values: BTreeMap<&str, Vec<String>> =
-        COLON_SEPARATED.iter().map(|k| (*k, Vec::new())).collect();
-    let mut scalar_env: BTreeMap<String, String> = BTreeMap::new();
-
+    let mut files: Vec<BTreeMap<String, String>> = Vec::new();
     for fname in &filenames {
-        let Ok(text) = std::fs::read_to_string(envd_dir.join(fname)) else {
+        let path = envd_dir.join(fname);
+        let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        for line in text.lines() {
-            let Some((key, value)) = parse_env_d_line(line) else {
-                continue;
-            };
-            if let Some(list) = space_values.get_mut(key.as_str()) {
-                for item in value.split_whitespace() {
-                    if !list.iter().any(|existing| existing == item) {
-                        list.push(item.to_string());
-                    }
-                }
-            } else if let Some(list) = colon_values.get_mut(key.as_str()) {
-                for item in value.split(':') {
-                    if !item.is_empty() && !list.iter().any(|existing| existing == item) {
-                        list.push(item.to_string());
-                    }
-                }
-            } else {
-                scalar_env.insert(key, value);
-            }
+        let (vars, errors) = parse_env_d(&text);
+        for error in errors {
+            eprintln!(
+                "!!! \"{}\", line {}: {}",
+                path.display(),
+                error.line,
+                error.message
+            );
         }
+        files.push(vars);
     }
 
-    let mut env: BTreeMap<String, String> = BTreeMap::new();
-    for (key, list) in &space_values {
-        if !list.is_empty() {
-            env.insert(key.to_string(), list.join(" "));
-        }
-    }
-    for (key, list) in &colon_values {
-        if !list.is_empty() {
-            env.insert(key.to_string(), list.join(":"));
-        }
-    }
-    for (key, value) in &scalar_env {
-        env.insert(key.clone(), value.clone());
-    }
-
-    let ldpath_list = colon_values.get("LDPATH").cloned().unwrap_or_default();
+    let collated = collate_env_d(&files);
+    let env: BTreeMap<String, String> = collated.env;
+    let ldpath_list = collated
+        .colon_separated
+        .get("LDPATH")
+        .cloned()
+        .unwrap_or_default();
 
     // /etc/ld.so.conf
     let mut ldsoconf = String::from(
@@ -503,31 +431,6 @@ mod tests {
                 .unwrap()
                 .is_symlink()
         );
-    }
-
-    #[test]
-    fn parse_env_d_line_handles_quoted_and_bare_values() {
-        assert_eq!(
-            parse_env_d_line(r#"LDPATH="/usr/lib/foo""#),
-            Some(("LDPATH".to_string(), "/usr/lib/foo".to_string()))
-        );
-        assert_eq!(
-            parse_env_d_line("FOO=bar"),
-            Some(("FOO".to_string(), "bar".to_string()))
-        );
-        assert_eq!(parse_env_d_line("# a comment"), None);
-        assert_eq!(parse_env_d_line(""), None);
-    }
-
-    #[test]
-    fn is_env_d_filename_matches_portage_filter() {
-        assert!(is_env_d_filename("50-foo"));
-        assert!(is_env_d_filename("99profile"));
-        assert!(!is_env_d_filename("foo"));
-        assert!(!is_env_d_filename("5-foo"));
-        assert!(!is_env_d_filename(".50-foo"));
-        assert!(!is_env_d_filename("50-foo~"));
-        assert!(!is_env_d_filename("50-foo.bak"));
     }
 
     #[test]

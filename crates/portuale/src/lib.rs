@@ -24,6 +24,7 @@ mod elog;
 mod embedded_runtime;
 mod emerge_build;
 mod emerge_getbinpkg;
+pub mod env_d;
 mod env_update;
 mod error;
 mod events;

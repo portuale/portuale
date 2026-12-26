@@ -8,12 +8,10 @@ Portage's `env_update()`: regenerate shell/systemd/ld.so state from `/etc/env.d`
 - `getlibpaths()`'s `/etc/ld.so.conf.d/*.conf` (`include` directive) parsing is not reproduced -- a rare, admin-configured mechanism, not populated by anything portuale's fixtures do.
 - No `CHOST`/`CBUILD` cross-compile handling at all (portuale has no cross-compile concept anywhere else either) -- always takes `env_update()`'s `else` branch, `<ROOT>/sbin/ldconfig`. Note this is the target `ROOT`'s own binary, not a host `PATH` lookup -- Portage's `_doebuild_spawn`-adjacent code relies on this being chroot-compatible with `-r target_root`.
 - No `EPREFIX` support anywhere in portuale -- the bfd-linker alternate `/usr/etc/ld.so.conf` is never written.
-- env.d files declaring their own extra `SPACE_SEPARATED`/`COLON_SEPARATED` keys are not honoured -- only the two hardcoded default sets (`CONFIG_PROTECT`/`CONFIG_PROTECT_MASK`; `PATH`/`LDPATH`/`MANPATH`/etc.) are treated as cumulative.
-- `getconfig()`'s shlex-based parser is not reproduced -- env.d files use the same simple per-line `KEY="value"` shortcut `ebuild_merge::parse_slot` takes for `SLOT`.
 - `/etc/ld.so.conf` is rewritten only when its content differs, as are the other three generated files; portuale's `ldconfig`-triggering decision does not depend on that comparison (Portage's `env_update()` does use it).
 
-## fn parse_env_d_line
-- Same shortcut `ebuild_merge::parse_slot` takes for `SLOT`; Portage's `getconfig()` shlex parser (multi-line values, embedded escapes) is not reproduced.
+## env.d parsing (shared `env_d` module)
+- Backlog #1325, #1326, #1387: env.d parsing and collation now live in `crates/portuale/src/env_d.rs`, shared with `sestante env-update`; see `LLM/code-notes/portuale/env_d.md`. Files may declare extra `SPACE_SEPARATED`/`COLON_SEPARATED` keys, shell-style continuations/`export`/quotes/comments are handled, and invalid lines are reported to stderr with the file path and starting line. The old `parse_env_d_line` regex shortcut (one `KEY="value"`/`KEY='value'`/`KEY=value` assignment per line with a trailing `# comment`) is gone.
 
 ## fn write_generated / replace_file
 Backlog #1205 (2026-12-24). The four generated files were written in place, so an interrupted run or a full disk left a truncated `profile.env` or `ld.so.conf`. Portage uses `atomic_ofstream` (`lib/portage/util/__init__.py`): temporary file in the target's directory, symlink followed, owner, group and mode copied, rename. A new file gets the umask's mode on both sides. Kept: an identical file is not rewritten (Portage always rewrites). Pin: `tests::generated_file_is_replaced_by_rename_keeping_mode_and_link`.
