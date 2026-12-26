@@ -133,6 +133,21 @@ pub(crate) fn merge_after_install(
         return Err(lines.join("\n"));
     }
 
+    // An empty package over an installed same-slot package with files aborts
+    // when `PORTAGE_PACKAGE_EMPTY_ABORT="1"`, before the collision check.
+    // Portage: vartree.py, dblink.treewalk
+    if let Some(message) = package_empty_abort_message(PackageEmptyAbortArgs {
+        root,
+        category: &env.category,
+        package: &env.split.pn,
+        new_pf: &env.split.pf,
+        main_slot,
+        image: &env.d(),
+        options,
+    })? {
+        return Err(message);
+    }
+
     // The collision abort runs before `pkg_preinst`, and the
     // preserve-libs registry is consulted unconditionally.
     let plib_registry = read_plib_registry(root);
@@ -158,6 +173,7 @@ pub(crate) fn merge_after_install(
         config_protect_mask: &options.config_protect_mask,
         plib_inodes: &plib_inodes,
         blocked: &blocked,
+        collision_ignore: &options.collision_ignore,
     })?;
     // Abort condition: a symlink-over-directory violation always aborts;
     // otherwise `collision_protect` aborts on any collision while
@@ -191,7 +207,18 @@ pub(crate) fn merge_after_install(
             &cpv,
             &collisions,
             &symlink_collisions,
+            true,
         ));
+    }
+    // Collisions that do not abort are still reported, naming every path
+    // about to be overwritten, like Portage's "merged despite file
+    // collisions" warning.
+    // Portage: vartree.py, dblink.treewalk
+    if !collisions.is_empty() {
+        eprintln!(
+            "{}",
+            collision_message(root, &cpv, &collisions, &symlink_collisions, false)
+        );
     }
 
     // `>>> Merging` runs after the collision phase and before `preinst`.

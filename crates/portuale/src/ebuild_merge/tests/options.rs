@@ -160,6 +160,45 @@ fn set_resolved_features_folds_packdebug_over_uninstall_ignore() {
 }
 
 #[test]
+fn collision_ignore_defaults_to_the_make_globals_value() {
+    // Portage cnf/make.globals:92:
+    // `COLLISION_IGNORE="/lib/modules/* *.py[co] *\$py.class"`.
+    assert_eq!(
+        MergeOptions::default().collision_ignore,
+        "/lib/modules/* *.py[co] *$py.class"
+    );
+    assert!(!MergeOptions::default().package_empty_abort);
+}
+
+#[test]
+fn apply_collision_ignore_and_package_empty_abort_take_the_resolved_scalars() {
+    let mut config = portage_profile::Config::default();
+    let mut options = MergeOptions::default();
+    options.apply_collision_ignore(&config);
+    options.apply_package_empty_abort(&config);
+    assert_eq!(
+        options.collision_ignore,
+        "/lib/modules/* *.py[co] *$py.class"
+    );
+    assert!(!options.package_empty_abort);
+    config
+        .other_vars
+        .insert("COLLISION_IGNORE".to_string(), "/usr/share/x/f".to_string());
+    config
+        .other_vars
+        .insert("PORTAGE_PACKAGE_EMPTY_ABORT".to_string(), "1".to_string());
+    options.apply_collision_ignore(&config);
+    options.apply_package_empty_abort(&config);
+    assert_eq!(options.collision_ignore, "/usr/share/x/f");
+    assert!(options.package_empty_abort);
+    config
+        .other_vars
+        .insert("PORTAGE_PACKAGE_EMPTY_ABORT".to_string(), "0".to_string());
+    options.apply_package_empty_abort(&config);
+    assert!(!options.package_empty_abort);
+}
+
+#[test]
 fn from_env_reads_uninstall_ignore_from_the_calling_env() {
     let _env = FEATURES_ENV_LOCK.lock().unwrap();
     let shell = crate::ebuild_phases::ShellBackend::default();

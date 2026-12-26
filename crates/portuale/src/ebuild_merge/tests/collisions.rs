@@ -100,6 +100,7 @@ fn directory_target_symlink_over_a_real_directory_is_ignored_and_backed_up() {
             config_protect_mask: "/etc/env.d",
             plib_inodes: &empty_plib,
             blocked: &empty_blocked,
+            collision_ignore: "",
         })
         .expect("find_collisions succeeds");
     assert!(
@@ -251,6 +252,7 @@ fn collision_and_owner_match_across_symlinked_parent_directory() {
         config_protect_mask: "/etc/env.d",
         plib_inodes: &empty_plib,
         blocked: &empty_blocked,
+        collision_ignore: "",
     })
     .unwrap();
     assert_eq!(collisions, vec!["/usr/bin/x".to_string()]);
@@ -278,6 +280,7 @@ fn collision_and_owner_match_across_symlinked_parent_directory() {
         config_protect_mask: "/etc/env.d",
         plib_inodes: &empty_plib,
         blocked: &empty_blocked,
+        collision_ignore: "",
     })
     .unwrap();
     assert!(
@@ -296,6 +299,7 @@ fn collision_and_owner_match_across_symlinked_parent_directory() {
         config_protect_mask: "/etc/env.d",
         plib_inodes: &empty_plib,
         blocked: &blocked,
+        collision_ignore: "",
     })
     .unwrap();
     assert!(
@@ -329,6 +333,7 @@ fn internal_collision_via_lib64_symlink_ignores_identical_files() {
             config_protect_mask: "/etc/env.d",
             plib_inodes: &HashMap::new(),
             blocked: &HashSet::new(),
+            collision_ignore: "",
         })
         .unwrap()
     };
@@ -437,5 +442,138 @@ fn unmerge_keeps_a_file_still_claimed_by_another_package() {
     assert!(
         !root.join("usr/bin/x").exists(),
         "last owner removes the file"
+    );
+}
+
+/// `COLLISION_IGNORE` patterns, including a directory token turned into
+/// `/*`, exclude paths from the collision list.
+/// Portage: `vartree.py`, `dblink._collision_protect`.
+#[test]
+fn collision_ignore_matches_patterns_and_directory_tokens() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    let image = tmp.join("image");
+    for dir in ["usr/share/x", "usr/share/ign", "usr/share/py"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+        std::fs::create_dir_all(image.join(dir)).unwrap();
+    }
+    for rel in ["usr/share/x/f", "usr/share/ign/f", "usr/share/py/m.pyc"] {
+        std::fs::write(root.join(rel), b"stray\n").unwrap();
+        std::fs::write(image.join(rel), b"new\n").unwrap();
+    }
+    let (mut collisions, _, _, _, _, _) = find_collisions(FindCollisionsArgs {
+        d: &image,
+        root: &root,
+        category: "dev-libs",
+        package: "cign",
+        slot: "0",
+        config_protect: "/etc",
+        config_protect_mask: "/etc/env.d",
+        plib_inodes: &HashMap::new(),
+        blocked: &HashSet::new(),
+        collision_ignore: "*.py[co] /usr/share/ign",
+    })
+    .unwrap();
+    collisions.sort();
+    assert_eq!(collisions, vec!["/usr/share/x/f".to_string()]);
+}
+
+/// A collision that does not abort still names every path it overwrites and
+/// ends with Portage's "merged despite file collisions" line.
+/// Portage: `vartree.py`, `dblink.treewalk`.
+#[test]
+fn collision_message_without_abort_names_overwritten_files() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    let collisions = vec!["/usr/share/x/f".to_string()];
+    let warning = collision_message(&root, "dev-libs/a-1", &collisions, &[], false);
+    assert!(warning.contains("overwrite"), "{warning}");
+    assert!(warning.contains("/usr/share/x/f"), "{warning}");
+    assert!(warning.contains("(unclaimed):"), "{warning}");
+    assert!(
+        warning.contains("Package 'dev-libs/a-1' merged despite file collisions."),
+        "{warning}"
+    );
+    assert!(!warning.contains("NOT merged"), "{warning}");
+    let abort = collision_message(&root, "dev-libs/a-1", &collisions, &[], true);
+    assert!(
+        abort.contains("Package 'dev-libs/a-1' NOT merged due to file collisions."),
+        "{abort}"
+    );
+}
+
+/// `PORTAGE_PACKAGE_EMPTY_ABORT="1"` refuses an empty package over an
+/// installed same-slot package with files, naming the files; off by default
+/// and bypassed when the image has a file.
+/// Portage: `vartree.py`, `dblink.treewalk`.
+#[test]
+fn package_empty_abort_names_installed_files_and_can_be_disabled() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    let image = tmp.join("image");
+    std::fs::create_dir_all(image.join("usr/share/empty")).unwrap();
+    let vdb = root.join("var/db/pkg/dev-libs/empty-1");
+    std::fs::create_dir_all(&vdb).unwrap();
+    std::fs::write(vdb.join("SLOT"), "0\n").unwrap();
+    std::fs::write(
+        vdb.join("CONTENTS"),
+        "dir /usr\ndir /usr/share\ndir /usr/share/empty\nobj /usr/share/empty/f abc 1\n",
+    )
+    .unwrap();
+    let default_options = MergeOptions::default();
+    let disabled = PackageEmptyAbortArgs {
+        root: &root,
+        category: "dev-libs",
+        package: "empty",
+        new_pf: "empty-2",
+        main_slot: "0",
+        image: &image,
+        options: &default_options,
+    };
+    assert!(
+        package_empty_abort_message(disabled).unwrap().is_none(),
+        "off by default"
+    );
+    let enabled_options = MergeOptions {
+        package_empty_abort: true,
+        ..MergeOptions::default()
+    };
+    let enabled = || PackageEmptyAbortArgs {
+        root: &root,
+        category: "dev-libs",
+        package: "empty",
+        new_pf: "empty-2",
+        main_slot: "0",
+        image: &image,
+        options: &enabled_options,
+    };
+    let message = package_empty_abort_message(enabled())
+        .unwrap()
+        .expect("empty package over installed files aborts");
+    assert!(
+        message.contains("The 'dev-libs/empty-2' package will not install any files"),
+        "{message}"
+    );
+    assert!(
+        message.contains("currently installed 'dev-libs/empty-1' package has the following files"),
+        "{message}"
+    );
+    assert!(
+        message.contains(&root.join("usr/share/empty/f").display().to_string()),
+        "{message}"
+    );
+    assert!(
+        message.contains("package dev-libs/empty-2 NOT merged"),
+        "{message}"
+    );
+    assert!(
+        message.contains("PORTAGE_PACKAGE_EMPTY_ABORT=\"0\""),
+        "{message}"
+    );
+    std::fs::write(image.join("usr/share/empty/new"), b"new\n").unwrap();
+    assert!(
+        package_empty_abort_message(enabled()).unwrap().is_none(),
+        "an image with a file is not empty"
     );
 }

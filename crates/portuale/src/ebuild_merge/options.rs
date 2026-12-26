@@ -17,6 +17,16 @@ pub struct MergeOptions {
     /// True when `FEATURES` carries `protect-owned` (on by default), a
     /// separate abort condition from `collision_protect`.
     pub protect_owned: bool,
+    /// `COLLISION_IGNORE` patterns excluded from the collision check.
+    /// Default is `make.globals`'s value; `apply_collision_ignore` takes
+    /// the resolved scalar.
+    /// Portage: dbapi/vartree.py, _collision_protect; cnf/make.globals:92
+    pub collision_ignore: String,
+    /// True when `PORTAGE_PACKAGE_EMPTY_ABORT` is `"1"`: a package that
+    /// installs no files over an installed same-slot package with files
+    /// aborts instead of removing them. Default off, like Portage.
+    /// Portage: dbapi/vartree.py, dblink.treewalk
+    pub package_empty_abort: bool,
     /// True when `FEATURES` carries `unmerge-orphans` (on by default):
     /// the unmerge orphan arm bypasses the `!mtime` staleness check.
     /// `from_env` folds the calling env over the default-on token;
@@ -119,6 +129,8 @@ impl Default for MergeOptions {
             collision_protect: false,
             resolved_config: None,
             protect_owned: true,
+            collision_ignore: "/lib/modules/* *.py[co] *$py.class".to_string(),
+            package_empty_abort: false,
             unmerge_orphans: true,
             preserve_libs: true,
             uninstall_ignore: "/lib/modules/*".to_string(),
@@ -189,6 +201,11 @@ impl MergeOptions {
             protect_owned: std::env::var("FEATURES")
                 .map(|f| f.split_whitespace().any(|t| t == "protect-owned"))
                 .unwrap_or(d.protect_owned),
+            collision_ignore: std::env::var("COLLISION_IGNORE")
+                .unwrap_or_else(|_| d.collision_ignore.clone()),
+            package_empty_abort: std::env::var("PORTAGE_PACKAGE_EMPTY_ABORT")
+                .map(|v| v == "1")
+                .unwrap_or(d.package_empty_abort),
             unmerge_orphans,
             preserve_libs: std::env::var("FEATURES")
                 .map(|f| f.split_whitespace().any(|t| t == "preserve-libs"))
@@ -283,6 +300,36 @@ impl MergeOptions {
     pub fn apply_uninstall_ignore(&mut self, config: &portage_profile::Config) {
         if let Some(v) = config.other_vars.get("UNINSTALL_IGNORE") {
             self.uninstall_ignore = v.clone();
+        }
+    }
+
+    /// Replace the collision-ignore patterns from the calling environment,
+    /// else the resolved scalar (the embedded `make.globals` value plus any
+    /// `make.conf` assignment), like Portage's env layer winning over files.
+    /// Portage: dbapi/vartree.py, _collision_protect
+    pub fn apply_collision_ignore(&mut self, config: &portage_profile::Config) {
+        if let Some(v) = std::env::var("COLLISION_IGNORE")
+            .ok()
+            .or_else(|| config.other_vars.get("COLLISION_IGNORE").cloned())
+        {
+            self.collision_ignore = v;
+        }
+    }
+
+    /// Read `PORTAGE_PACKAGE_EMPTY_ABORT` from the calling environment, else
+    /// the resolved config.
+    /// Portage: dbapi/vartree.py, dblink.treewalk
+    pub fn apply_package_empty_abort(&mut self, config: &portage_profile::Config) {
+        if let Some(v) = std::env::var("PORTAGE_PACKAGE_EMPTY_ABORT")
+            .ok()
+            .or_else(|| {
+                config
+                    .other_vars
+                    .get("PORTAGE_PACKAGE_EMPTY_ABORT")
+                    .cloned()
+            })
+        {
+            self.package_empty_abort = v == "1";
         }
     }
 }

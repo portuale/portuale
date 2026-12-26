@@ -191,6 +191,8 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
             merge_options.install_mask_prunes_usr_share,
         ) = crate::pretend::config_install_mask(config);
         merge_options.apply_uninstall_ignore(config);
+        merge_options.apply_collision_ignore(config);
+        merge_options.apply_package_empty_abort(config);
         merge_options.set_resolved_features(&crate::pretend::config_features_string(config));
         merge_options.apply_config_protect(config);
         merge_options.package_env_vars = config.package_env_vars.clone();

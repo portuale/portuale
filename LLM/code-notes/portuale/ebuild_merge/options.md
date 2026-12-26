@@ -35,6 +35,12 @@ Env-var-sourced merge options for `run_merge` plus the `movefile` xattr policy.
 ## impl MergeOptions::set_resolved_features
 - Applies the resolved `FEATURES` list (Portage's `settings.features` from `config.environ()`). This is what makes a `make.conf` `FEATURES=collision-protect` (or `-protect-owned`) take effect on the `emerge` paths -- Portage reads `settings.features`, never the calling env, for all three.
 
+## impl MergeOptions::apply_collision_ignore
+- Backlog #1339 (wave W-3). Replaces `collision_ignore` from the calling-environment `COLLISION_IGNORE` first (Portage's `env` layer is highest priority), else the resolved `COLLISION_IGNORE` scalar (`Config::other_vars`, the embedded `cnf/make.globals:92` default `"/lib/modules/* *.py[co] *\$py.class"` -- read as `*$py.class` by `varexpand` -- overridden by `make.conf`). `Default`/`from_env` carry the same make.globals value / calling-env value so standalone `ebuild` merges behave alike; `merge_setup`, `ebuild.rs` and `resume.rs` call the apply method after config resolution. Portage: `dbapi/vartree.py`, `dblink._collision_protect` (`shlex.split`, directory tokens expanded to `/*`, `fnmatch.fnmatch` against `/<path>`).
+
+## impl MergeOptions::apply_package_empty_abort
+- Backlog #1323 (wave W-3). Reads `PORTAGE_PACKAGE_EMPTY_ABORT` from the calling environment first, else the resolved config, into `bool package_empty_abort` (`true` only for the literal `"1"`, Portage's `settings.get("PORTAGE_PACKAGE_EMPTY_ABORT") == "1"`, `vartree.py:4696`). Default false (the variable is not in `make.globals`). Called from the same three config-resolution paths as `apply_collision_ignore`.
+
 ## impl MergeOptions::apply_config_protect
 - Backlog #333. Portage `dblink._get_protect_obj` (vartree.py:2063-2072) and quickpkg's `include_config` filter (vartree.py:2340-2350) read `settings["CONFIG_PROTECT"]`: the incremental fold of env.d, `make.globals`, the profile chain, `make.conf` and the calling env (config.py:2735-2736), which `Config::resolved_incremental` already computes (`emerge --info` prints it byte-identical to Portage). `from_env` read only the process env, so a merge started without the login shell's exported `CONFIG_PROTECT` protected `/etc` alone.
 

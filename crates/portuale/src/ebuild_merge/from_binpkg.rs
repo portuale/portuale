@@ -386,6 +386,21 @@ pub fn merge_binpkg(
         return Err(lines.join("\n"));
     }
 
+    // An empty package over an installed same-slot package with files aborts
+    // when `PORTAGE_PACKAGE_EMPTY_ABORT="1"`, before the collision check.
+    // Portage: vartree.py, dblink.treewalk
+    if let Some(message) = package_empty_abort_message(PackageEmptyAbortArgs {
+        root,
+        category: &category,
+        package: &package,
+        new_pf: &pf,
+        main_slot: &main_slot,
+        image: &image,
+        options,
+    })? {
+        return Err(message);
+    }
+
     // The collision check runs before `pkg_preinst` and the file copy,
     // shared with `merge_after_install`. A binpkg carries no ebuild/repo,
     // so the blocker term reads the already-USE-reduced `*DEPEND`
@@ -433,7 +448,18 @@ pub fn merge_binpkg(
             &cpv,
             &collisions,
             &symlink_collisions,
+            true,
         ));
+    }
+    // Collisions that do not abort are still reported, naming every path
+    // about to be overwritten, like Portage's "merged despite file
+    // collisions" warning.
+    // Portage: vartree.py, dblink.treewalk
+    if !collisions.is_empty() {
+        eprintln!(
+            "{}",
+            collision_message(root, &cpv, &collisions, &symlink_collisions, false)
+        );
     }
 
     // `>>> Merging` runs after the collision phase and before `preinst`.
@@ -565,6 +591,7 @@ pub(crate) fn merge_binpkg_find_collisions(
         config_protect_mask: &options.config_protect_mask,
         plib_inodes: &plib_inodes,
         blocked: &blocked,
+        collision_ignore: &options.collision_ignore,
     })?;
     Ok(MergeBinpkgFindCollisionsOut {
         plib_registry,

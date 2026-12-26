@@ -196,6 +196,24 @@ pub(crate) struct FindCollisionsArgs<'a> {
     pub(crate) config_protect_mask: &'a str,
     pub(crate) plib_inodes: &'a HashMap<(u64, u64), Vec<(String, String)>>,
     pub(crate) blocked: &'a HashSet<(String, String)>,
+    pub(crate) collision_ignore: &'a str,
+}
+
+/// `COLLISION_IGNORE` patterns for Portage's collision check: each
+/// `shlex.split()` token, with `/*` appended when it names an existing
+/// directory under `root` (the path is normalized first).
+/// Portage: vartree.py, dblink._collision_protect
+fn collision_ignore_patterns(root: &Path, value: &str) -> Vec<String> {
+    crate::ebuild_unmerge::shlex_split(value)
+        .into_iter()
+        .map(|x| {
+            if root.join(x.trim_start_matches('/')).is_dir() {
+                format!("{}/*", crate::info_files::normalize_path(&x))
+            } else {
+                x
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn find_collisions(args: FindCollisionsArgs<'_>) -> CollisionsResult {
@@ -209,7 +227,9 @@ pub(crate) fn find_collisions(args: FindCollisionsArgs<'_>) -> CollisionsResult 
         config_protect_mask,
         plib_inodes,
         blocked,
+        collision_ignore,
     } = args;
+    let collision_ignore = collision_ignore_patterns(root, collision_ignore);
     let own_versions: Vec<String> = portage_repo::installed_versions(root, category, package)
         .into_iter()
         .filter(|version| {
@@ -298,6 +318,12 @@ pub(crate) fn find_collisions(args: FindCollisionsArgs<'_>) -> CollisionsResult 
                     .iter()
                     .any(|(bcat, bpf)| owns_path_pf(root, bcat, bpf, &abs_path));
             if owned || is_protected(root, config_protect, config_protect_mask, &dest) {
+                continue;
+            }
+            if collision_ignore
+                .iter()
+                .any(|pattern| crate::install_mask::fnmatch(&abs_path, pattern))
+            {
                 continue;
             }
             collisions.push(abs_path);
@@ -573,14 +599,16 @@ pub(crate) fn find_owners(root: &Path, collisions: &[String]) -> BTreeMap<String
         .collect()
 }
 
-/// The "package NOT merged due to file collisions" abort message: every
-/// colliding path, annotated with the installed packages claiming it
-/// (`(unclaimed)` when none did -- e.g. a stray file with no owner).
+/// The file-collision message: every colliding path, annotated with the
+/// installed packages claiming it (`(unclaimed)` when none did -- e.g. a
+/// stray file with no owner). `aborted` selects the "NOT merged" ending;
+/// otherwise the merge proceeds "despite file collisions", as Portage warns.
 pub(crate) fn collision_message(
     root: &Path,
     cpv: &str,
     collisions: &[String],
     symlink_collisions: &[String],
+    aborted: bool,
 ) -> String {
     let mut lines = Vec::new();
     if !symlink_collisions.is_empty() {
@@ -613,9 +641,11 @@ pub(crate) fn collision_message(
                 lines.push(format!("\t{f}"));
             }
         }
-        lines.push(format!(
-            "Package '{cpv}' NOT merged due to file collisions."
-        ));
+        lines.push(if aborted {
+            format!("Package '{cpv}' NOT merged due to file collisions.")
+        } else {
+            format!("Package '{cpv}' merged despite file collisions.")
+        });
     }
     lines.join("\n")
 }

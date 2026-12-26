@@ -556,6 +556,8 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     // `CONFIG_PROTECT[_MASK]` from the resolved config, as the non-resume
     // `emerge` path does.
     merge_options.apply_config_protect(config);
+    merge_options.apply_collision_ignore(config);
+    merge_options.apply_package_empty_abort(config);
     // The run-wide phase env and `package.env` vars the non-resume
     // `emerge` path resolves (see `run_wide_phase_env` there):
     // a resumed source build is a genuine build and needs the same phase

@@ -85,6 +85,125 @@ pub(crate) fn installed_instance_pf(
         .map(|(pf, _)| pf)
 }
 
+/// Arguments of [`package_empty_abort_message`].
+pub(crate) struct PackageEmptyAbortArgs<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) category: &'a str,
+    pub(crate) package: &'a str,
+    pub(crate) new_pf: &'a str,
+    pub(crate) main_slot: &'a str,
+    pub(crate) image: &'a Path,
+    pub(crate) options: &'a MergeOptions,
+}
+
+/// The abort message when `PORTAGE_PACKAGE_EMPTY_ABORT="1"`, the image has
+/// no regular file or non-directory symlink, and an installed same-slot
+/// package has files. `None` when the merge may proceed.
+/// Portage: vartree.py, dblink.treewalk
+pub(crate) fn package_empty_abort_message(
+    args: PackageEmptyAbortArgs<'_>,
+) -> Result<Option<String>, String> {
+    let PackageEmptyAbortArgs {
+        root,
+        category,
+        package,
+        new_pf,
+        main_slot,
+        image,
+        options,
+    } = args;
+    if !options.package_empty_abort {
+        return Ok(None);
+    }
+    let installed: Vec<String> = portage_repo::installed_versions(root, category, package)
+        .into_iter()
+        .filter(|version| {
+            read_installed_slot(root, category, package, version).as_deref() == Some(main_slot)
+        })
+        .collect();
+    if installed.is_empty() || image_has_files_or_symlinks(image)? {
+        return Ok(None);
+    }
+    let new_cpv = format!("{category}/{new_pf}");
+    let mut blocks = Vec::new();
+    for version in installed {
+        let old_pf = format!("{package}-{version}");
+        let Some(contents) = read_contents_pf(root, category, &old_pf) else {
+            continue;
+        };
+        let files = contents_full_paths(root, &contents);
+        if files.is_empty() {
+            continue;
+        }
+        let old_cpv = format!("{category}/{old_pf}");
+        blocks.push(empty_package_message(&new_cpv, &old_cpv, &files));
+    }
+    Ok((!blocks.is_empty()).then(|| blocks.join("\n")))
+}
+
+/// One empty-package abort block for `old_cpv`'s installed files.
+/// Portage: vartree.py, dblink.treewalk
+fn empty_package_message(new_cpv: &str, old_cpv: &str, files: &[String]) -> String {
+    let mut lines = vec![
+        format!(
+            "The '{new_cpv}' package will not install any files, but the \
+             currently installed '{old_cpv}' package has the following files: "
+        ),
+        String::new(),
+    ];
+    lines.extend(files.iter().map(|path| format!("\t{path}")));
+    lines.push(String::new());
+    lines.push(format!("package {new_cpv} NOT merged"));
+    lines.push(String::new());
+    lines.push(format!(
+        "Manually run `emerge --unmerge ={old_cpv}` if you really want to \
+         remove the above files. Set PORTAGE_PACKAGE_EMPTY_ABORT=\"0\" in \
+         /etc/portage/make.conf if you do not want to abort in cases like this."
+    ));
+    lines.join("\n")
+}
+
+/// Whether `image` holds at least one regular file or non-directory
+/// symlink (directories and directory-target symlinks do not count, like
+/// Portage's `filelist`/`linklist`).
+fn image_has_files_or_symlinks(image: &Path) -> Result<bool, String> {
+    let mut stack = vec![image.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+            let path = entry.path();
+            let file_type = std::fs::symlink_metadata(&path)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .file_type();
+            if file_type.is_dir() {
+                stack.push(path);
+            } else if file_type.is_file() || file_type.is_symlink() && !path.is_dir() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// `CONTENTS` paths prefixed with `root`, with every parent directory up to
+/// `root` added, like Portage's `dblink.getcontents()`.
+/// Portage: vartree.py, dblink.getcontents
+fn contents_full_paths(root: &Path, contents: &str) -> Vec<String> {
+    let mut paths: BTreeSet<String> = BTreeSet::new();
+    for (_, path) in portage_vdb::paths(contents) {
+        let mut current = Path::new(path.trim_start_matches('/'));
+        while !current.as_os_str().is_empty() {
+            paths.insert(root.join(current).to_string_lossy().into_owned());
+            match current.parent() {
+                Some(parent) => current = parent,
+                None => break,
+            }
+        }
+    }
+    paths.into_iter().collect()
+}
+
 /// The versions of the installed same-slot instances this merge
 /// replaces, for `REPLACING_VERSIONS`. `None` for a first-ever install.
 /// Portage: vartree.py, treewalk; doebuild.py, doebuild_environment

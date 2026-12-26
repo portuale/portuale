@@ -98,6 +98,8 @@ pub(crate) fn merge_setup(
     // `UNINSTALL_IGNORE` from the resolved scalar, for the replace loop
     // (before `set_resolved_features`, which folds packdebug over it).
     merge_options.apply_uninstall_ignore(config);
+    merge_options.apply_collision_ignore(config);
+    merge_options.apply_package_empty_abort(config);
     merge_options.set_resolved_features(&config_features_string(config));
     // `CONFIG_PROTECT` from the resolved fold (calling env included), not the
     // raw process env. See `MergeOptions::apply_config_protect`.

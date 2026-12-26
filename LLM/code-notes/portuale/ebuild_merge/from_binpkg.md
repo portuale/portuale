@@ -22,6 +22,8 @@ Merging a binary package.
 - Portage's `dblink.treewalk()`: `preinst_mask` + `install_mask_dir` run before `_collision_protect` and before any file is copied -- so a masked path (e.g. `/usr/share/info` under `FEATURES=noinfo`) never reaches `${ROOT}` and never shows up in the vdb `CONTENTS`. The resolved `INSTALL_MASK` also lands in `build-info`, so `populate_vdb_tmp` copies it into the vdb entry.
 
 ## fn merge_binpkg_find_collisions
+- Backlog #1339 (wave W-3): passes `options.collision_ignore` into `find_collisions`, so the binpkg merge honours the same patterns as the source merge.
+- Backlog #1323 (wave W-3): `merge_binpkg` calls `package_empty_abort_message` right after the line-ending refusal and before `merge_binpkg_find_collisions`; backlog #1351 prints the non-abort `collision_message(..., false)` warning before `>>> Merging`, identical to `merge_after_install`.
 - `FEATURES=collision-protect` / `protect-owned`, Portage's blocker exclusion (`mypkglist = others_in_slot + blockers` -- the blocker term reads the binpkg's already-USE-reduced `*DEPEND` build-info files, `blockers_from_flat_deps`), and preserve-libs collision exclusion + `unregister_preserved_libs` all run, identical to the source `merge_after_install`.
 - #1322: `MergeBinpkgFindCollisionsOut` also carries `internal_collisions` from `find_collisions`; `merge_binpkg` aborts with `internal_collision_message` before `protect-owned`/`collision-protect`, identical to `merge_after_install` (Portage `vartree.py:4803-4840`).
 
