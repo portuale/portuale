@@ -332,6 +332,21 @@ fn print_cycle_suggestion(cycle: &portage_repo::CycleSuggestion) {
     println!();
 }
 
+/// Halts depclean with exit 1 when no root set (`@selected`, `@system` or
+/// `@profile`) has atoms, where depclean would otherwise list every installed
+/// package for removal. Returns `None` when at least one root has atoms.
+// Portage: _emerge/actions.py, _calc_depclean
+fn depclean_empty_world_halt(has_root_atoms: bool) -> Option<ExitCode> {
+    if has_root_atoms {
+        return None;
+    }
+    eprintln!("!!! You have no system list.");
+    eprintln!("!!! You have no world file.");
+    eprintln!("!!! Your @world set is empty.");
+    eprintln!("!!! Aborting due to set configuration errors displayed above.");
+    Some(ExitCode::from(1))
+}
+
 /// Arguments of [`run_depclean_pretend`].
 pub(crate) struct RunDepcleanPretendArgs<'a> {
     pub(crate) targets: &'a [&'a str],
@@ -512,6 +527,12 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         .map(|(a, _)| a.clone())
         .collect::<HashSet<_>>()
         .len();
+    let has_root_atoms = world_atom_count > 0
+        || !config.system_packages.is_empty()
+        || !config.profile_packages.is_empty();
+    if let Some(code) = depclean_empty_world_halt(has_root_atoms) {
+        return code;
+    }
 
     let result = portage_repo::depclean_cleanlist(portage_repo::DepcleanCleanlistArgs {
         root,
@@ -664,4 +685,16 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
     // cosmetic divergence on the error path only.
     stats();
     unmerge_rc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::depclean_empty_world_halt;
+    use std::process::ExitCode;
+
+    #[test]
+    fn depclean_empty_world_halt_only_when_no_root_has_atoms() {
+        assert_eq!(depclean_empty_world_halt(false), Some(ExitCode::from(1)));
+        assert_eq!(depclean_empty_world_halt(true), None);
+    }
 }

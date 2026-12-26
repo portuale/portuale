@@ -100,6 +100,16 @@ pub(crate) struct RunUnmergePretendArgs<'a> {
         Option<&'a std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
 }
 
+/// Built-in `@` targets whose set kind supports merging but not unmerging.
+/// Custom file-based sets and `@preserved-rebuild` support unmerging.
+// Portage: _emerge/actions.py, expand_set_arguments
+fn set_refuses_unmerge(target: &str) -> bool {
+    matches!(
+        target,
+        "@world" | "@selected" | "@system" | "@installed" | "@profile"
+    )
+}
+
 /// Per `(category, package)`: the selected and the protected versions.
 type PerCpSelection = HashMap<(String, String), (Vec<String>, Vec<String>)>;
 
@@ -145,8 +155,15 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
         return ExitCode::from(1);
     }
 
+    if safety_note && let Some(set) = targets.iter().find(|t| set_refuses_unmerge(t)) {
+        let name = &set[1..];
+        eprintln!("emerge: the given set '{name}' does not support unmerge operations");
+        eprintln!("emerge: pass specific package atoms or a custom set to unmerge instead");
+        return ExitCode::from(1);
+    }
+
     // The depclean-safety note prints for every genuine top-level `-C` run
-    // (pretend or real), before anything else: Portage prints it in
+    // (pretend or real), before the unmerge display: Portage prints it in
     // `run_action` exactly when `action == "unmerge"` -- never for
     // `--rage-clean` (or the depclean/prune/clean display reuse).
     // Each line is Portage's `ewarn` rendering: the ` * ` span in WARN
@@ -1142,4 +1159,25 @@ pub(crate) fn resolve_cleanup_args(
         }
     }
     Ok(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::set_refuses_unmerge;
+
+    #[test]
+    fn set_refuses_unmerge_only_for_merge_only_builtin_sets() {
+        for target in ["@world", "@selected", "@system", "@installed", "@profile"] {
+            assert!(set_refuses_unmerge(target), "{target}");
+        }
+        for target in [
+            "@myset",
+            "@preserved-rebuild",
+            "@unavailable",
+            "dev-libs/a",
+            "system",
+        ] {
+            assert!(!set_refuses_unmerge(target), "{target}");
+        }
+    }
 }
