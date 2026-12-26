@@ -58,3 +58,21 @@ Atlas row 119 (`g18_files` suid-hardlink) still prints `present` because its
 check only tests Portuale rc 0; the log now shows `/keep-hardlink` 0o755 on
 Portuale versus 0o4755 on Portage. Logs:
 `/home/vivo/repo/PORTUALE/olanes/w/pmtest/differential-test-bed/logs/`.
+
+## Wave 1 — W-5 (#1337), 2026-12-26
+
+Binary built from portuale `bf048d78b` and pmtest `eb1aa78`; frozen copy
+sha256 `29532c8f446bda59f4ca23a9f63104149611673c28994c63edeba934005b0f11`.
+Full six cells (files, sqlite, redb; first merge and re-merge) all rc 0,
+`merged_count 2` both sides, 0 hard findings, 0 unexplained, 0 payload
+diffs, 0 health failures:
+
+| VDB backend | first merge | re-merge |
+|---|---|---|
+| files | rc 0, `l1-20261226T131548Z` | rc 0, `l1-20261226T131923Z` |
+| sqlite | rc 0, `l1-20261226T132247Z` | rc 0, `l1-20261226T132603Z` |
+| redb | rc 0, `l1-20261226T132924Z` | rc 0, `l1-20261226T133240Z` |
+
+Logs: `/home/vivo/repo/PORTUALE/olanes/.batch/logs/w5-gate-*.log`.
+A later test-only portuale commit (`d8b412f92`, sestante qpkg test update)
+follows this gate.
