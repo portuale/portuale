@@ -6,6 +6,80 @@ fn tempdir() -> TempDir {
 }
 
 #[test]
+fn stage_contents_for_quickpkg_keeps_installed_metadata() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::time::UNIX_EPOCH;
+
+    let mtime = |meta: &std::fs::Metadata| {
+        meta.modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let tmp = portage_util::TempDir::new("quickpkg-metadata");
+    let root = tmp.join("root");
+    let file = root.join("usr/share/a/data");
+    let dir = root.join("var/lib/a");
+    let sticky = root.join("var/spool/a");
+    let link = root.join("usr/share/a/link");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&sticky).unwrap();
+    std::fs::write(&file, b"payload").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+    std::fs::set_permissions(&sticky, std::fs::Permissions::from_mode(0o1777)).unwrap();
+    std::os::unix::fs::symlink("data", &link).unwrap();
+    crate::ebuild_merge::set_file_mtime(&file, 1_600_000_000).unwrap();
+    crate::ebuild_merge::set_file_mtime(&dir, 1_600_000_001).unwrap();
+    crate::ebuild_merge::set_file_mtime(&sticky, 1_600_000_003).unwrap();
+    crate::ebuild_merge::set_symlink_file_times(&link, 1_600_000_002).unwrap();
+    crate::helpers::xattr_set(file.as_os_str().as_bytes(), b"user.portuale_test", b"kept").unwrap();
+
+    let image = tmp.join("image");
+    let contents = "dir /usr/share/a\ndir /var/lib/a\ndir /var/spool/a\n\
+                    obj /usr/share/a/data 0 0\nsym /usr/share/a/link -> data 0\n";
+    stage_contents_for_quickpkg(contents, &root, &image, "", "").unwrap();
+
+    for (rel, src) in [("var/lib/a", &dir), ("var/spool/a", &sticky)] {
+        let got = std::fs::metadata(image.join(rel)).unwrap();
+        let want = std::fs::metadata(src).unwrap();
+        assert_eq!(got.mode() & 0o7777, want.mode() & 0o7777, "{rel} mode");
+        assert_eq!(
+            (got.uid(), got.gid()),
+            (want.uid(), want.gid()),
+            "{rel} owner"
+        );
+        assert_eq!(mtime(&got), mtime(&want), "{rel} mtime");
+    }
+
+    let staged_file = std::fs::metadata(image.join("usr/share/a/data")).unwrap();
+    let want_file = std::fs::metadata(&file).unwrap();
+    assert_eq!(staged_file.mode() & 0o7777, 0o640);
+    assert_eq!(
+        (staged_file.uid(), staged_file.gid()),
+        (want_file.uid(), want_file.gid())
+    );
+    assert_eq!(mtime(&staged_file), 1_600_000_000);
+    let staged_data = image.join("usr/share/a/data");
+    assert_eq!(
+        crate::helpers::xattr_get(staged_data.as_os_str().as_bytes(), b"user.portuale_test")
+            .unwrap(),
+        b"kept"
+    );
+
+    let staged_link = std::fs::symlink_metadata(image.join("usr/share/a/link")).unwrap();
+    let want_link = std::fs::symlink_metadata(&link).unwrap();
+    assert_eq!(
+        (staged_link.uid(), staged_link.gid()),
+        (want_link.uid(), want_link.gid())
+    );
+    assert_eq!(mtime(&staged_link), 1_600_000_002);
+}
+
+#[test]
 fn stage_contents_for_quickpkg_keeps_hard_links_between_listed_files() {
     use std::os::unix::fs::MetadataExt;
     let tmp = portage_util::TempDir::new("quickpkg-hardlink");

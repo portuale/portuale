@@ -15,7 +15,7 @@
 use crate::binpkg;
 use crate::ebuild_merge;
 use crate::ebuild_phases;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -1205,6 +1205,7 @@ pub(crate) fn package_after_install(args: PackageAfterInstallArgs<'_>) -> Result
         // The `BUILD_ID` export follows the entry's own token, while the
         // allocation above stays run-wide.
         build_id: build_id.filter(|_| per_entry_binpkg_multi_instance),
+        xattr_feature: false,
         log: captured_log.map_or(
             ebuild_phases::PhaseLog::Foreground,
             ebuild_phases::PhaseLog::Capture,
@@ -1471,6 +1472,10 @@ struct InvokeDynPackageArgs<'a> {
     options: &'a PackageOptions,
     binpkg_path: &'a Path,
     build_id: Option<u64>,
+    /// Whether the resolved `FEATURES` carries `xattr`; the unmodified
+    /// `__dyn_package` reads it from the phase env to pass `--xattrs` to
+    /// the xpak tar.
+    xattr_feature: bool,
     /// Where `__dyn_package`'s output goes.
     log: ebuild_phases::PhaseLog<'a>,
 }
@@ -1492,6 +1497,7 @@ fn invoke_dyn_package(args: InvokeDynPackageArgs<'_>) -> Result<i32, String> {
         options,
         binpkg_path,
         build_id,
+        xattr_feature,
         log,
     } = args;
     let binpkg_format = options.binpkg_format.as_str();
@@ -1503,6 +1509,12 @@ fn invoke_dyn_package(args: InvokeDynPackageArgs<'_>) -> Result<i32, String> {
         ),
         ("BINPKG_FORMAT".to_string(), binpkg_format.to_string()),
     ];
+    // The quickpkg scratch ebuild has no repo above it, so its phase env
+    // cannot resolve the profile's `FEATURES`; hand the one token
+    // `__dyn_package` checks for xpak xattrs to the phase env directly.
+    if xattr_feature && binpkg_format == "xpak" {
+        extra_env.push(("FEATURES".to_string(), "xattr".to_string()));
+    }
     // The helper prefers `PORTAGE_PYTHONPATH` over `PORTAGE_PYM_PATH`: set it
     // directly so the helper imports `portage` from this checkout. Nothing is
     // pushed without a checkout.
@@ -1745,6 +1757,13 @@ pub fn quickpkg_from_vdb(args: QuickpkgFromVdbArgs<'_>) -> Result<Option<PathBuf
             .unwrap_or_default(),
         std::process::id()
     ));
+    let xattr_feature = ebuild_phases::resolve_unmerge_config(&options.config_root, root)
+        .map(|config| {
+            crate::pretend::config_features_string(&config)
+                .split_whitespace()
+                .any(|t| t == "xattr")
+        })
+        .unwrap_or(false);
     let status = invoke_dyn_package(InvokeDynPackageArgs {
         ebuild_path: &scratch_ebuild,
         portage_tmpdir,
@@ -1752,6 +1771,7 @@ pub fn quickpkg_from_vdb(args: QuickpkgFromVdbArgs<'_>) -> Result<Option<PathBuf
         options,
         binpkg_path: &tmp_path,
         build_id: None,
+        xattr_feature,
         log: ebuild_phases::PhaseLog::Inherit,
     })?;
     if status != 0 {
@@ -1871,6 +1891,7 @@ pub(crate) fn stage_contents_for_quickpkg(
     // The staged copy of each installed file with several names, so the
     // package keeps them linked.
     let mut staged: HashMap<(u64, u64), PathBuf> = HashMap::new();
+    let mut dirs: BTreeSet<PathBuf> = BTreeSet::new();
     for line in contents.lines() {
         let Some(entry) = portage_vdb::parse_line(line) else {
             continue;
@@ -1880,31 +1901,63 @@ pub(crate) fn stage_contents_for_quickpkg(
         let dst = image.join(abs.trim_start_matches('/'));
         match entry {
             portage_vdb::ContentsLine::Dir { .. } => {
-                std::fs::create_dir_all(&dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+                ensure_staged_dir(image, &dst, &mut dirs)?;
             }
             portage_vdb::ContentsLine::Obj { .. } => {
                 if ebuild_merge::is_protected(root, config_protect, config_protect_mask, &src) {
                     continue;
                 }
                 if let Some(parent) = dst.parent() {
-                    std::fs::create_dir_all(parent)
-                        .map_err(|e| format!("{}: {e}", parent.display()))?;
+                    ensure_staged_dir(image, parent, &mut dirs)?;
                 }
-                stage_quickpkg_file(&src, &dst, &mut staged)
-                    .map_err(|e| format!("quickpkg: {}: {e}", src.display()))?;
+                stage_quickpkg_file(&src, &dst, &mut staged)?;
             }
             portage_vdb::ContentsLine::Sym { .. } => {
                 let target = std::fs::read_link(&src)
                     .map_err(|e| format!("quickpkg: {}: {e}", src.display()))?;
                 if let Some(parent) = dst.parent() {
-                    std::fs::create_dir_all(parent)
-                        .map_err(|e| format!("{}: {e}", parent.display()))?;
+                    ensure_staged_dir(image, parent, &mut dirs)?;
                 }
                 std::os::unix::fs::symlink(&target, &dst)
                     .map_err(|e| format!("quickpkg: {}: {e}", dst.display()))?;
+                apply_symlink_metadata(&src, &dst)?;
             }
             // "fif"/"dev"/"bin": documented cut ("fif"/"dev" need CAP_MKNOD).
             _ => {}
+        }
+    }
+    apply_staged_dir_metadata(root, image, &dirs)
+}
+
+/// Creates `dst` and records every directory between it and `image` so
+/// their installed metadata is restored after all children are staged.
+fn ensure_staged_dir(image: &Path, dst: &Path, dirs: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+    std::fs::create_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+    for ancestor in dst.ancestors() {
+        let Ok(rel) = ancestor.strip_prefix(image) else {
+            break;
+        };
+        if !rel.as_os_str().is_empty() {
+            dirs.insert(rel.to_path_buf());
+        }
+    }
+    Ok(())
+}
+
+/// Gives every staged directory its installed counterpart's owner, mode,
+/// mtime and xattrs, deepest first after all children exist so a restrictive
+/// mode cannot block a child's metadata.
+fn apply_staged_dir_metadata(
+    root: &Path,
+    image: &Path,
+    dirs: &BTreeSet<PathBuf>,
+) -> Result<(), String> {
+    for rel in dirs.iter().rev() {
+        let src = root.join(rel);
+        match std::fs::metadata(&src) {
+            Ok(_) => apply_staged_metadata(&src, &image.join(rel))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{}: {e}", src.display())),
         }
     }
     Ok(())
@@ -1916,17 +1969,48 @@ fn stage_quickpkg_file(
     src: &Path,
     dst: &Path,
     staged: &mut HashMap<(u64, u64), PathBuf>,
-) -> std::io::Result<()> {
+) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::metadata(src)?;
+    let meta = std::fs::metadata(src).map_err(|e| format!("quickpkg: {}: {e}", src.display()))?;
     if meta.nlink() > 1 {
         let id = (meta.dev(), meta.ino());
         if let Some(first) = staged.get(&id) {
-            return std::fs::hard_link(first, dst);
+            return std::fs::hard_link(first, dst)
+                .map_err(|e| format!("quickpkg: {}: {e}", dst.display()));
         }
         staged.insert(id, dst.to_path_buf());
     }
-    std::fs::copy(src, dst).map(drop)
+    std::fs::copy(src, dst).map_err(|e| format!("quickpkg: {}: {e}", src.display()))?;
+    apply_staged_metadata(src, dst)
+}
+
+/// Gives a staged file or directory its installed counterpart's owner, mode,
+/// mtime and xattrs, so the binary package records them.
+fn apply_staged_metadata(src: &Path, dst: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    ebuild_merge::lchown_or_chown(dst, meta.uid(), meta.gid(), false)?;
+    std::fs::set_permissions(dst, std::fs::Permissions::from_mode(meta.mode() & 0o7777))
+        .map_err(|e| format!("{}: {e}", dst.display()))?;
+    ebuild_merge::set_file_mtime(dst, ebuild_merge::mtime_secs(&meta)?)
+        .map_err(|e| format!("{}: {e}", dst.display()))?;
+    copy_staged_xattrs(src, dst)
+}
+
+/// Gives a staged symlink its installed counterpart's owner and mtime.
+fn apply_symlink_metadata(src: &Path, dst: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    ebuild_merge::lchown_or_chown(dst, meta.uid(), meta.gid(), true)?;
+    ebuild_merge::set_symlink_file_times(dst, ebuild_merge::mtime_secs(&meta)?)
+        .map_err(|e| format!("{}: {e}", dst.display()))
+}
+
+/// Copies every extended attribute from the installed path to its staged copy.
+fn copy_staged_xattrs(src: &Path, dst: &Path) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+    crate::helpers::copy_xattr(src.as_os_str().as_bytes(), dst.as_os_str().as_bytes(), b"")
+        .map_err(|line| format!("{}: {}", dst.display(), String::from_utf8_lossy(&line)))
 }
 
 /// Recursively copy `src` -> `dst` (files, symlinks-as-symlinks,
