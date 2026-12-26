@@ -22,3 +22,20 @@ unexplained, 0 payload diffs, 0 health failures introduced. Logs:
 Wave 0 changed no merge logic: it moved tests, split `solver_bridge.rs`, and
 cleaned test temporary directories. `sys-libs/glibc` and `app-shells/bash`
 merge results agree on all three database backends.
+
+## Wave 1 — W-3 (#1323, #1339, #1351) with W-2 follow-up (#1321), 2026-12-26
+
+Binary built from portuale `53815a812` and pmtest `3817c38`; frozen copy
+`/var/tmp/bedbin/portuale`, sha256
+`3cc4154d0c7b624a499e558ba1d6ec54c3e430d231364908f687f36b72f7a6e1`.
+Same commands and shared `_l1-pkgcache`; all six cells:
+
+| VDB backend | first merge | re-merge |
+|---|---|---|
+| files | rc 0, `l1-20261226T101323Z` | rc 0, `l1-20261226T101732Z` |
+| sqlite | rc 0, `l1-20261226T102242Z` | rc 0, `l1-20261226T102759Z` |
+| redb | rc 0, `l1-20261226T103355Z` | rc 0, `l1-20261226T103928Z` |
+
+All six cells: `merged_count 2` on both sides, rc 0, 0 hard findings, 0
+unexplained, 0 payload diffs, 0 health failures introduced. Logs:
+`/home/vivo/repo/PORTUALE/olanes/.batch/logs/w3-gate-*.log`.
