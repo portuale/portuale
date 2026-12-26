@@ -8,9 +8,15 @@ Deciding which unmerge hooks an installed package can run, from its saved enviro
   must be scanned separately. Portuale reads the entry through
   `portage_vdb::InstalledDb::read_file` so files/sqlite/redb behave alike.
 
+## fn decode_saved_environment
+- Decodes a saved `environment.bz2`; an empty file reads as an empty environment, like Python's `bz2.decompress(b"") == b""`. `None` for a rejected stream. Used by `unmerge_phases_to_run` and `run_vdb_saved_env_phase`.
+
 ## fn unmerge_phases_to_run
 - Mirrors `dblink._unmerge_phases_to_run` (via `doebuild._phases_to_run`):
-  missing/unreadable/corrupt `environment.bz2` returns both phases; otherwise
+  missing/unreadable/corrupt `environment.bz2` returns both phases, with
+  `warn_invalid_db_entry` naming the entry for an empty or rejected file (the
+  empty file itself still parses as an empty environment for phase selection,
+  so no hook runs); otherwise
   `PV` strips `-r<digits>` for the `${PN}-${PV}` hook name, `SLOT` comes from the
   vdb entry (main part before `/` for `${PN}:${slot}`), profile/package bashrcs
   come from `MergeOptions.resolved_config` when present, and
@@ -28,3 +34,6 @@ Deciding which unmerge hooks an installed package can run, from its saved enviro
 - `postrm_without_prerm_uses_the_saved_environment_and_ignores_a_stale_temp_env`:
   1057 — when prerm is skipped, a stale `${T}/environment` (keeptemp) is
   removed first and postrm extracts the saved environment.
+- Empty `environment.bz2` selects no phase; a rejected stream still returns the
+  conservative both-phases set, and `run_vdb_saved_env_phase` turns the failed
+  seed into a skipped (failed) hook so removal and upgrade continue.

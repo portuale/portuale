@@ -7,3 +7,6 @@ Tests for unmerge hook phase selection and the postrm saved-environment rules.
   file phase mentions/sourcing/comment handling, profile.bashrc, prerm-exported
   variable visible to postrm, and stale `${T}/environment` ignored when prerm is
   skipped.
+
+## empty and rejected saved environments
+- An empty `environment.bz2` parses as an empty environment (`bz2.decompress(b"")`), so no phase runs; a rejected stream keeps the conservative both-phases answer and the caller skips the failed seed.

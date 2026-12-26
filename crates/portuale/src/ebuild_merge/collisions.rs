@@ -191,6 +191,7 @@ pub(crate) struct FindCollisionsArgs<'a> {
     pub(crate) root: &'a Path,
     pub(crate) category: &'a str,
     pub(crate) package: &'a str,
+    pub(crate) new_pf: &'a str,
     pub(crate) slot: &'a str,
     pub(crate) config_protect: &'a str,
     pub(crate) config_protect_mask: &'a str,
@@ -222,6 +223,7 @@ pub(crate) fn find_collisions(args: FindCollisionsArgs<'_>) -> CollisionsResult 
         root,
         category,
         package,
+        new_pf,
         slot,
         config_protect,
         config_protect_mask,
@@ -233,7 +235,13 @@ pub(crate) fn find_collisions(args: FindCollisionsArgs<'_>) -> CollisionsResult 
     let own_versions: Vec<String> = portage_repo::installed_versions(root, category, package)
         .into_iter()
         .filter(|version| {
-            read_installed_slot(root, category, package, version).as_deref() == Some(slot)
+            let pf = format!("{package}-{version}");
+            is_replaced_instance(
+                &pf,
+                read_installed_slot(root, category, package, version).as_deref(),
+                new_pf,
+                slot,
+            )
         })
         .collect();
 

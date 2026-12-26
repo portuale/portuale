@@ -93,8 +93,13 @@ pub(crate) fn merge_after_install(
     // the vdb write records the full `slot/sub_slot`. Passing the full
     // slot here orphaned every sub-slotted package's files.
     let main_slot = full_slot.split('/').next().unwrap_or("0");
-    let installed_instance_pf =
-        installed_instance_pf(root, &env.category, &env.split.pn, main_slot);
+    let installed_instance_pf = installed_instance_pf(InstalledInstancePfArgs {
+        root,
+        category: &env.category,
+        package: &env.split.pn,
+        new_pf: &env.split.pf,
+        slot: main_slot,
+    });
     // `REPLACING_VERSIONS` is set for `pkg_preinst` (and `postinst`),
     // always threaded (empty on a fresh install), like `vartree.py`
     // `treewalk` sets it unconditionally: the replace-var phase gate
@@ -168,6 +173,7 @@ pub(crate) fn merge_after_install(
         root,
         category: &env.category,
         package: &env.split.pn,
+        new_pf: &env.split.pf,
         slot: main_slot,
         config_protect: &options.config_protect,
         config_protect_mask: &options.config_protect_mask,
@@ -290,13 +296,14 @@ pub(crate) fn merge_after_install(
             new_pf: &env.split.pf,
             main_slot,
             new_image_paths: &new_image_paths,
-            preserve_libs: preserve_libs_for_merge(
-                options.preserve_libs,
+            preserve_libs: preserve_libs_for_merge(PreserveLibsForMergeArgs {
+                features_enabled: options.preserve_libs,
                 root,
-                &env.category,
-                &env.split.pn,
+                category: &env.category,
+                package: &env.split.pn,
+                new_pf: &env.split.pf,
                 main_slot,
-            ),
+            }),
         })
     {
         let (injected, surviving) =
@@ -648,7 +655,12 @@ pub(crate) fn unmerge_replaced_same_slot(
                 continue;
             }
             let version = &name[package.len() + 1..];
-            if read_installed_slot(root, category, package, version).as_deref() == Some(main_slot) {
+            if is_replaced_instance(
+                &name,
+                read_installed_slot(root, category, package, version).as_deref(),
+                new_pf,
+                main_slot,
+            ) {
                 replaced.push(name);
             }
         }
@@ -1008,6 +1020,15 @@ pub(crate) fn run_vdb_saved_env_phase(args: RunVdbSavedEnvPhaseArgs<'_>) -> Resu
     // PMS requires postrm to see what pkg_prerm set, so a postrm only
     // extracts the saved environment when prerm left no ${T}/environment.
     let seed = saved_env_exists && !(phase == "postrm" && dest_env.exists());
+    // A saved environment the decompressor rejects skips an unmerge hook
+    // rather than failing the removal; Portage logs the failed phase and
+    // still finishes the unmerge.
+    if seed && matches!(phase, "prerm" | "postrm") {
+        let bytes = std::fs::read(&env).unwrap_or_default();
+        if bytes.is_empty() || decode_saved_environment(&bytes).is_none() {
+            return Ok(2);
+        }
+    }
     crate::ebuild_phases::run_phase_from_saved_env(crate::ebuild_phases::RunPhaseFromSavedEnvArgs {
         ebuild_path: &dst,
         saved_env_bz2: &env,

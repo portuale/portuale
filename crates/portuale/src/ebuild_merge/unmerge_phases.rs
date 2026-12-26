@@ -36,9 +36,22 @@ pub(crate) struct UnmergePhasesToRunArgs<'a> {
     pub(crate) options: &'a MergeOptions,
 }
 
+/// Decode a saved `environment.bz2`: an empty file reads as an empty
+/// environment, like Python's `bz2.decompress(b"")`; `None` for a stream
+/// the decoder rejects.
+pub(crate) fn decode_saved_environment(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut decoder = bzip2::read::BzDecoder::new(bytes);
+    let mut env = Vec::new();
+    decoder.read_to_end(&mut env).ok().map(|_| env)
+}
+
 /// The phases `prerm` and `postrm` that would run anything for an installed
 /// package, from its `environment.bz2` and the hook files `ebuild.sh` would
-/// source. A missing or unreadable saved environment returns both phases.
+/// source. A missing or unreadable saved environment returns both phases;
+/// a corrupt saved environment warns and is skipped by the caller.
 /// Portage: dbapi/vartree.py, dblink._unmerge_phases_to_run
 pub(crate) fn unmerge_phases_to_run(args: UnmergePhasesToRunArgs<'_>) -> BTreeSet<String> {
     let UnmergePhasesToRunArgs {
@@ -54,11 +67,13 @@ pub(crate) fn unmerge_phases_to_run(args: UnmergePhasesToRunArgs<'_>) -> BTreeSe
     let Ok(Some(compressed)) = db.read_file(&key, "environment.bz2") else {
         return all_unmerge_phases();
     };
-    let mut decoder = bzip2::read::BzDecoder::new(&compressed[..]);
-    let mut env = Vec::new();
-    if decoder.read_to_end(&mut env).is_err() {
-        return all_unmerge_phases();
+    if compressed.is_empty() {
+        crate::ebuild_unmerge::warn_invalid_db_entry(root, category, pf);
     }
+    let Some(env) = decode_saved_environment(&compressed) else {
+        crate::ebuild_unmerge::warn_invalid_db_entry(root, category, pf);
+        return all_unmerge_phases();
+    };
 
     let full_slot = read_entry_text(root, category, pf, "SLOT")
         .map(|s| s.trim().to_string())

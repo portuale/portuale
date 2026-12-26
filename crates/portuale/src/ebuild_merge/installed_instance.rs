@@ -58,20 +58,74 @@ pub(crate) fn read_installed_slot(
     }
 }
 
-/// The installed same-slot instance this merge upgrades over: among
-/// every other installed version of this `category/package/slot`, the
-/// one with the highest `COUNTER`. `None` when none exists.
+/// Whether a recorded `SLOT` value is invalid for Portage's slot
+/// grammar (`[\w][\w+.-]*`, optional `/` sub-slot). Empty is missing,
+/// not invalid.
+pub(crate) fn slot_value_is_invalid(raw: &str) -> bool {
+    let slot = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if slot.is_empty() {
+        return false;
+    }
+    let valid_part = |part: &str| {
+        let mut chars = part.chars();
+        matches!(chars.next(), Some(c) if c.is_ascii_alphanumeric() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '.' | '-'))
+    };
+    let mut parts = slot.split('/');
+    let first = parts.next().unwrap_or("");
+    let rest: Vec<&str> = parts.collect();
+    !valid_part(first) || rest.len() > 1 || rest.first().is_some_and(|p| !valid_part(p))
+}
+
+/// Whether the installed entry's recorded `SLOT` is present but invalid.
+pub(crate) fn installed_slot_is_invalid(root: &Path, category: &str, pf: &str) -> bool {
+    read_entry_text(root, category, pf, "SLOT").is_some_and(|raw| slot_value_is_invalid(&raw))
+}
+
+/// Whether an installed entry is one the merge replaces: same main
+/// slot, or the same `pf` being merged. Portage's `treewalk` appends
+/// the installed same-cpv entry to `others_in_slot` when its recorded
+/// slot differs (`vartree.py`, `dblink.treewalk`).
+pub(crate) fn is_replaced_instance(
+    pf: &str,
+    installed_slot: Option<&str>,
+    new_pf: &str,
+    main_slot: &str,
+) -> bool {
+    pf == new_pf || installed_slot == Some(main_slot)
+}
+
+/// Arguments of [`installed_instance_pf`].
+pub(crate) struct InstalledInstancePfArgs<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) category: &'a str,
+    pub(crate) package: &'a str,
+    pub(crate) new_pf: &'a str,
+    pub(crate) slot: &'a str,
+}
+
+/// The installed instance this merge upgrades over: among every
+/// replaced instance of this `category/package`, the one with the
+/// highest `COUNTER`. `None` when none exists.
 /// Portage: vartree.py, _installed_instance
-pub(crate) fn installed_instance_pf(
-    root: &Path,
-    category: &str,
-    package: &str,
-    slot: &str,
-) -> Option<String> {
+pub(crate) fn installed_instance_pf(args: InstalledInstancePfArgs<'_>) -> Option<String> {
+    let InstalledInstancePfArgs {
+        root,
+        category,
+        package,
+        new_pf,
+        slot,
+    } = args;
     portage_repo::installed_versions(root, category, package)
         .into_iter()
         .filter(|version| {
-            read_installed_slot(root, category, package, version).as_deref() == Some(slot)
+            let pf = format!("{package}-{version}");
+            is_replaced_instance(
+                &pf,
+                read_installed_slot(root, category, package, version).as_deref(),
+                new_pf,
+                slot,
+            )
         })
         .filter_map(|version| {
             let pf = format!("{package}-{version}");
@@ -118,7 +172,13 @@ pub(crate) fn package_empty_abort_message(
     let installed: Vec<String> = portage_repo::installed_versions(root, category, package)
         .into_iter()
         .filter(|version| {
-            read_installed_slot(root, category, package, version).as_deref() == Some(main_slot)
+            let pf = format!("{package}-{version}");
+            is_replaced_instance(
+                &pf,
+                read_installed_slot(root, category, package, version).as_deref(),
+                new_pf,
+                main_slot,
+            )
         })
         .collect();
     if installed.is_empty() || image_has_files_or_symlinks(image)? {
@@ -312,7 +372,7 @@ pub(crate) fn read_contents_pf(root: &Path, category: &str, pf: &str) -> Option<
         .read_pending_file(&portage_vdb::EntryKey::new(category, pf), "CONTENTS")
         .ok()
         .flatten()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// One `stat` through the installed-db seam; a missing entry, file or
@@ -325,14 +385,14 @@ pub(crate) fn entry_file_is_regular(root: &Path, category: &str, pf: &str, name:
         .is_some_and(|meta| meta.mode & 0o170000 == 0o100000)
 }
 
-/// One file of the live entry `category/pf` as UTF-8 text. `None` when
-/// missing, unreadable or not UTF-8.
+/// One file of the live entry `category/pf` as lossy UTF-8 text. `None`
+/// when missing or unreadable.
 pub(crate) fn read_entry_text(root: &Path, category: &str, pf: &str, name: &str) -> Option<String> {
     portage_vdb::for_root(root)
         .read_file(&portage_vdb::EntryKey::new(category, pf), name)
         .ok()
         .flatten()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Same `CONTENTS`-ownership check as `owns_path`, but keyed by a bare
@@ -373,7 +433,7 @@ pub(crate) fn read_replacing_contents_pf(root: &Path, category: &str, pf: &str) 
         .read_pending_file(&portage_vdb::EntryKey::new(category, pf), "CONTENTS")
         .ok()
         .flatten()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .or_else(|| read_contents_pf(root, category, pf))
 }
 

@@ -1405,7 +1405,7 @@ fn unmerge_of_a_never_installed_package_fails_clearly() {
 }
 
 #[test]
-fn unmerge_pkgfiles_tolerates_missing_contents_only_as_replacement() {
+fn unmerge_pkgfiles_tolerates_missing_contents_on_any_unmerge() {
     let tmp = tempdir();
     let root = tmp.join("root");
     std::fs::create_dir_all(root.join("usr/share/seed")).unwrap();
@@ -1415,39 +1415,58 @@ fn unmerge_pkgfiles_tolerates_missing_contents_only_as_replacement() {
     std::fs::create_dir_all(&vdb).unwrap();
     std::fs::write(vdb.join("SLOT"), "0\n").unwrap();
     let options = UnmergeOptions::default();
-    // Replace loop: a replaced instance with no recorded
-    // files walks an empty list instead of failing, like Portage's
-    // `getcontents()` returning `{}` on `ENOENT`.
-    unmerge_pkgfiles(UnmergePkgfilesArgs {
+    let preserved = BTreeMap::new();
+    let needed = [];
+    let args = |is_replacement| UnmergePkgfilesArgs {
         root: &root,
         category: "dev-libs",
         pn: "seedpkg",
         pf: "seedpkg-1.0",
         also_keep: &[],
         options: &options,
-        is_replacement: true,
-        replacement_preserved: &BTreeMap::new(),
-        replacement_needed: &[],
-    })
-    .expect("a replacement unmerge without CONTENTS succeeds");
+        is_replacement,
+        replacement_preserved: &preserved,
+        replacement_needed: &needed,
+    };
+    unmerge_pkgfiles(args(true)).expect("a replacement unmerge without CONTENTS succeeds");
     assert!(
         root.join("usr/share/seed/orphan.txt").is_file(),
         "with no file list nothing is deleted"
     );
-    // Standalone `emerge -C` keeps the "not installed" error.
-    let err = unmerge_pkgfiles(UnmergePkgfilesArgs {
+    // Standalone `emerge -C` walks an empty list too, like Portage's
+    // `getcontents()` returning `{}` on `ENOENT`.
+    unmerge_pkgfiles(args(false)).expect("a standalone unmerge without CONTENTS succeeds");
+    assert!(root.join("usr/share/seed/orphan.txt").is_file());
+}
+
+#[test]
+fn unmerge_pkgfiles_carries_on_past_a_non_utf8_contents_byte() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    std::fs::create_dir_all(root.join("usr/share/cafe")).unwrap();
+    std::fs::write(root.join("usr/share/cafe/f"), b"kept").unwrap();
+    let vdb = root.join("var/db/pkg/dev-libs/cafepkg-1.0");
+    std::fs::create_dir_all(&vdb).unwrap();
+    std::fs::write(vdb.join("SLOT"), "0\n").unwrap();
+    std::fs::write(
+        vdb.join("CONTENTS"),
+        b"dir /usr\ndir /usr/share\ndir /usr/share/cafe\nobj /usr/share/cafe/f d41d8cd98f00b204e9800998ecf8427e 0\ndir /usr/share/caf\xe9\n",
+    )
+    .unwrap();
+    let options = UnmergeOptions::default();
+    unmerge_pkgfiles(UnmergePkgfilesArgs {
         root: &root,
         category: "dev-libs",
-        pn: "seedpkg",
-        pf: "seedpkg-1.0",
+        pn: "cafepkg",
+        pf: "cafepkg-1.0",
         also_keep: &[],
         options: &options,
         is_replacement: false,
         replacement_preserved: &BTreeMap::new(),
         replacement_needed: &[],
     })
-    .expect_err("without CONTENTS must fail");
-    assert!(err.contains("not installed"), "{err}");
+    .expect("a non-UTF-8 CONTENTS byte does not block the unmerge");
+    assert!(!root.join("usr/share/cafe/f").exists());
 }
 
 #[test]

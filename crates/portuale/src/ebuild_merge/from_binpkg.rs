@@ -285,7 +285,13 @@ pub fn merge_binpkg(
     // reuses the same value. Always threaded (empty on a fresh install),
     // like `_emerge/Binpkg` sets it unconditionally: the replace-var
     // phase gate lives centrally in `apply_eapi_phase_env`.
-    let installed_instance = installed_instance_pf(root, &category, &package, &main_slot);
+    let installed_instance = installed_instance_pf(InstalledInstancePfArgs {
+        root,
+        category: &category,
+        package: &package,
+        new_pf: &pf,
+        slot: &main_slot,
+    });
     let replacing_versions =
         replacing_versions(&package, installed_instance.as_deref()).unwrap_or_default();
     let hook_env = binary_hook_env(
@@ -420,6 +426,7 @@ pub fn merge_binpkg(
         image: &image,
         category: &category,
         package: &package,
+        new_pf: &pf,
         main_slot: &main_slot,
         options,
     })?;
@@ -488,7 +495,13 @@ pub fn merge_binpkg(
         repository: &repository,
     })?;
 
-    let installed_instance = installed_instance_pf(root, &category, &package, &main_slot);
+    let installed_instance = installed_instance_pf(InstalledInstancePfArgs {
+        root,
+        category: &category,
+        package: &package,
+        new_pf: &pf,
+        slot: &main_slot,
+    });
     // A signal waits for the copy and the published VDB entry.
     let section = crate::ebuild_phases::merge_critical_section();
     let mut cfgfiledict = read_cfgfiledict(root);
@@ -548,6 +561,7 @@ pub(crate) struct MergeBinpkgFindCollisionsArgs<'a> {
     pub(crate) image: &'a Path,
     pub(crate) category: &'a str,
     pub(crate) package: &'a str,
+    pub(crate) new_pf: &'a str,
     pub(crate) main_slot: &'a str,
     pub(crate) options: &'a MergeOptions,
 }
@@ -562,6 +576,7 @@ pub(crate) fn merge_binpkg_find_collisions(
         image,
         category,
         package,
+        new_pf,
         main_slot,
         options,
     } = args;
@@ -586,6 +601,7 @@ pub(crate) fn merge_binpkg_find_collisions(
         root,
         category,
         package,
+        new_pf,
         slot: main_slot,
         config_protect: &options.config_protect,
         config_protect_mask: &options.config_protect_mask,
@@ -657,13 +673,14 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
             new_pf: pf,
             main_slot,
             new_image_paths,
-            preserve_libs: preserve_libs_for_merge(
-                options.preserve_libs,
+            preserve_libs: preserve_libs_for_merge(PreserveLibsForMergeArgs {
+                features_enabled: options.preserve_libs,
                 root,
                 category,
                 package,
+                new_pf: pf,
                 main_slot,
-            ),
+            }),
         })
     {
         let (injected, surviving) =
@@ -1185,7 +1202,13 @@ pub(crate) fn pretend_binary_entry(args: PretendBinaryEntryArgs<'_>) -> Result<(
         }
     };
     let seeded = std::cell::Cell::new(false);
-    let installed_instance = installed_instance_pf(root, &category, &package, &main_slot);
+    let installed_instance = installed_instance_pf(InstalledInstancePfArgs {
+        root,
+        category: &category,
+        package: &package,
+        new_pf: &pf,
+        slot: &main_slot,
+    });
     let replacing_versions =
         replacing_versions(&package, installed_instance.as_deref()).unwrap_or_default();
     let hook_env = binary_hook_env(

@@ -14,12 +14,24 @@ fn installed_instance_pf_picks_the_highest_counter_same_slot_version() {
     }
 
     assert_eq!(
-        installed_instance_pf(&root, "dev-libs", "instpkg", "0"),
+        installed_instance_pf(InstalledInstancePfArgs {
+            root: &root,
+            category: "dev-libs",
+            package: "instpkg",
+            new_pf: "instpkg-4.0",
+            slot: "0",
+        }),
         Some("instpkg-2.0".to_string()),
         "the higher-COUNTER same-slot version wins, not the higher version number"
     );
     assert_eq!(
-        installed_instance_pf(&root, "dev-libs", "instpkg", "2"),
+        installed_instance_pf(InstalledInstancePfArgs {
+            root: &root,
+            category: "dev-libs",
+            package: "instpkg",
+            new_pf: "instpkg-4.0",
+            slot: "2",
+        }),
         None,
         "no installed version at all in this slot"
     );
@@ -42,6 +54,45 @@ fn replacing_versions_is_the_installed_same_slot_version() {
         None,
         "a first-ever install has no replaced version (real's empty string)"
     );
+}
+
+#[test]
+fn installed_instance_pf_includes_the_same_pf_when_its_slot_is_invalid() {
+    let tmp = tempdir();
+    let root = tmp.join("ROOT");
+    let vdb_dir = root.join("var/db/pkg/dev-libs/slotpkg-1");
+    std::fs::create_dir_all(&vdb_dir).unwrap();
+    std::fs::write(vdb_dir.join("SLOT"), "!!\n").unwrap();
+    std::fs::write(vdb_dir.join("COUNTER"), "4").unwrap();
+
+    assert!(installed_slot_is_invalid(&root, "dev-libs", "slotpkg-1"));
+    assert_eq!(
+        installed_instance_pf(InstalledInstancePfArgs {
+            root: &root,
+            category: "dev-libs",
+            package: "slotpkg",
+            new_pf: "slotpkg-1",
+            slot: "2",
+        }),
+        Some("slotpkg-1".to_string())
+    );
+    assert!(!is_replaced_instance(
+        "slotpkg-1",
+        Some("0"),
+        "slotpkg-2",
+        "2"
+    ));
+}
+
+#[test]
+fn slot_value_validity_follows_portages_slot_grammar() {
+    assert!(slot_value_is_invalid("!!"));
+    assert!(slot_value_is_invalid("0 1"));
+    assert!(slot_value_is_invalid("0/1/2"));
+    assert!(!slot_value_is_invalid(""));
+    assert!(!slot_value_is_invalid("0"));
+    assert!(!slot_value_is_invalid("2/1"));
+    assert!(!slot_value_is_invalid("a_b+c.d-e/2_3"));
 }
 
 #[test]

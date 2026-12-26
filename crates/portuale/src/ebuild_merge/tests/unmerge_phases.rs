@@ -53,6 +53,15 @@ fn phases_follow_the_saved_environment_and_default_to_both_when_missing() {
     assert_eq!(phases(&root, "B-1", &options), vec!["prerm"]);
     assert_eq!(phases(&root, "C-1", &options), vec!["postrm"]);
     assert_eq!(phases(&root, "D-1", &options), vec!["postrm", "prerm"]);
+
+    // An empty saved environment decodes to an empty environment in
+    // Python (`bz2.decompress(b"") == b""`), so no hook runs.
+    seed_entry(&root, "E-1", "0", Some(b""));
+    assert_eq!(phases(&root, "E-1", &options), Vec::<String>::new());
+    // A rejected stream stays the conservative answer for phase selection;
+    // the caller skips the failed phase rather than failing the removal.
+    seed_entry(&root, "F-1", "0", Some(b"not bzip2"));
+    assert_eq!(phases(&root, "F-1", &options), vec!["postrm", "prerm"]);
 }
 
 #[test]

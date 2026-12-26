@@ -293,46 +293,50 @@ fn merge_side_gate_reads_features_and_the_replaced_instances_restrict() {
     let tmp = tempdir();
     let root = tmp.join("root");
     vdb_with_restrict(&root, "oldapp-1.0", "", "");
-    assert!(preserve_libs_for_merge(
-        true, &root, "dev-libs", "oldapp", "0"
-    ));
+    let gate = |features_enabled, root: &Path, new_pf| {
+        preserve_libs_for_merge(PreserveLibsForMergeArgs {
+            features_enabled,
+            root,
+            category: "dev-libs",
+            package: "oldapp",
+            new_pf,
+            main_slot: "0",
+        })
+    };
+    assert!(gate(true, &root, "oldapp-2.0"));
     assert!(
-        !preserve_libs_for_merge(false, &root, "dev-libs", "oldapp", "0"),
+        !gate(false, &root, "oldapp-2.0"),
         "-preserve-libs in FEATURES turns the merge side off"
     );
 
     vdb_with_restrict(&root, "oldapp-1.0", "preserve-libs", "");
     assert!(
-        !preserve_libs_for_merge(true, &root, "dev-libs", "oldapp", "0"),
+        !gate(true, &root, "oldapp-2.0"),
         "RESTRICT=preserve-libs on the replaced instance"
     );
 
     vdb_with_restrict(&root, "oldapp-1.0", "foo? ( preserve-libs )", "");
     assert!(
-        preserve_libs_for_merge(true, &root, "dev-libs", "oldapp", "0"),
+        gate(true, &root, "oldapp-2.0"),
         "a conditional restrict with the flag off does not restrict"
     );
     vdb_with_restrict(&root, "oldapp-1.0", "foo? ( preserve-libs )", "foo");
     assert!(
-        !preserve_libs_for_merge(true, &root, "dev-libs", "oldapp", "0"),
+        !gate(true, &root, "oldapp-2.0"),
         "the instance's recorded USE reduces its RESTRICT"
     );
 
     // One restricted instance restricts the others in the slot too; another slot does not.
     vdb_with_restrict(&root, "oldapp-1.0", "", "");
     vdb_with_restrict(&root, "oldapp-1.1", "preserve-libs", "");
-    assert!(!preserve_libs_for_merge(
-        true, &root, "dev-libs", "oldapp", "0"
-    ));
+    assert!(!gate(true, &root, "oldapp-2.0"));
 
     // A restricted instance in another slot does not count.
     let other = tmp.join("other-root");
     vdb_with_restrict(&other, "oldapp-1.0", "", "");
     vdb_with_restrict(&other, "oldapp-2.0", "preserve-libs", "");
     std::fs::write(other.join("var/db/pkg/dev-libs/oldapp-2.0/SLOT"), "1\n").unwrap();
-    assert!(preserve_libs_for_merge(
-        true, &other, "dev-libs", "oldapp", "0"
-    ));
+    assert!(gate(true, &other, "oldapp-3.0"));
 }
 
 /// `dblink._may_preserve_libs()`: a replacement merge only rebuilds the

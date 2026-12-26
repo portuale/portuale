@@ -22,3 +22,9 @@ Installed-instance, SLOT-reading, CONTENTS-lookup and install-mask coverage for 
 
 ## fn apply_install_mask_deletes_matched_paths_and_records_the_mask
 - No moved context.
+
+## fn installed_instance_pf_includes_the_same_pf_when_its_slot_is_invalid
+- Same-`pf` reinstall over an invalid recorded `SLOT` (`!!` translates to `0`) still selects the installed instance, matching Portage `dblink.treewalk` appending `self.mycpv`.
+
+## fn slot_value_validity_follows_portages_slot_grammar
+- Portage slot grammar cases: invalid punctuation/whitespace/extra slash, valid main and sub-slots.

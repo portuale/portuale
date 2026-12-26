@@ -308,7 +308,13 @@ pub(crate) fn find_preserve_paths_for_merge(
     if !preserve_libs {
         return None;
     }
-    let old_pf = installed_instance_pf(root, category, package, main_slot)?;
+    let old_pf = installed_instance_pf(InstalledInstancePfArgs {
+        root,
+        category,
+        package,
+        new_pf,
+        slot: main_slot,
+    })?;
     let old_contents_text =
         read_entry_text(root, category, &old_pf, "CONTENTS").unwrap_or_default();
     let old_contents: Vec<String> = portage_vdb::paths(&old_contents_text)

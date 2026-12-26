@@ -79,6 +79,7 @@ Installed packages read from the VDB.
 
 ## fn all_installed_packages_uncached
 - The category/package directory walk used to live here (feat#157 S1.3); `resolve_vdb_entry` resolves the scanned entry back from `(category, name, version)`. Entries surface under post-move identity the way global-updates rewrites the vdb on sync (portuale never writes -- see `resolve_vdb_entry`).
+- A VDB entry whose directory name does not split with `split_pf` is skipped after printing `!!! Invalid db entry: <root>/var/db/pkg/<category>/<name>` (`warn_invalid_db_entry`), matching Portage `vardbapi._iter_cpv_all` calling `invalidentry` on `InvalidData` (`vartree.py:852-857`, `dbapi/__init__.py:371-382`).
 
 ## fn candidate_use_flags_display
 - The `GraphEntry::use_flags_display` list (`(iuse_flag, enabled)` pairs, `_alnum_sort_key`-sorted) for a tree ebuild `<category>/<package>-<version>` -- the same per-flag resolution `resolve_pretend_graph`'s own display loop does (`effective_use_flags` over the candidate's `IUSE`).

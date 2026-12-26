@@ -847,6 +847,17 @@ pub fn prewarm_installed(root: &Path, repos: &[RepoConfig]) {
     });
 }
 
+/// Warns about a VDB entry whose directory name is not a valid
+/// `category/package-version`, naming its path like Portage's
+/// `invalidentry`.
+/// Portage: dbapi/__init__.py, vardbapi.invalidentry
+fn warn_invalid_db_entry(root: &Path, category: &str, name: &str) {
+    eprintln!(
+        "!!! Invalid db entry: {}",
+        root.join("var/db/pkg").join(category).join(name).display()
+    );
+}
+
 pub(crate) fn all_installed_packages_uncached(root: &Path) -> Vec<InstalledPackage> {
     let mut out = Vec::new();
     // `-MERGING-` entries already skipped.
@@ -858,6 +869,7 @@ pub(crate) fn all_installed_packages_uncached(root: &Path) -> Vec<InstalledPacka
         let dirname = key.pf;
         {
             let Some((name, version)) = split_pf(&dirname) else {
+                warn_invalid_db_entry(root, &category, &dirname);
                 continue;
             };
             // Through the shared `vdb_aux_get` seam, so a validated snapshot serves

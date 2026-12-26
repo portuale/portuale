@@ -10,7 +10,8 @@
 
 use crate::ebuild_merge;
 use crate::ebuild_merge::{
-    contents_isowner, contents_match_contents, read_entry_text, recorded_parent_inodes,
+    contents_isowner, contents_match_contents, installed_slot_is_invalid, read_entry_text,
+    recorded_parent_inodes,
 };
 use crate::ebuild_phases;
 use crate::env_update;
@@ -1047,9 +1048,10 @@ pub(crate) fn unmerge_pkgfiles_into(
         mut retire,
         listing,
     } = args;
-    // Through the root's installed-database backend. The error keeps the
-    // underlying text: the io error, `ENOENT` for a missing entry, the
-    // UTF-8 text for a non-UTF-8 `CONTENTS`.
+    // Through the root's installed-database backend. An entry that exists
+    // without a usable `CONTENTS` owns no recorded files, like Portage's
+    // `getcontents()` returning `{}` on `ENOENT` and reading a non-UTF-8
+    // file with `errors="replace"` (vartree.py, `dblink.getcontents`).
     let key = portage_vdb::EntryKey::new(category, pf);
     let db = portage_vdb::for_root(root);
     let not_installed = |e: &dyn std::fmt::Display| {
@@ -1058,24 +1060,25 @@ pub(crate) fn unmerge_pkgfiles_into(
             entry_path_for_message(root, category, pf).display()
         )
     };
+    let entry_exists = db.has_entry(&key).unwrap_or(false);
     let contents_text = match db.read_file(&key, "CONTENTS") {
-        Ok(Some(bytes)) => String::from_utf8(bytes).map_err(|_| {
-            not_installed(&std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "stream did not contain valid UTF-8",
-            ))
-        })?,
-        // A replaced instance with no `CONTENTS` (a resolve-fixture seed,
-        // never a real merge) owns no recorded files: walk an empty list
-        // instead of failing, like Portage's `getcontents()` returning
-        // `{}` on `ENOENT` (vartree.py, `dblink.getcontents`). Scoped to
-        // the replace loop (`is_replacement`) and to missing files only:
-        // a standalone unmerge keeps the "not installed" error
-        // `emerge -C` relies on.
+        Ok(Some(bytes)) => {
+            if std::str::from_utf8(&bytes).is_err() {
+                warn_invalid_db_entry(root, category, pf);
+            }
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+        Ok(None) if entry_exists => {
+            warn_invalid_db_entry(root, category, pf);
+            String::new()
+        }
         Ok(None) if is_replacement => String::new(),
         Err(portage_vdb::Error::Io { source, .. })
-            if is_replacement && source.raw_os_error() == Some(2) =>
+            if source.raw_os_error() == Some(2) && (entry_exists || is_replacement) =>
         {
+            if entry_exists {
+                warn_invalid_db_entry(root, category, pf);
+            }
             String::new()
         }
         Ok(None) => return Err(not_installed(&std::io::Error::from_raw_os_error(2))),
@@ -1086,6 +1089,9 @@ pub(crate) fn unmerge_pkgfiles_into(
     // Every other installed version of this same category/PN in the same
     // SLOT, excluding self.
     let version = &pf[pn.len() + 1..];
+    if installed_slot_is_invalid(root, category, pf) {
+        warn_invalid_db_entry(root, category, pf);
+    }
     let own_slot = ebuild_merge::read_installed_slot(root, category, pn, version);
     let mut others_in_slot: Vec<String> = match &own_slot {
         Some(slot) => portage_repo::installed_versions(root, category, pn)
@@ -1281,6 +1287,16 @@ pub(crate) fn entry_path_for_message(root: &Path, category: &str, pf: &str) -> s
         .unwrap_or_else(|| std::path::PathBuf::from(format!("{category}/{pf}")))
 }
 
+/// Warns about a damaged installed entry, naming its path like Portage's
+/// `invalidentry` ("!!! Invalid db entry: <path>").
+/// Portage: dbapi/__init__.py, vardbapi.invalidentry
+pub(crate) fn warn_invalid_db_entry(root: &Path, category: &str, pf: &str) {
+    eprintln!(
+        "!!! Invalid db entry: {}",
+        entry_path_for_message(root, category, pf).display()
+    );
+}
+
 /// `prerm` -> delete files -> `postrm`, then the vdb entry itself, but
 /// only on success.
 /// Portage: top-level `unmerge()`.
@@ -1291,13 +1307,9 @@ pub fn run_unmerge(
     options: &UnmergeOptions,
 ) -> Result<i32, String> {
     let env = ebuild_phases::compute_environment(ebuild_path, portage_tmpdir)?;
-    // One `stat` that follows symlinks; any error is "not there".
-    let installed = portage_vdb::for_root(root)
-        .file_meta(
-            &portage_vdb::EntryKey::new(env.category.as_str(), env.split.pf.as_str()),
-            "CONTENTS",
-        )
-        .is_ok_and(|meta| meta.is_some());
+    let db = portage_vdb::for_root(root);
+    let key = portage_vdb::EntryKey::new(env.category.as_str(), env.split.pf.as_str());
+    let installed = db.has_entry(&key).unwrap_or(false);
     if !installed {
         return Err(format!(
             "{}: not installed",

@@ -95,6 +95,7 @@ fn directory_target_symlink_over_a_real_directory_is_ignored_and_backed_up() {
             root: &root,
             category: "sys-kernel",
             package: "linux-firmware",
+            new_pf: "linux-firmware-1",
             slot: "0",
             config_protect: "/etc",
             config_protect_mask: "/etc/env.d",
@@ -247,6 +248,7 @@ fn collision_and_owner_match_across_symlinked_parent_directory() {
         root: &root,
         category: "dev-libs",
         package: "coll-b",
+        new_pf: "coll-b-1",
         slot: "0",
         config_protect: "/etc",
         config_protect_mask: "/etc/env.d",
@@ -275,6 +277,7 @@ fn collision_and_owner_match_across_symlinked_parent_directory() {
         root: &root,
         category: "dev-libs",
         package: "coll-a",
+        new_pf: "coll-a-2",
         slot: "0",
         config_protect: "/etc",
         config_protect_mask: "/etc/env.d",
@@ -288,12 +291,36 @@ fn collision_and_owner_match_across_symlinked_parent_directory() {
         "own upgrade excluded: {own_collisions:?}"
     );
 
+    // The same installed pf is replaced even when its recorded slot is
+    // invalid and reads as another slot (Portage's treewalk appends the
+    // installed same-cpv entry to `others_in_slot`).
+    std::fs::write(root.join("var/db/pkg/dev-libs/coll-a-1/SLOT"), "!!\n").unwrap();
+    let (same_pf_collisions, _, _, _, _, _) = find_collisions(FindCollisionsArgs {
+        d: &image,
+        root: &root,
+        category: "dev-libs",
+        package: "coll-a",
+        new_pf: "coll-a-1",
+        slot: "2",
+        config_protect: "/etc",
+        config_protect_mask: "/etc/env.d",
+        plib_inodes: &empty_plib,
+        blocked: &empty_blocked,
+        collision_ignore: "",
+    })
+    .unwrap();
+    assert!(
+        same_pf_collisions.is_empty(),
+        "same-pf invalid slot excluded: {same_pf_collisions:?}"
+    );
+
     let blocked = HashSet::from([("dev-libs".to_string(), "coll-a-1".to_string())]);
     let (blocker_collisions, _, _, _, _, _) = find_collisions(FindCollisionsArgs {
         d: &image,
         root: &root,
         category: "dev-libs",
         package: "coll-b",
+        new_pf: "coll-b-2",
         slot: "0",
         config_protect: "/etc",
         config_protect_mask: "/etc/env.d",
@@ -328,6 +355,7 @@ fn internal_collision_via_lib64_symlink_ignores_identical_files() {
             root: &root,
             category: "dev-libs",
             package: "icol",
+            new_pf: "icol-1",
             slot: "0",
             config_protect: "/etc",
             config_protect_mask: "/etc/env.d",
@@ -466,6 +494,7 @@ fn collision_ignore_matches_patterns_and_directory_tokens() {
         root: &root,
         category: "dev-libs",
         package: "cign",
+        new_pf: "cign-1",
         slot: "0",
         config_protect: "/etc",
         config_protect_mask: "/etc/env.d",
