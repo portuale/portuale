@@ -1838,10 +1838,19 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
         Ok(outcome) => outcome,
         Err(e) => {
             crate::emerge_build::finish_install(&cpv_full, Some(&install_log), display);
+            let emsg = e.to_string();
+            if emsg.contains("GnuPG verification failed") {
+                discard_refused_download(DiscardRefusedDownloadArgs {
+                    entry,
+                    pkgdir,
+                    binpkg_path: &binpkg_path,
+                    config,
+                });
+            }
             let requested = crate::emerge_build::resolved_features(&per_entry)
                 .split_whitespace()
                 .any(|f| f == "binpkg-request-signature");
-            if !requested && e.to_string().contains("binpkg appears unsigned") {
+            if !requested && emsg.contains("binpkg appears unsigned") {
                 eprint!("{ACCEPT_UNSIGNED_HINT}");
             }
             return Err(e);
@@ -2375,8 +2384,10 @@ fn default_binpkg_rel(category: &str, package: &str, version: &str) -> String {
 pub(crate) struct FetchBinpkgBytesArgs<'a> {
     /// The owning binrepo's `sync-uri`.
     pub(crate) sync_uri: &'a str,
-    /// The index `PATH` (or the default `<cat>/<pf>.tbz2` name).
+    /// The index `PATH` (or the default `<cat>/<pf>.tbz2` name) fetched over the URL.
     pub(crate) rel: &'a str,
+    /// The local relative path under `dest_dir` (allocated; may differ from `rel`).
+    pub(crate) dest_rel: &'a str,
     /// The directory the file lands in.
     pub(crate) dest_dir: &'a Path,
     /// The resolved `FETCHCOMMAND` family and `PORTAGE_SSH_OPTS`, from the config.
@@ -2387,7 +2398,7 @@ pub(crate) struct FetchBinpkgBytesArgs<'a> {
     pub(crate) total: Option<u64>,
 }
 
-/// Copy/wget `<sync_uri>/<rel>` to `<dest_dir>/<rel>.partial` (resuming a
+/// Copy/wget `<sync_uri>/<rel>` to `<dest_dir>/<dest_rel>.partial` (resuming a
 /// leftover `.partial`), creating the parent dirs. Returns the `.partial`
 /// path; verification and the rename stay with the caller, which differs
 /// between the pass fetch and the merge download.
@@ -2397,12 +2408,13 @@ pub(crate) fn fetch_binpkg_bytes(
     let FetchBinpkgBytesArgs {
         sync_uri,
         rel,
+        dest_rel,
         dest_dir,
         config,
         cpv,
         total,
     } = args;
-    let final_dest = dest_dir.join(rel);
+    let final_dest = dest_dir.join(dest_rel);
     if let Some(parent) = final_dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
@@ -2462,31 +2474,25 @@ pub(crate) fn fetch_binpkg_bytes(
 
 /// Fetch `<sync_uri>/<PATH>` (or the default `<cat>/<pf>.tbz2`) into `$PKGDIR`,
 /// then verify it against the index `SIZE` and every checksum field present.
-/// A mismatch removes the file and fails.
+/// A mismatch removes the file and fails. A download into `$PKGDIR` never
+/// overwrites a different local build of the same name and records the
+/// landed file in `$PKGDIR/Packages`.
 // Portage: lib/portage/dbapi/bintree.py, gettbz2
 pub(crate) fn download_and_verify(
     args: DownloadAndVerifyArgs<'_>,
 ) -> Result<std::path::PathBuf, DownloadError> {
-    let DownloadAndVerifyArgs {
-        sync_uri,
-        record,
-        category,
-        package,
-        version,
-        pkgdir,
-        config,
-    } = args;
-    let rel = record
-        .get("PATH")
-        .filter(|s| !s.is_empty())
-        .cloned()
-        .unwrap_or_else(|| default_binpkg_rel(category, package, version));
-    let final_dest = pkgdir.join(&rel);
-    let cpv = format!("{category}/{package}-{version}");
-    let total = record
-        .get("SIZE")
-        .and_then(|size| size.trim().parse::<u64>().ok());
-    let filter = checksum_filter_from_config(config);
+    let dest_rel = allocated_download_rel(DownloadRelArgs {
+        dest_dir: args.pkgdir,
+        config: args.config,
+        rel: args.record.get("PATH").map_or("", String::as_str),
+        category: args.category,
+        package: args.package,
+        version: args.version,
+        record: args.record,
+    });
+    let final_dest = args.pkgdir.join(&dest_rel);
+    let cpv = format!("{}/{}-{}", args.category, args.package, args.version);
+    let filter = checksum_filter_from_config(args.config);
     // The lock file lives beside the destination, so its directory must
     // exist before the lock is taken.
     if let Some(parent) = final_dest.parent() {
@@ -2498,38 +2504,77 @@ pub(crate) fn download_and_verify(
     let _lock = crate::portage_lock::PortageLockfile::acquire_new_lockfile(&final_dest)?;
     // A verified file another run already renamed into place is reused
     // rather than downloaded again.
-    if crate::binpkg::index_has_size_and_checksum(record)
+    if !(crate::binpkg::index_has_size_and_checksum(args.record)
         && final_dest.is_file()
-        && crate::binpkg::verify_binpkg_against_index(&final_dest, record, filter.as_deref())
-            .is_ok()
+        && crate::binpkg::verify_binpkg_against_index(&final_dest, args.record, filter.as_deref())
+            .is_ok())
     {
-        return Ok(final_dest);
+        fetch_verify_and_place(FetchPlaceArgs {
+            dl: &args,
+            final_dest: &final_dest,
+            dest_rel: &dest_rel,
+            filter: filter.as_deref(),
+        })?;
     }
-    let dest = fetch_binpkg_bytes(FetchBinpkgBytesArgs {
-        sync_uri,
-        rel: &rel,
-        dest_dir: pkgdir,
-        config,
+    record_pkgdir_download(DownloadRecordArgs {
+        dest_dir: args.pkgdir,
+        binpkg_path: &final_dest,
         cpv: &cpv,
-        total,
+        config: args.config,
     })?;
+    Ok(final_dest)
+}
 
+/// Arguments of [`fetch_verify_and_place`]. Callers hold the destination lock.
+struct FetchPlaceArgs<'a, 'b> {
+    dl: &'a DownloadAndVerifyArgs<'b>,
+    final_dest: &'a Path,
+    dest_rel: &'a str,
+    filter: Option<&'a str>,
+}
+
+/// Fetch `<sync_uri>/<PATH>` into `<final_dest>.partial` and rename it to
+/// `final_dest` once verified against the index record.
+// Portage: _emerge/BinpkgVerifier.py, _start
+fn fetch_verify_and_place(args: FetchPlaceArgs<'_, '_>) -> Result<(), DownloadError> {
+    let FetchPlaceArgs {
+        dl,
+        final_dest,
+        dest_rel,
+        filter,
+    } = args;
+    let rel = dl
+        .record
+        .get("PATH")
+        .filter(|s| !s.is_empty())
+        .cloned()
+        .unwrap_or_else(|| default_binpkg_rel(dl.category, dl.package, dl.version));
+    let cpv = format!("{}/{}-{}", dl.category, dl.package, dl.version);
+    let dest = fetch_binpkg_bytes(FetchBinpkgBytesArgs {
+        sync_uri: dl.sync_uri,
+        rel: &rel,
+        dest_rel,
+        dest_dir: dl.pkgdir,
+        config: dl.config,
+        cpv: &cpv,
+        total: dl
+            .record
+            .get("SIZE")
+            .and_then(|s| s.trim().parse::<u64>().ok()),
+    })?;
     // A remote record needs both a SIZE and a checksum; one without leaves
     // nothing to compare against. Refused after the download, with the
     // `.partial` left in place.
     // Portage: _emerge/BinpkgVerifier.py, _start
-    if !crate::binpkg::index_has_size_and_checksum(record) {
+    if !crate::binpkg::index_has_size_and_checksum(dl.record) {
         return Err(DownloadError::MissingDigests { partial: dest });
     }
-
     // The downloaded bytes are verified against the remote record exactly
     // like a local binpkg: `SIZE` first, then every digest the record
     // carries that survives `PORTAGE_CHECKSUM_FILTER`. A mismatch removes
     // the `.partial` and fails.
     // Portage: _emerge/BinpkgVerifier.py, _start
-    if let Err(mismatch) =
-        crate::binpkg::verify_binpkg_against_index(&dest, record, filter.as_deref())
-    {
+    if let Err(mismatch) = crate::binpkg::verify_binpkg_against_index(&dest, dl.record, filter) {
         let _removed = std::fs::remove_file(&dest);
         if mismatch.name == "size" {
             return Err(DownloadError::Other(format!(
@@ -2547,8 +2592,126 @@ pub(crate) fn download_and_verify(
             mismatch.got
         )));
     }
-    std::fs::rename(&dest, &final_dest).map_err(|e| format!("{}: {e}", final_dest.display()))?;
-    Ok(final_dest)
+    std::fs::rename(&dest, final_dest).map_err(|e| format!("{}: {e}", final_dest.display()))?;
+    Ok(())
+}
+
+/// Arguments of [`allocated_download_rel`].
+pub(crate) struct DownloadRelArgs<'a> {
+    pub(crate) dest_dir: &'a Path,
+    pub(crate) config: &'a Config,
+    pub(crate) rel: &'a str,
+    pub(crate) category: &'a str,
+    pub(crate) package: &'a str,
+    pub(crate) version: &'a str,
+    pub(crate) record: &'a std::collections::HashMap<String, String>,
+}
+
+/// Relative destination path of a download into `$PKGDIR`: the index `PATH`
+/// (or default `<cat>/<pf>.tbz2`) when free or already holding the exact
+/// remote bytes, else a free `<cat>/<pn>/<pf>-<id>.<ext>` name so an existing
+/// local build of the same name is never overwritten. Unchanged outside `$PKGDIR`.
+// Portage: lib/portage/dbapi/bintree.py, _allocate_filename_multi
+pub(crate) fn allocated_download_rel(args: DownloadRelArgs<'_>) -> String {
+    let DownloadRelArgs {
+        dest_dir,
+        config,
+        rel,
+        category,
+        package,
+        version,
+        record,
+    } = args;
+    let rel = if rel.is_empty() {
+        default_binpkg_rel(category, package, version)
+    } else {
+        rel.to_string()
+    };
+    if config.pkgdir.is_empty() || dest_dir != Path::new(&config.pkgdir) {
+        return rel;
+    }
+    let filter = checksum_filter_from_config(config);
+    let candidate = dest_dir.join(&rel);
+    if !candidate.exists()
+        || (crate::binpkg::index_has_size_and_checksum(record)
+            && crate::binpkg::verify_binpkg_against_index(&candidate, record, filter.as_deref())
+                .is_ok())
+    {
+        return rel;
+    }
+    let suffix = if rel.ends_with(".gpkg.tar") {
+        "gpkg.tar"
+    } else {
+        "xpak"
+    };
+    let pf = format!("{package}-{version}");
+    let id =
+        crate::ebuild_package::allocate_binpkg_build_id(dest_dir, category, package, &pf, suffix);
+    format!("{category}/{package}/{pf}-{id}.{suffix}")
+}
+
+/// Arguments of [`record_pkgdir_download`].
+struct DownloadRecordArgs<'a> {
+    dest_dir: &'a Path,
+    binpkg_path: &'a Path,
+    cpv: &'a str,
+    config: &'a Config,
+}
+
+/// Write the `Packages` stanza of a download that landed in `$PKGDIR`; a
+/// no-op for a separate binrepo cache directory (`location` != `$PKGDIR`).
+fn record_pkgdir_download(args: DownloadRecordArgs<'_>) -> Result<(), String> {
+    let DownloadRecordArgs {
+        dest_dir,
+        binpkg_path,
+        cpv,
+        config,
+    } = args;
+    if config.pkgdir.is_empty() || dest_dir != Path::new(&config.pkgdir) {
+        return Ok(());
+    }
+    crate::ebuild_package::record_downloaded_binpkg_index(
+        crate::ebuild_package::RecordDownloadedBinpkgIndexArgs {
+            pkgdir: dest_dir,
+            binpkg_path,
+            cpv,
+            config,
+        },
+    )
+}
+
+/// Arguments of [`discard_refused_download`].
+pub(crate) struct DiscardRefusedDownloadArgs<'a> {
+    pub(crate) entry: &'a GraphEntry,
+    pub(crate) pkgdir: &'a Path,
+    pub(crate) binpkg_path: &'a Path,
+    pub(crate) config: &'a Config,
+}
+
+/// Remove a refused remote download from `$PKGDIR` and drop any `Packages`
+/// stanza naming it, so a later local `-K` cannot install it without the
+/// remote signature policy. Best-effort: the refusal error is already set.
+fn discard_refused_download(args: DiscardRefusedDownloadArgs<'_>) {
+    let DiscardRefusedDownloadArgs {
+        entry,
+        pkgdir,
+        binpkg_path,
+        config,
+    } = args;
+    if !entry.remote_binary || !binpkg_path.starts_with(pkgdir) {
+        return;
+    }
+    let _ = std::fs::remove_file(binpkg_path);
+    if let Ok(rel) = binpkg_path.strip_prefix(pkgdir) {
+        let rel_path = rel.to_string_lossy().replace('\\', "/");
+        let _ = crate::ebuild_package::remove_packages_index_path(
+            crate::ebuild_package::RemovePackagesIndexPathArgs {
+                pkgdir,
+                rel_path: &rel_path,
+                header: Some(&portage_profile::pkgindex_header(config).parent),
+            },
+        );
+    }
 }
 
 /// Arguments of [`remote_binpkg_target`].
@@ -2575,10 +2738,15 @@ pub(crate) struct RemoteBinpkgTarget {
     /// The binrepo's download directory (`location`, `$PKGDIR` for a
     /// `PORTAGE_BINHOST` repo, else the `var/cache/binhost` dir).
     pub(crate) dest_dir: std::path::PathBuf,
+    /// Local relative path of `dest` under `dest_dir` (allocated away from an
+    /// existing different file when downloading into `$PKGDIR`).
+    pub(crate) rel: String,
     pub(crate) dest: std::path::PathBuf,
 }
 
-/// The download target of a remote entry (see [`RemoteBinpkgTarget`]).
+/// The download target of a remote entry (see [`RemoteBinpkgTarget`]). When
+/// the download lands in `$PKGDIR`, `rel` and `dest` never overwrite a
+/// different local build of the same name.
 // Portage: _emerge/Binpkg.py, _start_fetcher
 pub(crate) fn remote_binpkg_target(
     args: RemoteBinpkgLocationArgs<'_>,
@@ -2624,11 +2792,21 @@ pub(crate) fn remote_binpkg_target(
         .cloned()
         .unwrap_or_else(|| default_binpkg_rel(&entry.category, &entry.package, version));
     let dest_dir = binrepo_download_dir(config, &binrepo, &eprefix_from_env(), pkgdir);
-    let dest = dest_dir.join(&rel);
+    let dest_rel = allocated_download_rel(DownloadRelArgs {
+        dest_dir: &dest_dir,
+        config,
+        rel: &rel,
+        category: &entry.category,
+        package: &entry.package,
+        version,
+        record: &record,
+    });
+    let dest = dest_dir.join(&dest_rel);
     Ok(RemoteBinpkgTarget {
         binrepo,
         record,
         dest_dir,
+        rel: dest_rel,
         dest,
     })
 }
@@ -2764,6 +2942,20 @@ pub(crate) fn fetch_remote_binpkg_for_pretend(
             )
             .is_ok()
     };
+    let record_index = |path: &Path| -> Result<(), String> {
+        if target.dest_dir == pkgdir {
+            crate::ebuild_package::record_downloaded_binpkg_index(
+                crate::ebuild_package::RecordDownloadedBinpkgIndexArgs {
+                    pkgdir,
+                    binpkg_path: path,
+                    cpv: &cpv,
+                    config,
+                },
+            )
+        } else {
+            Ok(())
+        }
+    };
     // Serialize with the merge's own download of this destination: the
     // fetch, verify and rename below must not race another run. A
     // read-only destination directory admits no lock file and no
@@ -2784,6 +2976,7 @@ pub(crate) fn fetch_remote_binpkg_for_pretend(
     // A verified file the pass (or an earlier run) left behind is reused:
     // the merge finds the same file, so nothing is fetched twice.
     if verified_final() {
+        record_index(&target.dest)?;
         success_line(&target.dest)?;
         return Ok(target.dest);
     }
@@ -2798,6 +2991,7 @@ pub(crate) fn fetch_remote_binpkg_for_pretend(
     let partial = fetch_binpkg_bytes(FetchBinpkgBytesArgs {
         sync_uri: &target.binrepo.sync_uri,
         rel: &rel,
+        dest_rel: &target.rel,
         dest_dir: &target.dest_dir,
         config,
         cpv: &cpv,
@@ -2826,6 +3020,7 @@ pub(crate) fn fetch_remote_binpkg_for_pretend(
     }
     std::fs::rename(&partial, &target.dest)
         .map_err(|e| format!("{}: {e}", target.dest.display()))?;
+    record_index(&target.dest)?;
     success_line(&target.dest)?;
     Ok(target.dest)
 }

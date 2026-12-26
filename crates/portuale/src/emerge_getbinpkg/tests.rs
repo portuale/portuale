@@ -3907,3 +3907,75 @@ fn merge_one_binary_entry_never_refetches_for_a_non_remote_entry() {
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn allocated_download_rel_keeps_free_or_matching_names_and_moves_clashes() {
+    let tmp = tempdir();
+    let dest_dir = tmp.join("pkgdir");
+    let rel = "dev-libs/a/a-1-1.gpkg.tar";
+    std::fs::create_dir_all(dest_dir.join("dev-libs/a")).unwrap();
+    let remote_body = b"remote build";
+    let md5 = {
+        use md5::Digest as _;
+        portage_util::hex_lower(&md5::Md5::digest(remote_body))
+    };
+    let mut record = HashMap::new();
+    record.insert("SIZE".to_string(), remote_body.len().to_string());
+    record.insert("MD5".to_string(), md5);
+
+    fn args<'a>(
+        dest_dir: &'a Path,
+        config: &'a Config,
+        record: &'a HashMap<String, String>,
+        rel: &'a str,
+    ) -> DownloadRelArgs<'a> {
+        DownloadRelArgs {
+            dest_dir,
+            config,
+            rel,
+            category: "dev-libs",
+            package: "a",
+            version: "1",
+            record,
+        }
+    }
+
+    let config = Config {
+        pkgdir: dest_dir.to_string_lossy().to_string(),
+        ..Config::default()
+    };
+    // Free destination: the remote PATH is kept as-is.
+    assert_eq!(
+        allocated_download_rel(args(&dest_dir, &config, &record, rel)),
+        rel
+    );
+
+    // An existing file that already IS the remote instance is reused at `rel`.
+    let dest = dest_dir.join(rel);
+    std::fs::write(&dest, remote_body).unwrap();
+    assert_eq!(
+        allocated_download_rel(args(&dest_dir, &config, &record, rel)),
+        rel
+    );
+
+    // A different local build of the same name is never replaced: a fresh
+    // multi-instance name is returned and the local file is untouched.
+    std::fs::write(&dest, b"local build").unwrap();
+    let allocated = allocated_download_rel(args(&dest_dir, &config, &record, rel));
+    assert_eq!(allocated, "dev-libs/a/a-1-2.gpkg.tar");
+    assert!(!dest_dir.join(&allocated).exists());
+    assert_eq!(std::fs::read(&dest).unwrap(), b"local build");
+
+    // A separate binrepo cache directory (not $PKGDIR) keeps the index PATH.
+    let other_dir = tmp.join("cache");
+    let other_config = Config {
+        pkgdir: dest_dir.to_string_lossy().to_string(),
+        ..Config::default()
+    };
+    std::fs::create_dir_all(other_dir.join("dev-libs/a")).unwrap();
+    std::fs::write(other_dir.join(rel), b"cached different bytes").unwrap();
+    assert_eq!(
+        allocated_download_rel(args(&other_dir, &other_config, &record, rel)),
+        rel
+    );
+}

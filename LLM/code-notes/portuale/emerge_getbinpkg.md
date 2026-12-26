@@ -169,18 +169,36 @@ see `emerge_build/pretend_pass.md`.
   to lock-free reuse of an already-verified final (and only then: the
   errno is matched, so a genuinely broken lock still surfaces; the lock
   error is a `String`, hence the errno marker rather than a typed error).
+- Backlog #1362 (2026-12-26): downloads with `target.dest_dir == pkgdir`
+  write their `Packages` stanza via `record_downloaded_binpkg_index` on
+  both the fresh-rename path and the locked `verified_final()` reuse path,
+  and pass `dest_rel: &target.rel` to `fetch_binpkg_bytes` so the fetch
+  lands at the allocated `target.dest`. The read-only `EACCES` fallback is
+  untouched (it writes nothing). GPG is still checked at merge time only
+  (`merge_one_binary_entry`), never in the pretend pass.
 
 ## fn remote_binpkg_target
 - The download target shared by the pass and the merge (owning binrepo,
   index record, download directory + destination): one lookup, so the two
   can never disagree about where the file lands. The errors stay the
   merge's own missing-file texts.
+- Backlog #1362: new field `rel` holds the local relative path of `dest`
+  under `dest_dir` (allocated by `allocated_download_rel` away from an
+  existing different local build when `dest_dir == pkgdir`; equal to the
+  index `PATH` or default `<cat>/<pf>.tbz2` otherwise). `record` keeps the
+  unmodified remote index record, so the fetch URL is still `<sync_uri>/<record PATH>`.
 
 ## fn fetch_binpkg_bytes
 - The fetch half split out of `download_and_verify`: copy/wget to
   `<dest>.partial` with resume. Verification, the missing-digests guard
   and the rename stay with each caller (the merge flattens mismatches to
   one line; the pass prints the block).
+- Backlog #1362: `FetchBinpkgBytesArgs` gained `dest_rel`. `rel` is now only
+  the URL path (`<sync_uri>/<rel>`), while `final_dest` is `dest_dir.join(dest_rel)`
+  and `.partial` sits beside it. Before the split, when `dest_rel == rel` it
+  downloaded to `<dest_dir>/<rel>.partial` exactly as the doc comment said.
+  Only two callers exist, both in `emerge_getbinpkg.rs` (`download_and_verify`
+  via `fetch_verify_and_place`, and `fetch_remote_binpkg_for_pretend`).
 
 ## fn missing_binpkg_block
 - Portage `_emerge/BinpkgVerifier._start`'s `os.stat` ENOENT text (`BinpkgVerifier.py:40-60`, backlog #187), as one block (each line `\n`-terminated, no surrounding blanks -- the bed oracle's bytes): the stale-index arm when the cpv is still in the `<pkgdir>/Packages` index (the file was removed without refreshing it), else Portage's `!!! Fetching Binary failed` arm. Pure shaper, for tests and the `build.log` write alike.
@@ -201,6 +219,18 @@ see `emerge_build/pretend_pass.md`.
 ## fn download_and_verify
 - Portage `bintree.gettbz2` / `_get_digests` + `digestCheck` (#578 rewrote the digest half): uses per-binrepo `fetchcommand`/`resumecommand` when set in `binrepos.conf` (backlog #436a), else `FETCHCOMMAND`/`RESUMECOMMAND` from config (backlog #428). After the missing-digests guard, the `.partial` is verified by the shared `verify_binpkg_against_index` -- `SIZE` first, then every digest the record carries that survives `PORTAGE_CHECKSUM_FILTER` (previously MD5/SHA1 only, untrimmed-`u64` size). A mismatch removes the file and fails, keeping the established (Portage-divergent) one-line text: `downloaded size {got} != index SIZE {expected}` for size, `{ALGO} mismatch (index {expected}, got {got})` for hashes (pinned in pmtest `test_mrg_remote_keep_going_*` and the Rust tests). A record without both `SIZE` and a checksum is refused first (see `enum DownloadError`, backlog #501).
 - The destination lock (`.{basename}.portage_lockfile` from `crate::portage_lock`) is held across fetch, verify and rename, so two runs that land the same file -- two `mrg` hosts sharing one `PKGDIR`, or the pretend pass and the merge -- serialize instead of racing a half-written `.partial` or deleting the winner's bytes. Under the lock a final file that still verifies against the record is reused and the download is skipped; a non-verifying final falls through to the unchanged fetch flow (so the `.partial` resume and every pinned leftover shape stay byte-identical). Portage's `BinpkgFetcher` holds the same distlock around the allocated path (`_emerge/BinpkgFetcher.py:77-79`).
+- Backlog #1362 (2026-12-26): when `pkgdir` (the download directory, which
+  callers pass as `binrepo_download_dir(...)`) is `$PKGDIR` (`config.pkgdir`,
+  non-empty), the destination is `allocated_download_rel` (never a different
+  local build's path) and the landed file is recorded in `$PKGDIR/Packages`
+  via `record_pkgdir_download` on both reuse and fresh download. A separate
+  `location` cache dir (`dest_dir != $PKGDIR`) is unchanged: no `Packages`
+  write there (backlog #428 b428 captures) and no renaming. `DownloadAndVerifyArgs`
+  fields are unchanged so `emerge_build/fetchonly.rs` and `remote/plan.rs`
+  callers compile untouched. `download_and_verify` now shrinks to ~45 lines:
+  lock + reuse check + `fetch_verify_and_place` (extracted fetch, `MissingDigests`
+  and digest-verify/rename block, verbatim messages) + `record_pkgdir_download`.
+  Pins: pmtest `test_1362_download_never_overwrites_local.py`.
 
 ## enum DownloadError
 - `MissingDigests { partial }` is the remote-record refusal (backlog #501): `download_and_verify` fetches into `<file>.partial` first, then refuses a record without a parseable `SIZE` *and* a checksum key (`index_has_size_and_checksum`), leaving the `.partial` in place. Portage: `BinpkgVerifier._start` runs after the download, so the fetch is attempted (oracle `LLM/evidence/2026-10-23-500-501/`, casts `s2-hb-*`: GET of the gpkg is logged, then rc 1). Callers: the merge path prints the block and the `>>> Failed to emerge` tail; `--fetchonly` prints the block; `remote/plan.rs` uses the one-line `Display` text (its output shape is not pinned against Portage).
@@ -317,4 +347,92 @@ Backlog #511. The loop runs `binrepos.iter().rev()`: Portage processes `reversed
 
 ## const ACCEPT_UNSIGNED_HINT (#1377, #1378)
 Printed after the ignored-xpak warning of an implicit binrepo, and before the error for an unsigned gpkg at merge. Explicit sections keep Portage's warning alone: `binpkg-ignore-signature` would not list their xpak entries. Never printed under `binpkg-request-signature`, which neither setting overrides.
+
+## backlog #1362 and #1363 (2026-12-26, B-1)
+- Grounding:
+  - `portage(5)` `binrepos.conf` `verify-signature`: "Controls whether PGP
+    signatures should be verified for binary packages from this repository.
+    Defaults to true." `make.conf(5)` `binpkg-request-signature`: "Remote
+    binary packages have the equivalent of this option (`verify-signature`)
+    enabled by default in `binrepos.conf`". Backlog #1377 is **WONTFIX (owner
+    decision)**: `PORTAGE_BINHOST` keeps `verify-signature = true` and portuale
+    keeps refusing unsigned gpkgs, printing `ACCEPT_UNSIGNED_HINT` naming
+    `FEATURES=binpkg-ignore-signature` and `verify-signature = false`.
+  - Portage's own pass on unsigned downloads with `location` unset/`$PKGDIR`
+    (pinned 327efffc9 `Binpkg.py` `_verifier_exit` -> `bintree.inject` -> `gpkg`
+    without `verify_signature`) is an accident of commingling in `$PKGDIR`
+    (pops `_remotepkgs` in `_inject_file` so `get_local_repo` returns `None`
+    afterwards); portuale deliberately does not copy it (#1377).
+  - `portage(5)` `location`: a separate mirror cache dir (default
+    `/var/cache/binhost/<name>`), "Stores downloaded binpkgs separately rather
+    than commingling in PKGDIR". `get_local_repo_location` (`bintree.py:2760-2773`)
+    returns `None` when `location` is unset or `location == $PKGDIR`; then
+    `BinpkgFetcher` uses `getname(..., allocate_new=True)` ->
+    `_allocate_filename_multi` (`bintree.py:2613-2670`, never reuses an existing
+    file's path) and `inject`/`_inject_file` (`bintree.py:1913-2045`, `2214-2253`)
+    writes a `Packages` stanza deduplicated by `PATH`.
+- Fix shape (#1362):
+  - `allocated_download_rel` (and `record_pkgdir_download` in `download_and_verify`,
+    `record_index` in `fetch_remote_binpkg_for_pretend`) run **only** when the
+    download directory equals `config.pkgdir` (`$PKGDIR`), so a `location` cache
+    dir keeps `rel` untouched and writes no `Packages` stanza.
+  - On a name clash with a different local file, `allocated_download_rel` picks
+    `<cat>/<pn>/<pf>-<next_id>.<gpkg.tar|xpak>` via
+    `ebuild_package::allocate_binpkg_build_id` (shared with `-B` builds). The
+    multi-instance directory/filename shape matters: `portage-binpkg`'s
+    `scan_binpkg_file` skips a misnamed file in `<cat>/<pn>/` or a `-<id>` file
+    directly under `<cat>/` when `pkgdir-index-trusted` is off.
+  - The new stanza is built by `ebuild_package::record_downloaded_binpkg_index`
+    (digests of the landed file, `PATH` dedup, other stanzas preserved verbatim,
+    header refreshed from `pkgindex_header(config).parent` and `Packages.gz`
+    synced when `compress-index` is set).
+- Fix shape (#1363):
+  - `merge_one_binary_entry` calls `discard_refused_download` in `merge_binpkg`'s
+    `Err(e)` arm only when the error contains `GnuPG verification failed` (both
+    `Manifest GnuPG verification failed: ...` and member `.sig` failures from
+    `portage-binpkg/src/gpg.rs` `run_gpg_verify` carry that substring). Non-GPG
+    failures keep the downloaded file (Portage also keeps injected files on
+    collision/merge errors), and `MissingDigests` still leaves `.partial` (pinned).
+  - Cleanup removes the file in `$PKGDIR` and removes `Packages` stanzas with its
+    `PATH` (`remove_packages_index_path`), so a later `emerge -K` finds no local
+    binary to install (`emerge: there are no binary packages to satisfy ...`).
+- Atlas probe (`scenarios/run.py` on `g21_binhostvar`):
+  - Row 157 (#1362, run 16 `-K`): `present` before -> `gone` after (run 14 now
+    saves to `a-1-2.gpkg.tar.partial` like Portage, leaves `a-1-1.gpkg.tar`
+    untouched, and `Packages` has both stanzas; run 16 `-K` merges rc 0).
+  - Row 158 (#1363, run 10 `-K`): `present` before -> `unclear` after **by
+    `run.py`'s `needs_ok=True` rule**: its check is `has_path("/usr/share/a/f1")`
+    with `needs_ok=True`, and after the fix run 10 `-K` exits 1 ("there are no
+    binary packages to satisfy") with `/usr/share/a/f1` absent and nothing in
+    VDB — the harm is gone; `run.py` reports `unclear` for any failed run when
+    `needs_ok` is true.
+  - Row 172 (#1377, WONTFIX): stays `present` (`appears unsigned` still printed).
+
+## fn allocated_download_rel
+- Pure choice of local relative destination for a download. When `config.pkgdir`
+  is empty or `dest_dir != config.pkgdir` (a separate `location` cache dir or
+  unit-test temp dir with `Config::default()`), returns `rel` unchanged (default
+  `<cat>/<pf>.tbz2` if `rel` is empty). Otherwise returns `rel` when `dest_dir/rel`
+  does not exist or already verifies against `record` (`index_has_size_and_checksum`
+  + `verify_binpkg_against_index` with `PORTAGE_CHECKSUM_FILTER`), and else returns
+  `<category>/<package>/<pf>-<id>.<gpkg.tar|xpak>` from `allocate_binpkg_build_id`
+  (`xpak` suffix for non-gpkg, matching `_allocate_filename_multi` and portuale's
+  own multi-instance naming).
+
+## fn discard_refused_download
+- Removes `binpkg_path` and its `Packages` stanza (`PATH` relative to `pkgdir`,
+  header from `pkgindex_header(config).parent`) only for `entry.remote_binary`
+  with `binpkg_path` under `pkgdir`. Best-effort (`let _ =`): never overwrites
+  or hides the original GPG refusal error or `ACCEPT_UNSIGNED_HINT`. Even if
+  `Packages` removal failed while file removal succeeded, `-K` cannot install
+  it (missing file on disk fails the merge). Pins: `test_1363_refused_download_removed.py`
+  (refused file absent, next `-K` rc != 0 and nothing installed; `verify-signature = false`
+  control kept and reinstalls offline).
+
+## fn merge_one_binary_entry (#1363 cleanup)
+- In the `merge_binpkg` `Err(e)` arm, after `finish_install`, if `e` contains
+  `GnuPG verification failed` it calls `discard_refused_download`. Only
+  `!requested && emsg.contains("binpkg appears unsigned")` printing of
+  `ACCEPT_UNSIGNED_HINT` and the returned error are unchanged (row 172 / #1377
+  WONTFIX pin stays `present`).
 

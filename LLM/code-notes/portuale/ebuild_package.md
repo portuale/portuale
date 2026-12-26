@@ -108,6 +108,13 @@ Binary-package building (`ebuild package`, `--buildpkg`, quickpkg). Context move
 - Hand-sorted into Portage's `keys.sort()` order (see [`sort_stanza_fields_for_write`]); the sort call is a no-op guard so a future field lands ordered too. `REPO_REVISIONS` sorts between `RDEPEND` and `REQUIRES` (`RDEPEND` < `REPO_...` < `REQUIRES`: `D` < `E`, `P` < `Q`).
 
 ## fn write_packages_index_entry
+- Backlog #1362 (2026-12-26): now `pub(crate)` (called by `record_downloaded_binpkg_index`
+  below). Purely refactored into smaller helpers so the writer and the new
+  stanza removal share one header/gzip write path: `read_packages_blocks` (reads
+  header block + trimmed entry blocks under the lock) and `write_packages_blocks`
+  (which calls `packages_header_text` for the header text and `sync_packages_gz`
+  for the `Packages.gz` write/remove). Header/sort/format behaviour unchanged;
+  function body went from 115 to 39 lines, all helpers <= 50 lines.
 - Index format per `portage_repo::read_packages_index`: `KEY: value` lines, blank-line-separated blocks, first block a header.
 - Lock order is Portage's: `os.makedirs(self.pkgdir, exist_ok=True)` *then* acquire (`bintree.py:2057-2059`).
 - Dedup matches `_inject_file` (`bintree.py:2237-2247`): primarily by `PATH` (a different `PATH` -- e.g. a different `BUILD_ID` under multi-instance -- is genuinely different and survives, letting multiple builds of the same `CPV` coexist), falling back to `CPV` alone only with no `PATH`.
@@ -142,6 +149,8 @@ Binary-package building (`ebuild package`, `--buildpkg`, quickpkg). Context move
 - Ports `_allocate_filename_multi` (`bintree.py:2620-2626`).
 
 ## fn allocate_binpkg_build_id
+- Now `pub(crate)` (backlog #1362) so `emerge_getbinpkg::allocated_download_rel`
+  shares the exact same multi-instance `BUILD_ID` search instead of duplicating it.
 - Ports `_allocate_filename_multi`'s search (`bintree.py:2607-2669`): Portage's `_max_build_id` equivalent; the `while True` "avoid races" retry loop narrowed to existence checks (no `open(..., "x")` placeholder dance for a single-process CLI that never races itself).
 - Starts one past the highest `BUILD_ID` already used by this `cp/pf` (scanning `<pkgdir>/<cat>/<pn>/<pf>-*.<suffix>`, Portage's own `_max_build_id` equivalent -- portuale has no long-lived `bindbapi` to consult instead, so this re-derives it from the filesystem each call), then increments past any that's since become occupied.
 
@@ -271,3 +280,42 @@ Binary-package building (`ebuild package`, `--buildpkg`, quickpkg). Context move
 
 ## 3.0.84 MASKED_USE metadata
 - Built-binpkg and quickpkg `Packages` stanzas read `MASKED_USE` from build-info/vdb (falling back to md5-cache) and write it between `LICENSE` and `MD5`, omitted when empty like every default-valued key (`bintree._pkgindex_entry`).
+
+## fn remove_packages_index_path (backlog #1363, 2026-12-26)
+- Removes every stanza in `<pkgdir>/Packages` with a line exactly
+  `PATH: <rel_path>`, under `PortageLockfile::acquire_new_lockfile(&Packages)`
+  (read-modify-write under the lock like `write_packages_index_entry`), writing
+  through `write_packages_blocks` so header `TIMESTAMP`/`PACKAGES`/`VERSION` and
+  `Packages.gz` stay in sync. No-op returning `Ok(())` without rewriting (or
+  touching mtime of) `Packages` when the file is absent or no stanza matches.
+  Called by `emerge_getbinpkg::discard_refused_download` after a GPG-refused
+  download is unlinked from `$PKGDIR`.
+
+## fn record_downloaded_binpkg_index (backlog #1362, 2026-12-26)
+- Writes (or replaces by `PATH`) the stanza of a binpkg file that was downloaded
+  into `$PKGDIR`, preserving every other stanza verbatim via `write_packages_index_entry`
+  (dedup by `PATH` matches Portage `_inject_file` when both `PATH`s are non-empty).
+- `SIZE`, `MTIME` and the four `_pkgindex_hashes` (`pkgindex_digests`: `MD5`,
+  `SHA1`, `BLAKE2B`, `SHA512`) are computed from the file bytes on disk (never
+  copied from the remote index, though download already verified them against
+  the index); the remaining metadata comes from `read_gpkg_metadata` /
+  `read_xpak_metadata` of the landed file. Header snapshot is
+  `portage_profile::pkgindex_header(config).parent` so `FEATURES`/`compress-index`
+  match a local build's header and `Packages.gz` is maintained.
+- `downloaded_stanza_entry` builds the map from `DOWNLOADED_STANZA_META_KEYS`
+  (Portage `_aux_cache_keys` minus computed `BUILD_ID`/`SIZE`/`_mtime_`/`MD5`, plus
+  `REPO_REVISIONS` from `_init_aux_keys`), `REPO` (from `REPO` or `repository` in
+  metadata), `CPV`, `PATH`, `SIZE`, `MTIME`, `BUILD_ID` (`stanza_build_id`) and
+  digests; fields are sorted with `sort_stanza_fields_for_write` and pass through
+  `omit_stanza_default` (so `SLOT: 0` and `EAPI: 0` are omitted on write, like
+  Portage's `PackageIndex.write`).
+
+## fn stanza_build_id (backlog #1362, 2026-12-26)
+- Pure: for a multi-instance relative path `<cat>/<pn>/<pf>-<id>.gpkg.tar` (or
+  `.xpak`, i.e. `parent().parent()` non-empty) whose stem after `pf` is `-<digits>`,
+  returns `<id>` from the file name; otherwise returns the archive's embedded
+  `BUILD_ID`. Matches portuale's own `portage-binpkg::local_index::scan_binpkg_file`
+  multi-instance rule (filename `PF` + `-<id>` -> `BUILD_ID` = `<id>`), so a later
+  `-K` has `entry.build_id` matching this stanza under `indexed_binpkg` and
+  `local_index_record`. Unit-tested in `ebuild_package::tests` (including
+  `dev-libs/a/a-1.gpkg.tar` not being mistaken for a numbered instance).

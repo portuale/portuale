@@ -1784,3 +1784,108 @@ fn run_package_with_src_phase_skip_still_runs_a_defined_src_phase() {
         "the defined src_compile must still run"
     );
 }
+
+#[test]
+fn stanza_build_id_uses_multi_instance_file_id_else_embedded() {
+    for (rel, embedded, want) in [
+        ("dev-libs/a/a-1-2.gpkg.tar", "1", "2"),
+        ("dev-libs/a/a-1-12.xpak", "3", "12"),
+        ("dev-libs/a/a-1-2.gpkg.tar", "", "2"),
+        ("dev-libs/a/a-1.gpkg.tar", "4", "4"),
+        ("dev-libs/a.gpkg.tar", "5", "5"),
+        ("dev-libs/a/a-1-x.gpkg.tar", "6", "6"),
+    ] {
+        assert_eq!(
+            stanza_build_id(StanzaBuildIdArgs {
+                rel_path: rel,
+                pf: "a-1",
+                embedded,
+            }),
+            want,
+            "{rel}"
+        );
+    }
+}
+
+#[test]
+fn downloaded_index_roundtrip_keeps_other_paths_and_computes_real_digests() {
+    let tmp = tempdir();
+    let pkgdir = tmp.join("pkgdir");
+    std::fs::create_dir_all(pkgdir.join("dev-libs")).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/pkgdir/dev-libs/gpkgreadpkg-1.0.gpkg.tar");
+    let bytes = std::fs::read(&fixture).unwrap();
+    let local_rel = "dev-libs/a/a-1-1.gpkg.tar";
+    std::fs::create_dir_all(pkgdir.join("dev-libs/a")).unwrap();
+    std::fs::write(pkgdir.join(local_rel), b"local build").unwrap();
+    let config = portage_profile::Config {
+        pkgdir: pkgdir.to_string_lossy().to_string(),
+        ..portage_profile::Config::default()
+    };
+    let header = portage_profile::pkgindex_header(&config);
+    write_packages_index_entry(
+        &pkgdir,
+        "dev-libs/a-1",
+        &[
+            ("CPV", "dev-libs/a-1"),
+            ("PATH", local_rel),
+            ("USE", "bar"),
+            ("SIZE", "11"),
+        ],
+        Some(&header.parent),
+    )
+    .unwrap();
+
+    let dl_rel = "dev-libs/a/a-1-2.gpkg.tar";
+    let dl_path = pkgdir.join(dl_rel);
+    std::fs::write(&dl_path, &bytes).unwrap();
+    record_downloaded_binpkg_index(RecordDownloadedBinpkgIndexArgs {
+        pkgdir: &pkgdir,
+        binpkg_path: &dl_path,
+        cpv: "dev-libs/gpkgreadpkg-1.0",
+        config: &config,
+    })
+    .unwrap();
+
+    let stanzas = portage_repo::read_packages_index(&pkgdir);
+    assert_eq!(stanzas.len(), 2, "{stanzas:?}");
+    let local = stanzas
+        .iter()
+        .find(|s| s.get("PATH").map(String::as_str) == Some(local_rel))
+        .unwrap();
+    assert_eq!(local.get("USE").map(String::as_str), Some("bar"));
+    let dl = stanzas
+        .iter()
+        .find(|s| s.get("PATH").map(String::as_str) == Some(dl_rel))
+        .unwrap();
+    assert_eq!(
+        dl.get("SIZE").map(String::as_str),
+        Some(bytes.len().to_string()).as_deref()
+    );
+    for (name, hex) in crate::binpkg::pkgindex_digests(&bytes) {
+        assert_eq!(dl.get(name), Some(&hex), "{name}");
+    }
+
+    remove_packages_index_path(RemovePackagesIndexPathArgs {
+        pkgdir: &pkgdir,
+        rel_path: dl_rel,
+        header: Some(&header.parent),
+    })
+    .unwrap();
+    let after = portage_repo::read_packages_index(&pkgdir);
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_eq!(after[0].get("PATH").map(String::as_str), Some(local_rel));
+
+    let text_before = std::fs::read_to_string(pkgdir.join("Packages")).unwrap();
+    remove_packages_index_path(RemovePackagesIndexPathArgs {
+        pkgdir: &pkgdir,
+        rel_path: dl_rel,
+        header: Some(&header.parent),
+    })
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(pkgdir.join("Packages")).unwrap(),
+        text_before,
+        "a no-op removal does not rewrite Packages"
+    );
+}

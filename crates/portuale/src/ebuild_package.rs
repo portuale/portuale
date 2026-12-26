@@ -549,7 +549,7 @@ fn built_binpkg_stanza_fields<'a>(
 /// to the same `Packages` file cannot interleave.
 // Portage: bintree.py, bintree.inject/_pkgindex_write;
 //   locks.py, lockfile/unlockfile; getbinpkg.py, PackageIndex.write
-fn write_packages_index_entry(
+pub(crate) fn write_packages_index_entry(
     pkgdir: &Path,
     cpv: &str,
     fields: &[(&str, &str)],
@@ -563,19 +563,7 @@ fn write_packages_index_entry(
     std::fs::create_dir_all(pkgdir).map_err(|e| format!("{}: {e}", pkgdir.display()))?;
     let _lock = crate::portage_lock::PortageLockfile::acquire_new_lockfile(&path)?;
 
-    let mut blocks: Vec<String> = Vec::new();
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        for block in text.split("\n\n") {
-            let block = block.trim();
-            if !block.is_empty() {
-                blocks.push(block.to_string());
-            }
-        }
-    }
-    let mut stored_header = String::new();
-    if !blocks.is_empty() {
-        stored_header = blocks.remove(0);
-    }
+    let (stored_header, mut blocks) = read_packages_blocks(&path);
     // Header is always blocks[0]; dedup like Portage's `_inject_file`: by
     // `PATH` when this entry carries one (a different `PATH` is a genuinely
     // different file and survives), else by `CPV` alone.
@@ -591,7 +579,65 @@ fn write_packages_index_entry(
     }
     blocks.push(format_packages_entry(fields).trim().to_string());
 
-    let header_text = match header {
+    write_packages_blocks(WritePackagesBlocksArgs {
+        pkgdir,
+        blocks,
+        stored_header: &stored_header,
+        header,
+        now,
+    })
+    // `_lock` drops here, releasing the flock and unlinking the lock file.
+}
+
+/// Split a `Packages` file's text into its stored header block (empty when
+/// absent) and its entry blocks, each trimmed of outer blank lines.
+fn read_packages_blocks(path: &Path) -> (String, Vec<String>) {
+    let mut blocks: Vec<String> = Vec::new();
+    if let Ok(text) = std::fs::read_to_string(path) {
+        for block in text.split("\n\n") {
+            let block = block.trim();
+            if !block.is_empty() {
+                blocks.push(block.to_string());
+            }
+        }
+    }
+    let stored_header = if blocks.is_empty() {
+        String::new()
+    } else {
+        blocks.remove(0)
+    };
+    (stored_header, blocks)
+}
+
+/// Arguments of [`write_packages_blocks`]. Callers hold the `Packages` lock.
+struct WritePackagesBlocksArgs<'a> {
+    pkgdir: &'a Path,
+    blocks: Vec<String>,
+    stored_header: &'a str,
+    header: Option<&'a portage_profile::HeaderSnapshot>,
+    now: u64,
+}
+
+/// Arguments of [`packages_header_text`].
+struct PackagesHeaderArgs<'a> {
+    stored_header: &'a str,
+    header: Option<&'a portage_profile::HeaderSnapshot>,
+    count: usize,
+    now: u64,
+}
+
+/// The header block of `Packages`: stored keys refreshed from `header`
+/// (or preserved verbatim when `header` is `None` and a header exists), with
+/// `TIMESTAMP`, `PACKAGES` and `VERSION` set.
+// Portage: bintree.py, _update_pkgindex_header
+fn packages_header_text(args: PackagesHeaderArgs<'_>) -> String {
+    let PackagesHeaderArgs {
+        stored_header,
+        header,
+        count,
+        now,
+    } = args;
+    match header {
         Some(snapshot) => {
             let mut kept: std::collections::BTreeMap<String, String> = stored_header
                 .lines()
@@ -609,7 +655,7 @@ fn write_packages_index_entry(
                 }
             }
             kept.insert("TIMESTAMP".to_string(), now.to_string());
-            kept.insert("PACKAGES".to_string(), blocks.len().to_string());
+            kept.insert("PACKAGES".to_string(), count.to_string());
             kept.insert("VERSION".to_string(), "0".to_string());
             kept.into_iter()
                 .filter(|(_, v)| !v.is_empty())
@@ -619,13 +665,31 @@ fn write_packages_index_entry(
         }
         None => {
             if stored_header.is_empty() {
-                stored_header = packages_index_header(now).trim().to_string();
+                packages_index_header(now).trim().to_string()
+            } else {
+                stored_header.to_string()
             }
-            stored_header
         }
-    };
+    }
+}
 
-    let mut text = header_text;
+/// Write entry `blocks` under `header` to `<pkgdir>/Packages` and maintain
+/// `Packages.gz` according to `header` (`None` leaves any `Packages.gz` alone).
+// Portage: getbinpkg.py, PackageIndex.write; bintree.py, _pkgindex_write
+fn write_packages_blocks(args: WritePackagesBlocksArgs<'_>) -> Result<(), String> {
+    let WritePackagesBlocksArgs {
+        pkgdir,
+        blocks,
+        stored_header,
+        header,
+        now,
+    } = args;
+    let mut text = packages_header_text(PackagesHeaderArgs {
+        stored_header,
+        header,
+        count: blocks.len(),
+        now,
+    });
     for block in blocks {
         text.push_str("\n\n");
         text.push_str(&block);
@@ -635,12 +699,36 @@ fn write_packages_index_entry(
     // Portage: getbinpkg.py, PackageIndex._writepkgindex
     text.push_str("\n\n");
 
+    let path = pkgdir.join("Packages");
     std::fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+    sync_packages_gz(SyncPackagesGzArgs {
+        pkgdir,
+        contents: text.as_bytes(),
+        header,
+        now,
+    })
+}
 
-    // Portage's `_pkgindex_write` gzip half. The snapshot's `FEATURES` is
-    // the resolved fold (`make.globals` carries `compress-index` by
-    // default), so a config-less (`None`) write has nothing to judge by
-    // and leaves any existing copy alone.
+/// Arguments of [`sync_packages_gz`].
+struct SyncPackagesGzArgs<'a> {
+    pkgdir: &'a Path,
+    contents: &'a [u8],
+    header: Option<&'a portage_profile::HeaderSnapshot>,
+    now: u64,
+}
+
+/// Portage's `_pkgindex_write` gzip half. The snapshot's `FEATURES` is
+/// the resolved fold (`make.globals` carries `compress-index` by
+/// default), so a config-less (`None`) write has nothing to judge by
+/// and leaves any existing copy alone.
+// Portage: bintree.py, _pkgindex_write
+fn sync_packages_gz(args: SyncPackagesGzArgs<'_>) -> Result<(), String> {
+    let SyncPackagesGzArgs {
+        pkgdir,
+        contents,
+        header,
+        now,
+    } = args;
     let compress_index = header
         .and_then(|snapshot| {
             snapshot
@@ -652,7 +740,7 @@ fn write_packages_index_entry(
     if compress_index {
         // The header just written carries `TIMESTAMP: {now}` (inserted
         // above), which is the mtime Portage stamps into the gzip header.
-        write_packages_gz(pkgdir, text.as_bytes(), now)?;
+        write_packages_gz(pkgdir, contents, now)?;
     } else if header.is_some() {
         let gz_path = pkgdir.join("Packages.gz");
         match std::fs::remove_file(&gz_path) {
@@ -662,7 +750,226 @@ fn write_packages_index_entry(
         }
     }
     Ok(())
-    // `_lock` drops here, releasing the flock and unlinking the lock file.
+}
+
+/// Arguments of [`remove_packages_index_path`].
+pub(crate) struct RemovePackagesIndexPathArgs<'a> {
+    pub(crate) pkgdir: &'a Path,
+    pub(crate) rel_path: &'a str,
+    pub(crate) header: Option<&'a portage_profile::HeaderSnapshot>,
+}
+
+/// Remove every `<pkgdir>/Packages` stanza whose `PATH` is `rel_path`, under
+/// the `Packages` lock. When no stanza matches, `Packages` and `Packages.gz`
+/// are left untouched.
+pub(crate) fn remove_packages_index_path(
+    args: RemovePackagesIndexPathArgs<'_>,
+) -> Result<(), String> {
+    let RemovePackagesIndexPathArgs {
+        pkgdir,
+        rel_path,
+        header,
+    } = args;
+    let path = pkgdir.join("Packages");
+    if !path.is_file() {
+        return Ok(());
+    }
+    let _lock = crate::portage_lock::PortageLockfile::acquire_new_lockfile(&path)?;
+    let (stored_header, mut blocks) = read_packages_blocks(&path);
+    let before = blocks.len();
+    let want = format!("PATH: {rel_path}");
+    blocks.retain(|b| !b.lines().any(|l| l == want));
+    if blocks.len() == before {
+        return Ok(());
+    }
+    write_packages_blocks(WritePackagesBlocksArgs {
+        pkgdir,
+        blocks,
+        stored_header: &stored_header,
+        header,
+        now: now_unix_time()?,
+    })
+}
+
+/// Arguments of [`record_downloaded_binpkg_index`].
+pub(crate) struct RecordDownloadedBinpkgIndexArgs<'a> {
+    pub(crate) pkgdir: &'a Path,
+    pub(crate) binpkg_path: &'a Path,
+    pub(crate) cpv: &'a str,
+    pub(crate) config: &'a portage_profile::Config,
+}
+
+/// Record a binpkg file downloaded into `$PKGDIR` in `<pkgdir>/Packages`:
+/// replace any stanza with the same `PATH` and keep every other stanza. Size,
+/// mtime and digests come from the file on disk; the rest of the metadata
+/// comes from the archive itself.
+// Portage: bintree.py, bintree.inject/_pkgindex_entry
+pub(crate) fn record_downloaded_binpkg_index(
+    args: RecordDownloadedBinpkgIndexArgs<'_>,
+) -> Result<(), String> {
+    let RecordDownloadedBinpkgIndexArgs {
+        pkgdir,
+        binpkg_path,
+        cpv,
+        config,
+    } = args;
+    let rel_path = binpkg_path
+        .strip_prefix(pkgdir)
+        .map_err(|e| format!("{}: {e}", binpkg_path.display()))?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let name = binpkg_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    let meta = if name.ends_with(".gpkg.tar") {
+        crate::binpkg::read_gpkg_metadata(binpkg_path)
+    } else {
+        crate::binpkg::read_xpak_metadata(binpkg_path)
+    }
+    .map_err(|e| e.to_string())?;
+    let bytes =
+        std::fs::read(binpkg_path).map_err(|e| format!("{}: {e}", binpkg_path.display()))?;
+    let st =
+        std::fs::metadata(binpkg_path).map_err(|e| format!("{}: {e}", binpkg_path.display()))?;
+    let mtime = crate::binpkg::file_mtime(&st).to_string();
+    let entry = downloaded_stanza_entry(DownloadedStanzaArgs {
+        meta: &meta,
+        cpv,
+        rel_path: &rel_path,
+        size: bytes.len(),
+        mtime: &mtime,
+        digests: &crate::binpkg::pkgindex_digests(&bytes),
+    });
+    let mut fields: Vec<(&str, &str)> = entry
+        .iter()
+        .map(|(k, v)| (k.as_str(), omit_stanza_default(k, v)))
+        .collect();
+    sort_stanza_fields_for_write(&mut fields);
+    write_packages_index_entry(
+        pkgdir,
+        cpv,
+        &fields,
+        Some(&portage_profile::pkgindex_header(config).parent),
+    )
+}
+
+/// Metadata keys of a `Packages` stanza taken from the archive itself.
+// Portage: bintree.py, _aux_cache_keys and _init_aux_keys
+const DOWNLOADED_STANZA_META_KEYS: &[&str] = &[
+    "BDEPEND",
+    "BUILD_TIME",
+    "CHOST",
+    "DEFINED_PHASES",
+    "DEPEND",
+    "EAPI",
+    "IDEPEND",
+    "IUSE",
+    "KEYWORDS",
+    "LICENSE",
+    "MASKED_USE",
+    "PDEPEND",
+    "PROPERTIES",
+    "PROVIDES",
+    "RDEPEND",
+    "REPO_REVISIONS",
+    "REQUIRES",
+    "RESTRICT",
+    "SLOT",
+    "USE",
+    "USER_PATCHES",
+];
+
+/// Arguments of [`downloaded_stanza_entry`].
+struct DownloadedStanzaArgs<'a> {
+    meta: &'a std::collections::HashMap<String, String>,
+    cpv: &'a str,
+    rel_path: &'a str,
+    size: usize,
+    mtime: &'a str,
+    digests: &'a [(&'static str, String)],
+}
+
+/// The `Packages` stanza map of a downloaded binpkg, with `MTIME` and `REPO`
+/// already under their on-disk key names.
+fn downloaded_stanza_entry(
+    args: DownloadedStanzaArgs<'_>,
+) -> std::collections::HashMap<String, String> {
+    let DownloadedStanzaArgs {
+        meta,
+        cpv,
+        rel_path,
+        size,
+        mtime,
+        digests,
+    } = args;
+    let mut entry = std::collections::HashMap::new();
+    for key in DOWNLOADED_STANZA_META_KEYS {
+        if let Some(v) = meta.get(*key).filter(|v| !v.is_empty()) {
+            entry.insert((*key).to_string(), v.clone());
+        }
+    }
+    if let Some(repo) = meta
+        .get("REPO")
+        .or_else(|| meta.get("repository"))
+        .filter(|v| !v.is_empty())
+    {
+        entry.insert("REPO".to_string(), repo.clone());
+    }
+    let embedded_id = meta.get("BUILD_ID").map_or("", String::as_str);
+    let pf = cpv.split_once('/').map_or(cpv, |(_, pf)| pf);
+    let build_id = stanza_build_id(StanzaBuildIdArgs {
+        rel_path,
+        pf,
+        embedded: embedded_id,
+    });
+    if !build_id.is_empty() {
+        entry.insert("BUILD_ID".to_string(), build_id);
+    }
+    entry.insert("CPV".to_string(), cpv.to_string());
+    entry.insert("PATH".to_string(), rel_path.to_string());
+    entry.insert("SIZE".to_string(), size.to_string());
+    entry.insert("MTIME".to_string(), mtime.to_string());
+    for (name, hex) in digests {
+        entry.insert((*name).to_string(), hex.clone());
+    }
+    entry
+}
+
+/// Arguments of [`stanza_build_id`].
+struct StanzaBuildIdArgs<'a> {
+    rel_path: &'a str,
+    pf: &'a str,
+    embedded: &'a str,
+}
+
+/// `BUILD_ID` for a downloaded stanza: the numeric suffix of a multi-instance
+/// `<cat>/<pn>/<pf>-<id>.<ext>` file name (matching portuale's local scan),
+/// else the archive's own `BUILD_ID`.
+fn stanza_build_id(args: StanzaBuildIdArgs<'_>) -> String {
+    let StanzaBuildIdArgs {
+        rel_path,
+        pf,
+        embedded,
+    } = args;
+    let path = Path::new(rel_path);
+    let multi_instance = path
+        .parent()
+        .and_then(Path::parent)
+        .is_some_and(|p| !p.as_os_str().is_empty());
+    if multi_instance
+        && let Some(name) = path.file_name().and_then(|n| n.to_str())
+        && let Some(stem) = name
+            .strip_suffix(".gpkg.tar")
+            .or_else(|| name.strip_suffix(".xpak"))
+        && let Some(rest) = stem.strip_prefix(pf)
+        && let Some(id) = rest.strip_prefix('-')
+        && !id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_digit())
+    {
+        return id.to_string();
+    }
+    embedded.to_string()
 }
 
 /// Portage's `_pkgindex_write` gzip half: the same bytes as `Packages`,
@@ -1081,7 +1388,7 @@ fn multi_instance_binpkg_suffix(binpkg_format: &str) -> Result<&'static str, Str
 /// call (no long-lived index to consult), then incremented past any occupied
 /// name. Single-process: existence alone is enough, no placeholder-file dance.
 // Portage: bintree.py, _allocate_filename_multi
-fn allocate_binpkg_build_id(
+pub(crate) fn allocate_binpkg_build_id(
     pkgdir: &Path,
     category: &str,
     pn: &str,
