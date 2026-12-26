@@ -25,7 +25,7 @@ Digest checks of a `$PKGDIR` binpkg against the index, and checksum-failure rena
 - The `Expected:` value for a size mismatch: the parsed number, except a sentinel parse (negative/out-of-range `SIZE`) prints the index's own trimmed text (leading `+` stripped) the way Portage prints its parsed `int` (`-1`, not the sentinel).
 
 ## fn apply_checksum_filter
-- Ports `portage.checksum._hash_filter` + `_apply_hash_filter`: filters the uppercase hash names against `PORTAGE_CHECKSUM_FILTER`, always preserving at least one hash (backlog #436d). Moved here from `emerge_getbinpkg.rs` (#578) so both verifiers share it. Portage keeps one survivor by frozenset order (nondeterministic 6/6 over 12 processes in S0); this keeps the last in sorted order -- one of Portage's two possible outcomes.
+- Moved to `portage_fetch::apply_checksum_filter` so distfile fetch and the binpkg verifier share one implementation; `selected_digest_names` calls it. Ports `portage.checksum._hash_filter` + `_apply_hash_filter`: filters hash names against `PORTAGE_CHECKSUM_FILTER`, always preserving at least one hash (backlog #436d).
 
 ## const VERIFIED_DIGESTS (#578, #582)
 - Every digest the verifier hashes: `BLAKE2B BLAKE2S MD5 RMD160 SHA1 SHA256 SHA3_256 SHA3_512 SHA512 WHIRLPOOL`, ASCII-sorted like `verify_all`'s `sorted(verifiable_hash_types)`; `size` is handled separately, never filtered. This is also the full `get_valid_checksum_keys()` set, so the remote guard (`index_has_size_and_checksum`) reads it instead of keeping a second list.

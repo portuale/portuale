@@ -432,6 +432,78 @@ impl FetchCommands {
     }
 }
 
+/// Applies `PORTAGE_CHECKSUM_FILTER` to `hashes`: keeps the hashes the
+/// filter accepts, but always at least one (`portage.checksum._hash_filter`
+/// / `_apply_hash_filter`). A `None` / empty filter or one whose last token
+/// is `*` leaves every name in place.
+pub fn apply_checksum_filter(mut hashes: Vec<String>, filter_str: Option<&str>) -> Vec<String> {
+    let Some(filter_str) = filter_str else {
+        return hashes;
+    };
+    let tokens: Vec<String> = filter_str
+        .split_whitespace()
+        .map(|s| s.to_ascii_uppercase())
+        .collect();
+    if tokens.is_empty() || tokens.last().map(String::as_str) == Some("*") || hashes.len() <= 1 {
+        return hashes;
+    }
+    let accepts = |hash_name: &str| -> bool {
+        let hash_name = hash_name.to_ascii_uppercase();
+        for token in tokens.iter().rev() {
+            if token == "*" || *token == hash_name {
+                return true;
+            }
+            if let Some(rest) = token.strip_prefix('-')
+                && (rest == "*" || rest == hash_name)
+            {
+                return false;
+            }
+        }
+        false
+    };
+    let mut i = 0;
+    while i < hashes.len() && hashes.len() > 1 {
+        if !accepts(&hashes[i]) {
+            hashes.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    hashes
+}
+
+/// Narrows a Manifest entry's hashes with `PORTAGE_CHECKSUM_FILTER`, keeping
+/// the size and at least one verifiable hash (`_apply_hash_filter`).
+pub fn filter_distfile_digests(
+    digests: &DistfileDigests,
+    filter_str: Option<&str>,
+) -> DistfileDigests {
+    let Some(filter_str) = filter_str else {
+        return digests.clone();
+    };
+    let known: Vec<String> = digests
+        .hashes
+        .keys()
+        .filter(|name| canonical_manifest_hash(name).is_some())
+        .cloned()
+        .collect();
+    let kept = apply_checksum_filter(known.clone(), Some(filter_str));
+    if kept.len() == known.len() {
+        return digests.clone();
+    }
+    let kept: std::collections::HashSet<String> = kept.into_iter().collect();
+    let hashes = digests
+        .hashes
+        .iter()
+        .filter(|(name, _)| kept.contains(*name))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    DistfileDigests {
+        size: digests.size,
+        hashes,
+    }
+}
+
 /// Portage `varexpand` + `shlex.split` over the selected command
 /// (Portage `fetch.py`): variables are substituted, then the string is
 /// split into argv with POSIX quoting rules -- never run through a shell.
@@ -1888,6 +1960,48 @@ mod tests {
         let digests = DistfileDigests { size: 11, hashes };
         let err = verify_digests(&path, &digests).unwrap_err();
         assert!(err.to_string().contains("SHA512 mismatch"), "{err}");
+    }
+
+    #[test]
+    fn apply_checksum_filter_matches_portage() {
+        let names = || vec!["BLAKE2B".to_string(), "SHA512".to_string()];
+        assert_eq!(apply_checksum_filter(names(), None), names());
+        assert_eq!(apply_checksum_filter(names(), Some("")), names());
+        assert_eq!(apply_checksum_filter(names(), Some("*")), names());
+        assert_eq!(
+            apply_checksum_filter(names(), Some("-* SHA512")),
+            vec!["SHA512".to_string()]
+        );
+        assert_eq!(
+            apply_checksum_filter(names(), Some("* -SHA512")),
+            vec!["BLAKE2B".to_string()]
+        );
+        assert_eq!(
+            apply_checksum_filter(names(), Some("sha512")),
+            vec!["SHA512".to_string()]
+        );
+        assert_eq!(
+            apply_checksum_filter(vec!["SHA512".to_string()], Some("-* SHA512")),
+            vec!["SHA512".to_string()],
+            "a lone hash always survives"
+        );
+    }
+
+    #[test]
+    fn filter_distfile_digests_keeps_the_size_and_the_surviving_hash() {
+        let mut hashes = HashMap::new();
+        hashes.insert("BLAKE2B".to_string(), "bad".to_string());
+        hashes.insert("SHA512".to_string(), "good".to_string());
+        let digests = DistfileDigests { size: 5000, hashes };
+        let filtered = filter_distfile_digests(&digests, Some("-* SHA512"));
+        assert_eq!(filtered.size, 5000);
+        assert_eq!(filtered.hashes.len(), 1);
+        assert_eq!(
+            filtered.hashes.get("SHA512").map(String::as_str),
+            Some("good")
+        );
+        assert_eq!(filter_distfile_digests(&digests, None), digests);
+        assert_eq!(filter_distfile_digests(&digests, Some("*")), digests);
     }
 
     #[test]

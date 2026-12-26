@@ -42,6 +42,7 @@
 - Backlog #174: a merge-time binpkg digest failure already printed Portage's full tail -- no `emerge:` line either (Portage exits a merge failure via `FAILURE`, not the action error path). Backlog #187 extends the same silence to the missing-file sentinel (Portage's `BinpkgVerifier`'s ENOENT arm).
 - Backlog #231 (a): Portage's `post_emerge.py:155` prints the notice regardless of retval -- gated on the vdb having changed (`:112-117`), which here is `still.len() < entries.len()` (the same structural approximation as the non-resume failure arms' `merge_failure_news_notice`).
 - #333: `CONFIG_PROTECT[_MASK]` from the resolved config, as the non-resume `emerge` path does.
+- Backlog #1372: `MergeOptions::apply_distdir` takes `DISTDIR` from the calling env over the resolved config, so a resumed source build fetches and links against `make.conf`'s `DISTDIR`.
 - An all-source resume list keeps going through `run_source_merge` (full `--jobs`/`--load-average` scheduler support); a mergelist with at least one resumed binary entry (Portage's own resume mergelist can mix both -- `ResumeEntryKind`) goes through `run_merge_plan` instead, the same per-entry binary-vs-source dispatch `--getbinpkg` itself already uses.
 
 ## fn run_resume scope replay (#512)

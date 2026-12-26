@@ -64,46 +64,6 @@ pub(crate) fn index_size_expected(record: &HashMap<String, String>, parsed: u64)
     parsed.to_string()
 }
 
-/// Applies `PORTAGE_CHECKSUM_FILTER` to `hashes`, keeping at least one hash
-/// (`portage.checksum._hash_filter` / `_apply_hash_filter`).
-pub(crate) fn apply_checksum_filter(
-    mut hashes: Vec<String>,
-    filter_str: Option<&str>,
-) -> Vec<String> {
-    let Some(filter_str) = filter_str else {
-        return hashes;
-    };
-    let tokens: Vec<String> = filter_str
-        .split_whitespace()
-        .map(|s| s.to_ascii_uppercase())
-        .collect();
-    if tokens.is_empty() || tokens.last().map(String::as_str) == Some("*") || hashes.len() <= 1 {
-        return hashes;
-    }
-    let accepts = |hash_name: &str| -> bool {
-        for token in tokens.iter().rev() {
-            if token == "*" || token == hash_name {
-                return true;
-            }
-            if let Some(rest) = token.strip_prefix('-')
-                && (rest == "*" || rest == hash_name)
-            {
-                return false;
-            }
-        }
-        false
-    };
-    let mut i = 0;
-    while i < hashes.len() && hashes.len() > 1 {
-        if !accepts(&hashes[i]) {
-            hashes.remove(i);
-        } else {
-            i += 1;
-        }
-    }
-    hashes
-}
-
 /// Every digest the verifier hashes over the file, ASCII-sorted the way
 /// Portage's `verify_all` iterates `sorted(verifiable_hash_types)`
 /// (`RMD160`/`WHIRLPOOL` included: Portage verifies them whenever the host
@@ -136,7 +96,7 @@ pub fn selected_digest_names(
         .filter(|algo| record.get(**algo).is_some_and(|s| !s.is_empty()))
         .map(|algo| (*algo).to_string())
         .collect();
-    apply_checksum_filter(names, checksum_filter)
+    portage_fetch::apply_checksum_filter(names, checksum_filter)
 }
 
 /// The verified-file cache key: the file's size, mtime in nanoseconds and

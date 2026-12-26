@@ -332,6 +332,13 @@ impl MergeOptions {
             self.package_empty_abort = v == "1";
         }
     }
+
+    /// Set `distdir` from the calling environment, else the resolved config,
+    /// else `make.globals`' default.
+    /// Portage: config.py; cnf/make.globals:30
+    pub fn apply_distdir(&mut self, config: &portage_profile::Config) {
+        self.distdir = portage_repo::distdir_from_env_or_config(config);
+    }
 }
 
 pub use portage_binpkg::XattrPolicy;

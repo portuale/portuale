@@ -209,10 +209,10 @@ see `emerge_build/pretend_pass.md`.
 - The `<pkgdir>/Packages` index record vouching for a local binpkg merge (Portage `bintree._get_digests`' own index read, backlog #174): the stanza whose `CPV` is `<category>/<package>-<version>`. With several (multi-instance `BUILD_ID`s), the `BUILD_ID` picks -- else the stanza whose `PATH` basename is the located file's own name, so a moved file still verifies against its own record. `None` when no stanza vouches (the file was synthesized at scan from its own bytes). A record without `SIZE` still returns here -- Portage's "verifies nothing without one" (`BinpkgVerifier._start`'s early OK) lives in `verify_binpkg_against_index`, not in the lookup.
 
 ## fn checksum_filter_from_config
-- Reads `PORTAGE_CHECKSUM_FILTER` from the process env first, then `config.other_vars` (backlog #436d).
+- Reads `PORTAGE_CHECKSUM_FILTER` from the process env first, then `config.other_vars` (backlog #436d); delegates to `crate::fetch::checksum_filter_from_config` so distfile and binpkg verification share the lookup.
 
 ## fn apply_checksum_filter
-- Moved to `crate::binpkg::digest` (#578, shared with the local verifier); see there. Ports `portage.checksum._hash_filter` / `_apply_hash_filter`.
+- Moved to `portage_fetch::apply_checksum_filter` (`portage-fetch` crate, shared with distfile fetch); `portage-binpkg`'s `selected_digest_names` calls it. Ports `portage.checksum._hash_filter` / `_apply_hash_filter`.
 
 ## fn verified_digest_names_filtered
 - Ports `BinpkgVerifier._start` / `_display_success`: uppercase hash names present in the index record (filtered by `PORTAGE_CHECKSUM_FILTER`) plus `size`, ASCII-sorted (`MD5 SHA1 size`); `None` without a parseable `SIZE` (backlog #428, #436d).

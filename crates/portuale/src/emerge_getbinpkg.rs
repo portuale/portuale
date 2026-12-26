@@ -2253,10 +2253,7 @@ pub(crate) struct DownloadAndVerifyArgs<'a> {
 
 /// `PORTAGE_CHECKSUM_FILTER`: process env first, then `config.other_vars`.
 pub(crate) fn checksum_filter_from_config(config: &portage_profile::Config) -> Option<String> {
-    std::env::var("PORTAGE_CHECKSUM_FILTER")
-        .ok()
-        .or_else(|| config.other_vars.get("PORTAGE_CHECKSUM_FILTER").cloned())
-        .filter(|s| !s.trim().is_empty())
+    crate::fetch::checksum_filter_from_config(Some(config))
 }
 
 /// Arguments of [`print_user_patch_table`].

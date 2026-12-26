@@ -41,6 +41,9 @@ Env-var-sourced merge options for `run_merge` plus the `movefile` xattr policy.
 ## impl MergeOptions::apply_package_empty_abort
 - Backlog #1323 (wave W-3). Reads `PORTAGE_PACKAGE_EMPTY_ABORT` from the calling environment first, else the resolved config, into `bool package_empty_abort` (`true` only for the literal `"1"`, Portage's `settings.get("PORTAGE_PACKAGE_EMPTY_ABORT") == "1"`, `vartree.py:4696`). Default false (the variable is not in `make.globals`). Called from the same three config-resolution paths as `apply_collision_ignore`.
 
+## impl MergeOptions::apply_distdir
+- Sets `distdir` from the calling environment first, else the resolved config's `DISTDIR` scalar (`portage_repo::distdir_from_env_or_config`), else `make.globals`' default. Called by `merge_setup` and `resume` so source merges, `--fetchonly` and `--resume` use the same `make.conf` `DISTDIR` the standalone `ebuild` path already resolves (`ebuild.rs`); a `RESTRICT=fetch` file placed there is found and downloads land there instead of `/var/cache/distfiles`. Portage: `config.py` env layer over `make.conf`; `cnf/make.globals:30`.
+
 ## impl MergeOptions::apply_config_protect
 - Backlog #333. Portage `dblink._get_protect_obj` (vartree.py:2063-2072) and quickpkg's `include_config` filter (vartree.py:2340-2350) read `settings["CONFIG_PROTECT"]`: the incremental fold of env.d, `make.globals`, the profile chain, `make.conf` and the calling env (config.py:2735-2736), which `Config::resolved_incremental` already computes (`emerge --info` prints it byte-identical to Portage). `from_env` read only the process env, so a merge started without the login shell's exported `CONFIG_PROTECT` protected `/etc` alone.
 

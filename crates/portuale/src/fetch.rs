@@ -74,6 +74,10 @@ pub struct FetchOptions {
     /// Portage's `PORTAGE_FETCH_CHECKSUM_TRY_MIRRORS` (default 5): stop trying
     /// locations after this many digest failures.
     pub checksum_failure_max_tries: usize,
+    /// Portage's `PORTAGE_CHECKSUM_FILTER`: restricts which Manifest hashes
+    /// are verified and printed; `None` checks every hash. See
+    /// [`checksum_filter_from_config`].
+    pub checksum_filter: Option<String>,
     /// The resolved `FETCHCOMMAND`/`RESUMECOMMAND` family; `None` keeps the
     /// `make.globals` defaults. Built via [`fetch_commands_from_config`].
     pub fetch_commands: Option<portage_fetch::FetchCommands>,
@@ -104,6 +108,7 @@ impl Default for FetchOptions {
             verify_digests: true,
             mirror_cache_now: None,
             checksum_failure_max_tries: 5,
+            checksum_filter: None,
             fetch_commands: None,
             cpv: None,
             ro_distdirs: Vec::new(),
@@ -136,6 +141,15 @@ pub(crate) fn wget_fetch_quiet(
 /// empty, like Portage's missing settings key).
 pub fn portage_ssh_opts_from_config(config: &portage_profile::Config) -> Option<String> {
     config.other_vars.get("PORTAGE_SSH_OPTS").cloned()
+}
+
+/// `PORTAGE_CHECKSUM_FILTER`: the calling environment first, then the
+/// resolved config's scalar; empty or absent disables filtering.
+pub fn checksum_filter_from_config(config: Option<&portage_profile::Config>) -> Option<String> {
+    std::env::var("PORTAGE_CHECKSUM_FILTER")
+        .ok()
+        .or_else(|| config.and_then(|c| c.other_vars.get("PORTAGE_CHECKSUM_FILTER").cloned()))
+        .filter(|s| !s.trim().is_empty())
 }
 
 /// The `FETCHCOMMAND` family out of a resolved config: plain scalars plus
@@ -546,13 +560,15 @@ pub fn fetch_src_uri(
         // A Manifest line with only unknown algorithms is refused here, once,
         // before any lock, copy or download, so no good file is renamed aside.
         portage_fetch::digests_usable(&entry.filename, digests).map_err(|e| e.to_string())?;
+        let checked =
+            portage_fetch::filter_distfile_digests(digests, options.checksum_filter.as_deref());
         let _lock = if options.distlocks {
             Some(PortageLockfile::acquire_new_lockfile(&dest)?)
         } else {
             None
         };
 
-        let mut already_verified = dest.is_file() && verify_digests(&dest, digests).is_ok();
+        let mut already_verified = dest.is_file() && verify_digests(&dest, &checked).is_ok();
 
         // `PORTAGE_RO_DISTDIRS`: a verified read-only copy is symlinked into a
         // writable DISTDIR -- before the fsmirrors copy and every download.
@@ -573,7 +589,7 @@ pub fn fetch_src_uri(
                     now: 0.0,
                 });
                 let source = std::path::PathBuf::from(source);
-                if verify_digests(&source, digests).is_ok() {
+                if verify_digests(&source, &checked).is_ok() {
                     let _ = std::fs::remove_file(&dest);
                     if std::os::unix::fs::symlink(&source, &dest).is_ok() {
                         already_verified = true;
@@ -588,7 +604,7 @@ pub fn fetch_src_uri(
         if !already_verified && !dest.exists() && has_enough_space(&options.distdir, digests.size) {
             let fsmirrors = fsmirrors(&custommirrors, &options.gentoo_mirrors);
             if copy_from_fsmirrors(&fsmirrors, &entry.filename, &digests.hashes, options, &dest)? {
-                match verify_digests(&dest, digests) {
+                match verify_digests(&dest, &checked) {
                     Ok(()) => already_verified = true,
                     // A short copy is kept to resume from; a full-size corrupt
                     // one is replaced by the download.
@@ -700,7 +716,7 @@ pub fn fetch_src_uri(
                     },
                 );
                 match attempt {
-                    Ok(()) => match verify_digests(&dest, digests) {
+                    Ok(()) => match verify_digests(&dest, &checked) {
                         Ok(()) => {
                             fetched = true;
                             break;
@@ -746,7 +762,7 @@ pub fn fetch_src_uri(
                 ));
             }
         }
-        print_verified_line(&entry.filename, digests);
+        print_verified_line(&entry.filename, &checked);
         filenames.push(entry.filename.clone());
     }
     Ok(filenames)

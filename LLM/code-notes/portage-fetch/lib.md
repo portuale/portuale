@@ -75,6 +75,12 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 ## fn verify_digests_reader
 - The bytes come from a reader -- the gpkg outer-container member stream (`#58` S5), so a large member is neither buffered in memory nor copied to a scratch file. `name` labels the member in the error messages (the `path` field the file variant fills with the on-disk path).
 
+## fn apply_checksum_filter
+- Ports `portage.checksum._hash_filter` + `_apply_hash_filter`: whitespace tokens uppercased, a leading `-` negates, `*` matches every hash, the last matching token wins; an empty filter or one whose last token is `*` is transparent; at least one hash always survives. Moved here from `portage-binpkg` so distfile (`filter_distfile_digests`) and binpkg (`selected_digest_names`) verification share it. Hash names are compared case-insensitively so a lowercase Manifest key is filtered too.
+
+## fn filter_distfile_digests
+- Applies `apply_checksum_filter` to a Manifest entry's known hash names (`canonical_manifest_hash`), preserving `size` and keeping the original entry when the filter is transparent, removes nothing, or there is at most one known hash -- the unknown names therefore stay for `digests_usable`, and only a real narrowing drops them, mirroring Portage's `_apply_hash_filter` (which counts only `hashfunc_keys` and rebuilds a narrowed dict without the unknown keys).
+
 ## fn plan_fetch_command
 - Both `FETCHCOMMAND` and `RESUMECOMMAND` are selected and `${FILE}`-checked regardless of which one this attempt runs (`fetch.py:1667-1716`).
 - The `${FILE}` refusal, verbatim: each command missing the parameter prints its own `!!! <VAR> does not contain the required ${FILE} parameter.` line, then the shared make.conf(5) hint, and the fetch aborts only when the distfile name differs from the URL basename (`fetch.py:1713-1715`: `if myfile != os.path.basename(loc): return 0`). When the names match, Portage falls through and runs the command anyway (`wget -P "${DISTDIR}" "${URI}"` still lands the right file).
@@ -92,6 +98,7 @@ Portage SRC_URI flattening, Manifest digest parsing, and content-digest verifica
 - `download_with_commands_warns_for_both_commands_and_aborts_only_when_renamed` (#70 R3): the abort's messages travel in the `Err` (where this crate's callers surface command diagnostics).
 - `flatten_src_uri_negated_conditional_is_active_when_the_flag_is_unset`: `is_set` here stands in for the always-empty USE set (every flag unset).
 - `verify_digests_accepts_a_real_matching_file` / `verify_digests_reader_matches_verify_digests_on_the_same_bytes`: the digests are the standard test-vector values for the literal bytes "hello world", not invented. The gpkg outer-container path (`#58` S5) streams a member through the reader variant; the bytes and the two digests are the same "hello world" vectors as the file tests.
+- `apply_checksum_filter_matches_portage` / `filter_distfile_digests_keeps_the_size_and_the_surviving_hash`: the `PORTAGE_CHECKSUM_FILTER` token grammar (`-* SHA512`, `* -SHA512`, `sha512`, lone-hash survival, transparent `*`/empty/absent) and the entry-level narrowing (size kept, filtered hash dropped).
 - `parse_thirdpartymirrors_reads_a_real_grabdict_style_file`: `bare-name-no-urls` pins the `empty=0` skip.
 - `resolve_mirror_candidates_tries_custommirrors_before_thirdpartymirrors`: Portage's "Try user-defined mirrors first".
 - `shell_split`: inside double quotes only `\"`/`\\` lose the backslash; `\$`, `` \` ``, `\ ` keep it (fetch commands run through `shlex.split`, not a shell).
