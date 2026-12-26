@@ -68,7 +68,18 @@ pub(crate) fn run_depend_phase(
         .arg("bash")
         .arg(bin_dir.join("ebuild.sh"))
         .arg("depend");
+    let unexported: Vec<String> = vars
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "PORTAGE_EBUILD_EXTRA_SOURCE")
+        .map(|(_, path)| extra_source_unexported_names(Path::new(path)))
+        .unwrap_or_default();
     cmd.envs(vars);
+    // The command inherits this process's environment; drop any exported
+    // copy of a variable the EAPI 9+ extra source file assigns unexported.
+    for name in &unexported {
+        cmd.env_remove(name);
+    }
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null());
     let out = cmd.output().map_err(|e| DependError {

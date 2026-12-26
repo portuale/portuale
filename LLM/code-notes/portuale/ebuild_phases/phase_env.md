@@ -5,6 +5,7 @@ The environment variables and PATH a phase runs with.
 - Call-site extras (`ebuild_package`'s `PKGDIR`/`PORTAGE_BINPKG_TMPFILE`) arrive via `extra_env`.
 - Downstream `cmd.envs` is last-wins, so seeding config base first, computed literals next, `extra_env` last gives the right precedence.
 - The standalone base is computed once for both the `USE` entry and the seeding pairs.
+- Order (#1295/#1296): config base, computed literals, `extra_env`, then `append_config_root_env_d` (only when `filter_calling_env` is false) fills missing env.d keys, then `apply_eapi_phase_env`, then `unexport_pms_vars` (EAPI 9+), then `finish_phase_env_vars`.
 - Portage EPREFIX support is never enabled here (`EPREFIX=""` unconditionally below), so Portage `ED="${D}"` (no prefix-relative adjustment) collapses to exactly `D`'s own value -- no separate computation needed.
 - #160: Portage `config.environ()`'s `filter_calling_env` drops every config/calling-env variable not on `environ_whitelist` once this phase's own `${T}/environment` exists, leaving the saved environment to supply it -- so an earlier phase's `unset` (ninja's `unset CFLAGS`) sticks. See `filter_calling_env`'s own doc comment.
 - Portage `doebuild_environment()` assigns its computed values *after* the config is built, so they win over a same-named config key: the resolved-config base pairs seed `vars` first and the computed literal below overrides them (downstream `cmd.envs` is last-wins), while the merge path's `extra_env` still overrides both at the end.
@@ -65,6 +66,22 @@ The environment variables and PATH a phase runs with.
 
 ## fn eapi_path_var
 - Portage `config.environ()`'s path-variable shape (`config.py:3392-3395`): `D`/`ED`/`ROOT`/`EROOT` end with a trailing `/` only for EAPI <= 6 (`eapi.py:307`, `path_variables_end_with_trailing_slash`); later EAPIs `rstrip("/")` them, so `ROOT=/` is exported as `""` and `${ROOT}/usr/src/linux` (`linux-info.eclass`) stays `/usr/src/linux`. `value` is passed with its trailing slash.
+
+## const UNEXPORTED_PMS_VARS
+- #1296: PMS EAPI 9 (`ebuild-env-vars.tex` table `tab:export-vars` under `sec:ebuild-env-vars`) says variables are not exported; the package manager must keep them as unexported shell variables, except `SYSROOT`, `ESYSROOT`, `BROOT`, `TMPDIR` and `HOME`, which are always exported. The list transcribes PMS 11.1 Defined Variables (minus those five exceptions), PMS 7.4 Magic ebuild-defined variables (`ECLASS`, `INHERITED`, `DEFINED_PHASES`) and PMS 5.3.2 Specific variables and their meanings (`ARCH`, `CONFIG_PROTECT*`, `USE_EXPAND*`, `IUSE_IMPLICIT`, `ENV_UNSET`). `ARCH` follows PMS 5.3.2 even though Portage's `_unexported_pms_vars` leaves it exported (Portage 327efffc9 on atlas `g16_env 9`).
+
+## fn pms_unexport_names / fn unexport_pms_vars
+- `pms_unexport_names` adds the dynamic names PMS 5.3.2 names: every token of `USE_EXPAND` and `USE_EXPAND_UNPREFIXED`, and `USE_EXPAND_VALUES_<v>` for each token `v` of `USE_EXPAND_IMPLICIT`.
+- `unexport_pms_vars` runs only when `EapiAttrs::exports_pms_vars` is false (EAPI 9+; `eapi.rs` gives `n <= 8`). The moved variables are written as unexported assignments to `${T}/.portage-ebuild-extra-source-<phase>` and `PORTAGE_EBUILD_EXTRA_SOURCE` points at it, matching Portage's `doebuild_environment` (`doebuild.py:2242-2318`): `bin/isolated-functions.sh` sources the file at ebuild startup and helpers that source `isolated-functions.sh` re-read it. `phase-functions.sh` marks the PMS variables readonly later, so EAPI 9 gives `declare -r`/`declare --` shell variables. The first line is a `# portuale-unexported: ...` marker so the spawners can strip any pre-existing exported copy (bash) or `unset` it first (brush).
+
+## fn extra_source_unexported_names
+- Reads the marker line from the extra source file; shared by `phase_setup_script` (brush unset lines), `spawn_bash_script` (drops those names from the whitelisted calling-env passthrough) and `run_depend_phase` (`env_remove` on the inherited environment). Without it an exported caller variable (for example `ROOT` in the contract fixture env) would put the variable back into the phase environment.
+
+## fn append_config_root_env_d / fn env_d_phase_key
+- #1295: Portage's `config._get_env_d` (`config.py:1172-1235`) merges the build root's `etc/profile.env` with the target root's. Portuale's config resolution reads only the target eroot, so a split root (`ROOT=target_root`, config/running root elsewhere) lost the config root's env.d variables (atlas `g16_env 9`: `MYENVD`). `append_config_root_env_d` parses `<config_root>/etc/profile.env` with the shared `crate::env_d::parse_env_d` (W-6) and adds only keys absent from `vars`, so make.conf/profile/computed values keep precedence. It runs only when `filter_calling_env` is false (phase 1 and standalone `setup`): later phases get the saved `${T}/environment`, so an ebuild's `unset` still sticks. `env_d_phase_key` applies the same `ENVIRON_FILTER`/`ENV_BLACKLIST`/`PORTUALE_COMPUTED` filters as `phase_environ` and leaves `USE*`/`ENV_UNSET`/`PROFILE_ONLY_VARIABLES` to config resolution.
+
+## fn phase_setup_script (EAPI 9 extra source)
+- Brush: after the inherited-env `unset` loop, variables listed in the extra source marker are `unset` too, so an exported copy from the host cannot keep its export attribute before `bin/ebuild.sh` sources the extra file.
 
 ## fn shell_single_quote
 - A POSIX single-quoted shell word: everything between `'…'` is literal, and an embedded `'` is the usual `'\''` close/escape/reopen dance. `$`, backticks, `\`, `"`, whitespace and newlines are all inert inside it. Used by `phase_setup_script` for every brush `export` value (G6 of the #37 plan).

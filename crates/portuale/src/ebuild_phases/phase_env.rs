@@ -326,6 +326,11 @@ pub(crate) fn phase_env_vars(args: PhaseEnvVarsArgs<'_>) -> Vec<(String, String)
         }
     }
 
+    // `PORTAGE_EBUILD_EXTRA_SOURCE` (EAPI 9+ PMS vars) and the
+    // `config_root` env.d layer, then the per-EAPI export rules.
+    if !calling_env_filtered {
+        append_config_root_env_d(&mut vars, config_root);
+    }
     // Portage `config.environ()`'s per-EAPI, per-phase export rules: the
     // `_eapi_attrs` gates plus the `doebuild_environment` dynamics the
     // callers don't thread (set-but-gated here, so every entry point —
@@ -339,8 +344,188 @@ pub(crate) fn phase_env_vars(args: PhaseEnvVarsArgs<'_>) -> Vec<(String, String)
         extra_env,
         attrs: &attrs,
     });
+    unexport_pms_vars(&mut vars, env, ebuild_phase_value, &attrs);
 
     finish_phase_env_vars(env, vars, extra_env)
+}
+
+/// Variables PMS keeps unexported from EAPI 9 on: the Defined Variables
+/// (PMS 11.1, `ebuild-env-vars.tex` table `tab:defined-vars`), the magic
+/// ebuild-defined variables (PMS 7.4), and the specific profile variables
+/// (PMS 5.3.2). `SYSROOT`, `ESYSROOT`, `BROOT`, `TMPDIR` and `HOME` are
+/// the always-exported exceptions.
+// Portage: doebuild.py, _unexported_pms_vars
+const UNEXPORTED_PMS_VARS: &[&str] = &[
+    "P",
+    "PF",
+    "PN",
+    "CATEGORY",
+    "PV",
+    "PR",
+    "PVR",
+    "A",
+    "AA",
+    "FILESDIR",
+    "DISTDIR",
+    "WORKDIR",
+    "S",
+    "PORTDIR",
+    "ECLASSDIR",
+    "ROOT",
+    "EROOT",
+    "T",
+    "EPREFIX",
+    "D",
+    "ED",
+    "DESTTREE",
+    "INSDESTTREE",
+    "USE",
+    "EBUILD_PHASE",
+    "EBUILD_PHASE_FUNC",
+    "KV",
+    "MERGE_TYPE",
+    "REPLACING_VERSIONS",
+    "REPLACED_BY_VERSION",
+    "ECLASS",
+    "INHERITED",
+    "DEFINED_PHASES",
+    "ARCH",
+    "CONFIG_PROTECT",
+    "CONFIG_PROTECT_MASK",
+    "USE_EXPAND",
+    "USE_EXPAND_UNPREFIXED",
+    "USE_EXPAND_HIDDEN",
+    "USE_EXPAND_IMPLICIT",
+    "IUSE_IMPLICIT",
+    "ENV_UNSET",
+];
+
+/// Every variable an EAPI 9 phase keeps unexported: the static PMS set
+/// plus the names declared by `USE_EXPAND` / `USE_EXPAND_UNPREFIXED` and
+/// their `USE_EXPAND_VALUES_<v>` companions (PMS 5.3.2).
+fn pms_unexport_names(vars: &[(String, String)]) -> Vec<String> {
+    let last = |key: &str| {
+        vars.iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
+    let mut names: Vec<String> = UNEXPORTED_PMS_VARS
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    for key in ["USE_EXPAND", "USE_EXPAND_UNPREFIXED"] {
+        names.extend(last(key).split_whitespace().map(String::from));
+    }
+    for v in last("USE_EXPAND_IMPLICIT").split_whitespace() {
+        names.push(format!("USE_EXPAND_VALUES_{v}"));
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Move the PMS variables out of the exported phase environment when the
+/// EAPI says they are not exported (PMS 11.1, `tab:export-vars`): the
+/// values go to a `${T}` file `bin/ebuild.sh` sources, so the phase keeps
+/// them as unexported shell variables and helpers get them too.
+// Portage: doebuild.py, doebuild_environment
+fn unexport_pms_vars(
+    vars: &mut Vec<(String, String)>,
+    env: &Environment,
+    phase: &str,
+    attrs: &portage_dep::eapi::EapiAttrs,
+) {
+    if attrs.exports_pms_vars {
+        return;
+    }
+    let names = pms_unexport_names(vars);
+    let moved: Vec<(String, String)> = names
+        .iter()
+        .filter_map(|name| {
+            vars.iter()
+                .rev()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| (name.clone(), v.clone()))
+        })
+        .collect();
+    if moved.is_empty() {
+        return;
+    }
+    let mut content = format!(
+        "# portuale-unexported: {}\n",
+        moved
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    for (name, value) in &moved {
+        content.push_str(&format!("{name}={}\n", shell_single_quote(value)));
+    }
+    let path = env
+        .t()
+        .join(format!(".portage-ebuild-extra-source-{phase}"));
+    if std::fs::write(&path, content).is_err() {
+        return;
+    }
+    let moved_names: std::collections::HashSet<&str> =
+        moved.iter().map(|(name, _)| name.as_str()).collect();
+    vars.retain(|(k, _)| !moved_names.contains(k.as_str()));
+    vars.push((
+        "PORTAGE_EBUILD_EXTRA_SOURCE".to_string(),
+        path.display().to_string(),
+    ));
+}
+
+/// Names moved to the `PORTAGE_EBUILD_EXTRA_SOURCE` file (the marker line
+/// the writer adds). Used to keep a pre-existing exported value from
+/// leaving the variable exported.
+pub(crate) fn extra_source_unexported_names(path: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .find_map(|line| line.strip_prefix("# portuale-unexported: "))
+        .map(|names| names.split_whitespace().map(String::from).collect())
+        .unwrap_or_default()
+}
+
+/// Add `<config_root>/etc/profile.env` variables the resolved config did
+/// not carry: the config's `env.d` read covers the target root only, while
+/// Portage also reads the build root's `profile.env` (PMS 11.1 env.d layer).
+// Portage: config.py, _get_env_d
+fn append_config_root_env_d(vars: &mut Vec<(String, String)>, config_root: &Path) {
+    let Ok(text) = std::fs::read_to_string(config_root.join("etc/profile.env")) else {
+        return;
+    };
+    let (parsed, _) = crate::env_d::parse_env_d(&text);
+    for (key, value) in parsed {
+        if !env_d_phase_key(&key) || vars.iter().any(|(k, _)| *k == key) {
+            continue;
+        }
+        vars.push((key, value));
+    }
+}
+
+/// Whether one `profile.env` key may enter the phase environment directly:
+/// the same filters `phase_environ` applies, plus the config-derived
+/// variables it computes from `USE_ORDER` rather than copying.
+fn env_d_phase_key(key: &str) -> bool {
+    !portage_profile::ENVIRON_FILTER.contains(&key)
+        && !portage_profile::ENV_BLACKLIST.contains(&key)
+        && !portage_profile::PORTUALE_COMPUTED.contains(&key)
+        && !matches!(
+            key,
+            "USE"
+                | "USE_EXPAND"
+                | "USE_EXPAND_UNPREFIXED"
+                | "USE_EXPAND_IMPLICIT"
+                | "IUSE_IMPLICIT"
+                | "ENV_UNSET"
+                | "PROFILE_ONLY_VARIABLES"
+        )
 }
 
 /// Apply the distdir split, drop `LC_ALL` and `PORTAGE_IPC_DAEMON`, and fan a set `LC_ALL` out to the `LC_*` categories.
@@ -744,6 +929,18 @@ pub(crate) fn phase_setup_script(args: PhaseSetupScriptArgs<'_>) -> String {
             && !name.is_empty()
             && !name.as_bytes()[0].is_ascii_digit()
         {
+            script.push_str(&format!("unset {name}\n"));
+        }
+    }
+    // Variables moved to `PORTAGE_EBUILD_EXTRA_SOURCE` must not stay
+    // exported from an inherited environment when bash sources them back.
+    if let Some(path) = vars
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "PORTAGE_EBUILD_EXTRA_SOURCE")
+        .map(|(_, v)| v.clone())
+    {
+        for name in extra_source_unexported_names(Path::new(&path)) {
             script.push_str(&format!("unset {name}\n"));
         }
     }
