@@ -129,3 +129,11 @@ Runs a phase command list (with logging): fetch once, then each command's phase 
 - Portage 3.0.84 prompt 1155 (`AbstractEbuildProcess._exit_command_timeout_cb`): `_exit_timeout` is 10 s; when the phase's output is still open then, `_orphan_process_warn` prints "The ebuild phase 'X' with pid N appears to have left an orphan process running in the background." (`textwrap.wrap(.., 72)`, `eerror`) before `cancel()`. Backlog #1063.
 - Here the pumps (gzip pump of a `Capture` `.gz` log, tee thread of a `Tee` log) end only when every write end closes, so a leftover `sleep 30 &` used to block the join forever. After the phase exits the pumps get one shared 10 s deadline (`LogPump::wait_until`, `TeePump::wait_until`, via an mpsc "done" signal); a late pump is detached, the warning goes to stderr and, for a plain log, is appended to it. The phase status is returned as usual. Nothing is killed: Portage's `cancel()` signals the phase pid, which already exited. A plain `Capture` log has no pump, so there is nothing to wait for or warn about.
 - Pinned by `tests/orphan_pump.rs` with a 1 s timeout through `spawn_bash_script_with_timeout`.
+
+## fn run_commands_async (kept build state, #1364/#1365)
+- Runs `reset_stale_kept_state` once after `extra_env` has the resolved
+  flow and before resolving `PhaseLog::Foreground`/writing the task paths;
+  the returned marker text is written after the first command's
+  `create_directories` creates `${T}`. This covers both the merge chain
+  and the direct `ebuild <phase>` chain, including `ebuild <file> install`
+  after an edited ebuild or USE change.

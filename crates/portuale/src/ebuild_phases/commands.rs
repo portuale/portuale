@@ -154,6 +154,16 @@ pub(crate) async fn run_commands_async(args: RunCommandsAsyncArgs<'_>) -> Result
         .map_or("", |(_, v)| v.as_str())
         .to_string();
     let features = features_string(&extra_env);
+    // Kept phase stamps belong to the ebuild digest and `USE` they were
+    // built with: a change drops them and the saved environment.
+    let mut build_inputs_marker = reset_stale_kept_state(ResetStaleKeptStateArgs {
+        env: &env,
+        ebuild_path,
+        use_flags: &use_flags,
+        extra_env: &extra_env,
+        root,
+        config_root,
+    })?;
 
     // A foreground run tees every phase through `${T}/build.log` (or the
     // `PORT_LOGDIR` placement) like Portage's `_spawn_phase` logging pipe:
@@ -226,6 +236,9 @@ pub(crate) async fn run_commands_async(args: RunCommandsAsyncArgs<'_>) -> Result
             }
         }
         create_directories(&env)?;
+        if let Some(value) = build_inputs_marker.take() {
+            write_build_inputs_marker(&env, &value)?;
+        }
         let a = if chain_here.contains(&"unpack") {
             let (a, _aa) = fetch_sources(FetchSourcesArgs {
                 env: &env,
