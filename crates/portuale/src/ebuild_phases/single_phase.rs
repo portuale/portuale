@@ -2,6 +2,17 @@
 
 use crate::ebuild_phases::*;
 
+/// The post-phase misc commands Portage runs after a successful `preinst` or
+/// `postinst` (`_post_phase_cmds`).
+/// Portage: doebuild.py, _post_phase_cmds
+fn post_phase_misc_command(phase: &str) -> Option<&'static str> {
+    match phase {
+        "preinst" => Some("preinst_sfperms preinst_suid_scan preinst_qa_check"),
+        "postinst" => Some("postinst_qa_check"),
+        _ => None,
+    }
+}
+
 /// Builds the `ExecutionParameters` for a brush phase shell, redirecting
 /// its stdout+stderr per `log`: appended to the file for `Capture`
 /// (parallel builds run through `bash` instead; this brush path is only
@@ -133,7 +144,7 @@ pub(crate) fn run_single_phase(args: RunSinglePhaseArgs<'_>) -> Result<i32, Stri
         // `A`/`AA` come from `apply_eapi_phase_env` (Portage's
         // `doebuild_environment` computes them for every non-`depend`
         // phase, including these standalone hooks).
-        run_one_phase(RunOnePhaseArgs {
+        let status = run_one_phase(RunOnePhaseArgs {
             env: &env,
             root,
             phase,
@@ -142,6 +153,25 @@ pub(crate) fn run_single_phase(args: RunSinglePhaseArgs<'_>) -> Result<i32, Stri
             config_root,
             shell,
             log_file,
+        })
+        .await?;
+        if status != 0 {
+            return Ok(status);
+        }
+        let Some(dyn_command) = post_phase_misc_command(phase) else {
+            return Ok(0);
+        };
+        run_misc_functions(RunMiscFunctionsArgs {
+            env: &env,
+            root,
+            ebuild_phase_value: phase,
+            dyn_command,
+            extra_env: &extra_env,
+            debug,
+            config_root,
+            shell,
+            log_file,
+            drop_ebuild_phase: true,
         })
         .await
     })
@@ -430,7 +460,7 @@ pub(crate) fn run_phase_from_saved_env(args: RunPhaseFromSavedEnvArgs<'_>) -> Re
         if let PhaseLog::Tee(path) | PhaseLog::Capture(path) = log_file {
             extra_env.push(("PORTAGE_LOG_FILE".to_string(), path.display().to_string()));
         }
-        run_one_phase(RunOnePhaseArgs {
+        let status = run_one_phase(RunOnePhaseArgs {
             env: &env,
             root,
             phase,
@@ -439,6 +469,25 @@ pub(crate) fn run_phase_from_saved_env(args: RunPhaseFromSavedEnvArgs<'_>) -> Re
             config_root,
             shell,
             log_file,
+        })
+        .await?;
+        if status != 0 {
+            return Ok(status);
+        }
+        let Some(dyn_command) = post_phase_misc_command(phase) else {
+            return Ok(0);
+        };
+        run_misc_functions(RunMiscFunctionsArgs {
+            env: &env,
+            root,
+            ebuild_phase_value: phase,
+            dyn_command,
+            extra_env: &extra_env,
+            debug,
+            config_root,
+            shell,
+            log_file,
+            drop_ebuild_phase: true,
         })
         .await
     })

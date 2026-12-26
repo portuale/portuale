@@ -1,0 +1,22 @@
+# crates/portuale/src/ebuild_phases/image_qa.rs
+Post-`install` fixups and QA checks on `${D}`: `.la` rewriting, `.desktop` validation, symlinks into `${D}`.
+
+## fn run_post_install_image_checks
+- Backlog #1370, #1389, #1357 (wave P-8, 2026-12-26). Portage's `_post_src_install_uid_fix` (`lib/portage/package/ebuild/doebuild.py:2882-3067`) walks `${D}` after `src_install`, rewriting `.la` files under `FEATURES=fixlafiles`, validating `.desktop` files with `desktop-file-validate`, and measuring `SIZE` in the same pass; `run_commands_async` calls this right before `write_post_install_metadata` so `SIZE` is measured after the `.la` rewrite (`g24_postinstall` Portage `SIZE=165`). The symlink rewrite is Portage's `dblink.mergeme` (`lib/portage/dbapi/vartree.py:5654-5668`) with `eapi_rewrites_symlinks` (`lib/portage/eapi.py:159-160`, EAPI <= 8).
+- The symlink rewrite runs on the image at install time rather than at merge time. Portage writes the shortened target only to `CONTENTS` (and to a recreated link in `movefile`'s cross-device fallback, `lib/portage/util/movefile.py:219-227`), while `movefile`'s same-filesystem `rename` leaves the installed link pointing into `${D}`; shortening the image link itself makes the installed link and `CONTENTS` agree and keeps the link usable after the build directory is removed (charter property 5 and healthy-installation goal; do not copy a Portage bug).
+- `features_string(build_env)` supplies `FEATURES`; `env.eapi` supplies the EAPI gate. `write_post_install_soname_deps` still runs later after `install_qa_check`, unchanged.
+
+## fn rewrite_lafiles
+- Ports `doebuild.py`'s `.la` branch at `:2978-3015`: for each regular `*.la` file, `rewrite_lafile` from `lafile.rs`; `Fixing .la files` once followed by `   <relative path>` per rewritten file (relative to `${D}` without a leading slash, matching Portage's `fpath[len(destdir):]` with its trailing-slash `D`); an invalid `.la` with the libtool header prints `   <path> is not a valid libtool archive, skipping` and `QA Notice: invalid .la file found: <path>, <error>`. The rewrite is written atomically through a temporary sibling, preserving the file mode (Portage `write_atomic`).
+
+## fn validate_desktop_files
+- Ports `_post_src_install_uid_fix`'s `desktop-file-validate` branch at `doebuild.py:2890-2976` and `_merge_desktopfile_error` at `:3381-3397`: skipped when `desktop-file-validate` is not on `PATH` (Portage `find_binary`, `lib/portage/process.py:1646-1667`); XDG dirs come from `XDG_DATA_DIRS` (default `/usr/share`, `:2903-2904`); `build-info/QA_DESKTOP_FILE` patterns are compiled as Portage does (`:2906-2927`); output lines go through `portage/util/_desktop_entry.py:46-83`'s filters (`hint: `, the two ignored errors, the `Pantheon` `ShowIn` exemption, and the trivial-value warning regex). Errors are sorted and printed after the walk as `QA Notice: This package installs one or more .desktop files that do not pass validation.` (kept on one line; the atlas check looks for the contiguous `.desktop files` phrase), with `${ED}/` replaced by `/` as in `:3050-3052`. Output uses the build log/stdout like the other post-install QA notices (`eprintln!`).
+- `QA_DESKTOP_FILE` is read from `build_info`; its absence is silent. An invalid regex is an error, matching Portage's raised `re.error`.
+
+## fn shorten_image_symlinks
+- Walks `${D}` for symlinks with an absolute target under `${D}` (`target.strip_prefix(d)` non-empty) when `eapi_attrs(Some(eapi)).symlink_rewrite` is true (EAPI <= 8; `portage_dep::eapi::eapi_attrs`). Prints `QA Notice: Absolute symlink <root-relative dest> points to <target> inside the image directory.` and `Removing the leading <D> from its path.`, then replaces the link atomically with a temporary sibling pointing at `/` + the path after `${D}`, preserving uid/gid via `lchown`.
+- Unlike Portage's `mergeme` QA notice (recorded into `${T}/logging/preinst` through `dblink._eqawarn`), this prints directly during `install`; no elog merge and no root `mergeme` edit (lane P owns `ebuild_phases/`). EAPI 9+ is left alone, matching `eapi_rewrites_symlinks`.
+- A target that is relative, outside `${D}`, or exactly `${D}` is unchanged; the `EAPI` gate uses the same permissive fallback as `phase_env.rs` for an unknown EAPI.
+
+## inline tests
+- `desktop_output_filters_ignored_lines_and_pantheon_show_in` pins the filter list; `symlink_target_under_d_is_rewritten_and_others_kept` pins the rewrite/EAPI-7 path.

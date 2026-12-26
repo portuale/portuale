@@ -432,6 +432,8 @@
 - [crates/portuale/src/ebuild_phases/depend_phase.rs](portuale/ebuild_phases/depend_phase.md) — The `depend` phase and its metadata cache (run + depcachedir rung).
 - [crates/portuale/src/ebuild_phases/environment.rs](portuale/ebuild_phases/environment.md) — One package's build environment: paths, directories, fake DISTDIR.
 - [crates/portuale/src/ebuild_phases/fetch_sources.rs](portuale/ebuild_phases/fetch_sources.md) — Fetching and linking the distfiles a build needs (`A`/`AA`).
+- [crates/portuale/src/ebuild_phases/image_qa.rs](portuale/ebuild_phases/image_qa.md) — Post-`install` fixups and QA checks on `${D}`: `.la` rewriting, `.desktop` validation, symlinks into `${D}`.
+- [crates/portuale/src/ebuild_phases/lafile.rs](portuale/ebuild_phases/lafile.md) — Byte-level port of Portage's `lafilefixer` (`lib/portage/util/lafilefixer.py`).
 - [crates/portuale/src/ebuild_phases/misc_functions.rs](portuale/ebuild_phases/misc_functions.md) — `misc-functions.sh` steps (`install_qa_check ...`, `__dyn_package`).
 - [crates/portuale/src/ebuild_phases/mod.rs](portuale/ebuild_phases/mod.md) — Real ebuild phase execution: module root, helpers, phase-command routing.
 - [crates/portuale/src/ebuild_phases/package_env.rs](portuale/ebuild_phases/package_env.md) — `package.env` matching and its incremental variables.

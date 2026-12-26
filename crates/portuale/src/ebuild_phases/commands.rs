@@ -333,6 +333,11 @@ pub(crate) async fn run_commands_async(args: RunCommandsAsyncArgs<'_>) -> Result
                 // Portage: EbuildPhase.py, _ebuild_exit_unlocked — metadata and the
                 // uid fix run before the QA sequence, so `SIZE` describes the
                 // pre-transform image.
+                run_post_install_image_checks(PostInstallImageChecksArgs {
+                    env: &env,
+                    build_env,
+                    root,
+                })?;
                 write_post_install_metadata(&env, root, build_env)?;
                 let qa_status = run_misc_functions(RunMiscFunctionsArgs {
                     env: &env,
