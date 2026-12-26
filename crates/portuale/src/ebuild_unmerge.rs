@@ -9,7 +9,9 @@
 //! recomputed fresh instead of reusing a prior merge's.
 
 use crate::ebuild_merge;
-use crate::ebuild_merge::{contents_isowner, contents_match_contents, recorded_parent_inodes};
+use crate::ebuild_merge::{
+    contents_isowner, contents_match_contents, read_entry_text, recorded_parent_inodes,
+};
 use crate::ebuild_phases;
 use crate::env_update;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1321,6 +1323,8 @@ pub fn run_unmerge(
 
     let mut retire = ebuild_merge::RetireWrites::for_root(root);
     let mut listing = ebuild_merge::MergeListing::new(options.direct);
+    let has_contents = read_entry_text(root, &env.category, &env.split.pf, "CONTENTS")
+        .is_some_and(|text| !text.trim().is_empty());
     let elog_lines = unmerge_pkgfiles_into(UnmergePkgfilesIntoArgs {
         root,
         category: &env.category,
@@ -1353,6 +1357,9 @@ pub fn run_unmerge(
 
     retire_entry(root, &env.category, &env.split.pf, retire)?;
     merge.finish();
+    if has_contents {
+        env_update::run_env_update(root)?;
+    }
     Ok(0)
 }
 

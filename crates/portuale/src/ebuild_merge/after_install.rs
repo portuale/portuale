@@ -878,6 +878,8 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
         .then(|| RetireWrites::for_root(root))
         .flatten();
     let mut unmerge_listing = MergeListing::new(unmerge_options.direct);
+    let has_contents =
+        read_entry_text(root, category, pf, "CONTENTS").is_some_and(|text| !text.trim().is_empty());
     let elog_lines = crate::ebuild_unmerge::unmerge_pkgfiles_into(
         crate::ebuild_unmerge::UnmergePkgfilesIntoArgs {
             root,
@@ -920,6 +922,9 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
     }
     if let Some(merge) = merge {
         merge.finish();
+    }
+    if has_contents && !is_replacement {
+        env_update::run_env_update(root)?;
     }
     Ok(())
 }

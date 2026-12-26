@@ -25,7 +25,8 @@ fn eapi_path_var_strips_the_trailing_slash_from_eapi_7() {
 }
 
 /// A threaded `PATH` pair is the base behind the helper dir,
-/// deduplicated, and never replaces the helper-prefixed value verbatim.
+/// deduplicated, and never replaces the helper-prefixed value verbatim;
+/// a missing basic tool directory is still appended.
 #[test]
 fn phase_path_prefixes_helpers_onto_the_threaded_path() {
     let helpers = Path::new("/bin/ebuild-helpers");
@@ -38,7 +39,23 @@ fn phase_path_prefixes_helpers_onto_the_threaded_path() {
     ];
     assert_eq!(
         phase_path(helpers, &extra, ""),
-        "/bin/ebuild-helpers:/usr/local/bin:/usr/bin"
+        "/bin/ebuild-helpers:/usr/local/bin:/usr/bin:/bin"
+    );
+}
+
+/// A threaded `PATH` without the basic tool directories keeps them reachable.
+#[test]
+fn phase_path_appends_missing_basic_tool_directories() {
+    let helpers = Path::new("/bin/ebuild-helpers");
+    let extra = [("PATH".to_string(), "/opt/bin".to_string())];
+    assert_eq!(
+        phase_path(helpers, &extra, ""),
+        "/bin/ebuild-helpers:/opt/bin:/usr/bin:/bin"
+    );
+    let extra = [("PATH".to_string(), "/opt/bin:/usr/bin:/bin".to_string())];
+    assert_eq!(
+        phase_path(helpers, &extra, ""),
+        "/bin/ebuild-helpers:/opt/bin:/usr/bin:/bin"
     );
 }
 

@@ -81,6 +81,7 @@ Package removal: `ebuild <file> unmerge`. Context moved out of the code comments
 
 ## fn run_unmerge
 - `exists()` of old: one `stat` that follows symlinks, any error is "not there". Standalone `emerge -C`: no replacing package, so no include feed (backlog #224).
+- Backlog #1327 (2026-12-26): when `CONTENTS` is non-empty, `run_env_update(root)` runs after `retire_entry`/`merge.finish`, matching Portage `dblink.unmerge()`'s `if contents: env_update(...)` (`lib/portage/dbapi/vartree.py:2788-2797`). Covered by the same removal rule as `unmerge_one_installed`; contract pin `test_1327_env_update_after_removal.py`.
 
 ## tests: !mtime and unmerge-orphans
 - `remove_contents_with_unmerge_orphans_still_respects_config_protect`: `FEATURES=unmerge-orphans` explicitly excludes a CONFIG_PROTECT'd path (Portage's `not self.isprotected(obj)`) -- it isn't a blanket override of CONFIG_PROTECT, just of the ordinary `!mtime` check.

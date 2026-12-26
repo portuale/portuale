@@ -648,9 +648,14 @@ pub(crate) fn eapi_path_var(trailing_slash: bool, value: &str) -> String {
     }
 }
 
+/// Tool directories a phase needs even when `env.d` sets `PATH` without them.
+const BASIC_TOOL_DIRS: [&str; 2] = ["/usr/bin", "/bin"];
+
 /// Helper dir first, then the base `PATH` entries; the `xattr` dir goes in front
-/// under `FEATURES=xattr`. The base is the threaded config `PATH` when present
-/// (only when `env.d` sets it), else the process env.
+/// under `FEATURES=xattr`. Missing basic tool directories are appended so a
+/// package's `env.d` `PATH` cannot hide `/usr/bin` or `/bin`. The base is the
+/// threaded config `PATH` when present (only when `env.d` sets it), else the
+/// process env.
 /// Portage: doebuild.py, _doebuild_path
 pub(crate) fn phase_path(
     helpers_dir: &Path,
@@ -674,6 +679,11 @@ pub(crate) fn phase_path(
     for p in base.split(':') {
         if seen.insert(p) {
             parts.push(p);
+        }
+    }
+    for dir in BASIC_TOOL_DIRS {
+        if seen.insert(dir) {
+            parts.push(dir);
         }
     }
     parts.join(":")

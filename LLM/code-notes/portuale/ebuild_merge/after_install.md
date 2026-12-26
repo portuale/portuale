@@ -50,6 +50,7 @@ The post-install merge driver and same-slot unmerge.
 - A replace-loop phase failure is logged, never fatal: Portage's `treewalk()` replace loop is a literal `# TODO: Check status and abort if necessary` that doesn't, and Portage's `emerge -C` loop only aborts on the file-removal core failing, not on a phase.
 - `backup` is `Some` only for standalone removals with `FEATURES=unmerge-backup` (Portage's `dblink._pre_unmerge_backup`, at the very top of `dblink.unmerge()` before `pkg_prerm` and before a single file is touched): a `quickpkg` of the still-installed package into `$PKGDIR` (`ebuild_package::quickpkg_from_vdb`). A quickpkg failure aborts the unmerge, Portage's `if retval != os.EX_OK: ... return retval`. The replace loop passes `None`: its `_pre_merge_backup`/`downgrade-backup` path is a documented cut.
 - Feat#157 S4.2: a standalone unmerge on a database backend collects its D4 writes and commits them with the row's deletion.
+- Backlog #1327 (2026-12-26): a standalone removal with non-empty `CONTENTS` runs `env_update::run_env_update(root)` after retiring the entry (Portage `dblink.unmerge()` calls `env_update()` when `contents` is non-empty). The replace loop skips it because the merge's own `env_update` runs after postinst, so the end state is identical while a failed merge before postinst keeps Portage's intermediate update only as a difference; the atlas `g19_env stack` premise is `emerge --unmerge`.
 
 ## fn run_vdb_saved_env_phase
 - Portage 3.0.84 1056: PRERM/POSTRM seeding follows `EbuildPhase._async_start_exit`:
