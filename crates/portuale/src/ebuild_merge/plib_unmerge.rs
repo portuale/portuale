@@ -14,6 +14,23 @@ pub(crate) struct PreserveLibsOnUnmergeArgs<'a> {
     pub(crate) is_replacement: bool,
 }
 
+/// Prints Portage's `>>> needed` lines for the libraries an unmerge keeps,
+/// root-prefixed like `dblink.getcontents()` keys.
+// Portage: vartree.py, dblink._prune_plib_registry
+fn print_needed_unmerge_libs(root: &Path, contents_text: &str, preserved: &BTreeSet<String>) {
+    let inodes = recorded_parent_inodes(root, contents_text);
+    for path in preserved {
+        let Some(matched) = contents_match_contents(root, contents_text, path, &inodes) else {
+            continue;
+        };
+        let Some(obj_type) = contents_text_node_type(contents_text, &matched) else {
+            continue;
+        };
+        let abs = root.join(matched.trim_start_matches('/'));
+        println!(">>> needed   {obj_type} {}", abs.display());
+    }
+}
+
 /// Unregisters this package's registry entry, then re-registers libraries still needed
 /// under the package being removed. Replacement mode only unregisters and returns empty.
 /// Returns the preserved paths for the caller to exclude from file removal.
@@ -130,6 +147,7 @@ pub(crate) fn preserve_libs_on_unmerge_into(
         paths: &[],
     });
     if !is_replacement && !preserved.is_empty() {
+        print_needed_unmerge_libs(root, contents_text, &preserved);
         let paths_vec: Vec<String> = preserved.iter().cloned().collect();
         register_preserved_libs(RegisterPreservedLibsArgs {
             registry: &mut registry,

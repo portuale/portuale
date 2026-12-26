@@ -62,10 +62,8 @@ impl<'a> GlobalUpdatesPrinter<'a> {
     }
 
     /// One updates file's line: its path plus one dot per valid
-    /// directive, unless quiet. Malformed-directive `ERROR:` lines stay
-    /// unprinted: the shared parser drops them silently, and portuale
-    /// keeps no such output until the updates re-read lands (see the
-    /// code note).
+    /// directive, unless quiet. Malformed-directive `ERROR:` lines are
+    /// printed separately to stderr by the scan.
     ///
     /// # Panics
     ///
@@ -175,9 +173,8 @@ mod tests {
     /// for the header and dots, `:190-206` for the moves, `:235-274`
     /// for the config/`update_ents` passes): the committed capture's
     /// stdout, byte for byte after the scratch path is normalized. The
-    /// fixture has no malformed directives, and portuale prints no
-    /// `ERROR:` line at all (see the code note), so stderr stays out of
-    /// the pin until the updates re-read lands.
+    /// fixture has no malformed directives, so stderr stays out of the
+    /// pin.
     #[test]
     fn stdout_matches_the_portage_capture() {
         let (out, scratch) = drive_fixture(false);

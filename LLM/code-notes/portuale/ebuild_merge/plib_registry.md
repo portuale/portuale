@@ -30,7 +30,7 @@ The preserved-libs registry: in-memory shape, deferred unmerge writes, load/prun
 - `getPreservedLibs()` mirror (cpv -> paths); last entry wins on a duplicate cpv across keys (see `PlibEntries`).
 
 ## fn plib_registry_path
-- `lib/portage/const.py`'s `PRIVATE_PATH` (`"var/lib/portage"`) joined with `PreservedLibsRegistry`'s hardcoded filename: where the `files` backend keeps the registry. Tests only; production code goes through `portage_vdb::InstalledDb::preserved_libs` (S1.4).
+- `lib/portage/const.py`'s `PRIVATE_PATH` (`"var/lib/portage"`) joined with `PreservedLibsRegistry`'s hardcoded filename: where the `files` backend keeps the registry. The same path production reads in `read_files_plib_registry`; database backends keep it in their store (S1.4).
 
 ## fn parse_plib_registry
 - The registry's file format (Portage's `json.dumps` shape) is parsed by `portage_vdb::parse_preserved_libs`. Tests only: production reads go through `read_plib_registry`.
@@ -41,8 +41,11 @@ The preserved-libs registry: in-memory shape, deferred unmerge writes, load/prun
 ## fn plib_entries_to_vdb
 - The reverse of `plib_entries_from_vdb`.
 
+## fn read_files_plib_registry
+- Ports `load()`'s file read on the `files` backend (`PreservedLibsRegistry.py:52-89`): missing or 0-byte file is an empty registry with no message; a non-empty file that is not UTF-8 reports `!!! Error loading '<path>': not valid UTF-8`, and one that `portage_vdb::parse_preserved_libs` rejects reports `!!! Error loading '<path>': invalid registry JSON`, both to stderr and returning empty. Portage prints Python's exception text after the same prefix; portuale names the cause instead and keeps the same wording/path so the user can repair the file. Read here rather than through `portage_vdb::InstalledDb::preserved_libs` because that seam returns the empty registry without surfacing the parse failure.
+
 ## fn read_plib_registry
-- Ports `load()`: a missing or unparseable registry file degrades gracefully to an empty registry rather than an error. Like `load()` (PreservedLibsRegistry.py:load), the parsed snapshot is kept as `orig_entries` and `prune_non_existing` runs immediately -- every consumer below therefore sees the pruned registry, exactly as Portage's consumers of `load()` do. The stored registry comes from the root's `portage_vdb::InstalledDb::preserved_libs` (S1.4; on `files` the same one read of `var/lib/portage/preserved_libs_registry`); the `lstat`-based prune stays here (N6).
+- Ports `load()`: on the `files` backend it reads through `read_files_plib_registry` (reporting a corrupt file, N5); a database backend reads `portage_vdb::InstalledDb::preserved_libs` (a corrupt store there also degrades to empty). Like `load()` (PreservedLibsRegistry.py:load), the parsed snapshot is kept as `orig_entries` and `prune_non_existing` runs immediately -- every consumer below therefore sees the pruned registry, exactly as Portage's consumers of `load()` do. The `lstat`-based prune stays here (N6). Each call reports again, matching Portage's repeated `load()` calls.
 
 ## fn norm_posix_path
 - Lexical POSIX `normpath` (Portage's `os.path.normpath` use in `plib_abssymlink`): collapses `.`/`..`/duplicate separators without touching the filesystem.

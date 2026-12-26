@@ -160,10 +160,43 @@ pub(crate) struct ScannedUpdates {
     pub retupd: bool,
 }
 
+/// Portage's `parse_updates` error lines for one updates file: one
+/// message per malformed non-blank line, in file order.
+// Portage: lib/portage/update.py, parse_updates
+pub(crate) fn updates_errors(text: &str) -> Vec<String> {
+    text.lines().filter_map(updates_line_error).collect()
+}
+
+/// Prints the malformed-line `ERROR:` messages of one updates file on stderr.
+fn print_updates_errors(text: &str) {
+    for msg in updates_errors(text) {
+        eprintln!("{msg}");
+    }
+}
+
+/// One malformed updates line's Portage message, or `None` when the line
+/// is blank or valid. Validity comes from the shared parser; the wording
+/// follows Portage's checks on the first token and argument count.
+// Portage: lib/portage/update.py, parse_updates
+fn updates_line_error(line: &str) -> Option<String> {
+    let toks: Vec<&str> = line.split_whitespace().collect();
+    let first = *toks.first()?;
+    if !portage_repo::parse_updates_with_errors(line).has_errors {
+        return None;
+    }
+    let kind = match (first, toks.len()) {
+        ("move", 3) | ("slotmove", 4) => "Malformed update entry",
+        ("move" | "slotmove", _) => "Update command invalid",
+        _ => "Update type not recognized",
+    };
+    Some(format!("ERROR: {kind} '{line}'"))
+}
+
 /// The `_do_global_updates` scan loop: every repo's updates directory
 /// (shared ones once) contributes only its changed files' valid
 /// directives; the notice prints for the first changed file and each one
-/// gets its dots. An errored file applies but stays unrecorded.
+/// gets its dots. An errored file applies but stays unrecorded, and its
+/// malformed lines print as `ERROR:` on stderr.
 // Portage: lib/portage/_global_updates.py, _do_global_updates
 pub(crate) fn scan_updates(args: ScanUpdatesArgs<'_, '_>) -> ScannedUpdates {
     let mut out: Vec<(String, Vec<UpdateCmd>)> = Vec::new();
@@ -186,6 +219,7 @@ pub(crate) fn scan_updates(args: ScanUpdatesArgs<'_, '_>) -> ScannedUpdates {
             args.printer.notice();
             let parsed = portage_repo::parse_updates_with_errors(&text);
             args.printer.file(&key, parsed.valid);
+            print_updates_errors(&text);
             valid_total += parsed.valid;
             myupd.extend(parsed.cmds);
             // An errored file applies but is never recorded, so it
@@ -574,6 +608,29 @@ mod tests {
         assert!(
             !crate::mtimedb::mtimedb_path(&root).exists(),
             "an errored file is never recorded"
+        );
+    }
+
+    /// Portage's exact `parse_updates` error lines: one per malformed
+    /// non-blank line in file order; valid directives and blanks give
+    /// none.
+    #[test]
+    fn malformed_updates_lines_get_portage_error_messages() {
+        let text = "move dev-libs/a\n\
+                    rename dev-libs/a dev-libs/b\n\
+                    slotmove dev-libs/a 0 1/2\n\
+                    move dev-libs/a dev-libs/b\n\
+                    slotmove dev-libs/a 0\n\
+                    slotmove dev-libs/a 0 1\n\
+                    \n";
+        assert_eq!(
+            updates_errors(text),
+            vec![
+                "ERROR: Update command invalid 'move dev-libs/a'".to_string(),
+                "ERROR: Update type not recognized 'rename dev-libs/a dev-libs/b'".to_string(),
+                "ERROR: Malformed update entry 'slotmove dev-libs/a 0 1/2'".to_string(),
+                "ERROR: Update command invalid 'slotmove dev-libs/a 0'".to_string(),
+            ]
         );
     }
 

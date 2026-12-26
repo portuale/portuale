@@ -79,8 +79,7 @@ impl PlibRegistry {
     }
 }
 
-/// Files-backend registry path. Tests only.
-#[cfg(test)]
+/// Files-backend registry path: `<root>/var/lib/portage/preserved_libs_registry`.
 pub(crate) fn plib_registry_path(root: &Path) -> PathBuf {
     root.join("var/lib/portage/preserved_libs_registry")
 }
@@ -125,14 +124,48 @@ pub(crate) fn prune_non_existing(root: &Path, registry: &mut PlibRegistry) {
     portage_repo::prune_preserved_paths(root, &mut registry.entries);
 }
 
+/// The files-backend registry as read: a non-empty unparsable file reports
+/// the load error and gives an empty registry.
+// Portage: PreservedLibsRegistry.py, PreservedLibsRegistry.load
+fn read_files_plib_registry(root: &Path) -> PlibEntries {
+    let path = plib_registry_path(root);
+    let Ok(bytes) = std::fs::read(&path) else {
+        return BTreeMap::new();
+    };
+    if bytes.is_empty() {
+        return BTreeMap::new();
+    }
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => {
+            eprintln!("!!! Error loading '{}': not valid UTF-8", path.display());
+            return BTreeMap::new();
+        }
+    };
+    match portage_vdb::parse_preserved_libs(&text) {
+        Some(entries) => plib_entries_from_vdb(entries),
+        None => {
+            eprintln!(
+                "!!! Error loading '{}': invalid registry JSON",
+                path.display()
+            );
+            BTreeMap::new()
+        }
+    }
+}
+
 /// Loads the stored registry and prunes vanished paths; a missing or unparseable
-/// file degrades to an empty registry.
+/// file reports the load error and gives an empty registry.
 // Portage: PreservedLibsRegistry.py, PreservedLibsRegistry.load
 pub(crate) fn read_plib_registry(root: &Path) -> PlibRegistry {
-    let parsed: PlibEntries = portage_vdb::for_root(root)
-        .preserved_libs()
-        .map(|libs| plib_entries_from_vdb(libs.entries))
-        .unwrap_or_default();
+    let db = portage_vdb::for_root(root);
+    let parsed: PlibEntries = if db.kind() == portage_vdb::BackendKind::Files {
+        read_files_plib_registry(root)
+    } else {
+        db.preserved_libs()
+            .map(|libs| plib_entries_from_vdb(libs.entries))
+            .unwrap_or_default()
+    };
     let mut registry = PlibRegistry {
         orig_entries: parsed.clone(),
         entries: parsed,
