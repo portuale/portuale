@@ -50,6 +50,10 @@
 - Removal-order line: Portage's `_calc_depclean` prints `>>> Calculating removal order...` only when there's something to remove; then `unmerge(..., "unmerge", cleanlist)` renders the per-package block.
 - Portage's `action_depclean` calls `unmerge(root_config, myopts, "unmerge", cleanlist, ordered=ordered)` -- the same `unmerge()` the `-C` path uses. Without `--pretend`, `run_unmerge_pretend` removes them.
 
+## fn run_depclean_pretend (#1412, #1428)
+- Backlog #1412 (2026-12-26): the stats count excludes a cleanlist `sys-apps/portage` when `root == "/"`, because `run_unmerge_pretend` moves it to `protected` and removes nothing for it; in a foreign ROOT it is an ordinary selected package (`g25_depclean` run 3: all four selected, `Number to remove: 4`). Portage's `action_depclean` prints `len(cleanlist)` and so counts the protected package on `ROOT=/`; that bug is not copied.
+- Backlog #1428 (2026-12-26): a declined `--ask` prompt returns 130 from `run_unmerge_pretend`, and the stats label becomes `Number to remove:` (Portage's `unmerge()` sets `myopts["--pretend"] = True` on a No answer, and `action_depclean` checks `--pretend`), matching `g25_ask` run 12. A confirmed ask still prints `Number removed:`.
+
 ## fn print_cycle_suggestion
 - Text of Portage's `show_cycle_suggestion` (`_emerge/actions.py`, `96c320967`, bug 346351, backlog #508). Printed after the package's own `pulled in by` block (`--verbose`), in the kept order, the same order Portage uses (`sorted(vardb, cmp_pkg_cpv)`; portuale keeps its existing version-aware order for the reverse-dependency blocks, so a cpv sort can differ only for versions that compare differently as strings).
 - Oracle `LLM/evidence/2026-10-23-508/` (13 shapes, `compare.sh`): stdout lines match, rc matches.

@@ -29,6 +29,9 @@
 - Portage's `root_config.setconfig.active` -- the sets the user passed as `-C` targets. Excluded from the "still listed in package sets" check (their members are being removed from the set anyway). The same target order is carried as `active_sets` into `execute_unmerge`, which removes those names from `world_sets` after the loop (backlog #1331, `g18_sel` `unmerge-set`).
 - Wildcard target: when a non-set target contains `*` and is not a valid package atom (`is_valid_package_atom`), Portage's `action_uninstall` wildcard branch runs before `unmerge` (backlog #1340, `g18_sel` `wildcard-and-bare`): `expand_wildcard_target` parses it with `allow_wildcard`, filters installed packages through `match_from_list`, and emits `cat/pkg` (or `=cat/pkg-version` for `=*`) atoms, adding `:slot`/`::repo` and re-matching the recorded metadata when present.
 
+## fn run_unmerge_pretend (sys-apps/portage self-protection, #1412)
+- Backlog #1412 (2026-12-26): the `sys-apps/portage` self-protection runs only when `root == "/"`. Portage grounds this in `_emerge/unmerge.py` `_unmerge_display` (`unmerge.py:368`: `unmerge_action != "clean" and root_config.root == "/"`). In a foreign ROOT the package is an ordinary candidate: `--depclean` selects, counts and removes it (`g25_depclean` run 3), and `--unmerge --pretend sys-apps/portage` selects it (run 8) instead of refusing. `--clean` never self-skips (already so).
+
 ## fn select_unmerge_targets
 - The one package `unmerge` always refuses: Portage's `PORTAGE_PACKAGE_ATOM`.
 - Bare name: Portage's `vartree.dep_match` "null category" lookup; ambiguous is Portage's `AmbiguousPackageName`.

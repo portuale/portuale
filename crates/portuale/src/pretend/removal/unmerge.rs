@@ -247,8 +247,8 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
         color,
     });
 
-    // The one package `unmerge` always refuses to select, moving it to
-    // `protected` with an eerror note.
+    // Under `ROOT=/`, unmerge refuses to select `sys-apps/portage`, moving it
+    // to `protected` with an eerror note.
     // Portage: unmerge.py, _unmerge_display
     let portage_self = ("sys-apps".to_string(), "portage".to_string());
 
@@ -278,8 +278,9 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
     }
 
     // `sys-apps/portage` self-protection: move it from `selected` to
-    // `protected` with the note.
-    if let Some((selected, protected)) = per_cp.get_mut(&portage_self)
+    // `protected` with the note, only for the running root.
+    if root == Path::new("/")
+        && let Some((selected, protected)) = per_cp.get_mut(&portage_self)
         && !selected.is_empty()
     {
         for v in selected.drain(..) {

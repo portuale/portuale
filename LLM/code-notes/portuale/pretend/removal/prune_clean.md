@@ -19,7 +19,7 @@
 
 ## fn run_prune_nodeps_or_clean
 - Header: Portage's `_unmerge_display` (`unmerge.py:195`) prints it only under `--pretend`/`--ask`.
-- Self-skip: Portage's `sys-apps/portage` self-skip (`unmerge.py:368-391`); Portage's `unmerge.py:368` `if unmerge_action != "clean"`.
+- Self-skip: Portage's `sys-apps/portage` self-skip (`unmerge.py:368-391`); Portage's `unmerge.py:368` `if unmerge_action != "clean" and root_config.root == "/"`. Backlog #1412 (2026-12-26): portuale now also gates it on `root == "/"`, so `--prune --nodeps` in a foreign ROOT selects and removes `sys-apps/portage` like any other multi-version cp.
 - Warning: Portage's `_unmerge_display` "still listed in package sets" (`unmerge.py:393-447`).
 
 ## fn run_prune_nodeps_or_clean (autoclean flag)

@@ -611,7 +611,15 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
     }
 
     let installed_total = portage_repo::all_installed_packages(root).len();
-    let stats = || {
+    let removed_count = result
+        .cleanlist
+        .iter()
+        .filter(|p| {
+            root != Path::new("/")
+                || (p.category.as_str(), p.package.as_str()) != ("sys-apps", "portage")
+        })
+        .count();
+    let stats = |show_pretend: bool| {
         println!("Packages installed:   {installed_total}");
         println!("Packages in world:    {world_atom_count}");
         println!("Packages in system:   {}", config.system_packages.len());
@@ -619,10 +627,10 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
             println!("Packages in profile:  {}", config.profile_packages.len());
         }
         println!("Required packages:    {}", result.required_count);
-        if pretend {
-            println!("Number to remove:     {}", result.cleanlist.len());
+        if show_pretend {
+            println!("Number to remove:     {removed_count}");
         } else {
-            println!("Number removed:       {}", result.cleanlist.len());
+            println!("Number removed:       {removed_count}");
         }
     };
 
@@ -639,7 +647,7 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         if !pretend && !args.is_empty() {
             return ExitCode::from(1);
         }
-        stats();
+        stats(pretend);
         if pretend && crate::remote::remote_exec_pending() {
             crate::remote::print_would_unmerge(&[]);
         }
@@ -681,10 +689,12 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
         ordered: result.ordered,
         unmerge_deps: result.unmerge_deps.as_ref(),
     });
+    // A declined `--ask` switches the stats label to `Number to remove`.
+    let refused_ask = ask && !pretend && unmerge_rc == ExitCode::from(130);
     // The stats block prints after the removal returns. A mid-removal
     // failure still prints it here, then propagates the code: a harmless
     // cosmetic divergence on the error path only.
-    stats();
+    stats(pretend || refused_ask);
     unmerge_rc
 }
 

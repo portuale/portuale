@@ -371,9 +371,9 @@ pub(crate) fn run_prune_nodeps_or_clean(args: RunPruneNodepsOrCleanArgs<'_>) -> 
 
     // `sys-apps/portage` self-skip: selected versions move to `protected`
     // with the eerror. Dead code in practice (never installed twice), kept
-    // for fidelity. `--clean` does not self-skip.
+    // for fidelity. `--clean` and a foreign ROOT do not self-skip.
     // Portage: unmerge.py, _unmerge_display
-    if !is_clean {
+    if !is_clean && root == Path::new("/") {
         for cp in &mut selection {
             if (cp.category.as_str(), cp.package.as_str()) == ("sys-apps", "portage") {
                 for v in std::mem::take(&mut cp.other_versions) {
