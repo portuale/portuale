@@ -30,6 +30,63 @@ pub(crate) fn note_incremental(config: &mut Config, key: &str, value: &str) {
     }
 }
 
+/// The stackable acceptance variables.
+// Portage: config.py, regenerate (ACCEPT_LICENSE, ACCEPT_PROPERTIES, ACCEPT_RESTRICT)
+pub(crate) const ACCEPT_KEYS: [&str; 3] =
+    ["ACCEPT_LICENSE", "ACCEPT_PROPERTIES", "ACCEPT_RESTRICT"];
+
+/// The config layers that contribute to `ACCEPT_*`, lowest priority first.
+// Portage: config.py, regenerate (`mydbs = configlist[:-1] + [backupenv]`)
+pub(crate) const ACCEPT_RAW_ORDER: [AcceptRawLayer; 5] = [
+    AcceptRawLayer::EnvD,
+    AcceptRawLayer::Globals,
+    AcceptRawLayer::Defaults,
+    AcceptRawLayer::Conf,
+    AcceptRawLayer::Env,
+];
+
+/// Record one `ACCEPT_*` assignment on its config layer when `key` is one.
+pub(crate) fn record_accept_raw_layer(
+    config: &mut Config,
+    layer: AcceptRawLayer,
+    key: &str,
+    value: &str,
+) {
+    if ACCEPT_KEYS.contains(&key) {
+        config.accept_raw_layers.push((
+            layer,
+            key.to_string(),
+            value.split_whitespace().map(String::from).collect(),
+        ));
+    }
+}
+
+/// The last raw assignment per layer for `key`, in `order`.
+pub(crate) fn accept_value_layers(
+    raw: &[(AcceptRawLayer, String, Vec<String>)],
+    key: &str,
+    order: &[AcceptRawLayer],
+) -> Vec<Vec<String>> {
+    order
+        .iter()
+        .filter_map(|layer| {
+            raw.iter()
+                .rev()
+                .find(|(l, k, _)| l == layer && k == key)
+                .map(|(_, _, tokens)| tokens.clone())
+        })
+        .collect()
+}
+
+/// Stack raw accept-list token layers in order, with Portage's
+/// `prune_incremental` noise cut. A lone `-token` stays in the list so the
+/// per-candidate check removes only that token.
+// Portage: config.py, regenerate; package/ebuild/_config/helper.py, prune_incremental
+pub(crate) fn stack_accept_token_layers(layers: &[Vec<String>]) -> Vec<String> {
+    let joined: Vec<String> = layers.iter().flatten().cloned().collect();
+    prune_token_layers(&joined)
+}
+
 /// Brackets one file's processing so its assignments collapse to the
 /// file's final one (sourced files re-assign; the last wins).
 pub(crate) struct IncrementalSnapshot(pub(crate) Vec<(String, usize)>);

@@ -167,13 +167,7 @@ pub fn resolve_config(args: ResolveConfigArgs<'_>) -> Result<Config, Error> {
         warnings: &mut warnings,
     })?;
 
-    fold_licenses_and_accepts(
-        &all_repos,
-        config_root,
-        &mut config,
-        &scalars,
-        &mut warnings,
-    )?;
+    fold_licenses_and_accepts(&all_repos, config_root, &mut config, &mut warnings)?;
 
     // `package.env` folds after the license files so its warnings sort
     // after theirs: Portage reads `package.license` (LicenseManager),

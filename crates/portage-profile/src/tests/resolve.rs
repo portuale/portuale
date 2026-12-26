@@ -298,6 +298,121 @@ fn license_groups_come_from_each_repo_profiles_dir_not_the_profile_chain() {
 }
 
 #[test]
+fn accept_values_stack_profile_make_conf_and_environment() {
+    let root = TempDir::new("portage-profile-test-accept-stack");
+    let repo = root.join("repo");
+    let prof = repo.join("profiles/default");
+    let portage_dir = root.join("etc/portage");
+    fs::create_dir_all(&prof).unwrap();
+    fs::create_dir_all(&portage_dir).unwrap();
+    fs::write(
+        prof.join("make.defaults"),
+        "ARCH=\"amd64\"\nACCEPT_KEYWORDS=\"amd64\"\n\
+         ACCEPT_LICENSE=\"* -@EULA\"\n\
+         ACCEPT_PROPERTIES=\"* -interactive\"\n\
+         ACCEPT_RESTRICT=\"* -bindist\"\n",
+    )
+    .unwrap();
+    fs::write(
+        portage_dir.join("make.conf"),
+        "ACCEPT_LICENSE=\"MyEULA\"\nACCEPT_PROPERTIES=\"-live\"\nACCEPT_RESTRICT=\"-test\"\n",
+    )
+    .unwrap();
+    fs::write(repo.join("profiles/license_groups"), "EULA SomeEula\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&prof, portage_dir.join("make.profile")).unwrap();
+
+    with_test_env(
+        &[
+            ("ACCEPT_LICENSE", "OTHER"),
+            ("ACCEPT_PROPERTIES", "foo"),
+            ("ACCEPT_RESTRICT", "bar"),
+        ],
+        || {
+            let config = resolve_config(ResolveConfigArgs {
+                config_root: &root,
+                main_repo_location: &repo,
+                overlay_repos: &[],
+                repo_aliases: &[],
+                main_repo_name: "testrepo",
+                repo_masters: &HashMap::new(),
+                eroot: &root,
+            })
+            .expect("config must resolve");
+            assert_eq!(
+                config.accept_license,
+                vec![
+                    "*".to_string(),
+                    "-SomeEula".to_string(),
+                    "MyEULA".to_string(),
+                    "OTHER".to_string()
+                ]
+            );
+            assert_eq!(
+                config.accept_properties,
+                vec![
+                    "*".to_string(),
+                    "-interactive".to_string(),
+                    "-live".to_string(),
+                    "foo".to_string()
+                ]
+            );
+            assert_eq!(
+                config.accept_restrict,
+                vec![
+                    "*".to_string(),
+                    "-bindist".to_string(),
+                    "-test".to_string(),
+                    "bar".to_string()
+                ]
+            );
+        },
+    );
+}
+
+#[test]
+fn package_env_accept_values_become_per_package_accept_entries() {
+    let root = TempDir::new("portage-profile-test-pkg-env-accepts");
+    let repo = root.join("repo");
+    let portage_dir = root.join("etc/portage");
+    let env_dir = portage_dir.join("env");
+    fs::create_dir_all(repo.join("profiles")).unwrap();
+    fs::create_dir_all(&env_dir).unwrap();
+    fs::write(portage_dir.join("make.conf"), "ACCEPT_LICENSE=\"-*\"\n").unwrap();
+    fs::write(portage_dir.join("package.env"), "dev-libs/a e\n").unwrap();
+    fs::write(
+        env_dir.join("e"),
+        "ACCEPT_LICENSE=\"-* MIT\"\nACCEPT_PROPERTIES=\"-live\"\nACCEPT_RESTRICT=\"-bindist\"\n",
+    )
+    .unwrap();
+    let config = resolve_config(ResolveConfigArgs {
+        config_root: &root,
+        main_repo_location: &repo,
+        overlay_repos: &[],
+        repo_aliases: &[],
+        main_repo_name: "testrepo",
+        repo_masters: &HashMap::new(),
+        eroot: &root,
+    })
+    .expect("config must resolve");
+    assert_eq!(
+        config.package_license,
+        vec![(
+            "dev-libs/a".to_string(),
+            vec!["-*".to_string(), "MIT".to_string()]
+        )]
+    );
+    assert_eq!(
+        config.package_properties,
+        vec![("dev-libs/a".to_string(), vec!["-live".to_string()])]
+    );
+    assert_eq!(
+        config.package_accept_restrict,
+        vec![("dev-libs/a".to_string(), vec!["-bindist".to_string()])]
+    );
+}
+
+#[test]
 fn missing_profile_and_make_conf_yield_empty_config() {
     let empty_root = TempDir::new("portage-profile-test-empty-root");
     let _ = fs::create_dir_all(&empty_root);

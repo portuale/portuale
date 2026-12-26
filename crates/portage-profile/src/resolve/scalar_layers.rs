@@ -123,6 +123,7 @@ pub(crate) fn load_scalar_layers(
             if ENV_BLACKLIST.contains(&key.as_str()) {
                 continue;
             }
+            record_accept_raw_layer(config, AcceptRawLayer::EnvD, key, value);
             scalars.insert(key.clone(), value.clone());
         }
         for (key, tokens) in &parsed.incremental_layers {

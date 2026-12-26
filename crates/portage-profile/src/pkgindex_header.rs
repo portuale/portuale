@@ -57,54 +57,60 @@ fn incremental_var(config: &Config, key: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// The stacked file-layer tokens for one `ACCEPT_*` key, in Portage's
-/// stacking order (`globals`, profile `defaults`, `make.conf`), each layer
-/// last-wins, with the `package.*` `*/*` tokens joined onto the `conf`
-/// layer like Portage's `extract_global_changes` / `conf[...] += ...`.
-fn accept_file_tokens(config: &Config, key: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for layer in [
-        AcceptRawLayer::Globals,
-        AcceptRawLayer::Defaults,
-        AcceptRawLayer::Conf,
-    ] {
-        if let Some((_, _, tokens)) = config
-            .accept_raw_layers
-            .iter()
-            .rev()
-            .find(|(l, k, _)| *l == layer && k == key)
-        {
-            out.extend(tokens.iter().cloned());
-        }
-        if layer == AcceptRawLayer::Conf {
-            let wildcards = match key {
-                "ACCEPT_LICENSE" => &config.package_license,
-                "ACCEPT_PROPERTIES" => &config.package_properties,
-                "ACCEPT_RESTRICT" => &config.package_accept_restrict,
-                _ => continue,
-            };
-            if let Some((_, tokens)) = wildcards.iter().find(|(atom, _)| atom == "*/*") {
-                out.extend(tokens.iter().cloned());
-            }
-        }
+/// The `*/*` `package.*` tokens attached to Portage's `conf` layer.
+fn wildcard_accept_tokens(config: &Config, key: &str) -> Option<Vec<String>> {
+    let wildcards = match key {
+        "ACCEPT_LICENSE" => &config.package_license,
+        "ACCEPT_PROPERTIES" => &config.package_properties,
+        "ACCEPT_RESTRICT" => &config.package_accept_restrict,
+        _ => return None,
+    };
+    wildcards
+        .iter()
+        .find(|(atom, _)| atom == "*/*")
+        .map(|(_, tokens)| tokens.clone())
+}
+
+/// The raw file layers (globals, profile defaults, make.conf, then the
+/// `*/*` `package.*` tokens) for the `Packages`-index header's re-fold.
+fn accept_file_layers(config: &Config, key: &str) -> Vec<Vec<String>> {
+    let mut layers = accept_value_layers(
+        &config.accept_raw_layers,
+        key,
+        &[
+            AcceptRawLayer::Globals,
+            AcceptRawLayer::Defaults,
+            AcceptRawLayer::Conf,
+        ],
+    );
+    if let Some(tokens) = wildcard_accept_tokens(config, key) {
+        layers.push(tokens);
     }
-    out
+    layers
 }
 
-fn env_tokens(config: &Config, key: &str) -> Vec<String> {
-    config
-        .pkgindex_env_raw
-        .get(key)
-        .map(|v| v.split_whitespace().map(String::from).collect())
-        .unwrap_or_default()
-}
-
-/// Portage's stacked `ACCEPT_*` value: the file layers plus the calling-env
-/// layer, order-preserving with duplicates kept.
+/// Portage's stacked `ACCEPT_*` value: the file layers plus env.d and the
+/// calling-env layer, order-preserving with duplicates kept.
 fn accept_parent_value(config: &Config, key: &str) -> Option<String> {
-    let mut stacked = accept_file_tokens(config, key);
-    stacked.extend(env_tokens(config, key));
-    let pruned = prune_token_layers(&stacked);
+    let mut layers = accept_value_layers(
+        &config.accept_raw_layers,
+        key,
+        &[
+            AcceptRawLayer::EnvD,
+            AcceptRawLayer::Globals,
+            AcceptRawLayer::Defaults,
+            AcceptRawLayer::Conf,
+        ],
+    );
+    if let Some(tokens) = wildcard_accept_tokens(config, key) {
+        layers.push(tokens);
+    }
+    layers.extend(accept_value_layers(
+        &config.accept_raw_layers,
+        key,
+        &[AcceptRawLayer::Env],
+    ));
+    let pruned = stack_accept_token_layers(&layers);
     (!pruned.is_empty()).then(|| pruned.join(" "))
 }
 
@@ -209,9 +215,9 @@ pub fn pkgindex_header(config: &Config) -> PkgIndexHeader {
         }
     }
     for key in ["ACCEPT_LICENSE", "ACCEPT_PROPERTIES", "ACCEPT_RESTRICT"] {
-        let mut stacked = accept_file_tokens(config, key);
-        stacked.extend(value_of(&parent, key));
-        let pruned = prune_token_layers(&stacked);
+        let mut layers = accept_file_layers(config, key);
+        layers.push(value_of(&parent, key));
+        let pruned = stack_accept_token_layers(&layers);
         if let Some(slot) = child.iter_mut().find(|(k, _)| k == key) {
             slot.1 = (!pruned.is_empty()).then(|| pruned.join(" "));
         }

@@ -270,13 +270,14 @@ pub struct Config {
     /// references expand via `expand_license_token` where used.
     pub license_groups: HashMap<String, Vec<String>>,
     /// `ACCEPT_LICENSE`, `@group`-expanded but symbolic (`*` needs a
-    /// candidate's `LICENSE`). Last-level-wins; unset defaults `"* -@EULA"`.
+    /// candidate's `LICENSE`). Stacked over the config layers; unset
+    /// defaults to `* -@EULA`.
     pub accept_license: Vec<String>,
     /// `package.license` entries (user-level only, `@group`-expanded);
     /// `*/*` lines are ordinary per-package entries.
     pub package_license: Vec<(String, Vec<String>)>,
-    /// `ACCEPT_PROPERTIES`: last-level-wins scalar, no groups;
-    /// unset-anywhere defaults to `"*"`.
+    /// `ACCEPT_PROPERTIES`: stacked over the config layers, no groups;
+    /// unset-anywhere defaults to `*`.
     pub accept_properties: Vec<String>,
     /// `package.properties` entries, user-level only.
     pub package_properties: Vec<(String, Vec<String>)>,
@@ -326,28 +327,28 @@ pub struct Config {
     // Portage: dbapi/bintree.py, _update_pkgindex_header
     pub pkgindex_profile: String,
     /// Raw `ACCEPT_LICENSE`/`ACCEPT_PROPERTIES`/`ACCEPT_RESTRICT`
-    /// assignments per file layer, in Portage's stacking order: the
-    /// `Packages`-index header stacks them (order-preserving, duplicates
-    /// kept), unlike the last-wins scalars the resolver keeps.
+    /// assignments per config layer, in Portage's stacking order: both
+    /// the resolver and the `Packages`-index header stack them through
+    /// `stack_accept_token_layers`.
     // Portage: package/ebuild/config.py, regenerate
     pub accept_raw_layers: Vec<(AcceptRawLayer, String, Vec<String>)>,
     /// Calling-environment raw values for the header-relevant variables
-    /// (`FEATURES`, `CONFIG_PROTECT`, `CONFIG_PROTECT_MASK`,
-    /// `ACCEPT_LICENSE`, `ACCEPT_PROPERTIES`, `ACCEPT_RESTRICT`), recorded
-    /// by `apply_env_layer`: the `Packages`-index header of a `quickpkg`
-    /// child stacks the inherited (already-resolved) values over the
-    /// files again.
+    /// (`FEATURES`, `CONFIG_PROTECT`, `CONFIG_PROTECT_MASK`), recorded by
+    /// `apply_env_layer`: the `Packages`-index header of a `quickpkg` child
+    /// stacks the inherited (already-resolved) values over the files again.
     // Portage: dbapi/vartree.py, _quickpkg_dblink; bin/quickpkg
     pub pkgindex_env_raw: HashMap<String, String>,
 }
 
-/// Which file layer a raw `ACCEPT_*` assignment came from, in Portage's
-/// header-stacking order.
+/// Which config layer a raw `ACCEPT_*` assignment came from, in Portage's
+/// stacking order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AcceptRawLayer {
+    EnvD,
     Globals,
     Defaults,
     Conf,
+    Env,
 }
 
 impl Config {

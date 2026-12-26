@@ -80,6 +80,13 @@
 ## fn profile_make_defaults_use_expand_is_folded_per_level_before_package_use
 - Portage config.py 2849-2889: a USE_EXPAND value set in a profile level's make.defaults is translated to its equivalent USE flag in that level's make_defaults_use, prepended before the raw `USE=`, so the same level's package.use can still cancel it -- and it is NOT also folded into the high-priority conf tier. Portage skips `configdict["defaults"]` in its re-fold (2964). The neovim `^^ ( lua_single_target_* )` case in miniature.
 
+## fn accept_values_stack_profile_make_conf_and_environment
+- Backlogs #1305/#1306/#1308 unit pin: profile `make.defaults` sets `* -@EULA` / `* -interactive` / `* -bindist`, make.conf adds `MyEULA` / `-live` / `-test`, env adds `OTHER` / `foo` / `bar`; resolved lists keep the stacked order, expand `@EULA` after pruning, and default to `* -@EULA` only when empty.
+- Expected value grounded in Portage `config.py:2811-2846` (`regenerate` pools env.d/globals/defaults/conf/pkg/env raw tokens, calls `prune_incremental`, then `set_accept_license_str` expands groups).
+
+## fn package_env_accept_values_become_per_package_accept_entries
+- Backlog #1307 unit pin: `dev-libs/a e` with env file `ACCEPT_LICENSE="-* MIT"`, `ACCEPT_PROPERTIES="-live"`, `ACCEPT_RESTRICT="-bindist"` adds the tokens to the three per-package accept lists for `dev-libs/a`.
+
 ## fn use_expand_value_set_at_two_profile_levels_stacks_incrementally
 - Real Gentoo shape: `profiles/default/linux/make.defaults` sets `VIDEO_CARDS="dummy fbdev"`; `profiles/arch/amd64/make.defaults` sets `VIDEO_CARDS="amdgpu fbdev intel ..."`. VIDEO_CARDS is not in INCREMENTALS, but Portage config.py folds each level's value into that level's USE (2853-2866), and USE is incremental.
 

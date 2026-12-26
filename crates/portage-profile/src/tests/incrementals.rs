@@ -106,6 +106,81 @@ fn apply_use_incremental_removes_a_prefix_wildcard() {
 }
 
 #[test]
+fn stack_accept_token_layers_keeps_order_negatives_and_prune_cut() {
+    // Layers stack in order; a lone `-token` stays for the acceptance step
+    // instead of being collapsed into a set while `*` is still symbolic.
+    let layers = vec![
+        vec!["*".to_string(), "-interactive".to_string()],
+        vec!["-live".to_string()],
+    ];
+    assert_eq!(
+        stack_accept_token_layers(&layers),
+        vec![
+            "*".to_string(),
+            "-interactive".to_string(),
+            "-live".to_string()
+        ]
+    );
+    // `prune_incremental` drops noise before the last `*`/`-*`, keeping that
+    // boundary and everything after it; a trailing `-*` survives alone.
+    let layers = vec![
+        vec!["-*".to_string(), "@FREE".to_string()],
+        vec!["MyEULA".to_string()],
+    ];
+    assert_eq!(
+        stack_accept_token_layers(&layers),
+        vec!["@FREE".to_string(), "MyEULA".to_string()]
+    );
+    assert_eq!(
+        stack_accept_token_layers(&[vec!["*".to_string(), "-*".to_string()]]),
+        vec!["-*".to_string()]
+    );
+}
+
+#[test]
+fn accept_value_layers_take_the_last_assignment_per_layer_in_order() {
+    let raw = vec![
+        (
+            AcceptRawLayer::Defaults,
+            "ACCEPT_PROPERTIES".to_string(),
+            vec!["*".to_string()],
+        ),
+        (
+            AcceptRawLayer::Conf,
+            "ACCEPT_PROPERTIES".to_string(),
+            vec!["-old".to_string()],
+        ),
+        (
+            AcceptRawLayer::Conf,
+            "ACCEPT_PROPERTIES".to_string(),
+            vec!["-interactive".to_string()],
+        ),
+        (
+            AcceptRawLayer::Env,
+            "ACCEPT_PROPERTIES".to_string(),
+            vec!["live".to_string()],
+        ),
+    ];
+    assert_eq!(
+        accept_value_layers(
+            &raw,
+            "ACCEPT_PROPERTIES",
+            &[
+                AcceptRawLayer::Globals,
+                AcceptRawLayer::Defaults,
+                AcceptRawLayer::Conf,
+                AcceptRawLayer::Env,
+            ]
+        ),
+        vec![
+            vec!["*".to_string()],
+            vec!["-interactive".to_string()],
+            vec!["live".to_string()]
+        ]
+    );
+}
+
+#[test]
 fn resolved_incremental_folds_stacked_sources_with_negation_and_sorts() {
     let mut config = Config::default();
     note_incremental(&mut config, "FEATURES", "b a merge-sync");

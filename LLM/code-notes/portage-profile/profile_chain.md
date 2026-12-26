@@ -3,6 +3,7 @@ The profile inheritance chain: `parent` files, per-profile `make.defaults`, cros
 
 ## fn process_lines
 - Wraps the same key dispatch as `process_make_conf_file` without `source` support.
+- `accept_layer` tags the caller's layer (`Globals` for make.globals, `Defaults` for each profile level) in `Config::accept_raw_layers` through `record_accept_raw_layer`, feeding both the single `ACCEPT_*` stack and the `Packages`-index header; `accept_value_layers` keeps the last assignment per layer (last-wins within a layer).
 
 ## fn repo_containing
 - A repo location that does not exist on disk (e.g. in a test fixture) simply never matches a real profile dir either way.

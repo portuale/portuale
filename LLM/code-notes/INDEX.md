@@ -63,6 +63,7 @@
 - [crates/portage-profile/src/make_conf.rs](portage-profile/make_conf.md) — make.conf-style parsing: logical lines, shell tokens, `${VAR}` substitution, and `source` handling.
 - [crates/portage-profile/src/package_files.rs](portage-profile/package_files.md) — Line readers for `package.mask`/`.unmask`, `package.accept_keywords`, `package.license`/`.properties`/`.accept_restrict`, `package.use`, and `license_groups`.
 - [crates/portage-profile/src/phase_environ.rs](portage-profile/phase_environ.md) — Portage `config.environ()` for build-phase environments: the export set a source build's phases see.
+- [crates/portage-profile/src/pkgindex_header.rs](portage-profile/pkgindex_header.md) — `<pkgdir>/Packages` index header snapshots: the full Portage settings-derived key set for both writers.
 - [crates/portage-profile/src/profile_chain.rs](portage-profile/profile_chain.md) — The profile inheritance chain: `parent` files, per-profile `make.defaults`, cross-repo `reponame:path` expansion.
 - [crates/portage-profile/src/resolve/licenses.rs](portage-profile/resolve/licenses.md) — ACCEPT_LICENSE, ACCEPT_PROPERTIES, ACCEPT_RESTRICT and their `package.*` files.
 - [crates/portage-profile/src/resolve/mod.rs](portage-profile/resolve/mod.md) — `resolve_config`: building the full `Config` from disk and the environment.

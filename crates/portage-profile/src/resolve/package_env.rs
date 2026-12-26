@@ -81,5 +81,51 @@ pub(crate) fn fold_package_env(
             (!vars.is_empty()).then(|| (atom.clone(), vars))
         })
         .collect();
+    fold_package_env_accepts(config, &package_env_expanded);
     Ok(())
+}
+
+/// Add matching `package.env` files' `ACCEPT_*` values as per-package accept
+/// layers. Just like a scalar assignment in an env file, the last assignment
+/// for a key wins within one package's expanded files.
+fn fold_package_env_accepts(config: &mut Config, expanded: &[(String, Vec<(String, String)>)]) {
+    let mut license_entries = Vec::new();
+    let mut property_entries = Vec::new();
+    let mut restrict_entries = Vec::new();
+    for (atom, pairs) in expanded {
+        let last = |key: &str| {
+            pairs
+                .iter()
+                .rev()
+                .find(|(k, _)| k == key)
+                .map(|(_, value)| value.as_str())
+        };
+        if let Some(value) = last("ACCEPT_LICENSE") {
+            let tokens: Vec<String> = value.split_whitespace().map(String::from).collect();
+            if !tokens.is_empty() {
+                license_entries.push((
+                    atom.clone(),
+                    expand_license_tokens(&tokens, &config.license_groups),
+                ));
+            }
+        }
+        if let Some(value) = last("ACCEPT_PROPERTIES") {
+            let tokens: Vec<String> = value.split_whitespace().map(String::from).collect();
+            if !tokens.is_empty() {
+                property_entries.push((atom.clone(), tokens));
+            }
+        }
+        if let Some(value) = last("ACCEPT_RESTRICT") {
+            let tokens: Vec<String> = value.split_whitespace().map(String::from).collect();
+            if !tokens.is_empty() {
+                restrict_entries.push((atom.clone(), tokens));
+            }
+        }
+    }
+    license_entries.append(&mut config.package_license);
+    config.package_license = license_entries;
+    property_entries.append(&mut config.package_properties);
+    config.package_properties = property_entries;
+    restrict_entries.append(&mut config.package_accept_restrict);
+    config.package_accept_restrict = restrict_entries;
 }
