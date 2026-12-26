@@ -3979,3 +3979,94 @@ fn allocated_download_rel_keeps_free_or_matching_names_and_moves_clashes() {
         rel
     );
 }
+
+/// A remote binary entry merges the build its `build_time` names, even when
+/// another binrepo has a build with the same `BUILD_ID` and its own
+/// `location`: the merge fetches from the chosen build's binrepo into that
+/// repo's `location`, never from the first binrepo listing `BUILD_ID`.
+// Portage: _emerge/BinpkgFetcher.py, _main
+#[test]
+fn run_merge_plan_fetches_the_planned_build_across_binrepos() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    let pkgdir = tmp.join("pkgdir");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&pkgdir).unwrap();
+    let tbz2 = std::fs::read(fixtures_root().join("pkgdir/dev-libs/packagepkg-1.0.tbz2")).unwrap();
+
+    let binrepo = |name: &str, sub: &str, priority: i32, build_time: i64| -> BinRepo {
+        let dir = tmp.join(sub);
+        std::fs::create_dir_all(dir.join("dev-libs")).unwrap();
+        std::fs::write(dir.join("dev-libs/packagepkg-1.0.tbz2"), &tbz2).unwrap();
+        let stanza = format!(
+            "BUILD_ID: 1\nBUILD_TIME: {build_time}\nCPV: dev-libs/packagepkg-1.0\n\
+             DEFINED_PHASES: install\nEAPI: 8\nKEYWORDS: amd64\n\
+             MD5: 54cab52a68eda02d7d41561b8f7d318a\n\
+             PATH: dev-libs/packagepkg-1.0.tbz2\nREPO: gentoo\nSIZE: 4618\n\
+             SHA1: 750847f2903fcc4f84bc657c6bb172501c4db490\nSLOT: 0\nUSE: foo"
+        );
+        std::fs::write(dir.join("Packages"), packages_index(&[&stanza])).unwrap();
+        BinRepo {
+            name: name.into(),
+            sync_uri: format!("file://{}", dir.display()),
+            priority,
+            location: Some(
+                tmp.join(format!("dl-{name}"))
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            verify_signature: false,
+            frozen: false,
+            fetchcommand: None,
+            resumecommand: None,
+            getbinpkg_exclude: Vec::new(),
+            getbinpkg_include: Vec::new(),
+        }
+    };
+    // Ascending `(priority, name)`, as `parse_binrepos` sorts them: `o` first.
+    let binrepos = vec![binrepo("o", "old", 1, 1000), binrepo("n", "new", 10, 2000)];
+    refresh_binhost_indexes(RefreshBinhostIndexesArgs {
+        binrepos: &binrepos,
+        root: &root,
+        pretend: false,
+        cli_exclude: &[],
+        cli_include: &[],
+        binpkg_request_signature: false,
+    });
+
+    let config = Config {
+        binrepos,
+        pkgdir: pkgdir.to_string_lossy().to_string(),
+        ..Config::default()
+    };
+    let mut entry = graph_entry("packagepkg", CandidateSource::Binary, "1.0");
+    entry.remote_binary = true;
+    entry.build_id = Some("1".into());
+    entry.build_time = Some(2000);
+
+    run_merge_plan(RunMergePlanArgs {
+        entries: &[entry],
+        config: &config,
+        repos: &[],
+        root: &root,
+        pkgdir: &pkgdir,
+        portage_tmpdir: &tmp.join("portage_tmpdir"),
+        merge_options: &MergeOptions::default(),
+        keep_going: false,
+        buildpkg: None,
+        buildpkg_exclude: &[],
+        jobs: 1,
+        mode: crate::emerge_build::StatusMode::for_tests(),
+    })
+    .expect("remote binary merge succeeds");
+
+    assert!(
+        tmp.join("dl-n/dev-libs/packagepkg-1.0.tbz2").is_file(),
+        "the planned build came from binrepo `n`"
+    );
+    assert!(
+        !tmp.join("dl-o/dev-libs/packagepkg-1.0.tbz2").exists(),
+        "binrepo `o` (a different build) was not fetched"
+    );
+    assert!(root.join("usr/share/packagepkg/hello.txt").is_file());
+}

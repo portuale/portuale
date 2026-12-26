@@ -1506,15 +1506,20 @@ pub fn run_merge_plan(
                 }
                 .execute(&unit, &ctx)
             }
-            mrg_director::MergeKind::Binary => crate::merge_engines::BinaryEngine {
+            mrg_director::MergeKind::Binary => match (crate::merge_engines::BinaryEngine {
                 config,
                 root,
                 pkgdir,
                 portage_tmpdir,
                 options: merge_options,
                 display: &display,
-            }
-            .execute(&unit, &ctx),
+            })
+            // MergeUnit drops build_time, which a remote build lookup needs.
+            .merge_entry(entry, entry_progress)
+            {
+                Ok(()) => mrg_director::MergeOutcome::Merged,
+                Err(e) => mrg_director::MergeOutcome::Failed(e),
+            },
         };
         observed.finish(
             entry,
