@@ -441,6 +441,7 @@ impl Config {
             .collect();
         self.envd_sets_path = parsed.sets_path && !blacklist.contains("PATH");
         self.envd_use_tokens = read_envd_use_tokens_text(&self.envd_raw);
+        append_envd_use_expand_tokens(&mut self.envd_use_tokens, &self.envd_vars, &self.use_expand);
         self.use_context_base = Some(use_context_base_fingerprint(self));
     }
 }

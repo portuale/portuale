@@ -46,11 +46,21 @@ pub(crate) fn fold_package_env(
     config.package_env_use = package_env_expanded
         .iter()
         .filter_map(|(atom, pairs)| {
-            let tokens: Vec<String> = pairs
+            let mut tokens: Vec<String> = pairs
                 .iter()
                 .filter(|(k, _)| k == "USE")
                 .flat_map(|(_, v)| v.split_whitespace().map(String::from).collect::<Vec<_>>())
                 .collect();
+            let mut expands: std::collections::BTreeMap<String, String> =
+                std::collections::BTreeMap::new();
+            for (key, value) in pairs {
+                if config.use_expand.contains(key) {
+                    expands.insert(key.clone(), value.clone());
+                }
+            }
+            for (var, value) in &expands {
+                tokens.extend(use_expand_flag_tokens(var, value, true));
+            }
             (!tokens.is_empty()).then(|| (atom.clone(), tokens))
         })
         .collect();

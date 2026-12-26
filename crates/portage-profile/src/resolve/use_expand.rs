@@ -2,6 +2,31 @@
 
 use crate::resolve::*;
 
+/// Expand one `USE_EXPAND` variable's value to prefixed USE tokens. With
+/// `replace_existing`, first clear flags of that prefix, as Portage does for
+/// a non-incremental variable in every layer after `defaults`.
+pub(crate) fn use_expand_flag_tokens(
+    var: &str,
+    value: &str,
+    replace_existing: bool,
+) -> Vec<String> {
+    let prefix = var.to_lowercase();
+    let mut out = Vec::new();
+    if replace_existing {
+        out.push(format!("-{prefix}_*"));
+    }
+    for tok in value.split_whitespace() {
+        if let Some(rest) = tok.strip_prefix('-') {
+            out.push(format!("-{prefix}_{rest}"));
+        } else if let Some(rest) = tok.strip_prefix('+') {
+            out.push(format!("{prefix}_{rest}"));
+        } else {
+            out.push(format!("{prefix}_{tok}"));
+        }
+    }
+    out
+}
+
 /// USE_EXPAND, USE_EXPAND_UNPREFIXED and IUSE_EFFECTIVE from the folded scalars.
 pub(crate) fn expand_use_vars(
     config: &mut Config,
@@ -87,50 +112,49 @@ pub(crate) fn expand_use_vars(
         }
     }
 
-    let use_expand_vars: Vec<String> = config.use_expand.iter().cloned().collect();
+    let mut use_expand_vars: Vec<String> = config.use_expand.iter().cloned().collect();
+    use_expand_vars.sort();
     for var in use_expand_vars {
         let Some(value) = scalars.get(&var) else {
             continue;
         };
+        let env_present = config_env_var(&var).is_some();
         // Already folded per-level above (Portage skips the `defaults`
-        // re-fold, 2964).
-        if profile_scalars.get(&var) == scalars.get(&var) {
+        // re-fold, 2964); the env tier still applies its own copy.
+        if !env_present && profile_scalars.get(&var) == scalars.get(&var) {
             continue;
         }
-        let prefix = var.to_lowercase();
-        let prefixed: String = value
-            .split_whitespace()
-            .map(|tok| {
-                // "-flag" keeps its "-" outside the prefix; "+" is stripped,
-                // matching ordinary USE token handling.
-                if let Some(rest) = tok.strip_prefix('-') {
-                    format!("-{prefix}_{rest}")
-                } else if let Some(rest) = tok.strip_prefix('+') {
-                    format!("{prefix}_{rest}")
-                } else {
-                    format!("{prefix}_{tok}")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        apply_use_incremental(&prefixed, &mut config.use_flags);
-        config.conf_use_tokens.push(prefixed);
+        if env_present {
+            let tokens = use_expand_flag_tokens(&var, value, true);
+            apply_use_incremental(&tokens.join(" "), &mut config.use_flags);
+            config.env_use_tokens.extend(tokens);
+        } else {
+            let tokens = use_expand_flag_tokens(&var, value, false).join(" ");
+            apply_use_incremental(&tokens, &mut config.use_flags);
+            config.conf_use_tokens.push(tokens);
+        }
     }
 
     // USE_EXPAND_UNPREFIXED: same mechanism with no prefix -- e.g. ARCH="amd64"
     // contributes the bare `amd64` flag. Portage: config.py
-    let use_expand_unprefixed_vars: Vec<String> =
+    let mut use_expand_unprefixed_vars: Vec<String> =
         config.use_expand_unprefixed.iter().cloned().collect();
+    use_expand_unprefixed_vars.sort();
     for var in use_expand_unprefixed_vars {
         let Some(value) = scalars.get(&var) else {
             continue;
         };
+        let env_present = config_env_var(&var).is_some();
         // Profile-only values folded per-level above (Portage 2863-2866).
-        if profile_scalars.get(&var) == scalars.get(&var) {
+        if !env_present && profile_scalars.get(&var) == scalars.get(&var) {
             continue;
         }
         apply_use_incremental(value, &mut config.use_flags);
-        config.conf_use_tokens.push(value.clone());
+        if env_present {
+            config.env_use_tokens.push(value.clone());
+        } else {
+            config.conf_use_tokens.push(value.clone());
+        }
     }
 
     // EAPI 5+ IUSE_EFFECTIVE (Portage `config.py::_calc_iuse_effective`),

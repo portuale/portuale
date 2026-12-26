@@ -2950,3 +2950,100 @@ fn bashrc_files_for_orders_package_bashrc_by_atom_specificity() {
         ]
     );
 }
+
+#[test]
+fn use_expand_flag_tokens_prefix_and_replace() {
+    assert_eq!(
+        use_expand_flag_tokens("VIDEO_CARDS", "y", false),
+        vec!["video_cards_y".to_string()]
+    );
+    assert_eq!(
+        use_expand_flag_tokens("VIDEO_CARDS", "y -x", true),
+        vec![
+            "-video_cards_*".to_string(),
+            "video_cards_y".to_string(),
+            "-video_cards_x".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn envd_package_env_and_env_use_expand_fold_in_their_tiers() {
+    let root = TempDir::new("portage-profile-test-use-expand-tiers");
+    let repo = root.join("repo");
+    let profile = repo.join("profiles/default");
+    let portage_dir = root.join("etc/portage");
+    fs::create_dir_all(&profile).unwrap();
+    fs::create_dir_all(portage_dir.join("env")).unwrap();
+    fs::write(
+        profile.join("make.defaults"),
+        "ARCH=\"amd64\"\nUSE_EXPAND=\"VIDEO_CARDS\"\nUSE=\"profileflag\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&profile, portage_dir.join("make.profile")).unwrap();
+    fs::write(
+        root.join("etc/profile.env"),
+        "export USE=\"envdflag\"\nexport VIDEO_CARDS=\"y\"\n",
+    )
+    .unwrap();
+    fs::write(portage_dir.join("package.env"), "app-misc/b e\n").unwrap();
+    fs::write(
+        portage_dir.join("env/e"),
+        "USE=\"-* baz\"\nVIDEO_CARDS=\"y\"\n",
+    )
+    .unwrap();
+
+    let resolve = || {
+        resolve_config(ResolveConfigArgs {
+            config_root: &root,
+            main_repo_location: &repo,
+            overlay_repos: &[],
+            repo_aliases: &[],
+            main_repo_name: "testrepo",
+            repo_masters: &HashMap::new(),
+            eroot: &root,
+        })
+        .expect("config must resolve")
+    };
+
+    let config = with_test_env(&[], resolve);
+    assert_eq!(
+        config.envd_use_tokens,
+        vec![
+            "envdflag".to_string(),
+            "-video_cards_*".to_string(),
+            "video_cards_y".to_string(),
+        ]
+    );
+    assert_eq!(
+        config.package_env_use,
+        vec![(
+            "app-misc/b".to_string(),
+            vec![
+                "-*".to_string(),
+                "baz".to_string(),
+                "-video_cards_*".to_string(),
+                "video_cards_y".to_string(),
+            ]
+        )]
+    );
+
+    let env_config = with_test_env(&[("USE", "-* baz"), ("VIDEO_CARDS", "y")], resolve);
+    assert!(
+        env_config
+            .env_use_tokens
+            .iter()
+            .any(|t| t == "-video_cards_*")
+    );
+    assert_eq!(
+        env_config.env_use_tokens.last().map(String::as_str),
+        Some("video_cards_y")
+    );
+    assert!(
+        !env_config
+            .conf_use_tokens
+            .iter()
+            .any(|t| t.contains("video_cards_y"))
+    );
+}

@@ -57,3 +57,19 @@ pub(crate) fn read_envd_use_tokens_text(text: &str) -> Vec<String> {
         })
         .collect()
 }
+
+/// Append the `USE_EXPAND` variables present in an env.d layer after its
+/// `USE` tokens, as Portage's regenerate does for the env.d `USE_ORDER` tier.
+pub(crate) fn append_envd_use_expand_tokens(
+    tokens: &mut Vec<String>,
+    vars: &HashMap<String, String>,
+    use_expand: &HashSet<String>,
+) {
+    let mut names: Vec<&String> = use_expand.iter().collect();
+    names.sort();
+    for var in names {
+        if let Some(value) = vars.get(var) {
+            tokens.extend(use_expand_flag_tokens(var, value, true));
+        }
+    }
+}
