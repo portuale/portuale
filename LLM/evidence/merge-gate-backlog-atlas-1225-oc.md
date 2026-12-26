@@ -39,3 +39,22 @@ Same commands and shared `_l1-pkgcache`; all six cells:
 All six cells: `merged_count 2` on both sides, rc 0, 0 hard findings, 0
 unexplained, 0 payload diffs, 0 health failures introduced. Logs:
 `/home/vivo/repo/PORTUALE/olanes/.batch/logs/w3-gate-*.log`.
+
+## Wave 1 — W-4 (#1324), 2026-12-26
+
+Lane binary built from W-4 (`portuale d74bd96` after cherry-pick; tested
+binary sha256 `3afb548d7fae0bb5fc636f2a9706ff35cd3ec0d4b254297a0d8de2aeaedbdf94`),
+run in lane `w/pmtest` with `PMTEST_PM=portuale` and shared pkgcache. All six
+cells rc 0, `merged_count 2` both sides, 0 hard findings, 0 unexplained, 0
+payload diffs, 0 health failures:
+
+| VDB backend | first merge | re-merge |
+|---|---|---|
+| files | rc 0, `l1-20261226T103822Z` | rc 0, `l1-20261226T104328Z` |
+| sqlite | rc 0, `l1-20261226T104743Z` | rc 0, `l1-20261226T105200Z` |
+| redb | rc 0, `l1-20261226T105557Z` | rc 0, `l1-20261226T105939Z` |
+
+Atlas row 119 (`g18_files` suid-hardlink) still prints `present` because its
+check only tests Portuale rc 0; the log now shows `/keep-hardlink` 0o755 on
+Portuale versus 0o4755 on Portage. Logs:
+`/home/vivo/repo/PORTUALE/olanes/w/pmtest/differential-test-bed/logs/`.
