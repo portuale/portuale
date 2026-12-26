@@ -81,7 +81,7 @@ impl PlibRegistry {
 
 /// Files-backend registry path: `<root>/var/lib/portage/preserved_libs_registry`.
 pub(crate) fn plib_registry_path(root: &Path) -> PathBuf {
-    root.join("var/lib/portage/preserved_libs_registry")
+    portage_vdb::preserved_libs_path(root)
 }
 
 /// Parses the registry file format. Tests only.

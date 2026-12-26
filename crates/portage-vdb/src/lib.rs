@@ -46,8 +46,10 @@ mod types;
 pub use contents::{ContentsLine, parse_line, paths};
 pub use convert::{CopyReport, VerifyReport, copy_all, verify};
 pub use error::{Error, Result};
-pub use files::FilesDb;
-pub use files_write::{STORE_FILES, format_preserved_libs, parse_preserved_libs};
+pub use files::{FilesDb, vdb_dir_path};
+pub use files_write::{
+    STORE_FILES, format_preserved_libs, parse_preserved_libs, preserved_libs_path,
+};
 pub use frozen::{FrozenScope, freeze};
 #[cfg(feature = "vdb-redb")]
 pub use redb_db::{RedbDb, SCHEMA_VERSION as REDB_SCHEMA_VERSION};

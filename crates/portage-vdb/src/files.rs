@@ -25,6 +25,11 @@ use crate::{
 /// The VDB directory under a root, joined without canonicalising.
 pub(crate) const VDB_PATH: &str = "var/db/pkg";
 
+/// The historic files backend's VDB directory under `root`, no I/O.
+pub fn vdb_dir_path(root: &Path) -> PathBuf {
+    FilesDb::new(root).vdb_path().to_path_buf()
+}
+
 /// The `files` backend for one root, or for one bare VDB directory.
 #[derive(Debug, Clone)]
 pub struct FilesDb {

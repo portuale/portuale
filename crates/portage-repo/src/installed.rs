@@ -858,7 +858,10 @@ pub fn prewarm_installed(root: &Path, repos: &[RepoConfig]) {
 fn warn_invalid_db_entry(root: &Path, category: &str, name: &str) {
     eprintln!(
         "!!! Invalid db entry: {}",
-        root.join("var/db/pkg").join(category).join(name).display()
+        portage_vdb::vdb_dir_path(root)
+            .join(category)
+            .join(name)
+            .display()
     );
 }
 

@@ -33,6 +33,11 @@ const COUNTER_PATH: &str = "var/cache/edb/counter";
 const PRESERVED_LIBS_PATH: &str = "var/lib/portage/preserved_libs_registry";
 /// The config-protect memory under a root.
 const CONFIG_MEMORY_PATH: &str = "var/lib/portage/config";
+
+/// The preserved-libs registry path under `root`, no I/O.
+pub fn preserved_libs_path(root: &Path) -> PathBuf {
+    root.join(PRESERVED_LIBS_PATH)
+}
 /// The world file under a root.
 // Portage: lib/portage/const.py, WORLD_FILE
 const WORLD_PATH: &str = "var/lib/portage/world";
