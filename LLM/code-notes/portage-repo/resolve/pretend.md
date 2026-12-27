@@ -144,3 +144,6 @@ Selecting one atom's candidate (`resolve_pretend`).
 
 ## fn binary_mask_hides (build time, backlog #1070 bug A)
 - Splits the tag at `@`: the `BUILD_ID` must equal, and the time too when the tag has one. A tag without a time (an entry whose build time is unknown) still hides every build with that id, as before. Unit pin: `tests::pretend::binary_mask_hides_reads_only_marked_negatives_and_honours_the_build_id` (`4@2000` hides, `4@1000` does not).
+
+## struct SelectOptions / fn select_outcome (`force_source`, #1214)
+- `force_source` is true for a `--rebuild-if-*` seed (set in `resolve_queue_atom`); `select_outcome` retains only non-binary candidates after `collect_memoized`, mirroring Portage's `pkg.built and root_slot in self._rebuild.rebuild_list: continue` (`depgraph.py:8277`). Unit pin `tests::pretend::force_source_skips_a_binary_candidate`.

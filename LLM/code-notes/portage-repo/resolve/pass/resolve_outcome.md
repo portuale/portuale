@@ -3,6 +3,7 @@ One `resolve_pretend` call against the pass-constant constraints.
 
 ## fn resolve_queue_atom
 - `resolve_atom` is shared with the #236 (A) forced-upgrade flip (same pass-constant inputs, another atom); the minimize group loop passes each sibling's own flag while the single resolve uses the popped item's.
+- #1214: `SelectOptions::force_source` is set when `key` is in `BacktrackParams::rebuild_if_replace_installed`, so `select_outcome` drops binary candidates for a `--rebuild-if-*` seed and the package rebuilds from source.
 - Backlog numbers removed from the comment (original text): The slot-operator auto-rebuild set is an argument (`__auto_rebuild__`): a rebuilt package is selected like one and takes its best visible version (#728). Portage: depgraph.py, _want_update_pkg (`arg_atoms`), _gen_reinstall_sets
 
 ## S2 (#362): depth/deep/complete/args/buildtime plumbing

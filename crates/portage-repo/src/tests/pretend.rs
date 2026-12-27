@@ -1,5 +1,52 @@
 use super::*;
 
+/// A `--rebuild-if-*` seed skips binary candidates so it is built from source.
+#[test]
+fn force_source_skips_a_binary_candidate() {
+    let root = fixtures_root();
+    let repos = find_repos(&root).expect("fixture repos.conf must resolve");
+    let mut config = test_config();
+    config.scanned_binpkgs = Some(vec![HashMap::from([
+        ("CPV".to_string(), "dev-libs/forceonly-1.0".to_string()),
+        ("EAPI".to_string(), "8".to_string()),
+        ("KEYWORDS".to_string(), "amd64".to_string()),
+        ("SLOT".to_string(), "0".to_string()),
+        ("REPO".to_string(), "testrepo".to_string()),
+        ("BUILD_ID".to_string(), "1".to_string()),
+        ("BUILD_TIME".to_string(), "100".to_string()),
+    ])]);
+    let local_binpkg = build_local_binpkg_index(&config);
+    let call = |force_source: bool| {
+        resolve_pretend(
+            &SelectSource {
+                root: &root,
+                config: &config,
+                local_binpkg: &local_binpkg,
+                gate: crate::test_gate(&repos),
+            },
+            "dev-libs/forceonly",
+            &SelectOptions {
+                is_top_level: true,
+                usepkg: true,
+                force_source,
+                ..SelectOptions::default()
+            },
+        )
+        .expect("resolve_pretend(dev-libs/forceonly) failed")
+    };
+    assert_eq!(
+        call(false),
+        PretendOutcome::New {
+            version: "1.0".to_string()
+        }
+    );
+    assert_eq!(
+        call(true),
+        PretendOutcome::NoVisibleCandidate,
+        "the binary is skipped for a rebuild seed"
+    );
+}
+
 /// Under `--usepkgonly` a dependency satisfied only by an installed
 /// version with no binpkg still resolves `AlreadyInstalled`.
 #[test]

@@ -886,11 +886,11 @@ pub(crate) struct RebuildIfRestartParentsArgs<'a> {
 /// Portage's `_rebuild_config.trigger_rebuilds`
 /// (`--rebuild-if-unbuilt` / `--rebuild-if-new-rev` /
 /// `--rebuild-if-new-ver`): over the walk's reached set (merges *and*
-/// kept-installed nodes), name the installed parents whose walked
-/// buildtime edge lands on a dep this run merges. The caller restarts the
-/// walk with those parents force-reinstalled; only `RDEPEND`/`PDEPEND`
-/// edges never qualify, `--rebuild-exclude` matches the parent,
-/// `--rebuild-ignore` the dep.
+/// kept-installed nodes), name the built parents (kept installed, or merged
+/// from a binary) whose buildtime edge lands on a dep this run merges. The
+/// caller restarts the walk with those parents rebuilt from source; only
+/// `RDEPEND`/`PDEPEND` edges never qualify, `--rebuild-exclude` matches the
+/// parent, `--rebuild-ignore` the dep.
 /// // Portage: _emerge/depgraph.py, _rebuild_config
 pub(crate) fn rebuild_if_restart_parents(
     args: RebuildIfRestartParentsArgs<'_>,
@@ -923,10 +923,7 @@ pub(crate) fn rebuild_if_restart_parents(
     };
     let mut out: BTreeSet<(String, String)> = BTreeSet::new();
     for e in entries {
-        // Only a kept-installed package can be rebuilt: Portage records the
-        // edge only for a built parent, and a parent that already merges
-        // needs no rebuild.
-        let PretendOutcome::AlreadyInstalled { version } = &e.outcome else {
+        let Some(version) = rebuild_if_built_parent_version(e) else {
             continue;
         };
         let cp = (e.category.clone(), e.package.clone());
@@ -945,12 +942,49 @@ pub(crate) fn rebuild_if_restart_parents(
         let triggered =
             e.deps.iter().filter(|d| d.priority.buildtime).any(|d| {
                 rebuild_if_edge_triggers(&check, e.targets_running_root, d.key, &d.evaluated)
-            });
+            }) || rebuild_if_metadata_triggers(&check, e);
         if triggered {
             out.insert(cp);
         }
     }
     out
+}
+
+/// The version of a parent that can need a rebuild: a kept installed one, or
+/// one merged from a binary (Portage's built parents).
+fn rebuild_if_built_parent_version(e: &GraphEntry) -> Option<&str> {
+    match &e.outcome {
+        PretendOutcome::AlreadyInstalled { version } => Some(version),
+        PretendOutcome::New { version } if e.source == CandidateSource::Binary => Some(version),
+        PretendOutcome::Upgrade { to, .. } if e.source == CandidateSource::Binary => Some(to),
+        PretendOutcome::Downgrade { to, .. } if e.source == CandidateSource::Binary => Some(to),
+        PretendOutcome::Reinstall { version, .. } if e.source == CandidateSource::Binary => {
+            Some(version)
+        }
+        _ => None,
+    }
+}
+
+/// Whether a built parent's metadata build-time deps land on a merged dep.
+/// Portage keeps them for rebuild mode even when `--with-bdeps=n` did not
+/// walk them.
+fn rebuild_if_metadata_triggers(check: &RebuildIfEdgeCheck<'_>, e: &GraphEntry) -> bool {
+    let Some(input) = e.dep_input.as_deref() else {
+        return false;
+    };
+    ["DEPEND", "BDEPEND"]
+        .iter()
+        .enumerate()
+        .any(|(offset, key)| {
+            let Some(depstr) = input.metadata.get(*key) else {
+                return false;
+            };
+            flat_dep_atoms(depstr, &input.use_flags).is_some_and(|atoms| {
+                atoms.iter().any(|t| {
+                    rebuild_if_edge_triggers(check, e.targets_running_root, 3 + offset as u8, t)
+                })
+            })
+        })
 }
 
 /// Arguments of [`rebuild_if_closure_parents`].

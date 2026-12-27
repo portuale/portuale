@@ -1340,16 +1340,12 @@ fn rebuild_if_deep_restart_rebuilds_a_reached_consumer() {
 }
 
 #[test]
-fn rebuild_if_deep_restart_is_off_at_backtrack_zero() {
-    // With `--backtrack=0` there is no restart to apply the seed set on, so
-    // the first walk's rows stand (the `U` without the `rR`) -- the #24 S3
-    // shape. (Host Portage 3.0.82.2 instead fails silently here -- rc 1,
-    // empty list -- because `trigger_rebuilds` fires ungated and the outer
-    // loop breaks with `success=False`; see the note in
-    // `resolve/feedback/rebuild_if_restart.md`. This slice keeps
-    // skip-and-stand per the brief.)
+fn rebuild_if_deep_restart_is_refused_at_backtrack_zero() {
+    // With `--backtrack=0` there is no restart to apply the seed set on:
+    // the needed rebuild is refused with a message naming the package and
+    // the option, instead of dropping the rebuild and settling.
     let root = fixtures_root();
-    let result = ResolveRequest {
+    let err = ResolveRequest {
         update: true,
         deep: Deep::Unlimited,
         rebuild_if_unbuilt: true,
@@ -1363,32 +1359,15 @@ fn rebuild_if_deep_restart_is_off_at_backtrack_zero() {
         )
     }
     .resolve()
-    .unwrap_or_else(|e| panic!("resolving dev-libs/r394top failed: {e}"));
-    let names: Vec<(String, String)> = result
-        .entries
-        .iter()
-        .map(|e| {
-            let outcome = match &e.outcome {
-                PretendOutcome::New { .. } => "new",
-                PretendOutcome::Upgrade { .. } => "upgrade",
-                PretendOutcome::Reinstall { .. } => "reinstall",
-                PretendOutcome::AlreadyInstalled { .. } => "kept",
-                _ => "other",
-            };
-            (format!("{}/{}", e.category, e.package), outcome.to_string())
-        })
-        .collect();
+    .expect_err("backtrack=0 refuses the needed rebuild");
+    let message = err.to_string();
     assert!(
-        names
-            .iter()
-            .any(|(n, o)| n == "dev-libs/rebuildtrigger" && o == "upgrade"),
-        "the trigger upgrade stands: {names:?}"
+        message.contains("dev-libs/rebuildconsumer"),
+        "the refusal names the package: {message}"
     );
     assert!(
-        names
-            .iter()
-            .any(|(n, o)| n == "dev-libs/rebuildconsumer" && o == "kept"),
-        "the consumer stays kept without the restart: {names:?}"
+        message.contains("--backtrack=0"),
+        "the refusal names the option: {message}"
     );
 }
 

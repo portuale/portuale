@@ -1257,6 +1257,7 @@ fn resolve_163(
             changed_slot: o.changed_slot,
             selective: o.selective,
             is_top_level: o.is_top_level,
+            force_source: false,
             usepkg: o.usepkg,
             usepkgonly: o.usepkgonly,
             binpkg_respect_use: o.binpkg_respect_use,
@@ -2610,6 +2611,7 @@ fn pass_163() -> PassResult {
         parent_atoms: Vec::new(),
         installed_walked: HashMap::new(),
         cycle_solved_by_use: false,
+        rebuild_if_refusal: None,
     }
 }
 

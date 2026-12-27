@@ -72,6 +72,9 @@ The backtracking loop: one pass per node, settle or feed back.
 ## fn settle_removal_orphans (#844)
 - Last step of `resolve_once`, for the plain and the held result. Seeds are the complete-graph and blocker-retry seeds (the world); with none nobody is protected, as in `co_upgrade_request`. Removable orphans become `Uninstall` rows; a kept one makes the result carry `blocked_orphans` (the unresolved-block case) or fails with the refusal text. See `feedback/removal_orphans.md`.
 
+## fn backtrack_search_inner (#1216)
+- After `collect_feedback`, a `PassResult::rebuild_if_refusal` turns into `Error::Detail`; this is the `--backtrack=0` refusal of a needed `--rebuild-if-*` rebuild, printed by the CLI as rc 1 with the package and option.
+
 ## fn backtracking_resolve (#851)
 - After the older-owner retry: when the plan unmerges removable orphans because of a blocker owner (`removal_owners`), `alternative_owner_request` masks that owner version and the walk runs again; `alternative_owner_plan_ok` takes the new plan only when it unmerges nothing and the owner is not merged at all (an older version of the same owner is not an alternative: a plain dependency keeps its newest version and the consumers go, root `dpr848`). Owner decision 2026-11-29, charter property 3: an `||` arm that forces no unmerge beats one that does, even a later one (root `or848r`). Same step in `resolve_pubgrub_unstale`.
 

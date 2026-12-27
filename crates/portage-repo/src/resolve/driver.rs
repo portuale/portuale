@@ -442,6 +442,9 @@ fn backtrack_search_inner(
         }
         drop_trigger_behind_first_failure(ctx, &params, &mut pass, &needed_init);
         let decision = collect_feedback(ctx, &params, &mut pass, config);
+        if let Some(message) = pass.rebuild_if_refusal.take() {
+            return Err(Error::Detail(message));
+        }
         // The slot-conflict handler stops the search when a USE change would
         // solve this pass's conflicts. The root pass is then the report; a
         // later pass's stop is followed by a final pass from the best run

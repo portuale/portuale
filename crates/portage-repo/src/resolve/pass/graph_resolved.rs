@@ -58,9 +58,11 @@ pub(crate) fn graph_resolved_entry<'a, 's>(
         depth,
         outcome,
     } = args;
+    let force_source = bp.rebuild_if_replace_installed.contains(key);
     let Some(resolved) = repo_candidates
         .iter()
         .filter(|c| c.version == *version)
+        .filter(|c| !force_source || c.source != CandidateSource::Binary)
         .max_by(|a, b| {
             // "Ebuild type is the last resort": a binary beats the ebuild at a
             // version tie. Portage: _wrapped_select_pkg_highest_available_imp

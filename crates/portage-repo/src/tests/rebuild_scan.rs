@@ -1832,6 +1832,41 @@ fn rebuild_if_restart_ignores_a_binary_merge_and_a_merging_parent() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn rebuild_if_restart_names_a_binary_merging_parent() {
+    // A binary parent is built (`parent.built` in Portage): when its
+    // build-time dep is merged from source, the rebuild list names the
+    // parent so it is rebuilt from its ebuild. The dep may be recorded only
+    // in the metadata when `--with-bdeps=n` kept it out of the walk.
+    let dir = rebuild_if_394_vdb("binaryparent");
+    let binary_parent = GraphEntry {
+        outcome: PretendOutcome::New {
+            version: "1.0".to_string(),
+        },
+        source: CandidateSource::Binary,
+        dep_input: Some(std::sync::Arc::new(DepInput {
+            metadata: std::sync::Arc::new(std::collections::HashMap::from([(
+                "DEPEND".to_string(),
+                "dev-libs/rebuildtrigger".to_string(),
+            )])),
+            use_flags: HashSet::new(),
+        })),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
+        ..graph_entry("dev-libs", "rebuildconsumer", "1.0")
+    };
+    let entries = vec![
+        rebuild_if_394_trigger(CandidateSource::Ebuild),
+        binary_parent,
+    ];
+    assert_eq!(
+        rebuild_if_394_scan(&dir, &entries, RebuildIf394Flag::Unbuilt, &[], &[]),
+        BTreeSet::from([("dev-libs".to_string(), "rebuildconsumer".to_string())]),
+        "a binary merging parent is named from its metadata build-time dep"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Same-slot matching: a parent's build-time edge lands on the merged entry
 /// only when the edge atom accepts its slot, not merely its category/package.
 /// Portage `_rebuild_config.add` takes the dep node the graph edge points at

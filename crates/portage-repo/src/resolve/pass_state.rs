@@ -65,6 +65,9 @@ pub(crate) struct PassResult {
     /// autounmask backtracking off the resulting report must not repeat the
     /// cycle as an error.
     pub(crate) cycle_solved_by_use: bool,
+    /// The message refusing a `--rebuild-if-*` rebuild that `--backtrack=0`
+    /// allows no restart for.
+    pub(crate) rebuild_if_refusal: Option<String>,
 }
 
 /// The installed packages the walk recursed into this pass, with the atoms

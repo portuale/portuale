@@ -595,6 +595,9 @@ pub struct SelectOptions<'a> {
     pub changed_slot: bool,
     pub selective: bool,
     pub is_top_level: bool,
+    /// A `--rebuild-if-*` seed: skip binary candidates so the package is built
+    /// from source.
+    pub force_source: bool,
     pub usepkg: bool,
     pub usepkgonly: bool,
     pub binpkg_respect_use: bool,
@@ -642,6 +645,7 @@ impl Default for SelectOptions<'_> {
             changed_slot: false,
             selective: true,
             is_top_level: false,
+            force_source: false,
             usepkg: false,
             usepkgonly: false,
             binpkg_respect_use: false,
@@ -710,6 +714,7 @@ impl ResolveCtx<'_> {
             autounmask_license: bp.autounmask_suggest_license,
             autounmask_masks: bp.autounmask_suggest_masks,
             is_top_level: false,
+            force_source: false,
             extra_constraints: &[],
             depth: 0,
             deep: Deep::NotRequested,
@@ -825,6 +830,7 @@ fn select_outcome(
         changed_slot,
         selective,
         is_top_level,
+        force_source,
         usepkg,
         usepkgonly,
         binpkg_respect_use,
@@ -894,6 +900,12 @@ fn select_outcome(
         },
         ebuilds_shared.as_ref(),
     );
+    // A `--rebuild-if-*` parent must be rebuilt from source: skip built
+    // candidates like Portage's `pkg.built and root_slot in rebuild_list`.
+    // Portage: depgraph.py, _select_pkg_highest_available_imp
+    if force_source {
+        candidates.retain(|c| c.source != CandidateSource::Binary);
+    }
 
     // Portage's `avoid_update` early return for a dependency atom happens before it
     // ever looks for a "best available" candidate, so it is checked here too, before
