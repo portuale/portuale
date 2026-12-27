@@ -47,7 +47,8 @@ mod rebuild;
 mod reorder;
 mod sets;
 pub use sets::{
-    ExpandedSet, SetResolver, defined_set_names, defined_set_names_with_default, is_valid_set_atom,
+    ExpandedSet, SetError, SetMembers, SetResolver, defined_set_names,
+    defined_set_names_with_default, is_valid_set_atom, world_read_error,
 };
 /// Test-only helpers: run [`analyse`] on the shared fixture config root with
 /// a private ROOT that holds the world file and the installed packages.
@@ -1295,14 +1296,17 @@ pub struct SeedSets {
 /// `@system`, `@profile` and `@selected`, each on its own.
 ///
 /// # Errors
-/// The repositories or the configuration cannot be read.
+/// The repositories, the configuration or a set cannot be read.
 pub fn seed_sets(opts: &Options) -> Result<SeedSets, String> {
     let repos = portage_repo::find_repos_quiet(&opts.config_root).map_err(|e| e.to_string())?;
     let config = load_config(&opts.config_root, &opts.root, &repos)?;
-    let mut selected = BTreeSet::new();
-    SetResolver::new(&opts.root, &opts.config_root, &repos, &config)
-        .expand("selected", &mut selected);
-    selected.retain(|a| portage_dep::parse_atom(a).is_some());
+    let selected = SetResolver::new(&opts.root, &opts.config_root, &repos, &config)
+        .expand_set("selected")
+        .map_err(|e| e.to_string())?
+        .atoms
+        .into_iter()
+        .filter(|a| portage_dep::parse_atom(a).is_some())
+        .collect();
     Ok(SeedSets {
         system: system_atoms(&config),
         profile: profile_atoms(&config),
@@ -1339,7 +1343,8 @@ fn world_atoms(
 ) -> Result<BTreeSet<String>, String> {
     let (root, config_root) = (&opts.root, &opts.config_root);
     let mut atoms = BTreeSet::new();
-    let mut sets = SetResolver::new(root, config_root, repos, config);
+    let sets = SetResolver::new(root, config_root, repos, config);
+    let expand = |name: &str| sets.expand_set(name).map_err(|e| e.to_string());
     let world = ["@world".to_string()];
     let targets = if opts.targets.is_empty() {
         &world[..]
@@ -1349,14 +1354,14 @@ fn world_atoms(
     for target in targets {
         match target.as_str() {
             "@world" => {
-                sets.expand("selected", &mut atoms);
+                atoms.extend(expand("selected")?.atoms);
                 atoms.extend(system_atoms(config));
                 atoms.extend(profile_atoms(config));
             }
             "@system" => atoms.extend(system_atoms(config)),
             "@profile" => atoms.extend(profile_atoms(config)),
             other => match other.strip_prefix('@') {
-                Some(name) => sets.expand(name, &mut atoms),
+                Some(name) => atoms.extend(expand(name)?.atoms),
                 None => {
                     atoms.insert(other.to_string());
                 }
@@ -1364,7 +1369,7 @@ fn world_atoms(
         }
     }
     for name in &opts.extra_sets {
-        sets.expand(name, &mut atoms);
+        atoms.extend(expand(name)?.atoms);
     }
     atoms.retain(|a| portage_dep::parse_atom(a).is_some());
     Ok(atoms)

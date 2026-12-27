@@ -1,6 +1,7 @@
 //! The world and world_sets files.
 
 use crate::pretend::*;
+use portage_world::{SetError, SetResolver, world_read_error};
 
 /// Reads `<root>/var/lib/portage/world`, one atom per line. A missing file is
 /// empty, not an error. `@`-prefixed lines are dropped here; nested sets live
@@ -13,49 +14,38 @@ pub(crate) fn read_world_atoms(root: &Path) -> Result<Vec<String>, String> {
         .map_err(world_read_error)
 }
 
-/// The text the world readers always gave: `reading <path>: <io error>`
-/// for a store that could not be read.
-pub(crate) fn world_read_error(e: portage_vdb::Error) -> String {
-    match e {
-        portage_vdb::Error::Io { path, source } => {
-            format!("reading {}: {source}", path.display())
-        }
-        e => e.to_string(),
-    }
+/// The package sets of this run: the shipped `portage.conf`, sets installed by
+/// packages, `sets.conf` and `etc/portage/sets`.
+pub(crate) fn package_sets<'a>(
+    root: &'a Path,
+    config_root: &'a Path,
+    repos: &'a [RepoConfig],
+    config: &'a portage_profile::Config,
+) -> SetResolver<'a> {
+    let shipped = crate::ebuild_phases::package_sets_conf();
+    SetResolver::with_default_config(root, config_root, repos, config, shipped.as_deref())
 }
 
-/// The world file's atoms plus every set named in `world_sets`. Callers add the
-/// `@profile`/`@system` halves themselves. Errors carry an `emerge: ` prefix.
-/// Portage: files.py, WorldSelectedSet.
-pub(crate) fn expand_selected(root: &Path, config_root: &Path) -> Result<Vec<String>, String> {
-    let mut atoms: Vec<String> = read_world_atoms(root)
-        .map_err(|e| format!("emerge: {e}"))?
-        // Portage `WorldSelectedPackagesSet` validates every line with the
-        // same `ValidAtomValidator` as named sets, but its errors stay on
-        // the inner `_pkgset` and are never printed (`_sets/files.py`);
-        // bad world lines drop silently (oracle Q2g).
-        .into_iter()
-        .filter(|a| is_valid_set_atom(a))
-        .collect();
-    for name in read_world_sets(root).map_err(|e| format!("emerge: {e}"))? {
-        let mut seen = HashSet::new();
-        let out = resolve_custom_set(config_root, &name, &mut seen)?;
-        atoms.extend(out.atoms);
+/// The `@selected` atoms a merge must not break. A set that no longer exists
+/// is named on stderr and left out, so that a stale `world_sets` line does not
+/// block every merge.
+///
+/// # Errors
+/// The world files or an existing set cannot be read.
+pub(crate) fn protected_selected(
+    sets: &SetResolver<'_>,
+    root: &Path,
+) -> Result<Vec<String>, String> {
+    let mut atoms = read_world_atoms(root)?;
+    atoms.retain(|a| is_valid_set_atom(a));
+    for name in read_world_sets(root)? {
+        match sets.expand_set(name.trim_start_matches('@')) {
+            Ok(set) => atoms.extend(set.atoms),
+            Err(e @ SetError::Missing(_)) => eprintln!("emerge: {e}"),
+            Err(e) => return Err(e.to_string()),
+        }
     }
     Ok(atoms)
-}
-
-/// A `cat/pkg:slot` atom per installed package, sorted and deduplicated. Always
-/// slot-qualified, even a lone slot.
-/// Portage: dbapi.py, EverythingSet.
-pub(crate) fn installed_set_atoms(root: &Path) -> Vec<String> {
-    let mut atoms: Vec<String> = portage_repo::all_installed_packages(root)
-        .iter()
-        .map(|p| format!("{}/{}:{}", p.category, p.package, p.slot))
-        .collect();
-    atoms.sort();
-    atoms.dedup();
-    atoms
 }
 
 /// One merged package's identity for the world record: the fields
@@ -399,66 +389,6 @@ pub(crate) fn world_sets_additions(current: &[String], set_names: &[String]) -> 
     added
 }
 
-/// Whether file sets are world candidates: true unless `sets.conf` says
-/// otherwise. Unparsable values are ignored (a leniency: Portage aborts).
-/// Portage: _sets/__init__.py.
-pub(crate) fn usersets_world_candidate(config_root: &Path) -> bool {
-    fn files_in(dir: &Path) -> Vec<std::path::PathBuf> {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return Vec::new();
-        };
-        let mut out: Vec<std::path::PathBuf> =
-            entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        out.sort();
-        out
-    }
-    let base = config_root.join("etc/portage/sets.conf");
-    let paths: Vec<std::path::PathBuf> = if base.is_dir() {
-        files_in(&base)
-    } else if base.is_file() {
-        vec![base]
-    } else {
-        return true;
-    };
-    // Unknown spellings leave the running value alone.
-    fn as_bool(value: &str) -> Option<bool> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "1" | "yes" | "true" | "on" => Some(true),
-            "0" | "no" | "false" | "off" => Some(false),
-            _ => None,
-        }
-    }
-    let mut candidate = true;
-    // Section state carries across files (a leniency: Portage resets it per file).
-    let mut in_usersets = false;
-    for path in &paths {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
-                continue;
-            }
-            if line.starts_with('[') && line.ends_with(']') {
-                in_usersets = line[1..line.len() - 1].trim() == "usersets";
-                continue;
-            }
-            if !in_usersets {
-                continue;
-            }
-            let split = line.find('=').or_else(|| line.find(':'));
-            let Some(i) = split else { continue };
-            if line[..i].trim().eq_ignore_ascii_case("world-candidate")
-                && let Some(v) = as_bool(&line[i + 1..])
-            {
-                candidate = v;
-            }
-        }
-    }
-    candidate
-}
-
 /// Record directly-given set args in `world_sets` after a successful run.
 /// Prints `>>> Recording ...` per addition.
 /// Portage: depgraph.py, saveNomergeFavorites.
@@ -509,66 +439,11 @@ pub(crate) fn read_world_sets(root: &Path) -> Result<Vec<String>, String> {
         .map_err(world_read_error)
 }
 
-/// One file-based set's valid atoms plus its dropped lines, already
-/// rendered as Portage prints them after the merge list.
-/// Portage: _sets/__init__.py, StaticFileSet; depgraph.py:11142-11145.
-pub(crate) struct CustomSetOut {
-    pub(crate) atoms: Vec<String>,
-    pub(crate) errors: Vec<String>,
-}
-
-/// Expand one file-based set, following nested `@` references with a cycle guard.
-/// A missing file is an error, not an absence.
-/// Every non-`@` line is validated with the set-file `ValidAtomValidator`
-/// (see [`is_valid_set_atom`]); bad lines drop and are reported as
-/// `<path>: Validation failed at line: N, data X` with the file's physical
-/// line number (Portage `ItemFileLoader`, `portage/env/loaders.py:203-221`).
-/// Only the depgraph path prints them (after the merge list); `@selected`
-/// and the removal paths drop them silently (oracle Q2g).
-/// Portage: _sets/__init__.py, StaticFileSet.
-pub(crate) fn resolve_custom_set(
-    config_root: &Path,
-    name: &str,
-    seen: &mut HashSet<String>,
-) -> Result<CustomSetOut, String> {
-    if !seen.insert(name.to_string()) {
-        return Ok(CustomSetOut {
-            atoms: Vec::new(),
-            errors: Vec::new(),
-        });
-    }
-    let path = config_root.join("etc/portage/sets").join(name);
-    let text =
-        std::fs::read_to_string(&path).map_err(|_| format!("emerge: set '{name}' not found"))?;
-    let mut atoms = Vec::new();
-    let mut errors = Vec::new();
-    for (n, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some(nested_name) = line.strip_prefix('@') {
-            let nested = resolve_custom_set(config_root, nested_name, seen)?;
-            atoms.extend(nested.atoms);
-            errors.extend(nested.errors);
-        } else if is_valid_set_atom(line) {
-            atoms.push(line.to_string());
-        } else {
-            errors.push(format!(
-                "{}: Validation failed at line: {}, data {line}",
-                path.display(),
-                n + 1
-            ));
-        }
-    }
-    Ok(CustomSetOut { atoms, errors })
-}
-
-/// Every selected custom set with its direct atoms, for the unmerge
-/// "still listed" warning. Missing sets are dropped.
+/// Every selected set with its own atoms, for the unmerge "still listed"
+/// warning. Missing sets are dropped.
 /// Portage: unmerge.py, _unmerge_display.
 pub(crate) fn collect_installed_sets(
-    config_root: &Path,
+    sets: &SetResolver<'_>,
     root: &Path,
 ) -> Result<Vec<(String, Vec<String>)>, String> {
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
@@ -578,22 +453,14 @@ pub(crate) fn collect_installed_sets(
         if !seen.insert(name.clone()) {
             continue;
         }
-        let path = config_root.join("etc/portage/sets").join(&name);
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
+        let lines = match sets.members(&name) {
+            Ok(members) => members.lines,
+            Err(SetError::Missing(_)) => continue,
+            Err(e) => return Err(e.to_string()),
         };
-        let mut direct: Vec<String> = Vec::new();
-        for line in text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        {
-            if let Some(nested) = line.strip_prefix('@') {
-                queue.push(nested.to_string());
-            } else if is_valid_set_atom(line) {
-                direct.push(line.to_string());
-            }
-        }
+        let (nested, direct): (Vec<String>, Vec<String>) =
+            lines.into_iter().partition(|l| l.starts_with('@'));
+        queue.extend(nested.iter().map(|n| n[1..].to_string()));
         out.push((name, direct));
     }
     Ok(out)

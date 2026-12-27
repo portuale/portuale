@@ -66,14 +66,13 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
     // `usr/share/portage/config/sets`, user sets and nested references.
     // Bare `world`/`system` are the same sets.
     // Portage: _sets/__init__.py; _emerge/actions.py, expand_set_arguments
-    let default_conf = crate::ebuild_phases::package_sets_conf();
-    let mut sets = portage_world::SetResolver::with_default_config(
-        root,
-        config_root,
-        repos,
-        config,
-        default_conf.as_deref(),
-    );
+    let sets = package_sets(root, config_root, repos, config);
+    let expand = |name: &str| {
+        sets.expand_set(name).map_err(|e| {
+            eprintln!("emerge: {e}");
+            ExitCode::from(1)
+        })
+    };
     let mut expanded_atoms: Vec<String> = Vec::new();
     // Which expanded atoms rode a `@world`/`@selected` argument (a member that
     // selects no package drops into `_missing_args` instead of failing the run).
@@ -139,63 +138,31 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
             // `@world` is `@profile` + `@selected` + `@system`, not just the
             // world file. Portage sorts each nested set's atoms.
             // Portage: _sets/__init__.py, depgraph.py
-            if token == "@world" {
-                match sets.expand_set("profile") {
-                    Ok(out) => {
-                        expanded_from_set.extend(std::iter::repeat_n(true, out.atoms.len()));
-                        expanded_atoms.extend(out.atoms);
-                    }
-                    Err(missing) => {
-                        eprintln!("emerge: set '{missing}' not found");
-                        return Err(ExitCode::from(1));
-                    }
+            let nested: &[(&str, Option<&'static str>)] = if token == "@world" {
+                &[
+                    ("profile", None),
+                    ("selected", Some("@selected")),
+                    ("system", Some("@system")),
+                ]
+            } else {
+                &[("selected", None)]
+            };
+            for (name, label) in nested {
+                let atoms = expand(name)?.atoms;
+                if let Some(label) = label {
+                    world_nested.extend(atoms.iter().map(|a| (a.clone(), *label)));
                 }
-            }
-            match sets.expand_set("selected") {
-                Ok(out) => {
-                    if token == "@world" {
-                        for a in &out.atoms {
-                            world_nested.insert(a.clone(), "@selected");
-                        }
-                    }
-                    expanded_from_set.extend(std::iter::repeat_n(true, out.atoms.len()));
-                    expanded_atoms.extend(out.atoms);
-                }
-                Err(missing) => {
-                    eprintln!("emerge: set '{missing}' not found");
-                    return Err(ExitCode::from(1));
-                }
-            }
-            if token == "@world" {
-                match sets.expand_set("system") {
-                    Ok(out) => {
-                        for a in &out.atoms {
-                            world_nested.insert(a.clone(), "@system");
-                        }
-                        expanded_from_set.extend(std::iter::repeat_n(true, out.atoms.len()));
-                        expanded_atoms.extend(out.atoms);
-                    }
-                    Err(missing) => {
-                        eprintln!("emerge: set '{missing}' not found");
-                        return Err(ExitCode::from(1));
-                    }
-                }
+                expanded_from_set.extend(std::iter::repeat_n(true, atoms.len()));
+                expanded_atoms.extend(atoms);
             }
         } else if let Some(name) = token.strip_prefix('@') {
-            match sets.expand_set(name) {
-                Ok(out) => {
-                    expanded_from_set.extend(std::iter::repeat_n(false, out.atoms.len()));
-                    expanded_atoms.extend(out.atoms);
-                    if sets.world_candidate(name) {
-                        selected_set_args.push(name.to_string());
-                    }
-                    set_validation_errors.extend(out.errors);
-                }
-                Err(missing) => {
-                    eprintln!("emerge: set '{missing}' not found");
-                    return Err(ExitCode::from(1));
-                }
+            let out = expand(name)?;
+            expanded_from_set.extend(std::iter::repeat_n(false, out.atoms.len()));
+            expanded_atoms.extend(out.atoms);
+            if sets.world_candidate(name) {
+                selected_set_args.push(name.to_string());
             }
+            set_validation_errors.extend(out.errors);
         } else {
             expanded_from_set.push(false);
             expanded_atoms.push(atom_str.clone());

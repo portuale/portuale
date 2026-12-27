@@ -2739,6 +2739,7 @@ dependencies = [
  "portage-util",
  "portage-vdb",
  "portage-versions",
+ "portage-world",
  "portuale",
  "ratatui",
  "regex",

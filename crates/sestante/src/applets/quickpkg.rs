@@ -7,6 +7,8 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
 
+use portage_world::{SetError, SetResolver};
+
 use super::args::{self, Parsed};
 use super::qpkg::{BuildOpts, build};
 use super::useflags;
@@ -78,7 +80,10 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         umask,
         pretend: false,
     };
-    let atoms = expand_sets(common, &p.pos);
+    let atoms = match expand_sets(common, &p.pos) {
+        Ok(atoms) => atoms,
+        Err(e) => return fail(err, &e.to_string()),
+    };
     build(common, &atoms, &o, out, err)
 }
 
@@ -87,126 +92,31 @@ fn fail(err: &mut dyn Write, msg: &str) -> u8 {
     crate::EXIT_ERROR
 }
 
-/// Replaces each `@set` argument with its member atoms; a set with no
-/// definition or no members stays as typed, so `build` reports it unmatched.
+/// Replaces each `@set` argument with its member atoms; an empty set stays as
+/// typed, so `build` reports it unmatched.
 // Portage: bin/quickpkg, quickpkg_set; _sets/__init__.py
-fn expand_sets(common: &Common, atoms: &[String]) -> Vec<String> {
-    let config = useflags::profile_config(&common.root);
-    let expander = SetExpander {
-        root: &common.root,
-        config: &config,
-    };
+fn expand_sets(common: &Common, atoms: &[String]) -> Result<Vec<String>, SetError> {
+    if !atoms.iter().any(|a| a.starts_with('@')) {
+        return Ok(atoms.to_vec());
+    }
+    let root = &common.root;
+    let config = useflags::profile_config(root);
+    let repos = portage_repo::find_repos(root).unwrap_or_default();
+    let sets = SetResolver::new(root, root, &repos, &config);
     let mut out = Vec::new();
     for arg in atoms {
-        let Some(name) = arg.strip_prefix('@') else {
-            out.push(arg.clone());
-            continue;
+        let mut members = match arg.strip_prefix('@') {
+            Some(name) => sets.expand_set(name)?.atoms,
+            None => Vec::new(),
         };
-        let mut members = Vec::new();
-        expander.expand(name, &mut members, &mut HashSet::new());
         let mut seen = HashSet::new();
         members.retain(|a| seen.insert(a.clone()));
         if members.is_empty() {
-            out.push(arg.clone());
-        } else {
-            out.extend(members);
+            members.push(arg.clone());
         }
+        out.extend(members);
     }
-    out
-}
-
-/// Expands set names against the world files, profile and set files below
-/// `root`.
-struct SetExpander<'a> {
-    root: &'a Path,
-    config: &'a portage_profile::Config,
-}
-
-impl SetExpander<'_> {
-    /// Appends `name`'s atoms to `out`, following nested `@sets` once each.
-    fn expand(&self, name: &str, out: &mut Vec<String>, seen: &mut HashSet<String>) {
-        if !seen.insert(name.to_string()) {
-            return;
-        }
-        match name {
-            "world" => {
-                self.expand("profile", out, seen);
-                self.expand("selected", out, seen);
-                self.expand("system", out, seen);
-            }
-            "profile" => out.extend(
-                self.config
-                    .profile_packages
-                    .iter()
-                    .filter(|a| portage_dep::parse_atom(a).is_some())
-                    .cloned(),
-            ),
-            "system" => out.extend(
-                self.config
-                    .system_packages
-                    .iter()
-                    .map(|a| a.trim_start_matches('*'))
-                    .filter(|a| portage_dep::parse_atom(a).is_some())
-                    .map(String::from),
-            ),
-            "selected" => {
-                self.expand("selected-packages", out, seen);
-                self.expand("selected-sets", out, seen);
-            }
-            "selected-packages" => {
-                out.extend(world_atoms(self.root));
-            }
-            "selected-sets" => {
-                for set in world_sets(self.root) {
-                    self.expand(&set, out, seen);
-                }
-            }
-            "installed" => out.extend(installed_atoms(self.root)),
-            "preserved-rebuild" => {
-                out.extend(portage_repo::preserved_rebuild_atoms(self.root));
-            }
-            other => self.file_set(other, out, seen),
-        }
-    }
-
-    /// A user set file below `etc/portage/sets`; lines are atoms or nested
-    /// `@set` names.
-    fn file_set(&self, name: &str, out: &mut Vec<String>, seen: &mut HashSet<String>) {
-        let path = self.root.join("etc/portage/sets").join(name);
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return;
-        };
-        for line in text.lines().map(str::trim) {
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            match line.strip_prefix('@') {
-                Some(nested) => self.expand(nested, out, seen),
-                None => out.push(line.to_string()),
-            }
-        }
-    }
-}
-
-fn world_atoms(root: &Path) -> Vec<String> {
-    portage_vdb::for_root(root)
-        .world()
-        .map(|w| w.atoms)
-        .unwrap_or_default()
-}
-
-fn world_sets(root: &Path) -> Vec<String> {
-    portage_vdb::for_root(root)
-        .world_sets()
-        .map(|w| w.sets)
-        .unwrap_or_default()
-}
-
-fn installed_atoms(root: &Path) -> Vec<String> {
-    portage_repo::all_installed_packages(root)
-        .iter()
-        .map(|p| format!("{}/{}:{}", p.category, p.package, p.slot))
-        .collect()
+    Ok(out)
 }
 
 /// The `y`/`n` value of one Portage option (`choices=["y","n"]`, default
@@ -293,16 +203,16 @@ mod tests {
             root: root_path.to_path_buf(),
         };
         assert_eq!(
-            expand_sets(&common, &["@world".to_string()]),
+            expand_sets(&common, &["@world".to_string()]).unwrap(),
             ["dev-libs/a", "dev-libs/b", "dev-libs/c"]
         );
         assert_eq!(
-            expand_sets(&common, &["@installed".to_string()]),
+            expand_sets(&common, &["@installed".to_string()]).unwrap(),
             ["dev-libs/d:0"]
         );
         assert_eq!(
-            expand_sets(&common, &["@unknown".to_string(), "dev-libs/a".to_string()]),
-            ["@unknown", "dev-libs/a"]
+            expand_sets(&common, &["dev-libs/a".to_string(), "@unknown".to_string()]),
+            Err(SetError::Missing("unknown".to_string()))
         );
     }
 

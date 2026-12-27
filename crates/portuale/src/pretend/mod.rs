@@ -1261,7 +1261,7 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
             selective: plan.selective,
             oneshot_or_onlydeps: opts.oneshot || opts.onlydeps,
             has_world_candidates: opts.atom_args.iter().any(|a| !a.starts_with('@'))
-                || (usersets_world_candidate(config_root) && !selected_set_args.is_empty()),
+                || !selected_set_args.is_empty(),
         });
         if let Some(code) = show_nothing_to_merge(ShowNothingToMergeArgs {
             opts,
@@ -1269,7 +1269,6 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
             mergecount,
             deferred,
             root,
-            config_root,
             selected_set_args,
             entries,
             system_atoms,
@@ -1360,7 +1359,6 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
                     system_atoms,
                     repos,
                     config,
-                    config_root,
                     selected_set_args,
                     color,
                 }));
@@ -1383,7 +1381,6 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
                 system_atoms,
                 repos,
                 config,
-                config_root,
                 selected_set_args,
                 color,
             }));
@@ -1395,7 +1392,6 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
             entries,
             system_atoms,
             repos,
-            config_root,
             selected_set_args,
         }) {
             return Some(code);

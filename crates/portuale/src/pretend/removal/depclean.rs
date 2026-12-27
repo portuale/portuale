@@ -501,17 +501,17 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
             return ExitCode::from(1);
         }
     }
+    let sets = package_sets(root, config_root, repos, config);
     match read_world_sets(root) {
         Ok(names) => {
             for name in names {
-                let mut seen = HashSet::new();
-                match resolve_custom_set(config_root, &name, &mut seen) {
+                match sets.expand_set(&name) {
                     Ok(out) => {
                         let label = format!("@{name}");
                         world_seeds.extend(out.atoms.into_iter().map(|a| (a, label.clone())));
                     }
                     Err(e) => {
-                        eprintln!("{e}");
+                        eprintln!("emerge: {e}");
                         return ExitCode::from(1);
                     }
                 }

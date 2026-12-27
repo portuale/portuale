@@ -188,6 +188,7 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
     // Expand every `@set` target into member atoms first, so the
     // vdb-matching loop below only ever sees ordinary atoms.
     // Portage: _emerge/actions.py, unmerge
+    let sets = package_sets(root, config_root, repos, config);
     let mut expanded: Vec<String> = Vec::new();
     // The sets passed as `-C` targets are excluded from the "still listed
     // in package sets" check below (their members are being removed anyway).
@@ -199,27 +200,13 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
             active_sets.push(name.to_string());
         }
         match *target {
-            "@world" | "@selected" => match expand_selected(root, config_root) {
-                Ok(atoms) => expanded.extend(atoms),
+            set if set.starts_with('@') => match sets.expand_set(&set[1..]) {
+                Ok(set) => expanded.extend(set.atoms),
                 Err(e) => {
-                    eprintln!("{e}");
+                    eprintln!("emerge: {e}");
                     return ExitCode::from(1);
                 }
             },
-            "@profile" => expanded.extend(config.profile_packages.iter().cloned()),
-            "@system" => expanded.extend(config.system_packages.iter().cloned()),
-            "@installed" => expanded.extend(installed_set_atoms(root)),
-            "@preserved-rebuild" => expanded.extend(portage_repo::preserved_rebuild_atoms(root)),
-            other if other.starts_with('@') => {
-                let mut seen = HashSet::new();
-                match resolve_custom_set(config_root, &other[1..], &mut seen) {
-                    Ok(out) => expanded.extend(out.atoms),
-                    Err(e) => {
-                        eprintln!("{e}");
-                        return ExitCode::from(1);
-                    }
-                }
-            }
             other => match resolve_vdb_path_arg(other, root) {
                 Ok(Some(atom)) => expanded.push(atom),
                 Ok(None) if other.contains('*') && !is_valid_package_atom(other) => {
@@ -311,8 +298,7 @@ pub(crate) fn run_unmerge_pretend(args: RunUnmergePretendArgs<'_>) -> ExitCode {
     // package a user-editable set still lists would be re-pulled on the
     // next `@world` update, so it's flagged (minus the higher-slot cover).
     // Portage: unmerge.py, _unmerge_display
-    let installed_sets: Vec<(String, Vec<String>)> = match collect_installed_sets(config_root, root)
-    {
+    let installed_sets: Vec<(String, Vec<String>)> = match collect_installed_sets(&sets, root) {
         Ok(sets) => sets
             .into_iter()
             .filter(|(name, _)| !active_sets.iter().any(|n| n == name))

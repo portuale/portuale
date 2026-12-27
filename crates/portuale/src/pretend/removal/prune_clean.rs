@@ -399,8 +399,8 @@ pub(crate) fn run_prune_nodeps_or_clean(args: RunPruneNodepsOrCleanArgs<'_>) -> 
     // "Still listed in package sets" warning; same machinery as the
     // unmerge path.
     // Portage: unmerge.py, _unmerge_display
-    let installed_sets: Vec<(String, Vec<String>)> = match collect_installed_sets(config_root, root)
-    {
+    let sets = package_sets(root, config_root, repos, config);
+    let installed_sets: Vec<(String, Vec<String>)> = match collect_installed_sets(&sets, root) {
         Ok(sets) => sets,
         Err(e) => {
             eprintln!("emerge: {e}");

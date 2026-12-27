@@ -130,7 +130,6 @@ pub(crate) struct ShowNothingToMergeArgs<'a> {
     pub(crate) mergecount: usize,
     pub(crate) deferred: bool,
     pub(crate) root: &'a Path,
-    pub(crate) config_root: &'a Path,
     pub(crate) selected_set_args: &'a [String],
     pub(crate) entries: &'a Vec<GraphEntry>,
     pub(crate) system_atoms: &'a Vec<String>,
@@ -169,7 +168,6 @@ fn record_nothing_to_merge(args: ShowNothingToMergeArgs<'_>) -> Option<ExitCode>
         mergecount,
         deferred,
         root,
-        config_root,
         selected_set_args,
         entries,
         system_atoms,
@@ -198,12 +196,6 @@ fn record_nothing_to_merge(args: ShowNothingToMergeArgs<'_>) -> Option<ExitCode>
             // the additions list prints first with a keep-or-drop prompt.
             // Portage: depgraph.py, saveNomergeFavorites
             if !buildpkgonly {
-                // Only gate-passing sets record (non-candidate sets skip).
-                let record_sets: &[String] = if usersets_world_candidate(config_root) {
-                    selected_set_args
-                } else {
-                    &[]
-                };
                 let fav_refs: Vec<&str> = atom_args.to_vec();
                 let mut additions = match read_world_atoms(root) {
                     Ok(current) => {
@@ -218,7 +210,7 @@ fn record_nothing_to_merge(args: ShowNothingToMergeArgs<'_>) -> Option<ExitCode>
                     Ok(names) => {
                         let current: Vec<String> =
                             names.into_iter().map(|n| format!("@{n}")).collect();
-                        additions.extend(world_sets_additions(&current, record_sets));
+                        additions.extend(world_sets_additions(&current, selected_set_args));
                     }
                     Err(e) => {
                         eprintln!("emerge: {e}");
@@ -257,7 +249,7 @@ fn record_nothing_to_merge(args: ShowNothingToMergeArgs<'_>) -> Option<ExitCode>
                     eprintln!("emerge: {e}");
                     return Some(ExitCode::from(1));
                 }
-                if let Err(e) = update_world_sets_file(root, record_sets, oneshot, onlydeps) {
+                if let Err(e) = update_world_sets_file(root, selected_set_args, oneshot, onlydeps) {
                     eprintln!("emerge: {e}");
                     return Some(ExitCode::from(1));
                 }
