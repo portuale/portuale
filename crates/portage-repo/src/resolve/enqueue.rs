@@ -442,6 +442,7 @@ pub(crate) fn enqueue_plain_tokens(args: EnqueuePlainTokensArgs<'_>) {
                 buildtime,
                 target_category: dep_atom.category,
                 target_package: dep_atom.package,
+                running: running_tags.contains(&raw),
                 owner_key: owner_key.clone(),
                 owner_version: owner_version.to_string(),
                 owner_merging: false,

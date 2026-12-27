@@ -30,6 +30,7 @@ fn tree_simulation_solves_a_stalled_replacement_row() {
         matched_version: "1.0".to_string(),
         unsolvable: false,
         satisfied_by: Some(crate::BlockerSatisfiedBy::Replacement {
+            running: false,
             cp: ("dev-libs".to_string(), "blocked".to_string()),
             slot: "0".to_string(),
         }),
@@ -208,6 +209,7 @@ fn tree_solved_replacements_skips_a_same_version_row() {
         matched_version: "1.0".to_string(),
         unsolvable: false,
         satisfied_by: Some(crate::BlockerSatisfiedBy::Replacement {
+            running: false,
             cp: ("dev-libs".to_string(), "blocked".to_string()),
             slot: "0".to_string(),
         }),

@@ -19,6 +19,8 @@ pub(crate) struct PendingBlocker {
     pub(crate) buildtime: bool,
     pub(crate) target_category: String,
     pub(crate) target_package: String,
+    /// Whether it speaks about the running root, when that is not the target.
+    pub(crate) running: bool,
     pub(crate) owner_key: (String, String),
     pub(crate) owner_version: String,
     /// Whether the producing owner was walked as a merge. Refined from the
@@ -274,9 +276,12 @@ pub(crate) struct PendingRemoval {
 /// removal entries the satisfied rows describe. One removal entry per removed
 /// `cpv`. A conflict whose absent owner resolves by no removal is filed as an
 /// orphan; any other absent-owner row is still dropped.
+///
+/// `running`: the conflicts are about a running root other than the target.
 pub(crate) fn file_blocker_conflicts(
     entries: &mut Vec<GraphEntry>,
     root: &Path,
+    running: bool,
     conflicts: Vec<FiledBlocker>,
     orphans: &mut Vec<OrphanBlocker>,
 ) {
@@ -299,16 +304,22 @@ pub(crate) fn file_blocker_conflicts(
             .into_iter()
             .find(|(version, _, _)| *version == owner_version)
             .map(|(_, slot, _)| slot);
-        if let Some(entry) = entries.iter_mut().find(|e| {
-            (e.category.clone(), e.package.clone()) == owner_key
+        let is_owner = |e: &GraphEntry| {
+            (&e.category, &e.package) == (&owner_key.0, &owner_key.1)
                 && e.outcome != PretendOutcome::NoVisibleCandidate
                 && (merge_bound_version(&e.outcome) == Some(&owner_version)
                     || e.slot
                         .as_ref()
                         .zip(owner_slot.as_ref())
                         .is_none_or(|(entry_slot, slot)| entry_slot == slot))
-        }) {
-            entry.blockers.push(conflict);
+        };
+        // The owner may be merged in both roots, or only in the other one.
+        let owner = entries
+            .iter()
+            .position(|e| e.targets_running_root == running && is_owner(e))
+            .or_else(|| entries.iter().position(is_owner));
+        if let Some(owner) = owner {
+            entries[owner].blockers.push(conflict);
         } else if let Some((cpv, _)) = &removal {
             // No owner entry -- attach the row to its removal.
             let Some((category, package, version)) = split_cpv(cpv) else {
@@ -621,6 +632,7 @@ pub(crate) fn collect_unwalked_installed_blockers(args: CollectUnwalkedInstalled
                         buildtime: false,
                         target_category: dep_atom.category,
                         target_package: dep_atom.package,
+                        running: false,
                         owner_key: self_cp.clone(),
                         owner_version: pkg.version.clone(),
                         owner_merging: false,
@@ -829,7 +841,11 @@ pub(crate) fn classify_blocker_match(args: ClassifyBlockerMatchArgs<'_>) -> Cont
                 && e.slot.as_deref() == Some(slot.as_str())
                 && merge_bound_version(&e.outcome).is_some_and(|v2| v2 != version)
         });
-    if replaced_in_slot {
+    // Replacing its own old version leaves both in place for a moment, which
+    // `!!` forbids where the old one may be running.
+    let forbids_its_upgrade =
+        pb.strong && target_key == pb.owner_key && crate::is_running_root(root);
+    if replaced_in_slot && !forbids_its_upgrade {
         conflicts.push(FiledBlocker {
             owner: pb.owner_key.clone(),
             owner_version: pb.owner_version.clone(),
@@ -843,6 +859,7 @@ pub(crate) fn classify_blocker_match(args: ClassifyBlockerMatchArgs<'_>) -> Cont
                 satisfied_by: Some(BlockerSatisfiedBy::Replacement {
                     cp: (pb.target_category.clone(), pb.target_package.clone()),
                     slot: slot.clone(),
+                    running: pb.running,
                 }),
                 tree_scheduled_uninstall: false,
             },

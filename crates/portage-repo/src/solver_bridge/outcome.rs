@@ -449,6 +449,7 @@ pub(crate) fn collect_bridge_blockers(
                     buildtime: key_idx == 0 || key_idx == 2,
                     target_category: dep_atom.category,
                     target_package: dep_atom.package,
+                    running: false,
                     owner_key: (record.category.clone(), record.package.clone()),
                     owner_version: version.to_string(),
                     owner_merging: true,
@@ -788,6 +789,7 @@ pub(crate) fn file_bridge_blocker_conflicts(
     super::file_blocker_conflicts(
         entries,
         &req.root,
+        false,
         conflicts,
         // Orphans ride the same field rather than being dropped.
         &mut orphan_blockers,

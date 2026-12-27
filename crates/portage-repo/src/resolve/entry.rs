@@ -7,7 +7,12 @@ use crate::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlockerSatisfiedBy {
     /// A merge-bound entry replaces the installed match in its own slot.
-    Replacement { cp: (String, String), slot: String },
+    Replacement {
+        cp: (String, String),
+        slot: String,
+        /// Whether it happens in the running root, when that is not the target.
+        running: bool,
+    },
     /// An uninstall task resolves the block: `cpv` is the removed installed package
     /// (the `Uninstall` entry's own cpv); `anchor` is the side selected first -- the
     /// owner for a merging owner, the merge-bound blocked instance for an installed one.
@@ -210,6 +215,21 @@ pub fn onlydeps_leaves_out(
     })
 }
 
+impl BlockerConflict {
+    /// The entry of `entries` that replaces the blocked package in its slot.
+    pub fn replacement_in(&self, entries: &[GraphEntry]) -> Option<usize> {
+        let Some(BlockerSatisfiedBy::Replacement { cp, slot, running }) = &self.satisfied_by else {
+            return None;
+        };
+        entries.iter().position(|e| {
+            e.targets_running_root == *running
+                && (&e.category, &e.package) == (&cp.0, &cp.1)
+                && e.slot.as_ref() == Some(slot)
+                && merge_bound_version(&e.outcome).is_some_and(|v| *v != self.matched_version)
+        })
+    }
+}
+
 /// What one entry's dependency strings were evaluated against.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DepInput {
@@ -377,8 +397,6 @@ pub(crate) fn topological_merge_order(
         .into_iter()
         .map(|i| slots[i].take().expect("each index emitted once"))
         .collect();
-    if crate::is_running_root(root) {
-        merge_order::refuse_early_owners(&mut entries);
-    }
+    merge_order::refuse_early_owners(&mut entries, crate::is_running_root(root));
     (entries, rank)
 }

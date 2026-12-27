@@ -333,18 +333,24 @@ pub(crate) fn enqueue_flat_deps(args: EnqueueFlatDepsArgs<'_>) {
             // The token survived the build-time-keys flatten.
             // Portage: blocker.priority.buildtime
             let buildtime = buildtime_atoms.contains(&tok);
-            pending_blockers.push(PendingBlocker {
+            let blocker = PendingBlocker {
                 atom_str: tok,
                 strong: dep_atom.blocker == portage_dep::Blocker::Strong,
                 buildtime,
                 target_category: dep_atom.category,
                 target_package: dep_atom.package,
+                running: targets_running,
                 owner_key: key.clone(),
                 owner_version: version.to_string(),
                 owner_merging: true,
                 // A merged candidate's own dependency string, not the vdb-scan producer.
                 owner_installed: false,
-            });
+            };
+            pending_blockers.extend(other_root.map(|(running, _)| PendingBlocker {
+                running,
+                ..blocker.clone()
+            }));
+            pending_blockers.push(blocker);
             continue;
         }
         let item = QueueItem {

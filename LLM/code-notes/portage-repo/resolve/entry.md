@@ -72,3 +72,6 @@ Graph entries and their edges: blocker rows, per-entry display facts, and merge-
 - An `Uninstall` row is never left out: it removes an installed instance (a blocked old version of the requested package), it does not merge the package (backlog #1175).
 - Edges are matched per entry (slot, version, USE), not by `required_by`, which is the union over every slot of a package. The package's own edges do not count, and unchosen `||` branches do not count.
 - An installed, unrequested parent keeps only a package that is not installed yet: for a reinstall or upgrade of a target, its dependency is already met.
+
+## fn BlockerConflict::replacement_in
+- One lookup, root-aware, in place of three copies (merge order waits, `--tree` pending list, display).

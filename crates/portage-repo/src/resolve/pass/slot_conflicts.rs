@@ -160,6 +160,8 @@ pub(crate) fn solve_pass_slot_conflicts(
                 let Some(dep_str) = meta.get(dep_key) else {
                     continue;
                 };
+                let running =
+                    ctx.cross_root().is_some() && !matches!(dep_key, "RDEPEND" | "PDEPEND");
                 let toks: Vec<String> = dep_str.split_whitespace().map(String::from).collect();
                 let Ok(flat) = portage_use_reduce::use_reduce_flat(
                     &toks,
@@ -179,6 +181,7 @@ pub(crate) fn solve_pass_slot_conflicts(
                             pb.owner_key == owner_key
                                 && pb.owner_version == *k
                                 && pb.atom_str == tok
+                                && pb.running == running
                         });
                         if !duplicate {
                             state.pending_blockers.push(PendingBlocker {
@@ -187,6 +190,7 @@ pub(crate) fn solve_pass_slot_conflicts(
                                 buildtime: dep_key == "DEPEND" || dep_key == "BDEPEND",
                                 target_category: dep_atom.category,
                                 target_package: dep_atom.package,
+                                running,
                                 owner_key: owner_key.clone(),
                                 owner_version: k.clone(),
                                 owner_merging: true,

@@ -83,23 +83,6 @@ pub(crate) fn blocker_row_disposition(
 /// are not satisfied by an installed package, following kept `||` branches
 /// exactly like plain edges. Intermediate hops match by cp, not instance.
 /// Portage: depgraph.py, _serialize_tasks
-/// The merge-bound entry a `Replacement` row resolves against: same cp and
-/// slot, at a version other than the matched installed one.
-pub(crate) fn replacement_entry_index(
-    entries: &[GraphEntry],
-    b: &BlockerConflict,
-) -> Option<usize> {
-    let (cp, slot) = match &b.satisfied_by {
-        Some(BlockerSatisfiedBy::Replacement { cp, slot }) => (cp, slot),
-        _ => return None,
-    };
-    entries.iter().position(|e| {
-        (e.category.as_str(), e.package.as_str()) == (cp.0.as_str(), cp.1.as_str())
-            && e.slot.as_deref() == Some(slot.as_str())
-            && merge_bound_version(e).is_some_and(|v| v != b.matched_version)
-    })
-}
-
 pub(crate) fn replacement_wait_index(
     entries: &[GraphEntry],
     root: &Path,
@@ -107,7 +90,7 @@ pub(crate) fn replacement_wait_index(
     b: &BlockerConflict,
     kept_alt: &[HashSet<usize>],
 ) -> Option<usize> {
-    let replacement = replacement_entry_index(entries, b)?;
+    let replacement = b.replacement_in(entries)?;
     let owner = &entries[owner_index];
     let owner_cp = (owner.category.as_str(), owner.package.as_str());
     // "The owner's merge" must exist: a nomerge (installed-only) owner has
@@ -145,7 +128,7 @@ pub(crate) fn replacement_wait_index(
                     // The predicate implies the owner merges before the
                     // replacement; report disagreement rather than misplace.
                     let (rpcp, rpslot) = match &b.satisfied_by {
-                        Some(BlockerSatisfiedBy::Replacement { cp, slot }) => {
+                        Some(BlockerSatisfiedBy::Replacement { cp, slot, .. }) => {
                             (cp.0.as_str(), slot.as_str())
                         }
                         _ => ("?", "?"),

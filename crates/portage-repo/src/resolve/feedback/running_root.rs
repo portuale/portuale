@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 /// The entries of one root. A single-root run has only target entries and
 /// gets them back unchanged.
-fn entries_of_root<'e>(
+pub(crate) fn entries_of_root<'e>(
     ctx: &ResolveCtx<'_>,
     entries: &'e [GraphEntry],
     running: bool,

@@ -210,6 +210,7 @@ fn collect_row_blockers(
                 buildtime,
                 target_category: parsed.category,
                 target_package: parsed.package,
+                running: false,
                 owner_key: (owner.0.to_string(), owner.1.to_string()),
                 owner_version: owner.2.to_string(),
                 owner_merging: true,
@@ -296,7 +297,7 @@ pub(crate) fn removals_from_pending(
         });
     }
     let merge_rows = entries.len();
-    file_blocker_conflicts(&mut entries, root, conflicts, &mut Vec::new());
+    file_blocker_conflicts(&mut entries, root, false, conflicts, &mut Vec::new());
     fill_uninstall_displays(&mut entries[merge_rows..], root, config);
     ResumeBlockerRemovals {
         removals: entries.split_off(merge_rows),

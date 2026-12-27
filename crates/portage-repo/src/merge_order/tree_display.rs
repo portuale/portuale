@@ -133,15 +133,10 @@ pub(crate) fn tree_stuck_pending(entries: &[GraphEntry]) -> Vec<PendingUninstall
             if b.unsolvable {
                 continue;
             }
-            let Some(crate::BlockerSatisfiedBy::Replacement { cp, slot }) = &b.satisfied_by else {
+            let Some(crate::BlockerSatisfiedBy::Replacement { slot, .. }) = &b.satisfied_by else {
                 continue;
             };
-            let Some(repl) = entries.iter().position(|e| {
-                (e.category.as_str(), e.package.as_str()) == (cp.0.as_str(), cp.1.as_str())
-                    && e.slot.as_deref() == Some(slot.as_str())
-                    && crate::merge_bound_version(&e.outcome)
-                        .is_some_and(|v| v != b.matched_version.as_str())
-            }) else {
+            let Some(repl) = b.replacement_in(entries) else {
                 continue;
             };
             pending.push(PendingUninstall {

@@ -23,6 +23,7 @@ fn replacement_satisfied_blocker_rows_are_hidden_or_inline() {
             matched_version: "1.0".into(),
             unsolvable: false,
             satisfied_by: Some(BlockerSatisfiedBy::Replacement {
+                running: false,
                 cp: ("dev-libs".into(), "blocked".into()),
                 slot: "0".into(),
             }),
@@ -196,6 +197,7 @@ fn replacement_wait_follows_the_selected_disjunctive_branch() {
             matched_version: "1.0".into(),
             unsolvable: false,
             satisfied_by: Some(BlockerSatisfiedBy::Replacement {
+                running: false,
                 cp: ("dev-libs".into(), "blocked".into()),
                 slot: "0".into(),
             }),
@@ -313,6 +315,7 @@ fn kept_alt_for_display_is_derived_once_and_shared() {
         matched_version: "1.0".into(),
         unsolvable: false,
         satisfied_by: Some(BlockerSatisfiedBy::Replacement {
+            running: false,
             cp: ("dev-libs".into(), "blocked".into()),
             slot: "0".into(),
         }),

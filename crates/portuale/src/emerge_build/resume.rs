@@ -1077,6 +1077,7 @@ fn blocker_replacement(
         return Some(portage_repo::BlockerSatisfiedBy::Replacement {
             cp: cp.clone(),
             slot,
+            running: false,
         });
     }
     let uninstall = entries.iter().any(|e| {
