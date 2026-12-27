@@ -332,3 +332,71 @@ fn update_deep_upgrades_the_plain_consumer_virtual_without_feeding_the_arm() {
         "under -uD there is no seed feed of dev-libs/p647enccore-3.210.0: {names:?}"
     );
 }
+
+/// Writes one ebuild with its cache entry; the slot is the version.
+fn write_slotted(repo: &Path, cat: &str, pkg: &str, version: &str, rdepend: &str) {
+    use md5::Digest as _;
+    let ebuilds = repo.join(cat).join(pkg);
+    let cache = repo.join("metadata/md5-cache").join(cat);
+    fs::create_dir_all(&ebuilds).unwrap();
+    fs::create_dir_all(&cache).unwrap();
+    let text = format!("EAPI=8\nSLOT=\"{version}\"\nKEYWORDS=\"amd64\"\nRDEPEND=\"{rdepend}\"\n");
+    let md5 = portage_util::hex_lower(&md5::Md5::digest(text.as_bytes()));
+    fs::write(ebuilds.join(format!("{pkg}-{version}.ebuild")), &text).unwrap();
+    fs::write(
+        cache.join(format!("{pkg}-{version}")),
+        format!("EAPI=8\nKEYWORDS=amd64\nRDEPEND={rdepend}\nSLOT={version}\n_md5_={md5}\n"),
+    )
+    .unwrap();
+}
+
+/// Two slots of one virtual, both with an `||` group, slot 1 installed.
+fn slotted_virtual(base: &Path) -> RepoConfig {
+    let repo = base.join("repo");
+    for n in ["1", "2"] {
+        write_slotted(&repo, "dev-libs", "a", n, "");
+        write_slotted(&repo, "dev-libs", "b", n, "");
+        let rdepend = format!("|| ( dev-libs/a:{n} dev-libs/b:{n} )");
+        write_slotted(&repo, "virtual", "slotted", n, &rdepend);
+    }
+    let vdb = base.join("var/db/pkg/virtual/slotted-1");
+    fs::create_dir_all(&vdb).unwrap();
+    for (name, value) in [("SLOT", "1"), ("EAPI", "8"), ("repository", "scratch")] {
+        fs::write(vdb.join(name), format!("{value}\n")).unwrap();
+    }
+    super::candidates::bare_repo("scratch", repo, vec![])
+}
+
+/// An installed virtual with several slots expands only to the versions the
+/// atom itself accepts.
+#[test]
+fn an_installed_virtual_expands_only_to_versions_the_atom_accepts() {
+    let base = TempDir::new("portage-repo-slotted-virtual");
+    let repos = [slotted_virtual(&base)];
+    let categories = Categories {
+        set: BTreeSet::from(["dev-libs".to_string(), "virtual".to_string()]),
+        warned: std::sync::Mutex::default(),
+        quiet: true,
+    };
+    let config = request_in(&base, &["dev-libs/consumer"]).config;
+    let pins = |atom: &str| -> Vec<String> {
+        expand_new_style_virtual_arm(ExpandNewStyleVirtualArmArgs {
+            atom,
+            consumer: &("dev-libs".to_string(), "consumer".to_string()),
+            config: &config,
+            root: &base,
+            gate: CategoryGate::new(&repos, &categories, &base),
+            update: false,
+        })
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|conjunction| conjunction.last().cloned())
+        .collect()
+    };
+    assert_eq!(
+        pins("virtual/slotted"),
+        ["=virtual/slotted-2", "=virtual/slotted-1"]
+    );
+    assert_eq!(pins("<virtual/slotted-2"), ["=virtual/slotted-1"]);
+    assert_eq!(pins("virtual/slotted:1"), ["=virtual/slotted-1"]);
+}

@@ -135,3 +135,6 @@ Deferred `||` resolution for the default solver (02.359 S5, backlog #369).
 
 ## gate threading (#571)
 - `DisjunctionPreferenceArgs` carries the gate into `alternative_downgrade_demoted` / `downgrade_probe` / `visible_tree_matches`.
+
+## const MAX_DNF_ALTERNATIVES
+- Portage `_overlap_dnf` (`dep_check.py`) has no limit. Groups that share an atom multiply: 12 two-member groups took 4 s, 16 more than 40 s with no message. Above the limit each group is resolved on its own, as before the overlap port; a possible extra slot is better than a hang.

@@ -15,7 +15,7 @@ Keyword, mask and license visibility of a candidate.
 ## fn is_visible_fingerprint
 - Backlog #114: the frozen visibility base (`portage_profile::is_visible_base_fingerprint`: masks, accept lists, `package.accept_keywords`, `license_groups`, plus the USE-context base) and the live `autounmask_use`, which the visibility check reaches through `use_flags_if_conditional`. A hand-built config without a base falls back to the live digest.
 - Backlog #121: same frozen-base `debug_assert_eq!` as `use_context_fingerprint`.
-- Also hashes `package_env_vars`, the calling-env `FEATURES` raw value and `ALLOW_TEST` from `other_vars`, matching `use_context_fingerprint` so visibility memo keys see per-package `FEATURES=test` and restricted `test` (#1366, #1367).
+- The USE-context base inside the frozen base covers `package_env_vars`, the calling-env `FEATURES` raw value and `ALLOW_TEST` from `other_vars`, matching `use_context_fingerprint` so visibility memo keys see per-package `FEATURES=test` and restricted `test` (#1366, #1367).
 
 ## fn is_visible
 - A candidate is visible if it isn't masked (matches a `package.mask` entry and no `package.unmask` entry), its KEYWORDS intersect the accepted set -- the global `config.accept_keywords`, plus any extra keywords contributed by a matching `package.accept_keywords` entry, with a `"**"` token in such an entry meaning "accept unconditionally" for matching candidates (even ones with empty/no KEYWORDS) -- and its own declared `LICENSE`/`PROPERTIES`/`RESTRICT` are all fully accepted (see `license_accepted`/`metadata_key_accepted`).

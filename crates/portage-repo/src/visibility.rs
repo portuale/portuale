@@ -183,9 +183,6 @@ pub(crate) fn is_visible_fingerprint(config: &portage_profile::Config) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     base.hash(&mut h);
     config.autounmask_use.hash(&mut h);
-    config.package_env_vars.hash(&mut h);
-    config.pkgindex_env_raw.get("FEATURES").hash(&mut h);
-    config.other_vars.get("ALLOW_TEST").hash(&mut h);
     h.finish()
 }
 

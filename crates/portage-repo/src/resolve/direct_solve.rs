@@ -454,11 +454,13 @@ struct PropagateForcedArgs<'a> {
     children: &'a HashMap<DirectSolveNode, Vec<DirectSolveNode>>,
     tuples: &'a [Vec<(usize, usize)>],
     order: &'a HashMap<(usize, usize), usize>,
-    seeds: &'a HashSet<DirectSolveNode>,
+    seeds: Vec<DirectSolveNode>,
 }
 
-/// Every graph node the forced seeds reach, resolving `or_tuple`s by the
-/// first-pulled member once plain exploration is done.
+/// Every graph node the forced seeds reach. An `or_tuple` waits until the
+/// plain edges are exhausted, then forces one member unless one is already
+/// forced: the one that leaves the fewest conflicts with two forced versions,
+/// the first pulled among equals.
 fn propagate_forced(args: PropagateForcedArgs<'_>) -> HashSet<DirectSolveNode> {
     let PropagateForcedArgs {
         children,
@@ -466,76 +468,57 @@ fn propagate_forced(args: PropagateForcedArgs<'_>) -> HashSet<DirectSolveNode> {
         order,
         seeds,
     } = args;
-    let mut forced = seeds.clone();
-    let mut unexplored: Vec<DirectSolveNode> = seeds.iter().cloned().collect();
-    let mut explored: HashSet<DirectSolveNode> = HashSet::new();
-    let mut pending_tuples: Vec<usize> = Vec::new();
-    while let Some(node) = unexplored.pop() {
-        let Some(kids) = children.get(&node) else {
+    let mut forced: HashSet<DirectSolveNode> = HashSet::new();
+    let mut pending_tuples = force_reachable(children, &mut forced, seeds);
+    while let Some(id) = pending_tuples.pop() {
+        let node = |m: &(usize, usize)| DirectSolveNode::Instance(m.0, m.1);
+        let members = &tuples[id];
+        if members.iter().any(|m| forced.contains(&node(m))) {
             continue;
-        };
-        for child in kids {
-            if !explored.insert(child.clone()) {
-                continue;
-            }
-            forced.insert(child.clone());
-            match child {
-                DirectSolveNode::Instance(_, _) | DirectSolveNode::Indirect(_) => {
-                    unexplored.push(child.clone());
-                }
-                DirectSolveNode::OrTuple(id) => pending_tuples.push(*id),
-                DirectSolveNode::NonConflict => {}
-            }
         }
-    }
-    force_pending_tuples(
-        &mut pending_tuples,
-        tuples,
-        order,
-        &mut forced,
-        &mut unexplored,
-    );
-    // Dependencies of forced packages join the set.
-    while let Some(node) = unexplored.pop() {
-        let Some(kids) = children.get(&node) else {
-            continue;
-        };
-        for child in kids {
-            if explored.insert(child.clone()) {
-                forced.insert(child.clone());
-                unexplored.push(child.clone());
-            }
-        }
+        let chosen = members.iter().min_by_key(|m| {
+            let mut trial = forced.clone();
+            force_reachable(children, &mut trial, vec![node(m)]);
+            let rank = order.get(m).copied().unwrap_or(usize::MAX);
+            (doubly_forced_conflicts(&trial), rank)
+        });
+        let start = chosen.map(node).into_iter().collect();
+        pending_tuples.extend(force_reachable(children, &mut forced, start));
     }
     forced
 }
 
-/// Resolve pending `or_tuple`s by the first-pulled member once no plain
-/// member is forced.
-fn force_pending_tuples(
-    pending_tuples: &mut Vec<usize>,
-    tuples: &[Vec<(usize, usize)>],
-    order: &HashMap<(usize, usize), usize>,
+/// Forces `start` and all its plain edges reach; returns the `or_tuple`s met
+/// for the first time.
+fn force_reachable(
+    children: &HashMap<DirectSolveNode, Vec<DirectSolveNode>>,
     forced: &mut HashSet<DirectSolveNode>,
-    unexplored: &mut Vec<DirectSolveNode>,
-) {
-    while let Some(id) = pending_tuples.pop() {
-        let members = &tuples[id];
-        if members
-            .iter()
-            .any(|m| forced.contains(&DirectSolveNode::Instance(m.0, m.1)))
-        {
+    start: Vec<DirectSolveNode>,
+) -> Vec<usize> {
+    let mut unexplored = start;
+    let mut tuples_met = Vec::new();
+    while let Some(node) = unexplored.pop() {
+        if !forced.insert(node.clone()) {
             continue;
         }
-        let mut first = members.clone();
-        first.sort_by_key(|m| order.get(m).copied().unwrap_or(usize::MAX));
-        if let Some(winner) = first.first() {
-            let node = DirectSolveNode::Instance(winner.0, winner.1);
-            if forced.insert(node.clone()) {
-                unexplored.push(node);
-            }
+        if let DirectSolveNode::OrTuple(id) = node {
+            tuples_met.push(id);
+        } else {
+            unexplored.extend(children.get(&node).into_iter().flatten().cloned());
         }
     }
+    tuples_met
+}
+
+/// How many conflicts have two or more forced instances.
+fn doubly_forced_conflicts(forced: &HashSet<DirectSolveNode>) -> usize {
+    let mut per_conflict: HashMap<usize, usize> = HashMap::new();
+    for node in forced {
+        if let DirectSolveNode::Instance(ci, _) = node {
+            *per_conflict.entry(*ci).or_default() += 1;
+        }
+    }
+    per_conflict.values().filter(|n| **n > 1).count()
 }
 
 /// Parent edges for one conflict, plus whether any parent matched nothing
@@ -623,7 +606,7 @@ fn build_conflict_graph(args: BuildConflictGraphArgs<'_>) -> ConflictGraph {
         children: &children,
         tuples: &tuples,
         order,
-        seeds: &seeds,
+        seeds,
     });
     ConflictGraph {
         skipped_conflicts,
@@ -637,12 +620,12 @@ fn graph_seeds(
     input: &DirectSolveInput<'_>,
     skipped_conflicts: &[bool],
     protect_all_conflicts: &[bool],
-) -> HashSet<DirectSolveNode> {
-    let mut seeds: HashSet<DirectSolveNode> = HashSet::from([DirectSolveNode::NonConflict]);
+) -> Vec<DirectSolveNode> {
+    let mut seeds = vec![DirectSolveNode::NonConflict];
     for (ci, c) in input.conflicts.iter().enumerate() {
         if skipped_conflicts[ci] || protect_all_conflicts[ci] {
             for jj in 0..c.instances.len() {
-                seeds.insert(DirectSolveNode::Instance(ci, jj));
+                seeds.push(DirectSolveNode::Instance(ci, jj));
             }
         }
     }
@@ -722,79 +705,47 @@ fn entry_conflict_instance(e: &GraphEntry, conflicts: &[SlotConflict]) -> Option
     })
 }
 
-/// Merge-bound entries whose only parents are conflict packages or other
-/// losing-dependency entries.
+/// Merge-bound entries needed only by conflict packages or by other such
+/// entries, in entry order. A requested package is never one of them.
 fn indirect_entries(input: &DirectSolveInput<'_>) -> Vec<usize> {
-    let conflict_entries: HashSet<usize> = input
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| entry_conflict_instance(e, input.conflicts).is_some())
-        .map(|(i, _)| i)
-        .collect();
-    let mut candidates: Vec<usize> = Vec::new();
-    for &ci in &conflict_entries {
-        push_child_candidates(
-            input.entries,
-            ci,
-            &conflict_entries,
-            &HashSet::new(),
-            &mut candidates,
-        );
-    }
-    let mut indirect: HashSet<usize> = HashSet::new();
-    let mut pos = 0;
-    while pos < candidates.len() {
-        let idx = candidates[pos];
-        pos += 1;
-        if indirect.contains(&idx) {
-            continue;
+    let mut parents: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    for (idx, e) in input.entries.iter().enumerate() {
+        for cp in selected_dep_cps(e) {
+            parents.entry(cp).or_default().push(idx);
         }
-        let parents = parent_entries_of(input.entries, idx);
-        if parents.is_empty()
-            || !parents
-                .iter()
-                .all(|p| conflict_entries.contains(p) || indirect.contains(p))
+    }
+    let mut losing: HashSet<usize> = HashSet::new();
+    let mut open: Vec<(usize, &[usize])> = Vec::new();
+    for (idx, e) in input.entries.iter().enumerate() {
+        let cp = (e.category.clone(), e.package.clone());
+        if entry_conflict_instance(e, input.conflicts).is_some() {
+            losing.insert(idx);
+        } else if merge_bound_version(&e.outcome).is_some()
+            && !input.top_level.contains(&cp)
+            && let Some(wanted_by) = parents.get(&cp)
         {
-            continue;
+            open.push((idx, wanted_by));
         }
-        indirect.insert(idx);
-        push_child_candidates(
-            input.entries,
-            idx,
-            &conflict_entries,
-            &indirect,
-            &mut candidates,
-        );
     }
-    let mut out: Vec<usize> = indirect.into_iter().collect();
+    let mut out = Vec::new();
+    // Repeat until nothing changes, so the visiting order does not matter.
+    loop {
+        let before = out.len();
+        open.retain(|(idx, wanted_by)| {
+            let mut others = wanted_by.iter().filter(|p| *p != idx).peekable();
+            let only_losing = others.peek().is_some() && others.all(|p| losing.contains(p));
+            if only_losing {
+                losing.insert(*idx);
+                out.push(*idx);
+            }
+            !only_losing
+        });
+        if out.len() == before {
+            break;
+        }
+    }
     out.sort_unstable();
     out
-}
-
-/// Queue the merge-bound, non-conflict entries an entry's selected deps name.
-fn push_child_candidates(
-    entries: &[GraphEntry],
-    parent_idx: usize,
-    conflict_entries: &HashSet<usize>,
-    indirect: &HashSet<usize>,
-    candidates: &mut Vec<usize>,
-) {
-    let children = selected_dep_cps(&entries[parent_idx]);
-    for (idx, child) in entries.iter().enumerate() {
-        if idx == parent_idx
-            || conflict_entries.contains(&idx)
-            || indirect.contains(&idx)
-            || merge_bound_version(&child.outcome).is_none()
-        {
-            continue;
-        }
-        if children.contains(&(child.category.clone(), child.package.clone()))
-            && !candidates.contains(&idx)
-        {
-            candidates.push(idx);
-        }
-    }
 }
 
 /// The selected dependency categories/packages of an entry, in declaration order.

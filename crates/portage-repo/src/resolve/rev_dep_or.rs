@@ -1447,18 +1447,28 @@ pub(crate) fn expand_new_style_virtual_arm(
     if parsed.blocker != portage_dep::Blocker::None || parsed.category != "virtual" {
         return None;
     }
-    let ebuilds: Vec<_> = gate
+    let installed = best_installed_matching(root, atom, config);
+    let plain_atom = portage_dep::without_use(atom);
+    let ebuilds: Vec<Candidate> = gate
         .repo_candidates(&parsed.category, &parsed.package)
         .map(|cs| {
             cs.iter()
                 .filter(|c| c.source == CandidateSource::Ebuild)
+                .filter(|c| {
+                    let candidate = c.match_str(&parsed.category, &parsed.package);
+                    portage_dep::match_from_list(plain_atom, &[candidate.as_str()])
+                        .is_some_and(|matched| !matched.is_empty())
+                })
+                .filter(|c| {
+                    installed.as_ref() == Some(&c.version)
+                        || is_visible(c, &parsed.category, &parsed.package, config)
+                })
                 .cloned()
                 .collect()
         })
         .unwrap_or_default();
-    let Some(version) = best_installed_matching(root, atom, config) else {
+    let Some(version) = installed else {
         return expand_uninstalled_virtual_arm(ExpandUninstalledVirtualArmArgs {
-            atom,
             parsed: &parsed,
             ebuilds: &ebuilds,
             config,
@@ -1558,7 +1568,6 @@ pub(crate) fn expand_new_style_virtual_arm(
 
 /// Arguments of [`expand_uninstalled_virtual_arm`].
 struct ExpandUninstalledVirtualArmArgs<'a> {
-    atom: &'a str,
     parsed: &'a portage_dep::Atom,
     ebuilds: &'a [Candidate],
     config: &'a portage_profile::Config,
@@ -1573,28 +1582,13 @@ fn expand_uninstalled_virtual_arm(
     args: ExpandUninstalledVirtualArmArgs<'_>,
 ) -> Option<Vec<Vec<String>>> {
     let ExpandUninstalledVirtualArmArgs {
-        atom,
         parsed,
         ebuilds,
         config,
         root,
         gate,
     } = args;
-    let strs: Vec<String> = ebuilds
-        .iter()
-        .map(|c| c.match_str(&parsed.category, &parsed.package))
-        .collect();
-    let refs: Vec<&str> = strs.iter().map(String::as_str).collect();
-    let matched = portage_dep::match_from_list(portage_dep::without_use(atom), &refs)?;
-    let mut cands: Vec<&Candidate> = ebuilds
-        .iter()
-        .zip(strs.iter())
-        .filter(|(c, s)| {
-            matched.contains(&s.as_str())
-                && is_visible(c, &parsed.category, &parsed.package, config)
-        })
-        .map(|(c, _)| c)
-        .collect();
+    let mut cands: Vec<&Candidate> = ebuilds.iter().collect();
     if cands.is_empty() {
         return None;
     }
@@ -2187,6 +2181,14 @@ fn ranked_plain_virtual_pin(ex: &Expander<'_>, tok: &str) -> Option<String> {
     if parsed.blocker != portage_dep::Blocker::None || parsed.category != "virtual" {
         return None;
     }
+    // The ranking does not look at USE, so it must not decide for such an atom.
+    if parsed
+        .use_deps
+        .as_ref()
+        .is_some_and(|deps| !deps.is_empty())
+    {
+        return None;
+    }
     let conjunctions = ex.expand_arm(tok)?;
     let choices = per_slot_virtual_choices(ex, &parsed, &conjunctions);
     if choices.len() < 2 {
@@ -2208,7 +2210,9 @@ fn ranked_plain_virtual_pin(ex: &Expander<'_>, tok: &str) -> Option<String> {
     {
         return None;
     }
-    Some(format!("{pin_prefix}-{winner}"))
+    // Keep the slot, slot operator and repository the dependency asked for.
+    let suffix = tok.find(':').map_or("", |at| &tok[at..]);
+    Some(format!("{pin_prefix}-{winner}{suffix}"))
 }
 
 #[cfg(test)]

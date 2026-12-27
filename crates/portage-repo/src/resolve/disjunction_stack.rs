@@ -422,6 +422,10 @@ fn overlap_components(normalized: &[NormalizedGroup]) -> Vec<Vec<usize>> {
     comps
 }
 
+/// Overlapping `||` groups whose combinations exceed this are chosen one by
+/// one: the product doubles with every group and would stall the resolver.
+const MAX_DNF_ALTERNATIVES: usize = 512;
+
 /// Append one overlap component's output: a lone group unchanged, duplicate
 /// groups deduplicated, or their DNF product.
 fn push_dnf_component(
@@ -450,7 +454,14 @@ fn push_dnf_component(
     if unique.len() == 1 {
         result.push(NormalizedGroup::Or(unique[0].clone()));
     } else if unique.len() > 1 {
-        result.push(NormalizedGroup::Or(dnf_product(&unique)));
+        let size = unique
+            .iter()
+            .try_fold(1usize, |size, group| size.checked_mul(group.len()));
+        if size.is_some_and(|size| size <= MAX_DNF_ALTERNATIVES) {
+            result.push(NormalizedGroup::Or(dnf_product(&unique)));
+        } else {
+            result.extend(unique.into_iter().cloned().map(NormalizedGroup::Or));
+        }
     }
 }
 

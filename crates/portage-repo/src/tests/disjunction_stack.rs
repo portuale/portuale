@@ -239,3 +239,14 @@ fn deferred_disjunction_keeps_ra_on_the_in_graph_alternative() {
         ]
     );
 }
+
+#[test]
+fn overlap_dnf_keeps_the_groups_apart_when_the_product_is_too_large() {
+    let specs: Vec<String> = (0..20)
+        .map(|i| format!("|| ( cat/common cat/p{i} )"))
+        .collect();
+    let specs: Vec<&str> = specs.iter().map(String::as_str).collect();
+    let got = dnf_specs(&specs).unwrap();
+    assert_eq!(got.len(), 20);
+    assert_eq!(got[0], or_spec(&[&["cat/common"], &["cat/p0"]]));
+}

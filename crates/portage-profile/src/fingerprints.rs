@@ -36,6 +36,9 @@ pub fn use_context_base_fingerprint(config: &Config) -> u64 {
     config.env_use_tokens.hash(&mut h);
     config.envd_use_tokens.hash(&mut h);
     config.features_use.hash(&mut h);
+    config.package_env_vars.hash(&mut h);
+    config.pkgindex_env_raw.get("FEATURES").hash(&mut h);
+    config.other_vars.get("ALLOW_TEST").hash(&mut h);
 
     config.package_use.hash(&mut h);
     config.package_use_user.hash(&mut h);

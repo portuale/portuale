@@ -32,7 +32,9 @@ Solves slot conflicts directly, without backtracking.
 - Autounmask-broken USE or multislot (`:1926-1931`, bug 220341): protect the whole conflict from removal instead of solving it wrong.
 
 ## fn indirect_entries / fn add_indirect_edges / fn propagate_forced
-- `protect_forced_instances` became the shared `propagate_forced` (plus `force_pending_tuples`), taking graph seeds from `graph_seeds`.
+- `protect_forced_instances` became the shared `propagate_forced` taking graph seeds from `graph_seeds`.
+- 2026-12-27 review: one loop drains the plain edges, resolves one `or_tuple`, and repeats, so a tuple found through an earlier tuple's winner is resolved too. Seeds are a list, not a `HashSet`: their order decides which tuple is resolved first.
+- `indirect_entries` is a fixpoint over the entries in order. The earlier queue started from a `HashSet` and never looked again at a rejected candidate, so the same command gave different plans. A requested package (`top_level`) is never indirect: with `--backtrack=0` it silently left the plan together with the loser that also needed it.
 - Backlog #1235: children reachable only through conflict packages and indirect entries (`:1808-1829`) join the global conflict graph; `or_tuple`s resolve only once every plain package had its chance (`:1994-2006`), an already-forced member satisfies the dependency, otherwise the first-pulled member wins ("the package that was pulled first, as this should be the most desirable choice"). Dependencies of forced packages join the set (`:2012-2020`), and indirect entries no forced node reaches are emitted as empty-keeper removals so the loser's children leave the plan.
 
 ## fn pair_instance_with_others
@@ -53,3 +55,4 @@ Solves slot conflicts directly, without backtracking.
 - A slot conflict whose parent edge is a merge-bound binary package's built slot-operator atom and which has a visible same-or-newer ebuild replacement in its slot is left to the feedback ABI probe instead of the direct solve. The probe masks the stale binary parent; without the deferral the direct solve drops the newer provider and keeps the old binary's dependency (the g11_slotbt bins_bare shape).
 
 ## fn solve_one_conflict (#1219 benchmark, see above)
+- An `or_tuple` picks the member with the fewest conflicts left with two forced instances, then the first pulled. Portage takes the first pulled only, and aborts with a slot conflict at `--backtrack=0` when that member's own dependency pins another version (`oldslotprov-2.0` -> `oldslotabi` -> `=oldslotprov-1.0`). A consistent plan exists, so portuale takes it (charter: the end state must be consistent). #1235 had lost this case; pinned by `test_debug_oldslot_conflict_*` in `test_emerge_pretend_contract.py`.
