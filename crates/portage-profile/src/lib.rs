@@ -80,6 +80,7 @@ pub(crate) use envd::*;
 pub use fingerprints::*;
 pub use incrementals::*;
 pub(crate) use make_conf::*;
+pub use make_conf::{Assignment, literal_assignments};
 pub(crate) use package_files::*;
 pub use pkgindex_header::*;
 pub use profile_chain::profile_dirs;

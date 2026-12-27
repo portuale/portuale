@@ -87,7 +87,7 @@ fn logical_lines_joins_multiline_quotes_and_skips_apostrophe_comments() {
                 X=\"y\" # trailing note\n\
                 Z=1\n";
     let lines = logical_lines(text);
-    assert_eq!(lines, vec!["FEATURES=\"a b c d\"", "X=\"y\"", "Z=1"]);
+    assert_eq!(lines, vec!["FEATURES=\"a b\nc d\"", "X=\"y\"", "Z=1"]);
 }
 
 /// The escape matrix of real `getconfig` + `varexpand`, captured with

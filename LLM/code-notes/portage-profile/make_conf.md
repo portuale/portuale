@@ -39,3 +39,10 @@ make.conf-style parsing: logical lines, shell tokens, `${VAR}` substitution, and
 ## fn expand_package_env_files
 - Portage's `_grab_pkg_env` copies the global expand map once per package (`env.d` + `make.globals` + `make.defaults` + `make.conf` values, portuale's own `scalars` at the `package.env` read site) and reads each file with `getconfig(..., expand=that map)`, which also feeds every assignment back into the map, so a later line (or a later file of the same entry) sees earlier ones, exactly like `make.conf`'s own within-file chaining. Returns every pair in file order, `${VAR}`-substituted; callers split the `USE=` half (tokens split *after* substitution) from the scalar half. Per-package values never flow back into `scalars` (Portage: "don't want per-package settings to pollute the global expand_map").
 - Now returns `Result<Vec<(String, String)>, Error>` and propagates `read_env_file_kv` errors to `fold_package_env` (`?`) (backlog #1298). `${EROOT}` and `${PORTDIR}` in env file values expand because `load_scalar_layers` seeded both into `scalars` during config load and `resolve_config` only strips unassigned seeds after `fold_package_env` has run -- matching Portage `_read_pkg_env` copying `self._expand_map`, which holds `EROOT` and `PORTDIR` (backlog #1297).
+
+## fn literal_assignments
+- For `/etc/env.d`. `source` is not followed there and is reported like any word that is not an assignment (Portage calls `getconfig` without `allow_sourcing`).
+
+## newlines inside quotes
+- `logical_lines_numbered` keeps a newline inside quotes and `portage_util::varexpand` turns it into a space (Portage `varexpand`, "convert newlines to spaces"), so `make.conf` values are as before and env.d values keep the newline. Before 2026-12-27 the lexer wrote the space itself.
+- `shlex_token` does not stop at `=`: `CFLAGS=-march=native` is valid shell and is accepted, though Portage's lexer rejects it. A proposal to stop there was turned down in review.

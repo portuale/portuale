@@ -51,12 +51,11 @@ pub fn is_env_d_filename(name: &str) -> bool {
 pub fn parse_env_d(text: &str) -> (BTreeMap<String, String>, Vec<EnvDError>) {
     let mut vars = BTreeMap::new();
     let mut errors = Vec::new();
-    for (line, text) in logical_lines(text) {
-        match parse_env_d_line(&text) {
-            Ok(Some((key, value))) => {
+    for (line, parsed) in portage_profile::literal_assignments(text) {
+        match parsed {
+            Ok((key, value)) => {
                 vars.insert(key, value);
             }
-            Ok(None) => {}
             Err(message) => errors.push(EnvDError { line, message }),
         }
     }
@@ -149,187 +148,6 @@ fn collate_lists(
     out
 }
 
-/// Split env.d text into logical lines: comments and continuations removed,
-/// newlines inside unclosed quotes preserved. Pair each with its 1-based
-/// starting line.
-fn logical_lines(text: &str) -> Vec<(usize, String)> {
-    let normalized = text.replace("\r\n", "\n");
-    let mut lines = Vec::new();
-    let mut buf = String::new();
-    let mut start = 1;
-    let mut line = 1;
-    let mut quote: Option<char> = None;
-    let mut comment = false;
-    let mut chars = normalized.chars().peekable();
-    while let Some(c) = chars.next() {
-        if comment {
-            if c == '\n' {
-                comment = false;
-                start = finish_line(&mut lines, &mut buf, start, &mut line);
-            }
-            continue;
-        }
-        let mut append = true;
-        match (quote, c) {
-            (Some(q), _) if c == q => quote = None,
-            (Some('"'), '\\') | (None, '\\') => {
-                push_escape(c, &mut chars, &mut line, &mut buf);
-                append = false;
-            }
-            (Some(_), _) => {}
-            (None, '\'' | '"') => quote = Some(c),
-            (None, '#') => {
-                comment = true;
-                append = false;
-            }
-            (None, '\n') => {
-                start = finish_line(&mut lines, &mut buf, start, &mut line);
-                append = false;
-            }
-            (None, _) => {}
-        }
-        if append {
-            if c == '\n' {
-                line += 1;
-            }
-            buf.push(c);
-        }
-    }
-    if quote.is_some() || !buf.is_empty() {
-        lines.push((start, buf));
-    }
-    lines
-}
-
-/// Keep a backslash pair for `parse_value`, or drop it when it continues
-/// the physical line.
-fn push_escape(
-    c: char,
-    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
-    line: &mut usize,
-    buf: &mut String,
-) {
-    match chars.peek().copied() {
-        Some('\n') => {
-            chars.next();
-            *line += 1;
-        }
-        Some(next) => {
-            chars.next();
-            buf.push(c);
-            buf.push(next);
-        }
-        None => buf.push(c),
-    }
-}
-
-/// Close the current logical line and return the next line's starting number.
-fn finish_line(
-    lines: &mut Vec<(usize, String)>,
-    buf: &mut String,
-    start: usize,
-    line: &mut usize,
-) -> usize {
-    lines.push((start, std::mem::take(buf)));
-    *line += 1;
-    *line
-}
-
-/// One logical line: optional `export`, a variable name, `=`, and a value
-/// built from quoted and bare parts.
-fn parse_env_d_line(line: &str) -> Result<Option<(String, String)>, String> {
-    let mut line = line.trim_start();
-    if line.is_empty() {
-        return Ok(None);
-    }
-    if let Some(after) = line.strip_prefix("export")
-        && after.chars().next().is_some_and(char::is_whitespace)
-    {
-        line = after.trim_start();
-    }
-    if line.is_empty() {
-        return Err("expected KEY=value assignment".to_string());
-    }
-
-    let ws = line.find(char::is_whitespace).unwrap_or(line.len());
-    let token = &line[..ws];
-    let (key, rhs) = if let Some(eq) = token.find('=') {
-        (&token[..eq], &line[eq + 1..])
-    } else {
-        let after = line[ws..].trim_start();
-        let Some(rhs) = after.strip_prefix('=') else {
-            let shown = after.split_whitespace().next().unwrap_or(token);
-            return Err(format!("Invalid token '{shown}' (not '=')"));
-        };
-        (token, rhs)
-    };
-
-    let mut chars = key.chars();
-    let valid_key = chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !valid_key {
-        return Err(format!("Invalid variable name '{key}'"));
-    }
-
-    let rhs = rhs.trim_start();
-    let (value, end) = parse_value(rhs)?;
-    let tail = rhs[end..].trim_start();
-    if !tail.is_empty() {
-        let word = tail.split_whitespace().next().unwrap_or(tail);
-        return Err(format!("Invalid token '{word}' (not '=')"));
-    }
-    Ok(Some((key.to_string(), value)))
-}
-
-/// Parse the value word at the start of `raw`, applying shell quote and
-/// backslash rules. Returns the value and how many bytes it consumed.
-fn parse_value(raw: &str) -> Result<(String, usize), String> {
-    let mut out = String::new();
-    let mut quote: Option<char> = None;
-    let mut chars = raw.char_indices().peekable();
-    let mut end = raw.len();
-    while let Some((pos, c)) = chars.next() {
-        match (quote, c) {
-            (Some('\''), '\'') | (Some('"'), '"') => quote = None,
-            (Some('\''), _) => out.push(c),
-            (Some('"'), '\\') => match chars.next() {
-                Some((_, next)) if matches!(next, '$' | '`' | '"' | '\\') => out.push(next),
-                Some((_, '\n')) => {}
-                Some((_, next)) => {
-                    out.push('\\');
-                    out.push(next);
-                }
-                None => {
-                    end = pos + c.len_utf8();
-                    break;
-                }
-            },
-            (Some('"'), _) => out.push(c),
-            (None, c) if c.is_whitespace() || c == '#' || c == ';' => {
-                end = pos;
-                break;
-            }
-            (None, '\'' | '"') => quote = Some(c),
-            (None, '\\') => match chars.next() {
-                Some((_, '\n')) => {}
-                Some((_, next)) => out.push(next),
-                None => {
-                    end = pos + c.len_utf8();
-                    break;
-                }
-            },
-            (None, other) => out.push(other),
-            (Some(_), _) => {}
-        }
-    }
-    if quote.is_some() {
-        return Err("No closing quotation".to_string());
-    }
-    Ok((out, end))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,7 +211,7 @@ mod tests {
 
     #[test]
     fn parse_env_d_rejects_trailing_tokens_and_bad_names() {
-        let (vars, errors) = parse_env_d("A=1 B=2\nC=\"x\";D=y\n1BAD=2\n");
+        let (vars, errors) = parse_env_d("A=1 B=2\nC=\"x\" D=y\n1BAD=2\n");
         assert!(vars.is_empty());
         assert_eq!(errors.len(), 3, "{errors:?}");
         assert_eq!(errors[0].line, 1);

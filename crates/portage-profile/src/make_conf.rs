@@ -34,10 +34,14 @@ fn logical_lines_numbered(text: &str) -> Vec<(usize, String)> {
         let ends_with_escape = line.ends_with('\\') && !line.ends_with("\\\\");
         let mut cont = false;
         if !cur.is_empty() {
-            // Inside a quote a trailing `\` stays with the next line's
-            // newline so `varexpand` drops the pair, as `getconfig` does.
-            let kept_backslash = (quote.is_some() || word_bs) && cur.ends_with('\\');
-            cur.push(if kept_backslash { '\n' } else { ' ' });
+            // A newline inside a quote is part of the value: `varexpand`
+            // drops it after a `\` and reads it as a space otherwise.
+            let kept_backslash = word_bs && cur.ends_with('\\');
+            cur.push(if quote.is_some() || kept_backslash {
+                '\n'
+            } else {
+                ' '
+            });
         }
         word_bs = false;
         let mut prev = ' ';
@@ -221,7 +225,10 @@ fn parse_conf_line(line: &str) -> Result<ConfLine<'_>, String> {
         return Ok(ConfLine::Source(tok.value));
     }
     let Some(eq) = line.find('=') else {
-        return Err("expected KEY=value assignment".to_string());
+        return Err(match line.split_whitespace().nth(1) {
+            Some(word) => format!("Invalid token '{word}' (not '=')"),
+            None => "expected KEY=value assignment".to_string(),
+        });
     };
     let key = line[..eq].trim();
     let mut key_chars = key.chars();
@@ -249,6 +256,30 @@ fn check_token_tail(rhs: &str, end: usize) -> Result<(), String> {
     }
     let word = tail.split_whitespace().next().unwrap_or(tail);
     Err(format!("Invalid token '{word}' (not '=')"))
+}
+
+/// A variable name and its value.
+pub type Assignment = (String, String);
+
+/// The assignments of an env.d file, in order, each with its starting line
+/// number or the reason why the line is not one. Values are not expanded.
+// Portage: portage/util/__init__.py, getconfig (expand=False)
+pub fn literal_assignments(text: &str) -> Vec<(usize, Result<Assignment, String>)> {
+    logical_lines_numbered(text)
+        .into_iter()
+        .filter_map(|(number, line)| {
+            let parsed = match parse_conf_line(&line) {
+                Ok(ConfLine::Skip) => return None,
+                // Without expansion nothing else drops a line continuation.
+                Ok(ConfLine::Assign(key, value)) => {
+                    Ok((key.to_string(), value.replace("\\\n", "")))
+                }
+                Ok(ConfLine::Source(path)) => Err(format!("Invalid token '{path}' (not '=')")),
+                Err(why) => Err(why),
+            };
+            Some((number, parsed))
+        })
+        .collect()
 }
 
 /// Parse one `KEY=value` or `export KEY=value` line, returning the
