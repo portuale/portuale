@@ -61,7 +61,6 @@ fn resume_options(opts: &EmergeOpts<'_>) -> crate::mtimedb::ResumeOpts {
         merge_wait_scope,
         jobs,
         jobs_given,
-        keep_going,
         buildpkg_opt,
         ..
     } = opts;
@@ -73,7 +72,7 @@ fn resume_options(opts: &EmergeOpts<'_>) -> crate::mtimedb::ResumeOpts {
         quiet_build,
         merge_wait_scope,
         jobs: jobs_given.then_some(jobs),
-        keep_going,
+        keep_going: opts.keeps_going(),
         buildpkg: buildpkg_opt,
     }
 }
@@ -107,7 +106,6 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
     } = args;
     let &EmergeOpts {
         ref atom_args,
-        keep_going,
         ref buildpkg_exclude,
         load_average,
         quiet_build,
@@ -143,7 +141,7 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
         root,
         portage_tmpdir,
         options: merge_options,
-        keep_going,
+        keep_going: opts.keeps_going(),
         buildpkg,
         buildpkg_exclude,
         jobs,
@@ -221,10 +219,9 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
         buildpkg,
         status_mode,
     } = args;
-    let &EmergeOpts {
-        keep_going,
-        ref atom_args,
-        ref buildpkg_exclude,
+    let EmergeOpts {
+        atom_args,
+        buildpkg_exclude,
         ..
     } = opts;
     // Remote execution (`mrg --remote-hostname` + `--getbinpkgonly`): the same
@@ -253,7 +250,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
             pkgdir: &std::path::PathBuf::from(&config.pkgdir),
             portage_tmpdir,
             ctx: &rctx,
-            keep_going,
+            keep_going: opts.keeps_going(),
             world: &mut world,
         });
         let code = match &result {
@@ -327,7 +324,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
         pkgdir: &package_options.pkgdir,
         portage_tmpdir,
         merge_options,
-        keep_going,
+        keep_going: opts.keeps_going(),
         buildpkg,
         buildpkg_exclude,
         jobs: opts.jobs,

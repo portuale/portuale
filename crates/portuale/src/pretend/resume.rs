@@ -149,7 +149,7 @@ pub(crate) fn unmerged_for_resume_save(
 /// Merge the saved `myopts` with the current command line: the current
 /// options win (`resume_opts.update(myopts)`).
 // Portage: _emerge/actions.py, action_build
-fn merge_resume_opts(saved: ResumeOpts, cli: &EmergeOpts<'_>) -> ResumeOpts {
+pub(super) fn merge_resume_opts(saved: ResumeOpts, cli: &EmergeOpts<'_>) -> ResumeOpts {
     ResumeOpts {
         quiet: saved.quiet || cli.quiet,
         quiet_build: cli.quiet_build.or(saved.quiet_build),
@@ -158,7 +158,7 @@ fn merge_resume_opts(saved: ResumeOpts, cli: &EmergeOpts<'_>) -> ResumeOpts {
         } else {
             saved.jobs
         },
-        keep_going: cli.keep_going || saved.keep_going,
+        keep_going: cli.keep_going.unwrap_or(saved.keep_going),
         buildpkg: cli.buildpkg_opt.or(saved.buildpkg),
         ..saved
     }

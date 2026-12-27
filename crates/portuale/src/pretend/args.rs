@@ -105,7 +105,7 @@ pub(crate) struct EmergeOpts<'a> {
     /// `--quiet-fail[=y|n]`: no whole-log dump when the only build in a background run fails.
     pub(crate) quiet_fail: bool,
     pub(crate) buildpkg_exclude: Vec<String>,
-    pub(crate) keep_going: bool,
+    pub(crate) keep_going: Option<bool>,
     pub(crate) debug: bool,
     pub(crate) jobs: usize,
     /// Whether `--jobs`/`-j` was given (any value), so a resume can tell an
@@ -153,6 +153,14 @@ pub(crate) struct EmergeOpts<'a> {
     pub(crate) noreplace: bool,
     pub(crate) selective_flag: Option<bool>,
     pub(crate) shell: ebuild_phases::ShellBackend,
+}
+
+impl EmergeOpts<'_> {
+    /// Whether `--keep-going` is on. The field also tells an explicit `=n`,
+    /// which `--resume` needs to override the saved option.
+    pub(crate) fn keeps_going(&self) -> bool {
+        self.keep_going.unwrap_or(false)
+    }
 }
 
 impl<'a> Default for EmergeOpts<'a> {
@@ -331,7 +339,7 @@ impl<'a> Default for EmergeOpts<'a> {
             buildpkg_exclude: Vec::new(),
             // --keep-going[=y|n]: only meaningful alongside `--buildpkgonly`
             // (without `--pretend`).
-            keep_going: false,
+            keep_going: None,
             // --debug/-d: `PORTAGE_DEBUG=1` in the phase env for a build; a no-op
             // for `--pretend`. Threaded into the build/merge/config/unmerge paths.
             debug: false,
@@ -963,8 +971,8 @@ fn apply_build_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
             Some(_) => return Err(report_option(a.word)),
         },
         "--keep-going" => match a.value {
-            None | Some("y" | "True") => a.opts.keep_going = true,
-            Some("n") => a.opts.keep_going = false,
+            None | Some("y" | "True") => a.opts.keep_going = Some(true),
+            Some("n") => a.opts.keep_going = Some(false),
             Some(_) => return Err(report_option(a.word)),
         },
         "--debug" => a.opts.debug = true,

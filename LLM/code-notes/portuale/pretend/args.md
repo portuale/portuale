@@ -212,3 +212,6 @@ Parsing `emerge` arguments into `EmergeOpts`. Context moved out of the code comm
 
 ## fn apply_query_opts --status (#930)
 - Portage `_emerge/main.py`, `actions` (`status`); dispatched last in `dispatch_queries`, so any other action wins and a combined `--status` is ignored.
+
+## fn EmergeOpts::keeps_going
+- 2026-12-27: `keep_going` is an `Option` so that `--resume --keep-going=n` turns off a saved `--keep-going` (`resume::merge_resume_opts`), as `buildpkg` already did. Portage: `resume_opts.update(myopts)`, the current options win.

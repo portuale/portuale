@@ -200,20 +200,20 @@ fn check_opts(words: &[&str], check: impl FnOnce(&EmergeOpts<'_>)) {
 fn keep_going_inline_and_separate_values() {
     // Portage `true_y_or_n`: bare, separate y/n, and inline True/y/n.
     check_opts(&["--keep-going"], |opts| {
-        assert!(opts.keep_going && opts.atom_args.is_empty());
+        assert!(opts.keeps_going() && opts.atom_args.is_empty());
     });
     check_opts(&["--keep-going", "y"], |opts| {
-        assert!(opts.keep_going && opts.atom_args.is_empty());
+        assert!(opts.keeps_going() && opts.atom_args.is_empty());
     });
     check_opts(&["--keep-going", "n"], |opts| {
-        assert!(!opts.keep_going && opts.atom_args.is_empty());
+        assert!(!opts.keeps_going() && opts.atom_args.is_empty());
     });
     for (word, expected) in [
         ("--keep-going=y", true),
         ("--keep-going=n", false),
         ("--keep-going=True", true),
     ] {
-        check_opts(&[word], |opts| assert_eq!(opts.keep_going, expected));
+        check_opts(&[word], |opts| assert_eq!(opts.keeps_going(), expected));
     }
 }
 
@@ -257,4 +257,20 @@ fn unique_abbreviations_and_short_deep_value() {
         assert_eq!(opts.deep, portage_repo::Deep::Bounded(2));
         assert_eq!(opts.atom_args, ["dev-libs/a"]);
     });
+}
+
+#[test]
+fn a_resumed_run_follows_the_keep_going_given_now() {
+    let resumed = |args: &[&str], saved: bool| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+        let saved = crate::mtimedb::ResumeOpts {
+            keep_going: saved,
+            ..Default::default()
+        };
+        crate::pretend::resume::merge_resume_opts(saved, &parse_emerge_args(&args).unwrap())
+            .keep_going
+    };
+    assert!(resumed(&["--resume"], true));
+    assert!(!resumed(&["--resume", "--keep-going=n"], true));
+    assert!(resumed(&["--resume", "--keep-going"], false));
 }

@@ -1165,7 +1165,7 @@ fn run_fetchonly_action(args: FetchonlyActionArgs<'_>) -> u8 {
         debug: opts.debug,
         pretend: opts.pretend,
         all_uri: opts.fetch_all_uri,
-        keep_going: opts.keep_going,
+        keep_going: opts.keeps_going(),
     });
     u8::try_from(code).unwrap_or(1)
 }
@@ -1332,7 +1332,7 @@ pub(crate) fn run_after_display(args: RunAfterDisplayArgs<'_>) -> Option<ExitCod
                 root,
                 portage_tmpdir: &portage_tmpdir,
                 options: &package_options,
-                keep_going: opts.keep_going,
+                keep_going: opts.keeps_going(),
                 jobs,
                 mode: status_mode,
             }) {
