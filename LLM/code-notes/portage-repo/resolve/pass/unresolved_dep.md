@@ -46,3 +46,6 @@ Handles a dependency with no version to merge: backtracking feedback and its uns
 
 ## progress counter (#977 S2)
 - `push_unresolved_entry` bumps `nodes` just before the entry push (the S0 site); its `ctx` is threaded through `PushUnresolvedEntryArgs`, following `RecordUnresolvedDepArgs`.
+
+## fn record_installed_slot_collision (#1263, #1264)
+- Same owner exclusion as `existing_slot_unsatisfied`: the transition to an installed provider beside a merge-bound one is not forgiven when the atom comes from a merging binary parent, so the slot-conflict ABI probe sees the stale binary parent.

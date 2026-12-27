@@ -404,17 +404,17 @@ pub(crate) fn parse_conflict_parent_cpv(parent_cpv: &str) -> Option<(String, Str
 /// Portage: _emerge/depgraph.py, _slot_operator_update_probe
 /// (`atom_not_selected`, `all_candidate_pkgs`; `:2747-2778`)
 /// Arguments of [`live_units_accept`].
-struct LiveUnitsAcceptArgs<'a> {
-    depstrs: Box<dyn Iterator<Item = &'a str> + 'a>,
-    use_flags: &'a HashSet<String>,
-    provider: (&'a str, &'a str),
-    cand: &'a str,
-    root: &'a Path,
-    entries: &'a [GraphEntry],
-    update: bool,
+pub(crate) struct LiveUnitsAcceptArgs<'a> {
+    pub(crate) depstrs: Box<dyn Iterator<Item = &'a str> + 'a>,
+    pub(crate) use_flags: &'a HashSet<String>,
+    pub(crate) provider: (&'a str, &'a str),
+    pub(crate) cand: &'a str,
+    pub(crate) root: &'a Path,
+    pub(crate) entries: &'a [GraphEntry],
+    pub(crate) update: bool,
 }
 
-fn live_units_accept(args: LiveUnitsAcceptArgs<'_>) -> bool {
+pub(crate) fn live_units_accept(args: LiveUnitsAcceptArgs<'_>) -> bool {
     let LiveUnitsAcceptArgs {
         depstrs,
         use_flags,
@@ -553,12 +553,13 @@ pub(crate) struct SlotConflictAbiProbeArgs<'a> {
     pub(crate) update: bool,
 }
 
-/// [`slot_conflict_abi_probe_full`]'s two filings: the installed parents
-/// Portage reinstalls and the installed children they were built against.
-/// Parents and kept children land in `slot_operator_replace_installed`; a
-/// child a merging upgrade subsumes lands in `probe_replaced` only (backlog
-/// Seeding it would ghost a reinstall node Portage never has, while
-/// the upgrade row still needs its `r` tag).
+/// [`slot_conflict_abi_probe_full`]'s filings: the installed parents Portage
+/// reinstalls, the installed children they were built against, and the
+/// merge-bound binary parents masked for a source rebuild. Parents and kept
+/// children land in `slot_operator_replace_installed`; a child a merging
+/// upgrade subsumes lands in `probe_replaced` only (seeding it would ghost a
+/// reinstall node Portage never has, while the upgrade row still needs its `r`
+/// tag).
 pub(crate) struct SlotConflictAbiProbe {
     /// The parent cps `_replace_installed_atom(dep.parent)` files.
     pub(crate) parents: BTreeSet<(String, String)>,
@@ -568,6 +569,9 @@ pub(crate) struct SlotConflictAbiProbe {
     /// Filed children a merge-bound upgrade subsumes in this pass: display
     /// mirror only, never the seed set.
     pub(crate) display_only: BTreeSet<(String, String)>,
+    /// Merge-bound binary parents whose stale build must be masked so a source
+    /// rebuild can replace it (`slot_operator_mask_built`).
+    pub(crate) binary_masks: BTreeSet<BinaryMask>,
 }
 
 /// The parent half of [`slot_conflict_abi_probe_full`]: the cps to reinstall.
@@ -581,13 +585,13 @@ pub(crate) fn slot_conflict_abi_probe(
 
 /// Portage's slot-conflict-fired half of the update probe: for every recorded
 /// conflict, for every parent edge whose atom is a built `:=` atom that rejects
-/// another instance, schedule the parent reinstall when the same-version tree
-/// ebuild's live atoms accept that instance and no other parent vetoes it.
-/// Runs over the direct solve's surviving records, before the mask arms, and
-/// returns the newly-scheduled parents, the installed children
-/// `_slot_operator_update_backtrack` files alongside them, and the subsumed
-/// children that ride the display mirror only; no masks are filed
-/// for a resolved conflict.
+/// another instance, schedule the installed parent reinstall or mask the
+/// merge-bound binary parent when the same-version tree ebuild's live atoms
+/// accept that instance and no other parent vetoes it. Runs over the direct
+/// solve's surviving records, before the mask arms, and returns the
+/// newly-scheduled parents, the installed children `_slot_operator_update_backtrack`
+/// files alongside them, the subsumed children that ride the display mirror
+/// only, and the binary parents to mask.
 // Portage: _emerge/depgraph.py, _slot_conflict_backtrack_abi /
 // _slot_operator_update_backtrack
 pub(crate) fn slot_conflict_abi_probe_full(
@@ -607,7 +611,8 @@ pub(crate) fn slot_conflict_abi_probe_full(
         gate,
         update,
     } = args;
-    // cp -> () for every merge-bound entry: only installed parents probe.
+    // cp -> () for every merge-bound entry: installed parents that are
+    // themselves merging do not probe again.
     let merge_bound: HashSet<(String, String)> = entries
         .iter()
         .filter(|e| merge_bound_version(&e.outcome).is_some())
@@ -618,6 +623,7 @@ pub(crate) fn slot_conflict_abi_probe_full(
     let mut scheduled: BTreeSet<(String, String)> = BTreeSet::new();
     let mut children: BTreeSet<(String, String)> = BTreeSet::new();
     let mut display_only: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut binary_masks: BTreeSet<BinaryMask> = BTreeSet::new();
     let mut refusals: BTreeSet<(String, String)> = already.clone();
     for sc in conflicts {
         let provider_cp = (sc.category.clone(), sc.package.clone());
@@ -630,16 +636,28 @@ pub(crate) fn slot_conflict_abi_probe_full(
                     continue;
                 };
                 let pcp = (pcat.clone(), ppkg.clone());
-                if !installed_candidates(root, &pcat, &ppkg)
+                let parent_installed = installed_candidates(root, &pcat, &ppkg)
                     .iter()
-                    .any(|(v, _, _)| v == &pver)
-                {
+                    .any(|(v, _, _)| v == &pver);
+                let binary_parent = if parent_installed {
+                    None
+                } else {
+                    entries.iter().find(|e| {
+                        e.source == CandidateSource::Binary
+                            && e.category == pcat
+                            && e.package == ppkg
+                            && merge_bound_version(&e.outcome).map(String::as_str)
+                                == Some(pver.as_str())
+                    })
+                };
+                if !parent_installed && binary_parent.is_none() {
                     continue;
                 }
-                if merge_bound.contains(&pcp)
-                    || already.contains(&pcp)
-                    || scheduled.contains(&pcp)
-                    || undone.contains(&pcp)
+                if parent_installed
+                    && (merge_bound.contains(&pcp)
+                        || already.contains(&pcp)
+                        || scheduled.contains(&pcp)
+                        || undone.contains(&pcp))
                 {
                     continue;
                 }
@@ -756,6 +774,16 @@ pub(crate) fn slot_conflict_abi_probe_full(
                     if probe_refused(probe_parents, &refusals, &provider_cp, &c_str, &pcp) {
                         continue;
                     }
+                    if let Some(bin_entry) = binary_parent {
+                        binary_masks.insert((
+                            pcat.clone(),
+                            ppkg.clone(),
+                            pver.clone(),
+                            binary_build_tag(BinaryBuild::of_entry(bin_entry)),
+                        ));
+                        refusals.insert(pcp.clone());
+                        continue;
+                    }
                     scheduled.insert(pcp.clone());
                     refusals.insert(pcp.clone());
                     // Portage files the installed child too:
@@ -788,6 +816,7 @@ pub(crate) fn slot_conflict_abi_probe_full(
         parents: scheduled,
         children,
         display_only,
+        binary_masks,
     }
 }
 

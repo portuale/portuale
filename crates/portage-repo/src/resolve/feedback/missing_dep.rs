@@ -29,9 +29,8 @@ pub(crate) fn step_missing_dep(
     // feedback fired first).
     if let Some(((pc, pp), neg, dep_atom)) = pass.missing_dep_trigger.take() {
         // A built slot-operator atom probes for a resolving replacement first; only
-        // a miss falls through to the mask below. Skipped under `--usepkgonly`.
+        // a miss falls through to the mask below.
         if ctx.backtrack_max > 0
-            && !ctx.usepkgonly
             && parse_dep_atom(&dep_atom, "missing_dep").is_some_and(|a| is_built_slot_op(&a))
         {
             let (fresh, binary_masks, fresh_slots) =
@@ -45,6 +44,9 @@ pub(crate) fn step_missing_dep(
                     excluded: ctx.excluded,
                     config,
                     gate: ctx.gate(),
+                    local_binpkg: (ctx.usepkg || ctx.usepkgonly)
+                        .then_some(ctx.local_binpkg.as_ref()),
+                    usepkgonly: ctx.usepkgonly,
                 });
             // The other builds of a masked version that bind the owner's unsatisfied
             // atom the same way fail the same way: mask them in this restart, not

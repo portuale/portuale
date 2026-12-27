@@ -1689,3 +1689,21 @@ fn assemble_result_reports_the_kept_installed_package_that_package_mask_hides() 
     assert_eq!(got, ["dev-libs/omaskedinstalled-1.0::testrepo"]);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn owner_is_merging_binary_only_for_a_merging_binary_entry() {
+    let owner = ("app-misc".to_string(), "p".to_string());
+    let mut entry = graph_entry("app-misc", "p", "1");
+    entry.outcome = PretendOutcome::New {
+        version: "1".to_string(),
+    };
+    entry.source = CandidateSource::Binary;
+    assert!(owner_is_merging_binary(&[entry.clone()], Some(&owner)));
+    entry.source = CandidateSource::Ebuild;
+    assert!(!owner_is_merging_binary(&[entry.clone()], Some(&owner)));
+    entry.source = CandidateSource::Binary;
+    entry.outcome = PretendOutcome::AlreadyInstalled {
+        version: "1".to_string(),
+    };
+    assert!(!owner_is_merging_binary(&[entry], Some(&owner)));
+}

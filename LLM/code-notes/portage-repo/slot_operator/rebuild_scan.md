@@ -169,3 +169,6 @@ Backlog #1082 follow-up (2026-12-20). After #1079 `replacement_accepts` also rej
 
 ## fn slot_op_edge_for_atom real_move (#1090)
 - Backlog #1090: with one holder bound to the new sub-slot (the #303 missed-update model) and another bound to the replaced one, the single `new_slot` entry carries the replaced sub-slot, so the second holder looked fresh. `real_move` keeps the genuine move of such a provider; a holder bound to the replaced sub-slot is judged against it. Portage `_slot_operator_trigger_reinstalls` (`depgraph.py:3104`) compares every installed holder with the graph's sub-slot. Pin: pmtest `test_1090_mixed_holders_of_a_downgraded_provider.py` (the pinning holder is installed but outside world, as the walk would otherwise rebuild the old holder through the pin's own entry).
+
+## fn stale_pin_for_consumer (`merging` flag, #1219)
+- A consumer this pass already installs with a new build (a merge-bound entry in the same main slot) is merging; its stale-pin arm still files the display pair (needed by the bridge's two-pass rebuilds, pinned by `pg780_bridge_files_the_display_pair_of_a_holder_rebuild`), but does not file a refusal naming it. A no-ebuild consumer the plan reinstalls is not reported in the stale-binding NOTE.

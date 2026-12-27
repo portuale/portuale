@@ -45,3 +45,6 @@ ABI conflict probe tests: rebuild-vs-report gates and display continuity.
 
 ## fn slot_conflict_abi_probe_files_when_the_selected_or_arm_accepts
 - Backlog numbers removed from the comment (original text): Backlog #642 control: when the *selected* `||` arm accepts the candidate child, the probe files the parent with or without `--update`. The live `|| ( =abiprov-2 =abiprov-1 )` group selects its first graph-matching arm `=abiprov-2`, which tree-matches 2.
+
+## fn slot_conflict_abi_probe_masks_a_stale_binary_parent (#1263, #1264)
+- Pins the binary-parent arm; the bare control removes the only replacement ebuild and expects no mask.

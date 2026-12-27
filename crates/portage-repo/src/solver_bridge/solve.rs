@@ -106,6 +106,159 @@ pub(crate) fn settle_removal_orphans(
     Ok(())
 }
 
+/// Installed consumers whose recorded built slot-operator dep the solved plan
+/// leaves stale and whose offered binary record accepts the provider: request
+/// a rebuild so the next round takes that build.
+fn stale_installed_consumer_rebuilds(
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    entries: &[GraphEntry],
+) -> Vec<String> {
+    if lazy.bin.is_none() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for inst in all_installed_packages(&req.root).iter() {
+        let cp = format!("{}/{}", inst.category, inst.package);
+        let cpv = format!("{cp}-{}", inst.version);
+        let Some(record) = lazy.record(&cp, &inst.version) else {
+            continue;
+        };
+        if record.binary.is_none() {
+            continue;
+        }
+        let Some((provider, cand)) = stale_provider_for_consumer(req, lazy, entries, inst) else {
+            continue;
+        };
+        if binary_record_accepts_provider(BinaryRecordAcceptsArgs {
+            req,
+            lazy,
+            entries,
+            record: &record,
+            provider: &provider,
+            cand: &cand,
+        }) {
+            out.push(cpv);
+        }
+    }
+    out
+}
+
+/// The plan provider a stale built slot-operator dep of `inst` names, with the
+/// provider's plan match string: `None` when no recorded dep is stale.
+fn stale_provider_for_consumer(
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    entries: &[GraphEntry],
+    inst: &InstalledPackage,
+) -> Option<((String, String), String)> {
+    let deps = lazy.installed_dep_strings(&inst.category, &inst.package, &inst.version);
+    let keys: &[usize] = if req.with_bdeps {
+        &[1, 4, 3, 0, 2]
+    } else {
+        &[1, 4, 3]
+    };
+    for &key in keys {
+        for tok in deps[key].split_whitespace() {
+            let Some(atom) = parse_dep_atom(tok, "bridge_stale_installed_dep") else {
+                continue;
+            };
+            if atom.blocker != portage_dep::Blocker::None || !crate::is_built_slot_op(&atom) {
+                continue;
+            }
+            if let Some(found) = planned_provider_for_atom(entries, &atom, tok) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// The plan's provider instance string when `atom` rejects it, paired with the
+/// provider cp: only a built slot-operator atom reaching here.
+fn planned_provider_for_atom(
+    entries: &[GraphEntry],
+    atom: &portage_dep::Atom,
+    atom_text: &str,
+) -> Option<((String, String), String)> {
+    let provider = (atom.category.clone(), atom.package.clone());
+    let planned: Vec<&GraphEntry> = entries
+        .iter()
+        .filter(|e| e.category == provider.0 && e.package == provider.1)
+        .collect();
+    if planned.is_empty() {
+        return None;
+    }
+    let entry_string = |e: &GraphEntry| {
+        let version = match &e.outcome {
+            PretendOutcome::New { version }
+            | PretendOutcome::Reinstall { version, .. }
+            | PretendOutcome::AlreadyInstalled { version } => version.clone(),
+            PretendOutcome::Upgrade { to, .. } | PretendOutcome::Downgrade { to, .. } => to.clone(),
+            _ => String::new(),
+        };
+        format!(
+            // match-str-ok: solver graph entry (Option fields), not a Candidate
+            "{}/{}-{}:{}/{}::{}",
+            e.category,
+            e.package,
+            version,
+            e.slot.clone().unwrap_or_default(),
+            e.sub_slot.clone().unwrap_or_default(),
+            e.repo_name.clone().unwrap_or_default(),
+        )
+    };
+    if planned.iter().any(|e| {
+        let probe = entry_string(e);
+        portage_dep::match_from_list(atom_text, &[probe.as_str()]).is_some_and(|m| !m.is_empty())
+    }) {
+        return None;
+    }
+    let entry = planned
+        .iter()
+        .copied()
+        .find(|e| e.slot.as_deref() == atom.slot.as_deref())?;
+    Some((provider, entry_string(entry)))
+}
+
+/// Arguments of [`binary_record_accepts_provider`].
+struct BinaryRecordAcceptsArgs<'a> {
+    req: &'a ResolveRequest,
+    lazy: &'a LazyRepo,
+    entries: &'a [GraphEntry],
+    record: &'a LoadedVersion,
+    provider: &'a (String, String),
+    cand: &'a str,
+}
+
+/// Whether the binary record's recorded atoms accept the plan provider.
+fn binary_record_accepts_provider(args: BinaryRecordAcceptsArgs<'_>) -> bool {
+    let BinaryRecordAcceptsArgs {
+        req,
+        lazy,
+        entries,
+        record,
+        provider,
+        cand,
+    } = args;
+    let rec_use = lazy.use_of(record);
+    let keys: &[usize] = if req.with_bdeps {
+        &[1, 4, 3, 0, 2]
+    } else {
+        &[1, 4, 3]
+    };
+    let rec_depstrs: Vec<&str> = keys.iter().map(|&i| record.raw_deps[i].as_str()).collect();
+    crate::live_units_accept(crate::LiveUnitsAcceptArgs {
+        depstrs: Box::new(rec_depstrs.into_iter()),
+        use_flags: &rec_use,
+        provider: (&provider.0, &provider.1),
+        cand,
+        root: &req.root,
+        entries,
+        update: req.update,
+    })
+}
+
 /// The solve rounds of [`resolve_pubgrub_unstale`].
 pub(crate) fn resolve_pubgrub_rounds(
     req: &ResolveRequest,
@@ -566,6 +719,9 @@ pub(crate) fn resolve_pubgrub_at(
     };
     let mut result =
         graph_result_from_order(req, &lazy.repos, &lazy, &order, &parents, Some(&kept));
+    // A planned binary bound to an older sub-slot is masked before validation
+    // rewrites the provider rows: validation replaces one with a miss.
+    let stale = stale_built_binaries(req, &lazy, &result.entries);
     // S9: the engine never sees REQUIRED_USE, masked
     // disclosure or the autounmask gate, so replay them read-only over the
     // solved plan; passing probes validate clean and keep their output.
@@ -575,8 +731,12 @@ pub(crate) fn resolve_pubgrub_at(
     if relax.any() {
         record_relaxed_changes(req, &lazy, &order, &mut result);
     }
-    let stale = stale_built_binaries(req, &lazy, &result.entries);
     let mut fix = holder_fix(req, asked, &lazy, &installed, &result.entries);
+    for cpv in stale_installed_consumer_rebuilds(req, &lazy, &result.entries) {
+        if !fix.rebuild.contains(&cpv) {
+            fix.rebuild.push(cpv);
+        }
+    }
     let plan = PlanView {
         req,
         lazy: &lazy,

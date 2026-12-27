@@ -75,3 +75,9 @@ PubGrub solve driver: autounmask relaxation, stale-binary masking, holder/tree-p
 
 ## fn resolve_pubgrub_unstale (#844)
 - Now the wrapper: rounds, then `settle_removal_orphans`, then the older-owner retry (`older_owner_request`) with the same masking as the default solver, so both solvers give the same plan on roots `blk`, `b44`, `blkw`, `b44w`, `blkb`, `b44b`.
+
+## fn resolve_pubgrub_at (#1264)
+- `stale_built_binaries` runs before `bridge_validate_aborts` applies its post-solve miss rewrite: validation replaces a rejected provider row with a `NoVisibleCandidate` entry, which hid the planned provider and left the stale binary unmasked. Masking first lets the next round solve the ebuild plan.
+
+## fn stale_installed_consumer_rebuilds (#1218, #1219)
+- After a round, an installed consumer whose recorded built slot-operator dep the solved plan leaves stale and whose offered binary record's atoms accept the plan provider is requested in `fix.rebuild`; the next round adds it to `opts.extra_rebuild` and `KeptInstalled.rebuild` selects the newer binary build. This covers the bridge's public `g3_slotop` shape where the single-pass solver had kept the installed consumer and its stale binding (including `--usepkgonly`, where no ebuild exists).

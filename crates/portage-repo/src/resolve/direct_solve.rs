@@ -268,6 +268,34 @@ pub(crate) fn direct_solve_slot_conflicts(input: DirectSolveInput<'_>) -> Direct
     }
 }
 
+/// A merge-bound binary parent with a visible ebuild replacement in its slot:
+/// the conflict must reach the slot-conflict ABI probe, not the direct solve.
+fn binary_parent_has_ebuild(input: &DirectSolveInput<'_>, pc: &str, pp: &str, pv: &str) -> bool {
+    let Some(entry) = input.entries.iter().find(|e| {
+        e.source == CandidateSource::Binary
+            && e.category == pc
+            && e.package == pp
+            && merge_bound_version(&e.outcome).map(String::as_str) == Some(pv)
+    }) else {
+        return false;
+    };
+    let Some(slot) = entry.slot.as_deref() else {
+        return false;
+    };
+    input.gate.repo_candidates(pc, pp).ok().is_some_and(|cs| {
+        cs.iter().any(|c| {
+            c.source == CandidateSource::Ebuild
+                && c.slot == slot
+                && vercmp_ordering(&c.version, pv) != std::cmp::Ordering::Less
+                && is_visible(c, pc, pp, input.config)
+                && !input
+                    .excluded
+                    .iter()
+                    .any(|ex| matches_cli_option_atom(ex, &format!("{pc}/{pp}-{}", c.version)))
+        })
+    })
+}
+
 /// The values [`solve_one_conflict`] reads from its caller.
 pub(crate) struct SolveOneConflictArgs<'a> {
     pub(crate) c: &'a SlotConflict,
@@ -308,7 +336,7 @@ pub(crate) fn solve_one_conflict(args: SolveOneConflictArgs<'_>) -> ControlFlow<
             .iter()
             .any(|(v, _, _)| v == &pv)
         {
-            return false;
+            return binary_parent_has_ebuild(input, &pc, &pp, &pv);
         }
         let cpv = format!("{pc}/{pp}-{pv}");
         input

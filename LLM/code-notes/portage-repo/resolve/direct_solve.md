@@ -47,3 +47,8 @@ Solves slot conflicts directly, without backtracking.
 
 ## fn direct_solve_atom_matches (#1077)
 - A merge instance is probed with `merge_instance_meta` (graph entry first), an installed one with `slot_conflict_meta` as before. A binary-only version probed as `cat/pkg-ver:/::` matched no atom with a slot.
+
+## fn binary_parent_has_ebuild / solve_one_conflict (#1264, #1263)
+- A slot conflict whose parent edge is a merge-bound binary package's built slot-operator atom and which has a visible same-or-newer ebuild replacement in its slot is left to the feedback ABI probe instead of the direct solve. The probe masks the stale binary parent; without the deferral the direct solve drops the newer provider and keeps the old binary's dependency (the g11_slotbt bins_bare shape).
+
+## fn solve_one_conflict (#1219 benchmark, see above)

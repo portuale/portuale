@@ -32,3 +32,6 @@ The unsatisfied slot-operator dependency probe.
 
 ## fn slot_operator_unsatisfied_probe_full (#1078)
 - Third result: the installed slot of each seeded parent. Only the installed instances whose puller triple carries the built atom are probed (`paired_versions`; all instances when no version matches, as before), so a stale binding in `p1078db:17` seeds `p1078db:17` and not whichever slot came first.
+
+## fn slot_operator_unsatisfied_probe_full (#1218)
+- The replacement-parent search iterates local binary candidates too (`local_binpkg` `Some` when `--usepkg`/`--usepkgonly`), reading their recorded `binary_deps`; `_iter_similar_available` yields binaries. Under `--usepkgonly` the child selector does not consult tree ebuilds (`usepkgonly`). `missing_dep` no longer skips the probe under `--usepkgonly`: an installed stale consumer whose newer binary build accepts the installed provider seeds its reinstall (`g3_slotop` b).

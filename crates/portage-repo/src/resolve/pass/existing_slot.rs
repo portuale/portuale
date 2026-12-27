@@ -97,6 +97,7 @@ pub(crate) fn step_existing_slot(args: StepExistingSlotArgs<'_>) -> ControlFlow<
             existing_version: &existing_version,
             version,
             resolved,
+            owner,
         })
         .is_break()
         {
@@ -156,6 +157,7 @@ pub(crate) struct ExistingSlotUnsatisfiedArgs<'a> {
     pub(crate) existing_version: &'a str,
     pub(crate) version: &'a str,
     pub(crate) resolved: &'a Candidate,
+    pub(crate) owner: &'a Option<(String, String)>,
 }
 
 /// Report a slot conflict when the resolved version does not satisfy the atom.
@@ -172,6 +174,7 @@ pub(crate) fn existing_slot_unsatisfied(args: ExistingSlotUnsatisfiedArgs<'_>) -
         existing_version,
         version,
         resolved,
+        owner,
     } = args;
     if !satisfied {
         // Rebuild-trigger forgiveness: an installed `:=` consumer whose built
@@ -194,6 +197,7 @@ pub(crate) fn existing_slot_unsatisfied(args: ExistingSlotUnsatisfiedArgs<'_>) -
             });
         if !(ctx.backtrack_max > 0
             && installed_accepts
+            && !owner_is_merging_binary(&state.entries, owner.as_ref())
             && built_slot_operator_rebuild_trigger(current_atom, existing_str))
         {
             record_slot_conflict(

@@ -297,6 +297,14 @@ pub(crate) fn slot_operator_rebuild_scan(
             if !merge_bound_consumer && in_graph.contains(&cp) && !already.contains(&cp) {
                 continue;
             }
+            // A consumer this pass already installs with a new build (its own
+            // reinstall row) is merging, not left with a stale binding.
+            let merging_consumer = entries.iter().any(|e| {
+                e.category == cp.0
+                    && e.package == cp.1
+                    && merge_bound_version(&e.outcome).is_some()
+                    && e.slot.as_deref().is_none_or(|slot| slot == pkg.slot)
+            });
             // Same-slot arm scope: reachability, an installed consumer the walk recursed
             // into, or a consumer this run upgrades (a graph node; it adds only the
             // display pair).
@@ -418,6 +426,7 @@ pub(crate) fn slot_operator_rebuild_scan(
                         &stale_ctx,
                         pkg,
                         &cp,
+                        merging_consumer,
                         &mut StalePinOut {
                             scheduled: &mut scheduled,
                             slots: &mut slots,
@@ -872,6 +881,7 @@ fn stale_pin_for_consumer(
     ctx: &StalePinCtx<'_>,
     pkg: &InstalledPackage,
     cp: &(String, String),
+    merging: bool,
     out: &mut StalePinOut<'_>,
 ) {
     // Without --update only a consumer outside the walk fires; re-emitting
@@ -918,26 +928,32 @@ fn stale_pin_for_consumer(
         })
     {
         let edge = &edges[0];
-        out.refused.push(StalePinRefusal {
-            consumer: pkg.cpv(),
-            atom: edge.atom.clone(),
-            provider: format!(
-                "{}/{}-{}",
-                edge.provider_cp.0, edge.provider_cp.1, edge.final_version
-            ),
-            no_ebuild: true,
-            tree_pin: false,
-        });
+        if !merging {
+            out.refused.push(StalePinRefusal {
+                consumer: pkg.cpv(),
+                atom: edge.atom.clone(),
+                provider: format!(
+                    "{}/{}-{}",
+                    edge.provider_cp.0, edge.provider_cp.1, edge.final_version
+                ),
+                no_ebuild: true,
+                tree_pin: false,
+            });
+        }
         return;
     }
     if let Some(refusal) = ctx.held_back(pkg, &keyed, &texts, &use_flags) {
-        out.refused.push(refusal);
+        if !merging {
+            out.refused.push(refusal);
+        }
         return;
     }
     if ctx.tree_pin_refuses
         && let Some(refusal) = ctx.tree_held_back(pkg, &stale_keys, &edges)
     {
-        out.refused.push(refusal);
+        if !merging {
+            out.refused.push(refusal);
+        }
         return;
     }
     let surviving: Vec<&StaleEdge> = edges

@@ -207,6 +207,7 @@ pub(crate) struct RecordInstalledSlotCollisionArgs<'a> {
     pub(crate) ctx: &'a ResolveCtx<'a>,
     pub(crate) config: &'a Config,
     pub(crate) current_atom: &'a str,
+    pub(crate) owner: Option<&'a (String, String)>,
 }
 
 /// Record the installed-vs-merge slot collision for an `AlreadyInstalled`
@@ -226,6 +227,7 @@ pub(crate) fn record_installed_slot_collision(
         ctx,
         config,
         current_atom,
+        owner,
     } = args;
     // An installed instance beside a merge-bound one in the same slot that this
     // atom rejects is a slot collision (Portage's `_package_tracker` holds both
@@ -285,6 +287,7 @@ pub(crate) fn record_installed_slot_collision(
                         // schedules the consumer); at `--backtrack=0` Portage's in-pass
                         // solver sees the conflict and withholds the update.
                         && !(ctx.backtrack_max > 0
+                            && !owner_is_merging_binary(&state.entries, owner)
                             && built_slot_operator_rebuild_trigger(current_atom, &existing_str))
             {
                 record_slot_conflict(
@@ -907,6 +910,7 @@ pub(crate) fn record_unresolved_dep(args: RecordUnresolvedDepArgs<'_>) {
         ctx,
         config,
         current_atom,
+        owner: owner.as_ref(),
     });
     if dedup_repeat_visit(DedupRepeatVisitArgs {
         key: &key,

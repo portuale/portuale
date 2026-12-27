@@ -99,3 +99,6 @@ The state and result of one resolver pass.
 
 ## (see source)
 - Backlog numbers removed from the comment (original text): The atoms each owner's `||` groups chose on the disjunctive stack, keyed `(category, package, version, targets_running_root)`; marks `DepEdge::walk_chosen` (#625).
+
+## fn owner_is_merging_binary (#1263, #1264)
+- True when the queuing owner cp has a merge-bound binary entry in this pass's entries. Used by the two slot-collision forgiveness sites so only installed consumers get the rebuild-trigger forgiveness.

@@ -996,3 +996,101 @@ fn slot_conflict_abi_probe_files_when_the_selected_or_arm_accepts() {
     }
     let _ = fs::remove_dir_all(&base);
 }
+
+/// A merge-bound binary parent whose recorded `:=` dep rejects the
+/// provider instance is masked (no reinstall seed) when its ebuild accepts it.
+#[test]
+fn slot_conflict_abi_probe_masks_a_stale_binary_parent() {
+    let (base, repos) = abi_probe_harness(true);
+    let record = abi_conflict_record(
+        vec![],
+        vec![("app-misc/abiforce-1:0/0::testrepo", "app-misc/abiprov:0/1=")],
+    );
+    let mut entries = abi_probe_entries(PretendOutcome::New {
+        version: "1".to_string(),
+    });
+    let consumer = entries
+        .iter_mut()
+        .find(|e| e.category == "app-misc" && e.package == "abiforce")
+        .expect("consumer row");
+    consumer.source = CandidateSource::Binary;
+    let walked: HashSet<(String, String)> = entries
+        .iter()
+        .map(|e| (e.category.clone(), e.package.clone()))
+        .collect();
+    let mut in_graph: HashSet<(String, String)> = HashSet::new();
+    for e in &entries {
+        if !matches!(
+            e.outcome,
+            PretendOutcome::AlreadyInstalled { .. }
+                | PretendOutcome::NoVisibleCandidate
+                | PretendOutcome::Uninstall { .. }
+        ) {
+            in_graph.insert((e.category.clone(), e.package.clone()));
+        }
+    }
+    let empty_reach: HashSet<(String, String)> = HashSet::new();
+    let parents = collect_probe_parents(CollectProbeParentsArgs {
+        effective: None,
+        root: &base,
+        entries: &entries,
+        reachable: &empty_reach,
+        walked: &walked,
+        in_graph: &in_graph,
+        already: &BTreeSet::new(),
+        with_bdeps: true,
+        excluded: &[],
+    });
+    let fresh = slot_conflict_abi_probe_full(SlotConflictAbiProbeArgs {
+        root: &base,
+        entries: &entries,
+        conflicts: std::slice::from_ref(&record),
+        already: &BTreeSet::new(),
+        undone: &BTreeSet::new(),
+        with_bdeps: true,
+        walked: &walked,
+        excluded: &[],
+        probe_parents: &parents,
+        config: &test_config(),
+        gate: crate::test_gate(&repos),
+        update: true,
+    });
+    assert!(
+        fresh.parents.is_empty(),
+        "a binary parent is not a reinstall seed"
+    );
+    assert!(fresh.children.is_empty());
+    assert_eq!(
+        fresh.binary_masks,
+        BTreeSet::from([(
+            "app-misc".to_string(),
+            "abiforce".to_string(),
+            "1".to_string(),
+            None
+        )]),
+        "the stale binary parent is masked"
+    );
+    // Without a visible rejection-free ebuild the binary is left alone.
+    let (bare_base, bare_repos) = abi_probe_harness(false);
+    let _ = fs::remove_dir_all(bare_base.join("repo/app-misc/abiforce"));
+    let bare = slot_conflict_abi_probe_full(SlotConflictAbiProbeArgs {
+        root: &bare_base,
+        entries: &entries,
+        conflicts: std::slice::from_ref(&record),
+        already: &BTreeSet::new(),
+        undone: &BTreeSet::new(),
+        with_bdeps: true,
+        walked: &walked,
+        excluded: &[],
+        probe_parents: &parents,
+        config: &test_config(),
+        gate: crate::test_gate(&bare_repos),
+        update: true,
+    });
+    assert!(
+        bare.binary_masks.is_empty(),
+        "no ebuild replacement leaves the binary alone"
+    );
+    let _ = fs::remove_dir_all(&base);
+    let _ = fs::remove_dir_all(&bare_base);
+}

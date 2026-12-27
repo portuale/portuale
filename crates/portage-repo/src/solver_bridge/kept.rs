@@ -178,6 +178,46 @@ impl KeptInstalled {
                 }
             }
         }
+        // `--rebuilt-binaries` (also auto under `--usepkgonly` + `--deep` +
+        // `--update`): a selected binary build newer than the installed one
+        // replaces it.
+        if req.rebuilt_binaries && !req.empty && (req.usepkg || req.usepkgonly) {
+            let index = build_local_binpkg_index(&req.config);
+            for inst in installed {
+                let cpv = inst.cpv();
+                if rebuild.contains(&cpv) {
+                    continue;
+                }
+                let cp = format!("{}/{}", inst.category, inst.package);
+                if index
+                    .instance(
+                        &inst.category,
+                        &inst.package,
+                        &inst.version,
+                        BinaryBuild::default(),
+                    )
+                    .is_none()
+                {
+                    continue;
+                }
+                let Some(record) = lazy.record(&cp, &inst.version) else {
+                    continue;
+                };
+                let Some(time) = record.binary.as_ref().and_then(|b| b.build_time) else {
+                    continue;
+                };
+                if crate::rebuilt_binary_changed(crate::RebuiltBinaryChangedArgs {
+                    root: &req.root,
+                    binary_build_time: Some(time),
+                    category: &inst.category,
+                    package: &inst.package,
+                    version: &inst.version,
+                    rebuilt_binaries_timestamp: req.rebuilt_binaries_timestamp,
+                }) {
+                    rebuild.insert(cpv);
+                }
+            }
+        }
         // `FEATURES=buildpkg-proactive`: under `--update` an installed root
         // target (every installed cpv under unlimited `--deep`) whose ebuild
         // is wanted as a binary package but has no usable one rebuilds.

@@ -336,6 +336,8 @@ fn slot_operator_unsatisfied_probe_seeds_a_replacement_parent() {
             excluded: &[],
             config: &config,
             gate: crate::test_gate(&repos_b),
+            local_binpkg: None,
+            usepkgonly: false,
         });
     assert!(
         seeds_b.is_empty(),
@@ -369,6 +371,8 @@ fn slot_operator_unsatisfied_probe_seeds_a_replacement_parent() {
             excluded: &[],
             config: &config,
             gate: crate::test_gate(&repos_t),
+            local_binpkg: None,
+            usepkgonly: false,
         });
     assert!(
         seeds_t.is_empty(),
@@ -395,6 +399,8 @@ fn slot_operator_unsatisfied_probe_seeds_a_replacement_parent() {
             excluded: &[],
             config: &config,
             gate: crate::test_gate(&repos_b),
+            local_binpkg: None,
+            usepkgonly: false,
         }),
         (BTreeSet::new(), BTreeSet::new(), Default::default())
     );
@@ -409,6 +415,8 @@ fn slot_operator_unsatisfied_probe_seeds_a_replacement_parent() {
             excluded: &[],
             config: &config,
             gate: crate::test_gate(&repos),
+            local_binpkg: None,
+            usepkgonly: false,
         })
         .0
     };
@@ -431,4 +439,115 @@ fn slot_operator_unsatisfied_probe_seeds_a_replacement_parent() {
     ] {
         let _ = fs::remove_dir_all(dir);
     }
+}
+
+/// A replacement parent offered only as a matching binary build seeds the
+/// installed owner (`_iter_similar_available` yields binaries).
+#[test]
+fn slot_operator_unsatisfied_probe_finds_a_binary_replacement_parent() {
+    use md5::Digest as _;
+    let base = TempDir::new("unsat-probe-binary-parent");
+    let owner_dir = base.join("var/db/pkg/app-misc/unsatpar-1");
+    fs::create_dir_all(&owner_dir).unwrap();
+    fs::write(owner_dir.join("CATEGORY"), "app-misc\n").unwrap();
+    fs::write(owner_dir.join("SLOT"), "0\n").unwrap();
+    fs::write(owner_dir.join("repository"), "testrepo\n").unwrap();
+    fs::write(owner_dir.join("EAPI"), "8\n").unwrap();
+    fs::write(owner_dir.join("RDEPEND"), ">=app-misc/unsatprov-1:0/1=\n").unwrap();
+    let repo = base.join("repo");
+    let dir = repo.join("app-misc/unsatprov");
+    fs::create_dir_all(&dir).unwrap();
+    let body = "EAPI=8\nDESCRIPTION=\"probe\"\nSLOT=\"2/2\"\nKEYWORDS=\"amd64\"\n";
+    fs::write(dir.join("unsatprov-2.ebuild"), body).unwrap();
+    let cache = repo.join("metadata/md5-cache/app-misc");
+    fs::create_dir_all(&cache).unwrap();
+    let md5 = portage_util::hex_lower(&md5::Md5::digest(body.as_bytes()));
+    fs::write(
+        cache.join("unsatprov-2"),
+        format!(
+            "DEFINED_PHASES=-\nDESCRIPTION=probe\nEAPI=8\nKEYWORDS=amd64\nSLOT=2/2\n_md5_={md5}\n"
+        ),
+    )
+    .unwrap();
+    let repos = vec![RepoConfig {
+        name: "testrepo".to_string(),
+        location: repo,
+        priority: 0,
+        is_main: true,
+        masters: vec![],
+        profile_formats: vec![],
+        cache_formats: vec![],
+        aliases: vec![],
+        sync_type: None,
+        sync_uri: None,
+        volatile: false,
+        module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
+    }];
+    let pkgdir = base.join("pkgdir");
+    fs::create_dir_all(&pkgdir).unwrap();
+    let record = "CPV: app-misc/unsatpar-1\nEAPI: 8\nKEYWORDS: amd64\nSLOT: 0/0\nRDEPEND: app-misc/unsatprov:=\nREPO: testrepo\nBUILD_ID: 2\nBUILD_TIME: 0\n";
+    fs::write(
+        pkgdir.join("Packages"),
+        format!("VERSION: 0\nTIMESTAMP: 0\nPACKAGES: 1\n\n{record}"),
+    )
+    .unwrap();
+    let index = BinaryIndex::from_pkgdir(&pkgdir);
+    let built = ">=app-misc/unsatprov-1:0/1=";
+    let mut nvc = graph_entry("app-misc", "unsatprov", "2");
+    nvc.outcome = PretendOutcome::NoVisibleCandidate;
+    nvc.required_by = vec![("app-misc".to_string(), "unsatpar".to_string())];
+    let prov = ("app-misc".to_string(), "unsatprov".to_string());
+    let slot_want = HashMap::from([(prov.clone(), vec![built.to_string()])]);
+    let pullers: SlotPullers = HashMap::from([(
+        prov,
+        vec![(
+            "app-misc".to_string(),
+            "unsatpar".to_string(),
+            "1".to_string(),
+            built.to_string(),
+        )],
+    )]);
+    let config = test_config();
+    let masked: HashMap<(String, String), Vec<MaskEntry>> = HashMap::new();
+    let par = ("app-misc".to_string(), "unsatpar".to_string());
+    let (seeds, masks, slots) =
+        slot_operator_unsatisfied_probe_full(SlotOperatorUnsatisfiedProbeFullArgs {
+            root: &base,
+            entries: &[nvc],
+            slot_want: &slot_want,
+            pullers: &pullers,
+            masked: &masked,
+            with_bdeps: false,
+            excluded: &[],
+            config: &config,
+            gate: crate::test_gate(&repos),
+            local_binpkg: Some(&index),
+            usepkgonly: false,
+        });
+    assert_eq!(seeds, BTreeSet::from([par.clone()]));
+    assert!(masks.is_empty());
+    assert!(!slots.is_empty(), "the owner slot is recorded for the seed");
+    let mut nvc_only = graph_entry("app-misc", "unsatprov", "2");
+    nvc_only.outcome = PretendOutcome::NoVisibleCandidate;
+    nvc_only.required_by = vec![("app-misc".to_string(), "unsatpar".to_string())];
+    let (only_seeds, _, _) =
+        slot_operator_unsatisfied_probe_full(SlotOperatorUnsatisfiedProbeFullArgs {
+            root: &base,
+            entries: &[nvc_only],
+            slot_want: &slot_want,
+            pullers: &pullers,
+            masked: &masked,
+            with_bdeps: false,
+            excluded: &[],
+            config: &config,
+            gate: crate::test_gate(&repos),
+            local_binpkg: Some(&index),
+            usepkgonly: true,
+        });
+    assert!(
+        only_seeds.is_empty(),
+        "no tree ebuild matches the child under usepkgonly"
+    );
+    let _ = fs::remove_dir_all(&base);
 }

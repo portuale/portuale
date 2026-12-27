@@ -21,3 +21,6 @@ Keeps, replaces or conflicts the already-resolved slot.
 
 ## gate threading (#571)
 - `slot_conflict_meta` and the three `BuildSlotConflictArgs` sites use `ctx.gate()`.
+
+## fn existing_slot_unsatisfied (#1263, #1264)
+- The rebuild-trigger forgiveness does not apply when the parent that queued the atom is a binary package this pass merges (`owner_is_merging_binary`). Its recorded built slot-operator atom is a hard constraint on the provider, not an installed consumer waiting for a scheduled rebuild; without the exclusion it silently paired `g11_slotbt newparent` b-2 with the stale a binary.

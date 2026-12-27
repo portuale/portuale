@@ -288,3 +288,20 @@ pub(crate) fn visited_key(atom: &str, running_root: bool) -> String {
 
 /// Prefix of a running-root key in `visited_atoms`; no atom can start with it.
 pub(crate) const RUNNING_VISITED_MARK: &str = "running-root:";
+
+/// Whether `owner` is a binary package this pass merges. Its recorded built
+/// slot-operator atoms constrain the plan like an ebuild's live atoms.
+pub(crate) fn owner_is_merging_binary(
+    entries: &[GraphEntry],
+    owner: Option<&(String, String)>,
+) -> bool {
+    let Some(owner) = owner else {
+        return false;
+    };
+    entries.iter().any(|e| {
+        e.category == owner.0
+            && e.package == owner.1
+            && e.source == CandidateSource::Binary
+            && merge_bound_version(&e.outcome).is_some()
+    })
+}

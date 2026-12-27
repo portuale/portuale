@@ -28,3 +28,6 @@ The `--autounmask-use` flip that plans a rebuild (config USE misses the atom) ap
 
 ## fn of
 - Backlog numbers removed from the comment (original text): #432: bounded `--deep=N` expansion depths: the kept-expansion allowlist (min depth `< N`) and the update-walk reach (min depth `<= N`, Portage `want_update`). Empty without a bound.
+
+## fn of (`--rebuilt-binaries`, #1218)
+- When `req.rebuilt_binaries` is set and binaries are eligible, an installed cpv with a local binary build of the same cpv whose `BUILD_TIME` differs per `rebuilt_binary_changed` joins `rebuild`, so the solver picks the newer build. This matches Portage's auto-enable of `--rebuilt-binaries` under `--usepkgonly --deep --update` (g3_slotop control run c).
