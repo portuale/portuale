@@ -107,21 +107,6 @@ pub(crate) fn assemble_result(
     abi_rebuilds.sort();
     abi_rebuilds.dedup();
 
-    // `--rebuild-if-unbuilt` / `--rebuild-if-new-rev` / `--rebuild-if-new-ver`:
-    // an installed package whose build-time dep is merged this run gets its
-    // own `[ebuild R]` rebuild entry.
-    // Portage: _rebuild_config.trigger_rebuilds.
-    pass.entries
-        .extend(rebuild_if_entries(RebuildIfEntriesArgs {
-            root: ctx.root,
-            entries: &pass.entries,
-            unbuilt: ctx.rebuild_if_unbuilt,
-            new_rev: ctx.rebuild_if_new_rev,
-            new_ver: ctx.rebuild_if_new_ver,
-            rebuild_exclude: ctx.rebuild_exclude,
-            rebuild_ignore: ctx.rebuild_ignore,
-        }));
-
     // The `--rebuild-if-*` restart record: seeded parents that settled as
     // merges carry the red `r` (Portage's `__auto_rebuild__`
     // `force_reinstall`), the merged dep stays untagged.

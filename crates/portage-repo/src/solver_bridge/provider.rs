@@ -34,6 +34,11 @@ pub struct PubGrubResolver;
 
 impl PortualeResolver for PubGrubResolver {
     fn resolve(&self, req: &ResolveRequest) -> Result<GraphResult, super::Error> {
+        // `--rebuild-if-*` needs the backtrack loop's restart with the parent
+        // seeded; the engine solves one pass, so hand those runs to the walk.
+        if req.rebuild_if_unbuilt || req.rebuild_if_new_rev || req.rebuild_if_new_ver {
+            return super::backtracking_resolve(req);
+        }
         let result = match resolve_pubgrub(req) {
             Ok(result) if !reports_failure(&result) => return Ok(result),
             Ok(result) => result,

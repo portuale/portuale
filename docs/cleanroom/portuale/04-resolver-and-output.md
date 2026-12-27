@@ -94,7 +94,7 @@ Key pieces:
 - Solver bridges: `PubGrubResolver` (`solver_bridge.rs:810`),
   `ResolvoResolver` (`:1019`) — interchangeable back ends behind the
   same outcome types.
-- Rebuild scan (`rebuild_if_entries` in portage-repo): `:=`
+- Rebuild scan (`rebuild_if_restart_parents` / `rebuild_if_closure_parents` in portage-repo): `:=`
   slot-operator rebuilds, `--rebuild-if-{unbuilt,new-rev,new-ver}`,
   `--rebuild-exclude/ignore` filters; the undo path
   (`_eliminate_rebuilds`) and slot-move probe.

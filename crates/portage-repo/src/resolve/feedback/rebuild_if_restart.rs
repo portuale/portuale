@@ -1,6 +1,43 @@
 //! Restart: an installed parent's build-time dep merged this run.
 
 use crate::resolve::feedback::*;
+use std::collections::BTreeSet;
+
+/// The installed parents one `--rebuild-if-*` pass names: walked parents
+/// behind a merged build-time dep, plus the required-set closure parents the
+/// walk did not record as entries.
+fn rebuild_if_fresh_parents(
+    ctx: &ResolveCtx<'_>,
+    pass: &PassResult,
+    already: &BTreeSet<(String, String)>,
+) -> BTreeSet<(String, String)> {
+    let running_root = ctx.root_deps_running_root.unwrap_or(ctx.root);
+    let mut fresh = rebuild_if_restart_parents(RebuildIfRestartParentsArgs {
+        root: ctx.root,
+        running_root,
+        entries: &pass.entries,
+        already,
+        unbuilt: ctx.rebuild_if_unbuilt,
+        new_rev: ctx.rebuild_if_new_rev,
+        new_ver: ctx.rebuild_if_new_ver,
+        rebuild_exclude: ctx.rebuild_exclude,
+        rebuild_ignore: ctx.rebuild_ignore,
+    });
+    let reachable = ctx.live_slot_op_reachable(&pass.entries);
+    fresh.extend(rebuild_if_closure_parents(RebuildIfClosureParentsArgs {
+        root: ctx.root,
+        running_root,
+        entries: &pass.entries,
+        reachable: &reachable,
+        already,
+        unbuilt: ctx.rebuild_if_unbuilt,
+        new_rev: ctx.rebuild_if_new_rev,
+        new_ver: ctx.rebuild_if_new_ver,
+        rebuild_exclude: ctx.rebuild_exclude,
+        rebuild_ignore: ctx.rebuild_ignore,
+    }));
+    fresh
+}
 
 /// Restart: an installed parent's build-time dep merged this run.
 pub(crate) fn step_rebuild_if_restart(
@@ -24,17 +61,7 @@ pub(crate) fn step_rebuild_if_restart(
         && !ctx.nodeps
         && (ctx.rebuild_if_unbuilt || ctx.rebuild_if_new_rev || ctx.rebuild_if_new_ver)
     {
-        let fresh = rebuild_if_restart_parents(RebuildIfRestartParentsArgs {
-            root: ctx.root,
-            running_root: ctx.root_deps_running_root.unwrap_or(ctx.root),
-            entries: &pass.entries,
-            already: &grown.rebuild_if_replace_installed,
-            unbuilt: ctx.rebuild_if_unbuilt,
-            new_rev: ctx.rebuild_if_new_rev,
-            new_ver: ctx.rebuild_if_new_ver,
-            rebuild_exclude: ctx.rebuild_exclude,
-            rebuild_ignore: ctx.rebuild_ignore,
-        });
+        let fresh = rebuild_if_fresh_parents(ctx, pass, &grown.rebuild_if_replace_installed);
         if fresh
             .iter()
             .any(|cp| !grown.rebuild_if_replace_installed.contains(cp))

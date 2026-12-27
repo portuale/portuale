@@ -119,7 +119,7 @@ pub(crate) fn graph_result_from_order(
         slot_conflict_backtracking: false,
         settled_masks: crate::SettledMasks::default(),
         abi_rebuilds,
-        // No restart runs, so no rebuild-if reinstall is ever recorded.
+        // `--rebuild-if-*` requests are delegated to the walk; none reach here.
         rebuild_if_reinstalls: Vec::new(),
         slot_operator_replaced: Vec::new(),
         circular_deps,

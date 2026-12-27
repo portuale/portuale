@@ -1832,6 +1832,205 @@ fn rebuild_if_restart_ignores_a_binary_merge_and_a_merging_parent() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Same-slot matching: a parent's build-time edge lands on the merged entry
+/// only when the edge atom accepts its slot, not merely its category/package.
+/// Portage `_rebuild_config.add` takes the dep node the graph edge points at
+/// (`depgraph.py:428-442`), so a fresh `c:2` never triggers a `c:1` edge.
+#[test]
+fn rebuild_if_restart_matches_the_merged_slot() {
+    let dir = TempDir::new("portage-repo-rebuild-if-slot");
+    let empty = BTreeSet::new();
+    let merge = |slot: &str| GraphEntry {
+        outcome: PretendOutcome::Upgrade {
+            from: "1.0".to_string(),
+            to: "2.0".to_string(),
+        },
+        slot: Some(slot.to_string()),
+        sub_slot: Some(slot.to_string()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
+        ..graph_entry("dev-libs", "c", "2.0")
+    };
+    let edge = |atom: &str| DepEdge {
+        atom: atom.to_string(),
+        evaluated: atom.to_string(),
+        category: "dev-libs".to_string(),
+        package: "c".to_string(),
+        priority: DepPriority {
+            buildtime: true,
+            ..DepPriority::default()
+        },
+        disjunctive: false,
+        alt: None,
+        key: 3,
+        walk_chosen: false,
+    };
+    let parent = |atom: &str| GraphEntry {
+        outcome: PretendOutcome::AlreadyInstalled {
+            version: "1.0".to_string(),
+        },
+        deps: vec![edge(atom)],
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
+        ..graph_entry("dev-libs", "b", "1.0")
+    };
+    let scan = |entries: &[GraphEntry]| {
+        rebuild_if_restart_parents(RebuildIfRestartParentsArgs {
+            root: &dir,
+            running_root: &dir,
+            entries,
+            already: &empty,
+            unbuilt: true,
+            new_rev: false,
+            new_ver: false,
+            rebuild_exclude: &[],
+            rebuild_ignore: &[],
+        })
+    };
+    let b = BTreeSet::from([("dev-libs".to_string(), "b".to_string())]);
+    assert!(
+        scan(&[merge("2"), parent("dev-libs/c:1")]).is_empty(),
+        "the merged c:2 does not satisfy the parent's c:1 edge"
+    );
+    assert_eq!(scan(&[merge("2"), parent("dev-libs/c:2")]), b);
+    assert_eq!(scan(&[merge("1"), parent("dev-libs/c:1")]), b);
+}
+
+/// A parent the restart already seeded (`already`) never makes its own
+/// dependents rebuild again: Portage keeps it in `orig_rebuild_list` and
+/// `_needs_rebuild` returns false (`depgraph.py:463`).
+#[test]
+fn rebuild_if_restart_does_not_cascade_through_a_seeded_parent() {
+    let dir = TempDir::new("portage-repo-rebuild-if-cascade");
+    let b_rebuild = GraphEntry {
+        outcome: PretendOutcome::Reinstall {
+            version: "1.0".to_string(),
+            changed_flags: Vec::new(),
+            deps_changed: false,
+            slot_changed: false,
+            rebuilt_binary: false,
+            new_repo: false,
+            slot_operator_rebuild: false,
+        },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
+        ..graph_entry("dev-libs", "b", "1.0")
+    };
+    let a_parent = GraphEntry {
+        outcome: PretendOutcome::AlreadyInstalled {
+            version: "1.0".to_string(),
+        },
+        deps: vec![DepEdge {
+            atom: "dev-libs/b".to_string(),
+            evaluated: "dev-libs/b".to_string(),
+            category: "dev-libs".to_string(),
+            package: "b".to_string(),
+            priority: DepPriority {
+                buildtime: true,
+                ..DepPriority::default()
+            },
+            disjunctive: false,
+            alt: None,
+            key: 3,
+            walk_chosen: false,
+        }],
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
+        ..graph_entry("dev-libs", "a", "1.0")
+    };
+    let entries = vec![b_rebuild, a_parent];
+    let run = |already: &BTreeSet<(String, String)>| {
+        rebuild_if_restart_parents(RebuildIfRestartParentsArgs {
+            root: &dir,
+            running_root: &dir,
+            entries: &entries,
+            already,
+            unbuilt: true,
+            new_rev: false,
+            new_ver: false,
+            rebuild_exclude: &[],
+            rebuild_ignore: &[],
+        })
+    };
+    let seeded = BTreeSet::from([("dev-libs".to_string(), "b".to_string())]);
+    assert!(
+        run(&seeded).is_empty(),
+        "the seeded b does not trigger its dependent a"
+    );
+    assert_eq!(
+        run(&BTreeSet::new()),
+        BTreeSet::from([("dev-libs".to_string(), "a".to_string())])
+    );
+}
+
+/// The complete graph's required-set closure supplies installed parents the
+/// walk did not record as entries: their vdb build-time deps trigger the same
+/// restart, while walked parents and reachable-empty runs stay out.
+#[test]
+fn rebuild_if_closure_parents_scans_only_unwalked_reachable_parents() {
+    let dir = TempDir::new("portage-repo-rebuild-if-closure");
+    let d = dir.join("var/db/pkg/dev-libs/b-1.0");
+    fs::create_dir_all(&d).unwrap();
+    fs::write(d.join("CATEGORY"), "dev-libs\n").unwrap();
+    fs::write(d.join("SLOT"), "0\n").unwrap();
+    fs::write(d.join("DEPEND"), "dev-libs/c:1\n").unwrap();
+    fs::write(d.join("repository"), "testrepo\n").unwrap();
+    let merge = GraphEntry {
+        outcome: PretendOutcome::Upgrade {
+            from: "1.0".to_string(),
+            to: "2.0".to_string(),
+        },
+        slot: Some("2".to_string()),
+        sub_slot: Some("2".to_string()),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
+        ..graph_entry("dev-libs", "c", "2.0")
+    };
+    let already = BTreeSet::new();
+    let reachable = HashSet::from([("dev-libs".to_string(), "b".to_string())]);
+    let scan = |entries: &[GraphEntry], reachable: &HashSet<(String, String)>| {
+        rebuild_if_closure_parents(RebuildIfClosureParentsArgs {
+            root: &dir,
+            running_root: &dir,
+            entries,
+            reachable,
+            already: &already,
+            unbuilt: true,
+            new_rev: false,
+            new_ver: false,
+            rebuild_exclude: &[],
+            rebuild_ignore: &[],
+        })
+    };
+    let b = BTreeSet::from([("dev-libs".to_string(), "b".to_string())]);
+    assert!(
+        scan(std::slice::from_ref(&merge), &reachable).is_empty(),
+        "the unwalked b needs c:1, not the merged c:2"
+    );
+    assert!(
+        scan(std::slice::from_ref(&merge), &HashSet::new()).is_empty(),
+        "no closure means no complete-graph parent outside the walk"
+    );
+    let merge_slot1 = GraphEntry {
+        slot: Some("1".to_string()),
+        sub_slot: Some("1".to_string()),
+        ..merge
+    };
+    assert_eq!(scan(std::slice::from_ref(&merge_slot1), &reachable), b);
+    let b_entry = GraphEntry {
+        outcome: PretendOutcome::AlreadyInstalled {
+            version: "1.0".to_string(),
+        },
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
+        ..graph_entry("dev-libs", "b", "1.0")
+    };
+    assert!(
+        scan(&[merge_slot1, b_entry], &reachable).is_empty(),
+        "a walked parent is the entry scan's job"
+    );
+}
+
 /// `--deep` scans only what the pass walked; Portage probes its graph, never
 /// an installed closure the new versions no longer pull in.
 #[test]
