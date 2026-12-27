@@ -6,6 +6,7 @@
 
 ## fn unmerged_for_resume_save (#444)
 - The failure-path resume list: the vdb-unmerged entries plus any postinst-failed entry (whose merge landed -- Portage keeps a failed entry in the saved list; only a `--keep-going` resume pass, which already re-saved without it, drops it). Entry order follows the plan (Portage's up-front order).
+- #1190: every merge row named by `required_by` of an `[uninstall]` row whose target is still installed (its `CONTENTS` exists) is also kept, even after it landed. Without that, a removal that fails after its blocker owner merged leaves the resume list empty because the per-merge shrink already removed the owner; `emerge --resume` then said "nothing to resume" (rc 0) while the blocker owner sat beside the blocked package, violating charter property 1. On resume the saved owner is display-rendered `[ebuild R]`, `resume_blocker_removals` recomputes the removal and runs it, matching the outcome of Portage's own resume after its blocker-owner failure (probed on temporary roots). `ResumeSave::unmerged` keeps the plain unmerged merge rows for `merged_entries`/the news-notice gate, so keeping an anchor does not remove the owner from the failed run's world accounting. Pinned by `test_1190_failed_removal_followup.py` and the Rust unit test `unmerged_for_resume_save_keeps_the_owner_of_a_pending_removal`.
 
 ## struct RunResumeArgs
 - `quiet`: Portage's `--quiet` (`noiselimit < 0`, `actions.py:3907-3908`).

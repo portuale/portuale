@@ -174,7 +174,7 @@ pub(crate) fn run_source_merge_plan(args: RunSourceMergePlanArgs<'_>) -> Option<
         }
         return Some(FailedMerge {
             code: ExitCode::from(1),
-            merged: merged_entries(entries, &unmerged.mergelist, &e.report.postinst_failed),
+            merged: merged_entries(entries, &unmerged.unmerged, &e.report.postinst_failed),
             postinst_landed: !e.report.postinst_failed.is_empty(),
             client: None,
         });
@@ -376,7 +376,7 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
         }
         return Some(FailedMerge {
             code: ExitCode::from(1),
-            merged: merged_entries(entries, &unmerged.mergelist, &e.report.postinst_failed),
+            merged: merged_entries(entries, &unmerged.unmerged, &e.report.postinst_failed),
             postinst_landed: !e.report.postinst_failed.is_empty(),
             client: None,
         });

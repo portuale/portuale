@@ -367,3 +367,63 @@ fn unmerged_for_resume_save_tracks_the_cycle_break_transient() {
     assert!(after_final.cycle_break.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A merged blocker owner whose blocked removal is still installed is saved
+/// as a resume anchor, so the next `--resume` recomputes and retries the
+/// removal. Once the removal landed the list is empty.
+#[test]
+fn unmerged_for_resume_save_keeps_the_owner_of_a_pending_removal() {
+    let root = TempDir::new("resume_pending_removal");
+    let _ = std::fs::remove_dir_all(&root);
+    let owner = emerge_build::resume_entry(emerge_build::ResumeEntryArgs {
+        category: "dev-libs",
+        package: "owner",
+        version: "1",
+        source: portage_repo::CandidateSource::Ebuild,
+        repos: &[],
+        binary_repo: None,
+    });
+    let mut removal = emerge_build::resume_entry(emerge_build::ResumeEntryArgs {
+        category: "dev-libs",
+        package: "old",
+        version: "1",
+        source: portage_repo::CandidateSource::Ebuild,
+        repos: &[],
+        binary_repo: None,
+    });
+    removal.outcome = portage_repo::PretendOutcome::Uninstall {
+        version: "1".to_string(),
+    };
+    removal.required_by = vec![("dev-libs".to_string(), "owner".to_string())];
+    for name in ["owner", "old"] {
+        let vdb = root
+            .path()
+            .join("var/db/pkg/dev-libs")
+            .join(format!("{name}-1"));
+        std::fs::create_dir_all(&vdb).unwrap();
+        std::fs::write(vdb.join("CONTENTS"), "").unwrap();
+    }
+    let save = |root: &TempDir| {
+        crate::pretend::unmerged_for_resume_save(
+            root.path(),
+            &[owner.clone(), removal.clone()],
+            &crate::mtimedb::BootMarks::new(),
+            &emerge_build::MergePassReport::default(),
+        )
+    };
+    let pending = save(&root);
+    assert!(pending.unmerged.is_empty());
+    assert_eq!(
+        pending.mergelist,
+        vec![(
+            crate::mtimedb::ResumeEntryKind::Ebuild,
+            "dev-libs".to_string(),
+            "owner".to_string(),
+            "1".to_string(),
+        )]
+    );
+    std::fs::remove_dir_all(root.path().join("var/db/pkg/dev-libs/old-1")).unwrap();
+    let done = save(&root);
+    assert!(done.mergelist.is_empty() && done.unmerged.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}

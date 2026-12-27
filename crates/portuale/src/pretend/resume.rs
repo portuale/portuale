@@ -88,14 +88,19 @@ pub(crate) fn entries_not_merged(
 /// A failed run's resume list and the boot marks of the rows in it.
 pub(crate) struct ResumeSave {
     pub(crate) mergelist: Vec<crate::mtimedb::ResumeCpv>,
+    /// The merge rows still unmerged, without the rows kept only to retry a
+    /// pending removal.
+    pub(crate) unmerged: Vec<crate::mtimedb::ResumeCpv>,
     pub(crate) boot: crate::mtimedb::BootMarks,
     pub(crate) cycle_break: crate::mtimedb::CycleBreakMarks,
 }
 
 /// The resume list a failed run re-saves: the still-unmerged entries, plus
-/// any postinst-failed entry, whose merge landed. Portage never removes a
-/// failed entry from the saved list except through a `--keep-going` resume
-/// pass, which already re-saved without it (see `MergePassReport::resumed`).
+/// any postinst-failed entry, whose merge landed, plus the merged rows whose
+/// blocked removal is still installed, so a resume recomputes and retries the
+/// removal. Portage never removes a failed entry from the saved list except
+/// through a `--keep-going` resume pass, which already re-saved without it
+/// (see `MergePassReport::resumed`).
 // Portage: Scheduler.py, _do_merge_exit / merge (`_save_resume_list`)
 pub(crate) fn unmerged_for_resume_save(
     root: &Path,
@@ -103,12 +108,32 @@ pub(crate) fn unmerged_for_resume_save(
     marks: &crate::mtimedb::BootMarks,
     report: &emerge_build::MergePassReport,
 ) -> ResumeSave {
+    let removal_anchors: std::collections::HashSet<(String, String)> = entries
+        .iter()
+        .filter_map(|e| {
+            let portage_repo::PretendOutcome::Uninstall { version } = &e.outcome else {
+                return None;
+            };
+            let pf = format!("{}-{version}", e.package);
+            crate::ebuild_merge::entry_file_is_regular(root, &e.category, &pf, "CONTENTS")
+                .then(|| e.required_by.clone())
+        })
+        .flatten()
+        .collect();
+    let still_pending = |e: &portage_repo::GraphEntry| {
+        let cp = (e.category.clone(), e.package.clone());
+        !entry_merged(root, marks, entries, e)
+            || (!report.resumed && report.postinst_failed.contains(&cp))
+    };
+    let unmerged: Vec<_> = entries
+        .iter()
+        .filter(|e| still_pending(e))
+        .filter_map(emerge_build::resume_cpv)
+        .collect();
     let kept: Vec<portage_repo::GraphEntry> = entries
         .iter()
         .filter(|e| {
-            let cp = (e.category.clone(), e.package.clone());
-            !entry_merged(root, marks, entries, e)
-                || (!report.resumed && report.postinst_failed.contains(&cp))
+            still_pending(e) || removal_anchors.contains(&(e.category.clone(), e.package.clone()))
         })
         .cloned()
         .collect();
@@ -117,6 +142,7 @@ pub(crate) fn unmerged_for_resume_save(
         boot: emerge_build::marks_in(marks, &mergelist),
         cycle_break: emerge_build::cycle_break_marks(root, &kept),
         mergelist,
+        unmerged,
     }
 }
 
@@ -270,19 +296,21 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     // The tree and the configuration may have changed since the list was
     // saved, and `--skipfirst` may have dropped a row another one needs.
     let nodeps = emerge_opts.nodeps || opts.nodeps;
-    emerge_build::revalidate_rows(
-        &emerge_build::RevalidateArgs {
+    {
+        let args = emerge_build::RevalidateArgs {
             root,
             repos: &repos,
             config,
             binary_index: &resume_bin_index,
             saved_binpkgs: &found,
             nodeps,
+            excluded: &emerge_opts.excluded,
             boot: &boot,
             cycle_break: &cycle_break,
-        },
-        &mut mergelist,
-    );
+        };
+        emerge_build::revalidate_rows(&args, &mut mergelist);
+        emerge_build::order_rows(&args, &mut mergelist);
+    }
     // Dropping the boot row keeps the mark (the definitive row still has to
     // replace the reduced build); dropping the definitive one drops it.
     boot = emerge_build::marks_in(&boot, &mergelist);
@@ -429,6 +457,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
             binary_index: &resume_bin_index,
             saved_binpkgs: &found,
             nodeps,
+            excluded: &emerge_opts.excluded,
             boot: &boot,
             cycle_break: &cycle_break,
         },
@@ -475,6 +504,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
                 binary_index: &resume_bin_index,
                 saved_binpkgs: &found,
                 nodeps,
+                excluded: &emerge_opts.excluded,
                 boot: &boot,
                 cycle_break: &cycle_break,
             },
@@ -885,7 +915,7 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
         // The notice prints when the vdb changed (at least one resumed
         // entry landed); see `merge_failure_news_notice`.
         merge_failure_news_notice(
-            still.mergelist.len() < entries.len(),
+            still.unmerged.len() < entries.len(),
             repos,
             root,
             config,
