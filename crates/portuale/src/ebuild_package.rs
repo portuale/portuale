@@ -563,7 +563,7 @@ pub(crate) fn write_packages_index_entry(
     std::fs::create_dir_all(pkgdir).map_err(|e| format!("{}: {e}", pkgdir.display()))?;
     let _lock = crate::portage_lock::PortageLockfile::acquire_new_lockfile(&path)?;
 
-    let (stored_header, mut blocks) = read_packages_blocks(&path);
+    let (stored_header, mut blocks) = read_packages_blocks(&path)?;
     // Header is always blocks[0]; dedup like Portage's `_inject_file`: by
     // `PATH` when this entry carries one (a different `PATH` is a genuinely
     // different file and survives), else by `CPV` alone.
@@ -590,23 +590,30 @@ pub(crate) fn write_packages_index_entry(
 }
 
 /// Split a `Packages` file's text into its stored header block (empty when
-/// absent) and its entry blocks, each trimmed of outer blank lines.
-fn read_packages_blocks(path: &Path) -> (String, Vec<String>) {
-    let mut blocks: Vec<String> = Vec::new();
-    if let Ok(text) = std::fs::read_to_string(path) {
-        for block in text.split("\n\n") {
-            let block = block.trim();
-            if !block.is_empty() {
-                blocks.push(block.to_string());
-            }
-        }
-    }
+/// absent) and its entry blocks, each trimmed of outer blank lines. Bytes
+/// that are not UTF-8 are replaced: they must not cost the other entries.
+///
+/// # Errors
+/// The file exists and cannot be read. The caller writes back what it gets,
+/// so an empty answer would drop every entry.
+fn read_packages_blocks(path: &Path) -> Result<(String, Vec<String>), String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let mut blocks: Vec<String> = String::from_utf8_lossy(&bytes)
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|block| !block.is_empty())
+        .map(str::to_string)
+        .collect();
     let stored_header = if blocks.is_empty() {
         String::new()
     } else {
         blocks.remove(0)
     };
-    (stored_header, blocks)
+    Ok((stored_header, blocks))
 }
 
 /// Arguments of [`write_packages_blocks`]. Callers hold the `Packages` lock.
@@ -775,7 +782,7 @@ pub(crate) fn remove_packages_index_path(
         return Ok(());
     }
     let _lock = crate::portage_lock::PortageLockfile::acquire_new_lockfile(&path)?;
-    let (stored_header, mut blocks) = read_packages_blocks(&path);
+    let (stored_header, mut blocks) = read_packages_blocks(&path)?;
     let before = blocks.len();
     let want = format!("PATH: {rel_path}");
     blocks.retain(|b| !b.lines().any(|l| l == want));

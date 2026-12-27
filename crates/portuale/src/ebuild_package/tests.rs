@@ -1990,3 +1990,31 @@ fn downloaded_index_roundtrip_keeps_other_paths_and_computes_real_digests() {
         "a no-op removal does not rewrite Packages"
     );
 }
+
+#[test]
+fn an_index_with_bad_bytes_or_no_access_loses_no_entry() {
+    let pkgdir = tempdir();
+    let index = pkgdir.join("Packages");
+    std::fs::write(
+        &index,
+        b"PACKAGES: 1\n\nCPV: dev-libs/old-1\nDESC: caf\xe9\nPATH: dev-libs/old-1.xpak\n\n",
+    )
+    .unwrap();
+    let add = || {
+        write_packages_index_entry(
+            &pkgdir,
+            "dev-libs/new-1",
+            &[("CPV", "dev-libs/new-1"), ("PATH", "dev-libs/new-1.xpak")],
+            None,
+        )
+    };
+    add().unwrap();
+    let text = std::fs::read_to_string(&index).unwrap();
+    assert!(text.contains("CPV: dev-libs/old-1"), "{text}");
+    assert!(text.contains("CPV: dev-libs/new-1"), "{text}");
+
+    // A directory in its place cannot be read, by root either.
+    std::fs::remove_file(&index).unwrap();
+    std::fs::create_dir(&index).unwrap();
+    assert!(add().is_err());
+}

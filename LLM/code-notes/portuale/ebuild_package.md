@@ -325,3 +325,6 @@ Binary-package building (`ebuild package`, `--buildpkg`, quickpkg). Context move
   `-K` has `entry.build_id` matching this stanza under `indexed_binpkg` and
   `local_index_record`. Unit-tested in `ebuild_package::tests` (including
   `dev-libs/a/a-1.gpkg.tar` not being mistaken for a numbered instance).
+
+## fn read_packages_blocks
+- 2026-12-27: only a missing file is an empty index. Any other read error is returned: both callers write back what they read, so an unreadable `Packages` used to lose every entry but the new one. Bytes that are not UTF-8 are replaced, for the same reason.
