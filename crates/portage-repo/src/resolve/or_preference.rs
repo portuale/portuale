@@ -202,6 +202,8 @@ pub(crate) struct DisjunctionPreferenceArgs<'a> {
     pub(crate) gate_queued: &'a [QueueItem],
     /// The package set the choice is judged against.
     pub(crate) view: OrView<'a>,
+    /// The binary availability the choice sees under `--usepkg`/`--usepkgonly`.
+    pub(crate) binaries: OrBinaries<'a>,
 }
 
 /// The single probe closure `use_reduce_flat_disjunctive` calls for every `||`
@@ -239,6 +241,7 @@ pub(crate) fn disjunction_preference(
         gate_entries,
         gate_queued,
         view,
+        binaries,
     } = args;
     let filtered: Vec<String> = atoms
         .iter()
@@ -295,7 +298,7 @@ pub(crate) fn disjunction_preference(
         let stripped = portage_dep::without_use(a);
         let extra_constraints = constraints_for(a);
         // USE settings never affect `||` preference evaluation at this stage.
-        let avail = view.satisfiable(gate, stripped, config, extra_constraints)
+        let avail = view.satisfiable(probe, stripped, extra_constraints, binaries)
             || root_deps_running_root
                 .is_some_and(|running_root| running_root_satisfies_atom(a, running_root, config));
         if !avail {
@@ -373,7 +376,7 @@ pub(crate) fn disjunction_preference(
         gate,
         view,
     }) {
-        return portage_use_reduce::AltPreference::Other;
+        return portage_use_reduce::AltPreference::OtherAvailable;
     }
     // Backtrack restart after a stranded walk: an alternative matching one of the
     // parent's recorded in-cycle children ranks `other`, breaking the cycle on re-walk.
@@ -398,7 +401,7 @@ pub(crate) fn disjunction_preference(
             })
         });
         if circular_hit {
-            return portage_use_reduce::AltPreference::Other;
+            return portage_use_reduce::AltPreference::OtherAvailable;
         }
     }
     if all_use_satisfied {
@@ -417,7 +420,7 @@ pub(crate) fn disjunction_preference(
     // sit in `use.mask` / `use.force`, demote to plain `other`; otherwise keep the
     // `unsat_use_in_graph` > `unsat_use_installed` > `unsat_use_non_installed` order.
     if !all_use_unmasked {
-        return portage_use_reduce::AltPreference::Other;
+        return portage_use_reduce::AltPreference::OtherAvailable;
     }
     if view.all_in_graph(atoms, entries, config, queued) {
         return portage_use_reduce::AltPreference::UnsatUseInGraph;
@@ -1064,6 +1067,7 @@ pub(crate) fn installed_consumer_or_selection(
                     gate_entries: entries,
                     gate_queued: &[],
                     view,
+                    binaries: OrBinaries::default(),
                 })
             },
         );
@@ -1104,6 +1108,7 @@ mod tests {
             gate_entries: &[],
             gate_queued: &[],
             view: OrView::Normal,
+            binaries: OrBinaries::default(),
         });
         assert_eq!(rank, portage_use_reduce::AltPreference::Installed);
     }

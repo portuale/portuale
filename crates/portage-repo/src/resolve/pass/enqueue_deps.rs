@@ -557,6 +557,7 @@ pub(crate) fn flatten_dep_string(args: FlattenDepStringArgs<'_>) -> ControlFlow<
                 gate_entries: entries,
                 gate_queued: queued,
                 view: OrView::Normal,
+                binaries: ctx.or_binaries(),
             })
         },
     ) else {

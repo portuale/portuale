@@ -597,6 +597,7 @@ pub(crate) fn collect_unwalked_installed_blockers(args: CollectUnwalkedInstalled
                     gate_entries: entries,
                     gate_queued: &[],
                     view: OrView::Normal,
+                    binaries: OrBinaries::default(),
                 })
             },
         ) else {

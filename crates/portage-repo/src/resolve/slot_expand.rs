@@ -617,6 +617,7 @@ pub(crate) fn flatten_deps_for_flip(
                 gate_entries: &state.entries,
                 gate_queued: &queued,
                 view: OrView::Normal,
+                binaries: ctx.or_binaries(),
             })
         },
     ) else {

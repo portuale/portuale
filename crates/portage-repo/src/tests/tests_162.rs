@@ -746,6 +746,7 @@ fn disj_162_circ(args: Disj162CircArgs<'_>) -> portage_use_reduce::AltPreference
         gate_queued: queued,
         gate: crate::test_gate(repos),
         view: OrView::Normal,
+        binaries: OrBinaries::default(),
     })
 }
 
@@ -975,7 +976,7 @@ fn disjunction_preference_cross_slot_self_atom_still_proceeds() {
 }
 
 /// With the self edge recorded in the `circular_dependency` map, the
-/// in-graph self alternative demotes to `Other`.
+/// in-graph self alternative demotes to `OtherAvailable`.
 /// Portage: dep_check.py, dep_zapdeps circular_atom
 #[test]
 fn disjunction_preference_demotes_a_recorded_circular_self_alternative() {
@@ -1013,7 +1014,7 @@ fn disjunction_preference_demotes_a_recorded_circular_self_alternative() {
             queued: &[],
             circular_dependency: &circular
         }),
-        portage_use_reduce::AltPreference::Other
+        portage_use_reduce::AltPreference::OtherAvailable
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1129,7 +1130,7 @@ fn disjunction_preference_ranks_a_use_unsatisfiable_alternative() {
 }
 
 /// The same alternative with the violated flag in `use.mask`
-/// demotes to plain `Other` (Portage soft 705).
+/// demotes to `OtherAvailable` (Portage soft 705).
 #[test]
 fn disjunction_preference_demotes_a_masked_use_violation_to_other() {
     let dir = dir_162("disj-masked");
@@ -1150,7 +1151,7 @@ fn disjunction_preference_demotes_a_masked_use_violation_to_other() {
             atoms: &["test/useflag[flip]"],
             queued: &[]
         }),
-        portage_use_reduce::AltPreference::Other
+        portage_use_reduce::AltPreference::OtherAvailable
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1300,6 +1301,7 @@ fn disj_circ_162(args: DisjCirc162Args<'_>) -> portage_use_reduce::AltPreference
         gate_queued: queued,
         gate: crate::test_gate(repos),
         view: OrView::Normal,
+        binaries: OrBinaries::default(),
     })
 }
 
@@ -1323,7 +1325,7 @@ fn circ_map_162(
 }
 
 /// An alternative matching the parent's recorded in-cycle child
-/// ranks `Other` (the bug-703440 `|| ( bootstrap cmake )` re-pick).
+/// ranks `OtherAvailable` (the bug-703440 `|| ( bootstrap cmake )` re-pick).
 #[test]
 fn disjunction_preference_demotes_a_recorded_circular_child_to_other() {
     let dir = dir_162("disj-circ-hit");
@@ -1364,7 +1366,7 @@ fn disjunction_preference_demotes_a_recorded_circular_child_to_other() {
             queued: &[],
             circular: &recorded
         }),
-        portage_use_reduce::AltPreference::Other
+        portage_use_reduce::AltPreference::OtherAvailable
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1913,6 +1915,29 @@ fn demote_entries_162() -> Vec<GraphEntry> {
         Some("0"),
         false,
     )]
+}
+
+/// A resolvable arm the downgrade guard demotes still ranks above an
+/// unavailable one (`OtherAvailable`, Portage's all-available `other` choice).
+#[test]
+fn disjunction_preference_ranks_a_downgrade_demoted_arm_other_available() {
+    let dir = dir_162("disj-demote-avail");
+    let repos = demote_repo_162(&dir);
+    let config = cfg_162();
+    let entries = demote_entries_162();
+    assert_eq!(
+        disj_162(Disj162Args {
+            repos: &repos,
+            config: &config,
+            root: &dir,
+            entries: &entries,
+            self_cp: &self_162("test", "consumer"),
+            atoms: &["=test/pkg-1.0"],
+            queued: &[]
+        }),
+        portage_use_reduce::AltPreference::OtherAvailable
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// An alternative resolving below the graphed version demotes.

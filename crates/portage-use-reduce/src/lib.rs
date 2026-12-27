@@ -847,6 +847,10 @@ pub enum AltPreference {
     /// Bin 5: every full vdb match succeeds, yet not `all_available`.
     /// Second-pass-only.
     OtherInstalled,
+    /// Bin 8's all-available half: resolves, but is demoted out of the
+    /// preferred bins (downgrade guard, circular demotion or a masked USE
+    /// change). Selectable ahead of every unavailable `other_*` bin.
+    OtherAvailable,
     /// Bin 4: resolvable with unmasked USE-deps, but no single candidate
     /// satisfies them all. Selectable.
     UnsatUseNonInstalled,
@@ -885,6 +889,7 @@ impl AltPreference {
                 | AltPreference::UnsatUseInGraph
                 | AltPreference::UnsatUseInstalled
                 | AltPreference::UnsatUseNonInstalled
+                | AltPreference::OtherAvailable
         )
     }
 }
@@ -1505,6 +1510,30 @@ mod tests {
                     AltPreference::Installed
                 } else {
                     AltPreference::Available
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(result, vec!["dev-libs/b"]);
+    }
+
+    /// Portage's first selection pass returns an all-available choice even
+    /// from the `other` bin before any unavailable `other`/`other_installed`.
+    #[test]
+    fn disjunctive_prefers_an_available_demoted_alternative_over_a_missing_one() {
+        let result = use_reduce_flat_disjunctive(
+            UseReduceFlatDisjunctiveArgs {
+                tokens: &toks("|| ( dev-libs/a dev-libs/b )"),
+                uselist: &HashSet::new(),
+                mode: MatchMode::Normal,
+                empty_groups_always_true: true,
+                tie_break: &mut |_| 0,
+            },
+            &mut |atoms: &[String]| {
+                if atoms == ["dev-libs/b"] {
+                    AltPreference::OtherAvailable
+                } else {
+                    AltPreference::Other
                 }
             },
         )

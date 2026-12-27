@@ -637,6 +637,7 @@ pub(crate) fn flatten_deps_for_enqueue(
                 gate_entries: entries,
                 gate_queued: &queued,
                 view: OrView::Normal,
+                binaries: OrBinaries::default(),
             })
         },
     ) else {

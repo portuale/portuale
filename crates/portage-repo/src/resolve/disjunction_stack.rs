@@ -445,6 +445,7 @@ fn resolve_target_scope_group(
                 gate_entries: &state.entries,
                 gate_queued: queued,
                 view: OrView::Normal,
+                binaries: ctx.or_binaries(),
             })
         },
     ) else {
@@ -672,6 +673,7 @@ fn resolve_installed_group(args: ResolveInstalledGroupArgs<'_>) -> ControlFlow<(
                 gate_entries: &state.entries,
                 gate_queued: queued,
                 view: OrView::Normal,
+                binaries: ctx.or_binaries(),
             })
         },
     ) else {

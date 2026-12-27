@@ -246,17 +246,95 @@ pub(crate) struct OrProbe<'a> {
     pub(crate) config: &'a portage_profile::Config,
 }
 
+/// What the `||` availability probe counts as installable: ebuilds unless
+/// `--usepkgonly`, and binaries under `--usepkg`/`--usepkgonly`.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct OrBinaries<'a> {
+    pub(crate) usepkg: bool,
+    pub(crate) usepkgonly: bool,
+    pub(crate) getbinpkg: bool,
+    pub(crate) local_binpkg: Option<&'a BinaryIndex>,
+}
+
+impl<'a> ResolveCtx<'a> {
+    /// The binary availability the walk's `||` choices see.
+    pub(crate) fn or_binaries(&self) -> OrBinaries<'_> {
+        OrBinaries {
+            usepkg: self.usepkg,
+            usepkgonly: self.usepkgonly,
+            getbinpkg: self.getbinpkg,
+            local_binpkg: Some(self.local_binpkg.as_ref()),
+        }
+    }
+}
+
+/// Whether `atom_str` has a visible candidate in the run's binary pool.
+// Portage: depgraph.py, _dep_check_composite_db (the binary db half)
+fn binary_atom_satisfiable(
+    probe: OrProbe<'_>,
+    binaries: OrBinaries<'_>,
+    atom_str: &str,
+    extra: &[String],
+) -> bool {
+    if !(binaries.usepkg || binaries.usepkgonly) {
+        return false;
+    }
+    let Some(index) = binaries.local_binpkg else {
+        return false;
+    };
+    let Some(atom) = parse_dep_atom(atom_str, "or_view") else {
+        return false;
+    };
+    let mut candidates = list_binary_candidates(index, &atom.category, &atom.package);
+    if binaries.getbinpkg {
+        candidates.extend(list_remote_binary_candidates(
+            &probe.config.binrepos,
+            probe.root,
+            index,
+            &atom.category,
+            &atom.package,
+        ));
+    }
+    let visible: Vec<&Candidate> = candidates
+        .iter()
+        .filter(|c| is_visible(c, &atom.category, &atom.package, probe.config))
+        .collect();
+    if visible.is_empty() {
+        return false;
+    }
+    let strs: Vec<String> = visible
+        .iter()
+        .map(|c| c.match_str(&atom.category, &atom.package))
+        .collect();
+    let refs: Vec<&str> = strs.iter().map(String::as_str).collect();
+    let Some(matched) = portage_dep::match_from_list(atom_str, &refs) else {
+        return false;
+    };
+    matched
+        .iter()
+        .any(|m| extra.iter().all(|c| extra_constraint_admits(c, m)))
+}
+
 impl OrView<'_> {
     /// Whether `atom_str` (USE deps already stripped) has an available package.
     pub(crate) fn satisfiable(
         self,
-        gate: CategoryGate<'_>,
+        probe: OrProbe<'_>,
         atom_str: &str,
-        config: &portage_profile::Config,
         extra: &[String],
+        binaries: OrBinaries<'_>,
     ) -> bool {
         match self {
-            OrView::Normal => atom_currently_satisfiable(gate, atom_str, config, extra),
+            OrView::Normal => {
+                if parse_dep_atom(atom_str, "or_view")
+                    .is_some_and(|a| a.blocker != portage_dep::Blocker::None)
+                {
+                    return true;
+                }
+                (!binaries.usepkgonly
+                    && atom_currently_satisfiable(probe.gate, atom_str, probe.config, extra))
+                    || binary_atom_satisfiable(probe, binaries, atom_str, extra)
+            }
             OrView::PostMerge(set) => set.matches(atom_str),
         }
     }
