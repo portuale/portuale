@@ -220,7 +220,7 @@ pub(crate) fn resolve_accept_tokens(
     package: &str,
 ) -> Vec<String> {
     let mut matching = config_entries_matching(package_accept, candidate_str, category, package);
-    matching.sort_by_key(|(atom, _)| atom_specificity(atom));
+    matching.sort_by_cached_key(|(atom, _)| atom_specificity(atom));
 
     let mut accept_tokens = global_accept.to_vec();
     for (_, tokens) in matching {

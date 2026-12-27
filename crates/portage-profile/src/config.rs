@@ -39,7 +39,7 @@ impl Config {
                     portage_dep::match_from_list(atom, &[cpv_slot]).is_some_and(|m| !m.is_empty())
                 })
                 .collect();
-            matched.sort_by_key(|(atom, _)| portage_dep::atom_specificity(atom));
+            matched.sort_by_cached_key(|(atom, _)| portage_dep::atom_specificity(atom));
             for (_, atom_files) in matched {
                 files.extend(atom_files.iter().cloned());
             }

@@ -54,6 +54,14 @@ pub fn effective_use_flags(args: EffectiveUseFlagsArgs<'_>) -> Rc<HashSet<String
         restrict,
         properties,
     } = args;
+    // Most callers cannot be affected by these two; out of the key, they do
+    // not split the memo between callers that read them from different places.
+    let restricts_test = restrict.split_whitespace().any(|token| token == "test");
+    let (restrict, properties) = if restricts_test && features_name_test(config) {
+        (restrict, properties)
+    } else {
+        ("", "")
+    };
     // Memoised per (config USE context, candidate): the reference
     // workload calls this ~20k times for a few hundred distinct
     // candidates. Pure in its arguments; thread-local, lock-free.
@@ -130,11 +138,35 @@ pub(crate) fn use_context_fingerprint(config: &portage_profile::Config) -> u64 {
     h.finish()
 }
 
+/// Whether some `FEATURES` names `test`: the global value, a `package.env`
+/// file or the calling environment. No package has tests on otherwise.
+/// Asked for every candidate, so the last configuration's answer is kept.
+fn features_name_test(config: &portage_profile::Config) -> bool {
+    thread_local! {
+        static LAST: std::cell::Cell<Option<(u64, bool)>> = const { std::cell::Cell::new(None) };
+    }
+    if let Some((base, answer)) = LAST.get()
+        && config.use_context_base == Some(base)
+    {
+        return answer;
+    }
+    let names_test = |value: &str| value.split_whitespace().any(|token| token == "test");
+    let answer = config.features_use.iter().any(|flag| flag == "test")
+        || (config.package_env_vars.iter().flat_map(|(_, vars)| vars))
+            .any(|(key, value)| key == "FEATURES" && names_test(value))
+        || (config.pkgindex_env_raw.get("FEATURES")).is_some_and(|value| names_test(value));
+    LAST.set(config.use_context_base.map(|base| (base, answer)));
+    answer
+}
+
 /// The candidate's `features` USE tokens: global `FEATURES=test` folded
 /// with matching `package.env` `FEATURES=` assignments, the calling
 /// environment last. Only `test` is modelled, as in Portage.
 // Portage: config.py, _grab_pkg_env; setcpv
 fn candidate_features_use(config: &portage_profile::Config, candidate_str: &str) -> Vec<String> {
+    if !features_name_test(config) {
+        return Vec::new();
+    }
     let mut flags: HashSet<String> = config.features_use.iter().cloned().collect();
     if !config.package_env_vars.is_empty() {
         for (atom, vars) in &config.package_env_vars {
@@ -152,11 +184,8 @@ fn candidate_features_use(config: &portage_profile::Config, candidate_str: &str)
             portage_profile::apply_incremental(calling, &mut flags);
         }
     }
-    if flags.contains("test") {
-        vec!["test".to_string()]
-    } else {
-        Vec::new()
-    }
+    flags.retain(|flag| flag == "test");
+    flags.into_iter().collect()
 }
 
 /// Whether the evaluated `RESTRICT` forbids tests for this candidate,
@@ -241,7 +270,6 @@ pub(crate) fn effective_use_flags_uncached(
     // env.d -> repo -> features -> pkginternal -> defaults -> conf ->
     // pkg -> env, then autounmask_use and the force/mask step.
     let features_use = candidate_features_use(config, candidate_str);
-    let features_has_test = features_use.iter().any(|t| t == "test");
     let iuse_defaults: String = iuse
         .split_whitespace()
         .filter(|tok| tok.starts_with('+') || tok.starts_with('-'))
@@ -255,7 +283,7 @@ pub(crate) fn effective_use_flags_uncached(
             category,
             package,
         );
-        matching.sort_by_key(|(atom, _)| atom_specificity(atom));
+        matching.sort_by_cached_key(|(atom, _)| atom_specificity(atom));
         for (_, tokens) in matching {
             portage_profile::apply_use_incremental_iter(tokens, flags);
         }
@@ -333,7 +361,7 @@ pub(crate) fn effective_use_flags_uncached(
         use_flags
     };
     let mut use_flags = walk(false);
-    if features_has_test && test_restricted(config, iuse, &use_flags, restrict, properties) {
+    if !features_use.is_empty() && test_restricted(config, iuse, &use_flags, restrict, properties) {
         use_flags = walk(true);
     }
 
@@ -586,7 +614,7 @@ pub(crate) fn specificity_ordered_flags(
 ) -> HashSet<String> {
     let mut matching =
         config_entries_matching_with_build_id(entries, candidate_str, build_id, category, package);
-    matching.sort_by_key(|(atom, _)| atom_specificity(atom));
+    matching.sort_by_cached_key(|(atom, _)| atom_specificity(atom));
     for (_, tokens) in matching {
         portage_profile::apply_incremental_iter(tokens, &mut seed);
     }
@@ -846,7 +874,7 @@ pub fn user_package_use_tokens(
         package,
     );
     matching.retain(|(atom, _)| atom.as_str() != "*/*");
-    matching.sort_by_key(|(atom, _)| atom_specificity(atom));
+    matching.sort_by_cached_key(|(atom, _)| atom_specificity(atom));
     matching
         .into_iter()
         .flat_map(|(_, tokens)| tokens.iter().cloned())
