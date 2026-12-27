@@ -62,3 +62,7 @@ The world and world_sets files.
 
 ## fn protected_selected
 - What `@selected` protects. A name of `world_sets` with no definition is reported on stderr and left out, so one stale line does not block every run; a set that exists but cannot be read, or whose class is not supported, stops the caller, because it may protect any package.
+
+## fn identified_slot: a slot only the installed database knows
+- 2026-12-27: `emerge -K cat/pkg:old` with no ebuild left in slot `old` recorded a bare `cat/pkg`, which any other slot satisfies, so `--depclean` could remove the slot the user asked for. When no ebuild has the merged slot, the installed versions (`installed_candidates`) decide whether the atom names one slot. Same reason in Portage, `create_world_atom.py` ("SLOT comes from an installed package and there is no matching SLOT in the ebuild repository"). Test: pmtest `test_world_slot_of_a_binary_without_ebuild.py`.
+- `WorldFacts` groups the root, the system set and the repositories, which every caller passes together.

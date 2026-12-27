@@ -1,5 +1,14 @@
 use super::*;
 
+/// No system set and an installed database that holds nothing.
+fn facts(repos: &[portage_repo::RepoConfig]) -> WorldFacts<'_> {
+    WorldFacts {
+        root: Path::new("/nonexistent"),
+        system_atoms: &[],
+        repos,
+    }
+}
+
 #[test]
 fn world_file_additions_reports_only_new_plain_targets() {
     // New atoms in argument order; already-present, `@set`, and unresolved targets add nothing.
@@ -17,8 +26,7 @@ fn world_file_additions_reports_only_new_plain_targets() {
                 "dev-libs/ghost"
             ],
             &entries,
-            &[],
-            &[],
+            facts(&[]),
         ),
         vec!["dev-libs/wanted".to_string()],
     );
@@ -30,8 +38,7 @@ fn world_file_additions_reports_only_new_plain_targets() {
             ],
             &["dev-libs/wanted"],
             &entries,
-            &[],
-            &[],
+            facts(&[]),
         )
         .is_empty()
     );
@@ -255,15 +262,15 @@ fn world_file_additions_qualifies_a_bare_name_target() {
         world_entry("dev-libs", "dep", "0"),
     ];
     assert_eq!(
-        world_file_additions(&[], &["wanted"], &entries, &[], &[]),
+        world_file_additions(&[], &["wanted"], &entries, facts(&[])),
         vec!["dev-libs/wanted".to_string()],
     );
     assert_eq!(
-        world_file_additions(&[], &["wanted-1.0"], &entries, &[], &[]),
+        world_file_additions(&[], &["wanted-1.0"], &entries, facts(&[])),
         vec!["dev-libs/wanted".to_string()],
     );
     // A bare name matching nothing in the merge list is still skipped.
-    assert!(world_file_additions(&[], &["ghost"], &entries, &[], &[]).is_empty());
+    assert!(world_file_additions(&[], &["ghost"], &entries, facts(&[])).is_empty());
 }
 
 #[test]
@@ -273,20 +280,20 @@ fn world_file_additions_slot_qualifies_a_version_pinned_arg() {
     let repos = portage_repo::find_repos(&fixtures_root()).expect("repos");
     let dual = vec![world_entry("dev-libs", "dualslotpkg", "1")];
     assert_eq!(
-        world_file_additions(&[], &["=dev-libs/dualslotpkg-1.0"], &dual, &[], &repos),
+        world_file_additions(&[], &["=dev-libs/dualslotpkg-1.0"], &dual, facts(&repos)),
         vec!["dev-libs/dualslotpkg:1".to_string()],
     );
     let other = vec![world_entry("dev-libs", "dualslotpkg", "2")];
     assert!(
-        world_file_additions(&[], &["=dev-libs/dualslotpkg-1.0"], &other, &[], &repos).is_empty()
+        world_file_additions(&[], &["=dev-libs/dualslotpkg-1.0"], &other, facts(&repos)).is_empty()
     );
     assert_eq!(
-        world_file_additions(&[], &[">=dev-libs/dualslotpkg-1.0"], &dual, &[], &repos,),
+        world_file_additions(&[], &[">=dev-libs/dualslotpkg-1.0"], &dual, facts(&repos)),
         vec!["dev-libs/dualslotpkg".to_string()],
     );
     let single = vec![world_entry("dev-libs", "packagepkg", "0")];
     assert_eq!(
-        world_file_additions(&[], &["=dev-libs/packagepkg-1.0"], &single, &[], &repos,),
+        world_file_additions(&[], &["=dev-libs/packagepkg-1.0"], &single, facts(&repos)),
         vec!["dev-libs/packagepkg".to_string()],
     );
 }

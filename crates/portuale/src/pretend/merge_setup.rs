@@ -199,7 +199,12 @@ fn record_nothing_to_merge(args: ShowNothingToMergeArgs<'_>) -> Option<ExitCode>
                 let fav_refs: Vec<&str> = atom_args.to_vec();
                 let mut additions = match read_world_atoms(root) {
                     Ok(current) => {
-                        world_file_additions(&current, &fav_refs, entries, system_atoms, repos)
+                        let facts = WorldFacts {
+                            root,
+                            system_atoms,
+                            repos,
+                        };
+                        world_file_additions(&current, &fav_refs, entries, facts)
                     }
                     Err(e) => {
                         eprintln!("emerge: {e}");

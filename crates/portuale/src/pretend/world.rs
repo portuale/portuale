@@ -48,6 +48,14 @@ pub(crate) fn protected_selected(
     Ok(atoms)
 }
 
+/// What decides how a requested atom is written in the world file.
+#[derive(Clone, Copy)]
+pub(crate) struct WorldFacts<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) system_atoms: &'a [String],
+    pub(crate) repos: &'a [portage_repo::RepoConfig],
+}
+
 /// One merged package's identity for the world record: the fields
 /// `world_file_additions` reads from a `GraphEntry`.
 pub(crate) struct MergedPackage<'a> {
@@ -64,8 +72,7 @@ pub(crate) fn world_file_additions(
     current: &[String],
     target_atoms: &[&str],
     entries: &[GraphEntry],
-    system_atoms: &[String],
-    repos: &[portage_repo::RepoConfig],
+    facts: WorldFacts<'_>,
 ) -> Vec<String> {
     let triples: Vec<MergedPackage<'_>> = entries
         .iter()
@@ -75,18 +82,26 @@ pub(crate) fn world_file_additions(
             slot: e.slot.as_deref(),
         })
         .collect();
-    world_file_additions_for_merged(current, target_atoms, &triples, system_atoms, repos)
+    world_file_additions_for_merged(current, target_atoms, &triples, facts)
 }
 
 /// The single slot `atom` identifies when the package is slotted, or `None`
-/// when the atom is a bare name or matches several slots.
+/// when the atom is a bare name or matches several slots. A `merged` slot
+/// that no ebuild has any more is looked up in the installed versions.
 /// Portage: create_world_atom.py, create_world_atom
-fn identified_slot(atom: &Atom, cands: &[portage_repo::Candidate]) -> Option<String> {
+fn identified_slot(
+    atom: &Atom,
+    cands: &[portage_repo::Candidate],
+    merged: &str,
+    installed: impl FnOnce() -> Vec<(String, String, String)>,
+) -> Option<String> {
     let scoped: Vec<&portage_repo::Candidate> = cands
         .iter()
         .filter(|c| atom.repo.as_deref().is_none_or(|r| c.repo_name == r))
         .collect();
-    let slots: HashSet<&str> = scoped.iter().map(|c| c.slot.as_str()).collect();
+    let mut slots: HashSet<&str> = scoped.iter().map(|c| c.slot.as_str()).collect();
+    let only_installed = !slots.contains(merged);
+    slots.insert(merged);
     let slotted = slots.len() > 1 || (slots.len() == 1 && !slots.contains("0"));
     let precise = atom.version.is_some()
         || atom.slot.is_some()
@@ -97,6 +112,15 @@ fn identified_slot(atom: &Atom, cands: &[portage_repo::Candidate]) -> Option<Str
         || atom.extended;
     if !slotted || !precise {
         return None;
+    }
+    if only_installed {
+        let cp = format!("{}/{}", atom.category, atom.package);
+        let other_slot = installed().into_iter().any(|(version, slot, sub_slot)| {
+            // match-str-ok: an installed version, there is no Candidate
+            let candidate = format!("{cp}-{version}:{slot}/{sub_slot}");
+            slot != merged && portage_dep::match_atom_matches_candidate(atom, &candidate, None)
+        });
+        return (!other_slot).then(|| merged.to_string());
     }
     let matched: HashSet<&str> = scoped
         .into_iter()
@@ -116,9 +140,13 @@ fn world_file_additions_for_merged(
     current: &[String],
     target_atoms: &[&str],
     merged: &[MergedPackage<'_>],
-    system_atoms: &[String],
-    repos: &[portage_repo::RepoConfig],
+    facts: WorldFacts<'_>,
 ) -> Vec<String> {
+    let WorldFacts {
+        root,
+        system_atoms,
+        repos,
+    } = facts;
     let before: std::collections::HashSet<String> = current.iter().cloned().collect();
     let entry_cps: Vec<String> = merged
         .iter()
@@ -141,14 +169,19 @@ fn world_file_additions_for_merged(
         // package is slotted (several SLOTs, or one non-`"0"` SLOT).
         let cands =
             portage_repo::list_candidates(repos, &atom.category, &atom.package).unwrap_or_default();
-        let slot_suffix = identified_slot(&atom, &cands);
-        let Some(entry) = merged.iter().find(|e| {
-            e.category == atom.category.as_str()
-                && e.package == atom.package.as_str()
-                && slot_suffix
-                    .as_deref()
-                    .is_none_or(|s| e.slot.unwrap_or("0") == s)
-        }) else {
+        let recorded = merged.iter().find_map(|e| {
+            if e.category != atom.category.as_str() || e.package != atom.package.as_str() {
+                return None;
+            }
+            let own = e.slot.unwrap_or("0");
+            let slot = identified_slot(&atom, &cands, own, || {
+                portage_repo::installed_candidates(root, &atom.category, &atom.package)
+            });
+            slot.as_deref()
+                .is_none_or(|s| s == own)
+                .then_some((e, slot))
+        });
+        let Some((entry, slot_suffix)) = recorded else {
             continue;
         };
         // Unslotted `@system` members are never recorded.
@@ -263,7 +296,12 @@ pub(crate) fn record_world_atoms(args: UpdateWorldFileArgs<'_>) -> Result<Vec<St
         return Ok(Vec::new());
     }
     let current = read_world_atoms(root)?;
-    let added = world_file_additions(&current, target_atoms, entries, system_atoms, repos);
+    let facts = WorldFacts {
+        root,
+        system_atoms,
+        repos,
+    };
+    let added = world_file_additions(&current, target_atoms, entries, facts);
     commit_world_atoms(root, current, added)
 }
 
@@ -343,8 +381,12 @@ pub(crate) fn record_world_for_merged(
         package,
         slot,
     }];
-    let added =
-        world_file_additions_for_merged(&current, target_atoms, &merged, system_atoms, repos);
+    let facts = WorldFacts {
+        root,
+        system_atoms,
+        repos,
+    };
+    let added = world_file_additions_for_merged(&current, target_atoms, &merged, facts);
     commit_world_atoms(root, current, added)
 }
 
