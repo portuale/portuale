@@ -978,6 +978,172 @@ fn row_before_indices(
     before
 }
 
+/// The blocker atoms of one resumed row, evaluated against the row's USE.
+fn resumed_row_blockers(
+    args: &RevalidateArgs<'_>,
+    row: &crate::mtimedb::ResumeCpv,
+) -> Vec<(String, portage_dep::Atom)> {
+    let Some((metadata, use_flags)) = row_deps_and_use(args, row) else {
+        return Vec::new();
+    };
+    let source = row.0 == crate::mtimedb::ResumeEntryKind::Ebuild;
+    let mut out = Vec::new();
+    for (key, build_only) in [
+        ("DEPEND", true),
+        ("BDEPEND", true),
+        ("RDEPEND", false),
+        ("IDEPEND", false),
+        ("PDEPEND", false),
+    ] {
+        if build_only && !source {
+            continue;
+        }
+        let Some(raw) = metadata.get(key) else {
+            continue;
+        };
+        let tokens: Vec<String> = raw.split_whitespace().map(String::from).collect();
+        let Ok(flat) = portage_use_reduce::use_reduce_flat(
+            &tokens,
+            &use_flags,
+            portage_use_reduce::MatchMode::Normal,
+        ) else {
+            continue;
+        };
+        for token in flat {
+            let evaluated = portage_dep::evaluate_atom_conditionals(&token, &use_flags)
+                .unwrap_or_else(|| token.clone());
+            let Some(atom) = portage_repo::parse_dep_atom(&evaluated, "resume blockers") else {
+                continue;
+            };
+            if atom.blocker != portage_dep::Blocker::None {
+                out.push((evaluated, atom));
+            }
+        }
+    }
+    out
+}
+
+/// The installed `(version, slot)` a blocker atom matches under `root`.
+fn installed_blocker_match(
+    args: &RevalidateArgs<'_>,
+    atom: &portage_dep::Atom,
+    evaluated: &str,
+) -> Option<(String, String)> {
+    let implicit = || args.config.iuse_effective.clone();
+    let plain = evaluated.trim_start_matches('!');
+    let matched_version =
+        portage_repo::best_installed_match(args.root, plain, Some(plain), &implicit)?;
+    let slot = portage_repo::installed_candidates(args.root, &atom.category, &atom.package)
+        .into_iter()
+        .find(|(version, _, _)| *version == matched_version)
+        .map(|(_, slot, _)| slot)?;
+    Some((matched_version, slot))
+}
+
+/// Arguments of [`blocker_replacement`].
+struct BlockerReplacementArgs<'a> {
+    entries: &'a [GraphEntry],
+    index: usize,
+    cp: &'a (String, String),
+    cpv: &'a str,
+    slot: String,
+}
+
+/// What resolves a blocker on an installed package in a resumed list: another
+/// merge row of the same package, or a planned uninstall row.
+fn blocker_replacement(
+    args: BlockerReplacementArgs<'_>,
+) -> Option<portage_repo::BlockerSatisfiedBy> {
+    let BlockerReplacementArgs {
+        entries,
+        index,
+        cp,
+        cpv,
+        slot,
+    } = args;
+    let replacement = entries.iter().enumerate().any(|(other, e)| {
+        other != index
+            && e.category == cp.0
+            && e.package == cp.1
+            && matches!(
+                e.outcome,
+                PretendOutcome::New { .. }
+                    | PretendOutcome::Upgrade { .. }
+                    | PretendOutcome::Downgrade { .. }
+                    | PretendOutcome::Reinstall { .. }
+            )
+    });
+    if replacement {
+        return Some(portage_repo::BlockerSatisfiedBy::Replacement {
+            cp: cp.clone(),
+            slot,
+        });
+    }
+    let uninstall = entries.iter().any(|e| {
+        matches!(
+            &e.outcome,
+            PretendOutcome::Uninstall { version }
+                if format!("{}/{}-{version}", e.category, e.package) == cpv
+        )
+    });
+    uninstall.then(|| portage_repo::BlockerSatisfiedBy::Uninstall {
+        cpv: cpv.to_string(),
+        anchor: (
+            entries[index].category.clone(),
+            entries[index].package.clone(),
+        ),
+    })
+}
+
+/// Reconstruct the blocker rows of resumed entries from today's metadata and
+/// the installed packages they block. A blocker matched by another merge row
+/// of the same package (or by a planned uninstall row) records that
+/// replacement, so a `--keep-going` failure can drop the blocked owner.
+// Portage: depgraph.py, _resume_depgraph (_validate_blockers)
+pub(crate) fn attach_resumed_blockers(args: &RevalidateArgs<'_>, entries: &mut [GraphEntry]) {
+    let mut found: Vec<(usize, portage_repo::BlockerConflict)> = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(row) = resume_cpv(entry) else {
+            continue;
+        };
+        for (evaluated, atom) in resumed_row_blockers(args, &row) {
+            let Some((matched_version, slot)) = installed_blocker_match(args, &atom, &evaluated)
+            else {
+                continue;
+            };
+            let cp = (atom.category.clone(), atom.package.clone());
+            let cpv = format!("{}/{}-{matched_version}", cp.0, cp.1);
+            let Some(satisfied_by) = blocker_replacement(BlockerReplacementArgs {
+                entries,
+                index,
+                cp: &cp,
+                cpv: &cpv,
+                slot,
+            }) else {
+                continue;
+            };
+            found.push((
+                index,
+                portage_repo::BlockerConflict {
+                    atom_str: evaluated,
+                    strong: atom.blocker == portage_dep::Blocker::Strong,
+                    matched_category: cp.0,
+                    matched_package: cp.1,
+                    matched_version,
+                    unsolvable: false,
+                    satisfied_by: Some(satisfied_by),
+                    tree_scheduled_uninstall: false,
+                },
+            ));
+        }
+    }
+    for (index, conflict) in found {
+        if !entries[index].blockers.contains(&conflict) {
+            entries[index].blockers.push(conflict);
+        }
+    }
+}
+
 /// Reorders `mergelist` so every row that serves another row's dependency
 /// comes first, keeping the saved order among rows with no such relation.
 /// A `--nodeps` run keeps the saved order.

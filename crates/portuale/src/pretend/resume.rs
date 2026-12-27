@@ -146,6 +146,51 @@ pub(crate) fn unmerged_for_resume_save(
     }
 }
 
+/// Merge the saved `myopts` with the current command line: the current
+/// options win (`resume_opts.update(myopts)`).
+// Portage: _emerge/actions.py, action_build
+fn merge_resume_opts(saved: ResumeOpts, cli: &EmergeOpts<'_>) -> ResumeOpts {
+    ResumeOpts {
+        quiet: saved.quiet || cli.quiet,
+        quiet_build: cli.quiet_build.or(saved.quiet_build),
+        jobs: if cli.jobs_given {
+            Some(cli.jobs)
+        } else {
+            saved.jobs
+        },
+        keep_going: cli.keep_going || saved.keep_going,
+        buildpkg: cli.buildpkg_opt.or(saved.buildpkg),
+        ..saved
+    }
+}
+
+/// Arguments of [`fill_resume_use_display`].
+struct FillResumeUseDisplayArgs<'a> {
+    repos: &'a [RepoConfig],
+    categories: &'a portage_repo::Categories,
+    config_root: &'a Path,
+    config: &'a portage_profile::Config,
+}
+
+/// Fill a resumed source entry's verbose USE display from its ebuild.
+fn fill_resume_use_display(
+    entry: &mut portage_repo::GraphEntry,
+    args: FillResumeUseDisplayArgs<'_>,
+) {
+    let portage_repo::PretendOutcome::New { version } = &entry.outcome else {
+        return;
+    };
+    let display = portage_repo::skipped_update_use_display_for(
+        portage_repo::CategoryGate::new(args.repos, args.categories, args.config_root),
+        args.config,
+        &entry.category,
+        &entry.package,
+        version,
+    );
+    entry.use_expand_display = display.clone();
+    entry.use_expand_display_p = display;
+}
+
 /// Arguments of [`run_resume`].
 pub(crate) struct RunResumeArgs<'a> {
     pub(crate) root: &'a Path,
@@ -239,11 +284,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     // overrides them (`resume_opts.update(myopts)`), so a `-q` run's
     // resume stays quiet and the re-save keeps what either side set.
     // Portage: _emerge/actions.py, action_build
-    let opts = ResumeOpts {
-        quiet: saved_opts.quiet || quiet,
-        quiet_build: emerge_opts.quiet_build.or(saved_opts.quiet_build),
-        ..saved_opts
-    };
+    let opts = merge_resume_opts(saved_opts, emerge_opts);
     // The info-dir check reads the command line's own `--quiet` only:
     // Portage's `adjust_config` for a resume never reaches the settings
     // that check uses (oracle probe).
@@ -363,6 +404,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         println!("{}", color.c("GOOD", "*** Resuming merge..."));
         return ExitCode::SUCCESS;
     }
+    let categories = pretend.then(|| portage_repo::Categories::load_quiet(&repos, config_root));
     let mut entries: Vec<portage_repo::GraphEntry> = mergelist
         .iter()
         .map(|(kind, c, p, v)| {
@@ -414,6 +456,17 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
                 entry.use_flags_display =
                     portage_repo::candidate_use_flags_display(&repos, config, c, p, v);
                 entry.interactive = portage_repo::candidate_interactive(&repos, config, c, p, v);
+                if let Some(categories) = &categories {
+                    fill_resume_use_display(
+                        &mut entry,
+                        FillResumeUseDisplayArgs {
+                            repos: &repos,
+                            categories,
+                            config_root,
+                            config,
+                        },
+                    );
+                }
             }
             entry
         })
@@ -522,6 +575,20 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
             return ExitCode::from(1);
         }
         emerge_build::place_removals(&mut entries, pass.removals);
+        emerge_build::attach_resumed_blockers(
+            &emerge_build::RevalidateArgs {
+                root,
+                repos: &repos,
+                config,
+                binary_index: &resume_bin_index,
+                saved_binpkgs: &found,
+                nodeps,
+                excluded: &emerge_opts.excluded,
+                boot: &boot,
+                cycle_break: &cycle_break,
+            },
+            &mut entries,
+        );
         for line in emerge_build::planned_removals_notice(root, &planned, &pass.causes) {
             eprintln!("{line}");
         }
@@ -538,6 +605,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         quiet,
         nodeps: emerge_opts.nodeps,
         debug: emerge_opts.debug,
+        verbose: emerge_opts.verbose > 0,
         entries: &display_entries,
         root,
         opts,
@@ -606,6 +674,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
     // resumed binary entry goes through `run_merge_plan` instead (the
     // resume mergelist can mix both). The saved `myopts` carries no
     // `--quiet`/`--verbose`, so the display is serial unless `-j` > 1.
+    let jobs = opts.jobs.unwrap_or(jobs);
     let resume_mode =
         emerge_build::scheduler_status_mode(jobs, quiet, opts.quiet_build, entries.len(), false);
     let (resume_mode, jobs) =
@@ -627,6 +696,7 @@ pub(crate) fn run_resume(args: RunResumeArgs<'_>) -> ExitCode {
         boot: &boot,
         planned: &planned,
         binpkgs: &saved,
+        buildpkg_exclude: &emerge_opts.buildpkg_exclude,
         opts,
         color,
     }) {
@@ -712,6 +782,8 @@ pub(crate) struct ResumePretendArgs<'a> {
     pub(crate) nodeps: bool,
     /// `--debug`: the spinner's QUIET mode, so no resolution notice.
     pub(crate) debug: bool,
+    /// `--verbose`: show the repository, USE display and fetch size.
+    pub(crate) verbose: bool,
     pub(crate) entries: &'a [GraphEntry],
     pub(crate) root: &'a Path,
     pub(crate) opts: ResumeOpts,
@@ -727,6 +799,7 @@ pub(crate) fn resume_pretend(args: ResumePretendArgs<'_>) -> Option<ExitCode> {
         quiet,
         nodeps,
         debug,
+        verbose,
         entries,
         root,
         opts,
@@ -762,7 +835,7 @@ pub(crate) fn resume_pretend(args: ResumePretendArgs<'_>) -> Option<ExitCode> {
                 top_level_pkgs: &HashSet::new(),
                 onlydeps: false,
                 oneshot: opts.oneshot,
-                verbose: false,
+                verbose,
                 quiet,
                 alphabetical: false,
                 columns: false,
@@ -813,6 +886,8 @@ pub(crate) struct ResumeMergeArgs<'a> {
     pub(crate) planned: &'a crate::mtimedb::PlannedRemovals,
     /// The saved binary builds, re-saved with the unmerged tail.
     pub(crate) binpkgs: &'a [crate::mtimedb::ResumeBinpkg],
+    /// `--buildpkg-exclude` from the current command line.
+    pub(crate) buildpkg_exclude: &'a [String],
     pub(crate) opts: ResumeOpts,
     pub(crate) color: Colorizer,
 }
@@ -836,9 +911,20 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
         boot,
         planned,
         binpkgs,
+        buildpkg_exclude,
         opts,
         color,
     } = args;
+    let mut package_options = package_options_from_env(
+        shell,
+        debug,
+        Some(&config_features_string(config)),
+        Some(config),
+    );
+    if let Some(header) = package_options.pkgindex_header.as_mut() {
+        portage_profile::pkgindex_header_apply_buildpkg_opt(header, opts.buildpkg);
+    }
+    let buildpkg = buildpkg_from_config(opts.buildpkg, config).then_some(&package_options);
     let merge_result = if entries
         .iter()
         .all(|e| e.source == portage_repo::CandidateSource::Ebuild)
@@ -849,9 +935,9 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
             root,
             portage_tmpdir,
             options: merge_options,
-            keep_going: false,
-            buildpkg: None,
-            buildpkg_exclude: &[],
+            keep_going: opts.keep_going,
+            buildpkg,
+            buildpkg_exclude,
             jobs,
             load_average,
             capture_log,
@@ -866,12 +952,6 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
     {
         Err(emerge_build::MergePassError::from(e))
     } else {
-        let package_options = package_options_from_env(
-            shell,
-            debug,
-            Some(&config_features_string(config)),
-            Some(config),
-        );
         emerge_getbinpkg::run_merge_plan(emerge_getbinpkg::RunMergePlanArgs {
             entries,
             config,
@@ -880,9 +960,9 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
             pkgdir: &package_options.pkgdir,
             portage_tmpdir,
             merge_options,
-            keep_going: false,
-            buildpkg: None,
-            buildpkg_exclude: &[],
+            keep_going: opts.keep_going,
+            buildpkg,
+            buildpkg_exclude,
             jobs,
             mode: resume_mode,
         })
@@ -906,9 +986,11 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
         }
         // A merge-time binpkg digest/missing-file failure already printed
         // its own tail: no `emerge:` line. The silent resume re-save above
-        // stays; Portage keeps the list resumable too.
+        // stays; Portage keeps the list resumable too. A failure the merge
+        // loop already reported adds no `emerge:` line either.
         if !crate::emerge_getbinpkg::is_binpkg_digest_failure(&e.message)
             && !crate::emerge_getbinpkg::is_binpkg_missing_failure(&e.message)
+            && !emerge_build::is_reported_failure(&e.message)
         {
             eprintln!("emerge: {}", e.message);
         }

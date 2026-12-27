@@ -108,6 +108,9 @@ pub(crate) struct EmergeOpts<'a> {
     pub(crate) keep_going: bool,
     pub(crate) debug: bool,
     pub(crate) jobs: usize,
+    /// Whether `--jobs`/`-j` was given (any value), so a resume can tell an
+    /// explicit serial `--jobs=1` from the untouched default.
+    pub(crate) jobs_given: bool,
     pub(crate) load_average: Option<f64>,
     pub(crate) root_deps: bool,
     pub(crate) with_test_deps: bool,
@@ -337,6 +340,7 @@ impl<'a> Default for EmergeOpts<'a> {
             // The vdb merge step stays serialized; only `--regen` and plain source
             // `emerge <atom>` consult this.
             jobs: 1,
+            jobs_given: false,
             // --load-average[=LA] / -l[LA]: don't start an *additional* build while
             // the 1-minute load average is above `LA`. `None` = no throttle.
             // Only meaningful together with `--jobs` > 1.
@@ -1014,25 +1018,28 @@ fn apply_query_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
 /// Parallelism and test-dep flags.
 fn apply_jobs_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
     match a.spec.long {
-        "--jobs" => match (a.value, a.value_index) {
-            (None, _) => a.opts.jobs = usize::MAX,
-            (Some(value), Some(_)) => match value.parse::<usize>() {
-                Ok(n) => a.opts.jobs = jobs_count(n),
-                Err(_) => {
-                    // The older parser kept the word as a positional.
-                    a.opts.jobs = usize::MAX;
-                    a.opts.atom_args.push(value);
-                }
-            },
-            (Some(value), None) => match value.parse::<usize>() {
-                Ok(n) => a.opts.jobs = jobs_count(n),
-                Err(_) => {
-                    return Err(parser_error(&format!(
-                        "Invalid --jobs parameter: '{value}'\n"
-                    )));
-                }
-            },
-        },
+        "--jobs" => {
+            a.opts.jobs_given = true;
+            match (a.value, a.value_index) {
+                (None, _) => a.opts.jobs = usize::MAX,
+                (Some(value), Some(_)) => match value.parse::<usize>() {
+                    Ok(n) => a.opts.jobs = jobs_count(n),
+                    Err(_) => {
+                        // The older parser kept the word as a positional.
+                        a.opts.jobs = usize::MAX;
+                        a.opts.atom_args.push(value);
+                    }
+                },
+                (Some(value), None) => match value.parse::<usize>() {
+                    Ok(n) => a.opts.jobs = jobs_count(n),
+                    Err(_) => {
+                        return Err(parser_error(&format!(
+                            "Invalid --jobs parameter: '{value}'\n"
+                        )));
+                    }
+                },
+            }
+        }
         "--load-average" => {
             if let Some(value) = a.value {
                 match value.parse::<f64>() {

@@ -3,6 +3,7 @@ Parsing `emerge` arguments into `EmergeOpts`. Context moved out of the code comm
 
 ## struct EmergeOpts
 - The options `run` reads, parsed from argv (`EMERGE_DEFAULT_OPTS` first, so argv wins for last-wins options).
+- `jobs_given` (#1433): set by every `--jobs`/`-j` spelling; `--resume` uses it to tell an explicit `--jobs=1` (overrides a saved `--jobs`) from the untouched default `jobs: 1` (keeps the saved value), matching Portage `actions.py`'s `resume_opts.update(myopts)`. The golden table now renders the extra `jobs_given: false`/`true` field.
 
 ## fn parse_emerge_args
 - Parses argv into `EmergeOpts` (which `Default`s to "no option given") by tokenising with `portage_emerge_args::parse` and applying each `Token` in argv order to the `apply_*_opts` family below via a short-circuit `||` chain, so arm shadowing is unchanged.
@@ -86,6 +87,7 @@ Parsing `emerge` arguments into `EmergeOpts`. Context moved out of the code comm
 
 ## fn apply_jobs_opts
 - `--jobs`: a separate word the shared tokenizer accepts as `u64` is stored through `usize`: on a 64-bit target the ranges match, but a failed `usize` parse still falls back to bare `usize::MAX` and pushes the word back as a positional atom, like the old peeker. The `=` spelling keeps the `Invalid --jobs parameter` error.
+- All `--jobs` spellings set `opts.jobs_given = true` (the short `-j` maps to the same long name), for `--resume`'s CLI-over-saved override (#1433).
 - --jobs[=N] / -j[N] (Portage `main.py`, `valid_integers`): the maximum number of concurrent jobs -- package *builds* for a plain source `emerge <atom>` (Portage `_emerge/Scheduler.py`'s `_max_jobs`), `depend` phases for `emerge --regen` (Portage `MetadataRegen`'s `max_jobs` -- see `regen.rs`). Default 1 = portuale's long-standing strictly-serial build+merge loop; a bare `--jobs`/`-j` means "as many as the work allows" (`usize::MAX`, capped by the scheduler); an explicit `0` means the CPU count (Portage `main.py:1036-1039`). The vdb merge step is always serialized regardless -- only the `install` phase runs in parallel, matching Portage. Only consulted for a plain source `emerge <atom>` and `--regen`; `--buildpkgonly` and the binary-merge paths stay serial (nothing to build in parallel).
 - --root-deps: Portage main.py's own `choices: ("True", "rdeps")`, plus a bare form (no `=value` at all). Portuale doesn't distinguish "True" (fold DEPEND/BDEPEND/IDEPEND into RDEPEND) from "rdeps" -- and for this EAPI-7+-only fork it never needs to: at EAPI 7+ (`eapi_attrs.bdepend`, `depgraph.py:4218-4238`) the `--root-deps == "rdeps"` `ignore_depend_deps` branch is inside `else: if eapi_attrs.bdepend`, so `=rdeps` is a **complete no-op**. Every accepted form just enables the one behavior portuale implements: Portage running-root satisfiability for DEPEND/BDEPEND/IDEPEND atoms (which at EAPI 7+ genuinely target `/` for BDEPEND/IDEPEND and `ESYSROOT` ≈ ROOT for DEPEND). See `root_deps_satisfied_atoms`'s own doc comment.
 - argparse's attached short-option form (`-j4`).
