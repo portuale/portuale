@@ -1750,46 +1750,49 @@ pub(crate) fn run_build_scheduler(
                     });
                 }
                 // Uninstall rows run once their anchors have landed, before
-                // any later build starts.
-                if !halted || keep_going {
-                    for (idx, entry) in entries.iter().enumerate() {
-                        if !is_uninstall(entry) || uninstall_ran.contains(&idx) {
-                            continue;
+                // any later build starts. After a failure too: a build that
+                // was running then has merged, and must not stay beside the
+                // package it blocks.
+                for (idx, entry) in entries.iter().enumerate() {
+                    if !is_uninstall(entry) || uninstall_ran.contains(&idx) {
+                        continue;
+                    }
+                    if halted && !keep_going && entry.required_by.is_empty() {
+                        continue;
+                    }
+                    let anchors_done = entry.required_by.iter().all(|cp| {
+                        cp_to_indices.get(cp).into_iter().flatten().all(|&j| {
+                            !needs_work(j)
+                                || merged.contains(&j)
+                                || skip.contains(&j)
+                                || gone.contains(&j)
+                        })
+                    });
+                    if !anchors_done {
+                        continue;
+                    }
+                    uninstall_ran.insert(idx);
+                    let cp_failed = |cp: &(String, String)| {
+                        cp_to_indices.get(cp).into_iter().flatten().any(|&i| {
+                            gone.contains(&i) || (skip.contains(&i) && !merged.contains(&i))
+                        })
+                    };
+                    if uninstall_waits_on_gone(entry, cp_failed) {
+                        continue;
+                    }
+                    let entry_root = entry_merge_root(entry, root);
+                    if let Err(e) = run_uninstall_entry(RunUninstallEntryArgs {
+                        entry,
+                        root: &entry_root,
+                        portage_tmpdir,
+                        options,
+                    }) {
+                        if !ledger.failed(&report, entry, &e) {
+                            unreported.push(e);
                         }
-                        let anchors_done = entry.required_by.iter().all(|cp| {
-                            cp_to_indices.get(cp).into_iter().flatten().all(|&j| {
-                                !needs_work(j)
-                                    || merged.contains(&j)
-                                    || skip.contains(&j)
-                                    || gone.contains(&j)
-                            })
-                        });
-                        if !anchors_done {
-                            continue;
-                        }
-                        uninstall_ran.insert(idx);
-                        let cp_failed = |cp: &(String, String)| {
-                            cp_to_indices.get(cp).into_iter().flatten().any(|&i| {
-                                gone.contains(&i) || (skip.contains(&i) && !merged.contains(&i))
-                            })
-                        };
-                        if uninstall_waits_on_gone(entry, cp_failed) {
-                            continue;
-                        }
-                        let entry_root = entry_merge_root(entry, root);
-                        if let Err(e) = run_uninstall_entry(RunUninstallEntryArgs {
-                            entry,
-                            root: &entry_root,
-                            portage_tmpdir,
-                            options,
-                        }) {
-                            if !ledger.failed(&report, entry, &e) {
-                                unreported.push(e);
-                            }
-                            if !keep_going {
-                                halted = true;
-                                break;
-                            }
+                        if !keep_going {
+                            halted = true;
+                            break;
                         }
                     }
                 }
