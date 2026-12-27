@@ -9,7 +9,7 @@ use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, lchown, symlink};
 use std::path::{Component, Path, PathBuf};
 
-use crate::common::Common;
+use crate::common::{Common, config_root};
 
 /// Directories scanned when neither the command line nor `CONFIG_PROTECT` names any.
 const DEFAULT_PROTECT: &str = "/etc";
@@ -189,21 +189,6 @@ pub(super) fn protect_settings(
         .unwrap_or_else(|| env_list("CONFIG_PROTECT_MASK"));
     let masks = extra_masks.iter().cloned().chain(base_masks).collect();
     ProtectSettings { dirs, masks }
-}
-
-/// The root whose `etc/portage` holds the settings: `PORTAGE_CONFIGROOT`
-/// when set, else `--root`/`/`; a target `ROOT` from the environment with no
-/// `etc/portage` of its own uses Portage's default config root `/`.
-pub(super) fn config_root(common: &Common) -> PathBuf {
-    if let Some(v) = std::env::var_os("PORTAGE_CONFIGROOT").filter(|v| !v.is_empty()) {
-        return PathBuf::from(v);
-    }
-    let from_env = std::env::var_os("ROOT").is_some_and(|r| Path::new(&r) == common.root.as_path());
-    if from_env && !common.root.join("etc/portage").exists() {
-        PathBuf::from("/")
-    } else {
-        common.root.clone()
-    }
 }
 
 /// One `CONFIG_PROTECT`-style variable from the process environment.

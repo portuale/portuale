@@ -18,7 +18,7 @@ use super::args::{self, Parsed};
 use super::eclean_exclude::Exclude;
 use super::eclean_keep;
 use super::pkgmatch::Pkg;
-use crate::common::{Common, Output};
+use crate::common::{Common, ConfiguredDir, Output, configured_dir};
 use crate::ctx::ReadDb;
 use crate::json;
 use crate::tree::{Ebuild, Tree};
@@ -201,11 +201,7 @@ fn parse_size(s: &str) -> Result<u64, String> {
 
 /// `DISTDIR` and the files in it nothing keeps. `None`: nothing to look at.
 fn distfiles(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>, String> {
-    let cfg = super::useflags::profile_config(&common.root);
-    let configured = portage_repo::distdir_from_config(&cfg);
-    let dir = common
-        .root
-        .join(configured.to_string_lossy().trim_start_matches('/'));
+    let dir = configured_dir(common, ConfiguredDir::Dist);
     if !dir.is_dir() {
         return Err(format!("{}: no such directory", dir.display()));
     }
@@ -277,13 +273,7 @@ fn old_enough(meta: &fs::Metadata, o: &Opts, now: SystemTime) -> bool {
 
 /// `PKGDIR` and the binary packages in it nothing keeps.
 fn packages(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>, String> {
-    let cfg = super::useflags::profile_config(&common.root);
-    let configured = if cfg.pkgdir.is_empty() {
-        "var/cache/binpkgs"
-    } else {
-        cfg.pkgdir.trim_start_matches('/')
-    };
-    let dir = common.root.join(configured);
+    let dir = configured_dir(common, ConfiguredDir::Pkg);
     if !dir.is_dir() {
         if o.ignore_failure {
             return Ok(None);

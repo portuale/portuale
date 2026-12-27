@@ -1,6 +1,7 @@
 //! The options every applet shares, taken off the command line before the
 //! applet sees it. An applet never defines a flag with one of these names.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 
 /// How results are written.
@@ -34,6 +35,70 @@ pub struct Common {
     pub output: Output,
     /// `--root=PATH`, or `$ROOT`, or `/`.
     pub root: PathBuf,
+}
+
+thread_local! {
+    /// The root `split` returned and whether it came from `ROOT`.
+    static SPLIT_ROOT: RefCell<Option<(PathBuf, bool)>> = const { RefCell::new(None) };
+}
+
+/// A directory from the settings that applets share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfiguredDir {
+    /// `PKGDIR`, default `/var/cache/binpkgs`.
+    Pkg,
+    /// `DISTDIR`, default `/var/cache/distfiles`.
+    Dist,
+}
+
+impl Common {
+    /// Whether the root came from `ROOT` in the environment rather than
+    /// from `--root` or the default `/`.
+    pub fn root_from_env(&self) -> bool {
+        SPLIT_ROOT.with(|root| {
+            root.borrow()
+                .as_ref()
+                .is_some_and(|(path, from_env)| *from_env && *path == self.root)
+        })
+    }
+}
+
+/// The root whose `etc/portage` holds the settings: `PORTAGE_CONFIGROOT`
+/// when set, else `--root`/`/`; a target `ROOT` from the environment with no
+/// `etc/portage` of its own uses Portage's default config root `/`.
+pub fn config_root(common: &Common) -> PathBuf {
+    if let Some(v) = std::env::var_os("PORTAGE_CONFIGROOT").filter(|v| !v.is_empty()) {
+        return PathBuf::from(v);
+    }
+    if common.root_from_env() && !common.root.join("etc/portage").exists() {
+        PathBuf::from("/")
+    } else {
+        common.root.clone()
+    }
+}
+
+/// `PKGDIR` or `DISTDIR` from the settings below the config root.
+///
+/// An explicit `--root` joins the configured path below the root; a root
+/// taken from `ROOT` in the environment leaves it a host path, as `emerge`
+/// does.
+pub fn configured_dir(common: &Common, which: ConfiguredDir) -> PathBuf {
+    let cfg = crate::applets::useflags::settings_config(&config_root(common), &common.root);
+    let configured = match which {
+        ConfiguredDir::Pkg if cfg.pkgdir.is_empty() => PathBuf::from("/var/cache/binpkgs"),
+        ConfiguredDir::Pkg => PathBuf::from(&cfg.pkgdir),
+        ConfiguredDir::Dist => portage_repo::distdir_from_config(&cfg),
+    };
+    resolve_configured(&configured, &common.root, common.root_from_env())
+}
+
+fn resolve_configured(configured: &std::path::Path, root: &std::path::Path, host: bool) -> PathBuf {
+    if host {
+        configured.to_path_buf()
+    } else {
+        let rel = configured.to_string_lossy();
+        root.join(rel.trim_start_matches('/'))
+    }
 }
 
 /// Splits `args` into the shared options and what is left for the applet.
@@ -70,9 +135,14 @@ pub fn split(args: &[String]) -> Result<(Common, Vec<String>), String> {
             _ => rest.push(a.clone()),
         }
     }
-    let root = root
-        .or_else(|| std::env::var_os("ROOT").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("/"));
+    let (root, from_env) = match root {
+        Some(root) => (root, false),
+        None => match std::env::var_os("ROOT") {
+            Some(root) => (PathBuf::from(root), true),
+            None => (PathBuf::from("/"), false),
+        },
+    };
+    SPLIT_ROOT.with(|r| *r.borrow_mut() = Some((root.clone(), from_env)));
     Ok((
         Common {
             vdb,
@@ -132,5 +202,25 @@ mod tests {
         assert!(split(&s(&["--vdb=nope"])).is_err());
         assert!(split(&s(&["--vdb=sqlite:"])).is_err());
         assert!(split(&s(&["--host"])).is_err());
+    }
+
+    #[test]
+    fn explicit_root_is_not_marked_as_from_the_environment() {
+        let (c, _) = split(&s(&["--root=/r"])).unwrap();
+        assert!(!c.root_from_env());
+    }
+
+    #[test]
+    fn configured_dir_joins_an_explicit_root_and_keeps_a_host_path() {
+        let root = std::path::Path::new("/image");
+        let configured = std::path::Path::new("/var/cache/binpkgs");
+        assert_eq!(
+            resolve_configured(configured, root, false),
+            std::path::PathBuf::from("/image/var/cache/binpkgs")
+        );
+        assert_eq!(
+            resolve_configured(configured, root, true),
+            std::path::PathBuf::from("/var/cache/binpkgs")
+        );
     }
 }

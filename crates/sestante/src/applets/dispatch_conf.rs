@@ -312,7 +312,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
 
 /// The user hook directory: `<config root>/etc/portage/conf-update.d`.
 fn hooks_dir(common: &Common) -> PathBuf {
-    cfgprotect::config_root(common).join("etc/portage/conf-update.d")
+    crate::common::config_root(common).join("etc/portage/conf-update.d")
 }
 
 /// Runs the executable hooks in `dir` with `args`, in file-name order,
