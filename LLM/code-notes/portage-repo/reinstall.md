@@ -64,3 +64,7 @@ When an installed package needs a reinstall (changed deps, slot, repo, USE).
 
 ## 3.0.84 MASKED_USE
 - `reinstall_flags_for_use_change`: `--newuse`'s IUSE presence diff subtracts the candidate's `MASKED_USE` conditional usemask alongside profile force/mask (Portage `forced_flags = pkg.use.force | pkg.use.mask` includes conditional masks). Enablement diff compares the masked effective USE, so a masked target does not rebuild while the same metadata under EAPI 9 does; enabling the controlling flag unmasks and rebuilds.
+
+## fn ebuild_slot_differs
+- #1260: `--changed-slot` now also drops a binary whose `SLOT` is not the one its ebuild has (`collect_binary_candidates`), which closes the scope cut described under `slot_changed`. Portage: `_changed_slot`, used in `_wrapped_select_pkg_highest_available_imp`.
+- `slot_changed` is an independent `PretendOutcome::Reinstall` trigger (the same "report a reinstall" simplification `--changed-deps` uses). Both read the slot through `Candidate::slot` and `Candidate::sub_slot`, which together are the whole `SLOT`; the earlier comment said the candidate keeps the main component only, true before `sub_slot` existed. A version without an ebuild is unchanged: Portage `_equiv_ebuild(pkg) is None` -> `False`.

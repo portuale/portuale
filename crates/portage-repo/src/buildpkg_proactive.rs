@@ -148,6 +148,7 @@ pub(crate) fn proactive_rebuild_wanted(args: ProactiveRebuildArgs<'_>) -> bool {
         binary.version == version
             && is_visible(binary, category, package, config)
             && binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
+                asked_use: &[],
                 candidate: binary,
                 ebuild_at_version: Some(ebuild),
                 category,

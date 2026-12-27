@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn chost_accepts_the_configured_host_and_rejects_another() {
+    let config = portage_profile::Config {
+        other_vars: HashMap::from([
+            ("CHOST".to_string(), "x86_64-pc-linux-gnu".to_string()),
+            ("ACCEPT_CHOSTS".to_string(), "".to_string()),
+        ]),
+        ..Default::default()
+    };
+    assert!(chost_accepted(&config, "x86_64-pc-linux-gnu"));
+    assert!(!chost_accepted(&config, "aarch64-unknown-linux-gnu"));
+    assert!(chost_accepted(&config, ""));
+}
+
+#[test]
+fn accept_chosts_patterns_override_the_chost_default() {
+    let config = portage_profile::Config {
+        other_vars: HashMap::from([
+            ("CHOST".to_string(), "x86_64-pc-linux-gnu".to_string()),
+            (
+                "ACCEPT_CHOSTS".to_string(),
+                "x86_64-.* aarch64-unknown-linux-gnu".to_string(),
+            ),
+        ]),
+        ..Default::default()
+    };
+    assert!(chost_accepted(&config, "x86_64-pc-linux-gnu"));
+    assert!(chost_accepted(&config, "x86_64-unknown-linux-gnu"));
+    assert!(chost_accepted(&config, "aarch64-unknown-linux-gnu"));
+    assert!(!chost_accepted(&config, "armv7a-unknown-linux-gnueabi"));
+}
+
+#[test]
 fn license_default_accept_license_star_makes_any_declared_license_visible() {
     let config = portage_profile::Config {
         accept_keywords: HashSet::from(["amd64".to_string()]),

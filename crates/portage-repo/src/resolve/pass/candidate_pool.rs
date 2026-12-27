@@ -56,6 +56,8 @@ pub(crate) fn candidate_pool(args: CandidatePoolArgs<'_>) -> ControlFlow<(), Vec
         usepkg_exclude: ctx.usepkg_exclude,
         usepkg_include: ctx.usepkg_include,
         gate: ctx.gate(),
+        changed_slot: ctx.changed_slot,
+        asked_use: &asked_use_tokens(atom),
     });
     ControlFlow::Continue(repo_candidates)
 }

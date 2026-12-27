@@ -342,18 +342,8 @@ pub(crate) fn read_vdb_slot(
     split_slot(&read_vdb_string(root, category, package, version, "SLOT"))
 }
 
-/// `--changed-slot`: whether `version`'s vdb-recorded `SLOT` (main+sub)
-/// differs from the repo's *current* ebuild for that exact version.
-/// Portage: depgraph.py, _changed_slot.
-///
-/// Scope cut: Portage's consumers of `_changed_slot` live in
-/// binary-package/slot-operator-rebuild scheduling portuale has none of;
-/// ported as another independent `PretendOutcome::Reinstall` trigger
-/// instead -- the same "report a reinstall" simplification
-/// `--changed-deps` established. Re-reads the repo's raw `SLOT` value
-/// directly (not `Candidate::slot`, which keeps the main component only).
-/// A repo-side lookup that fails reports "unchanged" (`false`), matching
-/// Portage's `_equiv_ebuild(pkg) is None` -> `False`.
+/// `--changed-slot`: whether the installed `version` has another `SLOT` than
+/// its ebuild has now.
 pub(crate) fn slot_changed(
     gate: CategoryGate<'_>,
     root: &Path,
@@ -361,31 +351,27 @@ pub(crate) fn slot_changed(
     package: &str,
     version: &str,
 ) -> bool {
-    let vdb_slot = read_vdb_slot(root, category, package, version);
+    let recorded = read_vdb_slot(root, category, package, version);
+    ebuild_slot_differs(gate, (category, package, version), &recorded)
+}
 
+/// Whether the ebuild of a version now has another `(slot, sub-slot)` than
+/// `recorded`, the one a package was built with. `false` when that version has
+/// no readable ebuild.
+/// Portage: depgraph.py, _changed_slot
+pub(crate) fn ebuild_slot_differs(
+    gate: CategoryGate<'_>,
+    (category, package, version): (&str, &str, &str),
+    recorded: &(String, String),
+) -> bool {
     let Ok(repo_candidates) = gate.repo_candidates(category, package) else {
         return false;
     };
-    let Some(resolved) = repo_candidates
+    repo_candidates
         .iter()
         .filter(|c| c.version == version)
         .max_by_key(|c| c.repo_priority)
-    else {
-        return false;
-    };
-    let pf = format!("{package}-{version}");
-    let Ok(metadata) = repo_aux_metadata(&resolved.repo_location, category, &pf) else {
-        return false;
-    };
-    let repo_slot = split_slot(
-        metadata
-            .get("SLOT")
-            .map(String::as_str)
-            .unwrap_or("")
-            .trim(),
-    );
-
-    vdb_slot != repo_slot
+        .is_some_and(|ebuild| (&ebuild.slot, &ebuild.sub_slot) != (&recorded.0, &recorded.1))
 }
 
 /// Arguments of [`excluded_slot_moves`].

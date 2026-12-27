@@ -314,6 +314,7 @@ pub(crate) fn quickpkg_direct_index_entries(source_root: &Path) -> Vec<HashMap<S
         entry.insert("CPV".to_string(), format!("{cat}/{name}-{ver}"));
         entry.insert("SLOT".to_string(), slot);
         for key in [
+            "CHOST",
             "KEYWORDS",
             "USE",
             "IUSE",
@@ -439,6 +440,7 @@ fn build_binary_candidates(
                 .get("USER_PATCHES")
                 .map(|s| s.to_lowercase())
                 .unwrap_or_default(),
+            chost: entry.get("CHOST").cloned().unwrap_or_default(),
         });
     }
     candidates

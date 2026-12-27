@@ -406,6 +406,7 @@ fn installed_version_visible(
         eapi,
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+        chost: String::new(),
     };
     is_visible(&candidate, &atom.category, &atom.package, config)
 }

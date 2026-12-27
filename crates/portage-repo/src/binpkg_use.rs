@@ -12,6 +12,9 @@ pub(crate) struct BinpkgRespectUseOkArgs<'a> {
     pub(crate) newuse: bool,
     pub(crate) changed_use: bool,
     pub(crate) respect_use: bool,
+    /// The `flag`/`-flag` values some dependency asks for: a binary may differ
+    /// from the configured USE in these.
+    pub(crate) asked_use: &'a [String],
 }
 
 /// Should this *binary* candidate be rejected for the same-version ebuild?
@@ -59,6 +62,7 @@ pub(crate) fn binpkg_respect_use_ok(args: BinpkgRespectUseOkArgs<'_>) -> bool {
         newuse,
         changed_use,
         respect_use,
+        asked_use,
     } = args;
     let Some(binary_use) = &candidate.binary_use else {
         return true;
@@ -86,6 +90,7 @@ pub(crate) fn binpkg_respect_use_ok(args: BinpkgRespectUseOkArgs<'_>) -> bool {
         candidate.keywords.hash(&mut h);
         candidate.eapi.hash(&mut h);
         candidate.masked_use.hash(&mut h);
+        asked_use.hash(&mut h);
         // The baked USE set: `(BUILD_ID, BUILD_TIME)` names the build (two
         // binhosts can each carry a build 1 of one version, with different
         // USE), so the pair is an exact O(1) stand-in for the set. A `None`
@@ -145,6 +150,7 @@ pub(crate) fn binpkg_respect_use_ok(args: BinpkgRespectUseOkArgs<'_>) -> bool {
         newuse,
         changed_use,
         respect_use,
+        asked_use,
     });
     BRU_CACHE.with(|c| {
         c.borrow_mut().insert(key, result);
@@ -171,6 +177,9 @@ pub(crate) struct BinpkgRespectUseOkUncachedArgs<'a> {
     pub(crate) newuse: bool,
     pub(crate) changed_use: bool,
     pub(crate) respect_use: bool,
+    /// The `flag`/`-flag` values some dependency asks for: a binary may differ
+    /// from the configured USE in these.
+    pub(crate) asked_use: &'a [String],
 }
 
 pub(crate) fn binpkg_respect_use_ok_uncached(args: BinpkgRespectUseOkUncachedArgs<'_>) -> bool {
@@ -183,6 +192,7 @@ pub(crate) fn binpkg_respect_use_ok_uncached(args: BinpkgRespectUseOkUncachedArg
         newuse,
         changed_use,
         respect_use,
+        asked_use,
     } = args;
     #[cfg(test)]
     BRU_UNCACHED_CALLS.with(|c| c.set(c.get() + 1));
@@ -248,6 +258,14 @@ pub(crate) fn binpkg_respect_use_ok_uncached(args: BinpkgRespectUseOkUncachedArg
     };
     let old_enabled: HashSet<String> = old_iuse.intersection(binary_use).cloned().collect();
     let cur_enabled: HashSet<String> = cur_iuse.intersection(&cur_use).cloned().collect();
+    // A value a dependency asks for is no mismatch, unless the profile decides
+    // the flag or the ebuild no longer has it.
+    let asked_for = |flag: &String| {
+        let sign = if old_enabled.contains(flag) { "" } else { "-" };
+        asked_use.contains(&format!("{sign}{flag}"))
+            && cur_iuse.contains(flag)
+            && !forced_flags.contains(flag)
+    };
     let mut flags: HashSet<String> = HashSet::new();
     if newuse || (respect_use && !changed_use) {
         // Portage's `flags -= forced_flags` (Portage depgraph): between
@@ -264,7 +282,21 @@ pub(crate) fn binpkg_respect_use_ok_uncached(args: BinpkgRespectUseOkUncachedArg
     } else if changed_use || respect_use {
         flags.extend(old_enabled.symmetric_difference(&cur_enabled).cloned());
     }
-    flags.is_empty()
+    flags.iter().all(asked_for)
+}
+
+/// The USE values an atom asks for, as `flag` and `-flag`. The atom's
+/// conditional USE dependencies must be resolved already; others are left out.
+pub(crate) fn asked_use_tokens(atom: &portage_dep::Atom) -> Vec<String> {
+    use portage_dep::UseDepOp;
+    let use_deps = atom.use_deps.iter().flatten();
+    use_deps
+        .filter_map(|dep| match dep.op {
+            UseDepOp::Enabled => Some(dep.flag.clone()),
+            UseDepOp::Disabled => Some(format!("-{}", dep.flag)),
+            _ => None,
+        })
+        .collect()
 }
 
 pub(crate) fn filter_usepkg_exclude_include(

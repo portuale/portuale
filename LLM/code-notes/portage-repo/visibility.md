@@ -91,3 +91,7 @@ Keyword, mask and license visibility of a candidate.
 
 ## gate threading (#571)
 - The autounmask suggestion helpers (`suggested_mask/keyword/license_candidate`) carry the gate.
+
+## fn chost_accepted, fn never_usable
+- #1262: a binary's `CHOST` is a mask reason of the candidate (`Candidate::chost`), as in Portage `Package.py` `_eval_masks` and `config.py` `_accept_chost`, so both solvers, the `||` probe and every "have been masked" block know it through `is_visible` and `candidate_masking_reasons`. An empty value is accepted; an invalid expression accepts nothing but a literal match.
+- `never_usable` groups it with the unknown-EAPI mask: no setting that autounmask can suggest lifts either.

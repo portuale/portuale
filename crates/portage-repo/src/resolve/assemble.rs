@@ -1221,5 +1221,6 @@ pub(crate) fn installed_masking_candidate(
         eapi: "8".to_string(),
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+        chost: String::new(),
     })
 }

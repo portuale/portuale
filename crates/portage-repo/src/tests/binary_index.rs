@@ -203,6 +203,7 @@ fn dedup_binary_instances_keeps_newest_build_time_per_group() {
         eapi: "8".to_string(),
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+        chost: String::new(),
 
         masked_use: String::new(),
     };
@@ -268,6 +269,7 @@ fn dedup_binary_instances_prefers_the_visible_build_over_a_masked_newer_one() {
         eapi: "8".to_string(),
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+        chost: String::new(),
 
         masked_use: String::new(),
     };

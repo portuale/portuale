@@ -259,6 +259,34 @@ fn binary_record_accepts_provider(args: BinaryRecordAcceptsArgs<'_>) -> bool {
     })
 }
 
+/// Note the USE values the plan needs beyond the configuration, so that the
+/// next round offers binaries built with them. True when one is new.
+fn note_asked_use(result: &GraphResult, opts: &mut PoolOpts) -> bool {
+    let changes = (result.autounmask_use_changes.iter()).filter_map(|change| {
+        let atom = portage_dep::parse_atom(&change.atom)?;
+        let tokens = change.token.split_whitespace().map(str::to_string);
+        Some((atom, tokens.collect()))
+    });
+    let unsatisfied = (result.use_unsat_deps.iter()).filter_map(|report| {
+        let atom = portage_dep::parse_atom(&report.atom)?;
+        let tokens = crate::asked_use_tokens(&atom);
+        Some((atom, tokens))
+    });
+    let mut new = false;
+    for (atom, tokens) in changes.chain(unsatisfied) {
+        let asked = (opts.asked_use)
+            .entry((atom.category, atom.package))
+            .or_default();
+        for token in tokens {
+            if !asked.contains(&token) {
+                asked.push(token);
+                new = true;
+            }
+        }
+    }
+    new
+}
+
 /// The solve rounds of [`resolve_pubgrub_unstale`].
 pub(crate) fn resolve_pubgrub_rounds(
     req: &ResolveRequest,
@@ -310,7 +338,9 @@ pub(crate) fn resolve_pubgrub_rounds(
             .into_iter()
             .filter(|atom| !opts.extra_atoms.contains(atom))
             .collect();
-        if stale.is_empty() && fresh_rebuild.is_empty() && fresh_atoms.is_empty() {
+        let asks_more_use = (req.usepkg || req.usepkgonly) && note_asked_use(&result, &mut opts);
+        if stale.is_empty() && fresh_rebuild.is_empty() && fresh_atoms.is_empty() && !asks_more_use
+        {
             result.held_back_no_route = seen.no_route;
             name_holder_parents(&mut result, &seen.parents, &seen.rebuilt);
             drop_unrequired_pins(&mut result, &req.atoms, &opts.extra_atoms);

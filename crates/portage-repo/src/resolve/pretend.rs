@@ -897,6 +897,8 @@ fn select_outcome(
             usepkg_exclude,
             usepkg_include,
             gate,
+            changed_slot,
+            asked_use: &asked_use_tokens(&atom),
         },
         ebuilds_shared.as_ref(),
     );
@@ -1431,6 +1433,9 @@ pub(crate) struct CollectBinaryCandidatesArgs<'a> {
     pub(crate) usepkg_exclude: &'a [String],
     pub(crate) usepkg_include: &'a [String],
     pub(crate) gate: CategoryGate<'a>,
+    pub(crate) changed_slot: bool,
+    /// See [`BinpkgRespectUseOkArgs::asked_use`].
+    pub(crate) asked_use: &'a [String],
 }
 
 /// Add the usable binary packages to the candidate pool (--usepkg, --usepkgonly, --getbinpkg).
@@ -1454,6 +1459,8 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
         usepkg_exclude,
         usepkg_include,
         gate,
+        changed_slot,
+        asked_use,
     } = args;
     if usepkg || usepkgonly {
         let mut binary_candidates =
@@ -1496,7 +1503,17 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
                     newuse,
                     changed_use,
                     respect_use: binpkg_respect_use,
+                    asked_use,
                 })
+            });
+        }
+        // `--changed-slot`: a binary built for another slot than its ebuild
+        // has now is out of date.
+        // Portage: depgraph.py, _wrapped_select_pkg_highest_available_imp
+        if changed_slot {
+            binary_candidates.retain(|c| {
+                let recorded = (c.slot.clone(), c.sub_slot.clone());
+                !ebuild_slot_differs(gate, (&atom.category, &atom.package, &c.version), &recorded)
             });
         }
         // `--binpkg-respect-user-patches` (default on, also with
@@ -1533,14 +1550,20 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
         // Portage: depgraph.py
         let uev = use_ebuild_visibility();
         if (!usepkgonly || uev) && !binary_candidates.is_empty() {
+            // Under `--usepkgonly` the pool has no ebuilds; the option asks
+            // about the repository all the same.
+            let from_repo = usepkgonly
+                .then(|| gate.repo_candidates(&atom.category, &atom.package).ok())
+                .flatten();
+            let ebuilds = from_repo.as_deref().unwrap_or(candidates);
             let ebuild_visible_at = |ver: &str| {
-                candidates.iter().any(|c| {
+                ebuilds.iter().any(|c| {
                     c.source == CandidateSource::Ebuild
                         && c.version == ver
                         && is_visible(c, &atom.category, &atom.package, config)
                 })
             };
-            let some_ebuild_matches_atom = candidates.iter().any(|c| {
+            let some_ebuild_matches_atom = ebuilds.iter().any(|c| {
                 c.source == CandidateSource::Ebuild
                     && is_visible(c, &atom.category, &atom.package, config)
                     && {

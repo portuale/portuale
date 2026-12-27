@@ -103,5 +103,8 @@ pub fn is_visible_base_fingerprint(config: &Config) -> u64 {
     config.package_properties.hash(&mut h);
     config.accept_restrict.hash(&mut h);
     config.package_accept_restrict.hash(&mut h);
+    for key in ["ACCEPT_CHOSTS", "CHOST"] {
+        config.other_vars.get(key).hash(&mut h);
+    }
     h.finish()
 }

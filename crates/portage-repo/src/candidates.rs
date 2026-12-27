@@ -63,6 +63,9 @@ pub struct Candidate {
     /// carry `""` (never filtered). Lowercase hex, like Portage.
     // Portage: Package.py, `user_patches`
     pub user_patches: String,
+    /// The `CHOST` this binary was built for; empty for ebuilds and for a
+    /// record that does not say.
+    pub chost: String,
 }
 
 impl Candidate {
@@ -95,6 +98,7 @@ impl Candidate {
             eapi: _,          // field-ok: grammar selection, not matched
             binary_deps: _,   // field-ok: --binpkg-changed-deps data, not matched
             user_patches: _,  // field-ok: --binpkg-respect-user-patches data, not matched
+            chost: _,         // field-ok: a mask reason, not an atom property
         } = self;
         format!("{category}/{package}-{version}:{slot}/{sub_slot}::{repo_name}")
     }
@@ -305,6 +309,7 @@ pub(crate) fn list_candidates_uncached(
                         build_time: None,
                         eapi,
                         user_patches: String::new(),
+                        chost: String::new(),
                         binary_deps: HashMap::new(),
                     });
                 }
@@ -335,6 +340,7 @@ pub(crate) fn list_candidates_uncached(
                 build_id: None,
                 build_time: None,
                 user_patches: String::new(),
+                chost: String::new(),
                 // Every cache entry carries `EAPI` (egencache writes it);
                 // without one the ebuild predates the format: EAPI 0.
                 eapi: metadata

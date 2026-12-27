@@ -385,6 +385,10 @@ pub(crate) fn candidate_masking_reasons(
         reasons.push(format!("{kmask} keyword"));
     }
 
+    if !chost_accepted(config, &candidate.chost) {
+        reasons.push(format!("CHOST: {}", candidate.chost));
+    }
+
     // `invalid` reasons go last, after the masking-status ones.
     reasons.extend(invalid_dep_reasons(candidate, category, package, config));
 
@@ -706,6 +710,7 @@ fn masked_rows_for_pool_inner(
                         newuse: g.newuse,
                         changed_use: g.changed_use,
                         respect_use: g.respect_use,
+                        asked_use: &asked_use_tokens(atom),
                     })
                 });
             if mismatched {

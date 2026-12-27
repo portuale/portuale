@@ -75,6 +75,9 @@ pub(crate) struct BinPool {
     /// `cat/pkg-ver` of binaries a solve found stale: not offered, so the
     /// ebuild of that version is.
     pub(crate) masked: HashSet<String>,
+    pub(crate) changed_slot: bool,
+    /// See [`PoolOpts::asked_use`].
+    pub(crate) asked_use: HashMap<(String, String), Vec<String>>,
 }
 
 impl LoadedVersion {
@@ -133,6 +136,9 @@ pub(crate) struct Relax {
 pub(crate) struct PoolOpts {
     pub(crate) relax: Relax,
     pub(crate) masked_binaries: HashSet<String>,
+    /// The USE values the last plan's dependencies ask of a package beyond its
+    /// configuration: a binary built with them is offered.
+    pub(crate) asked_use: HashMap<(String, String), Vec<String>>,
     /// Installed cpvs a holder pass schedules as rebuilds so they follow
     /// an upgrade.
     pub(crate) extra_rebuild: HashSet<String>,
@@ -236,6 +242,8 @@ impl LazyRepo {
                 exclude: req.usepkg_exclude.clone(),
                 include: req.usepkg_include.clone(),
                 masked: opts.masked_binaries.clone(),
+                changed_slot: req.changed_slot,
+                asked_use: opts.asked_use.clone(),
             }),
         };
         // Under deep, an installed cpv's own vdb deps decide what it reaches
@@ -440,6 +448,10 @@ impl LazyRepo {
             usepkg_exclude: &pool.exclude,
             usepkg_include: &pool.include,
             gate: self.gate(),
+            changed_slot: pool.changed_slot,
+            asked_use: (pool.asked_use)
+                .get(&(category.to_string(), package.to_string()))
+                .map_or(&[], Vec::as_slice),
         });
         for candidate in candidates
             .iter()

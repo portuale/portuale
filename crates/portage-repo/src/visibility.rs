@@ -164,6 +164,34 @@ pub(crate) fn metadata_key_accepted_uncached(args: MetadataKeyAcceptedUncachedAr
     }
 }
 
+/// Whether this machine takes a package built for `chost`. `ACCEPT_CHOSTS`
+/// lists the accepted ones as regular expressions, `CHOST` is its default. An
+/// ebuild, or a record without `CHOST`, is accepted.
+// Portage: config.py, _accept_chost
+pub(crate) fn chost_accepted(config: &portage_profile::Config, chost: &str) -> bool {
+    if chost.is_empty() {
+        return true;
+    }
+    let setting = |key| {
+        portage_profile::env_over_config_scalar(config, key)
+            .filter(|value| !value.trim().is_empty())
+    };
+    let Some(accepted) = setting("ACCEPT_CHOSTS").or_else(|| setting("CHOST")) else {
+        return true;
+    };
+    let patterns: Vec<&str> = accepted.split_whitespace().collect();
+    patterns.contains(&chost)
+        || regex::Regex::new(&format!("^({})$", patterns.join("|")))
+            .is_ok_and(|accepts| accepts.is_match(chost))
+}
+
+/// Whether no setting can make this candidate usable: its EAPI is unknown, or
+/// it was built for a `CHOST` this machine does not take.
+// Portage: getmaskingstatus.py
+fn never_usable(candidate: &Candidate, config: &portage_profile::Config) -> bool {
+    !md5_dict::eapi_is_supported(&candidate.eapi) || !chost_accepted(config, &candidate.chost)
+}
+
 /// The config side of the `is_visible` memo key: the frozen visibility
 /// base plus the live `autounmask_use`. A post-resolve mutation fails
 /// loudly in debug instead of poisoning the memo.
@@ -237,6 +265,7 @@ pub fn is_visible(
         candidate.repo_location.hash(&mut h);
         candidate.eapi.hash(&mut h);
         candidate.masked_use.hash(&mut h);
+        candidate.chost.hash(&mut h);
         // Sorted so iteration order never perturbs the key.
         let mut dep_keys: Vec<(&String, &String)> = candidate.binary_deps.iter().collect();
         dep_keys.sort_unstable();
@@ -271,12 +300,7 @@ pub(crate) fn is_visible_uncached(
 ) -> bool {
     #[cfg(test)]
     IV_UNCACHED_CALLS.with(|c| c.set(c.get() + 1));
-    // An EAPI Portage itself does not know masks the candidate outright,
-    // before every other check (its `getmaskingstatus` EAPI reason needs
-    // only the head value). Ebuild and binary alike: a binpkg whose index
-    // `EAPI` is unknown never merges.
-    // Portage: getmaskingstatus.py
-    if !md5_dict::eapi_is_supported(&candidate.eapi) {
+    if never_usable(candidate, config) {
         return false;
     }
     let candidate_str = candidate.match_str(category, package);
@@ -381,9 +405,7 @@ pub(crate) fn visible_with_relax(args: VisibleWithRelaxArgs<'_>) -> bool {
         relax_keywords,
         relax_masks,
     } = args;
-    // The EAPI mask is never relaxed (Portage offers no unmask for it).
-    // Portage: getmaskingstatus.py
-    if !md5_dict::eapi_is_supported(&candidate.eapi) {
+    if never_usable(candidate, config) {
         return false;
     }
     let candidate_str = candidate.match_str(category, package);
@@ -475,9 +497,7 @@ pub(crate) fn keyword_masked_only(
     package: &str,
     config: &portage_profile::Config,
 ) -> bool {
-    // "Masked by KEYWORDS alone" never holds for an EAPI-masked candidate
-    // (its mask reason is the lone `EAPI <eapi>`).
-    if !md5_dict::eapi_is_supported(&candidate.eapi) {
+    if never_usable(candidate, config) {
         return false;
     }
     let candidate_str = candidate.match_str(category, package);
@@ -563,8 +583,7 @@ pub(crate) fn mask_masked_only(
     package: &str,
     config: &portage_profile::Config,
 ) -> bool {
-    // Same EAPI-mask exclusivity as `keyword_masked_only` above.
-    if !md5_dict::eapi_is_supported(&candidate.eapi) {
+    if never_usable(candidate, config) {
         return false;
     }
     let candidate_str = candidate.match_str(category, package);
@@ -663,8 +682,7 @@ pub(crate) fn license_masked_only(
     package: &str,
     config: &portage_profile::Config,
 ) -> bool {
-    // Same EAPI-mask exclusivity as `keyword_masked_only` above.
-    if !md5_dict::eapi_is_supported(&candidate.eapi) {
+    if never_usable(candidate, config) {
         return false;
     }
     let candidate_str = candidate.match_str(category, package);

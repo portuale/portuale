@@ -24,6 +24,7 @@ fn candidate_iuse_and_use_reads_a_binarys_own_baked_use() {
         eapi: "8".to_string(),
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+        chost: String::new(),
 
         masked_use: String::new(),
     };
@@ -57,6 +58,7 @@ fn best_binary_build_time_is_the_newest_binary_of_the_version() {
         eapi: "8".to_string(),
         binary_deps: HashMap::new(),
         user_patches: String::new(),
+        chost: String::new(),
 
         masked_use: String::new(),
     };
@@ -786,6 +788,7 @@ fn binary_deps_changed_answers_per_recorded_deps_even_when_asked_repeatedly() {
         eapi: "8".to_string(),
         binary_deps: HashMap::from([("RDEPEND".to_string(), rdepend.to_string())]),
         user_patches: String::new(),
+        chost: String::new(),
 
         masked_use: String::new(),
     };

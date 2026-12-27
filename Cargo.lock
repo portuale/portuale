@@ -2071,6 +2071,7 @@ dependencies = [
  "portage-util",
  "portage-vdb",
  "portage-versions",
+ "regex",
  "tempfile",
 ]
 

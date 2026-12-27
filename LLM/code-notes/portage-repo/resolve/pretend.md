@@ -148,3 +148,7 @@ Selecting one atom's candidate (`resolve_pretend`).
 
 ## struct SelectOptions / fn select_outcome (`force_source`, #1214)
 - `force_source` is true for a `--rebuild-if-*` seed (set in `resolve_queue_atom`); `select_outcome` retains only non-binary candidates after `collect_memoized`, mirroring Portage's `pkg.built and root_slot in self._rebuild.rebuild_list: continue` (`depgraph.py:8277`). Unit pin `tests::pretend::force_source_skips_a_binary_candidate`.
+
+## fn collect_binary_candidates (2026-12-27)
+- The only place that filters binaries, for selection, `candidate_pool`, greedy slots and the pubgrub pool.
+- #1271: `--use-ebuild-visibility` with `--usepkgonly` reads the repository, because the starting pool has no ebuilds then; before, it refused every binary. Portage `_equiv_ebuild_visible` asks `portdb` whatever `dbs` holds.
