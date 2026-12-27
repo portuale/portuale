@@ -316,11 +316,28 @@ pub(crate) fn slot_operator_unsatisfied_probe_full(
                             tag.clone(),
                         ));
                     } else {
+                        // Portage's `_replace_installed_atom`: the exact cpv
+                        // ebuild in any slot first, then the installed slot.
+                        let replacement_slot = tree
+                            .iter()
+                            .find(|c| {
+                                c.source == CandidateSource::Ebuild
+                                    && c.version == *installed_version
+                                    && is_visible(c, &owner.0, &owner.1, config)
+                                    && !masked_version(owner, &c.version)
+                                    && !excluded.iter().any(|ex| {
+                                        matches_cli_option_atom(
+                                            ex,
+                                            &c.match_str(&owner.0, &owner.1),
+                                        )
+                                    })
+                            })
+                            .map_or_else(|| parent_slot.clone(), |c| c.slot.clone());
                         seeds.insert(owner.clone());
                         seed_slots
                             .entry(owner.clone())
                             .or_default()
-                            .insert(parent_slot.clone());
+                            .insert(replacement_slot);
                     }
                     break;
                 }

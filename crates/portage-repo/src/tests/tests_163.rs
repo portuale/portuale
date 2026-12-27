@@ -1692,6 +1692,43 @@ fn resolve_pretend_same_version_in_another_slot_is_a_new_slot_install() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A masked installed instance in another slot falls through to the fresh
+/// slot instead of being kept under `--update`.
+#[test]
+fn resolve_pretend_masked_installed_other_slot_is_a_new_slot_install() {
+    let dir = dir_163("rp-masked-otherslot");
+    let repos = repo_pkgs_163(&dir, &[("dev-libs/rp", "1.0", "0", "", "", "amd64")]);
+    install_163(&dir, "dev-libs", "rp-1.0", "1", &[]);
+    let config = cfg_163();
+    let mut o = RpOpts163::top();
+    o.update = true;
+    o.extra_constraints = vec!["!=dev-libs/rp-1.0[installed]".to_string()];
+    assert_eq!(
+        resolve_163(&repos, &dir, &config, "dev-libs/rp", &o),
+        new_163("1.0")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An installed same-version other-slot instance with no visible ebuild at
+/// its cpv is not kept: a binary in the new slot wins under `--update`.
+#[test]
+fn resolve_pretend_other_slot_install_without_visible_ebuild_is_a_new_slot_install() {
+    let dir = dir_163("rp-noebuild-otherslot");
+    let repos = repo_pkgs_163(&dir, &[("dev-libs/rp", "2.0", "2", "", "", "amd64")]);
+    install_163(&dir, "dev-libs", "rp-1.0", "1", &[]);
+    let mut config = cfg_163();
+    config.scanned_binpkgs = Some(vec![binpkg_163("dev-libs/rp-1.0", "0", &[])]);
+    let mut o = RpOpts163::top();
+    o.update = true;
+    o.usepkg = true;
+    assert_eq!(
+        resolve_163(&repos, &dir, &config, "=dev-libs/rp-1.0", &o),
+        new_163("1.0")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// An installed same-version same-slot dependency atom is
 /// `AlreadyInstalled`: `candidate_is_installed` needs both `==`s.
 #[test]

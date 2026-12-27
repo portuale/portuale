@@ -106,6 +106,7 @@ Selecting one atom's candidate (`resolve_pretend`).
 - Original comment citations: Portage: depgraph.py:8492 matched_packages[-1]
 
 ## fn classify_best_against_installed
+- Backlog #1223: the same-version-other-slot keep (`#393`) applies only while the installed instance is unmasked (no `[installed]` negative in `extra_constraints`) and a visible ebuild exists at that cpv (`_equiv_ebuild_visible`, `depgraph.py:7789`). A masked installed parent from the missing-dependency backtrack falls through to the tree ebuild in its new slot (g2_slotmove case 1), and a binary-only new slot wins when no ebuild exists (g2_binslot). Unit pins: `resolve_pretend_masked_installed_other_slot_is_a_new_slot_install`, `resolve_pretend_other_slot_install_without_visible_ebuild_is_a_new_slot_install`.
 - `policykit` (global flag `systemd`'s ebuild now defaults on) shows `[ebuild R] … policykit*` at rc 0; the child-flip block records an autounmask change only when the *effective* USE still can't satisfy the atom (`mime-types [nginx]` -> rc 1).
 - `dependency_avoid_update_candidate` above already made the same vdb-USE check and returned `None`, so a `best` that reaches here really is a same-version installed one the atom's `[flag]` isn't satisfied by.
 - The child-flip block records an autounmask change only when the *effective* USE still can't satisfy the atom (`mime-types[nginx]` -> rc 1). Forcing a `Reinstall` here (rather than `AlreadyInstalled`) is what routes the entry through that block at all.

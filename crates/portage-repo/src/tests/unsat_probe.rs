@@ -300,6 +300,34 @@ fn slot_operator_unsatisfied_probe_seeds_a_replacement_parent() {
         .is_empty(),
         "a different-slot replacement stays a dead end"
     );
+    // The seed names the replacement ebuild's own slot: an ebuild at the
+    // installed cpv in another slot beats the lower version in the installed
+    // slot that made the probe hit.
+    let (base_slot, repos_slot) = unsat_base(
+        "slotmove-seed",
+        &[("unsatpar", built)],
+        &[("unsatpar", "1", "1"), ("unsatpar", "0", "0")],
+    );
+    let (seeds_slot, _, slots_slot) =
+        slot_operator_unsatisfied_probe_full(SlotOperatorUnsatisfiedProbeFullArgs {
+            root: &base_slot,
+            entries: &entries,
+            slot_want: &slot_want,
+            pullers: &pullers,
+            masked: &masked,
+            with_bdeps: false,
+            excluded: &[],
+            config: &config,
+            gate: crate::test_gate(&repos_slot),
+            local_binpkg: None,
+            usepkgonly: false,
+        });
+    assert_eq!(seeds_slot, BTreeSet::from([par.clone()]));
+    assert_eq!(
+        slots_slot.get(&par),
+        Some(&BTreeSet::from(["1".to_string()])),
+        "the seeded slot is the replacement ebuild's slot"
+    );
     // An owner with no installed instance is not a parent at all.
     let (base_u, repos_u) = unsat_base("uninstalled", &[], &[("unsatpar", "1", "0")]);
     assert!(

@@ -292,10 +292,29 @@ pub(crate) fn apply_outcome_fallbacks(
     // Each root has its own replace set.
     let replaces = |version: &str| {
         if item_targets_running_root {
-            bp.replaces_running(atom_root, key, version)
-        } else {
-            bp.replaces_installed(atom_root, key, version)
+            return bp.replaces_running(atom_root, key, version);
         }
+        if bp.replaces_installed(atom_root, key, version) {
+            return true;
+        }
+        // A replacement ebuild at the same version in another slot (a SLOT
+        // move without a new version): the replace set names the ebuild's
+        // slot, not the installed one.
+        // Portage: depgraph.py, _replace_installed_atom
+        if !bp.slot_operator_replace_installed.contains(key) {
+            return false;
+        }
+        let Some(slots) = bp.slot_operator_replace_slots.get(key) else {
+            return false;
+        };
+        ctx.gate().repo_candidates(&key.0, &key.1).is_ok_and(|cs| {
+            cs.iter().any(|c| {
+                c.source == CandidateSource::Ebuild
+                    && c.version == version
+                    && slots.contains(&c.slot)
+                    && is_visible(c, &key.0, &key.1, config)
+            })
+        })
     };
     // A rebuilt package selected like an argument may come back as a plain
     // reinstall of the best version: it is still the slot-operator rebuild.

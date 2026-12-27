@@ -1984,14 +1984,32 @@ pub(crate) fn classify_best_against_installed(
         }
         // The same version already installed in another slot (a slot move
         // that `--package-moves=n` left unapplied): under `--update` Portage
-        // keeps the installed instance, as the cpv is equal.
+        // keeps the installed instance, as the cpv is equal and its ebuild is
+        // still visible. A masked instance, or no visible ebuild at that cpv,
+        // falls through to the fresh slot.
         // Portage: depgraph.py, _wrapped_select_pkg_highest_available_imp
         None if update
             && !empty
             && !(newuse || changed_use || changed_deps || changed_slot || newrepo)
-            && installed_pairs
-                .iter()
-                .any(|(v, slot, _)| *v == best.version && *slot != best.slot) =>
+            && installed_pairs.iter().any(|(v, slot, _)| {
+                *v == best.version
+                    && *slot != best.slot
+                    && !installed_version_masked(
+                        extra_constraints,
+                        &atom.category,
+                        &atom.package,
+                        v,
+                    )
+                    && gate
+                        .repo_candidates(&atom.category, &atom.package)
+                        .is_ok_and(|cs| {
+                            cs.iter().any(|c| {
+                                c.source == CandidateSource::Ebuild
+                                    && c.version == *v
+                                    && is_visible(c, &atom.category, &atom.package, config)
+                            })
+                        })
+            }) =>
         {
             Ok(PretendOutcome::AlreadyInstalled {
                 version: best.version.clone(),
