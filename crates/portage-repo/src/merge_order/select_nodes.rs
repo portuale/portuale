@@ -532,7 +532,7 @@ pub(crate) fn select_second_rung(args: SelectSecondRungArgs<'_>) -> ControlFlow<
                 *selected = Some(if let Some(&first) = sub_leaves.first() {
                     vec![first]
                 } else if sub.len() > 1 {
-                    harvest_cycle(g, &sub)
+                    harvest_cycle(g, entries, &sub)
                 } else {
                     sub.into_iter().collect()
                 });

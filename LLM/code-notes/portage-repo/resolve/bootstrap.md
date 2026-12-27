@@ -118,3 +118,6 @@ Charter 2a bootstrap (backlog #753): the resolver-side synthesis.
   boot shape cannot express it, so such an edge is never reduced. One
   shared predicate for the guard map and the `deps` filter, so the two
   cannot disagree.
+
+## fn consumers_after
+- #1266: a package outside the cycle that needs the rebuilt one is moved behind the definitive build. The old placement looked only at build-time edges, so `top` (RDEPEND) was merged first, and `gpcyclec` (DEPEND `gpcyclea[x]`) was built against the temporary `-x` build, which does not satisfy it. PDEPEND edges do not count. The relation is closed: whatever needs a moved package needs the rebuilt one through it.

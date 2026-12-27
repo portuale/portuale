@@ -152,3 +152,6 @@ Selecting one atom's candidate (`resolve_pretend`).
 ## fn collect_binary_candidates (2026-12-27)
 - The only place that filters binaries, for selection, `candidate_pool`, greedy slots and the pubgrub pool.
 - #1271: `--use-ebuild-visibility` with `--usepkgonly` reads the repository, because the starting pool has no ebuilds then; before, it refused every binary. Portage `_equiv_ebuild_visible` asks `portdb` whatever `dbs` holds.
+
+## fn collect_binary_candidates
+- #1217: an ebuild that this backtracking node masks no longer counts as "a visible ebuild matched", so a binary without an ebuild may take its place and break a cycle.

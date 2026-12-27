@@ -392,6 +392,13 @@ impl<'a> ResolveCtx<'a> {
         super::feedback::live_reachable_consumers(self, entries)
     }
 
+    /// The target root, and the running root when it is another one.
+    pub(crate) fn roots(&self) -> Vec<&'a Path> {
+        std::iter::once(self.root)
+            .chain(self.cross_root())
+            .collect()
+    }
+
     /// The running root this walk resolves build-time groups against, if it
     /// differs from the target root.
     pub(crate) fn cross_root(&self) -> Option<&'a Path> {

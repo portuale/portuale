@@ -1547,7 +1547,8 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
                 })
             });
         }
-        // `_equiv_ebuild_visible`: once a visible ebuild has matched the atom, a binary
+        // `_equiv_ebuild_visible`: once a visible ebuild has matched the atom (one this
+        // backtracking node did not mask, else nothing would be left), a binary
         // is only eligible if a visible ebuild exists at its *exact* version (a binhost
         // package whose ebuild left the tree or gained a mask is not merged stale).
         // Skipped for a binhost-only atom and under `--usepkgonly`;
@@ -1573,8 +1574,12 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
                     && is_visible(c, &atom.category, &atom.package, config)
                     && {
                         let s = c.match_str(&atom.category, &atom.package);
-                        portage_dep::match_from_list(atom_str, &[s.as_str()])
-                            .is_some_and(|r| !r.is_empty())
+                        let masked_here = extra_constraints
+                            .iter()
+                            .any(|ec| ec.starts_with('!') && !extra_constraint_admits(ec, &s));
+                        !masked_here
+                            && portage_dep::match_from_list(atom_str, &[s.as_str()])
+                                .is_some_and(|r| !r.is_empty())
                     }
             });
             if some_ebuild_matches_atom || uev {

@@ -182,8 +182,12 @@ pub(crate) fn assemble_result(
         cycle_display_idx = fresh.cycle_display_idx;
     }
 
-    let ignored_runtime_deps =
-        find_ignored_runtime_deps(&pass.entries, ctx.root, &params.circular_dependency);
+    // Nothing merges when a cycle has no solution.
+    let ignored_runtime_deps = if circular_deps.is_empty() {
+        find_ignored_runtime_deps(&pass.entries, ctx.root, &params.circular_dependency)
+    } else {
+        Vec::new()
+    };
 
     collect_autounmask_and_conflicts(params, &mut pass, ctx, config);
 
@@ -432,6 +436,7 @@ pub(crate) fn assemble_result(
             config,
             &changes,
             &params.cycle_break,
+            &ctx.roots(),
         )
     } else {
         Vec::new()

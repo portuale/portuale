@@ -160,15 +160,19 @@ fn find_smallest_cycle_pins_the_ladder_and_smallest_pick() {
 fn harvest_cycle_pins_leaf_order_and_installed_preference() {
     // 0 -> 1 runtime; 1 has no children, so it is the first leaf and
     // 0 follows.
+    let entries = [
+        new_entry("dev-libs", "a", "1", vec![]),
+        new_entry("dev-libs", "b", "1", vec![]),
+    ];
     let g = test_graph(2, &[(0, 1, prio(2))]);
     let sub: HashSet<usize> = [0, 1].into_iter().collect();
-    assert_eq!(harvest_cycle(&g, &sub), vec![1, 0]);
+    assert_eq!(harvest_cycle(&g, &entries, &sub), vec![1, 0]);
     // An installed leaf is preferred over a merge-bound one.
     let mut g = test_graph(2, &[]);
     g.installed[0] = true;
     let sub: HashSet<usize> = [0, 1].into_iter().collect();
     assert_eq!(
-        harvest_cycle(&g, &sub),
+        harvest_cycle(&g, &entries, &sub),
         vec![0, 1],
         "the installed leaf is picked first"
     );

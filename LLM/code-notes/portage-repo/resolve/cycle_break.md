@@ -15,3 +15,5 @@
 ## fn cycle_break_adds_deps
 - An atom is not added when the current USE already requires the same atom with at least the same USE dependencies (`atom_requires`). A plain string comparison, as Portage's `_adds_deps` uses, would call `dep` new when the current USE asks for `dep[flag]` (from `dep[flag?]`), and refuse a valid break once it is asked for turned-off flags too.
 
+## fn cycle_break_adds_deps
+- #1226: a dependency only the temporary build has is accepted when it is installed in every root involved, or when the complete build already depends on the same package and the plan's instance satisfies it (`dev-libs/c[!x?]`). Portage 3.0.84 accepts any, also a missing one, which its plan then lacks; portuale still refuses that.

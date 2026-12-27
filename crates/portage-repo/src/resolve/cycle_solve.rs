@@ -92,6 +92,8 @@ pub(crate) fn solve_cycle_with_use_changes(
             schedule: &grown.cycle_break,
             bases: None,
             reaching: false,
+            roots: &ctx.roots(),
+            config,
         })
     } else {
         Vec::new()
