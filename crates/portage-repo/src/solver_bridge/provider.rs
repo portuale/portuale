@@ -108,7 +108,7 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
         let cp = format!("{cpn}");
         let versions = self.lazy.load_versions(&cp).unwrap_or_default();
         let mut out = Vec::new();
-        for record in &versions {
+        for record in versions.iter() {
             // #34 S2: without deep, an installed package that is not being rebuilt
             // is a leaf: Portage sends its deps to `_ignored_deps` instead of
             // expanding them. under `--deep=N` only installed cpvs

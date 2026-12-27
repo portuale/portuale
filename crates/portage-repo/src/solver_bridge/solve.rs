@@ -847,7 +847,7 @@ pub(crate) fn holder_fix(
                     let Some(rec) = lazy
                         .load_versions(&format!("{}/{}", holder.category, holder.package))
                         .ok()
-                        .and_then(|vs| vs.into_iter().find(|v| &v.version == ver))
+                        .and_then(|vs| vs.iter().find(|v| &v.version == ver).cloned())
                     else {
                         continue;
                     };
@@ -1011,7 +1011,7 @@ pub(crate) fn plan_requires_move(
         let Some(rec) = lazy
             .load_versions(&format!("{}/{}", m.category, m.package))
             .ok()
-            .and_then(|vs| vs.into_iter().find(|v| &v.version == ver))
+            .and_then(|vs| vs.iter().find(|v| &v.version == ver).cloned())
         else {
             return false;
         };
@@ -1086,7 +1086,7 @@ pub(crate) fn tree_refusal_fix(
         let tree = lazy
             .load_versions(&format!("{}/{}", consumer.category, consumer.package))
             .ok()
-            .and_then(|vs| vs.into_iter().find(|v| v.version == consumer.version))
+            .and_then(|vs| vs.iter().find(|v| v.version == consumer.version).cloned())
             .map_or(deps, |rec| rec.raw_deps);
         let texts: Vec<&str> = keys.iter().map(|k| tree[*k].as_str()).collect();
         let use_flags = super::read_vdb_flag_set(

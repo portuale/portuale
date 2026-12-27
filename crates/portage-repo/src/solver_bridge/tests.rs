@@ -364,8 +364,9 @@ fn a_binary_record_drops_build_time_deps_unless_bdeps_is_on() {
         let lazy = lazy_closure(&req, repos, &seeds, &shallow);
         lazy.load_versions("dev-libs/newpkg")
             .expect("loads newpkg")
-            .into_iter()
+            .iter()
             .find(|v| v.binary.is_some())
+            .cloned()
             .expect("the binary record")
     };
     let off = record_with(false);

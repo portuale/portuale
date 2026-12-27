@@ -33,7 +33,7 @@ pub(crate) fn target_slots(
         return Vec::new();
     };
     let mut best: HashMap<&str, portage_solver::Version> = HashMap::new();
-    for v in &loaded {
+    for v in loaded.iter() {
         let Ok(version) = portage_solver::Version::parse(&v.version) else {
             continue;
         };
@@ -131,7 +131,7 @@ pub(crate) fn root_target_slots(
             let cp = format!("{}", dep.cpn);
             let installed_slots: Vec<String> = installed
                 .iter()
-                .filter(|i| format!("{}/{}", i.category, i.package) == cp)
+                .filter(|i| i.is_cp(&cp))
                 .map(|i| i.slot.clone())
                 .collect();
             // A set member never expands to lower slots.
@@ -227,7 +227,7 @@ pub(crate) fn only_joint_slot(
         .chain(
             installed
                 .iter()
-                .filter(|i| format!("{}/{}", i.category, i.package) == cp)
+                .filter(|i| i.is_cp(cp))
                 .map(|i| (i.version.as_str(), i.slot.as_str())),
         );
     let mut joint = None;
@@ -391,7 +391,7 @@ fn is_replaced_build_self(
         return false;
     }
     installed.iter().any(|inst| {
-        format!("{}/{}", inst.category, inst.package) == cp
+        inst.is_cp(cp)
             && inst.slot == slot
             && match (&dep.op, &dep.version) {
                 (Some(op), Some(version)) => {
@@ -422,9 +422,7 @@ pub(crate) fn without_absent_alternatives(
     classes: &[Vec<portage_solver::DepEntry>; 5],
 ) -> [Vec<portage_solver::DepEntry>; 5] {
     let absent = |cp: &str| {
-        !installed
-            .iter()
-            .any(|inst| format!("{}/{}", inst.category, inst.package) == cp)
+        !installed.iter().any(|inst| inst.is_cp(cp))
             && (!lazy.closure.contains(cp)
                 || lazy
                     .load_versions(cp)
@@ -506,11 +504,10 @@ fn optional_dep_atom_satisfiable(
         portage_solver::Version::parse(candidate)
             .map_or(true, |version| versions.contains(&version))
     };
-    if installed.iter().any(|inst| {
-        format!("{}/{}", inst.category, inst.package) == cp
-            && slot_ok(&inst.slot)
-            && version_ok(&inst.version)
-    }) {
+    if installed
+        .iter()
+        .any(|inst| inst.is_cp(&cp) && slot_ok(&inst.slot) && version_ok(&inst.version))
+    {
         return true;
     }
     lazy.load_versions(&cp).is_ok_and(|loaded| {
@@ -625,7 +622,7 @@ pub(crate) fn installed_satisfies_self(
     installed: &[super::InstalledPackage],
 ) -> bool {
     installed.iter().any(|inst| {
-        if format!("{}/{}", inst.category, inst.package) != cp {
+        if !inst.is_cp(cp) {
             return false;
         }
         if dep.slot_dep.is_some() && target_slot(dep).is_some_and(|pin| pin != inst.slot) {
@@ -762,7 +759,7 @@ pub(crate) fn deep_bounded_depths(
             }
         }
         if let Ok(loaded) = lazy.load_versions(&cp) {
-            for record in &loaded {
+            for record in loaded.iter() {
                 let use_set = lazy.use_of(record);
                 for (class, texts) in record.deps.iter().enumerate() {
                     if (class == 0 || class == 2) && !req.with_bdeps {

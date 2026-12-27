@@ -64,7 +64,7 @@ pub(crate) fn installed_root_targets(
         };
         for slot in root_target_slots(req, lazy, installed, (atom, &dep), &versions) {
             let mut best: Option<portage_solver::Version> = None;
-            for record in &loaded {
+            for record in loaded.iter() {
                 if record.slot != slot {
                     continue;
                 }
@@ -395,7 +395,7 @@ impl KeptInstalled {
             };
             let mut any_visible = false;
             let mut newer_or_equal = false;
-            for record in &loaded {
+            for record in loaded.iter() {
                 if record.slot != inst.slot {
                     continue;
                 }

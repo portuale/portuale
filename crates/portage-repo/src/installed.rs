@@ -773,6 +773,13 @@ pub struct InstalledPackage {
 }
 
 impl InstalledPackage {
+    /// Whether this is a version of `cp` (`category/package`).
+    pub fn is_cp(&self, cp: &str) -> bool {
+        cp.strip_prefix(self.category.as_str())
+            .and_then(|rest| rest.strip_prefix('/'))
+            == Some(self.package.as_str())
+    }
+
     /// `category/package-version`.
     pub fn cpv(&self) -> String {
         format!("{}/{}-{}", self.category, self.package, self.version)

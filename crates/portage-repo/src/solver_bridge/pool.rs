@@ -1,6 +1,7 @@
 //! Lazy repo, vdb and binary fact loading, candidate pool options and the LazyRepo reachability closure.
 
 use crate::solver_bridge::*;
+use std::rc::Rc;
 
 // --- Lazy fact loading -----------------------------------------------------
 
@@ -174,7 +175,7 @@ pub(crate) struct LazyRepo {
     /// traversed to (USE-unevaluated superset); read by the G7 blocker
     /// parent test, never by either engine.
     pub(crate) expanded: HashSet<String>,
-    pub(crate) loaded: RefCell<HashMap<String, Vec<LoadedVersion>>>,
+    pub(crate) loaded: RefCell<HashMap<String, Rc<Vec<LoadedVersion>>>>,
     pub(crate) uses: RefCell<HashMap<String, HashSet<String>>>,
     /// Per-run memo for the installed-deps reader below.
     pub(crate) installed_dep_memo: RefCell<crate::MetaMemo>,
@@ -290,7 +291,7 @@ impl LazyRepo {
             }
             let versions = repo.load_versions(&cp)?;
             let mut refs = Vec::new();
-            for version in &versions {
+            for version in versions.iter() {
                 for class in &version.deps {
                     referenced_cpns(class, &mut refs);
                 }
@@ -306,15 +307,16 @@ impl LazyRepo {
         Ok(repo)
     }
 
-    /// Read + parse every version of one `cat/pkg` (no USE), memoized.
+    /// The listed categories every ebuild lookup is gated on.
     pub(crate) fn gate(&self) -> CategoryGate<'_> {
         CategoryGate::new(&self.repos, &self.categories, &self.config_root)
     }
 
-    /// Read + parse every version of one `cat/pkg` (no USE), memoized.
-    pub(crate) fn load_versions(&self, cp: &str) -> Result<Vec<LoadedVersion>, super::Error> {
+    /// Read + parse every version of one `cat/pkg` (no USE), memoized and
+    /// shared: the answer is asked for once per atom.
+    pub(crate) fn load_versions(&self, cp: &str) -> Result<Rc<Vec<LoadedVersion>>, super::Error> {
         if let Some(cached) = self.loaded.borrow().get(cp) {
-            return Ok(cached.clone());
+            return Ok(Rc::clone(cached));
         }
         let mut versions = Vec::new();
         if let Some((category, package)) = cp.split_once('/') {
@@ -392,9 +394,10 @@ impl LazyRepo {
         {
             self.add_binary_versions(pool, cp, (category, package), &mut versions)?;
         }
+        let versions = Rc::new(versions);
         self.loaded
             .borrow_mut()
-            .insert(cp.to_string(), versions.clone());
+            .insert(cp.to_string(), Rc::clone(&versions));
         Ok(versions)
     }
 
@@ -532,7 +535,7 @@ impl LazyRepo {
     /// One memoized record by `cat/pkg-version`.
     pub(crate) fn record(&self, cp: &str, version: &str) -> Option<LoadedVersion> {
         let versions = self.load_versions(cp).ok()?;
-        versions.into_iter().find(|v| v.version == version)
+        versions.iter().find(|v| v.version == version).cloned()
     }
 
     /// One installed package's five dep strings through the default resolver's

@@ -546,15 +546,12 @@ pub(crate) fn or_branch_standing(
                 installed_blocking,
             };
         };
-        let slot = lazy
-            .load_versions(&cp)
-            .ok()
-            .and_then(|versions| {
-                versions
-                    .into_iter()
-                    .find(|record| record.version == *plan_version)
-            })
-            .map(|record| record.slot);
+        let slot = lazy.load_versions(&cp).ok().and_then(|versions| {
+            versions
+                .iter()
+                .find(|record| record.version == *plan_version)
+                .map(|record| record.slot.clone())
+        });
         let Some(slot) = slot else {
             return OrBranchStanding {
                 qualifies: false,
@@ -572,10 +569,12 @@ pub(crate) fn or_branch_standing(
         if let Some(uds) = atom.use_deps.as_ref()
             && !uds.is_empty()
         {
-            let record = lazy
-                .load_versions(&cp)
-                .ok()
-                .and_then(|versions| versions.into_iter().find(|r| r.version == *plan_version));
+            let record = lazy.load_versions(&cp).ok().and_then(|versions| {
+                versions
+                    .iter()
+                    .find(|r| r.version == *plan_version)
+                    .cloned()
+            });
             let Some(record) = record else {
                 return OrBranchStanding {
                     qualifies: false,
