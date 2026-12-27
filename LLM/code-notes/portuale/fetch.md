@@ -103,6 +103,7 @@ Network fetch of a package's distfiles via `wget` (locking, mirrors, resume, dig
 - Portage `_download_suffix` (`fetch.py:63`): the `.__download__` suffix on the final distfile, so unverified bytes are never under the real name.
 
 ## fn checksum_failure_path
+- 2026-12-27: `set_aside_bad_file` picks the first unused `<n>`. The counter used to restart at 1 in every run, so a rename replaced the file an earlier run had kept as evidence. A failed rename is now reported instead of being announced as done.
 - Portage `_checksum_failure_temp_file` strips `.__download__` from the base before creating `<base>._checksum_failure_.<rand>`; portuale keeps its deterministic counter suffix (`_<n>`).
 
 ## fn fetch_src_uri

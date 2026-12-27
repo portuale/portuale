@@ -522,21 +522,34 @@ fn checksum_failure_path(path: &Path, failure_index: usize) -> PathBuf {
     PathBuf::from(format!("{base}._checksum_failure_{failure_index}"))
 }
 
+/// Moves a file that failed its check aside under the first unused
+/// `._checksum_failure_<n>` name: the user may still want an earlier one.
+fn set_aside_bad_file(path: &Path) -> std::io::Result<PathBuf> {
+    let mut index = 1;
+    let mut bad = checksum_failure_path(path, index);
+    while bad.symlink_metadata().is_ok() {
+        index += 1;
+        bad = checksum_failure_path(path, index);
+    }
+    std::fs::rename(path, &bad)?;
+    Ok(bad)
+}
+
+/// [`set_aside_bad_file`] with the notice about it.
+fn set_aside_for_refetch(path: &Path) {
+    match set_aside_bad_file(path) {
+        Ok(bad) => eprintln!("Refetching... File renamed to '{}'", bad.display()),
+        Err(e) => eprintln!("!!! {}: cannot move it aside: {e}", path.display()),
+    }
+}
+
 /// Move an existing bad final distfile or a useless leftover partial aside:
 /// a wrong final file and a full or longer partial become
 /// `._checksum_failure_<n>`, while a shorter partial is kept to resume.
 // Portage: lib/portage/package/ebuild/fetch.py, _check_distfile
-fn discard_bad_distfile_state(
-    dest: &Path,
-    partial: &Path,
-    expected_size: u64,
-    failure_names: &mut usize,
-) {
+fn discard_bad_distfile_state(dest: &Path, partial: &Path, expected_size: u64) {
     if dest.exists() && !dest.is_dir() {
-        *failure_names += 1;
-        let bad = checksum_failure_path(dest, *failure_names);
-        let _ = std::fs::rename(dest, &bad);
-        eprintln!("Refetching... File renamed to '{}'", bad.display());
+        set_aside_for_refetch(dest);
     }
     if let Ok(meta) = std::fs::metadata(partial)
         && meta.is_file()
@@ -544,10 +557,7 @@ fn discard_bad_distfile_state(
         if meta.len() == 0 {
             let _ = std::fs::remove_file(partial);
         } else if meta.len() >= expected_size {
-            *failure_names += 1;
-            let bad = checksum_failure_path(partial, *failure_names);
-            let _ = std::fs::rename(partial, &bad);
-            eprintln!("Refetching... File renamed to '{}'", bad.display());
+            set_aside_for_refetch(partial);
         }
     }
 }
@@ -559,16 +569,12 @@ fn accept_fsmirror_copy(
     dest: &Path,
     checked: &portage_fetch::DistfileDigests,
     expected_size: u64,
-    failure_names: &mut usize,
 ) -> bool {
     match verify_digests(partial, checked) {
         Ok(()) => std::fs::rename(partial, dest).is_ok(),
         Err(_) if std::fs::metadata(partial).is_ok_and(|m| m.len() < expected_size) => false,
         Err(_) => {
-            *failure_names += 1;
-            let bad = checksum_failure_path(partial, *failure_names);
-            let _ = std::fs::rename(partial, &bad);
-            eprintln!("Refetching... File renamed to '{}'", bad.display());
+            set_aside_for_refetch(partial);
             false
         }
     }
@@ -669,12 +675,11 @@ pub fn fetch_src_uri(
 
         let mut already_verified = dest.is_file() && verify_digests(&dest, &checked).is_ok();
         let partial = download_path(&dest);
-        let mut failure_names = 0usize;
 
         // A final distfile that does not verify is wrong, not a partial;
         // a leftover partial resumes only while shorter than the distfile.
         if !already_verified && distdir_writable(&options.distdir) {
-            discard_bad_distfile_state(&dest, &partial, digests.size, &mut failure_names);
+            discard_bad_distfile_state(&dest, &partial, digests.size);
         }
 
         // `PORTAGE_RO_DISTDIRS`: a verified read-only copy is symlinked into a
@@ -717,13 +722,7 @@ pub fn fetch_src_uri(
                 options,
                 &partial,
             )? {
-                already_verified = accept_fsmirror_copy(
-                    &partial,
-                    &dest,
-                    &checked,
-                    digests.size,
-                    &mut failure_names,
-                );
+                already_verified = accept_fsmirror_copy(&partial, &dest, &checked, digests.size);
             }
         }
 
@@ -837,13 +836,8 @@ pub fn fetch_src_uri(
                         Err(e) => {
                             errors.push(format!("{candidate}: digest verification failed: {e}"));
                             checksum_failures += 1;
-                            failure_names += 1;
-                            // Rename the corrupt partial aside with a
-                            // deterministic counter suffix, preserving it as
-                            // evidence.
-                            let bad_file = checksum_failure_path(&partial, failure_names);
-                            let _ = std::fs::rename(&partial, &bad_file);
-                            eprintln!("Refetching... File renamed to '{}'", bad_file.display());
+                            // Kept as evidence.
+                            set_aside_for_refetch(&partial);
                             // The second failure jumps to the primary URIs; the cap
                             // stops trying further locations at all.
                             if checksum_failures == 2 {

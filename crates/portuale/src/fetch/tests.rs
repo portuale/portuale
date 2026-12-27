@@ -1838,3 +1838,17 @@ fn fetch_src_uri_attempts_a_repeated_candidate_only_once() {
         );
     }
 }
+
+#[test]
+fn a_bad_file_moved_aside_never_replaces_an_earlier_one() {
+    let distdir = tempdir();
+    let dest = distdir.join("a.bin");
+    let aside = |n: usize| fs::read(distdir.join(format!("a.bin._checksum_failure_{n}")));
+    for body in [b"first", b"other"] {
+        fs::write(&dest, body).unwrap();
+        set_aside_for_refetch(&dest);
+        assert!(!dest.exists());
+    }
+    assert_eq!(aside(1).unwrap(), b"first");
+    assert_eq!(aside(2).unwrap(), b"other");
+}
