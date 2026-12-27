@@ -179,7 +179,12 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                     without_absent_alternatives(
                         &self.lazy,
                         &self.installed,
-                        &without_self_alternatives(&cp, &record.slot, &self.installed, classes),
+                        &without_replaced_build_self_deps(
+                            &cp,
+                            &record.slot,
+                            &self.installed,
+                            &without_self_alternatives(&cp, &record.slot, &self.installed, classes),
+                        ),
                     ),
                 );
                 apply_or_overrides_to_classes(&stripped, &record.cpv(), &self.or_overrides)
@@ -253,11 +258,16 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                                 without_absent_alternatives(
                                     &self.lazy,
                                     &self.installed,
-                                    &without_self_alternatives(
+                                    &without_replaced_build_self_deps(
                                         &cp,
                                         &record.slot,
                                         &self.installed,
-                                        source,
+                                        &without_self_alternatives(
+                                            &cp,
+                                            &record.slot,
+                                            &self.installed,
+                                            source,
+                                        ),
                                     ),
                                 ),
                             ),

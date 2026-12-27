@@ -144,6 +144,17 @@ pub(crate) fn solve_pass_slot_conflicts(
                 continue;
             };
             let (_declared, enabled) = slot_conflict_flag_sets(ctx.gate(), config, c, p, k);
+            // Repoint the kept version's own dependency edges; the removed
+            // instance's deps are not the keeper's.
+            refresh_repointed_keeper_deps(RefreshKeeperDepsArgs {
+                state,
+                ctx,
+                category: c,
+                package: p,
+                version: k,
+                meta: &meta,
+                enabled: &enabled,
+            });
             let owner_key = (c.clone(), p.clone());
             for dep_key in ["DEPEND", "RDEPEND", "BDEPEND", "PDEPEND", "IDEPEND"] {
                 let Some(dep_str) = meta.get(dep_key) else {
@@ -187,6 +198,54 @@ pub(crate) fn solve_pass_slot_conflicts(
             }
         }
     }
+}
+
+/// The values [`refresh_repointed_keeper_deps`] reads from its caller.
+struct RefreshKeeperDepsArgs<'a> {
+    state: &'a mut PassState,
+    ctx: &'a ResolveCtx<'a>,
+    category: &'a str,
+    package: &'a str,
+    version: &'a str,
+    meta: &'a std::sync::Arc<HashMap<String, String>>,
+    enabled: &'a HashSet<String>,
+}
+
+/// Replace a repointed merge entry's dependency edges with its own metadata's.
+fn refresh_repointed_keeper_deps(args: RefreshKeeperDepsArgs<'_>) {
+    let RefreshKeeperDepsArgs {
+        state,
+        ctx,
+        category,
+        package,
+        version,
+        meta,
+        enabled,
+    } = args;
+    let Some(idx) = state.entries.iter().position(|e| {
+        e.category == category
+            && e.package == package
+            && merge_bound_version(&e.outcome).map(String::as_str) == Some(version)
+    }) else {
+        return;
+    };
+    let order_keys: &[&str] = if state.entries[idx].targets_running_root {
+        &["DEPEND", "BDEPEND", "RDEPEND", "IDEPEND", "PDEPEND"]
+    } else {
+        &["RDEPEND", "IDEPEND", "PDEPEND", "DEPEND", "BDEPEND"]
+    };
+    let deps = merge_order::dep_edges_from_metadata(meta, enabled, order_keys, false);
+    state.entries[idx].deps = deps;
+    let running = state.entries[idx].targets_running_root;
+    crate::mark_cross_edges(
+        &mut state.entries[idx].deps,
+        ctx.cross_root().is_some(),
+        running,
+    );
+    state.entries[idx].dep_input = Some(std::sync::Arc::new(DepInput {
+        metadata: meta.clone(),
+        use_flags: enabled.clone(),
+    }));
 }
 
 /// Whether a merge keeper has a dependency, outside `||` groups, on a package

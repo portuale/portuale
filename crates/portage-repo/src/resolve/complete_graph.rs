@@ -26,8 +26,59 @@ pub fn complete_graph_auto_enable(args: CompleteGraphAutoEnableArgs<'_>) -> bool
         config,
         gate,
     } = args;
-    entries.iter().any(|e| match &e.outcome {
-        PretendOutcome::Upgrade { .. } | PretendOutcome::Downgrade { .. } => if_new_ver,
+    entries.iter().any(|e| {
+        entry_auto_enables(EntryAutoEnableArgs {
+            entry: e,
+            if_new_use,
+            if_new_ver,
+            if_new_slot,
+            root,
+            config,
+            gate,
+        })
+    })
+}
+
+/// The values [`entry_auto_enables`] reads from its caller.
+struct EntryAutoEnableArgs<'a> {
+    entry: &'a GraphEntry,
+    if_new_use: bool,
+    if_new_ver: bool,
+    if_new_slot: bool,
+    root: &'a Path,
+    config: &'a portage_profile::Config,
+    gate: CategoryGate<'a>,
+}
+
+/// Whether one merge entry triggers complete mode under the switches.
+fn entry_auto_enables(args: EntryAutoEnableArgs<'_>) -> bool {
+    let EntryAutoEnableArgs {
+        entry: e,
+        if_new_use,
+        if_new_ver,
+        if_new_slot,
+        root,
+        config,
+        gate,
+    } = args;
+    let use_changed = |version: &str, installed_version: &str| {
+        merge_use_changed_vs_installed(MergeUseChangedVsInstalledArgs {
+            root,
+            config,
+            category: &e.category,
+            package: &e.package,
+            version,
+            installed_version,
+            gate,
+        })
+        .unwrap_or(false)
+    };
+    match &e.outcome {
+        PretendOutcome::Upgrade { from, to } | PretendOutcome::Downgrade { from, to } => {
+            if_new_ver
+                || (if_new_slot && slot_moved_vs_vdb(root, e, from))
+                || (if_new_use && use_changed(to, from))
+        }
         PretendOutcome::New { .. } if e.new_slot => if_new_ver || if_new_slot,
         PretendOutcome::Reinstall {
             version,
@@ -35,24 +86,20 @@ pub fn complete_graph_auto_enable(args: CompleteGraphAutoEnableArgs<'_>) -> bool
             slot_changed,
             ..
         } => {
-            let (vdb_slot, vdb_sub) = read_vdb_slot(root, &e.category, &e.package, version);
-            let slot_moved = e.slot.as_deref().is_some_and(|slot| {
-                slot != vdb_slot || e.sub_slot.as_deref().is_some_and(|sub| sub != vdb_sub)
-            });
+            let slot_moved = slot_moved_vs_vdb(root, e, version);
             (if_new_ver && (*slot_changed || slot_moved))
                 || (if_new_slot && slot_moved)
-                || (if_new_use
-                    && (!changed_flags.is_empty()
-                        || merge_use_changed_vs_installed(MergeUseChangedVsInstalledArgs {
-                            root,
-                            config,
-                            category: &e.category,
-                            package: &e.package,
-                            version,
-                            gate,
-                        })
-                        .unwrap_or(false)))
+                || (if_new_use && (!changed_flags.is_empty() || use_changed(version, version)))
         }
         _ => false,
+    }
+}
+
+/// Whether the entry's slot or sub-slot differs from the vdb record of
+/// `vdb_version`.
+fn slot_moved_vs_vdb(root: &Path, e: &GraphEntry, vdb_version: &str) -> bool {
+    let (vdb_slot, vdb_sub) = read_vdb_slot(root, &e.category, &e.package, vdb_version);
+    e.slot.as_deref().is_some_and(|slot| {
+        slot != vdb_slot || e.sub_slot.as_deref().is_some_and(|sub| sub != vdb_sub)
     })
 }

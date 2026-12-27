@@ -131,6 +131,9 @@ Constraints that installed reverse dependencies put on an upgrade.
 ## fn merge_use_state
 - The candidate's own effective flags (`candidate_iuse_and_use` -- the profile-resolved set this run merges with, or the baked set for a binary). `None` when no readable candidate exists (an unreadable md5-cache entry); callers fall back to ignoring USE, today's behaviour.
 
+## fn merge_use_changed_vs_installed / struct MergeUseChangedVsInstalledArgs
+- Backlog #1233: `installed_version` names the vdb record the merge is compared with; a `Reinstall` passes its own version, an `Upgrade`/`Downgrade` passes `from` while `version` stays the new `to`.
+
 ## fn merge_use_changed_vs_installed
 - Portage `_complete_graph`'s own USE-change trigger (`depgraph.py:8620-8637`). This is a node-vs-vdb comparison Portage makes unconditionally -- it does NOT go through `--newuse`/`--changed-use` (a bare, reasonless `[ebuild R]` for an explicitly-requested installed package carries no `changed_flags` yet still flips USE and still enables complete mode). `None` when the merge side is unreadable (no md5-cache entry); callers fall back to the entry's own `changed_flags`, today's behaviour.
 

@@ -332,6 +332,85 @@ pub(crate) fn strip_self_from_entry(
         .expect("a one-entry strip keeps one entry")
 }
 
+/// Drop a plain build-time self atom the installed same-slot instance already
+/// satisfies: the merge replaces that instance after the build.
+// Portage: depgraph.py, _add_pkg (Replace Child)
+pub(crate) fn without_replaced_build_self_deps(
+    cp: &str,
+    slot: &str,
+    installed: &[super::InstalledPackage],
+    classes: &[Vec<portage_solver::DepEntry>; 5],
+) -> [Vec<portage_solver::DepEntry>; 5] {
+    std::array::from_fn(|i| {
+        if i == 0 || i == 2 {
+            strip_replaced_build_self(cp, slot, installed, &classes[i])
+        } else {
+            classes[i].clone()
+        }
+    })
+}
+
+fn strip_replaced_build_self(
+    cp: &str,
+    slot: &str,
+    installed: &[super::InstalledPackage],
+    entries: &[portage_solver::DepEntry],
+) -> Vec<portage_solver::DepEntry> {
+    use portage_solver::DepEntry;
+    entries
+        .iter()
+        .filter(|entry| !is_replaced_build_self(entry, cp, slot, installed))
+        .map(|entry| match entry {
+            DepEntry::AllOf(children) => {
+                DepEntry::AllOf(strip_replaced_build_self(cp, slot, installed, children))
+            }
+            DepEntry::UseConditional {
+                flag,
+                negate,
+                children,
+            } => DepEntry::UseConditional {
+                flag: *flag,
+                negate: *negate,
+                children: strip_replaced_build_self(cp, slot, installed, children),
+            },
+            _ => entry.clone(),
+        })
+        .collect()
+}
+
+fn is_replaced_build_self(
+    entry: &portage_solver::DepEntry,
+    cp: &str,
+    slot: &str,
+    installed: &[super::InstalledPackage],
+) -> bool {
+    let portage_solver::DepEntry::Atom(dep) = entry else {
+        return false;
+    };
+    if dep.blocker.is_some() || format!("{}", dep.cpn) != cp || !names_own_slot(dep, slot) {
+        return false;
+    }
+    installed.iter().any(|inst| {
+        format!("{}/{}", inst.category, inst.package) == cp
+            && inst.slot == slot
+            && match (&dep.op, &dep.version) {
+                (Some(op), Some(version)) => {
+                    let Ok(installed_version) = portage_solver::Version::parse(&inst.version)
+                    else {
+                        return true;
+                    };
+                    portage_atom_pubgrub::PortageVersionSet::from_operator(
+                        *op,
+                        dep.glob,
+                        version.clone(),
+                    )
+                    .contains(&installed_version)
+                }
+                _ => true,
+            }
+    })
+}
+
 /// Drops the `||` arms no package can satisfy: an arm naming a cp with no
 /// visible version (none in the closure, or all masked) and no installed instance. The
 /// pubgrub crate drops a dependency on an unknown package, so such an arm

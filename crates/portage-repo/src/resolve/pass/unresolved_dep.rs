@@ -21,6 +21,7 @@ pub(crate) struct RecordUnresolvedDepArgs<'a> {
     pub(crate) depth: u32,
     pub(crate) union_constraints: &'a HashMap<(String, String), Vec<String>>,
     pub(crate) atom: &'a Atom,
+    pub(crate) buildtime_hard: bool,
 }
 
 /// The values [`maybe_missing_dep_backtrack`] reads from its caller.
@@ -86,6 +87,67 @@ fn unmet_build_time_dep_of_installed_parent(
     };
     let bare = atom.split_once('[').map_or(atom, |(b, _)| b);
     crate::installed_binding_is_build_time_only(ctx.root, &format!("{pc}/{pp}-{version}"), bare)
+}
+
+/// The values [`parent_replaces_installed_child`] reads from its caller.
+pub(crate) struct ParentReplacesChildArgs<'a> {
+    pub(crate) outcome: &'a PretendOutcome,
+    pub(crate) key: &'a (String, String),
+    pub(crate) owner: Option<&'a (String, String)>,
+    pub(crate) atom_root: &'a Path,
+    pub(crate) item_targets_running_root: bool,
+    pub(crate) buildtime_hard: bool,
+    pub(crate) state: &'a PassState,
+}
+
+/// Whether a build-time dependency on an installed instance of its own
+/// package is satisfied before the merge that replaces it.
+// Portage: depgraph.py, _add_pkg (Replace Child)
+fn parent_replaces_installed_child(args: ParentReplacesChildArgs<'_>) -> bool {
+    let ParentReplacesChildArgs {
+        outcome,
+        key,
+        owner,
+        atom_root,
+        item_targets_running_root,
+        buildtime_hard,
+        state,
+    } = args;
+    if !buildtime_hard {
+        return false;
+    }
+    let PretendOutcome::AlreadyInstalled { version } = outcome else {
+        return false;
+    };
+    let Some((pc, pp)) = owner else {
+        return false;
+    };
+    if (pc, pp) != (&key.0, &key.1) {
+        return false;
+    }
+    let Some(entry) = failing_parent_entry(state, pc, pp) else {
+        return false;
+    };
+    if merge_bound_version(&entry.outcome).is_none()
+        || entry.targets_running_root != item_targets_running_root
+    {
+        return false;
+    }
+    let (inst_slot, _) = read_vdb_slot(atom_root, &key.0, &key.1, version);
+    if entry.slot.as_deref() != Some(inst_slot.as_str()) {
+        return false;
+    }
+    let slot_key = (
+        key.0.clone(),
+        key.1.clone(),
+        inst_slot,
+        item_targets_running_root,
+    );
+    state
+        .resolved_slots
+        .get(&slot_key)
+        .and_then(|&idx| state.entries.get(idx))
+        .is_some_and(|e| merge_bound_version(&e.outcome).is_some())
 }
 
 /// Remember a missing-dep backtrack trigger for a dependency that matches
@@ -885,10 +947,22 @@ pub(crate) fn record_unresolved_dep(args: RecordUnresolvedDepArgs<'_>) {
         depth,
         union_constraints,
         atom,
+        buildtime_hard,
     } = args;
     if matches!(outcome, PretendOutcome::NoVisibleCandidate)
         && unmet_build_time_dep_of_installed_parent(state, ctx, owner, current_atom)
     {
+        return;
+    }
+    if parent_replaces_installed_child(ParentReplacesChildArgs {
+        outcome: &outcome,
+        key: &key,
+        owner: owner.as_ref(),
+        atom_root,
+        item_targets_running_root,
+        buildtime_hard,
+        state,
+    }) {
         return;
     }
     maybe_missing_dep_backtrack(MaybeMissingDepBacktrackArgs {

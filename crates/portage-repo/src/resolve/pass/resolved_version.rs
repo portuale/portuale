@@ -27,6 +27,7 @@ pub(crate) struct SelectResolvedVersionArgs<'a> {
     pub(crate) depth: u32,
     pub(crate) union_constraints: &'a HashMap<(String, String), Vec<String>>,
     pub(crate) atom: &'a Atom,
+    pub(crate) buildtime_hard: bool,
 }
 
 /// The resolved version for a merge-bound outcome, or the unresolved record.
@@ -51,6 +52,7 @@ pub(crate) fn select_resolved_version(
         depth,
         union_constraints,
         atom,
+        buildtime_hard,
     } = args;
     let resolved_version = match &outcome {
         PretendOutcome::New { version } => Some(version.clone()),
@@ -76,6 +78,7 @@ pub(crate) fn select_resolved_version(
             depth,
             union_constraints,
             atom,
+            buildtime_hard,
         });
         return ControlFlow::Break(());
     };

@@ -2125,6 +2125,62 @@ fn pg34_snew_pubgrub_pvud_keeps_soft_block_unresolved() {
     );
 }
 
+/// The replaced build-time self dep is dropped only when an installed
+/// same-slot instance satisfies it, and only in DEPEND/BDEPEND.
+#[test]
+fn replaced_build_self_dep_is_dropped_for_a_satisfying_same_slot_installed() {
+    use super::super::InstalledPackage;
+    let parse = |text: &str| portage_solver::DepEntry::parse(text).expect("fixture dep parses");
+    let installed = vec![InstalledPackage {
+        category: "dev-libs".to_string(),
+        package: "pg1243self".to_string(),
+        version: "1".to_string(),
+        slot: "0".to_string(),
+    }];
+    let classes = [
+        parse("<dev-libs/pg1243self-2"),
+        parse("<dev-libs/pg1243self-2"),
+        parse("<dev-libs/pg1243self-2"),
+        Vec::new(),
+        Vec::new(),
+    ];
+    let kept =
+        super::without_replaced_build_self_deps("dev-libs/pg1243self", "0", &installed, &classes);
+    assert!(kept[0].is_empty(), "DEPEND self dep dropped");
+    assert!(kept[2].is_empty(), "BDEPEND self dep dropped");
+    assert_eq!(kept[1].len(), 1, "RDEPEND self dep kept");
+    let other_slot = vec![InstalledPackage {
+        category: "dev-libs".to_string(),
+        package: "pg1243self".to_string(),
+        version: "1".to_string(),
+        slot: "1".to_string(),
+    }];
+    let kept =
+        super::without_replaced_build_self_deps("dev-libs/pg1243self", "0", &other_slot, &classes);
+    assert_eq!(
+        kept[0].len(),
+        1,
+        "other-slot installed does not satisfy the build dep"
+    );
+    let wrong_version = vec![InstalledPackage {
+        category: "dev-libs".to_string(),
+        package: "pg1243self".to_string(),
+        version: "2".to_string(),
+        slot: "0".to_string(),
+    }];
+    let kept = super::without_replaced_build_self_deps(
+        "dev-libs/pg1243self",
+        "0",
+        &wrong_version,
+        &classes,
+    );
+    assert_eq!(
+        kept[0].len(),
+        1,
+        "version outside the atom does not satisfy it"
+    );
+}
+
 /// #34 S5 G3: the `||` self-cycle rule keeps what it must: a bare self
 /// atom outside any group, a `^^` self branch, and an all-self `||`
 /// (emptying the group would invent a worse failure); an installed

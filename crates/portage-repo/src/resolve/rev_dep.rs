@@ -257,6 +257,8 @@ pub(crate) struct MergeUseChangedVsInstalledArgs<'a> {
     pub(crate) category: &'a str,
     pub(crate) package: &'a str,
     pub(crate) version: &'a str,
+    /// The installed version whose vdb flags the merge is compared with.
+    pub(crate) installed_version: &'a str,
     pub(crate) gate: CategoryGate<'a>,
 }
 
@@ -272,11 +274,12 @@ pub(crate) fn merge_use_changed_vs_installed(
         category,
         package,
         version,
+        installed_version,
         gate,
     } = args;
     let (merge_use, merge_iuse) = merge_use_state(gate, config, category, package, version)?;
-    let inst_use = read_vdb_flag_set(root, category, package, version, "USE");
-    let inst_iuse = read_vdb_flag_set(root, category, package, version, "IUSE");
+    let inst_use = read_vdb_flag_set(root, category, package, installed_version, "USE");
+    let inst_iuse = read_vdb_flag_set(root, category, package, installed_version, "IUSE");
     if merge_iuse != inst_iuse {
         return Some(true);
     }
@@ -434,6 +437,7 @@ pub(crate) fn reverse_dependency_scan(
                 category: &e.category,
                 package: &e.package,
                 version,
+                installed_version: version,
                 gate,
             })
             .unwrap_or(false)
