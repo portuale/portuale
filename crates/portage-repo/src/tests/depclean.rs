@@ -1476,3 +1476,162 @@ fn show_parents_line_does_not_depend_on_the_order_of_the_edges() {
         crate::depclean::render_show_parents(&other)
     );
 }
+
+#[test]
+fn depclean_cleanlist_takes_the_or_arm_whose_installed_runtime_deps_are_met() {
+    let root = masters_test_root("depclean-healthy-arm");
+    let install = |category: &str, name: &str, rdepend: &str| {
+        let d = root
+            .join("var/db/pkg")
+            .join(category)
+            .join(format!("{name}-1.0"));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("CATEGORY"), format!("{category}\n")).unwrap();
+        std::fs::write(d.join("SLOT"), "0\n").unwrap();
+        if !rdepend.is_empty() {
+            std::fs::write(d.join("RDEPEND"), format!("{rdepend}\n")).unwrap();
+        }
+    };
+    install("dev-libs", "a", "");
+    install("dev-libs", "p", "|| ( virtual/v dev-libs/a )");
+    install("virtual", "v", "dev-libs/b");
+
+    let result = depclean_cleanlist(DepcleanCleanlistArgs {
+        root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
+        world_seeds: &[("dev-libs/p".to_string(), "@selected".to_string())],
+        system_atoms: &[],
+        profile_atoms: &[],
+        args: &[],
+        deselect: true,
+        lib_protected_providers: &[],
+        package_provided: &[],
+    });
+    assert_eq!(
+        result.cleanlist.iter().map(|p| p.cpv()).collect::<Vec<_>>(),
+        vec!["virtual/v-1.0".to_string()]
+    );
+    assert!(result.unresolved.is_empty(), "{:?}", result.unresolved);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn depclean_cleanlist_slot_atom_falls_back_to_the_tree_ebuild_slot() {
+    use md5::Digest as _;
+    use std::fmt::Write as _;
+    let setup = |root: &Path, b_rdepend: &str| {
+        let install = |name: &str, rdepend: &str| {
+            let d = root.join("var/db/pkg/dev-libs").join(format!("{name}-1.0"));
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("CATEGORY"), "dev-libs\n").unwrap();
+            std::fs::write(d.join("SLOT"), "0\n").unwrap();
+            std::fs::write(d.join("EAPI"), "8\n").unwrap();
+            std::fs::write(d.join("repository"), "testrepo\n").unwrap();
+            if !rdepend.is_empty() {
+                std::fs::write(d.join("RDEPEND"), format!("{rdepend}\n")).unwrap();
+            }
+        };
+        install("a", "");
+        install("b", b_rdepend);
+        install("c", "");
+        let repo = root.join("testrepo");
+        let body = "EAPI=8\nDESCRIPTION=\"slot fixture\"\nSLOT=\"1\"\nKEYWORDS=\"amd64\"\n";
+        let ebuild_dir = repo.join("dev-libs/a");
+        std::fs::create_dir_all(&ebuild_dir).unwrap();
+        std::fs::write(ebuild_dir.join("a-1.0.ebuild"), body).unwrap();
+        let md5 = portage_util::hex_lower(&md5::Md5::digest(body.as_bytes()));
+        let mut entry = "DEFINED_PHASES=-\nDESCRIPTION=slot fixture\nEAPI=8\n".to_string();
+        writeln!(entry, "KEYWORDS=amd64\nSLOT=1\n_md5_={md5}").unwrap();
+        let cachedir = repo.join("metadata/md5-cache/dev-libs");
+        std::fs::create_dir_all(&cachedir).unwrap();
+        std::fs::write(cachedir.join("a-1.0"), entry).unwrap();
+        vec![RepoConfig {
+            name: "testrepo".to_string(),
+            location: repo,
+            priority: 0,
+            is_main: true,
+            masters: vec![],
+            profile_formats: vec![],
+            cache_formats: vec![],
+            aliases: vec![],
+            sync_type: None,
+            sync_uri: None,
+            volatile: false,
+            module_specific_options: vec![],
+            eclass_overrides: Vec::new(),
+        }]
+    };
+    let run = |root: &Path, repos: &[RepoConfig]| {
+        depclean_cleanlist(DepcleanCleanlistArgs {
+            root,
+            repos,
+            dynamic_deps: false,
+            ignore_built_slot_operator_deps: false,
+            world_seeds: &[("dev-libs/b".to_string(), "@selected".to_string())],
+            system_atoms: &[],
+            profile_atoms: &[],
+            args: &[],
+            deselect: true,
+            lib_protected_providers: &[],
+            package_provided: &[],
+        })
+    };
+    let root = masters_test_root("depclean-ebuild-slot");
+    let repos = setup(&root, "dev-libs/a:1");
+    let matched = run(&root, &repos);
+    assert_eq!(
+        matched
+            .cleanlist
+            .iter()
+            .map(|p| p.cpv())
+            .collect::<Vec<_>>(),
+        vec!["dev-libs/c-1.0".to_string()]
+    );
+    assert!(matched.unresolved.is_empty(), "{:?}", matched.unresolved);
+    std::fs::remove_dir_all(&root).ok();
+
+    let root = masters_test_root("depclean-ebuild-slot-missing");
+    let repos = setup(&root, "dev-libs/a:2");
+    let missing = run(&root, &repos);
+    assert_eq!(
+        missing.unresolved,
+        vec![("dev-libs/a:2".to_string(), "dev-libs/b-1.0".to_string())]
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn depclean_judges_an_or_arm_by_the_version_it_would_keep() {
+    let root = masters_test_root("depclean-healthy-arm-version");
+    let install = |cpv: &str, slot: &str, rdepend: &str| {
+        let d = root.join("var/db/pkg").join(cpv);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("SLOT"), format!("{slot}\n")).unwrap();
+        std::fs::write(d.join("RDEPEND"), format!("{rdepend}\n")).unwrap();
+    };
+    // The old slot of `v` works, the new one does not: an atom without a slot
+    // keeps the new one, so the `a` arm is the one to keep.
+    install("dev-libs/a-1", "0", "");
+    install("dev-libs/p-1", "0", "|| ( dev-libs/v dev-libs/a )");
+    install("dev-libs/v-1", "1", "");
+    install("dev-libs/v-2", "2", "dev-libs/missing");
+    let result = depclean_cleanlist(DepcleanCleanlistArgs {
+        root: &root,
+        repos: &[],
+        dynamic_deps: false,
+        ignore_built_slot_operator_deps: false,
+        world_seeds: &[("dev-libs/p".to_string(), "@selected".to_string())],
+        system_atoms: &[],
+        profile_atoms: &[],
+        args: &[],
+        deselect: true,
+        lib_protected_providers: &[],
+        package_provided: &[],
+    });
+    let cleaned: Vec<String> = result.cleanlist.iter().map(|p| p.cpv()).collect();
+    assert_eq!(cleaned, ["dev-libs/v-1", "dev-libs/v-2"]);
+    assert!(result.unresolved.is_empty(), "{:?}", result.unresolved);
+    std::fs::remove_dir_all(&root).ok();
+}

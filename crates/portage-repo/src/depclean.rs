@@ -141,10 +141,12 @@ fn anyof_provided_satisfied(nodes: &[AnyOfNode], provided: &dyn Fn(&str) -> bool
 }
 
 /// The atoms a conjunction keeps: its own atoms plus, for each `||` group
-/// not satisfied by `package.provided`, the first satisfied arm's atoms.
+/// not satisfied by `package.provided`, the first arm all of whose packages
+/// are healthy, else the first arm satisfied by the installed set.
 fn collect_anyof_chosen(
     nodes: &[AnyOfNode],
     satisfied: &dyn Fn(&str) -> bool,
+    healthy: &dyn Fn(&str) -> bool,
     provided: &dyn Fn(&str) -> bool,
     out: &mut Vec<String>,
 ) {
@@ -158,8 +160,12 @@ fn collect_anyof_chosen(
                 {
                     continue;
                 }
-                if let Some(arm) = arms.iter().find(|arm| anyof_satisfied(arm, satisfied)) {
-                    collect_anyof_chosen(arm, satisfied, provided, out);
+                let chosen = arms
+                    .iter()
+                    .find(|arm| anyof_satisfied(arm, healthy))
+                    .or_else(|| arms.iter().find(|arm| anyof_satisfied(arm, satisfied)));
+                if let Some(arm) = chosen {
+                    collect_anyof_chosen(arm, satisfied, healthy, provided, out);
                 }
             }
         }
@@ -508,19 +514,7 @@ pub(crate) fn unresolved_runtime_deps(
     } = args;
     // Sub-slot included: Portage `_match_slot` checks it whenever the atom
     // specifies one -- a built `foo:2/3=` dep needs slot 2 sub-slot 3.
-    let candidate_strs: Vec<String> = installed.iter().map(|p| p.match_str(root)).collect();
-    let matches_any = |atom_str: &str, atom: &portage_dep::Atom| -> bool {
-        for (p, cs) in installed.iter().zip(candidate_strs.iter()) {
-            if p.category == atom.category
-                && p.package == atom.package
-                && portage_dep::match_from_list(atom_str, &[cs.as_str()])
-                    .is_some_and(|m| !m.is_empty())
-            {
-                return true;
-            }
-        }
-        false
-    };
+    let installed_set = InstalledSet::new(installed, root, repos);
 
     let mut out: Vec<(String, String)> = Vec::new();
     let mut meta = DepMetaCache {
@@ -577,7 +571,7 @@ pub(crate) fn unresolved_runtime_deps(
                         if pprovided_matches(atom_str, package_provided) {
                             continue;
                         }
-                        if !matches_any(atom_str, &atom) {
+                        if installed_set.matching(atom_str).is_empty() {
                             let edge = (atom_str.to_string(), parent_cpv.clone());
                             if !out.contains(&edge) {
                                 out.push(edge);
@@ -637,46 +631,155 @@ pub struct DepcleanPlanEnd<'a> {
     pub needed: &'a HashSet<String>,
 }
 
-/// Every installed package `atom_str` matches. `candidates` pairs each one
-/// with its match string.
-fn installed_matching<'a>(
-    candidates: &[(String, &'a InstalledPackage)],
-    atom_str: &str,
-) -> Vec<&'a InstalledPackage> {
-    let Some(atom) = portage_dep::parse_atom(atom_str) else {
-        return Vec::new();
-    };
-    candidates
-        .iter()
-        .filter(|(_, p)| p.category == atom.category && p.package == atom.package)
-        .filter(|(cs, _)| {
-            portage_dep::match_from_list(atom_str, &[cs.as_str()]).is_some_and(|m| !m.is_empty())
-        })
-        .map(|(_, p)| *p)
-        .collect()
+/// The installed packages by `cat/pkg`, for matching dependency atoms.
+struct InstalledSet<'a> {
+    by_cp: HashMap<(&'a str, &'a str), Vec<(String, &'a InstalledPackage)>>,
+    root: &'a Path,
+    repos: &'a [RepoConfig],
 }
 
-/// The packages a dependency atom requires. An atom naming a slot (or an exact
-/// version) requires what it matches; an atom without a slot is met by one
-/// package, the highest version, so an older slot nobody names stays removable
-/// (Portage's depclean resolves such an atom to one package).
-fn required_by<'a>(
-    candidates: &[(String, &'a InstalledPackage)],
-    atom_str: &str,
-) -> Vec<&'a InstalledPackage> {
-    let mut found = installed_matching(candidates, atom_str);
-    let unslotted = portage_dep::parse_atom(atom_str).is_some_and(|a| a.slot.is_none());
-    if unslotted && found.len() > 1 {
-        found.sort_by(|a, b| vercmp_ordering(&a.version, &b.version));
-        found.drain(..found.len() - 1);
+impl<'a> InstalledSet<'a> {
+    fn new(installed: &'a [InstalledPackage], root: &'a Path, repos: &'a [RepoConfig]) -> Self {
+        let mut by_cp: HashMap<_, Vec<_>> = HashMap::new();
+        for p in installed {
+            by_cp
+                .entry((p.category.as_str(), p.package.as_str()))
+                .or_default()
+                .push((p.match_str(root), p));
+        }
+        Self { by_cp, root, repos }
     }
-    found
+
+    /// Every installed package `atom_str` matches. When no recorded slot is
+    /// the one the atom names, the slot in the package's ebuild decides: the
+    /// tree changed it and the consumer already asks for the new one. An atom
+    /// written at build time (`:slot/sub=`) names what was there then, so it
+    /// is not read that way.
+    // Portage: depgraph.py, _iter_match_pkgs_atom
+    fn matching(&self, atom_str: &str) -> Vec<&'a InstalledPackage> {
+        let Some(atom) = portage_dep::parse_atom(atom_str) else {
+            return Vec::new();
+        };
+        let cp = (atom.category.as_str(), atom.package.as_str());
+        let Some(versions) = self.by_cp.get(&cp) else {
+            return Vec::new();
+        };
+        let matches = |candidate: &str| {
+            portage_dep::match_from_list(atom_str, &[candidate]).is_some_and(|m| !m.is_empty())
+        };
+        let recorded = versions.iter().filter(|(candidate, _)| matches(candidate));
+        let found: Vec<_> = recorded.map(|(_, p)| *p).collect();
+        let built = atom.slot_operator == Some(portage_dep::SlotOperator::Equals)
+            && atom.sub_slot.is_some();
+        if !found.is_empty() || atom.slot.is_none() || built {
+            return found;
+        }
+        let in_tree = versions.iter().filter(|(_, p)| {
+            self.tree_slot(p)
+                .is_some_and(|slot| matches(&format!("{}:{slot}", p.cpv())))
+        });
+        in_tree.map(|(_, p)| *p).collect()
+    }
+
+    /// The packages a dependency atom requires. An atom naming a slot (or an
+    /// exact version) requires what it matches; an atom without a slot is met
+    /// by one package, the highest version, so an older slot nobody names
+    /// stays removable (Portage's depclean resolves such an atom to one
+    /// package).
+    fn required_by(&self, atom_str: &str) -> Vec<&'a InstalledPackage> {
+        let mut found = self.matching(atom_str);
+        let unslotted = portage_dep::parse_atom(atom_str).is_some_and(|a| a.slot.is_none());
+        if unslotted && found.len() > 1 {
+            found.sort_by(|a, b| vercmp_ordering(&a.version, &b.version));
+            found.drain(..found.len() - 1);
+        }
+        found
+    }
+
+    /// Whether `package.provided` or installed packages that all pass `good`
+    /// meet the atom. A blocker asks for nothing.
+    fn meets(
+        &self,
+        atom_str: &str,
+        package_provided: &[String],
+        good: &dyn Fn(&InstalledPackage) -> bool,
+    ) -> bool {
+        if atom_str.starts_with('!') || pprovided_matches(atom_str, package_provided) {
+            return true;
+        }
+        let needed = self.required_by(atom_str);
+        !needed.is_empty() && needed.into_iter().all(good)
+    }
+
+    /// `SLOT` in the ebuild of the installed version, from the repository it
+    /// was installed from.
+    fn tree_slot(&self, p: &InstalledPackage) -> Option<String> {
+        let metadata = crate::resolve::live_metadata_from_recorded_repo(
+            self.repos,
+            self.root,
+            &p.category,
+            &p.package,
+            &p.version,
+        )?;
+        let slot = metadata.get("SLOT")?.trim();
+        (!slot.is_empty()).then(|| slot.to_string())
+    }
+}
+
+/// The cpvs whose runtime dependencies are met by packages that are in the
+/// result too: everything installed, less what is broken, less what needs
+/// that. A package with unreadable dependencies counts as broken.
+fn healthy_installed(
+    meta: &mut DepMetaCache<'_>,
+    installed: &InstalledSet<'_>,
+    replaced: &HashSet<String>,
+    package_provided: &[String],
+) -> HashSet<String> {
+    let mut healthy: HashMap<String, Vec<AnyOfNode>> = HashMap::new();
+    for (_, p) in installed.by_cp.values().flatten() {
+        // The dependencies of a package about to be replaced bind nothing.
+        let needs = if replaced.contains(&p.cpv()) {
+            Some(Vec::new())
+        } else {
+            runtime_needs(meta, p)
+        };
+        if let Some(needs) = needs {
+            healthy.insert(p.cpv(), needs);
+        }
+    }
+    loop {
+        let good = |p: &InstalledPackage| healthy.contains_key(&p.cpv());
+        let met = |atom: &str| installed.meets(atom, package_provided, &good);
+        let broken: Vec<String> = healthy
+            .iter()
+            .filter(|(_, needs)| !anyof_satisfied(needs, &met))
+            .map(|(cpv, _)| cpv.clone())
+            .collect();
+        if broken.is_empty() {
+            return healthy.into_keys().collect();
+        }
+        for cpv in broken {
+            healthy.remove(&cpv);
+        }
+    }
+}
+
+/// The runtime dependencies of an installed package; `None` when one of its
+/// dependency strings cannot be read.
+fn runtime_needs(meta: &mut DepMetaCache<'_>, p: &InstalledPackage) -> Option<Vec<AnyOfNode>> {
+    let use_flags = read_vdb_flag_set(meta.root, &p.category, &p.package, &p.version, "USE");
+    let mut needs = Vec::new();
+    for key in ["RDEPEND", "PDEPEND", "IDEPEND"] {
+        let depstr = meta.dep_string(&p.category, &p.package, &p.version, key);
+        needs.extend(split_any_of(&depstr, &use_flags)?);
+    }
+    Some(needs)
 }
 
 /// Arguments of [`follow_dependencies`].
 struct FollowDependenciesArgs<'a, 'm, 'w> {
     meta: &'w mut DepMetaCache<'m>,
-    candidates: &'w [(String, &'a InstalledPackage)],
+    installed: &'w InstalledSet<'a>,
     /// The roots still to walk.
     queue: Vec<InstalledPackage>,
     reachable: &'w mut HashSet<(String, String, String)>,
@@ -699,7 +802,7 @@ struct FollowDependenciesArgs<'a, 'm, 'w> {
 fn follow_dependencies(args: FollowDependenciesArgs<'_, '_, '_>) {
     let FollowDependenciesArgs {
         meta,
-        candidates,
+        installed,
         mut queue,
         reachable,
         parent_atoms,
@@ -711,6 +814,7 @@ fn follow_dependencies(args: FollowDependenciesArgs<'_, '_, '_>) {
     let root = meta.root;
     let slot_of = |p: &InstalledPackage| read_vdb_slot(root, &p.category, &p.package, &p.version).0;
     let key = |p: &InstalledPackage| (p.category.clone(), p.package.clone(), p.version.clone());
+    let healthy_cpvs = healthy_installed(meta, installed, replaced, package_provided);
     while let Some(p) = queue.pop() {
         if replaced.contains(&p.cpv()) {
             continue;
@@ -726,14 +830,13 @@ fn follow_dependencies(args: FollowDependenciesArgs<'_, '_, '_>) {
                 unreadable.push((parent_cpv.clone(), dep_key.to_string()));
                 continue;
             };
-            let satisfied = |a: &str| -> bool {
-                a.starts_with('!')
-                    || pprovided_matches(a, package_provided)
-                    || !installed_matching(candidates, a).is_empty()
+            let satisfied = |a: &str| installed.meets(a, package_provided, &|_| true);
+            let healthy = |a: &str| {
+                installed.meets(a, package_provided, &|p| healthy_cpvs.contains(&p.cpv()))
             };
             let provided = |a: &str| pprovided_matches(a, package_provided);
             let mut chosen = Vec::new();
-            collect_anyof_chosen(&nodes, &satisfied, &provided, &mut chosen);
+            collect_anyof_chosen(&nodes, &satisfied, &healthy, &provided, &mut chosen);
             for atom_str in &chosen {
                 // A blocker is no dependency: it keeps nothing.
                 // `package.provided`: satisfied without adding a graph edge to the
@@ -741,11 +844,12 @@ fn follow_dependencies(args: FollowDependenciesArgs<'_, '_, '_>) {
                 if atom_str.starts_with('!') || pprovided_matches(atom_str, package_provided) {
                     continue;
                 }
-                let mut needed = required_by(candidates, atom_str);
+                let mut needed = installed.required_by(atom_str);
                 if keep_slot_mates && let [highest] = needed[..] {
                     let slot = slot_of(highest);
                     needed.extend(
-                        installed_matching(candidates, atom_str)
+                        installed
+                            .matching(atom_str)
                             .into_iter()
                             .filter(|p| p.version != highest.version && slot_of(p) == slot),
                     );
@@ -795,10 +899,7 @@ pub fn depclean_cleanlist_after(
         package_provided,
     } = args;
     let installed = all_installed_packages(root);
-    // Candidate strings for `match_from_list`, one per installed package,
-    // kept alongside the package itself.
-    let candidate_strs: Vec<(String, &InstalledPackage)> =
-        installed.iter().map(|p| (p.match_str(root), p)).collect();
+    let installed_set = InstalledSet::new(&installed, root, repos);
     let key = |p: &InstalledPackage| (p.category.clone(), p.package.clone(), p.version.clone());
     let matched_by_args = |p: &InstalledPackage| -> bool {
         let cs = p.match_str(root);
@@ -835,7 +936,7 @@ pub fn depclean_cleanlist_after(
         if pprovided_matches(atom_str, package_provided) {
             continue;
         }
-        for p in required_by(&candidate_strs, atom_str) {
+        for p in installed_set.required_by(atom_str) {
             parent_atoms
                 .entry(key(p))
                 .or_default()
@@ -883,7 +984,7 @@ pub fn depclean_cleanlist_after(
     };
     follow_dependencies(FollowDependenciesArgs {
         meta: &mut meta,
-        candidates: &candidate_strs,
+        installed: &installed_set,
         queue,
         reachable: &mut reachable,
         parent_atoms: &mut parent_atoms,
@@ -1139,8 +1240,6 @@ pub fn prune_cleanlist(args: PruneCleanlistArgs<'_>) -> DepcleanResult {
     // everything else seeds the closure.
     let is_candidate = |p: &InstalledPackage| !is_highest(p) && matched_by_args(p);
 
-    let candidate_strs: Vec<(String, &InstalledPackage)> =
-        installed.iter().map(|p| (p.match_str(root), p)).collect();
     let mut reachable: HashSet<(String, String, String)> = HashSet::new();
     let mut queue: Vec<InstalledPackage> = Vec::new();
     // Portage `_parent_atoms`: only dep-walk edges here (the prune seeds come
@@ -1165,9 +1264,10 @@ pub fn prune_cleanlist(args: PruneCleanlistArgs<'_>) -> DepcleanResult {
         live: HashMap::new(),
         memo: HashMap::new(),
     };
+    let installed_set = InstalledSet::new(&installed, root, repos);
     follow_dependencies(FollowDependenciesArgs {
         meta: &mut meta,
-        candidates: &candidate_strs,
+        installed: &installed_set,
         queue,
         reachable: &mut reachable,
         parent_atoms: &mut parent_atoms,
@@ -1406,14 +1506,24 @@ pub(crate) fn strip_slot_operator_one(tok: &str) -> String {
 mod tests {
     use super::*;
 
-    fn chosen(depstr: &str, installed: &[&str], provided: &[&str]) -> Vec<String> {
+    fn chosen_with_health(
+        depstr: &str,
+        installed: &[&str],
+        healthy: &[&str],
+        provided: &[&str],
+    ) -> Vec<String> {
         let nodes = split_any_of(depstr, &HashSet::new()).unwrap();
         let provided_refs: Vec<String> = provided.iter().map(|p| (*p).to_string()).collect();
         let satisfied = |a: &str| installed.contains(&a) || pprovided_matches(a, &provided_refs);
+        let is_healthy = |a: &str| healthy.contains(&a) || pprovided_matches(a, &provided_refs);
         let is_provided = |a: &str| pprovided_matches(a, &provided_refs);
         let mut out = Vec::new();
-        collect_anyof_chosen(&nodes, &satisfied, &is_provided, &mut out);
+        collect_anyof_chosen(&nodes, &satisfied, &is_healthy, &is_provided, &mut out);
         out
+    }
+
+    fn chosen(depstr: &str, installed: &[&str], provided: &[&str]) -> Vec<String> {
+        chosen_with_health(depstr, installed, installed, provided)
     }
 
     #[test]
@@ -1438,5 +1548,18 @@ mod tests {
         let dep = "|| ( app/a app/b )";
         assert_eq!(chosen(dep, &["app/a"], &["app/b-1"]), Vec::<String>::new());
         assert_eq!(chosen(dep, &["app/a"], &[]), ["app/a"]);
+    }
+
+    #[test]
+    fn a_broken_arm_gives_way_to_a_healthy_one_and_falls_back_when_none_is_healthy() {
+        let dep = "|| ( virtual/v app/a )";
+        assert_eq!(
+            chosen_with_health(dep, &["virtual/v", "app/a"], &["app/a"], &[]),
+            ["app/a"]
+        );
+        assert_eq!(
+            chosen_with_health(dep, &["virtual/v", "app/a"], &[], &[]),
+            ["virtual/v"]
+        );
     }
 }
