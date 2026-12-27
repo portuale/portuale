@@ -889,3 +889,63 @@ fn newuse_ignores_masked_flags_and_rebuilds_when_unmasked_or_eapi9() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn excluded_slot_moves_reports_only_excluded_visible_moves() {
+    use md5::Digest as _;
+    let base = slotundo_temp_dir("1261-excluded");
+    let repo = base.join("repo");
+    let pkg = repo.join("dev-libs/p1261");
+    std::fs::create_dir_all(&pkg).unwrap();
+    let body = "EAPI=8\nDESCRIPTION=\"1261\"\nSLOT=\"0/2\"\nKEYWORDS=\"amd64\"\n";
+    std::fs::write(pkg.join("p1261-1.0.ebuild"), body).unwrap();
+    let md5 = portage_util::hex_lower(&md5::Md5::digest(body.as_bytes()));
+    let cache = repo.join("metadata/md5-cache/dev-libs");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(
+        cache.join("p1261-1.0"),
+        format!(
+            "DEFINED_PHASES=-\nDESCRIPTION=1261\nEAPI=8\nKEYWORDS=amd64\nSLOT=0/2\n_md5_={md5}\n"
+        ),
+    )
+    .unwrap();
+    let vdb = base.join("var/db/pkg/dev-libs/p1261-1.0");
+    std::fs::create_dir_all(&vdb).unwrap();
+    std::fs::write(vdb.join("SLOT"), "0/1\n").unwrap();
+    let repos = vec![RepoConfig {
+        name: "testrepo".to_string(),
+        location: repo,
+        priority: 0,
+        is_main: true,
+        masters: vec![],
+        profile_formats: vec![],
+        cache_formats: vec![],
+        aliases: vec![],
+        sync_type: None,
+        sync_uri: None,
+        volatile: false,
+        module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
+    }];
+    let config = test_config();
+    let moves = |excluded: &[String]| {
+        excluded_slot_moves(ExcludedSlotMovesArgs {
+            root: &base,
+            repos: &repos,
+            config: &config,
+            excluded,
+        })
+    };
+    assert!(moves(&[]).is_empty());
+    assert_eq!(
+        moves(&["dev-libs/p1261".to_string()]),
+        vec![(
+            "dev-libs/p1261-1.0".to_string(),
+            "0".to_string(),
+            "1".to_string(),
+            "0".to_string(),
+            "2".to_string()
+        )]
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

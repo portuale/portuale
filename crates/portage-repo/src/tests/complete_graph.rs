@@ -176,3 +176,55 @@ fn complete_graph_auto_enable_reasonless_reinstall_with_use_drift() {
         gate: crate::test_gate(&repos),
     }));
 }
+
+#[test]
+fn complete_graph_auto_enable_reinstall_slot_move() {
+    let dir = slotundo_temp_dir("cgslotmove");
+    let vdb = dir.join("var/db/pkg/dev-libs/cgslot-1");
+    fs::create_dir_all(&vdb).unwrap();
+    fs::write(vdb.join("SLOT"), "0/1\n").unwrap();
+    let entry = GraphEntry {
+        outcome: PretendOutcome::Reinstall {
+            version: "1".into(),
+            changed_flags: Vec::new(),
+            deps_changed: false,
+            slot_changed: false,
+            rebuilt_binary: false,
+            new_repo: false,
+            slot_operator_rebuild: false,
+        },
+        slot: Some("0".into()),
+        sub_slot: Some("2".into()),
+        ..graph_entry("dev-libs", "cgslot", "1")
+    };
+    let call = |if_new_ver, if_new_slot| {
+        complete_graph_auto_enable(CompleteGraphAutoEnableArgs {
+            entries: std::slice::from_ref(&entry),
+            if_new_use: false,
+            if_new_ver,
+            if_new_slot,
+            root: &dir,
+            config: &test_config(),
+            gate: crate::test_gate(&[]),
+        })
+    };
+    assert!(call(true, false), "sub-slot move enables on if_new_ver");
+    assert!(call(false, true), "sub-slot move enables on if_new_slot");
+    assert!(!call(false, false));
+
+    let same_slot = GraphEntry {
+        slot: Some("0".into()),
+        sub_slot: Some("1".into()),
+        ..entry
+    };
+    assert!(!complete_graph_auto_enable(CompleteGraphAutoEnableArgs {
+        entries: std::slice::from_ref(&same_slot),
+        if_new_use: false,
+        if_new_ver: true,
+        if_new_slot: true,
+        root: &dir,
+        config: &test_config(),
+        gate: crate::test_gate(&[]),
+    }));
+    let _ = fs::remove_dir_all(&dir);
+}

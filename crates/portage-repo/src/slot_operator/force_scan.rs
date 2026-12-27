@@ -246,6 +246,49 @@ pub(crate) struct SlotOperatorSlotChangeProbeArgs<'a> {
     pub(crate) gate: CategoryGate<'a>,
 }
 
+/// Arguments of [`slot_change_tree_moves`].
+struct SlotChangeTreeMovesArgs<'a> {
+    gate: CategoryGate<'a>,
+    config: &'a portage_profile::Config,
+    root: &'a Path,
+    excluded: &'a [String],
+    category: &'a str,
+    package: &'a str,
+    version: &'a str,
+}
+
+/// Whether the tree ebuild at the installed version is visible, not excluded,
+/// and carries another `(slot, sub-slot)` than the installed instance.
+fn slot_change_tree_moves(args: SlotChangeTreeMovesArgs<'_>) -> bool {
+    let SlotChangeTreeMovesArgs {
+        gate,
+        config,
+        root,
+        excluded,
+        category,
+        package,
+        version,
+    } = args;
+    let Ok(candidates) = gate.repo_candidates(category, package) else {
+        return false;
+    };
+    let Some(tree) = candidates
+        .iter()
+        .filter(|c| c.version == version)
+        .max_by_key(|c| c.repo_priority)
+    else {
+        return false;
+    };
+    let cpv = format!("{category}/{package}-{version}");
+    if excluded.iter().any(|ex| matches_cli_option_atom(ex, &cpv))
+        || !is_visible(tree, category, package, config)
+    {
+        return false;
+    }
+    let (slot, sub_slot) = read_vdb_slot(root, category, package, version);
+    (tree.slot.as_str(), tree.sub_slot.as_str()) != (slot.as_str(), sub_slot.as_str())
+}
+
 /// Portage's `_slot_change_probe`: a slot move without a revbump. For an
 /// unbuilt slot-operator dep (`:=` or `:S=`) whose parent is a merging ebuild
 /// and whose child resolved to an installed instance, the tree ebuild at the
@@ -323,13 +366,15 @@ pub(crate) fn slot_operator_slot_change_probe(args: SlotOperatorSlotChangeProbeA
                     // The probe itself: the tree ebuild at the child's own
                     // cpv moved (slot, sub_slot) vs the installed instance.
                     if resolved_installed
-                        && slot_changed(
+                        && slot_change_tree_moves(SlotChangeTreeMovesArgs {
                             gate,
+                            config,
                             root,
-                            &atom.category,
-                            &atom.package,
-                            &installed_version,
-                        )
+                            excluded,
+                            category: &atom.category,
+                            package: &atom.package,
+                            version: &installed_version,
+                        })
                     {
                         scheduled.insert(child_cp.clone());
                     }

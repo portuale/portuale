@@ -147,6 +147,26 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
         eprint!("{text}");
     }
 
+    // `--exclude` keeps an installed package whose ebuild moved slot in place:
+    // say so, since the user asked for the exclusion.
+    if !opts.quiet {
+        let moves = portage_repo::excluded_slot_moves(portage_repo::ExcludedSlotMovesArgs {
+            root,
+            repos,
+            config,
+            excluded: &opts.excluded,
+        });
+        if !moves.is_empty() {
+            eprintln!();
+            eprintln!("WARNING: --exclude keeps installed packages at their old slot:");
+            for (cpv, slot, sub_slot, tree_slot, tree_sub_slot) in moves {
+                eprintln!(
+                    "  {cpv}: installed at {slot}/{sub_slot}, but its ebuild moved to {tree_slot}/{tree_sub_slot}"
+                );
+            }
+        }
+    }
+
     // The `--changed-deps-report` WARN block, ported verbatim (plain text like
     // every other portuale message). Non-empty only when the flag was given
     // without `--changed-deps`, so no extra condition is needed here.

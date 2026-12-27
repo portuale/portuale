@@ -924,3 +924,99 @@ fn replacement_accepts_keeps_an_upper_bound_the_installed_provider_matches() {
     assert!(accepts("dev-libs/capprov-1.4.1:0/1"));
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn slot_operator_slot_change_probe_skips_hidden_and_excluded_installed_children() {
+    use md5::Digest as _;
+    use std::fmt::Write as _;
+    let base = slotundo_temp_dir("1241-probe");
+    let repo = base.join("repo");
+    let write_pkg = |cp: &str, slot: &str, keywords: &str, rdepend: &str| {
+        let (cat, pkg) = cp.split_once('/').expect("category/package");
+        let dir = repo.join(cat).join(pkg);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut body = format!(
+            "EAPI=8\nDESCRIPTION=\"1241 probe\"\nSLOT=\"{slot}\"\nKEYWORDS=\"{keywords}\"\n"
+        );
+        if !rdepend.is_empty() {
+            writeln!(body, "RDEPEND=\"{rdepend}\"").unwrap();
+        }
+        std::fs::write(dir.join(format!("{pkg}-1.0.ebuild")), &body).unwrap();
+        let md5 = portage_util::hex_lower(&md5::Md5::digest(body.as_bytes()));
+        let mut entry = "DEFINED_PHASES=-\nDESCRIPTION=1241 probe\nEAPI=8\n".to_string();
+        if !rdepend.is_empty() {
+            writeln!(entry, "RDEPEND={rdepend}").unwrap();
+        }
+        writeln!(entry, "KEYWORDS={keywords}\nSLOT={slot}\n_md5_={md5}").unwrap();
+        let cachedir = repo.join("metadata/md5-cache").join(cat);
+        std::fs::create_dir_all(&cachedir).unwrap();
+        std::fs::write(cachedir.join(format!("{pkg}-1.0")), entry).unwrap();
+    };
+    write_pkg(
+        "dev-libs/gateparent",
+        "0",
+        "amd64",
+        "dev-libs/hiddenchild:= dev-libs/excludedchild:= dev-libs/vischild:=",
+    );
+    write_pkg("dev-libs/hiddenchild", "0/2", "~amd64", "");
+    write_pkg("dev-libs/excludedchild", "0/2", "amd64", "");
+    write_pkg("dev-libs/vischild", "0/2", "amd64", "");
+    let repos = vec![RepoConfig {
+        name: "testrepo".to_string(),
+        location: repo.clone(),
+        priority: 0,
+        is_main: true,
+        masters: vec![],
+        profile_formats: vec![],
+        cache_formats: vec![],
+        aliases: vec![],
+        sync_type: None,
+        sync_uri: None,
+        volatile: false,
+        module_specific_options: vec![],
+        eclass_overrides: Vec::new(),
+    }];
+    let installed = |pkg: &str| {
+        let d = base.join("var/db/pkg/dev-libs").join(format!("{pkg}-1.0"));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("CATEGORY"), "dev-libs\n").unwrap();
+        std::fs::write(d.join("SLOT"), "0/1\n").unwrap();
+        std::fs::write(d.join("repository"), "testrepo\n").unwrap();
+        GraphEntry {
+            discovery: 0,
+            dep_input: None,
+            outcome: PretendOutcome::AlreadyInstalled {
+                version: "1.0".into(),
+            },
+            slot: Some("0".into()),
+            sub_slot: Some("1".into()),
+            cycle_use_changes: None,
+            cycle_targets: Vec::new(),
+            ..graph_entry("dev-libs", pkg, "1.0")
+        }
+    };
+    let parent = graph_entry("dev-libs", "gateparent", "1.0");
+    let entries = vec![
+        parent,
+        installed("hiddenchild"),
+        installed("excludedchild"),
+        installed("vischild"),
+    ];
+    let mut scheduled = BTreeSet::new();
+    slot_operator_slot_change_probe(SlotOperatorSlotChangeProbeArgs {
+        root: &base,
+        entries: &entries,
+        undone: &BTreeSet::new(),
+        scheduled: &mut scheduled,
+        excluded: &["dev-libs/excludedchild".to_string()],
+        masked: &mut BTreeSet::new(),
+        config: &test_config(),
+        gate: crate::test_gate(&repos),
+    });
+    assert_eq!(
+        scheduled,
+        BTreeSet::from([("dev-libs".to_string(), "vischild".to_string())]),
+        "only the visible, non-excluded moved child is scheduled"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

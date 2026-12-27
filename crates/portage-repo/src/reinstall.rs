@@ -388,6 +388,62 @@ pub(crate) fn slot_changed(
     vdb_slot != repo_slot
 }
 
+/// Arguments of [`excluded_slot_moves`].
+pub struct ExcludedSlotMovesArgs<'a> {
+    pub root: &'a Path,
+    pub repos: &'a [RepoConfig],
+    pub config: &'a portage_profile::Config,
+    pub excluded: &'a [String],
+}
+
+/// Installed packages kept by `--exclude` whose visible tree ebuild at their
+/// own version moved `(slot, sub-slot)`: `(cpv, slot, sub-slot, tree slot,
+/// tree sub-slot)`, sorted.
+pub fn excluded_slot_moves(
+    args: ExcludedSlotMovesArgs<'_>,
+) -> Vec<(String, String, String, String, String)> {
+    let ExcludedSlotMovesArgs {
+        root,
+        repos,
+        config,
+        excluded,
+    } = args;
+    let mut out = Vec::new();
+    if excluded.is_empty() {
+        return out;
+    }
+    for pkg in all_installed_packages(root).iter() {
+        let cpv = pkg.cpv();
+        if !excluded.iter().any(|ex| matches_cli_option_atom(ex, &cpv)) {
+            continue;
+        }
+        let Ok(candidates) = list_candidates(repos, &pkg.category, &pkg.package) else {
+            continue;
+        };
+        let Some(tree) = candidates
+            .iter()
+            .filter(|c| {
+                c.version == pkg.version && is_visible(c, &pkg.category, &pkg.package, config)
+            })
+            .max_by_key(|c| c.repo_priority)
+        else {
+            continue;
+        };
+        let (slot, sub_slot) = read_vdb_slot(root, &pkg.category, &pkg.package, &pkg.version);
+        if (slot.as_str(), sub_slot.as_str()) != (tree.slot.as_str(), tree.sub_slot.as_str()) {
+            out.push((
+                cpv,
+                slot,
+                sub_slot,
+                tree.slot.clone(),
+                tree.sub_slot.clone(),
+            ));
+        }
+    }
+    out.sort();
+    out
+}
+
 /// `--newrepo`: whether `version`'s vdb-recorded `repository` file differs
 /// from `current_repo_name` (already resolved by the caller -- no md5-cache
 /// re-read needed, unlike `slot_changed`). A vdb entry with no
