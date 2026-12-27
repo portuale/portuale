@@ -611,6 +611,7 @@ fn alternative_new_slot_count(args: AlternativeNewSlotCountArgs<'_, '_>) -> usiz
             gate: ctx.gate(),
             root: &scope.root,
             config,
+            update: ctx.update,
         },
         root: &scope.root,
         entries: entries_view,
@@ -1172,6 +1173,14 @@ fn enqueue_chosen_atoms(args: EnqueueChosenAtomsArgs<'_>) {
         ))
         .or_default()
         .extend(chosen.iter().cloned());
+    let root_for = match &entry.site {
+        DeferredSite::Installed { resolve_root, .. } => resolve_root.as_path(),
+        _ if entry.owner_targets_running_root && ctx.cross_root().is_some() => ctx
+            .cross_root()
+            .expect("running-root owner without a cross root"),
+        _ => ctx.root,
+    };
+    let installed_only = installed_only_chosen(&chosen, root_for, ctx, config);
     match &entry.site {
         DeferredSite::Main {
             buildtime_atoms,
@@ -1473,6 +1482,50 @@ fn enqueue_chosen_atoms(args: EnqueueChosenAtomsArgs<'_>) {
                 entries: &mut state.entries,
                 running_tags,
             });
+        }
+    }
+    clear_installed_disjunction_flags(state, &entry.owner, &installed_only);
+}
+
+/// Chosen atoms satisfied only by an installed package with no tree or binary
+/// candidate.
+fn installed_only_chosen(
+    chosen: &[String],
+    root: &Path,
+    ctx: &ResolveCtx<'_>,
+    config: &Config,
+) -> HashSet<String> {
+    chosen
+        .iter()
+        .filter(|tok| {
+            parse_dep_atom(tok, "disjunction_stack").is_some_and(|atom| {
+                atom.blocker == portage_dep::Blocker::None
+                    && !cp_has_tree_or_binary_candidate(
+                        ctx.gate(),
+                        &ctx.local_binpkg,
+                        &atom.category,
+                        &atom.package,
+                    )
+                    && best_installed_matching(root, tok, config).is_some()
+            })
+        })
+        .cloned()
+        .collect()
+}
+
+/// Clear the disjunction mark on queued items for `installed_only` atoms so the
+/// installed fallback applies like any plain dependency.
+fn clear_installed_disjunction_flags(
+    state: &mut PassState,
+    owner: &(String, String),
+    installed_only: &HashSet<String>,
+) {
+    for item in state.queue.iter_mut() {
+        if item.from_disjunction
+            && item.owner.as_ref() == Some(owner)
+            && installed_only.contains(&item.atom)
+        {
+            item.from_disjunction = false;
         }
     }
 }

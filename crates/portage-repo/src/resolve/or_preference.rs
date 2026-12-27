@@ -249,7 +249,12 @@ pub(crate) fn disjunction_preference(
         .cloned()
         .collect();
     let atoms: &[String] = &filtered;
-    let probe = OrProbe { gate, root, config };
+    let probe = OrProbe {
+        gate,
+        root,
+        config,
+        update,
+    };
     let constraints_for = |a: &str| -> &[String] {
         parse_dep_atom(a, "or_preference")
             .and_then(|at| constraints.get(&(at.category, at.package)))
@@ -776,7 +781,12 @@ pub(crate) fn promote_tied_alternative(args: PromoteTiedAlternativeArgs<'_>) -> 
         excluded,
         complete,
     } = args;
-    let probe = OrProbe { gate, root, config };
+    let probe = OrProbe {
+        gate,
+        root,
+        config,
+        update,
+    };
     struct Choice {
         id: usize,
         all_installed_slots: bool,

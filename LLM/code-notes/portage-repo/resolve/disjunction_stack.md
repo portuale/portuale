@@ -92,6 +92,9 @@ Deferred `||` resolution for the default solver (02.359 S5, backlog #369).
   all seed blocks before the first disjunction pops. Row sets agree; order
   could differ. No cell shapes this today.
 
+## fn enqueue_chosen_atoms
+- Backlog #1277: a chosen atom satisfied only by an installed package with no tree or binary candidate clears `from_disjunction` after enqueue so the installed fallback in `apply_outcome_fallbacks` (which skips `||`-chosen edges) applies like a plain dependency; the arm's `installed` preference now makes such an atom selectable (`or_view.rs`), and the chosen edge must resolve to `AlreadyInstalled`, not a missing dependency (the `g13_orvis` world-update leg otherwise backtracked with a bogus skipped-update notice). Queue order and depth are unchanged; the clear is keyed by owner and the installed-only chosen token set.
+
 ## enum DeferredSite::Flip (backlog #398)
 - Portage: `_queue_disjunctive_deps` runs for every `_add_pkg_deps` expansion
   including a USE-flipped re-expansion — a restart pass expands the flipped

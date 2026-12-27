@@ -1969,12 +1969,13 @@ pub(crate) struct ExpandConsumerVirtualArmsArgs<'a> {
 }
 
 /// Rewrite a merge-bound consumer's dep-string tokens before `||` deferral:
-/// every bare arm of a top-level `||` group that names an installed
-/// new-style virtual expands to its per-version conjunctions (see
+/// every bare arm of a top-level `||` group that names a new-style virtual
+/// expands to its per-version conjunctions (see
 /// [`expand_new_style_virtual_arm`]), spliced as sibling arms of the
-/// consumer's group. Arms inside a nested `||` stay verbatim (that shape is
-/// a documented cut); everything else is copied unchanged, so graphs without
-/// a nested-virtual expansion come out byte-identical.
+/// consumer's group; a plain virtual atom outside a `||` group becomes the
+/// exact pin of its ranked slot choice ([`ranked_plain_virtual_pin`]). Arms
+/// inside a nested `||` stay verbatim (that shape is a documented cut);
+/// everything else is copied unchanged.
 // Portage: dep_check.py, _expand_new_virtuals.
 pub(crate) fn expand_consumer_virtual_arms(args: ExpandConsumerVirtualArmsArgs<'_>) -> Vec<String> {
     let ExpandConsumerVirtualArmsArgs {
@@ -2007,9 +2008,10 @@ struct Expander<'a> {
 }
 
 /// One token-sequence pass: `arm_position` marks the direct arms of an `||`
-/// group body, the only positions Portage expands. `||`, plain groups and
-/// `flag?` conditionals recurse (the deferral split evaluates conditionals
-/// afterwards); a nested `||` copies verbatim with its cut shape.
+/// group body. Plain atoms outside a group rank their virtual slot first;
+/// `||`, plain groups and `flag?` conditionals recurse (the deferral split
+/// evaluates conditionals afterwards); a nested `||` copies verbatim with its
+/// cut shape.
 fn expand_seq_into(seq: &[String], arm_position: bool, ex: &Expander<'_>, out: &mut Vec<String>) {
     let mut i = 0;
     while i < seq.len() {
@@ -2050,6 +2052,9 @@ fn expand_seq_into(seq: &[String], arm_position: bool, ex: &Expander<'_>, out: &
                 out.push(")".to_string());
             }
             i += 1;
+        } else if !arm_position && let Some(pin) = ranked_plain_virtual_pin(ex, tok) {
+            out.push(pin);
+            i += 1;
         } else {
             out.push(tok.clone());
             i += 1;
@@ -2087,6 +2092,123 @@ impl Expander<'_> {
             update: self.update,
         })
     }
+}
+
+/// One choice per distinct (slot, sub_slot): the descending-version
+/// conjunctions collapse to the highest version in each slot.
+fn per_slot_virtual_choices(
+    ex: &Expander<'_>,
+    parsed: &portage_dep::Atom,
+    conjunctions: &[Vec<String>],
+) -> Vec<(String, Vec<String>)> {
+    let Ok(ebuilds) = ex.gate.repo_candidates(&parsed.category, &parsed.package) else {
+        return Vec::new();
+    };
+    let pin_prefix = format!("={}/{}", parsed.category, parsed.package);
+    let mut seen_slots: HashSet<(String, String)> = HashSet::new();
+    let mut choices = Vec::new();
+    for conj in conjunctions {
+        let Some(version) = conj
+            .last()
+            .and_then(|last| last.strip_prefix(&pin_prefix))
+            .and_then(|rest| rest.strip_prefix('-'))
+        else {
+            continue;
+        };
+        let Some(candidate) = ebuilds.iter().find(|c| c.version == version) else {
+            continue;
+        };
+        if seen_slots.insert((candidate.slot.clone(), candidate.sub_slot.clone())) {
+            choices.push((version.to_string(), conj.clone()));
+        }
+    }
+    choices
+}
+
+/// Rank the per-slot virtual choices and return the flat atoms of the winner.
+fn chosen_virtual_atoms(
+    ex: &Expander<'_>,
+    choices: &[(String, Vec<String>)],
+) -> Option<Vec<String>> {
+    let mut tokens = vec!["||".to_string(), "(".to_string()];
+    for (_, conjunction) in choices {
+        tokens.push("(".to_string());
+        tokens.extend(conjunction.iter().cloned());
+        tokens.push(")".to_string());
+    }
+    tokens.push(")".to_string());
+    let empty_constraints: HashMap<(String, String), Vec<String>> = HashMap::new();
+    let empty_circular: HashMap<RootCp, Vec<CircularDepChild>> = HashMap::new();
+    let self_node: RootCp = (false, ex.consumer.0.clone(), ex.consumer.1.clone());
+    let no_use: HashSet<String> = HashSet::new();
+    portage_use_reduce::use_reduce_flat_disjunctive(
+        portage_use_reduce::UseReduceFlatDisjunctiveArgs {
+            tokens: &tokens,
+            uselist: &no_use,
+            mode: portage_use_reduce::MatchMode::Normal,
+            empty_groups_always_true: false,
+            tie_break: &mut |_| 0,
+        },
+        &mut |atoms: &[String]| {
+            disjunction_preference(DisjunctionPreferenceArgs {
+                config: ex.config,
+                root: ex.root,
+                entries: &[],
+                self_cp: &self_node,
+                constraints: &empty_constraints,
+                circular_dependency: &empty_circular,
+                root_deps_running_root: None,
+                atoms,
+                queued: &[],
+                update: false,
+                gate: ex.gate,
+                gate_entries: &[],
+                gate_queued: &[],
+                view: OrView::Normal,
+                binaries: OrBinaries::default(),
+            })
+        },
+    )
+    .ok()
+}
+
+/// The exact pin a plain `virtual/` dependency atom resolves to when the ranked
+/// version differs from the bare atom's own choice; `None` keeps the atom.
+///
+/// Only the chosen version is emitted: the virtual package's own walk supplies
+/// its RDEPEND as before, preserving the dependency chain. `--update` keeps the
+/// atom so the normal upgrade selection decides.
+// Portage: dep_check.py, _expand_new_virtuals
+fn ranked_plain_virtual_pin(ex: &Expander<'_>, tok: &str) -> Option<String> {
+    if ex.update {
+        return None;
+    }
+    let parsed = parse_dep_atom(tok, "virtual_arm_expansion")?;
+    if parsed.blocker != portage_dep::Blocker::None || parsed.category != "virtual" {
+        return None;
+    }
+    let conjunctions = ex.expand_arm(tok)?;
+    let choices = per_slot_virtual_choices(ex, &parsed, &conjunctions);
+    if choices.len() < 2 {
+        return None;
+    }
+    let flat = chosen_virtual_atoms(ex, &choices)?;
+    let pin_prefix = format!("={}/{}", parsed.category, parsed.package);
+    let winner = choices
+        .iter()
+        .find(|(version, _)| {
+            let pin = format!("{pin_prefix}-{version}");
+            flat.iter().any(|atom| atom == &pin)
+        })?
+        .0
+        .as_str();
+    let highest = choices.first()?.0.as_str();
+    if winner == highest
+        || best_installed_matching(ex.root, tok, ex.config).as_deref() == Some(winner)
+    {
+        return None;
+    }
+    Some(format!("{pin_prefix}-{winner}"))
 }
 
 #[cfg(test)]

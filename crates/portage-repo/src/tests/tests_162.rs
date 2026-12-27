@@ -1240,10 +1240,10 @@ fn disjunction_preference_ranks_an_unavailable_group_other() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// No tree candidate but a fully matching installed instance
-/// ranks `OtherInstalled`.
+/// No tree candidate but a fully matching installed instance is available to
+/// the composite db and ranks `Installed`.
 #[test]
-fn disjunction_preference_ranks_a_fully_installed_group_other_installed() {
+fn disjunction_preference_ranks_an_installed_only_atom_installed() {
     let dir = dir_162("disj-oinst");
     let repos = repo_pkgs_162(&dir, &[("test/bystander", "1.0", "0", "")]);
     install_162(&dir, "test", "victim-1.0", "0", &[]);
@@ -1258,7 +1258,7 @@ fn disjunction_preference_ranks_a_fully_installed_group_other_installed() {
             atoms: &["test/victim"],
             queued: &[]
         }),
-        portage_use_reduce::AltPreference::OtherInstalled
+        portage_use_reduce::AltPreference::Installed
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -128,8 +128,8 @@ Direct unit tests for the eight pure selection predicates (mutation cluster 2).
 ## fn disjunction_preference_ranks_an_unavailable_group_other
 - The blocker-filter flip and the cp-level `!is_empty` deletion fail here.
 
-## fn disjunction_preference_ranks_a_fully_installed_group_other_installed
-- The cp-level `is_empty` flip (installed side) fails here.
+## fn disjunction_preference_ranks_an_installed_only_atom_installed
+- An installed-only atom is available to Portage's composite db (`_dep_check_composite_db.match_pkgs` includes the vardb), so it ranks `Installed`, not `OtherInstalled`: without `--update` the composite db skips the mask/visibility reject entirely (`_visible`).
 
 ## fn disjunction_preference_demotes_a_recorded_circular_child_to_other
 - Otherwise `Installed` via the in-graph branch; the empty-map leg fails here.
