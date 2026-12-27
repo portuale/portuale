@@ -310,6 +310,18 @@ pub(crate) fn resolve_once(args: ResolveOnceArgs<'_>) -> Result<GraphResult, por
     active_resolver_for(solver).resolve(&req)
 }
 
+/// Says that `--solver=pubgrub` does not answer a `--rebuild-if-*` run.
+fn note_solver_without_rebuild_if(opts: &EmergeOpts<'_>) {
+    let rebuild_if = [
+        opts.rebuild_if_unbuilt,
+        opts.rebuild_if_new_rev,
+        opts.rebuild_if_new_ver,
+    ];
+    if opts.solver == portage_repo::SolverKind::PubGrub && rebuild_if.contains(&Some(true)) {
+        eprintln!("emerge: --rebuild-if-* needs the default solver, --solver=pubgrub is not used");
+    }
+}
+
 /// Running the resolver: the first pass, the locked merges, the complete-graph pass, and the running-root repaint.
 pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<GraphResult, ExitCode> {
     let RunResolvePhasesArgs {
@@ -329,6 +341,7 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
     if let Some(progress) = &progress {
         progress.set_phase(portage_util::Phase::Resolve);
     }
+    note_solver_without_rebuild_if(opts);
     let tree_sim_memo = std::rc::Rc::<portage_repo::TreeSimMemo>::default();
     let &ResolvePlan {
         ref root_deps_running_root,

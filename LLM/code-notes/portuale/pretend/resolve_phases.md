@@ -58,3 +58,6 @@ are byte-identical to the pre-#394 baseline.
   re-stored from the final result and the phase becomes `Order`. This is the
   only place that sees the adjusted number the text line prints; without it
   the snapshot could hold a walk's own count while the line printed the max.
+
+## fn note_solver_without_rebuild_if
+- 2026-12-27: `PubGrubResolver` hands a `--rebuild-if-*` run to the default solver. That was silent; the user who asked for pubgrub is now told on standard error.
