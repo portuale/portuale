@@ -84,3 +84,9 @@ Slot conflicts: records, merging and rendering.
 ## fn build_slot_conflict (#1077)
 - New args `entries` (merge-bound instances read through `merge_instance_meta`) and `current` (the candidate behind `current_version` before it is graphed: `graph_resolved_entry` and the `existing_slot` paths pass the resolved candidate). The current candidate fills only the sub-slot, and the repo when the tree does not know it.
 - Unit: `build_slot_conflict_reads_a_binary_only_instance_from_its_entry`. pmtest: `test_1077_binary_only_provider_build.py`.
+
+## fn build_residual_slot_conflicts (whole atom)
+- An installed parent renders `raw_atom` with its conditionals evaluated against its own USE, not the stripped `atom`: `<dev-libs/l-2[-x]` showed only the version half (backlog #1420).
+
+## fn synthesize_surviving_conflict_entries (installed instances)
+- An instance that is the installed package itself (same slot, version and USE) is marked `installed` and gets no merge row; it was shown as `rS`, a merge in a new slot (backlog #1421). The other rows say upgrade, downgrade or rebuild when the slot is occupied, `NS` only for a really new slot.

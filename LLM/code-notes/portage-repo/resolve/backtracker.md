@@ -29,3 +29,6 @@ The backtracking search tree.
 
 ## fn params_equal (#394 restart seeds)
 - Backlog #394: `rebuild_if_replace_installed` participates like `slot_operator_replace_installed` -- it is search state (Portage's parameter `__eq__` compares the rebuild/reinstall lists via `backtrack_parameters`).
+
+## fn Backtracker::feedback (RevDep masks are not terminal)
+- A `RevDep` child that gained a `runtime_pkg_mask` is never terminal, like the slot-conflict and missing-dependency children: `get_best_run` picked it, and the final report called a version missing that only the search had masked ("no ebuilds to satisfy dev-libs/l[x]", backlog #1416).

@@ -95,3 +95,6 @@ The backtracking loop: one pass per node, settle or feed back.
 ## fn backtrack_search_inner (#1236, kept instance never walked)
 - The direct slot-conflict solve can replace a merge row with a second instance that the walk recorded but never expanded, so nothing checked its dependencies: `x-1` needing `<z-2` was planned beside `z-2` with rc 0. With a search the mask on the loser makes the next pass walk `x-1`; at `--backtrack=0` there was no next pass. Portage walks both instances before it solves. `keeper_needs_walk` (only for a keeper whose plain dependency the plan contradicts; `||` groups are not looked at) asks for one feed pass with the loser masked. It is not a retry. The missed-update row for the loser is not printed, as with the search.
 
+## final re-pass report scan
+- The best-run re-pass calls `scan_reverse_dependencies` like every other pass. It had its own copy of the call, without `complete: ctx.complete || portage_complete` and without the build-time-only filter: under `-uD` an installed parent's broken `[-x]` was then not reported at all and the run ended rc 0 (backlog #1416).
+- Enforced pins are also filed as `dropped_pins`: no pass follows that could hold them, so what the plan breaks becomes a residual slot conflict. `residual_conflict_for_pin` skips the ones that still hold.

@@ -693,42 +693,20 @@ fn backtrack_search_inner(
             // Portage: _backtrack_depgraph falls back to the best run's own report.
             let naked = untouched;
             let mut report = best.clone();
-            let live_reachable = live_reachable_consumers(rctx, &naked.entries);
-            let (enforced, dropped, _, merge_parents) =
-                reverse_dependency_scan(ReverseDependencyConstraintsArgs {
-                    root: rctx.root,
-                    entries: &naked.entries,
-                    with_bdeps: rctx.with_bdeps,
-                    excluded: rctx.excluded,
-                    hard_want: &naked.slot_want,
-                    reachable: &live_reachable,
-                    dynamic_deps: rctx.dynamic_deps,
-                    ignore_built_slot_operator_deps: rctx.ignore_built_slot_operator_deps,
-                    top_level_cps: &rctx.top_level_cps,
-                    world_reachable: &rctx.world_reachable,
-                    report_reachable: &rctx.report_reachable,
-                    config,
-                    complete: rctx.complete,
-                    portage_complete: rctx.portage_complete(&naked.entries),
-                    installed_walked: &naked.installed_walked,
-                    update: rctx.update,
-                    selective: rctx.selective && !rctx.empty,
-                    backtrack_allowed: rctx.backtrack_max > 0,
-                    arg_atoms: rctx.atoms,
-                    root_deps_running_root: rctx.root_deps_running_root,
-                    gate: rctx.gate(),
-                });
-            for pin in enforced {
-                if !report.reverse_dep_pins.contains(&pin) {
-                    report.reverse_dep_pins.push(pin);
+            let scan = scan_reverse_dependencies(rctx, &naked);
+            for pin in &scan.enforced {
+                if !report.reverse_dep_pins.contains(pin) {
+                    report.reverse_dep_pins.push(pin.clone());
                 }
             }
-            for pin in dropped {
+            // No pass follows that could hold an enforced pin: the report says
+            // what it breaks, as for a dropped one.
+            for pin in scan.enforced.into_iter().chain(scan.dropped) {
                 if !report.dropped_pins.contains(&pin) {
                     report.dropped_pins.push(pin);
                 }
             }
-            for row in merge_parents {
+            for row in scan.merge_parents {
                 if !report.merge_parents.contains(&row) {
                     report.merge_parents.push(row);
                 }

@@ -28,7 +28,7 @@ pub(crate) fn finish_slot_conflicts(
     // solve, before blocker collection, so the new nodes join it).
     synthesize_surviving_conflict_entries(SynthesizeSurvivingConflictEntriesArgs {
         entries: &mut state.entries,
-        conflicts: &state.slot_conflicts,
+        conflicts: &mut state.slot_conflicts,
         required_by_map: &state.required_by_map,
         root: ctx.root,
         config,

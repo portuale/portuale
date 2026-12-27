@@ -541,7 +541,7 @@ pub(crate) fn merge_same_slot_conflicts(args: MergeSameSlotConflictsArgs<'_>) ->
 /// Arguments of [`synthesize_surviving_conflict_entries`].
 pub(crate) struct SynthesizeSurvivingConflictEntriesArgs<'a> {
     pub(crate) entries: &'a mut Vec<GraphEntry>,
-    pub(crate) conflicts: &'a [SlotConflict],
+    pub(crate) conflicts: &'a mut [SlotConflict],
     pub(crate) required_by_map: &'a HashMap<(String, String), HashSet<(String, String)>>,
     pub(crate) root: &'a Path,
     pub(crate) config: &'a portage_profile::Config,
@@ -554,7 +554,8 @@ pub(crate) struct SynthesizeSurvivingConflictEntriesArgs<'a> {
 /// cells are untouched. A synthesized entry is display-complete but walk-light:
 /// slot/sub-slot/repo/USE from the tree reads, `required_by` from the sibling
 /// union, scheduler edges through the USE-narrowed match. Its own deps,
-/// blockers and row decorations are deliberately not carried over.
+/// blockers and row decorations are deliberately not carried over. The installed
+/// package itself is an instance too, but gets no row: nothing merges it.
 pub(crate) fn synthesize_surviving_conflict_entries(
     args: SynthesizeSurvivingConflictEntriesArgs<'_>,
 ) {
@@ -567,10 +568,8 @@ pub(crate) fn synthesize_surviving_conflict_entries(
         gate,
     } = args;
     for sc in conflicts {
-        for inst in &sc.instances {
-            if inst.installed {
-                continue;
-            }
+        let mut instances = std::mem::take(&mut sc.instances);
+        for inst in instances.iter_mut().filter(|inst| !inst.installed) {
             let already = entries.iter().any(|e| {
                 e.category == sc.category
                     && e.package == sc.package
@@ -587,47 +586,53 @@ pub(crate) fn synthesize_surviving_conflict_entries(
                     owners
                 })
                 .unwrap_or_default();
-            let mut entry = GraphEntry {
-                bootstrap: None,
-                discovery: 0,
-                dep_input: None,
-                category: sc.category.clone(),
-                package: sc.package.clone(),
-                outcome: PretendOutcome::New {
-                    version: inst.version.clone(),
+            let version = inst.version.clone();
+            let outcome = match installed_in_slot(root, sc) {
+                None => PretendOutcome::New { version },
+                Some(from) => match vercmp_ordering(&from, &version) {
+                    std::cmp::Ordering::Less => PretendOutcome::Upgrade { from, to: version },
+                    std::cmp::Ordering::Greater => PretendOutcome::Downgrade { from, to: version },
+                    std::cmp::Ordering::Equal => {
+                        let changed =
+                            merge_use_changed_vs_installed(MergeUseChangedVsInstalledArgs {
+                                root,
+                                config,
+                                category: &sc.category,
+                                package: &sc.package,
+                                version: &version,
+                                installed_version: &from,
+                                gate,
+                            });
+                        if changed == Some(false) {
+                            // The conflict is with the installed package itself.
+                            inst.installed = true;
+                            continue;
+                        }
+                        GraphEntry::installed_rebuild(
+                            sc.category.clone(),
+                            sc.package.clone(),
+                            version,
+                            sc.slot.clone(),
+                        )
+                        .outcome
+                    }
                 },
-                blockers: Vec::new(),
-                slot: None,
-                sub_slot: None,
+            };
+            let mut entry = GraphEntry {
+                new_slot: matches!(outcome, PretendOutcome::New { .. })
+                    && !installed_candidates(root, &sc.category, &sc.package).is_empty(),
+                outcome,
                 // The instance's repo, so the row renders
-                // `dev-libs/r592ds-1::testrepo` like Portage's instead of
-                // the repo-less `dev-libs/r592ds-1::`. Slot/sub-slot stay
-                // absent deliberately: these conflict rows render slot-less
-                // on both sides. Portage: D-portage.txt (r1 S0).
+                // `dev-libs/r592ds-1::testrepo`. Slot and sub-slot stay absent:
+                // these rows render without a slot.
                 repo_name: Some(inst.repo_name.clone()),
-                oldbest: Vec::new(),
-                use_flags_display: Vec::new(),
-                use_expand_display: Vec::new(),
-                use_expand_display_p: Vec::new(),
-                keyword_mask: None,
-                new_slot: !installed_candidates(root, &sc.category, &sc.package).is_empty(),
-                interactive: false,
-                fetch_restrict: false,
-                fetch_restrict_satisfied: false,
-                download_files: Vec::new(),
                 required_by: owners,
-                source: CandidateSource::Ebuild,
-                provenance: VisibilityProvenance::default(),
-                keyword_suggestion: None,
-                use_suggestion: None,
-                parent_use_suggestion: None,
-                targets_running_root: false,
-                remote_binary: false,
-                build_id: None,
-                build_time: None,
-                deps: Vec::new(),
-                cycle_use_changes: None,
-                cycle_targets: Vec::new(),
+                ..crate::merge_order::synthetic_installed_entry(
+                    sc.category.clone(),
+                    sc.package.clone(),
+                    String::new(),
+                    Vec::new(),
+                )
             };
             refresh_entry_use_display(
                 gate,
@@ -649,7 +654,16 @@ pub(crate) fn synthesize_surviving_conflict_entries(
                 .unwrap_or(entries.len());
             entries.insert(at, entry);
         }
+        sc.instances = instances;
     }
+}
+
+/// The version of the conflict's package installed in its slot.
+fn installed_in_slot(root: &Path, conflict: &SlotConflict) -> Option<String> {
+    installed_candidates(root, &conflict.category, &conflict.package)
+        .into_iter()
+        .find(|(_, slot, _)| *slot == conflict.slot)
+        .map(|(version, ..)| version)
 }
 
 /// Arguments of [`build_residual_slot_conflicts`].
@@ -747,7 +761,8 @@ pub(crate) fn build_residual_slot_conflicts(
             };
             // The consumer's built `:S/SS=` atoms are parents of the instance
             // too, verbatim. A pin stripped from a built atom renders only
-            // the built form: Portage never sees the stripped text.
+            // the built form: Portage never sees the stripped text. Any other
+            // pin renders with its `[use]`, which may be half of the reason.
             let built: Vec<&String> = pin
                 .built_render
                 .iter()
@@ -757,8 +772,11 @@ pub(crate) fn build_residual_slot_conflicts(
                 })
                 .collect();
             let stripped_from_built = !built.is_empty() && pin_from_built_atom(pin);
+            let consumer_use = read_vdb_flag_set(root, cc, cp2, cv, "USE");
+            let whole_atom = portage_dep::evaluate_atom_conditionals(&pin.raw_atom, &consumer_use)
+                .unwrap_or_else(|| pin.raw_atom.clone());
             let atoms = (!stripped_from_built)
-                .then_some(&pin.atom)
+                .then_some(&whole_atom)
                 .into_iter()
                 .chain(built);
             for atom in atoms {

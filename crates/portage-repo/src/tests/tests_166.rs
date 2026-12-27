@@ -601,7 +601,7 @@ fn synthesize_166_files_the_instance_beside_its_siblings() {
     ];
     synthesize_surviving_conflict_entries(SynthesizeSurvivingConflictEntriesArgs {
         entries: &mut entries,
-        conflicts: &[synth_conflict_166()],
+        conflicts: &mut [synth_conflict_166()],
         required_by_map: &synth_owners_166(),
         root: &root,
         config: &config,
@@ -651,7 +651,7 @@ fn synthesize_166_filed_entry_carries_the_instance_repo() {
     let mut entries = vec![entry_166("dev-libs", "foo", "1.0", Vec::new())];
     synthesize_surviving_conflict_entries(SynthesizeSurvivingConflictEntriesArgs {
         entries: &mut entries,
-        conflicts: &[synth_conflict_166()],
+        conflicts: &mut [synth_conflict_166()],
         required_by_map: &synth_owners_166(),
         root: &root,
         config: &config,
@@ -668,34 +668,47 @@ fn synthesize_166_filed_entry_carries_the_instance_repo() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `new_slot` reports whether the cp is already installed.
+/// The row says what the merge does to the installed instances: a new package,
+/// an upgrade in the slot, or a new slot beside another one.
 #[test]
-fn synthesize_166_new_slot_tracks_the_installed_set() {
+fn synthesize_166_row_follows_the_installed_set() {
     let dir = dir_166("synth-slot-repo");
     let repos = repo_pkgs_166(&dir, &[("dev-libs/foo", "2.0", "0", "fa", "", "")]);
     let config = cfg_166();
     let owners = synth_owners_166();
-    let filed_new_slot = |root: &Path| {
+    let filed = |root: &Path| {
         let mut entries = Vec::new();
         synthesize_surviving_conflict_entries(SynthesizeSurvivingConflictEntriesArgs {
             entries: &mut entries,
-            conflicts: &[synth_conflict_166()],
+            conflicts: &mut [synth_conflict_166()],
             required_by_map: &owners,
             root,
             config: &config,
             gate: crate::test_gate(&repos),
         });
         assert_eq!(entries.len(), 1);
-        entries.pop().expect("filed").new_slot
+        let entry = entries.pop().expect("filed");
+        (entry.outcome, entry.new_slot)
+    };
+    let new = PretendOutcome::New {
+        version: "2.0".to_string(),
     };
     let bare = dir_166("synth-slot-bare");
-    assert!(!filed_new_slot(&bare));
-    let installed = dir_166("synth-slot-inst");
-    install_166(&installed, "dev-libs", "foo-1.0", "100\n");
-    assert!(filed_new_slot(&installed));
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&bare);
-    let _ = std::fs::remove_dir_all(&installed);
+    assert_eq!(filed(&bare), (new.clone(), false));
+    let same_slot = dir_166("synth-slot-inst");
+    install_166(&same_slot, "dev-libs", "foo-1.0", "100\n");
+    let upgrade = PretendOutcome::Upgrade {
+        from: "1.0".to_string(),
+        to: "2.0".to_string(),
+    };
+    assert_eq!(filed(&same_slot), (upgrade, false));
+    let other_slot = dir_166("synth-slot-other");
+    install_166(&other_slot, "dev-libs", "foo-1.0", "100\n");
+    std::fs::write(other_slot.join("var/db/pkg/dev-libs/foo-1.0/SLOT"), "1\n").expect("SLOT");
+    assert_eq!(filed(&other_slot), (new, true));
+    for made in [dir, bare, same_slot, other_slot] {
+        let _ = std::fs::remove_dir_all(&made);
+    }
 }
 
 // ---- `circular_dep_solutions` (Portage `_find_suggestions`). ----
