@@ -8,12 +8,8 @@ use crate::pretend::*;
 /// resolution -- only the world files and the vdb.
 /// Portage: actions.py, action_deselect
 ///
-/// Candidates per target: a bare name expands through the world file's own
-/// atoms (null-category substitution); an explicit-category atom is added
-/// directly, plus a bare `cat/pkg:slot` candidate per installed version; a
-/// `@name` target only ever matches a `world_sets` entry by exact name.
-/// Every candidate is compared via `atom_intersects` plus the repo check.
-/// Always exits 0, even with no matches or no targets.
+/// A `@name` target only ever matches a `world_sets` entry by exact name; see
+/// [`atoms_named_by`] for the others. Exits 0 even with no matches or targets.
 pub(crate) fn run_deselect(
     targets: &[&str],
     root: &Path,
@@ -36,43 +32,16 @@ pub(crate) fn run_deselect(
         }
     };
 
+    // A `@name` target only names a set.
+    let set_targets: HashSet<&str> = targets.iter().filter_map(|t| t.strip_prefix('@')).collect();
     let mut expanded: Vec<Atom> = Vec::new();
-    // A `@name` target never goes through atom expansion below.
-    let mut set_targets: HashSet<&str> = HashSet::new();
-    for target in targets {
-        if let Some(name) = target.strip_prefix('@') {
-            set_targets.insert(name);
-            continue;
-        }
-        if let Some(atom) = parse_atom(target).filter(|_| target.contains('/')) {
-            // The literal target seeds the set; installed versions add a
-            // bare `cat/pkg:slot` candidate each (no version/operator).
-            expanded.push(atom.clone());
-            for (version, slot, _sub_slot) in
-                portage_repo::installed_candidates(root, &atom.category, &atom.package)
-            {
-                // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo
-                let candidate_str = format!("{}/{}-{version}:{slot}", atom.category, atom.package);
-                if match_from_list(target, &[candidate_str.as_str()]).is_some_and(|m| !m.is_empty())
-                    && let Some(vardb_atom) =
-                        parse_atom(&format!("{}/{}:{slot}", atom.category, atom.package))
-                {
-                    expanded.push(vardb_atom);
-                }
+    for target in targets.iter().filter(|t| !t.starts_with('@')) {
+        match atoms_named_by(target, &world_atoms, root) {
+            Some(atoms) => expanded.extend(atoms),
+            None => {
+                eprintln!("emerge: invalid atom {target:?}");
+                return ExitCode::from(1);
             }
-        } else if !target.contains('/') {
-            // Bare name: null-category substitution, no installed check.
-            for w in world_atoms.iter().filter_map(|w| parse_atom(w)) {
-                if w.package != *target {
-                    continue;
-                }
-                if let Some(substituted) = parse_atom(&format!("{}/{}", w.category, target)) {
-                    expanded.push(substituted);
-                }
-            }
-        } else {
-            eprintln!("emerge: invalid atom {target:?}");
-            return ExitCode::from(1);
         }
     }
 
@@ -166,4 +135,55 @@ pub(crate) fn run_deselect(
         }
     }
     ExitCode::SUCCESS
+}
+
+/// The atoms a `--deselect` target stands for; `None` when it is not valid.
+///
+/// A bare name takes the category of the world entries with that name, and a
+/// wildcard (`cat/*`) stands for the entries it matches. A full atom stands
+/// for itself, and for the slot of each installed version it matches.
+fn atoms_named_by(target: &str, world_atoms: &[String], root: &Path) -> Option<Vec<Atom>> {
+    let entries = world_atoms.iter().filter_map(|w| parse_atom(w));
+    if !target.contains('/') {
+        return Some(
+            entries
+                .filter(|w| w.package == target)
+                .filter_map(|w| parse_atom(&format!("{}/{target}", w.category)))
+                .collect(),
+        );
+    }
+    let matches = |candidate: String| {
+        match_from_list(target, &[candidate.as_str()]).is_some_and(|m| !m.is_empty())
+    };
+    if let Some(atom) = parse_atom(target) {
+        let cp = format!("{}/{}", atom.category, atom.package);
+        let slots = portage_repo::installed_candidates(root, &atom.category, &atom.package)
+            .into_iter()
+            // match-str-ok: the repository is compared by the caller
+            .filter(|(version, slot, _)| matches(format!("{cp}-{version}:{slot}")))
+            .filter_map(|(_, slot, _)| parse_atom(&format!("{cp}:{slot}")));
+        let mut atoms: Vec<Atom> = slots.collect();
+        atoms.push(atom);
+        return Some(atoms);
+    }
+    is_wildcard_atom(target).then(|| {
+        entries
+            .filter(|w| {
+                let slot = w.slot.as_ref().map(|s| format!(":{s}")).unwrap_or_default();
+                // match-str-ok: a world entry names no version, so any will do
+                matches(format!("{}/{}-0{slot}", w.category, w.package))
+            })
+            .collect()
+    })
+}
+
+/// Whether `target` is a wildcard atom such as `cat/*`.
+fn is_wildcard_atom(target: &str) -> bool {
+    let options = portage_dep::AtomOptions {
+        eapi: portage_dep::AtomEapi::None,
+        allow_wildcard: true,
+        allow_repo: Some(true),
+        allow_build_id: None,
+    };
+    target.contains('*') && portage_dep::parse_atom_with(target, &options, "").is_ok()
 }

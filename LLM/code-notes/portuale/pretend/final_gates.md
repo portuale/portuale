@@ -45,3 +45,6 @@ The last gates before execution: ABI rebuilds, changed-deps report, buildpkgonly
 ## fn slot_conflict_refuses
 - #1185: one rule for the text and the `--json` path. The fetch options count as installing nothing, as in Portage's `_accept_blocker_conflicts`; with backtracking on the conflict still refuses, as there.
 - #1240: `--pretend --fetchonly` now refuses unsolvable blockers like the real run does since #1176, and prints the list so that the blocker rows show.
+
+## fn changes_quickpkg_source (#1267)
+- `--quickpkg-direct` reads installed files from the running root during the run, so a plan that merges or removes anything there is refused (exit 1), also with `--json`. Portage: `depgraph.py:6113-6135`. The option used to be accepted and the plan merged into the source root. The message names the source root; Portage's names the root the dependencies have to be merged for, which is the same.

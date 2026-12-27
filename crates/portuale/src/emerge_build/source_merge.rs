@@ -840,6 +840,7 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
             };
         }
     }
+    let failed_half = if build_done.get() { "merge" } else { "build" };
     if !build_done.get() {
         finish_build_once();
     }
@@ -857,7 +858,10 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
     }
     if outcome.status != 0 {
         finish_install(&cpv_full, Some(install_log.borrow().as_path()), display);
-        return Err(format!("{cp}-{version}: merge failed ({})", outcome.status));
+        return Err(format!(
+            "{cp}-{version}: {failed_half} failed ({})",
+            outcome.status
+        ));
     }
     // The `Completed (N of M) cpv::repo` line.
     for line in &outcome.world_lines {

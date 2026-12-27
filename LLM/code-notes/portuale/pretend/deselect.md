@@ -10,3 +10,6 @@
 - Portage's `action_deselect` always returns `os.EX_OK` on every reachable path (matches, no matches, no targets at all). -- ported the same way, unconditionally `ExitCode::SUCCESS`.
 - Rewrite shape: Portage's `world_set.replace(remaining)` -> `WorldSelectedSet.write`, exactly `WorldSelectedPackagesSet.write` / `WorldSelectedSetsSet.write`. One transaction (S1.6): `var/lib/portage` created once, then `world`, then `world_sets`.
 - `--ask` prompts once, after the `>>> Removing ...` lines, before either file is rewritten; `No` aborts with `128 + SIGINT`. `--pretend` never rewrites, so the prompt only matters for a non-pretend run (Portage's `main.py` drops `--ask` under `-p` entirely).
+
+## fn atoms_named_by (#1407)
+- Expands one `--deselect` target. A wildcard (`dev-libs/*`, `*/*`) used to be an invalid atom; it now names the world entries it matches. As with `cat/pkg:slot`, a world entry without a slot matches a target that has one (`atom_intersects`).

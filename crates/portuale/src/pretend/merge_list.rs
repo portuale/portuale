@@ -881,6 +881,9 @@ pub(crate) fn print_json_result(args: PrintJsonResultArgs<'_>) -> Option<ExitCod
         if !autounmask_only && slot_conflict_refuses(opts, result) {
             return Some(ExitCode::from(1));
         }
+        if changes_quickpkg_source(result) {
+            return Some(ExitCode::from(1));
+        }
         // An aborted resolve exits 1 in every output format.
         if gated_abort_partial.is_some() {
             return Some(ExitCode::from(1));

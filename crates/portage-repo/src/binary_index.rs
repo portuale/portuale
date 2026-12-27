@@ -288,7 +288,8 @@ pub fn set_quickpkg_direct_root(source_root: Option<PathBuf>) {
     *QUICKPKG_DIRECT_ROOT.write().unwrap() = source_root;
 }
 
-pub(crate) fn quickpkg_direct_root() -> Option<PathBuf> {
+/// The root whose installed packages this run offers as binaries, if any.
+pub fn quickpkg_direct_root() -> Option<PathBuf> {
     QUICKPKG_DIRECT_ROOT.read().unwrap().clone()
 }
 

@@ -258,7 +258,16 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
                             println!("    {}", color.c("INFORM", cp));
                         }
                     } else {
-                        render_ambiguous_search_output(atom, &matches, repos, root, color);
+                        render_ambiguous_search_output(
+                            SearchContext {
+                                repos,
+                                root,
+                                config,
+                                color,
+                            },
+                            atom,
+                            &matches,
+                        );
                     }
                     return Err(ExitCode::from(1));
                 }

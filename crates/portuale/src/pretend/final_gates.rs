@@ -465,7 +465,22 @@ pub(crate) fn slot_conflict_refuses(opts: &EmergeOpts<'_>, result: &GraphResult)
     !result.slot_conflicts.is_empty() && !tolerated
 }
 
-/// Unsolvable blockers, unresolved slot conflicts with backtracking off, and an unresolved --prune.
+/// Whether the plan changes the root `--quickpkg-direct` takes its packages
+/// from. The files of an installed package are read while the run goes on, so
+/// that root has to stay as it is.
+// Portage: depgraph.py, _resolve (`_quickpkg_direct_deps_unsatisfied`)
+pub(crate) fn changes_quickpkg_source(result: &GraphResult) -> bool {
+    let running = portage_repo::running_root_from_env();
+    let running = running.canonicalize().unwrap_or(running);
+    portage_repo::quickpkg_direct_root().is_some_and(|source| source == running)
+        && result.entries.iter().any(|entry| {
+            entry.targets_running_root
+                && !matches!(entry.outcome, PretendOutcome::AlreadyInstalled { .. })
+        })
+}
+
+/// Unsolvable blockers, unresolved slot conflicts with backtracking off, a
+/// changing `--quickpkg-direct` source, and an unresolved --prune.
 pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
     let FailureGatesArgs {
         opts,
@@ -503,6 +518,16 @@ pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
     }
 
     if slot_conflict_refuses(opts, result) {
+        pretend_end_news_notice(pretend, repos, root, config, color);
+        return Some(ExitCode::from(1));
+    }
+    if changes_quickpkg_source(result) {
+        let source = portage_repo::running_root_from_env();
+        eprintln!(
+            "\n!!! --quickpkg-direct takes packages from '{}', and this plan would change it.",
+            source.display()
+        );
+        eprintln!("!!! Merge the packages listed for that root first, then try again.\n");
         pretend_end_news_notice(pretend, repos, root, config, color);
         return Some(ExitCode::from(1));
     }

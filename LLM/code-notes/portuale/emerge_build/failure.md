@@ -58,3 +58,6 @@ History: #986 added the version-only matcher (`match_atom_matches_candidate` aga
 
 ## fn Ledger::blocked
 - #1176: the `dropped because` notice for a package `--keep-going` leaves out because of a blocker, not a missing requirement. Portage has no such line.
+
+## fn is_install_failure (#1434)
+- `merge failed (` and `binpkg merge failed (` come from the half after `>>> Installing`: `pkg_preinst`, collisions, instprep. They get `Failed to install`, as a failed `pkg_postinst` does, for source and binary entries. `merge_one_source_entry` now says `build failed (` when the build half failed; it said `merge failed (` for both. This narrows the #459 note above: a binary's own message is kept only for what fails before its phases run.

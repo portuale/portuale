@@ -1731,7 +1731,7 @@ fn merge_one_source_entry_skip_pretend_skips_a_dying_pretend() {
         skip_pretend: false,
     })
     .expect_err("a dying pretend fails without the up-front pass");
-    assert!(err.contains("merge failed"), "{err}");
+    assert!(err.contains("build failed"), "{err}");
     merge_one_source_entry(MergeOneSourceEntryArgs {
         entry: &entry,
         repos: &repos,

@@ -251,16 +251,21 @@ pub(crate) fn dispatch_queries(args: DispatchQueriesArgs<'_>) -> Option<ExitCode
     // Portage: _emerge/actions.py, action_search
     if search_action {
         return Some(run_search(RunSearchArgs {
+            context: SearchContext {
+                repos,
+                root,
+                config,
+                color,
+            },
             terms: atom_args,
-            repos,
-            root,
             categories,
             searchdesc,
             verbose: !quiet,
-            fuzzy: fuzzy_search,
-            regex_auto: regex_search_auto,
-            search_similarity,
-            color,
+            matching: SearchMatching {
+                fuzzy: fuzzy_search,
+                regex_auto: regex_search_auto,
+                similarity: search_similarity,
+            },
         }));
     }
 
