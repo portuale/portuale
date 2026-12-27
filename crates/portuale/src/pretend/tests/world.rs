@@ -400,6 +400,31 @@ fn world_file_additions_qualifies_a_bare_name_target() {
 }
 
 #[test]
+fn world_file_additions_slot_qualifies_a_version_pinned_arg() {
+    // Portage `create_world_atom`: a version-pinned arg that matches one slot
+    // of a slotted package records that slot; a single-slot package stays bare.
+    let repos = portage_repo::find_repos(&fixtures_root()).expect("repos");
+    let dual = vec![world_entry("dev-libs", "dualslotpkg", "1")];
+    assert_eq!(
+        world_file_additions(&[], &["=dev-libs/dualslotpkg-1.0"], &dual, &[], &repos),
+        vec!["dev-libs/dualslotpkg:1".to_string()],
+    );
+    let other = vec![world_entry("dev-libs", "dualslotpkg", "2")];
+    assert!(
+        world_file_additions(&[], &["=dev-libs/dualslotpkg-1.0"], &other, &[], &repos).is_empty()
+    );
+    assert_eq!(
+        world_file_additions(&[], &[">=dev-libs/dualslotpkg-1.0"], &dual, &[], &repos,),
+        vec!["dev-libs/dualslotpkg".to_string()],
+    );
+    let single = vec![world_entry("dev-libs", "packagepkg", "0")];
+    assert_eq!(
+        world_file_additions(&[], &["=dev-libs/packagepkg-1.0"], &single, &[], &repos,),
+        vec!["dev-libs/packagepkg".to_string()],
+    );
+}
+
+#[test]
 fn record_world_for_merged_skips_deps_and_oneshot() {
     // Portage `Scheduler._world_atom` (`lib/_emerge/Scheduler.py:2770`):
     // only a directly-requested target records, never a dependency, and

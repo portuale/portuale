@@ -88,6 +88,40 @@ pub(crate) fn world_file_additions(
     world_file_additions_for_merged(current, target_atoms, &triples, system_atoms, repos)
 }
 
+/// The single slot `atom` identifies when the package is slotted, or `None`
+/// when the atom is a bare name or matches several slots.
+/// Portage: create_world_atom.py, create_world_atom
+fn identified_slot(atom: &Atom, cands: &[portage_repo::Candidate]) -> Option<String> {
+    let scoped: Vec<&portage_repo::Candidate> = cands
+        .iter()
+        .filter(|c| atom.repo.as_deref().is_none_or(|r| c.repo_name == r))
+        .collect();
+    let slots: HashSet<&str> = scoped.iter().map(|c| c.slot.as_str()).collect();
+    let slotted = slots.len() > 1 || (slots.len() == 1 && !slots.contains("0"));
+    let precise = atom.version.is_some()
+        || atom.slot.is_some()
+        || atom.sub_slot.is_some()
+        || atom.slot_operator.is_some()
+        || atom.use_deps.is_some()
+        || atom.build_id.is_some()
+        || atom.extended;
+    if !slotted || !precise {
+        return None;
+    }
+    let matched: HashSet<&str> = scoped
+        .into_iter()
+        .filter(|c| {
+            portage_dep::match_atom_matches_candidate(
+                atom,
+                &c.match_str(&atom.category, &atom.package),
+                c.build_id.as_deref(),
+            )
+        })
+        .map(|c| c.slot.as_str())
+        .collect();
+    (matched.len() == 1).then(|| matched.into_iter().next().unwrap().to_string())
+}
+
 fn world_file_additions_for_merged(
     current: &[String],
     target_atoms: &[&str],
@@ -113,10 +147,18 @@ fn world_file_additions_for_merged(
         }) else {
             continue;
         };
-        let Some(entry) = merged
-            .iter()
-            .find(|e| e.category == atom.category.as_str() && e.package == atom.package.as_str())
-        else {
+        // The arg's slot is kept only when it identifies one slot and the
+        // package is slotted (several SLOTs, or one non-`"0"` SLOT).
+        let cands =
+            portage_repo::list_candidates(repos, &atom.category, &atom.package).unwrap_or_default();
+        let slot_suffix = identified_slot(&atom, &cands);
+        let Some(entry) = merged.iter().find(|e| {
+            e.category == atom.category.as_str()
+                && e.package == atom.package.as_str()
+                && slot_suffix
+                    .as_deref()
+                    .is_none_or(|s| e.slot.unwrap_or("0") == s)
+        }) else {
             continue;
         };
         // Unslotted `@system` members are never recorded.
@@ -129,21 +171,8 @@ fn world_file_additions_for_merged(
             continue;
         }
 
-        // The arg's `:slot` is kept only when it matches the resolved slot and the
-        // cp is slotted (several SLOTs, or one non-`"0"` SLOT).
-        let slot_suffix = atom.slot.as_deref().filter(|s| {
-            entry.slot == Some(*s)
-                && portage_repo::list_candidates(repos, &atom.category, &atom.package)
-                    .map(|cands| {
-                        let slots: std::collections::HashSet<&str> =
-                            cands.iter().map(|c| c.slot.as_str()).collect();
-                        slots.len() > 1 || (slots.len() == 1 && !slots.contains("0"))
-                    })
-                    .unwrap_or(false)
-        });
-
         let mut world_atom = format!("{}/{}", atom.category, atom.package);
-        if let Some(slot) = slot_suffix {
+        if let Some(slot) = &slot_suffix {
             world_atom.push(':');
             world_atom.push_str(slot);
         }
