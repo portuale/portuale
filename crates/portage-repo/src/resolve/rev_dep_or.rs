@@ -1447,7 +1447,6 @@ pub(crate) fn expand_new_style_virtual_arm(
     if parsed.blocker != portage_dep::Blocker::None || parsed.category != "virtual" {
         return None;
     }
-    let version = best_installed_matching(root, atom, config)?;
     let ebuilds: Vec<_> = gate
         .repo_candidates(&parsed.category, &parsed.package)
         .map(|cs| {
@@ -1457,6 +1456,16 @@ pub(crate) fn expand_new_style_virtual_arm(
                 .collect()
         })
         .unwrap_or_default();
+    let Some(version) = best_installed_matching(root, atom, config) else {
+        return expand_uninstalled_virtual_arm(ExpandUninstalledVirtualArmArgs {
+            atom,
+            parsed: &parsed,
+            ebuilds: &ebuilds,
+            config,
+            root,
+            gate,
+        });
+    };
     // The installed version must still have a tree ebuild to evaluate.
     // Corner (a) of installed version with no tree ebuild but other
     // tree versions present stays off (bare arm), same as the earlier cut.
@@ -1538,6 +1547,93 @@ pub(crate) fn expand_new_style_virtual_arm(
             continue;
         }
         let mut conjunction = members;
+        conjunction.push(format!(
+            "={}/{}-{}",
+            parsed.category, parsed.package, cand.version
+        ));
+        out.push(conjunction);
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+/// Arguments of [`expand_uninstalled_virtual_arm`].
+struct ExpandUninstalledVirtualArmArgs<'a> {
+    atom: &'a str,
+    parsed: &'a portage_dep::Atom,
+    ebuilds: &'a [Candidate],
+    config: &'a portage_profile::Config,
+    root: &'a Path,
+    gate: CategoryGate<'a>,
+}
+
+/// A new-style virtual that is not installed still expands to one conjunction
+/// per matching visible tree version: that version's RDEPEND plus its exact
+/// `=virtual/...` pin (Portage `_expand_new_virtuals`).
+fn expand_uninstalled_virtual_arm(
+    args: ExpandUninstalledVirtualArmArgs<'_>,
+) -> Option<Vec<Vec<String>>> {
+    let ExpandUninstalledVirtualArmArgs {
+        atom,
+        parsed,
+        ebuilds,
+        config,
+        root,
+        gate,
+    } = args;
+    let strs: Vec<String> = ebuilds
+        .iter()
+        .map(|c| c.match_str(&parsed.category, &parsed.package))
+        .collect();
+    let refs: Vec<&str> = strs.iter().map(String::as_str).collect();
+    let matched = portage_dep::match_from_list(portage_dep::without_use(atom), &refs)?;
+    let mut cands: Vec<&Candidate> = ebuilds
+        .iter()
+        .zip(strs.iter())
+        .filter(|(c, s)| {
+            matched.contains(&s.as_str())
+                && is_visible(c, &parsed.category, &parsed.package, config)
+        })
+        .map(|(c, _)| c)
+        .collect();
+    if cands.is_empty() {
+        return None;
+    }
+    // Portage's descending-version order (`matches.reverse()`).
+    cands.sort_by(|a, b| vercmp_ordering(&b.version, &a.version));
+    let mut out = Vec::new();
+    for cand in cands {
+        let Some(live) = live_metadata_for_installed(
+            gate.repos,
+            root,
+            &parsed.category,
+            &parsed.package,
+            &cand.version,
+        ) else {
+            continue;
+        };
+        let rdepend = live.get("RDEPEND").map(String::as_str).unwrap_or("");
+        let cand_str = cand.match_str(&parsed.category, &parsed.package);
+        let use_flags = effective_use_flags_uncached(EffectiveUseFlagsUncachedArgs {
+            config,
+            iuse: live.get("IUSE").map(String::as_str).unwrap_or_default(),
+            keywords: &cand.keywords,
+            candidate_str: &cand_str,
+            build_id: cand.build_id.as_deref(),
+            category: &parsed.category,
+            package: &parsed.package,
+            eapi: &cand.eapi,
+            masked_use: &cand.masked_use,
+            restrict: &cand.restrict,
+            properties: &cand.properties,
+        });
+        let rd_tokens: Vec<String> = rdepend.split_whitespace().map(String::from).collect();
+        let Ok(mut conjunction) = portage_use_reduce::use_reduce_structured(
+            &rd_tokens,
+            &use_flags,
+            portage_use_reduce::MatchMode::Normal,
+        ) else {
+            continue;
+        };
         conjunction.push(format!(
             "={}/{}-{}",
             parsed.category, parsed.package, cand.version

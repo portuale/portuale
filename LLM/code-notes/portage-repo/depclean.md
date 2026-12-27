@@ -52,6 +52,8 @@ depclean, prune and clean selection.
 ## fn follow_dependencies
 - One walk for `--depclean` and `--prune`, as Portage builds one graph for both. `--prune` had its own, which followed every `||` arm and every version of an unslotted atom, so it kept old slots nothing needed.
 - `keep_slot_mates`: two installed versions in one slot are a broken vdb; there `--prune` keeps both when an unslotted atom names the package, as Portage does (probe of 2026-12-24).
+- Backlog #1286: `split_any_of` builds `AnyOfNode` (`Atom` or recursive `AnyOf`), and `collect_anyof_chosen` resolves a nested `||` inside an arm before the outer arm is judged, so `( app/a || ( app/b app/c ) )` with b installed selects a and b (not the sibling `app/d`). Portage `dep_zapdeps` recurses into nested disjunctions (`dep_check.py:352-366`). Tests `nested_or_arm_resolves_its_inner_group_first`, pmtest `test_1286_*`.
+- Backlog #1288: a `||` group with an arm satisfied by `package.provided` alone contributes no atoms (`anyof_provided_satisfied`, Portage `dep_wordreduce` turns the atom true and `dep_check.py:349-350` drops the satisfied group), so a provided arm does not keep an installed sibling. Tests `an_arm_satisfied_by_package_provided_contributes_nothing`, pmtest `test_1288_*`.
 
 ## fn prune_cleanlist
 - Portage `emerge --prune`'s removal list (`_calc_depclean` with `action="prune"` -- `actions.py:1059-1110` plus `create_cleanlist`'s own prune branch, `:1334-1340`). `--prune` removes *superseded* installed versions: for every cp with more than one version installed, the non-highest versions, kept only if something still needs that exact old version.

@@ -12,6 +12,7 @@ Which alternative of an `||` group to prefer: Portage `dep_zapdeps`'s choice bin
 - Graph nodes in `cat/pkg:avail_slot`: merge-bound versions, and the installed version when an `AlreadyInstalled` node holds the slot.
 - #72 B3: a removal installs nothing into the slot.
 - Backlog #650: the per-atom verdict is factored out as `downgrade_demoters` (one `DowngradeDemoter { category, package, version, slot }` per demoted atom, both the `PostMerge` and `entries` views); `alternative_downgrade_demoted` is the boolean projection (behavior-identical, all callers and `tests_162` untouched). The seed feed reads the demoters to withhold contested demotions (see `rev_dep_or.md` `select_expansion_arms`).
+- Backlog #1288: atoms matched by `config.package_provided` are skipped here (`provided_atom`, Portage `dep_wordreduce` marks them true, `dep_check.py:1049-1055`, so they are not in the choice's atom list). `disjunction_preference` and `promote_tied_alternative` filter them out before probing/ranking; an alternative left empty (all provided) vacuously ranks `Installed`, so the provided arm wins over an available one and later drops at enqueue time. Test: `an_arm_satisfied_by_package_provided_ranks_installed`.
 
 ## struct DisjunctionPreferenceArgs
 - Track X Slice C (#242): the whole-graph views for the circular-self-dep gate below. `entries`/`queued` above are the group's own root scope (Portage's group-rooted `graph_db` match); the gate asks whether the owner's cp is in play *at all* (Portage has no self-exclusion -- the package is already graphed when its own `||` group pops, whichever root it sits in), so it reads these unscoped views instead. Same slices as `entries`/`queued` on every same-root call -- a strict no-op there.
@@ -46,6 +47,7 @@ Which alternative of an `||` group to prefer: Portage `dep_zapdeps`'s choice bin
 - Portage `for choice_1 in choices[1:]:` -- a snapshot of every choice BUT the first, by identity, taken before any mutation.
 - Reached choice_1's own current position without a promotion firing -- Portage's `if choice_1 is choice_2: break`.
 - `pos2 < pos1` always (the scan breaks the moment it would reach `pos1`), so removing `pos1` first never shifts `pos2`.
+- Backlog #1288: `promote_tied_alternative` filters `package_provided` atoms out of each alternative before building `cp_map` and the installed/in-graph flags, matching the filtered atom lists Portage's `dep_zapdeps` sees.
 
 ## view threading (#580 10b)
 - `DisjunctionPreferenceArgs`, `PromoteTiedAlternativeArgs` and `AlternativeDowngradeDemotedArgs` carry a **required** `view: OrView` (see `or_view.md`). Every probe of the choice bins goes through it: `Normal` calls the functions that were there before (`atom_currently_satisfiable`, `atom_matches_installed`, `atom_cp_installed`, `installed_candidates`, `atoms_all_in_graph`, `atom_installed_in_slot_of`, `highest_available_candidate_ignoring_use`) in the same order, so the forward walk is byte-identical; all seven walker sites and `tests_162.rs` pass `OrView::Normal`. `PostMerge` reads the package set after the merge (`PostMergeSet`).

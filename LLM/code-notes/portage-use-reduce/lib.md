@@ -93,6 +93,7 @@ Port of Portage's `portage.dep.use_reduce`, restricted to `flat=True` mode.
 
 ## fn resolve_disjunctions
 - Ordering mirrors Portage `_create_graph` draining the plain `dep_stack` before `_dep_disjunctive_stack` (`depgraph.py:3257-3268`): single flatten can't interleave two stacks, but emits plain results first, then `||`-chosen ones.
+- Backlog #1286: every `||` alternative is resolved recursively before its flat atoms are serialized and ranked, matching Portage `dep_zapdeps`' recursive call on non-`||` lists (`dep_check.py:352-366`). Without it an arm holding a nested `||` flattened to an unusable atom list (the `||` tokens failed the probe) and lost to a later sibling arm. The chosen alternative is already resolved, so `resolve_disjunctions` no longer runs again on it. Test: `disjunctive_resolves_a_nested_group_before_ranking_its_arm`.
 - Backlog #238: Portage `use_reduce` drops an alternative an inactive conditional emptied before `dep_zapdeps` ranks the group. Before the fix the emptied alternative was probed with an empty slice and came back vacuously satisfiable, silently dropping the whole group.
 - Portage's `allow_masked = True` pass: still never picks portuale's own circular-self-dep guard (no Portage equivalent -- see `AltPreference::Unsatisfiable`'s own doc comment), only a genuine `other_*` bin.
 

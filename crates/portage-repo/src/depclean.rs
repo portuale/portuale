@@ -47,18 +47,17 @@ pub struct DepcleanResult {
     pub unmerge_deps: Option<UnmergeDeps>,
 }
 
-/// A dependency string with USE applied, split into the atoms every
-/// installation needs and its `||` groups (each a list of arms).
-struct AnyOfSplit {
-    plain: HashSet<String>,
-    groups: Vec<Vec<Vec<String>>>,
+/// One dependency node with USE applied: an atom or a `||` group of arms,
+/// each arm a conjunction of nodes.
+enum AnyOfNode {
+    Atom(String),
+    AnyOf(Vec<Vec<AnyOfNode>>),
 }
 
-/// Splits `depstr` into plain atoms and `||` groups, keeping each arm apart so
-/// a caller can keep one arm instead of all of them. An arm that is itself a
-/// group or holds a nested `||` contributes all its atoms. `None` when
-/// `depstr` does not parse.
-fn split_any_of(depstr: &str, use_flags: &HashSet<String>) -> Option<AnyOfSplit> {
+/// Splits `depstr` into its top-level conjunction of atoms and `||` groups,
+/// keeping each arm apart so a caller can keep one arm instead of all of
+/// them. `None` when `depstr` does not parse.
+fn split_any_of(depstr: &str, use_flags: &HashSet<String>) -> Option<Vec<AnyOfNode>> {
     let tokens: Vec<String> = depstr.split_whitespace().map(String::from).collect();
     let reduced = portage_use_reduce::use_reduce_structured(
         &tokens,
@@ -67,72 +66,104 @@ fn split_any_of(depstr: &str, use_flags: &HashSet<String>) -> Option<AnyOfSplit>
     )
     .ok()?;
     let mut pos = 0;
-    let mut out = AnyOfSplit {
-        plain: HashSet::new(),
-        groups: Vec::new(),
-    };
-    parse_dep_level(&reduced, &mut pos, &mut out)?;
-    (pos == reduced.len()).then_some(out)
+    let nodes = parse_anyof_conjunction(&reduced, &mut pos)?;
+    (pos == reduced.len()).then_some(nodes)
 }
 
-/// Consumes one `( ... )` or `|| ( ... )` item and returns every atom in it.
-fn take_flat_atoms(tokens: &[String], pos: &mut usize) -> Option<Vec<String>> {
-    let mut depth = 0usize;
-    let mut atoms = Vec::new();
-    loop {
-        let tok = tokens.get(*pos)?;
-        *pos += 1;
-        match tok.as_str() {
-            "(" => depth += 1,
-            ")" => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(atoms);
-                }
-            }
-            "||" => {}
-            _ => atoms.push(tok.clone()),
-        }
-    }
-}
-
-/// Reads tokens up to the closing `)` of the current level (or the end).
-fn parse_dep_level(tokens: &[String], pos: &mut usize, out: &mut AnyOfSplit) -> Option<()> {
+/// Reads one conjunction up to its closing `)` or the end.
+fn parse_anyof_conjunction(tokens: &[String], pos: &mut usize) -> Option<Vec<AnyOfNode>> {
+    let mut nodes = Vec::new();
     while let Some(tok) = tokens.get(*pos) {
         match tok.as_str() {
-            ")" => return Some(()),
+            ")" => break,
             "(" => {
                 *pos += 1;
-                parse_dep_level(tokens, pos, out)?;
-                (tokens.get(*pos)?.as_str() == ")").then_some(())?;
+                let inner = parse_anyof_conjunction(tokens, pos)?;
+                (*tokens.get(*pos)? == ")").then_some(())?;
                 *pos += 1;
+                nodes.extend(inner);
             }
             "||" => {
                 *pos += 1;
-                (tokens.get(*pos)?.as_str() == "(").then_some(())?;
-                *pos += 1;
-                let mut arms: Vec<Vec<String>> = Vec::new();
-                while tokens.get(*pos)?.as_str() != ")" {
-                    if tokens[*pos] == "(" || tokens[*pos] == "||" {
-                        arms.push(take_flat_atoms(tokens, pos)?);
-                    } else {
-                        arms.push(vec![tokens[*pos].clone()]);
-                        *pos += 1;
-                    }
-                }
-                *pos += 1;
-                arms.retain(|arm| !arm.is_empty());
-                if !arms.is_empty() {
-                    out.groups.push(arms);
-                }
+                nodes.push(AnyOfNode::AnyOf(parse_anyof_group(tokens, pos)?));
             }
             _ => {
-                out.plain.insert(tok.clone());
+                nodes.push(AnyOfNode::Atom(tok.clone()));
                 *pos += 1;
             }
         }
     }
-    Some(())
+    Some(nodes)
+}
+
+/// Reads a `|| ( ... )` group body into its arms.
+fn parse_anyof_group(tokens: &[String], pos: &mut usize) -> Option<Vec<Vec<AnyOfNode>>> {
+    (*tokens.get(*pos)? == "(").then_some(())?;
+    *pos += 1;
+    let mut arms = Vec::new();
+    while tokens.get(*pos)? != ")" {
+        if tokens[*pos] == "(" {
+            *pos += 1;
+            let arm = parse_anyof_conjunction(tokens, pos)?;
+            (*tokens.get(*pos)? == ")").then_some(())?;
+            *pos += 1;
+            arms.push(arm);
+        } else if tokens[*pos] == "||" {
+            *pos += 1;
+            arms.push(vec![AnyOfNode::AnyOf(parse_anyof_group(tokens, pos)?)]);
+        } else {
+            arms.push(vec![AnyOfNode::Atom(tokens[*pos].clone())]);
+            *pos += 1;
+        }
+    }
+    *pos += 1;
+    arms.retain(|arm| !arm.is_empty());
+    if arms.is_empty() { None } else { Some(arms) }
+}
+
+/// Whether every node of a conjunction is satisfied.
+fn anyof_satisfied(nodes: &[AnyOfNode], satisfied: &dyn Fn(&str) -> bool) -> bool {
+    nodes.iter().all(|node| match node {
+        AnyOfNode::Atom(atom) => satisfied(atom),
+        AnyOfNode::AnyOf(arms) => arms.iter().any(|arm| anyof_satisfied(arm, satisfied)),
+    })
+}
+
+/// Whether a node is satisfied by `package.provided` alone: a `||` group
+/// whose arm is all provided is satisfied and contributes no atoms.
+fn anyof_provided_satisfied(nodes: &[AnyOfNode], provided: &dyn Fn(&str) -> bool) -> bool {
+    nodes.iter().all(|node| match node {
+        AnyOfNode::Atom(atom) => !atom.starts_with('!') && provided(atom),
+        AnyOfNode::AnyOf(arms) => arms
+            .iter()
+            .any(|arm| anyof_provided_satisfied(arm, provided)),
+    })
+}
+
+/// The atoms a conjunction keeps: its own atoms plus, for each `||` group
+/// not satisfied by `package.provided`, the first satisfied arm's atoms.
+fn collect_anyof_chosen(
+    nodes: &[AnyOfNode],
+    satisfied: &dyn Fn(&str) -> bool,
+    provided: &dyn Fn(&str) -> bool,
+    out: &mut Vec<String>,
+) {
+    for node in nodes {
+        match node {
+            AnyOfNode::Atom(atom) => out.push(atom.clone()),
+            AnyOfNode::AnyOf(arms) => {
+                if arms
+                    .iter()
+                    .any(|arm| anyof_provided_satisfied(arm, provided))
+                {
+                    continue;
+                }
+                if let Some(arm) = arms.iter().find(|arm| anyof_satisfied(arm, satisfied)) {
+                    collect_anyof_chosen(arm, satisfied, provided, out);
+                }
+            }
+        }
+    }
 }
 
 /// `_parent_atoms` of the depclean walk: child key -> `(parent cpv or set label, atom)`.
@@ -691,22 +722,19 @@ fn follow_dependencies(args: FollowDependenciesArgs<'_, '_, '_>) {
             if depstr.trim().is_empty() {
                 continue;
             }
-            let Some(split) = split_any_of(&depstr, &use_flags) else {
+            let Some(nodes) = split_any_of(&depstr, &use_flags) else {
                 unreadable.push((parent_cpv.clone(), dep_key.to_string()));
                 continue;
             };
-            let satisfied = |atoms: &[String]| -> bool {
-                atoms.iter().all(|a| {
-                    a.starts_with('!')
-                        || pprovided_matches(a, package_provided)
-                        || !installed_matching(candidates, a).is_empty()
-                })
+            let satisfied = |a: &str| -> bool {
+                a.starts_with('!')
+                    || pprovided_matches(a, package_provided)
+                    || !installed_matching(candidates, a).is_empty()
             };
-            let chosen_arms = split
-                .groups
-                .iter()
-                .filter_map(|arms| arms.iter().find(|arm| satisfied(arm)));
-            for atom_str in split.plain.iter().chain(chosen_arms.flatten()) {
+            let provided = |a: &str| pprovided_matches(a, package_provided);
+            let mut chosen = Vec::new();
+            collect_anyof_chosen(&nodes, &satisfied, &provided, &mut chosen);
+            for atom_str in &chosen {
                 // A blocker is no dependency: it keeps nothing.
                 // `package.provided`: satisfied without adding a graph edge to the
                 // installed provider (Portage dep_check intercept).
@@ -1372,4 +1400,43 @@ pub(crate) fn strip_slot_operator_one(tok: &str) -> String {
         None => format!(":{slot}="),
     };
     tok.replacen(&slot_text, ":=", 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chosen(depstr: &str, installed: &[&str], provided: &[&str]) -> Vec<String> {
+        let nodes = split_any_of(depstr, &HashSet::new()).unwrap();
+        let provided_refs: Vec<String> = provided.iter().map(|p| (*p).to_string()).collect();
+        let satisfied = |a: &str| installed.contains(&a) || pprovided_matches(a, &provided_refs);
+        let is_provided = |a: &str| pprovided_matches(a, &provided_refs);
+        let mut out = Vec::new();
+        collect_anyof_chosen(&nodes, &satisfied, &is_provided, &mut out);
+        out
+    }
+
+    #[test]
+    fn nested_or_arm_resolves_its_inner_group_first() {
+        let dep = "|| ( ( app/a || ( app/b app/c ) ) app/d )";
+        assert_eq!(
+            chosen(dep, &["app/a", "app/b", "app/d"], &[]),
+            ["app/a", "app/b"]
+        );
+        assert_eq!(
+            chosen(
+                "|| ( ( app/a app/b ) app/d )",
+                &["app/a", "app/b", "app/d"],
+                &[]
+            ),
+            ["app/a", "app/b"]
+        );
+    }
+
+    #[test]
+    fn an_arm_satisfied_by_package_provided_contributes_nothing() {
+        let dep = "|| ( app/a app/b )";
+        assert_eq!(chosen(dep, &["app/a"], &["app/b-1"]), Vec::<String>::new());
+        assert_eq!(chosen(dep, &["app/a"], &[]), ["app/a"]);
+    }
 }

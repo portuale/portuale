@@ -1008,9 +1008,20 @@ fn resolve_disjunctions(
                 let mut ranked: Vec<(AltPreference, Vec<DepNode>, Vec<String>)> = Vec::new();
                 let mut alt_iter = alternatives.iter();
                 while let Some(alt) = next_alternative(&mut alt_iter) {
-                    let alt_nodes = alt?;
+                    // A nested `||` inside an arm resolves first, as Portage's
+                    // recursive `dep_zapdeps` does.
+                    let resolved = resolve_disjunctions(
+                        ResolveDisjunctionsArgs {
+                            nodes: &alt?,
+                            uselist,
+                            mode,
+                            empty_groups_always_true,
+                            tie_break,
+                        },
+                        alternative_satisfiable,
+                    )?;
                     let mut flat = Vec::new();
-                    serialize_dep_tree(&alt_nodes, &mut flat);
+                    serialize_dep_tree(&resolved, &mut flat);
                     let Ok(flat_atoms) = use_reduce_flat(&flat, uselist, mode) else {
                         continue;
                     };
@@ -1020,7 +1031,7 @@ fn resolve_disjunctions(
                         continue;
                     }
                     let rank = alternative_satisfiable(&flat_atoms);
-                    ranked.push((rank, alt_nodes, flat_atoms));
+                    ranked.push((rank, resolved, flat_atoms));
                 }
                 if ranked.is_empty() {
                     // Every alternative was emptied by inactive
@@ -1062,20 +1073,7 @@ fn resolve_disjunctions(
                         Some(tied.swap_remove(winner).0)
                     }
                 };
-                let chosen = match chosen_nodes {
-                    Some(alt_nodes) => Some(resolve_disjunctions(
-                        ResolveDisjunctionsArgs {
-                            nodes: &alt_nodes,
-                            uselist,
-                            mode,
-                            empty_groups_always_true,
-                            tie_break,
-                        },
-                        alternative_satisfiable,
-                    )?),
-                    None => None,
-                };
-                match chosen {
+                match chosen_nodes {
                     Some(alt_nodes) => deferred.extend(alt_nodes),
                     None => {
                         result.push(DepNode::Str("||".to_string()));
@@ -1587,6 +1585,43 @@ mod tests {
         assert!(
             !called,
             "a single best-rank alternative must skip tie_break"
+        );
+    }
+
+    /// A nested `||` inside an arm resolves before the outer arm is ranked.
+    #[test]
+    fn disjunctive_resolves_a_nested_group_before_ranking_its_arm() {
+        let result = use_reduce_flat_disjunctive(
+            UseReduceFlatDisjunctiveArgs {
+                tokens: &toks(
+                    "|| ( ( || ( dev-libs/missing dev-libs/a ) dev-libs/b ) dev-libs/c )",
+                ),
+                uselist: &HashSet::new(),
+                mode: MatchMode::Normal,
+                empty_groups_always_true: true,
+                tie_break: &mut |_| 0,
+            },
+            &mut |atoms: &[String]| match atoms {
+                [only] if only == "dev-libs/missing" => AltPreference::Other,
+                [only] if only == "dev-libs/a" => AltPreference::Installed,
+                atoms
+                    if atoms.len() == 2
+                        && atoms.contains(&"dev-libs/a".to_string())
+                        && atoms.contains(&"dev-libs/b".to_string()) =>
+                {
+                    AltPreference::Installed
+                }
+                [only] if only == "dev-libs/b" => AltPreference::Available,
+                [only] if only == "dev-libs/c" => AltPreference::Available,
+                _ => AltPreference::Other,
+            },
+        )
+        .unwrap();
+        let mut sorted = result.clone();
+        sorted.sort();
+        assert_eq!(
+            sorted,
+            vec!["dev-libs/a".to_string(), "dev-libs/b".to_string()]
         );
     }
 

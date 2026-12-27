@@ -2,6 +2,12 @@
 
 use crate::*;
 
+/// Whether `package.provided` satisfies the atom, so the atom drops out of a
+/// `||` arm like Portage's `dep_wordreduce` marks it satisfied.
+fn provided_atom(atom_str: &str, config: &portage_profile::Config) -> bool {
+    !atom_str.starts_with('!') && crate::pprovided_matches(atom_str, &config.package_provided)
+}
+
 /// Arguments of [`alternative_downgrade_demoted`].
 pub(crate) struct AlternativeDowngradeDemotedArgs<'a> {
     pub(crate) root: &'a Path,
@@ -52,6 +58,7 @@ pub(crate) fn downgrade_demoters(
         .filter_map(|a| {
             let at = parse_dep_atom(a, "or_preference")?;
             if at.blocker != portage_dep::Blocker::None
+                || provided_atom(a, config)
                 || (at.category == self_cp.1 && at.package == self_cp.2)
             {
                 return None;
@@ -233,6 +240,12 @@ pub(crate) fn disjunction_preference(
         gate_queued,
         view,
     } = args;
+    let filtered: Vec<String> = atoms
+        .iter()
+        .filter(|a| !provided_atom(a, config))
+        .cloned()
+        .collect();
+    let atoms: &[String] = &filtered;
     let probe = OrProbe { gate, root, config };
     let constraints_for = |a: &str| -> &[String] {
         parse_dep_atom(a, "or_preference")
@@ -781,7 +794,17 @@ pub(crate) fn promote_tied_alternative(args: PromoteTiedAlternativeArgs<'_>) -> 
     if alts.len() < 2 {
         return 0;
     }
-    let mut choices: Vec<Choice> = alts
+    let filtered: Vec<Vec<String>> = alts
+        .iter()
+        .map(|atoms| {
+            atoms
+                .iter()
+                .filter(|a| !provided_atom(a, config))
+                .cloned()
+                .collect()
+        })
+        .collect();
+    let mut choices: Vec<Choice> = filtered
         .iter()
         .enumerate()
         .map(|(id, atoms)| {
@@ -849,7 +872,7 @@ pub(crate) fn promote_tied_alternative(args: PromoteTiedAlternativeArgs<'_>) -> 
                             set_args,
                             excluded,
                             complete,
-                            atoms: &alts[id2],
+                            atoms: &filtered[id2],
                             constraints,
                         }));
                 }
@@ -1050,4 +1073,38 @@ pub(crate) fn installed_consumer_or_selection(
         }
     }
     selected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// A `package.provided` atom is satisfied and drops out of its arm: an
+    /// arm that is all provided ranks as installed, never unsatisfied.
+    #[test]
+    fn an_arm_satisfied_by_package_provided_ranks_installed() {
+        let config = portage_profile::Config {
+            package_provided: vec!["app/b-1".to_string()],
+            ..Default::default()
+        };
+        let atoms = ["app/b".to_string()];
+        let rank = disjunction_preference(DisjunctionPreferenceArgs {
+            config: &config,
+            root: Path::new("/nonexistent"),
+            entries: &[],
+            self_cp: &(false, "app".to_string(), "p".to_string()),
+            constraints: &HashMap::new(),
+            circular_dependency: &HashMap::new(),
+            root_deps_running_root: None,
+            atoms: &atoms,
+            queued: &[],
+            update: false,
+            gate: crate::test_gate(&[]),
+            gate_entries: &[],
+            gate_queued: &[],
+            view: OrView::Normal,
+        });
+        assert_eq!(rank, portage_use_reduce::AltPreference::Installed);
+    }
 }
