@@ -381,6 +381,7 @@ pub fn run(args: &[String]) -> ExitCode {
         set_args,
         argument_sets,
         set_validation_errors,
+        binary_path_atoms,
     } = match expand_targets(ExpandTargetsArgs {
         opts: &opts,
         color: &color,
@@ -393,6 +394,7 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(out) => out,
         Err(code) => return code,
     };
+    enable_binary_path_atoms(&mut opts, &binary_path_atoms);
 
     drop(_expand_span);
     let _plan_span = portage_util::profile::span("plan_resolve");

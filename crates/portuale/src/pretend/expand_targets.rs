@@ -3,6 +3,7 @@
 use crate::pretend::*;
 use portage_profile::Config;
 use portage_repo::RepoConfig;
+use std::path::PathBuf;
 
 /// What [`expand_targets`] hands back to its caller.
 pub(crate) struct ExpandTargetsOut {
@@ -14,6 +15,9 @@ pub(crate) struct ExpandTargetsOut {
     /// Named-set `Validation failed …` lines, printed after the merge list
     /// (Portage depgraph.py:11142-11145); `@selected`/world drops silently.
     pub(crate) set_validation_errors: Vec<String>,
+    /// Exact atoms named by binary-package path arguments; the resolver needs
+    /// binary candidates enabled for them.
+    pub(crate) binary_path_atoms: Vec<String>,
 }
 
 /// The values [`expand_targets`] reads from its caller.
@@ -88,6 +92,20 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
     let mut selected_set_args: Vec<String> = Vec::new();
     // A named set's dropped lines, printed after the merge list (S8).
     let mut set_validation_errors: Vec<String> = Vec::new();
+    let mut effective_args: Vec<String> = Vec::with_capacity(atom_args.len());
+    let mut binary_path_atoms: Vec<String> = Vec::new();
+    for &raw in atom_args.iter() {
+        match path_argument(PathArgumentArgs { raw, config, repos }) {
+            Ok(Some(parsed)) => {
+                if let Some(include) = parsed.binary {
+                    binary_path_atoms.push(include);
+                }
+                effective_args.push(parsed.atom);
+            }
+            Ok(None) => effective_args.push(raw.to_string()),
+            Err(code) => return Err(code),
+        }
+    }
     // Every non-set argument must be a valid package atom before anything
     // else runs (Portage `run_action`, `_emerge/actions.py:4244-4262`):
     // short names get `cat/` spliced in, repos and build-ids are allowed,
@@ -96,7 +114,7 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
     // `os.sep`-prefix / `os.lstat` skips); `@sets` validate on their own
     // path (S8). Checked before set expansion, like Portage checks before
     // the depgraph touches any argument.
-    for &raw in atom_args.iter() {
+    for raw in &effective_args {
         if raw.starts_with('@') || raw == "world" || raw == "system" {
             continue;
         }
@@ -110,11 +128,11 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
         }
     }
 
-    for atom_str in atom_args {
-        let token = if *atom_str == "world" || *atom_str == "system" {
+    for atom_str in &effective_args {
+        let token = if atom_str == "world" || atom_str == "system" {
             format!("@{atom_str}")
         } else {
-            (*atom_str).to_string()
+            atom_str.clone()
         };
         let first_new = expanded_atoms.len();
         if token == "@world" || token == "@selected" {
@@ -180,7 +198,7 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
             }
         } else {
             expanded_from_set.push(false);
-            expanded_atoms.push((*atom_str).to_string());
+            expanded_atoms.push(atom_str.clone());
         }
         let name = token.starts_with('@').then_some(token);
         expanded_set_name.extend(std::iter::repeat_n(name, expanded_atoms.len() - first_new));
@@ -231,15 +249,34 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
     }
 
     // A bare name (`emerge eix`) is qualified against the allow-listed repo
-    // tree: exactly one match is used silently; zero or several are fatal
-    // (exit 1).
+    // tree plus installed packages and, with binary options, the binary index:
+    // exactly one match is used silently; zero or several are fatal (exit 1).
     // Portage: lib/portage/dbapi, dep_expand
     let gate = portage_repo::CategoryGate::new(repos, categories, config_root);
+    let has_bare = expanded_atoms.iter().any(|a| {
+        let deref = a.strip_prefix('*').unwrap_or(a);
+        !a.starts_with('@') && !deref.split(':').next().unwrap_or(deref).contains('/')
+    });
+    let local_binpkg = (binary_options_enabled(opts) && (has_bare || opts.update_if_installed))
+        .then(|| local_binary_index(config));
     {
-        let mut all_cp: Option<Vec<String>> = None;
+        let mut all_cp = portage_repo::all_cp(repos, &categories.set);
+        let installed = portage_repo::all_installed_packages(root);
+        all_cp.extend(
+            installed
+                .iter()
+                .map(|p| format!("{}/{}", p.category, p.package)),
+        );
+        if let Some(index) = &local_binpkg {
+            all_cp.extend(index.all_cp());
+            if opts.getbinpkg || opts.getbinpkgonly {
+                all_cp.extend(portage_repo::remote_binary_all_cp(&config.binrepos, root));
+            }
+        }
+        all_cp.sort();
+        all_cp.dedup();
         for atom in &mut expanded_atoms {
-            let cps = all_cp.get_or_insert_with(|| portage_repo::all_cp(repos, &categories.set));
-            match dep_expand_token(atom, cps) {
+            match dep_expand_token(atom, &all_cp) {
                 DepExpand::Unchanged => {}
                 DepExpand::Qualified(q) => *atom = q,
                 DepExpand::Ambiguous(matches) => {
@@ -301,17 +338,21 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
     // Portage: _emerge/depgraph.py, _select_files (`update_if_installed`)
     if opts.update_if_installed {
         let installed = portage_repo::all_installed_packages(root);
-        let cps: HashSet<String> = portage_repo::all_cp(repos, &categories.set)
-            .into_iter()
-            .collect();
         let keep: Vec<bool> = expanded_atoms
             .iter()
             .map(|a| {
                 let Some(parsed) = parse_atom(a) else {
                     return true;
                 };
-                let cp = format!("{}/{}", parsed.category, parsed.package);
-                !cps.contains(&cp) || atom_installed(a, &parsed, &installed)
+                atom_installed(a, &parsed, &installed)
+                    || !atom_has_visible_candidate(AtomVisibleArgs {
+                        atom: &parsed,
+                        config,
+                        gate: &gate,
+                        opts,
+                        root,
+                        local_binpkg: local_binpkg.as_ref(),
+                    })
             })
             .collect();
         let mut it = keep.iter();
@@ -360,7 +401,271 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
         set_args,
         argument_sets,
         set_validation_errors,
+        binary_path_atoms,
     })
+}
+
+/// Make the exact atoms named by binary-package paths eligible as binaries
+/// without enabling binary candidates for other packages.
+pub(crate) fn enable_binary_path_atoms(opts: &mut EmergeOpts<'_>, atoms: &[String]) {
+    if atoms.is_empty() {
+        return;
+    }
+    if !binary_options_enabled(opts) {
+        opts.usepkg = true;
+        opts.usepkg_include.extend(atoms.iter().cloned());
+        if opts.binpkg_respect_use.is_none() {
+            opts.binpkg_respect_use = Some(false);
+        }
+        if opts.binpkg_respect_user_patches.is_none() {
+            opts.binpkg_respect_user_patches = Some(false);
+        }
+        if opts.binpkg_changed_deps_override.is_none() {
+            opts.binpkg_changed_deps_override = Some(false);
+        }
+    } else if !opts.usepkg_include.is_empty() {
+        opts.usepkg_include.extend(atoms.iter().cloned());
+    }
+}
+
+/// Whether any binary option makes binary candidates eligible.
+fn binary_options_enabled(opts: &EmergeOpts<'_>) -> bool {
+    opts.usepkg || opts.usepkgonly || opts.getbinpkg || opts.getbinpkgonly
+}
+
+/// The local `$PKGDIR` binary index for argument expansion. The `Packages`
+/// index is used when present, else the directory scan fills it.
+fn local_binary_index(config: &Config) -> portage_repo::BinaryIndex {
+    let pkgdir = Path::new(&config.pkgdir);
+    let parsed = portage_repo::BinaryIndex::from_pkgdir(pkgdir);
+    if !parsed.is_empty() {
+        return parsed;
+    }
+    portage_repo::BinaryIndex::from_entries(local_binpkg_entries(config))
+}
+
+/// `$PKGDIR` binary records after the local scan, matching what the resolver
+/// will read.
+fn local_binpkg_entries(config: &Config) -> Vec<HashMap<String, String>> {
+    if let Some(entries) = &config.scanned_binpkgs {
+        return entries.clone();
+    }
+    let pkgdir = Path::new(&config.pkgdir);
+    crate::binpkg::populate_local_pkgdir(
+        pkgdir,
+        pkgdir_index_trusted(config),
+        pkgdir_gpkg_only(config),
+    )
+    .unwrap_or_default()
+}
+
+/// A command-line path argument resolved to the atom the resolver accepts.
+struct PathArgument {
+    atom: String,
+    /// Plain-cpv atom enabled in the binary options when this is a binary path.
+    binary: Option<String>,
+}
+
+/// Arguments of [`path_argument`].
+struct PathArgumentArgs<'a> {
+    raw: &'a str,
+    config: &'a Config,
+    repos: &'a [RepoConfig],
+}
+
+/// Portage's path-argument arms in `_select_files`: binary package paths and
+/// ebuild file paths become exact-atom arguments.
+// Portage: _emerge/depgraph.py, _select_files
+fn path_argument(args: PathArgumentArgs<'_>) -> Result<Option<PathArgument>, ExitCode> {
+    let PathArgumentArgs { raw, config, repos } = args;
+    if [".gpkg.tar", ".tbz2", ".xpak"]
+        .iter()
+        .any(|ext| raw.ends_with(ext))
+    {
+        return binary_path_argument(raw, config).map(Some);
+    }
+    if raw.ends_with(".ebuild") {
+        return ebuild_path_argument(raw, repos).map(Some);
+    }
+    Ok(None)
+}
+
+/// Resolve a binary-package path argument to its exact atom, verifying the
+/// file belongs to the local `$PKGDIR` index.
+fn binary_path_argument(raw: &str, config: &Config) -> Result<PathArgument, ExitCode> {
+    let pkgdir = Path::new(&config.pkgdir);
+    let path = if Path::new(raw).exists() {
+        PathBuf::from(raw)
+    } else {
+        let all = pkgdir.join("All").join(raw);
+        let direct = pkgdir.join(raw);
+        if all.exists() {
+            all
+        } else if direct.exists() {
+            direct
+        } else {
+            eprintln!("\n\n!!! Binary package '{raw}' does not exist.");
+            eprintln!("!!! Please ensure the binpkg exists as specified.\n");
+            return Err(ExitCode::from(1));
+        }
+    };
+    let target = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    let entries = local_binpkg_entries(config);
+    let record = entries.iter().find(|entry| {
+        let Some(rel) = entry.get("PATH").filter(|p| !p.is_empty()) else {
+            return false;
+        };
+        let full = pkgdir.join(rel);
+        std::fs::canonicalize(&full).unwrap_or(full) == target
+    });
+    let Some(record) = record else {
+        eprintln!(
+            "\n*** You need to adjust PKGDIR to emerge this package: {}\n",
+            target.display()
+        );
+        return Err(ExitCode::from(1));
+    };
+    let Some(cpv) = record.get("CPV").filter(|c| !c.is_empty()) else {
+        eprintln!(
+            "\n*** Package is missing CATEGORY metadata: {}.\n",
+            target.display()
+        );
+        return Err(ExitCode::from(1));
+    };
+    let plain = format!("={cpv}");
+    let multi_instance = path
+        .strip_prefix(pkgdir)
+        .is_ok_and(|rel| rel.components().count() == 3);
+    let build_id = record.get("BUILD_ID").filter(|id| !id.is_empty());
+    let atom = match (multi_instance, build_id) {
+        (true, Some(id)) => format!("={cpv}-{id}"),
+        _ => plain.clone(),
+    };
+    Ok(PathArgument {
+        atom,
+        binary: Some(plain),
+    })
+}
+
+/// Resolve an ebuild file path argument to an exact repo-qualified atom,
+/// checking the file sits in a configured repository.
+// Portage: _emerge/depgraph.py, _select_files
+fn ebuild_path_argument(raw: &str, repos: &[RepoConfig]) -> Result<PathArgument, ExitCode> {
+    let layout_error = || {
+        eprintln!(
+            "\n\n!!! '{raw}' is not in a valid ebuild repository hierarchy or does not exist"
+        );
+        ExitCode::from(1)
+    };
+    let abs = std::path::absolute(raw).unwrap_or_else(|_| PathBuf::from(raw));
+    let Some(file_name) = abs.file_name().and_then(|n| n.to_str()) else {
+        return Err(layout_error());
+    };
+    let Some(pf) = file_name.strip_suffix(".ebuild") else {
+        return Err(layout_error());
+    };
+    let pkg_dir = abs.parent().unwrap_or(Path::new(""));
+    let Some((package, _)) = portage_repo::split_pf(pf) else {
+        return Err(layout_error());
+    };
+    let Some(category) = pkg_dir
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+    else {
+        return Err(layout_error());
+    };
+    if !is_valid_package_atom(&format!("{category}/{package}"))
+        || !is_valid_package_atom(&format!("={category}/{pf}"))
+    {
+        return Err(layout_error());
+    }
+    let target = std::fs::canonicalize(&abs).ok();
+    let mut any_configured = false;
+    let mut matching_repo = None;
+    for repo in repos {
+        let candidate = repo.location.join(category).join(&package).join(file_name);
+        if !candidate.is_file() {
+            continue;
+        }
+        any_configured = true;
+        if target.is_some() && std::fs::canonicalize(&candidate).ok() == target {
+            matching_repo = Some(repo);
+            break;
+        }
+    }
+    let Some(repo) = matching_repo else {
+        if any_configured {
+            eprintln!("\n*** You need to adjust repos.conf to emerge this package.\n");
+            return Err(ExitCode::from(1));
+        }
+        return Err(layout_error());
+    };
+    Ok(PathArgument {
+        atom: format!("={category}/{pf}::{}", repo.name),
+        binary: None,
+    })
+}
+
+/// Arguments of [`atom_has_visible_candidate`].
+struct AtomVisibleArgs<'a> {
+    atom: &'a Atom,
+    config: &'a Config,
+    gate: &'a portage_repo::CategoryGate<'a>,
+    opts: &'a EmergeOpts<'a>,
+    root: &'a Path,
+    local_binpkg: Option<&'a portage_repo::BinaryIndex>,
+}
+
+/// Whether `atom` has a visible candidate in the databases eligible for this
+/// run, as Portage's package selection sees it before `--update-if-installed`.
+fn atom_has_visible_candidate(args: AtomVisibleArgs<'_>) -> bool {
+    let AtomVisibleArgs {
+        atom,
+        config,
+        gate,
+        opts,
+        root,
+        local_binpkg,
+    } = args;
+    let matches = |c: &portage_repo::Candidate| {
+        portage_repo::is_visible(c, &atom.category, &atom.package, config)
+            && portage_dep::match_atom_matches_candidate(
+                atom,
+                &c.match_str(&atom.category, &atom.package),
+                c.build_id.as_deref(),
+            )
+    };
+    if !opts.usepkgonly
+        && !opts.getbinpkgonly
+        && gate
+            .repo_candidates(&atom.category, &atom.package)
+            .is_ok_and(|cs| cs.iter().any(matches))
+    {
+        return true;
+    }
+    if !binary_options_enabled(opts) {
+        return false;
+    }
+    let Some(index) = local_binpkg else {
+        return false;
+    };
+    if portage_repo::list_binary_candidates(index, &atom.category, &atom.package)
+        .iter()
+        .any(matches)
+    {
+        return true;
+    }
+    (opts.getbinpkg || opts.getbinpkgonly)
+        && portage_repo::list_remote_binary_candidates(
+            &config.binrepos,
+            root,
+            index,
+            &atom.category,
+            &atom.package,
+        )
+        .iter()
+        .any(matches)
 }
 
 /// Whether any installed instance satisfies `atom`'s package, version and
