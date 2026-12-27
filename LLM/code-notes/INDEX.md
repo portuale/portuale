@@ -91,6 +91,7 @@
 - [crates/portage-profile/src/virtuals.rs](portage-profile/virtuals.md) — Deprecated profile and user `virtuals` files: the grabdict gate and the config-load warnings (backlog #513).
 
 ## portage-repo
+- [crates/portage-repo/src/binary_gate.rs](portage-repo/binary_gate.md) — Why a visible binary is not used, asked in one place (#1221, #1282, #1284).
 - [crates/portage-repo/src/binary_index.rs](portage-repo/binary_index.md) — The binary package index (`Packages`) and binary candidates.
 - [crates/portage-repo/src/binpkg_use.rs](portage-repo/binpkg_use.md) — `--binpkg-respect-use` checks and binary metadata readers.
 - [crates/portage-repo/src/buildpkg_proactive.rs](portage-repo/buildpkg_proactive.md) — 
@@ -325,7 +326,7 @@
 - [crates/portage-repo/src/tests/use_display.rs](portage-repo/tests/use_display.md) — `build_use_expand_display` grouping, diff-marker and force-wrap tests.
 - [crates/portage-repo/src/tests/use_flags.rs](portage-repo/tests/use_flags.md) — Effective-USE layer-precedence, stable-flag and memo tests.
 - [crates/portage-repo/src/tests/use_unsat.rs](portage-repo/tests/use_unsat.md) — USE-unsatisfied candidate-classification tests.
-- [crates/portage-repo/src/tests/user_patches.rs](portage-repo/tests/user_patches.md) — `--binpkg-respect-user-patches` unit pins: the mask reason, the block renderer, and the elimination port.
+- [crates/portage-repo/src/tests/user_patches.rs](portage-repo/tests/user_patches.md) — `--binpkg-respect-user-patches` unit pins: the mask reason  and the notice.
 - [crates/portage-repo/src/tests/visibility.rs](portage-repo/tests/visibility.md) — Visibility license/keyword/mask and memo-key tests.
 - [crates/portage-repo/src/updates.rs](portage-repo/updates.md) — `profiles/updates` package and slot moves, applied at read time.
 - [crates/portage-repo/src/use_display.rs](portage-repo/use_display.md) — USE flag display columns for `emerge --pretend -v`.

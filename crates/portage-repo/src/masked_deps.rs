@@ -589,35 +589,6 @@ fn masked_rows_for_pool(
     masked_rows_for_pool_inner(candidates, atom_str, atom, config, None)
 }
 
-/// The `--binpkg-respect-use`/`--newuse`/`--changed-use` gate for
-/// [`all_binary_masked_report_with_respect_use`]: the same-version ebuild
-/// pool selection compared against (`&[]` under `--usepkgonly`, where
-/// selection saw no ebuilds — mirroring `resolve_pretend`'s empty pool),
-/// plus the three flags gating selection's `retain`.
-pub(crate) struct BinaryRespectUseGate<'a> {
-    pub(crate) respect_use: bool,
-    pub(crate) newuse: bool,
-    pub(crate) changed_use: bool,
-    /// `--binpkg-respect-user-patches` (default on): a visible binary whose
-    /// recorded `USER_PATCHES` disagrees with the local patch set reports
-    /// `user patches`, the `elif` after `changed deps`.
-    pub(crate) user_patches: bool,
-    pub(crate) ebuilds: &'a [Candidate],
-    /// The `--binpkg-changed-deps` inputs selection's second `retain` read
-    /// (`None` when `binpkg_changed_deps_active` is off, so a kept binary
-    /// stays selectable here too).
-    pub(crate) changed_deps: Option<BinaryChangedDepsGate<'a>>,
-}
-
-/// The `--binpkg-changed-deps` side of [`BinaryRespectUseGate`]: the same
-/// `root`/`repos`/`with_bdeps` selection's `binary_deps_changed` check ran
-/// with, so the report re-derives the identical rejection.
-pub(crate) struct BinaryChangedDepsGate<'a> {
-    pub(crate) root: &'a Path,
-    pub(crate) with_bdeps: bool,
-    pub(crate) gate: CategoryGate<'a>,
-}
-
 /// The `- <cpv>` text of a masked row: bare when EAPI-masked or the
 /// repo is unknown, `::repo` otherwise (Portage's `show_masked_packages`
 /// appends the repo only `if repo:`, and prints EAPI-masked rows bare).
@@ -653,7 +624,7 @@ fn masked_rows_for_pool_inner(
     atom_str: &str,
     atom: &portage_dep::Atom,
     config: &portage_profile::Config,
-    use_gate: Option<&BinaryRespectUseGate<'_>>,
+    use_gate: Option<&BinaryGate<'_>>,
 ) -> Option<Vec<(String, Vec<String>)>> {
     // Version/slot filter, USE and visibility ignored. The match runs
     // per candidate (not per string): binpkg-multi-instance builds share
@@ -670,7 +641,6 @@ fn masked_rows_for_pool_inner(
     if masked.is_empty() {
         return None;
     }
-    let respect_use_active = use_gate.is_some_and(|g| g.respect_use || g.newuse || g.changed_use);
     // Descending version.
     masked.sort_by(|a, b| vercmp_ordering(&b.version, &a.version));
     // Portage `masked_with_iuse`: when a masked match declares every
@@ -695,71 +665,15 @@ fn masked_rows_for_pool_inner(
             if masked_with_iuse && lacks_iuse(c) {
                 continue;
             }
-            let mismatched = respect_use_active
-                && use_gate.is_some_and(|g| {
-                    let ebuild_at_version = g
-                        .ebuilds
-                        .iter()
-                        .find(|e| e.source == CandidateSource::Ebuild && e.version == c.version);
-                    !binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
-                        candidate: c,
-                        ebuild_at_version,
-                        category: &atom.category,
-                        package: &atom.package,
-                        config,
-                        newuse: g.newuse,
-                        changed_use: g.changed_use,
-                        respect_use: g.respect_use,
-                        asked_use: &asked_use_tokens(atom),
-                    })
-                });
-            if mismatched {
-                let output_cpv = output_cpv_for_masked_row(
-                    c,
-                    atom,
-                    &["use flag configuration mismatch".to_string()],
-                );
-                if seen.insert(output_cpv.clone()) {
-                    out.push((
-                        output_cpv,
-                        vec!["use flag configuration mismatch".to_string()],
-                    ));
-                }
-                continue;
-            }
-            // Portage's `elif ... changed_deps`: a visible binary selection
-            // dropped for stale baked deps reports `changed deps`.
-            let deps_changed = use_gate.is_some_and(|g| {
-                g.changed_deps.as_ref().is_some_and(|d| {
-                    binary_deps_changed(BinaryDepsChangedArgs {
-                        root: d.root,
-                        candidate: c,
-                        category: &atom.category,
-                        package: &atom.package,
-                        with_bdeps: d.with_bdeps,
-                        gate: d.gate,
-                    })
-                })
+            let rejected = use_gate.and_then(|g| {
+                let cp = (atom.category.as_str(), atom.package.as_str());
+                g.rejection(c, cp, config, &asked_use_tokens(atom))
             });
-            if deps_changed {
-                let output_cpv = output_cpv_for_masked_row(c, atom, &["changed deps".to_string()]);
+            if let Some(rejected) = rejected {
+                let reasons = vec![rejected.mask_reason().to_string()];
+                let output_cpv = output_cpv_for_masked_row(c, atom, &reasons);
                 if seen.insert(output_cpv.clone()) {
-                    out.push((output_cpv, vec!["changed deps".to_string()]));
-                }
-                continue;
-            }
-            // Portage's `elif ... user_patches` (depgraph.py:6690-6695): a
-            // visible binary the filter dropped for disagreeing with the
-            // local patch set reports `user patches` next.
-            let patches_mismatched = use_gate.is_some_and(|g| {
-                g.user_patches
-                    && c.source == CandidateSource::Binary
-                    && !binary_user_patches_ok(c, &atom.category, &atom.package, config)
-            });
-            if patches_mismatched {
-                let output_cpv = output_cpv_for_masked_row(c, atom, &["user patches".to_string()]);
-                if seen.insert(output_cpv.clone()) {
-                    out.push((output_cpv, vec!["user patches".to_string()]));
+                    out.push((output_cpv, reasons));
                 }
                 continue;
             }
@@ -820,13 +734,14 @@ pub(crate) fn all_binary_masked_report(
         atom_str,
         config,
         xinfo,
-        gate: BinaryRespectUseGate {
+        gate: BinaryGate {
             respect_use: false,
             newuse: false,
             changed_use: false,
             user_patches: false,
             ebuilds: &[],
             changed_deps: None,
+            ebuild_required: None,
         },
         binary_header: true,
     })
@@ -847,7 +762,7 @@ pub(crate) struct AllBinaryMaskedReportArgs<'a> {
     pub(crate) atom_str: &'a str,
     pub(crate) config: &'a portage_profile::Config,
     pub(crate) xinfo: &'a str,
-    pub(crate) gate: BinaryRespectUseGate<'a>,
+    pub(crate) gate: BinaryGate<'a>,
     /// `--usepkgonly` mode: the binary pool aborts with the `binary
     /// packages` header; under `--getbinpkg` alone the
     /// ebuild header stands.
@@ -877,7 +792,7 @@ pub(crate) struct BinaryMaskedRowsArgs<'a> {
     pub(crate) binaries: &'a [Candidate],
     pub(crate) atom_str: &'a str,
     pub(crate) config: &'a portage_profile::Config,
-    pub(crate) gate: BinaryRespectUseGate<'a>,
+    pub(crate) gate: BinaryGate<'a>,
 }
 
 /// The version-matching-but-masked rows for one binary pool: `None` when the
@@ -995,13 +910,14 @@ pub(crate) fn masked_rows_for_dep(args: MaskedRowsForDepArgs<'_>) -> Vec<(String
         binaries: &binaries,
         atom_str,
         config,
-        gate: BinaryRespectUseGate {
+        gate: BinaryGate {
             respect_use: binpkg_respect_use,
             newuse,
             changed_use,
             user_patches: binpkg_respect_user_patches,
             ebuilds: &ebuilds,
             changed_deps,
+            ebuild_required: use_ebuild_visibility().then_some(gate),
         },
     }) {
         merged = merge_masked_rows(merged, rows);

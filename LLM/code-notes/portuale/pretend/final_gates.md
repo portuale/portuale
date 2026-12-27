@@ -26,7 +26,7 @@ The last gates before execution: ABI rebuilds, changed-deps report, buildpkgonly
 - #1176: the blocker gate required `show_merge_list`, so a plain `emerge app` (no `--pretend`/`--ask`/`--tree`/`--verbose`, or `--quiet`) merged a plan with an unsolvable blocker and exited 0. A run that would act is now refused whatever was printed, and `mod.rs` shows the merge list for it (Portage `_show_unsatisfied_blockers` calls `_show_merge_list`). `--pretend` is unchanged. An aborted resolve stays with `final_gates`. Slot conflicts were already gated on the data only.
 
 ## fn final_gates (ignored-user-patches block, backlog #509)
-- Prints `GraphResult::ignored_user_patch_binaries` between the ABI rebuilds and the changed-deps report (Portage `display()` order: merge list, abi rebuilds, ignored binaries, changed-deps report). Suppressed under `--quiet` and under an explicit `--binpkg-respect-user-patches=y|n` (`opts.binpkg_respect_user_patches.is_some()`); the `--verbose` tail comes from `opts.verbose`.
+- Prints `GraphResult::ignored_binaries` between the ABI rebuilds and the changed-deps report (Portage `display()` order: merge list, abi rebuilds, ignored binaries, changed-deps report). Suppressed under `--quiet` and under an explicit `--binpkg-respect-user-patches=y|n` (`opts.binpkg_respect_user_patches.is_some()`); the `--verbose` tail comes from `opts.verbose`.
 
 ## fn final_gates circular warning (#517 (d))
 - Portage warns at handler construction, ahead of the rows the merge list just printed; `json` warns for itself inside the block.

@@ -69,13 +69,14 @@ fn mask_reason_is_user_patches_after_changed_deps() {
     let matching = set.digest("app-misc", "up", "1.0", "0");
     let mut mismatched = binary_with_digest("1.0", &"0".repeat(64));
     // Visible (keywords accepted, license default): the gate decides.
-    let gate = || BinaryRespectUseGate {
+    let gate = || BinaryGate {
         respect_use: false,
         newuse: false,
         changed_use: false,
         user_patches: true,
         ebuilds: &[],
         changed_deps: None,
+        ebuild_required: None,
     };
     let rows = binary_masked_rows_for_atom(BinaryMaskedRowsArgs {
         binaries: std::slice::from_ref(&mismatched),
@@ -92,7 +93,7 @@ fn mask_reason_is_user_patches_after_changed_deps() {
         )]
     );
     // Gate off: selectable, no rows.
-    let off = BinaryRespectUseGate {
+    let off = BinaryGate {
         user_patches: false,
         ..gate()
     };
@@ -118,79 +119,41 @@ fn mask_reason_is_user_patches_after_changed_deps() {
     );
 }
 
-#[test]
-fn ignored_block_renders_exactly_like_portage() {
-    // The leading blank line belongs to the block, one blank line
-    // separates rows from NOTE, every line ends in `\n` like Portage's
-    // `writemsg`.
-    let rows = vec![IgnoredUserPatchBinary {
-        category: "app-misc".to_string(),
-        package: "up-b".to_string(),
-        version: "1.0".to_string(),
-        slot: "0".to_string(),
-        build_id: Some("1".to_string()),
-        files: vec!["app-misc/up-b/user.patch".to_string()],
-    }];
-    let root = Path::new("/var/tmp/ev509-tree/root");
-    let expected = concat!(
-        "\n",
-        "!!! The following binary packages have been ignored due to user patches:\n",
-        "\n",
-        "     app-misc/up-b-1.0-1 for /var/tmp/ev509-tree/root/\n",
-        "\n",
-        "NOTE: The --binpkg-respect-user-patches=n option will prevent\n",
-        "      emerge from ignoring these binary packages.\n",
-        "      Using --binpkg-respect-user-patches=y will silence this\n",
-        "      warning.\n",
-    );
-    assert_eq!(
-        render_ignored_user_patch_binaries(&rows, root, false).expect("block"),
-        expected
-    );
-    let verbose = render_ignored_user_patch_binaries(&rows, root, true).expect("block");
-    assert!(verbose.contains(
-        "\n!!! These user patches are triggering this warning:\n\n    app-misc/up-b/user.patch\n"
-    ));
-    // `ROOT=/`: no suffix; no rows: no block.
-    let bare = render_ignored_user_patch_binaries(&rows, Path::new("/"), false).expect("block");
-    assert!(bare.contains("     app-misc/up-b-1.0-1\n"));
-    assert!(!bare.contains(" for /"));
-    assert!(render_ignored_user_patch_binaries(&[], root, false).is_none());
-    assert!(render_ignored_user_patch_binaries(&[], root, true).is_none());
+fn ignored(cpv: &str, reason: BinaryRejection) -> IgnoredBinary {
+    IgnoredBinary {
+        cpv: cpv.to_string(),
+        repo_name: "gentoo".to_string(),
+        reason,
+    }
 }
 
 #[test]
-fn elimination_keeps_a_same_version_ebuild_row_but_drops_newer_selections() {
-    // Portage `_eliminate_ignored_binaries`: a higher
-    // version selected, or an equal-version binary selected, clears the row;
-    // a same-version ebuild selected keeps it (oracle shape 02 shows it).
-    let row = IgnoredUserPatchBinary {
-        category: "app-misc".to_string(),
-        package: "up".to_string(),
-        version: "1.0".to_string(),
-        slot: "0".to_string(),
-        build_id: Some("1".to_string()),
-        files: Vec::new(),
+fn the_notice_has_one_block_per_reason() {
+    let use_differs = BinaryRejection::UseMismatch(vec!["foo".into(), "-bar".into()]);
+    let patches = BinaryRejection::UserPatches(vec!["app-misc/c/user.patch".into()]);
+    let rows = [
+        ignored("app-misc/a-1", use_differs),
+        ignored("app-misc/b-1", BinaryRejection::ChangedDeps),
+        ignored("app-misc/c-1", patches),
+    ];
+    let note = |option: &str| {
+        format!(
+            "\nNOTE: The {option}=n option will prevent emerge\n      from ignoring these \
+             binary packages if possible.\n      Using {option}=y will silence this warning.\n"
+        )
     };
-    let ebuild_1 = SelectedPackage {
-        version: "1.0",
-        source: CandidateSource::Ebuild,
-        slot: "0",
-    };
-    assert_eq!(
-        eliminate_ignored(vec![row.clone()], std::slice::from_ref(&ebuild_1)).len(),
-        1
-    );
-    let ebuild_2 = SelectedPackage {
-        version: "2.0",
-        source: CandidateSource::Ebuild,
-        slot: "0",
-    };
-    assert!(eliminate_ignored(vec![row.clone()], std::slice::from_ref(&ebuild_2)).is_empty());
-    let binary_1 = SelectedPackage {
-        version: "1.0",
-        source: CandidateSource::Binary,
-        slot: "0",
-    };
-    assert!(eliminate_ignored(vec![row.clone()], std::slice::from_ref(&binary_1)).is_empty());
+    let head = "\n!!! The following binary packages have been ignored due to";
+    let expected = [
+        format!("{head} non matching USE:\n\n    =app-misc/a-1 foo -bar\n"),
+        note("--binpkg-respect-use"),
+        format!("{head} changed dependencies:\n\n    app-misc/b-1::gentoo\n"),
+        note("--binpkg-changed-deps"),
+        format!("{head} user patches:\n\n    app-misc/c-1::gentoo\n"),
+        note("--binpkg-respect-user-patches"),
+    ]
+    .concat();
+    assert_eq!(render_ignored_binaries(&rows, false), expected);
+    let verbose = render_ignored_binaries(&rows, true);
+    assert!(verbose.contains("triggering this warning:\n\n    app-misc/c/user.patch\n"));
+    assert_eq!(render_ignored_binaries(&[], true), "");
 }

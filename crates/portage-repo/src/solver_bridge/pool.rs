@@ -1,6 +1,9 @@
 //! Lazy repo, vdb and binary fact loading, candidate pool options and the LazyRepo reachability closure.
 
 use crate::solver_bridge::*;
+use crate::{
+    BinaryChangedDepsGate, BinaryGate, IgnoredBinariesArgs, IgnoredBinary, ignored_binaries,
+};
 use std::rc::Rc;
 
 // --- Lazy fact loading -----------------------------------------------------
@@ -318,6 +321,39 @@ impl LazyRepo {
     /// The listed categories every ebuild lookup is gated on.
     pub(crate) fn gate(&self) -> CategoryGate<'_> {
         CategoryGate::new(&self.repos, &self.categories, &self.config_root)
+    }
+
+    /// The binaries of what `entries` builds from source, see
+    /// [`ignored_binaries`].
+    pub(crate) fn ignored_binaries(&self, entries: &[GraphEntry]) -> Vec<IgnoredBinary> {
+        let Some(pool) = &self.bin else {
+            return Vec::new();
+        };
+        let gate = self.gate();
+        ignored_binaries(IgnoredBinariesArgs {
+            entries,
+            index: &pool.index,
+            getbinpkg: pool.getbinpkg,
+            root: &self.root,
+            config: &self.config,
+            checks: BinaryGate {
+                respect_use: pool.respect_use,
+                newuse: pool.newuse,
+                changed_use: pool.changed_use,
+                user_patches: pool.respect_user_patches,
+                ebuilds: &[],
+                changed_deps: binpkg_changed_deps_active(pool.usepkgonly).then_some(
+                    BinaryChangedDepsGate {
+                        root: &self.root,
+                        with_bdeps: pool.with_bdeps,
+                        gate,
+                    },
+                ),
+                ebuild_required: None,
+            },
+            gate,
+            filters: (&pool.exclude, &pool.include),
+        })
     }
 
     /// Read + parse every version of one `cat/pkg` (no USE), memoized and

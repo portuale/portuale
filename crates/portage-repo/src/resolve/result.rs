@@ -373,11 +373,9 @@ pub struct GraphResult {
     /// circular dependency, one per masked package (highest per slot).
     // Portage: depgraph.py, _show_missed_update_circular_dep
     pub circular_dependency_skips: Vec<CircularDependencySkip>,
-    /// Binaries the `--binpkg-respect-user-patches` filter dropped for cps
-    /// that merge (ebuild or binary): the success-path ignored-binaries
-    /// block. Empty unless a binary pool was consulted.
-    // Portage: depgraph.py, _show_ignored_binaries_user_patches
-    pub ignored_user_patch_binaries: Vec<IgnoredUserPatchBinary>,
+    /// Binaries of the versions the plan builds from source, and why each is not
+    /// used. Empty unless binary packages were asked for.
+    pub ignored_binaries: Vec<IgnoredBinary>,
     /// `--buildpkgonly`: `true` when some entry that would newly merge has a
     /// `required_by` owner that would *also* newly merge. Portage only ever builds a
     /// binary without merging it, so every dependency of a to-be-built package must

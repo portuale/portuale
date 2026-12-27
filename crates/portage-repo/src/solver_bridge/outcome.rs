@@ -77,6 +77,7 @@ pub(crate) fn graph_result_from_order(
         bridge_circular_display(req, &entries);
     let buildpkgonly_deps_unsatisfied = req.buildpkgonly
         && crate::buildpkgonly_deps_unsatisfied(&entries, &req.root, &HashMap::new());
+    let ignored_binaries = repo.ignored_binaries(&entries);
 
     GraphResult {
         entries,
@@ -105,7 +106,7 @@ pub(crate) fn graph_result_from_order(
         ignored_runtime_deps: Vec::new(),
         backtrack_restart_causes: None,
         circular_dependency_skips: Vec::new(),
-        ignored_user_patch_binaries: Vec::new(),
+        ignored_binaries,
         buildpkgonly_deps_unsatisfied,
         prune_unresolved: false,
         pprovided_atoms: Vec::new(),

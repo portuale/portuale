@@ -3,6 +3,7 @@
 use crate::*;
 
 /// Arguments of [`binpkg_respect_use_ok`].
+#[derive(Clone, Copy)]
 pub(crate) struct BinpkgRespectUseOkArgs<'a> {
     pub(crate) candidate: &'a Candidate,
     pub(crate) ebuild_at_version: Option<&'a Candidate>,
@@ -141,17 +142,7 @@ pub(crate) fn binpkg_respect_use_ok(args: BinpkgRespectUseOkArgs<'_>) -> bool {
     if let Some(hit) = BRU_CACHE.with(|c| c.borrow().get(&key).copied()) {
         return hit;
     }
-    let result = binpkg_respect_use_ok_uncached(BinpkgRespectUseOkUncachedArgs {
-        candidate,
-        ebuild_at_version,
-        category,
-        package,
-        config,
-        newuse,
-        changed_use,
-        respect_use,
-        asked_use,
-    });
+    let result = binpkg_use_mismatch(args).is_empty();
     BRU_CACHE.with(|c| {
         c.borrow_mut().insert(key, result);
     });
@@ -167,23 +158,11 @@ thread_local! {
 pub(crate) fn binpkg_respect_use_ok_uncached_calls() -> u64 {
     BRU_UNCACHED_CALLS.with(std::cell::Cell::get)
 }
-/// Arguments of [`binpkg_respect_use_ok_uncached`].
-pub(crate) struct BinpkgRespectUseOkUncachedArgs<'a> {
-    pub(crate) candidate: &'a Candidate,
-    pub(crate) ebuild_at_version: Option<&'a Candidate>,
-    pub(crate) category: &'a str,
-    pub(crate) package: &'a str,
-    pub(crate) config: &'a portage_profile::Config,
-    pub(crate) newuse: bool,
-    pub(crate) changed_use: bool,
-    pub(crate) respect_use: bool,
-    /// The `flag`/`-flag` values some dependency asks for: a binary may differ
-    /// from the configured USE in these.
-    pub(crate) asked_use: &'a [String],
-}
 
-pub(crate) fn binpkg_respect_use_ok_uncached(args: BinpkgRespectUseOkUncachedArgs<'_>) -> bool {
-    let BinpkgRespectUseOkUncachedArgs {
+/// The flags that make [`binpkg_respect_use_ok`] reject the binary, sorted, as
+/// the binary has them: `flag` when on, `-flag` when off or unknown to it.
+pub(crate) fn binpkg_use_mismatch(args: BinpkgRespectUseOkArgs<'_>) -> Vec<String> {
+    let BinpkgRespectUseOkArgs {
         candidate,
         ebuild_at_version,
         category,
@@ -197,7 +176,7 @@ pub(crate) fn binpkg_respect_use_ok_uncached(args: BinpkgRespectUseOkUncachedArg
     #[cfg(test)]
     BRU_UNCACHED_CALLS.with(|c| c.set(c.get() + 1));
     let Some(binary_use) = &candidate.binary_use else {
-        return true;
+        return Vec::new();
     };
     let old_iuse: HashSet<String> = candidate
         .iuse
@@ -258,14 +237,6 @@ pub(crate) fn binpkg_respect_use_ok_uncached(args: BinpkgRespectUseOkUncachedArg
     };
     let old_enabled: HashSet<String> = old_iuse.intersection(binary_use).cloned().collect();
     let cur_enabled: HashSet<String> = cur_iuse.intersection(&cur_use).cloned().collect();
-    // A value a dependency asks for is no mismatch, unless the profile decides
-    // the flag or the ebuild no longer has it.
-    let asked_for = |flag: &String| {
-        let sign = if old_enabled.contains(flag) { "" } else { "-" };
-        asked_use.contains(&format!("{sign}{flag}"))
-            && cur_iuse.contains(flag)
-            && !forced_flags.contains(flag)
-    };
     let mut flags: HashSet<String> = HashSet::new();
     if newuse || (respect_use && !changed_use) {
         // Portage's `flags -= forced_flags` (Portage depgraph): between
@@ -282,7 +253,22 @@ pub(crate) fn binpkg_respect_use_ok_uncached(args: BinpkgRespectUseOkUncachedArg
     } else if changed_use || respect_use {
         flags.extend(old_enabled.symmetric_difference(&cur_enabled).cloned());
     }
-    flags.iter().all(asked_for)
+    // A value a dependency asks for is no mismatch, unless the profile decides
+    // the flag or the ebuild no longer has it.
+    let mut mismatch: Vec<(String, String)> = flags
+        .into_iter()
+        .map(|flag| {
+            let sign = if old_enabled.contains(&flag) { "" } else { "-" };
+            (format!("{sign}{flag}"), flag)
+        })
+        .filter(|(as_built, flag)| {
+            !(asked_use.contains(as_built)
+                && cur_iuse.contains(flag)
+                && !forced_flags.contains(flag))
+        })
+        .collect();
+    mismatch.sort_by(|a, b| a.1.cmp(&b.1));
+    mismatch.into_iter().map(|(as_built, _)| as_built).collect()
 }
 
 /// The USE values an atom asks for, as `flag` and `-flag`. The atom's

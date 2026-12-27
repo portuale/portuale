@@ -1480,33 +1480,26 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
                 &atom.package,
             ));
         }
-        // `--binpkg-respect-use`: reject a binary built with the wrong USE and keep
-        // searching. A *candidate*-level filter, not a matched-string one: an ebuild
-        // and a binary at the same `cpv:slot::repo` collapse to one key downstream
-        // (`by_str`), so a mismatched binary left in the pool would take the
-        // same-version ebuild with it. `--newuse`/`--reinstall` open the gate on
-        // their own; a same-version ebuild is the comparison's `cur_` side.
-        // Portage: depgraph.py; gate reinstall_use or (not installed and respect_use)
-        if binpkg_respect_use || newuse || changed_use {
-            let ebuild_at_version = |version: &str| {
-                candidates
-                    .iter()
-                    .find(|e| e.source == CandidateSource::Ebuild && e.version == version)
-            };
-            binary_candidates.retain(|c| {
-                binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
-                    candidate: c,
-                    ebuild_at_version: ebuild_at_version(&c.version),
-                    category: &atom.category,
-                    package: &atom.package,
-                    config,
-                    newuse,
-                    changed_use,
-                    respect_use: binpkg_respect_use,
-                    asked_use,
-                })
-            });
-        }
+        // A *candidate*-level filter, not a matched-string one: an ebuild and a
+        // binary at the same `cpv:slot::repo` collapse to one key downstream
+        // (`by_str`), so a rejected binary left in the pool would take the
+        // same-version ebuild with it.
+        let checks = BinaryGate {
+            respect_use: binpkg_respect_use,
+            newuse,
+            changed_use,
+            user_patches: binpkg_respect_user_patches,
+            ebuilds: candidates,
+            changed_deps: binpkg_changed_deps_active(usepkgonly).then_some(BinaryChangedDepsGate {
+                root,
+                with_bdeps,
+                gate,
+            }),
+            // Asked below, where `--useoldpkg-atoms` is known.
+            ebuild_required: None,
+        };
+        let cp = (atom.category.as_str(), atom.package.as_str());
+        binary_candidates.retain(|c| checks.rejection(c, cp, config, asked_use).is_none());
         // `--changed-slot`: a binary built for another slot than its ebuild
         // has now is out of date.
         // Portage: depgraph.py, _wrapped_select_pkg_highest_available_imp
@@ -1519,32 +1512,6 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
                     &c.repo_name,
                     &recorded,
                 )
-            });
-        }
-        // `--binpkg-respect-user-patches` (default on, also with
-        // `--usepkgonly`): reject a binary whose recorded `USER_PATCHES`
-        // differs from the local patch-set digest, so a stale build is
-        // rebuilt from source. `=n` skips the comparison outright.
-        // Portage: depgraph.py, the binpkg_respect_user_patches gate
-        if binpkg_respect_user_patches {
-            binary_candidates
-                .retain(|c| binary_user_patches_ok(c, &atom.category, &atom.package, config));
-        }
-        // `--binpkg-changed-deps` (auto-enabled without `--usepkgonly`): reject a
-        // binhost binary whose recorded `*DEPEND` differs from the current ebuild's,
-        // so a stale build is rebuilt from source. Explicit `=y|n` forces the check
-        // on or off (`binpkg_changed_deps_active`).
-        // Portage: create_depgraph_params.py; depgraph.py ignored_binaries
-        if binpkg_changed_deps_active(usepkgonly) {
-            binary_candidates.retain(|c| {
-                !binary_deps_changed(BinaryDepsChangedArgs {
-                    root,
-                    candidate: c,
-                    category: &atom.category,
-                    package: &atom.package,
-                    with_bdeps,
-                    gate,
-                })
             });
         }
         // `_equiv_ebuild_visible`: once a visible ebuild has matched the atom (one this

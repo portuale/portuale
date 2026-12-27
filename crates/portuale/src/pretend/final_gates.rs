@@ -2,6 +2,7 @@
 
 use crate::pretend::*;
 use portage_profile::Config;
+use portage_repo::BinaryRejection;
 use portage_repo::GraphResult;
 use portage_repo::RepoConfig;
 
@@ -121,21 +122,22 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
         }
     }
 
-    // The ignored-user-patches block: binaries the
-    // `--binpkg-respect-user-patches` filter dropped for cps that merge.
-    // Portage's `display()` prints it after the ABI rebuilds and before
-    // the changed-deps report; suppressed under `--quiet` and under an
-    // explicit `--binpkg-respect-user-patches=y|n`.
-    // Portage: depgraph.py, _show_ignored_binaries_user_patches
-    if !opts.quiet
-        && opts.binpkg_respect_user_patches.is_none()
-        && let Some(block) = portage_repo::render_ignored_user_patch_binaries(
-            &result.ignored_user_patch_binaries,
-            root,
-            opts.verbose > 0,
-        )
-    {
-        eprint!("{block}");
+    // Binaries that could have saved a build. An option given for a check says
+    // the user knows about it.
+    if !opts.quiet {
+        let unexplained = result
+            .ignored_binaries
+            .iter()
+            .filter(|binary| match binary.reason {
+                BinaryRejection::UseMismatch(_) => opts.binpkg_respect_use.is_none(),
+                BinaryRejection::ChangedDeps => opts.binpkg_changed_deps_override.is_none(),
+                BinaryRejection::UserPatches(_) => opts.binpkg_respect_user_patches.is_none(),
+                BinaryRejection::NoEbuild { .. } => false,
+            });
+        eprint!(
+            "{}",
+            portage_repo::render_ignored_binaries(unexplained, opts.verbose > 0)
+        );
     }
 
     // Packages merged before one of their runtime dependencies to break a

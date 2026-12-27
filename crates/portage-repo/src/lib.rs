@@ -14,6 +14,7 @@ mod merge_order;
 mod resolver_trace;
 mod solver_bridge;
 
+mod binary_gate;
 mod binary_index;
 mod binpkg_use;
 mod buildpkg_proactive;
@@ -119,6 +120,7 @@ pub(crate) fn test_categories(repos: &[crate::RepoConfig]) -> std::collections::
 #[cfg(test)]
 mod tests;
 
+pub use binary_gate::*;
 pub use binary_index::*;
 pub use binpkg_use::*;
 pub use buildpkg_proactive::BuildpkgProactive;
@@ -155,7 +157,7 @@ pub use updates::*;
 pub use use_display::*;
 pub use use_flags::*;
 pub(crate) use use_unsat::*;
-pub use user_patches::*;
+pub(crate) use user_patches::*;
 pub use visibility::*;
 pub use visibility_use_flip::*;
 

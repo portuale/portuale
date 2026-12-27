@@ -599,13 +599,14 @@ fn binary_masked_report_lists_respect_use_mismatches_as_masked() {
         atom_str: "dev-libs/t341-dep",
         config: &config,
         xinfo: "\"dev-libs/t341-dep\"",
-        gate: BinaryRespectUseGate {
+        gate: BinaryGate {
             respect_use: true,
             newuse: false,
             changed_use: false,
             user_patches: false,
             ebuilds: &[],
             changed_deps: None,
+            ebuild_required: None,
         },
         binary_header: false,
     })

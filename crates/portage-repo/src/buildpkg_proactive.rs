@@ -144,29 +144,24 @@ pub(crate) fn proactive_rebuild_wanted(args: ProactiveRebuildArgs<'_>) -> bool {
             package,
         ));
     }
+    let checks = BinaryGate {
+        respect_use,
+        newuse,
+        changed_use,
+        user_patches: respect_user_patches,
+        ebuilds: std::slice::from_ref(ebuild),
+        changed_deps: changed_deps_active.then_some(BinaryChangedDepsGate {
+            root,
+            with_bdeps,
+            gate,
+        }),
+        ebuild_required: None,
+    };
     !binaries.iter().any(|binary| {
         binary.version == version
             && is_visible(binary, category, package, config)
-            && binpkg_respect_use_ok(BinpkgRespectUseOkArgs {
-                asked_use: &[],
-                candidate: binary,
-                ebuild_at_version: Some(ebuild),
-                category,
-                package,
-                config,
-                newuse,
-                changed_use,
-                respect_use,
-            })
-            && !(changed_deps_active
-                && binary_deps_changed(BinaryDepsChangedArgs {
-                    root,
-                    candidate: binary,
-                    category,
-                    package,
-                    with_bdeps,
-                    gate,
-                }))
-            && !(respect_user_patches && !binary_user_patches_ok(binary, category, package, config))
+            && checks
+                .rejection(binary, (category, package), config, &[])
+                .is_none()
     })
 }
