@@ -10,12 +10,12 @@
 
 use crate::ebuild_merge;
 use crate::ebuild_merge::{
-    contents_isowner, contents_match_contents, installed_slot_is_invalid, read_entry_text,
-    recorded_parent_inodes, remove_temp_environment,
+    ContentsIndex, installed_slot_is_invalid, live_dir_inode, read_entry_text,
+    remove_temp_environment, split_parent,
 };
 use crate::ebuild_phases;
 use crate::env_update;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
@@ -185,9 +185,8 @@ struct RemoveContentsArgs<'a> {
     category: &'a str,
     pf: &'a str,
     others_in_slot: &'a [String],
-    /// `CONTENTS` texts of other installed packages sharing basenames with
-    /// this package; consulted so removal never deletes their files.
-    other_owner_texts: &'a [String],
+    /// Paths other installed packages record too ([`claimed_by_others`]).
+    claimed: &'a HashMap<String, bool>,
     /// The members of `others_in_slot` that are the package being merged
     /// over this one; their ownership comes from the new image's `CONTENTS`.
     replacing: &'a [String],
@@ -225,7 +224,7 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
         category,
         pf,
         others_in_slot,
-        other_owner_texts,
+        claimed,
         replacing,
         config_protect,
         config_protect_mask,
@@ -242,33 +241,21 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
     entries.retain(|e| !preserved_paths.contains(&e.abs_path));
     entries.sort_by(|a, b| b.abs_path.cmp(&a.abs_path));
     let ignore_patterns = shlex_split(uninstall_ignore);
-    let self_inodes = recorded_parent_inodes(root, contents_text);
+    let own = ContentsIndex::new(root, contents_text);
 
     let mut protected_symlinks: ProtectedSymlinks = BTreeMap::new();
     let mut dirs: Vec<(PathBuf, (u64, u64))> = Vec::new();
 
-    // Each other instance's `CONTENTS`, read once, plus other packages' claims.
-    let slot_owner_count = others_in_slot.len();
-    let owner_texts: Vec<Option<String>> = others_in_slot
+    let slot_owners: Vec<ContentsIndex> = others_in_slot
         .iter()
-        .map(|other_pf| {
+        .filter_map(|other_pf| {
             if replacing.contains(other_pf) {
                 ebuild_merge::read_replacing_contents_pf(root, category, other_pf)
             } else {
                 ebuild_merge::read_contents_pf(root, category, other_pf)
             }
         })
-        .chain(other_owner_texts.iter().cloned().map(Some))
-        .collect();
-    // Portage memoizes `_contents_inodes` per dblink; the maps are built
-    // once here so the per-entry `is_owned` check stats nothing itself.
-    let owner_inodes: Vec<BTreeMap<(u64, u64), Vec<String>>> = owner_texts
-        .iter()
-        .map(|text| {
-            text.as_deref()
-                .map(|t| recorded_parent_inodes(root, t))
-                .unwrap_or_default()
-        })
+        .map(|text| ContentsIndex::new(root, &text))
         .collect();
 
     for entry in entries {
@@ -290,52 +277,31 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
         let stat = std::fs::metadata(&dest).ok();
         let stat_is_dir = stat.as_ref().is_some_and(|m| m.is_dir());
 
-        let is_owned_by = |texts: &[Option<String>],
-                           inodes: &[BTreeMap<(u64, u64), Vec<String>>]| {
-            texts.iter().zip(inodes.iter()).any(|(text, inodes)| {
-                text.as_deref()
-                    .is_some_and(|t| contents_isowner(root, t, &entry.abs_path, inodes))
-            })
-        };
-        let is_owned = is_owned_by(&owner_texts, &owner_inodes);
-        let is_owned_slot = is_owned_by(
-            &owner_texts[..slot_owner_count],
-            &owner_inodes[..slot_owner_count],
-        );
-        let is_live_dir_symlink =
-            (entry.node_type == "sym" || entry.node_type == "dir") && islink && stat_is_dir;
+        let mut slot_kinds = slot_owners
+            .iter()
+            .filter_map(|owner| owner.find(root, &entry.abs_path))
+            .map(|(_, kind)| kind)
+            .peekable();
+        let is_owned_slot = slot_kinds.peek().is_some();
+        let claim = claimed.get(&entry.abs_path);
+        let is_owned = is_owned_slot || claim.is_some();
+        let dir_symlink_target = stat
+            .as_ref()
+            .filter(|m| m.is_dir() && islink && matches!(entry.node_type.as_str(), "sym" | "dir"));
         // A live symlink-to-directory claimed as a literal `dir` entry
         // elsewhere defers to `remove_dirs` (Portage: _unmerge_pkgfiles).
-        let mut symlink_orphan = false;
-        if is_owned
-            && (entry.node_type == "sym" || entry.node_type == "dir")
-            && let Ok(link_meta) = std::fs::symlink_metadata(&dest)
-            && link_meta.file_type().is_symlink()
-            && let Ok(target_meta) = std::fs::metadata(&dest)
-            && target_meta.is_dir()
-        {
-            symlink_orphan = owner_texts
-                .iter()
-                .zip(owner_inodes.iter())
-                .any(|(text, inodes)| {
-                    text.as_deref().is_some_and(|t| {
-                        contents_match_contents(root, t, &entry.abs_path, inodes)
-                            .and_then(|matched| ebuild_merge::contents_text_node_type(t, &matched))
-                            .as_deref()
-                            == Some("dir")
-                    })
-                });
-            if symlink_orphan {
-                protected_symlinks
-                    .entry((target_meta.dev(), target_meta.ino()))
-                    .or_default()
-                    .push(entry.abs_path.clone());
-            }
+        let symlink_orphan = dir_symlink_target
+            .filter(|_| claim == Some(&true) || slot_kinds.any(|kind| kind == "dir"));
+        if let Some(target) = symlink_orphan {
+            protected_symlinks
+                .entry((target.dev(), target.ino()))
+                .or_default()
+                .push(entry.abs_path.clone());
         }
         // A directory symlink another package owns is reported and preserved
         // by the R4 owners search instead of taking the early replaced skip.
         let defer_other_owned_dir_symlink =
-            is_owned && !is_owned_slot && is_live_dir_symlink && !symlink_orphan;
+            is_owned && !is_owned_slot && dir_symlink_target.is_some() && symlink_orphan.is_none();
 
         // R1 (`UNINSTALL_IGNORE` fnmatch, packdebug folded) and R2 (live
         // `/lib`, `/usr/lib`, `/usr/local/lib` symlinks never go): both
@@ -459,7 +425,7 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
                         let mut all_owned = true;
                         for name in &names {
                             let child_abs = format!("{}/{name}", entry.abs_path);
-                            if !contents_isowner(root, contents_text, &child_abs, &self_inodes) {
+                            if !own.owns(root, &child_abs) {
                                 all_owned = false;
                                 break;
                             }
@@ -523,7 +489,7 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
         root,
         category,
         pf,
-        others_in_slot: &owner_texts[..slot_owner_count],
+        slot_owners: &slot_owners,
         infodirs_inodes,
         protected_symlinks: &mut protected_symlinks,
         listing,
@@ -555,8 +521,8 @@ fn remove_contents(args: RemoveContentsArgs<'_>) -> Result<Vec<String>, String> 
     Ok(elog)
 }
 
-/// Arguments of [`other_owner_texts`].
-struct OtherOwnerTextsArgs<'a> {
+/// Arguments of [`claimed_by_others`].
+struct ClaimedByOthersArgs<'a> {
     root: &'a Path,
     category: &'a str,
     pf: &'a str,
@@ -565,23 +531,15 @@ struct OtherOwnerTextsArgs<'a> {
     contents_text: &'a str,
 }
 
-/// The path field of a `CONTENTS` line without full metadata parsing.
-fn contents_line_path(line: &str) -> Option<&str> {
-    let (kind, rest) = line.split_once(' ')?;
-    let end = if kind == "sym" {
-        rest.rfind(" -> ")
-    } else {
-        rest.find(' ')
-    }
-    .unwrap_or(rest.len());
-    Some(&rest[..end])
-}
-
-/// `CONTENTS` texts of other installed packages listing at least one of the
-/// same basenames as `contents_text` (excluding self, `others_in_slot`
-/// already read by the caller, and `already_unmerged`).
-fn other_owner_texts(args: OtherOwnerTextsArgs<'_>) -> Vec<String> {
-    let OtherOwnerTextsArgs {
+/// The paths of `contents_text` that another installed package records too,
+/// each with whether that package records a directory there. Same-slot
+/// instances are the caller's business. Live directories are left out:
+/// `rmdir` already spares one that is still in use.
+///
+/// # Errors
+/// An installed package's `CONTENTS` cannot be read, so its files are unknown.
+fn claimed_by_others(args: ClaimedByOthersArgs<'_>) -> Result<HashMap<String, bool>, String> {
+    let ClaimedByOthersArgs {
         root,
         category,
         pf,
@@ -589,19 +547,28 @@ fn other_owner_texts(args: OtherOwnerTextsArgs<'_>) -> Vec<String> {
         already_unmerged,
         contents_text,
     } = args;
-    let basenames: BTreeSet<&str> = contents_text
-        .lines()
-        .filter_map(contents_line_path)
-        .map(|p| p.rsplit_once('/').map_or(p, |(_, b)| b))
-        .collect();
-    if basenames.is_empty() {
-        return Vec::new();
+    let mut ours: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (kind, path) in portage_vdb::paths(contents_text) {
+        let live = root.join(path.trim_start_matches('/'));
+        if kind != "dir" || live.is_symlink() {
+            let (parent, base) = split_parent(path);
+            ours.entry(base).or_default().push(parent);
+        }
     }
-    let Ok(all) = portage_vdb::for_root(root).read_file_all("CONTENTS") else {
-        return Vec::new();
+    let mut claimed = HashMap::new();
+    if ours.is_empty() {
+        return Ok(claimed);
+    }
+    let mut inodes: HashMap<String, Option<(u64, u64)>> = HashMap::new();
+    let mut inode_of = |dir: &str| match inodes.get(dir) {
+        Some(inode) => *inode,
+        None => *inodes
+            .entry(dir.to_string())
+            .or_insert(live_dir_inode(root, dir)),
     };
-    let mut out = Vec::new();
-    for (key, bytes) in all {
+    let db = portage_vdb::for_root(root);
+    let unreadable = |e: portage_vdb::Error| format!("cannot tell which files are shared: {e}");
+    for (key, bytes) in db.read_file_all("CONTENTS").map_err(unreadable)? {
         if key.category == category
             && (key.pf == pf
                 || others_in_slot.contains(&key.pf)
@@ -609,19 +576,26 @@ fn other_owner_texts(args: OtherOwnerTextsArgs<'_>) -> Vec<String> {
         {
             continue;
         }
-        let Some(bytes) = bytes else { continue };
-        let Ok(text) = std::str::from_utf8(&bytes) else {
-            continue;
+        // The bulk read reports an unreadable file like a missing one.
+        let bytes = match bytes {
+            Some(bytes) => bytes,
+            None => match db.read_file(&key, "CONTENTS").map_err(unreadable)? {
+                Some(bytes) => bytes,
+                None => continue,
+            },
         };
-        if text
-            .lines()
-            .filter_map(contents_line_path)
-            .any(|p| basenames.contains(p.rsplit_once('/').map_or(p, |(_, b)| b)))
-        {
-            out.push(text.to_string());
+        for (kind, path) in portage_vdb::paths(&String::from_utf8_lossy(&bytes)) {
+            let (dir, base) = split_parent(path);
+            for parent in ours.get(base).into_iter().flatten() {
+                if *parent == dir
+                    || inode_of(parent).is_some_and(|inode| inode_of(dir) == Some(inode))
+                {
+                    *claimed.entry(format!("{parent}/{base}")).or_insert(false) |= kind == "dir";
+                }
+            }
         }
     }
-    out
+    Ok(claimed)
 }
 
 /// Arguments of [`unmerge_protected_symlinks`].
@@ -629,7 +603,7 @@ struct UnmergeProtectedArgs<'a> {
     root: &'a Path,
     category: &'a str,
     pf: &'a str,
-    others_in_slot: &'a [Option<String>],
+    slot_owners: &'a [ContentsIndex],
     infodirs_inodes: &'a BTreeSet<(u64, u64)>,
     protected_symlinks: &'a mut ProtectedSymlinks,
     listing: &'a mut ebuild_merge::MergeListing,
@@ -648,7 +622,7 @@ fn unmerge_protected_symlinks(args: UnmergeProtectedArgs<'_>) -> Result<Vec<Stri
         root,
         category,
         pf,
-        others_in_slot,
+        slot_owners,
         infodirs_inodes,
         protected_symlinks,
         listing,
@@ -664,16 +638,11 @@ fn unmerge_protected_symlinks(args: UnmergeProtectedArgs<'_>) -> Result<Vec<Stri
         set.into_iter().collect()
     };
 
-    for f in &flat {
-        for other in others_in_slot.iter().flatten() {
-            let inodes = recorded_parent_inodes(root, other);
-            if contents_isowner(root, other, f, &inodes) {
-                // Another same-slot instance owns a file via this
-                // symlink: skip the search (the trailing preserved
-                // notice still fires in the caller).
-                return Ok(Vec::new());
-            }
-        }
+    let owned_in_slot = |f: &String| slot_owners.iter().any(|owner| owner.owns(root, f));
+    if flat.iter().any(owned_in_slot) {
+        // Another same-slot instance owns a file via this symlink: skip the
+        // search (the trailing preserved notice still fires in the caller).
+        return Ok(Vec::new());
     }
 
     let mut elog = vec![
@@ -708,11 +677,9 @@ fn unmerge_protected_symlinks(args: UnmergeProtectedArgs<'_>) -> Result<Vec<Stri
             continue;
         }
         let Some(bytes) = bytes else { continue };
-        let Ok(text) = std::str::from_utf8(bytes) else {
-            continue;
-        };
+        let text = String::from_utf8_lossy(bytes);
         for f in &flat {
-            if contents_owns_or_under(text, f) {
+            if contents_owns_or_under(&text, f) {
                 owned = true;
                 break 'scan;
             }
@@ -1112,6 +1079,16 @@ pub(crate) fn unmerge_pkgfiles_into(
         }
     }
 
+    // Read before anything changes: a failure here must leave nothing behind.
+    let claimed = claimed_by_others(ClaimedByOthersArgs {
+        root,
+        category,
+        pf,
+        others_in_slot: &others_in_slot,
+        already_unmerged: &options.already_unmerged,
+        contents_text: &contents_text,
+    })?;
+
     // `INFOPATH`/`INFODIR`, collated from `/etc/env.d/*`; see
     // `env_update::info_dirs_inodes` for why this stays a separate computation.
     let infodirs_inodes = env_update::info_dirs_inodes(root);
@@ -1157,20 +1134,12 @@ pub(crate) fn unmerge_pkgfiles_into(
         })?
     };
 
-    let other_owners = other_owner_texts(OtherOwnerTextsArgs {
-        root,
-        category,
-        pf,
-        others_in_slot: &others_in_slot,
-        already_unmerged: &options.already_unmerged,
-        contents_text: &contents_text,
-    });
     let elog = remove_contents(RemoveContentsArgs {
         root,
         category,
         pf,
         others_in_slot: &others_in_slot,
-        other_owner_texts: &other_owners,
+        claimed: &claimed,
         replacing: also_keep,
         config_protect: &options.config_protect,
         config_protect_mask: &options.config_protect_mask,

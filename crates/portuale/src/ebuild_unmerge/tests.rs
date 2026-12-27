@@ -73,7 +73,7 @@ fn remove_contents_deletes_files_symlinks_and_empties_directories() {
         root: &root,
         category: "dev-libs",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -116,7 +116,7 @@ fn remove_contents_leaves_a_locally_modified_file_in_place() {
         root: &root,
         category: "dev-libs",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -152,7 +152,7 @@ fn remove_contents_with_unmerge_orphans_deletes_a_locally_modified_file() {
         root: &root,
         category: "dev-libs",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -188,7 +188,7 @@ fn remove_contents_with_unmerge_orphans_still_respects_config_protect() {
         root: &root,
         category: "dev-libs",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -225,7 +225,7 @@ fn remove_contents_with_unmerge_orphans_leaves_a_symlink_to_a_directory_alone() 
         root: &root,
         category: "dev-libs",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -261,7 +261,7 @@ fn remove_contents_tolerates_a_directory_still_shared_with_another_package() {
         root: &root,
         category: "dev-libs",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -291,7 +291,7 @@ fn remove_contents_tolerates_entries_already_gone() {
         root: &root,
         category: "dev-libs",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -345,7 +345,7 @@ fn remove_contents_skips_a_path_another_same_slot_package_still_owns() {
         root: &root,
         category: "dev-libs",
         others_in_slot: &["otherpkg-2.0".to_string()],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -394,7 +394,7 @@ fn remove_contents_collects_a_removed_cfgfiledict_path_into_stale_confmem() {
         root: &root,
         category: "dev-libs",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -441,7 +441,7 @@ fn remove_contents_does_not_mark_an_owned_path_stale_even_if_cfgfiledict_remembe
         root: &root,
         category: "dev-libs",
         others_in_slot: &["otherpkg-2.0".to_string()],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -479,7 +479,7 @@ fn remove_contents_leaves_an_orphaned_symlink_alone_while_its_target_is_still_ne
         root: &root,
         category: "dev-libs",
         others_in_slot: &["orphanpkg-2.0".to_string()],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -527,7 +527,7 @@ fn remove_contents_deletes_an_orphaned_symlink_once_its_target_directory_empties
         root: &root,
         category: "dev-libs",
         others_in_slot: &["orphanpkg-2.0".to_string()],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -671,7 +671,7 @@ fn remove_contents_removes_an_info_directory_blocked_only_by_a_leftover_index_fi
         root: &root,
         category: "dev-libs",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -720,7 +720,7 @@ fn remove_contents_removes_a_real_env_d_sourced_infopath_directory_not_named_inf
         root: &root,
         category: "dev-libs",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -944,7 +944,7 @@ fn an_obj_whose_md5_changed_but_mtime_restored_survives_without_unmerge_orphans(
         root: &root,
         category: "app-misc",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -984,7 +984,7 @@ fn an_obj_replaced_by_a_directory_is_skipped_not_fatal() {
         root: &root,
         category: "app-misc",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -1033,7 +1033,7 @@ fn a_sym_replaced_by_a_regular_file_is_kept_without_unmerge_orphans() {
         root: &root,
         category: "app-misc",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -1080,7 +1080,7 @@ fn a_sym_replaced_by_a_regular_file_is_unlinked_by_the_orphan_arm() {
         root: &root,
         category: "app-misc",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -1119,7 +1119,7 @@ fn a_dir_replaced_by_a_regular_file_follows_the_orphan_arm() {
             root: &root,
             category: "app-misc",
             others_in_slot: &[],
-            other_owner_texts: &[],
+            claimed: &HashMap::new(),
             replacing: &[],
             pf: "",
             uninstall_ignore: "",
@@ -1163,7 +1163,7 @@ fn a_fifo_is_unlinked_under_unmerge_orphans_and_kept_without_them() {
             root: &root,
             category: "app-misc",
             others_in_slot: &[],
-            other_owner_texts: &[],
+            claimed: &HashMap::new(),
             replacing: &[],
             pf: "",
             uninstall_ignore: "",
@@ -1205,7 +1205,7 @@ fn a_dev_entry_is_always_kept() {
             root: &root,
             category: "app-misc",
             others_in_slot: &[],
-            other_owner_texts: &[],
+            claimed: &HashMap::new(),
             replacing: &[],
             pf: "",
             uninstall_ignore: "",
@@ -1579,7 +1579,7 @@ fn remove_contents_skips_uninstall_ignore_paths() {
         category: "app-misc",
         pf: "",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         uninstall_ignore: "/usr/share/t355/ign/*",
         config_protect: "/etc",
@@ -1622,7 +1622,7 @@ fn remove_contents_never_removes_live_libdir_symlinks() {
         category: "app-misc",
         pf: "",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         uninstall_ignore: "",
         config_protect: "/etc",
@@ -1665,7 +1665,7 @@ fn remove_contents_unlinks_a_dir_entry_that_is_a_live_symlink_to_an_empty_dir() 
         category: "app-misc",
         pf: "",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         uninstall_ignore: "",
         config_protect: "/etc",
@@ -1711,7 +1711,7 @@ fn remove_contents_unlinks_a_symlink_whose_children_are_all_owned() {
         category: "app-misc",
         pf: "",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         uninstall_ignore: "",
         config_protect: "/etc",
@@ -1753,7 +1753,7 @@ fn remove_contents_protects_a_symlink_with_an_unowned_child_and_unlinks_it_when_
         category: "app-misc",
         pf: "t355-ea-1",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         uninstall_ignore: "",
         config_protect: "/etc",
@@ -1797,13 +1797,13 @@ fn remove_contents_keeps_a_protected_symlink_another_package_owns() {
     let other_vdb = root.join("var/db/pkg/app-misc/t355-eb2-1");
     std::fs::create_dir_all(&other_vdb).unwrap();
     std::fs::write(other_vdb.join("CONTENTS"), &contents).unwrap();
-    let other_texts = vec![contents.clone()];
+    let claimed = HashMap::from([("/usr/share/t355/link".to_string(), false)]);
     let elog = remove_contents(RemoveContentsArgs {
         root: &root,
         category: "app-misc",
         pf: "t355-ea-1",
         others_in_slot: &[],
-        other_owner_texts: &other_texts,
+        claimed: &claimed,
         replacing: &[],
         uninstall_ignore: "",
         config_protect: "/etc",
@@ -1852,7 +1852,7 @@ fn remove_contents_skips_the_owners_search_when_a_same_slot_instance_owns_the_li
         category: "dev-libs",
         pf: "seedpkg-1.0",
         others_in_slot: &["orphanpkg-2.0".to_string()],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         uninstall_ignore: "",
         config_protect: "/etc",
@@ -1904,7 +1904,7 @@ fn replace_keeps_a_file_recorded_under_a_second_symlinked_path() {
         category: "app-misc",
         pf: "t381-rep-1",
         others_in_slot: &["t381-rep-2".to_string()],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &["t381-rep-2".to_string()],
         uninstall_ignore: "",
         config_protect: "/etc",
@@ -1950,7 +1950,7 @@ fn replace_keeps_a_file_when_the_old_record_uses_the_alias_spelling() {
         category: "app-misc",
         pf: "t381-rep-1",
         others_in_slot: &["t381-rep-2".to_string()],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &["t381-rep-2".to_string()],
         uninstall_ignore: "",
         config_protect: "/etc",
@@ -1971,7 +1971,7 @@ fn replace_keeps_a_file_when_the_old_record_uses_the_alias_spelling() {
 }
 
 #[test]
-fn contents_isowner_matches_a_child_through_a_live_symlink_by_inode() {
+fn contents_index_matches_a_child_through_a_live_symlink_by_inode() {
     // Portage's narrow `_match_contents` form: the child is addressed
     // through the live symlink, but the rebuilt path under the
     // same-inode recorded parent is recorded too.
@@ -1980,11 +1980,11 @@ fn contents_isowner_matches_a_child_through_a_live_symlink_by_inode() {
     std::fs::create_dir_all(root.join("t/a-real")).unwrap();
     std::os::unix::fs::symlink("a-real", root.join("t/z-link")).unwrap();
     let text = "dir /t/a-real\nobj /t/a-real/f abc 1\nsym /t/z-link -> a-real 1\n";
-    let inodes = recorded_parent_inodes(&root, text);
-    assert!(contents_isowner(&root, text, "/t/a-real/f", &inodes));
-    assert!(contents_isowner(&root, text, "/t/z-link/f", &inodes));
-    assert!(!contents_isowner(&root, text, "/t/z-link/u.txt", &inodes));
-    assert!(!contents_isowner(&root, text, "/t/a-real/u.txt", &inodes));
+    let index = ContentsIndex::new(&root, text);
+    assert!(index.owns(&root, "/t/a-real/f"));
+    assert!(index.owns(&root, "/t/z-link/f"));
+    assert!(!index.owns(&root, "/t/z-link/u.txt"));
+    assert!(!index.owns(&root, "/t/a-real/u.txt"));
 }
 
 #[test]
@@ -2008,7 +2008,7 @@ fn merged_usr_bin_is_removed_when_no_other_package_records_it() {
         category: "app-misc",
         pf: "t355-c1a-1",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         uninstall_ignore: "",
         config_protect: "/etc",
@@ -2185,7 +2185,7 @@ fn remove_contents_drops_setid_bits_from_an_unlinked_files_other_hardlink() {
         root: &root,
         category: "dev-libs",
         others_in_slot: &[],
-        other_owner_texts: &[],
+        claimed: &HashMap::new(),
         replacing: &[],
         pf: "",
         uninstall_ignore: "",
@@ -2207,4 +2207,62 @@ fn remove_contents_drops_setid_bits_from_an_unlinked_files_other_hardlink() {
         std::fs::metadata(&outside).unwrap().permissions().mode() & 0o7777,
         0o755
     );
+}
+
+/// Installs an entry owning `contents` and returns what [`claimed_by_others`]
+/// says about `ours`.
+fn claims_against(contents: &[u8], ours: &str) -> HashMap<String, bool> {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+    std::os::unix::fs::symlink("usr/bin", root.join("bin")).unwrap();
+    let entry = root.join("var/db/pkg/app-misc/other-1");
+    std::fs::create_dir_all(&entry).unwrap();
+    std::fs::write(entry.join("CONTENTS"), contents).unwrap();
+    claimed_by_others(ClaimedByOthersArgs {
+        root: &root,
+        category: "app-misc",
+        pf: "mine-1",
+        others_in_slot: &[],
+        already_unmerged: &[],
+        contents_text: ours,
+    })
+    .expect("a readable database")
+}
+
+#[test]
+fn claimed_by_others_matches_names_with_spaces_and_directory_aliases() {
+    let ours = "dir /usr\ndir /usr/bin\nobj /usr/bin/a b abc 1\nobj /usr/bin/x abc 1\n";
+    let claimed = claims_against(b"dir /usr\ndir /bin\nobj /bin/a b abc 1\n", ours);
+    assert_eq!(
+        claimed,
+        HashMap::from([("/usr/bin/a b".to_string(), false)]),
+        "the shared directories are not claims"
+    );
+}
+
+#[test]
+fn claimed_by_others_reads_a_list_that_is_not_utf8() {
+    let claimed = claims_against(
+        b"obj /usr/bin/caf\xe9 abc 1\nobj /usr/bin/x abc 1\n",
+        "obj /usr/bin/x abc 1\n",
+    );
+    assert!(claimed.contains_key("/usr/bin/x"), "{claimed:?}");
+}
+
+#[test]
+fn claimed_by_others_refuses_to_guess_when_a_list_cannot_be_read() {
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    // A directory in place of the file fails to read for root too.
+    std::fs::create_dir_all(root.join("var/db/pkg/app-misc/other-1/CONTENTS")).unwrap();
+    let result = claimed_by_others(ClaimedByOthersArgs {
+        root: &root,
+        category: "app-misc",
+        pf: "mine-1",
+        others_in_slot: &[],
+        already_unmerged: &[],
+        contents_text: "obj /usr/bin/x abc 1\n",
+    });
+    assert!(result.is_err(), "{result:?}");
 }

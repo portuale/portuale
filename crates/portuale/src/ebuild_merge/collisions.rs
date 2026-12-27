@@ -234,7 +234,7 @@ pub(crate) fn find_collisions(args: FindCollisionsArgs<'_>) -> CollisionsResult 
         collision_ignore,
     } = args;
     let collision_ignore = collision_ignore_patterns(root, collision_ignore);
-    let own_versions: Vec<String> = portage_repo::installed_versions(root, category, package)
+    let replaced = portage_repo::installed_versions(root, category, package)
         .into_iter()
         .filter(|version| {
             let pf = format!("{package}-{version}");
@@ -245,6 +245,11 @@ pub(crate) fn find_collisions(args: FindCollisionsArgs<'_>) -> CollisionsResult 
                 slot,
             )
         })
+        .map(|version| (category.to_string(), format!("{package}-{version}")));
+    // The packages whose files this merge may overwrite.
+    let leaving: Vec<ContentsIndex> = replaced
+        .chain(blocked.iter().cloned())
+        .map(|(category, pf)| ContentsIndex::installed(root, &category, &pf))
         .collect();
 
     let mut collisions = Vec::new();
@@ -321,12 +326,7 @@ pub(crate) fn find_collisions(args: FindCollisionsArgs<'_>) -> CollisionsResult 
                 continue;
             }
 
-            let owned = own_versions
-                .iter()
-                .any(|version| owns_path(root, category, package, version, &abs_path))
-                || blocked
-                    .iter()
-                    .any(|(bcat, bpf)| owns_path_pf(root, bcat, bpf, &abs_path));
+            let owned = leaving.iter().any(|index| index.owns(root, &abs_path));
             if owned || is_protected(root, config_protect, config_protect_mask, &dest) {
                 continue;
             }

@@ -180,7 +180,7 @@ fn blockers_from_flat_deps_matches_only_blocker_atoms_against_the_vdb() {
     );
 }
 
-/// `find_owners`/`owns_path` read each installed entry's `CONTENTS`
+/// `find_owners` and `ContentsIndex` read each installed entry's `CONTENTS`
 /// through the installed-db seam.
 #[test]
 fn find_owners_reads_contents_through_the_packages_db_seam() {
@@ -194,20 +194,14 @@ fn find_owners_reads_contents_through_the_packages_db_seam() {
     )
     .unwrap();
 
-    assert!(owns_path(
-        &root,
-        "dev-libs",
-        "findownerspkg",
-        "1.0",
-        "/usr/share/findownerspkg/owned.txt"
-    ));
-    assert!(!owns_path(
-        &root,
-        "dev-libs",
-        "findownerspkg",
-        "1.0",
-        "/usr/share/findownerspkg/other.txt"
-    ));
+    assert!(
+        ContentsIndex::installed(&root, "dev-libs", "findownerspkg-1.0")
+            .owns(&root, "/usr/share/findownerspkg/owned.txt")
+    );
+    assert!(
+        !ContentsIndex::installed(&root, "dev-libs", "findownerspkg-1.0")
+            .owns(&root, "/usr/share/findownerspkg/other.txt")
+    );
 
     let collisions = vec!["/usr/share/findownerspkg/owned.txt".to_string()];
     assert_eq!(
@@ -267,8 +261,7 @@ fn collision_and_owner_match_across_symlinked_parent_directory() {
             vec!["/usr/bin/x".to_string()]
         )])
     );
-    assert!(owns_path(&root, "dev-libs", "coll-a", "1", "/usr/bin/x"));
-    assert!(owns_path_pf(&root, "dev-libs", "coll-a-1", "/usr/bin/x"));
+    assert!(ContentsIndex::installed(&root, "dev-libs", "coll-a-1").owns(&root, "/usr/bin/x"));
 
     // Same package in the same slot (`own_versions`) and a blocker both
     // exclude the path through `isowner`, so an upgrade is not a collision.

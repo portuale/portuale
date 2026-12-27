@@ -339,7 +339,8 @@ pub(crate) fn find_preserve_paths_for_merge(
     let defpath =
         crate::needed_elf::getlibpaths(root, std::env::var("LD_LIBRARY_PATH").ok().as_deref());
 
-    let old_owner_is_owner = |p: &str| owns_path_pf(root, category, &old_pf, p);
+    let old_index = ContentsIndex::new(root, &old_contents_text);
+    let old_owner_is_owner = |p: &str| old_index.owns(root, p);
     let new_owner_is_owner = |p: &str| new_image_paths.contains(p);
 
     Some((

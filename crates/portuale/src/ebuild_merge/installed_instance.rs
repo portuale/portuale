@@ -272,92 +272,6 @@ pub(crate) fn replacing_versions(pn: &str, installed_instance_pf: Option<&str>) 
     (!version.is_empty()).then(|| version.to_string())
 }
 
-/// Whether the installed `<package>-<version>` claims `abs_path` in its
-/// `CONTENTS` (`dblink.isowner`: exact path, or rebuilt under a recorded
-/// parent directory with the same live inode).
-/// Portage: vartree.py, dblink._match_contents
-pub(crate) fn owns_path(
-    root: &Path,
-    category: &str,
-    package: &str,
-    version: &str,
-    abs_path: &str,
-) -> bool {
-    owns_path_pf(root, category, &format!("{package}-{version}"), abs_path)
-}
-
-/// Live `(dev, ino)` of every recorded path's parent directory, each with
-/// the recorded parents behind it. Portage builds the same map per dblink
-/// to match a path through a symlinked directory by inode.
-/// Portage: dbapi/vartree.py, dblink._match_contents (`_contents_inodes`)
-pub(crate) fn recorded_parent_inodes(root: &Path, text: &str) -> BTreeMap<(u64, u64), Vec<String>> {
-    let mut map: BTreeMap<(u64, u64), Vec<String>> = BTreeMap::new();
-    let mut stat_done: BTreeSet<String> = BTreeSet::new();
-    for (_, recorded) in portage_vdb::paths(text) {
-        let parent = Path::new(recorded.trim_start_matches('/'))
-            .parent()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if !stat_done.insert(parent.clone()) {
-            continue;
-        }
-        if let Ok(meta) = std::fs::metadata(root.join(&parent)) {
-            map.entry((meta.dev(), meta.ino()))
-                .or_default()
-                .push(parent);
-        }
-    }
-    map
-}
-
-/// The recorded path Portage's `dblink._match_contents` returns for
-/// `abs_path`: the exact path, or the path rebuilt under a recorded
-/// parent whose live `(dev, ino)` equals the queried parent's (both
-/// stats follow symlinks, so either spelling of one directory matches).
-/// `None` is "not owned". Portage also consults implicit parent `dir`
-/// entries and shortcuts on the basename; with real merges every
-/// ancestor is recorded explicitly, so neither changes the verdict.
-/// Portage: dbapi/vartree.py, dblink._match_contents.
-pub(crate) fn contents_match_contents(
-    root: &Path,
-    text: &str,
-    abs_path: &str,
-    inodes: &BTreeMap<(u64, u64), Vec<String>>,
-) -> Option<String> {
-    if contents_text_owns(text, abs_path) {
-        return Some(abs_path.to_string());
-    }
-    let rel = abs_path.trim_start_matches('/');
-    let path = Path::new(rel);
-    let (Some(parent), Some(base)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
-    else {
-        return None;
-    };
-    let Ok(parent_meta) = std::fs::metadata(root.join(parent)) else {
-        return None;
-    };
-    let parents = inodes.get(&(parent_meta.dev(), parent_meta.ino()))?;
-    parents.iter().find_map(|dir| {
-        let rebuilt = if dir.is_empty() {
-            format!("/{base}")
-        } else {
-            format!("/{dir}/{base}")
-        };
-        contents_text_owns(text, &rebuilt).then_some(rebuilt)
-    })
-}
-
-/// Whether `text` owns `abs_path`: the exact path, or Portage's narrow parent-inode form.
-/// Portage: dbapi/vartree.py, dblink._match_contents.
-pub(crate) fn contents_isowner(
-    root: &Path,
-    text: &str,
-    abs_path: &str,
-    inodes: &BTreeMap<(u64, u64), Vec<String>>,
-) -> bool {
-    contents_match_contents(root, text, abs_path, inodes).is_some()
-}
-
 /// The `CONTENTS` text of `category/pf`: the live entry first, falling
 /// back to its `-MERGING-<pf>` temporary when the live one is absent
 /// (mid-merge, the new entry is not yet renamed into place, so an
@@ -407,33 +321,6 @@ pub(crate) fn installed_repo_name(root: &Path, category: &str, pf: &str) -> Opti
     read_entry_text(root, category, pf, "repository")
         .and_then(|text| text.lines().next().map(|line| line.trim().to_string()))
         .filter(|name| !name.is_empty())
-}
-
-/// Same `CONTENTS`-ownership check as `owns_path`, but keyed by a bare
-/// `category`/`pf` pair (the vdb directory-name convention) for callers
-/// holding only the directory name.
-/// Portage: vartree.py, dblink._match_contents
-pub(crate) fn owns_path_pf(root: &Path, category: &str, pf: &str, abs_path: &str) -> bool {
-    read_contents_pf(root, category, pf).is_some_and(|text| {
-        if contents_text_owns(&text, abs_path) {
-            return true;
-        }
-        let inodes = recorded_parent_inodes(root, &text);
-        contents_isowner(root, &text, abs_path, &inodes)
-    })
-}
-
-/// Whether a `CONTENTS` text lists `abs_path`.
-pub(crate) fn contents_text_owns(text: &str, abs_path: &str) -> bool {
-    portage_vdb::paths(text).any(|(_, path)| path == abs_path)
-}
-
-/// The node type a `CONTENTS` text records for `abs_path`.
-pub(crate) fn contents_text_node_type(text: &str, abs_path: &str) -> Option<String> {
-    text.lines().find_map(|line| {
-        let entry = portage_vdb::parse_line(line)?;
-        (entry.path() == abs_path).then(|| entry.kind().to_string())
-    })
 }
 
 /// The `CONTENTS` text of a package being merged over `category/pf`: its

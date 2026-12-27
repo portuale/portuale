@@ -18,12 +18,9 @@ pub(crate) struct PreserveLibsOnUnmergeArgs<'a> {
 /// root-prefixed like `dblink.getcontents()` keys.
 // Portage: vartree.py, dblink._prune_plib_registry
 fn print_needed_unmerge_libs(root: &Path, contents_text: &str, preserved: &BTreeSet<String>) {
-    let inodes = recorded_parent_inodes(root, contents_text);
+    let index = ContentsIndex::new(root, contents_text);
     for path in preserved {
-        let Some(matched) = contents_match_contents(root, contents_text, path, &inodes) else {
-            continue;
-        };
-        let Some(obj_type) = contents_text_node_type(contents_text, &matched) else {
+        let Some((matched, obj_type)) = index.find(root, path) else {
             continue;
         };
         let abs = root.join(matched.trim_start_matches('/'));
@@ -124,7 +121,8 @@ pub(crate) fn preserve_libs_on_unmerge_into(
         let defpath =
             crate::needed_elf::getlibpaths(root, std::env::var("LD_LIBRARY_PATH").ok().as_deref());
 
-        let old_owner_is_owner = |p: &str| owns_path_pf(root, category, pf, p);
+        let index = ContentsIndex::new(root, contents_text);
+        let old_owner_is_owner = |p: &str| index.owns(root, p);
         let new_owner_is_owner = |_: &str| false;
 
         crate::needed_elf::find_libs_to_preserve(crate::needed_elf::FindLibsToPreserveArgs {
