@@ -206,31 +206,41 @@ pub(crate) fn reset_stale_kept_state(
         .iter()
         .any(|name| builddir.join(name).exists());
     if previous.is_some() || has_kept_state {
-        invalidate_kept_state(env);
+        invalidate_kept_state(env)?;
     }
     Ok(Some(current))
 }
 
-/// Removes every marker and directory a kept build state carries.
-fn invalidate_kept_state(env: &Environment) {
+/// Removes every marker and directory a kept build state carries. `T` holds
+/// the marker that calls the rest stale, so it goes last: after a failure
+/// the next run finds it and tries again.
+///
+/// # Errors
+/// Something could not be removed, and would pass for part of the new build.
+fn invalidate_kept_state(env: &Environment) -> Result<(), String> {
     let builddir = env.portage_builddir();
+    for path in [env.d(), env.build_info(), env.workdir()] {
+        remove_kept_path(&path)?;
+    }
     for name in KEPT_BUILD_STATE {
-        let _ = std::fs::remove_file(builddir.join(name));
+        remove_kept_path(&builddir.join(name))?;
     }
-    for path in [env.d(), env.build_info(), env.t(), env.workdir()] {
-        remove_kept_path(&path);
-    }
+    remove_kept_path(&env.t())
 }
 
-fn remove_kept_path(path: &Path) {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_dir() => {
-            let _ = std::fs::remove_dir_all(path);
+fn remove_kept_path(path: &Path) -> Result<(), String> {
+    let removed = std::fs::symlink_metadata(path).and_then(|meta| {
+        if meta.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
         }
-        Ok(_) => {
-            let _ = std::fs::remove_file(path);
+    });
+    match removed {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{}: {e}", path.display()))
         }
-        Err(_) => {}
+        _ => Ok(()),
     }
 }
 
@@ -457,6 +467,49 @@ mod tests {
         let value = reset("foo").unwrap().expect("edited ebuild resets");
         assert_eq!(value, build_inputs_value(b"EAPI=8\n# edited\n", "foo"));
         assert!(!builddir.join(".compiled").exists());
+    }
+
+    #[test]
+    fn failed_kept_state_removal_is_an_error_and_keeps_the_stale_tree() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("stamp-skip-kept-removal-error");
+        let ebuild = dir.join("repo/dev-libs/pkg/pkg-1.ebuild");
+        std::fs::create_dir_all(ebuild.parent().unwrap()).unwrap();
+        std::fs::write(&ebuild, "EAPI=8\n").unwrap();
+        let env = crate::ebuild_phases::compute_environment(&ebuild, &dir).unwrap();
+        for path in [env.d(), env.build_info(), env.t()] {
+            std::fs::create_dir_all(&path).unwrap();
+        }
+        std::fs::create_dir_all(env.workdir()).unwrap();
+        std::fs::write(env.workdir().join("stale.txt"), "old\n").unwrap();
+        std::fs::write(
+            env.t().join(BUILD_INPUTS_MARKER),
+            build_inputs_value(b"EAPI=8\n", "foo"),
+        )
+        .unwrap();
+        // Permissions do not stop root.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        std::fs::set_permissions(env.workdir(), std::fs::Permissions::from_mode(0o500)).unwrap();
+        let reset = || {
+            reset_stale_kept_state(ResetStaleKeptStateArgs {
+                env: &env,
+                ebuild_path: &ebuild,
+                use_flags: "foo bar",
+                extra_env: &[("USE".to_string(), "foo bar".to_string())],
+                root: Path::new("/"),
+                config_root: Path::new("/nonexistent"),
+            })
+        };
+        let result = reset();
+        std::fs::set_permissions(env.workdir(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            result.is_err(),
+            "a failed kept-state removal must not look like a clean reset: {result:?}"
+        );
+        assert!(matches!(reset(), Ok(Some(_))), "the next run tries again");
+        assert!(!env.workdir().exists(), "and drops the stale tree");
     }
 
     /// Pin `path`'s atime+mtime to `secs` (UTC epoch): coarse filesystems

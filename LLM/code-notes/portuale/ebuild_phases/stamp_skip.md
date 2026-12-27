@@ -97,3 +97,6 @@ Portage's short-circuit lines around the phase chain (S5, #351 351-STAMP).
 - Unit pins: `build_inputs_value_tracks_ebuild_and_use` and
   `changed_inputs_drop_the_kept_build_state` (same inputs keep state;
   USE or ebuild change drops stamps/T/build-info/image/workdir).
+
+## fn invalidate_kept_state
+- A failed removal was ignored, and the marker of the new inputs was then written over the stale `WORKDIR`. It is now an error. `${T}` is removed last because it holds the inputs marker: with `${T}` gone first, a failure on `WORKDIR` left a stale tree that the next run took for its own.
