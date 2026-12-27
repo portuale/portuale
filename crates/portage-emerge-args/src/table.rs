@@ -569,7 +569,10 @@ pub static OPTIONS: &[OptSpec] = &[
     OptSpec {
         long: "--keep-going",
         short: None,
-        kind: Kind::Flag,
+        kind: Kind::OptionalValue {
+            separate: Accept::Choices(&["y", "n"]),
+            inline: Accept::Choices(&["True", "y", "n"]),
+        },
         implemented: true,
     },
     OptSpec {
@@ -696,7 +699,7 @@ pub static OPTIONS: &[OptSpec] = &[
         long: "--jobs",
         short: Some('j'),
         kind: Kind::OptionalValue {
-            separate: Accept::Integer,
+            separate: Accept::IntegerOr(&["y", "n"]),
             inline: Accept::Integer,
         },
         implemented: true,
@@ -714,7 +717,7 @@ pub static OPTIONS: &[OptSpec] = &[
         long: "--root-deps",
         short: None,
         kind: Kind::OptionalValue {
-            separate: Accept::Choices(&[]),
+            separate: Accept::Choices(&["rdeps"]),
             inline: Accept::Any,
         },
         implemented: true,

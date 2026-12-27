@@ -329,14 +329,15 @@ impl<'a> Default for EmergeOpts<'a> {
             quiet_fail: false,
             // --buildpkg-exclude: matching source entries are merged but not binpkg'd.
             buildpkg_exclude: Vec::new(),
-            // --keep-going: bare/`y` form only; only meaningful alongside
-            // `--buildpkgonly` (without `--pretend`).
+            // --keep-going[=y|n]: only meaningful alongside `--buildpkgonly`
+            // (without `--pretend`).
             keep_going: false,
             // --debug/-d: `PORTAGE_DEBUG=1` in the phase env for a build; a no-op
             // for `--pretend`. Threaded into the build/merge/config/unmerge paths.
             debug: false,
-            // --jobs[=N] / -j[N]: max concurrent package builds. Default 1 (serial);
-            // bare `--jobs`/`-j` means unlimited; explicit `0` means the CPU count.
+            // --jobs[=N|y|n] / -j[N]: max concurrent package builds. Default 1
+            // (serial); bare/`y` means unlimited; `n` means serial; explicit `0`
+            // means the CPU count.
             // The vdb merge step stays serialized; only `--regen` and plain source
             // `emerge <atom>` consult this.
             jobs: 1,
@@ -345,8 +346,8 @@ impl<'a> Default for EmergeOpts<'a> {
             // the 1-minute load average is above `LA`. `None` = no throttle.
             // Only meaningful together with `--jobs` > 1.
             load_average: None,
-            // --root-deps (+ bare form): running-root satisfiability for
-            // DEPEND/BDEPEND/IDEPEND atoms. `=rdeps` is a no-op at EAPI 7+.
+            // --root-deps (+ bare/`rdeps` form): running-root satisfiability for
+            // DEPEND/BDEPEND/IDEPEND atoms. `rdeps` is a no-op at EAPI 7+.
             // Portage: main.py; see `root_deps_satisfied_atoms`.
             root_deps: false,
             with_test_deps: false,
@@ -961,7 +962,11 @@ fn apply_build_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
             Some("n") => a.opts.quiet_build = Some(false),
             Some(_) => return Err(report_option(a.word)),
         },
-        "--keep-going" => a.opts.keep_going = true,
+        "--keep-going" => match a.value {
+            None | Some("y" | "True") => a.opts.keep_going = true,
+            Some("n") => a.opts.keep_going = false,
+            Some(_) => return Err(report_option(a.word)),
+        },
         "--debug" => a.opts.debug = true,
         "--resume" => a.opts.resume = true,
         _ => return Ok(false),
@@ -1020,25 +1025,23 @@ fn apply_jobs_opts(a: &mut ApplyArgs<'_, '_>) -> Result<bool, ExitCode> {
     match a.spec.long {
         "--jobs" => {
             a.opts.jobs_given = true;
-            match (a.value, a.value_index) {
-                (None, _) => a.opts.jobs = usize::MAX,
-                (Some(value), Some(_)) => match value.parse::<usize>() {
-                    Ok(n) => a.opts.jobs = jobs_count(n),
-                    Err(_) => {
-                        // The older parser kept the word as a positional.
-                        a.opts.jobs = usize::MAX;
-                        a.opts.atom_args.push(value);
-                    }
-                },
-                (Some(value), None) => match value.parse::<usize>() {
-                    Ok(n) => a.opts.jobs = jobs_count(n),
-                    Err(_) => {
+            a.opts.jobs = match a.value {
+                None | Some("y" | "True") => usize::MAX,
+                Some("n") => 1,
+                Some(value) => match value.parse::<usize>() {
+                    Ok(n) => jobs_count(n),
+                    Err(_) if a.value_index.is_none() => {
                         return Err(parser_error(&format!(
                             "Invalid --jobs parameter: '{value}'\n"
                         )));
                     }
+                    Err(_) => {
+                        // The older parser kept the word as a positional.
+                        a.opts.atom_args.push(value);
+                        usize::MAX
+                    }
                 },
-            }
+            };
         }
         "--load-average" => {
             if let Some(value) = a.value {

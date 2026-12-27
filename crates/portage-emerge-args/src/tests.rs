@@ -452,6 +452,165 @@ fn root_deps_inline_spellings_are_values() {
     );
 }
 
+/// Portage: lib/_emerge/main.py:170 (`--keep-going` accepts the separate
+/// `y`/`n` words and the inline `True`/`y`/`n` spellings).
+#[test]
+fn keep_going_takes_an_optional_boolean() {
+    let args = argv(&["--keep-going", "y", "foo"]);
+    assert_eq!(
+        parse(&args).unwrap(),
+        vec![
+            opt(spec("--keep-going"), Some("y"), 0, Some(1)),
+            Token::Positional {
+                text: "foo",
+                index: 2,
+            },
+        ]
+    );
+
+    for (word, value) in [
+        ("--keep-going", None),
+        ("--keep-going=n", Some("n")),
+        ("--keep-going=True", Some("True")),
+    ] {
+        let args = argv(&[word]);
+        assert_eq!(
+            parse(&args).unwrap(),
+            vec![opt(spec("--keep-going"), value, 0, None)]
+        );
+    }
+
+    let args = argv(&["--keep-going=maybe"]);
+    assert_eq!(
+        parse(&args).unwrap_err(),
+        ParseError::InvalidChoice {
+            index: 0,
+            long: "--keep-going",
+            value: "maybe".to_string(),
+        }
+    );
+}
+
+/// Portage: lib/_emerge/main.py:184 (`--root-deps` takes the separate word
+/// `rdeps`, and no other following word is its value).
+#[test]
+fn root_deps_takes_separate_rdeps() {
+    let args = argv(&["--root-deps", "rdeps", "foo"]);
+    assert_eq!(
+        parse(&args).unwrap(),
+        vec![
+            opt(spec("--root-deps"), Some("rdeps"), 0, Some(1)),
+            Token::Positional {
+                text: "foo",
+                index: 2,
+            },
+        ]
+    );
+
+    let args = argv(&["--root-deps", "y"]);
+    assert_eq!(
+        parse(&args).unwrap(),
+        vec![
+            opt(spec("--root-deps"), None, 0, None),
+            Token::Positional {
+                text: "y",
+                index: 1,
+            },
+        ]
+    );
+}
+
+/// Portage: lib/_emerge/main.py:168 (`--jobs` accepts `y`/`n` beside an
+/// integer, inline and as a separate word).
+#[test]
+fn jobs_accepts_y_or_n() {
+    let args = argv(&["--jobs", "y", "foo"]);
+    assert_eq!(
+        parse(&args).unwrap(),
+        vec![
+            opt(spec("--jobs"), Some("y"), 0, Some(1)),
+            Token::Positional {
+                text: "foo",
+                index: 2,
+            },
+        ]
+    );
+
+    let args = argv(&["--jobs=n"]);
+    assert_eq!(
+        parse(&args).unwrap(),
+        vec![opt(spec("--jobs"), Some("n"), 0, None)]
+    );
+}
+
+/// Portage: lib/_emerge/main.py:240 (`-av n` takes the trailing optional
+/// value from the next word; a bundle that shares a plain flag does not).
+#[test]
+fn bundle_trailing_optional_takes_next_word() {
+    let args = argv(&["-av", "n", "foo"]);
+    assert_eq!(
+        parse(&args).unwrap(),
+        vec![
+            opt(spec("--ask"), None, 0, None),
+            opt(spec("--verbose"), Some("n"), 0, Some(1)),
+            Token::Positional {
+                text: "foo",
+                index: 2,
+            },
+        ]
+    );
+
+    let args = argv(&["-pv", "n"]);
+    assert_eq!(
+        parse(&args).unwrap(),
+        vec![
+            opt(spec("--pretend"), None, 0, None),
+            opt(spec("--verbose"), None, 0, None),
+            Token::Positional {
+                text: "n",
+                index: 1,
+            },
+        ]
+    );
+}
+
+/// Portage: lib/_emerge/main.py:99 (`-D2` reads `2` as the attached value of
+/// the first short option).
+#[test]
+fn deep_short_takes_attached_integer() {
+    let args = argv(&["-D2"]);
+    assert_eq!(
+        parse(&args).unwrap(),
+        vec![opt(spec("--deep"), Some("2"), 0, None)]
+    );
+}
+
+/// Portage: lib/_emerge/main.py:788 (argparse accepts a unique long-option
+/// abbreviation and refuses an ambiguous one).
+#[test]
+fn unique_long_abbreviations_resolve() {
+    let args = argv(&["--pret"]);
+    assert_eq!(
+        parse(&args).unwrap(),
+        vec![opt(spec("--pretend"), None, 0, None)]
+    );
+
+    let args = argv(&["--dee=2"]);
+    assert_eq!(
+        parse(&args).unwrap(),
+        vec![opt(spec("--deep"), Some("2"), 0, None)]
+    );
+
+    let args = argv(&["--pre"]);
+    assert_eq!(
+        parse(&args).unwrap_err(),
+        ParseError::Unknown {
+            index: 0,
+            shown: "--pre".to_string(),
+        }
+    );
+}
+
 /// Every row `parse` rejects as not implemented is in the reporting tables, so
 /// the caller can name it instead of calling it unrecognized.
 /// Portage: lib/_emerge/main.py:18 (the `options` list).

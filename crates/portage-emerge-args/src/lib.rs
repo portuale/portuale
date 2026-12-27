@@ -6,11 +6,16 @@
 //! positionals, and which word each value came from. What a value means is the
 //! caller's business.
 //!
+//! A long name matching exactly one table row, or a unique prefix of one long
+//! name, names that row.
+//!
 //! A short word longer than two bytes is a bundle, applied left to right. `X`
-//! takes the rest of the bundle or the next word; `j` and `l` do so only as
-//! the bundle's first letter, and a non-numeric rest is read as more flags. An
-//! unknown letter is reported as the whole word when it comes first and as the
-//! single letter otherwise.
+//! takes the rest of the bundle or the next word; `j`, `l` and `D` do so only
+//! as the bundle's first letter, and a non-numeric rest is read as more flags.
+//! An optional-value letter at the end of a bundle takes the next word when
+//! `separate` accepts it when every letter of the bundle is an optional-value
+//! option. An unknown letter is reported as the whole word when it comes first
+//! and as the single letter otherwise.
 //!
 //! A row with `implemented: false` is recognized but not accepted: [`parse`]
 //! reports it as [`ParseError::Unknown`]. The caller's reporter uses
@@ -35,6 +40,8 @@ pub enum Accept {
     Choices(&'static [&'static str]),
     /// A non-negative integer.
     Integer,
+    /// A non-negative integer or one of these exact spellings.
+    IntegerOr(&'static [&'static str]),
     /// A non-negative float.
     Float,
     /// Any text; the caller interprets it.
@@ -132,6 +139,24 @@ pub fn lookup_long(name: &str) -> Option<&'static OptSpec> {
         .find(|spec| spec.long.strip_prefix("--") == Some(name))
 }
 
+/// The row for an exact `name` or for the one row whose name starts with it.
+fn resolve_long(name: &str) -> Option<&'static OptSpec> {
+    let name = name.strip_prefix("--").unwrap_or(name);
+    if let Some(spec) = OPTIONS
+        .iter()
+        .find(|spec| spec.long.strip_prefix("--") == Some(name))
+    {
+        return Some(spec);
+    }
+    let mut matches = OPTIONS.iter().filter(|spec| {
+        spec.long
+            .strip_prefix("--")
+            .is_some_and(|long| long.starts_with(name))
+    });
+    let first = matches.next()?;
+    (matches.next().is_none()).then_some(first)
+}
+
 /// The table row whose short letter is `letter`.
 pub fn lookup_short(letter: char) -> Option<&'static OptSpec> {
     OPTIONS.iter().find(|spec| spec.short == Some(letter))
@@ -189,6 +214,7 @@ fn accepts(accept: Accept, word: &str) -> bool {
     match accept {
         Accept::Choices(choices) => choices.contains(&word),
         Accept::Integer => word.parse::<u64>().is_ok(),
+        Accept::IntegerOr(choices) => word.parse::<u64>().is_ok() || choices.contains(&word),
         Accept::Float => word.parse::<f64>().is_ok_and(|value| value >= 0.0),
         Accept::Any => true,
     }
@@ -214,7 +240,7 @@ fn parse_long<'a>(
         Some((name, value)) => (name, Some(value)),
         None => (rest, None),
     };
-    let Some(spec) = lookup_long(name).filter(|spec| recognized || spec.implemented) else {
+    let Some(spec) = resolve_long(name).filter(|spec| recognized || spec.implemented) else {
         return Err(unknown(index, argv[index].as_str()));
     };
     let (value, value_index, next) = match spec.kind {
@@ -343,12 +369,15 @@ fn parse_bundle<'a>(
     let mut segment = letters;
     let mut initial = true;
     'segment: loop {
+        let optional_only = segment.chars().all(|letter| {
+            lookup_short(letter).is_some_and(|spec| matches!(spec.kind, Kind::OptionalValue { .. }))
+        });
         for (position, (offset, letter)) in segment.char_indices().enumerate() {
-            if initial && position == 0 && (letter == 'j' || letter == 'l') {
+            if initial && position == 0 && matches!(letter, 'j' | 'l' | 'D') {
                 let spec = short_spec(letter);
                 let rest = &segment[offset + 1..];
                 let Kind::OptionalValue { separate, .. } = spec.kind else {
-                    unreachable!("jobs and load-average are optional-value options");
+                    unreachable!("these shorts are optional-value options");
                 };
                 if accepts(separate, rest) {
                     tokens.push(Token::Opt {
@@ -377,13 +406,19 @@ fn parse_bundle<'a>(
                 return Err(unknown_letter(index, segment, position, letter));
             };
             match spec.kind {
-                Kind::Flag | Kind::Action | Kind::OptionalValue { .. } => {
+                Kind::Flag | Kind::Action => {
                     tokens.push(Token::Opt {
                         spec,
                         value: None,
                         index,
                         value_index: None,
                     });
+                }
+                Kind::OptionalValue { .. } => {
+                    let trailing = optional_only && offset + letter.len_utf8() == segment.len();
+                    if let Some(next) = bundle_optional_value(argv, index, spec, trailing, tokens) {
+                        return Ok(next);
+                    }
                 }
                 Kind::Value => {
                     let rest = &segment[offset + 1..];
@@ -412,6 +447,39 @@ fn parse_bundle<'a>(
         }
         return Ok(index + 1);
     }
+}
+
+/// Applies one optional-value letter in a bundle; returns the next argv
+/// position when the trailing letter consumed the next word.
+fn bundle_optional_value<'a>(
+    argv: &'a [String],
+    index: usize,
+    spec: &'static OptSpec,
+    trailing: bool,
+    tokens: &mut Vec<Token<'a>>,
+) -> Option<usize> {
+    let Kind::OptionalValue { separate, .. } = spec.kind else {
+        unreachable!("called for an optional-value option");
+    };
+    if trailing
+        && let Some(value) = argv.get(index + 1)
+        && accepts(separate, value)
+    {
+        tokens.push(Token::Opt {
+            spec,
+            value: Some(value.as_str()),
+            index,
+            value_index: Some(index + 1),
+        });
+        return Some(index + 2);
+    }
+    tokens.push(Token::Opt {
+        spec,
+        value: None,
+        index,
+        value_index: None,
+    });
+    None
 }
 
 /// The row for a short letter the bundle loop handles itself.
