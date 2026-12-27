@@ -1150,6 +1150,46 @@ struct EnqueueChosenAtomsArgs<'a> {
     union_constraints: &'a HashMap<(String, String), Vec<String>>,
 }
 
+/// Drop the requested `--onlydeps` node from the slot index when a chosen
+/// atom asks for another version of the same package in its slot: Portage
+/// keeps an `--onlydeps` node out of the package tracker, so the dependency
+/// does not collide with it.
+// Portage: depgraph.py, _add_pkg
+fn drop_onlydeps_owner_slot(state: &mut PassState, entry: &DeferredDisjunction, chosen: &[String]) {
+    let owner_key = (&entry.owner.0, &entry.owner.1);
+    let owner_slot_key = state.resolved_slots.iter().find_map(|(key, idx)| {
+        (key.0 == *owner_key.0
+            && key.1 == *owner_key.1
+            && key.3 == entry.owner_targets_running_root
+            && merge_bound_version(&state.entries[*idx].outcome)
+                .is_some_and(|v| v == &entry.owner_version))
+        .then(|| key.clone())
+    });
+    let Some(owner_slot_key) = owner_slot_key else {
+        return;
+    };
+    let owner_cpv = format!(
+        "{}/{}-{}",
+        entry.owner.0, entry.owner.1, entry.owner_version
+    );
+    let older_self = chosen.iter().any(|tok| {
+        parse_dep_atom(tok, "disjunction_stack").is_some_and(|atom| {
+            atom.blocker == portage_dep::Blocker::None
+                && (atom.category.as_str(), atom.package.as_str())
+                    == (owner_key.0.as_str(), owner_key.1.as_str())
+                && atom
+                    .slot
+                    .as_deref()
+                    .is_none_or(|s| s == owner_slot_key.2.as_str())
+                && portage_dep::match_from_list(tok, &[owner_cpv.as_str()])
+                    .is_none_or(|m| m.is_empty())
+        })
+    });
+    if older_self {
+        state.resolved_slots.remove(&owner_slot_key);
+    }
+}
+
 /// Queue one entry's resolved atoms through the owning site's queueing
 /// function, so blockers, pullers, root-deps and the `||`-last ordering all
 /// behave exactly as for expansion-time choices.
@@ -1181,6 +1221,9 @@ fn enqueue_chosen_atoms(args: EnqueueChosenAtomsArgs<'_>) {
         _ => ctx.root,
     };
     let installed_only = installed_only_chosen(&chosen, root_for, ctx, config);
+    if ctx.onlydeps {
+        drop_onlydeps_owner_slot(state, entry, &chosen);
+    }
     match &entry.site {
         DeferredSite::Main {
             buildtime_atoms,

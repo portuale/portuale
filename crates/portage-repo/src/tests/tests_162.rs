@@ -975,6 +975,41 @@ fn disjunction_preference_cross_slot_self_atom_still_proceeds() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An older version of the resolving package is an ordinary available
+/// dependency, not a circular self alternative.
+/// Portage: dep_check.py, dep_zapdeps
+#[test]
+fn disjunction_preference_older_self_alternative_is_available() {
+    let dir = dir_162("disj-older-self");
+    let repos = repo_pkgs_162(
+        &dir,
+        &[("test/pkgA", "1.0", "0", ""), ("test/pkgA", "2.0", "0", "")],
+    );
+    let config = cfg_162();
+    let entries = vec![entry_162(
+        "test",
+        "pkgA",
+        PretendOutcome::New {
+            version: "2.0".to_string(),
+        },
+        Some("0"),
+        false,
+    )];
+    assert_eq!(
+        disj_162(Disj162Args {
+            repos: &repos,
+            config: &config,
+            root: &dir,
+            entries: &entries,
+            self_cp: &self_162("test", "pkgA"),
+            atoms: &["<test/pkgA-2.0"],
+            queued: &[]
+        }),
+        portage_use_reduce::AltPreference::Available
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// With the self edge recorded in the `circular_dependency` map, the
 /// in-graph self alternative demotes to `OtherAvailable`.
 /// Portage: dep_check.py, dep_zapdeps circular_atom

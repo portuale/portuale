@@ -273,12 +273,16 @@ pub(crate) fn disjunction_preference(
     // The drain-state approximation (see `atoms_all_in_graph`), built lazily for
     // self-naming atoms only.
     let mut queued_cps: Option<HashSet<(String, String)>> = None;
+    // Whether the owner's cp already has a merge-bound node in the graph.
+    let mut self_graphed: Option<bool> = None;
     for a in atoms {
         let self_naming = parse_dep_atom(a, "or_preference").is_some_and(|at| {
             at.blocker == portage_dep::Blocker::None
                 && at.category == self_cp.1
                 && at.package == self_cp.2
         });
+        // Once the owner is graphed, an atom on its cp that does not match a
+        // node is an ordinary dependency on another version, not a self loop.
         if self_naming
             && !view.cp_installed(root, a)
             && !atom_cp_present_in_graph(
@@ -295,6 +299,13 @@ pub(crate) fn disjunction_preference(
                         .collect()
                 }),
             )
+            && !*self_graphed.get_or_insert_with(|| {
+                gate_entries.iter().any(|e| {
+                    e.category == self_cp.1
+                        && e.package == self_cp.2
+                        && merge_bound_cpv(e).is_some()
+                })
+            })
         {
             all_available = false;
             circular = true;

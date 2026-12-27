@@ -100,6 +100,12 @@ Direct unit tests for the eight pure selection predicates (mutation cluster 2).
 - Ranks `Available` (the bins use the slot-precise rule), never `Unsatisfiable`: slot precision here would wrongly refuse it as circular.
 - The circular-self gate still lets a cross-slot self atom through: the gate asks cp-presence ([`atom_cp_present_in_graph`]), not instance identity -- Portage merges the second instance as an ordinary dependency, so slot precision here would wrongly refuse it as circular.
 
+## fn disjunction_preference_older_self_alternative_is_available
+- Backlog #1304: with the owner's `New` entry graphed, `<test/pkgA-2.0`
+  matches the older tree candidate `test/pkgA-1.0` and ranks `Available`
+  instead of the circular self gate's `Unsatisfiable`. Guards the owner-graphed
+  condition added to the gate.
+
 ## fn disjunction_preference_demotes_a_recorded_circular_self_alternative
 - Backlog #216: Portage `dep_zapdeps`' `circular_atom` (dep_check.py:688-691). The re-resolve takes the bootstrap branch. The demotion `return` fails here.
 

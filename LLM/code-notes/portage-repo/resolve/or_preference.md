@@ -39,6 +39,15 @@ Which alternative of an `||` group to prefer: Portage `dep_zapdeps`'s choice bin
 - Choice bin 0 -- the single list `preferred_in_graph` / `preferred_installed` / `preferred_any_slot` all alias to when `graph_db` is present. An alternative every non-blocker atom of which is either already installed (`all_installed`, cp-level -- makes `virtual/wine`'s `|| ( wine-vanilla wine-staging … )` pick the installed `wine-staging`) OR already a merge-bound node this run (`all_in_graph`, `[use]`-checked -- makes `virtual/secret-service` pick the KDE-stack-pulled `kwallet-runtime[keyring]` over the first-listed `gnome-keyring`) ranks above one that would need a fresh merge.
 - `!all_use_satisfied`: Portage's `unsat_use_*` bins -- the alternative exists but can only be merged with USE changes. First the bug-515584 gate (soft 705): if the flags that would have to change sit in `use.mask` / `use.force`, the choice is demoted to plain `other` (dep_check.py soft 705-706 -- no installed-variant sub-classification, unlike the `!all_available` branch above); otherwise it keeps the fine-bin ordering `unsat_use_in_graph` > `unsat_use_installed` > `unsat_use_non_installed`.
 - Portage `unsat_use_installed`'s `all_installed_slots` (dep_check.py soft 599-607): cp-level installed is not enough -- the *slot* the best USE-ignoring candidate would pull in must also be installed (F4). A cp installed only in a different slot than this alternative targets still counts as `unsat_use_non_installed`.
+- Backlog #1304: the circular-self gate fires only while the owner's cp has
+  no merge-bound node in the graph. Once the owner is graphed, an atom on the
+  same cp that matches no node (e.g. `<cat/pkg-2` under `--onlydeps` of
+  `pkg-2`) names an ordinary dependency on another version and must reach the
+  availability bins; previously it was forced to `Unsatisfiable`, so the
+  package's `||` group fell to its missing arm. Portage's own `circular_atom`
+  only demotes atoms matching the parent instance (`dep_check.py` soft
+  649-671); the cp-presence approximation is kept only before the owner entry
+  exists (unit test `disjunction_preference_older_self_alternative_is_available`).
 
 ## fn candidate_version
 - Portage `mydbapi_match_pkgs(atom.without_use)[-1]`'s `version` field, parsed back out of a `highest_available_candidate_ignoring_use` candidate string (`"{cp}-{version}:{slot}/{sub_slot}::{repo}"`) -- the per-atom seed of a `||` alternative's own `cp_map` (`promote_tied_alternative`'s slice-2 in-bin ordering).
