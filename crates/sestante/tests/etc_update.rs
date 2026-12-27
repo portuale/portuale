@@ -980,9 +980,10 @@ fn dispatch_auto_appends_to_the_log_across_sessions() {
     assert!(log.contains("+two"), "{log}");
     assert!(!root.join("var/log/dc.log.old").exists());
 
-    // Nothing pending: the log is not opened, so it is not truncated either.
+    // Nothing pending: exits 0 and the log is not opened, so it is not
+    // truncated either.
     let (rc, _, _) = on(&root, &["dispatch-conf", "--auto"]);
-    assert_eq!(rc, 1);
+    assert_eq!(rc, 0);
     assert_eq!(r(&root, "var/log/dc.log"), log);
     assert!(!root.join("var/log/dc.log.old").exists());
 }
@@ -1088,7 +1089,7 @@ fn dispatch_frozen_report_is_silent_when_nothing_was_zapped() {
     assert!(!out.contains("'/etc/pinned'"), "{out}");
 
     // The frozen path alone, with no update anywhere: nothing is zapped and
-    // stdout stays empty (exit 1 for "nothing pending").
+    // stdout stays empty (exit 0 with nothing pending).
     let empty = support::scratch("dc-frozen-silent-empty");
     w(&empty, "etc/pinned", "old\n");
     w(
@@ -1097,7 +1098,7 @@ fn dispatch_frozen_report_is_silent_when_nothing_was_zapped() {
         "frozen-files=/etc/pinned\n",
     );
     let (rc, out, _) = on(&empty, &["dispatch-conf", "--auto"]);
-    assert_eq!((rc, out.as_str()), (1, ""));
+    assert_eq!((rc, out.as_str()), (0, ""));
 }
 
 /// `--json` keeps the frozen report out of stdout: the zaps still appear as
@@ -1629,7 +1630,7 @@ fn hidden_dirs_are_not_entered() {
     assert_eq!((rc, out.as_str()), (1, ""));
     // dispatch-conf shares cfgprotect::scan, so it prunes the same way.
     let (rc, out, _) = on(&root, &["dispatch-conf", "--list"]);
-    assert_eq!((rc, out.as_str()), (1, ""));
+    assert_eq!((rc, out.as_str()), (0, ""));
     // An explicitly named hidden directory is scanned.
     let (rc, out, _) = on(&root, &["etc-update", "/etc/.git"]);
     assert_eq!(rc, 0, "{out}");
@@ -1747,7 +1748,7 @@ fn dispatch_auto_leaves_dirs_outside_make_conf_protect_alone() {
     w(&root, "usr/share/conf/a", "same\n");
     w(&root, "usr/share/conf/._cfg0000_a", "same\n");
     let (rc, out, err) = support::on(&root, &["dispatch-conf", "--auto"]);
-    assert_eq!((rc, out.as_str()), (1, ""), "{out}{err}");
+    assert_eq!((rc, out.as_str()), (0, ""), "{out}{err}");
     assert!(root.join("usr/share/conf/._cfg0000_a").exists());
 }
 

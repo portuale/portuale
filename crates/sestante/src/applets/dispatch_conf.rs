@@ -4,7 +4,7 @@
 //! toggle, look, edit), `--auto` applies the rules of `dispatch-conf.conf`
 //! without asking, and `--list` or a non-terminal only lists.
 
-use std::ffi::CString;
+use std::ffi::{CString, OsString};
 use std::fs;
 use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -138,8 +138,8 @@ fn settings(common: &Common) -> Settings {
     s
 }
 
-/// Runs `dispatch-conf`; 0 when updates were listed or handled, 1 when there
-/// were none, 2 for a usage error or an I/O error.
+/// Runs `dispatch-conf`; 0 when it finished, including with nothing pending,
+/// 2 for a usage error or an I/O error.
 pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let fail = |err: &mut dyn Write, msg: &str| {
         let _ = writeln!(err, "dispatch-conf: {msg}");
@@ -177,6 +177,8 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         .filter(|(n, _)| n == "protect-mask")
         .filter_map(|(_, v)| v.clone())
         .collect();
+    let hooks = hooks_dir(common);
+    run_hooks(&hooks, &["pre-session"], out, err);
     let protect = cfgprotect::protect_settings(common, &p.pos, &masks);
     let mut scan = match cfgprotect::scan(common, &protect.dirs, &protect.masks) {
         Ok(s) => s,
@@ -223,7 +225,7 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     }
     let mut quit = false;
     let as_json = common.output == Output::Json;
-    let mut rc = if scan.pending.is_empty() { 1 } else { 0 };
+    let mut rc = 0;
     let mut frozen: Vec<String> = Vec::new();
     let ctx = Ctx { common, cfg: &cfg };
     let mut io = Io { out, err };
@@ -304,7 +306,76 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
         let _ = writeln!(io.out);
     }
+    run_hooks(&hooks, &["post-session"], io.out, io.err);
     rc
+}
+
+/// The user hook directory: `<config root>/etc/portage/conf-update.d`.
+fn hooks_dir(common: &Common) -> PathBuf {
+    cfgprotect::config_root(common).join("etc/portage/conf-update.d")
+}
+
+/// Runs the executable hooks in `dir` with `args`, in file-name order,
+/// passing their output through. A non-executable hook warns; a failed hook
+/// reports and does not stop the others.
+fn run_hooks(dir: &Path, args: &[&str], out: &mut dyn Write, err: &mut dyn Write) {
+    let mut hooks = Vec::new();
+    list_hooks(dir, "", &mut hooks);
+    for (path, name) in hooks {
+        if !fs::metadata(&path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
+            let _ = writeln!(err, " * {} hook: '{name}' is not executable", dir.display());
+            continue;
+        }
+        match std::process::Command::new(&path)
+            .args(args)
+            .stdin(std::process::Stdio::inherit())
+            .output()
+        {
+            Ok(output) => {
+                let _ = out.write_all(&output.stdout);
+                let _ = err.write_all(&output.stderr);
+                if !output.status.success() {
+                    let _ = writeln!(err, " * Spawn failed for: {name}, {}", path.display());
+                }
+            }
+            Err(_) => {
+                let _ = writeln!(err, " * Spawn failed for: {name}, {}", path.display());
+            }
+        }
+    }
+}
+
+/// Collects the hook files below `dir`, skipping hidden and backup names and
+/// version-control directories, sorted together with their directories.
+fn list_hooks(dir: &Path, rel: &str, out: &mut Vec<(PathBuf, String)>) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut names: Vec<OsString> = rd.flatten().map(|e| e.file_name()).collect();
+    names.sort();
+    for name in names {
+        let text = name.to_string_lossy();
+        if text.starts_with('.') || text.ends_with('~') {
+            continue;
+        }
+        let path = dir.join(&name);
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        let child = if rel.is_empty() {
+            text.to_string()
+        } else {
+            format!("{rel}/{text}")
+        };
+        if meta.is_dir() {
+            const VCS: &[&str] = &["CVS", "RCS", "SCCS"];
+            if !VCS.contains(&text.as_ref()) {
+                list_hooks(&path, &child, out);
+            }
+        } else if meta.is_file() {
+            out.push((path, child));
+        }
+    }
 }
 
 /// True when the target is frozen: its updates are zapped, never asked.
@@ -514,10 +585,14 @@ fn replace_one(
         cfgprotect::discard(update)?;
         remove_mrg(&mrg_path(update));
     } else {
+        let target = pend.target.to_string_lossy().into_owned();
+        let hooks = hooks_dir(ctx.common);
+        run_hooks(&hooks, &["pre-update", &target], io.out, io.err);
         cfgprotect::install_keep(src, &pend.target)?;
         if let Some(label) = label {
             write_label(&pend.target, &label, io.err);
         }
+        run_hooks(&hooks, &["post-update", &target], io.out, io.err);
         if let Some((path, f)) = log.as_mut() {
             let entry = format!(
                 "--- {}\n+++ {}\n{}",

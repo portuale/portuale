@@ -194,7 +194,7 @@ pub(super) fn protect_settings(
 /// The root whose `etc/portage` holds the settings: `PORTAGE_CONFIGROOT`
 /// when set, else `--root`/`/`; a target `ROOT` from the environment with no
 /// `etc/portage` of its own uses Portage's default config root `/`.
-fn config_root(common: &Common) -> PathBuf {
+pub(super) fn config_root(common: &Common) -> PathBuf {
     if let Some(v) = std::env::var_os("PORTAGE_CONFIGROOT").filter(|v| !v.is_empty()) {
         return PathBuf::from(v);
     }
@@ -228,13 +228,14 @@ fn parse_cfg_name(name: &str) -> Option<(u32, &str)> {
 /// The most links followed to resolve one path.
 const MAX_LINKS: usize = 40;
 
-/// Finds the pending updates below `dirs` (paths below the root) and tells
-/// which are masked by `masks`. Directory links are followed as if the root
-/// were `/`, and each directory is scanned once.
+/// Finds the pending updates below `paths` (paths below the root) and tells
+/// which are masked by `masks`. A directory is scanned recursively; a file
+/// path scans only updates for its basename in its directory. Directory links
+/// are followed as if the root were `/`, and each directory is scanned once.
 ///
 /// # Errors
 /// The root cannot be resolved.
-pub(super) fn scan(common: &Common, dirs: &[String], masks: &[String]) -> Result<Scan, String> {
+pub(super) fn scan(common: &Common, paths: &[String], masks: &[String]) -> Result<Scan, String> {
     let root =
         fs::canonicalize(&common.root).map_err(|e| format!("{}: {e}", common.root.display()))?;
     let mut walk = Walk {
@@ -245,10 +246,15 @@ pub(super) fn scan(common: &Common, dirs: &[String], masks: &[String]) -> Result
         found: BTreeMap::new(),
         skipped: Vec::new(),
     };
-    for d in dirs {
+    for d in paths {
         let top = below(&walk.root, d);
         if let Some(real) = resolve_dir(&walk.root, &top) {
             walk.dir(&real, &top);
+        } else if let Some(parent) = top.parent()
+            && let Some(base) = top.file_name().and_then(|n| n.to_str())
+            && let Some(real) = resolve_dir(&walk.root, parent)
+        {
+            walk.target(&real, parent, base);
         }
     }
     // Links wait until the plain directories are done, so a file reachable
@@ -367,7 +373,7 @@ impl Walk {
             }
             return;
         }
-        let Some((num, target_name)) = parse_cfg_name(&text) else {
+        if parse_cfg_name(&text).is_none() {
             if meta.is_symlink()
                 && !hidden
                 && let Some(real) = resolve_dir(&self.root, &path)
@@ -376,6 +382,43 @@ impl Walk {
             {
                 self.links.push_back((real, name.join(file)));
             }
+            return;
+        }
+        self.record(dir, name, file);
+    }
+
+    /// Scans `dir` for updates of `base` only (a file path argument),
+    /// without entering subdirectories.
+    fn target(&mut self, dir: &Path, name: &Path, base: &str) {
+        let Ok(rd) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for e in entries {
+            let file = e.file_name();
+            let text = file.to_string_lossy();
+            let Some((_, target_name)) = parse_cfg_name(&text) else {
+                continue;
+            };
+            if target_name != base {
+                continue;
+            }
+            let ok = fs::symlink_metadata(dir.join(&file)).is_ok_and(|m| !m.is_dir());
+            if ok {
+                self.record(dir, name, &file);
+            }
+        }
+    }
+
+    /// Validates one update path and records it under its target.
+    fn record(&mut self, dir: &Path, name: &Path, file: &OsString) {
+        let path = dir.join(file);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            return;
+        };
+        let text = file.to_string_lossy();
+        let Some((num, target_name)) = parse_cfg_name(&text) else {
             return;
         };
         if meta.is_symlink() {
@@ -397,16 +440,15 @@ impl Walk {
             _ => {}
         }
         let masked = self.masks.iter().any(|m| name.starts_with(m));
-        self.found
-            .entry(target.clone())
-            .or_insert_with(|| Pending {
-                target,
-                name: name.join(target_name),
-                versions: Vec::new(),
-                masked,
-            })
-            .versions
-            .push((num, path));
+        let pend = self.found.entry(target.clone()).or_insert_with(|| Pending {
+            target,
+            name: name.join(target_name),
+            versions: Vec::new(),
+            masked,
+        });
+        if !pend.versions.iter().any(|(_, p)| p == &path) {
+            pend.versions.push((num, path));
+        }
     }
 }
 
