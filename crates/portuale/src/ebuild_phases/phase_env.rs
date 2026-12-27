@@ -467,7 +467,11 @@ fn unexport_pms_vars(
     let path = env
         .t()
         .join(format!(".portage-ebuild-extra-source-{phase}"));
-    if std::fs::write(&path, content).is_err() {
+    if let Err(e) = std::fs::write(&path, content) {
+        eprintln!(
+            "warning: could not write {}: {e}; keeping PMS variables exported",
+            path.display()
+        );
         return;
     }
     let moved_names: std::collections::HashSet<&str> =
