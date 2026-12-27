@@ -99,8 +99,9 @@ pub(crate) struct VerifySourceManifestsArgs<'a> {
 
 /// GLEP 74 tree verification for every source entry in the plan, run
 /// before the first merge so a bad Manifest stops the run with nothing
-/// installed. Thin repositories and entries with `digest` in `FEATURES`
-/// are left to the build's own check.
+/// installed. Thin repositories, entries with `digest` in `FEATURES`,
+/// and unlisted package-directory files are left to the build's own
+/// check.
 pub(crate) fn verify_source_manifests(args: VerifySourceManifestsArgs<'_>) -> Result<(), String> {
     let mut errors = Vec::new();
     for entry in args.entries {
@@ -127,7 +128,16 @@ pub(crate) fn verify_source_manifests(args: VerifySourceManifestsArgs<'_>) -> Re
             crate::manifest_check::check_tree_digests(pkg_dir, &pkg_dir.join("Manifest"))
         {
             let cp = format!("{}/{}-{version}", entry.category, entry.package);
-            errors.extend(tree.iter().map(|error| format!("{cp}: {error}")));
+            errors.extend(
+                tree.into_iter()
+                    .filter(|error| {
+                        !matches!(
+                            error,
+                            crate::manifest_check::TreeDigestError::Unlisted { .. }
+                        )
+                    })
+                    .map(|error| format!("{cp}: {error}")),
+            );
         }
     }
     if errors.is_empty() {

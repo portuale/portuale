@@ -54,7 +54,8 @@ GLEP 74 tree verification before a phase (#947 S1, standalone path).
   before `clean` (see below), so a failing tree is refused before the
   ebuild is sourced. The plan-wide gate runs at the top of
   `run_source_merge`, before `run_binary_merge_plan`'s resume save, and in
-  the mixed resume branch; it skips `digest` entries and reports every
+  the mixed resume branch; it skips `digest` entries, filters out
+  `Unlisted` (left to the build's own tree check) and reports every other
   failing package before any merge, so the first package is never installed
   ahead of a tampered later one (atlas `g26_pretend` `manifest_later`).
 

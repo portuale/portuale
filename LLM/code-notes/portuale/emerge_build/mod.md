@@ -29,8 +29,13 @@
   verifies all ebuild manifests up front; portuale used to find a tampered
   later package only when its build started, after earlier packages had
   merged and entered world (atlas `g26_pretend` `manifest_later`).
-- Returns every failing package's `TreeDigestError` lines joined; callers
-  turn it into the merge error before anything installs.
+- Unlisted package-directory files (`TreeDigestError::Unlisted`) are
+  filtered out here and left to the build's own tree check: Portage's
+  `_check_manifests` only verifies listed EBUILD/AUX/MISC digests, and an
+  unlisted top-level `metadata.xml` is caught after `>>> Emerging` and
+  before `>>> Installing`.
+- Returns every failing package's non-`Unlisted` `TreeDigestError` lines
+  joined; callers turn it into the merge error before anything installs.
 
 ## fn entry_matches_any
 - Ports Portage's `--buildpkg-exclude` `InternalPackageSet.findAtomForPackage` check; each atom is an ordinary package atom matched against the entry's resolved cpv (+ slot).
