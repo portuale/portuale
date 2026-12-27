@@ -1638,3 +1638,138 @@ fn hidden_dirs_are_not_entered() {
     assert_eq!(rc, 1);
     assert_eq!(snapshot(&root), before);
 }
+
+/// An indentation-only change of a file is a real change: `replace-wscomments`
+/// ignores blank and comment lines only. Portage 327efffc9 `bin/dispatch-conf`
+/// `f()` (`wsc_lines` matches `^[-+]\s*#` and `^[-+]\s*$` only), observed in
+/// `../portage-atlas` `g28_dispatch` (indentation-only case, 2026-12-25).
+#[test]
+fn dispatch_auto_keeps_an_indentation_change_pending() {
+    let root = support::scratch("dc-indent");
+    w(&root, "etc/y.yaml", "a:\n  b: 1\n  c: 2\n");
+    w(&root, "etc/._cfg0000_y.yaml", "a:\n  b: 1\nc: 2\n");
+    let (rc, out, err) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(r(&root, "etc/y.yaml"), "a:\n  b: 1\n  c: 2\n");
+    assert!(root.join("etc/._cfg0000_y.yaml").exists());
+    assert!(out.contains("pending: /etc/y.yaml"), "{out}");
+}
+
+/// Opposite control: a comment and a blank line are still trivial, so
+/// `--auto` merges them without a prompt.
+#[test]
+fn dispatch_auto_still_merges_a_comment_and_blank_change() {
+    let root = support::scratch("dc-indent-control");
+    w(&root, "etc/y.yaml", "# a\nb: 1\n");
+    w(&root, "etc/._cfg0000_y.yaml", "# z\n\nb: 1\n");
+    let (rc, out, err) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(r(&root, "etc/y.yaml"), "# z\n\nb: 1\n");
+    assert!(!root.join("etc/._cfg0000_y.yaml").exists());
+    assert!(out.contains("merged: /etc/y.yaml"), "{out}");
+}
+
+/// The archive directories are created mode 0700, like Portage's archive-dir
+/// (`lib/portage/dispatch_conf.py` `read_config` chmod 0700). Observed in
+/// `../portage-atlas` `g28_dispatch` (0700 config directory case, 2026-12-25).
+#[test]
+fn dispatch_archive_directories_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::scratch("dc-arch-mode");
+    w(&root, "etc/private/key", "# a\nsecret=1\n");
+    w(&root, "etc/private/._cfg0000_key", "# z\nsecret=1\n");
+    let (rc, out, err) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let base = root.join("etc/config-archive");
+    let private = base.join("etc/private");
+    assert_eq!(
+        fs::metadata(&base).unwrap().permissions().mode() & 0o777,
+        0o700,
+        "archive base"
+    );
+    assert_eq!(
+        fs::metadata(&private).unwrap().permissions().mode() & 0o777,
+        0o700,
+        "archive subdirectory"
+    );
+    assert_eq!(
+        r(&root, "etc/config-archive/etc/private/key"),
+        "# a\nsecret=1\n"
+    );
+}
+
+/// `CONFIG_PROTECT` and `CONFIG_PROTECT_MASK` from `make.conf` drive the scan
+/// (`dispatch-conf` reads Portage's settings stack: `make.globals`, profile,
+/// `make.conf` and the environment). Portage 327efffc9 `bin/dispatch-conf`
+/// `grind`/`f`, observed in `../portage-atlas` `g28_dispatch` (2026-12-25).
+#[test]
+fn dispatch_auto_reads_config_protect_from_make_conf() {
+    let root = support::scratch("dc-make-conf-protect");
+    w(
+        &root,
+        "etc/portage/make.conf",
+        "CONFIG_PROTECT=\"/usr/share/conf\"\n",
+    );
+    w(&root, "usr/share/conf/a", "same\n");
+    w(&root, "usr/share/conf/._cfg0000_a", "same\n");
+    let (rc, out, err) = support::on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(!root.join("usr/share/conf/._cfg0000_a").exists());
+    assert_eq!(r(&root, "etc/config-archive/usr/share/conf/a"), "same\n");
+}
+
+#[test]
+fn dispatch_auto_reads_config_protect_mask_from_make_conf() {
+    let root = support::scratch("dc-make-conf-mask");
+    w(
+        &root,
+        "etc/portage/make.conf",
+        "CONFIG_PROTECT_MASK=\"/etc/masked\"\n",
+    );
+    w(&root, "etc/masked/m", "one=1\n");
+    w(&root, "etc/masked/._cfg0000_m", "one=2\n");
+    let (rc, out, err) = on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert_eq!(r(&root, "etc/masked/m"), "one=2\n");
+    assert!(!root.join("etc/masked/._cfg0000_m").exists());
+}
+
+/// Opposite control: a directory `make.conf` does not protect is not scanned,
+/// so its update stays pending.
+#[test]
+fn dispatch_auto_leaves_dirs_outside_make_conf_protect_alone() {
+    let root = support::scratch("dc-make-conf-outside");
+    w(
+        &root,
+        "etc/portage/make.conf",
+        "CONFIG_PROTECT=\"/opt/other\"\n",
+    );
+    w(&root, "usr/share/conf/a", "same\n");
+    w(&root, "usr/share/conf/._cfg0000_a", "same\n");
+    let (rc, out, err) = support::on(&root, &["dispatch-conf", "--auto"]);
+    assert_eq!((rc, out.as_str()), (1, ""), "{out}{err}");
+    assert!(root.join("usr/share/conf/._cfg0000_a").exists());
+}
+
+/// `etc-update` shares the settings reader: `make.conf`'s `CONFIG_PROTECT`
+/// names the scan directory and its mask shows in `-v`.
+#[test]
+fn etc_update_reads_config_protect_from_make_conf() {
+    let root = support::scratch("eu-make-conf-protect");
+    w(
+        &root,
+        "etc/portage/make.conf",
+        "CONFIG_PROTECT=\"/usr/share/conf\"\nCONFIG_PROTECT_MASK=\"/etc/masked\"\n",
+    );
+    w(&root, "usr/share/conf/a", "one=1\n");
+    w(&root, "usr/share/conf/._cfg0000_a", "one=2\n");
+    w(&root, "etc/masked/m", "one=1\n");
+    w(&root, "etc/masked/._cfg0000_m", "one=2\n");
+    let (rc, out, err) = support::on(&root, &["etc-update"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.contains("pending: /usr/share/conf/a"), "{out}");
+    assert!(out.contains("masked: /etc/masked/m"), "{out}");
+    let (rc, _, err) = support::on(&root, &["etc-update", "-v"]);
+    assert_eq!(rc, 0, "{err}");
+    assert!(err.contains("/etc/masked"), "{err}");
+}

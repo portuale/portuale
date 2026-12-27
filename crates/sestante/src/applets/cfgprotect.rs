@@ -56,6 +56,16 @@ impl Node {
         }
     }
 
+    /// True when the two differ only in blank and comment lines (files), or
+    /// are the same link. A link and a file are never the same.
+    pub(super) fn comments_only(&self, other: &Node) -> bool {
+        match (self, other) {
+            (Node::File(a), Node::File(b)) => comments_only(a, b),
+            (Node::Link(a), Node::Link(b)) => a == b,
+            _ => false,
+        }
+    }
+
     /// The bytes of a regular file.
     pub(super) fn bytes(&self) -> Option<&[u8]> {
         match self {
@@ -129,8 +139,7 @@ pub(super) fn protect_dirs(paths: &[String]) -> Vec<String> {
     if !paths.is_empty() {
         return paths.to_vec();
     }
-    let env = std::env::var("CONFIG_PROTECT").unwrap_or_default();
-    let dirs: Vec<String> = env.split_whitespace().map(str::to_string).collect();
+    let dirs = env_list("CONFIG_PROTECT");
     if dirs.is_empty() {
         vec![DEFAULT_PROTECT.to_string()]
     } else {
@@ -140,11 +149,69 @@ pub(super) fn protect_dirs(paths: &[String]) -> Vec<String> {
 
 /// The mask directories: `extra` and `$CONFIG_PROTECT_MASK`.
 pub(super) fn mask_dirs(extra: &[String]) -> Vec<String> {
-    let env = std::env::var("CONFIG_PROTECT_MASK").unwrap_or_default();
     extra
         .iter()
         .cloned()
-        .chain(env.split_whitespace().map(str::to_string))
+        .chain(env_list("CONFIG_PROTECT_MASK"))
+        .collect()
+}
+
+/// The scan directories and masks of `dispatch-conf` and `etc-update`.
+pub(super) struct ProtectSettings {
+    pub dirs: Vec<String>,
+    pub masks: Vec<String>,
+}
+
+/// The settings from `make.conf` and the stack under it, plus the command
+/// line: `paths` wins for the scan directories, else `CONFIG_PROTECT`, else
+/// `/etc`; masks are `extra_masks` plus `CONFIG_PROTECT_MASK`.
+pub(super) fn protect_settings(
+    common: &Common,
+    paths: &[String],
+    extra_masks: &[String],
+) -> ProtectSettings {
+    let root = config_root(common);
+    let config = super::useflags::settings_config(&root, &common.root);
+    let dirs = if !paths.is_empty() {
+        paths.to_vec()
+    } else if let Some(dirs) = config.resolved_incremental("CONFIG_PROTECT") {
+        dirs
+    } else {
+        let env = env_list("CONFIG_PROTECT");
+        if env.is_empty() {
+            vec![DEFAULT_PROTECT.to_string()]
+        } else {
+            env
+        }
+    };
+    let base_masks = config
+        .resolved_incremental("CONFIG_PROTECT_MASK")
+        .unwrap_or_else(|| env_list("CONFIG_PROTECT_MASK"));
+    let masks = extra_masks.iter().cloned().chain(base_masks).collect();
+    ProtectSettings { dirs, masks }
+}
+
+/// The root whose `etc/portage` holds the settings: `PORTAGE_CONFIGROOT`
+/// when set, else `--root`/`/`; a target `ROOT` from the environment with no
+/// `etc/portage` of its own uses Portage's default config root `/`.
+fn config_root(common: &Common) -> PathBuf {
+    if let Some(v) = std::env::var_os("PORTAGE_CONFIGROOT").filter(|v| !v.is_empty()) {
+        return PathBuf::from(v);
+    }
+    let from_env = std::env::var_os("ROOT").is_some_and(|r| Path::new(&r) == common.root.as_path());
+    if from_env && !common.root.join("etc/portage").exists() {
+        PathBuf::from("/")
+    } else {
+        common.root.clone()
+    }
+}
+
+/// One `CONFIG_PROTECT`-style variable from the process environment.
+fn env_list(key: &str) -> Vec<String> {
+    std::env::var(key)
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_string)
         .collect()
 }
 
@@ -363,6 +430,28 @@ fn significant(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// True when `new` and `old` differ only in blank and comment lines; a
+/// content line is compared verbatim, indentation included.
+fn comments_only(new: &[u8], old: &[u8]) -> bool {
+    if new == old {
+        return true;
+    }
+    let (Ok(new), Ok(old)) = (std::str::from_utf8(new), std::str::from_utf8(old)) else {
+        return false;
+    };
+    content_lines(new) == content_lines(old)
+}
+
+/// The lines that are neither blank nor comments, exactly as written.
+fn content_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|l| {
+            let t = l.trim_start();
+            !t.is_empty() && !t.starts_with('#')
+        })
+        .collect()
+}
+
 /// The scratch sibling of `dest` (`dest.sestante-tmp`), used by
 /// [`write_atomic`] and the `dispatch-conf` merge command so both agree on
 /// the name and a leftover one can be removed.
@@ -529,6 +618,17 @@ mod tests {
         assert!(trivially_same(b"a  b\n# x\n\nc\n", b"a b\nc\n# y\n"));
         assert!(!trivially_same(b"a b\n", b"a c\n"));
         assert!(!trivially_same(b"\xff", b"\xfe"));
+    }
+
+    #[test]
+    fn comments_and_blanks_are_not_indentation_changes() {
+        assert!(comments_only(b"a:\n  b: 1\n", b"# x\n\na:\n  b: 1\n# y\n"));
+        assert!(!comments_only(
+            b"a:\n  b: 1\n  c: 2\n",
+            b"a:\n  b: 1\nc: 2\n"
+        ));
+        assert!(!comments_only(b"a  b\n", b"a b\n"));
+        assert!(!comments_only(b"\xff", b"\xfe"));
     }
 
     #[test]

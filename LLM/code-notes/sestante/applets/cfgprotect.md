@@ -1,8 +1,12 @@
 # crates/sestante/src/applets/cfgprotect.rs
 The config-protect engine shared by `etc-update` and `dispatch-conf` (plan 09.861 slice A). Behaviour read from the original `etc-update` script and Portage's `dispatch-conf`; no code copied.
 
-## fn protect_dirs / mask_dirs
-Scan directories: command-line paths, else `$CONFIG_PROTECT`, else `/etc`; all taken below `--root`. Masks: `--protect-mask=DIR` (repeatable; exists so tests need no process environment) plus `$CONFIG_PROTECT_MASK`. make.conf is not read. A protect entry that is a file (not a directory) scans nothing.
+## fn protect_dirs / mask_dirs, fn protect_settings (#1402)
+`protect_dirs`/`mask_dirs` are the environment-only pair `qcheck` uses (`$CONFIG_PROTECT`, else `/etc`; `--protect-mask` plus `$CONFIG_PROTECT_MASK`), matching portage-utils' `qcheck.c`.
+
+`protect_settings` is the pair `dispatch-conf` and `etc-update` share: `CONFIG_PROTECT` and `CONFIG_PROTECT_MASK` from `useflags::settings_config`, folded as Portage's `INCREMENTALS` over the embedded `make.globals` (`CONFIG_PROTECT="/etc"`, `CONFIG_PROTECT_MASK="/etc/env.d"`), the profile chain, `make.conf` and the calling environment, then `--protect-mask=DIR` (repeatable). Command-line paths still win for the scan directories, as Portage's `dispatch-conf` passes `sys.argv[1:]` straight to `grind`; masks from the settings stack still apply. Grounding: Portage 327efffc9 `bin/dispatch-conf` `grind` (`portage.settings.get("CONFIG_PROTECT")`, `ConfigProtect(..., CONFIG_PROTECT_MASK)`), `lib/portage/dispatch_conf.py` `read_config`; observed in `../portage-atlas` `g28_dispatch` 2026-12-25. When the config cannot be resolved the environment list is the fallback, and `/etc` for directories. A protect entry that is a file (not a directory) scans nothing.
+
+The config root is `PORTAGE_CONFIGROOT` when set, else `--root`/`/` (`--root` is both config root and eroot in sestante). A target `ROOT` taken from the environment with no `etc/portage` of its own uses Portage's default config root `/`, as the atlas merge bed does. `settings_config` reads the profile chain only when `repos.conf` or `PORTAGE_REPOSITORIES` is configured, so a root without a repository still reads its `make.conf` (placeholder main repository, empty chain).
 
 ## fn scan
 Finds `._cfgNNNN_<name>` (exactly four digits, non-empty name) below each directory. Walk: `symlink_metadata`; a hidden directory is not entered during the recursion (the original's `-name '.*' -type d -prune`; #873). Directory links are followed, see the next section. A hidden directory named as a scan path is still scanned, because the prune applies to the recursion and not to the start point: `etc-update /etc/.git` reports `/etc/.git/config` (test `hidden_dirs_are_not_entered`). This is a known difference from `find`, which prunes its own start point too. A scan directory that does not resolve to a directory inside the root is ignored. An update that is not a regular file, or whose target is a symlink or a non-regular file, is skipped and reported on stderr (never touched). Updates are grouped by target and sorted by number. `masked` is true when the target's directory is below a mask directory.
@@ -23,8 +27,10 @@ Upstream does not do this. Portage's `find_updated_config_files` (`lib/portage/u
 - `CONFIG_PROTECT_MASK` is matched as text against the path of the directory as found (`name`), so a mask on `/etc/portage` still applies through the link.
 - Not covered: a followed directory that an unprivileged user can write lets that user plant updates there, or swap a component between scan and write. The same is true of any such directory inside the protected tree; following links can reach more of them.
 
-## fn trivially_same
-New and old are equal after collapsing white space and dropping blank and `#` comment lines (same idea as the original's `diff -Bbua` filter and Portage's whitespace/comment rule). Non-UTF-8 content is trivial only when byte-identical.
+## fn trivially_same, fn comments_only (#1401)
+`trivially_same` is `etc-update -p`'s rule: new and old are equal after collapsing white space and dropping blank and `#` comment lines (the original's `diff -Bbua` filter). Non-UTF-8 content is trivial only when byte-identical.
+
+`comments_only` is `dispatch-conf`'s `replace-wscomments`/`auto-merge` rule: only blank lines (whitespace-only) and comment lines (`#` after optional leading white space) are ignored; every other line is compared verbatim, so an indentation-only change is a real change and stays pending (owner: never auto-merge an indentation change). Grounding: Portage 327efffc9 `bin/dispatch-conf` `f()` (`wsc_lines` regexes `^[-+]\s*#` and `^[-+]\s*$`, with the source note that whitespace-only changes are not ignored); observed in `../portage-atlas` `g28_dispatch` 2026-12-25. `etc-update -p` keeps `trivially_same`, matching its script's `diff -Bbua`.
 
 ## fn install_keep
 Split out of `install` for `dispatch-conf` (review fix): the write half without the `discard`, so a merged (`._mrgNNNN_`) source can be installed through the engine instead of a local copy. Same mode/owner/`write_atomic` behaviour; `install` is `install_keep` plus `discard`, unchanged for `etc-update`.

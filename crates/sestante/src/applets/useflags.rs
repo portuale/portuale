@@ -208,32 +208,90 @@ pub fn profile_config(root: &Path) -> portage_profile::Config {
     let Ok(repos) = portage_repo::find_repos(root) else {
         return portage_profile::Config::default();
     };
-    let Some(main) = repos.iter().find(|r| r.is_main).or(repos.first()) else {
-        return portage_profile::Config::default();
+    resolve_config_at(root, root, &repos, false).unwrap_or_default()
+}
+
+/// The settings under `config_root` for tools that need no repository:
+/// `make.globals`, `make.conf` and the calling environment, plus the profile
+/// chain when a repository is configured. Without one the chain is empty and
+/// its `make.conf` is still read; `eroot` supplies `etc/profile.env`.
+pub fn settings_config(config_root: &Path, eroot: &Path) -> portage_profile::Config {
+    let has_repos = std::env::var_os("PORTAGE_REPOSITORIES").is_some()
+        || config_root.join("etc/portage/repos.conf").exists();
+    let repos = if has_repos {
+        portage_repo::find_repos(config_root).unwrap_or_default()
+    } else {
+        Vec::new()
     };
-    let overlays: Vec<(String, PathBuf)> = repos
-        .iter()
-        .filter(|r| r.name != main.name)
-        .map(|r| (r.name.clone(), r.location.clone()))
-        .collect();
-    let aliases: Vec<(String, PathBuf)> = repos
-        .iter()
-        .flat_map(|r| r.aliases.iter().map(|a| (a.clone(), r.location.clone())))
-        .collect();
-    let masters: HashMap<String, Vec<PathBuf>> = repos
-        .iter()
-        .map(|r| (r.name.clone(), r.masters.clone()))
-        .collect();
-    portage_profile::resolve_config(portage_profile::ResolveConfigArgs {
-        config_root: root,
-        main_repo_location: &main.location,
-        overlay_repos: &overlays,
-        repo_aliases: &aliases,
-        main_repo_name: &main.name,
-        repo_masters: &masters,
-        eroot: root,
+    resolve_config_at(config_root, eroot, &repos, true).unwrap_or_default()
+}
+
+/// The repository inputs of [`portage_profile::resolve_config`].
+struct RepoArgs {
+    name: String,
+    location: PathBuf,
+    overlays: Vec<(String, PathBuf)>,
+    aliases: Vec<(String, PathBuf)>,
+    masters: HashMap<String, Vec<PathBuf>>,
+}
+
+/// The main repository and the overlay lists `resolve_config` needs; `None`
+/// when no repository is configured and no placeholder is allowed.
+fn config_repos(
+    config_root: &Path,
+    repos: &[portage_repo::RepoConfig],
+    placeholder: bool,
+) -> Option<RepoArgs> {
+    let Some(main) = repos.iter().find(|r| r.is_main).or(repos.first()) else {
+        if !placeholder {
+            return None;
+        }
+        return Some(RepoArgs {
+            name: "gentoo".to_string(),
+            location: config_root.join("var/db/repos/gentoo"),
+            overlays: Vec::new(),
+            aliases: Vec::new(),
+            masters: HashMap::new(),
+        });
+    };
+    Some(RepoArgs {
+        name: main.name.clone(),
+        location: main.location.clone(),
+        overlays: repos
+            .iter()
+            .filter(|r| r.name != main.name)
+            .map(|r| (r.name.clone(), r.location.clone()))
+            .collect(),
+        aliases: repos
+            .iter()
+            .flat_map(|r| r.aliases.iter().map(|a| (a.clone(), r.location.clone())))
+            .collect(),
+        masters: repos
+            .iter()
+            .map(|r| (r.name.clone(), r.masters.clone()))
+            .collect(),
     })
-    .unwrap_or_default()
+}
+
+/// Resolves the configuration from `repos`; with `placeholder`, an empty
+/// list resolves against a placeholder main repository.
+fn resolve_config_at(
+    config_root: &Path,
+    eroot: &Path,
+    repos: &[portage_repo::RepoConfig],
+    placeholder: bool,
+) -> Option<portage_profile::Config> {
+    let args = config_repos(config_root, repos, placeholder)?;
+    portage_profile::resolve_config(portage_profile::ResolveConfigArgs {
+        config_root,
+        main_repo_location: &args.location,
+        overlay_repos: &args.overlays,
+        repo_aliases: &args.aliases,
+        main_repo_name: &args.name,
+        repo_masters: &args.masters,
+        eroot,
+    })
+    .ok()
 }
 
 /// The flags one settings layer sets (`true`) or unsets (`false`).

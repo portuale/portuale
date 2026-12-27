@@ -8,7 +8,7 @@ use std::ffi::CString;
 use std::fs;
 use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::args;
@@ -177,8 +177,8 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         .filter(|(n, _)| n == "protect-mask")
         .filter_map(|(_, v)| v.clone())
         .collect();
-    let dirs = cfgprotect::protect_dirs(&p.pos);
-    let mut scan = match cfgprotect::scan(common, &dirs, &cfgprotect::mask_dirs(&masks)) {
+    let protect = cfgprotect::protect_settings(common, &p.pos, &masks);
+    let mut scan = match cfgprotect::scan(common, &protect.dirs, &protect.masks) {
         Ok(s) => s,
         Err(e) => return fail(err, &e),
     };
@@ -431,7 +431,7 @@ fn process(ctx: &Ctx, pend: &Pending, io: &mut Io) -> Result<(&'static str, usiz
     }
     let same_cvs = ctx.cfg.replace_cvs
         && matches!((&new, &current), (Node::File(n), Node::File(c)) if cvs_only(n, c));
-    let trivial = ctx.cfg.auto_merge && new.trivially_same(&current);
+    let trivial = ctx.cfg.auto_merge && new.comments_only(&current);
     let replace =
         !same && (pend.masked || trivial || same_cvs || (unmodified && ctx.cfg.replace_unmodified));
     if !same && !replace {
@@ -446,7 +446,7 @@ fn process(ctx: &Ctx, pend: &Pending, io: &mut Io) -> Result<(&'static str, usiz
 /// directories are created only below the canonical root, and a symlinked
 /// final component is refused (an append-open would follow it outside).
 fn open_log(common: &Common, path: &Path) -> Result<fs::File, String> {
-    ensure_below_root(common, "log file", path)?;
+    ensure_below_root(common, "log file", path, 0o777)?;
     let err = || format!("{}: log file leaves the root", path.display());
     let root = fs::canonicalize(&common.root).map_err(|e| e.to_string())?;
     let parent = path.parent().unwrap_or(path);
@@ -921,9 +921,10 @@ fn dist_path(archive: &Path) -> PathBuf {
     PathBuf::from(n)
 }
 
-/// Creates the parent directories of `path` and refuses when the nearest
-/// existing directory is outside the root.
-fn ensure_below_root(common: &Common, what: &str, path: &Path) -> Result<(), String> {
+/// Creates the parent directories of `path` with `mode` (subject to the
+/// umask) and refuses when the nearest existing directory is outside the
+/// root. Directories that already exist keep their mode.
+fn ensure_below_root(common: &Common, what: &str, path: &Path, mode: u32) -> Result<(), String> {
     let parent = path.parent().unwrap_or(path);
     let root = fs::canonicalize(&common.root).map_err(|e| e.to_string())?;
     // The nearest existing directory must already be below the root.
@@ -932,21 +933,25 @@ fn ensure_below_root(common: &Common, what: &str, path: &Path) -> Result<(), Str
     if !real.starts_with(&root) {
         return Err(format!("{}: {what} leaves the root", path.display()));
     }
-    fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true).mode(mode);
+    builder
+        .create(parent)
+        .map_err(|e| format!("{}: {e}", parent.display()))
 }
 
 /// Writes one archive entry, replacing an older copy: a file as a file and
 /// a link as a link. A missing node writes nothing. The real directory must
-/// stay below the root.
+/// stay below the root, and new archive directories are private (0700).
 fn archive_write(common: &Common, path: &Path, node: &Node, mode: u32) -> Result<(), String> {
     match node {
         Node::Missing => Ok(()),
         Node::File(bytes) => {
-            ensure_below_root(common, "archive", path)?;
+            ensure_below_root(common, "archive", path, 0o700)?;
             cfgprotect::write_atomic(path, bytes, mode, None)
         }
         Node::Link(text) => {
-            ensure_below_root(common, "archive", path)?;
+            ensure_below_root(common, "archive", path, 0o700)?;
             cfgprotect::write_link_atomic(path, text, None)
         }
     }
