@@ -92,3 +92,49 @@ unexplained, 0 payload diffs, 0 health failures:
 | redb | rc 0, `l1-20261226T171517Z` | rc 0, `l1-20261226T171714Z` |
 
 Logs: `/home/vivo/repo/PORTUALE/olanes/p/pmtest/differential-test-bed/logs/`.
+
+## Wave 1 end — Tier 3 on integration, 2026-12-27
+
+Integration tips: portuale `8b7a09407`, pmtest `39b737a` (`8b7a09407` is the
+wave-end regression fix commit for the P-4/P-8/P-10 findings; the tree is clean).
+Frozen binary: `/var/tmp/bedbin/portuale`, sha256
+`d7e40c23fd17280cfe3529c0ea33981629dc57401aa82b5905ab85ebc529e0b6`
+(a private copy `/home/vivo/repo/PORTUALE/olanes/.batch/bin/Wave1/`).
+
+- **Full gate** (`LLM/tools/gate.sh`, logs `.batch/logs/wave1-gate2.log` and
+  `.batch/logs/wave1-gate2-out/`): doc-status/skills/cut-registry/pair-check
+  rc 0; fmt rc 0; clippy 0 warnings; build rc 0; workspace tests 5658 passed,
+  0 failed, 112 suites; contract suite 6007 passed, 4 skipped, 2 xfailed,
+  1 xpassed, 0 failed (286 s, 16 workers). A first gate run
+  (`wave1-gate-out`) exposed six regressions from P-4, P-8 and P-10, all
+  fixed in `8b7a09407` before this green run.
+- **All atlas rows** (`scenarios/run.py`, full run, binary sha above, log
+  `.batch/bin/Wave1/rows.log`): 234 rows vs S0-2 baseline 228 present / 6
+  gone -> **132 present, 98 gone, 4 unclear**; no baseline `gone` row
+  regressed. The four `unclear` rows are the known abort-fix rows 93
+  (#1298), 106 (#1311), 154 (#1359), 158 (#1363) (`needs_ok=True` atlas
+  predicate; behaviour matches Portage, atlas untouched). Rows 84 (#1290,
+  D3), 119 (#1324, check asserts only Portuale rc 0) and 176 (#1381,
+  predicate matches resumed wget line) remain `present` as documented; all
+  other Wave 1 rows are `gone`.
+- **L0 resolver bed** (`PMTEST_PM=portuale-bed PMTEST_NO_BUILD=1`, binary
+  sha above, log `.batch/logs/wave1-l0.log`, run `l0-20261227T005057Z`):
+  rc 0, 120 probes, 84 clean, 672 allowlisted findings, **UNEXPLAINED 0**,
+  invariants 120 probes / 0 portuale violations / 0 control violations.
+- **Full L1 merge bed** (default `l1-merge.txt`, Portage upgrade enabled,
+  `PMTEST_PM=portuale-bed PMTEST_NO_BUILD=1`, run `l1-20261227T005915Z`,
+  log `.batch/logs/wave1-l1.log`): rc 0, both sides `merge_rc 0`,
+  `merged_count 18`, 2145 files, **hard findings 0, UNEXPLAINED 0, payload
+  diffs 0**, mtime-only 922, **0 health failures introduced**.
+- **glibc+bash merge gate, 6 cells** (`l1-merge-gate.txt`,
+  `PMTEST_PM=portuale-bed PMTEST_NO_BUILD=1 L1_SKIP_BUILD=1`, Portage
+  upgrade enabled, logs `.batch/logs/wave1-gate-<vdb>-<mode>.log`):
+
+| VDB backend | first merge | re-merge (`L1_CONSUME_REINSTALL=1`) |
+|---|---|---|
+| files | rc 0, `l1-20261227T010659Z` | rc 0, `l1-20261227T010855Z` |
+| sqlite | rc 0, `l1-20261227T011051Z` | rc 0, `l1-20261227T011248Z` |
+| redb | rc 0, `l1-20261227T011445Z` | rc 0, `l1-20261227T011642Z` |
+
+All six cells: `merge_rc 0` and `merged_count 2` both sides, 0 hard
+findings, 0 unexplained, 0 payload diffs, 0 health failures introduced.
