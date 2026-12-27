@@ -5,7 +5,7 @@ The standalone actions: --resume, --config, --search, --check-news, --info, --st
 - `--resume` / `-r`: ports Portage's `_emerge/actions.py` resume handling.
 
 ## fn dispatch_queries
-- `--config <atom>`: ports Portage's `action_config`.
+- `--config <atom>`: ports Portage's `action_config` (`--pretend` is rejected earlier by `validate_and_early_actions`).
 - `--search`/`-s`: ports Portage's `action_search`, which passes `search`'s `verbose` as `"--quiet" not in myopts`.
 - `--check-news`: ports Portage's `actions.py` `count_unread_news` block.
 - `--info`: ports Portage's `action_info`, narrowed to its deterministic config block plus the per-atom "Package Settings" block.

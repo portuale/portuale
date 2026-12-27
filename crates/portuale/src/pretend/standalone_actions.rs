@@ -99,7 +99,7 @@ pub(crate) fn dispatch_standalone_actions(
     }
 
     // `--config <atom>`: run `pkg_config` for one installed package.
-    // Needs nothing from the resolved `config`; ignores `--pretend`.
+    // Needs nothing from the resolved `config`.
     // Portage: _emerge/actions.py, action_config
     dispatch_queries(DispatchQueriesArgs {
         config_action,

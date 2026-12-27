@@ -3,7 +3,7 @@
 
 ## fn run_config_action
 - Ports Portage's `_emerge/actions.py::action_config` (`emerge --config <atom>`): exactly one atom (Portage's `if len(myfiles) != 1`).
-- Matching mirrors `--unmerge`: a bare name goes through a null-category vdb lookup (ambiguous is a hard error); `cat/pkg` goes via `installed_candidates` + `match_from_list`.
+- Matching mirrors `--unmerge`: a bare name (possibly carrying a slot/version, e.g. `c:2`) is qualified through `dep_expand_token` against the installed `cat/pkg` set (ambiguous is a hard error); the qualified or `cat/pkg` atom then goes via `installed_atom_matches` (`installed_candidates` + `match_from_list`).
 - Exactly one match runs `pkg_config` from that version's own vdb-stored `environment.bz2` + `<pf>.ebuild` (`ebuild_merge::run_vdb_saved_env_phase`, ungated -- Portage's `doebuild(ebuildpath, "config", ...)` runs it unconditionally), then a best-effort builddir clean on success (Portage's `doebuild(..., "clean")`).
 - The multi-atom error goes to stdout with the string's own trailing newline plus `print`'s (Portage's `print(red("!!! ...\n"))`).
 - Without `--ask`, multiple matches list and bail (`Please use a specific atom or the --ask option.`); the `--ask` branch is a numbered menu + `X) Cancel` (`uq.query("Selection?", responses=[1..N, X])`, `X` -> exit `128 + SIGINT`), then a `Ready to configure <cpv>?` prompt (No -> exit 130).
