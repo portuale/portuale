@@ -96,7 +96,7 @@ fn eclean_pkg_with_root_env_deletes_from_the_host_pkgdir() {
     let joined = joined_under(&image, &host_pkgdir);
     binpkg(&joined, "app-misc", "decoy-1");
 
-    let (rc, out, err) = run(Some(&image), None, &["eclean-pkg"]);
+    let (rc, out, err) = run(Some(&image), Some(&image), &["eclean-pkg"]);
     assert_eq!(rc, 0, "{out}{err}");
     assert!(
         !host_pkgdir.join("app-misc/host-1.tbz2").exists(),
@@ -126,7 +126,7 @@ fn eclean_dist_with_root_env_deletes_from_the_host_distdir() {
     fs::create_dir_all(&joined).unwrap();
     fs::write(joined.join("decoy-1.tar.gz"), "x").unwrap();
 
-    let (rc, out, err) = run(Some(&image), None, &["eclean-dist"]);
+    let (rc, out, err) = run(Some(&image), Some(&image), &["eclean-dist"]);
     assert_eq!(rc, 0, "{out}{err}");
     assert!(
         !host_dist.join("stray-1.tar.gz").exists(),
@@ -157,13 +157,17 @@ fn emaint_binhost_with_root_env_reports_and_fixes_the_host_pkgdir() {
         &format!("PKGDIR=\"{}\"\n", host_pkgdir.display()),
     );
 
-    let (rc, out, err) = run(Some(&image), None, &["emaint", "binhost", "--check"]);
+    let (rc, out, err) = run(
+        Some(&image),
+        Some(&image),
+        &["emaint", "binhost", "--check"],
+    );
     assert_eq!(rc, 1, "{out}{err}");
     assert!(
         out.contains("stale") && out.contains("Packages"),
         "{out}{err}"
     );
-    let (rc, out, err) = run(Some(&image), None, &["emaint", "--fix", "binhost"]);
+    let (rc, out, err) = run(Some(&image), Some(&image), &["emaint", "--fix", "binhost"]);
     assert_eq!(rc, 0, "{out}{err}");
     let idx = fs::read_to_string(host_pkgdir.join("Packages")).unwrap();
     assert!(idx.contains("app-misc/present-1"), "{idx}");
@@ -222,10 +226,10 @@ fn pkgdir_applets_with_root_env_use_the_host_pkgdir() {
         &format!("PKGDIR=\"{}\"\n", host_pkgdir.display()),
     );
 
-    let (rc, out, err) = run(Some(&image), None, &["qlist", "-k", "-I"]);
+    let (rc, out, err) = run(Some(&image), Some(&image), &["qlist", "-k", "-I"]);
     assert_eq!(rc, 0, "{out}{err}");
     assert_eq!(out, "sys-apps/sed\n", "{out}{err}");
-    let (rc, out, err) = run(Some(&image), None, &["qwhich", "-b", "sed"]);
+    let (rc, out, err) = run(Some(&image), Some(&image), &["qwhich", "-b", "sed"]);
     assert_eq!(rc, 0, "{out}{err}");
     assert_eq!(
         out,
@@ -236,7 +240,7 @@ fn pkgdir_applets_with_root_env_use_the_host_pkgdir() {
     // (missing binpkgs) prints nothing.
     let (rc, out, err) = run(
         Some(&image),
-        None,
+        Some(&image),
         &["equery", "-q", "list", "-b", "sys-apps/sed"],
     );
     assert_eq!(rc, 0, "{out}{err}");
@@ -288,4 +292,53 @@ fn explicit_root_keeps_joining_pkgdir_and_distdir() {
         host_dist.join("host-1.tar.gz").exists(),
         "host path was touched: {out}{err}"
     );
+}
+
+/// `ROOT` in the environment names only the target. The `PKGDIR` that the
+/// target's own `make.conf` names is not one this host cleans.
+#[test]
+fn root_env_does_not_read_the_settings_of_the_target() {
+    let image = support::scratch("t1396-target-image");
+    let host = support::scratch("t1396-target-host");
+    let pkgdir = host.join("pkgdir");
+    let kept = binpkg(&pkgdir, "app-misc", "kept-1");
+    repo(&image);
+    write(
+        &image.join("etc/portage/make.conf"),
+        &format!("PKGDIR=\"{}\"\n", pkgdir.display()),
+    );
+    let (_, out, err) = run(Some(&image), None, &["eclean-pkg", "--pretend"]);
+    assert!(!format!("{out}{err}").contains("kept-1"), "{out}{err}");
+    assert!(kept.exists());
+}
+
+/// A `make.conf` that cannot be parsed stops the tools that delete or write:
+/// the default directory is not the one the user configured.
+#[test]
+fn a_broken_make_conf_stops_instead_of_using_the_default_directories() {
+    let root = support::scratch("t1396-broken");
+    repo(&root);
+    let stray = binpkg(&root.join("var/cache/binpkgs"), "app-misc", "stray-1");
+    write(&root.join("var/cache/distfiles/stray-1.tar.gz"), "x");
+    write(&root.join("etc/a"), "old\n");
+    write(&root.join("etc/._cfg0000_a"), "old\n");
+    write(
+        &root.join("etc/portage/make.conf"),
+        "PKGDIR=\"/mypkgs\"\nFOO=\"unterminated\n",
+    );
+    let at = format!("--root={}", root.display());
+    for args in [
+        &["eclean-pkg", &at] as &[&str],
+        &["eclean-dist", &at],
+        &["emaint", "--fix", "binhost", &at],
+        &["dispatch-conf", "--auto", &at],
+    ] {
+        let (rc, out, err) = run(None, None, args);
+        assert_ne!(rc, 0, "{args:?}: {out}{err}");
+        assert!(err.contains("make.conf"), "{args:?}: {out}{err}");
+    }
+    assert!(stray.exists());
+    assert!(root.join("var/cache/distfiles/stray-1.tar.gz").exists());
+    assert!(!root.join("var/cache/binpkgs/Packages").exists());
+    assert!(root.join("etc/._cfg0000_a").exists());
 }

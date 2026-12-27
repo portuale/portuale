@@ -70,3 +70,37 @@ fn hooks_do_not_fire_update_events_for_a_pending_target() {
     assert!(root.join("etc/._cfg0000_a").exists());
     assert_eq!(r(&root, "hooklog"), "pre-session\npost-session\n");
 }
+
+/// A run that writes nothing starts no hook: a hook that commits `/etc` must
+/// not act on `--list` or on a run without a terminal.
+#[test]
+fn no_hook_runs_when_nothing_can_be_written() {
+    let root = support::scratch("dc-hooks-list");
+    w(&root, "etc/a", "old\n");
+    w(&root, "etc/._cfg0000_a", "new\n");
+    hook(&root);
+    let at = format!("--root={}", root.display());
+    for args in [&["--list"] as &[&str], &["--list", "--json"], &[]] {
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_sestante"))
+            .args(["dispatch-conf", &at])
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{args:?}");
+        assert!(!root.join("hooklog").exists(), "{args:?}");
+    }
+}
+
+/// With `--json` standard output holds only the result lines.
+#[test]
+fn hook_output_stays_out_of_the_json() {
+    let root = support::scratch("dc-hooks-json");
+    w(&root, "etc/a", "same\n");
+    w(&root, "etc/._cfg0000_a", "same\n");
+    hook(&root);
+    let (rc, out, err) = support::on(&root, &["dispatch-conf", "--auto", "--json"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(out.lines().all(|l| l.starts_with('{')), "{out}");
+    assert!(err.contains("hook pre-session"), "{err}");
+}

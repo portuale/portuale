@@ -21,3 +21,6 @@ Masked prints a small `m`, forced a capital `F`, as the original does for masked
 ## fn metadata_flags
 Minimal `<use><flag name=..>` scanner (no XML crate): English `<use>` blocks only, inner tags
 stripped, entities decoded, white space collapsed. `use.local.desc` fills what metadata.xml lacks.
+
+## fn settings_config: a configuration that cannot be read
+- 2026-12-27: returns an error instead of the defaults. With an unterminated quote in `make.conf`, `eclean-pkg` scanned `/var/cache/binpkgs` instead of the configured `PKGDIR`, and `dispatch-conf`/`etc-update` lost the user's `CONFIG_PROTECT`. `profile_config`, used by the queries, still falls back to an empty configuration.

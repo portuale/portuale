@@ -311,7 +311,7 @@ fn use_flags(db: &ReadDb, k: &Pkg, verbose: bool) -> Result<String, String> {
 /// filtered like the installed set.
 // Portage: portage-utils qlist.c, qlist_main (do_binpkgs)
 fn binpkg_rows(common: &Common, p: &Parsed, output: Output) -> Result<Vec<String>, String> {
-    let dir = binpkgs::pkgdir(common, None);
+    let dir = binpkgs::pkgdir(common, None)?;
     let exact = p.has(&["e", "exact"]);
     let mut rows = Vec::new();
     for b in binpkgs::read(&dir)? {

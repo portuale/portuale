@@ -177,9 +177,22 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         .filter(|(n, _)| n == "protect-mask")
         .filter_map(|(_, v)| v.clone())
         .collect();
-    let hooks = hooks_dir(common);
-    run_hooks(&hooks, &["pre-session"], out, err);
-    let protect = cfgprotect::protect_settings(common, &p.pos, &masks);
+    // `--answers` is the test hook: it stands in for the terminal and its
+    // letters (one per answer) are the keyboard.
+    let canned = p.value(&["answers"]).map(str::to_string);
+    let interactive = !auto
+        && !p.has(&["list"])
+        && (canned.is_some()
+            || (std::io::stdin().is_terminal() && std::io::stdout().is_terminal()));
+    let writes = auto || interactive;
+    // A run that changes nothing is not a session a hook has to know about.
+    if writes {
+        run_hooks(common, &["pre-session"], out, err);
+    }
+    let protect = match cfgprotect::protect_settings(common, &p.pos, &masks) {
+        Ok(settings) => settings,
+        Err(e) => return fail(err, &e),
+    };
     let mut scan = match cfgprotect::scan(common, &protect.dirs, &protect.masks) {
         Ok(s) => s,
         Err(e) => return fail(err, &e),
@@ -195,13 +208,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     if cfg.use_rcs {
         return fail(err, "rcs is not supported, use plain archive");
     }
-    // `--answers` is the test hook: it stands in for the terminal and its
-    // letters (one per answer) are the keyboard.
-    let canned = p.value(&["answers"]).map(str::to_string);
-    let interactive = !auto
-        && !p.has(&["list"])
-        && (canned.is_some()
-            || (std::io::stdin().is_terminal() && std::io::stdout().is_terminal()));
     if !auto && !p.has(&["list"]) && !interactive && !scan.pending.is_empty() {
         let _ = writeln!(
             err,
@@ -217,7 +223,6 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     };
     // One pending update per target: the newest. The older files go before
     // any rule runs, unless this run writes nothing (`--list`, no terminal).
-    let writes = auto || keys.is_some();
     for pend in &mut scan.pending {
         if let Err(e) = newest_only(pend, !writes) {
             return fail(err, &e);
@@ -306,21 +311,20 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         }
         let _ = writeln!(io.out);
     }
-    run_hooks(&hooks, &["post-session"], io.out, io.err);
+    if writes {
+        run_hooks(common, &["post-session"], io.out, io.err);
+    }
     rc
 }
 
-/// The user hook directory: `<config root>/etc/portage/conf-update.d`.
-fn hooks_dir(common: &Common) -> PathBuf {
-    crate::common::config_root(common).join("etc/portage/conf-update.d")
-}
-
-/// Runs the executable hooks in `dir` with `args`, in file-name order,
-/// passing their output through. A non-executable hook warns; a failed hook
+/// Runs the executable hooks in `<config root>/etc/portage/conf-update.d`
+/// with `args`, in file-name order, passing their output through (to `err`
+/// when `out` carries JSON). A non-executable hook warns; a failed hook
 /// reports and does not stop the others.
-fn run_hooks(dir: &Path, args: &[&str], out: &mut dyn Write, err: &mut dyn Write) {
+fn run_hooks(common: &Common, args: &[&str], out: &mut dyn Write, err: &mut dyn Write) {
+    let dir = crate::common::config_root(common).join("etc/portage/conf-update.d");
     let mut hooks = Vec::new();
-    list_hooks(dir, "", &mut hooks);
+    list_hooks(&dir, "", &mut hooks);
     for (path, name) in hooks {
         if !fs::metadata(&path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
             let _ = writeln!(err, " * {} hook: '{name}' is not executable", dir.display());
@@ -332,7 +336,11 @@ fn run_hooks(dir: &Path, args: &[&str], out: &mut dyn Write, err: &mut dyn Write
             .output()
         {
             Ok(output) => {
-                let _ = out.write_all(&output.stdout);
+                let _ = if common.output == Output::Json {
+                    err.write_all(&output.stdout)
+                } else {
+                    out.write_all(&output.stdout)
+                };
                 let _ = err.write_all(&output.stderr);
                 if !output.status.success() {
                     let _ = writeln!(err, " * Spawn failed for: {name}, {}", path.display());
@@ -586,13 +594,12 @@ fn replace_one(
         remove_mrg(&mrg_path(update));
     } else {
         let target = pend.target.to_string_lossy().into_owned();
-        let hooks = hooks_dir(ctx.common);
-        run_hooks(&hooks, &["pre-update", &target], io.out, io.err);
+        run_hooks(ctx.common, &["pre-update", &target], io.out, io.err);
         cfgprotect::install_keep(src, &pend.target)?;
         if let Some(label) = label {
             write_label(&pend.target, &label, io.err);
         }
-        run_hooks(&hooks, &["post-update", &target], io.out, io.err);
+        run_hooks(ctx.common, &["post-update", &target], io.out, io.err);
         if let Some((path, f)) = log.as_mut() {
             let entry = format!(
                 "--- {}\n+++ {}\n{}",

@@ -64,13 +64,13 @@ impl Common {
 }
 
 /// The root whose `etc/portage` holds the settings: `PORTAGE_CONFIGROOT`
-/// when set, else `--root`/`/`; a target `ROOT` from the environment with no
-/// `etc/portage` of its own uses Portage's default config root `/`.
+/// when set, else `--root`/`/`. A `ROOT` from the environment names only the
+/// target, as for `emerge`: the settings are the host's.
 pub fn config_root(common: &Common) -> PathBuf {
     if let Some(v) = std::env::var_os("PORTAGE_CONFIGROOT").filter(|v| !v.is_empty()) {
         return PathBuf::from(v);
     }
-    if common.root_from_env() && !common.root.join("etc/portage").exists() {
+    if common.root_from_env() {
         PathBuf::from("/")
     } else {
         common.root.clone()
@@ -82,14 +82,21 @@ pub fn config_root(common: &Common) -> PathBuf {
 /// An explicit `--root` joins the configured path below the root; a root
 /// taken from `ROOT` in the environment leaves it a host path, as `emerge`
 /// does.
-pub fn configured_dir(common: &Common, which: ConfiguredDir) -> PathBuf {
-    let cfg = crate::applets::useflags::settings_config(&config_root(common), &common.root);
+///
+/// # Errors
+/// The settings cannot be read.
+pub fn configured_dir(common: &Common, which: ConfiguredDir) -> Result<PathBuf, String> {
+    let cfg = crate::applets::useflags::settings_config(&config_root(common), &common.root)?;
     let configured = match which {
         ConfiguredDir::Pkg if cfg.pkgdir.is_empty() => PathBuf::from("/var/cache/binpkgs"),
         ConfiguredDir::Pkg => PathBuf::from(&cfg.pkgdir),
         ConfiguredDir::Dist => portage_repo::distdir_from_config(&cfg),
     };
-    resolve_configured(&configured, &common.root, common.root_from_env())
+    Ok(resolve_configured(
+        &configured,
+        &common.root,
+        common.root_from_env(),
+    ))
 }
 
 fn resolve_configured(configured: &std::path::Path, root: &std::path::Path, host: bool) -> PathBuf {

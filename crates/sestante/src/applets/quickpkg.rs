@@ -73,8 +73,12 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
     if p.pos.is_empty() {
         return fail(err, "no packages atoms given");
     }
+    let pkgdir = match binpkgs::pkgdir(common, None) {
+        Ok(dir) => dir,
+        Err(e) => return fail(err, &e),
+    };
     let o = BuildOpts {
-        pkgdir: binpkgs::pkgdir(common, None),
+        pkgdir,
         include_config,
         include_unmodified_config,
         umask,

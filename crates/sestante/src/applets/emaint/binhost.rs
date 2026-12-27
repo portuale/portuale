@@ -16,7 +16,7 @@ use crate::common::{Common, ConfiguredDir, configured_dir};
 /// The directory is a host path under `ROOT` from the environment, joined
 /// below an explicit `--root`.
 pub(super) fn binhost(common: &Common, fix: bool) -> Result<Vec<Finding>, String> {
-    let dir = configured_dir(common, ConfiguredDir::Pkg);
+    let dir = configured_dir(common, ConfiguredDir::Pkg)?;
     if !dir.is_dir() {
         return Ok(Vec::new());
     }

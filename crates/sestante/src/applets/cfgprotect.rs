@@ -165,13 +165,16 @@ pub(super) struct ProtectSettings {
 /// The settings from `make.conf` and the stack under it, plus the command
 /// line: `paths` wins for the scan directories, else `CONFIG_PROTECT`, else
 /// `/etc`; masks are `extra_masks` plus `CONFIG_PROTECT_MASK`.
+///
+/// # Errors
+/// The settings cannot be read.
 pub(super) fn protect_settings(
     common: &Common,
     paths: &[String],
     extra_masks: &[String],
-) -> ProtectSettings {
+) -> Result<ProtectSettings, String> {
     let root = config_root(common);
-    let config = super::useflags::settings_config(&root, &common.root);
+    let config = super::useflags::settings_config(&root, &common.root)?;
     let dirs = if !paths.is_empty() {
         paths.to_vec()
     } else if let Some(dirs) = config.resolved_incremental("CONFIG_PROTECT") {
@@ -188,7 +191,7 @@ pub(super) fn protect_settings(
         .resolved_incremental("CONFIG_PROTECT_MASK")
         .unwrap_or_else(|| env_list("CONFIG_PROTECT_MASK"));
     let masks = extra_masks.iter().cloned().chain(base_masks).collect();
-    ProtectSettings { dirs, masks }
+    Ok(ProtectSettings { dirs, masks })
 }
 
 /// One `CONFIG_PROTECT`-style variable from the process environment.

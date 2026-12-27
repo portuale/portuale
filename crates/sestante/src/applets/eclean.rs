@@ -18,7 +18,7 @@ use super::args::{self, Parsed};
 use super::eclean_exclude::Exclude;
 use super::eclean_keep;
 use super::pkgmatch::Pkg;
-use crate::common::{Common, ConfiguredDir, Output, configured_dir};
+use crate::common::{Common, ConfiguredDir, Output, config_root, configured_dir};
 use crate::ctx::ReadDb;
 use crate::json;
 use crate::tree::{Ebuild, Tree};
@@ -132,7 +132,7 @@ fn go(
         Mode::Packages => "packages",
     };
     let given = p.value(&["e", "exclude-file"]);
-    let opts = match Exclude::load(&common.root, name, given).and_then(|e| options(&p, e)) {
+    let opts = match Exclude::load(&config_root(common), name, given).and_then(|e| options(&p, e)) {
         Ok(o) => o,
         Err(e) => return fail(err, &e),
     };
@@ -201,13 +201,13 @@ fn parse_size(s: &str) -> Result<u64, String> {
 
 /// `DISTDIR` and the files in it nothing keeps. `None`: nothing to look at.
 fn distfiles(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>, String> {
-    let dir = configured_dir(common, ConfiguredDir::Dist);
+    let dir = configured_dir(common, ConfiguredDir::Dist)?;
     if !dir.is_dir() {
         return Err(format!("{}: no such directory", dir.display()));
     }
     let db = ReadDb::open(common)?;
     let installed = Pkg::all(&db)?;
-    let tree = Tree::ebuilds_of_all(&common.root)?;
+    let tree = Tree::ebuilds_of_all(&config_root(common))?;
     let installed_cps: HashSet<String> = installed
         .iter()
         .map(|p| format!("{}/{}", p.key.category, p.pn))
@@ -273,7 +273,7 @@ fn old_enough(meta: &fs::Metadata, o: &Opts, now: SystemTime) -> bool {
 
 /// `PKGDIR` and the binary packages in it nothing keeps.
 fn packages(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>, String> {
-    let dir = configured_dir(common, ConfiguredDir::Pkg);
+    let dir = configured_dir(common, ConfiguredDir::Pkg)?;
     if !dir.is_dir() {
         if o.ignore_failure {
             return Ok(None);
@@ -288,7 +288,11 @@ fn packages(common: &Common, o: &Opts) -> Result<Option<(PathBuf, Vec<Victim>)>,
         .map(|p| format!("{}/{}", p.key.category, p.pn))
         .collect();
     if !o.deep {
-        keep.extend(Tree::ebuilds_of_all(&common.root)?.iter().map(Ebuild::cpv));
+        keep.extend(
+            Tree::ebuilds_of_all(&config_root(common))?
+                .iter()
+                .map(Ebuild::cpv),
+        );
     }
     let now = SystemTime::now();
     let mut victims: Vec<Victim> = Vec::new();

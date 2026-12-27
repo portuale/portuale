@@ -152,7 +152,7 @@ fn tree(common: &Common, p: &Parsed, out: &mut dyn Write) -> Result<bool, String
 
 /// The binary packages `p` names, oldest first.
 fn binpkgs(common: &Common, p: &Parsed, out: &mut dyn Write) -> Result<bool, String> {
-    let dir = crate::binpkgs::pkgdir(common, None);
+    let dir = crate::binpkgs::pkgdir(common, None)?;
     if !dir.is_dir() {
         return Ok(false);
     }

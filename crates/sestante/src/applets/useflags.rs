@@ -208,22 +208,31 @@ pub fn profile_config(root: &Path) -> portage_profile::Config {
     let Ok(repos) = portage_repo::find_repos(root) else {
         return portage_profile::Config::default();
     };
-    resolve_config_at(root, root, &repos, false).unwrap_or_default()
+    let config = resolve_config_at(root, root, &repos, false);
+    config.ok().flatten().unwrap_or_default()
 }
 
 /// The settings under `config_root` for tools that need no repository:
 /// `make.globals`, `make.conf` and the calling environment, plus the profile
 /// chain when a repository is configured. Without one the chain is empty and
 /// its `make.conf` is still read; `eroot` supplies `etc/profile.env`.
-pub fn settings_config(config_root: &Path, eroot: &Path) -> portage_profile::Config {
+///
+/// # Errors
+/// The settings cannot be read. Defaults would send a tool that deletes to
+/// a directory the user did not name.
+pub fn settings_config(
+    config_root: &Path,
+    eroot: &Path,
+) -> Result<portage_profile::Config, String> {
     let has_repos = std::env::var_os("PORTAGE_REPOSITORIES").is_some()
         || config_root.join("etc/portage/repos.conf").exists();
     let repos = if has_repos {
-        portage_repo::find_repos(config_root).unwrap_or_default()
+        portage_repo::find_repos(config_root).map_err(|e| e.to_string())?
     } else {
         Vec::new()
     };
-    resolve_config_at(config_root, eroot, &repos, true).unwrap_or_default()
+    let config = resolve_config_at(config_root, eroot, &repos, true)?;
+    Ok(config.unwrap_or_default())
 }
 
 /// The repository inputs of [`portage_profile::resolve_config`].
@@ -280,8 +289,10 @@ fn resolve_config_at(
     eroot: &Path,
     repos: &[portage_repo::RepoConfig],
     placeholder: bool,
-) -> Option<portage_profile::Config> {
-    let args = config_repos(config_root, repos, placeholder)?;
+) -> Result<Option<portage_profile::Config>, String> {
+    let Some(args) = config_repos(config_root, repos, placeholder) else {
+        return Ok(None);
+    };
     portage_profile::resolve_config(portage_profile::ResolveConfigArgs {
         config_root,
         main_repo_location: &args.location,
@@ -291,7 +302,8 @@ fn resolve_config_at(
         repo_masters: &args.masters,
         eroot,
     })
-    .ok()
+    .map(Some)
+    .map_err(|e| e.to_string())
 }
 
 /// The flags one settings layer sets (`true`) or unsets (`false`).

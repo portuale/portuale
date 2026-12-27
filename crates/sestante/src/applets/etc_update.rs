@@ -88,7 +88,10 @@ pub fn run(common: &Common, argv: &[String], out: &mut dyn Write, err: &mut dyn 
         .filter(|(n, _)| n == "protect-mask")
         .filter_map(|(_, v)| v.clone())
         .collect();
-    let protect = cfgprotect::protect_settings(common, &p.pos, &masks);
+    let protect = match cfgprotect::protect_settings(common, &p.pos, &masks) {
+        Ok(settings) => settings,
+        Err(e) => return fail(err, &e),
+    };
     let dirs = protect.dirs;
     let masks_effective = protect.masks;
     let verbose = p.has(&["v", "verbose"]);

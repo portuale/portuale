@@ -27,9 +27,12 @@ impl Bin {
 }
 
 /// `$PKGDIR`: `override_dir` (`-P`), else the configured directory.
-pub fn pkgdir(common: &Common, override_dir: Option<&str>) -> PathBuf {
+///
+/// # Errors
+/// The settings cannot be read.
+pub fn pkgdir(common: &Common, override_dir: Option<&str>) -> Result<PathBuf, String> {
     if let Some(v) = override_dir {
-        return PathBuf::from(v);
+        return Ok(PathBuf::from(v));
     }
     configured_dir(common, ConfiguredDir::Pkg)
 }
