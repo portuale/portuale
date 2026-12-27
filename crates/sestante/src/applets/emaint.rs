@@ -402,25 +402,32 @@ fn cleanconfmem(common: &Common, fix: bool) -> Result<Vec<Finding>, String> {
     let Some(text) = read_state(&path)? else {
         return Ok(Vec::new());
     };
-    let doc = jsonval::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    let Value::Obj(mut fields) = doc else {
-        return Err(format!("{}: not a JSON object", path.display()));
-    };
     let mut findings = Vec::new();
-    fields.retain(|(file, _)| {
+    let mut kept = String::new();
+    for line in text.lines() {
+        let entry: Vec<&str> = line
+            .split_whitespace()
+            .take_while(|t| !t.starts_with('#'))
+            .collect();
+        if entry.len() < 2 {
+            continue;
+        }
+        let file = entry[0];
         let gone = fs::symlink_metadata(common.root.join(file.trim_start_matches('/'))).is_err();
         if gone {
             findings.push(Finding {
                 command: "cleanconfmem",
                 status: "stale",
-                item: file.clone(),
+                item: file.to_string(),
                 why: "the file no longer exists",
             });
+        } else {
+            kept.push_str(&entry.join(" "));
+            kept.push('\n');
         }
-        !gone
-    });
+    }
     if fix && !findings.is_empty() {
-        replace_file(&path, &Value::Obj(fields).write())?;
+        replace_file(&path, &kept)?;
     }
     Ok(findings)
 }

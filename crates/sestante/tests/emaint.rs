@@ -172,7 +172,7 @@ fn cleanconfmem_drops_entries_for_missing_files() {
     w(
         &root,
         "var/lib/portage/config",
-        r#"{"/etc/here.conf":"aa","/etc/gone.conf":"bb"}"#,
+        "/etc/here.conf aa\n/etc/gone.conf bb\n",
     );
     let before = snapshot(&root);
     let (rc, out, _) = support::on(&root, &["emaint", "cleanconfmem"]);
@@ -181,10 +181,7 @@ fn cleanconfmem_drops_entries_for_missing_files() {
     assert_eq!(snapshot(&root), before);
     let (rc, _, _) = support::on(&root, &["emaint", "--fix", "cleanconfmem"]);
     assert_eq!(rc, 0);
-    assert_eq!(
-        r(&root, "var/lib/portage/config"),
-        r#"{"/etc/here.conf":"aa"}"#
-    );
+    assert_eq!(r(&root, "var/lib/portage/config"), "/etc/here.conf aa\n");
 }
 
 #[test]
