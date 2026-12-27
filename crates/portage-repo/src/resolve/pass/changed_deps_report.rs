@@ -16,6 +16,7 @@ pub(crate) fn record_changed_deps_report(
             _ => None,
         };
         if let Some(version) = installed_version {
+            let repo = read_vdb_string(ctx.root, &key.0, &key.1, &version, "repository");
             let dedup_key = (key.0.clone(), key.1.clone(), version.clone());
             if state.changed_deps_report_seen.insert(dedup_key)
                 && deps_changed(DepsChangedArgs {
@@ -27,7 +28,9 @@ pub(crate) fn record_changed_deps_report(
                     gate: ctx.gate(),
                 })
                 && let Ok(repo_candidates) = ctx.repo_candidates(&key.0, &key.1)
-                && let Some(c) = repo_candidates.iter().find(|c| c.version == version)
+                && let Some(c) = repo_candidates
+                    .iter()
+                    .find(|c| c.version == version && c.repo_name == repo)
             {
                 state
                     .changed_deps_report_entries

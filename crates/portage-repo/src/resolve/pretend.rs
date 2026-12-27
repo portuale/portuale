@@ -1513,7 +1513,12 @@ pub(crate) fn collect_binary_candidates(args: CollectBinaryCandidatesArgs<'_>) {
         if changed_slot {
             binary_candidates.retain(|c| {
                 let recorded = (c.slot.clone(), c.sub_slot.clone());
-                !ebuild_slot_differs(gate, (&atom.category, &atom.package, &c.version), &recorded)
+                !ebuild_slot_differs(
+                    gate,
+                    (&atom.category, &atom.package, &c.version),
+                    &c.repo_name,
+                    &recorded,
+                )
             });
         }
         // `--binpkg-respect-user-patches` (default on, also with

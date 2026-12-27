@@ -68,3 +68,9 @@ When an installed package needs a reinstall (changed deps, slot, repo, USE).
 ## fn ebuild_slot_differs
 - #1260: `--changed-slot` now also drops a binary whose `SLOT` is not the one its ebuild has (`collect_binary_candidates`), which closes the scope cut described under `slot_changed`. Portage: `_changed_slot`, used in `_wrapped_select_pkg_highest_available_imp`.
 - `slot_changed` is an independent `PretendOutcome::Reinstall` trigger (the same "report a reinstall" simplification `--changed-deps` uses). Both read the slot through `Candidate::slot` and `Candidate::sub_slot`, which together are the whole `SLOT`; the earlier comment said the candidate keeps the main component only, true before `sub_slot` existed. A version without an ebuild is unchanged: Portage `_equiv_ebuild(pkg) is None` -> `False`.
+
+## fn equivalent_ebuild
+- Portage `depgraph.py`, `_equiv_ebuild`, `_changed_deps`: the ebuild of the package's own repository (`myrepo=pkg.repo`), else the first instance of the same version. Used by `--changed-deps`, `--changed-slot`, `--binpkg-changed-deps`; the changed-deps report names only packages whose ebuild is in the same repository (`_changed_deps_report`, `pkg.repo != ebuild.repo`) (#1268). Before, the highest-priority repository won, so an overlay with the same version forced a rebuild that also switched repository.
+
+## fn reinstall_flags_for_use_change
+- The IUSE presence difference forgives every flag forced or masked for this package, `package.use.mask`/`package.use.force` included (#1254), not only the global `use.mask`/`use.force`. The stack is computed only when IUSE differs: computing it for every installed package cost 40 MB on `-uDN @world`.

@@ -111,6 +111,7 @@ struct BinaryDepsKey {
     category: String,
     package: String,
     version: String,
+    repo_name: String,
     with_bdeps: bool,
     built_use_fp: (usize, u64),
     binary_deps_fp: u64,
@@ -153,6 +154,7 @@ impl BinaryDepsKey {
             category: args.category.to_string(),
             package: args.package.to_string(),
             version: args.candidate.version.clone(),
+            repo_name: args.candidate.repo_name.clone(),
             with_bdeps: args.with_bdeps,
             built_use_fp: (len, acc),
             binary_deps_fp: hasher.finish(),
@@ -179,10 +181,8 @@ fn binary_deps_changed_uncached(args: BinaryDepsChangedArgs<'_>) -> bool {
     let Ok(repo_candidates) = gate.repo_candidates(category, package) else {
         return false;
     };
-    let Some(resolved) = repo_candidates
-        .iter()
-        .filter(|c| c.version == candidate.version)
-        .max_by_key(|c| c.repo_priority)
+    let Some(resolved) =
+        equivalent_ebuild(&repo_candidates, &candidate.version, &candidate.repo_name)
     else {
         return false;
     };
@@ -222,6 +222,21 @@ fn binary_deps_changed_uncached(args: BinaryDepsChangedArgs<'_>) -> bool {
     }
     built_by_key != ebuild_by_key
 }
+
+/// The ebuild a built package is compared with: the one of the repository it
+/// came from, else the one of the first repository that has the version.
+// Portage: depgraph.py, _equiv_ebuild
+fn equivalent_ebuild<'a>(
+    candidates: &'a [Candidate],
+    version: &str,
+    repo: &str,
+) -> Option<&'a Candidate> {
+    candidates
+        .iter()
+        .filter(|c| c.version == version)
+        .max_by_key(|c| (c.repo_name == repo, c.repo_priority))
+}
+
 /// Arguments of [`deps_changed`].
 pub(crate) struct DepsChangedArgs<'a> {
     pub(crate) root: &'a Path,
@@ -277,11 +292,8 @@ fn deps_changed_for(args: DepsChangedArgs<'_>, dep_keys: &[&str]) -> bool {
     let Ok(repo_candidates) = gate.repo_candidates(category, package) else {
         return false;
     };
-    let Some(resolved) = repo_candidates
-        .iter()
-        .filter(|c| c.version == version)
-        .max_by_key(|c| c.repo_priority)
-    else {
+    let repo = read_vdb_string(root, category, package, version, "repository");
+    let Some(resolved) = equivalent_ebuild(&repo_candidates, version, &repo) else {
         return false;
     };
     let pf = format!("{package}-{version}");
@@ -352,25 +364,24 @@ pub(crate) fn slot_changed(
     version: &str,
 ) -> bool {
     let recorded = read_vdb_slot(root, category, package, version);
-    ebuild_slot_differs(gate, (category, package, version), &recorded)
+    let repo = read_vdb_string(root, category, package, version, "repository");
+    ebuild_slot_differs(gate, (category, package, version), &repo, &recorded)
 }
 
 /// Whether the ebuild of a version now has another `(slot, sub-slot)` than
-/// `recorded`, the one a package was built with. `false` when that version has
+/// `recorded`, the one a package from `repo` was built with. `false` when that version has
 /// no readable ebuild.
 /// Portage: depgraph.py, _changed_slot
 pub(crate) fn ebuild_slot_differs(
     gate: CategoryGate<'_>,
     (category, package, version): (&str, &str, &str),
+    repo: &str,
     recorded: &(String, String),
 ) -> bool {
     let Ok(repo_candidates) = gate.repo_candidates(category, package) else {
         return false;
     };
-    repo_candidates
-        .iter()
-        .filter(|c| c.version == version)
-        .max_by_key(|c| c.repo_priority)
+    equivalent_ebuild(&repo_candidates, version, repo)
         .is_some_and(|ebuild| (&ebuild.slot, &ebuild.sub_slot) != (&recorded.0, &recorded.1))
 }
 
@@ -672,8 +683,8 @@ pub(crate) struct ReinstallFlagsForUseChangeArgs<'a> {
 ///
 /// Both branches share one term -- the enablement change of a flag present
 /// in IUSE on both sides -- which alone is the *entire* `--changed-use`
-/// formula. `--newuse` adds IUSE presence changes on top, minus profile-
-/// forced flags (`config.use_force ∪ config.use_mask`).
+/// formula. `--newuse` adds IUSE presence changes on top, minus the flags the
+/// profile forces or masks for this package.
 pub(crate) fn reinstall_flags_for_use_change(
     args: ReinstallFlagsForUseChangeArgs<'_>,
 ) -> Option<Vec<String>> {
@@ -698,18 +709,23 @@ pub(crate) fn reinstall_flags_for_use_change(
         .cloned()
         .collect();
 
-    if newuse {
-        let mut presence_diff: HashSet<String> =
-            orig_iuse.symmetric_difference(&cur_iuse).cloned().collect();
-        let decision = candidate_masked_use_decision(candidate, category, package, config);
-        for forced in config
-            .use_force
-            .union(&config.use_mask)
-            .chain(decision.conditional_usemask.iter())
-        {
-            presence_diff.remove(forced);
-        }
-        flags.extend(presence_diff);
+    if newuse && orig_iuse != cur_iuse {
+        let forced = forced_or_masked_flags_unfiltered(
+            &candidate.keywords,
+            &candidate.match_str(category, package),
+            candidate.build_id.as_deref(),
+            category,
+            package,
+            config,
+        );
+        let masked = candidate_masked_use_decision(candidate, category, package, config);
+        flags.extend(
+            orig_iuse
+                .symmetric_difference(&cur_iuse)
+                .filter(|flag| !forced.contains(*flag))
+                .filter(|flag| !masked.conditional_usemask.contains(*flag))
+                .cloned(),
+        );
     }
 
     if flags.is_empty() {

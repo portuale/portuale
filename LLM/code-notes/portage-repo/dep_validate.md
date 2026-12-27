@@ -23,3 +23,7 @@ Ebuild and binary `*DEPEND` validation (#341 S4).
 - Portage `Package._validate_deps` (3.0.84) validates `MASKED_USE` for unbuilt packages only, after the dep keys: an EAPI without `masked_use` records `invalid: MASKED_USE set, but EAPI='<eapi>' doesn't allow it`; otherwise `get_masked_use(v, (), is_valid_flag=self.iuse.is_valid_flag, eapi=eapi, matchall=True)` and an error records `invalid: MASKED_USE: <error>`.
 - Rust: `validate_masked_use` performs both checks, `invalid_dep_reasons` runs it after the `*DEPEND` loop and skips `CandidateSource::Binary` (built). EAPI gate through `md5_dict::eapi_has_masked_use`; flag validity is `implicit_iuse_set(&candidate.iuse, config)` (declared IUSE + implicit domain, like `Package.iuse.is_valid_flag`).
 - The validation is independent of configured USE (`matchall=True`, empty USE set), so it runs before any USE computation and masks the candidate in `is_visible`/`candidate_masking_reasons`.
+
+## fn invalid_dep_reasons (SLOT and REQUIRED_USE)
+- Portage `Package.__init__` (`SLOT.invalid`) and `_validate_deps`; PMS 7.2 and 7.3.4. An ebuild with an empty or malformed `SLOT` (#1265) or a malformed `REQUIRED_USE` (#1270) is masked, so the next version is taken. Before, the first was planned in slot 0 and the second ended the whole `@world` run with an error.
+- Not for binaries: their metadata was accepted when they were built.
