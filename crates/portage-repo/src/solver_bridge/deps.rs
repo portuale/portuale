@@ -727,7 +727,8 @@ pub(crate) fn deep_bounded_depths(
     }
     while let Some(cp) = queue.pop_front() {
         let depth = depths[&cp];
-        if depth >= n {
+        let below = crate::child_depth(cp.split('/').next().unwrap_or_default(), depth);
+        if below > n {
             continue;
         }
         let mut refs = Vec::new();
@@ -770,7 +771,7 @@ pub(crate) fn deep_bounded_depths(
             }
         }
         for dep_cp in refs {
-            if depths.contains_key(&dep_cp) {
+            if depths.get(&dep_cp).is_some_and(|&known| known <= below) {
                 continue;
             }
             if portage_solver::Cpn::parse(&dep_cp).is_err()
@@ -778,8 +779,11 @@ pub(crate) fn deep_bounded_depths(
             {
                 continue;
             }
-            depths.insert(dep_cp.clone(), depth + 1);
-            if depth + 1 < n {
+            depths.insert(dep_cp.clone(), below);
+            // The queue stays ordered by depth.
+            if below == depth {
+                queue.push_front(dep_cp);
+            } else {
                 queue.push_back(dep_cp);
             }
         }

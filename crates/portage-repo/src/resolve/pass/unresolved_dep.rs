@@ -533,7 +533,7 @@ pub(crate) fn enqueue_installed_deps(args: EnqueueInstalledDepsArgs<'_>) -> Vec<
     let mut already_installed_deps: Vec<DepEdge> = Vec::new();
     if let PretendOutcome::AlreadyInstalled { version } = outcome
         && !ctx.nodeps
-        && ctx.deep.recurses_at(depth)
+        && ctx.deep.recurses_at(&key.0, depth)
     {
         state
             .installed_walked
@@ -590,7 +590,7 @@ pub(crate) fn enqueue_installed_deps(args: EnqueueInstalledDepsArgs<'_>) -> Vec<
                 category: &key.0,
                 package: &key.1,
                 version,
-                child_depth: depth + 1,
+                child_depth: child_depth(&key.0, depth),
             },
             &ctx.enqueue_options(),
             EnqueueSinks {

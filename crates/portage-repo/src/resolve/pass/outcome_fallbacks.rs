@@ -219,20 +219,16 @@ pub(crate) fn apply_outcome_fallbacks(
     {
         outcome = PretendOutcome::AlreadyInstalled { version };
     }
-    // A top-level argument under `--update --selective` with no tree or
-    // binary candidate at all but an installed satisfier is already
-    // installed (`Total: 0`); without `--update` (or with `--selective=n`)
-    // it stays a miss (Portage wants the reinstall and fails: the S0-backed
-    // `360-gone-pv` capture).
+    // Nothing to merge for an argument whose installed version is good enough
+    // (`--update`, `--noreplace`, ...): it stays. Without those options the
+    // user asked for a merge, so the miss stands.
     // Portage: depgraph.py, select_files argument handling.
     if matches!(outcome, PretendOutcome::NoVisibleCandidate)
         && owner.is_none()
         && depth == 0
         && !from_disjunction
-        && ctx.update
         && ctx.selective
         && !ctx.empty
-        && !cp_has_tree_or_binary_candidate(ctx.gate(), &ctx.local_binpkg, &key.0, &key.1)
         && let Some(version) = best_installed_matching(atom_root, current_atom, config)
             .filter(|v| !installed_version_masked(&bp.masked_negatives_for(key), &key.0, &key.1, v))
     {

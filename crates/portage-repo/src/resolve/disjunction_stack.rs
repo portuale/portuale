@@ -788,7 +788,7 @@ fn resolve_flip_group(args: ResolveFlipGroupArgs<'_>) -> ControlFlow<(), Vec<Str
         owner: &entry.owner,
         owner_targets_running_root: entry.owner_targets_running_root,
         // Chosen atoms queue one deeper than the deferred entry.
-        depth: entry.depth + 1,
+        depth: child_depth(&entry.owner.0, entry.depth),
         running_tags,
         circular: &bp.circular_dependency,
         queued,
@@ -996,7 +996,7 @@ fn resolve_main_group(args: ResolveMainGroupArgs<'_>) -> ControlFlow<(), Vec<Str
         owner: &entry.owner,
         owner_targets_running_root: entry.owner_targets_running_root,
         // Chosen atoms queue one deeper than the deferred entry.
-        depth: entry.depth + 1,
+        depth: child_depth(&entry.owner.0, entry.depth),
         running_tags,
         circular: circular_view,
         queued,

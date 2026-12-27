@@ -34,3 +34,6 @@ The installed fallbacks and reinstall flips applied to a resolved outcome.
 ## fn installed_hidden_by_package_mask
 
 True when an atom with a built slot operator (`slot/sub=`) matches only an installed instance that `package.mask` hides while a visible candidate exists. The caller loosens the atom to the plain slot and re-resolves, so the visible version replaces the masked one and the slot-operator scan rebuilds the holders. Portage: `depgraph.py`, `_slot_operator_update_probe`. Backlog #1089; the `minimize_children` prediction in `initial_outcome.rs` uses the same test so it does not pre-pin the masked instance.
+
+## fn apply_outcome_fallbacks (argument with only masked ebuilds)
+- #1273: the top-level arm no longer asks that the package has no ebuild at all. In a selective run (`--update`, `--noreplace`, `--newuse`, ...) an installed version that satisfies the argument stays when nothing can be merged, as Portage does; without them the masked-package error stands. In the bridge `KeptInstalled::offers_installed_only` does the same.

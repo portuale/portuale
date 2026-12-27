@@ -336,7 +336,7 @@ pub(crate) fn expand_resolved_slot_with_flipped_use(
         key,
         bp,
         // Delta atoms queue one deeper than the flipped package.
-        depth: existing_depth + 1,
+        depth: child_depth(&key.0, existing_depth),
     }) {
         ControlFlow::Continue(out) => out,
         ControlFlow::Break(()) => return,

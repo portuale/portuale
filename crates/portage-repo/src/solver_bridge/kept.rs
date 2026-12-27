@@ -23,6 +23,9 @@ pub(crate) struct KeptInstalled {
     pub(crate) autounmask_use: HashMap<String, Vec<(String, bool)>>,
     /// Deep expansion requested (`--deep` or `--emptytree`): no leaf rule.
     pub(crate) deep: bool,
+    /// An installed version without a usable ebuild may stay: the run walks
+    /// installed packages, or the user did not ask to merge again.
+    pub(crate) offers_installed_only: bool,
     /// `--deep=N` expansion allowlist: installed cpvs whose min dep depth
     /// from the top atoms is `< N` (Portage `_too_deep`). `None` for
     /// unlimited deep/emptytree (every installed cpv expands) and without
@@ -270,7 +273,7 @@ impl KeptInstalled {
                 .filter(|inst| {
                     depths
                         .get(&format!("{}/{}", inst.category, inst.package))
-                        .is_some_and(|depth| *depth < *n)
+                        .is_some_and(|depth| crate::child_depth(&inst.category, *depth) <= *n)
                 })
                 .map(|inst| inst.cpv())
                 .collect()
@@ -295,6 +298,7 @@ impl KeptInstalled {
             use_drift,
             autounmask_use: HashMap::new(),
             deep,
+            offers_installed_only: deep || (req.selective && !req.empty),
             deep_allowed,
             downgrade,
             with_bdeps: req.with_bdeps,

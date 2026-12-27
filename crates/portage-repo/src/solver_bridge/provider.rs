@@ -207,7 +207,7 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
         // (`provider/mod.rs:742-753`) never stands in for them. Portage
         // expands them from the vdb with moves applied
         // (resolve/installed_meta.rs:126-130).
-        if self.kept.deep
+        if self.kept.offers_installed_only
             && let Some((category, package)) = cp.split_once('/')
         {
             for (version, _, _) in installed_candidates(&self.lazy.root, category, package) {

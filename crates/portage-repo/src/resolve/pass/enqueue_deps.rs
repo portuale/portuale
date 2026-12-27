@@ -942,7 +942,7 @@ pub(crate) fn enqueue_entry_deps(args: EnqueueEntryDepsArgs<'_>) {
         circular_view,
         queued: &scope.queued,
         // Children of this expansion live one deeper than the entry.
-        depth: depth + 1,
+        depth: child_depth(&key.0, depth),
     }) else {
         return;
     };

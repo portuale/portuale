@@ -3342,6 +3342,7 @@ fn s6_kept(installed: &[&str], rebuild: &[&str], deep: bool) -> super::KeptInsta
         use_drift: std::collections::HashMap::new(),
         autounmask_use: std::collections::HashMap::new(),
         deep,
+        offers_installed_only: deep,
         deep_allowed: None,
         with_bdeps: false,
     }

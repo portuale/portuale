@@ -18,17 +18,28 @@ pub enum Deep {
 }
 
 impl Deep {
-    /// Whether an already-installed, already-satisfied package at `depth` (0 for a
-    /// directly-requested top-level atom) has its further dependencies walked:
-    /// never for `NotRequested`, always for `Unlimited`, while `depth < n` for
-    /// `Bounded(n)`.
+    /// Whether an already-installed, already-satisfied package of `category` at
+    /// `depth` (0 for a directly-requested top-level atom) has its further
+    /// dependencies walked: never for `NotRequested`, always for `Unlimited`,
+    /// while they are within `n` for `Bounded(n)`.
     // Portage: depgraph.py recurse = deep is True or not _too_deep(_depth_increment(depth, n=1))
-    pub(crate) fn recurses_at(self, depth: u32) -> bool {
+    pub(crate) fn recurses_at(self, category: &str, depth: u32) -> bool {
         match self {
             Deep::NotRequested => false,
             Deep::Unlimited => true,
-            Deep::Bounded(n) => depth < n,
+            Deep::Bounded(n) => child_depth(category, depth) <= n,
         }
+    }
+}
+
+/// The depth of the dependencies of a package at `depth`. A dependency on a
+/// virtual asks for its provider, so the virtual adds no level of its own.
+// Portage: depgraph.py, _wrapped_select_atoms (virt_depth)
+pub(crate) fn child_depth(category: &str, depth: u32) -> u32 {
+    if category == "virtual" {
+        depth.max(1)
+    } else {
+        depth + 1
     }
 }
 
@@ -239,7 +250,7 @@ pub(crate) struct EnqueueFlatDepsArgs<'a> {
     pub(crate) owner_targets_running_root: bool,
 }
 
-/// Queues every atom in `flat_deps` onto `queue` at `depth + 1`, owned by
+/// Queues every atom in `flat_deps` onto `queue` one level deeper, owned by
 /// `key`/`version`, splitting blockers into `pending_blockers` instead. Shared
 /// by the normal-deps queueing and the `--with-test-deps` follow-up so the two
 /// can't drift apart.
@@ -338,7 +349,7 @@ pub(crate) fn enqueue_flat_deps(args: EnqueueFlatDepsArgs<'_>) {
         }
         let item = QueueItem {
             atom: tok,
-            depth: depth + 1,
+            depth: child_depth(&key.0, depth),
             owner: Some(key.clone()),
             owner_version: Some(version.to_string()),
             owner_targets_running_root,
