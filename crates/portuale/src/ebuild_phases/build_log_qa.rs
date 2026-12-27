@@ -56,7 +56,7 @@ pub(crate) fn report_build_log_qa(args: ReportBuildLogQaArgs<'_>) -> Result<(), 
     } else {
         raw
     };
-    let filter = qa_configure_options_filter(build_info)?;
+    let filter = qa_pattern_filter(&build_info.join("QA_CONFIGURE_OPTIONS"));
     let found = scan_build_log(&String::from_utf8_lossy(&bytes), filter.as_ref());
     if !found.configure_options.is_empty() {
         eprintln!("QA Notice: Unrecognized configure options:");
@@ -75,29 +75,38 @@ pub(crate) fn report_build_log_qa(args: ReportBuildLogQaArgs<'_>) -> Result<(), 
     Ok(())
 }
 
-/// `build-info/QA_CONFIGURE_OPTIONS`'s whitespace-separated `^...$` patterns.
-fn qa_configure_options_filter(build_info: &Path) -> Result<Option<regex::Regex>, String> {
-    let path = build_info.join("QA_CONFIGURE_OPTIONS");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return Ok(None);
+/// Compiles the whitespace-separated `^...$` patterns of one QA filter file.
+/// A missing or empty file yields `None`; a pattern Rust's regex refuses
+/// (Python look-ahead is legal there) warns and is ignored, never failing
+/// the build.
+pub(crate) fn qa_pattern_filter(path: &Path) -> Option<regex::Regex> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return None;
     };
-    let options: Vec<&str> = text.split_whitespace().collect();
-    if options.is_empty() {
-        return Ok(None);
+    let patterns: Vec<&str> = text.split_whitespace().collect();
+    if patterns.is_empty() {
+        return None;
     }
-    let pattern = if options.len() > 1 {
-        let joined = options
+    let pattern = if patterns.len() > 1 {
+        let joined = patterns
             .iter()
-            .map(|x| format!("({x})"))
+            .map(|p| format!("({p})"))
             .collect::<Vec<_>>()
             .join("|");
         format!("^({joined})$")
     } else {
-        format!("^{}$", options[0])
+        format!("^{}$", patterns[0])
     };
-    regex::Regex::new(&pattern)
-        .map(Some)
-        .map_err(|e| format!("{}: {e}", path.display()))
+    match regex::Regex::new(&pattern) {
+        Ok(re) => Some(re),
+        Err(e) => {
+            eprintln!(
+                "warning: invalid pattern in {}: {e}; ignoring the filter",
+                path.display()
+            );
+            None
+        }
+    }
 }
 
 /// Splits a log into the two notice lists, dropping filtered configure options.

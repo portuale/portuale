@@ -171,7 +171,7 @@ fn validate_desktop_files(
         return Ok(());
     };
     let xdg_prefixes = xdg_application_prefixes(build_env);
-    let qa_filter = qa_desktop_file_filter(env)?;
+    let qa_filter = qa_pattern_filter(&env.build_info().join("QA_DESKTOP_FILE"));
     let mut errors: Vec<String> = Vec::new();
     visit_image(d, &mut |path, meta| {
         if !meta.file_type().is_file()
@@ -229,31 +229,6 @@ fn xdg_application_prefixes(build_env: &[(String, String)]) -> Vec<String> {
         .filter(|d| !d.is_empty())
         .map(|d| format!("{}/applications/", d.trim_end_matches('/')))
         .collect()
-}
-
-/// `QA_DESKTOP_FILE`'s whitespace-separated `^...$` patterns, if present.
-fn qa_desktop_file_filter(env: &Environment) -> Result<Option<Regex>, String> {
-    let path = env.build_info().join("QA_DESKTOP_FILE");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return Ok(None);
-    };
-    let patterns: Vec<&str> = text.split_whitespace().collect();
-    if patterns.is_empty() {
-        return Ok(None);
-    }
-    let pattern = if patterns.len() > 1 {
-        let joined = patterns
-            .iter()
-            .map(|p| format!("({p})"))
-            .collect::<Vec<_>>()
-            .join("|");
-        format!("^({joined})$")
-    } else {
-        format!("^{}$", patterns[0])
-    };
-    Regex::new(&pattern)
-        .map(Some)
-        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Applies Portage's ignored-message, ShowIn exemption and trivial-warning filters.
