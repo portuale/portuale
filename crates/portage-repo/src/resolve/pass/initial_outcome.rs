@@ -94,11 +94,10 @@ pub(crate) fn resolve_initial_outcome(
     // Portage `_minimize_children`: per cp with two or more distinct picks,
     // re-point an atom whose pick another selection also satisfies at that
     // one (installed first, ascending). The collapse point: the owner's
-    // contiguous same-cp siblings resolve as a group and pin every member.
-    // `||`-chosen atoms stay out, like the per-disjunction call.
+    // contiguous same-cp siblings resolve as a group and pin every member,
+    // plain and `||`-chosen alike but never mixed.
     // Portage: depgraph.py, _minimize_children
     if let Some(o) = owner.as_ref()
-        && !from_disjunction
         && !state.minimize_pins.contains_key(&(
             o.clone(),
             current_atom.to_string(),
@@ -111,7 +110,10 @@ pub(crate) fn resolve_initial_outcome(
             item_targets_running_root,
         )];
         for it in state.queue.iter() {
-            if it.owner.as_ref() != Some(o) || it.depth != depth || it.from_disjunction {
+            if it.owner.as_ref() != Some(o)
+                || it.depth != depth
+                || it.from_disjunction != from_disjunction
+            {
                 break;
             }
             // One group per resolving root: the roots have their own installed

@@ -16,6 +16,90 @@ fn uselist(flags: &[&str]) -> HashSet<String> {
     flags.iter().map(|s| s.to_string()).collect()
 }
 
+fn dnf_specs(specs: &[&str]) -> Option<Vec<NormalizedGroup>> {
+    let groups: Vec<Vec<String>> = specs.iter().map(|s| toks(s)).collect();
+    overlap_dnf_specs(OverlapDnfSpecsArgs {
+        groups: &groups,
+        use_flags: &uselist(&[]),
+    })
+}
+
+fn or_spec(alternatives: &[&[&str]]) -> NormalizedGroup {
+    NormalizedGroup::Or(
+        alternatives
+            .iter()
+            .map(|alt| alt.iter().map(|s| s.to_string()).collect())
+            .collect(),
+    )
+}
+
+#[test]
+fn overlap_dnf_merges_two_shared_groups_like_portage() {
+    // Portage test_overlap_dnf: `|| ( A B ) || ( B C )` becomes one group
+    // over the cartesian product of conjunctions.
+    let got = dnf_specs(&["|| ( cat/A cat/B )", "|| ( cat/B cat/C )"]).unwrap();
+    assert_eq!(
+        got,
+        vec![or_spec(&[
+            &["cat/A", "cat/B"],
+            &["cat/A", "cat/C"],
+            &["cat/B", "cat/B"],
+            &["cat/B", "cat/C"],
+        ])]
+    );
+}
+
+#[test]
+fn overlap_dnf_merges_a_transitive_component_and_keeps_others() {
+    // Portage test_overlap_dnf third case: the shared B links groups 1 and 3;
+    // the non-overlapping pair stays a separate group.
+    let got = dnf_specs(&[
+        "|| ( cat/A cat/B )",
+        "|| ( cat/C cat/D )",
+        "|| ( ( cat/B cat/E ) cat/F )",
+    ])
+    .unwrap();
+    assert_eq!(
+        got,
+        vec![
+            or_spec(&[
+                &["cat/A", "cat/B", "cat/E"],
+                &["cat/A", "cat/F"],
+                &["cat/B", "cat/B", "cat/E"],
+                &["cat/B", "cat/F"],
+            ]),
+            or_spec(&[&["cat/C"], &["cat/D"]]),
+        ]
+    );
+}
+
+#[test]
+fn overlap_dnf_dedups_identical_groups_like_portage() {
+    // Portage testOverlapDNFDuplicate: duplicate any-of blocks collapse to
+    // one group instead of an exponential DNF expansion.
+    let got = dnf_specs(&[
+        "|| ( cat/A cat/B )",
+        "|| ( cat/C cat/D )",
+        "|| ( cat/A cat/B )",
+    ])
+    .unwrap();
+    assert_eq!(
+        got,
+        vec![
+            or_spec(&[&["cat/A"], &["cat/B"]]),
+            or_spec(&[&["cat/C"], &["cat/D"]]),
+        ]
+    );
+}
+
+#[test]
+fn overlap_dnf_leaves_non_overlapping_groups_untouched() {
+    assert_eq!(
+        dnf_specs(&["|| ( cat/A cat/B )", "|| ( cat/C cat/D )",]),
+        None
+    );
+}
+
 #[test]
 fn split_leaves_group_free_strings_untouched() {
     // No `||`: nothing defers, so the walk stays byte-identical.

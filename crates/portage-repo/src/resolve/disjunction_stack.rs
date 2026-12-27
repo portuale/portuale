@@ -213,7 +213,14 @@ pub(crate) fn pop_disjunction(args: PopDisjunctionArgs<'_>) -> bool {
         return false;
     };
     let queued: Vec<QueueItem> = state.queue.iter().cloned().collect();
-    for group in &entry.groups {
+    let prepared_groups = prepare_entry_groups(PrepareEntryGroupsArgs {
+        entry: &entry,
+        state,
+        ctx,
+        config,
+        union_constraints,
+    });
+    for group in &prepared_groups {
         let chosen = match &entry.site {
             DeferredSite::Main { running_tags, .. } => resolve_main_group(ResolveMainGroupArgs {
                 group,
@@ -282,6 +289,455 @@ pub(crate) fn pop_disjunction(args: PopDisjunctionArgs<'_>) -> bool {
         });
     }
     true
+}
+
+/// One `||` group after conditionals are applied, split into its alternatives
+/// (each alternative a conjunction of atom tokens) or a plain conjunction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NormalizedGroup {
+    Plain(Vec<String>),
+    Or(Vec<Vec<String>>),
+}
+
+/// The values [`prepare_entry_groups`] reads from its caller.
+struct PrepareEntryGroupsArgs<'a, 'b> {
+    entry: &'a DeferredDisjunction,
+    state: &'a PassState,
+    ctx: &'a ResolveCtx<'b>,
+    config: &'a Config,
+    union_constraints: &'a HashMap<(String, String), Vec<String>>,
+}
+
+/// Apply overlap DNF to an entry's groups, then sort disjunction alternatives
+/// by new-slot count when DNF applied (Portage's `minimize_slots`).
+fn prepare_entry_groups(args: PrepareEntryGroupsArgs<'_, '_>) -> Vec<Vec<String>> {
+    let PrepareEntryGroupsArgs {
+        entry,
+        state,
+        ctx,
+        config,
+        union_constraints,
+    } = args;
+    let Some(mut specs) = overlap_dnf_specs(OverlapDnfSpecsArgs {
+        groups: &entry.groups,
+        use_flags: &entry.use_flags,
+    }) else {
+        return entry.groups.clone();
+    };
+    for spec in &mut specs {
+        if let NormalizedGroup::Or(alternatives) = spec {
+            alternatives.sort_by_key(|atoms| {
+                alternative_new_slot_count(AlternativeNewSlotCountArgs {
+                    atoms,
+                    entry,
+                    state,
+                    ctx,
+                    config,
+                    union_constraints,
+                })
+            });
+        }
+    }
+    specs.iter().map(serialize_normalized_group).collect()
+}
+
+/// The values [`overlap_dnf_specs`] reads from its caller.
+pub(crate) struct OverlapDnfSpecsArgs<'a> {
+    pub(crate) groups: &'a [Vec<String>],
+    pub(crate) use_flags: &'a HashSet<String>,
+}
+
+/// Portage `_overlap_dnf`: combine overlapping `||` groups into one group
+/// whose alternatives are conjunctions, preserving duplicate-group dedup and
+/// non-overlapping groups. `None` leaves the input untouched.
+// Portage: lib/portage/dep/dep_check.py, _overlap_dnf
+pub(crate) fn overlap_dnf_specs(args: OverlapDnfSpecsArgs<'_>) -> Option<Vec<NormalizedGroup>> {
+    let OverlapDnfSpecsArgs { groups, use_flags } = args;
+    let normalized: Vec<NormalizedGroup> = groups
+        .iter()
+        .map(|g| normalize_group(g, use_flags))
+        .collect::<Option<Vec<_>>>()?;
+    let comps = overlap_components(&normalized);
+    let overlap = comps.iter().any(|comp| {
+        comp.len() > 1
+            && comp
+                .iter()
+                .any(|&gi| matches!(normalized[gi], NormalizedGroup::Or(_)))
+    });
+    if !overlap {
+        return None;
+    }
+    let mut result: Vec<NormalizedGroup> = normalized
+        .iter()
+        .filter(|s| matches!(s, NormalizedGroup::Plain(_)))
+        .cloned()
+        .collect();
+    for comp in comps {
+        push_dnf_component(&mut result, &comp, &normalized);
+    }
+    Some(result)
+}
+
+/// Connected components of groups sharing a non-blocker atom `cat/pkg`.
+fn overlap_components(normalized: &[NormalizedGroup]) -> Vec<Vec<usize>> {
+    let n = normalized.len();
+    let mut cp_groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for (gi, spec) in normalized.iter().enumerate() {
+        let NormalizedGroup::Or(alternatives) = spec else {
+            continue;
+        };
+        let mut seen_cp: HashSet<String> = HashSet::new();
+        for alt in alternatives {
+            for atom_str in alt {
+                let Some(atom) = parse_dep_atom(atom_str, "or_preference") else {
+                    continue;
+                };
+                if atom.blocker != portage_dep::Blocker::None {
+                    continue;
+                }
+                let cp = format!("{}/{}", atom.category, atom.package);
+                if seen_cp.insert(cp.clone()) {
+                    cp_groups.entry(cp).or_default().push(gi);
+                }
+            }
+        }
+    }
+    let mut parent: Vec<usize> = (0..n).collect();
+    for members in cp_groups.values() {
+        for pair in members.windows(2) {
+            union_groups(&mut parent, pair[0], pair[1]);
+        }
+    }
+    let mut comps: Vec<Vec<usize>> = Vec::new();
+    let mut by_root: HashMap<usize, usize> = HashMap::new();
+    for gi in 0..n {
+        let root = find_group(&mut parent, gi);
+        if let Some(&ci) = by_root.get(&root) {
+            comps[ci].push(gi);
+        } else {
+            by_root.insert(root, comps.len());
+            comps.push(vec![gi]);
+        }
+    }
+    comps
+}
+
+/// Append one overlap component's output: a lone group unchanged, duplicate
+/// groups deduplicated, or their DNF product.
+fn push_dnf_component(
+    result: &mut Vec<NormalizedGroup>,
+    comp: &[usize],
+    normalized: &[NormalizedGroup],
+) {
+    if comp.len() == 1 {
+        let spec = &normalized[comp[0]];
+        if matches!(spec, NormalizedGroup::Or(_)) {
+            result.push(spec.clone());
+        }
+        return;
+    }
+    let mut seen_repr: HashSet<String> = HashSet::new();
+    let mut unique: Vec<&Vec<Vec<String>>> = Vec::new();
+    for &gi in comp {
+        let NormalizedGroup::Or(alternatives) = &normalized[gi] else {
+            continue;
+        };
+        let repr = canonical_or(alternatives);
+        if seen_repr.insert(repr) {
+            unique.push(alternatives);
+        }
+    }
+    if unique.len() == 1 {
+        result.push(NormalizedGroup::Or(unique[0].clone()));
+    } else if unique.len() > 1 {
+        result.push(NormalizedGroup::Or(dnf_product(&unique)));
+    }
+}
+
+fn find_group(parent: &mut [usize], x: usize) -> usize {
+    if parent[x] != x {
+        parent[x] = find_group(parent, parent[x]);
+    }
+    parent[x]
+}
+
+fn union_groups(parent: &mut [usize], a: usize, b: usize) {
+    let ra = find_group(parent, a);
+    let rb = find_group(parent, b);
+    if ra != rb {
+        parent[rb] = ra;
+    }
+}
+
+fn canonical_or(alternatives: &[Vec<String>]) -> String {
+    let mut out = String::from("||(");
+    for alt in alternatives {
+        out.push('(');
+        out.push_str(&alt.join(" "));
+        out.push(')');
+    }
+    out.push(')');
+    out
+}
+
+/// Cartesian product of group alternatives, concatenating each conjunction in
+/// Portage's rightmost-fastest order.
+fn dnf_product(groups: &[&Vec<Vec<String>>]) -> Vec<Vec<String>> {
+    let mut products: Vec<Vec<String>> = vec![Vec::new()];
+    for group in groups {
+        let mut next: Vec<Vec<String>> = Vec::new();
+        for combo in &products {
+            for alt in group.iter() {
+                let mut joined = combo.clone();
+                joined.extend(alt.iter().cloned());
+                next.push(joined);
+            }
+        }
+        products = next;
+    }
+    products
+}
+
+fn normalize_group(tokens: &[String], use_flags: &HashSet<String>) -> Option<NormalizedGroup> {
+    let normalized = portage_use_reduce::use_reduce_structured(
+        tokens,
+        use_flags,
+        portage_use_reduce::MatchMode::Normal,
+    )
+    .ok()?;
+    if normalized.first().map(String::as_str) == Some("||") {
+        if normalized.get(1).map(String::as_str) != Some("(")
+            || normalized.last().map(String::as_str) != Some(")")
+        {
+            return None;
+        }
+        let inner = &normalized[2..normalized.len() - 1];
+        let mut alternatives: Vec<Vec<String>> = Vec::new();
+        let mut i = 0;
+        while i < inner.len() {
+            if inner[i] == "(" {
+                let mut depth = 0usize;
+                let mut j = i;
+                while j < inner.len() {
+                    if inner[j] == "(" {
+                        depth += 1;
+                    } else if inner[j] == ")" {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    j += 1;
+                }
+                if depth != 0 || j >= inner.len() {
+                    return None;
+                }
+                alternatives.push(flatten_atoms(&inner[i + 1..j])?);
+                i = j + 1;
+            } else {
+                alternatives.push(flatten_atoms(&inner[i..i + 1])?);
+                i += 1;
+            }
+        }
+        Some(NormalizedGroup::Or(alternatives))
+    } else {
+        Some(NormalizedGroup::Plain(flatten_atoms(&normalized)?))
+    }
+}
+
+fn flatten_atoms(tokens: &[String]) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for token in tokens {
+        match token.as_str() {
+            "(" | ")" => {}
+            "||" => return None,
+            s if s.ends_with('?') => return None,
+            _ => out.push(token.clone()),
+        }
+    }
+    Some(out)
+}
+
+fn serialize_normalized_group(spec: &NormalizedGroup) -> Vec<String> {
+    match spec {
+        NormalizedGroup::Plain(atoms) => atoms.clone(),
+        NormalizedGroup::Or(alternatives) => {
+            let mut out = vec!["||".to_string(), "(".to_string()];
+            for alt in alternatives {
+                out.push("(".to_string());
+                out.extend(alt.iter().cloned());
+                out.push(")".to_string());
+            }
+            out.push(")".to_string());
+            out
+        }
+    }
+}
+
+/// The values [`alternative_new_slot_count`] reads from its caller.
+struct AlternativeNewSlotCountArgs<'a, 'b> {
+    atoms: &'a [String],
+    entry: &'a DeferredDisjunction,
+    state: &'a PassState,
+    ctx: &'a ResolveCtx<'b>,
+    config: &'a Config,
+    union_constraints: &'a HashMap<(String, String), Vec<String>>,
+}
+
+/// Portage `dep_zapdeps`'s `new_slot_count`: distinct non-virtual slots an
+/// alternative would select that are neither installed nor graph nodes.
+fn alternative_new_slot_count(args: AlternativeNewSlotCountArgs<'_, '_>) -> usize {
+    let AlternativeNewSlotCountArgs {
+        atoms,
+        entry,
+        state,
+        ctx,
+        config,
+        union_constraints,
+    } = args;
+    let scope = alternative_scope(atoms, entry, ctx);
+    let scoped_entries: Option<Vec<GraphEntry>> = scope.cross_active.then(|| {
+        state
+            .entries
+            .iter()
+            .filter(|e| e.targets_running_root == scope.grp_running)
+            .cloned()
+            .collect()
+    });
+    let entries_view: &[GraphEntry] = scoped_entries.as_deref().unwrap_or(&state.entries);
+    count_new_slots(CountNewSlotsArgs {
+        atoms,
+        probe: OrProbe {
+            gate: ctx.gate(),
+            root: &scope.root,
+            config,
+        },
+        root: &scope.root,
+        entries: entries_view,
+        union_constraints,
+    })
+}
+
+struct AlternativeScope {
+    root: PathBuf,
+    grp_running: bool,
+    cross_active: bool,
+}
+
+fn alternative_scope(
+    atoms: &[String],
+    entry: &DeferredDisjunction,
+    ctx: &ResolveCtx<'_>,
+) -> AlternativeScope {
+    let (grp_running, cross_active) = match &entry.site {
+        DeferredSite::Main { running_tags, .. } | DeferredSite::Flip { running_tags, .. } => {
+            let running = ctx.cross_root().is_some()
+                && !atoms.is_empty()
+                && atoms.iter().all(|a| running_tags.contains(a));
+            (running, ctx.cross_root().is_some())
+        }
+        DeferredSite::Installed {
+            running_tags,
+            cross_active,
+            ..
+        } => {
+            let running = *cross_active
+                && !atoms.is_empty()
+                && atoms.iter().all(|a| running_tags.contains(a));
+            (running, *cross_active)
+        }
+    };
+    AlternativeScope {
+        root: group_root(entry, ctx, grp_running),
+        grp_running,
+        cross_active,
+    }
+}
+
+fn group_root(entry: &DeferredDisjunction, ctx: &ResolveCtx<'_>, grp_running: bool) -> PathBuf {
+    match &entry.site {
+        DeferredSite::Main { .. } | DeferredSite::Flip { .. } => {
+            if grp_running {
+                ctx.cross_root()
+                    .expect("running-root group without a cross root")
+                    .to_path_buf()
+            } else {
+                ctx.root.to_path_buf()
+            }
+        }
+        DeferredSite::Installed {
+            resolve_root,
+            root_deps_running_root,
+            ..
+        } => {
+            if grp_running {
+                root_deps_running_root
+                    .clone()
+                    .unwrap_or_else(|| resolve_root.clone())
+            } else {
+                resolve_root.clone()
+            }
+        }
+    }
+}
+
+struct CountNewSlotsArgs<'a> {
+    atoms: &'a [String],
+    probe: OrProbe<'a>,
+    root: &'a Path,
+    entries: &'a [GraphEntry],
+    union_constraints: &'a HashMap<(String, String), Vec<String>>,
+}
+
+fn count_new_slots(args: CountNewSlotsArgs<'_>) -> usize {
+    let CountNewSlotsArgs {
+        atoms,
+        probe,
+        root,
+        entries,
+        union_constraints,
+    } = args;
+    let mut seen_slots: HashSet<(String, String, String)> = HashSet::new();
+    let mut count = 0;
+    for atom_str in atoms {
+        let Some(atom) = parse_dep_atom(atom_str, "or_preference") else {
+            continue;
+        };
+        if atom.blocker != portage_dep::Blocker::None || atom.category == "virtual" {
+            continue;
+        }
+        let extra = union_constraints
+            .get(&(atom.category.clone(), atom.package.clone()))
+            .map_or(&[][..], Vec::as_slice);
+        let Some((_, slot)) = OrView::Normal.highest_available(probe, &atom, atom_str, extra)
+        else {
+            continue;
+        };
+        let key = (atom.category.clone(), atom.package.clone(), slot);
+        if !seen_slots.insert(key.clone()) {
+            continue;
+        }
+        if !slot_present(root, entries, &key) {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn slot_present(root: &Path, entries: &[GraphEntry], key: &(String, String, String)) -> bool {
+    let installed = installed_candidates(root, &key.0, &key.1)
+        .iter()
+        .any(|(_, installed_slot, _)| installed_slot == &key.2);
+    let in_graph = entries.iter().any(|e| {
+        e.category == key.0
+            && e.package == key.1
+            && e.slot.as_deref() == Some(key.2.as_str())
+            && !matches!(
+                e.outcome,
+                PretendOutcome::Uninstall { .. } | PretendOutcome::NoVisibleCandidate
+            )
+    });
+    installed || in_graph
 }
 
 /// The values [`resolve_flip_group`] reads from its caller.
