@@ -67,10 +67,27 @@ pub(crate) fn flag_is_settable(args: FlagIsSettableArgs<'_>) -> bool {
 /// against `use_deps` (already conditional-evaluated: only plain
 /// `flag`/`-flag` forms are consulted). `None` when nothing needs to
 /// change, a needed flag isn't in the candidate's IUSE at all, or any
-/// needed change is blocked by `flag_is_settable` (a partially-fixable
-/// atom suggests nothing, rather than a change that wouldn't resolve).
+/// needed change is blocked by `flag_is_settable` or breaks the candidate's
+/// `REQUIRED_USE` (a partially-fixable atom suggests nothing, rather than a
+/// change that wouldn't resolve).
 /// Portage: can_adjust_use (whole-atom rejection)
 pub(crate) fn suggested_use_flip(
+    candidate: &Candidate,
+    category: &str,
+    package: &str,
+    use_deps: &[portage_dep::UseDep],
+    config: &portage_profile::Config,
+) -> Option<Vec<(String, bool)>> {
+    let changes = needed_use_changes(candidate, category, package, use_deps, config)?;
+    let (_, use_flags) = candidate_iuse_and_use(candidate, category, package, config)?;
+    let cp = (category, package);
+    constraints_broken_by(candidate, cp, &changes, &use_flags, config)
+        .is_none()
+        .then_some(changes)
+}
+
+/// [`suggested_use_flip`] without the `REQUIRED_USE` test.
+pub(crate) fn needed_use_changes(
     candidate: &Candidate,
     category: &str,
     package: &str,
@@ -123,13 +140,6 @@ pub(crate) fn suggested_use_flip(
     }) {
         return None;
     }
-    if candidate.source != CandidateSource::Binary
-        && let Some((required_use, iuse_set)) =
-            required_use_of(candidate, category, package, config)
-        && flip_breaks_required_use(&required_use, &iuse_set, &changes, &use_flags)
-    {
-        return None;
-    }
     changes.sort();
     Some(changes)
 }
@@ -155,17 +165,21 @@ fn required_use_of(
     Some((required_use.to_string(), iuse_set))
 }
 
-/// Whether applying `changes` to `use_flags` turns a satisfied REQUIRED_USE
-/// of the candidate into an unsatisfied one. Such a flip is never offered:
-/// taking it would only trade an unmet USE dependency for an unmet
-/// REQUIRED_USE on the same package.
-/// Portage: depgraph.py, _pkg_use_enabled (`required_use_satisfied`)
-fn flip_breaks_required_use(
-    required_use: &str,
-    iuse_set: &HashSet<String>,
+/// The `REQUIRED_USE` of `candidate`, readable, when `changes` would turn it
+/// from satisfied into unsatisfied. Such a change only trades one failure for
+/// another.
+// Portage: depgraph.py, _pkg_use_enabled, _show_unsatisfied_dep (required_use_warning)
+pub(crate) fn constraints_broken_by(
+    candidate: &Candidate,
+    (category, package): (&str, &str),
     changes: &[(String, bool)],
     use_flags: &HashSet<String>,
-) -> bool {
+    config: &portage_profile::Config,
+) -> Option<String> {
+    if candidate.source == CandidateSource::Binary {
+        return None;
+    }
+    let (required_use, iuse_set) = required_use_of(candidate, category, package, config)?;
     let mut flipped = use_flags.clone();
     for (flag, enabled) in changes {
         if *enabled {
@@ -175,9 +189,10 @@ fn flip_breaks_required_use(
         }
     }
     let holds = |set: &HashSet<String>| {
-        portage_required_use::check_required_use(required_use, set, iuse_set).unwrap_or(true)
+        portage_required_use::check_required_use(&required_use, set, &iuse_set).unwrap_or(true)
     };
-    holds(use_flags) && !holds(&flipped)
+    (holds(use_flags) && !holds(&flipped))
+        .then(|| portage_required_use::human_readable(&required_use))
 }
 
 /// The best `--autounmask-use` suggestion for `category/package`

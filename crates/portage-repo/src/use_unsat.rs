@@ -130,6 +130,15 @@ pub(crate) fn required_use_flags(atom: &portage_dep::Atom) -> Vec<String> {
         .collect()
 }
 
+/// USE changes as the user reads them: `+on -off`.
+pub(crate) fn signed_flags(changes: &[(String, bool)]) -> String {
+    changes
+        .iter()
+        .map(|(flag, on)| format!("{}{flag}", if *on { '+' } else { '-' }))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// One displayed candidate row: `cat/pkg-ver::repo` and its reasons.
 pub(crate) type UseUnsatRow = (String, Vec<String>);
 
@@ -335,12 +344,20 @@ pub(crate) fn use_unsat_scan(
         {
             continue;
         }
-        let mut changes: Vec<String> = need_enable.iter().map(|f| format!("+{f}")).collect();
-        changes.extend(need_disable.iter().map(|f| format!("-{f}")));
-        change_rows.push((
-            output_cpv,
-            vec![format!("Change USE: {}", changes.join(" "))],
-        ));
+        let changes: Vec<(String, bool)> = need_enable
+            .into_iter()
+            .map(|flag| (flag, true))
+            .chain(need_disable.into_iter().map(|flag| (flag, false)))
+            .collect();
+        let cp = (&*display.category, &*display.package);
+        let mut reason = format!("Change USE: {}", signed_flags(&changes));
+        if let Some(broken) = constraints_broken_by(c, cp, &changes, &use_flags, config) {
+            reason.push_str(&format!(
+                ", this change violates use flag constraints defined by {}/{}-{}: '{broken}'",
+                cp.0, cp.1, c.version
+            ));
+        }
+        change_rows.push((output_cpv, vec![reason]));
     }
     if !change_rows.is_empty() {
         // "Only show the latest version": the first (highest-version)

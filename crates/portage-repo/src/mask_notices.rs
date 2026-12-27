@@ -43,7 +43,7 @@ impl MaskedRows {
         let rows = [(row, reasons)];
         let pool = std::slice::from_ref(candidate);
         self.notes
-            .extend(masked_row_notes(pool, repos, &rows, config));
+            .extend(masked_row_notes(pool, repos, &rows, None, config));
         self.rows.extend(rows);
     }
 }

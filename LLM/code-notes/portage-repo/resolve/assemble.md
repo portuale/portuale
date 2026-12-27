@@ -136,3 +136,6 @@ before `final_gates`, so the block is also printed there
 
 ## fn assemble_result (runtime-order note)
 - #1228: no "merged before their runtime dependencies" note when a hard cycle ends the run; nothing merges.
+
+## fn collect_autounmask_and_conflicts (USE-line refresh from every asked change)
+- The refresh reads `pass.autounmask_use_changes` after coalescing, not `params.autounmask_use_config` alone: a first flip lives only in the former, so `a` -> `l[x]`, `c` -> `l[z]` showed `USE="x -z"` while asking for `z x` (backlog #1417).

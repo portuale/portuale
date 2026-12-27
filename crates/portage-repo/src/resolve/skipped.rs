@@ -224,7 +224,7 @@ pub(crate) fn missing_dep_full_row(
                 .map(|a| (a.category, a.package))
                 .unwrap_or_else(|| (cat.to_string(), pkg.to_string()));
             let pool = gate.repo_candidates(&acat, &apkg).unwrap_or_default();
-            let notes = masked_row_notes(&pool, gate.repos, &masked, config);
+            let notes = masked_row_notes(&pool, gate.repos, &masked, Some(atom), config);
             SkippedDepDisclosure::Masked(MaskedDepReport {
                 category: acat,
                 package: apkg,

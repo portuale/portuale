@@ -838,12 +838,18 @@ pub(crate) fn collect_autounmask_and_conflicts(
 
     // With `--autounmask-backtrack` off the driver did NOT re-drive the walk
     // after the backward-cascade fold, so the affected entry still shows its
-    // pre-flip USE: re-render just that USE line here (its `flag?`-gated
-    // deps still do not appear).
+    // pre-flip USE: re-render just that USE line here, with every change the
+    // run asks for (its `flag?`-gated deps still do not appear).
     if !ctx.autounmask_backtrack_enabled && !params.autounmask_use_config.is_empty() {
-        let tier = autounmask_use_tier(&params.autounmask_use_config);
         let mut tier_config = ctx.config.clone();
-        tier_config.autounmask_use = tier;
+        tier_config.autounmask_use = pass
+            .autounmask_use_changes
+            .iter()
+            .map(|change| {
+                let flags = change.token.split_whitespace().map(String::from);
+                (change.atom.clone(), flags.collect())
+            })
+            .collect();
         for cp in params.autounmask_use_config.keys() {
             refresh_entry_use_display(ctx.gate(), &mut pass.entries, ctx.root, cp, &tier_config);
         }
@@ -978,7 +984,7 @@ pub(crate) fn finalize_dep_reports(pass: &mut PassResult, ctx: &ResolveCtx<'_>) 
         let pool = ctx
             .repo_candidates(&rep.category, &rep.package)
             .unwrap_or_default();
-        rep.notes = masked_row_notes(&pool, &ctx.repos, &rep.masked, ctx.config);
+        rep.notes = masked_row_notes(&pool, &ctx.repos, &rep.masked, Some(&rep.atom), ctx.config);
     }
     // Same walk for the `[use]`-unsatisfied disclosures.
     // Portage: _get_dep_chain.

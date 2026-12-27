@@ -184,7 +184,7 @@ fn show_masked_packages_prints_the_mask_file_comment_once_and_license_paths() {
     let gate = crate::test_gate(&repos);
     let rows = masked_candidates_for_atom(gate, "dev-libs/maskeddep", &config).expect("masked");
     let pool = gate.repo_candidates("dev-libs", "maskeddep").expect("pool");
-    let notes = masked_row_notes(&pool, &repos, &rows, &config);
+    let notes = masked_row_notes(&pool, &repos, &rows, None, &config);
     let (path, comment) = notes[0].mask_comment.clone().expect("a comment");
     assert_eq!(path, root.join("etc/portage/package.mask"));
     assert!(
@@ -198,6 +198,7 @@ fn show_masked_packages_prints_the_mask_file_comment_once_and_license_paths() {
     let note = MaskedRowNotes {
         mask_comment: Some((path.clone(), comment.clone())),
         licenses: vec![("EULA".to_string(), lic)],
+        use_changes: None,
     };
     let two = vec![
         ("a/b-2::r".to_string(), vec!["package.mask".to_string()]),

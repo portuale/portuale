@@ -488,7 +488,13 @@ pub(crate) fn bridge_validate_aborts(
             let pool = gate
                 .repo_candidates(&miss.category, &miss.package)
                 .unwrap_or_default();
-            let notes = crate::masked_row_notes(&pool, gate.repos, &masked, &req.config);
+            let notes = crate::masked_row_notes(
+                &pool,
+                gate.repos,
+                &masked,
+                Some(&miss.display),
+                &req.config,
+            );
             validation.masked_deps.push(MaskedDepReport {
                 category: miss.category.clone(),
                 package: miss.package.clone(),

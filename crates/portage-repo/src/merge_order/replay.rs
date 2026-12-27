@@ -37,6 +37,8 @@ pub(crate) struct WalkReplay {
     pub edges: Vec<(usize, usize, usize)>,
     /// Per `cat/pkg`, the `(parent, dep index)` first needing each USE change.
     pub flip_origin: HashMap<(String, String), (usize, usize)>,
+    /// The entries a USE change was needed on.
+    pub flipped: HashSet<usize>,
     pub failure: Option<ReplayFailure>,
     pub needed: HashMap<(String, String), HashMap<String, bool>>,
 }
@@ -410,6 +412,7 @@ pub(crate) fn replay_key(args: ReplayKeyArgs<'_>) -> bool {
                     return true;
                 }
                 out.flip_origin.entry(tcp.clone()).or_insert((i, ei));
+                out.flipped.insert(t);
                 flips.push((tcp, change));
             }
         }

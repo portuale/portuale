@@ -3314,6 +3314,9 @@ fn assemble_result_use_config_change_refreshes_the_package_line() {
         ("dev-libs".to_string(), "rdisp".to_string()),
         HashMap::from([("alpha".to_string(), true)]),
     );
+    params
+        .autounmask_use_change_records
+        .push(change_163(">=dev-libs/rdisp-1.0", "alpha", &[]));
     let result = assemble_result(&ctx, &params, pass, &config, 0);
     let entry = result
         .entries

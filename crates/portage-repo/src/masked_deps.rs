@@ -411,22 +411,31 @@ pub struct MaskedDepReport {
 
 /// What Portage's `show_masked_packages` prints under one masked row: the
 /// `package.mask` file and the comment above the matching entry, and the
-/// path of each license the row still needs accepting.
+/// path of each license the row still needs accepting. Unlike Portage, also the
+/// USE changes the row needs besides its unmasking.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MaskedRowNotes {
     pub mask_comment: Option<(PathBuf, Vec<String>)>,
     pub licenses: Vec<(String, PathBuf)>,
+    pub use_changes: Option<String>,
 }
 
 /// The notes of each row in `rows`, looked up in `pool` (the candidates the
-/// rows were built from) by version and repo.
+/// rows were built from) by version and repo. `atom` is the dependency that asks
+/// for them.
 // Portage: depgraph.py, show_masked_packages (getmaskingreason, _getMissingLicenses, findLicensePath)
 pub(crate) fn masked_row_notes(
     pool: &[Candidate],
     repos: &[RepoConfig],
     rows: &[(String, Vec<String>)],
+    atom: Option<&str>,
     config: &portage_profile::Config,
 ) -> Vec<MaskedRowNotes> {
+    // drop-ok: the rows were matched with it, and only a note is lost
+    let use_deps = atom
+        .and_then(portage_dep::parse_atom)
+        .and_then(|atom| atom.use_deps)
+        .unwrap_or_default();
     rows.iter()
         .map(|(cpv, reasons)| {
             if reasons.iter().any(|r| r.starts_with("EAPI ")) {
@@ -460,9 +469,30 @@ pub(crate) fn masked_row_notes(
             MaskedRowNotes {
                 mask_comment,
                 licenses,
+                use_changes: use_change_note(c, (&category, &package), &use_deps, config),
             }
         })
         .collect()
+}
+
+/// What `use_deps` ask of a masked `candidate`: unmasking it alone would only
+/// lead to the next failure.
+fn use_change_note(
+    candidate: &Candidate,
+    (category, package): (&str, &str),
+    use_deps: &[portage_dep::UseDep],
+    config: &portage_profile::Config,
+) -> Option<String> {
+    let changes = needed_use_changes(candidate, category, package, use_deps, config)?;
+    let (_, use_flags) = candidate_iuse_and_use(candidate, category, package, config)?;
+    let cp = (category, package);
+    let broken = constraints_broken_by(candidate, cp, &changes, &use_flags, config)
+        .map(|constraints| format!(", which breaks its REQUIRED_USE: {constraints}"));
+    Some(format!(
+        "It also needs USE {}{}",
+        signed_flags(&changes),
+        broken.unwrap_or_default()
+    ))
 }
 
 /// Portage's `portdbapi.findLicensePath`: the first readable
@@ -489,6 +519,9 @@ pub fn show_masked_packages(rows: &[(String, Vec<String>)], notes: &[MaskedRowNo
     for (i, (cpv, reasons)) in rows.iter().enumerate() {
         out.push_str(&format!("- {cpv} (masked by: {})\n", reasons.join(", ")));
         let n = notes.get(i).unwrap_or(&none);
+        if let Some(changes) = &n.use_changes {
+            out.push_str(&format!("  {changes}\n"));
+        }
         if let Some((path, comment)) = &n.mask_comment
             && !shown_comments.contains(&comment)
         {
@@ -697,7 +730,7 @@ pub(crate) fn all_masked_report(
     let masked = masked_candidates_for_atom(gate, atom_str, config)?;
     let atom = portage_dep::parse_atom(atom_str)?;
     let pool = gate.repo_candidates(&atom.category, &atom.package).ok()?;
-    let notes = masked_row_notes(&pool, gate.repos, &masked, config);
+    let notes = masked_row_notes(&pool, gate.repos, &masked, Some(atom_str), config);
     render_all_masked_block(xinfo, masked, &notes, set_member_of, false)
 }
 
@@ -770,7 +803,7 @@ pub(crate) fn all_binary_masked_report_with_respect_use(
     let atom = portage_dep::parse_atom(atom_str)?;
     let masked = masked_rows_for_pool_inner(binaries, atom_str, &atom, config, Some(&gate))?;
     let repos = gate.changed_deps.as_ref().map_or(&[][..], |g| g.gate.repos);
-    let notes = masked_row_notes(binaries, repos, &masked, config);
+    let notes = masked_row_notes(binaries, repos, &masked, Some(atom_str), config);
     render_all_masked_block(xinfo, masked, &notes, None, binary_header)
 }
 

@@ -127,3 +127,6 @@ Masked-dependency reports.
 
 ## 3.0.84 MASKED_USE
 - `atom_all_use_unmasked` treats a flag masked by `MASKED_USE` as masked (it joins the `mask` side of the mask/force probe); `CandidateUseProbe` carries the conditional usemask. `use_unsat` and `dep_chain` include the candidate's conditional usemask in their untouchable set, so "Change USE" suggestions never offer a masked flag.
+
+## fn use_change_note
+- A masked candidate that also misses a `[use]` of the asking dependency says so: `It also needs USE +x`, and `, which breaks its REQUIRED_USE: x? ( y )` when it does (backlog #1251). Portage does not print this in the masked block; charter property 5: unmasking alone would only lead to the next failure.
