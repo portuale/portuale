@@ -718,14 +718,6 @@ impl PretendEntry for SourcePretendEntry<'_> {
     }
 }
 
-/// What [`note_landed`] tells the dispatch loop after one built entry lands.
-enum Landed {
-    /// Keep scheduling.
-    Continue,
-    /// Stop the pass now (a non-`--keep-going` failure killed the rest).
-    Stop,
-}
-
 /// Arguments of [`land_built_entry`].
 pub(crate) struct LandBuiltEntryArgs<'a> {
     pub(crate) idx: usize,
@@ -794,7 +786,6 @@ pub(crate) struct NoteLandedArgs<'a, 'b> {
     pub(crate) root: &'a Path,
     pub(crate) system_gate_forced: bool,
     pub(crate) keep_going: bool,
-    pub(crate) registry: &'a std::sync::Mutex<ebuild_phases::SchedulerRegistry>,
     pub(crate) report: &'a FailReport<'b>,
     pub(crate) ledger: &'a mut Ledger,
     pub(crate) unreported: &'a mut Vec<String>,
@@ -802,7 +793,6 @@ pub(crate) struct NoteLandedArgs<'a, 'b> {
     pub(crate) skip: &'a mut HashSet<usize>,
     pub(crate) gone: &'a mut HashSet<usize>,
     pub(crate) pass_report: &'a mut MergePassReport,
-    pub(crate) wait_queue: &'a mut VecDeque<(usize, PathBuf)>,
     pub(crate) display: &'a StatusDisplay,
     pub(crate) halted: &'a mut bool,
     pub(crate) pending_rebuilds: &'a mut PendingRebuilds,
@@ -810,10 +800,9 @@ pub(crate) struct NoteLandedArgs<'a, 'b> {
 
 /// The shared bookkeeping for one landed build: success merges into the
 /// schedule and the resume list, failure reports and (without
-/// `--keep-going`) stops the pass. A stop also clears the merge-wait
-/// queue: terminated runs never drain it.
+/// `--keep-going`) stops new dispatch while running builds finish.
 // Portage: _emerge/Scheduler.py, _task_complete
-fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
+fn note_landed(args: NoteLandedArgs<'_, '_>) {
     let NoteLandedArgs {
         idx,
         failure,
@@ -825,7 +814,6 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
         root,
         system_gate_forced,
         keep_going,
-        registry,
         report,
         ledger,
         unreported,
@@ -833,7 +821,6 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
         skip,
         gone,
         pass_report,
-        wait_queue,
         display,
         halted,
         pending_rebuilds,
@@ -910,16 +897,16 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
             if !ledger.failed(report, &entries[idx], &e) {
                 unreported.push(e);
             }
-            if !keep_going {
-                // Without `--keep-going` no new work is scheduled and
-                // still-running builds are killed, not waited out.
-                ebuild_phases::kill_registered_children(registry);
-                wait_queue.clear();
-                display.set_merge_wait(0);
-                return Landed::Stop;
-            }
             if !postinst {
                 gone.insert(idx);
+            }
+            if !keep_going {
+                // No new work starts; running builds finish and merge.
+                // Portage: _emerge/Scheduler.py, _keep_scheduling
+                *halted = true;
+                return;
+            }
+            if !postinst {
                 // A `--cycle-break` entry has the same mergelist entry as
                 // its final build; drop every copy.
                 let failed_cpv = resume_cpv(&entries[idx]);
@@ -973,7 +960,6 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) -> Landed {
             }
         }
     }
-    Landed::Continue
 }
 
 /// Arguments of [`unsatisfied_system_runtime_deps`].
@@ -1401,9 +1387,9 @@ pub(crate) fn builddir_is_free(
 /// a build. `jobs == usize::MAX` (a bare `--jobs`) means "as many as the
 /// graph allows".
 ///
-/// Known cuts: each build's phase output goes to its own `${T}/build.log`
-/// (captured), and a non-`--keep-going` failure stops scheduling new work
-/// and kills still-running builds.
+/// Each build's phase output goes to its own `${T}/build.log` (captured).
+/// A non-`--keep-going` failure stops scheduling new work; running builds
+/// finish and merge.
 pub(crate) fn run_build_scheduler(
     args: RunBuildSchedulerArgs<'_>,
 ) -> Result<MergePassReport, MergePassError> {
@@ -1550,6 +1536,7 @@ pub(crate) fn run_build_scheduler(
         })
         .collect();
     let mut started: HashSet<usize> = HashSet::new();
+    let mut uninstall_ran: HashSet<usize> = HashSet::new();
     let mut skip: HashSet<usize> = HashSet::new();
     let mut ledger = Ledger::default();
     let mut unreported: Vec<String> = Vec::new();
@@ -1566,10 +1553,6 @@ pub(crate) fn run_build_scheduler(
         quiet_fail: options.quiet_fail,
         implicit_iuse: profile_implicit_iuse(options),
     };
-    // One registry for this call only, shared with the worker threads it
-    // spawns (never process-wide, so another test thread's subprocess is
-    // unreachable from here).
-    let registry = ebuild_phases::new_scheduler_registry();
     // Every build/merge half below prints its entry's own snapshot.
     let mut progress = merge_progress_map(entries);
     // A fatal failure (`--keep-going`) ends the pass like Portage's
@@ -1654,7 +1637,7 @@ pub(crate) fn run_build_scheduler(
                         progress: &progress,
                         display,
                     });
-                    if let Landed::Stop = note_landed(NoteLandedArgs {
+                    note_landed(NoteLandedArgs {
                         idx: qidx,
                         failure,
                         entries,
@@ -1665,7 +1648,6 @@ pub(crate) fn run_build_scheduler(
                         root,
                         system_gate_forced: options.system_gate_forced,
                         keep_going,
-                        registry: &registry,
                         report: &report,
                         ledger: &mut ledger,
                         unreported: &mut unreported,
@@ -1673,12 +1655,53 @@ pub(crate) fn run_build_scheduler(
                         skip: &mut skip,
                         gone: &mut gone,
                         pass_report: &mut pass_report,
-                        wait_queue: &mut wait_queue,
                         display,
                         halted: &mut halted,
                         pending_rebuilds: &mut pending_rebuilds,
-                    }) {
-                        return Ok(());
+                    });
+                }
+                // Uninstall rows run once their anchors have landed, before
+                // any later build starts.
+                if !halted || keep_going {
+                    for (idx, entry) in entries.iter().enumerate() {
+                        if !is_uninstall(entry) || uninstall_ran.contains(&idx) {
+                            continue;
+                        }
+                        let anchors_done = entry.required_by.iter().all(|cp| {
+                            cp_to_indices.get(cp).into_iter().flatten().all(|&j| {
+                                !needs_work(j)
+                                    || merged.contains(&j)
+                                    || skip.contains(&j)
+                                    || gone.contains(&j)
+                            })
+                        });
+                        if !anchors_done {
+                            continue;
+                        }
+                        uninstall_ran.insert(idx);
+                        let cp_failed = |cp: &(String, String)| {
+                            cp_to_indices.get(cp).into_iter().flatten().any(|&i| {
+                                gone.contains(&i) || (skip.contains(&i) && !merged.contains(&i))
+                            })
+                        };
+                        if uninstall_waits_on_gone(entry, cp_failed) {
+                            continue;
+                        }
+                        let entry_root = entry_merge_root(entry, root);
+                        if let Err(e) = run_uninstall_entry(RunUninstallEntryArgs {
+                            entry,
+                            root: &entry_root,
+                            portage_tmpdir,
+                            options,
+                        }) {
+                            if !ledger.failed(&report, entry, &e) {
+                                unreported.push(e);
+                            }
+                            if !keep_going {
+                                halted = true;
+                                break;
+                            }
+                        }
                     }
                 }
                 // `max_jobs` caps concurrency, then `should_start` gates one more
@@ -1730,15 +1753,11 @@ pub(crate) fn run_build_scheduler(
                         )
                     });
                     let entry = &entries[idx];
-                    let registry = registry.clone();
                     // An `IDEPEND` dep builds and merges in the running root.
                     let entry_root = entry_merge_root(entry, root);
                     observe_task_started(entry, &entry_root, false, true);
                     scope.spawn(move || {
                         let root = entry_root.as_path();
-                        // Registers every subprocess this worker spawns into
-                        // `registry` for the closure's own lifetime.
-                        let _guard = ebuild_phases::scope_scheduler_registry(registry);
                         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             build_one_source_entry(BuildOneSourceEntryArgs {
                                 entry,
@@ -1824,8 +1843,8 @@ pub(crate) fn run_build_scheduler(
                 };
                 // A queued merge is neither merged nor failed yet: only a
                 // landed build runs the shared bookkeeping.
-                if !queued
-                    && let Landed::Stop = note_landed(NoteLandedArgs {
+                if !queued {
+                    note_landed(NoteLandedArgs {
                         idx,
                         failure,
                         entries,
@@ -1836,7 +1855,6 @@ pub(crate) fn run_build_scheduler(
                         root,
                         system_gate_forced: options.system_gate_forced,
                         keep_going,
-                        registry: &registry,
                         report: &report,
                         ledger: &mut ledger,
                         unreported: &mut unreported,
@@ -1844,13 +1862,10 @@ pub(crate) fn run_build_scheduler(
                         skip: &mut skip,
                         gone: &mut gone,
                         pass_report: &mut pass_report,
-                        wait_queue: &mut wait_queue,
                         display,
                         halted: &mut halted,
                         pending_rebuilds: &mut pending_rebuilds,
-                    })
-                {
-                    return Ok(());
+                    });
                 }
             }
             // What never ran (a halted pass's leftovers, never a skipped or
@@ -1964,7 +1979,7 @@ pub(crate) fn run_build_scheduler(
             ledger.dropped(&report, &entries[i], &atoms);
         }
     }
-    if !stuck.is_empty() && skip.is_empty() {
+    if !stuck.is_empty() && skip.is_empty() && !ledger.has_failures() {
         // `finish` only reports recorded failures; this is none, so say it here.
         let message = format!(
             "emerge: the merge list cannot proceed:\n{}",
@@ -1975,34 +1990,6 @@ pub(crate) fn run_build_scheduler(
             message,
             report: pass_report,
         });
-    }
-    // The `[uninstall]` rows run once every build has landed, in plan order.
-    // Each follows its own blocker owner in the plan, so none runs early.
-    let cp_failed = |cp: &(String, String)| {
-        cp_to_indices
-            .get(cp)
-            .into_iter()
-            .flatten()
-            .any(|i| gone.contains(i) || (skip.contains(i) && !merged.contains(i)))
-    };
-    for entry in entries.iter().filter(|e| is_uninstall(e)) {
-        if uninstall_waits_on_gone(entry, cp_failed) {
-            continue;
-        }
-        let entry_root = entry_merge_root(entry, root);
-        if let Err(e) = run_uninstall_entry(RunUninstallEntryArgs {
-            entry,
-            root: &entry_root,
-            portage_tmpdir,
-            options,
-        }) {
-            if !ledger.failed(&report, entry, &e) {
-                unreported.push(e);
-            }
-            if !keep_going {
-                break;
-            }
-        }
     }
     let first = (!unreported.is_empty()).then(|| unreported.join("\n"));
     let result = match ledger.finish(&report, keep_going, first) {

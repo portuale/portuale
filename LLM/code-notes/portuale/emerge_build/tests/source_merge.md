@@ -1,5 +1,5 @@
 # crates/portuale/src/emerge_build/tests/source_merge.rs
-Source-merge loop tests (serial, parallel, keep-going, and kill behavior).
+Source-merge loop tests (serial, parallel, keep-going, and failure behavior).
 
 ## fn source_merge_with_resolved_config_threads_use_and_slot_into_the_phase
 - #37 S2 end-to-end, under both backends. The resolved (folded) `FEATURES` must win over `phase_env_vars`' raw process-env base. `build-info/USE` is what Portage's `__dyn_install` writes from the phase `${USE}`; the `.keep_*` marker is written by the external `ebuild-helpers/keepdir` subprocess, which is why an unexported `SLOT` used to produce a bare `-` (S0's `l2-env-*` findings).
@@ -21,9 +21,8 @@ Source-merge loop tests (serial, parallel, keep-going, and kill behavior).
 ## fn source_merge_pre_cleans_a_stale_installed_image
 - Backlog #42 regression on the serial `emerge` source path, exactly like Portage's `_emerge/EbuildBuild._start_pre_clean`. Previously `install` printed "already installed; skipping" and merged the stale image, which is how a `-B` after a source merge shipped stripped binaries (#38 S4). With a stale `.installed` marker and a tampered `${D}` left by an earlier build in the same `${PORTAGE_BUILDDIR}` (kept here via `noclean`), the next run must discard them and rebuild.
 
-## fn a_hard_failure_kills_still_running_builds_instead_of_waiting_them_out
-- Ports Portage's `Scheduler._keep_scheduling`/`_terminate_tasks` (`PollScheduler.py:106-126`): once any package fails without `--keep-going`, Portage sends kill signals to whatever is still running rather than letting it finish, since its result would be discarded regardless. `schedbad` fails in `install` (the last phase); `schedslow` sleeps 120s in `compile`, well before `install`. The 60s bound is generously chosen for loaded machines (backlog #308).
-- `schedbad` and `schedslow` are independent leaves under `jobs=2`, so both start together; `schedbad` fails long before `schedslow`'s own sleep would ever finish on its own.
+## fn a_hard_failure_lets_running_builds_finish_and_merges_them (#1398)
+- Ports Portage's `_keep_scheduling` (`_emerge/Scheduler.py:2201`): without `--keep-going` a failure stops new dispatch, but builds already running finish and merge (`_terminate_tasks` is only the signal path, `PollScheduler.py:106`). `schedbad` fails in `install` while `schedcycb` builds for 2 s; `schedok` waits for the slot that must never open. The test asserts `schedcycb` has its VDB entry, `schedbad` and `schedok` do not.
 
 ## fn run_source_merge_upgrade_replaces_the_installed_version
 - Merge `binpkgrmpkg-1.0` (`New`), then 2.0 (`Upgrade`). The fixture's five hooks each append `<phase>-<PVR>` to a ROOT log.

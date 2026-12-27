@@ -1466,12 +1466,12 @@ pub(crate) fn spawn_bash_script_with_timeout(
     }
     // A demoted+pid phase runs the fork dance in `pre_exec` (its middle owns
     // a session via its own `setsid`), so it stays in the parent's group:
-    // `spawn_trackable` chains `pre_exec` hooks in registration order — the
+    // `spawn_trackable_pid` chains `pre_exec` hooks in registration order — the
     // green demotion+egress suite runs both the demote and the `NewSession`
     // `setsid` closures — so a `NewSession` hook here would run *in the
     // grandchild*, splitting it out of the middle's process group and making
     // a group-kill miss the phase. `ParentGroup` adds no second hook, and its
-    // kills are by pid, never `kill(-pgid)` (scheduler_registry.rs:157-160).
+    // kills are by pid, never `kill(-pgid)` (signal_exit.rs, terminate_and_exit).
     // Linux-gated: elsewhere `iso.pid` sets no namespaces (the clone stub
     // is 0).
     let demoted_pid = cfg!(target_os = "linux") && droppriv.is_some() && iso.pid;

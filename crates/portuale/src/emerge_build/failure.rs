@@ -156,7 +156,6 @@ pub(crate) struct Ledger {
     rows: Vec<String>,
     elog: Vec<ElogItem>,
     reported: bool,
-    removal_failed: bool,
 }
 
 /// The chunks `textwrap.wrap` breaks between: whitespace runs, and words split
@@ -255,6 +254,22 @@ pub(crate) fn failed_pkg_label(entry: &GraphEntry, cpv_slot: &str, root: &Path) 
     )
 }
 
+/// ` (cpv:slot/sub::repo, installed in 'root/' scheduled for uninstall)`,
+/// one failed removal.
+// Portage: _emerge/Package.py, Package.__str__
+pub(crate) fn failed_uninstall_label(entry: &GraphEntry, version: &str, root: &Path) -> String {
+    let where_installed = if root == Path::new("/") {
+        String::new()
+    } else {
+        format!(" in '{}'", portage_repo::root_with_trailing_slash(root))
+    };
+    format!(
+        " ({}::{}, installed{where_installed} scheduled for uninstall)",
+        entry_cpv_slot(entry, version),
+        entry_repo(entry)
+    )
+}
+
 /// The `cat/pkg-ver:slot/sub` identity for a failure label: a `Binary`
 /// entry whose index carried `BUILD_ID` shows `<cpv>-<build_id>`, like
 /// the merge-list rows do.
@@ -312,9 +327,9 @@ impl Ledger {
     /// One failed `entry`: prints the `Failed to emerge` block when it is a source
     /// phase failure (or the `Failed to install` block for a postinst failure
     /// whose merge landed), keeps its summary row and its elog for the end of
-    /// the run. A failed removal is only named here, and fails the run.
-    /// Returns whether the failure is fully reported (no `emerge:` line
-    /// wanted).
+    /// the run. A failed removal is named and gets its summary row; either
+    /// fails the run. Returns whether the failure is fully reported (no
+    /// `emerge:` line wanted).
     pub(crate) fn failed(
         &mut self,
         report: &FailReport<'_>,
@@ -326,7 +341,8 @@ impl Ledger {
                 "!!! Failed to unmerge {}/{}-{version}: {err}",
                 entry.category, entry.package
             );
-            self.removal_failed = true;
+            self.rows
+                .push(failed_uninstall_label(entry, version, report.root));
             return true;
         }
         let Some(version) = entry_version(entry) else {
@@ -576,6 +592,11 @@ impl Ledger {
         crate::elog::flush_echo_summary(&color);
     }
 
+    /// Whether any failure row is recorded.
+    pub(crate) fn has_failures(&self) -> bool {
+        !self.rows.is_empty()
+    }
+
     /// The stderr list of failed packages; the error to return when anything failed
     /// (`REPORTED_FAILURE` when every failure is already shown).
     pub(crate) fn finish(
@@ -586,10 +607,6 @@ impl Ledger {
     ) -> Result<(), String> {
         if self.rows.is_empty() {
             crate::elog::flush_echo_summary(&progress_color());
-            // A failed removal has no summary row but still fails the run.
-            if self.removal_failed {
-                return Err(REPORTED_FAILURE.to_string());
-            }
             return Ok(());
         }
         self.show_lone_failure_log(report);
@@ -831,6 +848,28 @@ mod tests {
         assert!(
             text.join(" ").contains("for /var/tmp/b423/root/ dropped"),
             "dropped notice without trailing slash: {text:?}"
+        );
+    }
+
+    #[test]
+    fn failed_uninstall_label_matches_portages_uninstall_row() {
+        // Portage `Package.__str__`: an installed operation=uninstall row
+        // shows `installed in '<ROOT>/' scheduled for uninstall`; ROOT `/`
+        // omits the `in '...'` part.
+        let mut entry = label_entry(CandidateSource::Ebuild, None);
+        entry.outcome = PretendOutcome::Uninstall {
+            version: "1".into(),
+        };
+        entry.slot = Some("0".into());
+        entry.sub_slot = Some("0".into());
+        entry.repo_name = Some("testrepo".into());
+        assert_eq!(
+            failed_uninstall_label(&entry, "1", Path::new("/var/tmp/b423/root")),
+            " (dev-util/f459-postinstfail-1:0/0::testrepo, installed in '/var/tmp/b423/root/' scheduled for uninstall)"
+        );
+        assert_eq!(
+            failed_uninstall_label(&entry, "1", Path::new("/")),
+            " (dev-util/f459-postinstfail-1:0/0::testrepo, installed scheduled for uninstall)"
         );
     }
 

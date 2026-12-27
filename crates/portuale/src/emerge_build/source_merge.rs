@@ -28,8 +28,9 @@ pub struct RunSourceMergeArgs<'a> {
 /// phase chain plus the vdb merge. Entries are already in dependency-first
 /// merge order. `AlreadyInstalled` entries are skipped; `Upgrade` /
 /// `Downgrade` / `Reinstall` merge the new version and unmerge the replaced
-/// same-slot version. An `Uninstall` row unmerges its package at its place
-/// in the list (after every build under `--jobs`).
+/// same-slot version. An `Uninstall` row unmerges its package after its
+/// anchors merge: at its place in the serial list, and as soon as they
+/// have landed under `--jobs`.
 ///
 /// A `Binary` entry is a hard error here (the mixed dispatcher routes those
 /// to `merge_binpkg`). Failure handling is `run_merge_loop`'s.
