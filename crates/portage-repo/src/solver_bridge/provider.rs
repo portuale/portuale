@@ -173,6 +173,14 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                     } else {
                         classes
                     };
+                let binary_optional;
+                let classes: &[Vec<portage_solver::DepEntry>; 5] = if record.binary.is_some() {
+                    binary_optional =
+                        without_unsatisfied_binary_build_deps(&self.lazy, &self.installed, classes);
+                    &binary_optional
+                } else {
+                    classes
+                };
                 let stripped = join_same_package_atoms(
                     &self.lazy,
                     &self.installed,

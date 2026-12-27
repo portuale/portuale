@@ -680,6 +680,81 @@ pub(crate) struct BuildCycleDisplayOut {
     pub(crate) cycle_display_idx: Vec<usize>,
 }
 
+/// Whether one merge-bound edge fails the `--buildpkgonly` all-zeros check.
+fn buildpkgonly_edge_unsatisfied(root: &Path, edge: &DepEdge, child: &GraphEntry) -> bool {
+    let satisfied =
+        edge.priority.satisfied || crate::dep_edge_satisfied_by_installed(root, edge, Some(child));
+    let ignored = (!edge.priority.runtime_slot_op
+        || (satisfied && edge.priority.runtime_slot_op)
+        || edge.priority.cross)
+        && (satisfied || edge.priority.optional || !edge.priority.buildtime);
+    !ignored
+}
+
+/// Whether `--buildpkgonly` sees a merge-bound dependency on another
+/// merge-bound entry that no installed package satisfies.
+fn buildpkgonly_merge_edge(
+    entries: &[GraphEntry],
+    root: &Path,
+    circular: &HashMap<RootCp, Vec<CircularDepChild>>,
+    needs_action: &HashSet<(String, String)>,
+) -> bool {
+    if entries.iter().all(|e| e.deps.is_empty()) {
+        // Synthetic entries carry no edges, only `required_by`.
+        return entries.iter().any(|e| {
+            needs_action.contains(&(e.category.clone(), e.package.clone()))
+                && e.required_by
+                    .iter()
+                    .any(|owner| needs_action.contains(owner))
+        });
+    }
+    let targets = merge_order::resolved_dep_targets(entries, root, circular);
+    entries.iter().enumerate().any(|(i, e)| {
+        needs_action.contains(&(e.category.clone(), e.package.clone()))
+            && targets.get(i).is_some_and(|row| {
+                row.iter().enumerate().any(|(ei, target)| {
+                    let Some(j) = *target else {
+                        return false;
+                    };
+                    let child = &entries[j];
+                    needs_action.contains(&(child.category.clone(), child.package.clone()))
+                        && e.deps
+                            .get(ei)
+                            .is_some_and(|edge| buildpkgonly_edge_unsatisfied(root, edge, child))
+                })
+            })
+    })
+}
+
+/// Whether `--buildpkgonly` sees a merge-bound dependency no installed package
+/// satisfies, or a blocker-paired uninstall owned by a merge-bound entry.
+// Portage: depgraph.py, _resolve (DepPrioritySatisfiedRange.ignore_medium)
+pub(crate) fn buildpkgonly_deps_unsatisfied(
+    entries: &[GraphEntry],
+    root: &Path,
+    circular: &HashMap<RootCp, Vec<CircularDepChild>>,
+) -> bool {
+    let needs_action: HashSet<(String, String)> = entries
+        .iter()
+        .filter(|e| {
+            !matches!(
+                e.outcome,
+                PretendOutcome::AlreadyInstalled { .. }
+                    | PretendOutcome::NoVisibleCandidate
+                    | PretendOutcome::Uninstall { .. }
+            )
+        })
+        .map(|e| (e.category.clone(), e.package.clone()))
+        .collect();
+    let blocker_edge = entries.iter().any(|e| {
+        matches!(e.outcome, PretendOutcome::Uninstall { .. })
+            && e.required_by
+                .iter()
+                .any(|owner| needs_action.contains(owner))
+    });
+    buildpkgonly_merge_edge(entries, root, circular, &needs_action) || blocker_edge
+}
+
 /// Check the buildpkgonly dependencies and find the unbreakable cycles with their display order.
 pub(crate) fn build_cycle_display(
     ctx: &ResolveCtx<'_>,
@@ -688,39 +763,8 @@ pub(crate) fn build_cycle_display(
     cycle_break_applied: bool,
 ) -> BuildCycleDisplayOut {
     // See GraphResult::buildpkgonly_deps_unsatisfied's doc comment.
-    let buildpkgonly_deps_unsatisfied = ctx.buildpkgonly && {
-        let needs_action: HashSet<(String, String)> = pass
-            .entries
-            .iter()
-            .filter(|e| {
-                // A removal is not an action that satisfies a buildpkgonly
-                // dependency.
-                !matches!(
-                    e.outcome,
-                    PretendOutcome::AlreadyInstalled { .. }
-                        | PretendOutcome::NoVisibleCandidate
-                        | PretendOutcome::Uninstall { .. }
-                )
-            })
-            .map(|e| (e.category.clone(), e.package.clone()))
-            .collect();
-        let merge_edge = pass.entries.iter().any(|e| {
-            needs_action.contains(&(e.category.clone(), e.package.clone()))
-                && e.required_by
-                    .iter()
-                    .any(|owner| needs_action.contains(owner))
-        });
-        // A blocker-paired uninstall ordered after a merge-bound entry is a
-        // pending hard dependency, so `--buildpkgonly` refuses to resolve.
-        // Portage: depgraph.py.
-        let blocker_edge = pass.entries.iter().any(|e| {
-            matches!(e.outcome, PretendOutcome::Uninstall { .. })
-                && e.required_by
-                    .iter()
-                    .any(|owner| needs_action.contains(owner))
-        });
-        merge_edge || blocker_edge
-    };
+    let buildpkgonly_deps_unsatisfied = ctx.buildpkgonly
+        && buildpkgonly_deps_unsatisfied(&pass.entries, ctx.root, &params.circular_dependency);
 
     // An unbreakable build-time cycle among the merge-bound packages, for
     // `pretend.rs` to render the fatal `* Error: circular dependencies:`

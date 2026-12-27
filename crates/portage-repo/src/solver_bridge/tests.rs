@@ -377,6 +377,28 @@ fn a_binary_record_drops_build_time_deps_unless_bdeps_is_on() {
     assert_eq!(on.raw_deps[2], "dev-libs/buildtool");
 }
 
+/// A binary's optional build-time deps keep only the satisfiable atoms; an
+/// absent atom, a blocker, and an empty group disappear.
+#[test]
+fn binary_build_time_deps_keep_only_satisfiable_atoms() {
+    use super::super::find_repos;
+    let req = fixture_request(&["dev-libs/newpkg"]);
+    let repos = find_repos(&req.config_root).expect("fixture repos.conf must resolve");
+    let (seeds, shallow) = super::closure_seeds(&req).expect("seeds parse");
+    let lazy = lazy_closure(&req, repos, &seeds, &shallow);
+    let parse = |s: &str| portage_solver::DepEntry::parse(s).expect("dep parses");
+    let classes = [
+        parse("dev-libs/newpkg !dev-libs/samepkg dev-libs/absent"),
+        Vec::new(),
+        parse("|| ( dev-libs/absent dev-libs/newpkg )"),
+        Vec::new(),
+        Vec::new(),
+    ];
+    let kept = super::without_unsatisfied_binary_build_deps(&lazy, &[], &classes);
+    assert_eq!(kept[0], parse("dev-libs/newpkg"));
+    assert_eq!(kept[2], parse("|| ( dev-libs/newpkg )"));
+}
+
 /// Bridge entries report matched blockers through the shared walk-path helper,
 /// in the walk's own shapes.
 #[test]

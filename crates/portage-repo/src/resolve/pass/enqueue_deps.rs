@@ -908,6 +908,17 @@ pub(crate) fn enqueue_entry_deps(args: EnqueueEntryDepsArgs<'_>) {
     // one conjunction per matching tree version, spliced as sibling arms of
     // the consumer's group, so the drained-graph choice can fall through.
     // Portage: dep_check.py, _expand_new_virtuals
+    let mut tokens = tokens;
+    if candidate_source == CandidateSource::Binary && ctx.with_bdeps {
+        // Build-time-only blockers of a binary are optional.
+        // Portage: depgraph.py, _add_pkg_dep_string
+        tokens.retain(|tok| {
+            !(buildtime_atoms.contains(tok)
+                && !runtime_atoms.contains(tok)
+                && parse_dep_atom(tok, "pass_enqueue_deps")
+                    .is_some_and(|a| a.blocker != portage_dep::Blocker::None))
+        });
+    }
     let tokens = expand_consumer_virtual_arms(ExpandConsumerVirtualArmsArgs {
         tokens: &tokens,
         consumer: key,

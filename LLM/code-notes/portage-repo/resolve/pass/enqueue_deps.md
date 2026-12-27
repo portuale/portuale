@@ -3,6 +3,7 @@ Folds the entry's dependency keys and queues the atoms they name.
 
 ## fn enqueue_entry_deps
 - Backlog #643: dep-string tokens pass through `rev_dep_or::expand_consumer_virtual_arms` immediately before `split_off_disjunctions`, so one consumer `||` arm naming an installed new-style virtual expands to its Portage conjunction (nested choice plus exact-version pin) and the drained-graph pop can fall through to the next arm. The rewrite is byte-identical for graphs without a nested-virtual expansion; see `LLM/code-notes/portage-repo/resolve/rev_dep_or.md` (`expand_new_style_virtual_arm`).
+- Backlog #1245: a blocker that is build-time-only (`buildtime_atoms` and not `runtime_atoms`) of a binary parent under `--with-bdeps=y` is dropped before the walk: Portage skips blockers with `dep_priority.optional`, and a built package's build-time keys are optional. A blocker also present in a runtime key stays, as does a source build's build-time blocker. Pinned by pmtest `test_1245_binary_build_dep_blocker.py`.
 
 ## fn select_dep_tokens
 - Portage `depgraph.py:4195-4247` (`_add_pkg_dep_string`): for a *built* package (`pkg.built` -- true for a binary, not for a fresh ebuild) with `myparams["bdeps"]` not in `("y","auto")` (i.e. `--usepkg`/`--getbinpkg`, which leaves `bdeps` unset per `create_depgraph_params.py:100`), `DEPEND` and `BDEPEND` are both emptied before the walk. `with_bdeps` (built from that same rule in `pretend.rs`) carries the bit. A binary's recorded `BDEPEND` (e.g. libgweather's `|| ( ( python:3.14 pygobject[...] ) ... )`) must not drive a merge.

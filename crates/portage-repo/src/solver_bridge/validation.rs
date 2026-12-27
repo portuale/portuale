@@ -251,6 +251,12 @@ pub(crate) fn bridge_validate_aborts(
             // Build-time keys travel for every merge-bound ebuild: the default
             // walk drops them only for a *binary* candidate without
             // `--with-bdeps` (`enqueue_deps.rs`), and the bridge offers none.
+            // A binary's build-time dependencies are optional: a miss there
+            // is ignored rather than reported.
+            // Portage: depgraph.py, _add_pkg_dep_string
+            if dep.priority.optional && dep.priority.buildtime {
+                continue;
+            }
             let Some(parsed) = parse_dep_atom(&dep.evaluated, "solver_bridge_build_deps") else {
                 continue;
             };

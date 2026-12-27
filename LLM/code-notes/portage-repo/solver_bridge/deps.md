@@ -23,6 +23,9 @@ Target slot choice, atom slot pinning, dep-tree arm filtering and bounded-deep r
 ## fn refs_under_use
 - #432 (S-11(c), 2026-10-19): referenced-CPN traversal of parsed dep entries under a USE set for `deep_bounded_depths`: `UseConditional` branches the flags switch off are pruned (the engine evaluates the same way), every choice-group branch is followed, blocker atoms are skipped. Unlike `referenced_cpns` (USE-unevaluated, both branches) it takes the flags, so e.g. an installed package built without `wantdep` does not pull its `wantdep? ( ... )` child into the bounded reach.
 
+## fn without_unsatisfied_binary_build_deps
+- Backlog #1244, #1245: the PubGrub engine treats every offered dependency as required. For a binary record, its build-time classes (DEPEND/BDEPEND) are optional like Portage's `optional=pkg.built`: each atom with no visible (`lazy.load_versions`) or installed candidate is dropped, as is any blocker in those classes, and a group left empty disappears. An existing build dependency stays offered and is pulled in; RDEPEND/PDEPEND/IDEPEND are untouched. Pinned by pmtest `test_1244_*`, `test_1245_*` and Rust `binary_build_time_deps_keep_only_satisfiable_atoms`.
+
 ## fn without_absent_alternatives
 
 #730: the `portage-atom-pubgrub` crate drops a dependency on a package it does not know (`provider/mod.rs`, "remove dependencies on packages not present"); a `||` arm of such a package then has empty dependencies and counts as satisfied (`virtual/perl-Storable-3.410.0` has `|| ( =dev-lang/perl-5.44* ~perl-core/Storable-3.410.0 )` and there is no `perl-core/Storable`). The bridge removes those arms in `versions_for`, after `without_self_alternatives`. "Absent" means the cp is outside the closure (no repo directory) and not installed; an arm that exists but is masked stays, so autounmask still sees it. Pin: pmtest `test_727_a_kept_provider_picks_the_virtual_that_accepts_it`.

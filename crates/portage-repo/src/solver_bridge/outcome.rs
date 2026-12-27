@@ -75,6 +75,8 @@ pub(crate) fn graph_result_from_order(
     complete_required_by(&mut entries, &req.root);
     let (circular_deps, large_cycle_count, report_cycles, cycle_display) =
         bridge_circular_display(req, &entries);
+    let buildpkgonly_deps_unsatisfied = req.buildpkgonly
+        && crate::buildpkgonly_deps_unsatisfied(&entries, &req.root, &HashMap::new());
 
     GraphResult {
         entries,
@@ -104,7 +106,7 @@ pub(crate) fn graph_result_from_order(
         backtrack_restart_causes: None,
         circular_dependency_skips: Vec::new(),
         ignored_user_patch_binaries: Vec::new(),
-        buildpkgonly_deps_unsatisfied: false,
+        buildpkgonly_deps_unsatisfied,
         prune_unresolved: false,
         pprovided_atoms: Vec::new(),
         // Never drops a set member (tests resolve explicit atoms).
@@ -394,8 +396,21 @@ pub(crate) fn bridge_entry_deps(
         &dep_metadata,
         use_set,
         &["RDEPEND", "IDEPEND", "PDEPEND", "DEPEND", "BDEPEND"],
-        false,
+        record.binary.is_some(),
     )
+}
+
+/// Evaluate one raw dependency string under `use_set` into atom tokens.
+fn flat_evaluated_tokens(raw: &str, use_set: &HashSet<String>) -> Vec<String> {
+    let toks: Vec<String> = raw.split_whitespace().map(str::to_string).collect();
+    let Ok(flat) =
+        portage_use_reduce::use_reduce_flat(&toks, use_set, portage_use_reduce::MatchMode::Normal)
+    else {
+        return Vec::new();
+    };
+    flat.into_iter()
+        .map(|tok| portage_dep::evaluate_atom_conditionals(&tok, use_set).unwrap_or(tok))
+        .collect()
 }
 
 /// Blocker atoms in one record's raw strings, flattened with USE applied
@@ -409,21 +424,17 @@ pub(crate) fn collect_bridge_blockers(
     seen_blockers: &mut HashSet<(String, String, String)>,
 ) {
     for (key_idx, raw) in record.raw_deps.iter().enumerate() {
-        let toks: Vec<String> = raw.split_whitespace().map(str::to_string).collect();
-        let Ok(flat) = portage_use_reduce::use_reduce_flat(
-            &toks,
-            use_set,
-            portage_use_reduce::MatchMode::Normal,
-        ) else {
-            continue;
-        };
-        for tok in flat {
-            let evaluated = portage_dep::evaluate_atom_conditionals(&tok, use_set)
-                .unwrap_or_else(|| tok.clone());
+        for evaluated in flat_evaluated_tokens(raw, use_set) {
             let Some(dep_atom) = parse_dep_atom(&evaluated, "solver_bridge_flat_tokens") else {
                 continue;
             };
             if dep_atom.blocker == portage_dep::Blocker::None {
+                continue;
+            }
+            if record.binary.is_some()
+                && (key_idx == 0 || key_idx == 2)
+                && !runtime_key_has_token(record, use_set, &evaluated)
+            {
                 continue;
             }
             if seen_blockers.insert((
@@ -446,6 +457,14 @@ pub(crate) fn collect_bridge_blockers(
             }
         }
     }
+}
+
+/// Whether one of the record's runtime dep keys flattens to `token`: a
+/// blocker also recorded at runtime keeps applying to a binary.
+fn runtime_key_has_token(record: &LoadedVersion, use_set: &HashSet<String>, token: &str) -> bool {
+    [1usize, 3, 4].iter().any(|&key_idx| {
+        flat_evaluated_tokens(&record.raw_deps[key_idx], use_set).contains(&token.to_string())
+    })
 }
 
 /// One ordered `(cp, version)` pick mapped to its `GraphEntry`: `None`

@@ -67,14 +67,16 @@ fn failing_parent_entry<'a>(state: &'a PassState, pc: &str, pp: &str) -> Option<
         })
 }
 
-/// Whether the unmet `atom` is an optional dependency: the installed parent
-/// records it in `DEPEND`/`BDEPEND` only, so it works without it.
+/// Whether the unmet `atom` is an optional dependency of a built parent: an
+/// installed parent records it in `DEPEND`/`BDEPEND` only, and a binary
+/// parent's build-time-only edge is optional too.
 // Portage: depgraph.py, _add_pkg_dep_string (optional build-time deps of a built package)
-fn unmet_build_time_dep_of_installed_parent(
+fn unmet_build_time_dep_of_built_parent(
     state: &PassState,
     ctx: &ResolveCtx<'_>,
     owner: &Option<(String, String)>,
     atom: &str,
+    buildtime_hard: bool,
 ) -> bool {
     let Some((pc, pp)) = owner else {
         return false;
@@ -82,11 +84,15 @@ fn unmet_build_time_dep_of_installed_parent(
     let Some(entry) = failing_parent_entry(state, pc, pp) else {
         return false;
     };
-    let PretendOutcome::AlreadyInstalled { version } = &entry.outcome else {
-        return false;
-    };
-    let bare = atom.split_once('[').map_or(atom, |(b, _)| b);
-    crate::installed_binding_is_build_time_only(ctx.root, &format!("{pc}/{pp}-{version}"), bare)
+    if let PretendOutcome::AlreadyInstalled { version } = &entry.outcome {
+        let bare = atom.split_once('[').map_or(atom, |(b, _)| b);
+        return crate::installed_binding_is_build_time_only(
+            ctx.root,
+            &format!("{pc}/{pp}-{version}"),
+            bare,
+        );
+    }
+    entry.source == CandidateSource::Binary && buildtime_hard
 }
 
 /// The values [`parent_replaces_installed_child`] reads from its caller.
@@ -950,7 +956,7 @@ pub(crate) fn record_unresolved_dep(args: RecordUnresolvedDepArgs<'_>) {
         buildtime_hard,
     } = args;
     if matches!(outcome, PretendOutcome::NoVisibleCandidate)
-        && unmet_build_time_dep_of_installed_parent(state, ctx, owner, current_atom)
+        && unmet_build_time_dep_of_built_parent(state, ctx, owner, current_atom, buildtime_hard)
     {
         return;
     }

@@ -488,6 +488,102 @@ pub(crate) fn strip_absent_from_entries(
         .collect()
 }
 
+/// Whether an atom of a binary's optional build-time dependency has a visible
+/// or installed candidate.
+fn optional_dep_atom_satisfiable(
+    lazy: &LazyRepo,
+    installed: &[super::InstalledPackage],
+    dep: &portage_solver::Dep,
+) -> bool {
+    if dep.blocker.is_some() {
+        return false;
+    }
+    let cp = format!("{}", dep.cpn);
+    let versions = atom_versions(dep);
+    let slot = target_slot(dep);
+    let slot_ok = |candidate: &str| slot.as_deref().is_none_or(|wanted| wanted == candidate);
+    let version_ok = |candidate: &str| {
+        portage_solver::Version::parse(candidate)
+            .map_or(true, |version| versions.contains(&version))
+    };
+    if installed.iter().any(|inst| {
+        format!("{}/{}", inst.category, inst.package) == cp
+            && slot_ok(&inst.slot)
+            && version_ok(&inst.version)
+    }) {
+        return true;
+    }
+    lazy.load_versions(&cp).is_ok_and(|loaded| {
+        loaded
+            .iter()
+            .any(|version| slot_ok(&version.slot) && version_ok(&version.version))
+    })
+}
+
+/// Keep only the satisfiable parts of an optional dependency tree: an atom
+/// with no visible or installed candidate, and every blocker, is dropped; a
+/// group left with no children disappears.
+fn keep_satisfiable_optional(
+    entries: Vec<portage_solver::DepEntry>,
+    satisfiable: &dyn Fn(&portage_solver::Dep) -> bool,
+) -> Vec<portage_solver::DepEntry> {
+    use portage_solver::DepEntry;
+    entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            DepEntry::Atom(dep) => satisfiable(&dep).then_some(DepEntry::Atom(dep)),
+            DepEntry::AllOf(children) => {
+                let kept = keep_satisfiable_optional(children, satisfiable);
+                (!kept.is_empty()).then_some(DepEntry::AllOf(kept))
+            }
+            DepEntry::AnyOf(children) => {
+                let kept = keep_satisfiable_optional(children, satisfiable);
+                (!kept.is_empty()).then_some(DepEntry::AnyOf(kept))
+            }
+            DepEntry::ExactlyOneOf(children) => {
+                let kept = keep_satisfiable_optional(children, satisfiable);
+                (!kept.is_empty()).then_some(DepEntry::ExactlyOneOf(kept))
+            }
+            DepEntry::AtMostOneOf(children) => {
+                let kept = keep_satisfiable_optional(children, satisfiable);
+                (!kept.is_empty()).then_some(DepEntry::AtMostOneOf(kept))
+            }
+            DepEntry::UseConditional {
+                flag,
+                negate,
+                children,
+            } => {
+                let kept = keep_satisfiable_optional(children, satisfiable);
+                (!kept.is_empty()).then_some(DepEntry::UseConditional {
+                    flag,
+                    negate,
+                    children: kept,
+                })
+            }
+        })
+        .collect()
+}
+
+/// Drop the build-time dependencies of a binary that no visible or installed
+/// package satisfies: the engine treats every offered dependency as required,
+/// while a binary's build-time keys are optional.
+// Portage: depgraph.py, _add_pkg_deps (optional build-time deps of a built package)
+pub(crate) fn without_unsatisfied_binary_build_deps(
+    lazy: &LazyRepo,
+    installed: &[super::InstalledPackage],
+    classes: &[Vec<portage_solver::DepEntry>; 5],
+) -> [Vec<portage_solver::DepEntry>; 5] {
+    let satisfiable =
+        |dep: &portage_solver::Dep| optional_dep_atom_satisfiable(lazy, installed, dep);
+    std::array::from_fn(|i| {
+        if i == 0 || i == 2 {
+            keep_satisfiable_optional(classes[i].clone(), &satisfiable)
+        } else {
+            classes[i].clone()
+        }
+    })
+}
+
 /// Whether one `||` branch is the candidate's own cp-slot with no installed
 /// instance satisfying it: selecting it would build the candidate from
 /// itself. Blockers are not build edges and never count.
