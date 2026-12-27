@@ -36,6 +36,12 @@ The post-install merge driver and same-slot unmerge.
 - Elog is Portage's `dblink.unmerge()` `self._elog_process(phasefilter=("prerm", "postrm"))`: the superseded versions' `pkg_prerm`/`pkg_postrm` `elog`/`ewarn`/`eerror` output reaches the `echo`/`save`/`save_summary` modules, exactly as `emerge -C` does through `execute_unmerge`. Each old PF's `${T}` is `unmerge_one_installed`'s `run_phase_from_saved_env` builddir (`<PORTAGE_TMPDIR>/portage/._unmerge_/<cat>/<pf>/temp`, `ebuild_phases::unmerge_build_prefix`), which here only holds `prerm`/`postrm` logs. The old entries' `installed_cpv_slot`s are read before the loop deletes them, so `package.env` elog matching works for the superseded versions too (#1150); the blocks are queued for the end-of-run flush (#1390). Colour resolves the way every non-graph path does (`NO_COLOR` / not-a-tty aware). The `split_elog` argument is the merge path's resolved list when set (#37 S3); the standalone fallback is the raw env.
 
 ## fn unmerge_one_installed
+- The `unmerge_one_installed` wrapper writes the removal's `emerge.log`
+  lines (`emerge_build/emerge_log.md`) around the `unmerge_one_installed_impl`
+  body: start `=== Unmerging... (CAT/PF)` (leading space when
+  `is_replacement`, the autoclean shape) and finish success/failure, so every
+  removal path (`-C`, depclean/prune/clean, `[uninstall]`, same-slot replace)
+  logs it.
 - Portage 3.0.84 1056/1057: unmerge hooks are selected by
   `unmerge_phases_to_run` (saved `environment.bz2` functions plus the hook
   files `ebuild.sh` sources) instead of `DEFINED_PHASES`, and both phases are

@@ -45,7 +45,7 @@ The source-merge loop: build, then merge, one entry at a time (serial), or via t
 
 ## fn merge_one_source_entry
 - A blocker-removal task is not a merge (backlog #72 B3); it returns early here. Since #1073 the callers run it through `run_uninstall_entry` before they reach this function.
-- Prints Portage's `MergeListItem._start` per-package line (backlog #177).
+- Prints Portage's `MergeListItem._start` per-package line (backlog #177) and writes the matching `>>> emerge … to ROOT/` / `::: completed emerge …` `emerge.log` lines through `emerge_log` (`emerge_log.md`).
 - The resolved `USE` for the entry lets `bin/ebuild.sh`'s `use()` (and every USE-conditional in the phases) see the flags; `phase_env_vars` would otherwise leave `USE=""`. Narrowing: the IUSE-declared enabled flags only (`GraphEntry::use_flags_display`), not the implicit/arch part of the effective set.
 - Per-package `FEATURES` (backlog #98): this entry's gates (Rust-side `feature_enabled` and the vdb-environment regeneration) read the per-entry folded list; `set_resolved_features` re-derives the merge-time tokens.
 - Per-package `PORTAGE_TMPDIR` (backlog #99).

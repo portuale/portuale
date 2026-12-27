@@ -1173,6 +1173,7 @@ pkg_postinst() {
             .arg("--vdb-backend=redb")
             .arg(format!("=dev-libs/hvpkg-{v}"))
             .env_clear()
+            .env("EMERGE_LOG_DIR", root.join("log"))
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", std::env::var("HOME").unwrap_or_default())
             .env("TMPDIR", &sock)

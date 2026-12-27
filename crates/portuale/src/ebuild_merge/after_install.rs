@@ -778,6 +778,14 @@ pub(crate) struct UnmergeOneInstalledArgs<'a> {
 /// count as `others_in_slot`.
 /// Portage: vartree.py, dblink.unmerge, dblink.treewalk
 pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result<(), String> {
+    let cpv = format!("{}/{}", args.category, args.pf);
+    crate::emerge_build::unmerge_started(&cpv, args.is_replacement);
+    let result = unmerge_one_installed_impl(args);
+    crate::emerge_build::unmerge_finished(&cpv, result.is_ok());
+    result
+}
+
+fn unmerge_one_installed_impl(args: UnmergeOneInstalledArgs<'_>) -> Result<(), String> {
     let UnmergeOneInstalledArgs {
         root,
         category,

@@ -95,6 +95,9 @@
 - `^C`/`SIGTERM` guard (#980): installed at the top like `run_source_merge`, because every binary driver (`-K`, `-k`, `--getbinpkg`, a resumed binary list) reaches this function and its `Source` arm does not go through `run_source_merge`. The two installs cannot nest: `run_source_merge` never calls this function. The critical section itself is taken by `merge_after_install`/`merge_binpkg`; the guard is what makes a signal reach the watcher at all (Portage `Scheduler.py:1432-1438`, `sighandler`).
 
 ## fn merge_one_binary_entry
+- Writes the same `>>> emerge (X of Y) CAT/PF to ROOT/` and
+  `::: completed emerge …` `emerge.log` lines as the source paths through
+  `emerge_build::emerge_log` (`emerge_build/emerge_log.md`).
 - The per-package line ports `MergeListItem._start`'s binary-entry line (backlog #177): this is the `>>> Merging binary package ...` line's shape.
 - Only a `$PKGDIR` file on disk or a *remote* entry (`entry.remote_binary`, set by the resolver for a binhost-sourced candidate) may produce a file here. A resumed entry always lands with `remote_binary: false` (`resume_entry` records only `cat/pkg-ver`, so "was this fetched remotely" is not re-derived) -- and Portage replays a resumed binary against its local bintree, matched by the recorded `mtimedb["resume"]["binpkgs"]` build metadata, never by re-hitting the binhost. A resumed binary never downloaded therefore fails here (Portage: `PackageNotFound`, "An expected package is not available") instead of silently fetching a possibly-different file. Same for a fresh local-`$PKGDIR` entry: its fetch already happened, so a missing file is an error, not a refetch.
 - `gpkg.__init__(verify_signature=...)`: a repo fetched from a configured binrepo uses that repo's own policy, not the bare `FEATURES` default (backlog #43). `None` for a local `$PKGDIR` file, which has no binrepo and keeps `merge_options.gpg_verify`.

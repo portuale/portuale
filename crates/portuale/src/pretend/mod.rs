@@ -258,6 +258,7 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     // Build logs and elog follow what this config chose.
     crate::elog::set_configured(&root, &config);
+    crate::emerge_build::configure_emerge_log(&config);
     // Config-load warnings (`--- Invalid atom …`): stderr, once each, at
     // config-load position, i.e. before `Calculating dependencies`.
     // Portage: writemsg(…, noiselevel=-1) during config load (owner Q2+Q3).

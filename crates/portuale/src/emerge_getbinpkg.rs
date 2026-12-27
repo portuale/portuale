@@ -1688,6 +1688,7 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
             return Err(format!("no binary package available for {cp}"));
         }
     };
+    let cpv_full = format!("{cp}-{version}");
 
     // The entry's own `PORTAGE_TMPDIR` (`package.env`) holds its build
     // directory, log and elog, like the source path.
@@ -1703,10 +1704,11 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
     // The per-package `Emerging binary (N of M) cpv::repo` line: the `>>> Merging
     // binary package ...` line's shape.
     let color = crate::emerge_build::progress_color();
-    crate::events::pkg_start(progress.cur, progress.max, &format!("{cp}-{version}"), true);
+    crate::events::pkg_start(progress.cur, progress.max, &cpv_full, true);
     display.status(&crate::emerge_build::emerging_line(
         entry, &version, progress, root, &color,
     ));
+    crate::emerge_build::merge_started(progress, &cpv_full, root);
 
     let local = local_binpkg_of(pkgdir, entry, &version);
     // A local entry's `$PKGDIR` file; only a *remote* entry fetches from a
@@ -1938,7 +1940,6 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
             &crate::emerge_build::resolved_features(merge_options),
         ));
     }
-    let cpv_full = format!("{cp}-{version}");
     let base_log = per_entry.log_file.clone().unwrap_or_else(|| {
         crate::emerge_build::build_log_path(
             portage_tmpdir,
@@ -1993,6 +1994,7 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
         display.status(&crate::emerge_build::completed_line(
             entry, &version, progress, root, &color,
         ));
+        crate::emerge_build::merge_completed(progress, &cpv_full, root);
         crate::emerge_build::finish_install(&cpv_full, Some(&install_log), display);
         return Err(crate::emerge_build::postinst_failed_error(
             &cp,
@@ -2014,6 +2016,7 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
     display.status(&crate::emerge_build::completed_line(
         entry, &version, progress, root, &color,
     ));
+    crate::emerge_build::merge_completed(progress, &cpv_full, root);
     crate::emerge_build::finish_install(&cpv_full, Some(&install_log), display);
     Ok(())
 }

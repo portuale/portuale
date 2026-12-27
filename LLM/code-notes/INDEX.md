@@ -467,6 +467,7 @@
 - [crates/portuale/src/embedded_runtime.rs](portuale/embedded_runtime.md) — The phase runtime and package-set definitions compiled into the binary.
 - [crates/portuale/src/emerge_build/buildpkgonly.rs](portuale/emerge_build/buildpkgonly.md) — `--buildpkgonly`: builds binary packages without merging, serially, with `--keep-going` support.
 - [crates/portuale/src/emerge_build/cgroup.rs](portuale/emerge_build/cgroup.md) — Per-emerge cgroup manager and resource-summary emission for `FEATURES=cgroup`.
+- [crates/portuale/src/emerge_build/emerge_log.rs](portuale/emerge_build/emerge_log.md) — Appends merge and removal lines to `emerge.log` (backlog #1431).
 - [crates/portuale/src/emerge_build/entry_env.rs](portuale/emerge_build/entry_env.md) — The per-entry build environment: tmpdir, FEATURES, USE, identity and metadata rows.
 - [crates/portuale/src/emerge_build/failure.rs](portuale/emerge_build/failure.md) — The failed-build endgame (backlog #426). Ground truth: `LLM/evidence/2026-10-19-b423/portage.txt`, design `LLM/evidence/2026-10-19-b426-design.md`.
 - [crates/portuale/src/emerge_build/fetchonly.rs](portuale/emerge_build/fetchonly.md) — `--fetchonly`/`--fetch-all-uri`: download sources of a merge list, or list where they come from.

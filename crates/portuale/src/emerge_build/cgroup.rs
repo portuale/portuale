@@ -85,22 +85,6 @@ fn append_build_log(path: &Path, text: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Append one summary message to `/var/log/emerge.log`, best effort.
-// Portage: _emerge/emergelog.py, emergelog
-fn append_emerge_log(msg: &str) {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open("/var/log/emerge.log")
-    else {
-        return;
-    };
-    let _ = writeln!(file, "{secs}: {msg}");
-}
-
 /// The cgroup root for this run: `PORTAGE_CGROUP_ROOT` from the calling
 /// environment or resolved config, else Portage's detected anchor.
 // Portage: lib/_emerge/Scheduler.py, __init__; util/cgroup.py, _detect_portage_root
@@ -334,7 +318,7 @@ fn finish_action(
     if let Some(msg) = summary_message(action, cpv, frozen.as_ref(), elapsed) {
         let mut stdout = |line: &str| print!("{line}");
         let mut echo = |msg: &str| display.display_message_raw(msg);
-        let mut logger = |msg: &str| append_emerge_log(msg);
+        let mut logger = |msg: &str| super::append_emerge_log(msg);
         let mut sinks = SummarySinks {
             stdout: &mut stdout,
             echo: &mut echo,

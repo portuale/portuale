@@ -3,7 +3,7 @@ The parallel build scheduler (`--jobs`): concurrent `install` builds, serialized
 
 ## fn build_one_source_entry
 - Ports Portage's `_emerge/EbuildBuild` (+ `EbuildBinpkg`): the `install` phase chain and any `--buildpkg` binpkg for one source entry, WITHOUT the vdb merge. Returns the located ebuild path for `merge_one_built_entry` to reuse. Safe to run from a scheduler worker thread: every build gets its own `${PORTAGE_BUILDDIR}` (`<tmpdir>/portage/<cat>/<pkg>-<ver>`) and `run_commands` passes the environment explicitly (no `std::env::set_var`). The log tail goes to `${T}/build.log` (Portage's `PORTAGE_LOG_FILE`).
-- The build half prints Portage's `MergeListItem._start` per-package line (backlog #177) when the build starts, exactly where Portage starts the `EbuildBuild` chain.
+- The build half prints Portage's `MergeListItem._start` per-package line (backlog #177) when the build starts, exactly where Portage starts the `EbuildBuild` chain, and writes the `>>> emerge … to ROOT/` `emerge.log` line (`emerge_log.md`).
 - Per-package `PORTAGE_TMPDIR` (backlog #99): log, pre-clean and phase chain all live under the matched value.
 - `prepare_build_dirs` truncates a stale build.log; see `logs.rs` for why truncation (not deletion) matters with `PORTAGE_LOGDIR`.
 - A captured parallel build runs through Portage's `bash` (not the embedded `brush`): Portage uses bash for builds regardless of portuale's default backend, and its stdout+stderr redirect to `build.log` cleanly at the OS level.
@@ -20,7 +20,7 @@ The parallel build scheduler (`--jobs`): concurrent `install` builds, serialized
 - Prints Portage's `PackageMerge._start` per-package line (backlog #177) right before the serialized vdb merge, exactly where Portage starts `EbuildMerge`.
 - Reusing the captured `install` log path (`MergeOptions::log_file`) is what keeps `pkg_preinst`/`pkg_postinst` output appended after `install`'s in one continuous per-package log; previously it leaked straight to the terminal under `-jN`/`--quiet-build`.
 - Post-merge clean ports Portage's `dblink.merge()` tail (`dbapi/vartree.py:6183-6198`): the `clean` phase runs after a successful merge unless `FEATURES=noclean` (the postinst-failure gate collapses into `status != 0`). `run_qmerge` itself deliberately does not clean, because Portage's `doebuild qmerge` implies noclean. Backlog #42.
-- Prints Portage's `PackageMerge._install_exit` `Completed (N of M) cpv::repo` line (backlog #177) where portuale used to print its own `merged.` line.
+- Prints Portage's `PackageMerge._install_exit` `Completed (N of M) cpv::repo` line (backlog #177) where portuale used to print its own `merged.` line, and writes the matching `::: completed emerge …` `emerge.log` line (`emerge_log.md`).
 - A postinst failure (#444) prints `Completed` anyway and returns the `postinst failed` marker (see `merge_one_source_entry`); the world record and the post-merge clean below are both skipped for it. Nothing is added to `world`, matching Portage 3.0.83 (`EbuildMerge._merge_exit` returns before `Scheduler._world_atom`; #990 owner decision 2026-12-05, capture `LLM/evidence/02.990/s0.md`). Post-merge clean ports Portage's `dblink.merge()` tail (`dbapi/vartree.py:6183-6198`) -- which also never cleans after a postinst failure (bug #704866 rule) -- so the clean gate reads `outcome.status == 0`, not the marker.
 
 ## fn scheduler_skip_dependents (#987)

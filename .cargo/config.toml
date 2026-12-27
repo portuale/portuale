@@ -1,3 +1,8 @@
+# `cargo test` runs real merges in temporary roots. `emerge.log` does not
+# follow `ROOT`, so without this they would enter the host's own history.
+[env]
+EMERGE_LOG_DIR = { value = "target/emerge-log", relative = true }
+
 # Forces a fully static, non-PIE musl binary (no dynamic section at all,
 # not even the musl dynamic loader) -- see musl/Containerfile and
 # docs/agent-context.md hard goal 3 ("must run on even the most minimal Linux OS").

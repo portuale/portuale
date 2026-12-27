@@ -677,6 +677,7 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
     crate::emerge_build::note_build_started(&cpv_full);
     crate::events::pkg_start(progress.cur, progress.max, &cpv_full, false);
     display.status(&emerging_line(entry, &version, progress, root, &color));
+    crate::emerge_build::merge_started(progress, &cpv_full, root);
     if buildpkg.is_some() {
         println!(">>> Building package for {cpv_full}...");
     }
@@ -850,6 +851,7 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
         // rule); the error carries the endgame wording.
         // Portage: _emerge/PackageMerge.py, _install_exit; vartree.py
         display.status(&completed_line(entry, &version, progress, root, &color));
+        crate::emerge_build::merge_completed(progress, &cpv_full, root);
         finish_install(&cpv_full, Some(install_log.borrow().as_path()), display);
         return Err(postinst_failed_error(&cp, &version, outcome.status));
     }
@@ -862,6 +864,7 @@ pub(crate) fn merge_one_source_entry(args: MergeOneSourceEntryArgs<'_>) -> Resul
         display.status(line);
     }
     display.status(&completed_line(entry, &version, progress, root, &color));
+    crate::emerge_build::merge_completed(progress, &cpv_full, root);
     finish_install(&cpv_full, Some(install_log.borrow().as_path()), display);
     Ok(())
 }

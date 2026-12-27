@@ -83,13 +83,10 @@ pub(crate) fn build_source_attempt(args: &BuildOneSourceEntryArgs<'_>) -> Result
     let path = ebuild_path(&candidate, &entry.category, &entry.package, &version);
     // The build half prints the per-package line when the build starts.
     let color = progress_color();
-    crate::events::pkg_start(
-        progress.cur,
-        progress.max,
-        &format!("{cp}-{version}"),
-        false,
-    );
+    let cpv = format!("{cp}-{version}");
+    crate::events::pkg_start(progress.cur, progress.max, &cpv, false);
     display.status(&emerging_line(entry, &version, progress, root, &color));
+    crate::emerge_build::merge_started(progress, &cpv, root);
     let entry_tmpdir = entry_portage_tmpdir(options, entry, &version, portage_tmpdir)?;
     let portage_tmpdir = entry_tmpdir.as_path();
 
@@ -326,6 +323,7 @@ pub(crate) fn merge_one_built_entry(args: MergeOneBuiltEntryArgs<'_>) -> Result<
         // `_postinst_failure` builddir rule).
         // Portage: _emerge/PackageMerge.py, _install_exit; vartree.py
         display.status(&completed_line(entry, &version, progress, root, &color));
+        crate::emerge_build::merge_completed(progress, &cpv, root);
         finish_install(&cpv, install_log.as_deref(), display);
         return Err(postinst_failed_error(&cp, &version, outcome.status));
     }
@@ -354,6 +352,7 @@ pub(crate) fn merge_one_built_entry(args: MergeOneBuiltEntryArgs<'_>) -> Result<
         display.status(line);
     }
     display.status(&completed_line(entry, &version, progress, root, &color));
+    crate::emerge_build::merge_completed(progress, &cpv, root);
     finish_install(&cpv, install_log.as_deref(), display);
     Ok(())
 }
