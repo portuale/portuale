@@ -26,6 +26,7 @@ use std::borrow::Cow;
 mod args;
 mod atoms;
 mod autounmask_report;
+mod blocker_parents;
 mod cli_atoms;
 mod config_action;
 mod conflicts;
@@ -63,6 +64,7 @@ mod tests;
 pub(crate) use args::*;
 pub(crate) use atoms::*;
 pub(crate) use autounmask_report::*;
+pub(crate) use blocker_parents::*;
 pub(crate) use cli_atoms::*;
 pub(crate) use config_action::*;
 pub(crate) use conflicts::*;
@@ -620,6 +622,8 @@ pub fn run(args: &[String]) -> ExitCode {
         updates_force,
         categories: &categories,
         top_level_pkgs: &top_level_pkgs,
+        expanded_atoms: &expanded_atoms,
+        argument_sets: &argument_sets,
     })
 }
 
@@ -666,6 +670,10 @@ pub(crate) struct FinishRunArgs<'a> {
     pub(crate) categories: &'a portage_repo::Categories,
     /// The requested `(category, package)` pairs.
     pub(crate) top_level_pkgs: &'a HashSet<(String, String)>,
+    /// The requested atoms, sets expanded.
+    pub(crate) expanded_atoms: &'a [String],
+    /// The sets each requested atom came from.
+    pub(crate) argument_sets: &'a HashMap<String, String>,
 }
 
 /// After the report: the skipped-update notices, the failure gates and the merge.
@@ -689,6 +697,8 @@ pub(crate) fn finish_run(args: FinishRunArgs<'_>) -> ExitCode {
         updates_force,
         categories,
         top_level_pkgs,
+        expanded_atoms,
+        argument_sets,
     } = args;
     // A failed backtracking search names the packages whose conflicts
     // caused its restarts, before the missed-update notices.
@@ -750,6 +760,12 @@ pub(crate) fn finish_run(args: FinishRunArgs<'_>) -> ExitCode {
         repos,
         root,
         config,
+        blocker_parents: BlockerParents {
+            result,
+            root,
+            requested: expanded_atoms,
+            argument_sets,
+        },
     }) {
         return code;
     }

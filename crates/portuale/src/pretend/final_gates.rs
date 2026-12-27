@@ -433,6 +433,7 @@ pub(crate) struct FailureGatesArgs<'a> {
     pub(crate) repos: &'a [RepoConfig],
     pub(crate) root: &'a Path,
     pub(crate) config: &'a Config,
+    pub(crate) blocker_parents: BlockerParents<'a>,
 }
 
 /// Whether the plan holds a blocker nothing resolves. An orphan row is
@@ -479,11 +480,11 @@ pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
         repos,
         root,
         config,
+        blocker_parents,
     } = args;
     let pretend = opts.pretend;
     // A blocked installed package the resolver could neither replace nor
-    // unmerge fails the run (exit 1). The per-parent detail is a documented
-    // cut; the sentence, the docs link and the exit code are what matters.
+    // unmerge fails the run (exit 1).
     // Portage: _emerge/depgraph.py, _show_unsatisfied_blockers
     // A run that would act on the plan is refused whether or not the list
     // printed. An aborted resolve is left to `final_gates`, which names why.
@@ -496,8 +497,10 @@ pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
         ] {
             eprintln!(" {} {line}", color.c("BAD", "*"));
         }
+        eprintln!();
+        eprint!("{}", blocker_parents.render());
         eprintln!(
-            "\nFor more information about {}, please refer to the following",
+            "For more information about {}, please refer to the following",
             color.c("BAD", "Blocked Packages")
         );
         eprintln!("section of the Gentoo Linux x86 Handbook (architecture is irrelevant):\n");

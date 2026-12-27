@@ -300,7 +300,7 @@ pub(crate) fn show_stale_pin_refusals(quiet: bool, debug: bool, result: &GraphRe
 
 /// The ` in '<root>'` an installed package's description carries, empty at `/`.
 // Portage: Package.py, __str__
-fn installed_in_root(root: &Path) -> String {
+pub(crate) fn installed_in_root(root: &Path) -> String {
     if root == Path::new("/") {
         String::new()
     } else {
@@ -977,7 +977,7 @@ fn parent_source_of(entries: &[GraphEntry], parent_cpv: &str) -> portage_repo::C
 }
 
 /// `binary` or `ebuild` followed by what Portage's `str(Package)` says.
-fn scheduled_kind(source: portage_repo::CandidateSource) -> &'static str {
+pub(crate) fn scheduled_kind(source: portage_repo::CandidateSource) -> &'static str {
     if source == portage_repo::CandidateSource::Binary {
         "binary scheduled for merge"
     } else {
