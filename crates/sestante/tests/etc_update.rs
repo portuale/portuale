@@ -376,6 +376,7 @@ fn dispatch_list_writes_nothing() {
 #[test]
 fn dispatch_auto_merges_trivial_and_archives() {
     let root = dtree("dc-auto");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=yes\n");
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
     assert!(!root.join("etc/._cfg0000_hosts").exists());
@@ -398,7 +399,7 @@ fn dispatch_config_file_is_read() {
     w(
         &root,
         "etc/dispatch-conf.conf",
-        "archive-dir=/var/arch\nreplace-unmodified=yes\nauto-merge=no\nuse-rcs=no\n",
+        "archive-dir=/var/arch\nreplace-unmodified=yes\nreplace-wscomments=no\nuse-rcs=no\n",
     );
     // first a run that records the old file as .dist
     w(&root, "var/arch/etc/real.dist", "old\n");
@@ -407,7 +408,7 @@ fn dispatch_config_file_is_read() {
     // unmodified: replaced although it is a real change
     assert_eq!(r(&root, "etc/real"), "new\n");
     assert_eq!(r(&root, "var/arch/etc/real"), "old\n");
-    // auto-merge is off: the comment-only change is not applied
+    // replace-wscomments is off: the comment-only change is not applied
     assert_eq!(r(&root, "etc/conf"), "a=1\n");
     assert!(root.join("etc/._cfg0000_conf").exists());
     assert!(!root.join("etc/config-archive").exists());
@@ -535,13 +536,14 @@ fn dispatch_ask_cvs_only_update_needs_no_answer() {
 }
 
 /// A trivial (comment/whitespace-only) update is replaced before the prompt
-/// (`f()`'s `replace-wscomments` / `auto-merge`, lines 291-311).
+/// (`f()`'s `replace-wscomments`, lines 291-311).
 // Portage: dispatch-conf, f
 #[test]
 fn dispatch_ask_trivial_update_needs_no_answer() {
     let root = support::scratch("dc-ask-trivial");
     w(&root, "etc/triv", "a=1\n");
     w(&root, "etc/._cfg0000_triv", "a=1\n# note\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=yes\n");
     let (rc, out, _) = answers(&root, "q");
     assert_eq!(rc, 0, "{out}");
     assert!(!out.contains("+++ /etc/"), "{out}");
@@ -719,8 +721,8 @@ fn ctree(name: &str, conf: &str) -> PathBuf {
 #[test]
 fn dispatch_auto_merges_cvs_keyword_changes() {
     // Behaviour source: dispatch-conf.conf "replace-cvs ... yes" (the
-    // default); auto-merge=no isolates the CVS rule from the whitespace one.
-    let root = ctree("dc-cvs", "auto-merge=no\n");
+    // default); replace-wscomments=no isolates the CVS rule from the whitespace one.
+    let root = ctree("dc-cvs", "replace-wscomments=no\n");
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
     assert_eq!(r(&root, "etc/pkg"), "a=1\n# $Header: bar $\n# $Id: bar $\n");
@@ -731,7 +733,7 @@ fn dispatch_auto_merges_cvs_keyword_changes() {
 #[test]
 fn dispatch_auto_keeps_cvs_changes_when_refused() {
     // Behaviour source: dispatch-conf.conf, replace-cvs=no.
-    let root = ctree("dc-nocvs", "auto-merge=no\nreplace-cvs=no\n");
+    let root = ctree("dc-nocvs", "replace-wscomments=no\nreplace-cvs=no\n");
     let before = snapshot(&root);
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
@@ -755,7 +757,7 @@ fn dispatch_auto_requires_the_cvs_comment_prefix() {
         "etc/._cfg0000_pkg",
         "key=$Header: bar $\nother=1 # $Header: bar $\n",
     );
-    w(&root, "etc/dispatch-conf.conf", "auto-merge=no\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=no\n");
     let before = snapshot(&root);
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
@@ -766,12 +768,12 @@ fn dispatch_auto_requires_the_cvs_comment_prefix() {
 #[test]
 fn dispatch_auto_merges_a_header_comment() {
     // Behaviour source: Portage 3.0.83 dispatch-conf, `f` lines 275-280:
-    // the `# $Header:` comment form is the CVS rule. auto-merge=no isolates
+    // the `# $Header:` comment form is the CVS rule. replace-wscomments=no isolates
     // it from the whitespace one.
     let root = support::scratch("dc-cvs-header");
     w(&root, "etc/pkg", "a=1\n# $Header: foo $\n");
     w(&root, "etc/._cfg0000_pkg", "a=1\n# $Header: bar $\n");
-    w(&root, "etc/dispatch-conf.conf", "auto-merge=no\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=no\n");
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
     assert_eq!(r(&root, "etc/pkg"), "a=1\n# $Header: bar $\n");
@@ -787,7 +789,7 @@ fn dispatch_auto_merges_an_id_comment() {
     let root = support::scratch("dc-cvs-id");
     w(&root, "etc/pkg", "a=1\n# $Id: foo $\n");
     w(&root, "etc/._cfg0000_pkg", "a=1\n# $Id: bar $\n");
-    w(&root, "etc/dispatch-conf.conf", "auto-merge=no\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=no\n");
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
     assert_eq!(r(&root, "etc/pkg"), "a=1\n# $Id: bar $\n");
@@ -804,7 +806,7 @@ fn dispatch_auto_does_not_read_header_like_lines_as_cvs() {
     let root = support::scratch("dc-cvs-headerlike");
     w(&root, "etc/pkg", "# $Header: foo $\n-- keep\n");
     w(&root, "etc/._cfg0000_pkg", "# $Header: bar $\n++ keep\n");
-    w(&root, "etc/dispatch-conf.conf", "auto-merge=no\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=no\n");
     let before = snapshot(&root);
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
@@ -882,7 +884,7 @@ fn dispatch_auto_refuses_log_symlink_escape() {
     w(
         &root,
         "etc/dispatch-conf.conf",
-        "log-file=/var/log/dc.log\n",
+        "log-file=/var/log/dc.log\nreplace-wscomments=yes\n",
     );
     let (rc, _, err) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 2, "{err}");
@@ -912,7 +914,7 @@ fn dispatch_log_refusal_precedes_the_archive() {
     w(
         &root,
         "etc/dispatch-conf.conf",
-        "log-file=/var/log/dc.log\n",
+        "log-file=/var/log/dc.log\nreplace-wscomments=yes\n",
     );
     let (rc, _, err) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 2, "{err}");
@@ -933,7 +935,7 @@ fn dispatch_auto_log_file_is_private() {
     w(
         &root,
         "etc/dispatch-conf.conf",
-        "log-file=/var/log/dc.log\n",
+        "log-file=/var/log/dc.log\nreplace-wscomments=yes\n",
     );
     let (rc, out, _) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}");
@@ -1640,6 +1642,29 @@ fn hidden_dirs_are_not_entered() {
     assert_eq!(snapshot(&root), before);
 }
 
+/// A comment-only update stays pending unless `replace-wscomments=yes`, both
+/// without a config file and with one that does not name the option.
+// Portage: cnf/dispatch-conf.conf, replace-wscomments=no
+#[test]
+fn dispatch_auto_keeps_a_comment_change_pending_by_default() {
+    for (name, conf) in [
+        ("dc-wsc-none", None),
+        ("dc-wsc-other", Some("replace-cvs=yes\n")),
+    ] {
+        let root = support::scratch(name);
+        w(&root, "etc/conf", "a=1\n");
+        w(&root, "etc/._cfg0000_conf", "a=1\n# note\n");
+        if let Some(conf) = conf {
+            w(&root, "etc/dispatch-conf.conf", conf);
+        }
+        let (rc, out, err) = on(&root, &["dispatch-conf", "--auto"]);
+        assert_eq!(rc, 0, "{out}{err}");
+        assert_eq!(r(&root, "etc/conf"), "a=1\n");
+        assert!(root.join("etc/._cfg0000_conf").exists());
+        assert!(out.contains("pending: /etc/conf"), "{out}");
+    }
+}
+
 /// An indentation-only change of a file is a real change: `replace-wscomments`
 /// ignores blank and comment lines only. Portage 327efffc9 `bin/dispatch-conf`
 /// `f()` (`wsc_lines` matches `^[-+]\s*#` and `^[-+]\s*$` only), observed in
@@ -1657,12 +1682,13 @@ fn dispatch_auto_keeps_an_indentation_change_pending() {
 }
 
 /// Opposite control: a comment and a blank line are still trivial, so
-/// `--auto` merges them without a prompt.
+/// `--auto` merges them when `replace-wscomments=yes`.
 #[test]
 fn dispatch_auto_still_merges_a_comment_and_blank_change() {
     let root = support::scratch("dc-indent-control");
     w(&root, "etc/y.yaml", "# a\nb: 1\n");
     w(&root, "etc/._cfg0000_y.yaml", "# z\n\nb: 1\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=yes\n");
     let (rc, out, err) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}{err}");
     assert_eq!(r(&root, "etc/y.yaml"), "# z\n\nb: 1\n");
@@ -1679,6 +1705,7 @@ fn dispatch_archive_directories_are_private() {
     let root = support::scratch("dc-arch-mode");
     w(&root, "etc/private/key", "# a\nsecret=1\n");
     w(&root, "etc/private/._cfg0000_key", "# z\nsecret=1\n");
+    w(&root, "etc/dispatch-conf.conf", "replace-wscomments=yes\n");
     let (rc, out, err) = on(&root, &["dispatch-conf", "--auto"]);
     assert_eq!(rc, 0, "{out}{err}");
     let base = root.join("etc/config-archive");

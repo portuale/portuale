@@ -48,7 +48,7 @@ const DEFAULT_ARCHIVE: &str = "etc/config-archive";
 struct Settings {
     archive: PathBuf,
     replace_unmodified: bool,
-    auto_merge: bool,
+    replace_wscomments: bool,
     replace_cvs: bool,
     ignore_previously_merged: bool,
     log_file: Option<PathBuf>,
@@ -82,7 +82,7 @@ fn settings(common: &Common) -> Settings {
     let mut s = Settings {
         archive: common.root.join(DEFAULT_ARCHIVE),
         replace_unmodified: false,
-        auto_merge: true,
+        replace_wscomments: false,
         replace_cvs: true,
         ignore_previously_merged: false,
         log_file: None,
@@ -115,7 +115,7 @@ fn settings(common: &Common) -> Settings {
                 }
             }
             "replace-unmodified" => s.replace_unmodified = v == "yes",
-            "auto-merge" | "replace-wscomments" => s.auto_merge = v == "yes",
+            "replace-wscomments" => s.replace_wscomments = v == "yes",
             "replace-cvs" => s.replace_cvs = v == "yes",
             "ignore-previously-merged" => s.ignore_previously_merged = v == "yes",
             "log-file" => {
@@ -502,7 +502,7 @@ fn process(ctx: &Ctx, pend: &Pending, io: &mut Io) -> Result<(&'static str, usiz
     }
     let same_cvs = ctx.cfg.replace_cvs
         && matches!((&new, &current), (Node::File(n), Node::File(c)) if cvs_only(n, c));
-    let trivial = ctx.cfg.auto_merge && new.comments_only(&current);
+    let trivial = ctx.cfg.replace_wscomments && new.comments_only(&current);
     let replace =
         !same && (pend.masked || trivial || same_cvs || (unmodified && ctx.cfg.replace_unmodified));
     if !same && !replace {
