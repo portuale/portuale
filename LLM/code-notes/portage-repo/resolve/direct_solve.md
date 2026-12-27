@@ -56,3 +56,6 @@ Solves slot conflicts directly, without backtracking.
 
 ## fn solve_one_conflict (#1219 benchmark, see above)
 - An `or_tuple` picks the member with the fewest conflicts left with two forced instances, then the first pulled. Portage takes the first pulled only, and aborts with a slot conflict at `--backtrack=0` when that member's own dependency pins another version (`oldslotprov-2.0` -> `oldslotabi` -> `=oldslotprov-1.0`). A consistent plan exists, so portuale takes it (charter: the end state must be consistent). #1235 had lost this case; pinned by `test_debug_oldslot_conflict_*` in `test_emerge_pretend_contract.py`.
+
+## fn instances_without_entry
+- The plan holds one row per package and slot, so the other merge instance of a conflict has no entry and `parent_entries_of` cannot see its dependencies. Without its edges the kept instance's own dependency looked like the loser's orphan: `emerge -puD oldslotcons` planned nothing (#1235) or planned `oldslotprov-1.0` without `oldslotabi`. All `||` alternatives count, so at worst a package stays that a second walk would have dropped.
