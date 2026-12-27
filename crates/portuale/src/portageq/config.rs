@@ -2,6 +2,7 @@
 //! `vdb_path` and the CONFIG_PROTECT pair `is_protected` /
 //! `filter_protected`.
 
+use std::collections::{BTreeSet, HashSet};
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
@@ -21,17 +22,143 @@ fn load() -> Result<Config, u8> {
 /// process environment first and then the files (the `emerge --info`
 /// layer order).
 fn lookup(config: &Config, key: &str) -> Option<String> {
-    if matches!(
-        key,
-        "CONFIG_PROTECT" | "CONFIG_PROTECT_MASK" | "ENV_UNSET" | "FEATURES"
-    ) && let Some(v) = config.resolved_incremental(key)
-    {
-        return Some(v.join(" "));
+    if let Some(v) = incremental_lookup(config, key) {
+        return Some(v);
     }
     std::env::var(key)
         .ok()
         .or_else(|| config.other_vars.get(key).cloned())
         .or_else(|| (key == "PKGDIR").then(|| config.pkgdir.clone()))
+}
+
+/// One `INCREMENTALS` key from the folded configuration (Portage
+/// `config.py`, `regenerate`).
+fn incremental_lookup(config: &Config, key: &str) -> Option<String> {
+    match key {
+        "USE" => Some(global_use(config).into_iter().collect::<Vec<_>>().join(" ")),
+        "ACCEPT_KEYWORDS" => sorted_set(config, key, &config.accept_keywords),
+        "CONFIG_PROTECT"
+        | "CONFIG_PROTECT_MASK"
+        | "ENV_UNSET"
+        | "FEATURES"
+        | "PROFILE_ONLY_VARIABLES" => config.resolved_incremental(key).map(|v| v.join(" ")),
+        "ACCEPT_LICENSE" => {
+            let tokens = accept_pruned(config, key);
+            Some(if tokens.is_empty() {
+                "* -@EULA".to_string()
+            } else {
+                tokens.join(" ")
+            })
+        }
+        "ACCEPT_PROPERTIES" | "ACCEPT_RESTRICT" => Some(accept_pruned(config, key).join(" ")),
+        "USE_EXPAND" => sorted_set(config, key, &config.use_expand),
+        "USE_EXPAND_UNPREFIXED" => sorted_set(config, key, &config.use_expand_unprefixed),
+        "USE_EXPAND_IMPLICIT" => sorted_set(config, key, &config.use_expand_implicit),
+        "USE_EXPAND_HIDDEN" => sorted_set(config, key, &config.use_expand_hidden),
+        "IUSE_IMPLICIT" => sorted_set(config, key, &config.iuse_implicit),
+        _ if config.use_expand.contains(key) => {
+            let use_flags = global_use(config);
+            match crate::pretend::use_expand_display_value(key, &use_flags, config) {
+                Some(v) => Some(v),
+                None if key_known(config, key) => Some(String::new()),
+                None => None,
+            }
+        }
+        _ if config.use_expand_unprefixed.contains(key) => {
+            let use_flags = global_use(config);
+            Some(use_expand_unprefixed_value(config, key, &use_flags))
+        }
+        _ => None,
+    }
+}
+
+fn key_known(config: &Config, key: &str) -> bool {
+    config.other_vars.contains_key(key)
+        || config.envd_vars.contains_key(key)
+        || std::env::var_os(key).is_some()
+}
+
+/// A set-valued incremental variable, joined sorted when it was set.
+fn sorted_set(config: &Config, key: &str, set: &HashSet<String>) -> Option<String> {
+    if set.is_empty() && !key_known(config, key) {
+        return None;
+    }
+    let mut tokens: Vec<&str> = set.iter().map(String::as_str).collect();
+    tokens.sort_unstable();
+    Some(tokens.join(" "))
+}
+
+/// Stripped and pruned raw `ACCEPT_*` layers (Portage `prune_incremental`).
+fn accept_pruned(config: &Config, key: &str) -> Vec<String> {
+    use portage_profile::AcceptRawLayer::*;
+    let order = [EnvD, Globals, Defaults, Conf, Env];
+    let mut tokens: Vec<String> = Vec::new();
+    for layer in order {
+        if let Some((_, _, toks)) = config
+            .accept_raw_layers
+            .iter()
+            .rev()
+            .find(|(l, k, _)| *l == layer && k.as_str() == key)
+        {
+            tokens.extend(toks.iter().cloned());
+        }
+    }
+    portage_profile::prune_token_layers(&tokens)
+}
+
+/// The global `USE` set of Portage's `regenerate`: env.d, repo,
+/// features, defaults, conf, env, force/mask, then `ARCH`.
+fn global_use(config: &Config) -> BTreeSet<String> {
+    let mut set: HashSet<String> = HashSet::new();
+    for tok in &config.envd_use_tokens {
+        portage_profile::apply_use_incremental(tok, &mut set);
+    }
+    for (repo, tokens) in &config.repo_make_defaults_use {
+        if repo.is_empty() {
+            for tok in tokens {
+                portage_profile::apply_use_incremental(tok, &mut set);
+            }
+        }
+    }
+    for tok in &config.features_use {
+        portage_profile::apply_use_incremental(tok, &mut set);
+    }
+    if config.profile_use_layers.is_empty() {
+        for tok in &config.use_tokens {
+            portage_profile::apply_use_incremental(tok, &mut set);
+        }
+    } else {
+        for layer in &config.profile_use_layers {
+            for tok in &layer.make_defaults_use {
+                portage_profile::apply_use_incremental(tok, &mut set);
+            }
+        }
+    }
+    for tok in &config.conf_use_tokens {
+        portage_profile::apply_use_incremental(tok, &mut set);
+    }
+    for tok in &config.env_use_tokens {
+        portage_profile::apply_use_incremental(tok, &mut set);
+    }
+    set.extend(config.use_force.iter().cloned());
+    for masked in &config.use_mask {
+        set.remove(masked);
+    }
+    if let Some(arch) = config.other_vars.get("ARCH")
+        && !arch.is_empty()
+    {
+        set.insert(arch.clone());
+    }
+    set.into_iter().collect()
+}
+
+/// A `USE_EXPAND_UNPREFIXED` variable's value, toggled by the resolved USE.
+fn use_expand_unprefixed_value(config: &Config, key: &str, use_flags: &BTreeSet<String>) -> String {
+    let raw = config.other_vars.get(key).map(String::as_str).unwrap_or("");
+    raw.split_whitespace()
+        .filter(|t| use_flags.contains(*t))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Python's `shlex.quote`.
@@ -246,4 +373,54 @@ pub(super) fn filter_protected(args: &[String]) -> u8 {
         }
     }
     if errors > 0 { 2 } else { 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn global_use_folds_layers_tokens_arch_and_mask() {
+        let config = Config {
+            envd_use_tokens: vec!["envdflag".into(), "-bar".into()],
+            use_tokens: vec!["foo".into()],
+            conf_use_tokens: vec!["bar -foo".into()],
+            env_use_tokens: vec!["-* envflag".into()],
+            use_mask: HashSet::from(["masked".into()]),
+            use_force: HashSet::from(["forced".into()]),
+            other_vars: [("ARCH".to_string(), "amd64".to_string())]
+                .into_iter()
+                .collect(),
+            ..Config::default()
+        };
+        assert_eq!(
+            global_use(&config).into_iter().collect::<Vec<_>>(),
+            vec!["amd64", "envflag", "forced"]
+        );
+    }
+
+    #[test]
+    fn accept_pruned_follows_portage_pruning() {
+        let config = Config {
+            accept_raw_layers: vec![
+                (
+                    portage_profile::AcceptRawLayer::Globals,
+                    "ACCEPT_LICENSE".into(),
+                    vec!["*".into(), "-@EULA".into()],
+                ),
+                (
+                    portage_profile::AcceptRawLayer::Conf,
+                    "ACCEPT_LICENSE".into(),
+                    vec!["-*".into(), "@EULA".into()],
+                ),
+                (
+                    portage_profile::AcceptRawLayer::Env,
+                    "ACCEPT_LICENSE".into(),
+                    vec!["*".into()],
+                ),
+            ],
+            ..Config::default()
+        };
+        assert_eq!(accept_pruned(&config, "ACCEPT_LICENSE"), vec!["*"]);
+    }
 }

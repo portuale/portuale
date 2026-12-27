@@ -40,12 +40,13 @@ struct Opts {
     repo: Option<String>,
 }
 
-/// One normalized query atom: the text matching is done with, plus the
-/// category/package halves of its `cp` (either may be a `*` wildcard).
+/// One normalized query atom: the text matching is done with, its
+/// category/package halves (either may be a `*` wildcard), and its USE deps.
 struct PkgAtom {
     text: String,
     category: String,
     package: String,
+    use_deps: Vec<portage_dep::UseDep>,
 }
 
 /// Portage `insert_category_into_atom` (`is_valid_package_atom.py`): insert
@@ -72,6 +73,7 @@ fn normalized_atom(arg: &str) -> Option<PkgAtom> {
         text,
         category: atom.category,
         package: atom.package,
+        use_deps: atom.use_deps.unwrap_or_default(),
     })
 }
 
@@ -289,7 +291,7 @@ pub(super) fn pquery(args: &[String]) -> u8 {
                     {
                         continue;
                     }
-                    if atoms.is_empty() || atom_matches(&atoms, candidate, cat, package) {
+                    if atoms.is_empty() || atom_matches(&atoms, candidate, cat, package, &config) {
                         matches.push(format!("{cp}-{}", candidate.version));
                         repo_hit = true;
                         if opts.no_version {
@@ -318,12 +320,27 @@ pub(super) fn pquery(args: &[String]) -> u8 {
 }
 
 /// Portage's first pass is `match_from_list(atom, [cpv])`; the candidate
-/// string carries the slot and repo the atom may filter on.
-fn atom_matches(atoms: &[PkgAtom], candidate: &Candidate, cat: &str, package: &str) -> bool {
-    let candidate = candidate.match_str(cat, package);
+/// string carries the slot and repo the atom may filter on. The second pass
+/// checks the atom's USE deps against the candidate's resolved USE.
+fn atom_matches(
+    atoms: &[PkgAtom],
+    candidate: &Candidate,
+    cat: &str,
+    package: &str,
+    config: &portage_profile::Config,
+) -> bool {
+    let candidate_str = candidate.match_str(cat, package);
     atoms.iter().any(|atom| {
-        portage_dep::match_from_list(&atom.text, &[candidate.as_str()])
+        portage_dep::match_from_list(&atom.text, &[candidate_str.as_str()])
             .is_some_and(|matched| !matched.is_empty())
+            && (atom.use_deps.is_empty()
+                || portage_repo::candidate_use_deps_satisfied(
+                    candidate,
+                    cat,
+                    package,
+                    &atom.use_deps,
+                    config,
+                ))
     })
 }
 

@@ -39,14 +39,37 @@ impl Ctx {
         })
     }
 
+    /// Expand a bare name through the categories of `pkgtype`.
+    fn expand_atom(&self, pkgtype: &str, atom: &str) -> Result<String, BestError> {
+        super::dep_expand_with(atom, |pn| {
+            Ok(match pkgtype {
+                "installed" => super::installed_categories_of(&self.root, pn),
+                "binary" => {
+                    let index = portage_repo::build_local_binpkg_index(&self.config);
+                    categories_of_cp(&index.all_cp(), pn)
+                }
+                _ => {
+                    let cats = portage_repo::repo_categories(&self.repos, &self.config_root);
+                    categories_of_cp(&portage_repo::all_cp(&self.repos, &cats), pn)
+                }
+            })
+        })
+        .map_err(|e| match e {
+            super::ExpandError::Invalid => BestError::Invalid,
+            super::ExpandError::Ambiguous(list) => BestError::Ambiguous(list),
+            super::ExpandError::Internal(msg) => BestError::Internal(msg),
+        })
+    }
+
     /// The best visible `cat/pkg-version` for `atom`, `Ok(None)` when
-    /// nothing is visible, `Err` for an invalid atom.
-    fn best(&self, pkgtype: &str, atom: &str) -> Result<Option<String>, ()> {
-        let parsed = portage_dep::parse_atom(atom).ok_or(())?;
+    /// nothing is visible.
+    fn best(&self, pkgtype: &str, atom: &str) -> Result<Option<String>, BestError> {
+        let atom = self.expand_atom(pkgtype, atom)?;
+        let parsed = portage_dep::parse_atom(&atom).ok_or(BestError::Invalid)?;
         let (cat, pn) = (&parsed.category, &parsed.package);
         let use_deps = parsed.use_deps.clone().unwrap_or_default();
         if pkgtype == "installed" {
-            return Ok(self.best_installed(atom, &use_deps));
+            return Ok(self.best_installed(&atom, &use_deps));
         }
         let candidates: Vec<Candidate> = if pkgtype == "binary" {
             let index = portage_repo::build_local_binpkg_index(&self.config);
@@ -71,7 +94,7 @@ impl Ctx {
             .collect();
         let strs: Vec<String> = visible.iter().map(|c| c.match_str(cat, pn)).collect();
         let refs: Vec<&str> = strs.iter().map(String::as_str).collect();
-        let matched = portage_dep::match_from_list(atom, &refs).ok_or(())?;
+        let matched = portage_dep::match_from_list(&atom, &refs).ok_or(BestError::Invalid)?;
         let best = visible
             .iter()
             .zip(&refs)
@@ -129,6 +152,26 @@ impl Ctx {
     }
 }
 
+/// Categories holding `pn` in a list of `cat/pn` strings.
+fn categories_of_cp(cps: &[String], pn: &str) -> Vec<String> {
+    let mut out: Vec<String> = cps
+        .iter()
+        .filter_map(|cp| cp.split_once('/'))
+        .filter(|(_, name)| *name == pn)
+        .map(|(cat, _)| cat.to_string())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Why an atom could not be matched.
+enum BestError {
+    Invalid,
+    Ambiguous(Vec<String>),
+    Internal(String),
+}
+
 /// Print the best visible match, or an empty line; the exit code.
 fn print_best(ctx: &Ctx, pkgtype: &str, atom: &str) -> u8 {
     match ctx.best(pkgtype, atom) {
@@ -140,9 +183,21 @@ fn print_best(ctx: &Ctx, pkgtype: &str, atom: &str) -> u8 {
             println!();
             1
         }
-        Err(()) => {
+        Err(BestError::Invalid) => {
             eprintln!("ERROR: Invalid atom: '{atom}'");
             2
+        }
+        Err(BestError::Ambiguous(list)) => {
+            eprintln!("You specified an unqualified atom that matched multiple packages:");
+            for pkg in list {
+                eprintln!("* {pkg}");
+            }
+            eprintln!("\nPlease use a more specific atom.");
+            1
+        }
+        Err(BestError::Internal(msg)) => {
+            eprintln!("portageq: {msg}");
+            super::EX_INTERNAL
         }
     }
 }

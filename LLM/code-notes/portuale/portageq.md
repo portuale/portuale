@@ -21,6 +21,12 @@ The commands of Portage's `bin/portageq` over the installed-package database, th
 ## const EX_INTERNAL
 - `phase-helpers.sh` reports it as `unexpected portageq exit code`.
 
+## const USAGE
+- Backlog #1437. `--help` lists each command with its argument signature and the pquery options; `-h`/`--help` anywhere in argv prints it and exits 0 before dispatch, like Portage's `parse_known_args` (`bin/portageq:1426-1445`). `pquery --help` therefore prints usage instead of becoming an atom. The text is portuale's own (the owner decision on `--version` style), not a copy of Portage's docstrings.
+
+## fn dep_expand_with
+- Backlog #1411. Extracted the bare-name expansion from `dep_expand` so `match` (installed categories) and `best_visible` (per pkgtype: installed vardb, repo candidates, binary index, Portage `cpv_expand`) can reuse the same Portage `dep_expand.py` replacement rule without a second implementation. The lookup closure returns the categories holding the bare package name; `None`/empty keeps `null/<pn>` so the query matches nothing.
+
 ## fn run_query
 - Rule 1 (insufficient parameters), rule 3 (strictness), rule 4 (strict invalid atom), rule 5 (QA notice), rule 2 (USE-conditional evaluation), rule 6 (`dep_expand` fall-through), rule 7 (matcher), rule 8 (`has_version` exit), rule 9 (`best_version` output) -- see the evidence doc.
 - The <eroot>-is-a-directory check moved to `check_eroot`, run from the dispatch table (Portage's `uses_eroot`, portageq:1469-1475).
