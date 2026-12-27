@@ -18,44 +18,8 @@ pub(crate) fn run_list_sets(config_root: &Path) -> ExitCode {
 /// The defined package-set names -- see `run_list_sets`. Also used by
 /// `run_search`'s own set-name matching.
 pub(crate) fn defined_set_names(config_root: &Path) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    if let Some(text) = crate::ebuild_phases::package_sets_conf() {
-        let mut section: Option<String> = None;
-        let mut multiset = false;
-        for line in text.lines() {
-            let line = line.trim();
-            if let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-                if let Some(prev) = section.take()
-                    && !multiset
-                {
-                    names.push(prev);
-                }
-                section = Some(name.to_string());
-                multiset = false;
-            } else if line
-                .split_whitespace()
-                .collect::<String>()
-                .eq_ignore_ascii_case("multiset=true")
-            {
-                multiset = true;
-            }
-        }
-        if let Some(prev) = section
-            && !multiset
-        {
-            names.push(prev);
-        }
-    }
-    if let Ok(entries) = portage_util::read_dir_entries(&config_root.join("etc/portage/sets")) {
-        for e in entries {
-            if e.path().is_file()
-                && let Some(n) = e.file_name().to_str()
-            {
-                names.push(n.to_string());
-            }
-        }
-    }
-    names
+    let default_conf = crate::ebuild_phases::package_sets_conf();
+    portage_world::defined_set_names_with_default(config_root, default_conf.as_deref())
 }
 
 /// Arguments of [`run_search`].

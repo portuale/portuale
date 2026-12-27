@@ -57,11 +57,19 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
         );
     }
 
-    // Built-in sets expand in place: `@world`/`@selected` (world file plus
-    // nested sets), `@system` (profile `packages`), `@installed` (one
-    // `cat/pkg:slot` atom per vdb package). Any other `@name` is a
-    // file-based user set; unknown names are fatal.
-    // Portage: _sets/__init__.py, depgraph.py
+    // One set registry expands every package set: built-ins from
+    // `portage.conf`, package-provided set files under
+    // `usr/share/portage/config/sets`, user sets and nested references.
+    // Bare `world`/`system` are the same sets.
+    // Portage: _sets/__init__.py; _emerge/actions.py, expand_set_arguments
+    let default_conf = crate::ebuild_phases::package_sets_conf();
+    let mut sets = portage_world::SetResolver::with_default_config(
+        root,
+        config_root,
+        repos,
+        config,
+        default_conf.as_deref(),
+    );
     let mut expanded_atoms: Vec<String> = Vec::new();
     // Which expanded atoms rode a `@world`/`@selected` argument (a member that
     // selects no package drops into `_missing_args` instead of failing the run).
@@ -89,7 +97,7 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
     // path (S8). Checked before set expansion, like Portage checks before
     // the depgraph touches any argument.
     for &raw in atom_args.iter() {
-        if raw.starts_with('@') {
+        if raw.starts_with('@') || raw == "world" || raw == "system" {
             continue;
         }
         if std::path::Path::new(raw).is_absolute() || std::fs::metadata(raw).is_ok() {
@@ -103,72 +111,70 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
     }
 
     for atom_str in atom_args {
+        let token = if *atom_str == "world" || *atom_str == "system" {
+            format!("@{atom_str}")
+        } else {
+            (*atom_str).to_string()
+        };
         let first_new = expanded_atoms.len();
-        if *atom_str == "@world" || *atom_str == "@selected" {
+        if token == "@world" || token == "@selected" {
             // `@world` is `@profile` + `@selected` + `@system`, not just the
             // world file. Portage sorts each nested set's atoms.
             // Portage: _sets/__init__.py, depgraph.py
-            if *atom_str == "@world" {
-                let mut atoms = config.profile_packages.clone();
-                atoms.sort();
-                expanded_from_set.extend(std::iter::repeat_n(true, atoms.len()));
-                expanded_atoms.extend(atoms);
+            if token == "@world" {
+                match sets.expand_set("profile") {
+                    Ok(out) => {
+                        expanded_from_set.extend(std::iter::repeat_n(true, out.atoms.len()));
+                        expanded_atoms.extend(out.atoms);
+                    }
+                    Err(missing) => {
+                        eprintln!("emerge: set '{missing}' not found");
+                        return Err(ExitCode::from(1));
+                    }
+                }
             }
-            match expand_selected(root, config_root) {
-                Ok(atoms) => {
-                    if *atom_str == "@world" {
-                        for a in &atoms {
+            match sets.expand_set("selected") {
+                Ok(out) => {
+                    if token == "@world" {
+                        for a in &out.atoms {
                             world_nested.insert(a.clone(), "@selected");
                         }
                     }
-                    expanded_from_set.extend(std::iter::repeat_n(true, atoms.len()));
-                    expanded_atoms.extend(atoms);
+                    expanded_from_set.extend(std::iter::repeat_n(true, out.atoms.len()));
+                    expanded_atoms.extend(out.atoms);
                 }
-                Err(e) => {
-                    eprintln!("{e}");
+                Err(missing) => {
+                    eprintln!("emerge: set '{missing}' not found");
                     return Err(ExitCode::from(1));
                 }
             }
-            if *atom_str == "@world" {
-                let mut atoms = config.system_packages.clone();
-                atoms.sort();
-                for a in &atoms {
-                    world_nested.insert(a.clone(), "@system");
+            if token == "@world" {
+                match sets.expand_set("system") {
+                    Ok(out) => {
+                        for a in &out.atoms {
+                            world_nested.insert(a.clone(), "@system");
+                        }
+                        expanded_from_set.extend(std::iter::repeat_n(true, out.atoms.len()));
+                        expanded_atoms.extend(out.atoms);
+                    }
+                    Err(missing) => {
+                        eprintln!("emerge: set '{missing}' not found");
+                        return Err(ExitCode::from(1));
+                    }
                 }
-                expanded_from_set.extend(std::iter::repeat_n(true, atoms.len()));
-                expanded_atoms.extend(atoms);
             }
-        } else if *atom_str == "@profile" {
-            let mut atoms = config.profile_packages.clone();
-            atoms.sort();
-            expanded_from_set.extend(std::iter::repeat_n(false, atoms.len()));
-            expanded_atoms.extend(atoms);
-        } else if *atom_str == "@system" {
-            // Sorted: a `>=`-prefixed atom sorts before every plain one, which
-            // is what makes the pre-bias order match Portage's from index 1.
-            let mut atoms = config.system_packages.clone();
-            atoms.sort();
-            expanded_from_set.extend(std::iter::repeat_n(false, atoms.len()));
-            expanded_atoms.extend(atoms);
-        } else if *atom_str == "@installed" {
-            let atoms = installed_set_atoms(root);
-            expanded_from_set.extend(std::iter::repeat_n(false, atoms.len()));
-            expanded_atoms.extend(atoms);
-        } else if *atom_str == "@preserved-rebuild" {
-            let atoms = portage_repo::preserved_rebuild_atoms(root);
-            expanded_from_set.extend(std::iter::repeat_n(false, atoms.len()));
-            expanded_atoms.extend(atoms);
-        } else if let Some(name) = atom_str.strip_prefix('@') {
-            let mut seen = HashSet::new();
-            match resolve_custom_set(config_root, name, &mut seen) {
+        } else if let Some(name) = token.strip_prefix('@') {
+            match sets.expand_set(name) {
                 Ok(out) => {
                     expanded_from_set.extend(std::iter::repeat_n(false, out.atoms.len()));
                     expanded_atoms.extend(out.atoms);
-                    selected_set_args.push(name.to_string());
+                    if sets.world_candidate(name) {
+                        selected_set_args.push(name.to_string());
+                    }
                     set_validation_errors.extend(out.errors);
                 }
-                Err(e) => {
-                    eprintln!("{e}");
+                Err(missing) => {
+                    eprintln!("emerge: set '{missing}' not found");
                     return Err(ExitCode::from(1));
                 }
             }
@@ -176,7 +182,7 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
             expanded_from_set.push(false);
             expanded_atoms.push((*atom_str).to_string());
         }
-        let name = atom_str.starts_with('@').then(|| (*atom_str).to_string());
+        let name = token.starts_with('@').then_some(token);
         expanded_set_name.extend(std::iter::repeat_n(name, expanded_atoms.len() - first_new));
     }
 

@@ -1,26 +1,46 @@
-//! Package-set expansion for `@world`: the sets named in `world_sets`, and
-//! whatever `sets.conf` defines (Portage's default `portage.conf`, then
-//! `<config-root>/etc/portage/sets.conf`).
+//! Package-set definitions and expansion: the sets named in `world_sets`,
+//! the command line and `--list-sets`.
 //!
-//! Supported classes: `StaticFileSet` (`filename`, or `directory` +
-//! `multiset`), `DummyPackageSet` (`packages`), `WorldSelectedSet` and
-//! friends, `EverythingSet` (`@installed`) and `ProfilePackageSet` /
-//! `PackagesSystemSet`, which are resolved from the profile by the caller.
-//! Sets computed from the installed packages and the repositories:
-//! `VariableSet` (`@live-rebuild`, `@rust-rebuild`, …, installed metadata
-//! only), `OwnerSet` (`@module-rebuild`, `@x11-module-rebuild`),
-//! `ChangedDepsSet`, `RebuiltBinaries`, `PreservedLibraryConsumerSet`
-//! (`@preserved-rebuild`), `UnavailableSet`, `DowngradeSet` and
-//! `SubslotChangedSet`. A set of any other class (`@security`) depends on
-//! state this experiment does not read; it is reported and skipped.
+//! Definitions come from the built-in `portage.conf`, every file under
+//! `<EPREFIX>/usr/share/portage/config/sets` (package-provided sets), and
+//! `<config-root>/etc/portage/sets.conf`. Supported classes: `StaticFileSet`
+//! (`filename`, or `directory` + `multiset`), `DummyPackageSet` (`packages`),
+//! `WorldSelectedSet` and friends, `EverythingSet` (`@installed`),
+//! `ProfilePackageSet` (`@profile`) and `PackagesSystemSet` (`@system`). Sets
+//! computed from the installed packages and the repositories: `VariableSet`
+//! (`@live-rebuild`, `@rust-rebuild`, … installed metadata only), `OwnerSet`
+//! (`@module-rebuild`, `@x11-module-rebuild`), `ChangedDepsSet`,
+//! `RebuiltBinaries`, `PreservedLibraryConsumerSet` (`@preserved-rebuild`),
+//! `UnavailableSet`, `DowngradeSet` and `SubslotChangedSet`. A set of any
+//! other class (`@security`) depends on state this experiment does not read;
+//! it is reported and skipped.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use portage_dep::{AtomEapi, AtomOptions, Blocker, parse_atom_with};
 use portage_profile::Config;
 use portage_repo::{Candidate, RepoConfig};
 
-const GLOBAL_SETS_CONF: &str = "/usr/share/portage/config/sets/portage.conf";
+/// The built-in set definitions, used as the base when the host has no
+/// `usr/share/portage/config/sets/portage.conf`.
+const BUILTIN_SETS_CONF: &str = include_str!("../../../cnf/sets/portage.conf");
+
+/// Portage `ValidAtomValidator(atom, allow_repo=True)` for the world file and
+/// set files: no wildcard, no blocker, no build-id; repo and use deps allowed.
+/// Portage: env/validators.py, ValidAtomValidator
+pub fn is_valid_set_atom(atom: &str) -> bool {
+    let opts = AtomOptions {
+        eapi: AtomEapi::None,
+        allow_wildcard: false,
+        allow_repo: Some(true),
+        allow_build_id: Some(false),
+    };
+    match parse_atom_with(atom, &opts, "") {
+        Ok(atom) => atom.blocker == Blocker::None,
+        Err(_) => false,
+    }
+}
 
 enum SetDef {
     /// One file: its lines are atoms or `@set` references.
@@ -54,8 +74,10 @@ enum SetDef {
     Downgrade,
     /// Installed slots whose best visible ebuild has another sub-slot.
     SubslotChanged,
-    /// `@system` and `@profile`: already seeds, nothing to add here.
-    FromProfile,
+    /// `@profile`: the profile's `profile-set` `packages` lines.
+    Profile,
+    /// `@system`: the `*` lines of the profile's `packages` files.
+    System,
     Unsupported(String),
 }
 
@@ -66,13 +88,43 @@ struct VariableSet {
     excludes_output: Vec<String>,
 }
 
+struct SetEntry {
+    def: SetDef,
+    world_candidate: bool,
+}
+
+/// The result of expanding one set: its atoms in order, plus file-set
+/// validation failures (`<path>: Validation failed at line: N, data X`).
+pub struct ExpandedSet {
+    pub atoms: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+/// Accumulator of one expansion walk.
+struct Expansion {
+    seen: HashSet<String>,
+    atoms: Vec<String>,
+    errors: Vec<String>,
+    warn_unsupported: bool,
+}
+
+impl Expansion {
+    fn new(warn_unsupported: bool) -> Self {
+        Self {
+            seen: HashSet::new(),
+            atoms: Vec::new(),
+            errors: Vec::new(),
+            warn_unsupported,
+        }
+    }
+}
+
 pub struct SetResolver<'a> {
     root: &'a Path,
     repos: &'a [RepoConfig],
     config: &'a Config,
     config_root: &'a Path,
-    defs: HashMap<String, SetDef>,
-    seen: HashSet<String>,
+    defs: HashMap<String, SetEntry>,
 }
 
 impl<'a> SetResolver<'a> {
@@ -82,66 +134,121 @@ impl<'a> SetResolver<'a> {
         repos: &'a [RepoConfig],
         config: &'a Config,
     ) -> Self {
-        let mut defs = HashMap::new();
-        for path in [
-            PathBuf::from(GLOBAL_SETS_CONF),
-            config_root.join("etc/portage/sets.conf"),
-        ] {
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                read_sets_conf(&text, config_root, &mut defs);
-            }
-        }
-        // The default `usersets` section, in case no sets.conf defines it.
-        defs.entry("usersets".into())
-            .or_insert_with(|| SetDef::Dir(config_root.join("etc/portage/sets")));
+        Self::with_default_config(root, config_root, repos, config, None)
+    }
+
+    /// [`SetResolver::new`] with the built-in `portage.conf` text supplied by
+    /// the caller instead of the compiled-in copy.
+    pub fn with_default_config(
+        root: &'a Path,
+        config_root: &'a Path,
+        repos: &'a [RepoConfig],
+        config: &'a Config,
+        default_conf: Option<&str>,
+    ) -> Self {
         Self {
             root,
             repos,
             config,
             config_root,
-            defs,
-            seen: HashSet::new(),
+            defs: load_entries(config_root, default_conf),
         }
+    }
+
+    /// Whether `name` is a set that Portage records in `world_sets` when
+    /// given directly (`world-candidate`, excluding `world` and `selected`).
+    pub fn world_candidate(&self, name: &str) -> bool {
+        if name == "world" || name == "selected" {
+            return false;
+        }
+        if let Some(entry) = self.defs.get(name) {
+            return !matches!(entry.def, SetDef::Dir(_)) && entry.world_candidate;
+        }
+        self.defs.values().any(|entry| match &entry.def {
+            SetDef::Dir(dir) => entry.world_candidate && dir.join(name).is_file(),
+            _ => false,
+        })
+    }
+
+    /// Expands `name` (no `@`) into its atoms in order, with file-set
+    /// validation errors. Returns `Err(missing)` when `name` or a nested
+    /// reference names no defined set.
+    ///
+    /// # Errors
+    /// A set reference in the expansion is not defined.
+    pub fn expand_set(&mut self, name: &str) -> Result<ExpandedSet, String> {
+        let mut exp = Expansion::new(false);
+        self.expand_into(name, &mut exp)?;
+        Ok(ExpandedSet {
+            atoms: exp.atoms,
+            errors: exp.errors,
+        })
     }
 
     /// Adds the atoms of set `name` (no `@`) to `out`, following nested
     /// `@set` references once each.
     pub fn expand(&mut self, name: &str, out: &mut BTreeSet<String>) {
-        if !self.seen.insert(name.to_string()) {
-            return;
+        let mut exp = Expansion::new(true);
+        if let Err(missing) = self.expand_into(name, &mut exp) {
+            eprintln!(
+                "portage-world: set '{missing}' not found (sets.conf or {}/etc/portage/sets)",
+                self.config_root.display()
+            );
         }
-        let lines = match self.lookup(name) {
-            Lookup::Lines(l) => l,
-            Lookup::Nothing => return,
-            Lookup::Missing => {
-                eprintln!(
-                    "portage-world: set '{name}' not found (sets.conf or {}/etc/portage/sets)",
-                    self.config_root.display()
-                );
-                return;
+        out.extend(exp.atoms);
+    }
+
+    fn expand_into(&self, name: &str, exp: &mut Expansion) -> Result<(), String> {
+        if !exp.seen.insert(name.to_string()) {
+            return Ok(());
+        }
+        match self.lookup(name) {
+            Lookup::Lines(lines) => {
+                for line in lines {
+                    match line.strip_prefix('@') {
+                        Some(nested) => self.expand_into(nested, exp)?,
+                        None => exp.atoms.push(line),
+                    }
+                }
             }
+            Lookup::File { path, entries } => {
+                for (line_no, line) in entries {
+                    match line.strip_prefix('@') {
+                        Some(nested) => self.expand_into(nested, exp)?,
+                        None if is_valid_set_atom(&line) => exp.atoms.push(line),
+                        None => exp.errors.push(format!(
+                            "{}: Validation failed at line: {}, data {line}",
+                            path.display(),
+                            line_no
+                        )),
+                    }
+                }
+            }
+            Lookup::Missing => return Err(name.to_string()),
             Lookup::Unsupported(class) => {
-                eprintln!("portage-world: set '{name}' (class {class}) is not supported, skipped");
-                return;
-            }
-        };
-        for line in lines {
-            match line.strip_prefix('@') {
-                Some(nested) => self.expand(nested, out),
-                None => {
-                    out.insert(line);
+                if exp.warn_unsupported {
+                    eprintln!(
+                        "portage-world: set '{name}' (class {class}) is not supported, skipped"
+                    );
                 }
             }
         }
+        Ok(())
     }
 
     fn lookup(&self, name: &str) -> Lookup {
-        match self.defs.get(name) {
-            Some(SetDef::File(p)) => file_lines(p),
+        match self.defs.get(name).map(|entry| &entry.def) {
+            Some(SetDef::File(p)) => file_lookup(p),
             Some(SetDef::Packages(p)) => Lookup::Lines(p.clone()),
             Some(SetDef::Selected) => {
                 let db = portage_vdb::for_root(self.root);
-                let mut lines: Vec<String> = db.world().map(|w| w.atoms).unwrap_or_default();
+                let mut lines: Vec<String> = db
+                    .world()
+                    .map(|w| w.atoms)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|a| is_valid_set_atom(a))
+                    .collect();
                 lines.extend(
                     db.world_sets()
                         .map(|w| w.sets)
@@ -151,12 +258,15 @@ impl<'a> SetResolver<'a> {
                 );
                 Lookup::Lines(lines)
             }
-            Some(SetDef::Installed) => Lookup::Lines(
-                portage_repo::all_installed_packages(self.root)
+            Some(SetDef::Installed) => {
+                let mut atoms: Vec<String> = portage_repo::all_installed_packages(self.root)
                     .iter()
                     .map(|p| format!("{}/{}:{}", p.category, p.package, p.slot))
-                    .collect(),
-            ),
+                    .collect();
+                atoms.sort();
+                atoms.dedup();
+                Lookup::Lines(atoms)
+            }
             Some(SetDef::Variable(v)) => Lookup::Lines(self.variable_set(v)),
             Some(SetDef::Owner { files, exclude }) => Lookup::Lines(self.owner_set(files, exclude)),
             Some(SetDef::PreservedRebuild) => {
@@ -179,18 +289,27 @@ impl<'a> SetResolver<'a> {
                     best.is_some_and(|b| sub != b.sub_slot)
                 }))
             }
-            Some(SetDef::FromProfile) => Lookup::Nothing,
+            Some(SetDef::Profile) => {
+                let mut atoms = self.config.profile_packages.clone();
+                atoms.sort();
+                Lookup::Lines(atoms)
+            }
+            Some(SetDef::System) => {
+                let mut atoms = self.config.system_packages.clone();
+                atoms.sort();
+                Lookup::Lines(atoms)
+            }
             Some(SetDef::Unsupported(class)) => Lookup::Unsupported(class.clone()),
             // Not a section of its own: a file in a `multiset` directory.
             Some(SetDef::Dir(_)) | None => self
                 .defs
                 .values()
-                .filter_map(|d| match d {
+                .filter_map(|entry| match &entry.def {
                     SetDef::Dir(dir) => Some(dir.join(name)),
                     _ => None,
                 })
                 .find(|p| p.is_file())
-                .map_or(Lookup::Missing, |p| file_lines(&p)),
+                .map_or(Lookup::Missing, |p| file_lookup(&p)),
         }
     }
 }
@@ -394,45 +513,137 @@ fn variable_depend_hit(v: &VariableSet, cp: &str, text: &str, use_text: &str) ->
 
 enum Lookup {
     Lines(Vec<String>),
-    Nothing,
+    /// A file-based set (`StaticFileSet` or a `usersets` file): the path and
+    /// its `(1-based line number, trimmed text)` entries.
+    File {
+        path: PathBuf,
+        entries: Vec<(usize, String)>,
+    },
     Missing,
     Unsupported(String),
 }
 
-fn file_lines(path: &Path) -> Lookup {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Lookup::Lines(
-            text.lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                .map(String::from)
-                .collect(),
-        ),
-        Err(_) => Lookup::Missing,
+/// Every file under `dir`, sorted, skipping dot/tilde names and VCS dirs.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = read.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') || name.ends_with('~') {
+                continue;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                if matches!(
+                    name.as_ref(),
+                    "CVS" | "RCS" | "SCCS" | "git" | "hg" | "bzr" | "svn"
+                ) {
+                    continue;
+                }
+                walk(&entry.path(), out);
+            } else if file_type.is_file() {
+                out.push(entry.path());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, &mut out);
+    out
+}
+
+fn global_sets_dir() -> PathBuf {
+    let eprefix = std::env::var("EPREFIX").unwrap_or_default();
+    let eprefix = eprefix.trim_end_matches('/');
+    if eprefix.is_empty() {
+        PathBuf::from("/usr/share/portage/config/sets")
+    } else {
+        Path::new(eprefix).join("usr/share/portage/config/sets")
     }
 }
 
-/// Minimal `sets.conf` reader: `[section]`, `key = value`, `#` comments,
-/// and `%(PORTAGE_CONFIGROOT)s`. A later definition replaces an earlier one.
-fn read_sets_conf(text: &str, config_root: &Path, defs: &mut HashMap<String, SetDef>) {
-    let mut sections: Vec<(String, HashMap<String, String>)> = Vec::new();
+/// `[section]`, `key = value`, `#` comments and `%(PORTAGE_CONFIGROOT)s`,
+/// merged into `sections` (a later file overrides individual keys).
+fn collect_sets_conf(
+    text: &str,
+    config_root: &Path,
+    sections: &mut HashMap<String, HashMap<String, String>>,
+) {
+    let root = format!(
+        "{}/",
+        config_root.display().to_string().trim_end_matches('/')
+    );
+    let mut current: Option<String> = None;
     for line in text.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            sections.push((name.trim().to_string(), HashMap::new()));
+            current = Some(name.trim().to_string());
         } else if let Some((k, v)) = line.split_once('=')
-            && let Some((_, keys)) = sections.last_mut()
+            && let Some(name) = &current
         {
-            let root = format!(
-                "{}/",
-                config_root.display().to_string().trim_end_matches('/')
-            );
             let v = v.trim().replace("%(PORTAGE_CONFIGROOT)s", &root);
-            keys.insert(k.trim().to_string(), v);
+            sections
+                .entry(name.clone())
+                .or_default()
+                .insert(k.trim().to_string(), v);
         }
     }
+}
+
+fn get_boolean(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "yes" | "on" | "true" => Some(true),
+        "0" | "no" | "off" | "false" => Some(false),
+        _ => None,
+    }
+}
+
+fn load_entries(config_root: &Path, default_conf: Option<&str>) -> HashMap<String, SetEntry> {
+    let mut sections = HashMap::new();
+    collect_sets_conf(
+        default_conf.unwrap_or(BUILTIN_SETS_CONF),
+        config_root,
+        &mut sections,
+    );
+    for path in files_under(&global_sets_dir()) {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            collect_sets_conf(&text, config_root, &mut sections);
+        }
+    }
+    let user = config_root.join("etc/portage/sets.conf");
+    let user_paths = if user.is_dir() {
+        files_under(&user)
+    } else if user.is_file() {
+        vec![user]
+    } else {
+        Vec::new()
+    };
+    for path in user_paths {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            collect_sets_conf(&text, config_root, &mut sections);
+        }
+    }
+    let mut entries = build_entries(&sections);
+    // The default `usersets` section, in case no sets.conf defines it.
+    entries
+        .entry("usersets".into())
+        .or_insert_with(|| SetEntry {
+            def: SetDef::Dir(config_root.join("etc/portage/sets")),
+            world_candidate: true,
+        });
+    entries
+}
+
+fn build_entries(sections: &HashMap<String, HashMap<String, String>>) -> HashMap<String, SetEntry> {
+    let mut entries = HashMap::new();
     for (name, keys) in sections {
         let class = keys.get("class").map(String::as_str).unwrap_or_default();
         let class = class.rsplit('.').next().unwrap_or(class);
@@ -485,10 +696,76 @@ fn read_sets_conf(text: &str, config_root: &Path, defs: &mut HashMap<String, Set
                     None => SetDef::Unsupported(class.to_string()),
                 }
             }
-            "ProfilePackageSet" | "PackagesSystemSet" => SetDef::FromProfile,
+            "ProfilePackageSet" => SetDef::Profile,
+            "PackagesSystemSet" => SetDef::System,
             other => SetDef::Unsupported(other.to_string()),
         };
-        defs.insert(name, def);
+        let world_candidate = keys
+            .get("world-candidate")
+            .and_then(|v| get_boolean(v))
+            .unwrap_or(false);
+        entries.insert(
+            name.clone(),
+            SetEntry {
+                def,
+                world_candidate,
+            },
+        );
+    }
+    entries
+}
+
+fn names_of(defs: &HashMap<String, SetEntry>) -> Vec<String> {
+    let mut names = Vec::new();
+    for (name, entry) in defs {
+        match &entry.def {
+            SetDef::Dir(dir) => {
+                for path in files_under(dir) {
+                    if path
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().ends_with(".metadata"))
+                    {
+                        continue;
+                    }
+                    if let Ok(rel) = path.strip_prefix(dir) {
+                        names.push(rel.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+            }
+            _ => names.push(name.clone()),
+        }
+    }
+    names
+}
+
+/// The defined set names: sections that define a set plus one name per file
+/// in every multiset directory.
+pub fn defined_set_names(config_root: &Path) -> Vec<String> {
+    defined_set_names_with_default(config_root, None)
+}
+
+/// [`defined_set_names`] with the built-in `portage.conf` text supplied by
+/// the caller instead of the compiled-in copy.
+pub fn defined_set_names_with_default(
+    config_root: &Path,
+    default_conf: Option<&str>,
+) -> Vec<String> {
+    names_of(&load_entries(config_root, default_conf))
+}
+
+fn file_lookup(path: &Path) -> Lookup {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Lookup::File {
+            path: path.to_path_buf(),
+            entries: text
+                .lines()
+                .enumerate()
+                .map(|(i, line)| (i + 1, line.trim()))
+                .filter(|(_, line)| !line.is_empty() && !line.starts_with('#'))
+                .map(|(i, line)| (i, line.to_string()))
+                .collect(),
+        },
+        Err(_) => Lookup::Missing,
     }
 }
 
@@ -554,57 +831,104 @@ mod tests {
         ));
     }
 
+    fn defs_from_text(text: &str, root: &Path) -> HashMap<String, SetEntry> {
+        let mut sections = HashMap::new();
+        collect_sets_conf(text, root, &mut sections);
+        build_entries(&sections)
+    }
+
     #[test]
     fn sets_conf_reads_a_variable_set_and_skips_other_metadata_sources() {
-        let mut defs = HashMap::new();
-        read_sets_conf(
+        let defs = defs_from_text(
             "[live]\nclass = portage.sets.dbapi.VariableSet\nvariable = PROPERTIES\nincludes = live\n\
              [other]\nclass = portage.sets.dbapi.VariableSet\nvariable = PROPERTIES\n\
              includes = live\nmetadata-source = porttree\n\
              [down]\nclass = portage.sets.dbapi.DowngradeSet\n",
             Path::new("/"),
-            &mut defs,
         );
-        assert!(matches!(defs["live"], SetDef::Variable(_)));
-        assert!(matches!(defs["other"], SetDef::Unsupported(_)));
-        assert!(matches!(defs["down"], SetDef::Downgrade));
+        assert!(matches!(defs["live"].def, SetDef::Variable(_)));
+        assert!(matches!(defs["other"].def, SetDef::Unsupported(_)));
+        assert!(matches!(defs["down"].def, SetDef::Downgrade));
     }
 
     #[test]
     fn sets_conf_reads_an_owner_set_with_quoted_and_excluded_paths() {
-        let mut defs = HashMap::new();
-        read_sets_conf(
+        let defs = defs_from_text(
             "[mod]\nclass = portage.sets.dbapi.OwnerSet\nfiles = /lib/modules \"/opt/my dir\"\n\
              exclude-files = /usr/src/linux*\n\
              [bad]\nclass = portage.sets.dbapi.OwnerSet\n",
             Path::new("/"),
-            &mut defs,
         );
-        match &defs["mod"] {
+        match &defs["mod"].def {
             SetDef::Owner { files, exclude } => {
                 assert_eq!(files, &["/lib/modules", "/opt/my dir"]);
                 assert_eq!(exclude, &["/usr/src/linux*"]);
             }
             _ => panic!("not an owner set"),
         }
-        assert!(matches!(defs["bad"], SetDef::Unsupported(_)));
+        assert!(matches!(defs["bad"].def, SetDef::Unsupported(_)));
     }
 
     #[test]
     fn sets_conf_reads_changed_deps_and_rebuilt_binaries() {
-        let mut defs = HashMap::new();
-        read_sets_conf(
+        let defs = defs_from_text(
             "[cd]\nclass = portage.sets.dbapi.ChangedDepsSet\n\
              [rb]\nclass = portage.sets.dbapi.RebuiltBinaries\n\
              [pr]\nclass = portage.sets.libs.PreservedLibraryConsumerSet\n\
              [sec]\nclass = portage.sets.security.NewAffectedSet\n",
             Path::new("/"),
-            &mut defs,
         );
-        assert!(matches!(defs["cd"], SetDef::ChangedDeps));
-        assert!(matches!(defs["rb"], SetDef::RebuiltBinaries));
-        assert!(matches!(defs["pr"], SetDef::PreservedRebuild));
-        assert!(matches!(defs["sec"], SetDef::Unsupported(_)));
+        assert!(matches!(defs["cd"].def, SetDef::ChangedDeps));
+        assert!(matches!(defs["rb"].def, SetDef::RebuiltBinaries));
+        assert!(matches!(defs["pr"].def, SetDef::PreservedRebuild));
+        assert!(matches!(defs["sec"].def, SetDef::Unsupported(_)));
+    }
+
+    #[test]
+    fn a_later_conf_file_merges_keys_and_keeps_the_world_candidate_flag() {
+        let mut sections = HashMap::new();
+        collect_sets_conf(
+            "[usersets]\nclass = portage.sets.files.StaticFileSet\n\
+             directory = /sets\nmultiset = true\nworld-candidate = true\n",
+            Path::new("/"),
+            &mut sections,
+        );
+        collect_sets_conf(
+            "[usersets]\nworld-candidate = false\n\
+             [profile]\nclass = portage.sets.ProfilePackageSet.ProfilePackageSet\n\
+             [system]\nclass = portage.sets.profiles.PackagesSystemSet\n",
+            Path::new("/"),
+            &mut sections,
+        );
+        let defs = build_entries(&sections);
+        assert!(matches!(defs["usersets"].def, SetDef::Dir(_)));
+        assert!(!defs["usersets"].world_candidate);
+        assert!(matches!(defs["profile"].def, SetDef::Profile));
+        assert!(matches!(defs["system"].def, SetDef::System));
+    }
+
+    #[test]
+    fn names_skip_multiset_sections_and_include_their_files() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let sets = dir.path().join("sets");
+        std::fs::create_dir_all(&sets).expect("sets dir");
+        std::fs::write(sets.join("one"), "dev-libs/a\n").expect("set file");
+        std::fs::write(sets.join("two"), "dev-libs/b\n").expect("set file");
+        let mut sections = HashMap::new();
+        collect_sets_conf(
+            &format!(
+                "[usersets]\nclass = portage.sets.files.StaticFileSet\n\
+                 directory = {}/sets\nmultiset = true\n\
+                 world-candidate = true\n\
+                 [plain]\nclass = portage.sets.base.DummyPackageSet\npackages = dev-libs/c\n",
+                dir.path().display()
+            ),
+            dir.path(),
+            &mut sections,
+        );
+        let mut names = names_of(&build_entries(&sections));
+        names.sort();
+        assert_eq!(names, ["one", "plain", "two"]);
     }
 
     /// The five sets, written the way Portage's shipped `portage.conf` defines them (the

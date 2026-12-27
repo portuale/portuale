@@ -166,7 +166,7 @@
 - [crates/portage-repo/src/resolve/feedback/missing_dep_similar.rs](portage-repo/resolve/feedback/missing_dep_similar.md) — Other candidates for a slot whose dependencies fail on the same package.
 - [crates/portage-repo/src/resolve/feedback/mod.rs](portage-repo/resolve/feedback/mod.md) — Feedback hub: one pass's problems packaged into the next pass's backtrack input.
 - [crates/portage-repo/src/resolve/feedback/no_leaf_restart.rs](portage-repo/resolve/feedback/no_leaf_restart.md) — General no-leaf restart arm for multi-node hard cycles the merge-order walk strands on.
-- [crates/portage-repo/src/resolve/feedback/rebuild_if_restart.rs](portage-repo/resolve/feedback/rebuild_if_restart.md) — The `--rebuild-if-*` restart: an installed parent's build-time dep merged this run.
+- [crates/portage-repo/src/resolve/feedback/rebuild_if_restart.rs](portage-repo/resolve/feedback/rebuild_if_restart.md) — The `--rebuild-if-*` restart: a built parent's build-time dep merged this run.
 - [crates/portage-repo/src/resolve/feedback/removal_orphans.rs](portage-repo/resolve/feedback/removal_orphans.md) — Installed packages that a plan's blocker removals leave unmet (backlog #844).
 - [crates/portage-repo/src/resolve/feedback/reverse_dep_pins.rs](portage-repo/resolve/feedback/reverse_dep_pins.md) — Reverse-dependency pins: an upgrade breaking an installed consumer's recorded dep is pinned or dropped.
 - [crates/portage-repo/src/resolve/feedback/running_root.rs](portage-repo/resolve/feedback/running_root.md) — The installed state of each root, read apart when the running root differs from the target root.
@@ -381,6 +381,7 @@
 - [crates/portage-world/src/lib.rs](portage-world/lib.md) — First-pass walk of `@world`: per-slot best ebuilds, dependency atoms, and
 - [crates/portage-world/src/order.rs](portage-world/order.md) — `--sort depend` order of the plan rows: each slot after the slots it needs.
 - [crates/portage-world/src/rebuild.rs](portage-world/rebuild.md) — Installed packages a plan keeps but must build again: slot-operator and USE
+- [crates/portage-world/src/sets.rs](portage-world/sets.md) — Package-set definitions and expansion for `@world`, command-line arguments and `--list-sets`.
 
 ## portuale
 - [crates/portuale/build.rs](portuale/build.md) — Context moved out of the code comments.

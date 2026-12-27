@@ -2,10 +2,10 @@
 `--list-sets` and `--search`.
 
 ## fn run_list_sets
-- Ports Portage's `emerge --list-sets` (`_emerge/actions.py:3839` -- `writemsg_stdout("".join(f"{s}\n" for s in sorted(...sets)))`). The built-in names are `cnf/sets/portage.conf`'s own `[section]` headers (Portage's `SetConfig._parse` over the bundled default config), skipping the `multiset = true` `[usersets]` generator (its members are the user set *files*, added below), plus every file under `<config_root>/etc/portage/sets/` (Portage's `usersets.multiBuilder`).
+- Ports Portage's `emerge --list-sets` (`_emerge/actions.py:3839` -- `writemsg_stdout("".join(f"{s}\n" for s in sorted(...sets)))`). The names come from the one set registry in `portage_world::defined_set_names_with_default` (same loader as argument expansion): `cnf/sets/portage.conf`'s `[section]` headers skipping the `multiset = true` `[usersets]` section (its files are the set names), every file under `<EPREFIX>/usr/share/portage/config/sets` (package-provided sets such as `nginx-modules-rebuild` and `ocaml-rebuild`, #1427), user `sets.conf` sections and every file under `<config_root>/etc/portage/sets/`.
 
 ## fn defined_set_names
-- See `run_list_sets`. Also used by `run_search`'s own set-name matching.
+- See `run_list_sets`. Also used by `run_search`'s own set-name matching. Passes `package_sets_conf()` as the built-in default text so the relocated binary keeps the bundled `portage.conf`.
 
 ## fn run_search
 - Ports Portage's `emerge --search`/`-s` (`_emerge/actions.py::action_search` -> `_emerge/search.py`).

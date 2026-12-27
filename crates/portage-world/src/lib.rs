@@ -46,6 +46,9 @@ mod order;
 mod rebuild;
 mod reorder;
 mod sets;
+pub use sets::{
+    ExpandedSet, SetResolver, defined_set_names, defined_set_names_with_default, is_valid_set_atom,
+};
 /// Test-only helpers: run [`analyse`] on the shared fixture config root with
 /// a private ROOT that holds the world file and the installed packages.
 #[cfg(test)]
@@ -102,7 +105,6 @@ use portage_repo::{Candidate, EffectiveUseFlagsArgs, RepoConfig};
 use portage_use_reduce::{
     AltPreference, MatchMode, UseReduceFlatDisjunctiveArgs, use_reduce_flat_disjunctive,
 };
-use sets::SetResolver;
 use std::sync::Arc;
 
 /// What the workers share: the tree, what is installed, and verdicts
