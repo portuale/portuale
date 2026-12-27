@@ -952,12 +952,6 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
         )
     });
     let scratch = portage_tmpdir.join("portage").join("_unmerge_src");
-    let cpv_slots: Vec<String> = removal_list
-        .iter()
-        .map(|(category, package, version)| {
-            crate::ebuild_merge::installed_cpv_slot(root, category, &format!("{package}-{version}"))
-        })
-        .collect();
     let parallel_deps: Option<
         std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     > = if ordered {
@@ -1045,34 +1039,8 @@ pub(crate) fn execute_unmerge(args: ExecuteUnmergeArgs<'_>) -> ExitCode {
         eprintln!("emerge: {e}");
         return ExitCode::from(1);
     }
-    // Hand each removed package's `pkg_prerm`/`pkg_postrm` elog output to
-    // the `echo`/`save`/`save_summary` modules.
-    // Portage: dblink.py, unmerge
-    let items: Vec<(String, std::path::PathBuf)> = removal_list
-        .iter()
-        .map(|(category, package, version)| {
-            let pf = format!("{package}-{version}");
-            let t_dir = ebuild_phases::unmerge_build_prefix(&portage_tmpdir)
-                .join(category)
-                .join(&pf)
-                .join("temp");
-            (format!("{category}/{pf}"), t_dir)
-        })
-        .collect();
-    let targets: Vec<crate::elog::ElogTarget> = items
-        .into_iter()
-        .zip(cpv_slots)
-        .map(|((cpv, t_dir), slot)| crate::elog::ElogTarget::new(cpv, t_dir, Some(slot)))
-        .collect();
-    crate::elog::process_batch(crate::elog::ProcessBatchArgs {
-        logdir: &crate::elog::logdir(root),
-        root_display: &root.display().to_string(),
-        items: &targets,
-        phases: Some(&["prerm", "postrm"]),
-        split_elog: resolved_features
-            .split_whitespace()
-            .any(|t| t == "split-elog"),
-    });
+    // Elog messages were queued per package before each `cleanrm`;
+    // flush them here like the post-unmerge summary.
     crate::elog::flush_echo_summary(color);
 
     // After the removal, regenerate any stale GNU info directory index,

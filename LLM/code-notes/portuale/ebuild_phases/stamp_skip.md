@@ -70,8 +70,13 @@ Portage's short-circuit lines around the phase chain (S5, #351 351-STAMP).
 ## fn reset_stale_kept_state
 - Called once at the start of `run_commands_async`, before any phase.
   Compares the current ebuild MD5 + effective `USE` with the marker in
-  `${T}/.portuale-build-inputs`. Marker absent beside existing kept state
-  is also stale (older builddirs). Standalone `ebuild` runs have no `USE`
+  `${T}/.portuale-build-inputs`. Marker absent beside existing kept stamp
+  files is also stale (older builddirs). `.logid` and `build-info` alone
+  are not treated as kept progress: `build_log_path` creates `.logid`
+  before the first phase, and the pre-clean `clean` step creates
+  `build-info/<pf>.ebuild` even when no phase has run yet; counting
+  either would make every first build look stale and wipe `${T}` with
+  the fresh `${T}/build.log` symlink. Standalone `ebuild` runs have no `USE`
   threaded in `extra_env`, so the fingerprint takes the config-derived
   `phase_standalone_base_env("install")` value; merge builds use the
   threaded `USE`. Returns the marker text for the caller to write after

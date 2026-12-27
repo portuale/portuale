@@ -78,6 +78,9 @@ The post-install merge driver and same-slot unmerge.
 ## struct UnmergeOneInstalledArgs
 - `is_replacement` is Portage's `unmerge_with_replacement` (see `preserve_libs_on_unmerge`): set by `unmerge_replaced_same_slot`, cleared by `pretend.rs`'s `emerge -C`. `scratch_dir` holds the ebuild extracted from the vdb for its phase run (`<scratch_dir>/<cat>/<pn>/<pf>.ebuild`, so `compute_environment`'s path parse works). Shared by `unmerge_replaced_same_slot` and `pretend.rs`'s `emerge -C`.
 
+## fn unmerge_one_installed (elog before cleanrm)
+- The removed package's `prerm`/`postrm` elog is handed to `elog::process_batch` before the P-10 `cleanrm` phase runs; `cleanrm` maps to the `clean` step and deletes `${T}` (with `${T}/logging`), so processing after `cleanrm` lost the removal messages. Portage's `dblink.unmerge` calls `_elog_process(phasefilter=("prerm","postrm"))` before `cleanrm` too. The replace-loop and standalone-unmerge callers no longer call `process_batch` after their loops; the queued echo blocks still flush at the end of the run.
+
 ## struct RunVdbSavedEnvPhaseArgs
 - The phase runs from the entry's own vdb-stored `environment.bz2` + `<pf>.ebuild`, copied into `scratch_dir` as `<cat>/<pn>/<pf>.ebuild` so `compute_environment`'s `<cat>/<pn>/<pf>.ebuild` path parse works (the vdb layout is `<cat>/<pf>/<pf>.ebuild`). Errors if the vdb entry carries no saved environment or ebuild (a package installed before portuale started keeping them).
 

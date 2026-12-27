@@ -237,7 +237,7 @@ pub(crate) fn merge_after_install(
     // `run_single_phase` since neither hook is in the `install` chain.
     create_vdb_tmp(root, &env.category, &env.split.pf)?;
     let merge = crate::events::MergeBracket::start(&format!("{}/{}", env.category, env.split.pf));
-    let preinst_status = ebuild_phases::run_single_phase(ebuild_phases::RunSinglePhaseArgs {
+    let preinst_status = ebuild_phases::run_merge_hook_phase(ebuild_phases::RunSinglePhaseArgs {
         ebuild_path,
         phase: "preinst",
         root,
@@ -426,7 +426,7 @@ pub(crate) fn merge_after_install_finish(
     if let Some(a) = source_distfiles(env, &postinst_env) {
         postinst_env.push(("A".to_string(), a));
     }
-    let postinst_status = ebuild_phases::run_single_phase(ebuild_phases::RunSinglePhaseArgs {
+    let postinst_status = ebuild_phases::run_merge_hook_phase(ebuild_phases::RunSinglePhaseArgs {
         ebuild_path,
         phase: "postinst",
         root,
@@ -704,10 +704,6 @@ pub(crate) fn unmerge_replaced_same_slot(
     // `>>> Original …` after its vdb entry is deleted. A disabled
     // listing is a no-op (the emerge path).
     // Portage: vartree.py, dblink.treewalk
-    let mut old_slots: Vec<String> = Vec::with_capacity(replaced.len());
-    for old_pf in &replaced {
-        old_slots.push(installed_cpv_slot(root, category, old_pf));
-    }
     let mut replace_listing = MergeListing::new(options.direct);
     for (i, old_pf) in replaced.iter().enumerate() {
         replace_listing.safely_unmerging();
@@ -729,37 +725,6 @@ pub(crate) fn unmerge_replaced_same_slot(
         })?;
         replace_listing.original_unmerged();
     }
-
-    // The superseded versions' `prerm`/`postrm` elog output reaches the
-    // modules, like `emerge -C` does.
-    let items: Vec<(String, PathBuf)> = replaced
-        .iter()
-        .map(|old_pf| {
-            (
-                format!("{category}/{old_pf}"),
-                ebuild_phases::unmerge_build_prefix(portage_tmpdir)
-                    .join(category)
-                    .join(old_pf)
-                    .join("temp"),
-            )
-        })
-        .collect();
-    let targets: Vec<crate::elog::ElogTarget> = items
-        .into_iter()
-        .zip(old_slots)
-        .map(|((cpv, t_dir), slot)| crate::elog::ElogTarget::new(cpv, t_dir, Some(slot)))
-        .collect();
-    crate::elog::process_batch(crate::elog::ProcessBatchArgs {
-        logdir: &crate::elog::logdir(root),
-        root_display: &root.display().to_string(),
-        items: &targets,
-        phases: Some(&["prerm", "postrm"]),
-        split_elog: // The merge path's resolved list when set; else the raw env.
-            options
-                .features
-                .split_whitespace()
-                .any(|t| t == "split-elog"),
-    });
 
     Ok(replaced)
 }
@@ -951,6 +916,23 @@ pub(crate) fn unmerge_one_installed(args: UnmergeOneInstalledArgs<'_>) -> Result
     if postrm_status != 0 {
         eprintln!("{category}/{pf}: FAILED postrm ({postrm_status}) -- unmerge continues");
     }
+    // Hand this package's `prerm`/`postrm` elog to the modules before
+    // `cleanrm` runs the clean step and removes `${T}/logging`.
+    // Portage: dbapi/vartree.py, dblink.unmerge (`_elog_process` then `cleanrm`)
+    crate::elog::process_batch(crate::elog::ProcessBatchArgs {
+        logdir: &crate::elog::logdir(root),
+        root_display: &root.display().to_string(),
+        items: &[crate::elog::ElogTarget::new(
+            format!("{category}/{pf}"),
+            ebuild_phases::unmerge_build_prefix(portage_tmpdir)
+                .join(category)
+                .join(pf)
+                .join("temp"),
+            Some(installed_cpv_slot(root, category, pf)),
+        )],
+        phases: Some(&["prerm", "postrm"]),
+        split_elog: feature_enabled(options, "split-elog"),
+    });
     // `cleanrm` runs after a successful unmerge while the entry's ebuild
     // is still present; its `EBUILD_PHASE` sources the hook files without
     // loading the saved environment or the ebuild.

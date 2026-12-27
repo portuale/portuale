@@ -118,22 +118,5 @@ pub(crate) fn run_uninstall_entry(args: RunUninstallEntryArgs<'_>) -> Result<(),
     });
     drop(section);
     removed?;
-    // The removed package's `pkg_prerm`/`pkg_postrm` elog output reaches the
-    // modules, as for `emerge -C`.
-    let t_dir = crate::ebuild_phases::unmerge_build_prefix(portage_tmpdir)
-        .join(category)
-        .join(&pf)
-        .join("temp");
-    crate::elog::process_batch(crate::elog::ProcessBatchArgs {
-        logdir: &crate::elog::logdir(root),
-        root_display: &root.display().to_string(),
-        items: &[crate::elog::ElogTarget::new(
-            format!("{category}/{pf}"),
-            t_dir,
-            Some(crate::emerge_build::entry_cpv_slot(entry, version)),
-        )],
-        phases: Some(&["prerm", "postrm"]),
-        split_elog: features.split_whitespace().any(|t| t == "split-elog"),
-    });
     Ok(())
 }

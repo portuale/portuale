@@ -139,7 +139,6 @@ const BUILD_INPUTS_MARKER: &str = ".portuale-build-inputs";
 /// `.installed` from a direct `ebuild` build.
 const KEPT_BUILD_STATE: &[&str] = &[
     ".ebuild_changed",
-    ".logid",
     ".pretended",
     ".setuped",
     ".unpacked",
@@ -203,10 +202,9 @@ pub(crate) fn reset_stale_kept_state(
         return Ok(None);
     }
     let builddir = env.portage_builddir();
-    let has_kept_state = env.build_info().exists()
-        || KEPT_BUILD_STATE
-            .iter()
-            .any(|name| builddir.join(name).exists());
+    let has_kept_state = KEPT_BUILD_STATE
+        .iter()
+        .any(|name| builddir.join(name).exists());
     if previous.is_some() || has_kept_state {
         invalidate_kept_state(env);
     }

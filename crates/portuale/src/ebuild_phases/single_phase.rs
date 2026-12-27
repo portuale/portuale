@@ -83,6 +83,21 @@ pub(crate) struct RunSinglePhaseArgs<'a> {
 /// Portage: dbapi/vartree.py, dblink.treewalk.
 /// Safe to call even when the ebuild defines neither hook function.
 pub(crate) fn run_single_phase(args: RunSinglePhaseArgs<'_>) -> Result<i32, String> {
+    run_single_phase_inner(args, false)
+}
+
+/// Runs one phase through the merge's post-phase misc commands. Portage
+/// runs `_post_phase_cmds` from the `EbuildPhase` scheduler for merge hooks,
+/// not for a direct `ebuild <file> preinst|postinst` invocation.
+/// Portage: _emerge/EbuildPhase.py, _post_phase_cmds
+pub(crate) fn run_merge_hook_phase(args: RunSinglePhaseArgs<'_>) -> Result<i32, String> {
+    run_single_phase_inner(args, true)
+}
+
+fn run_single_phase_inner(
+    args: RunSinglePhaseArgs<'_>,
+    post_phase_misc: bool,
+) -> Result<i32, String> {
     let RunSinglePhaseArgs {
         ebuild_path,
         phase,
@@ -155,7 +170,7 @@ pub(crate) fn run_single_phase(args: RunSinglePhaseArgs<'_>) -> Result<i32, Stri
             log_file,
         })
         .await?;
-        if status != 0 {
+        if status != 0 || !post_phase_misc {
             return Ok(status);
         }
         let Some(dyn_command) = post_phase_misc_command(phase) else {
