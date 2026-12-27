@@ -38,10 +38,12 @@ GLEP 74 tree verification before a phase (#947 S1, standalone path).
   `Digest` (writes the Manifest), `Help`, `Clean` (read no tree file),
   `Qmerge` (image already built), `Unmerge` (installed package), `Refused`.
   `--skip-manifest` skips the whole check at the `ebuild.rs` call site.
-- Exactly three lexical `check_tree_digests` sites, never the shared lower
+- Four lexical `check_tree_digests` sites, never the shared lower
   function: `ebuild.rs` before the command loop (this slice), the
-  `check_source_build` helper in this module, and `pretend_one_entry`
-  (`emerge_build/scheduler.rs`) before `run_clean`. The helper is called from
+  `check_source_build` helper in this module, `pretend_one_entry`
+  (`emerge_build/scheduler.rs`) before `run_clean`, and
+  `emerge_build::verify_source_manifests` (#1400) once per source merge plan
+  before the first merge. The build-time helper is called from
   every source-build funnel — `build_one_source_entry` (the `-jN` and
   captured-serial path, `scheduler.rs:96`), `merge_one_source_entry` (the
   foreground serial loop; S0d named only the first, but the default `-j1`
@@ -50,7 +52,11 @@ GLEP 74 tree verification before a phase (#947 S1, standalone path).
   chain. `run_qmerge` never passes through these funnels, so binary/image
   merges are unchecked. The up-front `pkg_pretend` pass runs its own check
   before `clean` (see below), so a failing tree is refused before the
-  ebuild is sourced.
+  ebuild is sourced. The plan-wide gate runs at the top of
+  `run_source_merge`, before `run_binary_merge_plan`'s resume save, and in
+  the mixed resume branch; it skips `digest` entries and reports every
+  failing package before any merge, so the first package is never installed
+  ahead of a tampered later one (atlas `g26_pretend` `manifest_later`).
 
 ## enum TreeDigestError::Unreadable
 - `Missing` is reserved for `symlink_metadata` returning `NotFound` (a truly

@@ -90,6 +90,53 @@ fn ebuild_path(candidate: &Candidate, category: &str, package: &str, version: &s
         .join(format!("{package}-{version}.ebuild"))
 }
 
+/// Arguments of [`verify_source_manifests`].
+pub(crate) struct VerifySourceManifestsArgs<'a> {
+    pub(crate) entries: &'a [GraphEntry],
+    pub(crate) repos: &'a [RepoConfig],
+    pub(crate) options: &'a ebuild_merge::MergeOptions,
+}
+
+/// GLEP 74 tree verification for every source entry in the plan, run
+/// before the first merge so a bad Manifest stops the run with nothing
+/// installed. Thin repositories and entries with `digest` in `FEATURES`
+/// are left to the build's own check.
+pub(crate) fn verify_source_manifests(args: VerifySourceManifestsArgs<'_>) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for entry in args.entries {
+        if entry.source != CandidateSource::Ebuild {
+            continue;
+        }
+        let Some(version) = entry_version(entry) else {
+            continue;
+        };
+        let Some(candidate) =
+            locate_candidate(args.repos, &entry.category, &entry.package, version)
+        else {
+            continue;
+        };
+        let path = ebuild_path(&candidate, &entry.category, &entry.package, version);
+        let build_env = entry_build_env(args.options, entry, args.repos);
+        if crate::manifest_check::features_has_digest(entry_features(&build_env, args.options)) {
+            continue;
+        }
+        let Some(pkg_dir) = path.parent() else {
+            continue;
+        };
+        if let Err(tree) =
+            crate::manifest_check::check_tree_digests(pkg_dir, &pkg_dir.join("Manifest"))
+        {
+            let cp = format!("{}/{}-{version}", entry.category, entry.package);
+            errors.extend(tree.iter().map(|error| format!("{cp}: {error}")));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
+    }
+}
+
 /// A merge-list entry's match string, `cat/pkg-version:slot/sub-slot`
 /// (no `::repo`), or `None` when it resolves to no version.
 pub(crate) fn entry_match_string(entry: &GraphEntry) -> Option<String> {

@@ -827,6 +827,14 @@ pub(crate) fn resume_merge(args: ResumeMergeArgs<'_>) -> Option<ExitCode> {
             capture_log,
             mode: resume_mode,
         })
+    } else if let Err(e) =
+        emerge_build::verify_source_manifests(emerge_build::VerifySourceManifestsArgs {
+            entries,
+            repos,
+            options: merge_options,
+        })
+    {
+        Err(emerge_build::MergePassError::from(e))
     } else {
         let package_options = package_options_from_env(
             shell,

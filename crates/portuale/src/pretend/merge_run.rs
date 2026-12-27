@@ -277,6 +277,14 @@ pub(crate) fn run_binary_merge_plan(args: RunBinaryMergePlanArgs<'_>) -> Option<
             client: Some(world),
         });
     }
+    if let Err(e) = emerge_build::verify_source_manifests(emerge_build::VerifySourceManifestsArgs {
+        entries,
+        repos,
+        options: merge_options,
+    }) {
+        eprintln!("emerge: {e}");
+        return FailedMerge::plain(ExitCode::from(1));
+    }
     // Persist the full mergelist BEFORE the first merge runs, so a SIGKILL
     // mid-merge still leaves `--resume` something to replay. Unconditional:
     // an all-noop plan records the empty list. Silent on write failure.

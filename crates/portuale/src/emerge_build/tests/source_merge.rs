@@ -1025,6 +1025,54 @@ fn run_merge_loop_keep_going_skips_the_failed_packages_transitive_dependents() {
     assert_eq!(err.message, "dep boom");
 }
 
+#[test]
+fn run_merge_loop_after_pretend_drops_the_failed_package_and_dependents() {
+    let mut bad = source_entry(
+        "bad",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    bad.required_by = vec![("dev-libs".into(), "child".into())];
+    let child = source_entry(
+        "child",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    let good = source_entry(
+        "good",
+        PretendOutcome::New {
+            version: "1".into(),
+        },
+    );
+    let root = tempdir();
+    let no_paths = |_: &GraphEntry| None;
+    let report = FailReport {
+        root: &root,
+        source_paths: &no_paths,
+        features: String::new(),
+        quiet: false,
+        background: false,
+        quiet_fail: false,
+        implicit_iuse: Default::default(),
+    };
+    let mut merged: Vec<String> = Vec::new();
+    let err = run_merge_loop_after_pretend(
+        &[bad, child, good],
+        true,
+        &report,
+        &[(0, "bad: pkg_pretend failed (1)".into())],
+        |_, e, _| {
+            merged.push(e.package.clone());
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert_eq!(merged, vec!["good".to_string()]);
+    assert_eq!(err.message, "bad: pkg_pretend failed (1)");
+}
+
 /// A real `@world` plan holds every installed package the deep walk touched, so
 /// `required_by` chains run through rows that are not part of the merge. A failed
 /// upgrade must drop only the packages that themselves merge *and* depend on it

@@ -9,6 +9,11 @@ Build and merge the plan from source, after saving it as the resume list.
 
 ## fn run_binary_merge_plan
 - Merge a plan with binary packages: on a remote host, or here after saving the resume list.
+- #1400: before the resume save and the mixed `run_merge_plan` loop, the
+  plan's source entries pass `verify_source_manifests`; a tampered thick
+  Manifest prints `emerge: <lines>` and returns `FailedMerge::plain(1)`
+  instead of letting earlier binary entries merge. The pure-source
+  `run_source_merge_plan` gets the same gate inside `run_source_merge`.
 - Remote execution (`mrg --remote-hostname` + `--getbinpkgonly`, published via the `REMOTE_EXEC` handoff): no resume list is saved. #1170: the world files are recorded (before it they were skipped as "the client owns that state", so a remote `--depclean` removed what was asked for): the branch returns a `FailedMerge` with a `client` (`remote::ClientWorld`), on success too, and `finish_failed_merge` runs `record_world_after_merge` on the stand-in and sends the new lines. The download/ledger `$PKGDIR` is the placed config's own `PKGDIR` (`config.pkgdir`, honouring the resolve's the `PORTAGE_CONFIGROOT` override), not the process `$PKGDIR` env the local plan uses -- the server stores against the config it resolved against (plan §7/§8).
 - Slice 6: `CONFIG_PROTECT` comes from `Config::resolved_incremental` (profile + make.conf stack) unless explicitly flagged.
 - Backlog #231 (b): Portage `post_emerge`'s tail (info regen, preserved-libs notice, config-file check, the GLEP 42 notice at `post_emerge.py:155`) runs only once the vdb changed (`post_emerge.py:112-117` early-returns otherwise -- printing just the notice, and only under `--pretend`). `run_remote_plan` ships every unit through the transport; the local `${ROOT}/var/db/pkg` is never touched. Every `--pretend` exit returned long before this dispatch, so the tail would print nothing. Pinned by the local-transport contract test. The pre-resolution notice already printed before the resolve, like Portage.

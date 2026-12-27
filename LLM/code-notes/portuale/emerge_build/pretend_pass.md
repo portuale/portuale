@@ -96,6 +96,12 @@ thin wrappers (`SourcePretendEntry` in `scheduler.rs`,
   (`ledger.failed`), then `ledger.finish`. `Ok(false)` when the pass
   stayed clean (the caller continues its pass), `Ok(true)` to stop with
   the default report, `Err` with the message the caller aborts with.
+  The source merge paths (`run_source_merge` serial and scheduler, #1408)
+  bypass it when `--keep-going` is set and failures are non-empty: the
+  failed entries are fed to their loop ledger and only they and their
+  dependents are dropped, matching Portage's outer keep-going loop after
+  `_run_pkg_pretend` returns `FAILURE`. `--buildpkgonly` and the mixed
+  plan still abort on a pretend failure.
 
 ## fn builddir_key
 - Backlog 1048. Two entries of one `cat/pkg-version` (the same package for

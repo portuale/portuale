@@ -3,8 +3,9 @@
 //! Each merging entry's `pretend` runs before anything builds or merges
 //! (a remote binary is fetched and verified here first). With one job each
 //! entry's block replays before the next starts; with more, the outputs
-//! buffer and replay in merge-list order. A failure aborts before
-//! anything builds.
+//! buffer and replay in merge-list order. Without `--keep-going` a failure
+//! aborts before anything builds; with it the caller drops the failed rows
+//! and their dependents and continues with the rest.
 
 use crate::emerge_build::*;
 
@@ -61,7 +62,8 @@ pub(crate) fn pretend_max_jobs(jobs: usize, pending: usize) -> usize {
 
 /// The up-front `pkg_pretend` pass: every entry the filter keeps runs, and
 /// the outputs replay in merge-list order. Returns the failing entry
-/// indices with their messages; a failure aborts before anything builds.
+/// indices with their messages; without `--keep-going` a failure aborts
+/// before anything builds.
 /// At one job each block replays before the next entry starts; above one
 /// job the blocks buffer and replay at the end, like Portage's
 /// unbuffered/buffered split.

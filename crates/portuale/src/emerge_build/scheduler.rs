@@ -931,32 +931,14 @@ fn note_landed(args: NoteLandedArgs<'_, '_>) {
                 });
                 // What would merge beside a package the lost ones were to
                 // take away.
-                loop {
-                    let next = (0..entries.len()).find(|i| {
-                        entry_counts_toward_progress(&entries[*i])
-                            && !merged.contains(i)
-                            && !skip.contains(i)
-                            && !gone.contains(i)
-                            && blocker_left_standing(&entries[*i], entries, |cp| {
-                                entries.iter().enumerate().any(|(j, e)| {
-                                    (e.category == cp.0 && e.package == cp.1)
-                                        && (gone.contains(&j)
-                                            || (skip.contains(&j) && !merged.contains(&j)))
-                                })
-                            })
-                            .is_some()
-                    });
-                    let Some(blocked) = next else { break };
-                    skip.insert(blocked);
-                    scheduler_skip_dependents(SchedulerSkipDependentsArgs {
-                        idx: blocked,
-                        entries,
-                        cp_to_idx,
-                        report,
-                        skip,
-                        skipped: &mut skipped,
-                    });
-                }
+                skip_left_blocked(SkipLeftBlockedArgs {
+                    entries,
+                    merged,
+                    skip,
+                    gone,
+                    cp_to_idx,
+                    report,
+                });
             }
         }
     }
@@ -1379,6 +1361,56 @@ pub(crate) fn builddir_is_free(
         .any(|(j, other)| j != idx && other.as_ref() == Some(key) && active(j))
 }
 
+/// Arguments of [`skip_left_blocked`].
+pub(crate) struct SkipLeftBlockedArgs<'a, 'b> {
+    pub(crate) entries: &'a [GraphEntry],
+    pub(crate) merged: &'a HashSet<usize>,
+    pub(crate) skip: &'a mut HashSet<usize>,
+    pub(crate) gone: &'a HashSet<usize>,
+    pub(crate) cp_to_idx: &'a HashMap<(String, String), usize>,
+    pub(crate) report: &'a FailReport<'b>,
+}
+
+/// Marks as skipped the packages that would merge beside one they block
+/// once the packages that were to take it away failed, and their
+/// dependents.
+pub(crate) fn skip_left_blocked(args: SkipLeftBlockedArgs<'_, '_>) {
+    let SkipLeftBlockedArgs {
+        entries,
+        merged,
+        skip,
+        gone,
+        cp_to_idx,
+        report,
+    } = args;
+    loop {
+        let next = (0..entries.len()).find(|i| {
+            entry_counts_toward_progress(&entries[*i])
+                && !merged.contains(i)
+                && !skip.contains(i)
+                && !gone.contains(i)
+                && blocker_left_standing(&entries[*i], entries, |cp| {
+                    entries.iter().enumerate().any(|(j, e)| {
+                        (e.category == cp.0 && e.package == cp.1)
+                            && (gone.contains(&j) || (skip.contains(&j) && !merged.contains(&j)))
+                    })
+                })
+                .is_some()
+        });
+        let Some(blocked) = next else { break };
+        skip.insert(blocked);
+        let mut skipped = Vec::new();
+        scheduler_skip_dependents(SchedulerSkipDependentsArgs {
+            idx: blocked,
+            entries,
+            cp_to_idx,
+            report,
+            skip,
+            skipped: &mut skipped,
+        });
+    }
+}
+
 /// Runs up to `jobs` package *builds* concurrently, dispatching a build
 /// only once every blocking dependency is already merged, and serializing
 /// the vdb merge step. A `pkg_pretend` pass runs before any build, its
@@ -1573,9 +1605,11 @@ pub(crate) fn run_build_scheduler(
     let mut unsatisfied_system_deps: BTreeSet<usize> = BTreeSet::new();
 
     // The up-front `pkg_pretend` pass runs before any build, its outputs
-    // replayed in merge-list order; a failure aborts before anything builds.
+    // replayed in merge-list order. Without `--keep-going` a failure
+    // aborts before anything builds; with it the failed entries and their
+    // dependents are dropped and the rest merges.
     // Portage: _emerge/Scheduler.py, _run_pkg_pretend
-    let failures = {
+    let pretend_failures = {
         // The replay sink is stdout: `pkg_pretend` output is important
         // enough to bypass `--quiet`/`--jobs`, like Portage. The lock
         // must drop before the loop below prints anything itself.
@@ -1597,10 +1631,65 @@ pub(crate) fn run_build_scheduler(
             replay: &mut replay,
         })
     };
-    if finish_failed_pretend(FinishFailedPretendArgs {
+    if keep_going && !pretend_failures.is_empty() {
+        let failed: Vec<usize> = pretend_failures.iter().map(|(idx, _)| *idx).collect();
+        for (idx, e) in &pretend_failures {
+            if !ledger.failed(&report, &entries[*idx], e) {
+                unreported.push(e.clone());
+            }
+        }
+        for &idx in &failed {
+            let failed_cpv = resume_cpv(&entries[idx]);
+            let failed_cp = (entries[idx].category.clone(), entries[idx].package.clone());
+            for (i, e) in entries.iter().enumerate() {
+                let same = match &failed_cpv {
+                    Some(cpv) => resume_cpv(e).as_ref() == Some(cpv),
+                    None => (e.category.clone(), e.package.clone()) == failed_cp,
+                };
+                if same {
+                    gone.insert(i);
+                }
+            }
+        }
+        for &idx in &failed {
+            let mut skipped = Vec::new();
+            scheduler_skip_dependents(SchedulerSkipDependentsArgs {
+                idx,
+                entries,
+                cp_to_idx: &cp_to_idx,
+                report: &report,
+                skip: &mut skip,
+                skipped: &mut skipped,
+            });
+        }
+        skip_left_blocked(SkipLeftBlockedArgs {
+            entries,
+            merged: &merged,
+            skip: &mut skip,
+            gone: &gone,
+            cp_to_idx: &cp_to_idx,
+            report: &report,
+        });
+        let remaining: Vec<usize> = (0..n)
+            .filter(|&i| needs_work(i) && !skip.contains(&i) && !gone.contains(&i))
+            .collect();
+        if (0..n).any(|i| !gone.contains(&i)) {
+            ledger.resuming(report.quiet);
+            resumed = true;
+            pass_report.resumed = true;
+            let rerun: Vec<GraphEntry> = remaining.iter().map(|&i| entries[i].clone()).collect();
+            for (k, m) in merge_progress_map(&rerun).into_iter().enumerate() {
+                progress[remaining[k]] = m;
+            }
+            if !remaining.is_empty() {
+                display.reset_for_resume(remaining.len());
+                resave_resume_list(root, &remaining, entries);
+            }
+        }
+    } else if finish_failed_pretend(FinishFailedPretendArgs {
         report: &report,
         entries,
-        failures,
+        failures: pretend_failures,
         keep_going,
     })? {
         return Ok(pass_report);
@@ -1721,6 +1810,7 @@ pub(crate) fn run_build_scheduler(
                         needs_work(i)
                             && !started.contains(&i)
                             && !skip.contains(&i)
+                            && !gone.contains(&i)
                             && !merged.contains(&i)
                             && builddir_is_free(&builddirs, i, |j| {
                                 started.contains(&j)
