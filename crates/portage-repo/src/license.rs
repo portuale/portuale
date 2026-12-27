@@ -128,83 +128,51 @@ pub(crate) fn parse_license_tree(
     Ok(stack.pop().unwrap())
 }
 
-/// Whether `nodes` (implicit AND) has a license missing from `acceptable`.
-/// A bool rather than the full masked-license list (there is no mask-reason
-/// display to feed it).
-// Portage: LicenseManager._getMaskedLicenses, non-|| branch
-pub(crate) fn tree_has_masked_license(nodes: &[LicenseNode], acceptable: &HashSet<String>) -> bool {
-    nodes.iter().any(|n| node_has_masked_license(n, acceptable))
-}
-
-pub(crate) fn node_has_masked_license(node: &LicenseNode, acceptable: &HashSet<String>) -> bool {
-    match node {
-        LicenseNode::License(name) => !acceptable.contains(name),
-        LicenseNode::AllOf(members) => tree_has_masked_license(members, acceptable),
-        // A `||` group is satisfied once one alternative is fully unmasked.
-        LicenseNode::AnyOf(members) => !members
-            .iter()
-            .any(|m| !node_has_masked_license(m, acceptable)),
-    }
-}
-
-/// The list form of `tree_has_masked_license`: every unaccepted license name.
-/// For a `||` group, empty once one alternative is fully clean; otherwise every
-/// masked name across every alternative. Order-preserving; the caller sorts.
+/// The licenses of `nodes` that are not in `acceptable`, in order; empty when
+/// the whole expression is accepted. A `||` group needs one accepted
+/// alternative, and otherwise names the licenses of all of them.
 // Portage: LicenseManager._getMaskedLicenses
-pub(crate) fn tree_masked_license_names(
-    nodes: &[LicenseNode],
-    acceptable: &HashSet<String>,
-) -> Vec<String> {
+fn unaccepted_names(nodes: &[LicenseNode], acceptable: &HashSet<String>) -> Vec<String> {
     nodes
         .iter()
-        .flat_map(|n| node_masked_license_names(n, acceptable))
+        .flat_map(|node| match node {
+            LicenseNode::License(name) if acceptable.contains(name) => Vec::new(),
+            LicenseNode::License(name) => vec![name.clone()],
+            LicenseNode::AllOf(members) => unaccepted_names(members, acceptable),
+            LicenseNode::AnyOf(members) => {
+                let alternatives: Vec<Vec<String>> = members
+                    .iter()
+                    .map(|m| unaccepted_names(std::slice::from_ref(m), acceptable))
+                    .collect();
+                if alternatives.iter().any(Vec::is_empty) {
+                    Vec::new()
+                } else {
+                    alternatives.concat()
+                }
+            }
+        })
         .collect()
 }
 
-pub(crate) fn node_masked_license_names(
-    node: &LicenseNode,
-    acceptable: &HashSet<String>,
-) -> Vec<String> {
-    match node {
-        LicenseNode::License(name) => {
-            if acceptable.contains(name) {
-                Vec::new()
-            } else {
-                vec![name.clone()]
-            }
-        }
-        LicenseNode::AllOf(members) => tree_masked_license_names(members, acceptable),
-        LicenseNode::AnyOf(members) => {
-            if members
-                .iter()
-                .any(|m| !node_has_masked_license(m, acceptable))
-            {
-                Vec::new()
-            } else {
-                members
-                    .iter()
-                    .flat_map(|m| node_masked_license_names(m, acceptable))
-                    .collect()
-            }
-        }
-    }
-}
-
-/// Whether `license_str` (PMS 7.3.2) has a required-but-unaccepted license, given
-/// this candidate's resolved USE and its concrete acceptable set (see
-/// `license_accepted`). An empty string is never masked.
-// Portage: LicenseManager.getMissingLicenses via _getMaskedLicenses
-pub(crate) fn has_masked_license(
-    license_str: &str,
+/// The licenses `license` (PMS 7.3.2) still needs accepting, sorted; empty
+/// when it is accepted. `use_flags` decides its `flag?` groups.
+///
+/// # Errors
+///
+/// When `license` does not parse.
+// Portage: LicenseManager.getMissingLicenses
+pub(crate) fn unaccepted_licenses(
+    license: &str,
     use_flags: &HashSet<String>,
-    acceptable: &HashSet<String>,
-) -> Result<bool, Error> {
-    if license_str.trim().is_empty() {
-        return Ok(false);
-    }
-    let tokens: Vec<String> = license_str.split_whitespace().map(String::from).collect();
+    accept_tokens: &[String],
+) -> Result<Vec<String>, Error> {
+    let tokens: Vec<String> = license.split_whitespace().map(String::from).collect();
     let tree = parse_license_tree(&tokens, use_flags)?;
-    Ok(tree_has_masked_license(&tree, acceptable))
+    let acceptable = resolve_acceptable_tokens(accept_tokens, &all_mentioned_tokens(license)?);
+    let mut names = unaccepted_names(&tree, &acceptable);
+    names.sort();
+    names.dedup();
+    Ok(names)
 }
 
 /// This candidate's effective symbolic accept list: `global_accept` layered with
@@ -266,6 +234,9 @@ pub(crate) fn resolve_acceptable_tokens(
     acceptable
 }
 
+/// Whether `candidate`'s `LICENSE` is accepted by `ACCEPT_LICENSE` and
+/// `package.license`. One that does not parse is not.
+// Portage: config.py, _getMissingLicenses
 pub(crate) fn license_accepted(
     candidate: &Candidate,
     category: &str,
@@ -273,42 +244,34 @@ pub(crate) fn license_accepted(
     candidate_str: &str,
     config: &portage_profile::Config,
 ) -> bool {
-    if candidate.license.trim().is_empty() {
-        return true;
+    missing_licenses(candidate, category, package, candidate_str, config)
+        .is_ok_and(|missing| missing.is_empty())
+}
+
+/// The licenses `candidate` still needs accepting.
+///
+/// # Errors
+///
+/// When its `LICENSE` does not parse.
+pub(crate) fn missing_licenses(
+    candidate: &Candidate,
+    category: &str,
+    package: &str,
+    candidate_str: &str,
+    config: &portage_profile::Config,
+) -> Result<Vec<String>, Error> {
+    let license = &candidate.license;
+    if license.trim().is_empty() {
+        return Ok(Vec::new());
     }
     let use_flags = use_flags_if_conditional(UseFlagsIfConditionalArgs {
-        value_str: &candidate.license,
+        value_str: license,
         candidate,
         category,
         package,
         candidate_str,
         config,
     });
-    license_accepted_with_use(
-        &candidate.license,
-        &use_flags,
-        candidate_str,
-        category,
-        package,
-        config,
-    )
-}
-
-/// [`license_accepted`] with the caller's USE set: a `flag?` in `license` is
-/// decided by `use_flags` alone.
-// Six inputs ride an explicit allow instead of a one-use args struct.
-#[allow(clippy::too_many_arguments)]
-fn license_accepted_with_use(
-    license: &str,
-    use_flags: &HashSet<String>,
-    candidate_str: &str,
-    category: &str,
-    package: &str,
-    config: &portage_profile::Config,
-) -> bool {
-    if license.trim().is_empty() {
-        return true;
-    }
     let accept_tokens = resolve_accept_tokens(
         &config.accept_license,
         &config.package_license,
@@ -316,20 +279,11 @@ fn license_accepted_with_use(
         category,
         package,
     );
-    let Ok(all_mentioned) = all_mentioned_tokens(license) else {
-        return false;
-    };
-    let acceptable = resolve_acceptable_tokens(&accept_tokens, &all_mentioned);
-    match has_masked_license(license, use_flags, &acceptable) {
-        Ok(masked) => !masked,
-        Err(_) => false,
-    }
+    unaccepted_licenses(license, &use_flags, &accept_tokens)
 }
 
-/// Whether an installed entry's recorded `LICENSE` is fully accepted, its
-/// `?` conditionals decided by the entry's recorded `USE` — the built set,
-/// as Portage's `_getMissingLicenses` takes `metadata["USE"]`.
-// Portage: Package.py, _eval_masks (`LICENSE`); config.py, _getMissingLicenses
+/// Whether an installed entry's recorded `LICENSE` is accepted.
+// Portage: Package.py, _eval_masks (`LICENSE`)
 pub fn installed_license_accepted(
     root: &Path,
     category: &str,
@@ -337,61 +291,9 @@ pub fn installed_license_accepted(
     version: &str,
     config: &portage_profile::Config,
 ) -> bool {
-    let license = read_vdb_string(root, category, package, version, "LICENSE");
-    let use_flags = read_vdb_flag_set(root, category, package, version, "USE");
-    let candidate_str = format!("{category}/{package}-{version}");
-    license_accepted_with_use(
-        &license,
-        &use_flags,
-        &candidate_str,
-        category,
-        package,
-        config,
-    )
-}
-
-/// The license names `candidate`'s `LICENSE` still needs accepting -- empty when
-/// fully accepted (or empty, or unparseable). Sorted + deduped for display.
-// Portage: LicenseManager.getMissingLicenses in list form
-pub(crate) fn missing_licenses(
-    candidate: &Candidate,
-    category: &str,
-    package: &str,
-    candidate_str: &str,
-    config: &portage_profile::Config,
-) -> Vec<String> {
-    if candidate.license.trim().is_empty() {
-        return Vec::new();
-    }
-    let use_flags = use_flags_if_conditional(UseFlagsIfConditionalArgs {
-        value_str: &candidate.license,
-        candidate,
-        category,
-        package,
-        candidate_str,
-        config,
-    });
-    let accept_tokens = resolve_accept_tokens(
-        &config.accept_license,
-        &config.package_license,
-        candidate_str,
-        category,
-        package,
-    );
-    let Ok(all_mentioned) = all_mentioned_tokens(&candidate.license) else {
-        return Vec::new();
+    let Some(installed) = installed_masking_candidate(root, category, package, version) else {
+        return true;
     };
-    let acceptable = resolve_acceptable_tokens(&accept_tokens, &all_mentioned);
-    let tokens: Vec<String> = candidate
-        .license
-        .split_whitespace()
-        .map(String::from)
-        .collect();
-    let Ok(tree) = parse_license_tree(&tokens, &use_flags) else {
-        return Vec::new();
-    };
-    let mut names = tree_masked_license_names(&tree, &acceptable);
-    names.sort();
-    names.dedup();
-    names
+    let candidate_str = installed.match_str(category, package);
+    license_accepted(&installed, category, package, &candidate_str, config)
 }

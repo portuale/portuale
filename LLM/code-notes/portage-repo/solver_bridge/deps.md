@@ -39,3 +39,7 @@ Backlog #1203 (2026-12-24). The bridge expanded every unslotted request atom to 
 
 ## fn join_same_package_atoms / only_joint_slot
 Backlog #1207 (2026-12-24). The engine solves each atom alone, so `>=gexiv2-0.14.0` beside `<gexiv2-0.15.0` got the new 0.16 slot for the first one. When every visible or installed version satisfying all the slotless atoms of one package in one group is in one slot, that slot is written into each of them. PMS lets two atoms be satisfied by two slots, so nothing is changed when no version satisfies all, or they span slots. Not joined: an atom in a group with one outside it, and members of `||`. Pin: pmtest `test_1207_two_atoms_one_slot.py`.
+
+## fn parse_deps, fn without_provided
+- The bridge ignored `package.provided`: `--solver=pubgrub` built a package the user had declared as provided, and its dependents pulled it in. Found while closing #1281. All dependency strings pass through `parse_deps`; requested atoms are taken out in `resolve_pubgrub` and reported in `pprovided_atoms`; `bridge_validate_aborts` skips them, else it would report a miss.
+- A `flag?` group that is an alternative of `||` is kept whole when it is all provided: with the flag off it satisfies nothing.

@@ -525,7 +525,7 @@ pub fn run(args: &[String]) -> ExitCode {
         }) || (opts.pretend && circular_json),
     );
 
-    show_pprovided_notice(&result, &color);
+    show_pprovided_notice(&result, &argument_sets, &color);
 
     // Directly-requested (category, package) pairs: a top-level AlreadyInstalled
     // gets its own "nothing to do" line, unlike a dependency-level one.
@@ -735,7 +735,7 @@ pub(crate) fn finish_run(args: FinishRunArgs<'_>) -> ExitCode {
         for error in set_validation_errors {
             eprintln!("{error}");
         }
-        show_installed_masked(result, config, &color);
+        show_mask_notices(result, &color);
         return code;
     }
     for error in set_validation_errors {

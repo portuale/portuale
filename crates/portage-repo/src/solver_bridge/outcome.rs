@@ -78,6 +78,8 @@ pub(crate) fn graph_result_from_order(
     let buildpkgonly_deps_unsatisfied = req.buildpkgonly
         && crate::buildpkgonly_deps_unsatisfied(&entries, &req.root, &HashMap::new());
     let ignored_binaries = repo.ignored_binaries(&entries);
+    let mask_notices =
+        crate::MaskNotices::of_plan(&entries, Vec::new(), &req.root, repo.gate(), &req.config);
 
     GraphResult {
         entries,
@@ -102,7 +104,7 @@ pub(crate) fn graph_result_from_order(
         stale_pin_refusals,
         orphan_blockers,
         changed_deps_report: Vec::new(),
-        installed_masked: Vec::new(),
+        mask_notices,
         ignored_runtime_deps: Vec::new(),
         backtrack_restart_causes: None,
         circular_dependency_skips: Vec::new(),

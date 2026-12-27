@@ -893,24 +893,42 @@ pub(crate) fn print_json_result(args: PrintJsonResultArgs<'_>) -> Option<ExitCod
     None
 }
 
-/// The notice for targets satisfied by package.provided.
-pub(crate) fn show_pprovided_notice(result: &GraphResult, color: &Colorizer) {
-    // Printed to stderr, before the merge list. The "pulled in by" ref is
-    // always `'args'` (no `SetArg` tracking); the `@world`/`@selected`
-    // solution text is never reached (see `GraphEntry::pprovided_atoms`).
-    // Portage: _emerge/depgraph.py, display_problems
-    if !result.pprovided_atoms.is_empty() {
-        eprint!("{}", color.c("BAD", "\nWARNING: "));
-        if result.pprovided_atoms.len() > 1 {
-            eprintln!("Requested packages will not be merged because they are listed in");
-        } else {
-            eprintln!("A requested package will not be merged because it is listed in");
-        }
-        eprintln!("package.provided:\n");
-        for atom in &result.pprovided_atoms {
-            eprintln!("  {} pulled in by 'args'", color.c("INFORM", atom));
-        }
-        eprintln!();
+/// The notice for targets satisfied by package.provided, printed before the
+/// merge list. A world entry can be cleaned up, so it also says how.
+/// `argument_sets` maps a set member to its set path (`@world @selected`).
+// Portage: _emerge/depgraph.py, display_problems
+pub(crate) fn show_pprovided_notice(
+    result: &GraphResult,
+    argument_sets: &HashMap<String, String>,
+    color: &Colorizer,
+) {
+    if result.pprovided_atoms.is_empty() {
+        return;
+    }
+    eprint!("{}", color.c("BAD", "\nWARNING: "));
+    if result.pprovided_atoms.len() > 1 {
+        eprintln!("Requested packages will not be merged because they are listed in");
+    } else {
+        eprintln!("A requested package will not be merged because it is listed in");
+    }
+    eprintln!("package.provided:\n");
+    let mut in_world = false;
+    for atom in &result.pprovided_atoms {
+        let set = argument_sets
+            .get(atom)
+            .and_then(|path| path.rsplit(' ').next())
+            .map_or("args", |set| set.trim_start_matches('@'));
+        in_world |= matches!(set, "selected" | "world");
+        eprintln!("  {} pulled in by '{set}'", color.c("INFORM", atom));
+    }
+    eprintln!();
+    if in_world {
+        eprintln!("This problem can be solved in one of the following ways:\n");
+        eprintln!("  A) Use emaint to clean offending packages from world (if not installed).");
+        eprintln!("  B) Uninstall offending packages (cleans them from world).");
+        eprintln!("  C) Remove offending entries from package.provided.\n");
+        eprintln!("The best course of action depends on the reason that an offending");
+        eprintln!("package.provided entry exists.\n");
     }
 }
 

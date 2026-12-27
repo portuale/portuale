@@ -6,8 +6,22 @@ use crate::solver_bridge::*;
 /// re-solve over a pool relaxed one level at a time (least invasive first) and
 /// return the first plan that stands, carrying the changes it needs. Strict
 /// first so an accepted-as-is solution is never replaced by a relaxed one.
+/// Requested atoms that `package.provided` satisfies are left out and reported.
 // Portage: depgraph.py, _autounmask_levels (per-level retry)
 pub(crate) fn resolve_pubgrub(req: &ResolveRequest) -> Result<GraphResult, String> {
+    let (provided, atoms): (Vec<String>, Vec<String>) = req
+        .atoms
+        .iter()
+        .cloned()
+        .partition(|atom| crate::pprovided_matches(atom, &req.config.package_provided));
+    if !provided.is_empty() {
+        let mut wanted = req.clone();
+        wanted.atoms = atoms;
+        return resolve_pubgrub(&wanted).map(|mut result| {
+            result.pprovided_atoms = provided;
+            result
+        });
+    }
     let strict = resolve_pubgrub_unstale(req, Relax::default());
     if matches!(&strict, Ok(r) if !reports_failure(r)) {
         return strict;

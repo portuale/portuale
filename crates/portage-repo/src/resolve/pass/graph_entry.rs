@@ -98,7 +98,8 @@ pub(crate) fn visibility_changes(args: VisibilityChangesArgs<'_>) -> VisibilityC
         });
     }
     if suggest_license {
-        let missing = missing_licenses(resolved, category, package, cpv_str, config);
+        let missing =
+            missing_licenses(resolved, category, package, cpv_str, config).unwrap_or_default();
         if !missing.is_empty() {
             let all = all_candidates();
             out.license = Some(AutounmaskChange {

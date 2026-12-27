@@ -283,9 +283,7 @@ impl LazyRepo {
                     // seed-referenced ones so unslotted deps on them resolve.
                     for (version, _, _) in installed_candidates(&req.root, category, package) {
                         for text in &repo.installed_dep_strings(category, package, &version) {
-                            let Ok(parsed) = portage_solver::DepEntry::parse(text) else {
-                                continue;
-                            };
+                            let parsed = parse_deps(text, &repo.config);
                             let mut refs = Vec::new();
                             referenced_cpns(&parsed, &mut refs);
                             for dep_cp in refs {
@@ -406,9 +404,7 @@ impl LazyRepo {
                 {
                     if let Some(text) = metadata.get(*key) {
                         raw_deps[i] = text.clone();
-                        if let Ok(parsed) = portage_solver::DepEntry::parse(text) {
-                            deps[i] = parsed;
-                        }
+                        deps[i] = parse_deps(text, &self.config);
                     }
                 }
                 versions.push(LoadedVersion {
@@ -520,9 +516,7 @@ impl LazyRepo {
             {
                 if let Some(text) = metadata.get(*key) {
                     raw_deps[i] = text.clone();
-                    if let Ok(parsed) = portage_solver::DepEntry::parse(text) {
-                        deps[i] = parsed;
-                    }
+                    deps[i] = parse_deps(text, &self.config);
                 }
             }
             // A built package's build-time deps are never traversed unless bdeps is
@@ -622,24 +616,16 @@ impl LazyRepo {
         ]
     }
 
-    /// The parsed form of [`LazyRepo::installed_dep_strings`]: unparsable
-    /// classes stay empty, like the repo path in [`LazyRepo::load_versions`].
+    /// The parsed form of [`LazyRepo::installed_dep_strings`]: see
+    /// [`parse_deps`].
     pub(crate) fn installed_parsed_deps(
         &self,
         category: &str,
         package: &str,
         version: &str,
     ) -> [Vec<portage_solver::DepEntry>; 5] {
-        let mut deps: [Vec<portage_solver::DepEntry>; 5] = Default::default();
-        for (slot, text) in deps
-            .iter_mut()
-            .zip(self.installed_dep_strings(category, package, version))
-        {
-            if let Ok(parsed) = portage_solver::DepEntry::parse(&text) {
-                *slot = parsed;
-            }
-        }
-        deps
+        self.installed_dep_strings(category, package, version)
+            .map(|text| parse_deps(&text, &self.config))
     }
 
     /// An installed version absent from the repo as a record with its vdb deps
@@ -664,12 +650,9 @@ impl LazyRepo {
             &self.root, category, package, version, "SLOT",
         ));
         let raw_deps = self.installed_dep_strings(category, package, version);
-        let mut deps: [Vec<portage_solver::DepEntry>; 5] = Default::default();
-        for (slot, text) in deps.iter_mut().zip(raw_deps.iter()) {
-            if let Ok(parsed) = portage_solver::DepEntry::parse(text) {
-                *slot = parsed;
-            }
-        }
+        let deps = raw_deps
+            .each_ref()
+            .map(|text| parse_deps(text, &self.config));
         Some(LoadedVersion {
             category: category.to_string(),
             package: package.to_string(),

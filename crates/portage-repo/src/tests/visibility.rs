@@ -249,16 +249,13 @@ fn metadata_key_accepted_memo_does_not_leak_between_differing_accept_lists() {
     };
     let candidate_str = "dev-libs/memoaccept-1.0:0/0::test";
     let call = |config: &portage_profile::Config| {
-        metadata_key_accepted(MetadataKeyAcceptedArgs {
-            value_str: &c.properties,
+        metadata_key_accepted(&MetadataKeyArgs {
             candidate: &c,
             category: "dev-libs",
             package: "memoaccept",
             candidate_str,
             config,
             which: MetadataKey::Properties,
-            global_accept: &config.accept_properties,
-            package_accept: &config.package_properties,
         })
     };
     assert!(call(&star));
@@ -285,16 +282,13 @@ fn metadata_key_accepted_memo_does_not_leak_between_differing_candidate_iuse() {
             properties: value.to_string(),
             ..candidate("1.0", &["amd64"])
         };
-        metadata_key_accepted(MetadataKeyAcceptedArgs {
-            value_str: &c.properties,
+        metadata_key_accepted(&MetadataKeyArgs {
             candidate: &c,
             category: "dev-libs",
             package: "memoiuse",
             candidate_str,
             config: &config,
             which: MetadataKey::Properties,
-            global_accept: &config.accept_properties,
-            package_accept: &config.package_properties,
         })
     };
     // IUSE="+test" enables the flag through its own default marker, so
@@ -325,36 +319,18 @@ fn metadata_key_accepted_memo_hits_on_a_repeat_and_separates_metadata_keys() {
         ..candidate("1.0", &["amd64"])
     };
     let candidate_str = "dev-libs/memokey-1.0:0/0::test";
-    let call =
-        |which: MetadataKey, value: &str, global: &[String], package: &[(String, Vec<String>)]| {
-            metadata_key_accepted(MetadataKeyAcceptedArgs {
-                value_str: value,
-                candidate: &c,
-                category: "dev-libs",
-                package: "memokey",
-                candidate_str,
-                config: &config,
-                which,
-                global_accept: global,
-                package_accept: package,
-            })
-        };
-    let properties = || {
-        call(
-            MetadataKey::Properties,
-            &c.properties,
-            &config.accept_properties,
-            &config.package_properties,
-        )
+    let call = |which: MetadataKey| {
+        metadata_key_accepted(&MetadataKeyArgs {
+            candidate: &c,
+            category: "dev-libs",
+            package: "memokey",
+            candidate_str,
+            config: &config,
+            which,
+        })
     };
-    let restrict = || {
-        call(
-            MetadataKey::Restrict,
-            &c.restrict,
-            &config.accept_restrict,
-            &config.package_accept_restrict,
-        )
-    };
+    let properties = || call(MetadataKey::Properties);
+    let restrict = || call(MetadataKey::Restrict);
 
     let before = metadata_key_accepted_uncached_calls();
     assert!(properties());

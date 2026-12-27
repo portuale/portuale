@@ -210,7 +210,7 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
         eprintln!("      information about this option.");
     }
 
-    show_installed_masked(result, config, color);
+    show_mask_notices(result, color);
 
     // `--buildpkgonly` with unmerged dependencies fails after the merge list.
     // See `GraphResult::buildpkgonly_deps_unsatisfied`.
@@ -279,39 +279,26 @@ pub(crate) fn final_gates(args: FinalGatesArgs<'_>) -> Option<ExitCode> {
     None
 }
 
-/// The `!!! The following installed packages are masked:` block, printed
-/// after the merge list and after any `--autounmask` prompt.
-pub(crate) fn show_installed_masked(result: &GraphResult, config: &Config, color: &Colorizer) {
-    // Installed packages the resolve kept although `package.mask` hides them.
-    // Portage prints the block after the merge list: header, one line per
-    // package, the masking file and comment once per distinct comment, a
-    // blank line, then the MASKED PACKAGES pointer.
-    // Portage: depgraph.py, display_problems; show_masked_packages
-    if !result.installed_masked.is_empty() {
-        eprintln!(
-            "\n{} The following installed packages are masked:",
-            color.c("BAD", "!!!")
-        );
-        let mut shown_comments: Vec<Vec<String>> = Vec::new();
-        for m in &result.installed_masked {
-            eprintln!(
-                "- {}/{}-{}::{} (masked by: package.mask)",
-                m.category, m.package, m.version, m.repo_name
-            );
-            if let Some((path, comment)) = m
-                .mask_entry
-                .as_deref()
-                .and_then(|entry| portage_profile::masking_file_comment(config, entry))
-                && !shown_comments.contains(&comment)
-            {
-                eprintln!("{}:", path.display());
-                for line in &comment {
-                    eprintln!("{line}");
-                }
-                eprintln!();
-                shown_comments.push(comment);
-            }
+/// The updates a license holds back and the installed packages the
+/// configuration masks, printed after the merge list and after any
+/// `--autounmask` prompt.
+// Portage: depgraph.py, display_problems
+pub(crate) fn show_mask_notices(result: &GraphResult, color: &Colorizer) {
+    for (title, masked) in [
+        (
+            "The following updates are masked by LICENSE changes:",
+            &result.mask_notices.license_updates,
+        ),
+        (
+            "The following installed packages are masked:",
+            &result.mask_notices.installed,
+        ),
+    ] {
+        if masked.is_empty() {
+            continue;
         }
+        eprintln!("\n{} {title}", color.c("BAD", "!!!"));
+        eprint!("{}", masked.render());
         eprintln!("For more information, see the MASKED PACKAGES section in the emerge");
         eprintln!("man page or refer to the Gentoo Handbook.");
         eprintln!();

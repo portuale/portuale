@@ -46,9 +46,7 @@ pub(crate) fn installed_hidden_by_package_mask(
     let Some(version) = best_installed_matching(atom_root, current_atom, config) else {
         return false;
     };
-    let Some(c) =
-        crate::resolve::assemble::installed_masking_candidate(atom_root, &key.0, &key.1, &version)
-    else {
+    let Some(c) = installed_masking_candidate(atom_root, &key.0, &key.1, &version) else {
         return false;
     };
     crate::masked_deps::candidate_masking_reasons(&c, &key.0, &key.1, config)

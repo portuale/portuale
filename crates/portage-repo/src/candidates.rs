@@ -69,6 +69,20 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    /// The flags a built candidate was built with, sorted, when one of its
+    /// license, `PROPERTIES` or `RESTRICT` conditionals depends on them.
+    pub(crate) fn recorded_use(&self) -> Vec<&str> {
+        let conditional = [&self.license, &self.properties, &self.restrict]
+            .iter()
+            .any(|value| value.contains('?'));
+        let Some(built) = self.binary_use.as_ref().filter(|_| conditional) else {
+            return Vec::new();
+        };
+        let mut flags: Vec<&str> = built.iter().map(String::as_str).collect();
+        flags.sort_unstable();
+        flags
+    }
+
     /// The string an atom is matched against: `cat/pkg-ver:slot/sub::repo`.
     /// The only place that formats it from a `Candidate`; `match_str_lint`
     /// rejects hand-built copies, which once dropped the sub-slot.

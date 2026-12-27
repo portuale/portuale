@@ -257,6 +257,9 @@ pub(crate) fn bridge_validate_aborts(
             if dep.priority.optional && dep.priority.buildtime {
                 continue;
             }
+            if crate::pprovided_matches(&dep.evaluated, &req.config.package_provided) {
+                continue;
+            }
             let Some(parsed) = parse_dep_atom(&dep.evaluated, "solver_bridge_build_deps") else {
                 continue;
             };

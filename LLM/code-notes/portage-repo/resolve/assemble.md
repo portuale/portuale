@@ -131,7 +131,7 @@ candidate lookup by version found nothing. Portage tests the installed
 package's own cpv, slot and repository, so `installed_masking_candidate`
 stands in for the missing ebuild. A second gap: `show_autounmask` ends the run
 before `final_gates`, so the block is also printed there
-(`show_installed_masked`), after the set errors, as Portage's
+(`show_mask_notices`), after the set errors, as Portage's
 `display_problems` orders it (autounmask, set errors, installed masked).
 
 ## fn assemble_result (runtime-order note)

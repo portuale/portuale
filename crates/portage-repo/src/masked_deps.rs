@@ -281,9 +281,7 @@ pub(crate) fn highest_available_candidate_ignoring_use(
 }
 
 /// Human reason strings for a candidate that is *not* [`is_visible`] -- the
-/// `(masked by: …)` text after each `- <cpv>` line. `package.mask`, the
-/// `KEYWORDS` string and the `LICENSE` string match Portage verbatim;
-/// `PROPERTIES`/`RESTRICT` render as the bare key name.
+/// `(masked by: …)` text after each `- <cpv>` line. Each says what to accept.
 // Portage: getmaskingstatus._getmaskingstatus, _get_masking_status
 pub(crate) fn candidate_masking_reasons(
     candidate: &Candidate,
@@ -316,41 +314,29 @@ pub(crate) fn candidate_masking_reasons(
         reasons.push("package.mask".to_string());
     }
 
-    if !license_accepted(candidate, category, package, &candidate_str, config) {
-        let missing = missing_licenses(candidate, category, package, &candidate_str, config);
-        reasons.push(if missing.is_empty() {
-            "LICENSE".to_string()
-        } else {
-            format!("{} license(s)", missing.join(" "))
+    match missing_licenses(candidate, category, package, &candidate_str, config) {
+        Ok(missing) if missing.is_empty() => {}
+        Ok(missing) => reasons.push(format!("{} license(s)", missing.join(" "))),
+        Err(e) => reasons.push(format!("invalid: LICENSE: {e}")),
+    }
+
+    for which in [MetadataKey::Properties, MetadataKey::Restrict] {
+        let refused = refused_tokens(&MetadataKeyArgs {
+            candidate,
+            category,
+            package,
+            candidate_str: &candidate_str,
+            config,
+            which,
+        })
+        .map(|tokens| tokens.join(" "));
+        reasons.extend(match (which, refused) {
+            (_, Ok(tokens)) if tokens.is_empty() => None,
+            (MetadataKey::Properties, Ok(tokens)) => Some(format!("{tokens} properties")),
+            (MetadataKey::Restrict, Ok(tokens)) => Some(format!("{tokens} in RESTRICT")),
+            (MetadataKey::Properties, Err(e)) => Some(format!("invalid: PROPERTIES: {e}")),
+            (MetadataKey::Restrict, Err(e)) => Some(format!("invalid: RESTRICT: {e}")),
         });
-    }
-
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.properties,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Properties,
-        global_accept: &config.accept_properties,
-        package_accept: &config.package_properties,
-    }) {
-        reasons.push("PROPERTIES".to_string());
-    }
-
-    if !metadata_key_accepted(MetadataKeyAcceptedArgs {
-        value_str: &candidate.restrict,
-        candidate,
-        category,
-        package,
-        candidate_str: &candidate_str,
-        config,
-        which: MetadataKey::Restrict,
-        global_accept: &config.accept_restrict,
-        package_accept: &config.package_accept_restrict,
-    }) {
-        reasons.push("RESTRICT".to_string());
     }
 
     // The reason reads the effective KEYWORDS (profile `package.keywords`
@@ -467,6 +453,7 @@ pub(crate) fn masked_row_notes(
                 .filter(|(_, comment)| !comment.is_empty());
             let cpv_str = c.match_str(&category, &package);
             let licenses = missing_licenses(c, &category, &package, &cpv_str, config)
+                .unwrap_or_default()
                 .into_iter()
                 .filter_map(|l| find_license_path(repos, &l).map(|p| (l, p)))
                 .collect();

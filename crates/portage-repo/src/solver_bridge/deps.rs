@@ -411,6 +411,69 @@ fn is_replaced_build_self(
     })
 }
 
+/// A dependency string as the engine reads it, without the atoms
+/// `package.provided` satisfies. One that does not parse is empty.
+pub(crate) fn parse_deps(
+    text: &str,
+    config: &portage_profile::Config,
+) -> Vec<portage_solver::DepEntry> {
+    let entries = portage_solver::DepEntry::parse(text).unwrap_or_default();
+    if config.package_provided.is_empty() {
+        return entries;
+    }
+    let provided = |dep: &portage_solver::Dep| {
+        crate::pprovided_matches(&dep.to_string(), &config.package_provided)
+    };
+    without_provided(entries, &provided)
+}
+
+/// `entries` without the atoms `provided` satisfies; a `||` group goes as a
+/// whole when one of its alternatives does.
+// Portage: dep_check.py, _expand_new_virtuals (pprovideddict)
+fn without_provided(
+    entries: Vec<portage_solver::DepEntry>,
+    provided: &dyn Fn(&portage_solver::Dep) -> bool,
+) -> Vec<portage_solver::DepEntry> {
+    use portage_solver::DepEntry;
+    entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            DepEntry::Atom(dep) => (!provided(&dep)).then_some(DepEntry::Atom(dep)),
+            DepEntry::AllOf(children) => {
+                let left = without_provided(children, provided);
+                (!left.is_empty()).then_some(DepEntry::AllOf(left))
+            }
+            DepEntry::AnyOf(children) => {
+                let mut left = Vec::new();
+                for child in children {
+                    match without_provided(vec![child.clone()], provided).pop() {
+                        Some(rest) => left.push(rest),
+                        // Its flag may be off, and then it satisfies nothing.
+                        None if matches!(child, DepEntry::UseConditional { .. }) => {
+                            left.push(child);
+                        }
+                        None => return None,
+                    }
+                }
+                Some(DepEntry::AnyOf(left))
+            }
+            DepEntry::UseConditional {
+                flag,
+                negate,
+                children,
+            } => {
+                let left = without_provided(children, provided);
+                (!left.is_empty()).then_some(DepEntry::UseConditional {
+                    flag,
+                    negate,
+                    children: left,
+                })
+            }
+            other => Some(other),
+        })
+        .collect()
+}
+
 /// Drops the `||` arms no package can satisfy: an arm naming a cp with no
 /// visible version (none in the closure, or all masked) and no installed instance. The
 /// pubgrub crate drops a dependency on an unknown package, so such an arm

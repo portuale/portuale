@@ -284,84 +284,13 @@ pub(crate) fn assemble_result(
     } else {
         Vec::new()
     };
-    // Installed packages kept although `package.mask` hides them in the tree.
-    // Portage: depgraph.py, display_problems (_masked_installed).
-    let mut installed_masked: Vec<InstalledMaskedEntry> = Vec::new();
-    // The graph nodes: the installed rows, plus the installed closure a
-    // complete-mode walk pulls in (a run that would enter complete mode reads
-    // the blocker closure) minus what this plan has rows for.
-    let mut kept: Vec<(String, String, String)> = pass
-        .entries
-        .iter()
-        .filter_map(|e| match &e.outcome {
-            PretendOutcome::AlreadyInstalled { version } => {
-                Some((e.category.clone(), e.package.clone(), version.clone()))
-            }
-            _ => None,
-        })
-        .collect();
-    // An autounmask USE change on a reinstalled package is a USE change of an
-    // installed package: Portage's graph is complete then too.
-    let use_change_reinstall = !pass.autounmask_use_changes.is_empty()
-        && pass
-            .entries
-            .iter()
-            .any(|e| matches!(e.outcome, PretendOutcome::Reinstall { .. }));
-    let mut reached: Vec<(String, String)> =
-        if ctx.portage_complete(&pass.entries) || use_change_reinstall {
-            ctx.force_scan_reachable(&pass.entries)
-        } else {
-            HashSet::new()
-        }
-        .into_iter()
-        .filter(|cp| {
-            !pass
-                .entries
-                .iter()
-                .any(|e| (&e.category, &e.package) == (&cp.0, &cp.1))
-        })
-        .collect();
-    reached.sort();
-    for (category, package) in reached {
-        for version in crate::installed::installed_versions(ctx.root, &category, &package) {
-            kept.push((category.clone(), package.clone(), version));
-        }
-    }
-    for (category, package, version) in &kept {
-        let (category, package) = (category.as_str(), package.as_str());
-        if installed_masked
-            .iter()
-            .any(|m| m.category == category && m.package == package && &m.version == version)
-        {
-            continue;
-        }
-        // The installed version may have no ebuild left in the tree (the stage3
-        // `glibc` the profile masks): Portage still tests its cpv, slot and repo.
-        let from_tree = ctx
-            .repo_candidates(category, package)
-            .ok()
-            .and_then(|cs| cs.iter().find(|c| &c.version == version).cloned());
-        let Some(c) =
-            from_tree.or_else(|| installed_masking_candidate(ctx.root, category, package, version))
-        else {
-            continue;
-        };
-        let c = &c;
-        if !crate::masked_deps::candidate_masking_reasons(c, category, package, config)
-            .iter()
-            .any(|r| r == "package.mask")
-        {
-            continue;
-        }
-        installed_masked.push(InstalledMaskedEntry {
-            category: category.to_string(),
-            package: package.to_string(),
-            version: version.clone(),
-            repo_name: installed_pkg_repo(ctx.root, category, package, version),
-            mask_entry: crate::provenance::visibility_provenance(c, category, package, config)
-                .mask_entry,
-        });
-    }
+    let mask_notices = MaskNotices::of_plan(
+        &pass.entries,
+        kept_without_a_row(ctx, &pass),
+        ctx.root,
+        ctx.gate(),
+        config,
+    );
     let slot_conflict_solutions = solve_slot_conflict_records(SolveRecordsArgs {
         conflicts: &pass.slot_conflicts,
         config,
@@ -461,7 +390,7 @@ pub(crate) fn assemble_result(
         blocked_orphans: Vec::new(),
         removal_owners: Vec::new(),
         stale_pin_refusals,
-        installed_masked,
+        mask_notices,
         ignored_runtime_deps,
         backtrack_restart_causes: None,
         circular_dependency_skips,
@@ -1163,38 +1092,40 @@ pub(crate) fn finalize_dep_reports(pass: &mut PassResult, ctx: &ResolveCtx<'_>) 
     }
 }
 
-/// A stand-in candidate for an installed version with no ebuild, carrying
-/// what `package.mask` atoms match on: version, slot, sub-slot and repository.
-pub(crate) fn installed_masking_candidate(
-    root: &Path,
-    category: &str,
-    package: &str,
-    version: &str,
-) -> Option<Candidate> {
-    let (_, slot, sub_slot) = crate::installed::installed_candidates(root, category, package)
-        .into_iter()
-        .find(|(v, _, _)| v == version)?;
-    Some(Candidate {
-        version: version.to_string(),
-        keywords: Vec::new(),
-        slot,
-        sub_slot,
-        repo_location: PathBuf::new(),
-        repo_priority: 0,
-        repo_name: installed_pkg_repo(root, category, package, version),
-        license: String::new(),
-        iuse: String::new(),
-        properties: String::new(),
-        restrict: String::new(),
-        masked_use: String::new(),
-        source: CandidateSource::Ebuild,
-        binary_use: None,
-        remote: false,
-        build_id: None,
-        build_time: None,
-        eapi: "8".to_string(),
-        binary_deps: HashMap::new(),
-        user_patches: String::new(),
-        chost: String::new(),
-    })
+/// The installed packages this plan keeps without a row for them: the matches
+/// of the set members no ebuild satisfies, and in complete mode everything the
+/// plan reaches.
+fn kept_without_a_row(ctx: &ResolveCtx<'_>, pass: &PassResult) -> Vec<KeptPackage> {
+    let mut kept: Vec<KeptPackage> = Vec::new();
+    for atom in &pass.missing_args {
+        for cpv in installed_matches(ctx.root, atom).unwrap_or_default() {
+            kept.extend(split_cpv(&cpv));
+        }
+    }
+    // An autounmask USE change on a reinstalled package is a USE change of an
+    // installed package: Portage's graph is complete then too.
+    let use_change_reinstall = !pass.autounmask_use_changes.is_empty()
+        && pass
+            .entries
+            .iter()
+            .any(|e| matches!(e.outcome, PretendOutcome::Reinstall { .. }));
+    if ctx.portage_complete(&pass.entries) || use_change_reinstall {
+        let planned: HashSet<(&str, &str)> = pass
+            .entries
+            .iter()
+            .map(|e| (&*e.category, &*e.package))
+            .collect();
+        let mut reached: Vec<(String, String)> = ctx
+            .force_scan_reachable(&pass.entries)
+            .into_iter()
+            .filter(|(category, package)| !planned.contains(&(&**category, &**package)))
+            .collect();
+        reached.sort();
+        for (category, package) in reached {
+            for version in installed_versions(ctx.root, &category, &package) {
+                kept.push((category.clone(), package.clone(), version));
+            }
+        }
+    }
+    kept
 }

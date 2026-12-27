@@ -12,8 +12,9 @@ pub(crate) struct UseFlagsIfConditionalArgs<'a> {
     pub(crate) config: &'a portage_profile::Config,
 }
 
-/// This candidate's effective USE, resolved lazily and only when `value_str`
-/// (a `LICENSE`/`PROPERTIES`/`RESTRICT` string) contains a `?` at all.
+/// The USE that decides the `flag?` groups of `value_str` (a `LICENSE`,
+/// `PROPERTIES` or `RESTRICT`): the flags a built candidate was built with, the
+/// configured ones for an ebuild. Not computed when there is no `?`.
 pub(crate) fn use_flags_if_conditional(args: UseFlagsIfConditionalArgs<'_>) -> HashSet<String> {
     let UseFlagsIfConditionalArgs {
         value_str,
@@ -25,6 +26,9 @@ pub(crate) fn use_flags_if_conditional(args: UseFlagsIfConditionalArgs<'_>) -> H
     } = args;
     if !value_str.contains('?') {
         return HashSet::new();
+    }
+    if let Some(built) = &candidate.binary_use {
+        return built.clone();
     }
     // Owned, not the shared `Rc`: cold path, one clone per call.
     effective_use_flags(EffectiveUseFlagsArgs {

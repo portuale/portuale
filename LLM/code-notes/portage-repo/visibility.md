@@ -2,12 +2,16 @@
 Keyword, mask and license visibility of a candidate.
 
 ## fn metadata_key_accepted
-- Portage `_getMissingProperties`/`_getMissingRestrict`, ported as a bool. Unlike `LICENSE` (which needs `||`-group structure -- see `has_masked_license`'s doc), `PROPERTIES`/`RESTRICT` have no any-of semantics: Portage config.py's own comment says it plainly, "ACCEPT_PROPERTIES works like ACCEPT_LICENSE, without groups" -- so this reuses `use_reduce_flat` directly instead of the bespoke `LicenseNode` tree (no `||`-structure to lose).
+- Portage `_getMissingProperties`/`_getMissingRestrict`, ported as a bool. Unlike `LICENSE` (which needs `||`-group structure -- see `unaccepted_licenses`), `PROPERTIES`/`RESTRICT` have no any-of semantics: Portage config.py's own comment says it plainly, "ACCEPT_PROPERTIES works like ACCEPT_LICENSE, without groups" -- so this reuses `use_reduce_flat` directly instead of the bespoke `LicenseNode` tree (no `||`-structure to lose).
 - Memo body runs `use_flags_if_conditional` (itself memoised), `resolve_accept_tokens`, `all_mentioned_tokens` (a `MatchMode::All` use-reduce), `resolve_acceptable_tokens` and `use_reduce_flat`; it was the last remaining hot function of that shape after #102-#108 (23.30% of the reference workload with children in S0's re-profile). Pure in its arguments; the `RUMF_CACHE` shape (backlog #104).
 - `iuse`/`keywords` go in the memo key for the same reason `EUF_CACHE` hashes them: `candidate_str` does not encode them, and a binary candidate from a `Packages` index shares it with the ebuild for the same CPV while carrying its build-time IUSE/KEYWORDS.
 
+## fn refused_tokens
+- The tokens themselves, not a bool, so that the mask reason names what to accept (#1312): `interactive properties`, `bindist in RESTRICT`. A value that does not parse gives `invalid: RESTRICT: <error>`.
+- The memo keys of `metadata_key_accepted` and `is_visible` hold the recorded USE (`Candidate::recorded_use`): two binaries of one version can differ in it alone.
+
 ## enum MetadataKey
-- `PROPERTIES` uses `accept_properties`/`package_properties`, `RESTRICT` uses `accept_restrict`/`package_accept_restrict`. Every call site passes exactly one of the two pairs (audited for #110).
+- `PROPERTIES` uses `accept_properties`/`package_properties`, `RESTRICT` uses `accept_restrict`/`package_accept_restrict`. The variant picks the value and its lists, so a call site cannot mix the two pairs (#110 had audited that by hand).
 
 ## fn accept_lists_fingerprint
 - The `MKA_CACHE` key hashes the accept lists because `use_context_fingerprint` covers only USE-relevant fields; the crate's masking unit tests build exactly such differing pairs in one process -- without this they would collide and become test-order dependent. Production has one config per process; hashed fully (not sampled) to keep the key exact.

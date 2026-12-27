@@ -1649,7 +1649,7 @@ fn run_pass_update_deep_keeps_the_installed_masked_or_alternative() {
 }
 
 /// The kept installed `omaskedinstalled-1.0` lands in
-/// `GraphResult::installed_masked` (Portage's `_masked_installed`, printed
+/// `GraphResult::mask_notices` (Portage's `_masked_installed`, printed
 /// as `!!! The following installed packages are masked:`). Expected value
 /// from Portage 3.0.83 via the fixture oracle
 /// (`LLM/evidence/2026-11-06-662/`): `- dev-libs/omaskedinstalled-1.0::testrepo`.
@@ -1676,17 +1676,13 @@ fn assemble_result_reports_the_kept_installed_package_that_package_mask_hides() 
     let ctx = ctx_161(&dir, &config, repos, &opts);
     let pass = run_pass(&ctx, &BacktrackParams::default(), true).expect("walk settles");
     let result = assemble_result(&ctx, &BacktrackParams::default(), pass, &config, 0);
-    let got: Vec<_> = result
-        .installed_masked
-        .iter()
-        .map(|m| {
-            format!(
-                "{}/{}-{}::{}",
-                m.category, m.package, m.version, m.repo_name
-            )
-        })
-        .collect();
-    assert_eq!(got, ["dev-libs/omaskedinstalled-1.0::testrepo"]);
+    assert_eq!(
+        result.mask_notices.installed.rows,
+        [(
+            "dev-libs/omaskedinstalled-1.0::testrepo".to_string(),
+            vec!["package.mask".to_string()]
+        )]
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

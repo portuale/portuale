@@ -17,20 +17,6 @@ pub struct ChangedDepsReportEntry {
     pub repo_name: String,
 }
 
-/// One installed package `package.mask` hides in the tree yet the resolve keeps
-/// (Portage ignores visibility when every match is masked): an entry of the
-/// `!!! The following installed packages are masked:` block. `mask_entry` is the
-/// stacked `package.mask` entry whose file and comment the block prints.
-// Portage: depgraph.py, display_problems (_masked_installed); show_masked_packages
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstalledMaskedEntry {
-    pub category: String,
-    pub package: String,
-    pub version: String,
-    pub repo_name: String,
-    pub mask_entry: Option<String>,
-}
-
 /// One restart cause counted during a failed backtracking search:
 /// `(root, category, package, description)` repeated `count` times.
 // Portage: depgraph.py, _backtrack_restart_causes
@@ -355,11 +341,8 @@ pub struct GraphResult {
     /// counts them in `Conflict:`, and fails the run (Portage's n1b/n6b shape).
     pub orphan_blockers: Vec<OrphanBlocker>,
     pub changed_deps_report: Vec<ChangedDepsReportEntry>,
-    /// Kept installed packages `package.mask` hides in the tree (see
-    /// [`InstalledMaskedEntry`]); `display_problems` prints them after the
-    /// changed-deps report. Scope: the `package.mask` reason only.
-    // Portage: depgraph.py, display_problems
-    pub installed_masked: Vec<InstalledMaskedEntry>,
+    /// Masks that did not stop the plan but the user should know of.
+    pub mask_notices: MaskNotices,
     /// Packages merged before one of their runtime dependencies to break a
     /// cycle, sorted by package CPV; each `requires` list is sorted.
     // Portage: depgraph.py, _find_ignored_runtime_deps; _show_ignored_runtime_deps

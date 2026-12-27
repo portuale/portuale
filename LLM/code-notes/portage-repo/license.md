@@ -12,36 +12,26 @@ LICENSE parsing and ACCEPT_LICENSE acceptance.
 ## fn parse_license_tree
 - Bracket/`need_bracket` handling is a direct structural port of `use_reduce_flat` (`portage-use-reduce`).
 
-## fn tree_has_masked_license
-- Whether `nodes` (implicit AND -- the top level, or an `AllOf` bundle) has at least one license that isn't in `acceptable`. Mirrors Portage `LicenseManager._getMaskedLicenses`'s own non-`||` branch, as a bool rather than the full "list every masked license" diagnostic (this portuale has no mask-reason display to feed it -- same simplification `check_required_use` already makes for REQUIRED_USE).
-- Same simplification `check_required_use` makes for REQUIRED_USE.
+## fn unaccepted_names
+- One walk replaces the former pairs `tree_has_masked_license`/`node_has_masked_license` (a bool) and `tree_masked_license_names`/`node_masked_license_names` (the names): the bool is "no names". Mirrors `LicenseManager._getMaskedLicenses`: a `||` group returns nothing the moment one alternative is clean ("if not tmp: return []"), else every masked name across every alternative ("We don't know which combination the user will unmask").
+- A `||` group whose alternatives were all removed by USE conditionals asks for no license, so it is accepted.
 
-## fn node_has_masked_license
-- The `||` arm mirrors `_getMaskedLicenses`'s "if not tmp: return []" the moment one alternative comes back clean.
-
-## fn tree_masked_license_names
-- "We don't know which combination the user will unmask": every masked name across every alternative. Portage appends as it walks (order-preserving); the caller sorts + dedups.
-
-## fn has_masked_license
-- `use_flags` (this candidate's own resolved USE, only ever consulted if `license_str` actually contains a `?`) and `acceptable` (the fully-resolved, concrete set of accepted license names for this specific candidate -- see `license_accepted`).
-- `use_flags` only consulted if `license_str` contains a `?`. An empty `license_str` is never masked, matching Portage's `use_reduce("")` empty result.
+## fn unaccepted_licenses
+- Formerly `has_masked_license` plus the body of `missing_licenses`. The parse error is returned, not swallowed, so that the mask reason can show it (#1283). Sorted + deduped, the form `_display_autounmask`'s `license_msg` prints (`' '.join(sorted(missing_licenses))`).
 
 ## fn resolve_accept_tokens
 - This candidate's own effective `ACCEPT_LICENSE`/`ACCEPT_PROPERTIES`/`ACCEPT_RESTRICT`-style symbolic token list: `global_accept`, with every matching `package_accept` entry's own tokens layered on top, in atom-specificity order.
 - Mirrors Portage's `_getPkgAcceptLicense` `accept_license.extend(x)` loop over `ordered_by_atom_specificity` matches (and its `_getMissingProperties`/`_getMissingRestrict` siblings for their own accept lists). Unlike `package.use.mask`/`.force` (see `specificity_ordered_flags`), which must stay in profile-chain order so a child `-flag` can cancel a parent mask.
 
 ## fn all_mentioned_tokens
-- Reuses `portage_use_reduce::use_reduce_flat` with `MatchMode::All` directly, unlike the masking check itself for `LICENSE` (see `has_masked_license`).
+- Reuses `portage_use_reduce::use_reduce_flat` with `MatchMode::All` directly, unlike the masking check itself for `LICENSE` (see `unaccepted_licenses`).
 
 ## fn resolve_acceptable_tokens
 - Portage's `getMissingLicenses`/`_getMissingProperties`/`_getMissingRestrict` all use this identical algorithm, just for a different metadata key.
 
 ## fn missing_licenses
-- Sorted + deduped, the form `_display_autounmask`'s `license_msg` prints (`' '.join(sorted(missing_licenses))`). Shares every step with `license_accepted`.
-
-## fn license_accepted_with_use
-- `license_accepted`'s body after its `use_flags_if_conditional` step, with the caller's USE set: `license_accepted` passes the candidate's resolved/profile set, `installed_license_accepted` the vdb one. Kept private; six inputs ride an explicit allow rather than a one-use args struct.
+- The one question behind `license_accepted` and every mask reason. `flag?` groups are decided by `use_flags_if_conditional`: a built candidate's recorded USE, an ebuild's configured USE, as `_getMissingLicenses` reads `metadata["USE"]`.
 
 ## fn installed_license_accepted
-- Backlog #931 arm (a): whether an installed entry's recorded `LICENSE` is accepted against `ACCEPT_LICENSE`/`package.license`. Its `?` conditionals are decided by the entry's recorded `USE` — the built set — because Portage `_getMissingLicenses` takes `metadata["USE"]` (`config.py:2506-2526`), and `Package._eval_visibility` keeps `LICENSE` as an installed mask reason. The `package.license` match string is the plain `cat/pkg-version`.
+- Backlog #931 arm (a): whether an installed entry's recorded `LICENSE` is accepted against `ACCEPT_LICENSE`/`package.license`. Its `?` conditionals are decided by the entry's recorded `USE` — the built set — because Portage `_getMissingLicenses` takes `metadata["USE"]` (`config.py:2506-2526`), and `Package._eval_visibility` keeps `LICENSE` as an installed mask reason. The `package.license` match string is the installed record's `match_str` (slot and repo included) since it goes through `installed_masking_candidate`.
 - Public because `license` is re-exported `pub(crate)`; `lib.rs` names this one item explicitly for `portuale`.
