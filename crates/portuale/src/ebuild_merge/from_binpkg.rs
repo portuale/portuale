@@ -681,7 +681,7 @@ pub(crate) fn merge_binpkg_finish(args: MergeBinpkgFinishArgs<'_>) -> Result<Mer
                 new_pf: pf,
                 main_slot,
             }),
-        })
+        })?
     {
         let (injected, surviving) =
             inject_preserved_libs_into_contents(&old_contents_text, &paths, new_image_paths);

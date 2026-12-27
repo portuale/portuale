@@ -304,7 +304,7 @@ pub(crate) fn merge_after_install(
                 new_pf: &env.split.pf,
                 main_slot,
             }),
-        })
+        })?
     {
         let (injected, surviving) =
             inject_preserved_libs_into_contents(&old_contents_text, &paths, &new_image_paths);

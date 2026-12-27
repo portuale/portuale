@@ -617,24 +617,25 @@ impl InstalledDb for FilesDb {
     }
 
     /// One named file of every live entry, in listing order. A file that
-    /// cannot be read is `None`, whatever the reason; an unreadable VDB
-    /// or category directory ends or skips the listing.
+    /// cannot be read is `None`, whatever the reason.
+    ///
+    /// # Errors
+    /// The VDB or a category directory cannot be listed. One that does not
+    /// exist is empty.
     fn read_file_all(&self, name: &str) -> Result<Vec<(EntryKey, Option<Vec<u8>>)>> {
-        let mut out = Vec::new();
-        let Ok(categories) = portage_util::read_dir_entries(&self.vdb) else {
-            return Ok(out);
+        let list = |dir: &Path| match portage_util::read_dir_entries(dir) {
+            Err(e) if !is_absent(&e) => Err(Error::io(dir, e)),
+            entries => Ok(entries.unwrap_or_default()),
         };
-        let category_names: Vec<String> = categories
+        let mut out = Vec::new();
+        let category_names: Vec<String> = list(&self.vdb)?
             .into_iter()
             .filter(|e| e.path().is_dir())
             .map(|e| e.file_name().to_string_lossy().to_string())
             .collect();
         for category in category_names {
             let category_path = self.vdb.join(&category);
-            let Ok(packages) = portage_util::read_dir_entries(&category_path) else {
-                continue;
-            };
-            let pf_names: Vec<String> = packages
+            let pf_names: Vec<String> = list(&category_path)?
                 .into_iter()
                 .filter(|e| e.path().is_dir())
                 .map(|e| e.file_name().to_string_lossy().to_string())

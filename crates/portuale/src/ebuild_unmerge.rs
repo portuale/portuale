@@ -533,8 +533,7 @@ struct ClaimedByOthersArgs<'a> {
 
 /// The paths of `contents_text` that another installed package records too,
 /// each with whether that package records a directory there. Same-slot
-/// instances are the caller's business. Live directories are left out:
-/// `rmdir` already spares one that is still in use.
+/// instances are the caller's business.
 ///
 /// # Errors
 /// An installed package's `CONTENTS` cannot be read, so its files are unknown.
@@ -548,12 +547,9 @@ fn claimed_by_others(args: ClaimedByOthersArgs<'_>) -> Result<HashMap<String, bo
         contents_text,
     } = args;
     let mut ours: HashMap<&str, Vec<&str>> = HashMap::new();
-    for (kind, path) in portage_vdb::paths(contents_text) {
-        let live = root.join(path.trim_start_matches('/'));
-        if kind != "dir" || live.is_symlink() {
-            let (parent, base) = split_parent(path);
-            ours.entry(base).or_default().push(parent);
-        }
+    for (_, path) in portage_vdb::paths(contents_text) {
+        let (parent, base) = split_parent(path);
+        ours.entry(base).or_default().push(parent);
     }
     let mut claimed = HashMap::new();
     if ours.is_empty() {

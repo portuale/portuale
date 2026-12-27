@@ -190,6 +190,7 @@ fn merge_side_preserve_sees_the_replacing_packages_merging_needed() {
         new_image_paths: &new_image_paths,
         preserve_libs: true,
     })
+    .expect("a readable database")
     .expect("a same-slot instance owning files preserves");
     assert!(
         paths.contains("/usr/lib/libold.so.1"),
@@ -400,6 +401,7 @@ fn find_preserve_paths_for_merge_skips_packages_that_cannot_preserve() {
             new_image_paths: &BTreeSet::new(),
             preserve_libs,
         })
+        .expect("a readable database")
         .is_some()
     };
     assert!(!can_preserve("absent", true), "no replaced instance");
@@ -441,6 +443,7 @@ fn find_preserve_paths_for_merge_selects_nothing_when_the_gate_is_off() {
             new_image_paths: &image,
             preserve_libs: false,
         })
+        .expect("a readable database")
         .is_none()
     );
 }

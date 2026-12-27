@@ -521,7 +521,10 @@ pub(crate) fn print_removal_json(
         .collect();
     let feature = config_has_preserve_libs(config);
     let mut preserved: BTreeSet<&str> = BTreeSet::new();
-    let libs = crate::ebuild_merge::libs_still_linked(root, &keys);
+    let libs = crate::ebuild_merge::libs_still_linked(root, &keys).unwrap_or_else(|e| {
+        eprintln!("!!! {e}");
+        vec![BTreeSet::new(); keys.len()]
+    });
     let items: Vec<String> = removal
         .iter()
         .zip(&keys)

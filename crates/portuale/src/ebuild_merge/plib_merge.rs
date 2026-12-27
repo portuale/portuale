@@ -170,6 +170,9 @@ pub(crate) fn preserved_scan_input(
 /// Shared `LinkageMap` input for the preserve-libs computations: vdb entries plus
 /// registry-orphan scan results. `exclude_cpvs` drops unmerging instances; the
 /// `replacement_*` feeds cover data that enumeration skips.
+///
+/// # Errors
+/// The installed packages cannot be listed: a library in use would look unused.
 // Portage: vartree.py, LinkageMap.rebuild
 pub(crate) fn linkage_owner_entries(
     root: &Path,
@@ -177,9 +180,9 @@ pub(crate) fn linkage_owner_entries(
     exclude_cpvs: &[String],
     replacement_preserved: &BTreeMap<String, Vec<String>>,
     replacement_needed: &[(String, Vec<crate::needed_elf::NeededEntry>)],
-) -> Vec<(String, Vec<crate::needed_elf::NeededEntry>)> {
+) -> Result<Vec<(String, Vec<crate::needed_elf::NeededEntry>)>, String> {
     let mut owner_entries: Vec<(String, Vec<crate::needed_elf::NeededEntry>)> =
-        crate::needed_elf::read_all_needed_entries(root)
+        crate::needed_elf::read_all_needed_entries(root)?
             .into_iter()
             .filter(|(cpv, _)| !exclude_cpvs.contains(cpv))
             .collect();
@@ -192,7 +195,7 @@ pub(crate) fn linkage_owner_entries(
     }
     let scan_input = preserved_scan_input(preserved, exclude_cpvs, replacement_preserved);
     if scan_input.is_empty() {
-        return owner_entries;
+        return Ok(owner_entries);
     }
     for (owner, entries) in crate::needed_elf::scan_preserved_lib_entries(root, &scan_input) {
         if let Some(slot) = owner_entries.iter_mut().find(|(o, _)| o == &owner) {
@@ -201,13 +204,13 @@ pub(crate) fn linkage_owner_entries(
             owner_entries.push((owner, entries));
         }
     }
-    owner_entries
+    Ok(owner_entries)
 }
 
 pub(crate) fn owner_entries_with_preserved_orphans(
     root: &Path,
     preserved: &BTreeMap<String, Vec<String>>,
-) -> Vec<(String, Vec<crate::needed_elf::NeededEntry>)> {
+) -> Result<Vec<(String, Vec<crate::needed_elf::NeededEntry>)>, String> {
     linkage_owner_entries(root, preserved, &[], &BTreeMap::new(), &[])
 }
 
@@ -292,10 +295,13 @@ pub(crate) struct FindPreservePathsForMergeArgs<'a> {
 /// Selects the installed same-slot instance's still-needed libraries before the replace
 /// loop; `None` on a first-ever install or when it owns no files. Runs after `merge_tree`
 /// and `populate_vdb_tmp`, before `write_vdb_tmp_contents`.
+///
+/// # Errors
+/// The installed packages cannot be listed.
 // Portage: vartree.py, dblink.treewalk
 pub(crate) fn find_preserve_paths_for_merge(
     args: FindPreservePathsForMergeArgs<'_>,
-) -> Option<(BTreeSet<String>, String)> {
+) -> Result<Option<(BTreeSet<String>, String)>, String> {
     let FindPreservePathsForMergeArgs {
         root,
         category,
@@ -306,15 +312,17 @@ pub(crate) fn find_preserve_paths_for_merge(
         preserve_libs,
     } = args;
     if !preserve_libs {
-        return None;
+        return Ok(None);
     }
-    let old_pf = installed_instance_pf(InstalledInstancePfArgs {
+    let Some(old_pf) = installed_instance_pf(InstalledInstancePfArgs {
         root,
         category,
         package,
         new_pf,
         slot: main_slot,
-    })?;
+    }) else {
+        return Ok(None);
+    };
     let old_contents_text =
         read_entry_text(root, category, &old_pf, "CONTENTS").unwrap_or_default();
     let old_contents: Vec<String> = portage_vdb::paths(&old_contents_text)
@@ -329,12 +337,12 @@ pub(crate) fn find_preserve_paths_for_merge(
         owns_files: !old_contents.is_empty(),
         preserved_libs: &preserved,
     }) {
-        return None;
+        return Ok(None);
     }
 
     let replacement_needed = replacement_needed_entries(root, category, new_pf);
     let owner_entries =
-        linkage_owner_entries(root, &preserved, &[], &BTreeMap::new(), &replacement_needed);
+        linkage_owner_entries(root, &preserved, &[], &BTreeMap::new(), &replacement_needed)?;
     let map = crate::needed_elf::rebuild(root, &owner_entries);
     let defpath =
         crate::needed_elf::getlibpaths(root, std::env::var("LD_LIBRARY_PATH").ok().as_deref());
@@ -343,7 +351,7 @@ pub(crate) fn find_preserve_paths_for_merge(
     let old_owner_is_owner = |p: &str| old_index.owns(root, p);
     let new_owner_is_owner = |p: &str| new_image_paths.contains(p);
 
-    Some((
+    Ok(Some((
         crate::needed_elf::find_libs_to_preserve(crate::needed_elf::FindLibsToPreserveArgs {
             root,
             map: &map,
@@ -353,7 +361,7 @@ pub(crate) fn find_preserve_paths_for_merge(
             new_owner_is_owner: &new_owner_is_owner,
         }),
         old_contents_text,
-    ))
+    )))
 }
 
 /// Copies preserved paths' entries from the replaced instance's `CONTENTS` into the

@@ -39,7 +39,13 @@ fn display_preserved_libs(
     color: &Colorizer,
     verbose: bool,
 ) {
-    let owner_entries = needed_elf::read_all_needed_entries(root);
+    let owner_entries = match needed_elf::read_all_needed_entries(root) {
+        Ok(entries) => entries,
+        Err(e) => {
+            eprintln!("!!! {e}");
+            return;
+        }
+    };
     let map = needed_elf::rebuild(root, &owner_entries);
     let defpath = needed_elf::getlibpaths(root, None);
 

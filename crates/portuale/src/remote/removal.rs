@@ -116,7 +116,10 @@ pub(crate) fn depclean_refusal(
     }
     // The link-level check reads the installed files, which are on the
     // client. The vdb alone tells whether it could keep anything.
-    let needed = portage_repo::needed_elf::read_all_needed_entries(root);
+    let needed = match portage_repo::needed_elf::read_all_needed_entries(root) {
+        Ok(needed) => needed,
+        Err(why) => return Some(why),
+    };
     let cpvs =
         |list: &[portage_repo::InstalledPackage]| list.iter().map(|p| p.cpv()).collect::<Vec<_>>();
     let (scanned, removed) = (cpvs(scanned), cpvs(cleanlist));

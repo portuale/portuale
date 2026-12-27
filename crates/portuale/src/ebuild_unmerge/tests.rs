@@ -2236,8 +2236,10 @@ fn claimed_by_others_matches_names_with_spaces_and_directory_aliases() {
     let claimed = claims_against(b"dir /usr\ndir /bin\nobj /bin/a b abc 1\n", ours);
     assert_eq!(
         claimed,
-        HashMap::from([("/usr/bin/a b".to_string(), false)]),
-        "the shared directories are not claims"
+        HashMap::from([
+            ("/usr".to_string(), true),
+            ("/usr/bin/a b".to_string(), false),
+        ]),
     );
 }
 
@@ -2265,4 +2267,35 @@ fn claimed_by_others_refuses_to_guess_when_a_list_cannot_be_read() {
         contents_text: "obj /usr/bin/x abc 1\n",
     });
     assert!(result.is_err(), "{result:?}");
+}
+
+#[test]
+fn claimed_by_others_refuses_to_guess_when_a_category_cannot_be_listed() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempdir();
+    let root = tmp.join("root");
+    let category = root.join("var/db/pkg/app-misc");
+    std::fs::create_dir_all(category.join("other-1")).unwrap();
+    std::fs::write(category.join("other-1/CONTENTS"), "obj /usr/bin/x abc 1\n").unwrap();
+    let set_mode = |mode| {
+        std::fs::set_permissions(&category, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(0o000);
+    // Permissions do not stop root.
+    if std::fs::read_dir(&category).is_ok() {
+        set_mode(0o755);
+        return;
+    }
+    let result = claimed_by_others(ClaimedByOthersArgs {
+        root: &root,
+        category: "dev-libs",
+        pf: "mine-1",
+        others_in_slot: &[],
+        already_unmerged: &[],
+        contents_text: "obj /usr/bin/x abc 1\n",
+    });
+    let linkage = crate::needed_elf::read_all_needed_entries(&root);
+    set_mode(0o755);
+    assert!(result.is_err(), "{result:?}");
+    assert!(linkage.is_err(), "{linkage:?}");
 }

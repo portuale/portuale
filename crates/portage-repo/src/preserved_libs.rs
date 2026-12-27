@@ -105,15 +105,18 @@ pub fn preserved_lib_paths(root: &Path) -> BTreeMap<String, Vec<String>> {
 
 /// Installed packages still linking against a preserved library, as
 /// `cat/pkg:slot`, sorted and deduplicated. An empty registry gives empty.
+///
+/// # Errors
+/// The installed packages cannot be listed.
 /// Portage: libs.py, PreservedLibraryConsumerSet.
-pub fn preserved_rebuild_atoms(root: &Path) -> Vec<String> {
+pub fn preserved_rebuild_atoms(root: &Path) -> Result<Vec<String>, String> {
     let plib_dict = preserved_lib_paths(root);
     if plib_dict.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let all_preserved: HashSet<String> = plib_dict.values().flatten().cloned().collect();
 
-    let owner_entries = crate::needed_elf::read_all_needed_entries(root);
+    let owner_entries = crate::needed_elf::read_all_needed_entries(root)?;
     let map = crate::needed_elf::rebuild(root, &owner_entries);
     let defpath = crate::needed_elf::getlibpaths(root, None);
 
@@ -155,5 +158,5 @@ pub fn preserved_rebuild_atoms(root: &Path) -> Vec<String> {
     }
     atoms.sort();
     atoms.dedup();
-    atoms
+    Ok(atoms)
 }

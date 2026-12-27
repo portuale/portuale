@@ -91,18 +91,24 @@ pub(crate) fn run_prune_pretend(args: RunPrunePretendArgs<'_>) -> ExitCode {
         on: lib_check,
         preserve_libs: config_has_preserve_libs(config),
     };
-    let (result, recomputed) =
-        apply_depclean_lib_check(root, result, lib_check_phase, color, |providers| {
-            portage_repo::prune_cleanlist(portage_repo::PruneCleanlistArgs {
-                root,
-                repos,
-                dynamic_deps,
-                ignore_built_slot_operator_deps,
-                args: &args,
-                lib_protected_providers: providers,
-                package_provided: &config.package_provided,
-            })
-        });
+    let checked = apply_depclean_lib_check(root, result, lib_check_phase, color, |providers| {
+        portage_repo::prune_cleanlist(portage_repo::PruneCleanlistArgs {
+            root,
+            repos,
+            dynamic_deps,
+            ignore_built_slot_operator_deps,
+            args: &args,
+            lib_protected_providers: providers,
+            package_provided: &config.package_provided,
+        })
+    });
+    let (result, recomputed) = match checked {
+        Ok(checked) => checked,
+        Err(e) => {
+            eprintln!("emerge: nothing removed: {e}");
+            return ExitCode::from(1);
+        }
+    };
     if recomputed {
         if resolution_notice_shown(quiet || debug, false) {
             println!("\nCalculating dependencies ... done!");

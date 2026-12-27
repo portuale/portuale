@@ -49,6 +49,7 @@
 
 ## fn read_file_all
 - Moved from `needed_elf::read_all_needed_entries`: the same walk and the same order of `open`s. Today's `read_to_string(..).unwrap_or_default()` is why an unreadable file is `None`.
+- An unlistable VDB or category directory is an error (it was an empty or shorter list): callers use the result to decide which files and libraries nobody else needs. Only an absent directory is empty.
 
 ## fn entry_image
 - Sorted by name like `list_files`; a sub-directory is not part of an entry and is skipped. Directory `stat`ed first; reads do not change its mtime. Stamp judged by the reader rule (`parse_metadata_text` + dir-mtime equality).

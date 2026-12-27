@@ -223,6 +223,9 @@ pub trait InstalledDb: Send + Sync {
 
     /// One named file of every live entry, in listing order; `None`
     /// where the file is missing.
+    ///
+    /// # Errors
+    /// The entries cannot be listed.
     fn read_file_all(&self, name: &str) -> Result<Vec<(EntryKey, Option<Vec<u8>>)>>;
 
     /// A whole live entry for a converter: every file with its bytes,

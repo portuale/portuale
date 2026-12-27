@@ -30,7 +30,9 @@ fn stale_merging_entry_is_invisible_and_replaced_by_the_next_merge() {
         "a stale half-written CONTENTS claims nothing"
     );
     assert!(
-        crate::needed_elf::read_all_needed_entries(&root).is_empty(),
+        crate::needed_elf::read_all_needed_entries(&root)
+            .unwrap()
+            .is_empty(),
         "a stale NEEDED.ELF.2 indexes nothing"
     );
 

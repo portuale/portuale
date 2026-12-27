@@ -270,7 +270,9 @@ impl<'a> SetResolver<'a> {
             ),
             Some(SetDef::Variable(v)) => self.variable_set(v),
             Some(SetDef::Owner { files, exclude }) => self.owner_set(files, exclude)?,
-            Some(SetDef::PreservedRebuild) => portage_repo::preserved_rebuild_atoms(self.root),
+            Some(SetDef::PreservedRebuild) => {
+                portage_repo::preserved_rebuild_atoms(self.root).map_err(SetError::Unreadable)?
+            }
             Some(SetDef::RebuiltBinaries) => self.rebuilt_binaries(),
             Some(SetDef::ChangedDeps) => self.changed_deps(),
             Some(SetDef::Unavailable) => self.installed_slots(|_, best| best.is_none()),

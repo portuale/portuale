@@ -35,12 +35,15 @@ pub(crate) struct LibConsumerProtection {
 /// Documented narrowing: the multi-provider filter can under-report when
 /// the only surviving provider of a soname is itself another cleanlist
 /// member; the progress line prints only alongside the WARNING.
+///
+/// # Errors
+/// The installed packages cannot be listed.
 pub(crate) fn lib_consumer_scan(
     root: &Path,
     cleanlist: &[portage_repo::InstalledPackage],
     scanned: &[portage_repo::InstalledPackage],
-) -> Vec<LibConsumerProtection> {
-    let owner_entries = needed_elf::read_all_needed_entries(root);
+) -> Result<Vec<LibConsumerProtection>, String> {
+    let owner_entries = needed_elf::read_all_needed_entries(root)?;
     let map = needed_elf::rebuild(root, &owner_entries);
     let defpath = needed_elf::getlibpaths(root, None);
     let clean_cpvs: HashSet<String> = cleanlist.iter().map(|p| p.cpv()).collect();
@@ -102,7 +105,7 @@ pub(crate) fn lib_consumer_scan(
     }
     // Sorted by provider cpv.
     out.sort_by_key(|p| p.provider.cpv());
-    out
+    Ok(out)
 }
 
 /// The values [`print_cleanlist_blocks`] reads from its caller.
@@ -166,6 +169,9 @@ fn lib_scan_targets(
 /// cleanlist is already empty. With `preserve-libs` on, a package that does not restrict
 /// it keeps its libraries on unmerge and is not scanned; if none restricts it the whole
 /// phase (and its progress line) is skipped.
+///
+/// # Errors
+/// What the kept packages link to is unknown, so nothing may be removed.
 /// Portage: _emerge/actions.py, _calc_depclean
 pub(crate) fn apply_depclean_lib_check(
     root: &Path,
@@ -173,22 +179,22 @@ pub(crate) fn apply_depclean_lib_check(
     lib_check: LibCheck,
     color: &Colorizer,
     recompute: impl FnOnce(&[portage_repo::InstalledPackage]) -> portage_repo::DepcleanResult,
-) -> (portage_repo::DepcleanResult, bool) {
+) -> Result<(portage_repo::DepcleanResult, bool), String> {
     let LibCheck { on, preserve_libs } = lib_check;
     if !on || result.cleanlist.is_empty() {
-        return (result, false);
+        return Ok((result, false));
     }
     let scanned = lib_scan_targets(root, &result.cleanlist, lib_check);
     if preserve_libs && scanned.is_empty() {
-        return (result, false);
+        return Ok((result, false));
     }
     // These progress lines are `writemsg_level` at the INFO level, i.e.
     // stdout, unlike the warning block below (WARNING → stderr).
     // Portage: _emerge/actions.py, _calc_depclean
     println!(">>> Checking for lib consumers...");
-    let protections = lib_consumer_scan(root, &result.cleanlist, &scanned);
+    let protections = lib_consumer_scan(root, &result.cleanlist, &scanned)?;
     if protections.is_empty() {
-        return (result, false);
+        return Ok((result, false));
     }
     println!(">>> Assigning files to packages...");
 
@@ -215,7 +221,7 @@ pub(crate) fn apply_depclean_lib_check(
     println!(">>> Adding lib providers to graph...");
     let providers: Vec<portage_repo::InstalledPackage> =
         protections.iter().map(|p| p.provider.clone()).collect();
-    (recompute(&providers), true)
+    Ok((recompute(&providers), true))
 }
 
 /// Halt when a walked package's stored dependency string could not be parsed:
@@ -581,22 +587,28 @@ pub(crate) fn run_depclean_pretend(args: RunDepcleanPretendArgs<'_>) -> ExitCode
             return ExitCode::from(1);
         }
     }
-    let (result, recomputed) =
-        apply_depclean_lib_check(root, result, lib_check_phase, color, |providers| {
-            portage_repo::depclean_cleanlist(portage_repo::DepcleanCleanlistArgs {
-                root,
-                repos,
-                dynamic_deps,
-                ignore_built_slot_operator_deps,
-                world_seeds: &world_seeds,
-                system_atoms: &config.system_packages,
-                profile_atoms: &config.profile_packages,
-                args: &args,
-                deselect,
-                lib_protected_providers: providers,
-                package_provided: &config.package_provided,
-            })
-        });
+    let checked = apply_depclean_lib_check(root, result, lib_check_phase, color, |providers| {
+        portage_repo::depclean_cleanlist(portage_repo::DepcleanCleanlistArgs {
+            root,
+            repos,
+            dynamic_deps,
+            ignore_built_slot_operator_deps,
+            world_seeds: &world_seeds,
+            system_atoms: &config.system_packages,
+            profile_atoms: &config.profile_packages,
+            args: &args,
+            deselect,
+            lib_protected_providers: providers,
+            package_provided: &config.package_provided,
+        })
+    });
+    let (result, recomputed) = match checked {
+        Ok(checked) => checked,
+        Err(e) => {
+            eprintln!("emerge: nothing removed: {e}");
+            return ExitCode::from(1);
+        }
+    };
     if recomputed {
         // The second `_complete_graph` sits behind its own resolver notice,
         // then its own `create_cleanlist()` prints the blocks again.
