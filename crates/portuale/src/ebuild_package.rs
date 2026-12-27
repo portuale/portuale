@@ -1391,10 +1391,30 @@ fn multi_instance_binpkg_suffix(binpkg_format: &str) -> Result<&'static str, Str
     }
 }
 
-/// Allocates the next `BUILD_ID` for this `cp/pf`: one past the highest id in
-/// `<pkgdir>/<cat>/<pn>/<pf>-*.<suffix>`, re-derived from the filesystem each
-/// call (no long-lived index to consult), then incremented past any occupied
-/// name. Single-process: existence alone is enough, no placeholder-file dance.
+/// The `BUILD_ID`s in use for this `cp/pf`, from the file names
+/// `<pkgdir>/<cat>/<pn>/<pf>-*.<suffix>`, in listing order.
+pub(crate) fn binpkg_build_ids(
+    pkgdir: &Path,
+    category: &str,
+    pn: &str,
+    pf: &str,
+    suffix: &str,
+) -> Vec<u64> {
+    let entries = portage_util::read_dir_entries(&pkgdir.join(category).join(pn));
+    entries
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let id = name.to_str()?.strip_prefix(pf)?.strip_prefix('-')?;
+            id.strip_suffix(suffix)?.strip_suffix('.')?.parse().ok()
+        })
+        .collect()
+}
+
+/// Allocates the next `BUILD_ID` for this `cp/pf`: one past the highest one in
+/// use, re-derived from the filesystem each call (no long-lived index to
+/// consult). Single-process: existence alone is enough, no placeholder-file dance.
 // Portage: bintree.py, _allocate_filename_multi
 pub(crate) fn allocate_binpkg_build_id(
     pkgdir: &Path,
@@ -1403,31 +1423,8 @@ pub(crate) fn allocate_binpkg_build_id(
     pf: &str,
     suffix: &str,
 ) -> u64 {
-    let dir = pkgdir.join(category).join(pn);
-    let prefix = format!("{pf}-");
-    let dot_suffix = format!(".{suffix}");
-    let mut max_existing: u64 = 0;
-    if let Ok(entries) = portage_util::read_dir_entries(&dir) {
-        for entry in entries {
-            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-                continue;
-            };
-            let Some(rest) = name.strip_prefix(&prefix) else {
-                continue;
-            };
-            let Some(id_str) = rest.strip_suffix(&dot_suffix) else {
-                continue;
-            };
-            if let Ok(id) = id_str.parse::<u64>() {
-                max_existing = max_existing.max(id);
-            }
-        }
-    }
-    let mut build_id = max_existing + 1;
-    while dir.join(format!("{pf}-{build_id}.{suffix}")).exists() {
-        build_id += 1;
-    }
-    build_id
+    let used = binpkg_build_ids(pkgdir, category, pn, pf, suffix);
+    used.into_iter().max().unwrap_or(0) + 1
 }
 
 #[derive(Default)]

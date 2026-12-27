@@ -100,7 +100,17 @@ impl RemoteBinaryJob<'_> {
             &crate::emerge_getbinpkg::eprefix_from_env(),
             self.pkgdir,
         );
-        let dest = dir.join(&rel);
+        let dest = dir.join(crate::emerge_getbinpkg::allocated_download_rel(
+            crate::emerge_getbinpkg::DownloadRelArgs {
+                dest_dir: &dir,
+                config: self.config,
+                rel: &rel,
+                category: &entry.category,
+                package: &entry.package,
+                version,
+                record: &record,
+            },
+        ));
         let uri = format!("{}/{rel}", binrepo.sync_uri.trim_end_matches('/'));
         if self.pretend {
             if !dest.is_file() {
@@ -116,21 +126,17 @@ impl RemoteBinaryJob<'_> {
             "{}",
             fetching_line(entry, version, self.progress, self.root, self.color)
         );
-        let fetched = if dest.is_file() {
-            Ok(dest.clone())
-        } else {
-            crate::emerge_getbinpkg::download_and_verify(
-                crate::emerge_getbinpkg::DownloadAndVerifyArgs {
-                    sync_uri: &binrepo.sync_uri,
-                    record: &record,
-                    category: &entry.category,
-                    package: &entry.package,
-                    version,
-                    pkgdir: &dir,
-                    config: self.config,
-                },
-            )
-        };
+        let fetched = crate::emerge_getbinpkg::download_and_verify(
+            crate::emerge_getbinpkg::DownloadAndVerifyArgs {
+                sync_uri: &binrepo.sync_uri,
+                record: &record,
+                category: &entry.category,
+                package: &entry.package,
+                version,
+                pkgdir: &dir,
+                config: self.config,
+            },
+        );
         match fetched {
             Ok(path) => {
                 let name = path

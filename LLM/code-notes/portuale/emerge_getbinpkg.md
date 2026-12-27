@@ -454,3 +454,10 @@ Printed after the ignored-xpak warning of an implicit binrepo, and before the er
   `ACCEPT_UNSIGNED_HINT` and the returned error are unchanged (row 172 / #1377
   WONTFIX pin stays `present`).
 
+
+## fn allocated_download_rel: one name per remote file
+- 2026-12-27: `pkg_pretend`, the merge and `--fetchonly` each ask for a destination. Before a free `-<id>` name, a numbered file that already holds the remote bytes (size and digests of the record) is returned, so one remote package is saved once.
+- `--fetchonly` uses the same name and always goes through `download_and_verify`; it used to accept any file at the index `PATH`, which can be a local build with other USE flags.
+
+## refused downloads in fn merge_one_binary_entry
+- 2026-12-27: whether the signature policy refused the archive is asked again with `verify_gpkg_manifest`, not read from the words of the error. A container with a signed `Manifest` but no signature on a member is refused with "signature not found", which the word test missed, so the archive stayed in `$PKGDIR` for a later `-K`.

@@ -328,3 +328,6 @@ Binary-package building (`ebuild package`, `--buildpkg`, quickpkg). Context move
 
 ## fn read_packages_blocks
 - 2026-12-27: only a missing file is an empty index. Any other read error is returned: both callers write back what they read, so an unreadable `Packages` used to lose every entry but the new one. Bytes that are not UTF-8 are replaced, for the same reason.
+
+## fn binpkg_build_ids
+- The directory scan of `allocate_binpkg_build_id`, split out so that `emerge_getbinpkg::allocated_download_rel` can also look at the files already there. The former "increment past an occupied name" loop is gone: the highest id plus one is free by construction.

@@ -1961,7 +1961,12 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
         Err(e) => {
             crate::emerge_build::finish_install(&cpv_full, Some(&install_log), display);
             let emsg = e.to_string();
-            if emsg.contains("GnuPG verification failed") {
+            // Asked again rather than read from the message: whatever the
+            // signature policy refuses must not stay for a later local run.
+            let refused = binpkg_path.to_string_lossy().ends_with(".gpkg.tar")
+                && crate::binpkg::verify_gpkg_manifest(&binpkg_path, &per_entry.gpg_verify)
+                    .is_err();
+            if refused {
                 discard_refused_download(DiscardRefusedDownloadArgs {
                     entry,
                     pkgdir,
@@ -2725,9 +2730,10 @@ pub(crate) struct DownloadRelArgs<'a> {
 }
 
 /// Relative destination path of a download into `$PKGDIR`: the index `PATH`
-/// (or default `<cat>/<pf>.tbz2`) when free or already holding the exact
-/// remote bytes, else a free `<cat>/<pn>/<pf>-<id>.<ext>` name so an existing
-/// local build of the same name is never overwritten. Unchanged outside `$PKGDIR`.
+/// (or default `<cat>/<pf>.tbz2`) when free, else a `<cat>/<pn>/<pf>-<id>.<ext>`
+/// name, so an existing local build of the same name is never overwritten. A
+/// file that already holds the exact remote bytes, under either name, is the
+/// answer before any free one. Unchanged outside `$PKGDIR`.
 // Portage: lib/portage/dbapi/bintree.py, _allocate_filename_multi
 pub(crate) fn allocated_download_rel(args: DownloadRelArgs<'_>) -> String {
     let DownloadRelArgs {
@@ -2748,12 +2754,12 @@ pub(crate) fn allocated_download_rel(args: DownloadRelArgs<'_>) -> String {
         return rel;
     }
     let filter = checksum_filter_from_config(config);
-    let candidate = dest_dir.join(&rel);
-    if !candidate.exists()
-        || (crate::binpkg::index_has_size_and_checksum(record)
-            && crate::binpkg::verify_binpkg_against_index(&candidate, record, filter.as_deref())
-                .is_ok())
-    {
+    let holds_the_bytes = |rel: &str| {
+        let file = dest_dir.join(rel);
+        crate::binpkg::index_has_size_and_checksum(record)
+            && crate::binpkg::verify_binpkg_against_index(&file, record, filter.as_deref()).is_ok()
+    };
+    if !dest_dir.join(&rel).exists() || holds_the_bytes(&rel) {
         return rel;
     }
     let suffix = if rel.ends_with(".gpkg.tar") {
@@ -2762,9 +2768,13 @@ pub(crate) fn allocated_download_rel(args: DownloadRelArgs<'_>) -> String {
         "xpak"
     };
     let pf = format!("{package}-{version}");
-    let id =
-        crate::ebuild_package::allocate_binpkg_build_id(dest_dir, category, package, &pf, suffix);
-    format!("{category}/{package}/{pf}-{id}.{suffix}")
+    let numbered = |id: u64| format!("{category}/{package}/{pf}-{id}.{suffix}");
+    let used = crate::ebuild_package::binpkg_build_ids(dest_dir, category, package, &pf, suffix);
+    let next = used.iter().max().map_or(1, |id| id + 1);
+    used.into_iter()
+        .map(numbered)
+        .find(|rel| holds_the_bytes(rel))
+        .unwrap_or_else(|| numbered(next))
 }
 
 /// Arguments of [`record_pkgdir_download`].
