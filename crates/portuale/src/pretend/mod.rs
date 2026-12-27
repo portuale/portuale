@@ -506,9 +506,9 @@ pub fn run(args: &[String]) -> ExitCode {
             has_changes: has_autounmask_changes,
         });
     // A run refused for a blocker prints its list even without the display
-    // flags, so the rows name the packages.
+    // flags, so the rows name the packages; so does a list of files to fetch.
     // Portage: _emerge/depgraph.py, _show_unsatisfied_blockers
-    let refused_unlisted = !opts.pretend
+    let refused_unlisted = (!opts.pretend || opts.fetchonly)
         && !opts.autounmask_only
         && gated_abort_partial.is_none()
         && has_unsolvable_blockers(&result);

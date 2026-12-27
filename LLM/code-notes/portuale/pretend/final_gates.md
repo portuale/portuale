@@ -41,3 +41,7 @@ The last gates before execution: ABI rebuilds, changed-deps report, buildpkgonly
 - 3.0.84 prompt 1016 (bug 647824): after a circular dependency is broken by
   putting a package before one of its runtime dependencies, the warning lists
   each package and the dependencies it still needs. Suppressed under `--quiet`.
+
+## fn slot_conflict_refuses
+- #1185: one rule for the text and the `--json` path. The fetch options count as installing nothing, as in Portage's `_accept_blocker_conflicts`; with backtracking on the conflict still refuses, as there.
+- #1240: `--pretend --fetchonly` now refuses unsolvable blockers like the real run does since #1176, and prints the list so that the blocker rows show.

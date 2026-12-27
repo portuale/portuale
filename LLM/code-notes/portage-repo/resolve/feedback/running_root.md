@@ -13,3 +13,6 @@ The installed state of each root, read apart when the running root differs from 
 ## fn step_running_reverse_pins
 - #1111: the running twin of `step_reverse_dep_pins`. It files positive constraints only, read by running-root atoms through `BacktrackParams::running_union_constraints`; it files no mask, so a running-root hold prints no skipped-update block (Portage 3.0.84 prints the conflict). Target pins record what they filed in `target_pin_filed` so that running atoms can leave it out.
 - Slot-conflict masks, solvable-conflict wants and `runtime_pkg_mask` in general are still keyed by `cat/pkg` for both roots.
+
+## fn target_entries
+- #1177: with `--onlydeps` the requested package is not merged, so its new sub-slot must not rebuild the installed `:=` consumers, nor pin them.

@@ -24,3 +24,6 @@ Keeps, replaces or conflicts the already-resolved slot.
 
 ## fn existing_slot_unsatisfied (#1263, #1264)
 - The rebuild-trigger forgiveness does not apply when the parent that queued the atom is a binary package this pass merges (`owner_is_merging_binary`). Its recorded built slot-operator atom is a hard constraint on the provider, not an installed consumer waiting for a scheduled rebuild; without the exclusion it silently paired `g11_slotbt newparent` b-2 with the stale a binary.
+
+## fn only_requested
+- #1178: Portage keeps an `--onlydeps` node out of the package tracker, so a dependency on another version in its slot is no conflict. This replaces `drop_onlydeps_owner_slot` (#1304), which covered `||` choices only and did not look at whether another package needs the requested version.

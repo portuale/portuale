@@ -229,7 +229,7 @@ impl RestartCauseCounter {
 }
 
 /// Whether the settled result is a failed resolve (Portage's false `success`).
-fn result_failed(result: &GraphResult) -> bool {
+pub(crate) fn result_failed(result: &GraphResult) -> bool {
     matches!(result.outcome, ResolveOutcome::Aborted { .. })
         || !result.slot_conflicts.is_empty()
         || !result.orphan_blockers.is_empty()

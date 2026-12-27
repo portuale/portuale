@@ -72,3 +72,5 @@ Installed packages that a plan's blocker removals leave unmet (backlog #844).
 ## fn alternative_owner_plan_ok (#1069)
 - `owner_withheld`: a plan that holds back an owner's upgrade (an `Upgrade`/`Downgrade` row of the first plan) to spare an orphan is not the smaller plan: charter property 3 prefers the newer package. Without it the retry masked `qtbase-6.12.1` and kept the old one.
 
+## fn older_owner_plan_ok
+- #1252: a second attempt that failed (`result_failed`) never replaces the refused plan. Before, an aborted one did when the missing package was the blocker owner, and the report named the mask portuale had set itself.

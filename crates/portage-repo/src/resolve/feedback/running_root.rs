@@ -24,12 +24,24 @@ fn entries_of_root<'e>(
     )
 }
 
-/// The entries the target root's installed packages may be compared with.
+/// The entries the target root's installed packages may be compared with:
+/// what `--onlydeps` leaves out is not going to be there.
 pub(crate) fn target_entries<'e>(
     ctx: &ResolveCtx<'_>,
     entries: &'e [GraphEntry],
 ) -> Cow<'e, [GraphEntry]> {
-    entries_of_root(ctx, entries, false)
+    let entries = entries_of_root(ctx, entries, false);
+    if !ctx.onlydeps {
+        return entries;
+    }
+    let mut index = 0..entries.len();
+    let mut merged = entries.clone().into_owned();
+    merged.retain(|_| {
+        !index
+            .next()
+            .is_some_and(|i| onlydeps_leaves_out(&entries, i, &ctx.top_level_cps))
+    });
+    Cow::Owned(merged)
 }
 
 /// The installed packages of the running root that the pass's running entries

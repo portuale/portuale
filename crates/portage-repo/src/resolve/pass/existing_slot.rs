@@ -85,6 +85,10 @@ pub(crate) fn step_existing_slot(args: StepExistingSlotArgs<'_>) -> ControlFlow<
                     excluded: ctx.excluded,
                     gate: ctx.gate(),
                 }));
+        if !satisfied && only_requested(ctx, state, key, &existing_str) {
+            state.resolved_slots.remove(slot_key);
+            return ControlFlow::Continue(());
+        }
         if existing_slot_unsatisfied(ExistingSlotUnsatisfiedArgs {
             satisfied,
             ctx,
@@ -142,6 +146,29 @@ pub(crate) fn step_existing_slot(args: StepExistingSlotArgs<'_>) -> ControlFlow<
         return ControlFlow::Break(());
     }
     ControlFlow::Continue(())
+}
+
+/// Whether `--onlydeps` leaves the resolved instance out: it was requested and
+/// no package in the plan accepts it, so another version may take its slot.
+// Portage: depgraph.py, _add_pkg
+fn only_requested(
+    ctx: &ResolveCtx<'_>,
+    state: &PassState,
+    key: &(String, String),
+    existing_str: &str,
+) -> bool {
+    ctx.onlydeps
+        && ctx.top_level_cps.contains(key)
+        && !state
+            .slot_pullers
+            .get(key)
+            .into_iter()
+            .flatten()
+            .any(|(category, _, _, atom)| {
+                !category.is_empty()
+                    && portage_dep::match_from_list(atom, &[existing_str])
+                        .is_some_and(|m| !m.is_empty())
+            })
 }
 
 /// The values [`existing_slot_unsatisfied`] reads from its caller.

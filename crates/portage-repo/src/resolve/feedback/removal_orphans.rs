@@ -591,11 +591,7 @@ pub(crate) fn older_owner_plan_ok(
             .any(|i| (i.category.as_str(), i.package.as_str()) == (cat, pkg))
     };
     older.blocked_orphans.is_empty()
-        && older.orphan_blockers.is_empty()
-        && older
-            .entries
-            .iter()
-            .all(|e| e.blockers.iter().all(|b| !b.unsolvable))
+        && !result_failed(older)
         && refused
             .entries
             .iter()

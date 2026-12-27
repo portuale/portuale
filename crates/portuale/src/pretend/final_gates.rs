@@ -456,6 +456,15 @@ pub(crate) fn has_unsolvable_blockers(result: &GraphResult) -> bool {
         || !result.orphan_blockers.is_empty()
 }
 
+/// Whether a recorded slot conflict fails the run. It depends on the data and
+/// never on what was printed. With backtracking off, a run that installs
+/// nothing, or that ignores dependencies, goes on.
+// Portage: depgraph.py, _accept_blocker_conflicts
+pub(crate) fn slot_conflict_refuses(opts: &EmergeOpts<'_>, result: &GraphResult) -> bool {
+    let tolerated = opts.backtrack_max == 0 && (opts.buildpkgonly || opts.fetchonly || opts.nodeps);
+    !result.slot_conflicts.is_empty() && !tolerated
+}
+
 /// Unsolvable blockers, unresolved slot conflicts with backtracking off, and an unresolved --prune.
 pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
     let FailureGatesArgs {
@@ -467,13 +476,7 @@ pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
         root,
         config,
     } = args;
-    let &EmergeOpts {
-        pretend,
-        backtrack_max,
-        buildpkgonly,
-        nodeps,
-        ..
-    } = opts;
+    let pretend = opts.pretend;
     // A blocked installed package the resolver could neither replace nor
     // unmerge fails the run (exit 1). The per-parent detail is a documented
     // cut; the sentence, the docs link and the exit code are what matters.
@@ -499,14 +502,7 @@ pub(crate) fn failure_gates(args: FailureGatesArgs<'_>) -> Option<ExitCode> {
         return Some(ExitCode::from(1));
     }
 
-    // A recorded slot conflict fails the whole action (rc 1), gated on the data
-    // -- never on "the notice was printed", so `-q`/`--json`/`--columns` cannot
-    // change the rc. Escapes: `--autounmask-only` (returns 0 earlier), and
-    // backtracking disabled plus `--buildpkgonly`/`--nodeps`.
-    // Portage: _emerge/actions.py, action_build; depgraph.py, _accept_blocker_conflicts
-    let backtracking_disabled = backtrack_max == 0;
-    let slot_conflict_tolerated = backtracking_disabled && (buildpkgonly || nodeps);
-    if !result.slot_conflicts.is_empty() && !slot_conflict_tolerated {
+    if slot_conflict_refuses(opts, result) {
         pretend_end_news_notice(pretend, repos, root, config, color);
         return Some(ExitCode::from(1));
     }

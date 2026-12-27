@@ -821,9 +821,6 @@ pub(crate) fn print_json_result(args: PrintJsonResultArgs<'_>) -> Option<ExitCod
         autounmask_only,
         pretend,
         autounmask_continue,
-        backtrack_max,
-        buildpkgonly,
-        nodeps,
         ..
     } = opts;
     let verbose = verbose > 0;
@@ -879,14 +876,9 @@ pub(crate) fn print_json_result(args: PrintJsonResultArgs<'_>) -> Option<ExitCod
         if has_unsolvable_blockers(result) {
             return Some(ExitCode::from(1));
         }
-        // Same slot-conflict rule as the text path (see `failure_gates` for the
-        // full grounding): a recorded conflict fails the run unless an escape
-        // holds (`--autounmask-only`, or backtracking disabled plus
-        // `--buildpkgonly`/`--nodeps`).
-        if !autounmask_only
-            && !result.slot_conflicts.is_empty()
-            && !(backtrack_max == 0 && (buildpkgonly || nodeps))
-        {
+        // Same slot-conflict rule as the text path; `--autounmask-only`
+        // reports and exits 0.
+        if !autounmask_only && slot_conflict_refuses(opts, result) {
             return Some(ExitCode::from(1));
         }
         // An aborted resolve exits 1 in every output format.
