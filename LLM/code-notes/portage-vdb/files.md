@@ -41,7 +41,7 @@
 ## fn entries / category_entries
 - Portage `vardbapi._excluded_dirs`.
 
-## fn category_entries (d_type filter)
+## fn subdirs (d_type filter)
 - The `path().is_dir()` fallback keeps exact semantics for symlinked entries and `DT_UNKNOWN` filesystems.
 
 ## fn read_file
@@ -59,7 +59,7 @@
 - Only the small `metadata` file is read, to judge its stamp.
 
 ## fn owners
-- Moved from `ebuild_merge::find_owners` (its directory walk plus the per-entry `installed_contents_files`). Keeps the `statx` that `resolve_vdb_entry` tests the entry with before the read.
+- Moved from `ebuild_merge::find_owners` (its directory walk plus the per-entry `installed_contents_files`).
 
 ## fn open_vdb_dir
 - N12: the remote `server:<path>` shadow and its `pull_dir` copy. D4-store behaviour changed across S1.2/S1.7.
@@ -88,3 +88,6 @@
 
 ## fn owner_wanted
 - For `owners` on every backend (S8.2; the `files` scan since #314): each distinct normal form (one leading `/` stripped, as [`claim_paths`] compares) of `paths`, with the first input path that has it, which is the one `claim_paths` reports.
+
+## fn subdirs
+#1446: a missing directory is empty, one that cannot be listed is an error. Every listing of the backend goes through it; before, a damaged category read as not installed.

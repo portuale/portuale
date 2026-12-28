@@ -259,6 +259,24 @@ pub(crate) fn translate_aux_slot(key: &str, value: String) -> String {
     value
 }
 
+/// The names of the directories in `dir`, in listing order; none when `dir`
+/// does not exist.
+///
+/// # Errors
+/// `dir` exists and cannot be listed.
+fn subdirs(dir: &Path) -> Result<Vec<String>> {
+    match portage_util::read_dir_entries(dir) {
+        Ok(entries) => Ok(entries
+            .into_iter()
+            // The `path().is_dir()` fallback covers symlinks and `DT_UNKNOWN`.
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) || e.path().is_dir())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect()),
+        Err(e) if is_absent(&e) => Ok(Vec::new()),
+        Err(e) => Err(Error::io(dir, e)),
+    }
+}
+
 impl FilesDb {
     /// `<vdb>/<category>/<pf>`, no I/O.
     fn entry_dir(&self, key: &EntryKey) -> PathBuf {
@@ -443,52 +461,23 @@ impl InstalledDb for FilesDb {
 
     fn entries(&self) -> Result<Vec<EntryKey>> {
         let mut out = Vec::new();
-        let Ok(cats) = portage_util::read_dir_entries(&self.vdb) else {
-            return Ok(out);
-        };
-        for cat in cats.into_iter().filter(|e| e.path().is_dir()) {
-            let category = cat.file_name().to_string_lossy().to_string();
-            let Ok(pkgs) = portage_util::read_dir_entries(&cat.path()) else {
-                continue;
-            };
-            for pkg in pkgs.into_iter().filter(|e| e.path().is_dir()) {
-                let dirname = pkg.file_name().to_string_lossy().to_string();
-                // An in-progress `-MERGING-<pf>` entry is never installed.
-                if portage_util::is_merging_vdb_entry(&dirname) {
-                    continue;
-                }
-                out.push(EntryKey::new(category.clone(), dirname));
+        for category in self.categories()? {
+            for pf in self.category_entries(&category)? {
+                out.push(EntryKey::new(category.clone(), pf));
             }
         }
         Ok(out)
     }
 
-    /// The category directories of the VDB, in listing order; empty when
-    /// the VDB cannot be listed.
     fn categories(&self) -> Result<Vec<String>> {
-        let Ok(cats) = portage_util::read_dir_entries(&self.vdb) else {
-            return Ok(Vec::new());
-        };
-        Ok(cats
-            .into_iter()
-            .filter(|e| e.path().is_dir())
-            .map(|e| e.file_name().to_string_lossy().to_string())
-            .collect())
+        subdirs(&self.vdb)
     }
 
     fn pending_entries(&self) -> Result<Vec<EntryKey>> {
         let mut out = Vec::new();
-        let Ok(cats) = portage_util::read_dir_entries(&self.vdb) else {
-            return Ok(out);
-        };
-        for cat in cats.into_iter().filter(|e| e.path().is_dir()) {
-            let category = cat.file_name().to_string_lossy().to_string();
-            let Ok(pkgs) = portage_util::read_dir_entries(&cat.path()) else {
-                continue;
-            };
-            for pkg in pkgs.into_iter().filter(|e| e.path().is_dir()) {
-                let dirname = pkg.file_name().to_string_lossy().to_string();
-                if let Some(pf) = dirname.strip_prefix(portage_util::MERGING_IDENTIFIER) {
+        for category in self.categories()? {
+            for name in subdirs(&self.vdb.join(&category))? {
+                if let Some(pf) = name.strip_prefix(portage_util::MERGING_IDENTIFIER) {
                     out.push(EntryKey::new(category.clone(), pf));
                 }
             }
@@ -497,24 +486,11 @@ impl InstalledDb for FilesDb {
         Ok(out)
     }
 
+    /// An in-progress `-MERGING-<pf>` entry is never installed.
     fn category_entries(&self, category: &str) -> Result<Vec<String>> {
-        let Ok(entries) = portage_util::read_dir_entries(&self.vdb.join(category)) else {
-            return Ok(Vec::new());
-        };
-        let mut out = Vec::new();
-        for e in entries.into_iter().filter(|e| {
-            // `d_type` fast path; the `path().is_dir()` fallback covers
-            // symlinked entries and `DT_UNKNOWN` filesystems.
-            e.file_type().is_ok_and(|t| t.is_dir()) || e.path().is_dir()
-        }) {
-            let name = e.file_name().to_string_lossy().to_string();
-            // An in-progress `-MERGING-<pf>` entry is never installed.
-            if portage_util::is_merging_vdb_entry(&name) {
-                continue;
-            }
-            out.push(name);
-        }
-        Ok(out)
+        let mut names = subdirs(&self.vdb.join(category))?;
+        names.retain(|name| !portage_util::is_merging_vdb_entry(name));
+        Ok(names)
     }
 
     fn has_entry(&self, key: &EntryKey) -> Result<bool> {
@@ -623,30 +599,10 @@ impl InstalledDb for FilesDb {
     /// The VDB or a category directory cannot be listed. One that does not
     /// exist is empty.
     fn read_file_all(&self, name: &str) -> Result<Vec<(EntryKey, Option<Vec<u8>>)>> {
-        let list = |dir: &Path| match portage_util::read_dir_entries(dir) {
-            Err(e) if !is_absent(&e) => Err(Error::io(dir, e)),
-            entries => Ok(entries.unwrap_or_default()),
-        };
         let mut out = Vec::new();
-        let category_names: Vec<String> = list(&self.vdb)?
-            .into_iter()
-            .filter(|e| e.path().is_dir())
-            .map(|e| e.file_name().to_string_lossy().to_string())
-            .collect();
-        for category in category_names {
-            let category_path = self.vdb.join(&category);
-            let pf_names: Vec<String> = list(&category_path)?
-                .into_iter()
-                .filter(|e| e.path().is_dir())
-                .map(|e| e.file_name().to_string_lossy().to_string())
-                .collect();
-            for pf in pf_names {
-                if portage_util::is_merging_vdb_entry(&pf) {
-                    continue;
-                }
-                let data = fs::read(category_path.join(&pf).join(name)).ok();
-                out.push((EntryKey::new(category.clone(), pf), data));
-            }
+        for key in self.entries()? {
+            let data = fs::read(self.entry_dir(&key).join(name)).ok();
+            out.push((key, data));
         }
         Ok(out)
     }
@@ -760,38 +716,16 @@ impl InstalledDb for FilesDb {
     fn owners(&self, paths: &[&[u8]]) -> Result<Vec<(Vec<u8>, EntryKey)>> {
         let mut out = Vec::new();
         let wanted = owner_wanted(paths);
-        let Ok(categories) = portage_util::read_dir_entries(&self.vdb) else {
-            return Ok(out);
-        };
-        for category_entry in categories {
-            let category_path = category_entry.path();
-            if !category_path.is_dir() {
-                continue;
-            }
-            let category = category_entry.file_name().to_string_lossy().to_string();
-            let Ok(packages) = portage_util::read_dir_entries(&category_path) else {
+        for key in self.entries()? {
+            let Some(text) = self
+                .read_file(&key, "CONTENTS")
+                .ok()
+                .flatten()
+                .and_then(|b| String::from_utf8(b).ok())
+            else {
                 continue;
             };
-            for pkg_entry in packages {
-                if !pkg_entry.path().is_dir() {
-                    continue;
-                }
-                let pf = pkg_entry.file_name().to_string_lossy().to_string();
-                if portage_util::is_merging_vdb_entry(&pf) {
-                    continue;
-                }
-                let key = EntryKey::new(category.clone(), pf);
-                let _ = self.has_entry(&key);
-                let Some(text) = self
-                    .read_file(&key, "CONTENTS")
-                    .ok()
-                    .flatten()
-                    .and_then(|b| String::from_utf8(b).ok())
-                else {
-                    continue;
-                };
-                claim_paths(&text, &key, &wanted, &mut out);
-            }
+            claim_paths(&text, &key, &wanted, &mut out);
         }
         Ok(out)
     }
@@ -887,6 +821,28 @@ mod tests {
         );
         assert!(db.has_entry(&EntryKey::new("dev-libs", "a-1.0")).unwrap());
         assert!(!db.has_entry(&EntryKey::new("dev-libs", "stray")).unwrap());
+    }
+
+    #[test]
+    fn a_category_that_cannot_be_listed_is_an_error() {
+        let root = scratch("unlistable");
+        let vdb = root.join("var/db/pkg");
+        fs::create_dir_all(vdb.join("app-misc/a-1")).unwrap();
+        let name = "x".repeat(200);
+        let far = vec![name.as_str(); 25].join("/");
+        let db = FilesDb::new(&root);
+        // Longer than PATH_MAX: fails for root too, unlike a mode of 000.
+        assert!(db.category_entries(&far).is_err());
+        assert!(db.category_entries("nope").unwrap().is_empty());
+        if unsafe { libc::geteuid() } != 0 {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |m| fs::set_permissions(vdb.join("app-misc"), fs::Permissions::from_mode(m));
+            mode(0o000).unwrap();
+            assert!(db.entries().is_err());
+            assert!(db.pending_entries().is_err());
+            assert!(db.read_file_all("SLOT").is_err());
+            mode(0o755).unwrap();
+        }
     }
 
     #[test]
