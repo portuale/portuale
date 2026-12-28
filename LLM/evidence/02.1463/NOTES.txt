@@ -1,0 +1,23 @@
+#1463, profile and first attempt (2026-12-28), host `-puDN @world`, `--solver=pubgrub`.
+
+Heap at peak (sampled, 2408 MB; RSS about 2.5 GB):
+  effective USE sets per candidate (portuale memo)     789 MB  33 %
+  other solver_bridge work                             379 MB  16 %
+  parsed dependency trees in LazyRepo (DepEntry)       352 MB  15 %
+  use.mask / use.force sets per candidate (memo)       341 MB  14 %
+  engine provider (by_class and rest of VersionData)   297 MB  12 %
+  engine `merged`, the second copy                     194 MB   8 %
+  everything else                                       52 MB   2 %
+
+The second copy lives in the external crate portage-atom-pubgrub 0.9.0.
+The patch beside this file builds it on demand. Measured with the crate
+vendored: peak RSS -155 MB on -puDN (2.51 -> 2.36 GB), -72 MB on -pe,
+plans and messages byte-identical, wall time unchanged; crate tests 183
+passed. Owner 2026-12-28: not vendored (13.7k lines for 6 %); offer the
+patch upstream.
+
+Lazy conversion: the solver asks for the dependencies of about 2000
+(package, version) pairs; about 17k are converted. Estimated, not
+measured, up to 1.5 GB. Needs an engine change (versions_for returns every
+version with its dependencies; unknown-dependency and needs_unmask passes
+are whole-graph) and a cheap version listing in BridgeRepo.

@@ -1,0 +1,286 @@
+diff -ru a/src/provider/mod.rs b/src/provider/mod.rs
+--- a/src/provider/mod.rs	2026-12-28 20:03:42.461805197 -0000
++++ b/src/provider/mod.rs	2026-12-28 20:07:19.140345159 -0000
+@@ -45,8 +45,6 @@
+ /// `PackageData`; collapsing them into one struct keeps a version's data
+ /// cohesive and removes the hand-synced map inserts.
+ pub(crate) struct VersionData {
+-    /// Merged deps for PubGrub's DependencyProvider trait
+-    pub(crate) merged: Dependencies<PortagePackage, PortageVersionSet, String>,
+     /// Per-class converted deps with optional gating USE flag
+     ///
+     /// Index: 0=DEPEND, 1=RDEPEND, 2=BDEPEND, 3=PDEPEND, 4=IDEPEND
+@@ -84,6 +82,22 @@
+ }
+ 
+ impl VersionData {
++    /// Every class's requirements in class order, without the gating flag
++    pub(crate) fn requirements(
++        &self,
++    ) -> impl Iterator<Item = (&PortagePackage, &PortageVersionSet)> {
++        self.by_class.iter().flatten().map(|(p, vs, _)| (p, vs))
++    }
++
++    /// The requirements in the form PubGrub's `DependencyProvider` takes
++    pub(crate) fn merged(&self) -> Dependencies<PortagePackage, PortageVersionSet, String> {
++        Dependencies::Available(
++            self.requirements()
++                .map(|(p, vs)| (p.clone(), vs.clone()))
++                .collect(),
++        )
++    }
++
+     /// `DEPEND` — build-time (target) deps
+     ///
+     /// Named accessors over the positional `by_class` layout (0=DEPEND
+@@ -111,18 +125,8 @@
+ 
+     /// Build a deps-only version (no blockers/use-deps/etc.), used for synthetic
+     /// solver nodes: the root target set and OR-group / USE-decision branches
+-    ///
+-    /// `merged` is collected from a flattened view of `by_class` (flag stripped).
+     fn from_by_class(by_class: Vec<Vec<convert::Req>>) -> Self {
+-        let merged = Dependencies::Available(
+-            by_class
+-                .iter()
+-                .flatten()
+-                .map(|(p, vs, _)| (p.clone(), vs.clone()))
+-                .collect(),
+-        );
+         Self {
+-            merged,
+             by_class,
+             blockers: Vec::new(),
+             use_deps: Vec::new(),
+@@ -643,44 +647,25 @@
+         // `NoVersions` for any missing package and immediately declare the
+         // problem unsolvable.
+         let known: HashSet<PortagePackage> = packages.keys().cloned().collect();
+-        let missing_merged = packages.values().any(|data| {
+-            data.versions.values().any(|vd| {
+-                matches!(
+-                    &vd.merged,
+-                    Dependencies::Available(constraints)
+-                        if constraints.iter().any(|(pkg, _)| !known.contains(pkg))
+-                )
+-            })
++        let needs_filtering = packages.values().any(|data| {
++            data.versions
++                .values()
++                .any(|vd| vd.requirements().any(|(pkg, _)| !known.contains(pkg)))
+         });
+-        let needs_filtering = missing_merged
+-            || packages.values().any(|data| {
+-                data.versions.values().any(|vd| {
+-                    vd.by_class
+-                        .iter()
+-                        .flatten()
+-                        .any(|(pkg, _, _)| !known.contains(pkg))
+-                })
+-            });
+ 
+         // Build alternatives before filtering so a missing branch still sees its
+         // siblings. Complete repositories do not need this materialization.
+         let mut or_alternatives: HashMap<PortagePackage, Vec<PortagePackage>> = HashMap::new();
+-        if missing_merged {
+-            for (pkg, data) in packages.iter_mut() {
++        if needs_filtering {
++            for (pkg, data) in packages.iter() {
+                 if !matches!(pkg, PortagePackage::Choice { .. }) {
+                     continue;
+                 }
+-                let mut branch_deps: Vec<PortagePackage> = Vec::new();
+-                for vd in data.versions.values_mut() {
+-                    if let Dependencies::Available(constraints) = &mut vd.merged {
+-                        let taken = std::mem::take(constraints);
+-                        let items: Vec<_> = taken.into_iter().collect();
+-                        for (dep, _) in &items {
+-                            branch_deps.push(dep.clone());
+-                        }
+-                        *constraints = items.into_iter().collect();
+-                    }
+-                }
++                let branch_deps: Vec<PortagePackage> = data
++                    .versions
++                    .values()
++                    .flat_map(|vd| vd.requirements().map(|(dep, _)| dep.clone()))
++                    .collect();
+                 for i in 0..branch_deps.len() {
+                     let others: Vec<_> = branch_deps
+                         .iter()
+@@ -701,29 +686,26 @@
+         if needs_filtering {
+             for (parent, data) in packages.iter_mut() {
+                 for (parent_ver, vd) in data.versions.iter_mut() {
+-                    if let Dependencies::Available(constraints) = &mut vd.merged
+-                        && constraints.iter().any(|(pkg, _)| !known.contains(pkg))
+-                    {
+-                        let taken = std::mem::take(constraints);
+-                        let (kept, dropped): (Vec<_>, Vec<_>) =
+-                            taken.into_iter().partition(|(pkg, _)| known.contains(pkg));
+-                        dropped_parents
+-                            .extend(dropped.iter().map(|_| (parent.clone(), parent_ver.clone())));
+-                        dropped_deps.extend(dropped.into_iter().map(|(pkg, vs)| {
+-                            let alternatives = or_alternatives
+-                                .get(&pkg)
+-                                .map(|alts| {
+-                                    alts.iter().filter(|a| known.contains(a)).cloned().collect()
+-                                })
+-                                .unwrap_or_default();
+-                            DroppedDep {
+-                                package: pkg,
+-                                version_set: vs,
+-                                alternatives,
+-                            }
+-                        }));
+-                        *constraints = kept.into_iter().collect();
+-                    }
++                    let dropped: Vec<_> = vd
++                        .requirements()
++                        .filter(|(pkg, _)| !known.contains(pkg))
++                        .map(|(pkg, vs)| (pkg.clone(), vs.clone()))
++                        .collect();
++                    dropped_parents
++                        .extend(dropped.iter().map(|_| (parent.clone(), parent_ver.clone())));
++                    dropped_deps.extend(dropped.into_iter().map(|(pkg, vs)| {
++                        let alternatives = or_alternatives
++                            .get(&pkg)
++                            .map(|alts| {
++                                alts.iter().filter(|a| known.contains(a)).cloned().collect()
++                            })
++                            .unwrap_or_default();
++                        DroppedDep {
++                            package: pkg,
++                            version_set: vs,
++                            alternatives,
++                        }
++                    }));
+                     for class in &mut vd.by_class {
+                         class.retain(|(pkg, _, _)| known.contains(pkg));
+                     }
+@@ -1057,11 +1039,11 @@
+     ) -> Option<Vec<(PortagePackage, PortageVersionSet)>> {
+         let data = self.package_data(pkg)?;
+         let vd = data.versions.get(ver)?;
+-        if let Dependencies::Available(reqs) = &vd.merged {
+-            Some(reqs.iter().cloned().collect::<Vec<_>>())
+-        } else {
+-            None
+-        }
++        Some(
++            vd.requirements()
++                .map(|(p, vs)| (p.clone(), vs.clone()))
++                .collect(),
++        )
+     }
+ 
+     /// Resolve a set of target packages using PubGrub
+@@ -1229,10 +1211,7 @@
+     /// Returns true if the deps of `vd` transitively reach any installed CPN,
+     /// descending up to `depth` levels through `__internal__/*` virtual packages
+     pub(crate) fn deps_reach_installed(&self, vd: &VersionData, depth: u8) -> bool {
+-        let Dependencies::Available(ref constraints) = vd.merged else {
+-            return false;
+-        };
+-        for (dep_pkg, _) in constraints.iter() {
++        for (dep_pkg, _) in vd.requirements() {
+             if dep_pkg.is_virtual() {
+                 if depth > 0
+                     && let Some(dep_data) = self.packages.get(dep_pkg)
+@@ -1265,10 +1244,7 @@
+     /// `depth` bounds recursion (see [`Self::branch_best_installed`]) so an
+     /// unexpected deep/cyclic shape degrades to "no preference".
+     fn branch_installed_ver(&self, vd: &VersionData, depth: u8) -> Option<Version> {
+-        let Dependencies::Available(ref cs) = vd.merged else {
+-            return None;
+-        };
+-        cs.iter()
++        vd.requirements()
+             .filter_map(|(p, _)| {
+                 if matches!(
+                     p,
+@@ -1373,14 +1349,6 @@
+             match entry.versions.get_mut(&ver) {
+                 Some(existing) => {
+                     existing.by_class[0].extend(deps);
+-                    existing.merged = Dependencies::Available(
+-                        existing
+-                            .by_class
+-                            .iter()
+-                            .flatten()
+-                            .map(|(p, vs, _)| (p.clone(), vs.clone()))
+-                            .collect(),
+-                    );
+                 }
+                 None => {
+                     let vd = VersionData::from_by_class(vec![deps, vec![], vec![], vec![], vec![]]);
+@@ -1435,12 +1403,13 @@
+             continue;
+         }
+         for (ver, vd) in &data.versions {
+-            if let Dependencies::Available(cs) = &vd.merged {
+-                let targets: Vec<_> = cs.iter().map(|(p, vs)| (p.clone(), vs.clone())).collect();
+-                // The allow-none branch (no deps) always stays untagged.
+-                if !targets.is_empty() {
+-                    branches.push((pkg.clone(), ver.clone(), targets));
+-                }
++            let targets: Vec<_> = vd
++                .requirements()
++                .map(|(p, vs)| (p.clone(), vs.clone()))
++                .collect();
++            // The allow-none branch (no deps) always stays untagged.
++            if !targets.is_empty() {
++                branches.push((pkg.clone(), ver.clone(), targets));
+             }
+         }
+     }
+diff -ru a/src/provider/solve.rs b/src/provider/solve.rs
+--- a/src/provider/solve.rs	2026-12-28 20:03:42.461805197 -0000
++++ b/src/provider/solve.rs	2026-12-28 20:07:19.140345159 -0000
+@@ -202,11 +202,8 @@
+                 .iter()
+                 .map(|&ver| {
+                     data.versions.get(ver).is_some_and(|vd| {
+-                        if let Dependencies::Available(ref cs) = vd.merged {
+-                            cs.iter().any(|(pkg, _)| self.installed.contains_key(pkg))
+-                        } else {
+-                            false
+-                        }
++                        vd.requirements()
++                            .any(|(pkg, _)| self.installed.contains_key(pkg))
+                     })
+                 })
+                 .collect();
+@@ -391,7 +388,7 @@
+         // and action tags, never for membership. `emptytree_native` is `!cross.active`,
+         // so this precedes the cross paths.
+         if self.rebuild_tree {
+-            return vd.merged.clone();
++            return vd.merged();
+         }
+ 
+         // A package being *built* (not at its installed version):
+@@ -438,7 +435,7 @@
+         if !package.is_virtual() && !self.host_installed.is_empty() {
+             return Dependencies::Available(broot_filtered(self, vd));
+         }
+-        vd.merged.clone()
++        vd.merged()
+     }
+ }
+ 
+diff -ru a/src/validate.rs b/src/validate.rs
+--- a/src/validate.rs	2026-12-28 20:03:42.461805197 -0000
++++ b/src/validate.rs	2026-12-28 20:07:19.140345159 -0000
+@@ -296,10 +296,7 @@
+                 continue;
+             }
+             let blocked_by = data.versions.get(newest).and_then(|vd| {
+-                let pubgrub::Dependencies::Available(ref cs) = vd.merged else {
+-                    return None;
+-                };
+-                cs.iter().find_map(|(dep_pkg, dep_vs)| {
++                vd.requirements().find_map(|(dep_pkg, dep_vs)| {
+                     let sol_ver = solution.get(dep_pkg)?;
+                     (!dep_vs.contains(sol_ver)).then(|| (dep_pkg.clone(), sol_ver.clone()))
+                 })
