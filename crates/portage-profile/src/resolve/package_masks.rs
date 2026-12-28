@@ -69,18 +69,141 @@ pub(crate) fn fold_package_masks_and_keywords(
         WARN_RANK_MASK,
         warnings,
     );
-    let mut mask_sources: Vec<Vec<String>> =
-        vec![scope_repo_mask_lines(&main_repo_mask_lines, main_repo_name)];
-    let mut mask_pair_sources: Vec<Vec<(String, PathBuf)>> =
-        vec![scope_repo_mask_lines_with_sources(
+    let mut sources = MaskSources {
+        mask_sources: vec![scope_repo_mask_lines(&main_repo_mask_lines, main_repo_name)],
+        mask_pair_sources: vec![scope_repo_mask_lines_with_sources(
             &main_repo_mask_pairs,
             main_repo_name,
-        )];
-    let mut unmask_pair_sources: Vec<Vec<(String, PathBuf)>> =
-        vec![scope_repo_mask_lines_with_sources(
+        )],
+        unmask_pair_sources: vec![scope_repo_mask_lines_with_sources(
             &main_repo_unmask_pairs,
             main_repo_name,
-        )];
+        )],
+    };
+    append_overlay_mask_sources(AppendOverlayMaskSourcesArgs {
+        overlay_repos,
+        repo_masters,
+        main_repo_location,
+        all_repos: &all_repos,
+        repo_rules: &repo_rules,
+        warnings,
+        sources: &mut sources,
+    })?;
+    append_profile_chain_masks(AppendProfileChainMasksArgs {
+        chain,
+        user_node,
+        all_repos: &all_repos,
+        repo_rules: &repo_rules,
+        warnings,
+        sources: &mut sources,
+    })?;
+    append_user_mask_files(AppendUserMaskFilesArgs {
+        config_root,
+        warnings,
+        sources: &mut sources,
+    })?;
+
+    let MaskSources {
+        mask_sources,
+        mask_pair_sources,
+        unmask_pair_sources,
+    } = sources;
+    config.package_mask = stack_mask_lines(&mask_sources);
+    config.package_mask_files = stack_mask_lines_with_sources(&mask_pair_sources);
+    debug_assert_eq!(
+        config.package_mask,
+        sourced_line_text(&config.package_mask_files),
+        "the with-source mask stack must stay the plain stack",
+    );
+    config.package_unmask_files = stack_mask_lines_with_sources(&unmask_pair_sources);
+    config.package_unmask = sourced_line_text(&config.package_unmask_files);
+
+    // package.accept_keywords: profile-chain, then the user profile node,
+    // then the user files, flat concatenation (no `-atom` removal exists
+    // for this file). No repo-level source exists in Portage. Chain lines
+    // validate with the node's rules (no wildcards, use dropped) but never
+    // with build-ids: Portage does not pass `allow_build_id` there even
+    // with the `build-id` format (S0 `formats` cell still warns on
+    // `=…-1-2`); the user-profile node reads with the same profile reader
+    // (no wildcards, no build-ids, the node's EAPI). The user
+    // `package.keywords` lines come first (Portage reads that file into
+    // the same dict, then extends each atom with the accept_keywords
+    // entries), validating like the user file (wildcards and build-ids
+    // on, use-dep lines dropped).
+    // Portage: KeywordsManager.py:25-60 (profiles, covering the user node),
+    // :73-104 (user).
+    // Profile-node `package.keywords` (chain and user node) is a different
+    // reader below: it adds to the package's own KEYWORDS, never here.
+    let profile_keywords_lines = collect_profile_keywords(CollectProfileKeywordsArgs {
+        chain,
+        user_node,
+        all_repos: &all_repos,
+        repo_rules: &repo_rules,
+        warnings,
+    })?;
+    config.package_keywords_profile = parse_package_accept_keywords_lines(&profile_keywords_lines);
+    let accept_keywords_lines = collect_accept_keywords(CollectAcceptKeywordsArgs {
+        config_root,
+        chain,
+        user_node,
+        all_repos: &all_repos,
+        repo_rules: &repo_rules,
+        warnings,
+    })?;
+    config.package_accept_keywords = parse_package_accept_keywords_lines(&accept_keywords_lines);
+    // A bare atom (empty token list) gets the implicit `~` + plain global
+    // ACCEPT_KEYWORDS meaning, computed against the fully-resolved global
+    // set. Sorted for deterministic tests; downstream folds into a set.
+    // Portage: KeywordsManager `accept_keywords_defaults`
+    let mut accept_keywords_defaults: Vec<String> = config
+        .accept_keywords
+        .iter()
+        .filter(|k| !k.starts_with('~') && !k.starts_with('-'))
+        .map(|k| format!("~{k}"))
+        .collect();
+    accept_keywords_defaults.sort();
+    for (_, tokens) in &mut config.package_accept_keywords {
+        if tokens.is_empty() {
+            *tokens = accept_keywords_defaults.clone();
+        }
+    }
+    Ok(())
+}
+
+/// The mask and unmask source stacks built while folding the profiles.
+struct MaskSources {
+    mask_sources: Vec<Vec<String>>,
+    mask_pair_sources: Vec<Vec<(String, PathBuf)>>,
+    unmask_pair_sources: Vec<Vec<(String, PathBuf)>>,
+}
+
+/// Arguments for appending the overlay repositories' mask sources.
+struct AppendOverlayMaskSourcesArgs<'a> {
+    overlay_repos: &'a [(String, PathBuf)],
+    repo_masters: &'a HashMap<String, Vec<PathBuf>>,
+    main_repo_location: &'a Path,
+    all_repos: &'a [(String, PathBuf)],
+    repo_rules: &'a [RepoRules],
+    warnings: &'a mut Vec<ProfileWarning>,
+    sources: &'a mut MaskSources,
+}
+
+/// Append each overlay's scoped package.mask and package.unmask sources.
+fn append_overlay_mask_sources(args: AppendOverlayMaskSourcesArgs<'_>) -> Result<(), Error> {
+    let AppendOverlayMaskSourcesArgs {
+        overlay_repos,
+        repo_masters,
+        main_repo_location,
+        all_repos,
+        repo_rules,
+        warnings,
+        sources,
+    } = args;
+    let MaskSources {
+        mask_sources,
+        mask_pair_sources,
+        unmask_pair_sources,
+    } = sources;
     for (repo_name, repo_location) in overlay_repos {
         // An overlay's package.mask stacks on its declared masters' masks
         // (default: the main repo alone), then gets `::repo`-scoped.
@@ -89,7 +212,7 @@ pub(crate) fn fold_package_masks_and_keywords(
             .get(repo_name)
             .cloned()
             .unwrap_or_else(|| vec![main_repo_location.to_path_buf()]);
-        let overlay_rules = repo_file_rules(&repo_rules, repo_name);
+        let overlay_rules = repo_file_rules(repo_rules, repo_name);
         let mut mastered_pair_stack: Vec<Vec<(String, PathBuf)>> =
             Vec::with_capacity(masters.len() + 1);
         for master_location in &masters {
@@ -108,7 +231,7 @@ pub(crate) fn fold_package_masks_and_keywords(
                     allow_wildcard: false,
                 }
             } else {
-                repo_file_rules(&repo_rules, &master_name)
+                repo_file_rules(repo_rules, &master_name)
             };
             mastered_pair_stack.push(filter_atom_lines_with_sources(
                 &read_config_lines_with_sources(&master_location.join("profiles/package.mask"))?,
@@ -154,8 +277,36 @@ pub(crate) fn fold_package_masks_and_keywords(
             repo_name,
         ));
     }
+    Ok(())
+}
+
+/// Arguments for appending the profile chain's mask sources.
+struct AppendProfileChainMasksArgs<'a> {
+    chain: &'a [PathBuf],
+    user_node: Option<&'a UserProfileNode>,
+    all_repos: &'a [(String, PathBuf)],
+    repo_rules: &'a [RepoRules],
+    warnings: &'a mut Vec<ProfileWarning>,
+    sources: &'a mut MaskSources,
+}
+
+/// Append the profile-chain and user-profile node masks.
+fn append_profile_chain_masks(args: AppendProfileChainMasksArgs<'_>) -> Result<(), Error> {
+    let AppendProfileChainMasksArgs {
+        chain,
+        user_node,
+        all_repos,
+        repo_rules,
+        warnings,
+        sources,
+    } = args;
+    let MaskSources {
+        mask_sources,
+        mask_pair_sources,
+        unmask_pair_sources,
+    } = sources;
     for level in chain {
-        let rules = rules_for_node(level, &all_repos, &repo_rules)?;
+        let rules = rules_for_node(level, all_repos, repo_rules)?;
         let level_mask_pairs = filter_atom_lines_with_sources(
             &read_config_lines_with_sources(&level.join("package.mask"))?,
             &rules,
@@ -207,6 +358,28 @@ pub(crate) fn fold_package_masks_and_keywords(
             warnings,
         ));
     }
+    Ok(())
+}
+
+/// Arguments for appending the user-level mask files.
+struct AppendUserMaskFilesArgs<'a> {
+    config_root: &'a Path,
+    warnings: &'a mut Vec<ProfileWarning>,
+    sources: &'a mut MaskSources,
+}
+
+/// Append the user-level package.mask and package.unmask files.
+fn append_user_mask_files(args: AppendUserMaskFilesArgs<'_>) -> Result<(), Error> {
+    let AppendUserMaskFilesArgs {
+        config_root,
+        warnings,
+        sources,
+    } = args;
+    let MaskSources {
+        mask_sources,
+        mask_pair_sources,
+        unmask_pair_sources,
+    } = sources;
     // User-level files validate like Portage's `user_config` readers:
     // `eapi=None`, wildcards and repo on, build-ids on.
     // Portage: MaskManager.py:214-232
@@ -232,35 +405,30 @@ pub(crate) fn fold_package_masks_and_keywords(
         warnings,
     ));
 
-    config.package_mask = stack_mask_lines(&mask_sources);
-    config.package_mask_files = stack_mask_lines_with_sources(&mask_pair_sources);
-    debug_assert_eq!(
-        config.package_mask,
-        sourced_line_text(&config.package_mask_files),
-        "the with-source mask stack must stay the plain stack",
-    );
-    config.package_unmask_files = stack_mask_lines_with_sources(&unmask_pair_sources);
-    config.package_unmask = sourced_line_text(&config.package_unmask_files);
+    Ok(())
+}
 
-    // package.accept_keywords: profile-chain, then the user profile node,
-    // then the user files, flat concatenation (no `-atom` removal exists
-    // for this file). No repo-level source exists in Portage. Chain lines
-    // validate with the node's rules (no wildcards, use dropped) but never
-    // with build-ids: Portage does not pass `allow_build_id` there even
-    // with the `build-id` format (S0 `formats` cell still warns on
-    // `=…-1-2`); the user-profile node reads with the same profile reader
-    // (no wildcards, no build-ids, the node's EAPI). The user
-    // `package.keywords` lines come first (Portage reads that file into
-    // the same dict, then extends each atom with the accept_keywords
-    // entries), validating like the user file (wildcards and build-ids
-    // on, use-dep lines dropped).
-    // Portage: KeywordsManager.py:25-60 (profiles, covering the user node),
-    // :73-104 (user).
-    // Profile-node `package.keywords` (chain and user node) is a different
-    // reader below: it adds to the package's own KEYWORDS, never here.
+/// Arguments for collecting the profile-node package.keywords lines.
+struct CollectProfileKeywordsArgs<'a> {
+    chain: &'a [PathBuf],
+    user_node: Option<&'a UserProfileNode>,
+    all_repos: &'a [(String, PathBuf)],
+    repo_rules: &'a [RepoRules],
+    warnings: &'a mut Vec<ProfileWarning>,
+}
+
+/// Collect the chain and user-profile node package.keywords lines.
+fn collect_profile_keywords(args: CollectProfileKeywordsArgs<'_>) -> Result<Vec<String>, Error> {
+    let CollectProfileKeywordsArgs {
+        chain,
+        user_node,
+        all_repos,
+        repo_rules,
+        warnings,
+    } = args;
     let mut profile_keywords_lines: Vec<String> = Vec::new();
     for level in chain {
-        let rules = rules_for_node(level, &all_repos, &repo_rules)?;
+        let rules = rules_for_node(level, all_repos, repo_rules)?;
         profile_keywords_lines.extend(filter_atom_lines(
             &read_config_lines_with_sources(&level.join("package.keywords"))?,
             &rules,
@@ -282,10 +450,32 @@ pub(crate) fn fold_package_masks_and_keywords(
             warnings,
         ));
     }
-    config.package_keywords_profile = parse_package_accept_keywords_lines(&profile_keywords_lines);
+    Ok(profile_keywords_lines)
+}
+
+/// Arguments for collecting the package.accept_keywords lines.
+struct CollectAcceptKeywordsArgs<'a> {
+    config_root: &'a Path,
+    chain: &'a [PathBuf],
+    user_node: Option<&'a UserProfileNode>,
+    all_repos: &'a [(String, PathBuf)],
+    repo_rules: &'a [RepoRules],
+    warnings: &'a mut Vec<ProfileWarning>,
+}
+
+/// Collect the profile-chain and user package.accept_keywords lines.
+fn collect_accept_keywords(args: CollectAcceptKeywordsArgs<'_>) -> Result<Vec<String>, Error> {
+    let CollectAcceptKeywordsArgs {
+        config_root,
+        chain,
+        user_node,
+        all_repos,
+        repo_rules,
+        warnings,
+    } = args;
     let mut accept_keywords_lines: Vec<String> = Vec::new();
     for level in chain {
-        let mut rules = rules_for_node(level, &all_repos, &repo_rules)?;
+        let mut rules = rules_for_node(level, all_repos, repo_rules)?;
         rules.allow_build_id = false;
         accept_keywords_lines.extend(filter_atom_lines(
             &read_config_lines_with_sources(&level.join("package.accept_keywords"))?,
@@ -342,24 +532,7 @@ pub(crate) fn fold_package_masks_and_keywords(
         WARN_RANK_KEYWORDS,
         warnings,
     ));
-    config.package_accept_keywords = parse_package_accept_keywords_lines(&accept_keywords_lines);
-    // A bare atom (empty token list) gets the implicit `~` + plain global
-    // ACCEPT_KEYWORDS meaning, computed against the fully-resolved global
-    // set. Sorted for deterministic tests; downstream folds into a set.
-    // Portage: KeywordsManager `accept_keywords_defaults`
-    let mut accept_keywords_defaults: Vec<String> = config
-        .accept_keywords
-        .iter()
-        .filter(|k| !k.starts_with('~') && !k.starts_with('-'))
-        .map(|k| format!("~{k}"))
-        .collect();
-    accept_keywords_defaults.sort();
-    for (_, tokens) in &mut config.package_accept_keywords {
-        if tokens.is_empty() {
-            *tokens = accept_keywords_defaults.clone();
-        }
-    }
-    Ok(())
+    Ok(accept_keywords_lines)
 }
 
 /// The `# <file>:` line and comment lines Portage prints in the unmask
