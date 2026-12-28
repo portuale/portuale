@@ -290,6 +290,16 @@ pub(crate) fn resolve_root_deps_build_entries(
     // Slot/repo identity plus USE display, diffed against the running vdb.
     if let Some(version) = recurse_version.as_ref() {
         let (sub, repo, slot) = slot_conflict_meta(gate, &atom.category, &atom.package, version);
+        let found = replaced_installed(ReplacedInstalledArgs {
+            root: running_root,
+            key: &key,
+            outcome: &entry.outcome,
+            slot: &slot,
+            sub_slot: &sub,
+            repo_name: &repo,
+        });
+        entry.new_slot = found.new_slot;
+        entry.oldbest = found.oldbest;
         entry.slot = Some(slot);
         entry.sub_slot = Some(sub);
         entry.repo_name = Some(repo);

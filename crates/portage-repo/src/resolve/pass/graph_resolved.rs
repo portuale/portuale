@@ -115,7 +115,7 @@ pub(crate) fn graph_resolved_entry<'a, 's>(
     // through -- the merge still graphs, while the collision reports.
     if let Some(installed_version) = state.installed_slots.get(&slot_key).cloned()
         && !installed_instance_accepts(InstalledInstanceAcceptsArgs {
-            root: ctx.root,
+            root: ctx.node_root(item_targets_running_root),
             config,
             key,
             version: &installed_version,

@@ -406,6 +406,13 @@ impl<'a> ResolveCtx<'a> {
             .filter(|r| r.as_os_str() != self.root.as_os_str())
     }
 
+    /// The root a graph node is merged into (Portage's `Package.root_config`).
+    pub(crate) fn node_root(&self, targets_running_root: bool) -> &'a Path {
+        self.cross_root()
+            .filter(|_| targets_running_root)
+            .unwrap_or(self.root)
+    }
+
     /// Whether Portage is in complete mode on a pass with these `entries`: the
     /// explicit `--complete-graph`, or its auto-detection (a version, slot or USE
     /// change of an installed package, honoring the `--complete-graph-if-new-*` switches).
