@@ -38,6 +38,52 @@ pub(crate) struct BridgeParentFlip {
     pub(crate) new_use: HashSet<String>,
 }
 
+/// One solution member the post-solve validator checks.
+struct Member<'a> {
+    cp: String,
+    version: String,
+    merge_bound: bool,
+    record: LoadedVersion,
+    use_set: HashSet<String>,
+    entry: &'a GraphEntry,
+}
+
+/// One unclassified dependency miss collected by the edge pass.
+struct Miss {
+    category: String,
+    package: String,
+    display: String,
+    evaluated: String,
+    owners: Vec<(String, String)>,
+}
+
+/// Mutable findings of the edge pass.
+#[derive(Default)]
+struct EdgeEffects {
+    flips: HashMap<String, HashMap<String, bool>>,
+    changes: Vec<AutounmaskChange>,
+    misses: Vec<Miss>,
+    rescued: Vec<RescuedDep>,
+    parent_flips: Vec<BridgeParentFlip>,
+}
+
+/// Shared inputs of the edge pass.
+struct EdgeScan<'a> {
+    req: &'a ResolveRequest,
+    lazy: &'a LazyRepo,
+    entries: &'a [GraphEntry],
+    members: &'a [Member<'a>],
+    member_strings: Vec<String>,
+}
+
+/// The values of one matched USE dependency.
+struct MatchedUseDep<'a> {
+    owner: &'a (String, String),
+    dep: &'a super::DepEdge,
+    parsed: &'a portage_dep::Atom,
+    use_deps: Vec<portage_dep::UseDep>,
+}
+
 /// S9: replay the default path's three abort predicates
 /// over a solved pubgrub plan -- REQUIRED_USE (`entry_use_display`), miss
 /// disclosure (`record_miss_disclosure`) and the USE-change gate
@@ -56,20 +102,35 @@ pub(crate) fn bridge_validate_aborts(
     if req.nodeps {
         return Ok(None);
     }
+    let members = validate_members(lazy, entries);
+    check_required_use(req, lazy, parents, entries, &members)?;
+    let mut effects = scan_dependencies(req, lazy, entries, &members);
+    if effects.changes.is_empty() && effects.misses.is_empty() && effects.rescued.is_empty() {
+        return Ok(None);
+    }
+    let mut validation = BridgeAbortValidation {
+        autounmask_use_changes: std::mem::take(&mut effects.changes),
+        masked_deps: Vec::new(),
+        use_unsat_deps: Vec::new(),
+        plain_miss_deps: Vec::new(),
+        nvc_entries: Vec::new(),
+        nvc_dep_atoms: HashMap::new(),
+        parent_flips: std::mem::take(&mut effects.parent_flips),
+        use_flips: std::mem::take(&mut effects.flips),
+    };
+    file_rescued_deps(&mut validation, std::mem::take(&mut effects.rescued));
+    file_misses(&mut validation, req, lazy, entries, &effects.misses);
+    Ok(Some(validation))
+}
+
+/// Build the member table the validator reads from the solved entries.
+fn validate_members<'a>(lazy: &LazyRepo, entries: &'a [GraphEntry]) -> Vec<Member<'a>> {
     // Merge-bound members plus installed-kept solution members: the
     // engine's plan treats a kept install as the selected version, so its
     // dependents' atoms match against it (the pg34-nlib shape: the child
     // is `AlreadyInstalled` while the parent still needs the flip). Only
     // merge-bound members get the REQUIRED_USE check and edge expansion,
     // like the walk (installed outcomes skip both).
-    struct Member<'a> {
-        cp: String,
-        version: String,
-        merge_bound: bool,
-        record: LoadedVersion,
-        use_set: HashSet<String>,
-        entry: &'a GraphEntry,
-    }
     let mut members: Vec<Member<'_>> = Vec::new();
     for entry in entries {
         let (version, merge_bound) = match &entry.outcome {
@@ -106,6 +167,17 @@ pub(crate) fn bridge_validate_aborts(
             entry,
         });
     }
+    members
+}
+
+/// Check every merge-bound member's REQUIRED_USE and render the first failure.
+fn check_required_use(
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    parents: &HashMap<String, Vec<(String, String)>>,
+    entries: &[GraphEntry],
+    members: &[Member<'_>],
+) -> Result<(), String> {
     let top_level = TopLevel {
         atoms: req.atoms.iter().map(String::as_str).collect(),
         sets: &req.argument_sets,
@@ -113,7 +185,7 @@ pub(crate) fn bridge_validate_aborts(
     // (c) REQUIRED_USE first: like `assemble_pass_result`, a violation fails
     // the whole call, so edge misses never report alongside one.
     let mut violations: Vec<((bool, usize), String)> = Vec::new();
-    for member in &members {
+    for member in members {
         if !member.merge_bound {
             continue;
         }
@@ -201,40 +273,40 @@ pub(crate) fn bridge_validate_aborts(
         violations.sort_by_key(|(key, _)| *key);
         return Err(violations.into_iter().map(|(_, block)| block).collect());
     }
-    // (a)/(b) edge pass over entry deps (already USE-reduced under the
-    // member's config USE, like the walk's queued atoms): each dep either
-    // resolves to a plan member whose USE satisfies it, needs a
-    // `package.use` flip, or is a miss the disclosure helpers classify.
-    let member_strings: Vec<String> = members
-        .iter()
-        .map(|member| {
-            let entry = member.entry;
-            format!(
-                // match-str-ok: solver graph entry (Option fields), not a Candidate
-                "{}-{}:{}/{}::{}",
-                member.cp,
-                member.version,
-                entry.slot.clone().unwrap_or_default(),
-                entry.sub_slot.clone().unwrap_or_default(),
-                entry.repo_name.clone().unwrap_or_default(),
-            )
-        })
-        .collect();
-    let member_refs: Vec<&str> = member_strings.iter().map(String::as_str).collect();
-    let mut flips: HashMap<String, HashMap<String, bool>> = HashMap::new();
-    let mut changes: Vec<AutounmaskChange> = Vec::new();
-    struct Miss {
-        category: String,
-        package: String,
-        display: String,
-        evaluated: String,
-        owners: Vec<(String, String)>,
-    }
-    let mut misses: Vec<Miss> = Vec::new();
-    // Dependencies a parent flip rescued: `(child cp, owner, atom, suggestion)`.
-    let mut rescued: Vec<RescuedDep> = Vec::new();
-    let mut parent_flips: Vec<BridgeParentFlip> = Vec::new();
-    for member in &members {
+    Ok(())
+}
+
+/// Collect USE flips, misses and rescued dependencies from the planned edges.
+fn scan_dependencies(
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    entries: &[GraphEntry],
+    members: &[Member<'_>],
+) -> EdgeEffects {
+    let mut effects = EdgeEffects::default();
+    let scan = EdgeScan {
+        req,
+        lazy,
+        entries,
+        members,
+        member_strings: members
+            .iter()
+            .map(|member| {
+                let entry = member.entry;
+                format!(
+                    // match-str-ok: solver graph entry (Option fields), not a Candidate
+                    "{}-{}:{}/{}::{}",
+                    member.cp,
+                    member.version,
+                    entry.slot.clone().unwrap_or_default(),
+                    entry.sub_slot.clone().unwrap_or_default(),
+                    entry.repo_name.clone().unwrap_or_default(),
+                )
+            })
+            .collect(),
+    };
+    let member_refs: Vec<&str> = scan.member_strings.iter().map(String::as_str).collect();
+    for member in scan.members {
         // A kept install's own deps never expand under the engine's leaf
         // rule, so only merge-bound members contribute edges (they still
         // serve as match targets above).
@@ -260,7 +332,7 @@ pub(crate) fn bridge_validate_aborts(
             if dep.priority.optional && dep.priority.buildtime {
                 continue;
             }
-            if crate::pprovided_matches(&dep.evaluated, &req.config.package_provided) {
+            if crate::pprovided_matches(&dep.evaluated, &scan.req.config.package_provided) {
                 continue;
             }
             let Some(parsed) = parse_dep_atom(&dep.evaluated, "solver_bridge_build_deps") else {
@@ -278,7 +350,8 @@ pub(crate) fn bridge_validate_aborts(
             // so they must not decide this test.
             // Portage: resolve/pretend.rs:787-824.
             let installed_satisfies =
-                super::best_installed_matching(&req.root, &dep.evaluated, &req.config).is_some();
+                super::best_installed_matching(&scan.req.root, &dep.evaluated, &scan.req.config)
+                    .is_some();
             let matched = member_matched || installed_satisfies;
             let use_deps: Vec<portage_dep::UseDep> = parsed
                 .use_deps
@@ -289,162 +362,194 @@ pub(crate) fn bridge_validate_aborts(
                 if use_deps.is_empty() {
                     continue;
                 }
-                // Installed-only satisfaction with no plan member: the vdb USE
-                // already held (`best_installed_matching` above), so the edge
-                // is satisfied like the walk's `AlreadyInstalled`.
-                let Some(child) = members.iter().find(|candidate| {
-                    format!("{}/{}", candidate.entry.category, candidate.entry.package)
-                        == format!("{}/{}", parsed.category, parsed.package)
-                }) else {
-                    continue;
-                };
-                let mut child_use = child.use_set.clone();
-                if let Some(applied) =
-                    flips.get(&format!("{}/{}", child.entry.category, child.entry.package))
-                {
-                    for (flag, enabled) in applied {
-                        if *enabled {
-                            child_use.insert(flag.clone());
-                        } else {
-                            child_use.remove(flag);
-                        }
-                    }
-                }
-                let iuse_declared: HashSet<String> = child
-                    .record
-                    .iuse
-                    .split_whitespace()
-                    .map(|token| token.trim_start_matches(['+', '-']).to_string())
-                    .collect();
-                if portage_dep::use_deps_satisfied_union(
-                    &use_deps,
-                    &iuse_declared,
-                    &[&req.config.iuse_effective],
-                    &child_use,
+                if apply_matched_use_dep(
+                    &scan,
+                    MatchedUseDep {
+                        owner: &owner,
+                        dep,
+                        parsed: &parsed,
+                        use_deps,
+                    },
+                    &mut effects,
                 ) {
                     continue;
                 }
-                // The `entry_use_flags` predicate verbatim: an unsatisfied
-                // plain USE-dep with a settable flip becomes a `package.use`
-                // change (the need_config_change gate); otherwise a miss.
-                let flip = lazy
-                    .gate()
-                    .repo_candidates(&parsed.category, &parsed.package)
-                    .ok()
-                    .and_then(|candidates| {
-                        candidates
-                            .iter()
-                            .find(|candidate| candidate.version == child.version)
-                            .and_then(|candidate| {
-                                suggested_use_flip(
-                                    candidate,
-                                    &parsed.category,
-                                    &parsed.package,
-                                    &use_deps,
-                                    &req.config,
-                                )
-                                .map(|flip| (candidate.clone(), flip))
-                            })
-                    });
-                if let Some((candidate, flip)) = flip
-                    && req.autounmask_suggest_use
-                {
-                    let token = flip
-                        .iter()
-                        .map(|(flag, enabled)| {
-                            if *enabled {
-                                flag.clone()
-                            } else {
-                                format!("-{flag}")
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    let candidates = lazy
-                        .gate()
-                        .repo_candidates(&parsed.category, &parsed.package)
-                        .map(|arc| arc.as_ref().clone())
-                        .unwrap_or_default();
-                    changes.push(AutounmaskChange {
-                        atom: autounmask_use_atom_form(
-                            &candidate,
-                            &candidates,
-                            &parsed.category,
-                            &parsed.package,
-                            &req.config,
-                        ),
-                        token,
-                        dep_chain: Vec::new(),
-                        trigger: Some(owner.clone()),
-                        mask_entry: None,
-                    });
-                    flips
-                        .entry(format!("{}/{}", parsed.category, parsed.package))
-                        .or_default()
-                        .extend(flip);
-                    continue;
-                }
-                // The parent's own flip (`_apply_parent_use_changes`): with
-                // `--autounmask-backtrack` off the change is recorded and the run
-                // fails on the dependency, no merge rows. `--autounmask-backtrack=y`
-                // does the same: `_apply_parent_use_changes` only turns the failed
-                // dependency's suggestions into changes, it never restarts.
-                if req.autounmask_suggest_use
-                    && let Some(flip) = parent_flip_rescue(ParentFlipRescueArgs {
-                        req,
-                        lazy,
-                        entries,
-                        owner: &owner,
-                        unevaluated: &dep.atom,
-                        child_iuse: &iuse_declared,
-                        child_use: &child_use,
-                    })
-                {
-                    changes.push(flip.change);
-                    rescued.push((
-                        (parsed.category.clone(), parsed.package.clone()),
-                        owner.clone(),
-                        dep.atom.clone(),
-                        flip.suggestion,
-                    ));
-                    parent_flips.push(flip.parent_flip);
-                    continue;
-                }
             }
-            match misses
-                .iter_mut()
-                .find(|miss| miss.category == parsed.category && miss.package == parsed.package)
-            {
-                Some(miss) => {
-                    if !miss.owners.contains(&owner) {
-                        miss.owners.push(owner.clone());
-                    }
-                }
-                None => misses.push(Miss {
-                    category: parsed.category.clone(),
-                    package: parsed.package.clone(),
-                    display: dep.atom.clone(),
-                    evaluated: dep.evaluated.clone(),
-                    owners: vec![owner.clone()],
-                }),
+            record_miss(&mut effects.misses, &owner, &parsed, dep);
+        }
+    }
+    effects
+}
+
+/// Record one matched USE-dependency flip or miss; true when it was handled.
+fn apply_matched_use_dep(
+    scan: &EdgeScan<'_>,
+    matched: MatchedUseDep<'_>,
+    effects: &mut EdgeEffects,
+) -> bool {
+    let MatchedUseDep {
+        owner,
+        dep,
+        parsed,
+        use_deps,
+    } = matched;
+    let req = scan.req;
+    let lazy = scan.lazy;
+    let entries = scan.entries;
+    // Installed-only satisfaction with no plan member: the vdb USE
+    // already held (`best_installed_matching` above), so the edge
+    // is satisfied like the walk's `AlreadyInstalled`.
+    let Some(child) = scan.members.iter().find(|candidate| {
+        format!("{}/{}", candidate.entry.category, candidate.entry.package)
+            == format!("{}/{}", parsed.category, parsed.package)
+    }) else {
+        return true;
+    };
+    let mut child_use = child.use_set.clone();
+    if let Some(applied) = effects
+        .flips
+        .get(&format!("{}/{}", child.entry.category, child.entry.package))
+    {
+        for (flag, enabled) in applied {
+            if *enabled {
+                child_use.insert(flag.clone());
+            } else {
+                child_use.remove(flag);
             }
         }
     }
-    if changes.is_empty() && misses.is_empty() && rescued.is_empty() {
-        return Ok(None);
+    let iuse_declared: HashSet<String> = child
+        .record
+        .iuse
+        .split_whitespace()
+        .map(|token| token.trim_start_matches(['+', '-']).to_string())
+        .collect();
+    if portage_dep::use_deps_satisfied_union(
+        &use_deps,
+        &iuse_declared,
+        &[&req.config.iuse_effective],
+        &child_use,
+    ) {
+        return true;
     }
-    // (b) miss disclosure, one report per `cat/pkg` exactly like
-    // `record_miss_disclosure` (masked first, then `[use]`, then plain).
-    let mut validation = BridgeAbortValidation {
-        autounmask_use_changes: changes,
-        masked_deps: Vec::new(),
-        use_unsat_deps: Vec::new(),
-        plain_miss_deps: Vec::new(),
-        nvc_entries: Vec::new(),
-        nvc_dep_atoms: HashMap::new(),
-        parent_flips,
-        use_flips: flips,
-    };
+    // The `entry_use_flags` predicate verbatim: an unsatisfied
+    // plain USE-dep with a settable flip becomes a `package.use`
+    // change (the need_config_change gate); otherwise a miss.
+    let flip = lazy
+        .gate()
+        .repo_candidates(&parsed.category, &parsed.package)
+        .ok()
+        .and_then(|candidates| {
+            candidates
+                .iter()
+                .find(|candidate| candidate.version == child.version)
+                .and_then(|candidate| {
+                    suggested_use_flip(
+                        candidate,
+                        &parsed.category,
+                        &parsed.package,
+                        &use_deps,
+                        &req.config,
+                    )
+                    .map(|flip| (candidate.clone(), flip))
+                })
+        });
+    if let Some((candidate, flip)) = flip
+        && req.autounmask_suggest_use
+    {
+        let token = flip
+            .iter()
+            .map(|(flag, enabled)| {
+                if *enabled {
+                    flag.clone()
+                } else {
+                    format!("-{flag}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let candidates = lazy
+            .gate()
+            .repo_candidates(&parsed.category, &parsed.package)
+            .map(|arc| arc.as_ref().clone())
+            .unwrap_or_default();
+        effects.changes.push(AutounmaskChange {
+            atom: autounmask_use_atom_form(
+                &candidate,
+                &candidates,
+                &parsed.category,
+                &parsed.package,
+                &req.config,
+            ),
+            token,
+            dep_chain: Vec::new(),
+            trigger: Some(owner.clone()),
+            mask_entry: None,
+        });
+        effects
+            .flips
+            .entry(format!("{}/{}", parsed.category, parsed.package))
+            .or_default()
+            .extend(flip);
+        return true;
+    }
+    // The parent's own flip (`_apply_parent_use_changes`): with
+    // `--autounmask-backtrack` off the change is recorded and the run
+    // fails on the dependency, no merge rows. `--autounmask-backtrack=y`
+    // does the same: `_apply_parent_use_changes` only turns the failed
+    // dependency's suggestions into changes, it never restarts.
+    if req.autounmask_suggest_use
+        && let Some(flip) = parent_flip_rescue(ParentFlipRescueArgs {
+            req,
+            lazy,
+            entries,
+            owner,
+            unevaluated: &dep.atom,
+            child_iuse: &iuse_declared,
+            child_use: &child_use,
+        })
+    {
+        effects.changes.push(flip.change);
+        effects.rescued.push((
+            (parsed.category.clone(), parsed.package.clone()),
+            owner.clone(),
+            dep.atom.clone(),
+            flip.suggestion,
+        ));
+        effects.parent_flips.push(flip.parent_flip);
+        return true;
+    }
+    false
+}
+
+/// Append one miss to the deduplicated miss list.
+fn record_miss(
+    misses: &mut Vec<Miss>,
+    owner: &(String, String),
+    parsed: &portage_dep::Atom,
+    dep: &super::DepEdge,
+) {
+    match misses
+        .iter_mut()
+        .find(|miss| miss.category == parsed.category && miss.package == parsed.package)
+    {
+        Some(miss) => {
+            if !miss.owners.contains(owner) {
+                miss.owners.push(owner.clone());
+            }
+        }
+        None => misses.push(Miss {
+            category: parsed.category.clone(),
+            package: parsed.package.clone(),
+            display: dep.atom.clone(),
+            evaluated: dep.evaluated.clone(),
+            owners: vec![owner.clone()],
+        }),
+    }
+}
+
+/// File the saved parents and child NVC nodes for rescued dependencies.
+fn file_rescued_deps(validation: &mut BridgeAbortValidation, rescued: Vec<RescuedDep>) {
     for ((category, package), owner, atom, suggestion) in rescued {
         let mut entry = GraphEntry {
             bootstrap: None,
@@ -485,96 +590,116 @@ pub(crate) fn bridge_validate_aborts(
         validation.nvc_entries.push(entry);
         validation.nvc_dep_atoms.insert((category, package), atom);
     }
-    for miss in &misses {
-        if let Some(masked) = masked_candidates_for_atom(lazy.gate(), &miss.display, &req.config) {
-            let gate = lazy.gate();
-            let pool = gate
-                .repo_candidates(&miss.category, &miss.package)
-                .unwrap_or_default();
-            let notes = crate::masked_row_notes(
-                &pool,
-                gate.repos,
-                &masked,
-                Some(&miss.display),
-                &req.config,
-            );
-            validation.masked_deps.push(MaskedDepReport {
-                category: miss.category.clone(),
-                package: miss.package.clone(),
-                atom: miss.display.clone(),
-                masked,
-                chain: Vec::new(),
-                notes,
-            });
-        } else if let Some(rows) = use_unsat_candidates_for_atom(UseUnsatCandidatesForAtomArgs {
-            root: &req.root,
-            entries,
-            display_atom: &miss.display,
-            evaluated_atom: &miss.evaluated,
-            owner: miss.owners.first(),
-            config: &req.config,
-            gate: lazy.gate(),
-        }) {
-            validation.use_unsat_deps.push(UseUnsatDepReport {
-                category: miss.category.clone(),
-                package: miss.package.clone(),
-                atom: miss.display.clone(),
-                rows,
-                chain: Vec::new(),
-            });
-        } else {
-            validation.plain_miss_deps.push(PlainMissDepReport {
-                category: miss.category.clone(),
-                package: miss.package.clone(),
-                atom: miss.display.clone(),
-                chain: Vec::new(),
-                binary_only: req.usepkgonly,
-            });
-        }
-        let mut owners = miss.owners.clone();
-        owners.sort();
-        owners.dedup();
-        validation.nvc_entries.push(GraphEntry {
-            bootstrap: None,
-            discovery: 0,
-            dep_input: None,
+}
+
+/// File one report and NVC entry per dependency miss.
+fn file_misses(
+    validation: &mut BridgeAbortValidation,
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    entries: &[GraphEntry],
+    misses: &[Miss],
+) {
+    for miss in misses {
+        file_miss(validation, req, lazy, entries, miss);
+    }
+}
+
+/// File one dependency miss's report and NVC entry.
+fn file_miss(
+    validation: &mut BridgeAbortValidation,
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    entries: &[GraphEntry],
+    miss: &Miss,
+) {
+    if let Some(masked) = masked_candidates_for_atom(lazy.gate(), &miss.display, &req.config) {
+        let gate = lazy.gate();
+        let pool = gate
+            .repo_candidates(&miss.category, &miss.package)
+            .unwrap_or_default();
+        let notes =
+            crate::masked_row_notes(&pool, gate.repos, &masked, Some(&miss.display), &req.config);
+        validation.masked_deps.push(MaskedDepReport {
             category: miss.category.clone(),
             package: miss.package.clone(),
-            outcome: PretendOutcome::NoVisibleCandidate,
-            blockers: Vec::new(),
-            slot: None,
-            sub_slot: None,
-            repo_name: None,
-            oldbest: Vec::new(),
-            use_flags_display: Vec::new(),
-            use_expand_display: Vec::new(),
-            use_expand_display_p: Vec::new(),
-            keyword_mask: None,
-            new_slot: false,
-            interactive: false,
-            fetch_restrict: false,
-            fetch_restrict_satisfied: false,
-            download_files: Vec::new(),
-            required_by: owners,
-            source: super::CandidateSource::Ebuild,
-            provenance: super::VisibilityProvenance::default(),
-            keyword_suggestion: None,
-            use_suggestion: None,
-            parent_use_suggestion: None,
-            targets_running_root: false,
-            remote_binary: false,
-            build_id: None,
-            build_time: None,
-            deps: Vec::new(),
-            cycle_use_changes: None,
-            cycle_targets: Vec::new(),
+            atom: miss.display.clone(),
+            masked,
+            chain: Vec::new(),
+            notes,
         });
-        validation.nvc_dep_atoms.insert(
-            (miss.category.clone(), miss.package.clone()),
-            miss.display.clone(),
-        );
+    } else if let Some(rows) = use_unsat_candidates_for_atom(UseUnsatCandidatesForAtomArgs {
+        root: &req.root,
+        entries,
+        display_atom: &miss.display,
+        evaluated_atom: &miss.evaluated,
+        owner: miss.owners.first(),
+        config: &req.config,
+        gate: lazy.gate(),
+    }) {
+        validation.use_unsat_deps.push(UseUnsatDepReport {
+            category: miss.category.clone(),
+            package: miss.package.clone(),
+            atom: miss.display.clone(),
+            rows,
+            chain: Vec::new(),
+        });
+    } else {
+        validation.plain_miss_deps.push(PlainMissDepReport {
+            category: miss.category.clone(),
+            package: miss.package.clone(),
+            atom: miss.display.clone(),
+            chain: Vec::new(),
+            binary_only: req.usepkgonly,
+        });
     }
-    Ok(Some(validation))
+    validation.nvc_entries.push(miss_entry(miss));
+    validation.nvc_dep_atoms.insert(
+        (miss.category.clone(), miss.package.clone()),
+        miss.display.clone(),
+    );
+}
+
+/// The NVC graph entry for one dependency miss.
+fn miss_entry(miss: &Miss) -> GraphEntry {
+    let mut owners = miss.owners.clone();
+    owners.sort();
+    owners.dedup();
+    GraphEntry {
+        bootstrap: None,
+        discovery: 0,
+        dep_input: None,
+        category: miss.category.clone(),
+        package: miss.package.clone(),
+        outcome: PretendOutcome::NoVisibleCandidate,
+        blockers: Vec::new(),
+        slot: None,
+        sub_slot: None,
+        repo_name: None,
+        oldbest: Vec::new(),
+        use_flags_display: Vec::new(),
+        use_expand_display: Vec::new(),
+        use_expand_display_p: Vec::new(),
+        keyword_mask: None,
+        new_slot: false,
+        interactive: false,
+        fetch_restrict: false,
+        fetch_restrict_satisfied: false,
+        download_files: Vec::new(),
+        required_by: owners,
+        source: super::CandidateSource::Ebuild,
+        provenance: super::VisibilityProvenance::default(),
+        keyword_suggestion: None,
+        use_suggestion: None,
+        parent_use_suggestion: None,
+        targets_running_root: false,
+        remote_binary: false,
+        build_id: None,
+        build_time: None,
+        deps: Vec::new(),
+        cycle_use_changes: None,
+        cycle_targets: Vec::new(),
+    }
 }
 
 /// What [`parent_flip_rescue`] reads.
