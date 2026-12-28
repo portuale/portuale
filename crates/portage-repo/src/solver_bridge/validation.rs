@@ -245,7 +245,9 @@ pub(crate) fn bridge_validate_aborts(
             // Choice groups resolve to the taken branch inside the engine;
             // attributing a USE atom to one branch needs the `||` walk the
             // fixpoint already ran, so deferred edges stay out.
-            if dep.disjunctive {
+            // Only a `||` branch is attributed by the engine's choice; a bare
+            // `virtual/*` atom is deferred for ordering but still checked.
+            if dep.disjunctive && dep.alt.is_some_and(|(group, _)| group != u32::MAX) {
                 continue;
             }
             // Build-time keys travel for every merge-bound ebuild: the default
