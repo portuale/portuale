@@ -19,3 +19,6 @@ Replace `keeper_contradicts_plan` and `plan_rejects` (2026-12-28): the question 
 
 ## fn left_installed_matches
 The installed instance must satisfy the `[flag]` dependency too (`installed_entry_satisfies_use`): with it ignored, a kept version whose `d[foo]` the installed `d` lacks was planned without `d`.
+
+## fn repoint_entry (#1459)
+- The row took the keeper's version and `use_flags_display` but kept the rendered USE columns of the removed instance, so `-pv` showed `USE="-foo"` for a `c-1` built with `foo`. `refresh_entry_use_display` renders them again.

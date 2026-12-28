@@ -7,6 +7,7 @@ use std::ops::ControlFlow;
 mod autounmask;
 mod circular_dead_end;
 mod co_upgrade;
+mod merge_needs;
 mod missing_dep;
 mod missing_dep_similar;
 mod no_leaf_restart;
@@ -28,6 +29,7 @@ pub(crate) use co_upgrade::{
     tree_follow_atoms, tree_route_atoms,
 };
 pub use co_upgrade::{HolderFollowArgs, hold_message, holder_follows, provider_atoms_accept};
+pub(crate) use merge_needs::unmet_merge;
 pub(crate) use missing_dep::*;
 pub(crate) use missing_dep_similar::*;
 pub(crate) use no_leaf_restart::*;

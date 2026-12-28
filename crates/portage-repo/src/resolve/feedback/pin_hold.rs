@@ -85,22 +85,25 @@ pub(crate) fn note_orphaned(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
 }
 
 /// Reads the installed packages of the target root against a plan.
-struct InstalledCheck<'a> {
+pub(super) struct InstalledCheck<'a> {
     root: &'a Path,
     gate: CategoryGate<'a>,
-    config: &'a portage_profile::Config,
+    pub(super) config: &'a portage_profile::Config,
     /// Whether the sub-slot of a `:=` binding counts.
     bindings: bool,
     /// The rows of the target root.
-    entries: Vec<&'a GraphEntry>,
+    pub(super) entries: Vec<&'a GraphEntry>,
     /// What those rows merge.
     providers: Vec<ProviderMove>,
 }
 
 impl<'a> InstalledCheck<'a> {
-    fn new(ctx: &'a ResolveCtx<'_>, entries: &'a [GraphEntry]) -> Self {
-        let entries: Vec<&GraphEntry> =
-            entries.iter().filter(|e| !e.targets_running_root).collect();
+    pub(super) fn new(ctx: &'a ResolveCtx<'_>, entries: &'a [GraphEntry]) -> Self {
+        let left_out = |i| ctx.onlydeps && onlydeps_leaves_out(entries, i, &ctx.top_level_cps);
+        let entries: Vec<&GraphEntry> = (0..entries.len())
+            .filter(|&i| !entries[i].targets_running_root && !left_out(i))
+            .map(|i| &entries[i])
+            .collect();
         let mut providers: Vec<ProviderMove> =
             entries.iter().filter_map(|e| moved_provider(e)).collect();
         providers.sort();
@@ -130,16 +133,16 @@ impl<'a> InstalledCheck<'a> {
                 return false;
             }
             let record = recorded_tree(&texts, &use_flags, provider);
-            let meets = |versions: Vec<String>| {
+            let meets = |instances: Vec<Instance>| {
                 let versions = ProviderVersions {
                     provider,
-                    versions,
+                    instances,
                     bindings,
+                    parent_use: &use_flags,
                 };
                 record.iter().all(|node| versions.meet(node))
             };
-            let (before, after) = self.versions(provider);
-            meets(before) && !meets(after)
+            meets(self.instances(provider, &[])) && !meets(self.instances(provider, &self.entries))
         };
         let moves = self
             .providers
@@ -148,10 +151,13 @@ impl<'a> InstalledCheck<'a> {
         moves.cloned().collect()
     }
 
-    /// The installed versions of `provider`, and those at the end of the plan.
-    fn versions(&self, provider: &(String, String)) -> (Vec<String>, Vec<String>) {
-        let mut before = Vec::new();
-        let mut after = Vec::new();
+    /// The instances of `provider` once `done`, some rows of the plan, are merged.
+    pub(super) fn instances(
+        &self,
+        provider: &(String, String),
+        done: &[&GraphEntry],
+    ) -> Vec<Instance> {
+        let mut out = Vec::new();
         for i in installed_refs(self.root, &provider.0, &provider.1) {
             let pkg = InstalledPackage {
                 category: provider.0.clone(),
@@ -159,16 +165,39 @@ impl<'a> InstalledCheck<'a> {
                 version: i.version,
                 slot: i.slot,
             };
-            // match-str-ok: installed ref fields, not a Candidate
-            let text = format!("{}:{}/{}", pkg.cpv(), pkg.slot, i.sub_slot);
-            if stays(&self.entries, &pkg) {
-                after.push(text.clone());
+            if !stays(done, &pkg) {
+                continue;
             }
-            before.push(text);
+            let (iuse, enabled) =
+                installed_pkg_iuse_and_use(self.root, &pkg.category, &pkg.package, &pkg.version);
+            out.push(Instance {
+                // match-str-ok: installed ref fields, not a Candidate
+                version: format!("{}:{}/{}", pkg.cpv(), pkg.slot, i.sub_slot),
+                valid: iuse.union(&enabled).cloned().collect(),
+                iuse,
+                enabled,
+            });
         }
-        let merged = self.providers.iter();
-        after.extend(merged.filter(|m| m.0 == *provider).map(|m| m.1.clone()));
-        (before, after)
+        out.extend(done.iter().filter_map(|e| {
+            let (moved, version) = moved_provider(e)?;
+            (moved == *provider).then(|| self.merged_instance(e, version))
+        }));
+        out
+    }
+
+    fn merged_instance(&self, e: &GraphEntry, version: String) -> Instance {
+        let shown = e.use_flags_display.iter();
+        let iuse: HashSet<String> = shown.clone().map(|(flag, _)| flag.clone()).collect();
+        let on = shown.filter(|(_, on)| *on).map(|(flag, _)| flag.clone());
+        // The implicit flags (`elibc_glibc`) are not among the shown ones.
+        let implicit = &self.config.iuse_effective;
+        let implied = implicit.intersection(&self.config.use_flags).cloned();
+        Instance {
+            version,
+            valid: iuse.union(implicit).cloned().collect(),
+            enabled: on.chain(implied.filter(|f| !iuse.contains(f))).collect(),
+            iuse,
+        }
     }
 }
 
@@ -200,7 +229,7 @@ fn moved_provider(e: &GraphEntry) -> Option<ProviderMove> {
 
 /// The recorded dependency strings as one conjunction. A string that does not
 /// reduce asks for every atom it has on the provider.
-fn recorded_tree(
+pub(super) fn recorded_tree(
     texts: &[String],
     use_flags: &HashSet<String>,
     provider: &(String, String),
@@ -219,18 +248,51 @@ fn recorded_tree(
     out
 }
 
-/// Versions of one provider (`cat/pkg-ver:slot/sub`) to read a record against.
-struct ProviderVersions<'a> {
-    provider: &'a (String, String),
-    versions: Vec<String>,
+/// One installed or merged instance of a provider.
+#[derive(Clone)]
+pub(super) struct Instance {
+    /// `cat/pkg-ver:slot/sub`.
+    version: String,
+    iuse: HashSet<String>,
+    /// The flags a dependency may ask for without a default.
+    valid: HashSet<String>,
+    enabled: HashSet<String>,
+}
+
+impl Instance {
+    /// Version and flags for a message.
+    pub(super) fn describe(&self) -> String {
+        let version = self.version.split(':').next().unwrap_or(&self.version);
+        let mut flags: Vec<String> = self
+            .iuse
+            .iter()
+            .map(|f| match self.enabled.contains(f) {
+                true => f.clone(),
+                false => format!("-{f}"),
+            })
+            .collect();
+        flags.sort_unstable();
+        if flags.is_empty() {
+            return version.to_string();
+        }
+        format!("{version} (USE=\"{}\")", flags.join(" "))
+    }
+}
+
+/// The instances of one provider to read a record against.
+pub(super) struct ProviderVersions<'a> {
+    pub(super) provider: &'a (String, String),
+    pub(super) instances: Vec<Instance>,
+    /// The consumer's own flags, for `[flag?]` and the like.
+    pub(super) parent_use: &'a HashSet<String>,
     /// Whether the sub-slot of a `:=` binding counts.
-    bindings: bool,
+    pub(super) bindings: bool,
 }
 
 impl ProviderVersions<'_> {
     /// Whether the record holds as far as this provider goes: everything that
     /// names another package counts as met.
-    fn meet(&self, node: &DepTree) -> bool {
+    pub(super) fn meet(&self, node: &DepTree) -> bool {
         match node {
             DepTree::AllOf(all) => all.iter().all(|n| self.meet(n)),
             DepTree::AnyOf(any) => any.iter().any(|n| self.meet(n)),
@@ -249,10 +311,15 @@ impl ProviderVersions<'_> {
                 {
                     wanted = slot.to_string();
                 }
-                let atom = [wanted];
-                self.versions
-                    .iter()
-                    .any(|v| provider_atoms_accept(&atom, v))
+                let use_deps = portage_dep::evaluate_use_dep_conditionals(
+                    atom.use_deps.as_deref().unwrap_or_default(),
+                    self.parent_use,
+                );
+                let wanted = [wanted];
+                self.instances.iter().any(|i| {
+                    provider_atoms_accept(&wanted, &i.version)
+                        && portage_dep::use_deps_satisfied(&use_deps, &i.valid, &i.enabled)
+                })
             }
         }
     }

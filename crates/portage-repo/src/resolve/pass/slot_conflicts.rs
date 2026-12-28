@@ -44,68 +44,7 @@ pub(crate) fn solve_pass_slot_conflicts(
                     state.entries.remove(idx);
                     continue;
                 }
-                // An installed keeper becomes AlreadyInstalled (no row); a merge
-                // keeper stays New. Slot data comes from the vdb or the tree.
-                let vdb_hit = installed_candidates(ctx.root, c, p)
-                    .into_iter()
-                    .find(|(v, _, _)| v == k);
-                let (slot, sub_slot, repo) = match &vdb_hit {
-                    Some((_, s, ss)) => {
-                        let repo = installed_pkg_repo(ctx.root, c, p, k);
-                        (s.clone(), ss.clone(), repo)
-                    }
-                    None => {
-                        let (sub, repo, slot) = slot_conflict_meta(ctx.gate(), c, p, k);
-                        (slot, sub, repo)
-                    }
-                };
-                let entry = &mut state.entries[idx];
-                entry.slot = Some(slot);
-                entry.sub_slot = Some(sub_slot);
-                entry.repo_name = Some(repo);
-                // Per-flag `(flag, enabled)` pairs: vdb record for an installed
-                // keeper, tree candidate + effective USE for a merge keeper.
-                if vdb_hit.is_some() {
-                    let (iuse, use_flags) = installed_pkg_iuse_and_use(ctx.root, c, p, k);
-                    entry.use_flags_display = iuse
-                        .into_iter()
-                        .map(|f| {
-                            let on = use_flags.contains(&f);
-                            (f, on)
-                        })
-                        .collect();
-                    entry.outcome = PretendOutcome::AlreadyInstalled { version: k.clone() };
-                } else {
-                    let (declared, enabled) = slot_conflict_flag_sets(ctx.gate(), config, c, p, k);
-                    entry.use_flags_display = declared
-                        .into_iter()
-                        .map(|f| {
-                            let on = enabled.contains(&f);
-                            (f, on)
-                        })
-                        .collect();
-                    // A slot that already holds a version is an update or a
-                    // downgrade of it, never `New`.
-                    // Portage: depgraph.py, _get_installed_best (slot_atom match)
-                    let held = installed_candidates(ctx.root, c, p)
-                        .into_iter()
-                        .filter(|(_, s, _)| Some(s) == entry.slot.as_ref())
-                        .map(|(v, _, _)| v)
-                        .max_by(|a, b| vercmp_ordering(a, b));
-                    entry.outcome = match held {
-                        Some(from) if vercmp_ordering(k, &from) == Ordering::Less => {
-                            PretendOutcome::Downgrade {
-                                from,
-                                to: k.clone(),
-                            }
-                        }
-                        Some(from) => PretendOutcome::Upgrade {
-                            from,
-                            to: k.clone(),
-                        },
-                        None => PretendOutcome::New { version: k.clone() },
-                    };
-                }
+                repoint_entry(&mut state.entries[idx], ctx, config, k);
             }
             state.slot_conflicts = solved.surviving;
             state.skipped_updates.extend(solved.skipped);
@@ -348,4 +287,46 @@ fn left_installed_matches(
                     &config.iuse_effective,
                 )
         })
+}
+
+/// Turns the row of a dropped instance into the row of its keeper `version`: no
+/// merge when that is installed, else an update of what its slot holds or a new
+/// package. Slot data comes from the vdb or the tree.
+// Portage: depgraph.py, _get_installed_best (slot_atom match)
+fn repoint_entry(entry: &mut GraphEntry, ctx: &ResolveCtx<'_>, config: &Config, version: &str) {
+    let cp = (entry.category.clone(), entry.package.clone());
+    let installed = installed_candidates(ctx.root, &cp.0, &cp.1);
+    if let Some((_, slot, sub_slot)) = installed.iter().find(|(v, _, _)| v == version) {
+        entry.repo_name = Some(installed_pkg_repo(ctx.root, &cp.0, &cp.1, version));
+        entry.slot = Some(slot.clone());
+        entry.sub_slot = Some(sub_slot.clone());
+        let (iuse, enabled) = installed_pkg_iuse_and_use(ctx.root, &cp.0, &cp.1, version);
+        entry.use_flags_display = iuse
+            .into_iter()
+            .map(|flag| (flag.clone(), enabled.contains(&flag)))
+            .collect();
+        entry.outcome = PretendOutcome::AlreadyInstalled {
+            version: version.to_string(),
+        };
+        return;
+    }
+    let (sub_slot, repo, slot) = slot_conflict_meta(ctx.gate(), &cp.0, &cp.1, version);
+    let held = installed
+        .into_iter()
+        .filter(|(_, s, _)| *s == slot)
+        .map(|(v, _, _)| v)
+        .max_by(|a, b| vercmp_ordering(a, b));
+    entry.slot = Some(slot);
+    entry.sub_slot = Some(sub_slot);
+    entry.repo_name = Some(repo);
+    let to = version.to_string();
+    entry.outcome = match held {
+        Some(from) if vercmp_ordering(version, &from) == Ordering::Less => {
+            PretendOutcome::Downgrade { from, to }
+        }
+        Some(from) => PretendOutcome::Upgrade { from, to },
+        None => PretendOutcome::New { version: to },
+    };
+    let row = std::slice::from_mut(entry);
+    refresh_entry_use_display(ctx.gate(), row, ctx.root, &cp, config);
 }

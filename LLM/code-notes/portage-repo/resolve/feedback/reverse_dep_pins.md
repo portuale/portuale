@@ -106,3 +106,6 @@ Backlog #490. Portage's `_complete_graph` pulls in an installed package only thr
 
 ## fn holds_back_a_rebuild
 - A same-version rebuild needs no search to hold: the installed instance meets the argument and the holder alike (Portage `_solve_non_slot_operator_slot_conflicts`, run with `--backtrack=0` too). Before #1197 the pin was filed as dropped at `--backtrack=0` and the rebuild stayed in the plan with no warning.
+
+## fn slot_scoped_pin_atom (#1459)
+The slot was appended to the whole atom, so `<c/p-2:=` became `<c/p-2:=:0` and `c/p[f]` became `c/p[f]:0`: both unparsable, so the pin was silently lost. `with_slot` puts the slot before the repository and the flags.

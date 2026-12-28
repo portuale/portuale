@@ -69,6 +69,11 @@ fn settle_plan(
     }
     if !result_failed(&result) {
         note_orphaned(ctx, &mut result);
+        if !has_autounmask_changes(&result)
+            && let Some(message) = unmet_merge(ctx, &result)
+        {
+            return Err(Error::Detail(message));
+        }
     }
     settle_removal_orphans(ctx, result)
 }
@@ -101,6 +106,12 @@ fn resolve_with_held_pins(
                 break;
             };
             let clean = hold_is_clean(result, &held, &hold.providers);
+            // A plan that waits for the user to change flags, or that builds a
+            // package without what it needs, is not a way out.
+            if follow && (has_autounmask_changes(&held) || unmet_merge(&ctx_held, &held).is_some())
+            {
+                break;
+            }
             if result_failed(&held) {
                 if clean && !refused && hold.followers.is_empty() {
                     return finish_held_plan(&ctx_held, req, result, held, hold).map(Some);

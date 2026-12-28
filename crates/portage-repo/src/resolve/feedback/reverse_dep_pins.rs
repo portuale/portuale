@@ -530,9 +530,27 @@ pub(crate) fn slot_scoped_pin_atom(entries: &[GraphEntry], pin: &RevDepPin) -> S
         })
         .collect();
     match broken_slots.into_iter().collect::<Vec<_>>()[..] {
-        [slot] => format!("{}:{slot}", pin.atom),
+        [slot] => with_slot(&pin.atom, slot),
         _ => pin.atom.clone(),
     }
+}
+
+/// `atom`, which names no slot, asking for `slot`: `<c/p-2:=[f]` gives
+/// `<c/p-2:0[f]`.
+fn with_slot(atom: &str, slot: &str) -> String {
+    let name_end = atom.find("::").or_else(|| atom.find('['));
+    let (name, rest) = atom.split_at(name_end.unwrap_or(atom.len()));
+    let name = name.trim_end_matches(":=").trim_end_matches(":*");
+    format!("{name}:{slot}{rest}")
+}
+
+#[cfg(test)]
+#[test]
+fn a_slot_goes_before_repository_and_use() {
+    assert_eq!(with_slot("<c/p-2:=[f]", "0"), "<c/p-2:0[f]");
+    assert_eq!(with_slot("c/p:*", "2"), "c/p:2");
+    assert_eq!(with_slot("=c/p-1::r[f]", "1"), "=c/p-1:1::r[f]");
+    assert_eq!(with_slot("c/p", "0"), "c/p:0");
 }
 
 /// Apply one enforced pin to the search state (positive constraint plus the
