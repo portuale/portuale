@@ -39,6 +39,10 @@ impl PortualeResolver for PubGrubResolver {
         if req.rebuild_if_unbuilt || req.rebuild_if_new_rev || req.rebuild_if_new_ver {
             return super::backtracking_resolve(req);
         }
+        // Cross-root and --root-deps runs need per-root installed sets and rows.
+        if req.root_deps_running_root.is_some() {
+            return super::backtracking_resolve(req);
+        }
         let result = match resolve_pubgrub(req) {
             Ok(result) if !reports_failure(&result) => return Ok(result),
             Ok(result) => result,

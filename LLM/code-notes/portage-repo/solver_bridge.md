@@ -141,3 +141,4 @@ Alternate `--solver=` backend: PubGrub over the same repo facts.
 
 ## installed USE dependency constraints
 - After a solve, `breaks_installed_use` checks installed consumers in the required-set closure (blocker-retry/world/request seeds) that the plan does not rebuild. It shares `installed_instance_accepts` for the installed target and `ParentUse::use_deps` for parent-relative `[flag?]`/`[flag=]` forms, then checks whether the replacement in that slot satisfies the evaluated USE deps with the planned USE. A break falls back to the default walk so the conflict report is the walk's.
+- Cross-root (`root_deps_running_root` differs from the target root) and `--root-deps` runs hand off to the default walk: the engine has one package namespace and cannot model separate target/running installed sets and rows.
