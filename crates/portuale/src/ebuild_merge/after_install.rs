@@ -35,92 +35,17 @@ pub(crate) fn merge_after_install(
         });
     }
 
-    // The evaluated slot comes from `build-info/SLOT` (written by
-    // `__dyn_install`, so a computed `SLOT` is already evaluated),
-    // falling back to the resolved settings value and back into the
-    // inforoot; still empty aborts. A known settings `CHOST` or `SLOT`
-    // differing from the inforoot value gets a QA Notice; an empty
-    // `build_env` (standalone merges) stays quiet.
-    // Portage: vartree.py, treewalk
-    let settings = |var: &str| {
-        options
-            .build_env
-            .iter()
-            .rev()
-            .find(|(name, _)| name == var)
-            .map_or("", |(_, value)| value.as_str())
+    let PreinstInfo {
+        full_slot,
+        repository,
+        installed_instance_pf,
+        replacing_versions,
+        preinst_env,
+    } = match prepare_merge_preinst(env, root, options)? {
+        MergePreinst::Stop(outcome) => return Ok(outcome),
+        MergePreinst::Ready(info) => info,
     };
-    let built = |var: &str| {
-        std::fs::read_to_string(env.build_info().join(var))
-            .ok()
-            .and_then(|text| text.lines().next().map(|line| line.trim().to_string()))
-            .unwrap_or_default()
-    };
-    let check_built = |var: &str, actual: &str| {
-        let expected = settings(var);
-        if expected.is_empty() || actual == expected {
-            return;
-        }
-        crate::ebuild_phases::PhaseNotes {
-            t_dir: &env.t(),
-            phase: "preinst",
-            log: match options.log_file.as_deref() {
-                Some(path) => crate::ebuild_phases::PhaseLog::Capture(path),
-                None => crate::ebuild_phases::PhaseLog::Inherit,
-            },
-        }
-        .qa(&[format!(
-            "QA Notice: Expected {var}='{expected}', got '{actual}'"
-        )]);
-    };
-    check_built("CHOST", &built("CHOST"));
-    let info_root_slot = built("SLOT");
-    let full_slot = if info_root_slot.is_empty() {
-        let settings_slot = settings("SLOT").to_string();
-        if settings_slot.is_empty() {
-            eprintln!("!!! SLOT is undefined");
-            return Ok(MergeOutcome {
-                status: 1,
-                postinst_failed: false,
-                world_lines: Vec::new(),
-            });
-        }
-        let _ = std::fs::write(env.build_info().join("SLOT"), format!("{settings_slot}\n"));
-        settings_slot
-    } else {
-        check_built("SLOT", &info_root_slot);
-        info_root_slot
-    };
-    let repository = repository_name_for(&env.pkg_dir).unwrap_or_else(|| "__unknown__".to_string());
-
-    // The installed instance is computed before the vdb write touches
-    // this category/pf's `CONTENTS`.
-    // The slot comparisons below use the main slot (`"0"` for `"0/6"`);
-    // the vdb write records the full `slot/sub_slot`. Passing the full
-    // slot here orphaned every sub-slotted package's files.
     let main_slot = full_slot.split('/').next().unwrap_or("0");
-    let installed_instance_pf = installed_instance_pf(InstalledInstancePfArgs {
-        root,
-        category: &env.category,
-        package: &env.split.pn,
-        new_pf: &env.split.pf,
-        slot: main_slot,
-    });
-    // `REPLACING_VERSIONS` is set for `pkg_preinst` (and `postinst`),
-    // always threaded (empty on a fresh install), like `vartree.py`
-    // `treewalk` sets it unconditionally: the replace-var phase gate
-    // lives centrally in `apply_eapi_phase_env`.
-    // Portage: vartree.py, treewalk; doebuild.py, doebuild_environment
-    let replacing_versions =
-        replacing_versions(&env.split.pn, installed_instance_pf.as_deref()).unwrap_or_default();
-    let mut preinst_env = options.build_env.clone();
-    preinst_env.push(("REPLACING_VERSIONS".to_string(), replacing_versions.clone()));
-    // `A` is re-supplied (the filtered `${T}/environment` drops it),
-    // like `postinst` below.
-    // Portage: vartree.py, treewalk; doebuild.py, doebuild_environment
-    if let Some(a) = source_distfiles(env, &preinst_env) {
-        preinst_env.push(("A".to_string(), a));
-    }
 
     // The install mask runs before the collision check and before any
     // file is copied; masked paths never reach `${ROOT}` nor `CONTENTS`.
@@ -159,79 +84,11 @@ pub(crate) fn merge_after_install(
         return Err(message);
     }
 
-    // The collision abort runs before `pkg_preinst`, and the
-    // preserve-libs registry is consulted unconditionally.
-    let plib_registry = read_plib_registry(root);
-    let plib_inodes = plib_inode_map(root, &plib_registry.preserved_libs());
-    // `mypkglist = others_in_slot + blockers`; standalone `ebuild
-    // <file> merge` has no depgraph, so blockers resolve self-contained.
-    let blocked =
-        blocked_installed_packages(root, &options.config_root, env, main_slot, &repository);
-    let (
-        collisions,
-        symlink_collisions,
+    let MergeTreeCheck {
+        mut listing,
+        plib_registry,
         plib_collisions,
-        image_files,
-        image_symlinks,
-        internal_collisions,
-    ) = find_collisions(FindCollisionsArgs {
-        d: &env.d(),
-        root,
-        category: &env.category,
-        package: &env.split.pn,
-        new_pf: &env.split.pf,
-        slot: main_slot,
-        config_protect: &options.config_protect,
-        config_protect_mask: &options.config_protect_mask,
-        plib_inodes: &plib_inodes,
-        blocked: &blocked,
-        collision_ignore: &options.collision_ignore,
-    })?;
-    // Abort condition: a symlink-over-directory violation always aborts;
-    // otherwise `collision_protect` aborts on any collision while
-    // `protect_owned` aborts only when an owner was identified.
-    // `find_owners` runs only when `protect_owned` might need it.
-    // Portage: vartree.py, dblink.merge
-    //
-    // The listing opens here, before the abort: Portage's
-    // `_collision_protect` prints the line first thing, even when the
-    // merge then aborts. A disabled listing is a no-op (the emerge path).
-    // Portage: vartree.py, dblink._collision_protect
-    let mut listing = MergeListing::new(options.direct);
-    listing.collision_line(image_files + image_symlinks);
-    let cpv = format!("{}/{}", env.category, env.split.pf);
-    if !internal_collisions.is_empty() {
-        return Err(internal_collision_message(InternalCollisionMessageArgs {
-            cpv: &cpv,
-            root,
-            internal: &internal_collisions,
-        }));
-    }
-    let protect_owned_abort = options.protect_owned
-        && !collisions.is_empty()
-        && !find_owners(root, &collisions).is_empty();
-    if !symlink_collisions.is_empty()
-        || (options.collision_protect && !collisions.is_empty())
-        || protect_owned_abort
-    {
-        return Err(collision_message(
-            root,
-            &cpv,
-            &collisions,
-            &symlink_collisions,
-            true,
-        ));
-    }
-    // Collisions that do not abort are still reported, naming every path
-    // about to be overwritten, like Portage's "merged despite file
-    // collisions" warning.
-    // Portage: vartree.py, dblink.treewalk
-    if !collisions.is_empty() {
-        eprintln!(
-            "{}",
-            collision_message(root, &cpv, &collisions, &symlink_collisions, false)
-        );
-    }
+    } = check_merge_tree(env, root, options, main_slot, &repository)?;
 
     // `>>> Merging` runs after the collision phase and before `preinst`.
     // Portage: vartree.py, dblink.treewalk
@@ -385,6 +242,217 @@ pub(crate) fn merge_after_install(
         world_added,
     })?;
     Ok(outcome)
+}
+
+/// The preinst identity and environment resolved for a merge.
+struct PreinstInfo {
+    full_slot: String,
+    repository: String,
+    installed_instance_pf: Option<String>,
+    replacing_versions: String,
+    preinst_env: Vec<(String, String)>,
+}
+
+/// Whether the merge can continue or must stop with an outcome.
+enum MergePreinst {
+    Stop(MergeOutcome),
+    Ready(PreinstInfo),
+}
+
+/// Resolves SLOT, CHOST/SLOT notices, the installed instance and preinst env.
+fn prepare_merge_preinst(
+    env: &ebuild_phases::Environment,
+    root: &Path,
+    options: &MergeOptions,
+) -> Result<MergePreinst, String> {
+    // The evaluated slot comes from `build-info/SLOT` (written by
+    // `__dyn_install`, so a computed `SLOT` is already evaluated),
+    // falling back to the resolved settings value and back into the
+    // inforoot; still empty aborts. A known settings `CHOST` or `SLOT`
+    // differing from the inforoot value gets a QA Notice; an empty
+    // `build_env` (standalone merges) stays quiet.
+    // Portage: vartree.py, treewalk
+    let settings = |var: &str| {
+        options
+            .build_env
+            .iter()
+            .rev()
+            .find(|(name, _)| name == var)
+            .map_or("", |(_, value)| value.as_str())
+    };
+    let built = |var: &str| {
+        std::fs::read_to_string(env.build_info().join(var))
+            .ok()
+            .and_then(|text| text.lines().next().map(|line| line.trim().to_string()))
+            .unwrap_or_default()
+    };
+    let check_built = |var: &str, actual: &str| {
+        let expected = settings(var);
+        if expected.is_empty() || actual == expected {
+            return;
+        }
+        crate::ebuild_phases::PhaseNotes {
+            t_dir: &env.t(),
+            phase: "preinst",
+            log: match options.log_file.as_deref() {
+                Some(path) => crate::ebuild_phases::PhaseLog::Capture(path),
+                None => crate::ebuild_phases::PhaseLog::Inherit,
+            },
+        }
+        .qa(&[format!(
+            "QA Notice: Expected {var}='{expected}', got '{actual}'"
+        )]);
+    };
+    check_built("CHOST", &built("CHOST"));
+    let info_root_slot = built("SLOT");
+    let full_slot = if info_root_slot.is_empty() {
+        let settings_slot = settings("SLOT").to_string();
+        if settings_slot.is_empty() {
+            eprintln!("!!! SLOT is undefined");
+            return Ok(MergePreinst::Stop(MergeOutcome {
+                status: 1,
+                postinst_failed: false,
+                world_lines: Vec::new(),
+            }));
+        }
+        let _ = std::fs::write(env.build_info().join("SLOT"), format!("{settings_slot}\n"));
+        settings_slot
+    } else {
+        check_built("SLOT", &info_root_slot);
+        info_root_slot
+    };
+    let repository = repository_name_for(&env.pkg_dir).unwrap_or_else(|| "__unknown__".to_string());
+
+    // The installed instance is computed before the vdb write touches
+    // this category/pf's `CONTENTS`.
+    // The slot comparisons below use the main slot (`"0"` for `"0/6"`);
+    // the vdb write records the full `slot/sub_slot`. Passing the full
+    // slot here orphaned every sub-slotted package's files.
+    let main_slot = full_slot.split('/').next().unwrap_or("0");
+    let installed_instance_pf = installed_instance_pf(InstalledInstancePfArgs {
+        root,
+        category: &env.category,
+        package: &env.split.pn,
+        new_pf: &env.split.pf,
+        slot: main_slot,
+    });
+    // `REPLACING_VERSIONS` is set for `pkg_preinst` (and `postinst`),
+    // always threaded (empty on a fresh install), like `vartree.py`
+    // `treewalk` sets it unconditionally: the replace-var phase gate
+    // lives centrally in `apply_eapi_phase_env`.
+    // Portage: vartree.py, treewalk; doebuild.py, doebuild_environment
+    let replacing_versions =
+        replacing_versions(&env.split.pn, installed_instance_pf.as_deref()).unwrap_or_default();
+    let mut preinst_env = options.build_env.clone();
+    preinst_env.push(("REPLACING_VERSIONS".to_string(), replacing_versions.clone()));
+    // `A` is re-supplied (the filtered `${T}/environment` drops it),
+    // like `postinst` below.
+    // Portage: vartree.py, treewalk; doebuild.py, doebuild_environment
+    if let Some(a) = source_distfiles(env, &preinst_env) {
+        preinst_env.push(("A".to_string(), a));
+    }
+    Ok(MergePreinst::Ready(PreinstInfo {
+        full_slot,
+        repository,
+        installed_instance_pf,
+        replacing_versions,
+        preinst_env,
+    }))
+}
+
+/// What the pre-merge collision check hands back to the merge.
+struct MergeTreeCheck {
+    listing: MergeListing,
+    plib_registry: PlibRegistry,
+    plib_collisions: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// Runs the collision checks and returns the listing and preserved-lib data.
+fn check_merge_tree(
+    env: &ebuild_phases::Environment,
+    root: &Path,
+    options: &MergeOptions,
+    main_slot: &str,
+    repository: &str,
+) -> Result<MergeTreeCheck, String> {
+    // The collision abort runs before `pkg_preinst`, and the
+    // preserve-libs registry is consulted unconditionally.
+    let plib_registry = read_plib_registry(root);
+    let plib_inodes = plib_inode_map(root, &plib_registry.preserved_libs());
+    // `mypkglist = others_in_slot + blockers`; standalone `ebuild
+    // <file> merge` has no depgraph, so blockers resolve self-contained.
+    let blocked =
+        blocked_installed_packages(root, &options.config_root, env, main_slot, repository);
+    let (
+        collisions,
+        symlink_collisions,
+        plib_collisions,
+        image_files,
+        image_symlinks,
+        internal_collisions,
+    ) = find_collisions(FindCollisionsArgs {
+        d: &env.d(),
+        root,
+        category: &env.category,
+        package: &env.split.pn,
+        new_pf: &env.split.pf,
+        slot: main_slot,
+        config_protect: &options.config_protect,
+        config_protect_mask: &options.config_protect_mask,
+        plib_inodes: &plib_inodes,
+        blocked: &blocked,
+        collision_ignore: &options.collision_ignore,
+    })?;
+    // Abort condition: a symlink-over-directory violation always aborts;
+    // otherwise `collision_protect` aborts on any collision while
+    // `protect_owned` aborts only when an owner was identified.
+    // `find_owners` runs only when `protect_owned` might need it.
+    // Portage: vartree.py, dblink.merge
+    //
+    // The listing opens here, before the abort: Portage's
+    // `_collision_protect` prints the line first thing, even when the
+    // merge then aborts. A disabled listing is a no-op (the emerge path).
+    // Portage: vartree.py, dblink._collision_protect
+    let mut listing = MergeListing::new(options.direct);
+    listing.collision_line(image_files + image_symlinks);
+    let cpv = format!("{}/{}", env.category, env.split.pf);
+    if !internal_collisions.is_empty() {
+        return Err(internal_collision_message(InternalCollisionMessageArgs {
+            cpv: &cpv,
+            root,
+            internal: &internal_collisions,
+        }));
+    }
+    let protect_owned_abort = options.protect_owned
+        && !collisions.is_empty()
+        && !find_owners(root, &collisions).is_empty();
+    if !symlink_collisions.is_empty()
+        || (options.collision_protect && !collisions.is_empty())
+        || protect_owned_abort
+    {
+        return Err(collision_message(
+            root,
+            &cpv,
+            &collisions,
+            &symlink_collisions,
+            true,
+        ));
+    }
+    // Collisions that do not abort are still reported, naming every path
+    // about to be overwritten, like Portage's "merged despite file
+    // collisions" warning.
+    // Portage: vartree.py, dblink.treewalk
+    if !collisions.is_empty() {
+        eprintln!(
+            "{}",
+            collision_message(root, &cpv, &collisions, &symlink_collisions, false)
+        );
+    }
+    Ok(MergeTreeCheck {
+        listing,
+        plib_registry,
+        plib_collisions,
+    })
 }
 
 /// The values [`merge_after_install_finish`] reads from its caller.
