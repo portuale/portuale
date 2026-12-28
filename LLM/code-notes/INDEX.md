@@ -169,6 +169,7 @@
 - [crates/portage-repo/src/resolve/feedback/missing_dep_similar.rs](portage-repo/resolve/feedback/missing_dep_similar.md) — Other candidates for a slot whose dependencies fail on the same package.
 - [crates/portage-repo/src/resolve/feedback/mod.rs](portage-repo/resolve/feedback/mod.md) — Feedback hub: one pass's problems packaged into the next pass's backtrack input.
 - [crates/portage-repo/src/resolve/feedback/no_leaf_restart.rs](portage-repo/resolve/feedback/no_leaf_restart.md) — General no-leaf restart arm for multi-node hard cycles the merge-order walk strands on.
+- [crates/portage-repo/src/resolve/feedback/pin_hold.rs](portage-repo/resolve/feedback/pin_hold.md) — 
 - [crates/portage-repo/src/resolve/feedback/rebuild_if_restart.rs](portage-repo/resolve/feedback/rebuild_if_restart.md) — The `--rebuild-if-*` restart: a built parent's build-time dep merged this run.
 - [crates/portage-repo/src/resolve/feedback/removal_orphans.rs](portage-repo/resolve/feedback/removal_orphans.md) — Installed packages that a plan's blocker removals leave unmet (backlog #844).
 - [crates/portage-repo/src/resolve/feedback/reverse_dep_pins.rs](portage-repo/resolve/feedback/reverse_dep_pins.md) — Reverse-dependency pins: an upgrade breaking an installed consumer's recorded dep is pinned or dropped.

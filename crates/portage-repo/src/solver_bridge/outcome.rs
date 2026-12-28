@@ -104,6 +104,7 @@ pub(crate) fn graph_result_from_order(
         held_back_use: Vec::new(),
         held_back_no_route: Vec::new(),
         pin_holds: Vec::new(),
+        breaks_installed: false,
         blocked_orphans: Vec::new(),
         removal_owners: Vec::new(),
         stale_pin_refusals,

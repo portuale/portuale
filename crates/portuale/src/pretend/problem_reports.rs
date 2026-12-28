@@ -266,7 +266,7 @@ pub(crate) fn show_held_back_no_route(quiet: bool, debug: bool, result: &GraphRe
     }
 }
 
-/// Installed packages whose recorded slot-operator binding is stale but whose
+/// Installed packages the plan leaves with an unmet dependency: a stale `:=` binding whose
 /// recorded versioned dependency forbids the new provider, or that have no
 /// ebuild left, so the plan leaves them as they are. A note: the exit code
 /// stays 0, and `--quiet` hides it like the notes above.
@@ -276,7 +276,7 @@ pub(crate) fn show_stale_pin_refusals(quiet: bool, debug: bool, result: &GraphRe
     }
     println!();
     println!(
-        "NOTE: One or more installed packages keep a stale slot-operator binding that was not rebuilt:"
+        "NOTE: One or more installed packages are left with a dependency this plan does not meet:"
     );
     println!();
     for r in &result.stale_pin_refusals {

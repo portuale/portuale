@@ -958,6 +958,10 @@ pub(crate) fn record_unresolved_dep(args: RecordUnresolvedDepArgs<'_>) {
     if matches!(outcome, PretendOutcome::NoVisibleCandidate)
         && unmet_build_time_dep_of_built_parent(state, ctx, owner, current_atom, buildtime_hard)
     {
+        // Nobody was answered yet: a package that really needs it still must be.
+        state
+            .visited_atoms
+            .remove(&visited_key(current_atom, item_targets_running_root));
         return;
     }
     if parent_replaces_installed_child(ParentReplacesChildArgs {

@@ -33,7 +33,11 @@ pub(crate) struct Route {
 }
 
 /// Whether some visible ebuild satisfies `atom`.
-fn can_merge(gate: CategoryGate<'_>, config: &portage_profile::Config, atom: &str) -> bool {
+pub(crate) fn can_merge(
+    gate: CategoryGate<'_>,
+    config: &portage_profile::Config,
+    atom: &str,
+) -> bool {
     let Some(parsed) = parse_dep_atom(atom, "co_upgrade") else {
         return false;
     };
@@ -349,100 +353,6 @@ pub(crate) fn co_upgrade_request(
     (request, notes)
 }
 
-/// A held walk: the request to run again and the providers it holds.
-pub(crate) struct PinHold {
-    pub(crate) request: ResolveRequest,
-    pub(crate) providers: Vec<(String, String)>,
-    /// `(consumer cpv, provider cp)` per held pin, for the refusal message.
-    pub(crate) pins: Vec<(String, String)>,
-}
-
-/// The request that keeps a provider where it is for an installed consumer
-/// outside the walk whose recorded pin refuses the new version and that has
-/// no route to follow it. The consumer is made a root of the complete graph
-/// (as a world member is), so the walk keeps the provider and the skip block
-/// names the pin. `None` when nothing qualifies. No request atom lifts the hold.
-pub(crate) fn pin_hold_request(
-    ctx: &ResolveCtx<'_>,
-    req: &ResolveRequest,
-    result: &GraphResult,
-) -> Option<PinHold> {
-    if ctx.config.complete_seed_atoms.is_empty() {
-        return None;
-    }
-    let installed = all_installed_packages(ctx.root);
-    let mut request = req.clone();
-    let mut providers: Vec<(String, String)> = Vec::new();
-    let mut pins: Vec<(String, String)> = Vec::new();
-    for r in result.stale_pin_refusals.iter().filter(|r| !r.no_ebuild) {
-        let Some(entry) = result.entries.iter().find(|e| {
-            merge_bound_version(&e.outcome)
-                .is_some_and(|v| r.provider == format!("{}/{}-{v}", e.category, e.package))
-        }) else {
-            continue;
-        };
-        let Some(consumer) = installed.iter().find(|i| i.cpv() == r.consumer) else {
-            continue;
-        };
-        let provider = (entry.category.clone(), entry.package.clone());
-        let consumer_cp = (consumer.category.clone(), consumer.package.clone());
-        if ctx.slot_op_reachable.contains(&consumer_cp) {
-            continue;
-        }
-        let slot = entry.slot.as_deref().unwrap_or("0");
-        let new = format!(
-            // match-str-ok: merge-list entry (Option slot/sub-slot), not a Candidate
-            "{}/{}-{}:{slot}/{}",
-            entry.category,
-            entry.package,
-            merge_bound_version(&entry.outcome)?,
-            entry.sub_slot.as_deref().unwrap_or(slot)
-        );
-        let routed = holder_has_route(HolderRouteArgs {
-            gate: ctx.gate(),
-            config: ctx.config,
-            root: ctx.root,
-            holder: &(
-                consumer.category.clone(),
-                consumer.package.clone(),
-                consumer.version.clone(),
-            ),
-            provider: &provider,
-            new_provider: &[new],
-            with_bdeps: ctx.with_bdeps,
-        })
-        .is_some();
-        if routed {
-            continue;
-        }
-        seed_consumer(&mut request, &consumer_cp);
-        pins.push((r.consumer.clone(), format!("{}/{}", provider.0, provider.1)));
-        providers.push(provider);
-        // The scan files one refusal per consumer: every other move its record pins is held too.
-        for (other, other_cpv) in pinned_moves(ctx, result, consumer) {
-            pins.push((other_cpv, format!("{}/{}", other.0, other.1)));
-            providers.push(other);
-        }
-    }
-    providers.sort();
-    providers.dedup();
-    pins.sort();
-    pins.dedup();
-    (!providers.is_empty()).then_some(PinHold {
-        request,
-        providers,
-        pins,
-    })
-}
-
-/// Makes the consumer a root of the complete graph, as a world member is.
-fn seed_consumer(request: &mut ResolveRequest, consumer_cp: &(String, String)) {
-    let seed = format!("{}/{}", consumer_cp.0, consumer_cp.1);
-    if !request.config.complete_seed_atoms.contains(&seed) {
-        request.config.complete_seed_atoms.push(seed);
-    }
-}
-
 /// The recorded runtime dependency texts of an installed package and its USE.
 pub(crate) fn recorded_runtime(
     root: &Path,
@@ -454,41 +364,6 @@ pub(crate) fn recorded_runtime(
         .collect();
     let use_flags = read_vdb_flag_set(root, &pkg.category, &pkg.package, &pkg.version, "USE");
     (texts, use_flags)
-}
-
-/// The other providers the plan moves whose new version the consumer's record
-/// rejects, each with the consumer's cpv.
-fn pinned_moves(
-    ctx: &ResolveCtx<'_>,
-    result: &GraphResult,
-    consumer: &InstalledPackage,
-) -> Vec<((String, String), String)> {
-    let (texts, use_flags) = recorded_runtime(ctx.root, consumer);
-    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-    let mut out = Vec::new();
-    for e in &result.entries {
-        let Some(version) = merge_bound_version(&e.outcome) else {
-            continue;
-        };
-        let provider = (e.category.clone(), e.package.clone());
-        let slot = e.slot.as_deref().unwrap_or("0");
-        let new = format!(
-            // match-str-ok: merge-list entry (Option slot/sub-slot), not a Candidate
-            "{}/{}-{version}:{slot}/{}",
-            e.category,
-            e.package,
-            e.sub_slot.as_deref().unwrap_or(slot)
-        );
-        // A binding alone is mended by a rebuild; only a versioned pin holds a move back.
-        let pinned = tree_route_atoms(&texts, &use_flags, &provider)
-            .iter()
-            .filter(|a| parse_dep_atom(a, "co_upgrade").is_some_and(|p| p.version.is_some()))
-            .any(|a| !provider_atoms_accept(std::slice::from_ref(a), &new));
-        if pinned {
-            out.push((provider, consumer.cpv()));
-        }
-    }
-    out
 }
 
 /// The refusal text for a package no version of which can be installed
@@ -528,60 +403,6 @@ pub(crate) fn refusal_text(
          !!! They need the installed {provider} and {why}.\n\
          !!! Unmerge all of them to allow the move, or drop {request} from the request."
     )
-}
-
-/// The refusal text when the held walk had to drop a package the user wants
-/// installed (a world or requested package the first walk would newly merge)
-/// because no visible version of it accepts the provider staying put. `None`
-/// when the held plan is consistent. Never end with a package left unmet.
-pub(crate) fn hold_refusal(
-    req: &ResolveRequest,
-    result: &GraphResult,
-    held: &GraphResult,
-    hold: &PinHold,
-) -> Option<String> {
-    let wanted = |cat: &str, pkg: &str| {
-        req.atoms
-            .iter()
-            .chain(&req.config.complete_seed_atoms)
-            .filter_map(|a| parse_dep_atom(a, "co_upgrade"))
-            .any(|a| (a.category.as_str(), a.package.as_str()) == (cat, pkg))
-    };
-    let dropped: Vec<String> = result
-        .entries
-        .iter()
-        .filter(|e| {
-            matches!(e.outcome, PretendOutcome::New { .. }) && wanted(&e.category, &e.package)
-        })
-        .filter(|e| {
-            !held
-                .entries
-                .iter()
-                .any(|h| (&h.category, &h.package) == (&e.category, &e.package))
-        })
-        .map(|e| format!("{}/{}", e.category, e.package))
-        .collect();
-    if dropped.is_empty() {
-        return None;
-    }
-    let (consumer, provider) = hold.pins.first()?;
-    Some(hold_message(&dropped.join(", "), consumer, provider))
-}
-
-/// Whether the held walk may replace the first one: it holds back nothing the
-/// first walk did not, apart from the held providers.
-pub(crate) fn hold_is_clean(
-    result: &GraphResult,
-    again: &GraphResult,
-    held: &[(String, String)],
-) -> bool {
-    again.skipped_updates.iter().all(|row| {
-        held.contains(&(row.category.clone(), row.package.clone()))
-            || result.skipped_updates.iter().any(|old| {
-                (&old.category, &old.package, &old.slot, &old.atom)
-                    == (&row.category, &row.package, &row.slot, &row.atom)
-            })
-    })
 }
 
 /// Every non-blocker atom the dependency strings `texts` (flattened against

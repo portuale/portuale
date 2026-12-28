@@ -453,17 +453,15 @@ pub(crate) struct MergeSameSlotConflictsArgs<'a> {
     pub(crate) pullers: &'a SlotPullers,
     pub(crate) config: &'a portage_profile::Config,
     pub(crate) root: &'a Path,
-    pub(crate) refile_singletons: bool,
     pub(crate) gate: CategoryGate<'a>,
     pub(crate) entries: &'a [GraphEntry],
 }
 
 /// Merges records sharing one `(category, package, slot)` into a single joint
 /// record before the direct solve, so the solver sees the whole contention at
-/// once. Parents re-file from the live pullers under *every* instance the atom
-/// fully satisfies. Singleton groups pass through untouched (unless
-/// `refile_singletons`); a merged record inherits the first record's display
-/// fields.
+/// once. Parents re-file from the live pullers, which name the packages walked
+/// after the collision too, under *every* instance the atom fully satisfies. A
+/// merged record inherits the first record's display fields.
 // Portage: depgraph.py, slot_collision_handler (per-slot handler)
 pub(crate) fn merge_same_slot_conflicts(args: MergeSameSlotConflictsArgs<'_>) -> Vec<SlotConflict> {
     let MergeSameSlotConflictsArgs {
@@ -471,7 +469,6 @@ pub(crate) fn merge_same_slot_conflicts(args: MergeSameSlotConflictsArgs<'_>) ->
         pullers,
         config,
         root,
-        refile_singletons,
         gate,
         entries,
     } = args;
@@ -496,13 +493,6 @@ pub(crate) fn merge_same_slot_conflicts(args: MergeSameSlotConflictsArgs<'_>) ->
     let mut merged = Vec::with_capacity(conflicts.len());
     for key in order {
         let idxs = &groups[&key];
-        if idxs.len() == 1 && !refile_singletons {
-            // The common backtracking-on case keeps the mid-pass record
-            // (and its first-hit filing, unlike the refile below, which
-            // files under every satisfied instance).
-            merged.push(conflicts[idxs[0]].clone());
-            continue;
-        }
         // Ordered instance union by (version, installed); the first
         // record's display payload wins per instance.
         let mut instances: Vec<SlotConflictInstance> = Vec::new();
@@ -522,12 +512,13 @@ pub(crate) fn merge_same_slot_conflicts(args: MergeSameSlotConflictsArgs<'_>) ->
             for (pc, pp, pv, atom) in cp_pullers {
                 let use_deps = parent_use.use_deps((pc, pp, pv), atom);
                 for (ii, inst) in instances.iter().enumerate() {
-                    // Same probe as `direct_solve_atom_matches` (tree slot/sub-slot,
-                    // USE against resolved flags); installed instances use vdb.
-                    let sub = if inst.installed {
-                        inst.sub_slot.clone()
-                    } else {
+                    // Same probe as `direct_solve_atom_matches`: USE against resolved
+                    // flags; installed instances use vdb.
+                    // A binary the tree does not have keeps the sub-slot it was found with.
+                    let sub = if inst.sub_slot.is_empty() {
                         slot_conflict_meta(gate, category, package, &inst.version).0
+                    } else {
+                        inst.sub_slot.clone()
                     };
                     let match_str = if sub.is_empty() {
                         // match-str-ok: partial form (no ::repo) built from a record's or tuple's version/slot fields; match_str would add the repo

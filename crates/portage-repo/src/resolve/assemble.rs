@@ -389,6 +389,7 @@ pub(crate) fn assemble_result(
         held_back_use,
         held_back_no_route: Vec::new(),
         pin_holds: Vec::new(),
+        breaks_installed: false,
         blocked_orphans: Vec::new(),
         removal_owners: Vec::new(),
         stale_pin_refusals,

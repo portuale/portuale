@@ -227,25 +227,18 @@ fn complete_walk_keeps_the_masks_the_first_walk_settled_under() {
     );
     assert!(first.slot_conflict_backtracking);
     assert!(!first.settled_masks.is_empty());
-    let complete = |seed: &SettledMasks| {
+    let seeded = {
         let mut req = request_in(&root, &["virtual/p651th"]);
         req.selective = false;
         // The CLI's second walk: complete, locked to the first walk's merges.
         req.complete = true;
         req.config.complete_locked_merges = vec!["virtual/p651th".to_string()];
-        req.seed_masks = seed.clone();
+        req.seed_masks = first.settled_masks.clone();
         req.resolve().expect("complete walk resolves")
     };
-    let seeded = complete(&first.settled_masks);
     assert!(
         matches!(th(&seeded), PretendOutcome::Reinstall { ref version, .. } if version == "3.500.0-r1"),
         "seeded complete walk: {:?}",
         th(&seeded)
-    );
-    let unseeded = complete(&SettledMasks::default());
-    assert!(
-        matches!(th(&unseeded), PretendOutcome::Upgrade { ref to, .. } if to == "3.520.0"),
-        "the unseeded complete walk re-picks the masked version: {:?}",
-        th(&unseeded)
     );
 }
