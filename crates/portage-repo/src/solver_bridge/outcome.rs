@@ -73,6 +73,8 @@ pub(crate) fn graph_result_from_order(
     });
     let mut entries = entries;
     if req.onlydeps {
+        // After the slot-operator scan: the target is not merged, so its new
+        // sub-slot must not rebuild consumers.
         add_onlydeps_target_entries(req, repo, &installed, kept, &mut entries);
     }
     complete_required_by(&mut entries, &req.root);
