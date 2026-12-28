@@ -1436,7 +1436,6 @@ pub(crate) fn run_build_scheduler(
         policy,
         display,
     } = args;
-    use std::sync::mpsc;
 
     let n = entries.len();
     // `cat/pkg` -> the row indices carrying it, in merge order. A slot
@@ -1458,48 +1457,21 @@ pub(crate) fn run_build_scheduler(
             .push(i);
     }
 
-    let mut deps = wait_edges(entries, &cp_to_indices);
     let stage_build = std::env::var_os(STAGE_BUILD).is_some_and(|v| v == "1");
-    if stage_build {
-        for (i, ds) in deps.iter_mut().enumerate() {
-            ds.retain(|&d| !build_dep_on_other_root(entries, i, d));
-        }
-    }
-    add_build_dep_edges(entries, &cp_to_indices, &mut deps, stage_build);
-    add_blocker_edges(entries, &cp_to_indices, &mut deps);
-    // Add the order edges that run through installed packages, except where
-    // they would close a cycle the plan itself does not have.
-    // A bridge dependency that fails or is skipped leaves its old version
-    // installed, so it releases the dependent instead of stranding it.
-    let mut bridged: HashSet<(usize, usize)> = HashSet::new();
-    for (i, j) in super::installed_bridge::installed_bridge_edges(entries, root) {
-        if !super::installed_bridge::reaches(&deps, j, i) && deps[i].insert(j) {
-            bridged.insert((i, j));
-        }
-    }
-    // Inside a cycle post-merge edges do not gate a build; everything
-    // else dispatches exactly as before.
-    // Portage: _emerge/Scheduler.py, _find_cyclic_nodes
-    let adj: Vec<Vec<usize>> = deps
-        .iter()
-        .map(|ds| {
-            let mut v: Vec<usize> = ds.iter().copied().collect();
-            v.sort_unstable();
-            v
-        })
-        .collect();
-    let cyclic = cyclic_nodes(&adj);
-    let mut blocking = blocking_deps(entries, &deps, &cyclic);
-    cut_forward_runtime_in_rings(entries, &mut blocking);
+    let graph = scheduler_graph(entries, &cp_to_indices, root, stage_build);
     if stage_build {
         let name = |n: usize| format!("{}/{}", entries[n].category, entries[n].package);
-        for (i, b) in blocking.iter().enumerate() {
+        for (i, b) in graph.blocking.iter().enumerate() {
             let mut waits: Vec<String> = b.iter().map(|&d| name(d)).collect();
             waits.sort();
-            let mut all: Vec<String> = deps[i]
+            let mut all: Vec<String> = graph.deps[i]
                 .iter()
                 .map(|&d| {
-                    let mark = if bridged.contains(&(i, d)) { "~" } else { "" };
+                    let mark = if graph.bridged.contains(&(i, d)) {
+                        "~"
+                    } else {
+                        ""
+                    };
                     format!("{mark}{}", name(d))
                 })
                 .collect();
@@ -1507,7 +1479,11 @@ pub(crate) fn run_build_scheduler(
             eprintln!(
                 "stage build: {} #{i}{} waits on {} | all: {}",
                 name(i),
-                if cyclic.contains(&i) { " (cycle)" } else { "" },
+                if graph.cyclic.contains(&i) {
+                    " (cycle)"
+                } else {
+                    ""
+                },
                 waits.join(" "),
                 all.join(" ")
             );
@@ -1552,10 +1528,9 @@ pub(crate) fn run_build_scheduler(
 
     // Entries that need no build count as already merged, so their
     // dependents become dispatchable immediately.
-    let mut merged: HashSet<usize> = (0..n)
+    let merged: HashSet<usize> = (0..n)
         .filter(|&i| !scheduler_needs_build(&entries[i]))
         .collect();
-    let needs_work = |i: usize| -> bool { scheduler_needs_build(&entries[i]) };
     // An entry whose build directory cannot be told has no key and fails
     // on its own when it starts.
     let builddirs: Vec<Option<PathBuf>> = entries
@@ -1566,14 +1541,6 @@ pub(crate) fn run_build_scheduler(
             Some(pretend_pass::builddir_path(&tmpdir, entry, version))
         })
         .collect();
-    let mut started: HashSet<usize> = HashSet::new();
-    let mut uninstall_ran: HashSet<usize> = HashSet::new();
-    let mut skip: HashSet<usize> = HashSet::new();
-    let mut ledger = Ledger::default();
-    let mut unreported: Vec<String> = Vec::new();
-    let mut gone: HashSet<usize> = HashSet::new();
-    let mut pass_report = MergePassReport::default();
-    let mut pending_rebuilds = PendingRebuilds::default();
     let source_paths = |entry: &GraphEntry| source_paths_for(options, entry, portage_tmpdir);
     let report = FailReport {
         root,
@@ -1584,118 +1551,306 @@ pub(crate) fn run_build_scheduler(
         quiet_fail: options.quiet_fail,
         implicit_iuse: profile_implicit_iuse(options),
     };
-    // Every build/merge half below prints its entry's own snapshot.
-    let mut progress = merge_progress_map(entries);
-    // A fatal failure (`--keep-going`) ends the pass like Portage's
-    // `_keep_scheduling` gate: what never ran re-plans in a resumed pass
-    // with restarted counters. Only postinst failures halt this way (a
-    // build failure leaves already-running work to land in the same pass,
-    // matching the pinned `-j` keep-going shape).
-    let mut resumed = false;
-    // Finished builds whose merge waits for idle builders, in finish
-    // order. Drained one at a time whenever no build runs, so a queued
-    // system merge never runs beside another merge or build.
-    // Portage: _emerge/Scheduler.py, _merge_wait_queue
-    let mut wait_queue: VecDeque<(usize, PathBuf)> = VecDeque::new();
-    // System merges' still-unmerged runtime children: while non-empty and
-    // builds run, no new build starts. Per-run state, dropped on return
-    // like Portage drops it in the merge-loop cleanup.
-    // Portage: _emerge/Scheduler.py, _unsatisfied_system_deps
-    let mut unsatisfied_system_deps: BTreeSet<usize> = BTreeSet::new();
+    let ctx = SchedulerContext {
+        entries,
+        repos,
+        root,
+        portage_tmpdir,
+        options,
+        keep_going,
+        buildpkg,
+        buildpkg_exclude,
+        policy,
+        display,
+        cp_to_idx,
+        cp_to_indices,
+        deps: graph.deps,
+        bridged: graph.bridged,
+        blocking: graph.blocking,
+        wait_set,
+        hold,
+        builddirs,
+        report,
+    };
+    let mut state = SchedulerState {
+        progress: merge_progress_map(entries),
+        merged,
+        started: HashSet::new(),
+        uninstall_ran: HashSet::new(),
+        skip: HashSet::new(),
+        gone: HashSet::new(),
+        ledger: Ledger::default(),
+        unreported: Vec::new(),
+        pass_report: MergePassReport::default(),
+        pending_rebuilds: PendingRebuilds::default(),
+        resumed: false,
+        wait_queue: VecDeque::new(),
+        unsatisfied_system_deps: BTreeSet::new(),
+    };
 
     // The up-front `pkg_pretend` pass runs before any build, its outputs
     // replayed in merge-list order. Without `--keep-going` a failure
     // aborts before anything builds; with it the failed entries and their
     // dependents are dropped and the rest merges.
     // Portage: _emerge/Scheduler.py, _run_pkg_pretend
-    let pretend_failures = {
-        // The replay sink is stdout: `pkg_pretend` output is important
-        // enough to bypass `--quiet`/`--jobs`, like Portage. The lock
-        // must drop before the loop below prints anything itself.
-        let stdout = std::io::stdout();
-        let mut replay = stdout.lock();
-        let wrapped: Vec<SourcePretendEntry<'_>> = entries
-            .iter()
-            .map(|entry| SourcePretendEntry {
-                entry,
-                repos,
-                root,
-                portage_tmpdir,
-                options,
-            })
-            .collect();
-        run_pretend_pass(RunPretendPassArgs {
-            entries: &wrapped,
-            jobs: policy.max_jobs(),
-            replay: &mut replay,
-        })
-    };
-    if keep_going && !pretend_failures.is_empty() {
-        let failed: Vec<usize> = pretend_failures.iter().map(|(idx, _)| *idx).collect();
-        for (idx, e) in &pretend_failures {
-            if !ledger.failed(&report, &entries[*idx], e) {
-                unreported.push(e.clone());
-            }
-        }
-        for &idx in &failed {
-            let failed_cpv = resume_cpv(&entries[idx]);
-            let failed_cp = (entries[idx].category.clone(), entries[idx].package.clone());
-            for (i, e) in entries.iter().enumerate() {
-                let same = match &failed_cpv {
-                    Some(cpv) => resume_cpv(e).as_ref() == Some(cpv),
-                    None => (e.category.clone(), e.package.clone()) == failed_cp,
-                };
-                if same {
-                    gone.insert(i);
-                }
-            }
-        }
-        for &idx in &failed {
-            let mut skipped = Vec::new();
-            scheduler_skip_dependents(SchedulerSkipDependentsArgs {
-                idx,
-                entries,
-                cp_to_idx: &cp_to_idx,
-                report: &report,
-                skip: &mut skip,
-                skipped: &mut skipped,
-            });
-        }
-        skip_left_blocked(SkipLeftBlockedArgs {
-            entries,
-            merged: &merged,
-            skip: &mut skip,
-            gone: &gone,
-            cp_to_idx: &cp_to_idx,
-            report: &report,
-        });
-        let remaining: Vec<usize> = (0..n)
-            .filter(|&i| needs_work(i) && !skip.contains(&i) && !gone.contains(&i))
-            .collect();
-        if (0..n).any(|i| !gone.contains(&i)) {
-            ledger.resuming(report.quiet);
-            resumed = true;
-            pass_report.resumed = true;
-            let rerun: Vec<GraphEntry> = remaining.iter().map(|&i| entries[i].clone()).collect();
-            for (k, m) in merge_progress_map(&rerun).into_iter().enumerate() {
-                progress[remaining[k]] = m;
-            }
-            if !remaining.is_empty() {
-                display.reset_for_resume(remaining.len());
-                resave_resume_list(root, &remaining, entries);
-            }
-        }
+    let pretend_failures = run_upfront_pretend(&ctx);
+    if ctx.keep_going && !pretend_failures.is_empty() {
+        apply_pretend_failures(&ctx, &mut state, pretend_failures);
     } else if finish_failed_pretend(FinishFailedPretendArgs {
-        report: &report,
-        entries,
+        report: &ctx.report,
+        entries: ctx.entries,
         failures: pretend_failures,
-        keep_going,
+        keep_going: ctx.keep_going,
     })? {
-        return Ok(pass_report);
+        return Ok(state.pass_report);
     }
 
-    let loop_result = std::thread::scope(|scope| -> Result<(), String> {
+    run_scheduler_loop(&ctx, &mut state)?;
+
+    // An entry that never started while nothing failed or was skipped means
+    // the wait graph holds a dependency that can never merge. Saying so beats
+    // finishing with rc 0 and packages missing from the system.
+    let stuck = stuck_entries(&ctx, &state);
+    // The resumed pass: whatever never ran because a dependency failed is
+    // dropped with a notice.
+    // Portage: Scheduler.py, _merge (resume loop), _calc_resume_list
+    report_dropped_dependents(&ctx, &mut state);
+    if !stuck.is_empty() && state.skip.is_empty() && !state.ledger.has_failures() {
+        // `finish` only reports recorded failures; this is none, so say it here.
+        let message = format!(
+            "emerge: the merge list cannot proceed:\n{}",
+            stuck.join("\n")
+        );
+        eprintln!("{message}");
+        return Err(MergePassError {
+            message,
+            report: state.pass_report,
+        });
+    }
+    let first = (!state.unreported.is_empty()).then(|| state.unreported.join("\n"));
+    let result = match state.ledger.finish(&ctx.report, ctx.keep_going, first) {
+        Ok(()) => Ok(state.pass_report),
+        Err(message) => Err(MergePassError {
+            message,
+            report: state.pass_report,
+        }),
+    };
+    state.pending_rebuilds.warn_pending();
+    result
+}
+
+/// The wait graph of one scheduler pass and the rows still in a ring.
+struct SchedulerGraph {
+    deps: Vec<HashSet<usize>>,
+    bridged: HashSet<(usize, usize)>,
+    blocking: Vec<HashSet<usize>>,
+    cyclic: HashSet<usize>,
+}
+
+/// Builds the wait graph of one scheduler pass and cuts the waits that do
+/// not gate a build.
+fn scheduler_graph(
+    entries: &[GraphEntry],
+    cp_to_indices: &HashMap<(String, String), Vec<usize>>,
+    root: &Path,
+    stage_build: bool,
+) -> SchedulerGraph {
+    let mut deps = wait_edges(entries, cp_to_indices);
+    if stage_build {
+        for (i, ds) in deps.iter_mut().enumerate() {
+            ds.retain(|&d| !build_dep_on_other_root(entries, i, d));
+        }
+    }
+    add_build_dep_edges(entries, cp_to_indices, &mut deps, stage_build);
+    add_blocker_edges(entries, cp_to_indices, &mut deps);
+    // Add the order edges that run through installed packages, except where
+    // they would close a cycle the plan itself does not have.
+    // A bridge dependency that fails or is skipped leaves its old version
+    // installed, so it releases the dependent instead of stranding it.
+    let mut bridged: HashSet<(usize, usize)> = HashSet::new();
+    for (i, j) in super::installed_bridge::installed_bridge_edges(entries, root) {
+        if !super::installed_bridge::reaches(&deps, j, i) && deps[i].insert(j) {
+            bridged.insert((i, j));
+        }
+    }
+    // Inside a cycle post-merge edges do not gate a build; everything
+    // else dispatches exactly as before.
+    // Portage: _emerge/Scheduler.py, _find_cyclic_nodes
+    let adj: Vec<Vec<usize>> = deps
+        .iter()
+        .map(|ds| {
+            let mut v: Vec<usize> = ds.iter().copied().collect();
+            v.sort_unstable();
+            v
+        })
+        .collect();
+    let cyclic = cyclic_nodes(&adj);
+    let mut blocking = blocking_deps(entries, &deps, &cyclic);
+    cut_forward_runtime_in_rings(entries, &mut blocking);
+    SchedulerGraph {
+        deps,
+        bridged,
+        blocking,
+        cyclic,
+    }
+}
+
+/// The fixed inputs and derived wait graph of one scheduler pass.
+struct SchedulerContext<'a, 'r> {
+    entries: &'a [GraphEntry],
+    repos: &'a [RepoConfig],
+    root: &'a Path,
+    portage_tmpdir: &'a Path,
+    options: &'a ebuild_merge::MergeOptions,
+    keep_going: bool,
+    buildpkg: Option<&'a ebuild_package::PackageOptions>,
+    buildpkg_exclude: &'a [String],
+    policy: &'a dyn mrg_director::SchedulerPolicy,
+    display: &'a StatusDisplay,
+    cp_to_idx: HashMap<(String, String), usize>,
+    cp_to_indices: HashMap<(String, String), Vec<usize>>,
+    deps: Vec<HashSet<usize>>,
+    bridged: HashSet<(usize, usize)>,
+    blocking: Vec<HashSet<usize>>,
+    wait_set: HashSet<usize>,
+    hold: Vec<bool>,
+    builddirs: Vec<Option<PathBuf>>,
+    report: FailReport<'r>,
+}
+
+/// Mutable bookkeeping of one scheduler pass.
+struct SchedulerState {
+    // Every build/merge half below prints its entry's own snapshot.
+    progress: Vec<mrg_director::MergeProgress>,
+    merged: HashSet<usize>,
+    started: HashSet<usize>,
+    uninstall_ran: HashSet<usize>,
+    skip: HashSet<usize>,
+    gone: HashSet<usize>,
+    ledger: Ledger,
+    unreported: Vec<String>,
+    pass_report: MergePassReport,
+    pending_rebuilds: PendingRebuilds,
+    // A fatal failure (`--keep-going`) ends the pass like Portage's
+    // `_keep_scheduling` gate: what never ran re-plans in a resumed pass
+    // with restarted counters. Only postinst failures halt this way (a
+    // build failure leaves already-running work to land in the same pass,
+    // matching the pinned `-j` keep-going shape).
+    resumed: bool,
+    // Finished builds whose merge waits for idle builders, in finish
+    // order. Drained one at a time whenever no build runs, so a queued
+    // system merge never runs beside another merge or build.
+    // Portage: _emerge/Scheduler.py, _merge_wait_queue
+    wait_queue: VecDeque<(usize, PathBuf)>,
+    // System merges' still-unmerged runtime children: while non-empty and
+    // builds run, no new build starts. Per-run state, dropped on return
+    // like Portage drops it in the merge-loop cleanup.
+    // Portage: _emerge/Scheduler.py, _unsatisfied_system_deps
+    unsatisfied_system_deps: BTreeSet<usize>,
+}
+
+/// Runs the up-front `pkg_pretend` pass over the build-bound entries.
+fn run_upfront_pretend(ctx: &SchedulerContext<'_, '_>) -> Vec<(usize, String)> {
+    // The replay sink is stdout: `pkg_pretend` output is important
+    // enough to bypass `--quiet`/`--jobs`, like Portage. The lock
+    // must drop before the loop below prints anything itself.
+    let stdout = std::io::stdout();
+    let mut replay = stdout.lock();
+    let wrapped: Vec<SourcePretendEntry<'_>> = ctx
+        .entries
+        .iter()
+        .map(|entry| SourcePretendEntry {
+            entry,
+            repos: ctx.repos,
+            root: ctx.root,
+            portage_tmpdir: ctx.portage_tmpdir,
+            options: ctx.options,
+        })
+        .collect();
+    run_pretend_pass(RunPretendPassArgs {
+        entries: &wrapped,
+        jobs: ctx.policy.max_jobs(),
+        replay: &mut replay,
+    })
+}
+
+/// Applies the `--keep-going` handling of up-front `pkg_pretend` failures.
+fn apply_pretend_failures(
+    ctx: &SchedulerContext<'_, '_>,
+    state: &mut SchedulerState,
+    pretend_failures: Vec<(usize, String)>,
+) {
+    let entries = ctx.entries;
+    let failed: Vec<usize> = pretend_failures.iter().map(|(idx, _)| *idx).collect();
+    for (idx, e) in &pretend_failures {
+        if !state.ledger.failed(&ctx.report, &entries[*idx], e) {
+            state.unreported.push(e.clone());
+        }
+    }
+    for &idx in &failed {
+        let failed_cpv = resume_cpv(&entries[idx]);
+        let failed_cp = (entries[idx].category.clone(), entries[idx].package.clone());
+        for (i, e) in entries.iter().enumerate() {
+            let same = match &failed_cpv {
+                Some(cpv) => resume_cpv(e).as_ref() == Some(cpv),
+                None => (e.category.clone(), e.package.clone()) == failed_cp,
+            };
+            if same {
+                state.gone.insert(i);
+            }
+        }
+    }
+    for &idx in &failed {
+        let mut skipped = Vec::new();
+        scheduler_skip_dependents(SchedulerSkipDependentsArgs {
+            idx,
+            entries,
+            cp_to_idx: &ctx.cp_to_idx,
+            report: &ctx.report,
+            skip: &mut state.skip,
+            skipped: &mut skipped,
+        });
+    }
+    skip_left_blocked(SkipLeftBlockedArgs {
+        entries,
+        merged: &state.merged,
+        skip: &mut state.skip,
+        gone: &state.gone,
+        cp_to_idx: &ctx.cp_to_idx,
+        report: &ctx.report,
+    });
+    let remaining: Vec<usize> = (0..entries.len())
+        .filter(|&i| {
+            scheduler_needs_build(&entries[i])
+                && !state.skip.contains(&i)
+                && !state.gone.contains(&i)
+        })
+        .collect();
+    if (0..entries.len()).any(|i| !state.gone.contains(&i)) {
+        state.ledger.resuming(ctx.report.quiet);
+        state.resumed = true;
+        state.pass_report.resumed = true;
+        let rerun: Vec<GraphEntry> = remaining.iter().map(|&i| entries[i].clone()).collect();
+        for (k, m) in merge_progress_map(&rerun).into_iter().enumerate() {
+            state.progress[remaining[k]] = m;
+        }
+        if !remaining.is_empty() {
+            ctx.display.reset_for_resume(remaining.len());
+            resave_resume_list(ctx.root, &remaining, entries);
+        }
+    }
+}
+
+/// Runs the dispatch and resume loop until no build remains.
+fn run_scheduler_loop(
+    ctx: &SchedulerContext<'_, '_>,
+    state: &mut SchedulerState,
+) -> Result<(), String> {
+    use std::sync::mpsc;
+
+    std::thread::scope(|scope| -> Result<(), String> {
         let (tx, rx) = mpsc::channel::<(usize, Result<PathBuf, String>)>();
+        let n = ctx.entries.len();
         loop {
             let mut halted = false;
             let mut in_flight = 0usize;
@@ -1706,148 +1861,71 @@ pub(crate) fn run_build_scheduler(
                 // dispatches, so a merge freed by one landing never builds
                 // beside a still-queued one.
                 // Portage: _emerge/Scheduler.py, _schedule_tasks
-                while in_flight == 0 && !wait_queue.is_empty() {
-                    let (qidx, qpath) = wait_queue.pop_front().expect("non-empty");
-                    display.set_merge_wait(wait_queue.len());
-                    observe_task_waiting(
-                        &entries[qidx],
-                        false,
-                        &entry_merge_root(&entries[qidx], root),
-                    );
-                    let failure = land_built_entry(LandBuiltEntryArgs {
-                        idx: qidx,
-                        path: &qpath,
-                        entries,
-                        repos,
-                        root,
-                        portage_tmpdir,
-                        options,
-                        progress: &progress,
-                        display,
-                    });
-                    note_landed(NoteLandedArgs {
-                        idx: qidx,
-                        failure,
-                        entries,
-                        deps: &deps,
-                        wait_set: &wait_set,
-                        unsatisfied_system_deps: &mut unsatisfied_system_deps,
-                        cp_to_idx: &cp_to_idx,
-                        root,
-                        system_gate_forced: options.system_gate_forced,
-                        keep_going,
-                        report: &report,
-                        ledger: &mut ledger,
-                        unreported: &mut unreported,
-                        merged: &mut merged,
-                        skip: &mut skip,
-                        gone: &mut gone,
-                        pass_report: &mut pass_report,
-                        display,
-                        halted: &mut halted,
-                        pending_rebuilds: &mut pending_rebuilds,
-                    });
+                if in_flight == 0 {
+                    drain_wait_queue(ctx, state, &mut halted);
                 }
                 // Uninstall rows run once their anchors have landed, before
                 // any later build starts. After a failure too: a build that
                 // was running then has merged, and must not stay beside the
                 // package it blocks.
-                for (idx, entry) in entries.iter().enumerate() {
-                    if !is_uninstall(entry) || uninstall_ran.contains(&idx) {
-                        continue;
-                    }
-                    if halted && !keep_going && entry.required_by.is_empty() {
-                        continue;
-                    }
-                    let anchors_done = entry.required_by.iter().all(|cp| {
-                        cp_to_indices.get(cp).into_iter().flatten().all(|&j| {
-                            !needs_work(j)
-                                || merged.contains(&j)
-                                || skip.contains(&j)
-                                || gone.contains(&j)
-                        })
-                    });
-                    if !anchors_done {
-                        continue;
-                    }
-                    uninstall_ran.insert(idx);
-                    let cp_failed = |cp: &(String, String)| {
-                        cp_to_indices.get(cp).into_iter().flatten().any(|&i| {
-                            gone.contains(&i) || (skip.contains(&i) && !merged.contains(&i))
-                        })
-                    };
-                    if uninstall_waits_on_gone(entry, cp_failed) {
-                        continue;
-                    }
-                    let entry_root = entry_merge_root(entry, root);
-                    if let Err(e) = run_uninstall_entry(RunUninstallEntryArgs {
-                        entry,
-                        root: &entry_root,
-                        portage_tmpdir,
-                        options,
-                    }) {
-                        if !ledger.failed(&report, entry, &e) {
-                            unreported.push(e);
-                        }
-                        if !keep_going {
-                            halted = true;
-                            break;
-                        }
-                    }
-                }
+                run_ready_uninstalls(ctx, state, &mut halted);
                 // `max_jobs` caps concurrency, then `should_start` gates one more
                 // build on the live load average. The first build is never
                 // gated, so the DAG cannot deadlock.
-                while !halted && in_flight < policy.max_jobs() {
-                    if !policy.should_start(in_flight, system_loadavg_1min()) {
+                while !halted && in_flight < ctx.policy.max_jobs() {
+                    if !ctx.policy.should_start(in_flight, system_loadavg_1min()) {
                         break;
                     }
                     // While a system package waits on unmerged runtime deps,
                     // start nothing new once a build runs; the idle build
                     // keeps forward progress.
-                    if system_deps_hold_new_builds(in_flight, &unsatisfied_system_deps) {
+                    if system_deps_hold_new_builds(in_flight, &state.unsatisfied_system_deps) {
                         break;
                     }
                     let next = (0..n).find(|&i| {
-                        needs_work(i)
-                            && !started.contains(&i)
-                            && !skip.contains(&i)
-                            && !gone.contains(&i)
-                            && !merged.contains(&i)
-                            && builddir_is_free(&builddirs, i, |j| {
-                                started.contains(&j)
-                                    && !merged.contains(&j)
-                                    && !skip.contains(&j)
-                                    && !gone.contains(&j)
+                        scheduler_needs_build(&ctx.entries[i])
+                            && !state.started.contains(&i)
+                            && !state.skip.contains(&i)
+                            && !state.gone.contains(&i)
+                            && !state.merged.contains(&i)
+                            && builddir_is_free(&ctx.builddirs, i, |j| {
+                                state.started.contains(&j)
+                                    && !state.merged.contains(&j)
+                                    && !state.skip.contains(&j)
+                                    && !state.gone.contains(&j)
                             })
-                            && blocking[i].iter().all(|&d| {
-                                merged.contains(&d)
-                                    || (bridged.contains(&(i, d))
-                                        && (gone.contains(&d) || skip.contains(&d)))
+                            && ctx.blocking[i].iter().all(|&d| {
+                                state.merged.contains(&d)
+                                    || (ctx.bridged.contains(&(i, d))
+                                        && (state.gone.contains(&d) || state.skip.contains(&d)))
                             })
                     });
                     let Some(idx) = next else { break };
-                    started.insert(idx);
+                    state.started.insert(idx);
                     dispatched_this_pass = true;
                     in_flight += 1;
                     // The `>>> Jobs:` line prints at dispatch, before the
                     // worker's `>>> Emerging` line.
-                    display.job_started();
+                    ctx.display.job_started();
                     // The worker closure is `move` and cannot borrow the map.
-                    let entry_progress = progress[idx];
+                    let entry_progress = state.progress[idx];
                     let tx = tx.clone();
-                    let bp = buildpkg.filter(|opts| {
+                    let bp = ctx.buildpkg.filter(|opts| {
                         entry_buildpkg_wanted(
-                            &entries[idx],
-                            repos,
-                            buildpkg_exclude,
+                            &ctx.entries[idx],
+                            ctx.repos,
+                            ctx.buildpkg_exclude,
                             opts.buildpkg_live,
                         )
                     });
-                    let entry = &entries[idx];
+                    let entry = &ctx.entries[idx];
                     // An `IDEPEND` dep builds and merges in the running root.
-                    let entry_root = entry_merge_root(entry, root);
+                    let entry_root = entry_merge_root(entry, ctx.root);
                     observe_task_started(entry, &entry_root, false, true);
+                    let repos = ctx.repos;
+                    let portage_tmpdir = ctx.portage_tmpdir;
+                    let options = ctx.options;
+                    let display = ctx.display;
                     scope.spawn(move || {
                         let root = entry_root.as_path();
                         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1883,97 +1961,22 @@ pub(crate) fn run_build_scheduler(
                     .recv()
                     .map_err(|e| format!("scheduler channel closed unexpectedly: {e}"))?;
                 in_flight -= 1;
-                if let Some(cpv) = event_cpv(&entries[idx]) {
-                    let log = source_paths_for(options, &entries[idx], portage_tmpdir)
-                        .map(|paths| paths.log);
-                    finish_build(&cpv, log.as_deref(), display);
-                }
-
-                let (failure, queued): (Option<(String, bool)>, bool) = match build_result {
-                    Ok(path) => {
-                        // The build slot is free before the serialized
-                        // merge starts, queued or not.
-                        display.build_finished();
-                        let entry_root = entry_merge_root(&entries[idx], root);
-                        observe_task_built(&entries[idx], &entry_root);
-                        // A gated merge always queues, landing FIFO once idle
-                        // instead of beside a running build.
-                        // Portage: _emerge/Scheduler.py, _build_exit
-                        if wait_set.contains(&idx) || hold[idx] {
-                            wait_queue.push_back((idx, path));
-                            display.set_merge_wait(wait_queue.len());
-                            observe_task_waiting(&entries[idx], true, &entry_root);
-                            (None, true)
-                        } else {
-                            (
-                                land_built_entry(LandBuiltEntryArgs {
-                                    idx,
-                                    path: &path,
-                                    entries,
-                                    repos,
-                                    root,
-                                    portage_tmpdir,
-                                    options,
-                                    progress: &progress,
-                                    display,
-                                }),
-                                false,
-                            )
-                        }
-                    }
-                    Err(e) => {
-                        display.job_failed();
-                        display.build_finished();
-                        observe_task_done(
-                            &entries[idx],
-                            &entry_merge_root(&entries[idx], root),
-                            false,
-                            true,
-                        );
-                        (Some((e, false)), false)
-                    }
-                };
-                // A queued merge is neither merged nor failed yet: only a
-                // landed build runs the shared bookkeeping.
-                if !queued {
-                    note_landed(NoteLandedArgs {
-                        idx,
-                        failure,
-                        entries,
-                        deps: &deps,
-                        wait_set: &wait_set,
-                        unsatisfied_system_deps: &mut unsatisfied_system_deps,
-                        cp_to_idx: &cp_to_idx,
-                        root,
-                        system_gate_forced: options.system_gate_forced,
-                        keep_going,
-                        report: &report,
-                        ledger: &mut ledger,
-                        unreported: &mut unreported,
-                        merged: &mut merged,
-                        skip: &mut skip,
-                        gone: &mut gone,
-                        pass_report: &mut pass_report,
-                        display,
-                        halted: &mut halted,
-                        pending_rebuilds: &mut pending_rebuilds,
-                    });
-                }
+                handle_build_result(ctx, state, idx, build_result, &mut halted);
             }
             // What never ran (a halted pass's leftovers, never a skipped or
             // failed entry) re-plans in a resumed pass with restarted counters.
             let remaining: Vec<usize> = (0..n)
                 .filter(|&i| {
-                    needs_work(i)
-                        && !started.contains(&i)
-                        && !skip.contains(&i)
-                        && !gone.contains(&i)
+                    scheduler_needs_build(&ctx.entries[i])
+                        && !state.started.contains(&i)
+                        && !state.skip.contains(&i)
+                        && !state.gone.contains(&i)
                 })
                 .collect();
             if remaining.is_empty() {
                 break;
             }
-            if !keep_going || !dispatched_this_pass {
+            if !ctx.keep_going || !dispatched_this_pass {
                 // Without `--keep-going` every failure returns early, so this arm
                 // is unreachable; without a single dispatch all pass the leftovers
                 // wait on a skipped or failed entry and join the dropped epilogue
@@ -1981,37 +1984,222 @@ pub(crate) fn run_build_scheduler(
                 break;
             }
             // Portage: Scheduler.py, _merge (resume loop), _calc_resume_list
-            ledger.resuming(report.quiet);
-            resumed = true;
-            pass_report.resumed = true;
-            display.reset_for_resume(remaining.len());
-            let rerun: Vec<GraphEntry> = remaining.iter().map(|&i| entries[i].clone()).collect();
+            state.ledger.resuming(ctx.report.quiet);
+            state.resumed = true;
+            state.pass_report.resumed = true;
+            ctx.display.reset_for_resume(remaining.len());
+            let rerun: Vec<GraphEntry> =
+                remaining.iter().map(|&i| ctx.entries[i].clone()).collect();
             for (k, m) in merge_progress_map(&rerun).into_iter().enumerate() {
-                progress[remaining[k]] = m;
+                state.progress[remaining[k]] = m;
             }
-            resave_resume_list(root, &remaining, entries);
+            resave_resume_list(ctx.root, &remaining, ctx.entries);
         }
         Ok(())
-    });
-    loop_result?;
+    })
+}
 
-    // An entry that never started while nothing failed or was skipped means
-    // the wait graph holds a dependency that can never merge. Saying so beats
-    // finishing with rc 0 and packages missing from the system.
-    let stuck: Vec<String> = (0..n)
+/// Lands queued merges in finish order while no build is in flight.
+fn drain_wait_queue(ctx: &SchedulerContext<'_, '_>, state: &mut SchedulerState, halted: &mut bool) {
+    while !state.wait_queue.is_empty() {
+        let (qidx, qpath) = state.wait_queue.pop_front().expect("non-empty");
+        ctx.display.set_merge_wait(state.wait_queue.len());
+        observe_task_waiting(
+            &ctx.entries[qidx],
+            false,
+            &entry_merge_root(&ctx.entries[qidx], ctx.root),
+        );
+        let failure = land_built_entry(LandBuiltEntryArgs {
+            idx: qidx,
+            path: &qpath,
+            entries: ctx.entries,
+            repos: ctx.repos,
+            root: ctx.root,
+            portage_tmpdir: ctx.portage_tmpdir,
+            options: ctx.options,
+            progress: &state.progress,
+            display: ctx.display,
+        });
+        note_landed(NoteLandedArgs {
+            idx: qidx,
+            failure,
+            entries: ctx.entries,
+            deps: &ctx.deps,
+            wait_set: &ctx.wait_set,
+            unsatisfied_system_deps: &mut state.unsatisfied_system_deps,
+            cp_to_idx: &ctx.cp_to_idx,
+            root: ctx.root,
+            system_gate_forced: ctx.options.system_gate_forced,
+            keep_going: ctx.keep_going,
+            report: &ctx.report,
+            ledger: &mut state.ledger,
+            unreported: &mut state.unreported,
+            merged: &mut state.merged,
+            skip: &mut state.skip,
+            gone: &mut state.gone,
+            pass_report: &mut state.pass_report,
+            display: ctx.display,
+            halted,
+            pending_rebuilds: &mut state.pending_rebuilds,
+        });
+    }
+}
+
+/// Runs uninstall rows whose anchor entries have landed.
+fn run_ready_uninstalls(
+    ctx: &SchedulerContext<'_, '_>,
+    state: &mut SchedulerState,
+    halted: &mut bool,
+) {
+    for (idx, entry) in ctx.entries.iter().enumerate() {
+        if !is_uninstall(entry) || state.uninstall_ran.contains(&idx) {
+            continue;
+        }
+        if *halted && !ctx.keep_going && entry.required_by.is_empty() {
+            continue;
+        }
+        let anchors_done = entry.required_by.iter().all(|cp| {
+            ctx.cp_to_indices.get(cp).into_iter().flatten().all(|&j| {
+                !scheduler_needs_build(&ctx.entries[j])
+                    || state.merged.contains(&j)
+                    || state.skip.contains(&j)
+                    || state.gone.contains(&j)
+            })
+        });
+        if !anchors_done {
+            continue;
+        }
+        state.uninstall_ran.insert(idx);
+        let cp_failed = |cp: &(String, String)| {
+            ctx.cp_to_indices.get(cp).into_iter().flatten().any(|&i| {
+                state.gone.contains(&i) || (state.skip.contains(&i) && !state.merged.contains(&i))
+            })
+        };
+        if uninstall_waits_on_gone(entry, cp_failed) {
+            continue;
+        }
+        let entry_root = entry_merge_root(entry, ctx.root);
+        if let Err(e) = run_uninstall_entry(RunUninstallEntryArgs {
+            entry,
+            root: &entry_root,
+            portage_tmpdir: ctx.portage_tmpdir,
+            options: ctx.options,
+        }) {
+            if !state.ledger.failed(&ctx.report, entry, &e) {
+                state.unreported.push(e);
+            }
+            if !ctx.keep_going {
+                *halted = true;
+                break;
+            }
+        }
+    }
+}
+
+/// Books the result of one finished build: queues a gated merge or lands it.
+fn handle_build_result(
+    ctx: &SchedulerContext<'_, '_>,
+    state: &mut SchedulerState,
+    idx: usize,
+    build_result: Result<PathBuf, String>,
+    halted: &mut bool,
+) {
+    if let Some(cpv) = event_cpv(&ctx.entries[idx]) {
+        let log = source_paths_for(ctx.options, &ctx.entries[idx], ctx.portage_tmpdir)
+            .map(|paths| paths.log);
+        finish_build(&cpv, log.as_deref(), ctx.display);
+    }
+
+    let (failure, queued): (Option<(String, bool)>, bool) = match build_result {
+        Ok(path) => {
+            // The build slot is free before the serialized
+            // merge starts, queued or not.
+            ctx.display.build_finished();
+            let entry_root = entry_merge_root(&ctx.entries[idx], ctx.root);
+            observe_task_built(&ctx.entries[idx], &entry_root);
+            // A gated merge always queues, landing FIFO once idle
+            // instead of beside a running build.
+            // Portage: _emerge/Scheduler.py, _build_exit
+            if ctx.wait_set.contains(&idx) || ctx.hold[idx] {
+                state.wait_queue.push_back((idx, path));
+                ctx.display.set_merge_wait(state.wait_queue.len());
+                observe_task_waiting(&ctx.entries[idx], true, &entry_root);
+                (None, true)
+            } else {
+                (
+                    land_built_entry(LandBuiltEntryArgs {
+                        idx,
+                        path: &path,
+                        entries: ctx.entries,
+                        repos: ctx.repos,
+                        root: ctx.root,
+                        portage_tmpdir: ctx.portage_tmpdir,
+                        options: ctx.options,
+                        progress: &state.progress,
+                        display: ctx.display,
+                    }),
+                    false,
+                )
+            }
+        }
+        Err(e) => {
+            ctx.display.job_failed();
+            ctx.display.build_finished();
+            observe_task_done(
+                &ctx.entries[idx],
+                &entry_merge_root(&ctx.entries[idx], ctx.root),
+                false,
+                true,
+            );
+            (Some((e, false)), false)
+        }
+    };
+    // A queued merge is neither merged nor failed yet: only a
+    // landed build runs the shared bookkeeping.
+    if !queued {
+        note_landed(NoteLandedArgs {
+            idx,
+            failure,
+            entries: ctx.entries,
+            deps: &ctx.deps,
+            wait_set: &ctx.wait_set,
+            unsatisfied_system_deps: &mut state.unsatisfied_system_deps,
+            cp_to_idx: &ctx.cp_to_idx,
+            root: ctx.root,
+            system_gate_forced: ctx.options.system_gate_forced,
+            keep_going: ctx.keep_going,
+            report: &ctx.report,
+            ledger: &mut state.ledger,
+            unreported: &mut state.unreported,
+            merged: &mut state.merged,
+            skip: &mut state.skip,
+            gone: &mut state.gone,
+            pass_report: &mut state.pass_report,
+            display: ctx.display,
+            halted,
+            pending_rebuilds: &mut state.pending_rebuilds,
+        });
+    }
+}
+
+/// Names every build-bound entry that never started and what it waits on.
+fn stuck_entries(ctx: &SchedulerContext<'_, '_>, state: &SchedulerState) -> Vec<String> {
+    let entries = ctx.entries;
+    let merged = &state.merged;
+    (0..entries.len())
         .filter(|&i| {
-            needs_work(i)
-                && !started.contains(&i)
-                && !skip.contains(&i)
-                && !gone.contains(&i)
+            scheduler_needs_build(&entries[i])
+                && !state.started.contains(&i)
+                && !state.skip.contains(&i)
+                && !state.gone.contains(&i)
                 && !merged.contains(&i)
         })
         .map(|i| {
-            let waits: Vec<String> = blocking[i]
+            let waits: Vec<String> = ctx.blocking[i]
                 .iter()
                 .filter(|d| !merged.contains(d))
                 .map(|&d| {
-                    let kind = if bridged.contains(&(i, d)) {
+                    let kind = if ctx.bridged.contains(&(i, d)) {
                         " (installed bridge)"
                     } else {
                         ""
@@ -2030,69 +2218,56 @@ pub(crate) fn run_build_scheduler(
                 }
             )
         })
-        .collect();
+        .collect()
+}
 
-    // The resumed pass: whatever never ran because a dependency failed is
-    // dropped with a notice.
-    // Portage: Scheduler.py, _merge (resume loop), _calc_resume_list
-    if keep_going && !skip.is_empty() {
-        if !resumed {
-            ledger.resuming(report.quiet);
+/// Drops skipped dependents after a failure with or without a notice.
+fn report_dropped_dependents(ctx: &SchedulerContext<'_, '_>, state: &mut SchedulerState) {
+    if !ctx.keep_going || state.skip.is_empty() {
+        return;
+    }
+    if !state.resumed {
+        state.ledger.resuming(ctx.report.quiet);
+    }
+    let mut dropped: Vec<usize> = state
+        .skip
+        .iter()
+        .copied()
+        .filter(|i| !state.merged.contains(i))
+        .collect();
+    dropped.sort_unstable();
+    for i in dropped {
+        let cp_gone = |cp: &(String, String)| {
+            ctx.entries.iter().enumerate().any(|(j, e)| {
+                (e.category == cp.0 && e.package == cp.1)
+                    && (state.gone.contains(&j)
+                        || (state.skip.contains(&j) && !state.merged.contains(&j)))
+            })
+        };
+        if let Some(blocker) = blocker_left_standing(&ctx.entries[i], ctx.entries, cp_gone) {
+            state
+                .ledger
+                .blocked(&ctx.report, &ctx.entries[i], &blocked_cpv(blocker));
+            continue;
         }
-        let mut dropped: Vec<usize> = skip
+        let mut atoms: Vec<String> = state
+            .gone
             .iter()
-            .copied()
-            .filter(|i| !merged.contains(i))
+            .chain(state.skip.iter())
+            .flat_map(|&g| {
+                atoms_requiring(
+                    &ctx.entries[i],
+                    &(
+                        ctx.entries[g].category.clone(),
+                        ctx.entries[g].package.clone(),
+                    ),
+                )
+            })
             .collect();
-        dropped.sort_unstable();
-        for i in dropped {
-            let cp_gone = |cp: &(String, String)| {
-                entries.iter().enumerate().any(|(j, e)| {
-                    (e.category == cp.0 && e.package == cp.1)
-                        && (gone.contains(&j) || (skip.contains(&j) && !merged.contains(&j)))
-                })
-            };
-            if let Some(blocker) = blocker_left_standing(&entries[i], entries, cp_gone) {
-                ledger.blocked(&report, &entries[i], &blocked_cpv(blocker));
-                continue;
-            }
-            let mut atoms: Vec<String> = gone
-                .iter()
-                .chain(skip.iter())
-                .flat_map(|&g| {
-                    atoms_requiring(
-                        &entries[i],
-                        &(entries[g].category.clone(), entries[g].package.clone()),
-                    )
-                })
-                .collect();
-            atoms.sort();
-            atoms.dedup();
-            ledger.dropped(&report, &entries[i], &atoms);
-        }
+        atoms.sort();
+        atoms.dedup();
+        state.ledger.dropped(&ctx.report, &ctx.entries[i], &atoms);
     }
-    if !stuck.is_empty() && skip.is_empty() && !ledger.has_failures() {
-        // `finish` only reports recorded failures; this is none, so say it here.
-        let message = format!(
-            "emerge: the merge list cannot proceed:\n{}",
-            stuck.join("\n")
-        );
-        eprintln!("{message}");
-        return Err(MergePassError {
-            message,
-            report: pass_report,
-        });
-    }
-    let first = (!unreported.is_empty()).then(|| unreported.join("\n"));
-    let result = match ledger.finish(&report, keep_going, first) {
-        Ok(()) => Ok(pass_report),
-        Err(message) => Err(MergePassError {
-            message,
-            report: pass_report,
-        }),
-    };
-    pending_rebuilds.warn_pending();
-    result
 }
 
 /// The failure a worker thread that panicked reports in place of its result.

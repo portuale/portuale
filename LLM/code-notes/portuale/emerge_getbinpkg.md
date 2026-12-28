@@ -95,6 +95,7 @@
 - `^C`/`SIGTERM` guard (#980): installed at the top like `run_source_merge`, because every binary driver (`-K`, `-k`, `--getbinpkg`, a resumed binary list) reaches this function and its `Source` arm does not go through `run_source_merge`. The two installs cannot nest: `run_source_merge` never calls this function. The critical section itself is taken by `merge_after_install`/`merge_binpkg`; the guard is what makes a signal reach the watcher at all (Portage `Scheduler.py:1432-1438`, `sighandler`).
 
 ## fn merge_one_binary_entry
+- Split (pure move) into `resolve_binpkg` and `verify_and_announce_binpkg`; the merge options, log paths, `merge_binpkg` call and completion/failure tails stay inline.
 - Writes the same `>>> emerge (X of Y) CAT/PF to ROOT/` and
   `::: completed emerge …` `emerge.log` lines as the source paths through
   `emerge_build::emerge_log` (`emerge_build/emerge_log.md`).

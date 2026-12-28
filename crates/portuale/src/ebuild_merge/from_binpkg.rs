@@ -175,214 +175,48 @@ pub fn merge_binpkg(
     // Peek the embedded metadata first (Portage knows the cpv before
     // extracting): the image lands straight in
     // `${PORTAGE_BUILDDIR}/image`, the `${D}` the hooks expect.
-    let name = binpkg_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    let meta = if name.ends_with(".gpkg.tar") {
-        crate::binpkg::read_gpkg_metadata(binpkg_path)?
-    } else {
-        crate::binpkg::read_xpak_metadata(binpkg_path)?
-    };
-    let meta_get = |key: &str| -> Option<String> {
-        meta.get(key)
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-    };
-    let category = meta_get("CATEGORY")
-        .ok_or_else(|| format!("{}: binpkg has no CATEGORY", binpkg_path.display()))?;
-    let pf =
-        meta_get("PF").ok_or_else(|| format!("{}: binpkg has no PF", binpkg_path.display()))?;
-    // `PF` -> `PN` via the canonical PMS split. The earlier
-    // hand-rolled `rsplit_once('-')` mis-split revisions like `r1`,
-    // which broke the extracted-ebuild directory layout.
-    let package = portage_dep::parse_candidate(&format!("{category}/{pf}"))
-        .map(|c| c.package)
-        .unwrap_or_else(|| pf.clone());
-    // The vdb `SLOT` keeps the full `slot/sub_slot`; the merge below
-    // only wants the main slot.
-    let full_slot = meta_get("SLOT").unwrap_or_else(|| "0".to_string());
-    let main_slot = full_slot.split('/').next().unwrap_or("0").to_string();
-    let repo_name = meta_get("repository").or_else(|| meta_get("REPO"));
-    let repository = repo_name
-        .clone()
-        .unwrap_or_else(|| "__unknown__".to_string());
-
-    // `${PORTAGE_BUILDDIR}` = `${PORTAGE_TMPDIR}/portage/<cat>/<pf>`,
-    // derived here the same way `compute_environment` derives it from
-    // the extracted ebuild.
-    let builddir = portage_tmpdir.join("portage").join(&category).join(&pf);
-    if builddir.exists() {
-        std::fs::remove_dir_all(&builddir).map_err(|e| format!("{}: {e}", builddir.display()))?;
-    }
-    let task_log_file = binary_build_log_path(options, portage_tmpdir, &category, &package, &pf);
-    crate::portageq::task_paths(
-        &format!("{category}/{pf}"),
-        &root.display().to_string(),
-        Some(&builddir.display().to_string()),
-        Some(&task_log_file.display().to_string()),
-    );
-    let image = builddir.join("image");
-    let build_info = builddir.join("build-info");
-    crate::binpkg::extract_binpkg(
-        binpkg_path,
-        &image,
-        &build_info,
-        &options.gpg_verify,
-        &options.xattr_policy(),
-    )?;
-
-    // `Binpkg` logs `>>> Extracting info`, the setup phase's `Package:`
-    // header and `>>> Extracting <cpv>` to the build log whether or not
-    // they reach the terminal (the failure replay shows them under `-q`).
-    // Portage: _emerge/Binpkg.py, _unpack_metadata / _setup_exit
-    write_extract_log(
-        &task_log_file,
-        &ExtractLogFacts {
-            cpv: &format!("{category}/{pf}"),
-            slot: &full_slot,
-            repository: repo_name.as_deref(),
-            built_use: meta_get("USE").as_deref().unwrap_or_default(),
-            features: &crate::emerge_build::resolved_features(options),
-        },
-    )?;
-
-    // "Store the md5sum in the vdb": the whole-file digest, so a later
-    // `emerge -k` / index rebuild can tell a current instance from a
-    // rebuilt one. Written into build-info so `populate_vdb_tmp` copies
-    // it like every other file.
-    // Portage: _emerge/Binpkg._start_task
-    let binpkg_md5 = md5_hex(binpkg_path)?;
-    std::fs::write(build_info.join("BINPKGMD5"), format!("{binpkg_md5}\n"))
-        .map_err(|e| format!("{}: {e}", build_info.join("BINPKGMD5").display()))?;
-
-    // Hooks run from the extracted `<pf>.ebuild` + `environment.bz2`,
-    // for the phases the package or a user's hook file defines, so the
-    // others spawn no shell. Older binpkgs lack the files and get no hooks.
-    let defined_phases = ebuild_phases::defined_or_hooked(
-        &meta_get("DEFINED_PHASES").unwrap_or_default(),
-        ebuild_phases::PackageHookFilesArgs {
-            config: options.resolved_config.as_deref(),
-            config_root: Path::new(&ebuild_phases::config_root_with_slash(&options.config_root)),
-            category: &category,
-            pf: &pf,
-            full_slot: &full_slot,
-        },
-    );
-    let saved_env = build_info.join("environment.bz2");
-    let extracted_ebuild = {
-        let src = build_info.join(format!("{pf}.ebuild"));
-        if src.is_file() && saved_env.is_file() {
-            let pkgdir = builddir.join("ebuild-src").join(&category).join(&package);
-            std::fs::create_dir_all(&pkgdir).map_err(|e| format!("{}: {e}", pkgdir.display()))?;
-            let dst = pkgdir.join(format!("{pf}.ebuild"));
-            std::fs::copy(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))?;
-            Some(dst)
-        } else {
-            None
-        }
-    };
-    // `always`: run even when the ebuild does not define the phase.
-    //
-    // The `${T}/environment` is extracted once per package; every hook
-    // then evolves that one file. Seed on the first hook that runs,
-    // `false` afterwards -- re-seeding would wipe the earlier hooks'
-    // variable mutations.
-    let seeded = std::cell::Cell::new(false);
-    // `REPLACING_VERSIONS` is computed before the hooks so the closure
-    // can thread it into `pkg_preinst`/`pkg_postinst`; `merge_tree`
-    // reuses the same value. Always threaded (empty on a fresh install),
-    // like `_emerge/Binpkg` sets it unconditionally: the replace-var
-    // phase gate lives centrally in `apply_eapi_phase_env`.
-    let installed_instance = installed_instance_pf(InstalledInstancePfArgs {
-        root,
-        category: &category,
-        package: &package,
-        new_pf: &pf,
-        slot: &main_slot,
-    });
-    let replacing_versions =
-        replacing_versions(&package, installed_instance.as_deref()).unwrap_or_default();
-    let hook_env = binary_hook_env(
-        options,
-        meta_get("IUSE").as_deref().unwrap_or_default(),
-        meta_get("USE").as_deref().unwrap_or_default(),
-    );
+    let extracted = extract_binpkg_image(options, root, binpkg_path, portage_tmpdir)?;
+    let hook_setup = prepare_hook_setup(options, root, &extracted)?;
+    let ExtractedBinpkg {
+        category,
+        package,
+        pf,
+        full_slot,
+        main_slot,
+        repo_name,
+        repository,
+        builddir,
+        image,
+        build_info,
+        ..
+    } = extracted;
     let hooks = HookCtx {
-        extracted_ebuild: &extracted_ebuild,
-        defined_phases: &defined_phases,
-        saved_env: &saved_env,
-        seeded: &seeded,
+        extracted_ebuild: &hook_setup.extracted_ebuild,
+        defined_phases: &hook_setup.defined_phases,
+        saved_env: &hook_setup.saved_env,
+        seeded: &hook_setup.seeded,
         root,
         portage_tmpdir,
         options,
-        replacing_versions: &replacing_versions,
+        replacing_versions: &hook_setup.replacing_versions,
         // The saved env alone never carries the repo (real re-derives it
         // from the binary record); without a usable record the hooks keep
         // today's behavior. Portage: doebuild.py, doebuild_environment
         repo_name: repo_name.as_deref(),
-        build_env: &hook_env,
+        build_env: &hook_setup.hook_env,
     };
 
-    // `pkg_pretend` runs for every package in the merge list, binary
-    // included; folded into the per-package flow here when no up-front
-    // pass ran, skipped when the scheduler (or the mixed-plan / `-j1` /
-    // `--buildpkgonly` pass) already replayed it.
-    // Portage: Scheduler._run_pkg_pretend
-    if !options.skip_pretend {
-        let pretend_status = hooks.run_hook("pretend")?;
-        if pretend_status != 0 {
-            return Ok(MergeOutcome {
-                status: pretend_status,
-                postinst_failed: false,
-                world_lines: Vec::new(),
-            });
-        }
+    if let Some(outcome) = run_binpkg_pre_merge_hooks(PreMergeHookArgs {
+        hooks: &hooks,
+        image: &image,
+        build_info: &build_info,
+        setup: &hook_setup,
+        options,
+        root,
+        portage_tmpdir,
+    })? {
+        return Ok(outcome);
     }
-
-    // `pkg_setup` runs right after extraction, before the merge.
-    let setup_status = hooks.run_hook("setup")?;
-    if setup_status != 0 {
-        return Ok(MergeOutcome {
-            status: setup_status,
-            postinst_failed: false,
-            world_lines: Vec::new(),
-        });
-    }
-
-    // The `instprep` phase runs first on the extracted image, from the
-    // binpkg's saved env. A binpkg without one gets no phase. Seed only
-    // when no earlier hook seeded, to reuse the evolved env.
-    // (see `ebuild_phases::run_instprep`).
-    if let Some(ebuild) = &extracted_ebuild {
-        // Seed here only when no earlier hook seeded.
-        let seed_instprep = !seeded.replace(true);
-        let instprep_status = ebuild_phases::run_instprep(ebuild_phases::RunInstprepArgs {
-            ebuild_path: ebuild,
-            saved_env_bz2: Some(&saved_env),
-            seed: seed_instprep,
-            root,
-            portage_tmpdir,
-            build_env: &hook_env,
-            debug: options.debug,
-            config_root: &options.config_root,
-            shell: options.shell,
-            log_file: binary_hook_log(options),
-            repo_name: hooks.repo_name,
-        })?;
-        if instprep_status != 0 {
-            eprintln!("!!! instprep failed");
-            return Ok(MergeOutcome {
-                status: 1,
-                postinst_failed: false,
-                world_lines: Vec::new(),
-            });
-        }
-    }
-
-    // `preinst_mask` + `install_mask_dir` run before the collision check
-    // and before any copy; the resolved mask also lands in `build-info`.
-    apply_install_mask(&image, &build_info, options)?;
 
     // Same refusal as `merge_after_install`: the scan repeats for binary
     // packages.
@@ -550,6 +384,303 @@ pub fn merge_binpkg(
         section,
         merge,
     })
+}
+
+/// The identity, paths and metadata of an extracted binpkg.
+struct ExtractedBinpkg {
+    category: String,
+    package: String,
+    pf: String,
+    full_slot: String,
+    main_slot: String,
+    repo_name: Option<String>,
+    repository: String,
+    builddir: PathBuf,
+    image: PathBuf,
+    build_info: PathBuf,
+    defined_phases_meta: String,
+    iuse: String,
+    built_use: String,
+}
+
+/// Peeks the binpkg metadata, extracts its image and writes `BINPKGMD5`.
+fn extract_binpkg_image(
+    options: &MergeOptions,
+    root: &Path,
+    binpkg_path: &Path,
+    portage_tmpdir: &Path,
+) -> Result<ExtractedBinpkg, String> {
+    // Peek the embedded metadata first (Portage knows the cpv before
+    // extracting): the image lands straight in
+    // `${PORTAGE_BUILDDIR}/image`, the `${D}` the hooks expect.
+    let name = binpkg_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let meta = if name.ends_with(".gpkg.tar") {
+        crate::binpkg::read_gpkg_metadata(binpkg_path)?
+    } else {
+        crate::binpkg::read_xpak_metadata(binpkg_path)?
+    };
+    let meta_get = |key: &str| -> Option<String> {
+        meta.get(key)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let category = meta_get("CATEGORY")
+        .ok_or_else(|| format!("{}: binpkg has no CATEGORY", binpkg_path.display()))?;
+    let pf =
+        meta_get("PF").ok_or_else(|| format!("{}: binpkg has no PF", binpkg_path.display()))?;
+    // `PF` -> `PN` via the canonical PMS split. The earlier
+    // hand-rolled `rsplit_once('-')` mis-split revisions like `r1`,
+    // which broke the extracted-ebuild directory layout.
+    let package = portage_dep::parse_candidate(&format!("{category}/{pf}"))
+        .map(|c| c.package)
+        .unwrap_or_else(|| pf.clone());
+    // The vdb `SLOT` keeps the full `slot/sub_slot`; the merge below
+    // only wants the main slot.
+    let full_slot = meta_get("SLOT").unwrap_or_else(|| "0".to_string());
+    let main_slot = full_slot.split('/').next().unwrap_or("0").to_string();
+    let repo_name = meta_get("repository").or_else(|| meta_get("REPO"));
+    let repository = repo_name
+        .clone()
+        .unwrap_or_else(|| "__unknown__".to_string());
+
+    // `${PORTAGE_BUILDDIR}` = `${PORTAGE_TMPDIR}/portage/<cat>/<pf>`,
+    // derived here the same way `compute_environment` derives it from
+    // the extracted ebuild.
+    let builddir = portage_tmpdir.join("portage").join(&category).join(&pf);
+    if builddir.exists() {
+        std::fs::remove_dir_all(&builddir).map_err(|e| format!("{}: {e}", builddir.display()))?;
+    }
+    let task_log_file = binary_build_log_path(options, portage_tmpdir, &category, &package, &pf);
+    crate::portageq::task_paths(
+        &format!("{category}/{pf}"),
+        &root.display().to_string(),
+        Some(&builddir.display().to_string()),
+        Some(&task_log_file.display().to_string()),
+    );
+    let image = builddir.join("image");
+    let build_info = builddir.join("build-info");
+    crate::binpkg::extract_binpkg(
+        binpkg_path,
+        &image,
+        &build_info,
+        &options.gpg_verify,
+        &options.xattr_policy(),
+    )?;
+
+    // `Binpkg` logs `>>> Extracting info`, the setup phase's `Package:`
+    // header and `>>> Extracting <cpv>` to the build log whether or not
+    // they reach the terminal (the failure replay shows them under `-q`).
+    // Portage: _emerge/Binpkg.py, _unpack_metadata / _setup_exit
+    let built_use = meta_get("USE").unwrap_or_default();
+    write_extract_log(
+        &task_log_file,
+        &ExtractLogFacts {
+            cpv: &format!("{category}/{pf}"),
+            slot: &full_slot,
+            repository: repo_name.as_deref(),
+            built_use: &built_use,
+            features: &crate::emerge_build::resolved_features(options),
+        },
+    )?;
+
+    // "Store the md5sum in the vdb": the whole-file digest, so a later
+    // `emerge -k` / index rebuild can tell a current instance from a
+    // rebuilt one. Written into build-info so `populate_vdb_tmp` copies
+    // it like every other file.
+    // Portage: _emerge/Binpkg._start_task
+    let binpkg_md5 = md5_hex(binpkg_path)?;
+    std::fs::write(build_info.join("BINPKGMD5"), format!("{binpkg_md5}\n"))
+        .map_err(|e| format!("{}: {e}", build_info.join("BINPKGMD5").display()))?;
+
+    let defined_phases_meta = meta_get("DEFINED_PHASES").unwrap_or_default();
+    let iuse = meta_get("IUSE").unwrap_or_default();
+    Ok(ExtractedBinpkg {
+        category,
+        package,
+        pf,
+        full_slot,
+        main_slot,
+        repo_name,
+        repository,
+        builddir,
+        image,
+        build_info,
+        defined_phases_meta,
+        iuse,
+        built_use,
+    })
+}
+
+/// The hook inputs resolved from the extracted binpkg.
+struct HookSetup {
+    defined_phases: String,
+    saved_env: PathBuf,
+    extracted_ebuild: Option<PathBuf>,
+    seeded: std::cell::Cell<bool>,
+    replacing_versions: String,
+    hook_env: Vec<(String, String)>,
+}
+
+/// Resolves the hook phases, ebuild copy, saved env and hook env.
+fn prepare_hook_setup(
+    options: &MergeOptions,
+    root: &Path,
+    binpkg: &ExtractedBinpkg,
+) -> Result<HookSetup, String> {
+    let category = binpkg.category.as_str();
+    let package = binpkg.package.as_str();
+    let pf = binpkg.pf.as_str();
+    let full_slot = binpkg.full_slot.as_str();
+    let main_slot = binpkg.main_slot.as_str();
+    // Hooks run from the extracted `<pf>.ebuild` + `environment.bz2`,
+    // for the phases the package or a user's hook file defines, so the
+    // others spawn no shell. Older binpkgs lack the files and get no hooks.
+    let defined_phases = ebuild_phases::defined_or_hooked(
+        &binpkg.defined_phases_meta,
+        ebuild_phases::PackageHookFilesArgs {
+            config: options.resolved_config.as_deref(),
+            config_root: Path::new(&ebuild_phases::config_root_with_slash(&options.config_root)),
+            category,
+            pf,
+            full_slot,
+        },
+    );
+    let saved_env = binpkg.build_info.join("environment.bz2");
+    let extracted_ebuild = {
+        let src = binpkg.build_info.join(format!("{pf}.ebuild"));
+        if src.is_file() && saved_env.is_file() {
+            let pkgdir = binpkg
+                .builddir
+                .join("ebuild-src")
+                .join(category)
+                .join(package);
+            std::fs::create_dir_all(&pkgdir).map_err(|e| format!("{}: {e}", pkgdir.display()))?;
+            let dst = pkgdir.join(format!("{pf}.ebuild"));
+            std::fs::copy(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))?;
+            Some(dst)
+        } else {
+            None
+        }
+    };
+    // `always`: run even when the ebuild does not define the phase.
+    //
+    // The `${T}/environment` is extracted once per package; every hook
+    // then evolves that one file. Seed on the first hook that runs,
+    // `false` afterwards -- re-seeding would wipe the earlier hooks'
+    // variable mutations.
+    let seeded = std::cell::Cell::new(false);
+    // `REPLACING_VERSIONS` is computed before the hooks so the closure
+    // can thread it into `pkg_preinst`/`pkg_postinst`; `merge_tree`
+    // reuses the same value. Always threaded (empty on a fresh install),
+    // like `_emerge/Binpkg` sets it unconditionally: the replace-var
+    // phase gate lives centrally in `apply_eapi_phase_env`.
+    let installed_instance = installed_instance_pf(InstalledInstancePfArgs {
+        root,
+        category,
+        package,
+        new_pf: pf,
+        slot: main_slot,
+    });
+    let replacing_versions =
+        replacing_versions(package, installed_instance.as_deref()).unwrap_or_default();
+    let hook_env = binary_hook_env(options, &binpkg.iuse, &binpkg.built_use);
+    Ok(HookSetup {
+        defined_phases,
+        saved_env,
+        extracted_ebuild,
+        seeded,
+        replacing_versions,
+        hook_env,
+    })
+}
+
+/// Arguments of [`run_binpkg_pre_merge_hooks`].
+struct PreMergeHookArgs<'a, 'b> {
+    hooks: &'a HookCtx<'b>,
+    image: &'a PathBuf,
+    build_info: &'a PathBuf,
+    setup: &'a HookSetup,
+    options: &'a MergeOptions,
+    root: &'a Path,
+    portage_tmpdir: &'a Path,
+}
+
+/// Runs the pretend, setup and instprep hooks and applies the install mask.
+fn run_binpkg_pre_merge_hooks(
+    args: PreMergeHookArgs<'_, '_>,
+) -> Result<Option<MergeOutcome>, String> {
+    let PreMergeHookArgs {
+        hooks,
+        image,
+        build_info,
+        setup,
+        options,
+        root,
+        portage_tmpdir,
+    } = args;
+    // `pkg_pretend` runs for every package in the merge list, binary
+    // included; folded into the per-package flow here when no up-front
+    // pass ran, skipped when the scheduler (or the mixed-plan / `-j1` /
+    // `--buildpkgonly` pass) already replayed it.
+    // Portage: Scheduler._run_pkg_pretend
+    if !options.skip_pretend {
+        let pretend_status = hooks.run_hook("pretend")?;
+        if pretend_status != 0 {
+            return Ok(Some(MergeOutcome {
+                status: pretend_status,
+                postinst_failed: false,
+                world_lines: Vec::new(),
+            }));
+        }
+    }
+
+    // `pkg_setup` runs right after extraction, before the merge.
+    let setup_status = hooks.run_hook("setup")?;
+    if setup_status != 0 {
+        return Ok(Some(MergeOutcome {
+            status: setup_status,
+            postinst_failed: false,
+            world_lines: Vec::new(),
+        }));
+    }
+
+    // The `instprep` phase runs first on the extracted image, from the
+    // binpkg's saved env. A binpkg without one gets no phase. Seed only
+    // when no earlier hook seeded, to reuse the evolved env.
+    // (see `ebuild_phases::run_instprep`).
+    if let Some(ebuild) = &setup.extracted_ebuild {
+        // Seed here only when no earlier hook seeded.
+        let seed_instprep = !setup.seeded.replace(true);
+        let instprep_status = ebuild_phases::run_instprep(ebuild_phases::RunInstprepArgs {
+            ebuild_path: ebuild,
+            saved_env_bz2: Some(&setup.saved_env),
+            seed: seed_instprep,
+            root,
+            portage_tmpdir,
+            build_env: &setup.hook_env,
+            debug: options.debug,
+            config_root: &options.config_root,
+            shell: options.shell,
+            log_file: binary_hook_log(options),
+            repo_name: hooks.repo_name,
+        })?;
+        if instprep_status != 0 {
+            eprintln!("!!! instprep failed");
+            return Ok(Some(MergeOutcome {
+                status: 1,
+                postinst_failed: false,
+                world_lines: Vec::new(),
+            }));
+        }
+    }
+
+    // `preinst_mask` + `install_mask_dir` run before the collision check
+    // and before any copy; the resolved mask also lands in `build-info`.
+    apply_install_mask(image, build_info, options)?;
+    Ok(None)
 }
 
 /// What [`merge_binpkg_find_collisions`] hands back to its caller.

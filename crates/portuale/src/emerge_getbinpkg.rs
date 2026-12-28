@@ -1663,124 +1663,16 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
     ));
     crate::emerge_build::merge_started(progress, &cpv_full, root);
 
-    let local = local_binpkg_of(pkgdir, entry, &version);
-    // A local entry's `$PKGDIR` file; only a *remote* entry fetches from a
-    // binhost. A resumed or fresh local entry with no file is an error,
-    // not a refetch. A repo-fetched binary uses that repo's own signature
-    // policy; a local `$PKGDIR` file keeps `merge_options.gpg_verify`.
-    let mut fetched_verify = None;
-    let binpkg_path = match local {
-        Some(path) => path,
-        None if entry.remote_binary => {
-            let target = remote_binpkg_target(RemoteBinpkgLocationArgs {
-                entry,
-                version: &version,
-                config,
-                root,
-                pkgdir,
-            })?;
-            // The pass fetched and verified this file already (or an
-            // earlier run left it): reuse it instead of downloading again.
-            let filter = checksum_filter_from_config(config);
-            let verified = target.dest.is_file()
-                && crate::binpkg::index_has_size_and_checksum(&target.record)
-                && crate::binpkg::verify_binpkg_against_index(
-                    &target.dest,
-                    &target.record,
-                    filter.as_deref(),
-                )
-                .is_ok();
-            let downloaded = if verified {
-                Ok(target.dest.clone())
-            } else {
-                download_and_verify(DownloadAndVerifyArgs {
-                    sync_uri: &target.binrepo.sync_uri,
-                    record: &target.record,
-                    category: &entry.category,
-                    package: &entry.package,
-                    version: &version,
-                    pkgdir: &target.dest_dir,
-                    config,
-                })
-            };
-            let path = match downloaded {
-                Ok(path) => path,
-                Err(DownloadError::MissingDigests { partial }) => {
-                    let block = crate::binpkg::missing_digests_block(&partial);
-                    return Err(report_digest_failure(
-                        &block,
-                        &DigestFailureCtx {
-                            entry,
-                            version: &version,
-                            root,
-                            portage_tmpdir,
-                            merge_options,
-                            has_log: false,
-                        },
-                    ));
-                }
-                Err(DownloadError::Other(e)) => return Err(e),
-            };
-            let portage_quiet = portage_quiet_enabled(merge_options);
-            if !portage_quiet
-                && let Some(names) =
-                    verified_digest_names_filtered(&target.record, filter.as_deref())
-            {
-                let names: Vec<&str> = names.iter().map(String::as_str).collect();
-                let file = path
-                    .file_name()
-                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                crate::fetch::print_verified_names(&file, &names);
-            }
-            let features = if merge_options.features.is_empty() {
-                std::env::var("FEATURES").unwrap_or_default()
-            } else {
-                merge_options.features.clone()
-            };
-            fetched_verify = Some(crate::binpkg::GpgVerify::from_binrepo(
-                target.binrepo.verify_signature,
-                &features,
-            ));
-            path
-        }
-        None => {
-            // The `>>> Emerging binary` line already printed, so what remains is
-            // the verifier's own output -- to stdout AND the package `build.log` --
-            // plus the `>>> Failed to emerge ...` tail. The log holds exactly this
-            // block. The branch condition is whether the local index still lists
-            // the cpv.
-            // Portage: _emerge/BinpkgVerifier.py, _start
-            let cpv = format!("{cp}-{version}");
-            let block = missing_binpkg_block(
-                &cpv,
-                local_index_lists_cpv(
-                    pkgdir,
-                    &entry.category,
-                    &entry.package,
-                    &version,
-                    entry.build_id.as_deref(),
-                ),
-            );
-            let log_path = crate::emerge_build::build_log_path(
-                portage_tmpdir,
-                &entry.category,
-                &entry.package,
-                &version,
-                &crate::emerge_build::resolved_features(merge_options),
-            );
-            let log_ready = log_path
-                .parent()
-                .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
-                && std::fs::write(&log_path, block.as_bytes()).is_ok()
-                && std::fs::metadata(&log_path).is_ok_and(|st| st.len() > 0);
-            print!("{block}");
-            print!(
-                "{}",
-                failed_pkg_msg(&cpv, root, log_ready.then_some(log_path.as_path()))
-            );
-            return Err(binpkg_missing_failure(&cpv));
-        }
-    };
+    let (binpkg_path, fetched_verify) = resolve_binpkg(ResolveBinpkgArgs {
+        entry,
+        version: &version,
+        cp: &cp,
+        config,
+        root,
+        pkgdir,
+        portage_tmpdir,
+        merge_options,
+    })?;
 
     // A local binpkg the `<pkgdir>/Packages` index vouches for is verified at
     // merge -- size first, then every digest the record carries -- against the
@@ -1792,68 +1684,19 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
     // against the remote record, so only a purely local binpkg is re-checked
     // here. The returned error is a silent sentinel the CLI boundary drops
     // (exit 1, no resume notice, no `emerge:` line).
-    let local_record = (!entry.remote_binary)
-        .then(|| {
-            local_index_record(LocalIndexRecordArgs {
-                pkgdir,
-                category: &entry.category,
-                package: &entry.package,
-                version: &version,
-                build_id: entry.build_id.as_deref(),
-                binpkg_path: &binpkg_path,
-            })
-        })
-        .flatten();
-    if let Some(record) = &local_record
-        && let Err(mismatch) = crate::binpkg::verify_binpkg_against_index(
-            &binpkg_path,
-            record,
-            checksum_filter_from_config(config).as_deref(),
-        )
-    {
-        let renamed = crate::binpkg::checksum_failure_rename(&binpkg_path)
-            .unwrap_or_else(|| binpkg_path.clone());
-        let block = crate::binpkg::digest_failure_block(&binpkg_path, &mismatch, &renamed);
-        return Err(report_digest_failure(
-            &block,
-            &DigestFailureCtx {
-                entry,
-                version: &version,
-                root,
-                portage_tmpdir,
-                merge_options,
-                has_log: true,
-            },
-        ));
-    }
-
-    // A vouched local binpkg's verifier line, then the extract steps: all
-    // of them terminal output only in the foreground (the build log gets
-    // the extract steps in `merge_binpkg`).
-    // Portage: _emerge/BinpkgVerifier.py, _display_success; _emerge/Binpkg.py
-    if !display.mode.background {
-        if let Some(names) = local_record.as_ref().and_then(|record| {
-            let filter = checksum_filter_from_config(config);
-            verified_digest_names_filtered(record, filter.as_deref())
-        }) {
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            let file = binpkg_path
-                .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            crate::fetch::print_verified_names(&file, &names);
-        }
-        println!(">>> Extracting info");
-        print_user_patch_table(PrintUserPatchTableArgs {
-            binpkg_path: &binpkg_path,
-            config,
-            category: &entry.category,
-            package: &entry.package,
-            version: &version,
-            slot: entry.slot.as_deref(),
-            color: &color,
-        });
-        println!(">>> Extracting {cp}-{version}");
-    }
+    verify_and_announce_binpkg(VerifyBinpkgArgs {
+        entry,
+        version: &version,
+        cp: &cp,
+        binpkg_path: &binpkg_path,
+        pkgdir,
+        config,
+        root,
+        portage_tmpdir,
+        merge_options,
+        display,
+        color: &color,
+    })?;
     // The per-package line between locating/fetching above and the vdb merge
     // below.
     display.status(&crate::emerge_build::installing_line(
@@ -1971,6 +1814,258 @@ pub(crate) fn merge_one_binary_entry(args: MergeOneBinaryEntryArgs<'_>) -> Resul
     ));
     crate::emerge_build::merge_completed(progress, &cpv_full, root);
     crate::emerge_build::finish_install(&cpv_full, Some(&install_log), display);
+    Ok(())
+}
+
+/// Arguments of [`resolve_binpkg`].
+struct ResolveBinpkgArgs<'a> {
+    entry: &'a GraphEntry,
+    version: &'a str,
+    cp: &'a str,
+    config: &'a Config,
+    root: &'a Path,
+    pkgdir: &'a Path,
+    portage_tmpdir: &'a Path,
+    merge_options: &'a MergeOptions,
+}
+
+/// Finds the local binpkg or fetches and verifies a remote one.
+fn resolve_binpkg(
+    args: ResolveBinpkgArgs<'_>,
+) -> Result<(std::path::PathBuf, Option<crate::binpkg::GpgVerify>), String> {
+    let ResolveBinpkgArgs {
+        entry,
+        version,
+        cp,
+        config,
+        root,
+        pkgdir,
+        portage_tmpdir,
+        merge_options,
+    } = args;
+    let local = local_binpkg_of(pkgdir, entry, version);
+    // A local entry's `$PKGDIR` file; only a *remote* entry fetches from a
+    // binhost. A resumed or fresh local entry with no file is an error,
+    // not a refetch. A repo-fetched binary uses that repo's own signature
+    // policy; a local `$PKGDIR` file keeps `merge_options.gpg_verify`.
+    let mut fetched_verify = None;
+    let binpkg_path = match local {
+        Some(path) => path,
+        None if entry.remote_binary => {
+            let target = remote_binpkg_target(RemoteBinpkgLocationArgs {
+                entry,
+                version,
+                config,
+                root,
+                pkgdir,
+            })?;
+            // The pass fetched and verified this file already (or an
+            // earlier run left it): reuse it instead of downloading again.
+            let filter = checksum_filter_from_config(config);
+            let verified = target.dest.is_file()
+                && crate::binpkg::index_has_size_and_checksum(&target.record)
+                && crate::binpkg::verify_binpkg_against_index(
+                    &target.dest,
+                    &target.record,
+                    filter.as_deref(),
+                )
+                .is_ok();
+            let downloaded = if verified {
+                Ok(target.dest.clone())
+            } else {
+                download_and_verify(DownloadAndVerifyArgs {
+                    sync_uri: &target.binrepo.sync_uri,
+                    record: &target.record,
+                    category: &entry.category,
+                    package: &entry.package,
+                    version,
+                    pkgdir: &target.dest_dir,
+                    config,
+                })
+            };
+            let path = match downloaded {
+                Ok(path) => path,
+                Err(DownloadError::MissingDigests { partial }) => {
+                    let block = crate::binpkg::missing_digests_block(&partial);
+                    return Err(report_digest_failure(
+                        &block,
+                        &DigestFailureCtx {
+                            entry,
+                            version,
+                            root,
+                            portage_tmpdir,
+                            merge_options,
+                            has_log: false,
+                        },
+                    ));
+                }
+                Err(DownloadError::Other(e)) => return Err(e),
+            };
+            let portage_quiet = portage_quiet_enabled(merge_options);
+            if !portage_quiet
+                && let Some(names) =
+                    verified_digest_names_filtered(&target.record, filter.as_deref())
+            {
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                let file = path
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                crate::fetch::print_verified_names(&file, &names);
+            }
+            let features = if merge_options.features.is_empty() {
+                std::env::var("FEATURES").unwrap_or_default()
+            } else {
+                merge_options.features.clone()
+            };
+            fetched_verify = Some(crate::binpkg::GpgVerify::from_binrepo(
+                target.binrepo.verify_signature,
+                &features,
+            ));
+            path
+        }
+        None => {
+            // The `>>> Emerging binary` line already printed, so what remains is
+            // the verifier's own output -- to stdout AND the package `build.log` --
+            // plus the `>>> Failed to emerge ...` tail. The log holds exactly this
+            // block. The branch condition is whether the local index still lists
+            // the cpv.
+            // Portage: _emerge/BinpkgVerifier.py, _start
+            let cpv = format!("{cp}-{version}");
+            let block = missing_binpkg_block(
+                &cpv,
+                local_index_lists_cpv(
+                    pkgdir,
+                    &entry.category,
+                    &entry.package,
+                    version,
+                    entry.build_id.as_deref(),
+                ),
+            );
+            let log_path = crate::emerge_build::build_log_path(
+                portage_tmpdir,
+                &entry.category,
+                &entry.package,
+                version,
+                &crate::emerge_build::resolved_features(merge_options),
+            );
+            let log_ready = log_path
+                .parent()
+                .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+                && std::fs::write(&log_path, block.as_bytes()).is_ok()
+                && std::fs::metadata(&log_path).is_ok_and(|st| st.len() > 0);
+            print!("{block}");
+            print!(
+                "{}",
+                failed_pkg_msg(&cpv, root, log_ready.then_some(log_path.as_path()))
+            );
+            return Err(binpkg_missing_failure(&cpv));
+        }
+    };
+    Ok((binpkg_path, fetched_verify))
+}
+
+/// Arguments of [`verify_and_announce_binpkg`].
+struct VerifyBinpkgArgs<'a> {
+    entry: &'a GraphEntry,
+    version: &'a str,
+    cp: &'a str,
+    binpkg_path: &'a Path,
+    pkgdir: &'a Path,
+    config: &'a Config,
+    root: &'a Path,
+    portage_tmpdir: &'a Path,
+    merge_options: &'a MergeOptions,
+    display: &'a crate::emerge_build::StatusDisplay,
+    color: &'a crate::color::Colorizer,
+}
+
+/// Verifies a vouched local binpkg and prints the foreground extract lines.
+fn verify_and_announce_binpkg(args: VerifyBinpkgArgs<'_>) -> Result<(), String> {
+    let VerifyBinpkgArgs {
+        entry,
+        version,
+        cp,
+        binpkg_path,
+        pkgdir,
+        config,
+        root,
+        portage_tmpdir,
+        merge_options,
+        display,
+        color,
+    } = args;
+    // A local binpkg the `<pkgdir>/Packages` index vouches for is verified at
+    // merge -- size first, then every digest the record carries -- against the
+    // index's own values. A mismatch prints the `!!! Digest verification
+    // failed:` block to stdout AND the package `build.log`, renames the file
+    // to `._checksum_failure_.<rand>`, and fails the package with the `>>>
+    // Failed to emerge ...` tail. A binpkg no record vouches for skips this
+    // (nothing to verify against); remote downloads were already checked
+    // against the remote record, so only a purely local binpkg is re-checked
+    // here. The returned error is a silent sentinel the CLI boundary drops
+    // (exit 1, no resume notice, no `emerge:` line).
+    let local_record = (!entry.remote_binary)
+        .then(|| {
+            local_index_record(LocalIndexRecordArgs {
+                pkgdir,
+                category: &entry.category,
+                package: &entry.package,
+                version,
+                build_id: entry.build_id.as_deref(),
+                binpkg_path,
+            })
+        })
+        .flatten();
+    if let Some(record) = &local_record
+        && let Err(mismatch) = crate::binpkg::verify_binpkg_against_index(
+            binpkg_path,
+            record,
+            checksum_filter_from_config(config).as_deref(),
+        )
+    {
+        let renamed = crate::binpkg::checksum_failure_rename(binpkg_path)
+            .unwrap_or_else(|| binpkg_path.to_path_buf());
+        let block = crate::binpkg::digest_failure_block(binpkg_path, &mismatch, &renamed);
+        return Err(report_digest_failure(
+            &block,
+            &DigestFailureCtx {
+                entry,
+                version,
+                root,
+                portage_tmpdir,
+                merge_options,
+                has_log: true,
+            },
+        ));
+    }
+
+    // A vouched local binpkg's verifier line, then the extract steps: all
+    // of them terminal output only in the foreground (the build log gets
+    // the extract steps in `merge_binpkg`).
+    // Portage: _emerge/BinpkgVerifier.py, _display_success; _emerge/Binpkg.py
+    if !display.mode.background {
+        if let Some(names) = local_record.as_ref().and_then(|record| {
+            let filter = checksum_filter_from_config(config);
+            verified_digest_names_filtered(record, filter.as_deref())
+        }) {
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let file = binpkg_path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            crate::fetch::print_verified_names(&file, &names);
+        }
+        println!(">>> Extracting info");
+        print_user_patch_table(PrintUserPatchTableArgs {
+            binpkg_path,
+            config,
+            category: &entry.category,
+            package: &entry.package,
+            version,
+            slot: entry.slot.as_deref(),
+            color,
+        });
+        println!(">>> Extracting {cp}-{version}");
+    }
     Ok(())
 }
 

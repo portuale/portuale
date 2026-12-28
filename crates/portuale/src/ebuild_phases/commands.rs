@@ -1272,165 +1272,7 @@ pub(crate) fn spawn_bash_script_with_timeout(
                     // directly while the middle supervises.
                     // process.py:1111-1145.
                     if iso.pid {
-                        // Block the forward set before forking so no signal
-                        // lands between fork and the supervise loop
-                        // (process.py:1132). Stack-local `sigset_t`: no
-                        // `static` slot, so parallel demoted+pid spawns under
-                        // `JOBS>1` cannot cross-forward.
-                        // SAFETY: `forward` is a live stack slot; the set
-                        // functions only touch it.
-                        let mut forward: libc::sigset_t = std::mem::zeroed();
-                        libc::sigemptyset(&mut forward);
-                        for sig in [
-                            libc::SIGINT,
-                            libc::SIGTERM,
-                            libc::SIGHUP,
-                            libc::SIGTSTP,
-                            libc::SIGCONT,
-                        ] {
-                            libc::sigaddset(&mut forward, sig);
-                        }
-                        if libc::pthread_sigmask(libc::SIG_BLOCK, &forward, std::ptr::null_mut())
-                            != 0
-                        {
-                            return Err(std::io::Error::last_os_error());
-                        }
-                        match libc::fork() {
-                            -1 => return Err(std::io::Error::last_os_error()),
-                            0 => {
-                                // Grandchild: pid 1 by fork order. Fresh
-                                // `/proc` over the new pid ns — make-slave
-                                // first, like Portage (process.py:1228), then
-                                // the mount; either failing is fatal there
-                                // (:1226-1245), `Err` here.
-                                // SAFETY: the literals carry their own NULs;
-                                // NULL source/fstype/data request a pure
-                                // propagation change and a proc mount.
-                                let proc = b"/proc\0";
-                                if libc::mount(
-                                    std::ptr::null(),
-                                    proc.as_ptr() as *const libc::c_char,
-                                    std::ptr::null(),
-                                    libc::MS_SLAVE,
-                                    std::ptr::null(),
-                                ) != 0
-                                {
-                                    return Err(std::io::Error::last_os_error());
-                                }
-                                let source = b"proc\0";
-                                let fstype = b"proc\0";
-                                if libc::mount(
-                                    source.as_ptr() as *const libc::c_char,
-                                    proc.as_ptr() as *const libc::c_char,
-                                    fstype.as_ptr() as *const libc::c_char,
-                                    0,
-                                    std::ptr::null(),
-                                ) != 0
-                                {
-                                    return Err(std::io::Error::last_os_error());
-                                }
-                                // `execve` resets handlers, never the mask: the
-                                // phase must not inherit the blocked set.
-                                // SAFETY: `forward` is still a live stack slot.
-                                if libc::pthread_sigmask(
-                                    libc::SIG_UNBLOCK,
-                                    &forward,
-                                    std::ptr::null_mut(),
-                                ) != 0
-                                {
-                                    return Err(std::io::Error::last_os_error());
-                                }
-                                // Falls through to demotion below, then execs.
-                            }
-                            grandchild => {
-                                // Middle: the pid-1 reaper re-expressed without
-                                // Python — owns the session the registry kills
-                                // by pid (`ParentGroup`), forwards each caught
-                                // signal to the grandchild, polls its exit,
-                                // and never returns.
-                                // SAFETY: a fresh fork is never a group leader.
-                                if libc::setsid() < 0 {
-                                    // SAFETY: plain ints; the grandchild is ours.
-                                    libc::kill(grandchild, libc::SIGKILL);
-                                    return Err(std::io::Error::last_os_error());
-                                }
-                                // Close the spawn error pipe after the fallible
-                                // setup: `spawn()` reads EOF off it, and only an
-                                // exec-or-exit delivers that — without this the
-                                // spawn would block for the whole phase and the
-                                // scheduler could never kill the run mid-phase. One
-                                // async-signal-safe syscall; pre-5.9 kernels
-                                // answer ENOSYS and degrade to the late
-                                // return, still correct.
-                                // SAFETY: at `pre_exec` time fds above 2 are
-                                // only std's CLOEXEC error pipe — stdio is 0,
-                                // 1, 2 and the grandchild keeps its own copies.
-                                #[cfg(target_env = "gnu")]
-                                let _ = libc::close_range(3, u32::MAX, 0);
-                                // musl's libc crate still has no close_range
-                                // binding (libc 0.2.191); the syscall number is
-                                // the same and the call is async-signal-safe.
-                                #[cfg(target_env = "musl")]
-                                // SAFETY: raw syscall with plain integer
-                                // arguments, as above.
-                                libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32);
-                                loop {
-                                    // Forward every pending forward-set signal
-                                    // (zero timeout: poll, never sleep here).
-                                    // SAFETY: `forward`/`info`/`timeout` are
-                                    // live stack slots.
-                                    let mut info: libc::siginfo_t = std::mem::zeroed();
-                                    let timeout = libc::timespec {
-                                        tv_sec: 0,
-                                        tv_nsec: 0,
-                                    };
-                                    while libc::sigtimedwait(&forward, &mut info, &timeout) >= 0 {
-                                        // The grandchild may have just exited;
-                                        // a failed forward is benign.
-                                        // SAFETY: plain ints.
-                                        libc::kill(grandchild, info.si_signo);
-                                    }
-                                    // Poll the grandchild's exit without
-                                    // blocking (WNOHANG); the reaped code is
-                                    // the phase's own.
-                                    // SAFETY: `status` is a live stack slot.
-                                    let mut status = 0;
-                                    if libc::waitpid(grandchild, &mut status, libc::WNOHANG)
-                                        == grandchild
-                                    {
-                                        if libc::WIFEXITED(status) {
-                                            libc::_exit(libc::WEXITSTATUS(status));
-                                        }
-                                        if libc::WIFSIGNALED(status) {
-                                            let sig = libc::WTERMSIG(status);
-                                            // Re-raise like pid-ns-init:140-144:
-                                            // reset to default, unblock (the
-                                            // forward set is still blocked),
-                                            // then signal self. The `_exit`
-                                            // only runs if the raise somehow
-                                            // returns.
-                                            // SAFETY: plain ints; the mask
-                                            // slot is live.
-                                            libc::signal(sig, libc::SIG_DFL);
-                                            libc::pthread_sigmask(
-                                                libc::SIG_UNBLOCK,
-                                                &forward,
-                                                std::ptr::null_mut(),
-                                            );
-                                            libc::kill(libc::getpid(), sig);
-                                            libc::_exit(127);
-                                        }
-                                    }
-                                    // Ten milliseconds between polls.
-                                    // SAFETY: both slots live; no old timeout wanted.
-                                    let pause = libc::timespec {
-                                        tv_sec: 0,
-                                        tv_nsec: 10_000_000,
-                                    };
-                                    libc::nanosleep(&pause, std::ptr::null_mut());
-                                }
-                            }
-                        }
+                        enter_pid_namespace()?;
                     }
                 }
                 // With `pid` the grandchild above already mounted a fresh
@@ -1506,4 +1348,161 @@ pub(crate) fn spawn_bash_script_with_timeout(
     drop(pump_guard);
     drop(tee_guard);
     Ok(status.code().unwrap_or(1))
+}
+
+/// The pid-namespace fork dance: grandchild is pid 1, middle supervises.
+fn enter_pid_namespace() -> std::io::Result<()> {
+    unsafe {
+        // Block the forward set before forking so no signal
+        // lands between fork and the supervise loop
+        // (process.py:1132). Stack-local `sigset_t`: no
+        // `static` slot, so parallel demoted+pid spawns under
+        // `JOBS>1` cannot cross-forward.
+        // SAFETY: `forward` is a live stack slot; the set
+        // functions only touch it.
+        let mut forward: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut forward);
+        for sig in [
+            libc::SIGINT,
+            libc::SIGTERM,
+            libc::SIGHUP,
+            libc::SIGTSTP,
+            libc::SIGCONT,
+        ] {
+            libc::sigaddset(&mut forward, sig);
+        }
+        if libc::pthread_sigmask(libc::SIG_BLOCK, &forward, std::ptr::null_mut()) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        match libc::fork() {
+            -1 => return Err(std::io::Error::last_os_error()),
+            0 => {
+                // Grandchild: pid 1 by fork order. Fresh
+                // `/proc` over the new pid ns — make-slave
+                // first, like Portage (process.py:1228), then
+                // the mount; either failing is fatal there
+                // (:1226-1245), `Err` here.
+                // SAFETY: the literals carry their own NULs;
+                // NULL source/fstype/data request a pure
+                // propagation change and a proc mount.
+                let proc = b"/proc\0";
+                if libc::mount(
+                    std::ptr::null(),
+                    proc.as_ptr() as *const libc::c_char,
+                    std::ptr::null(),
+                    libc::MS_SLAVE,
+                    std::ptr::null(),
+                ) != 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let source = b"proc\0";
+                let fstype = b"proc\0";
+                if libc::mount(
+                    source.as_ptr() as *const libc::c_char,
+                    proc.as_ptr() as *const libc::c_char,
+                    fstype.as_ptr() as *const libc::c_char,
+                    0,
+                    std::ptr::null(),
+                ) != 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // `execve` resets handlers, never the mask: the
+                // phase must not inherit the blocked set.
+                // SAFETY: `forward` is still a live stack slot.
+                if libc::pthread_sigmask(libc::SIG_UNBLOCK, &forward, std::ptr::null_mut()) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // Falls through to demotion below, then execs.
+            }
+            grandchild => {
+                // Middle: the pid-1 reaper re-expressed without
+                // Python — owns the session the registry kills
+                // by pid (`ParentGroup`), forwards each caught
+                // signal to the grandchild, polls its exit,
+                // and never returns.
+                // SAFETY: a fresh fork is never a group leader.
+                if libc::setsid() < 0 {
+                    // SAFETY: plain ints; the grandchild is ours.
+                    libc::kill(grandchild, libc::SIGKILL);
+                    return Err(std::io::Error::last_os_error());
+                }
+                // Close the spawn error pipe after the fallible
+                // setup: `spawn()` reads EOF off it, and only an
+                // exec-or-exit delivers that — without this the
+                // spawn would block for the whole phase and the
+                // scheduler could never kill the run mid-phase. One
+                // async-signal-safe syscall; pre-5.9 kernels
+                // answer ENOSYS and degrade to the late
+                // return, still correct.
+                // SAFETY: at `pre_exec` time fds above 2 are
+                // only std's CLOEXEC error pipe — stdio is 0,
+                // 1, 2 and the grandchild keeps its own copies.
+                #[cfg(target_env = "gnu")]
+                let _ = libc::close_range(3, u32::MAX, 0);
+                // musl's libc crate still has no close_range
+                // binding (libc 0.2.191); the syscall number is
+                // the same and the call is async-signal-safe.
+                #[cfg(target_env = "musl")]
+                // SAFETY: raw syscall with plain integer
+                // arguments, as above.
+                libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32);
+                loop {
+                    // Forward every pending forward-set signal
+                    // (zero timeout: poll, never sleep here).
+                    // SAFETY: `forward`/`info`/`timeout` are
+                    // live stack slots.
+                    let mut info: libc::siginfo_t = std::mem::zeroed();
+                    let timeout = libc::timespec {
+                        tv_sec: 0,
+                        tv_nsec: 0,
+                    };
+                    while libc::sigtimedwait(&forward, &mut info, &timeout) >= 0 {
+                        // The grandchild may have just exited;
+                        // a failed forward is benign.
+                        // SAFETY: plain ints.
+                        libc::kill(grandchild, info.si_signo);
+                    }
+                    // Poll the grandchild's exit without
+                    // blocking (WNOHANG); the reaped code is
+                    // the phase's own.
+                    // SAFETY: `status` is a live stack slot.
+                    let mut status = 0;
+                    if libc::waitpid(grandchild, &mut status, libc::WNOHANG) == grandchild {
+                        if libc::WIFEXITED(status) {
+                            libc::_exit(libc::WEXITSTATUS(status));
+                        }
+                        if libc::WIFSIGNALED(status) {
+                            let sig = libc::WTERMSIG(status);
+                            // Re-raise like pid-ns-init:140-144:
+                            // reset to default, unblock (the
+                            // forward set is still blocked),
+                            // then signal self. The `_exit`
+                            // only runs if the raise somehow
+                            // returns.
+                            // SAFETY: plain ints; the mask
+                            // slot is live.
+                            libc::signal(sig, libc::SIG_DFL);
+                            libc::pthread_sigmask(
+                                libc::SIG_UNBLOCK,
+                                &forward,
+                                std::ptr::null_mut(),
+                            );
+                            libc::kill(libc::getpid(), sig);
+                            libc::_exit(127);
+                        }
+                    }
+                    // Ten milliseconds between polls.
+                    // SAFETY: both slots live; no old timeout wanted.
+                    let pause = libc::timespec {
+                        tv_sec: 0,
+                        tv_nsec: 10_000_000,
+                    };
+                    libc::nanosleep(&pause, std::ptr::null_mut());
+                }
+            }
+        }
+        Ok(())
+    }
 }

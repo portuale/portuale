@@ -2,6 +2,7 @@
 Merging a binary package.
 
 ## fn merge_binpkg
+- Split (pure move) into `extract_binpkg_image`, `prepare_hook_setup` and `run_binpkg_pre_merge_hooks`, with `ExtractedBinpkg`/`HookSetup` holding the extracted metadata and hook inputs. The `merge` bracket and `merge_critical_section` guard remain in `merge_binpkg` around `merge_tree`/`merge_binpkg_finish`, in the same order.
 - Ports Portage's `_emerge/Binpkg` task, narrowed. `pkg_setup`/`pkg_preinst`/`pkg_postinst` run from the extracted `<pf>.ebuild` plus the `bunzip2`'d `environment.bz2` (see `ebuild_phases::run_phase_from_saved_env`), gated on `DEFINED_PHASES` (Portage's `_defined_phases`) so a binpkg defining neither -- the common case -- spawns no shell. A binpkg without a saved env (older, or built before portuale kept them) gets no hooks and no `instprep`: a documented degrade, not a fallback to re-sourcing the ebuild.
 - `always` (run even when the ebuild does not define the phase): Portage's `postinst` `EbuildPhase` always starts (`pkg_postinst` defined or not) so its post-hook `PORTAGE_UPDATE_ENV` block can run.
 - The `${T}/environment` comes from Portage's `_emerge/BinpkgEnvExtractor`, extracted once per package with every hook evolving that one file. Seed on the first hook that runs, `false` afterwards: a per-hook re-seed would wipe `pkg_setup`'s variable mutations before `pkg_preinst`/`pkg_postinst` (and the vdb env regeneration) see them (#30 finding `l3-binpkg-hook-env-reseed`).

@@ -177,46 +177,15 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
         }
     };
     let distdir = distdir_base;
-    // Merge config like the `emerge` path's `merge_setup`: `from_env`
-    // (shared, untouched), then the resolved config overrides — the
-    // resolved `FEATURES` drive the gates (sandbox, protect-owned,
-    // `unmerge-orphans`, `binpkg-*`), not the raw process value.
-    // Portage: _emerge/actions.py; config.py (settings.features)
-    let mut merge_options = ebuild_merge::MergeOptions::from_env(shell, debug);
-    merge_options.distdir = distdir.clone();
-    if let Some(config) = &standalone_config {
-        merge_options.resolved_config = Some(std::sync::Arc::new(config.clone()));
-        (
-            merge_options.install_mask,
-            merge_options.install_mask_prunes_usr_share,
-        ) = crate::pretend::config_install_mask(config);
-        merge_options.apply_uninstall_ignore(config);
-        merge_options.apply_collision_ignore(config);
-        merge_options.apply_package_empty_abort(config);
-        merge_options.set_resolved_features(&crate::pretend::config_features_string(config));
-        merge_options.apply_config_protect(config);
-        merge_options.package_env_vars = config.package_env_vars.clone();
-    }
-    // Per-package `FEATURES`: fold a matched `package.env` value
-    // onto the run-wide list and re-derive the merge gates.
-    if let Some(features) = ebuild_phases::resolve_standalone_resolved_features(
-        std::path::Path::new(ebuild_file),
-        &config_root,
-        &root,
-        &merge_options.features,
-        &std::env::var("FEATURES").unwrap_or_default(),
-    ) {
-        merge_options.set_resolved_features(&features);
-    }
-    // `bin/ebuild` drops the scheduler-only tokens for the direct path
-    // (the `emerge` Scheduler gates on `merge-wait`, so it keeps them).
-    merge_options.features =
-        ebuild_phases::discard_direct_ebuild_features(&merge_options.features.clone());
-    // The direct `ebuild <file> merge|qmerge` path lists every merged entry
-    // on stdout like Portage's foreground merge; the `emerge`-scheduler
-    // paths keep `direct` off and stay silent.
-    // Portage: dbapi/vartree.py, `dblink._display_merge`.
-    merge_options.direct = true;
+    let merge_options = build_direct_merge_options(DirectMergeOptionsArgs {
+        shell,
+        debug,
+        distdir: &distdir,
+        standalone_config: standalone_config.as_ref(),
+        ebuild_file,
+        config_root: &config_root,
+        root: &root,
+    });
     // The resolved `FEATURES` ride into every phase through the build
     // env (like the merge path's run-wide env), so sandbox, isolation
     // and helper gating see the config value, not the raw process one.
@@ -240,52 +209,18 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
     });
     let ebuild_path = std::path::Path::new(ebuild_file);
 
-    // `merge`/`qmerge`/`unmerge` write into a root-owned filesystem:
-    // refuse unprivileged callers up front (Portage has no such
-    // guard and just fails mid-phase). Non-root ownership of
-    // `$ROOT` (a prefix/staging tree) is still allowed.
-    if commands.iter().any(|&c| {
-        ebuild_merge::is_merge_command(c)
-            || ebuild_merge::is_qmerge_command(c)
-            || ebuild_unmerge::is_unmerge_command(c)
-    }) && !crate::privileges::is_privileged(&root)
-    {
-        crate::privileges::deny_superuser("ebuild");
-        return ExitCode::from(1);
+    if let Err(code) = refuse_unprivileged_merge(commands, &root) {
+        return code;
     }
-
-    // Portage `doebuild()` validates the metadata (including the
-    // REQUIRED_USE gate) once per invocation, before any phase runs, for
-    // every command but the exempt ones (`gate_applies`). Merge and
-    // unmerge internals never re-gate (the resolver owns the merge path,
-    // teardown is never gated).
-    // Portage: doebuild.py, _validate_deps
-    if commands.iter().any(|c| ebuild_cli::gate_applies(c)) {
-        match ebuild_phases::compute_environment(ebuild_path, &portage_tmpdir) {
-            Ok(gate_env) => {
-                match ebuild_phases::required_use_refusal(
-                    &gate_env,
-                    &merge_options.config_root,
-                    &root,
-                ) {
-                    Ok(Some(refusal)) => {
-                        eprint!("{refusal}");
-                        return ExitCode::from(1);
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        eprintln!("ebuild: {e}");
-                        return ExitCode::from(1);
-                    }
-                }
-            }
-            Err(e) => {
-                eprintln!("ebuild: {e}");
-                return ExitCode::from(1);
-            }
-        }
+    if let Err(code) = validate_required_use_gate(
+        commands,
+        ebuild_path,
+        &portage_tmpdir,
+        &root,
+        &merge_options.config_root,
+    ) {
+        return code;
     }
-
     // One command at a time: neither `merge`/`unmerge` nor `package`
     // is a phase, so a mixed list needs per-command routing (like
     // `bin/ebuild`'s own per-argument `doebuild` loop).
@@ -321,48 +256,19 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
         build_env: &direct_build_env,
         features: &merge_options.features,
     };
-    // With `digest` in the resolved `FEATURES`, rewrite the package
-    // Manifest from the files on disk before verifying it, without
-    // `--force` (an existing `DIST` entry stands). A rewrite failure is
-    // reported as a warning, not an abort: the check below still decides
-    // pass or fail. Thin repositories rewrite only `DIST`;
-    // `--skip-manifest` skips this step with the check.
-    if !cli.skip_manifest
-        && crate::manifest_check::features_has_digest(&merge_options.features)
-        && commands
-            .iter()
-            .any(|cmd| crate::manifest_check::route_needs_tree_check(&ebuild_cli::route(cmd)))
-        && let Err(error) = ebuild_digest::digest_package(
-            ebuild_digest::DigestArgs {
-                ebuild_path,
-                portage_tmpdir: &portage_tmpdir,
-                distdir: &distdir,
-                root: &root,
-                config_root: &merge_options.config_root,
-                features: &merge_options.features,
-                shell,
-                debug,
-            },
-            false,
-        )
-    {
-        eprintln!("warning: Manifest refresh failed: {error}");
-    }
-    // GLEP 74 tree verification, once per invocation before any command
-    // runs, for the routes that read the package directory. A missing
-    // Manifest or a failing file stops with rc 1 before any phase output.
-    if !cli.skip_manifest
-        && commands
-            .iter()
-            .any(|cmd| crate::manifest_check::route_needs_tree_check(&ebuild_cli::route(cmd)))
-        && let Ok(env) = ebuild_phases::compute_environment(ebuild_path, &portage_tmpdir)
-        && let Err(errors) =
-            crate::manifest_check::check_tree_digests(&env.pkg_dir, &env.pkg_dir.join("Manifest"))
-    {
-        for error in errors {
-            eprintln!("{error}");
-        }
-        return ExitCode::from(1);
+    if let Err(code) = refresh_and_check_manifest(ManifestPrecheckArgs {
+        cli,
+        commands,
+        merge_options: &merge_options,
+        ebuild_path,
+        root: &root,
+        portage_tmpdir: &portage_tmpdir,
+        distdir: &distdir,
+        config_root: &merge_options.config_root,
+        shell,
+        debug,
+    }) {
+        return code;
     }
     for &cmd in commands {
         let result = match ebuild_cli::route(cmd) {
@@ -442,6 +348,201 @@ pub(crate) fn run_real_commands(cli: &Cli, force_test_env: &[(String, String)]) 
     }
     flush_ebuild_elog();
     ExitCode::SUCCESS
+}
+
+/// Arguments of [`build_direct_merge_options`].
+struct DirectMergeOptionsArgs<'a> {
+    shell: ShellBackend,
+    debug: bool,
+    distdir: &'a Path,
+    standalone_config: Option<&'a portage_profile::Config>,
+    ebuild_file: &'a str,
+    config_root: &'a Path,
+    root: &'a Path,
+}
+
+/// Builds the merge options for a direct `ebuild` invocation.
+fn build_direct_merge_options(args: DirectMergeOptionsArgs<'_>) -> ebuild_merge::MergeOptions {
+    let DirectMergeOptionsArgs {
+        shell,
+        debug,
+        distdir,
+        standalone_config,
+        ebuild_file,
+        config_root,
+        root,
+    } = args;
+    // Merge config like the `emerge` path's `merge_setup`: `from_env`
+    // (shared, untouched), then the resolved config overrides — the
+    // resolved `FEATURES` drive the gates (sandbox, protect-owned,
+    // `unmerge-orphans`, `binpkg-*`), not the raw process value.
+    // Portage: _emerge/actions.py; config.py (settings.features)
+    let mut merge_options = ebuild_merge::MergeOptions::from_env(shell, debug);
+    merge_options.distdir = distdir.to_path_buf();
+    if let Some(config) = standalone_config {
+        merge_options.resolved_config = Some(std::sync::Arc::new(config.clone()));
+        (
+            merge_options.install_mask,
+            merge_options.install_mask_prunes_usr_share,
+        ) = crate::pretend::config_install_mask(config);
+        merge_options.apply_uninstall_ignore(config);
+        merge_options.apply_collision_ignore(config);
+        merge_options.apply_package_empty_abort(config);
+        merge_options.set_resolved_features(&crate::pretend::config_features_string(config));
+        merge_options.apply_config_protect(config);
+        merge_options.package_env_vars = config.package_env_vars.clone();
+    }
+    // Per-package `FEATURES`: fold a matched `package.env` value
+    // onto the run-wide list and re-derive the merge gates.
+    if let Some(features) = ebuild_phases::resolve_standalone_resolved_features(
+        std::path::Path::new(ebuild_file),
+        config_root,
+        root,
+        &merge_options.features,
+        &std::env::var("FEATURES").unwrap_or_default(),
+    ) {
+        merge_options.set_resolved_features(&features);
+    }
+    // `bin/ebuild` drops the scheduler-only tokens for the direct path
+    // (the `emerge` Scheduler gates on `merge-wait`, so it keeps them).
+    merge_options.features =
+        ebuild_phases::discard_direct_ebuild_features(&merge_options.features.clone());
+    // The direct `ebuild <file> merge|qmerge` path lists every merged entry
+    // on stdout like Portage's foreground merge; the `emerge`-scheduler
+    // paths keep `direct` off and stay silent.
+    // Portage: dbapi/vartree.py, `dblink._display_merge`.
+    merge_options.direct = true;
+    merge_options
+}
+
+/// Refuses unprivileged callers for merge/qmerge/unmerge commands.
+fn refuse_unprivileged_merge(commands: &[&str], root: &Path) -> Result<(), ExitCode> {
+    // `merge`/`qmerge`/`unmerge` write into a root-owned filesystem:
+    // refuse unprivileged callers up front (Portage has no such
+    // guard and just fails mid-phase). Non-root ownership of
+    // `$ROOT` (a prefix/staging tree) is still allowed.
+    if commands.iter().any(|&c| {
+        ebuild_merge::is_merge_command(c)
+            || ebuild_merge::is_qmerge_command(c)
+            || ebuild_unmerge::is_unmerge_command(c)
+    }) && !crate::privileges::is_privileged(root)
+    {
+        crate::privileges::deny_superuser("ebuild");
+        return Err(ExitCode::from(1));
+    }
+    Ok(())
+}
+
+/// Runs the REQUIRED_USE gate when any requested command needs it.
+fn validate_required_use_gate(
+    commands: &[&str],
+    ebuild_path: &Path,
+    portage_tmpdir: &Path,
+    root: &Path,
+    config_root: &Path,
+) -> Result<(), ExitCode> {
+    // Portage `doebuild()` validates the metadata (including the
+    // REQUIRED_USE gate) once per invocation, before any phase runs, for
+    // every command but the exempt ones (`gate_applies`). Merge and
+    // unmerge internals never re-gate (the resolver owns the merge path,
+    // teardown is never gated).
+    // Portage: doebuild.py, _validate_deps
+    if commands.iter().any(|c| ebuild_cli::gate_applies(c)) {
+        match ebuild_phases::compute_environment(ebuild_path, portage_tmpdir) {
+            Ok(gate_env) => {
+                match ebuild_phases::required_use_refusal(&gate_env, config_root, root) {
+                    Ok(Some(refusal)) => {
+                        eprint!("{refusal}");
+                        return Err(ExitCode::from(1));
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        eprintln!("ebuild: {e}");
+                        return Err(ExitCode::from(1));
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("ebuild: {e}");
+                return Err(ExitCode::from(1));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Arguments of [`refresh_and_check_manifest`].
+struct ManifestPrecheckArgs<'a> {
+    cli: &'a Cli,
+    commands: &'a [&'a str],
+    merge_options: &'a ebuild_merge::MergeOptions,
+    ebuild_path: &'a Path,
+    root: &'a Path,
+    portage_tmpdir: &'a Path,
+    distdir: &'a Path,
+    config_root: &'a Path,
+    shell: ShellBackend,
+    debug: bool,
+}
+
+/// Refreshes the Manifest when configured and verifies the tree.
+fn refresh_and_check_manifest(args: ManifestPrecheckArgs<'_>) -> Result<(), ExitCode> {
+    let ManifestPrecheckArgs {
+        cli,
+        commands,
+        merge_options,
+        ebuild_path,
+        root,
+        portage_tmpdir,
+        distdir,
+        config_root,
+        shell,
+        debug,
+    } = args;
+    // With `digest` in the resolved `FEATURES`, rewrite the package
+    // Manifest from the files on disk before verifying it, without
+    // `--force` (an existing `DIST` entry stands). A rewrite failure is
+    // reported as a warning, not an abort: the check below still decides
+    // pass or fail. Thin repositories rewrite only `DIST`;
+    // `--skip-manifest` skips this step with the check.
+    if !cli.skip_manifest
+        && crate::manifest_check::features_has_digest(&merge_options.features)
+        && commands
+            .iter()
+            .any(|cmd| crate::manifest_check::route_needs_tree_check(&ebuild_cli::route(cmd)))
+        && let Err(error) = ebuild_digest::digest_package(
+            ebuild_digest::DigestArgs {
+                ebuild_path,
+                portage_tmpdir,
+                distdir,
+                root,
+                config_root,
+                features: &merge_options.features,
+                shell,
+                debug,
+            },
+            false,
+        )
+    {
+        eprintln!("warning: Manifest refresh failed: {error}");
+    }
+    // GLEP 74 tree verification, once per invocation before any command
+    // runs, for the routes that read the package directory. A missing
+    // Manifest or a failing file stops with rc 1 before any phase output.
+    if !cli.skip_manifest
+        && commands
+            .iter()
+            .any(|cmd| crate::manifest_check::route_needs_tree_check(&ebuild_cli::route(cmd)))
+        && let Ok(env) = ebuild_phases::compute_environment(ebuild_path, portage_tmpdir)
+        && let Err(errors) =
+            crate::manifest_check::check_tree_digests(&env.pkg_dir, &env.pkg_dir.join("Manifest"))
+    {
+        for error in errors {
+            eprintln!("{error}");
+        }
+        return Err(ExitCode::from(1));
+    }
+    Ok(())
 }
 
 /// Flushes the direct `ebuild` command's accumulated echo summary.

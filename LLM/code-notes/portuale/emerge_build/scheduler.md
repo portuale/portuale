@@ -104,6 +104,7 @@ the real dispatch loop without merging into the host. Production never sets it.
 
 ## fn run_build_scheduler
 
+- Split (pure move) into `scheduler_graph`, `run_upfront_pretend`, `apply_pretend_failures`, `run_scheduler_loop` (`drain_wait_queue`, `run_ready_uninstalls`, `handle_build_result`), `stuck_entries` and `report_dropped_dependents`, with `SchedulerContext` for fixed inputs and `SchedulerState` for mutable state. The `stdout` replay lock lives and drops inside `run_upfront_pretend`, before the loop runs.
 - reconstructed from the reverse `required_by` edges. Only a cp with
   a bootstrap-marked row narrows: among the dep's instances, the
   owner waits on the latest one merged before it builds (the peer

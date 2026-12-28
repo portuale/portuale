@@ -171,49 +171,11 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
         expanded_set_name.extend(std::iter::repeat_n(name, expanded_atoms.len() - first_new));
     }
 
-    // `profiles/updates` package moves rewrite each expanded atom before it is
-    // resolved or used as a display key (applied in memory on read).
-    // Portage: profiles/updates, global-updates
-    for atom in &mut expanded_atoms {
-        *atom = portage_repo::apply_updates_to_atom(atom);
-    }
-
-    // A package set is an unordered set, and `@world` now folds `@system` in:
-    // drop later duplicates, keeping first position (merge order is
-    // position-sensitive). An atom given both explicitly and through a set
-    // keeps its explicit nature.
-    {
-        let explicit: HashSet<String> = expanded_atoms
-            .iter()
-            .zip(expanded_from_set.iter())
-            .filter(|(_, f)| !**f)
-            .map(|(a, _)| (*a).clone())
-            .collect();
-        let plain: HashSet<String> = expanded_atoms
-            .iter()
-            .zip(expanded_set_name.iter())
-            .filter(|(_, n)| n.is_none())
-            .map(|(a, _)| (*a).clone())
-            .collect();
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut kept_atoms = Vec::with_capacity(expanded_atoms.len());
-        let mut kept_flags = Vec::with_capacity(expanded_from_set.len());
-        let mut kept_names = Vec::with_capacity(expanded_set_name.len());
-        for ((a, f), n) in expanded_atoms
-            .drain(..)
-            .zip(expanded_from_set.drain(..))
-            .zip(expanded_set_name.drain(..))
-        {
-            if seen.insert(a.clone()) {
-                kept_flags.push(f && !explicit.contains(a.as_str()));
-                kept_names.push(n.filter(|_| !plain.contains(a.as_str())));
-                kept_atoms.push(a);
-            }
-        }
-        expanded_atoms = kept_atoms;
-        expanded_from_set = kept_flags;
-        expanded_set_name = kept_names;
-    }
+    normalize_expanded_atoms(
+        &mut expanded_atoms,
+        &mut expanded_from_set,
+        &mut expanded_set_name,
+    );
 
     // A bare name (`emerge eix`) is qualified against the allow-listed repo
     // tree plus installed packages and, with binary options, the binary index:
@@ -226,87 +188,18 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
     });
     let local_binpkg = (binary_options_enabled(opts) && (has_bare || opts.update_if_installed))
         .then(|| local_binary_index(config));
-    {
-        let mut all_cp = portage_repo::all_cp(repos, &categories.set);
-        let installed = portage_repo::all_installed_packages(root);
-        all_cp.extend(
-            installed
-                .iter()
-                .map(|p| format!("{}/{}", p.category, p.package)),
-        );
-        if let Some(index) = &local_binpkg {
-            all_cp.extend(index.all_cp());
-            if opts.getbinpkg || opts.getbinpkgonly {
-                all_cp.extend(portage_repo::remote_binary_all_cp(&config.binrepos, root));
-            }
-        }
-        all_cp.sort();
-        all_cp.dedup();
-        for atom in &mut expanded_atoms {
-            match dep_expand_token(atom, &all_cp) {
-                DepExpand::Unchanged => {}
-                DepExpand::Qualified(q) => *atom = q,
-                DepExpand::Ambiguous(matches) => {
-                    if quiet {
-                        eprintln!(
-                            "\n!!! The short ebuild name \"{atom}\" is ambiguous. Please specify"
-                        );
-                        eprintln!(
-                            "!!! one of the following fully-qualified ebuild names instead:\n"
-                        );
-                        for cp in &matches {
-                            println!("    {}", color.c("INFORM", cp));
-                        }
-                    } else {
-                        render_ambiguous_search_output(
-                            SearchContext {
-                                repos,
-                                root,
-                                config,
-                                color,
-                            },
-                            atom,
-                            &matches,
-                        );
-                    }
-                    return Err(ExitCode::from(1));
-                }
-                // A bare name no repo carries is reported like any other missing
-                // package: resolution notice, ` for <root>`, similar names.
-                // Portage: depgraph.py, _show_unsatisfied_dep
-                DepExpand::NoMatch => {
-                    show_resolution_header_with_counts(ShowResolutionHeaderWithCountsArgs {
-                        opts,
-                        backtrack_restarts: 0,
-                        backtrack_max: opts.backtrack_max,
-                        pretend_abort: opts.pretend,
-                        pretend_changes: false,
-                        color,
-                    });
-                    let msg = format!(
-                        "there are no ebuilds to satisfy {atom:?}{}.",
-                        portage_repo::display_root_suffix()
-                    );
-                    eprintln!("\nemerge: {msg}");
-                    if let Some(extra) = misspell_suggestion_block(
-                        &msg,
-                        gate,
-                        root,
-                        opts.misspell_suggestions,
-                        SimilarNameDbs {
-                            ebuild: true,
-                            pkgdir: None,
-                            binrepos: &[],
-                        },
-                    ) {
-                        eprint!("{extra}");
-                    }
-                    eprintln!();
-                    return Err(ExitCode::from(1));
-                }
-            }
-        }
-    }
+    qualify_bare_names(QualifyBareNamesArgs {
+        expanded_atoms: &mut expanded_atoms,
+        opts,
+        config,
+        root,
+        repos,
+        categories,
+        config_root,
+        local_binpkg: local_binpkg.as_ref(),
+        quiet,
+        color,
+    })?;
 
     // `--update-if-installed`: an argument with a candidate but no installed
     // instance is skipped. An atom with no candidate stays, so it still
@@ -379,6 +272,170 @@ pub(crate) fn expand_targets(args: ExpandTargetsArgs<'_>) -> Result<ExpandTarget
         set_validation_errors,
         binary_path_atoms,
     })
+}
+
+/// Applies package moves and drops duplicate atoms, keeping first position.
+fn normalize_expanded_atoms(
+    expanded_atoms: &mut Vec<String>,
+    expanded_from_set: &mut Vec<bool>,
+    expanded_set_name: &mut Vec<Option<String>>,
+) {
+    // `profiles/updates` package moves rewrite each expanded atom before it is
+    // resolved or used as a display key (applied in memory on read).
+    // Portage: profiles/updates, global-updates
+    for atom in expanded_atoms.iter_mut() {
+        *atom = portage_repo::apply_updates_to_atom(atom);
+    }
+
+    // A package set is an unordered set, and `@world` now folds `@system` in:
+    // drop later duplicates, keeping first position (merge order is
+    // position-sensitive). An atom given both explicitly and through a set
+    // keeps its explicit nature.
+    {
+        let explicit: HashSet<String> = expanded_atoms
+            .iter()
+            .zip(expanded_from_set.iter())
+            .filter(|(_, f)| !**f)
+            .map(|(a, _)| (*a).clone())
+            .collect();
+        let plain: HashSet<String> = expanded_atoms
+            .iter()
+            .zip(expanded_set_name.iter())
+            .filter(|(_, n)| n.is_none())
+            .map(|(a, _)| (*a).clone())
+            .collect();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut kept_atoms = Vec::with_capacity(expanded_atoms.len());
+        let mut kept_flags = Vec::with_capacity(expanded_from_set.len());
+        let mut kept_names = Vec::with_capacity(expanded_set_name.len());
+        for ((a, f), n) in expanded_atoms
+            .drain(..)
+            .zip(expanded_from_set.drain(..))
+            .zip(expanded_set_name.drain(..))
+        {
+            if seen.insert(a.clone()) {
+                kept_flags.push(f && !explicit.contains(a.as_str()));
+                kept_names.push(n.filter(|_| !plain.contains(a.as_str())));
+                kept_atoms.push(a);
+            }
+        }
+        *expanded_atoms = kept_atoms;
+        *expanded_from_set = kept_flags;
+        *expanded_set_name = kept_names;
+    }
+}
+
+/// Arguments of [`qualify_bare_names`].
+struct QualifyBareNamesArgs<'a> {
+    expanded_atoms: &'a mut Vec<String>,
+    opts: &'a EmergeOpts<'a>,
+    config: &'a Config,
+    root: &'a Path,
+    repos: &'a [RepoConfig],
+    categories: &'a portage_repo::Categories,
+    config_root: &'a Path,
+    local_binpkg: Option<&'a portage_repo::BinaryIndex>,
+    quiet: bool,
+    color: &'a Colorizer,
+}
+
+/// Expands bare package names against the repo, installed and binary pools.
+fn qualify_bare_names(args: QualifyBareNamesArgs<'_>) -> Result<(), ExitCode> {
+    let QualifyBareNamesArgs {
+        expanded_atoms,
+        opts,
+        config,
+        root,
+        repos,
+        categories,
+        config_root,
+        local_binpkg,
+        quiet,
+        color,
+    } = args;
+    let gate = portage_repo::CategoryGate::new(repos, categories, config_root);
+    {
+        let mut all_cp = portage_repo::all_cp(repos, &categories.set);
+        let installed = portage_repo::all_installed_packages(root);
+        all_cp.extend(
+            installed
+                .iter()
+                .map(|p| format!("{}/{}", p.category, p.package)),
+        );
+        if let Some(index) = local_binpkg {
+            all_cp.extend(index.all_cp());
+            if opts.getbinpkg || opts.getbinpkgonly {
+                all_cp.extend(portage_repo::remote_binary_all_cp(&config.binrepos, root));
+            }
+        }
+        all_cp.sort();
+        all_cp.dedup();
+        for atom in expanded_atoms.iter_mut() {
+            match dep_expand_token(atom, &all_cp) {
+                DepExpand::Unchanged => {}
+                DepExpand::Qualified(q) => *atom = q,
+                DepExpand::Ambiguous(matches) => {
+                    if quiet {
+                        eprintln!(
+                            "\n!!! The short ebuild name \"{atom}\" is ambiguous. Please specify"
+                        );
+                        eprintln!(
+                            "!!! one of the following fully-qualified ebuild names instead:\n"
+                        );
+                        for cp in &matches {
+                            println!("    {}", color.c("INFORM", cp));
+                        }
+                    } else {
+                        render_ambiguous_search_output(
+                            SearchContext {
+                                repos,
+                                root,
+                                config,
+                                color,
+                            },
+                            atom,
+                            &matches,
+                        );
+                    }
+                    return Err(ExitCode::from(1));
+                }
+                // A bare name no repo carries is reported like any other missing
+                // package: resolution notice, ` for <root>`, similar names.
+                // Portage: depgraph.py, _show_unsatisfied_dep
+                DepExpand::NoMatch => {
+                    show_resolution_header_with_counts(ShowResolutionHeaderWithCountsArgs {
+                        opts,
+                        backtrack_restarts: 0,
+                        backtrack_max: opts.backtrack_max,
+                        pretend_abort: opts.pretend,
+                        pretend_changes: false,
+                        color,
+                    });
+                    let msg = format!(
+                        "there are no ebuilds to satisfy {atom:?}{}.",
+                        portage_repo::display_root_suffix()
+                    );
+                    eprintln!("\nemerge: {msg}");
+                    if let Some(extra) = misspell_suggestion_block(
+                        &msg,
+                        gate,
+                        root,
+                        opts.misspell_suggestions,
+                        SimilarNameDbs {
+                            ebuild: true,
+                            pkgdir: None,
+                            binrepos: &[],
+                        },
+                    ) {
+                        eprint!("{extra}");
+                    }
+                    eprintln!();
+                    return Err(ExitCode::from(1));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Make the exact atoms named by binary-package paths eligible as binaries

@@ -2,6 +2,7 @@
 Expanding the command-line arguments (sets, package moves, bare names) into the atoms to resolve.
 
 ## fn expand_targets
+- Split (pure move) into `normalize_expanded_atoms` (package moves and dedup) and `qualify_bare_names` (bare-name expansion with its ambiguity/missing reports).
 - S7 (#341): every non-set argument is validated with `is_valid_package_atom` before set expansion (Portage `run_action`, `_emerge/actions.py:4244-4262`), so a bad atom beats an unknown `@set` the way Portage reports it before the depgraph runs. Filesystem paths skip the check (Portage's `os.sep`-prefix / `os.lstat` skips); `@sets` validate on their own path (S8).
 - S8 (#341): a direct `@name` arg resolves through `SetResolver::expand_set` (formerly `resolve_custom_set`) and keeps its `errors` in `ExpandTargetsOut::set_validation_errors`, printed after the merge list and its USE-change prompt (even when the USE changes already fail the run); `@world`/`@selected` members come from `expand_selected`, which already dropped its bad lines silently.
 - `--autounmask-continue` + `--autounmask=n` prints the `has been disabled by` WARNING on the merge/build path before the depgraph (`actions.py:3772`). Portuale's only observable effect for `--autounmask-continue` -- its write-and-continue path is Portage-gated on `"--pretend" not in myopts` (`depgraph.py:5796`), inert here.
