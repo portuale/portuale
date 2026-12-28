@@ -96,6 +96,7 @@ pub(crate) fn bridge_validate_aborts(
             continue;
         };
         let use_set = lazy.use_of(&record);
+        let use_set = use_set.as_ref().clone();
         members.push(Member {
             cp,
             version,
@@ -245,7 +246,9 @@ pub(crate) fn bridge_validate_aborts(
             // Choice groups resolve to the taken branch inside the engine;
             // attributing a USE atom to one branch needs the `||` walk the
             // fixpoint already ran, so deferred edges stay out.
-            if dep.disjunctive {
+            // Only a `||` branch is attributed by the engine's choice; a bare
+            // `virtual/*` atom is deferred for ordering but still checked.
+            if dep.disjunctive && dep.alt.is_some_and(|(group, _)| group != u32::MAX) {
                 continue;
             }
             // Build-time keys travel for every merge-bound ebuild: the default
@@ -722,7 +725,7 @@ pub(crate) fn bridge_apply_validation(
         let Some(record) = lazy.record(cp, &version) else {
             continue;
         };
-        let mut use_set = lazy.use_of(&record);
+        let mut use_set = lazy.use_of(&record).as_ref().clone();
         let flipped: Vec<(String, bool)> = applied.iter().map(|(f, on)| (f.clone(), *on)).collect();
         apply_use_flips(&mut use_set, &flipped);
         let (disp, pv_disp, p_disp) =

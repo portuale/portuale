@@ -5,7 +5,8 @@ use crate::solver_bridge::*;
 /// The strict solve first; when it fails and an autounmask kind is allowed,
 /// re-solve over a pool relaxed one level at a time (least invasive first) and
 /// return the first plan that stands, carrying the changes it needs. Strict
-/// first so an accepted-as-is solution is never replaced by a relaxed one.
+/// first so an accepted-as-is solution is never replaced by a relaxed one, and
+/// a plan the default search finds comes before a relaxed one or a refusal.
 /// Requested atoms that `package.provided` satisfies are left out and reported.
 // Portage: depgraph.py, _autounmask_levels (per-level retry)
 pub(crate) fn resolve_pubgrub(req: &ResolveRequest) -> Result<GraphResult, String> {
@@ -25,6 +26,11 @@ pub(crate) fn resolve_pubgrub(req: &ResolveRequest) -> Result<GraphResult, Strin
     let strict = resolve_pubgrub_unstale(req, Relax::default());
     if matches!(&strict, Ok(r) if !reports_failure(r)) {
         return strict;
+    }
+    if let Ok(walk) = super::backtracking_resolve(req)
+        && !reports_failure(&walk)
+    {
+        return Ok(walk);
     }
     for (license, keywords, masks) in super::autounmask_levels((
         req.autounmask_suggest_license,
@@ -62,19 +68,20 @@ pub(crate) fn resolve_pubgrub_unstale(
     settle_removal_orphans(req, &repos, &mut result)?;
     // A blocker that a kept installed package forbids: its owner's next older
     // version may not block, and then the plan needs no refusal.
-    if let Some(older) = super::older_owner_request(req, &result)
+    let result = if let Some(older) = super::older_owner_request(req, &result)
         && let Ok(plan) = resolve_pubgrub_unstale(&older, relax)
         && super::older_owner_plan_ok(&plan, &result, req)
     {
-        return Ok(plan);
-    }
-    if let Some(alt) = super::alternative_owner_request(req, &result)
+        plan
+    } else if let Some(alt) = super::alternative_owner_request(req, &result)
         && let Ok(plan) = resolve_pubgrub_unstale(&alt, relax)
         && super::alternative_owner_plan_ok(&plan, &result, req)
     {
-        return Ok(plan);
-    }
-    Ok(result)
+        plan
+    } else {
+        result
+    };
+    crate::sound_or_default(req, result).map_err(|e| e.to_string())
 }
 
 /// The end of a plan must be consistent: an installed package that a blocker
@@ -685,7 +692,7 @@ pub(crate) fn resolve_pubgrub_at(
                 // An override pass that breaks the solve falls back to the
                 // previous plan (the dropped branch was load-bearing); the
                 // first pass has no previous plan and reports the error.
-                if let Some((order, parents)) = previous {
+                if let Some((order, parents)) = previous.take() {
                     break (order, parents);
                 }
                 return Err(portage_atom_pubgrub::format_solve_error(engine_error));
@@ -742,7 +749,7 @@ pub(crate) fn resolve_pubgrub_at(
                     &mut std::io::stderr(),
                     format_args!("pg-or-oscillate fallback"),
                 );
-                if let Some((order, parents)) = previous {
+                if let Some((order, parents)) = previous.take() {
                     break (order, parents);
                 }
                 break (order, parents);
@@ -754,7 +761,7 @@ pub(crate) fn resolve_pubgrub_at(
                 &mut std::io::stderr(),
                 format_args!("pg-or-round-cap fallback"),
             );
-            if let Some((order, parents)) = previous {
+            if let Some((order, parents)) = previous.take() {
                 break (order, parents);
             }
             break (order, parents);

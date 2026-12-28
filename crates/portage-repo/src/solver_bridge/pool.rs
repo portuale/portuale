@@ -49,7 +49,7 @@ pub(crate) struct LoadedVersion {
 /// built with (not recomputed), where it lives, and which build it is.
 #[derive(Clone)]
 pub(crate) struct BinaryFacts {
-    pub(crate) use_set: HashSet<String>,
+    pub(crate) use_set: Rc<HashSet<String>>,
     pub(crate) remote: bool,
     pub(crate) build_id: Option<String>,
     pub(crate) build_time: Option<i64>,
@@ -123,6 +123,14 @@ pub(crate) fn cp_exists(repos: &[RepoConfig], categories: &BTreeSet<String>, cp:
         .any(|repo| repo.location.join(category).join(package).is_dir())
 }
 
+/// Whether a dependency name has repo files or a binary record under `--usepkg`.
+fn cp_resolvable(repo: &LazyRepo, cp: &str) -> bool {
+    cp_exists(&repo.repos, &repo.categories.set, cp)
+        || repo
+            .load_versions(cp)
+            .is_ok_and(|versions| !versions.is_empty())
+}
+
 /// Which visibility checks the candidate pool relaxes: one autounmask level
 /// (`--autounmask*`), `(licence, keywords, masks)`. The default is the strict
 /// pool of [`is_visible`].
@@ -185,7 +193,7 @@ pub(crate) struct LazyRepo {
     /// parent test, never by either engine.
     pub(crate) expanded: HashSet<String>,
     pub(crate) loaded: RefCell<HashMap<String, Rc<Vec<LoadedVersion>>>>,
-    pub(crate) uses: RefCell<HashMap<String, HashSet<String>>>,
+    pub(crate) uses: RefCell<HashMap<String, Rc<HashSet<String>>>>,
     /// Per-run memo for the installed-deps reader below.
     pub(crate) installed_dep_memo: RefCell<crate::MetaMemo>,
     /// The autounmask level the pool is relaxed to (strict unless a retry set it).
@@ -195,6 +203,10 @@ pub(crate) struct LazyRepo {
     /// Whether ebuilds are offered: false under `--usepkgonly` or the explicit
     /// `=n` spelling that drops the ebuild db.
     pub(crate) ebuilds: bool,
+    /// `--update`, for the plain virtual slot ranking.
+    pub(crate) update: bool,
+    /// The request, for the walk's `||`-aware blocker lookahead.
+    pub(crate) req: ResolveRequest,
 }
 
 impl LazyRepo {
@@ -232,6 +244,8 @@ impl LazyRepo {
             installed_dep_memo: RefCell::new(HashMap::new()),
             relax,
             ebuilds: !req.usepkgonly,
+            update: req.update,
+            req: req.clone(),
             bin: (req.usepkg || req.usepkgonly).then(|| BinPool {
                 index: build_local_binpkg_index(&req.config),
                 usepkg: req.usepkg,
@@ -287,8 +301,7 @@ impl LazyRepo {
                             let mut refs = Vec::new();
                             referenced_cpns(&parsed, &mut refs);
                             for dep_cp in refs {
-                                if !repo.closure.contains(&dep_cp)
-                                    && cp_exists(&repo.repos, &repo.categories.set, &dep_cp)
+                                if !repo.closure.contains(&dep_cp) && cp_resolvable(&repo, &dep_cp)
                                 {
                                     queue.push((dep_cp, true));
                                 }
@@ -306,9 +319,7 @@ impl LazyRepo {
                 }
             }
             for dep_cp in refs {
-                if !repo.closure.contains(&dep_cp)
-                    && cp_exists(&repo.repos, &repo.categories.set, &dep_cp)
-                {
+                if !repo.closure.contains(&dep_cp) && cp_resolvable(&repo, &dep_cp) {
                     queue.push((dep_cp, true));
                 }
             }
@@ -352,6 +363,29 @@ impl LazyRepo {
             gate,
             filters: (&pool.exclude, &pool.include),
         })
+    }
+
+    /// Parse one repo record's dependency string after expanding its virtual
+    /// atoms and arms the way the walk does before enqueueing them.
+    // Portage: dep_check.py, _expand_new_virtuals
+    pub(crate) fn parse_record_deps(
+        &self,
+        text: &str,
+        category: &str,
+        package: &str,
+    ) -> Vec<portage_solver::DepEntry> {
+        let tokens: Vec<String> = text.split_whitespace().map(String::from).collect();
+        let expanded = crate::resolve::expand_consumer_virtual_arms(
+            crate::resolve::ExpandConsumerVirtualArmsArgs {
+                tokens: &tokens,
+                consumer: &(category.to_string(), package.to_string()),
+                config: &self.config,
+                root: &self.root,
+                gate: self.gate(),
+                update: self.update,
+            },
+        );
+        parse_deps(&expanded.join(" "), &self.config)
     }
 
     /// Read + parse every version of one `cat/pkg` (no USE), memoized and
@@ -404,7 +438,7 @@ impl LazyRepo {
                 {
                     if let Some(text) = metadata.get(*key) {
                         raw_deps[i] = text.clone();
-                        deps[i] = parse_deps(text, &self.config);
+                        deps[i] = self.parse_record_deps(text, category, package);
                     }
                 }
                 versions.push(LoadedVersion {
@@ -516,7 +550,7 @@ impl LazyRepo {
             {
                 if let Some(text) = metadata.get(*key) {
                     raw_deps[i] = text.clone();
-                    deps[i] = parse_deps(text, &self.config);
+                    deps[i] = self.parse_record_deps(text, category, package);
                 }
             }
             // A built package's build-time deps are never traversed unless bdeps is
@@ -552,7 +586,7 @@ impl LazyRepo {
                 deps,
                 raw_deps,
                 binary: Some(BinaryFacts {
-                    use_set: candidate.binary_use.clone().unwrap_or_default(),
+                    use_set: Rc::new(candidate.binary_use.clone().unwrap_or_default()),
                     remote: candidate.remote,
                     build_id: candidate.build_id.clone(),
                     build_time: candidate.build_time,
@@ -676,14 +710,14 @@ impl LazyRepo {
     }
 
     /// Resolved USE for one loaded version, memoized per cpv.
-    pub(crate) fn use_of(&self, version: &LoadedVersion) -> HashSet<String> {
+    pub(crate) fn use_of(&self, version: &LoadedVersion) -> Rc<HashSet<String>> {
         // A binary keeps the USE it was built with.
         if let Some(binary) = &version.binary {
-            return binary.use_set.clone();
+            return Rc::clone(&binary.use_set);
         }
         let cpv = version.cpv();
         if let Some(cached) = self.uses.borrow().get(&cpv) {
-            return cached.clone();
+            return Rc::clone(cached);
         }
         let candidate_str = format!("{cpv}::{}", version.repo_name);
         let use_set = effective_use_flags(EffectiveUseFlagsArgs {
@@ -699,9 +733,16 @@ impl LazyRepo {
             restrict: &version.restrict,
             properties: &version.properties,
         });
-        // One clone per miss; the memo keeps its own copy.
-        self.uses.borrow_mut().insert(cpv, use_set.as_ref().clone());
-        use_set.as_ref().clone()
+        self.uses.borrow_mut().insert(cpv, Rc::clone(&use_set));
+        use_set
+    }
+
+    /// USE flags of one repo/offered version, answering empty when the
+    /// version is unknown, without cloning its record.
+    pub(crate) fn use_of_cp(&self, cp: &str, version: &str) -> Option<Rc<HashSet<String>>> {
+        let loaded = self.load_versions(cp).ok()?;
+        let record = loaded.iter().find(|record| record.version == version)?;
+        Some(self.use_of(record))
     }
 
     /// The closure as parsed CPNs (unparsable names dropped).

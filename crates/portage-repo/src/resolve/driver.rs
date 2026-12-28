@@ -58,6 +58,32 @@ fn resolve_once(req: &ResolveRequest) -> Result<GraphResult, Error> {
     settle_plan(&ctx, req, result)
 }
 
+/// The plan of the other solver when it holds, else the default search's own
+/// answer: that one follows, holds or refuses.
+pub(crate) fn sound_or_default(
+    req: &ResolveRequest,
+    mut result: GraphResult,
+) -> Result<GraphResult, Error> {
+    if result_failed(&result) {
+        return Ok(result);
+    }
+    let ctx = ResolveCtx::new(req)?;
+    if breaks_installed(&ctx, &result) || unsound_plan(&ctx, &result).is_some() {
+        return backtracking_resolve(req);
+    }
+    note_orphaned(&ctx, &mut result);
+    Ok(result)
+}
+
+/// The refusal for a plan that leaves a package without what it needs. A plan
+/// that waits for the user to change flags is not judged.
+fn unsound_plan(ctx: &ResolveCtx<'_>, result: &GraphResult) -> Option<String> {
+    if has_autounmask_changes(result) {
+        return None;
+    }
+    unmet_merge(ctx, result).or_else(|| running_refusal(ctx, result))
+}
+
 /// The last touches on a chosen plan: its notes, and the packages it unmerges.
 fn settle_plan(
     ctx: &ResolveCtx<'_>,
@@ -69,10 +95,7 @@ fn settle_plan(
     }
     if !result_failed(&result) {
         note_orphaned(ctx, &mut result);
-        if !has_autounmask_changes(&result)
-            && let Some(message) =
-                unmet_merge(ctx, &result).or_else(|| running_refusal(ctx, &result))
-        {
+        if let Some(message) = unsound_plan(ctx, &result) {
             return Err(Error::Detail(message));
         }
     }

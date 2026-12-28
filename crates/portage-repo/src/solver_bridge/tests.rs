@@ -2168,8 +2168,12 @@ fn replaced_build_self_dep_is_dropped_for_a_satisfying_same_slot_installed() {
         Vec::new(),
         Vec::new(),
     ];
-    let kept =
-        super::without_replaced_build_self_deps("dev-libs/pg1243self", "0", &installed, &classes);
+    let kept = super::without_replaced_build_self_deps(
+        "dev-libs/pg1243self",
+        "0",
+        &installed,
+        classes.clone(),
+    );
     assert!(kept[0].is_empty(), "DEPEND self dep dropped");
     assert!(kept[2].is_empty(), "BDEPEND self dep dropped");
     assert_eq!(kept[1].len(), 1, "RDEPEND self dep kept");
@@ -2179,8 +2183,12 @@ fn replaced_build_self_dep_is_dropped_for_a_satisfying_same_slot_installed() {
         version: "1".to_string(),
         slot: "1".to_string(),
     }];
-    let kept =
-        super::without_replaced_build_self_deps("dev-libs/pg1243self", "0", &other_slot, &classes);
+    let kept = super::without_replaced_build_self_deps(
+        "dev-libs/pg1243self",
+        "0",
+        &other_slot,
+        classes.clone(),
+    );
     assert_eq!(
         kept[0].len(),
         1,
@@ -2196,7 +2204,7 @@ fn replaced_build_self_dep_is_dropped_for_a_satisfying_same_slot_installed() {
         "dev-libs/pg1243self",
         "0",
         &wrong_version,
-        &classes,
+        classes,
     );
     assert_eq!(
         kept[0].len(),
@@ -2229,7 +2237,7 @@ fn pg34_self_cycle_rule_keeps_non_choice_self_edges() {
         "dev-libs/pg34-self",
         "0",
         &no_installed,
-        &[bare.clone(), Vec::new(), Vec::new(), Vec::new(), Vec::new()],
+        [bare.clone(), Vec::new(), Vec::new(), Vec::new(), Vec::new()],
     );
     assert_eq!(render(&kept[0]), render(&bare));
 
@@ -2239,7 +2247,7 @@ fn pg34_self_cycle_rule_keeps_non_choice_self_edges() {
         "dev-libs/pg34-self",
         "0",
         &no_installed,
-        &[
+        [
             exactly_one.clone(),
             Vec::new(),
             Vec::new(),
@@ -2255,7 +2263,7 @@ fn pg34_self_cycle_rule_keeps_non_choice_self_edges() {
         "dev-libs/pg34-self",
         "0",
         &no_installed,
-        &[
+        [
             all_self.clone(),
             Vec::new(),
             Vec::new(),
@@ -2271,7 +2279,7 @@ fn pg34_self_cycle_rule_keeps_non_choice_self_edges() {
         "dev-libs/pg34-self",
         "0",
         &no_installed,
-        &[
+        [
             choice.clone(),
             Vec::new(),
             Vec::new(),
@@ -2299,7 +2307,7 @@ fn pg34_self_cycle_rule_keeps_non_choice_self_edges() {
         "dev-libs/pg34-self",
         "0",
         &installed,
-        &[
+        [
             choice.clone(),
             Vec::new(),
             Vec::new(),
@@ -2315,7 +2323,7 @@ fn pg34_self_cycle_rule_keeps_non_choice_self_edges() {
         "dev-libs/pg34-self",
         "0",
         &no_installed,
-        &[
+        [
             other_slot.clone(),
             Vec::new(),
             Vec::new(),
@@ -2681,11 +2689,21 @@ fn s6_bridge_use_columns_paints_reinstall_drift() {
     );
 }
 
-/// `collect_bridge_blockers` recovers buildtime provenance from the
+/// `collect_bridge_blockers_selected` recovers buildtime provenance from the
 /// key order: `DEPEND`/`BDEPEND` blockers are buildtime, `RDEPEND`
 /// ones are not (Portage `blocker.priority.buildtime`).
 #[test]
 fn s6_collect_bridge_blockers_marks_buildtime_keys() {
+    let raw_deps: [String; 5] = [
+        "!!dev-libs/pg34-blka".to_string(),
+        "!dev-libs/pg34-blkb".to_string(),
+        "!!dev-libs/pg34-blkc".to_string(),
+        String::new(),
+        String::new(),
+    ];
+    let deps = std::array::from_fn(|i| {
+        portage_solver::DepEntry::parse(&raw_deps[i]).expect("blocker dep parses")
+    });
     let record = super::LoadedVersion {
         category: "dev-libs".to_string(),
         package: "pg34-x".to_string(),
@@ -2696,27 +2714,31 @@ fn s6_collect_bridge_blockers_marks_buildtime_keys() {
         iuse: String::new(),
         keywords: Vec::new(),
         required_use: String::new(),
-        deps: [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()],
-        raw_deps: [
-            "!!dev-libs/pg34-blka".to_string(),
-            "!dev-libs/pg34-blkb".to_string(),
-            "!!dev-libs/pg34-blkc".to_string(),
-            String::new(),
-            String::new(),
-        ],
+        deps,
+        raw_deps,
         binary: None,
         src_uri: String::new(),
         repo_location: std::path::PathBuf::new(),
         restrict: String::new(),
         properties: String::new(),
-
         eapi: "8".to_string(),
         masked_use: String::new(),
     };
+    let (_, lazy, _) = pg34_s2_parts(&["dev-libs/pg34-arg"]);
     let use_set = std::collections::HashSet::new();
     let mut pending = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    super::collect_bridge_blockers(&record, &use_set, "1", &mut pending, &mut seen);
+    super::collect_bridge_blockers_selected(
+        &lazy,
+        "dev-libs/pg34-x",
+        &record,
+        &use_set,
+        super::BlockerSink {
+            version: "1",
+            pending: &mut pending,
+            seen: &mut seen,
+        },
+    );
     let mut buildtime: Vec<(&str, bool)> = pending
         .iter()
         .map(|blocker| (blocker.target_package.as_str(), blocker.buildtime))
@@ -2775,7 +2797,18 @@ fn s6_strip_self_reaches_into_plain_and_conditional_groups() {
         "dev-libs/pg34-self",
         "dev-libs/pg34-other",
     ]))])];
-    let stripped = super::strip_self_from_entries("dev-libs/pg34-self", "0", &[], &entries);
+    let strip = |entries| {
+        super::without_self_alternatives(
+            "dev-libs/pg34-self",
+            "0",
+            &[],
+            [entries, Vec::new(), Vec::new(), Vec::new(), Vec::new()],
+        )
+        .into_iter()
+        .next()
+        .unwrap_or_default()
+    };
+    let stripped = strip(entries);
     let group = match &stripped[..] {
         [DepEntry::AllOf(children)] => match &children[..] {
             [DepEntry::AnyOf(branches)] => branches,
@@ -2787,7 +2820,7 @@ fn s6_strip_self_reaches_into_plain_and_conditional_groups() {
     assert_eq!(atom_cpn(&group[0]), "dev-libs/pg34-other");
     // Behind a USE conditional the same rule applies.
     let entries = parse("f? ( || ( dev-libs/pg34-self dev-libs/pg34-other ) )");
-    let stripped = super::strip_self_from_entries("dev-libs/pg34-self", "0", &[], &entries);
+    let stripped = strip(entries);
     let conditional = match &stripped[..] {
         [DepEntry::UseConditional { children, .. }] => children,
         other => panic!("the conditional survives: {other:?}"),
@@ -3345,6 +3378,7 @@ fn s6_kept(installed: &[&str], rebuild: &[&str], deep: bool) -> super::KeptInsta
         deep,
         offers_installed_only: deep,
         deep_allowed: None,
+        update_allowed: None,
         with_bdeps: false,
     }
 }
@@ -4216,7 +4250,7 @@ fn s6_apply_or_overrides_counts_groups_in_order() {
     };
     let mut next_index = 0;
     let out = super::apply_or_overrides_to_entries(
-        &entries,
+        entries.clone(),
         ("dev-libs/pg34-t-1", 1),
         &overrides,
         &mut next_index,
@@ -4285,7 +4319,7 @@ fn s6_apply_or_overrides_reaches_nested_groups() {
     ])])];
     let mut next_index = 0;
     let out = super::apply_or_overrides_to_entries(
-        &entries,
+        entries.clone(),
         ("dev-libs/pg34-t-1", 1),
         &overrides,
         &mut next_index,
@@ -4299,7 +4333,7 @@ fn s6_apply_or_overrides_reaches_nested_groups() {
     let entries = DepEntry::parse("f? ( || ( dev-libs/pg34-a dev-libs/pg34-b ) )").expect("parses");
     let mut next_index = 0;
     let out = super::apply_or_overrides_to_entries(
-        &entries,
+        entries.clone(),
         ("dev-libs/pg34-t-1", 1),
         &overrides,
         &mut next_index,
@@ -4316,7 +4350,7 @@ fn s6_apply_or_overrides_reaches_nested_groups() {
     ])])];
     let mut next_index = 0;
     let out = super::apply_or_overrides_to_entries(
-        &entries,
+        entries.clone(),
         ("dev-libs/pg34-t-1", 1),
         &overrides,
         &mut next_index,
@@ -4345,7 +4379,7 @@ fn s6_apply_or_overrides_preserves_choice_group_kinds() {
     ] {
         let mut next_index = 0;
         let out = super::apply_or_overrides_to_entries(
-            std::slice::from_ref(&entry),
+            vec![entry.clone()],
             ("dev-libs/pg34-t-1", 1),
             &super::OrChoiceOverrides::new(),
             &mut next_index,

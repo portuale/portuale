@@ -1,10 +1,11 @@
 //! Target slot selection, atom slot pinning, dep-tree arm filtering and bounded-deep reachability.
 
 use crate::solver_bridge::*;
+use portage_solver::{Dep, DepEntry, Version};
 
 /// Named slot from a target atom's `:slot` part, if it names one
 /// (`SlotDep`'s fields are private, so this reads its `Display`).
-pub(crate) fn target_slot(dep: &portage_solver::Dep) -> Option<String> {
+pub(crate) fn target_slot(dep: &Dep) -> Option<String> {
     let text = dep.slot_dep.as_ref().map(|slot| format!("{slot}"))?;
     if text.starts_with('=') || text.starts_with('*') {
         return None;
@@ -32,9 +33,9 @@ pub(crate) fn target_slots(
     let Ok(loaded) = lazy.load_versions(cp) else {
         return Vec::new();
     };
-    let mut best: HashMap<&str, portage_solver::Version> = HashMap::new();
+    let mut best: HashMap<&str, Version> = HashMap::new();
     for v in loaded.iter() {
-        let Ok(version) = portage_solver::Version::parse(&v.version) else {
+        let Ok(version) = Version::parse(&v.version) else {
             continue;
         };
         if !versions.contains(&version) {
@@ -51,7 +52,7 @@ pub(crate) fn target_slots(
         return Vec::new();
     };
     let (top_slot, top) = (top_slot.to_string(), top.clone());
-    let pairs: Vec<(&str, &portage_solver::Version)> = best.iter().map(|(s, v)| (*s, v)).collect();
+    let pairs: Vec<(&str, &Version)> = best.iter().map(|(s, v)| (*s, v)).collect();
     // The slot filter is shared with the default solver's greedy expansion.
     let mut slots = super::greedy_slots_below_best(
         super::GreedySlotsBelowBestArgs {
@@ -95,10 +96,7 @@ pub(crate) fn greedy_blocker_lookahead(
         candidates
             .iter()
             .filter(|c| c.slot == slot && visible.contains(&(c.slot.as_str(), c.version.as_str())))
-            .filter(|c| {
-                portage_solver::Version::parse(&c.version)
-                    .is_ok_and(|version| versions.contains(&version))
-            })
+            .filter(|c| Version::parse(&c.version).is_ok_and(|version| versions.contains(&version)))
             .max_by(|a, b| super::vercmp_ordering(&a.version, &b.version))
     };
     let Some(top) = best_in(&slots[0]) else {
@@ -109,9 +107,160 @@ pub(crate) fn greedy_blocker_lookahead(
         .filter_map(|slot| best_in(slot).map(|c| (slot.clone(), c)))
         .collect();
     let key = (category.to_string(), package.to_string());
-    let kept =
-        super::greedy_lookahead(&lazy.config, &key, top, slots[1..].to_vec(), &per_slot_best);
+    let kept = greedy_lookahead_for(lazy, &key, top, slots[1..].to_vec(), &per_slot_best);
     std::iter::once(slots[0].clone()).chain(kept).collect()
+}
+
+/// The walk's blocker lookahead: with a `||` group it picks each arm the
+/// shared `installed_consumer_or_selection` way; without one the flat helper
+/// is identical and avoids building a resolver context.
+fn greedy_lookahead_for(
+    lazy: &LazyRepo,
+    key: &(String, String),
+    top: &Candidate,
+    slots: Vec<String>,
+    per_slot_best: &[(String, &Candidate)],
+) -> Vec<String> {
+    let has_or = lazy
+        .record(&format!("{}/{}", key.0, key.1), &top.version)
+        .is_some_and(|record| record.deps.iter().flatten().any(entry_has_choice_group));
+    if has_or && let Ok(ctx) = crate::ResolveCtx::new(&lazy.req) {
+        return super::greedy_lookahead_in(crate::GreedyLookaheadArgs {
+            ctx: Some(&ctx),
+            config: &lazy.config,
+            key,
+            top,
+            slots,
+            per_slot_best,
+        });
+    }
+    super::greedy_lookahead(&lazy.config, key, top, slots, per_slot_best)
+}
+
+fn entry_has_choice_group(entry: &DepEntry) -> bool {
+    match entry {
+        DepEntry::AnyOf(children)
+        | DepEntry::ExactlyOneOf(children)
+        | DepEntry::AtMostOneOf(children) => !children.is_empty(),
+        DepEntry::AllOf(children) => children.iter().any(entry_has_choice_group),
+        DepEntry::UseConditional { children, .. } => children.iter().any(entry_has_choice_group),
+        DepEntry::Atom(_) => false,
+    }
+}
+
+/// The target `(cp, version)` picks `--onlydeps` arrives at before the engine
+/// solve: the versions whose dependencies are pulled in, the target itself
+/// staying out of the slot graph.
+pub(crate) fn onlydeps_target_cvps(
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    installed: &[super::InstalledPackage],
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for atom in &req.atoms {
+        let Ok(dep) = Dep::parse(atom) else {
+            continue;
+        };
+        if dep.blocker.is_some() {
+            continue;
+        }
+        for (cp, version) in onlydeps_atom_cvps(req, lazy, installed, (atom, &dep)) {
+            out.push((cp, version));
+        }
+    }
+    out
+}
+
+fn onlydeps_atom_cvps(
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    installed: &[super::InstalledPackage],
+    (atom, dep): (&str, &Dep),
+) -> Vec<(String, String)> {
+    let cp = format!("{}", dep.cpn);
+    let versions = atom_versions(dep);
+    let slots = root_target_slots(req, lazy, installed, (atom, dep), &versions);
+    let Ok(loaded) = lazy.load_versions(&cp) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for slot in slots {
+        let mut best: Option<Version> = None;
+        for record in loaded.iter().filter(|record| record.slot == slot) {
+            let Ok(version) = Version::parse(&record.version) else {
+                continue;
+            };
+            if versions.contains(&version) && best.as_ref().is_none_or(|top| version > *top) {
+                best = Some(version);
+            }
+        }
+        if let Some(version) = best {
+            out.push((cp.clone(), version.to_string()));
+        }
+    }
+    out
+}
+
+/// Root atoms the engine solves under `--onlydeps`: each requested target's
+/// dependencies (leaving the target out of its slot), or the original atom
+/// when no target version could be picked.
+pub(crate) fn onlydeps_target_atoms(
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    installed: &[super::InstalledPackage],
+) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for atom in &req.atoms {
+        let dep = Dep::parse(atom).map_err(|e| format!("invalid atom {atom:?}: {e:?}"))?;
+        if dep.blocker.is_some() {
+            continue;
+        }
+        let cvps = onlydeps_atom_cvps(req, lazy, installed, (atom, &dep));
+        if cvps.is_empty() {
+            out.push(atom.clone());
+            continue;
+        }
+        for (cp, version) in cvps {
+            out.extend(onlydeps_dep_atoms(req, lazy, &cp, &version));
+        }
+    }
+    Ok(out)
+}
+
+/// Active dependency atoms of one `--onlydeps` target version, with the
+/// target's dependency keys and `||` arms selected the shared way.
+fn onlydeps_dep_atoms(
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    cp: &str,
+    version: &str,
+) -> Vec<String> {
+    let Some(record) = lazy.record(cp, version) else {
+        return Vec::new();
+    };
+    let use_set = lazy.use_of(&record);
+    let use_set = use_set.as_ref();
+    let dnf = apply_overlap_dnf(record.deps.clone(), use_set);
+    let ranked = rank_or_alternatives(lazy, cp, dnf, use_set);
+    let blanks_runtime = !req.onlydeps_with_rdeps;
+    let blanks_idepend = blanks_runtime && !req.onlydeps_with_ideps;
+    const KEYS: [&str; 5] = ["DEPEND", "RDEPEND", "BDEPEND", "PDEPEND", "IDEPEND"];
+    let mut out = Vec::new();
+    for (key_idx, entries) in ranked.iter().enumerate() {
+        if !crate::onlydeps_walk_dep_key(crate::OnlydepsWalkDepKeyArgs {
+            key: KEYS[key_idx],
+            onlydeps_blanks_runtime: blanks_runtime,
+            onlydeps_blanks_idepend: blanks_idepend,
+        }) {
+            continue;
+        }
+        walk_active_dep_atoms(entries, use_set, true, &mut |dep| {
+            if dep.blocker.is_none() {
+                out.push(dep.to_string());
+            }
+        });
+    }
+    out
 }
 
 /// Root-target slots for one request atom: a named `:slot` pins one, else S1's
@@ -122,7 +271,7 @@ pub(crate) fn root_target_slots(
     req: &ResolveRequest,
     lazy: &LazyRepo,
     installed: &[super::InstalledPackage],
-    (atom, dep): (&str, &portage_solver::Dep),
+    (atom, dep): (&str, &Dep),
     versions: &portage_atom_pubgrub::PortageVersionSet,
 ) -> Vec<String> {
     match target_slot(dep) {
@@ -143,7 +292,7 @@ pub(crate) fn root_target_slots(
 }
 
 /// The version range one atom allows.
-pub(crate) fn atom_versions(dep: &portage_solver::Dep) -> portage_atom_pubgrub::PortageVersionSet {
+pub(crate) fn atom_versions(dep: &Dep) -> portage_atom_pubgrub::PortageVersionSet {
     match (&dep.op, &dep.version) {
         (Some(op), Some(version)) => {
             portage_atom_pubgrub::PortageVersionSet::from_operator(*op, dep.glob, version.clone())
@@ -158,8 +307,8 @@ pub(crate) fn atom_versions(dep: &portage_solver::Dep) -> portage_atom_pubgrub::
 pub(crate) fn join_same_package_atoms(
     lazy: &LazyRepo,
     installed: &[super::InstalledPackage],
-    classes: [Vec<portage_solver::DepEntry>; 5],
-) -> [Vec<portage_solver::DepEntry>; 5] {
+    classes: [Vec<DepEntry>; 5],
+) -> [Vec<DepEntry>; 5] {
     classes.map(|entries| join_in_group(lazy, installed, entries))
 }
 
@@ -168,35 +317,56 @@ pub(crate) fn join_same_package_atoms(
 pub(crate) fn join_in_group(
     lazy: &LazyRepo,
     installed: &[super::InstalledPackage],
-    mut entries: Vec<portage_solver::DepEntry>,
-) -> Vec<portage_solver::DepEntry> {
-    use portage_solver::DepEntry;
-    let mut atoms: HashMap<String, Vec<portage_solver::Dep>> = HashMap::new();
+    mut entries: Vec<DepEntry>,
+) -> Vec<DepEntry> {
+    let mut counts: HashMap<String, usize> = HashMap::new();
     for entry in &entries {
         if let DepEntry::Atom(dep) = entry
             && dep.blocker.is_none()
-            && !names_a_slot(dep)
         {
-            atoms
-                .entry(format!("{}", dep.cpn))
-                .or_default()
-                .push(dep.clone());
+            *counts.entry(format!("{}", dep.cpn)).or_default() += 1;
         }
     }
-    let joint: HashMap<String, String> = atoms
-        .into_iter()
-        .filter(|(_, atoms)| atoms.len() > 1)
-        .filter_map(|(cp, atoms)| {
-            let slot = only_joint_slot(lazy, installed, &cp, &atoms)?;
-            Some((cp, slot))
-        })
-        .collect();
+    let joint: HashMap<String, String> = if counts.values().any(|&n| n > 1) {
+        let mut atoms: HashMap<String, Vec<Dep>> = HashMap::new();
+        for entry in &entries {
+            if let DepEntry::Atom(dep) = entry
+                && dep.blocker.is_none()
+                && counts.get(&format!("{}", dep.cpn)).copied().unwrap_or(0) > 1
+            {
+                atoms
+                    .entry(format!("{}", dep.cpn))
+                    .or_default()
+                    .push(dep.clone());
+            }
+        }
+        atoms
+            .into_iter()
+            .filter_map(|(cp, atoms)| {
+                let slot = only_joint_slot(lazy, installed, &cp, &atoms)?;
+                Some((cp, slot))
+            })
+            .collect()
+    } else {
+        HashMap::new()
+    };
     for entry in &mut entries {
         match entry {
             DepEntry::Atom(dep) if dep.blocker.is_none() && !names_a_slot(dep) => {
                 if let Some(slot) = joint.get(&format!("{}", dep.cpn)) {
                     pin_slot(dep, slot);
                 }
+            }
+            DepEntry::AnyOf(children) => {
+                *children = children
+                    .iter()
+                    .map(|child| {
+                        join_in_group(lazy, installed, vec![child.clone()])
+                            .into_iter()
+                            .next()
+                            .unwrap_or_else(|| child.clone())
+                    })
+                    .collect();
             }
             DepEntry::AllOf(children) | DepEntry::UseConditional { children, .. } => {
                 *children = join_in_group(lazy, installed, std::mem::take(children));
@@ -207,7 +377,7 @@ pub(crate) fn join_in_group(
     entries
 }
 
-pub(crate) fn names_a_slot(dep: &portage_solver::Dep) -> bool {
+pub(crate) fn names_a_slot(dep: &Dep) -> bool {
     target_slot(dep).is_some()
 }
 
@@ -217,9 +387,10 @@ pub(crate) fn only_joint_slot(
     lazy: &LazyRepo,
     installed: &[super::InstalledPackage],
     cp: &str,
-    atoms: &[portage_solver::Dep],
+    atoms: &[Dep],
 ) -> Option<String> {
     let ranges: Vec<_> = atoms.iter().map(atom_versions).collect();
+    let pins: Vec<Option<String>> = atoms.iter().map(target_slot).collect();
     let loaded = lazy.load_versions(cp).ok()?;
     let known = loaded
         .iter()
@@ -232,9 +403,12 @@ pub(crate) fn only_joint_slot(
         );
     let mut joint = None;
     for (version, slot) in known {
-        let Ok(version) = portage_solver::Version::parse(version) else {
+        let Ok(version) = Version::parse(version) else {
             continue;
         };
+        if pins.iter().flatten().any(|pin| pin != slot) {
+            continue;
+        }
         if !ranges.iter().all(|range| range.contains(&version)) {
             continue;
         }
@@ -247,7 +421,7 @@ pub(crate) fn only_joint_slot(
 }
 
 /// Adds `:slot` to an atom that names none, keeping a `:=` operator.
-pub(crate) fn pin_slot(dep: &mut portage_solver::Dep, slot: &str) {
+pub(crate) fn pin_slot(dep: &mut Dep, slot: &str) {
     use portage_atom::{Slot, SlotDep};
     let Ok(slot) = Slot::parse(slot) else {
         return;
@@ -262,500 +436,27 @@ pub(crate) fn pin_slot(dep: &mut portage_solver::Dep, slot: &str) {
     });
 }
 
-/// One dep class with direct self-cycle `||` alternatives removed: a `||`
-/// branch naming the candidate's own cp-slot is dropped unless an installed
-/// instance satisfies it (Portage then builds against the installed self, no
-/// cycle). A self atom outside `||`, in `^^`/`??`, or alone in its group
-/// stays, as does anything a bare `=`/`*` slot operator pins.
-// Portage: depgraph.py:778-793 (graph-added packages preferred, with the
-// gwydion-dylan self-or-bin precedent), dep_check circular handling
-pub(crate) fn without_self_alternatives(
-    cp: &str,
-    slot: &str,
-    installed: &[super::InstalledPackage],
-    classes: &[Vec<portage_solver::DepEntry>; 5],
-) -> [Vec<portage_solver::DepEntry>; 5] {
-    std::array::from_fn(|i| strip_self_from_entries(cp, slot, installed, &classes[i]))
-}
-
-/// The [`without_self_alternatives`] rule over one entry tree.
-pub(crate) fn strip_self_from_entries(
-    cp: &str,
-    slot: &str,
-    installed: &[super::InstalledPackage],
-    entries: &[portage_solver::DepEntry],
-) -> Vec<portage_solver::DepEntry> {
-    use portage_solver::DepEntry;
-    entries
-        .iter()
-        .map(|entry| match entry {
-            DepEntry::AnyOf(children) => {
-                let survivors: Vec<DepEntry> = children
-                    .iter()
-                    .filter(|child| !is_droppable_self(child, cp, slot, installed))
-                    .map(|child| strip_self_from_entry(cp, slot, installed, child))
-                    .collect();
-                if survivors.is_empty() {
-                    entry.clone()
-                } else {
-                    DepEntry::AnyOf(survivors)
-                }
-            }
-            DepEntry::AllOf(children) => {
-                DepEntry::AllOf(strip_self_from_entries(cp, slot, installed, children))
-            }
-            DepEntry::UseConditional {
-                flag,
-                negate,
-                children,
-            } => DepEntry::UseConditional {
-                flag: *flag,
-                negate: *negate,
-                children: strip_self_from_entries(cp, slot, installed, children),
-            },
-            _ => entry.clone(),
-        })
-        .collect()
-}
-
-/// The [`without_self_alternatives`] rule over one entry (for `||` children
-/// that are groups themselves, e.g. behind a USE conditional).
-pub(crate) fn strip_self_from_entry(
-    cp: &str,
-    slot: &str,
-    installed: &[super::InstalledPackage],
-    entry: &portage_solver::DepEntry,
-) -> portage_solver::DepEntry {
-    strip_self_from_entries(cp, slot, installed, std::slice::from_ref(entry))
-        .into_iter()
-        .next()
-        .expect("a one-entry strip keeps one entry")
-}
-
-/// Drop a plain build-time self atom the installed same-slot instance already
-/// satisfies: the merge replaces that instance after the build.
-// Portage: depgraph.py, _add_pkg (Replace Child)
-pub(crate) fn without_replaced_build_self_deps(
-    cp: &str,
-    slot: &str,
-    installed: &[super::InstalledPackage],
-    classes: &[Vec<portage_solver::DepEntry>; 5],
-) -> [Vec<portage_solver::DepEntry>; 5] {
-    std::array::from_fn(|i| {
-        if i == 0 || i == 2 {
-            strip_replaced_build_self(cp, slot, installed, &classes[i])
-        } else {
-            classes[i].clone()
-        }
-    })
-}
-
-fn strip_replaced_build_self(
-    cp: &str,
-    slot: &str,
-    installed: &[super::InstalledPackage],
-    entries: &[portage_solver::DepEntry],
-) -> Vec<portage_solver::DepEntry> {
-    use portage_solver::DepEntry;
-    entries
-        .iter()
-        .filter(|entry| !is_replaced_build_self(entry, cp, slot, installed))
-        .map(|entry| match entry {
-            DepEntry::AllOf(children) => {
-                DepEntry::AllOf(strip_replaced_build_self(cp, slot, installed, children))
-            }
-            DepEntry::UseConditional {
-                flag,
-                negate,
-                children,
-            } => DepEntry::UseConditional {
-                flag: *flag,
-                negate: *negate,
-                children: strip_replaced_build_self(cp, slot, installed, children),
-            },
-            _ => entry.clone(),
-        })
-        .collect()
-}
-
-fn is_replaced_build_self(
-    entry: &portage_solver::DepEntry,
-    cp: &str,
-    slot: &str,
-    installed: &[super::InstalledPackage],
-) -> bool {
-    let portage_solver::DepEntry::Atom(dep) = entry else {
-        return false;
-    };
-    if dep.blocker.is_some() || format!("{}", dep.cpn) != cp || !names_own_slot(dep, slot) {
-        return false;
-    }
-    installed.iter().any(|inst| {
-        inst.is_cp(cp)
-            && inst.slot == slot
-            && match (&dep.op, &dep.version) {
-                (Some(op), Some(version)) => {
-                    let Ok(installed_version) = portage_solver::Version::parse(&inst.version)
-                    else {
-                        return true;
-                    };
-                    portage_atom_pubgrub::PortageVersionSet::from_operator(
-                        *op,
-                        dep.glob,
-                        version.clone(),
-                    )
-                    .contains(&installed_version)
-                }
-                _ => true,
-            }
-    })
-}
-
-/// A dependency string as the engine reads it, without the atoms
-/// `package.provided` satisfies. One that does not parse is empty.
-pub(crate) fn parse_deps(
-    text: &str,
-    config: &portage_profile::Config,
-) -> Vec<portage_solver::DepEntry> {
-    let entries = portage_solver::DepEntry::parse(text).unwrap_or_default();
-    if config.package_provided.is_empty() {
-        return entries;
-    }
-    let provided = |dep: &portage_solver::Dep| {
-        crate::pprovided_matches(&dep.to_string(), &config.package_provided)
-    };
-    without_provided(entries, &provided)
-}
-
-/// `entries` without the atoms `provided` satisfies; a `||` group goes as a
-/// whole when one of its alternatives does.
-// Portage: dep_check.py, _expand_new_virtuals (pprovideddict)
-fn without_provided(
-    entries: Vec<portage_solver::DepEntry>,
-    provided: &dyn Fn(&portage_solver::Dep) -> bool,
-) -> Vec<portage_solver::DepEntry> {
-    use portage_solver::DepEntry;
-    entries
-        .into_iter()
-        .filter_map(|entry| match entry {
-            DepEntry::Atom(dep) => (!provided(&dep)).then_some(DepEntry::Atom(dep)),
-            DepEntry::AllOf(children) => {
-                let left = without_provided(children, provided);
-                (!left.is_empty()).then_some(DepEntry::AllOf(left))
-            }
-            DepEntry::AnyOf(children) => {
-                let mut left = Vec::new();
-                for child in children {
-                    match without_provided(vec![child.clone()], provided).pop() {
-                        Some(rest) => left.push(rest),
-                        // With its flag on it asks for nothing; off, it is no
-                        // alternative.
-                        None => match child {
-                            DepEntry::UseConditional { flag, negate, .. } => {
-                                left.push(DepEntry::UseConditional {
-                                    flag,
-                                    negate,
-                                    children: Vec::new(),
-                                });
-                            }
-                            _ => return None,
-                        },
-                    }
-                }
-                Some(DepEntry::AnyOf(left))
-            }
-            DepEntry::UseConditional {
-                flag,
-                negate,
-                children,
-            } => {
-                let left = without_provided(children, provided);
-                (!left.is_empty()).then_some(DepEntry::UseConditional {
-                    flag,
-                    negate,
-                    children: left,
-                })
-            }
-            other => Some(other),
-        })
-        .collect()
-}
-
 /// Drops the `||` arms no package can satisfy: an arm naming a cp with no
 /// visible version (none in the closure, or all masked) and no installed instance. The
 /// pubgrub crate drops a dependency on an unknown package, so such an arm
 /// would count as satisfied with empty dependencies. A group with no
 /// satisfiable arm is kept whole, so the miss is still reported.
-pub(crate) fn without_absent_alternatives(
+pub(crate) fn absent_cp(lazy: &LazyRepo, installed: &[super::InstalledPackage], cp: &str) -> bool {
+    !installed.iter().any(|inst| inst.is_cp(cp))
+        && lazy
+            .load_versions(cp)
+            .map_or(true, |versions| versions.is_empty())
+}
+
+/// A cp with no repo directory, offered version or installed instance at all:
+/// a masked cp still has a repo directory, so its dependents keep the walk's
+/// mask/autounmask report instead of being silently skipped.
+pub(crate) fn unavailable_cp(
     lazy: &LazyRepo,
     installed: &[super::InstalledPackage],
-    classes: &[Vec<portage_solver::DepEntry>; 5],
-) -> [Vec<portage_solver::DepEntry>; 5] {
-    let absent = |cp: &str| {
-        !installed.iter().any(|inst| inst.is_cp(cp))
-            && (!lazy.closure.contains(cp)
-                || lazy
-                    .load_versions(cp)
-                    .is_ok_and(|versions| versions.is_empty()))
-    };
-    std::array::from_fn(|i| strip_absent_from_entries(&absent, &classes[i]))
-}
-
-/// Whether an `||` arm can never be satisfied: an atom of an absent cp, a
-/// group of which one member is, an `||` whose arms all are.
-pub(crate) fn arm_is_absent(
-    entry: &portage_solver::DepEntry,
-    absent: &dyn Fn(&str) -> bool,
-) -> bool {
-    use portage_solver::DepEntry;
-    match entry {
-        DepEntry::Atom(dep) => dep.blocker.is_none() && absent(&format!("{}", dep.cpn)),
-        DepEntry::AllOf(children) => children.iter().any(|c| arm_is_absent(c, absent)),
-        DepEntry::AnyOf(children) => children.iter().all(|c| arm_is_absent(c, absent)),
-        _ => false,
-    }
-}
-
-/// The [`without_absent_alternatives`] rule over one entry tree.
-pub(crate) fn strip_absent_from_entries(
-    absent: &dyn Fn(&str) -> bool,
-    entries: &[portage_solver::DepEntry],
-) -> Vec<portage_solver::DepEntry> {
-    use portage_solver::DepEntry;
-    entries
-        .iter()
-        .map(|entry| match entry {
-            DepEntry::AnyOf(children) => {
-                let survivors: Vec<DepEntry> = children
-                    .iter()
-                    .filter(|child| !arm_is_absent(child, absent))
-                    .flat_map(|child| {
-                        strip_absent_from_entries(absent, std::slice::from_ref(child))
-                    })
-                    .collect();
-                if survivors.is_empty() {
-                    entry.clone()
-                } else {
-                    DepEntry::AnyOf(survivors)
-                }
-            }
-            DepEntry::AllOf(children) => {
-                DepEntry::AllOf(strip_absent_from_entries(absent, children))
-            }
-            DepEntry::UseConditional {
-                flag,
-                negate,
-                children,
-            } => DepEntry::UseConditional {
-                flag: *flag,
-                negate: *negate,
-                children: strip_absent_from_entries(absent, children),
-            },
-            _ => entry.clone(),
-        })
-        .collect()
-}
-
-/// Drops the `||` arms whose flag is off: they satisfy nothing (PMS 8.2.3),
-/// while the engine reads them as an arm that needs nothing. A group with no
-/// other arm is kept whole.
-pub(crate) fn without_switched_off_arms(
-    classes: &[Vec<portage_solver::DepEntry>; 5],
-    use_set: &HashSet<String>,
-) -> [Vec<portage_solver::DepEntry>; 5] {
-    std::array::from_fn(|i| classes[i].iter().map(|e| on_arms(e, use_set)).collect())
-}
-
-/// The [`without_switched_off_arms`] rule over one entry tree.
-fn on_arms(
-    entry: &portage_solver::DepEntry,
-    use_set: &HashSet<String>,
-) -> portage_solver::DepEntry {
-    use portage_solver::DepEntry;
-    let each = |children: &[DepEntry]| children.iter().map(|c| on_arms(c, use_set)).collect();
-    match entry {
-        DepEntry::AnyOf(children) => {
-            let is_off = |child: &DepEntry| match child {
-                DepEntry::UseConditional { flag, negate, .. } => {
-                    use_set.contains(flag.as_str()) == *negate
-                }
-                _ => false,
-            };
-            let mut arms = children.clone();
-            arms.retain(|child| !is_off(child));
-            DepEntry::AnyOf(each(if arms.is_empty() { children } else { &arms }))
-        }
-        DepEntry::AllOf(children) => DepEntry::AllOf(each(children)),
-        DepEntry::UseConditional {
-            flag,
-            negate,
-            children,
-        } => DepEntry::UseConditional {
-            flag: *flag,
-            negate: *negate,
-            children: each(children),
-        },
-        other => other.clone(),
-    }
-}
-
-/// Whether an atom of a binary's optional build-time dependency has a visible
-/// or installed candidate.
-fn optional_dep_atom_satisfiable(
-    lazy: &LazyRepo,
-    installed: &[super::InstalledPackage],
-    dep: &portage_solver::Dep,
-) -> bool {
-    if dep.blocker.is_some() {
-        return false;
-    }
-    let cp = format!("{}", dep.cpn);
-    let versions = atom_versions(dep);
-    let slot = target_slot(dep);
-    let slot_ok = |candidate: &str| slot.as_deref().is_none_or(|wanted| wanted == candidate);
-    let version_ok = |candidate: &str| {
-        portage_solver::Version::parse(candidate)
-            .map_or(true, |version| versions.contains(&version))
-    };
-    if installed
-        .iter()
-        .any(|inst| inst.is_cp(&cp) && slot_ok(&inst.slot) && version_ok(&inst.version))
-    {
-        return true;
-    }
-    lazy.load_versions(&cp).is_ok_and(|loaded| {
-        loaded
-            .iter()
-            .any(|version| slot_ok(&version.slot) && version_ok(&version.version))
-    })
-}
-
-/// Keep only the satisfiable parts of an optional dependency tree: an atom
-/// with no visible or installed candidate, and every blocker, is dropped; a
-/// group left with no children disappears.
-fn keep_satisfiable_optional(
-    entries: Vec<portage_solver::DepEntry>,
-    satisfiable: &dyn Fn(&portage_solver::Dep) -> bool,
-) -> Vec<portage_solver::DepEntry> {
-    use portage_solver::DepEntry;
-    entries
-        .into_iter()
-        .filter_map(|entry| match entry {
-            DepEntry::Atom(dep) => satisfiable(&dep).then_some(DepEntry::Atom(dep)),
-            DepEntry::AllOf(children) => {
-                let kept = keep_satisfiable_optional(children, satisfiable);
-                (!kept.is_empty()).then_some(DepEntry::AllOf(kept))
-            }
-            DepEntry::AnyOf(children) => {
-                let kept = keep_satisfiable_optional(children, satisfiable);
-                (!kept.is_empty()).then_some(DepEntry::AnyOf(kept))
-            }
-            DepEntry::ExactlyOneOf(children) => {
-                let kept = keep_satisfiable_optional(children, satisfiable);
-                (!kept.is_empty()).then_some(DepEntry::ExactlyOneOf(kept))
-            }
-            DepEntry::AtMostOneOf(children) => {
-                let kept = keep_satisfiable_optional(children, satisfiable);
-                (!kept.is_empty()).then_some(DepEntry::AtMostOneOf(kept))
-            }
-            DepEntry::UseConditional {
-                flag,
-                negate,
-                children,
-            } => {
-                let kept = keep_satisfiable_optional(children, satisfiable);
-                (!kept.is_empty()).then_some(DepEntry::UseConditional {
-                    flag,
-                    negate,
-                    children: kept,
-                })
-            }
-        })
-        .collect()
-}
-
-/// Drop the build-time dependencies of a binary that no visible or installed
-/// package satisfies: the engine treats every offered dependency as required,
-/// while a binary's build-time keys are optional.
-// Portage: depgraph.py, _add_pkg_deps (optional build-time deps of a built package)
-pub(crate) fn without_unsatisfied_binary_build_deps(
-    lazy: &LazyRepo,
-    installed: &[super::InstalledPackage],
-    classes: &[Vec<portage_solver::DepEntry>; 5],
-) -> [Vec<portage_solver::DepEntry>; 5] {
-    let satisfiable =
-        |dep: &portage_solver::Dep| optional_dep_atom_satisfiable(lazy, installed, dep);
-    std::array::from_fn(|i| {
-        if i == 0 || i == 2 {
-            keep_satisfiable_optional(classes[i].clone(), &satisfiable)
-        } else {
-            classes[i].clone()
-        }
-    })
-}
-
-/// Whether one `||` branch is the candidate's own cp-slot with no installed
-/// instance satisfying it: selecting it would build the candidate from
-/// itself. Blockers are not build edges and never count.
-pub(crate) fn is_droppable_self(
-    entry: &portage_solver::DepEntry,
     cp: &str,
-    slot: &str,
-    installed: &[super::InstalledPackage],
 ) -> bool {
-    let portage_solver::DepEntry::Atom(dep) = entry else {
-        return false;
-    };
-    if dep.blocker.is_some() || format!("{}", dep.cpn) != cp {
-        return false;
-    }
-    if !names_own_slot(dep, slot) {
-        return false;
-    }
-    !installed_satisfies_self(dep, cp, installed)
-}
-
-/// Whether the atom's `:slot` part names `slot`: unpinned always does; a bare
-/// `=`/`*` operator never does (kept conservatively); a named pin must equal
-/// it. Same reading as [`target_slot`], applied to a candidate slot.
-pub(crate) fn names_own_slot(dep: &portage_solver::Dep, slot: &str) -> bool {
-    if dep.slot_dep.is_none() {
-        return true;
-    }
-    target_slot(dep).is_some_and(|pin| pin == slot)
-}
-
-/// Whether some installed instance of `cp` satisfies the self atom, so
-/// Portage could build against it without a cycle: same slot reading as the
-/// drop rule, plus the version floor when the atom carries one. An
-/// unparsable installed version counts as satisfying (keeps old behaviour).
-pub(crate) fn installed_satisfies_self(
-    dep: &portage_solver::Dep,
-    cp: &str,
-    installed: &[super::InstalledPackage],
-) -> bool {
-    installed.iter().any(|inst| {
-        if !inst.is_cp(cp) {
-            return false;
-        }
-        if dep.slot_dep.is_some() && target_slot(dep).is_some_and(|pin| pin != inst.slot) {
-            return false;
-        }
-        match (&dep.op, &dep.version) {
-            (Some(op), Some(version)) => {
-                let Ok(installed_version) = portage_solver::Version::parse(&inst.version) else {
-                    return true;
-                };
-                portage_atom_pubgrub::PortageVersionSet::from_operator(
-                    *op,
-                    dep.glob,
-                    version.clone(),
-                )
-                .contains(&installed_version)
-            }
-            _ => true,
-        }
-    })
+    absent_cp(lazy, installed, cp) && !cp_exists(&lazy.repos, &lazy.categories.set, cp)
 }
 
 /// Referenced CPNs of parsed dep entries under a USE set: conditional
@@ -764,34 +465,15 @@ pub(crate) fn installed_satisfies_self(
 /// over-approximation: branch choice needs the solved plan), and blockers
 /// are skipped (queued separately, never expanded).
 pub(crate) fn refs_under_use(
-    entries: &[portage_solver::DepEntry],
+    entries: &[DepEntry],
     use_set: &HashSet<String>,
     out: &mut Vec<String>,
 ) {
-    for entry in entries {
-        match entry {
-            portage_solver::DepEntry::Atom(dep) => {
-                if dep.blocker.is_none() {
-                    out.push(format!("{}", dep.cpn));
-                }
-            }
-            portage_solver::DepEntry::UseConditional {
-                flag,
-                negate,
-                children,
-            } => {
-                if use_set.contains(flag.as_str()) != *negate {
-                    refs_under_use(children, use_set, out);
-                }
-            }
-            portage_solver::DepEntry::AllOf(children)
-            | portage_solver::DepEntry::AnyOf(children)
-            | portage_solver::DepEntry::ExactlyOneOf(children)
-            | portage_solver::DepEntry::AtMostOneOf(children) => {
-                refs_under_use(children, use_set, out);
-            }
+    walk_active_dep_atoms(entries, use_set, false, &mut |dep| {
+        if dep.blocker.is_none() {
+            out.push(format!("{}", dep.cpn));
         }
-    }
+    });
 }
 
 /// Bounded-`--deep` expansion depths: min dep depth per `cat/pkg` from the
@@ -827,7 +509,7 @@ pub(crate) fn deep_bounded_depths(
     let mut depths: HashMap<String, u32> = HashMap::new();
     let mut queue: VecDeque<String> = VecDeque::new();
     for atom in &req.atoms {
-        let Ok(dep) = portage_solver::Dep::parse(atom) else {
+        let Ok(dep) = Dep::parse(atom) else {
             continue;
         };
         if dep.blocker.is_some() {

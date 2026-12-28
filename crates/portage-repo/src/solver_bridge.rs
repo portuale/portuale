@@ -126,6 +126,7 @@ pub(crate) use super::flat_dep_atoms;
 pub(crate) use super::flipped_parent_display;
 pub(crate) use super::forced_or_masked_flags;
 pub(crate) use super::greedy_lookahead;
+pub(crate) use super::greedy_lookahead_in;
 pub(crate) use super::greedy_slots_below_best;
 pub(crate) use super::hold_message;
 pub(crate) use super::holder_has_route;
@@ -163,6 +164,7 @@ pub(crate) use super::visibility_provenance;
 mod tests;
 
 mod deps;
+mod fact_tree;
 mod kept;
 mod or_overrides;
 mod outcome;
@@ -172,6 +174,7 @@ mod solve;
 mod validation;
 
 pub(crate) use deps::*;
+pub(crate) use fact_tree::*;
 pub(crate) use kept::*;
 pub(crate) use or_overrides::*;
 pub(crate) use outcome::*;

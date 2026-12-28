@@ -72,6 +72,11 @@ pub(crate) fn graph_result_from_order(
         circular: &HashMap::new(),
     });
     let mut entries = entries;
+    if req.onlydeps {
+        // After the slot-operator scan: the target is not merged, so its new
+        // sub-slot must not rebuild consumers.
+        add_onlydeps_target_entries(req, repo, &installed, kept, &mut entries);
+    }
     complete_required_by(&mut entries, &req.root);
     let (circular_deps, large_cycle_count, report_cycles, cycle_display) =
         bridge_circular_display(req, &entries);
@@ -143,6 +148,54 @@ pub(crate) fn graph_result_from_order(
         virtual_cycle: Vec::new(),
         cycle_break_hints: Vec::new(),
         autounmask_cycle_break_hints: Vec::new(),
+    }
+}
+
+/// The `--onlydeps` target rows: they are not merged (the engine solved only
+/// their dependencies), but the walk's node keeps their children out of
+/// `onlydeps_leaves_out` and names their parent trail.
+fn add_onlydeps_target_entries(
+    req: &ResolveRequest,
+    repo: &LazyRepo,
+    installed: &InstalledView,
+    kept: Option<&KeptInstalled>,
+    entries: &mut Vec<GraphEntry>,
+) {
+    let packages = all_installed_packages(&req.root);
+    let mut seen = HashSet::new();
+    for (cp, version) in onlydeps_target_cvps(req, repo, &packages) {
+        if !seen.insert((cp.clone(), version.clone())) {
+            continue;
+        }
+        if entries.iter().any(|entry| {
+            format!("{}/{}", entry.category, entry.package) == cp
+                && !matches!(entry.outcome, PretendOutcome::Uninstall { .. })
+                && crate::merge_order::entry_version(entry) == Some(version.as_str())
+        }) {
+            continue;
+        }
+        let mut blockers = Vec::new();
+        let mut seen_blockers = HashSet::new();
+        if let Some(mut entry) = bridge_entry_for(
+            &cp,
+            &version,
+            repo,
+            installed,
+            kept,
+            req,
+            &HashMap::new(),
+            &mut blockers,
+            &mut seen_blockers,
+        ) {
+            // The target's dependency atoms are the walked edges for the
+            // `--onlydeps` parent test.
+            for dep in &mut entry.deps {
+                if dep.alt.is_some() {
+                    dep.walk_chosen = true;
+                }
+            }
+            entries.push(entry);
+        }
     }
 }
 
@@ -417,51 +470,77 @@ fn flat_evaluated_tokens(raw: &str, use_set: &HashSet<String>) -> Vec<String> {
         .collect()
 }
 
-/// Blocker atoms in one record's raw strings, flattened with USE applied
-/// and recorded per owner (deduped); the key index recovers buildtime
-/// provenance. Portage: `_add_pkg_dep_string` diverts blockers the same way.
-pub(crate) fn collect_bridge_blockers(
+/// Where [`collect_bridge_blockers_selected`] files its findings.
+pub(crate) struct BlockerSink<'a> {
+    pub(crate) version: &'a str,
+    pub(crate) pending: &'a mut Vec<super::PendingBlocker>,
+    pub(crate) seen: &'a mut HashSet<(String, String, String)>,
+}
+
+/// Blockers of the chosen `||` arms only, from the same ranked facts the
+/// engine solves under: blockers in an unchosen arm do not apply.
+// Portage: depgraph.py, _select_atoms; _add_pkg_dep_string
+pub(crate) fn collect_bridge_blockers_selected(
+    repo: &LazyRepo,
+    cp: &str,
     record: &LoadedVersion,
     use_set: &HashSet<String>,
-    version: &str,
-    pending_blockers: &mut Vec<super::PendingBlocker>,
-    seen_blockers: &mut HashSet<(String, String, String)>,
+    mut sink: BlockerSink<'_>,
 ) {
-    for (key_idx, raw) in record.raw_deps.iter().enumerate() {
-        for evaluated in flat_evaluated_tokens(raw, use_set) {
-            let Some(dep_atom) = parse_dep_atom(&evaluated, "solver_bridge_flat_tokens") else {
-                continue;
-            };
-            if dep_atom.blocker == portage_dep::Blocker::None {
-                continue;
+    let dnf = apply_overlap_dnf(record.deps.clone(), use_set);
+    let ranked = rank_or_alternatives(repo, cp, dnf, use_set);
+    for (key_idx, entries) in ranked.iter().enumerate() {
+        let mut atoms: Vec<&portage_solver::Dep> = Vec::new();
+        walk_active_dep_atoms(entries, use_set, true, &mut |dep| {
+            if dep.blocker.is_some() {
+                atoms.push(dep);
             }
-            if record.binary.is_some()
-                && (key_idx == 0 || key_idx == 2)
-                && !runtime_key_has_token(record, use_set, &evaluated)
-            {
-                continue;
-            }
-            if seen_blockers.insert((
-                record.category.clone(),
-                record.package.clone(),
-                evaluated.clone(),
-            )) {
-                pending_blockers.push(super::PendingBlocker {
-                    atom_str: evaluated,
-                    strong: dep_atom.blocker == portage_dep::Blocker::Strong,
-                    // Key-ordered `raw_deps`, so the index is the buildtime provenance.
-                    buildtime: key_idx == 0 || key_idx == 2,
-                    target_category: dep_atom.category,
-                    target_package: dep_atom.package,
-                    running: false,
-                    owner_key: (record.category.clone(), record.package.clone()),
-                    owner_version: version.to_string(),
-                    owner_merging: true,
-                    owner_installed: false,
-                });
-            }
+        });
+        for dep in atoms {
+            push_selected_blocker(record, key_idx, dep, use_set, &mut sink);
         }
     }
+}
+
+fn push_selected_blocker(
+    record: &LoadedVersion,
+    key_idx: usize,
+    dep: &portage_solver::Dep,
+    use_set: &HashSet<String>,
+    sink: &mut BlockerSink<'_>,
+) {
+    let evaluated = dep.to_string();
+    let Some(dep_atom) = parse_dep_atom(&evaluated, "solver_bridge_selected_blocker") else {
+        return;
+    };
+    if dep_atom.blocker == portage_dep::Blocker::None {
+        return;
+    }
+    if record.binary.is_some()
+        && (key_idx == 0 || key_idx == 2)
+        && !runtime_key_has_token(record, use_set, &evaluated)
+    {
+        return;
+    }
+    if !sink.seen.insert((
+        record.category.clone(),
+        record.package.clone(),
+        evaluated.clone(),
+    )) {
+        return;
+    }
+    sink.pending.push(super::PendingBlocker {
+        atom_str: evaluated,
+        strong: dep_atom.blocker == portage_dep::Blocker::Strong,
+        buildtime: key_idx == 0 || key_idx == 2,
+        target_category: dep_atom.category,
+        target_package: dep_atom.package,
+        running: false,
+        owner_key: (record.category.clone(), record.package.clone()),
+        owner_version: sink.version.to_string(),
+        owner_merging: true,
+        owner_installed: false,
+    });
 }
 
 /// Whether one of the record's runtime dep keys flattens to `token`: a
@@ -501,7 +580,7 @@ pub(crate) fn bridge_entry_for(
         }
     });
     let record = record?;
-    let mut use_set = repo.use_of(&record);
+    let mut use_set = repo.use_of(&record).as_ref().clone();
     if let Some(flips) = kept.and_then(|k| k.autounmask_use.get(&format!("{cp}-{version}"))) {
         apply_use_flips(&mut use_set, flips);
     }
@@ -521,7 +600,17 @@ pub(crate) fn bridge_entry_for(
         bridge_entry_deps(&record, &use_set)
     };
     super::mark_cross_edges(&mut deps, bridge_cross_root(req).is_some(), false);
-    collect_bridge_blockers(&record, &use_set, version, pending_blockers, seen_blockers);
+    collect_bridge_blockers_selected(
+        repo,
+        cp,
+        &record,
+        &use_set,
+        BlockerSink {
+            version,
+            pending: pending_blockers,
+            seen: seen_blockers,
+        },
+    );
     let (fetch_restrict, fetch_restrict_satisfied) =
         bridge_fetch_restriction(&record, &use_set, &req.distdir);
     Some(GraphEntry {

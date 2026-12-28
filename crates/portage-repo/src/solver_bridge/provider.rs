@@ -1,6 +1,7 @@
 //! PubGrub engine boundary: PubGrubResolver, the BridgeRepo package repository, targets and trace helpers.
 
 use crate::solver_bridge::*;
+use std::rc::Rc;
 
 // --- PubGrub backend -------------------------------------------------------
 
@@ -37,6 +38,10 @@ impl PortualeResolver for PubGrubResolver {
         // `--rebuild-if-*` needs the backtrack loop's restart with the parent
         // seeded; the engine solves one pass, so hand those runs to the walk.
         if req.rebuild_if_unbuilt || req.rebuild_if_new_rev || req.rebuild_if_new_ver {
+            return super::backtracking_resolve(req);
+        }
+        // Cross-root and --root-deps runs need per-root installed sets and rows.
+        if req.root_deps_running_root.is_some() {
             return super::backtracking_resolve(req);
         }
         let result = match resolve_pubgrub(req) {
@@ -96,7 +101,7 @@ pub(crate) struct BridgeRepo {
 impl BridgeRepo {
     /// The flags the engine evaluates the conditional dependencies of
     /// `cp-version` with.
-    fn use_for(&self, cp: &str, version: &str) -> HashSet<String> {
+    fn use_for(&self, cp: &str, version: &str) -> Rc<HashSet<String>> {
         let cpv = format!("{cp}-{version}");
         // An installed package that stays keeps the flags it was built with.
         // One that is rebuilt, or lies past `--deep=N`, takes the configured.
@@ -108,17 +113,20 @@ impl BridgeRepo {
                     && !self.kept.rebuild.contains(&cpv) =>
             {
                 let built = installed_pkg_iuse_and_use(&self.lazy.root, category, package, version);
-                ("vdb", built.1)
+                ("vdb", Rc::new(built.1))
             }
             _ => {
-                let Some(record) = self.lazy.record(cp, version) else {
-                    return HashSet::new();
-                };
-                let mut use_set = self.lazy.use_of(&record);
+                let use_set = self
+                    .lazy
+                    .use_of_cp(cp, version)
+                    .unwrap_or_else(|| Rc::new(HashSet::new()));
                 if let Some(flips) = self.kept.autounmask_use.get(&cpv) {
-                    apply_use_flips(&mut use_set, flips);
+                    let mut owned = use_set.as_ref().clone();
+                    apply_use_flips(&mut owned, flips);
+                    ("config", Rc::new(owned))
+                } else {
+                    ("config", use_set)
                 }
-                ("config", use_set)
             }
         };
         if pg_trace_enabled() {
@@ -130,6 +138,30 @@ impl BridgeRepo {
             );
         }
         use_set
+    }
+
+    /// Prepare one version's dep classes for the engine, cloning the borrowed
+    /// source first.
+    fn prepared_deps(
+        &self,
+        cp: &str,
+        record: &LoadedVersion,
+        classes: &[Vec<portage_solver::DepEntry>; 5],
+    ) -> Option<[Vec<portage_solver::DepEntry>; 5]> {
+        let use_set = self.use_for(cp, &record.version);
+        let owned: [Vec<portage_solver::DepEntry>; 5] = std::array::from_fn(|i| classes[i].clone());
+        prepare_version_deps(
+            PrepareDeps {
+                lazy: &self.lazy,
+                installed: &self.installed,
+                cp,
+                version: &record.version,
+                slot: &record.slot,
+                use_set: &use_set,
+                overrides: &self.or_overrides,
+            },
+            owned,
+        )
     }
 }
 
@@ -221,23 +253,10 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                 } else {
                     classes
                 };
-                let stripped = join_same_package_atoms(
-                    &self.lazy,
-                    &self.installed,
-                    without_absent_alternatives(
-                        &self.lazy,
-                        &self.installed,
-                        &without_replaced_build_self_deps(
-                            &cp,
-                            &record.slot,
-                            &self.installed,
-                            &without_self_alternatives(&cp, &record.slot, &self.installed, classes),
-                        ),
-                    ),
-                );
-                let ordered =
-                    apply_or_overrides_to_classes(&stripped, &record.cpv(), &self.or_overrides);
-                without_switched_off_arms(&ordered, &self.use_for(&cp, &record.version))
+                let Some(ordered) = self.prepared_deps(&cp, record, classes) else {
+                    continue;
+                };
+                ordered
             };
             if let Some(row) = version_row(record, deps) {
                 count_version_deps(self.progress.as_deref(), &row.1);
@@ -301,30 +320,10 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                     } else {
                         // #34 S5 G3: same self-cycle rule as the repo path above.
                         // #34 S5 G5/G6: same `||` reorder/drop pass.
-                        let ordered = apply_or_overrides_to_classes(
-                            &join_same_package_atoms(
-                                &self.lazy,
-                                &self.installed,
-                                without_absent_alternatives(
-                                    &self.lazy,
-                                    &self.installed,
-                                    &without_replaced_build_self_deps(
-                                        &cp,
-                                        &record.slot,
-                                        &self.installed,
-                                        &without_self_alternatives(
-                                            &cp,
-                                            &record.slot,
-                                            &self.installed,
-                                            source,
-                                        ),
-                                    ),
-                                ),
-                            ),
-                            &record.cpv(),
-                            &self.or_overrides,
-                        );
-                        without_switched_off_arms(&ordered, &self.use_for(&cp, &version))
+                        let Some(ordered) = self.prepared_deps(&cp, &record, source) else {
+                            continue;
+                        };
+                        ordered
                     },
                 ) {
                     count_version_deps(self.progress.as_deref(), &row.1);
@@ -337,11 +336,46 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
 
     fn desired_use(&self, cpv: &portage_solver::Cpv) -> portage_atom_pubgrub::UseConfig {
         let mut use_config = portage_atom_pubgrub::UseConfig::new();
-        for flag in self.use_for(&format!("{}", cpv.cpn), &format!("{}", cpv.version)) {
-            use_config.enable(interned(&flag));
+        let cp = format!("{}", cpv.cpn);
+        let version = format!("{}", cpv.version);
+        let Ok(loaded) = self.lazy.load_versions(&cp) else {
+            return use_config;
+        };
+        let Some(record) = loaded.iter().find(|record| record.version == version) else {
+            return use_config;
+        };
+        // The engine reads desired only for flags named by the version's
+        // metadata; enabling unrelated profile flags would copy the whole
+        // global USE set into every version (and its cache).
+        let relevant = record_use_tokens(record);
+        let use_set = self.use_for(&cp, &version);
+        for flag in use_set.iter() {
+            if relevant.contains(flag.as_str()) {
+                use_config.enable(interned(flag));
+            }
         }
         use_config
     }
+}
+
+/// Identifiers in a version's IUSE, REQUIRED_USE and raw dep strings: the
+/// only flags the engine can consult in `desired_use`.
+fn record_use_tokens(record: &LoadedVersion) -> HashSet<&str> {
+    let mut tokens = HashSet::new();
+    let texts = std::iter::once(&record.iuse)
+        .chain(std::iter::once(&record.required_use))
+        .chain(record.raw_deps.iter());
+    for text in texts {
+        for token in
+            text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '@')))
+        {
+            let token = token.trim_matches(['+', '-']);
+            if !token.is_empty() {
+                tokens.insert(token);
+            }
+        }
+    }
+    tokens
 }
 
 /// The pubgrub provider over [`KeptInstalled`]: installed cpvs in
@@ -406,8 +440,13 @@ pub(crate) fn pubgrub_provider(
         };
         let (iuse_set, use_set) =
             installed_pkg_iuse_and_use(&req.root, &inst.category, &inst.package, &inst.version);
+        let beyond_update = kept.update_allowed.as_ref().is_some_and(|allowed| {
+            !allowed.contains(&format!("{}/{}", inst.category, inst.package))
+        });
         let policy = if kept.rebuild.contains(&inst.cpv()) {
             InstalledPolicy::Rebuild
+        } else if beyond_update {
+            InstalledPolicy::Lock
         } else {
             InstalledPolicy::Favor
         };
@@ -444,7 +483,12 @@ pub(crate) fn pubgrub_targets(
 > {
     use portage_atom_pubgrub::{PortagePackage, PortageVersionSet};
     let mut targets = Vec::new();
-    for atom in &req.atoms {
+    let engine_atoms = if req.onlydeps {
+        onlydeps_target_atoms(req, lazy, installed)?
+    } else {
+        req.atoms.clone()
+    };
+    for atom in &engine_atoms {
         let dep = portage_solver::Dep::parse(atom)
             .map_err(|e| format!("invalid atom {atom:?}: {e:?}"))?;
         // Top-level blockers are an unmerge action, not a merge target.

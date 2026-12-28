@@ -31,6 +31,9 @@ pub(crate) struct KeptInstalled {
     /// unlimited deep/emptytree (every installed cpv expands) and without
     /// deep (none does); see [`deep_bounded_depths`].
     pub(crate) deep_allowed: Option<HashSet<String>>,
+    /// Under `--update --deep=N`, the cps within the update reach (min dep
+    /// depth `<= N`): installed packages beyond it keep their version.
+    pub(crate) update_allowed: Option<HashSet<String>>,
     /// Build-time deps are traversed (`--with-bdeps`, on unless `--usepkg`
     /// or `--with-bdeps=n`): gates the kept-buildtime fold below.
     pub(crate) with_bdeps: bool,
@@ -292,6 +295,8 @@ impl KeptInstalled {
         // re-selects away from (their version changes; a USE atom against
         // the installed version no longer applies).
         let downgrade = Self::downgrade_set(req, lazy, installed, deep, &bounded_reached);
+        let update_allowed = (req.update && !req.empty && matches!(req.deep, Deep::Bounded(_)))
+            .then_some(bounded_reached);
         Self {
             installed: all,
             rebuild,
@@ -300,6 +305,7 @@ impl KeptInstalled {
             deep,
             offers_installed_only: deep || (req.selective && !req.empty),
             deep_allowed,
+            update_allowed,
             downgrade,
             with_bdeps: req.with_bdeps,
         }
@@ -619,12 +625,12 @@ pub(crate) fn parent_use_reinstalls(
                                 &inst.version,
                             ) {
                                 Some(record) => lazy.use_of(&record),
-                                None => vdb_use.clone(),
+                                None => std::rc::Rc::new(vdb_use.clone()),
                             }
                         }
                     }
                 } else {
-                    vdb_use
+                    std::rc::Rc::new(vdb_use)
                 };
                 for classes in &parsed {
                     push_entries(
@@ -715,7 +721,7 @@ pub(crate) fn parent_use_reinstalls(
                 else {
                     continue;
                 };
-                let mut effective = lazy.use_of(record);
+                let mut effective = lazy.use_of(record).as_ref().clone();
                 let repo_iuse: HashSet<String> = parse_iuse(&record.iuse).into_iter().collect();
                 // `--autounmask-use`: when the config USE misses the
                 // atom, the same flip Portage suggests (`need_config_change`)
