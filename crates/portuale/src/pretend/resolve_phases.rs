@@ -345,47 +345,112 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
     }
     note_solver_without_rebuild_if(opts);
     let tree_sim_memo = std::rc::Rc::<portage_repo::TreeSimMemo>::default();
-    let &ResolvePlan {
-        ref root_deps_running_root,
-        complete_if_new_use,
-        complete_if_new_ver,
-        complete_graph,
-        ref running_config,
-        ..
-    } = plan;
-    let &EmergeOpts {
-        nodeps,
-        deep,
-        rebuild_if_new_slot,
-        misspell_suggestions,
-        pretend,
-        ..
-    } = opts;
-    let run_resolve = |complete: bool,
-                       locked: &[String],
-                       with_seeds: bool,
-                       reuse: &HashMap<(String, String), portage_repo::PretendOutcome>,
-                       seed_masks: &portage_repo::SettledMasks| {
-        resolve_once(ResolveOnceArgs {
-            plan,
-            opts,
-            config,
-            config_root,
-            root,
-            expanded_atoms,
-            set_args,
-            argument_sets,
-            complete,
-            locked,
-            with_seeds,
-            reuse,
-            seed_masks,
-            categories: std::rc::Rc::clone(&categories),
-            tree_sim_memo: std::rc::Rc::clone(&tree_sim_memo),
-            progress: progress.clone(),
-        })
+    let ctx = ResolvePhasesCtx {
+        plan,
+        opts,
+        config,
+        config_root,
+        root,
+        expanded_atoms,
+        set_args,
+        argument_sets,
+        repos,
+        color,
+        categories,
+        progress,
+        tree_sim_memo,
     };
-    let handle = |r: Result<portage_repo::GraphResult, crate::error::Error>| match r {
+    let outcome = run_resolve_passes(&ctx)?;
+    let mut result = outcome.result;
+    carry_phase1_missed(&mut result, outcome.phase1_missed, outcome.phase1_restarts);
+    // Repaint running-rooted rows from the running root's own profile,
+    // merge entries and abort-partial rows alike. Runs only on a genuine
+    // cross-root run with a loaded running profile; single-root runs keep
+    // the resolve-time target paint.
+    if let (Some(running), Some(running_cfg)) = (
+        ctx.plan.root_deps_running_root.as_deref(),
+        ctx.plan.running_config.as_ref(),
+    ) {
+        // Display-time gate over the run-shared allow-list.
+        let gate = portage_repo::CategoryGate::new(ctx.repos, &ctx.categories, ctx.config_root);
+        portage_repo::repaint_running_root_entry_displays(
+            gate,
+            &mut result.entries,
+            running,
+            running_cfg,
+        );
+        if let portage_repo::ResolveOutcome::Aborted { partial, .. } = &mut result.outcome {
+            portage_repo::repaint_running_root_entry_displays(gate, partial, running, running_cfg);
+        }
+    }
+    // The text line prints this result's numbers, not the last walk's: a
+    // complete pass or a `--rebuild-if-*` carry can move either. The merge
+    // order is settled, so the run is in its order phase from here on.
+    if let Some(progress) = &ctx.progress {
+        progress.set_restarts(result.backtrack_restarts);
+        progress.set_max_restarts(u64::from(result.backtrack_max));
+        progress.set_phase(portage_util::Phase::Order);
+    }
+    Ok(result)
+}
+
+/// Fixed inputs and shared memo of the resolver passes of one run.
+struct ResolvePhasesCtx<'a> {
+    plan: &'a ResolvePlan,
+    opts: &'a EmergeOpts<'a>,
+    config: &'a Config,
+    config_root: &'a Path,
+    root: &'a Path,
+    expanded_atoms: &'a [String],
+    set_args: &'a HashSet<String>,
+    argument_sets: &'a HashMap<String, String>,
+    repos: &'a [RepoConfig],
+    color: &'a Colorizer,
+    categories: std::rc::Rc<portage_repo::Categories>,
+    progress: Option<std::sync::Arc<portage_util::ProgressCounters>>,
+    tree_sim_memo: std::rc::Rc<portage_repo::TreeSimMemo>,
+}
+
+/// One pass's ask to [`resolve_once`].
+struct ResolvePassArgs<'a> {
+    complete: bool,
+    locked: &'a [String],
+    with_seeds: bool,
+    reuse: &'a HashMap<(String, String), portage_repo::PretendOutcome>,
+    seed_masks: &'a portage_repo::SettledMasks,
+}
+
+/// Runs one resolver pass with the run's shared settings.
+fn run_phase(
+    ctx: &ResolvePhasesCtx<'_>,
+    pass: ResolvePassArgs<'_>,
+) -> Result<GraphResult, portage_repo::Error> {
+    resolve_once(ResolveOnceArgs {
+        plan: ctx.plan,
+        opts: ctx.opts,
+        config: ctx.config,
+        config_root: ctx.config_root,
+        root: ctx.root,
+        expanded_atoms: ctx.expanded_atoms,
+        set_args: ctx.set_args,
+        argument_sets: ctx.argument_sets,
+        complete: pass.complete,
+        locked: pass.locked,
+        with_seeds: pass.with_seeds,
+        reuse: pass.reuse,
+        seed_masks: pass.seed_masks,
+        categories: std::rc::Rc::clone(&ctx.categories),
+        tree_sim_memo: std::rc::Rc::clone(&ctx.tree_sim_memo),
+        progress: ctx.progress.clone(),
+    })
+}
+
+/// Prints a resolver error the way Portage does and returns the exit code.
+fn handle_resolve_result(
+    ctx: &ResolvePhasesCtx<'_>,
+    r: Result<portage_repo::GraphResult, crate::error::Error>,
+) -> Result<GraphResult, ExitCode> {
+    match r {
         Ok(result) => Ok(result),
         Err(e) => {
             let msg = e.to_string();
@@ -395,12 +460,12 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
             // Portage: _emerge/depgraph.py, _start_resolution_display
             if top_level_abort_notice_shown(&msg) {
                 show_resolution_header_with_counts(ShowResolutionHeaderWithCountsArgs {
-                    opts,
+                    opts: ctx.opts,
                     backtrack_restarts: 0,
-                    backtrack_max: opts.backtrack_max,
-                    pretend_abort: pretend,
+                    backtrack_max: ctx.opts.backtrack_max,
+                    pretend_abort: ctx.opts.pretend,
                     pretend_changes: false,
-                    color,
+                    color: ctx.color,
                 });
             }
             // A REQUIRED_USE unmet-requirements abort prints the resolution
@@ -410,7 +475,13 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
             if is_required_use_report(&msg) {
                 print!(
                     "{}",
-                    abort_preamble(opts.quiet, opts.debug, 0, opts.backtrack_max, color)
+                    abort_preamble(
+                        ctx.opts.quiet,
+                        ctx.opts.debug,
+                        0,
+                        ctx.opts.backtrack_max,
+                        ctx.color
+                    )
                 );
             }
             // Portage never prefixes a `!!!`-headed report with `emerge: `;
@@ -418,7 +489,7 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
             // strings plain; Portage's `_show_unsatisfied_dep` spans are
             // coloured here, at the print site.
             // Portage: _emerge/depgraph.py, _show_unsatisfied_dep
-            let msg = colorize_abort_report(&msg, color);
+            let msg = colorize_abort_report(&msg, ctx.color);
             if msg.trim_start().starts_with("!!!") {
                 eprint!("{msg}");
             } else {
@@ -427,24 +498,24 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
                 }
                 eprint!("emerge: {msg}");
             }
-            let pkgdir = std::path::PathBuf::from(&config.pkgdir);
+            let pkgdir = std::path::PathBuf::from(&ctx.config.pkgdir);
             let dbs = SimilarNameDbs {
-                ebuild: !plan.usepkgonly,
+                ebuild: !ctx.plan.usepkgonly,
                 // `--usepkgonly` and `--getbinpkg` each imply `--usepkg`.
                 // Portage: actions.py, run_action
-                pkgdir: (plan.usepkg || plan.usepkgonly || plan.getbinpkg)
+                pkgdir: (ctx.plan.usepkg || ctx.plan.usepkgonly || ctx.plan.getbinpkg)
                     .then_some(pkgdir.as_path()),
-                binrepos: if plan.getbinpkg {
-                    &config.binrepos
+                binrepos: if ctx.plan.getbinpkg {
+                    &ctx.config.binrepos
                 } else {
                     &[]
                 },
             };
             if let Some(extra) = misspell_suggestion_block(
                 &msg,
-                portage_repo::CategoryGate::new(repos, &categories, config_root),
-                root,
-                misspell_suggestions,
+                portage_repo::CategoryGate::new(ctx.repos, &ctx.categories, ctx.config_root),
+                ctx.root,
+                ctx.opts.misspell_suggestions,
                 dbs,
             ) {
                 eprint!("{extra}");
@@ -452,9 +523,33 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
             eprintln!();
             Err(ExitCode::from(1))
         }
-    };
+    }
+}
 
-    let (result, phase1_missed, phase1_restarts) = std::thread::scope(|scope| {
+type Phase1Missed = (
+    Vec<portage_repo::SkippedUpdate>,
+    Vec<portage_repo::SkippedMissingDep>,
+    Vec<portage_repo::SkippedMissingDepFull>,
+);
+
+/// What the two-phase resolve produced before the final repaint.
+struct ResolvePassesOutcome {
+    result: GraphResult,
+    phase1_missed: Option<Phase1Missed>,
+    phase1_restarts: u64,
+}
+
+/// Phase 1 and the optional complete or seeded second walk.
+fn run_resolve_passes(ctx: &ResolvePhasesCtx<'_>) -> Result<ResolvePassesOutcome, ExitCode> {
+    let root = ctx.root;
+    let config = ctx.config;
+    let config_root = ctx.config_root;
+    let repos = ctx.repos;
+    let color = ctx.color;
+    let pretend = ctx.opts.pretend;
+    let nodeps = ctx.opts.nodeps;
+    let deep = ctx.opts.deep;
+    std::thread::scope(|scope| -> Result<ResolvePassesOutcome, ExitCode> {
         // Phase 1 is always non-complete: the authoritative merge list.
         // Portage's `_complete_graph` runs after the normal graph is built
         // and only extends it, never adding a new merge.
@@ -465,14 +560,19 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
         // is used (or dropped) once phase 1 has decided. Same function, same
         // inputs, so the result is the one the later call would have given.
         let speculate = !nodeps
-            && !complete_graph
+            && !ctx.plan.complete_graph
             && deep != portage_repo::Deep::NotRequested
             && !portage_repo::resolver_debug()
             && !std::env::vars().any(|(k, _)| {
                 k.starts_with("PORTUALE_") && (k.contains("TRACE") || k.contains("DEBUG"))
             });
         let spec = speculate.then(|| {
-            scope.spawn(|| {
+            let plan = ctx.plan;
+            let opts = ctx.opts;
+            let expanded_atoms = ctx.expanded_atoms;
+            let set_args = ctx.set_args;
+            let argument_sets = ctx.argument_sets;
+            scope.spawn(move || {
                 let categories =
                     std::rc::Rc::new(portage_repo::Categories::load_quiet(repos, config_root));
                 resolve_once(ResolveOnceArgs {
@@ -500,9 +600,19 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
         });
         let empty_reuse: HashMap<(String, String), portage_repo::PretendOutcome> = HashMap::new();
         let no_masks = portage_repo::SettledMasks::default();
-        let result = match handle(
-            run_resolve(false, &[], false, &empty_reuse, &no_masks)
-                .map_err(crate::error::Error::from),
+        let result = match handle_resolve_result(
+            ctx,
+            run_phase(
+                ctx,
+                ResolvePassArgs {
+                    complete: false,
+                    locked: &[],
+                    with_seeds: false,
+                    reuse: &empty_reuse,
+                    seed_masks: &no_masks,
+                },
+            )
+            .map_err(crate::error::Error::from),
         ) {
             Ok(result) => result,
             Err(code) => {
@@ -512,60 +622,8 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
         };
         // The `cp`s phase 1 would actually merge. The complete pass may not
         // merge anything outside this set.
-        let locked_merges: Vec<String> = result
-            .entries
-            .iter()
-            .filter(|e| {
-                matches!(
-                    e.outcome,
-                    portage_repo::PretendOutcome::New { .. }
-                        | portage_repo::PretendOutcome::Upgrade { .. }
-                        | portage_repo::PretendOutcome::Downgrade { .. }
-                        | portage_repo::PretendOutcome::Reinstall { .. }
-                )
-            })
-            .map(|e| format!("{}/{}", e.category, e.package))
-            .collect();
-        // Phase 1's `New`/`Upgrade`/`Downgrade` picks for the complete walk:
-        // complete mode never wants an update, so without this a non-top-level
-        // merge demotes to kept; Portage keeps the graph node
-        // (`_select_pkg_from_graph`). `Reinstall`s stay out, all of them: the
-        // complete walk re-derives a reinstall through its own machinery --
-        // the slot-operator scan + eliminate, the `--rebuild-if-*` restart
-        // step, the `--reinstall-atoms`/USE/argument flips -- which is also
-        // what records (or withholds) its red `r` and what latches a refused
-        // display pair. Reusing a reinstall record would freeze a flag the
-        // re-derivation drops -- e.g. a top-level consumer Portage rebuilds
-        // as a plain argument `R`, never `rR` (oracle `soc` cell, host Portage
-        // 3.0.82.2: no pair, no block).
-        // Portage: depgraph.py, _complete_graph
-        let complete_reuse: HashMap<(String, String), portage_repo::PretendOutcome> = result
-            .entries
-            .iter()
-            .filter(|e| {
-                matches!(
-                    e.outcome,
-                    portage_repo::PretendOutcome::New { .. }
-                        | portage_repo::PretendOutcome::Upgrade { .. }
-                        | portage_repo::PretendOutcome::Downgrade { .. }
-                )
-            })
-            .map(|e| ((e.category.clone(), e.package.clone()), e.outcome.clone()))
-            .collect();
-        // A cp with picks in more than one slot is keyed once but settles per
-        // slot: reusing one slot's pick would drop the other (firefox's
-        // rust-bin:1.96.1 next to :1.94.1), so those re-resolve as before.
-        let multi_slot: std::collections::HashSet<(String, String)> = {
-            let mut seen = std::collections::HashSet::new();
-            result
-                .entries
-                .iter()
-                .map(|e| (e.category.clone(), e.package.clone()))
-                .filter(|k| !seen.insert(k.clone()))
-                .collect()
-        };
-        let mut complete_reuse = complete_reuse;
-        complete_reuse.retain(|k, _| !multi_slot.contains(k));
+        let locked_merges = phase1_locked_merges(&result);
+        let complete_reuse = phase2_complete_reuse(&result);
         // A `--rebuild-if-*` restart consumes a backtrack try, so phase 1's
         // count carries into the second walk -- but only then: an unseeded
         // first walk can misfire a probe the seeded re-walk avoids (r25).
@@ -587,12 +645,12 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
         let auto_enable = !nodeps && {
             // The allow-list for the complete-graph decision: entries are
             // merge-bound (listed), so this gate never fires its `!!!`.
-            let gate = portage_repo::CategoryGate::new(repos, &categories, config_root);
+            let gate = portage_repo::CategoryGate::new(repos, &ctx.categories, config_root);
             portage_repo::complete_graph_auto_enable(portage_repo::CompleteGraphAutoEnableArgs {
                 entries: &result.entries,
-                if_new_use: complete_if_new_use,
-                if_new_ver: complete_if_new_ver,
-                if_new_slot: rebuild_if_new_slot,
+                if_new_use: ctx.plan.complete_if_new_use,
+                if_new_ver: ctx.plan.complete_if_new_ver,
+                if_new_slot: ctx.opts.rebuild_if_new_slot,
                 root,
                 config,
                 gate,
@@ -602,8 +660,10 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
         // That run's missed updates and backtracks stay the first walk's: the
         // second walk reuses its picks and never meets the conflict again.
         // Portage: depgraph.py, _resolve_conflicts
-        let conflict_only =
-            !complete_graph && !auto_enable && !nodeps && result.slot_conflict_backtracking;
+        let conflict_only = !ctx.plan.complete_graph
+            && !auto_enable
+            && !nodeps
+            && result.slot_conflict_backtracking;
         let auto_enable = auto_enable || conflict_only;
         let phase1_missed = conflict_only.then(|| {
             (
@@ -613,7 +673,7 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
             )
         });
         let want_complete =
-            complete_graph || (deep == portage_repo::Deep::NotRequested && auto_enable);
+            ctx.plan.complete_graph || (deep == portage_repo::Deep::NotRequested && auto_enable);
         // A first walk that already aborted (a masked or flip-only dependency) keeps its
         // report: Portage reaches `_complete_graph` only after `_create_graph()` succeeded.
         // Portage: depgraph.py, _resolve (select_files)
@@ -627,9 +687,19 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
         let result = if phase1_aborted {
             result
         } else if want_complete {
-            match handle(
-                run_resolve(true, &locked_merges, true, &complete_reuse, &phase1_masks)
-                    .map_err(crate::error::Error::from),
+            match handle_resolve_result(
+                ctx,
+                run_phase(
+                    ctx,
+                    ResolvePassArgs {
+                        complete: true,
+                        locked: &locked_merges,
+                        with_seeds: true,
+                        reuse: &complete_reuse,
+                        seed_masks: &phase1_masks,
+                    },
+                )
+                .map_err(crate::error::Error::from),
             ) {
                 Ok(mut result) => {
                     if phase1_rebuild_if {
@@ -652,9 +722,18 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
                 Some(handle) => handle
                     .join()
                     .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-                None => run_resolve(false, &[], true, &empty_reuse, &no_masks),
+                None => run_phase(
+                    ctx,
+                    ResolvePassArgs {
+                        complete: false,
+                        locked: &[],
+                        with_seeds: true,
+                        reuse: &empty_reuse,
+                        seed_masks: &no_masks,
+                    },
+                ),
             };
-            match handle(rerun.map_err(crate::error::Error::from)) {
+            match handle_resolve_result(ctx, rerun.map_err(crate::error::Error::from)) {
                 // The seeded walk is dropped when every update it withholds
                 // beyond the first walk's is held by an installed consumer's
                 // build-time dependency alone: the first walk never
@@ -681,9 +760,85 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
             result
         };
         portage_repo::set_resolver_debug(trace_on);
-        Ok((result, phase1_missed, phase1_restarts))
-    })?;
-    let mut result = result;
+        Ok(ResolvePassesOutcome {
+            result,
+            phase1_missed,
+            phase1_restarts,
+        })
+    })
+}
+
+/// The `cp`s phase 1 would actually merge; the complete pass is locked to them.
+fn phase1_locked_merges(result: &GraphResult) -> Vec<String> {
+    result
+        .entries
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.outcome,
+                portage_repo::PretendOutcome::New { .. }
+                    | portage_repo::PretendOutcome::Upgrade { .. }
+                    | portage_repo::PretendOutcome::Downgrade { .. }
+                    | portage_repo::PretendOutcome::Reinstall { .. }
+            )
+        })
+        .map(|e| format!("{}/{}", e.category, e.package))
+        .collect()
+}
+
+/// Phase 1's picks for the complete walk, excluding multi-slot cps.
+fn phase2_complete_reuse(
+    result: &GraphResult,
+) -> HashMap<(String, String), portage_repo::PretendOutcome> {
+    // Phase 1's `New`/`Upgrade`/`Downgrade` picks for the complete walk:
+    // complete mode never wants an update, so without this a non-top-level
+    // merge demotes to kept; Portage keeps the graph node
+    // (`_select_pkg_from_graph`). `Reinstall`s stay out, all of them: the
+    // complete walk re-derives a reinstall through its own machinery --
+    // the slot-operator scan + eliminate, the `--rebuild-if-*` restart
+    // step, the `--reinstall-atoms`/USE/argument flips -- which is also
+    // what records (or withholds) its red `r` and what latches a refused
+    // display pair. Reusing a reinstall record would freeze a flag the
+    // re-derivation drops -- e.g. a top-level consumer Portage rebuilds
+    // as a plain argument `R`, never `rR` (oracle `soc` cell, host Portage
+    // 3.0.82.2: no pair, no block).
+    // Portage: depgraph.py, _complete_graph
+    let complete_reuse: HashMap<(String, String), portage_repo::PretendOutcome> = result
+        .entries
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.outcome,
+                portage_repo::PretendOutcome::New { .. }
+                    | portage_repo::PretendOutcome::Upgrade { .. }
+                    | portage_repo::PretendOutcome::Downgrade { .. }
+            )
+        })
+        .map(|e| ((e.category.clone(), e.package.clone()), e.outcome.clone()))
+        .collect();
+    // A cp with picks in more than one slot is keyed once but settles per
+    // slot: reusing one slot's pick would drop the other (firefox's
+    // rust-bin:1.96.1 next to :1.94.1), so those re-resolve as before.
+    let multi_slot: std::collections::HashSet<(String, String)> = {
+        let mut seen = std::collections::HashSet::new();
+        result
+            .entries
+            .iter()
+            .map(|e| (e.category.clone(), e.package.clone()))
+            .filter(|k| !seen.insert(k.clone()))
+            .collect()
+    };
+    let mut complete_reuse = complete_reuse;
+    complete_reuse.retain(|k, _| !multi_slot.contains(k));
+    complete_reuse
+}
+
+/// Carries phase 1's backtrack count and missed-update reports into the result.
+fn carry_phase1_missed(
+    result: &mut GraphResult,
+    phase1_missed: Option<Phase1Missed>,
+    phase1_restarts: u64,
+) {
     if let Some((updates, missing, missing_full)) = phase1_missed {
         result.backtrack_restarts = result.backtrack_restarts.max(phase1_restarts);
         if result.skipped_updates.is_empty() {
@@ -696,34 +851,6 @@ pub(crate) fn run_resolve_phases(args: RunResolvePhasesArgs<'_>) -> Result<Graph
             result.skipped_missing_dep_full = missing_full;
         }
     }
-    // Repaint running-rooted rows from the running root's own profile,
-    // merge entries and abort-partial rows alike. Runs only on a genuine
-    // cross-root run with a loaded running profile; single-root runs keep
-    // the resolve-time target paint.
-    if let (Some(running), Some(running_cfg)) =
-        (root_deps_running_root.as_deref(), running_config.as_ref())
-    {
-        // Display-time gate over the run-shared allow-list.
-        let gate = portage_repo::CategoryGate::new(repos, &categories, config_root);
-        portage_repo::repaint_running_root_entry_displays(
-            gate,
-            &mut result.entries,
-            running,
-            running_cfg,
-        );
-        if let portage_repo::ResolveOutcome::Aborted { partial, .. } = &mut result.outcome {
-            portage_repo::repaint_running_root_entry_displays(gate, partial, running, running_cfg);
-        }
-    }
-    // The text line prints this result's numbers, not the last walk's: a
-    // complete pass or a `--rebuild-if-*` carry can move either. The merge
-    // order is settled, so the run is in its order phase from here on.
-    if let Some(progress) = &progress {
-        progress.set_restarts(result.backtrack_restarts);
-        progress.set_max_restarts(u64::from(result.backtrack_max));
-        progress.set_phase(portage_util::Phase::Order);
-    }
-    Ok(result)
 }
 
 /// Whether `again` withholds updates `first` did not, and every one of them

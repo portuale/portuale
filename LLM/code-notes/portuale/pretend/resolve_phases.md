@@ -6,6 +6,7 @@ Running the resolver: the first pass, the locked merges, the complete-graph pass
 - New code builds a `ResolveRequest` and calls the runtime-selected `Resolver` directly (see `resolve_pretend_graph`'s doc comment) -- this is the one production call site that carries `--solver=`.
 
 ## fn run_resolve_phases
+- Split (pure move) into `ResolvePhasesCtx`, `run_phase`, `handle_resolve_result`, `run_resolve_passes`, `phase1_locked_merges`, `phase2_complete_reuse` and `carry_phase1_missed`.
 - Portage never prefixes a `!!!`-headed report (masked packages, the REQUIRED_USE "has unmet requirements" block) with `emerge: ` -- it is `writemsg`-emitted verbatim by `_show_unsatisfied_dep`.
 - Phase 1 is **always non-complete** -- the authoritative merge list. Portage's `_complete_graph` runs *after* the normal graph is built and only extends it (graph-or-installed selection, never a new merge).
 - The `cp`s phase 1 would actually merge -- Portage's "already in the graph" for `_select_pkg_from_graph`.
