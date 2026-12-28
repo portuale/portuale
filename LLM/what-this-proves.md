@@ -1620,3 +1620,15 @@ exited 0 with no block.
 
 
 **#1378 (2026-12-25).** With `FEATURES=binpkg-ignore-signature`, xpak packages from a host named only in `PORTAGE_BINHOST` are offered and merged, like gpkg. By default they stay ignored (#1377, owner decision) and both refusals say how to accept the package.
+
+## The open backlog of 2026-12-25 is closed (#1438, 2026-12-28)
+
+Each entry that was open on 2026-12-25 is fixed, decided or withdrawn, with its
+own test where behaviour changed (`test_1164_*` to `test_1468_*`). The whole
+contract suite passes, the random dependency trees of the review gave no plan
+that breaks a dependency, and L0, L1, L2, L3 and L31 have no unexplained
+difference (`LLM/evidence/merge-gate-backlog-atlas-1225-review.md`). Of 234
+portage-atlas rows 215 no longer differ; the 12 that do are decisions or checks
+that match a looser text, and in 7 the run is now refused, as intended. Left
+open: #1462, #1463, #1464. Not reached: the plan's aim of a smaller main;
+production code grew by about 12,000 lines.
