@@ -32,7 +32,8 @@ Not run: the VM variants, L32, L5 and L6.
 | Backend | First merge | Merge again | Result |
 |---|---|---|---|
 | files | `l1-20261228T132948Z` | `l1-20261228T133752Z` | 0 unexplained |
-| sqlite | `l1-20261228T132955Z` | `l1-20261228T133800Z` | the same |
-| redb | `l1-20261228T133002Z` | `l1-20261228T133800Z` | the same |
+| sqlite | `l1-20261228T132955Z` | `l1-20261228T134257Z` | the same |
+| redb | `l1-20261228T133002Z` | `l1-20261228T134307Z` | the same |
 
-The other beds were not repeated.
+The run directory is named by the second it starts in: two cells once shared
+`l1-20261228T133800Z`, so both were repeated. The other beds were not repeated.
