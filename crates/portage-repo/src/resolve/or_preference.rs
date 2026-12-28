@@ -998,17 +998,6 @@ pub(crate) struct InstalledConsumerOrSelectionArgs<'a> {
     pub(crate) root_deps_running_root: Option<&'a Path>,
     pub(crate) gate: CategoryGate<'a>,
     pub(crate) view: OrView<'a>,
-    /// The `||` owner's `(category, package)` for the upgrade-preference
-    /// promotion: `None` pins it off (installed/PostMerge callers). `Some`
-    /// only on the merge-bound `Normal`-view path, with the caller's
-    /// already-resolved effective child depth and run flags.
-    pub(crate) want_parent: Option<(String, String)>,
-    pub(crate) want_depth: u32,
-    pub(crate) want_deep: Deep,
-    pub(crate) want_arg_atoms: &'a [String],
-    pub(crate) want_set_args: Option<&'a HashSet<String>>,
-    pub(crate) want_excluded: &'a [String],
-    pub(crate) want_complete: bool,
 }
 
 /// The atoms `dep_zapdeps` selects from each `||` group of an installed consumer's
@@ -1029,13 +1018,6 @@ pub(crate) fn installed_consumer_or_selection(
         root_deps_running_root,
         gate,
         view,
-        want_parent,
-        want_depth,
-        want_deep,
-        want_arg_atoms,
-        want_set_args,
-        want_excluded,
-        want_complete,
     } = args;
     let no_constraints: HashMap<(String, String), Vec<String>> = HashMap::new();
     let no_set_args: HashSet<String> = HashSet::new();
@@ -1059,16 +1041,15 @@ pub(crate) fn installed_consumer_or_selection(
                         queued: &[],
                         gate,
                         view,
-                        // Only the merge-bound leak path fills these in (see
-                        // rev_dep_or.rs); every other caller pins `None`.
-                        parent: want_parent.clone(),
-                        depth: want_depth,
-                        deep: want_deep,
+                        // No parent: no choice wants an update here.
+                        parent: None,
+                        depth: 0,
+                        deep: Deep::NotRequested,
                         update,
-                        arg_atoms: want_arg_atoms,
-                        set_args: want_set_args.unwrap_or(&no_set_args),
-                        excluded: want_excluded,
-                        complete: want_complete,
+                        arg_atoms: &[],
+                        set_args: &no_set_args,
+                        excluded: &[],
+                        complete: false,
                     })
                 },
             },

@@ -196,6 +196,11 @@ fn get_allowlist() -> Vec<(&'static str, &'static str)> {
             "values.get(\"VDB_DIR\")",
             "checking bash-provided config value, not constructing path",
         ),
+        // A set name in the package.provided warning.
+        (
+            r#"matches!(set, "selected" | "world")"#,
+            "the @world set name",
+        ),
     ]
 }
 

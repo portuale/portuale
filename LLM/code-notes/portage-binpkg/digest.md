@@ -56,3 +56,6 @@ Digest checks of a `$PKGDIR` binpkg against the index, and checksum-failure rena
 
 ## fn missing_digests_block
 - `BinpkgVerifier._missing_digests_exception` text, byte for byte; unlike `_digest_exception` it renames nothing and has no `Got`/`Expected`/`File renamed` lines.
+
+## fn parse_index_size
+2026-12-28: reads a plain file size only. A `SIZE` that is no number (`x`, `-1`) fails `verify_binpkg_against_index` with the text of the record as the expected value; before, it switched off every check, digests included. No `SIZE` at all still checks the digests.

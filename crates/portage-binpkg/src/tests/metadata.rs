@@ -62,7 +62,7 @@ fn read_xpak_metadata_rejects_a_file_with_no_xpak_trailer() {
     )
     .unwrap();
     let err = read_xpak_metadata(&path).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("XPAKSTOP"), "{err}");
 }
 
@@ -78,7 +78,7 @@ fn binpkg_error_classes_mirror_portages_caller() {
         ("pre/metadata.tar", GpkgEntry::Fifo),
     ]);
     let err = read_gpkg_metadata(&g).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("not a regular file"), "{err}");
 
     // A container with no `metadata.tar` member.
@@ -87,7 +87,7 @@ fn binpkg_error_classes_mirror_portages_caller() {
         ("pre/image.tar", GpkgEntry::File(b"x")),
     ]);
     let err = read_gpkg_metadata(&g).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("no `metadata.tar` member"), "{err}");
 
     // A file that is not a tar at all: the skip class too.
@@ -95,7 +95,7 @@ fn binpkg_error_classes_mirror_portages_caller() {
     let junk = scratch.path().join("junk.gpkg.tar");
     fs::write(&junk, vec![0xffu8; 2048]).unwrap();
     let err = read_gpkg_metadata(&junk).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
 
     // An xpak trailer pointing at a segment that is not an xpak.
     let scratch = ScratchDir::new("xpak-badpack").unwrap();
@@ -106,7 +106,7 @@ fn binpkg_error_classes_mirror_portages_caller() {
     bytes.extend_from_slice(b"STOP");
     fs::write(&path, &bytes).unwrap();
     let err = read_xpak_metadata(&path).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("XPAKPACK"), "{err}");
 }
 
@@ -122,7 +122,7 @@ fn read_gpkg_metadata_rejects_a_missing_manifest() {
         None,
     );
     let err = read_gpkg_metadata(&g).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("Manifest not found"), "{err}");
 }
 
@@ -138,7 +138,7 @@ fn read_gpkg_metadata_rejects_a_truncated_container() {
     let path = scratch.path().join("half.gpkg.tar");
     fs::write(&path, &whole[..cut]).unwrap();
     let err = read_gpkg_metadata(&path).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
 }
 
 #[test]
@@ -183,7 +183,7 @@ fn read_gpkg_metadata_verifies_metadata_but_not_the_image_member() {
         Some(&wrong_meta),
     );
     let err = read_gpkg_metadata(&bad).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("mismatch"), "{err}");
 }
 
@@ -234,7 +234,7 @@ fn read_gpkg_metadata_refuses_inner_links_and_special_members() {
             build_gpkg_with_inner_entries("gen-1.0", &[inner_entry("metadata/SLOT", b"0\n"), bad]);
         verify_gpkg_manifest(&g, &GpgVerify::default()).expect("the crafted container verifies");
         let err = read_gpkg_metadata(&g).unwrap_err();
-        assert!(err.is_invalid(), "{err:?}");
+        assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
         assert!(
             err.message()
                 .contains("Metadata member is not a regular file: metadata/DESCRIPTION"),
@@ -254,7 +254,7 @@ fn read_gpkg_metadata_rejects_outside_names() {
         build_gpkg_with_inner_entries("gen-1.0", &[inner_entry("other/KEY", b"outside\n")]);
     verify_gpkg_manifest(&g, &GpgVerify::default()).expect("verifies");
     let err = read_gpkg_metadata(&g).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("outside metadata/"), "{err}");
 }
 

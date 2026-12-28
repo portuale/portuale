@@ -130,6 +130,58 @@ pub(crate) fn visibility_changes(args: VisibilityChangesArgs<'_>) -> VisibilityC
     out
 }
 
+/// Arguments of [`replaced_installed`].
+pub(crate) struct ReplacedInstalledArgs<'a> {
+    /// The root the entry is merged into.
+    pub(crate) root: &'a Path,
+    pub(crate) key: &'a (String, String),
+    pub(crate) outcome: &'a PretendOutcome,
+    pub(crate) slot: &'a str,
+    pub(crate) sub_slot: &'a str,
+    pub(crate) repo_name: &'a str,
+}
+
+/// What an entry finds installed in its own root.
+#[derive(Default)]
+pub(crate) struct ReplacedInstalled {
+    /// A `New` entry whose package is installed in some other slot.
+    pub(crate) new_slot: bool,
+    /// The installed versions shown beside the entry, by version: in its slot
+    /// for an upgrade or downgrade, in every slot for a new slot, the same
+    /// version when a reinstall moves its slot, sub-slot or repository.
+    pub(crate) oldbest: Vec<InstalledRef>,
+}
+
+/// What the entry finds installed in the root it is merged into.
+// Portage: resolver/output.py, _get_installed_best
+pub(crate) fn replaced_installed(args: ReplacedInstalledArgs<'_>) -> ReplacedInstalled {
+    let ReplacedInstalledArgs {
+        root,
+        key,
+        outcome,
+        slot,
+        sub_slot,
+        repo_name,
+    } = args;
+    let mut oldbest = installed_refs(root, &key.0, &key.1);
+    match outcome {
+        PretendOutcome::New { .. } => {}
+        PretendOutcome::Upgrade { .. } | PretendOutcome::Downgrade { .. } => {
+            oldbest.retain(|r| r.slot == slot);
+        }
+        PretendOutcome::Reinstall { version, .. } => oldbest.retain(|r| {
+            &r.version == version
+                && (r.slot != slot || r.sub_slot != sub_slot || r.repo != repo_name)
+        }),
+        _ => oldbest.clear(),
+    }
+    oldbest.sort_by(|a, b| vercmp_ordering(&a.version, &b.version));
+    ReplacedInstalled {
+        new_slot: matches!(outcome, PretendOutcome::New { .. }) && !oldbest.is_empty(),
+        oldbest,
+    }
+}
+
 /// Add the chosen candidate to the graph, with its autounmask suggestions.
 pub(crate) fn push_graph_entry(args: PushGraphEntryArgs<'_>) -> PushGraphEntryOut {
     let PushGraphEntryArgs {
@@ -193,11 +245,14 @@ pub(crate) fn push_graph_entry(args: PushGraphEntryArgs<'_>) -> PushGraphEntryOu
     state.autounmask_keyword_changes.extend(keyword);
     state.autounmask_license_changes.extend(license);
     state.autounmask_mask_changes.extend(mask);
-    // A `New` entry whose cat/pkg is installed in some other slot (the
-    // in-slot decision already happened in `resolve_pretend`).
-    // Portage: _get_installed_best (new_slot)
-    let new_slot = matches!(outcome, PretendOutcome::New { .. })
-        && !installed_candidates(ctx.root, &key.0, &key.1).is_empty();
+    let ReplacedInstalled { new_slot, oldbest } = replaced_installed(ReplacedInstalledArgs {
+        root: ctx.node_root(item_targets_running_root),
+        key,
+        outcome: &outcome,
+        slot,
+        sub_slot,
+        repo_name,
+    });
     // Kept before `outcome` moves: the REQUIRED_USE gate is `not pkg.built`
     // and `AlreadyInstalled` is exactly the installed case.
     // Portage: depgraph.py, _add_pkg
@@ -219,28 +274,6 @@ pub(crate) fn push_graph_entry(args: PushGraphEntryArgs<'_>) -> PushGraphEntryOu
         config,
     })
     .contains("interactive");
-    // `myoldbest`: the installed version(s) this entry replaces -- in-slot for
-    // Upgrade/Downgrade, all slots for a new-slot New, the same version on a
-    // slot/sub-slot/repo move for Reinstall. Version-sorted; empty for new.
-    // Portage: _get_installed_best; output.py (vardb.cpv_exists arm)
-    let mut oldbest: Vec<InstalledRef> = match &outcome {
-        PretendOutcome::Upgrade { .. } | PretendOutcome::Downgrade { .. } => {
-            installed_refs(ctx.root, &key.0, &key.1)
-                .into_iter()
-                .filter(|r| r.slot == slot)
-                .collect()
-        }
-        PretendOutcome::New { .. } if new_slot => installed_refs(ctx.root, &key.0, &key.1),
-        PretendOutcome::Reinstall { version, .. } => installed_refs(ctx.root, &key.0, &key.1)
-            .into_iter()
-            .filter(|r| {
-                &r.version == version
-                    && (r.slot != slot || r.sub_slot != sub_slot || r.repo != repo_name)
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    oldbest.sort_by(|a, b| vercmp_ordering(&a.version, &b.version));
     if let Some(progress) = &ctx.progress {
         progress.bump_nodes();
     }

@@ -90,3 +90,6 @@ Slot conflicts: records, merging and rendering.
 
 ## fn synthesize_surviving_conflict_entries (installed instances)
 - An instance that is the installed package itself (same slot, version and USE) is marked `installed` and gets no merge row; it was shown as `rS`, a merge in a new slot (backlog #1421). The other rows say upgrade, downgrade or rebuild when the slot is occupied, `NS` only for a really new slot.
+
+## struct ParentUse
+#1454: pullers are filed with the atom as written (`b[foo=]`), for the display. Whoever judges the atom must read `flag?`/`flag=` with the parent's USE: the vdb USE for a kept installed parent, the planned USE for a merged one. `use_deps_satisfied` ignores conditional forms, so without this a conflict looked solved.

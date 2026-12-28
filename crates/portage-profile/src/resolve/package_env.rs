@@ -122,7 +122,19 @@ fn fold_package_env_accepts(
     let mut license_entries = Vec::new();
     let mut property_entries = Vec::new();
     let mut restrict_entries = Vec::new();
-    for (atom, pairs) in expanded {
+    // The calling environment is stronger than `package.env`.
+    let mut stacked = expanded.to_vec();
+    for (_, pairs) in &mut stacked {
+        for key in ["ACCEPT_LICENSE", "ACCEPT_PROPERTIES", "ACCEPT_RESTRICT"] {
+            if let Some(called) = config_env_var(key)
+                && let Some((_, value)) = pairs.iter_mut().rev().find(|(k, _)| k == key)
+            {
+                value.push(' ');
+                value.push_str(&called);
+            }
+        }
+    }
+    for (atom, pairs) in &stacked {
         let last = |key: &str| {
             pairs
                 .iter()

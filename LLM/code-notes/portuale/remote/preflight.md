@@ -13,7 +13,7 @@ Read-only preflight gates checked before a remote merge, plus the bundle unpack 
 ## fn grade_preflight
 - One check per gate, except the tool floor: a single ok line when all 18 tools are present, one failing check per missing tool (same detail strings as the legacy per-tool failures, same order). `vdb-present` lands in `warnings`, never in `failures`.
 
-## fn preflight_gates
+## fn grade_preflight
 - Test-only shim over the grader (the gate unit test pins the legacy pair); the report paths use `evaluate_preflight`.
 - A missing vdb only warns: the slice-1 run owns no payload, and the placement matrix plus the stateless degrade land in slice 5 (see docs/remote-merge.md §7).
 

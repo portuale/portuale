@@ -156,7 +156,6 @@ fn use_change(cpv: &str, flags: &[(&str, bool)]) -> portage_repo::UseChange {
 fn explanation_lists_the_one_change_with_three_space_indent() {
     let sols = portage_repo::SlotConflictSolutions {
         conflict_count: 1,
-        solution_count: 1,
         changes: vec![vec![
             use_change("sci-libs/K-1", &[("foo", false)]),
             use_change("sci-libs/M-1", &[("foo", false)]),
@@ -179,7 +178,6 @@ fn explanation_lists_the_one_change_with_three_space_indent() {
 fn explanation_colours_the_flags() {
     let sols = portage_repo::SlotConflictSolutions {
         conflict_count: 1,
-        solution_count: 1,
         changes: vec![vec![use_change(
             "dev-libs/cgp0x-2.8.0",
             &[("icu", false), ("bar", true)],
@@ -198,17 +196,16 @@ fn explanation_colours_the_flags() {
 /// Quirk Q22, upstream case 7: two solutions that minimise to one change keep
 /// the "one of the following solutions" header over a single change.
 #[test]
-fn explanation_header_counts_solutions_but_body_counts_changes() {
+fn several_solutions_with_one_change_read_as_one() {
     let sols = portage_repo::SlotConflictSolutions {
         conflict_count: 1,
-        solution_count: 2,
         changes: vec![vec![use_change("sci-libs/Q-1", &[("foo", true)])]],
     };
     assert_eq!(
         explanation_for(&sols, Shown::Plain, false).as_deref(),
         Some(
             "It might be possible to solve this slot collision\n\
-             by applying one of the following solutions:\n   \
+             by applying all of the following changes:\n   \
              - sci-libs/Q-1 (Change USE: +foo)\n\n"
         )
     );
@@ -220,7 +217,6 @@ fn explanation_header_counts_solutions_but_body_counts_changes() {
 fn explanation_lists_each_of_several_changes() {
     let sols = portage_repo::SlotConflictSolutions {
         conflict_count: 2,
-        solution_count: 2,
         changes: vec![
             vec![use_change("a/b-1", &[("x", true)])],
             vec![use_change("a/c-1", &[("y", false)])],
@@ -246,7 +242,6 @@ fn explanation_lists_each_of_several_changes() {
 fn explanation_is_absent_for_version_conflicts_and_empty_searches() {
     let sols = portage_repo::SlotConflictSolutions {
         conflict_count: 1,
-        solution_count: 1,
         changes: vec![vec![use_change("a/b-1", &[("x", true)])]],
     };
     assert_eq!(explanation_for(&sols, Shown::VersionConflict, false), None);

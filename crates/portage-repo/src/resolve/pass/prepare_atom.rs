@@ -72,12 +72,7 @@ pub(crate) fn prepare_queued_atom<'a, 's>(
     let key = (atom.category.clone(), atom.package.clone());
     // This atom's resolving root (Portage `_dep_expand`'s `root_config`); the
     // flag implies a cross root (set only when roots differ).
-    let atom_root: &Path = if item_targets_running_root {
-        ctx.cross_root()
-            .expect("running-root atom without a cross root")
-    } else {
-        ctx.root
-    };
+    let atom_root = ctx.node_root(item_targets_running_root);
     // A soft running edge back into a visited atom (a running-`BDEPEND`
     // bootstrap cycle) cuts with no edge and no entry; a hard running edge
     // back still records its edge so the cycle reports, as does a same-root

@@ -214,6 +214,23 @@ pub(crate) fn parser_error(message: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// Whether every category of the installed-package databases can be listed.
+/// The lookups of a run read a failed listing as "nothing installed", which
+/// would plan a needless install or remove a library in use.
+///
+/// # Errors
+/// A database cannot be listed; the message names the directory.
+fn check_installed_db_lists(roots: [&Path; 2]) -> Result<(), String> {
+    for root in roots {
+        portage_vdb::for_root(root).entries().map_err(|e| {
+            format!(
+                "!!! The installed-package database cannot be read: {e}\n!!! Nothing was changed."
+            )
+        })?;
+    }
+    Ok(())
+}
+
 /// The `--backtrack` budget when the flag is absent: Portage's own default
 /// (`0` only under `--nodeps`). Single source for the initializer and `--help`.
 // Portage: _emerge/depgraph.py, _backtrack_depgraph
@@ -347,6 +364,13 @@ pub fn run(args: &[String]) -> ExitCode {
             portage_version_line(PORTED_PORTAGE_VERSION, &repos, &root, &config_root)
         );
         return ExitCode::SUCCESS;
+    }
+
+    if !(opts.info_action || opts.search_action || opts.check_news)
+        && let Err(message) = check_installed_db_lists([&root, &running_root])
+    {
+        eprintln!("{message}");
+        return ExitCode::FAILURE;
     }
 
     // Portage's `settings.categories`, built once for the whole run and

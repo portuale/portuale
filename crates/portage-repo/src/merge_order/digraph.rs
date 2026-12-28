@@ -220,84 +220,31 @@ impl SerializeFrontier {
             counts.fill(u32::MAX);
         }
     }
-
-    /// Account for an edge whose priority list just grew: counts only increase.
-    /// Not exercised by the selection loop; pinned by unit test.
-    #[allow(dead_code)]
-    pub(crate) fn add_edge(
-        &mut self,
-        node: usize,
-        parent: Option<usize>,
-        priorities: &[DepPriority],
-    ) {
-        let ensure = |slf: &mut Self, n: usize| {
-            if n >= slf.surv.len() {
-                let idx = slf.by_index.len();
-                slf.by_index.push(n);
-                slf.index.resize(n + 1, 0);
-                slf.index[n] = idx;
-                slf.surv.resize(n + 1, vec![0u32; slf.levels.len()]);
-                for heap in slf.ready.iter_mut() {
-                    heap.push(Reverse(idx));
-                }
-            }
-        };
-        ensure(self, node);
-        let Some(parent) = parent else { return };
-        ensure(self, parent);
-        let new_mask = Self::compute_mask(&self.levels, priorities);
-        let old_mask = self.edge_mask.get(&(parent, node)).copied().unwrap_or(0);
-        if new_mask == old_mask {
-            return;
-        }
-        self.edge_mask.insert((parent, node), new_mask);
-        let mut delta = new_mask & !old_mask;
-        while delta != 0 {
-            let l = delta.trailing_zeros() as usize;
-            self.surv[parent][l] += 1;
-            delta &= delta - 1;
-        }
-    }
 }
 
-/// Fall back to plain `leaf_nodes()`/`is_leaf()` scans when
-/// `PORTAGE_SERIALIZE_FRONTIER_DISABLE` is set (debugging escape hatch).
-/// Portage: _serialize_frontier.py
-pub(crate) fn frontier_enabled() -> bool {
-    std::env::var_os("PORTAGE_SERIALIZE_FRONTIER_DISABLE").is_none()
-}
-
-/// `leaf_nodes` through the frontier when built, plain scan otherwise.
+/// `leaf_nodes`, answered by the frontier for the filters it keeps.
 pub(crate) fn leaves_via(
-    frontier: Option<&mut SerializeFrontier>,
+    frontier: &mut SerializeFrontier,
     g: &Digraph,
     ig: Option<Ignore>,
 ) -> Vec<usize> {
-    match frontier {
-        Some(fr) => match fr.level_of(ig) {
-            Some(level) => fr
-                .ready_nodes(level, &g.alive)
-                .into_iter()
-                .filter(|&i| g.alive[i])
-                .collect(),
-            None => g.leaf_nodes(ig),
-        },
-        None => g.leaf_nodes(ig),
-    }
+    let Some(level) = frontier.level_of(ig) else {
+        return g.leaf_nodes(ig);
+    };
+    let mut nodes = frontier.ready_nodes(level, &g.alive);
+    nodes.retain(|&i| g.alive[i]);
+    nodes
 }
 
-/// `is_leaf` through the frontier when built, direct check otherwise.
+/// `is_leaf`, answered by the frontier for the filters it keeps.
 pub(crate) fn is_leaf_via(
-    frontier: Option<&SerializeFrontier>,
+    frontier: &SerializeFrontier,
     g: &Digraph,
     node: usize,
     ig: Option<Ignore>,
 ) -> bool {
-    match frontier {
-        Some(fr) => match fr.level_of(ig) {
-            Some(level) => fr.is_leaf(node, level),
-            None => g.is_leaf(node, ig),
-        },
+    match frontier.level_of(ig) {
+        Some(level) => frontier.is_leaf(node, level),
         None => g.is_leaf(node, ig),
     }
 }

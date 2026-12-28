@@ -228,13 +228,10 @@ fn world_only_consumer_under_deep_is_chosen_postmerge() {
 }
 
 #[test]
-fn sibling_virtuals_share_the_atom_a_sibling_chose() {
-    // Quirk Q19. `p590vpar` (installed, in world) expands `virtual/p590vva` (arms
-    // `=5.44*`, `=5.42*`) and `virtual/p590vvb` (arms `=5.42*`, `=5.38*`). The second
-    // chooses `=5.42*`, the first `=5.44*`; interning makes the two `=5.42*` atoms one
-    // object, so the first carries it too (D:6122-6133, D:6164-6167). Portage 3.0.83
-    // `emerge -pv dev-libs/p590vpull` (capture `q19-order-portage.txt`): both virtuals
-    // are listed as `=dev-libs/p590vprov-5.42*` parents in the skip block.
+fn a_virtual_holds_only_the_arm_it_chose() {
+    // `p590vpar` (installed, in world) needs `virtual/p590vva` (arms `=5.44*`,
+    // `=5.42*`) and `virtual/p590vvb` (arms `=5.42*`, `=5.38*`). Only the second
+    // needs 5.42; Portage names both, as equal atoms are one object there.
     let root = hermetic_root(&["dev-libs/p590vpar"]);
     let result = complete_request_in(&root, &["dev-libs/p590vpull"])
         .resolve()
@@ -247,16 +244,10 @@ fn sibling_virtuals_share_the_atom_a_sibling_chose() {
     parents.sort_unstable();
     assert_eq!(
         parents,
-        vec![
-            (
-                "virtual/p590vva-1:0/0::testrepo",
-                "=dev-libs/p590vprov-5.42*"
-            ),
-            (
-                "virtual/p590vvb-1:0/0::testrepo",
-                "=dev-libs/p590vprov-5.42*"
-            ),
-        ]
+        vec![(
+            "virtual/p590vvb-1:0/0::testrepo",
+            "=dev-libs/p590vprov-5.42*"
+        ),]
     );
 }
 
@@ -298,13 +289,6 @@ fn postmerge_selection(
         gate: ctx.gate(),
         view: OrView::PostMerge(&set),
         // PostMerge consumers never want an update (pinned).
-        want_parent: None,
-        want_depth: 0,
-        want_deep: Deep::NotRequested,
-        want_arg_atoms: &[],
-        want_set_args: None,
-        want_excluded: &[],
-        want_complete: false,
     })
 }
 
@@ -375,7 +359,6 @@ fn demoted_arms(root: &Path, entries: &[GraphEntry], virt: &str) -> HashSet<Stri
         consumer: &consumer,
         depstr: &depstr,
         use_flags: &use_flags,
-        leaked: None,
         entries,
         root,
         config: ctx.config,
@@ -452,16 +435,9 @@ fn walker_records_the_picks_of_an_installed_consumer_it_recursed_into() {
 }
 
 #[test]
-fn sibling_virtuals_named_in_a_build_time_key_leak_through_their_rdepend() {
-    // Quirk Q19 with the virtuals named in the installed parent's BDEPEND only
-    // (`p590wpar`, in world). A virtual contributes its RDEPEND whatever key the
-    // parent names it in (GLEP 37, `dep_check.py` 217-220), so both virtuals carry
-    // the sibling's `=5.42*`. Bed evidence: Portage 3.0.83 evaluates
-    // `dev-perl/List-MoreUtils-XS`'s BDEPEND virtuals in complete mode
-    // (`t9/captures/bed/xmlparser-vids.txt`) and lists `virtual/perl-File-Path`'s
-    // `=5.42*` among the skip rows (L0 `l0-20261027T183625Z`). The fixture cell cannot
-    // be captured with host Portage: with ROOT other than `/` it resolves BDEPEND
-    // against the host root.
+fn a_virtual_named_in_a_build_time_key_holds_through_its_rdepend() {
+    // `p590wpar` names the virtuals in its BDEPEND only; a virtual contributes
+    // its RDEPEND whatever key names it (GLEP 37).
     let root = hermetic_root(&["dev-libs/p590wpar"]);
     let mut req = complete_request_in(&root, &["dev-libs/p590wpull"]);
     req.with_bdeps = true;
@@ -474,28 +450,16 @@ fn sibling_virtuals_named_in_a_build_time_key_leak_through_their_rdepend() {
     parents.sort_unstable();
     assert_eq!(
         parents,
-        vec![
-            (
-                "virtual/p590vva-1:0/0::testrepo",
-                "=dev-libs/p590vprov-5.42*"
-            ),
-            (
-                "virtual/p590vvb-1:0/0::testrepo",
-                "=dev-libs/p590vprov-5.42*"
-            ),
-        ]
+        vec![(
+            "virtual/p590vvb-1:0/0::testrepo",
+            "=dev-libs/p590vprov-5.42*"
+        ),]
     );
 }
 
 #[test]
-fn sibling_virtuals_of_a_merge_bound_parent_share_the_atom_a_sibling_chose() {
-    // Quirk Q19 with the parent a graph node being merged (`p590xpull-1` names both
-    // installed virtuals in its RDEPEND), not an installed package: the walk's
-    // dep_check of the merge-bound parent attributes the sibling's `=5.42*` to
-    // `virtual/p590vva` too. Portage 3.0.83 `emerge -pv dev-libs/p590xpull`
-    // (capture `q19-merge-portage.txt`): both virtuals' `=5.42*` are skip rows. On the
-    // bed this is `dev-lang/perl-5.44.0`'s PDEPEND naming `virtual/perl-Data-Dumper` and
-    // `virtual/perl-CPAN`, whose only parent is the merge-bound perl.
+fn a_virtual_of_a_merge_bound_parent_holds_only_the_arm_it_chose() {
+    // The parent is being merged here: `p590xpull-1` names both virtuals.
     let root = hermetic_root(&[]);
     let result = resolve_in(&root, &["dev-libs/p590xpull"]);
     let mut parents: Vec<(&str, &str)> = result
@@ -506,20 +470,14 @@ fn sibling_virtuals_of_a_merge_bound_parent_share_the_atom_a_sibling_chose() {
     parents.sort_unstable();
     assert_eq!(
         parents,
-        vec![
-            (
-                "virtual/p590vva-1:0/0::testrepo",
-                "=dev-libs/p590vprov-5.42*"
-            ),
-            (
-                "virtual/p590vvb-1:0/0::testrepo",
-                "=dev-libs/p590vprov-5.42*"
-            ),
-        ]
+        vec![(
+            "virtual/p590vvb-1:0/0::testrepo",
+            "=dev-libs/p590vprov-5.42*"
+        ),]
     );
 }
 
-// ---- the leak is keyed like Portage's atom intern key ----
+// ---- a virtual takes no atom from its parent ----
 
 /// A scratch ROOT with `w604prov-5.42` installed, plus `virtual/w604va-1` when
 /// `with_virtual`.
@@ -586,51 +544,20 @@ fn w604_row(ver: &str, parent: &str, atom_ver: &str) -> (String, String, String)
 }
 
 #[test]
-fn installed_virtual_takes_no_atom_from_its_parent() {
-    // The parent's plain `=5.42*` never shares the virtual's dep_check
-    // (D:4872-4904), and its `||` pick is parsed with EAPI 8 where the installed
-    // virtual's atoms carry none (DC:866-871), so neither leaks into the installed
-    // virtual. Portage 3.0.83, `-p --backtrack=0 --verbose-conflicts` (pmtest
-    // `test_604_*`, shapes A and C): the virtual is never a `=5.42*` parent, and the
-    // conflict prints once.
-    for parent in ["dev-libs/w604par", "dev-libs/w604paror"] {
-        let root = w604_root(true);
-        let rows = w604_rows(&root, parent);
-        assert!(
-            !rows.contains(&w604_row("5.42", "virtual/w604va-1", "5.42")),
-            "{parent}: {rows:#?}"
-        );
-        assert!(
-            rows.contains(&w604_row("5.42", &format!("{parent}-1"), "5.42")),
-            "{parent}: {rows:#?}"
-        );
+fn a_virtual_takes_no_atom_from_its_parent() {
+    for installed in [true, false] {
+        for parent in ["dev-libs/w604par", "dev-libs/w604paror"] {
+            assert_eq!(
+                w604_rows(&w604_root(installed), parent),
+                vec![
+                    w604_row("5.42", &format!("{parent}-1"), "5.42"),
+                    w604_row("5.44", "dev-libs/w604force-1", "5.44"),
+                    w604_row("5.44", "virtual/w604va-1", "5.44"),
+                ],
+                "{parent}, virtual installed: {installed}"
+            );
+        }
     }
-}
-
-#[test]
-fn merge_bound_virtual_takes_the_parents_or_pick_of_its_eapi() {
-    // With the virtual merge-bound its RDEPEND is parsed with its own EAPI 8,
-    // the parent's: the parent's `||` pick `=5.42*` is the virtual's own atom object,
-    // so the virtual is a `=5.42*` parent too (D:6122-6133). A plain parent atom is
-    // not in the call and does not leak. Portage 3.0.83 (shapes D and B).
-    let root = w604_root(false);
-    assert_eq!(
-        w604_rows(&root, "dev-libs/w604paror"),
-        vec![
-            w604_row("5.42", "dev-libs/w604paror-1", "5.42"),
-            w604_row("5.42", "virtual/w604va-1", "5.42"),
-            w604_row("5.44", "dev-libs/w604force-1", "5.44"),
-            w604_row("5.44", "virtual/w604va-1", "5.44"),
-        ]
-    );
-    assert_eq!(
-        w604_rows(&root, "dev-libs/w604par"),
-        vec![
-            w604_row("5.42", "dev-libs/w604par-1", "5.42"),
-            w604_row("5.44", "dev-libs/w604force-1", "5.44"),
-            w604_row("5.44", "virtual/w604va-1", "5.44"),
-        ]
-    );
 }
 
 // ---- an installed consumer's selected arm is a parent of the merge it selects ----
@@ -642,7 +569,7 @@ fn installed_virtual_selecting_the_merge_is_its_parent() {
     // graph satisfies is a parent atom of that node (D:8799-8809 only sends
     // graph-unsatisfied ones to the vdb test). Portage 3.0.83 `emerge -p
     // --backtrack=0 --verbose-conflicts dev-libs/p590vpull` (clusterB `q19-bt0`): the
-    // 5.44 instance lists `p590vpull-2` and `p590vva-1`; the 5.42 one both virtuals.
+    // 5.44 instance lists `p590vpull-2` and `p590vva-1`.
     let root = hermetic_root(&["dev-libs/p590vpar"]);
     let mut req = complete_request_in(&root, &["dev-libs/p590vpull"]);
     req.backtrack_max = 0;
@@ -672,7 +599,6 @@ fn installed_virtual_selecting_the_merge_is_its_parent() {
     assert_eq!(
         rows,
         vec![
-            row("5.42", "virtual/p590vva-1", "5.42"),
             row("5.42", "virtual/p590vvb-1", "5.42"),
             row("5.44", "dev-libs/p590vpull-2", "5.44"),
             row("5.44", "virtual/p590vva-1", "5.44"),

@@ -23,45 +23,9 @@ pub struct BinpkgDigestMismatch {
     pub expected: String,
 }
 
-/// The index `SIZE`, parsed once for both verifiers the way Portage's
-/// `int()` parses it: surrounding whitespace ignored, one optional
-/// sign, ASCII digits. A negative (or out-of-`u64`-range) value parses
-/// in Portage too (`int("-1") == -1`), but no file can be that size, so
-/// it maps to `u64::MAX` and both paths fail the size check exactly as
-/// Portage's `st_size != -1` comparison does. Garbage (`"x"`, `""`) is
-/// `None`: Portage drops `size` from its digests then.
-// Portage: `bintree._get_digests`.
+/// The index `SIZE`; `None` when it is missing or not a file size.
 pub(crate) fn parse_index_size(record: &HashMap<String, String>) -> Option<u64> {
-    let text = record.get("SIZE")?.trim();
-    let (negative, digits) = if let Some(rest) = text.strip_prefix('-') {
-        (true, rest)
-    } else if let Some(rest) = text.strip_prefix('+') {
-        (false, rest)
-    } else {
-        (false, text)
-    };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    if negative {
-        return Some(u64::MAX);
-    }
-    Some(digits.parse::<u64>().unwrap_or(u64::MAX))
-}
-
-/// The `Expected:` value for a size mismatch: the parsed number, except
-/// a sentinel parse (negative or out-of-range `SIZE`) prints the
-/// index's own trimmed text the way Portage prints its parsed `int`.
-pub(crate) fn index_size_expected(record: &HashMap<String, String>, parsed: u64) -> String {
-    if parsed == u64::MAX
-        && let Some(raw) = record.get("SIZE")
-    {
-        let trimmed = raw.trim().trim_start_matches('+');
-        if trimmed != u64::MAX.to_string() {
-            return trimmed.to_string();
-        }
-    }
-    parsed.to_string()
+    record.get("SIZE")?.trim().parse().ok()
 }
 
 /// Every digest the verifier hashes over the file, ASCII-sorted the way
@@ -120,7 +84,8 @@ fn verified_pkgs() -> &'static std::sync::Mutex<HashMap<(u64, u64), VerifiedKey>
 /// Verify a binpkg at merge time against the index record that vouches
 /// for it: `SIZE` first via `stat(2)`, then every digest the record
 /// carries that survives `PORTAGE_CHECKSUM_FILTER` (`None` disables the
-/// filter). A record with no parseable `SIZE` verifies nothing. A file
+/// filter). A `SIZE` that is no number fails; without one only the
+/// digests are checked. A file
 /// that already passed this verification with the same identity, size,
 /// mtime and expected digests is not hashed again. Returns the first
 /// mismatch; the caller renames the file and prints the failure block.
@@ -134,23 +99,23 @@ pub fn verify_binpkg_against_index(
 ) -> Result<(), BinpkgDigestMismatch> {
     use std::os::unix::fs::MetadataExt;
 
-    let Some(expected_size) = parse_index_size(record) else {
-        return Ok(());
-    };
     let metadata = fs::metadata(path).ok();
-    let actual_size = metadata.as_ref().map(|st| st.len()).unwrap_or(u64::MAX);
-    if actual_size != expected_size {
-        return Err(BinpkgDigestMismatch {
-            name: "size".to_string(),
-            got: actual_size.to_string(),
-            expected: index_size_expected(record, expected_size),
-        });
+    let claimed = record.get("SIZE").map_or("", |s| s.trim());
+    let expected_size = parse_index_size(record);
+    if !claimed.is_empty() {
+        let actual_size = metadata.as_ref().map(|st| st.len()).unwrap_or(u64::MAX);
+        if expected_size != Some(actual_size) {
+            return Err(BinpkgDigestMismatch {
+                name: "size".to_string(),
+                got: actual_size.to_string(),
+                expected: claimed.trim_start_matches('+').to_string(),
+            });
+        }
     }
     let names = selected_digest_names(record, checksum_filter);
     let file_id = metadata.as_ref().map(|st| (st.dev(), st.ino()));
     let verified_key = metadata.as_ref().map(|st| {
-        let mut digests: Vec<(String, String)> =
-            vec![("size".to_string(), expected_size.to_string())];
+        let mut digests: Vec<(String, String)> = vec![("size".to_string(), claimed.to_string())];
         for algo in &names {
             if let Some(value) = record.get(algo).filter(|s| !s.is_empty()) {
                 digests.push((algo.clone(), value.clone()));

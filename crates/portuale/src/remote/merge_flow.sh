@@ -109,6 +109,11 @@ while read -r line; do
         [ "$ROOTUID" = 0 ] && chown --reference "$src" "$tmp" || true
         chmod --reference "$src" "$tmp" || { rm -f "$tmp"; mfail copy "chmod $apath"; }
       fi
+      # Another name of the old file must not stay a set-id copy of it.
+      if [ -f "$dest" ] && [ ! -L "$dest" ] && [ "$(stat -c %h "$dest")" -gt 1 ] && \
+         { [ -u "$dest" ] || [ -g "$dest" ]; } && [ ! "$tmp" -ef "$dest" ]; then
+        chmod ug-s "$dest" || { rm -f "$tmp"; mfail copy "clear set-id of $apath"; }
+      fi
       # `mv` refuses two names of one file.
       if [ "$tmp" -ef "$dest" ]; then rm -f "$tmp"
       else mv -f "$tmp" "$dest" || { rm -f "$tmp"; mfail copy "$apath"; }; fi

@@ -84,12 +84,6 @@ pub(crate) fn plib_registry_path(root: &Path) -> PathBuf {
     portage_vdb::preserved_libs_path(root)
 }
 
-/// Parses the registry file format. Tests only.
-#[cfg(test)]
-pub(crate) fn parse_plib_registry(text: &str) -> Option<PlibEntries> {
-    portage_vdb::parse_preserved_libs(text).map(plib_entries_from_vdb)
-}
-
 pub(crate) fn plib_entries_from_vdb(
     entries: BTreeMap<String, portage_vdb::PreservedLibsEntry>,
 ) -> PlibEntries {

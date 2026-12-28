@@ -941,7 +941,7 @@ pub(crate) struct ExtractLogFacts<'a> {
 /// `havecolor` set) and `>>> Extracting <cpv>`.
 // Portage: _emerge/Binpkg.py, _unpack_metadata; _emerge/EbuildPhase.py, _async_start
 pub(crate) fn extract_log_text(facts: &ExtractLogFacts<'_>) -> String {
-    let bullet = crate::color::Colorizer::new(true).c("INFORM", " * ");
+    let bullet = crate::color::Colorizer::new(crate::color::wanted_by_env()).c("INFORM", " * ");
     let mut lines = vec![format!("Package:    {}:{}", facts.cpv, facts.slot)];
     if let Some(repo) = facts.repository {
         lines.push(format!("Repository: {repo}"));

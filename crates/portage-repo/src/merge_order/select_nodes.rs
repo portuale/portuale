@@ -17,8 +17,7 @@ pub(crate) fn select_nodes(
     let mut drop_satisfied = false;
     // The leaf frontier, kept in sync at the one removal site below.
     // `None` falls back to the plain scans.
-    let mut frontier: Option<SerializeFrontier> =
-        frontier_enabled().then(|| SerializeFrontier::build(g));
+    let mut frontier = SerializeFrontier::build(g);
     let mut mo_iter: usize = 0;
 
     // Uninstall scheduling, virtualized as leaf-selection rules (the frontier never
@@ -130,7 +129,7 @@ pub(crate) fn select_nodes(
                 for (pos, &node) in asap.iter().enumerate() {
                     if !waiting.contains(&node)
                         && !admitted_waiting.contains(&node)
-                        && is_leaf_via(frontier.as_ref(), g, node, ig)
+                        && is_leaf_via(&frontier, g, node, ig)
                     {
                         selected = Some(vec![node]);
                         used_ig = ig;
@@ -204,7 +203,7 @@ pub(crate) fn select_nodes(
         // skipped. Runs before the `drop_satisfied` escalation.
         if selected.is_none() {
             // Same alive-`None`-leaf set, via the level-0 heap instead.
-            let mut roots: Vec<usize> = leaves_via(frontier.as_mut(), g, None);
+            let mut roots: Vec<usize> = leaves_via(&mut frontier, g, None);
             if !roots.is_empty() {
                 // The heap collects the set; the sequence follows `g.order`.
                 let mut rank: Vec<Option<usize>> = vec![None; g.alive.len()];
@@ -306,7 +305,7 @@ pub(crate) fn refuse_early_owners(entries: &mut [GraphEntry], target_is_running:
 // Portage: depgraph.py, _serialize_tasks (choosing an uninstall task)
 fn release_wait(
     g: &Digraph,
-    frontier: &mut Option<SerializeFrontier>,
+    frontier: &mut SerializeFrontier,
     waits: &mut Vec<(usize, usize)>,
     ready_only: bool,
 ) -> bool {
@@ -315,7 +314,7 @@ fn release_wait(
     }
     let mut mergeable = vec![false; g.alive.len()];
     if ready_only {
-        for i in leaves_via(frontier.as_mut(), g, NORMAL.ig_medium()) {
+        for i in leaves_via(frontier, g, NORMAL.ig_medium()) {
             mergeable[i] = true;
         }
     }
@@ -335,7 +334,7 @@ pub(crate) struct SelectFirstRungArgs<'a> {
     pub(crate) prefer_asap: bool,
     pub(crate) asap: &'a [usize],
     pub(crate) range: &'a PriorityRange,
-    pub(crate) frontier: &'a mut Option<SerializeFrontier>,
+    pub(crate) frontier: &'a mut SerializeFrontier,
     pub(crate) g: &'a mut Digraph,
     pub(crate) waiting: &'a HashSet<usize>,
     pub(crate) admitted_waiting: &'a HashSet<usize>,
@@ -366,7 +365,7 @@ pub(crate) fn select_first_rung(args: SelectFirstRungArgs<'_>) {
     if selected.is_none() && !(prefer_asap && !asap.is_empty()) {
         for i in 0..=range.medium_soft {
             let ig = range.ig(i);
-            let nodes = leaves_via(frontier.as_mut(), g, ig);
+            let nodes = leaves_via(frontier, g, ig);
             // Waiting owners and waiting removals never compete.
             let rest: Vec<usize> = nodes
                 .iter()
@@ -439,7 +438,7 @@ pub(crate) struct SelectSecondRungArgs<'a> {
     pub(crate) range: &'a PriorityRange,
     pub(crate) drop_satisfied: bool,
     pub(crate) g: &'a mut Digraph,
-    pub(crate) frontier: &'a mut Option<SerializeFrontier>,
+    pub(crate) frontier: &'a mut SerializeFrontier,
     pub(crate) entries: &'a [GraphEntry],
     pub(crate) asap: &'a [usize],
     pub(crate) prefer_asap: &'a mut bool,
@@ -476,7 +475,7 @@ pub(crate) fn select_second_rung(args: SelectSecondRungArgs<'_>) -> ControlFlow<
         for lr in ranges {
             if let Some((sub, ig)) = find_smallest_cycle(FindSmallestCycleArgs {
                 g,
-                frontier: frontier.as_mut(),
+                frontier,
                 entries,
                 range: lr,
                 asap,
@@ -629,7 +628,7 @@ pub(crate) struct CommitSelectionArgs<'a, 'x0> {
     pub(crate) prefer_asap: &'a mut bool,
     pub(crate) drop_satisfied: &'a mut bool,
     pub(crate) used_ig: Option<Ignore>,
-    pub(crate) frontier: &'a mut Option<SerializeFrontier>,
+    pub(crate) frontier: &'a mut SerializeFrontier,
     pub(crate) tree: &'a mut Option<&'x0 mut TreeStuck>,
 }
 
@@ -692,9 +691,7 @@ pub(crate) fn commit_selection(args: CommitSelectionArgs<'_, '_>) {
         }
         g.alive[i] = false;
         // Keep the frontier in sync at the loop's one removal site.
-        if let Some(fr) = frontier.as_mut() {
-            fr.remove(i, &g.children[i], &g.parents[i]);
-        }
+        frontier.remove(i, &g.children[i], &g.parents[i]);
         // Selecting the blocked package while its uninstall is scheduled solves
         // the blocker; selecting the synthetic uninstall itself discards it.
         if let Some(ts) = tree.as_mut() {

@@ -1025,7 +1025,15 @@ pub fn depclean_cleanlist_after(
     let cycle_suggestions = if args.is_empty() {
         Vec::new()
     } else {
-        cycle_suggestions(&kept, &parent_atoms, &reachable, &installed)
+        // A cycle that `world` still wants through a package not named here is
+        // needed by the user, not only by itself.
+        let in_world: HashSet<_> = world_seeds
+            .iter()
+            .flat_map(|(atom, _)| installed_set.required_by(atom))
+            .filter(|p| !matched_by_args(p))
+            .map(key)
+            .collect();
+        cycle_suggestions(&kept, &parent_atoms, &reachable, &installed, &in_world)
     };
 
     let mut kept_parents: Vec<(InstalledPackage, Vec<String>)> = Vec::new();
@@ -1082,12 +1090,13 @@ pub fn depclean_cleanlist_after(
 /// its strongly connected component has at least two members and no member is
 /// required by anything outside the component. `parent_atoms` records the
 /// `@system` set as a parent and the protected packages as parents, but no
-/// `@selected` parent in `args` mode (Portage empties `selected_set` there).
+/// `@selected` parent in `args` mode, so `in_world` holds those members.
 fn cycle_suggestions(
     kept: &[&InstalledPackage],
     parent_atoms: &ParentAtoms,
     reachable: &HashSet<(String, String, String)>,
     installed: &[InstalledPackage],
+    in_world: &HashSet<(String, String, String)>,
 ) -> Vec<CycleSuggestion> {
     // One owned key per reachable node; the edge lookups below borrow these
     // instead of cloning three strings per probe.
@@ -1145,7 +1154,7 @@ fn cycle_suggestions(
                 .get(&nodes[i].1)
                 .is_some_and(|edges| edges.iter().any(|(p, _)| !member_cpvs.contains(p)))
         });
-        if outside_parent {
+        if outside_parent || members.iter().any(|&i| in_world.contains(&nodes[i].1)) {
             continue;
         }
         out.push(CycleSuggestion {

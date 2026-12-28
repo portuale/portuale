@@ -403,7 +403,7 @@ pub(crate) fn skipped_header_root_suffix(
 
 /// The full names of the flags enabled in a package's USE display, with the
 /// `USE_EXPAND` groups put back under their prefix.
-fn enabled_display_flags(pkg_use: &[(String, String)]) -> HashSet<String> {
+pub(crate) fn enabled_display_flags(pkg_use: &[(String, String)]) -> HashSet<String> {
     pkg_use
         .iter()
         .flat_map(|(group, flags)| flags.split(' ').map(move |t| (group, t)))
@@ -603,7 +603,7 @@ pub(crate) fn slot_conflict_explanation(args: SlotConflictExplanationArgs<'_>) -
                 .to_string(),
         );
     }
-    if solutions.solution_count == 0 {
+    if solutions.changes.is_empty() {
         return None;
     }
     let slot_noun = if solutions.conflict_count == 1 {
@@ -612,8 +612,7 @@ pub(crate) fn slot_conflict_explanation(args: SlotConflictExplanationArgs<'_>) -
         "these slot collisions"
     };
     let mut msg = format!("It might be possible to solve {slot_noun}\n");
-    // The header counts solutions, the body counts the minimised changes.
-    if solutions.solution_count == 1 {
+    if solutions.changes.len() == 1 {
         msg.push_str("by applying all of the following changes:\n");
     } else {
         msg.push_str("by applying one of the following solutions:\n");

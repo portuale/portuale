@@ -216,11 +216,6 @@ impl Emulator {
         (row, col, !screen.hide_cursor())
     }
 
-    /// The visible screen as plain text, without styling.
-    pub fn screen_contents(&self) -> String {
-        self.parser.screen().contents()
-    }
-
     /// The visible screen with formatting and cursor state, for comparing two
     /// emulators.
     pub fn screen_contents_formatted(&self) -> String {

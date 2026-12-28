@@ -454,19 +454,6 @@ impl Runner {
         Self::adopt(jobs_dir, executable, JobScope::None, Vec::new())
     }
 
-    /// Start a runner whose wrapper is `executable`, running in `scope`.
-    ///
-    /// # Errors
-    ///
-    /// Same as [`Self::with_executable`].
-    pub fn with_executable_and_scope(
-        jobs_dir: impl Into<PathBuf>,
-        executable: impl Into<PathBuf>,
-        scope: JobScope,
-    ) -> Result<Self> {
-        Self::adopt(jobs_dir, executable, scope, Vec::new())
-    }
-
     /// Start a runner, reattaching the stored job terminal and classifying the
     /// records an earlier agent left behind.
     ///

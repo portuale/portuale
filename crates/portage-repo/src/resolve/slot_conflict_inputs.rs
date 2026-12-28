@@ -169,7 +169,9 @@ fn handler_parent(args: &SolveRecordsArgs<'_>, p: &SlotConflictParent) -> Handle
         installed: p.installed,
     };
     let (iuse, use_enabled, required_use) = node_state(args, &node);
-    let unevaluated = unevaluated_atom(args, &node, &use_enabled, &p.atom);
+    let atom = portage_dep::evaluate_atom_conditionals(&p.atom, &use_enabled)
+        .unwrap_or_else(|| p.atom.clone());
+    let unevaluated = unevaluated_atom(args, &node, &use_enabled, &atom);
     HandlerParent {
         kind: HandlerParentKind::Package(Box::new(HandlerPkg {
             key: PkgKey {
@@ -181,7 +183,7 @@ fn handler_parent(args: &SolveRecordsArgs<'_>, p: &SlotConflictParent) -> Handle
             use_enabled,
             required_use,
         })),
-        atom: p.atom.clone(),
+        atom,
         unevaluated,
     }
 }

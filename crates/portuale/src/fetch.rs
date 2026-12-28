@@ -137,7 +137,7 @@ pub(crate) fn wget_fetch_quiet(
     dest: &Path,
     extra_args: &[String],
 ) -> Result<String, portage_fetch::QuietFetchError> {
-    portage_fetch::download_via_wget_quiet_with(uri, dest, extra_args)
+    portage_fetch::download_via_wget_quiet(uri, dest, extra_args)
 }
 
 /// The resolved `PORTAGE_SSH_OPTS` scalar, else `None` (absent expands to

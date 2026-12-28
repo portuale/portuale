@@ -42,7 +42,7 @@ The backtracking loop: one pass per node, settle or feed back.
 ## fn slot_conflict_handler_stops (#597)
 - Portage's `need_config_change` handler arm (`_emerge/depgraph.py:11849-11865`) with the loop break at `:12401-12418`. The handler is built once per pass, on that pass's slot conflicts, so the check runs once per pass and a stop is only ever caused by the pass that found the change.
 - Portage skips the arm when blocker conflicts are accepted: `--backtrack=0` together with any of `--buildpkgonly`, `--nodeps`, `--fetchonly` or `--fetch-all-uri` (`_accept_blocker_conflicts`, `:9302-9315`). Backlog #599 threaded the two fetch flags into `ResolveCtx`; `accept_blocker_conflicts` is the predicate and is inert whenever backtracking is on (its first conjunct), so no existing row moved.
-- Stop on the root pass: that pass is the report (`settled_with_backtracking` set, so the generic advice's `--backtrack=30` sentence stays out when it prints). Stop on a later pass: the loop breaks and the best-run pass with backtracking off follows, which drops the suggestion (quirk Q20: `need_display_problems()` is false for the stopped pass because the arm only returns True in the call that builds the handler). The final pass's own handler runs at assembly time on its own conflicts.
+- (Until 2026-12-28.) Stop on the root pass: that pass is the report (`settled_with_backtracking` set, so the generic advice's `--backtrack=30` sentence stays out when it prints). Stop on a later pass: the loop breaks and the best-run pass with backtracking off follows, which drops the suggestion (quirk Q20: `need_display_problems()` is false for the stopped pass because the arm only returns True in the call that builds the handler). The final pass's own handler runs at assembly time on its own conflicts.
 - Only conflicts the walk recorded are visible here. The residual installed-instance conflicts are added at assembly (`build_residual_slot_conflicts`), so a keeper like the cgp USE break (settles on the root pass) is explained by the assembly-time search, not by this stop.
 
 ## exit count (R6 #600: the printed count is Portage's `backtracked`)
@@ -101,3 +101,6 @@ The backtracking loop: one pass per node, settle or feed back.
 
 ## fn run_walked_pass
 2026-12-28 (opencode review 004, finding 1). A keeper of the direct slot-conflict solve that the walk recorded but never expanded is masked in and the pass is repeated, in the search loop and in the re-pass of the best run alike, until `keeper_needs_walk` is empty. Before, only the loop did it, and `--backtrack=0` used its own feed; an unsolvable keeper then came back with rc 0 and a plan whose dependencies did not hold.
+
+## slot_conflict_handler_stops
+2026-12-28, #1192: a stop on a later try is the report too. Before, as in Portage (Q20), the loop broke and a final pass from the best run followed, without the USE change just found.

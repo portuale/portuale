@@ -2984,7 +2984,7 @@ fn user_package_keywords_feeds_the_accept_dict_first_with_a_deprecation_warning(
     let accept_path = root.join("etc/portage/package.accept_keywords");
     assert!(config.config_warnings.iter().any(|w| w
         == &format!(
-            "portage/package/ebuild/_config/KeywordsManager.py:89: UserWarning: {} is deprecated, use {} instead\n  warnings.warn(",
+            "!!! {} is deprecated, use {} instead",
             keywords_path.display(),
             accept_path.display()
         )));

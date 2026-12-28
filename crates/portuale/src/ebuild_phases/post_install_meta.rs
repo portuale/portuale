@@ -173,7 +173,11 @@ pub(crate) fn write_post_install_metadata(
 /// `REQUIRES`/`PROVIDES` (each only when non-empty), reports missing soname symlinks,
 /// and appends the implicit libc dep. Packages with no ELF return early with neither.
 /// Portage: doebuild.py, _post_src_install_soname_symlinks
-pub(crate) fn write_post_install_soname_deps(env: &Environment, root: &Path) -> Result<(), String> {
+pub(crate) fn write_post_install_soname_deps(
+    env: &Environment,
+    root: &Path,
+    notes: PhaseNotes<'_>,
+) -> Result<(), String> {
     let build_info = env.build_info();
     let needed_path = build_info.join("NEEDED.ELF.2");
     let Ok(text) = std::fs::read_to_string(&needed_path) else {
@@ -232,23 +236,18 @@ pub(crate) fn write_post_install_soname_deps(env: &Environment, root: &Path) -> 
     }
 
     if !missing_symlinks.is_empty() {
-        eprintln!("QA Notice: Missing soname symlink(s):");
-        eprintln!();
-        for (obj, soname) in &missing_symlinks {
-            let dir = std::path::Path::new(obj)
-                .parent()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_default();
-            eprintln!(
-                "\t{} -> {}",
-                std::path::Path::new(&dir).join(soname).display(),
-                std::path::Path::new(obj)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            );
-        }
-        eprintln!();
+        let mut text = vec![
+            "QA Notice: Missing soname symlink(s):".to_string(),
+            String::new(),
+        ];
+        text.extend(missing_symlinks.iter().map(|(obj, soname)| {
+            let obj = Path::new(obj);
+            let name = obj.file_name().unwrap_or_default();
+            let link = obj.with_file_name(soname);
+            format!("\t{} -> {}", link.display(), name.display())
+        }));
+        text.push(String::new());
+        notes.qa(&text);
     }
 
     inject_libc_dep(env, root)

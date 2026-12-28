@@ -99,3 +99,5 @@
 
 ## fn executed_entries
 - Backlog #1172. Every step after the display (final gates, the prompt's merge count, source and binary merge, `--buildpkgonly`, `--fetchonly`, the resume list, the remote plan) and the progress `plan` event read this list. `--json` keeps the whole graph. See `portage_repo::onlydeps_leaves_out`.
+## fn check_installed_db_lists
+#1446: the lookups below take a listing error as an empty database (about ten call sites with `let Ok(..) else`), so the run asks once before it plans. `--info`, `--search` and `--check-news` still run: they change nothing.

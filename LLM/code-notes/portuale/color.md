@@ -31,3 +31,6 @@ ANSI colour for `emerge --pretend` output.
 
 ## impl Colorizer::pkgprint
 - Ports Portage's `Display.pkgprint` (`output.py:265-292`), the merge-list case only (`pkg_info.merge` is always true for every bracket entry portuale prints).
+
+## fn wanted_by_env
+Phase output follows only `NO_COLOR` and `NOCOLOR`: Portage's merge child re-arms `havecolor` from `no_color(settings)` (bin/ebuild:128-134, dbapi/_MergeProcess.py:248), so a pipe and `TERM=dumb` stay coloured. Three messages were coloured even with `NOCOLOR=yes` (2026-12-28).

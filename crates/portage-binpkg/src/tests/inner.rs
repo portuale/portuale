@@ -40,7 +40,7 @@ fn read_inner_metadata_decompresses_through_the_pipe() {
         Some(&["zstd", "-dc", "--long=31"]),
     )
     .unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("zstd"), "{err}");
 }
 
@@ -100,7 +100,10 @@ fn read_inner_metadata_refuses_every_non_regular_member() {
     for (what, bad) in cases {
         // A regular `SLOT` first: the link target exists, and is still refused.
         let err = read_inner(&[inner_entry("metadata/SLOT", b"0\n"), bad]).unwrap_err();
-        assert!(err.is_invalid(), "{what}: {err:?}");
+        assert!(
+            matches!(err, crate::BinpkgError::Invalid(_)),
+            "{what}: {err:?}"
+        );
         assert!(
             err.message()
                 .ends_with("Metadata member is not a regular file: metadata/DESCRIPTION"),
@@ -119,7 +122,10 @@ fn read_inner_metadata_refuses_directory_members() {
             inner_entry("metadata/SLOT", b"0\n"),
         ])
         .unwrap_err();
-        assert!(err.is_invalid(), "{dir}: {err:?}");
+        assert!(
+            matches!(err, crate::BinpkgError::Invalid(_)),
+            "{dir}: {err:?}"
+        );
         assert!(
             err.message()
                 .ends_with(&format!("Metadata member is not a regular file: {shown}")),
@@ -128,7 +134,7 @@ fn read_inner_metadata_refuses_directory_members() {
     }
     // A name outside `metadata/`.
     let err = read_inner(&[inner_entry("other/KEY", b"outside\n")]).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("outside metadata/"), "{err}");
 }
 
@@ -162,7 +168,10 @@ fn read_inner_metadata_rejects_traversal_and_absolute_names() {
     // Both traversal and absolute names are refused everywhere.
     for name in ["metadata/../KEY", "/metadata/KEY"] {
         let err = read_inner(&[inner_entry(name, b"x\n")]).unwrap_err();
-        assert!(err.is_invalid(), "{name}: {err:?}");
+        assert!(
+            matches!(err, crate::BinpkgError::Invalid(_)),
+            "{name}: {err:?}"
+        );
         assert!(err.message().contains("unsafe name"), "{name}: {err}");
     }
 }
@@ -172,7 +181,7 @@ fn read_inner_metadata_refuses_unknown_entry_types() {
     // `TarInfo.isreg` is false for a type byte `tarfile` does not know.
     // Portage: gpkg.py, `_check_metadata_files`
     let err = read_inner(&[inner_special("metadata/ODD", tar::EntryType::new(b'X'))]).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(
         err.message().contains("not a regular file: metadata/ODD"),
         "{err}"

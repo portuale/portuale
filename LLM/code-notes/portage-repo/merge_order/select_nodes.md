@@ -3,7 +3,7 @@ Choosing the next nodes to merge (Portage `_serialize_tasks`).
 
 ## fn select_nodes
 - Ports Portage's `_serialize_tasks` selection loop over the biased graph; returns the merge order.
-- The incremental leaf frontier (see `SerializeFrontier`): built once from the biased order, kept in sync at the one removal site below. `None` when `PORTAGE_SERIALIZE_FRONTIER_DISABLE` falls back to the plain scans.
+- The incremental leaf frontier (see `SerializeFrontier`): built once from the biased order, kept in sync at the one removal site below.
 - #142 S2 F4b: Portage's uninstall-scheduling dance (`depgraph.py`, `_validate_blockers` through `_serialize_tasks`): every uninstall task is ordered after its blocker owner (the validation edge — the owner is not a leaf while its removal is unscheduled), an empty selection round admits removals (edges reversed: the removal then waits on its owner), and a round mixing merges and admitted uninstalls takes the uninstalls first (`good_uninstalls`). Portuale files removals only for solved blockers (Portage's schedulable uninstalls) with the execution edge already in the graph, so the dance is virtualized as two leaf-selection rules instead of graph surgery (the frontier never sees an edge change): an owner of a live unadmitted removal waits (filtered out of every leaf set), and the first stuck round admits removals. No removal present: both rules are vacuous and selection is byte-identical to before.
 - Waiting fires only for the merging arm — the anchor entry carrying the `Uninstall` row naming this removal. A nomerge-arm anchor (B0b/#77 A1: the blocked merge instance) never waits, exactly like Portage, whose validation edge runs owner-side.
 - Static (removal, merging-arm owner) pairs; liveness is checked per round below.

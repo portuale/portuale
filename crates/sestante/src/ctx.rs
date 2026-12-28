@@ -28,11 +28,6 @@ impl ReadDb {
         Ok(ReadDb { db })
     }
 
-    /// Wraps an already opened backend.
-    pub fn from_backend(db: Box<dyn InstalledDb>) -> ReadDb {
-        ReadDb { db }
-    }
-
     /// Which backend this is.
     pub fn kind(&self) -> BackendKind {
         self.db.kind()

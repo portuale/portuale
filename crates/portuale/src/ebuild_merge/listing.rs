@@ -13,25 +13,6 @@
 
 use crate::color::Colorizer;
 
-/// Whether the listing colorizes its ` * ` line: Portage's merge child
-/// re-arms `havecolor` from `no_color(settings)` only, so piped output
-/// stays colored and `TERM=dumb` stays colored; only `NO_COLOR` (set,
-/// non-empty) or `NOCOLOR=yes|true` (case-insensitive) disables it.
-/// Portage: bin/ebuild:128-134, dbapi/_MergeProcess.py:248.
-pub(crate) fn listing_color_enabled() -> bool {
-    if std::env::var("NO_COLOR")
-        .ok()
-        .is_some_and(|v| !v.is_empty())
-    {
-        return false;
-    }
-    let nocolor = std::env::var("NOCOLOR")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .map(|v| v.to_ascii_lowercase());
-    !matches!(nocolor.as_deref(), Some("yes" | "true"))
-}
-
 /// The per-file listing printer. Enabled listings print every line to
 /// stdout as it is emitted and record it in `lines` (the unit tests
 /// assert on those); a disabled listing is a complete no-op.
@@ -48,7 +29,7 @@ impl MergeListing {
     pub(crate) fn new(enabled: bool) -> Self {
         Self {
             enabled,
-            color: Colorizer::new(listing_color_enabled()),
+            color: Colorizer::new(crate::color::wanted_by_env()),
             lines: Vec::new(),
         }
     }

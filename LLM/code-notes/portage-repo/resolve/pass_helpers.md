@@ -38,3 +38,6 @@ Small helpers of the resolver pass.
 
 ## gate threading (#571)
 - `minimize_children` carries the gate into the conflict-version display strings and the ebuild-by-version map.
+
+## fn installed_instance_accepts
+#1454: shared by the reuse of an installed node and by the check of a new merge beside one. The second compared version and slot only, so a same-version rebuild with other USE replaced a package another atom had settled on, with no conflict.

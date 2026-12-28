@@ -397,12 +397,12 @@ impl CategoryGate<'_> {
         }
     }
 
-    /// Portage's `!!! '<cp>' has a category that is not listed in ...` line
-    /// for one unlisted cp. The path renders the config root with exactly
+    /// The notice for one cp whose category is not listed. The path renders the config root with exactly
     /// one trailing slash, like Portage's normalised `%s` substitution.
     pub fn unlisted_category_line(&self, category: &str, package: &str) -> String {
         format!(
-            "\n!!! '{category}/{package}' has a category that is not listed in {}etc/portage/categories",
+            "\n!!! '{category}/{package}' has a category that no repository lists in profiles/categories.\n\
+             !!! To use it anyway, add '{category}' to {}etc/portage/categories",
             root_with_trailing_slash(self.config_root)
         )
     }

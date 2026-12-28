@@ -445,6 +445,7 @@
 - [crates/portuale/src/ebuild_phases/package_env.rs](portuale/ebuild_phases/package_env.md) — `package.env` matching and its incremental variables.
 - [crates/portuale/src/ebuild_phases/phase_env.rs](portuale/ebuild_phases/phase_env.md) — The environment variables and PATH a phase runs with.
 - [crates/portuale/src/ebuild_phases/phase_hooks.rs](portuale/ebuild_phases/phase_hooks.md) — Hook files `ebuild.sh` sources, and the phases that can run code for a package.
+- [crates/portuale/src/ebuild_phases/phase_notes.rs](portuale/ebuild_phases/phase_notes.md) — 
 - [crates/portuale/src/ebuild_phases/post_install_meta.rs](portuale/ebuild_phases/post_install_meta.md) — VDB metadata written after `src_install` (build-info keys, soname deps, libc dep, SIZE).
 - [crates/portuale/src/ebuild_phases/run_phase.rs](portuale/ebuild_phases/run_phase.md) — Running one phase on brush or bash.
 - [crates/portuale/src/ebuild_phases/runtime_paths.rs](portuale/ebuild_phases/runtime_paths.md) — Where the phase runtime (`bin/`, `pym/`) and the repository live; the embedded runtime.
@@ -616,6 +617,7 @@
 - [crates/portuale/src/remote/config_place.rs](portuale/remote/config_place.md) — Placing the client's config root on the server for resolve runs.
 - [crates/portuale/src/remote/host_keys.rs](portuale/remote/host_keys.md) — Known-hosts lookups and host-key fingerprints for the ssh transport.
 - [crates/portuale/src/remote/ledger.rs](portuale/remote/ledger.md) — The server/client merge ledger: per-host provenance lines on both sides.
+- [portuale/remote/merge_flow](portuale/remote/merge_flow.md) — 
 - [crates/portuale/src/remote/merge_flow.sh](portuale/remote/merge_flow.sh.md) — The client-side merge driver for one remote unit (backlog #382: one unmerge path).
 - [crates/portuale/src/remote/merge_script.rs](portuale/remote/merge_script.md) — The phase and merge shell scripts sent to the client.
 - [crates/portuale/src/remote/mod.rs](portuale/remote/mod.md) — Remote binary-package merge over SSH (`mrg --remote-*`): option validation and shared context.

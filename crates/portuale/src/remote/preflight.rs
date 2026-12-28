@@ -112,7 +112,7 @@ pub(crate) struct PreflightOutcome {
 /// -- see docs/remote-merge.md §7). One check per gate, except the tool
 /// floor, which reports one check per missing tool and a single ok line
 /// when all 18 are present.
-fn grade_preflight(values: &HashMap<String, String>) -> PreflightOutcome {
+pub(crate) fn grade_preflight(values: &HashMap<String, String>) -> PreflightOutcome {
     let mut checks = Vec::new();
     let mut failures = Vec::new();
     let mut warnings = Vec::new();
@@ -245,16 +245,6 @@ fn grade_preflight(values: &HashMap<String, String>) -> PreflightOutcome {
         failures,
         warnings,
     }
-}
-
-/// Evaluate the preflight gates: `(failures, warnings)`. Hard gates fail
-/// the run; a missing vdb only warns (the placement matrix owns the
-/// degrade -- see docs/remote-merge.md §7). Test-only shim over the
-/// structured grader; the report paths use [`evaluate_preflight`].
-#[cfg(test)]
-pub(crate) fn preflight_gates(values: &HashMap<String, String>) -> (Vec<String>, Vec<String>) {
-    let outcome = grade_preflight(values);
-    (outcome.failures, outcome.warnings)
 }
 
 /// Clock gate: `|server - client| <= max_skew` (`0` disables). Returns

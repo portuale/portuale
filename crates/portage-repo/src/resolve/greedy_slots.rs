@@ -481,13 +481,6 @@ fn selected_dep_atoms(
             root_deps_running_root: None,
             gate: ctx.gate(),
             view: OrView::Normal,
-            want_parent: None,
-            want_depth: 0,
-            want_deep: Deep::NotRequested,
-            want_arg_atoms: &[],
-            want_set_args: None,
-            want_excluded: &[],
-            want_complete: false,
         },
     ));
     Some(atoms)

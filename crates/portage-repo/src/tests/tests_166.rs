@@ -1,6 +1,7 @@
 /// Direct predicate-result legs in the scratch style of `tests_161`/`tests_162`: each
 /// test observes the predicate's own return value. Do not edit other
 /// items' `mod tests_16x` blocks.
+use crate::tests::circular_dep_solutions;
 use crate::*;
 use portage_util::TempDir;
 

@@ -576,17 +576,9 @@ pub(crate) fn news_item_format(text: &str) -> Option<bool> {
     None
 }
 
-/// Validity is the absence of reported lines. Kept as the named predicate
-/// (the unit tests pin it directly); the only non-test user is this
-/// delegation.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn news_item_valid(text: &str) -> bool {
-    news_item_invalid_lines(text).is_empty()
-}
-
 /// A 1.x `Display-If-Installed` atom allows no slot info or use-deps (EAPI 0
 /// lacks both); a 2.x atom keeps the permissive parse-at-all check.
-/// Extracted from [`news_item_valid`] so the reporter below reuses the exact
+/// Extracted from [`news_item_invalid_lines`] so the reporter below reuses the exact
 /// verdict predicate. Portage: portage/news.py, DisplayInstalledRestriction
 fn news_installed_atom_valid(atom: &str, is_1x: bool) -> bool {
     match parse_atom(atom) {
@@ -602,7 +594,7 @@ fn news_installed_atom_valid(atom: &str, is_1x: bool) -> bool {
 }
 
 /// A 1.x `Display-If-Profile` value allows `*` only as a trailing `/*`.
-/// Extracted from [`news_item_valid`] like the atom check above.
+/// Extracted from [`news_item_invalid_lines`] like the atom check above.
 /// Portage: portage/news.py, DisplayProfileRestriction
 fn news_profile_value_valid(value: &str, is_1x: bool) -> bool {
     !is_1x || !value.contains('*') || {
@@ -614,7 +606,7 @@ fn news_profile_value_valid(value: &str, is_1x: bool) -> bool {
 /// The `(1-based line number, line)` pairs Portage reports for an invalid
 /// news item (`!!! Invalid news item: {path}`, then one
 /// `!!!   line {n}: {line}` per pair, file order). Empty for a valid item,
-/// so [`news_item_valid`] is `invalid_lines.is_empty()`. Only the
+/// so [`news_item_invalid_lines`] is `invalid_lines.is_empty()`. Only the
 /// `Display-If-*` kinds portuale validates can appear here (`Installed`,
 /// `Profile`); `Display-If-Keyword` has no portuale validity predicate, so
 /// a bad keyword stays a silent verdict gap, not a reported line.

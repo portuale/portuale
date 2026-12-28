@@ -29,3 +29,6 @@ The resolver parameters derived from the options: bdeps, selective, autounmask, 
 
 ## fn plan_resolve (#349 S4: DISTDIR)
 - The `f`/`F` fetch-restrict column's `distdir` follows the resolved config (`distdir_from_env_or_config`, calling env highest). Portage: `config.py`; `cnf/make.globals:30`. The fetch-landing half still has no `--fetchonly` vehicle in portuale (S0 `e07`), so no end-to-end pin covers it; the direct-path `PORTAGE_ACTUAL_DISTDIR` pin and the `distdir_from_*` unit tests do.
+
+## running_seed_atoms
+#1452: the running root's `@system`/`@profile` come from its own profile (`running_config`), else from the target's when it has no readable configuration.

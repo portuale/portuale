@@ -1,5 +1,10 @@
 use super::*;
 
+fn preflight_gates(values: &HashMap<String, String>) -> (Vec<String>, Vec<String>) {
+    let outcome = grade_preflight(values);
+    (outcome.failures, outcome.warnings)
+}
+
 #[test]
 fn clock_gate_bounds_skew_and_disables_at_zero() {
     assert_eq!(clock_gate(Some("1000"), 1000, 900), None);

@@ -5,7 +5,7 @@ use crate::merge_order::*;
 /// Arguments of [`find_smallest_cycle`].
 pub(crate) struct FindSmallestCycleArgs<'a> {
     pub(crate) g: &'a Digraph,
-    pub(crate) frontier: Option<&'a mut SerializeFrontier>,
+    pub(crate) frontier: &'a mut SerializeFrontier,
     pub(crate) entries: &'a [GraphEntry],
     pub(crate) range: &'a PriorityRange,
     pub(crate) asap: &'a [usize],

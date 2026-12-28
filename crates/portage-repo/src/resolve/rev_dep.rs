@@ -529,7 +529,7 @@ pub(crate) fn reverse_dependency_scan(
     let mut report: Vec<RevDepPin> = Vec::new();
     let mut merge_parents: Vec<RevDepPin> = Vec::new();
     // Per-pass `Effective`-layer cache (one overlay per instance).
-    let mut meta_memo: MetaMemo = HashMap::new();
+    let meta_memo: MetaMemo = HashMap::new();
     let or_scan = OrScan {
         portage_complete,
         installed_walked,
@@ -560,42 +560,9 @@ pub(crate) fn reverse_dependency_scan(
         excluded,
     };
     let with_report_rows = portage_complete && !report_reachable.is_empty();
-    // `leaked` is read only for a virtual the scans below visit.
-    let wanted_virtuals: HashSet<(String, String)> = all_installed_packages(root)
-        .iter()
-        .filter(|c| {
-            c.category == "virtual"
-                && (consumer_in_scope(&scope, c)
-                    || (with_report_rows && consumer_in_scope(&report_scope, c)))
-        })
-        .map(|c| (c.category.clone(), c.package.clone()))
-        .collect();
-    let leaked = if or_scan.portage_complete || !installed_walked.is_empty() {
-        sibling_virtual_leaks(SiblingVirtualLeaksArgs {
-            scan: &or_scan,
-            deps: DepSource {
-                root,
-                gate,
-                dep_keys,
-                dynamic_deps,
-                ignore_built_slot_operator_deps,
-            },
-            meta_memo: &mut meta_memo,
-            in_scope: &|c: &InstalledPackage| consumer_in_scope(&scope, c),
-            wanted_virtuals: &wanted_virtuals,
-            entries,
-            root,
-            config,
-            gate,
-        })
-    } else {
-        HashMap::new()
-    };
     // The `||`-selected arms (never plain atoms) of every in-scope kept
     // virtual: the seed feed owns virtual fall-throughs, so a selected arm
     // constrains the merge only when the version it contradicts is forced.
-    // Covers a sibling's Q19 leak too (the leaked arm
-    // was selected by some in-scope kept virtual).
     // Portage: depgraph.py, _slot_operator_check_reverse_dependencies.
     let mut virt_selected: HashSet<String> = HashSet::new();
     {
@@ -662,7 +629,6 @@ pub(crate) fn reverse_dependency_scan(
             consumer,
             scope,
             or_scan: &or_scan,
-            leaked: &leaked,
             entries,
             config,
             root,
@@ -751,8 +717,6 @@ pub(crate) struct ConstraintsFromConsumerArgs<'a> {
     pub(crate) consumer: &'a InstalledPackage,
     pub(crate) scope: &'a ConsumerScope<'a>,
     pub(crate) or_scan: &'a OrScan<'a>,
-    /// Per installed virtual: the atoms a sibling's choice leaked into it.
-    pub(crate) leaked: &'a HashMap<(String, String, String), HashSet<String>>,
     pub(crate) entries: &'a [GraphEntry],
     pub(crate) config: &'a portage_profile::Config,
     pub(crate) root: &'a Path,
@@ -925,7 +889,6 @@ pub(crate) fn constraints_from_consumer(args: ConstraintsFromConsumerArgs<'_>) -
         consumer,
         scope,
         or_scan,
-        leaked,
         entries,
         config,
         root,
@@ -964,11 +927,6 @@ pub(crate) fn constraints_from_consumer(args: ConstraintsFromConsumerArgs<'_>) -
         &consumer.package,
         &consumer.version,
     );
-    let leaked_here = leaked.get(&(
-        consumer.category.clone(),
-        consumer.package.clone(),
-        consumer.version.clone(),
-    ));
     for (dep_key, depstr) in &deps.strings {
         let dep_key = &dep_key.as_str();
         let use_flags = &deps.use_flags;
@@ -994,18 +952,13 @@ pub(crate) fn constraints_from_consumer(args: ConstraintsFromConsumerArgs<'_>) -
         // installed record selects (`dep_zapdeps`'s installed preference here, not
         // the post-merge view the walk uses): the same demotion applies.
         let demoted = if report_only {
-            let mut demoted = or_branch_vdb_deselected_set(root, depstr, use_flags);
-            if let Some(leaked) = leaked_here {
-                demoted.retain(|a| !leaked.contains(a));
-            }
-            demoted
+            or_branch_vdb_deselected_set(root, depstr, use_flags)
         } else {
             consumer_or_demotions(ConsumerOrDemotionsArgs {
                 scan: or_scan,
                 consumer,
                 depstr,
                 use_flags,
-                leaked: leaked_here,
                 entries,
                 root,
                 config,
@@ -1014,7 +967,7 @@ pub(crate) fn constraints_from_consumer(args: ConstraintsFromConsumerArgs<'_>) -
         };
         // The non-plain `||`-group arms of a kept virtual consumer that
         // some in-scope kept virtual selected this pass (its own selection
-        // or a sibling's, via the Q19 leak); the per-atom gate decides
+        // or a sibling's); the per-atom gate decides
         // whether they constrain (forced merge) or are tolerated
         // (walk-selected merge). Plain atoms beside a group keep the old
         // path (the mixed shape).
@@ -1052,7 +1005,7 @@ pub(crate) fn constraints_from_consumer(args: ConstraintsFromConsumerArgs<'_>) -
                 atom_str: &atom_str,
                 demoted: &demoted,
                 // A kept virtual's non-plain `||`-group arm selected by some
-                // in-scope kept virtual (own or leaked): skip only when the
+                // in-scope kept virtual: skip only when the
                 // contradicted merge is walk-selected.
                 or_selected: or_selected.contains(&atom_str),
                 post_merge,
@@ -1159,7 +1112,7 @@ pub(crate) struct ConstraintsFromAtomArgs<'a> {
     pub(crate) demoted: &'a HashSet<String>,
     /// Whether the atom is a kept virtual consumer's non-plain `||`-group
     /// arm selected by some in-scope kept virtual this pass (own selection
-    /// or a sibling's Q19 leak): the per-atom gate decides whether it
+    /// or a sibling's): the per-atom gate decides whether it
     /// constrains (forced contradicted merge) or is tolerated
     /// (walk-selected merge).
     pub(crate) or_selected: bool,
@@ -1560,7 +1513,7 @@ pub(crate) fn constraints_from_atom(args: ConstraintsFromAtomArgs<'_>) -> Contro
         }
         return ControlFlow::Break(());
     }
-    // A kept virtual's `||`-selected arm (own or leaked) constrains the
+    // A kept virtual's `||`-selected arm constrains the
     // merge only when a version it contradicts is forced by a versioned
     // requirement: a top-level request atom or a merge-bound entry's dep
     // matching only that version (Q19: xpull-2's `=5.44*` forces the

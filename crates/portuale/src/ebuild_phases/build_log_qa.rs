@@ -1,5 +1,6 @@
 //! Build-log warnings reported as QA notices after `install`.
 
+use crate::ebuild_phases::PhaseNotes;
 use std::io::Read as _;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -24,6 +25,7 @@ struct BuildLogQa {
 pub(crate) struct ReportBuildLogQaArgs<'a> {
     pub(crate) log_path: Option<&'a Path>,
     pub(crate) build_info: &'a Path,
+    pub(crate) notes: PhaseNotes<'a>,
 }
 
 /// Scans the build log after a successful `install` for the two warnings
@@ -33,6 +35,7 @@ pub(crate) fn report_build_log_qa(args: ReportBuildLogQaArgs<'_>) -> Result<(), 
     let ReportBuildLogQaArgs {
         log_path,
         build_info,
+        notes,
     } = args;
     let Some(log_path) = log_path else {
         return Ok(());
@@ -58,18 +61,15 @@ pub(crate) fn report_build_log_qa(args: ReportBuildLogQaArgs<'_>) -> Result<(), 
     };
     let filter = qa_pattern_filter(&build_info.join("QA_CONFIGURE_OPTIONS"));
     let found = scan_build_log(&String::from_utf8_lossy(&bytes), filter.as_ref());
-    if !found.configure_options.is_empty() {
-        eprintln!("QA Notice: Unrecognized configure options:");
-        eprintln!();
-        for option in &found.configure_options {
-            eprintln!("\t{option}");
-        }
-    }
-    if !found.jobserver.is_empty() {
-        eprintln!("QA Notice: make jobserver unavailable:");
-        eprintln!();
-        for line in &found.jobserver {
-            eprintln!("\t{line}");
+    let sections = [
+        ("Unrecognized configure options", &found.configure_options),
+        ("make jobserver unavailable", &found.jobserver),
+    ];
+    for (title, lines) in sections {
+        if !lines.is_empty() {
+            let mut text = vec![format!("QA Notice: {title}:"), String::new()];
+            text.extend(lines.iter().map(|line| format!("\t{line}")));
+            notes.qa(&text);
         }
     }
     Ok(())
