@@ -167,6 +167,7 @@ pub(crate) use super::visibility_provenance;
 mod tests;
 
 mod deps;
+mod fact_tree;
 mod kept;
 mod or_overrides;
 mod outcome;
@@ -176,6 +177,7 @@ mod solve;
 mod validation;
 
 pub(crate) use deps::*;
+pub(crate) use fact_tree::*;
 pub(crate) use kept::*;
 pub(crate) use or_overrides::*;
 pub(crate) use outcome::*;

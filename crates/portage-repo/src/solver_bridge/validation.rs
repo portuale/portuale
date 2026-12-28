@@ -606,9 +606,12 @@ pub(crate) fn breaks_installed_use(
         entries,
     };
     installed.iter().any(|consumer| {
-        let cp = (consumer.category.clone(), consumer.package.clone());
-        reachable.contains(&cp)
-            && !is_merge_bound(entries, &cp)
+        reachable.contains(&(consumer.category.clone(), consumer.package.clone()))
+            && !entries.iter().any(|e| {
+                e.category == consumer.category
+                    && e.package == consumer.package
+                    && super::merge_bound_version(&e.outcome).is_some()
+            })
             && consumer_breaks_installed_use(ctx, parent_use, consumer)
     })
 }
@@ -620,12 +623,6 @@ struct InstalledUseCtx<'a> {
     installed: &'a [super::InstalledPackage],
     kept: &'a KeptInstalled,
     entries: &'a [GraphEntry],
-}
-
-fn is_merge_bound(entries: &[GraphEntry], cp: &(String, String)) -> bool {
-    entries.iter().any(|e| {
-        e.category == cp.0 && e.package == cp.1 && super::merge_bound_version(&e.outcome).is_some()
-    })
 }
 
 fn consumer_breaks_installed_use(
@@ -651,40 +648,17 @@ fn consumer_breaks_installed_use(
     keys.iter().any(|&key| {
         let parsed = super::parse_deps(&strings[key], &ctx.lazy.config);
         let mut atoms = Vec::new();
-        collect_active_atoms(&parsed, &use_set, &mut atoms);
+        super::walk_active_dep_atoms(
+            &parsed,
+            &use_set,
+            false,
+            &mut |dep| dep.blocker.is_none(),
+            &mut atoms,
+        );
         atoms
             .iter()
-            .any(|text| installed_consumer_conflicts(ctx, parent_use, consumer, text))
+            .any(|dep| installed_consumer_conflicts(ctx, parent_use, consumer, &dep.to_string()))
     })
-}
-
-fn collect_active_atoms(
-    entries: &[portage_solver::DepEntry],
-    use_set: &HashSet<String>,
-    out: &mut Vec<String>,
-) {
-    use portage_solver::DepEntry;
-    for entry in entries {
-        match entry {
-            DepEntry::Atom(dep) if dep.blocker.is_none() => out.push(dep.to_string()),
-            DepEntry::UseConditional {
-                flag,
-                negate,
-                children,
-            } => {
-                if use_set.contains(flag.as_str()) != *negate {
-                    collect_active_atoms(children, use_set, out);
-                }
-            }
-            DepEntry::AllOf(children)
-            | DepEntry::AnyOf(children)
-            | DepEntry::ExactlyOneOf(children)
-            | DepEntry::AtMostOneOf(children) => {
-                collect_active_atoms(children, use_set, out);
-            }
-            _ => {}
-        }
-    }
 }
 
 fn installed_consumer_conflicts(
@@ -699,25 +673,8 @@ fn installed_consumer_conflicts(
     if atom.blocker != portage_dep::Blocker::None {
         return false;
     }
-    let Some(target) = installed_target_matches(ctx, &atom, atom_text) else {
-        return false;
-    };
-    let parent = (
-        consumer.category.as_str(),
-        consumer.package.as_str(),
-        consumer.version.as_str(),
-    );
-    let use_deps = parent_use.use_deps(parent, atom_text);
-    planned_breaks_atom(ctx, &atom, atom_text, target, &use_deps)
-}
-
-fn installed_target_matches<'a>(
-    ctx: InstalledUseCtx<'a>,
-    atom: &portage_dep::Atom,
-    atom_text: &str,
-) -> Option<&'a super::InstalledPackage> {
     let key = (atom.category.clone(), atom.package.clone());
-    ctx.installed.iter().find(|inst| {
+    let Some(target) = ctx.installed.iter().find(|inst| {
         inst.category == atom.category
             && inst.package == atom.package
             && super::installed_instance_accepts(InstalledInstanceAcceptsArgs {
@@ -727,9 +684,18 @@ fn installed_target_matches<'a>(
                 version: &inst.version,
                 slot: &inst.slot,
                 atom_text,
-                atom,
+                atom: &atom,
             })
-    })
+    }) else {
+        return false;
+    };
+    let parent = (
+        consumer.category.as_str(),
+        consumer.package.as_str(),
+        consumer.version.as_str(),
+    );
+    let use_deps = parent_use.use_deps(parent, atom_text);
+    planned_breaks_atom(ctx, &atom, atom_text, target, &use_deps)
 }
 
 fn planned_breaks_atom(
@@ -743,7 +709,6 @@ fn planned_breaks_atom(
         e.category == atom.category
             && e.package == atom.package
             && e.slot.as_deref() == Some(target.slot.as_str())
-            && super::merge_bound_version(&e.outcome).is_some()
     }) else {
         return false;
     };
@@ -756,10 +721,7 @@ fn planned_breaks_atom(
     };
     let planned = format!(
         // match-str-ok: solver graph entry (Option fields), not a Candidate
-        "{}/{}-{}:{}/{}::{}",
-        entry.category,
-        entry.package,
-        version,
+        "{cp}-{version}:{}/{}::{}",
         entry.slot.as_deref().unwrap_or_default(),
         entry.sub_slot.as_deref().unwrap_or_default(),
         entry.repo_name.as_deref().unwrap_or_default(),

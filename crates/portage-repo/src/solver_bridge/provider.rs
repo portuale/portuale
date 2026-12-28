@@ -1,6 +1,7 @@
 //! PubGrub engine boundary: PubGrubResolver, the BridgeRepo package repository, targets and trace helpers.
 
 use crate::solver_bridge::*;
+use std::rc::Rc;
 
 // --- PubGrub backend -------------------------------------------------------
 
@@ -100,7 +101,7 @@ pub(crate) struct BridgeRepo {
 impl BridgeRepo {
     /// The flags the engine evaluates the conditional dependencies of
     /// `cp-version` with.
-    fn use_for(&self, cp: &str, version: &str) -> std::rc::Rc<HashSet<String>> {
+    fn use_for(&self, cp: &str, version: &str) -> Rc<HashSet<String>> {
         let cpv = format!("{cp}-{version}");
         // An installed package that stays keeps the flags it was built with.
         // One that is rebuilt, or lies past `--deep=N`, takes the configured.
@@ -112,17 +113,17 @@ impl BridgeRepo {
                     && !self.kept.rebuild.contains(&cpv) =>
             {
                 let built = installed_pkg_iuse_and_use(&self.lazy.root, category, package, version);
-                ("vdb", std::rc::Rc::new(built.1))
+                ("vdb", Rc::new(built.1))
             }
             _ => {
                 let use_set = self
                     .lazy
                     .use_of_cp(cp, version)
-                    .unwrap_or_else(|| std::rc::Rc::new(HashSet::new()));
+                    .unwrap_or_else(|| Rc::new(HashSet::new()));
                 if let Some(flips) = self.kept.autounmask_use.get(&cpv) {
                     let mut owned = use_set.as_ref().clone();
                     apply_use_flips(&mut owned, flips);
-                    ("config", std::rc::Rc::new(owned))
+                    ("config", Rc::new(owned))
                 } else {
                     ("config", use_set)
                 }
@@ -137,6 +138,30 @@ impl BridgeRepo {
             );
         }
         use_set
+    }
+
+    /// Prepare one version's dep classes for the engine, cloning the borrowed
+    /// source first.
+    fn prepared_deps(
+        &self,
+        cp: &str,
+        record: &LoadedVersion,
+        classes: &[Vec<portage_solver::DepEntry>; 5],
+    ) -> Option<[Vec<portage_solver::DepEntry>; 5]> {
+        let use_set = self.use_for(cp, &record.version);
+        let owned: [Vec<portage_solver::DepEntry>; 5] = std::array::from_fn(|i| classes[i].clone());
+        prepare_version_deps(
+            PrepareDeps {
+                lazy: &self.lazy,
+                installed: &self.installed,
+                cp,
+                version: &record.version,
+                slot: &record.slot,
+                use_set: &use_set,
+                overrides: &self.or_overrides,
+            },
+            owned,
+        )
     }
 }
 
@@ -228,21 +253,7 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                 } else {
                     classes
                 };
-                let use_set = self.use_for(&cp, &record.version);
-                let owned: [Vec<portage_solver::DepEntry>; 5] =
-                    std::array::from_fn(|i| classes[i].clone());
-                let Some(ordered) = prepare_version_deps(
-                    PrepareDeps {
-                        lazy: &self.lazy,
-                        installed: &self.installed,
-                        cp: &cp,
-                        version: &record.version,
-                        slot: &record.slot,
-                        use_set: &use_set,
-                        overrides: &self.or_overrides,
-                    },
-                    owned,
-                ) else {
+                let Some(ordered) = self.prepared_deps(&cp, record, classes) else {
                     continue;
                 };
                 ordered
@@ -309,21 +320,7 @@ impl portage_atom_pubgrub::PackageRepository for BridgeRepo {
                     } else {
                         // #34 S5 G3: same self-cycle rule as the repo path above.
                         // #34 S5 G5/G6: same `||` reorder/drop pass.
-                        let use_set = self.use_for(&cp, &version);
-                        let owned: [Vec<portage_solver::DepEntry>; 5] =
-                            std::array::from_fn(|i| source[i].clone());
-                        let Some(ordered) = prepare_version_deps(
-                            PrepareDeps {
-                                lazy: &self.lazy,
-                                installed: &self.installed,
-                                cp: &cp,
-                                version: &version,
-                                slot: &record.slot,
-                                use_set: &use_set,
-                                overrides: &self.or_overrides,
-                            },
-                            owned,
-                        ) else {
+                        let Some(ordered) = self.prepared_deps(&cp, &record, source) else {
                             continue;
                         };
                         ordered

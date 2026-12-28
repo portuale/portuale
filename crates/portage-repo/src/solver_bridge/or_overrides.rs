@@ -158,229 +158,6 @@ pub(crate) fn or_subtree_has_blocker(entries: &[portage_solver::DepEntry]) -> bo
     })
 }
 
-/// Apply `overrides` to one dep class: every `||` node is visited in
-/// pre-order (the same traversal [`compute_or_overrides`] numbers groups
-/// with, so `index` lines up), then the stored order is enforced --
-/// branches missing from it are dropped, unknown stored keys ignored. The
-/// raw md5-cache strings (`raw_deps`, the merge-order/display source) are
-/// untouched: only the parsed facts the engine converts change.
-pub(crate) fn apply_or_overrides_to_entries(
-    entries: &[portage_solver::DepEntry],
-    key_prefix: (&str, usize),
-    overrides: &OrChoiceOverrides,
-    next_index: &mut usize,
-) -> Vec<portage_solver::DepEntry> {
-    use portage_solver::DepEntry;
-    entries
-        .iter()
-        .map(|entry| match entry {
-            DepEntry::AnyOf(children) => {
-                let index = *next_index;
-                *next_index += 1;
-                let reordered: Vec<DepEntry> = match overrides.groups.get(&OrGroupKey {
-                    cpv: key_prefix.0.to_string(),
-                    class: key_prefix.1,
-                    index,
-                }) {
-                    Some(want) => {
-                        let live: Vec<String> = children.iter().map(or_branch_key).collect();
-                        // A group whose content does not contain the stored
-                        // content is a different node (a nested `||` inside
-                        // a dropped branch moved the index onto it) and is
-                        // left alone. Otherwise the stored order is
-                        // enforced for the branches it names; live branches
-                        // missing from it were dropped on the analysis pass
-                        // and stay dropped, unknown stored keys are ignored.
-                        // (`live` is the base record content, which never
-                        // changes within a resolve, so a stored entry always
-                        // still addresses its own group here.)
-                        if !want.fingerprint.iter().all(|key| live.contains(key)) {
-                            children.clone()
-                        } else {
-                            let mut unused: Vec<&DepEntry> = children.iter().collect();
-                            let mut out = Vec::new();
-                            for key in &want.order {
-                                if let Some(pos) =
-                                    unused.iter().position(|c| &or_branch_key(c) == key)
-                                {
-                                    out.push(unused.remove(pos).clone());
-                                }
-                            }
-                            out
-                        }
-                    }
-                    None => children.clone(),
-                };
-                DepEntry::AnyOf(
-                    reordered
-                        .into_iter()
-                        .map(|child| {
-                            apply_or_overrides_to_entry(&child, key_prefix, overrides, next_index)
-                        })
-                        .collect(),
-                )
-            }
-            DepEntry::AllOf(children) => DepEntry::AllOf(
-                children
-                    .iter()
-                    .map(|child| {
-                        apply_or_overrides_to_entry(child, key_prefix, overrides, next_index)
-                    })
-                    .collect(),
-            ),
-            DepEntry::UseConditional {
-                flag,
-                negate,
-                children,
-            } => DepEntry::UseConditional {
-                flag: *flag,
-                negate: *negate,
-                children: children
-                    .iter()
-                    .map(|child| {
-                        apply_or_overrides_to_entry(child, key_prefix, overrides, next_index)
-                    })
-                    .collect(),
-            },
-            // `^^`/`??` groups are never reordered (task rule), but a
-            // nested `||` inside one still takes its own override.
-            DepEntry::ExactlyOneOf(children) | DepEntry::AtMostOneOf(children) => {
-                let reworked: Vec<DepEntry> = children
-                    .iter()
-                    .map(|child| {
-                        apply_or_overrides_to_entry(child, key_prefix, overrides, next_index)
-                    })
-                    .collect();
-                match entry {
-                    DepEntry::ExactlyOneOf(_) => DepEntry::ExactlyOneOf(reworked),
-                    _ => DepEntry::AtMostOneOf(reworked),
-                }
-            }
-            _ => entry.clone(),
-        })
-        .collect()
-}
-
-/// Apply `overrides` to all five dep classes: the traversal both
-/// [`BridgeRepo::versions_for`] (engine facts) and [`or_member_view`]
-/// (post-solve analysis) share, so a group index computed from one solve
-/// addresses the same group on the next pass. The `||` counter restarts
-/// per class (the class rides in the key); `^^`/`??` nodes are traversed
-/// but never reordered.
-pub(crate) fn apply_or_overrides_to_classes(
-    classes: &[Vec<portage_solver::DepEntry>; 5],
-    cpv: &str,
-    overrides: &OrChoiceOverrides,
-) -> [Vec<portage_solver::DepEntry>; 5] {
-    std::array::from_fn(|class| {
-        let mut next_index = 0;
-        apply_or_overrides_to_entries(&classes[class], (cpv, class), overrides, &mut next_index)
-    })
-}
-
-/// Owned variant of [`apply_or_overrides_to_classes`]: skips the whole tree
-/// when no override addresses this version.
-pub(crate) fn apply_or_overrides_to_classes_owned(
-    classes: [Vec<portage_solver::DepEntry>; 5],
-    cpv: &str,
-    overrides: &OrChoiceOverrides,
-) -> [Vec<portage_solver::DepEntry>; 5] {
-    if !overrides.groups.keys().any(|key| key.cpv == cpv) {
-        return classes;
-    }
-    let mut slots: [Option<Vec<portage_solver::DepEntry>>; 5] = classes.map(Some);
-    std::array::from_fn(|class| {
-        let mut next_index = 0;
-        apply_or_overrides_entries_owned(
-            slots[class].take().unwrap_or_default(),
-            (cpv, class),
-            overrides,
-            &mut next_index,
-        )
-    })
-}
-
-fn apply_or_overrides_entries_owned(
-    entries: Vec<portage_solver::DepEntry>,
-    key_prefix: (&str, usize),
-    overrides: &OrChoiceOverrides,
-    next_index: &mut usize,
-) -> Vec<portage_solver::DepEntry> {
-    entries
-        .into_iter()
-        .map(|entry| apply_or_overrides_entry_owned(entry, key_prefix, overrides, next_index))
-        .collect()
-}
-
-fn apply_or_overrides_entry_owned(
-    entry: portage_solver::DepEntry,
-    key_prefix: (&str, usize),
-    overrides: &OrChoiceOverrides,
-    next_index: &mut usize,
-) -> portage_solver::DepEntry {
-    use portage_solver::DepEntry;
-    match entry {
-        DepEntry::AnyOf(children) => {
-            let index = *next_index;
-            *next_index += 1;
-            let reordered = reorder_overridden_owned(children, key_prefix, overrides, index);
-            DepEntry::AnyOf(apply_or_overrides_entries_owned(
-                reordered, key_prefix, overrides, next_index,
-            ))
-        }
-        DepEntry::AllOf(children) => DepEntry::AllOf(apply_or_overrides_entries_owned(
-            children, key_prefix, overrides, next_index,
-        )),
-        DepEntry::UseConditional {
-            flag,
-            negate,
-            children,
-        } => DepEntry::UseConditional {
-            flag,
-            negate,
-            children: apply_or_overrides_entries_owned(children, key_prefix, overrides, next_index),
-        },
-        DepEntry::ExactlyOneOf(children) => DepEntry::ExactlyOneOf(
-            apply_or_overrides_entries_owned(children, key_prefix, overrides, next_index),
-        ),
-        DepEntry::AtMostOneOf(children) => DepEntry::AtMostOneOf(apply_or_overrides_entries_owned(
-            children, key_prefix, overrides, next_index,
-        )),
-        other => other,
-    }
-}
-
-fn reorder_overridden_owned(
-    children: Vec<portage_solver::DepEntry>,
-    key_prefix: (&str, usize),
-    overrides: &OrChoiceOverrides,
-    index: usize,
-) -> Vec<portage_solver::DepEntry> {
-    let key = OrGroupKey {
-        cpv: key_prefix.0.to_string(),
-        class: key_prefix.1,
-        index,
-    };
-    let Some(want) = overrides.groups.get(&key) else {
-        return children;
-    };
-    let live: Vec<String> = children.iter().map(or_branch_key).collect();
-    if !want.fingerprint.iter().all(|key| live.contains(key)) {
-        return children;
-    }
-    let mut unused: Vec<(String, portage_solver::DepEntry)> = children
-        .into_iter()
-        .map(|child| (or_branch_key(&child), child))
-        .collect();
-    let mut out = Vec::new();
-    for key in &want.order {
-        if let Some(pos) = unused.iter().position(|(k, _)| k == key) {
-            out.push(unused.remove(pos).1);
-        }
-    }
-    out
-}
-
 /// Whether a kept installed version's build-time classes reach the engine:
 /// expanded under deep, bdeps on, and not rebuilding (a rebuild member
 /// already expands every class). Portage's `_add_pkg_deps` traverses
@@ -405,25 +182,6 @@ pub(crate) fn fold_buildtime_for_kept(
     runtime.extend(depend);
     runtime.extend(bdepend);
     [Vec::new(), runtime, Vec::new(), pdepend, idepend]
-}
-
-/// The [`apply_or_overrides_to_entries`] rule over one entry (for `||`
-/// children that are groups themselves).
-pub(crate) fn apply_or_overrides_to_entry(
-    entry: &portage_solver::DepEntry,
-    key_prefix: (&str, usize),
-    overrides: &OrChoiceOverrides,
-    next_index: &mut usize,
-) -> portage_solver::DepEntry {
-    apply_or_overrides_to_entries(
-        std::slice::from_ref(entry),
-        key_prefix,
-        overrides,
-        next_index,
-    )
-    .into_iter()
-    .next()
-    .expect("a one-entry override keeps one entry")
 }
 
 /// The engine's view of one solution member's dep classes: the same source
@@ -504,14 +262,14 @@ pub(crate) fn or_member_view(
     // active arms, the shared arm ranking and the current `||` overrides, in
     // the same order `versions_for` applies them so group indices and arm
     // order line up.
-    let dnf = apply_overlap_dnf(&classes, use_set);
+    let dnf = apply_overlap_dnf(classes, use_set);
     let stripped = join_same_package_atoms(
         lazy,
         installed,
         without_absent_alternatives(
             lazy,
             installed,
-            &without_self_alternatives_for(
+            without_self_alternatives_for(
                 SelfAltView {
                     lazy,
                     cp,
@@ -519,14 +277,14 @@ pub(crate) fn or_member_view(
                     slot: &slot,
                     installed,
                 },
-                &dnf,
+                dnf,
             ),
         ),
     );
-    let active = without_switched_off_arms(&stripped, use_set);
-    let ranked = rank_or_alternatives(lazy, cp, &active, use_set);
+    let active = without_switched_off_arms(stripped, use_set);
+    let ranked = rank_or_alternatives(lazy, cp, active, use_set);
     Some((
-        apply_or_overrides_to_classes(&ranked, &cpv, overrides),
+        apply_or_overrides_to_classes(ranked, &cpv, overrides),
         (*use_set).clone(),
     ))
 }
