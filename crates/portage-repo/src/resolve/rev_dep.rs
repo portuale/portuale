@@ -1321,7 +1321,7 @@ pub(crate) struct ConstraintsFromAtomArgs<'a> {
     pub(crate) post_merge: Option<&'a OrScan<'a>>,
     pub(crate) config: &'a portage_profile::Config,
     pub(crate) upgrading: &'a UpgradingMap,
-    pub(crate) dep_key: &'a &'a str,
+    pub(crate) dep_key: &'a str,
     pub(crate) use_breaks: &'a HashMap<((String, String), String), UseBreakSource>,
     pub(crate) use_flags: &'a HashSet<String>,
     pub(crate) consumer: &'a InstalledPackage,
@@ -1770,9 +1770,9 @@ struct FileNoFailingSlotsArgs<'a> {
     consumer: &'a InstalledPackage,
     atom_str: &'a str,
     atom: &'a portage_dep::Atom,
-    dep_key: &'a &'a str,
+    dep_key: &'a str,
     use_breaks: &'a HashMap<((String, String), String), UseBreakSource>,
-    constraint: &'a String,
+    constraint: &'a str,
     use_flags: &'a HashSet<String>,
     seen: &'a mut HashSet<SeenPin>,
     report: &'a mut Vec<RevDepPin>,
@@ -1845,7 +1845,7 @@ fn file_no_failing_slots(args: FileNoFailingSlotsArgs<'_>) {
             if pin_slot.is_some_and(|ps| ps != uslot.as_str()) {
                 continue;
             }
-            if portage_dep::match_from_list(constraint.as_str(), &[source.candidate.as_str()])
+            if portage_dep::match_from_list(constraint, &[source.candidate.as_str()])
                 .is_none_or(|m| m.is_empty())
             {
                 continue;
@@ -1904,7 +1904,7 @@ struct VirtualArmPinGateArgs<'a> {
     gate: CategoryGate<'a>,
     config: &'a portage_profile::Config,
     root: &'a Path,
-    constraint: &'a String,
+    constraint: &'a str,
     atom_str: &'a str,
     dep_keys: &'a [&'a str],
     dynamic_deps: bool,
@@ -1982,7 +1982,7 @@ fn virtual_arm_pin_gate(args: VirtualArmPinGateArgs<'_>) -> ControlFlow<(), bool
         let holder_open = !forced
             && *or_memo
                 .holder_open
-                .entry((cp.clone(), constraint.clone(), atom_str.to_string()))
+                .entry((cp.clone(), constraint.to_string(), atom_str.to_string()))
                 .or_insert_with(|| {
                     holder_enforce_open(HolderEnforceOpenArgs {
                         root,
@@ -1991,7 +1991,7 @@ fn virtual_arm_pin_gate(args: VirtualArmPinGateArgs<'_>) -> ControlFlow<(), bool
                         dynamic_deps,
                         ignore_built_slot_operator_deps,
                         pin_cp: cp,
-                        pin_text: constraint.as_str(),
+                        pin_text: constraint,
                         raw_text: atom_str,
                         breaking_slots: &breaking_candidate_slots(gate, cp, &breaking),
                     })
@@ -2036,7 +2036,7 @@ struct EnforceRevDepPinArgs<'a> {
     hard_want: &'a HashMap<(String, String), Vec<String>>,
     root: &'a Path,
     gate: CategoryGate<'a>,
-    dep_key: &'a &'a str,
+    dep_key: &'a str,
     enforced: &'a mut Vec<RevDepPin>,
     dropped: &'a mut Vec<RevDepPin>,
 }

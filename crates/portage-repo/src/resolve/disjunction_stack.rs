@@ -1245,7 +1245,7 @@ fn enqueue_chosen_atoms(args: EnqueueChosenAtomsArgs<'_>) {
                 root_deps_satisfied,
                 root_deps_unsatisfied,
                 delta_meta,
-                buildpkgonly_narrow,
+                buildpkgonly_narrow: *buildpkgonly_narrow,
                 slot,
             })
             .is_break()
@@ -1274,7 +1274,7 @@ fn enqueue_chosen_atoms(args: EnqueueChosenAtomsArgs<'_>) {
                 running_tags,
                 root_deps_satisfied,
                 root_deps_unsatisfied,
-                root_deps_split,
+                root_deps_split: *root_deps_split,
                 resolve_root,
                 root_deps_running_root,
             });
@@ -1296,7 +1296,7 @@ struct EnqueueChosenMainArgs<'a> {
     or_universe: &'a HashSet<String>,
     running_tags: &'a RootTags,
     root_deps_satisfied: &'a HashSet<String>,
-    root_deps_unsatisfied: &'a Vec<String>,
+    root_deps_unsatisfied: &'a [String],
 }
 
 /// Queue the chosen atoms of a main-site expansion.
@@ -1396,10 +1396,10 @@ struct EnqueueChosenFlipArgs<'a> {
     or_universe: &'a HashSet<String>,
     running_tags: &'a RootTags,
     root_deps_satisfied: &'a HashSet<String>,
-    root_deps_unsatisfied: &'a Vec<String>,
+    root_deps_unsatisfied: &'a [String],
     delta_meta: &'a Arc<HashMap<String, String>>,
-    buildpkgonly_narrow: &'a bool,
-    slot: &'a String,
+    buildpkgonly_narrow: bool,
+    slot: &'a str,
 }
 
 /// Queue the chosen atoms of a flipped-use expansion.
@@ -1476,7 +1476,7 @@ struct FlipResolveTokensArgs<'a> {
     union_constraints: &'a HashMap<(String, String), Vec<String>>,
     running_tags: &'a RootTags,
     root_deps_satisfied: &'a HashSet<String>,
-    root_deps_unsatisfied: &'a Vec<String>,
+    root_deps_unsatisfied: &'a [String],
 }
 
 /// Split kept tokens and classify them as seen or new for a flip entry.
@@ -1586,8 +1586,8 @@ struct FlipFileAndQueueArgs<'a> {
     bdepend_atoms: &'a HashSet<String>,
     or_universe: &'a HashSet<String>,
     running_tags: &'a RootTags,
-    seen_toks: &'a Vec<String>,
-    kept_toks: &'a Vec<String>,
+    seen_toks: &'a [String],
+    kept_toks: &'a [String],
 }
 
 fn flip_file_and_queue(args: FlipFileAndQueueArgs<'_>) {
@@ -1627,7 +1627,7 @@ fn flip_file_and_queue(args: FlipFileAndQueueArgs<'_>) {
         }
     }
     enqueue_flat_deps(EnqueueFlatDepsArgs {
-        flat_deps: kept_toks.clone(),
+        flat_deps: kept_toks.to_vec(),
         key: &entry.owner,
         version: &entry.owner_version,
         depth: entry.depth,
@@ -1648,11 +1648,11 @@ struct FlipMergeOrderEdgesArgs<'a> {
     state: &'a mut PassState,
     entry: &'a DeferredDisjunction,
     ctx: &'a ResolveCtx<'a>,
-    seen_toks: &'a Vec<String>,
-    kept_toks: &'a Vec<String>,
+    seen_toks: &'a [String],
+    kept_toks: &'a [String],
     delta_meta: &'a Arc<HashMap<String, String>>,
-    buildpkgonly_narrow: &'a bool,
-    slot: &'a String,
+    buildpkgonly_narrow: bool,
+    slot: &'a str,
 }
 
 fn flip_merge_order_edges(args: FlipMergeOrderEdgesArgs<'_>) {
@@ -1678,7 +1678,7 @@ fn flip_merge_order_edges(args: FlipMergeOrderEdgesArgs<'_>) {
         })
         .collect();
     if !new_targets.is_empty() {
-        let portage_order_keys: &[&str] = if *buildpkgonly_narrow {
+        let portage_order_keys: &[&str] = if buildpkgonly_narrow {
             &["DEPEND", "BDEPEND"]
         } else {
             &["RDEPEND", "IDEPEND", "PDEPEND", "DEPEND", "BDEPEND"]
@@ -1697,7 +1697,7 @@ fn flip_merge_order_edges(args: FlipMergeOrderEdgesArgs<'_>) {
         let slot_key = (
             entry.owner.0.clone(),
             entry.owner.1.clone(),
-            slot.clone(),
+            slot.to_string(),
             entry.owner_targets_running_root,
         );
         if let Some(&idx) = state.resolved_slots.get(&slot_key) {
@@ -1732,9 +1732,9 @@ struct EnqueueChosenInstalledArgs<'a> {
     or_universe: &'a HashSet<String>,
     running_tags: &'a RootTags,
     root_deps_satisfied: &'a HashSet<String>,
-    root_deps_unsatisfied: &'a Vec<String>,
-    root_deps_split: &'a bool,
-    resolve_root: &'a PathBuf,
+    root_deps_unsatisfied: &'a [String],
+    root_deps_split: bool,
+    resolve_root: &'a Path,
     root_deps_running_root: &'a Option<PathBuf>,
 }
 
@@ -1762,7 +1762,7 @@ fn enqueue_chosen_installed(args: EnqueueChosenInstalledArgs<'_>) {
         .partition(|t| t != "||" && universe.contains(t));
     plains.reverse();
     disj.reverse();
-    let root_deps_split: Option<&Path> = if *root_deps_split {
+    let root_deps_split: Option<&Path> = if root_deps_split {
         root_deps_running_root.as_deref()
     } else {
         None

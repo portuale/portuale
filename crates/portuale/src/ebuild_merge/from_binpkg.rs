@@ -600,8 +600,8 @@ fn prepare_hook_setup(
 /// Arguments of [`run_binpkg_pre_merge_hooks`].
 struct PreMergeHookArgs<'a, 'b> {
     hooks: &'a HookCtx<'b>,
-    image: &'a PathBuf,
-    build_info: &'a PathBuf,
+    image: &'a Path,
+    build_info: &'a Path,
     setup: &'a HookSetup,
     options: &'a MergeOptions,
     root: &'a Path,

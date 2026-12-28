@@ -429,13 +429,6 @@ enum SearchFlow {
     Return(Box<GraphResult>),
 }
 
-/// How a failed walk leaves the pass loop.
-enum FailedWalkFlow {
-    Continue,
-    Break,
-    Return(Error),
-}
-
 fn backtrack_search_inner(
     ctx: &ResolveCtx<'_>,
     req: &ResolveRequest,
@@ -486,19 +479,14 @@ fn backtrack_search_inner(
         }
         let mut pass = match ran {
             Ok(pass) => pass,
-            Err(e) => match failed_walk_flow(FailedWalkArgs {
-                ctx,
-                bt: &mut bt,
-                restarts: &mut restarts,
-                params,
-                first_pass,
-                from_feed,
-                error: e,
-            }) {
-                FailedWalkFlow::Continue => continue,
-                FailedWalkFlow::Break => break,
-                FailedWalkFlow::Return(e) => return Err(e),
-            },
+            Err(_) if from_feed => continue,
+            Err(_) if !first_pass => {
+                if !next_try(ctx, params, &mut bt, &mut restarts) {
+                    break;
+                }
+                continue;
+            }
+            Err(e) => return Err(e),
         };
         let was_first = first_pass;
         first_pass = false;
@@ -528,26 +516,23 @@ fn backtrack_search_inner(
         // solve this pass's conflicts: this pass is the report.
         // Portage: depgraph.py, need_config_change (handler arm), _backtrack_depgraph
         if slot_conflict_handler_stops(ctx, &pass, config) {
-            return Ok(handler_stopped_result(
-                ctx, decision, pass, config, restarts,
-            ));
+            let grown = decision.into_params();
+            let mut result = assemble_result(ctx, &grown, pass, config, restarts);
+            result.settled_with_backtracking = ctx.backtrack_max > 0;
+            return Ok(result);
         }
-        let (decision, pass) = match finish_replay_stop(ReplayStopArgs {
-            ctx,
-            params: &params,
-            pass,
-            decision,
-            config,
-            restarts,
-            replay: replay.as_ref(),
-            needed_init: &needed_init,
-        }) {
-            Ok(result) => return Ok(*result),
-            Err(pair) => {
-                let (decision, pass) = *pair;
-                (decision, pass)
-            }
-        };
+        if let Some(replay) = replay_stops_search(ctx, &decision, replay.as_ref(), &needed_init) {
+            return Ok(replay_stop_result(ReplayStopResultArgs {
+                ctx,
+                params: &params,
+                pass,
+                base: decision.into_params(),
+                config,
+                restarts,
+                replay,
+                needed_init: &needed_init,
+            }));
+        }
         match decision {
             PassDecision::Settle { params } => match run_settle_arm(SettleArmArgs {
                 ctx,
@@ -566,10 +551,8 @@ fn backtrack_search_inner(
                 SearchFlow::Return(result) => return Ok(*result),
             },
             PassDecision::DeadEnd { params } => {
-                match run_dead_end_arm(ctx, params, &mut bt, &mut restarts) {
-                    SearchFlow::Continue => continue,
-                    SearchFlow::Break => break,
-                    SearchFlow::Return(result) => return Ok(*result),
+                if !next_try(ctx, *params, &mut bt, &mut restarts) {
+                    break;
                 }
             }
             PassDecision::Feedback(kind) => match run_feedback_arm(FeedbackArmArgs {
@@ -623,12 +606,7 @@ fn backtrack_search_inner(
     // With the search's accumulated changes, a dependency wanting a flag the
     // other way from a needed change means one clean pass instead.
     let mut best_needed = best.autounmask_use_config.clone();
-    for (cp, flags) in &replay_needed {
-        let m = best_needed.entry(cp.clone()).or_default();
-        for (f, on) in flags {
-            m.entry(f.clone()).or_insert(*on);
-        }
-    }
+    add_needed_changes(&mut best_needed, &replay_needed);
     if best_run_needs_clean_pass(ctx, &best, &pass, &best_needed, &replay_needed) {
         return run_breakage_clean_pass(ctx, &initial, restarts);
     }
@@ -652,49 +630,45 @@ fn backtrack_search_inner(
     Ok(result)
 }
 
-/// Handle a failed walk pass.
-struct FailedWalkArgs<'a, 'b> {
-    ctx: &'a ResolveCtx<'b>,
-    bt: &'a mut Backtracker,
-    restarts: &'a mut u64,
+/// Counts one more try and shows it.
+fn count_restart(ctx: &ResolveCtx<'_>, restarts: &mut u64) {
+    *restarts += 1;
+    if let Some(progress) = &ctx.progress {
+        progress.set_restarts(*restarts);
+    }
+}
+
+/// Gives up the pass just made, keeping what it learned for the best-run
+/// pass. `false` when the tries are used up. A pass given up counts as a try
+/// only while another one is left to make.
+fn next_try(
+    ctx: &ResolveCtx<'_>,
     params: BacktrackParams,
-    first_pass: bool,
-    from_feed: bool,
-    error: Error,
+    bt: &mut Backtracker,
+    restarts: &mut u64,
+) -> bool {
+    bt.adopt_current(params);
+    if *restarts >= u64::from(ctx.backtrack_max) {
+        return false;
+    }
+    if !bt.unexplored.is_empty() {
+        count_restart(ctx, restarts);
+    }
+    true
 }
 
-fn failed_walk_flow(args: FailedWalkArgs<'_, '_>) -> FailedWalkFlow {
-    let FailedWalkArgs {
-        ctx,
-        bt,
-        restarts,
-        params,
-        first_pass,
-        from_feed,
-        error,
-    } = args;
-    if from_feed {
-        return FailedWalkFlow::Continue;
-    }
-    if !first_pass {
-        bt.adopt_current(params);
-        // A failed iteration counts too, but only while nodes remain;
-        // the cap is checked first.
-        if *restarts >= u64::from(ctx.backtrack_max) {
-            return FailedWalkFlow::Break;
-        }
-        if !bt.unexplored.is_empty() {
-            *restarts += 1;
-            if let Some(progress) = &ctx.progress {
-                progress.set_restarts(*restarts);
-            }
-        }
-        return FailedWalkFlow::Continue;
-    }
-    FailedWalkFlow::Return(error)
-}
-
+/// Package -> flag -> the state it has to have.
 type NeededUseChanges = HashMap<(String, String), HashMap<String, bool>>;
+
+/// Adds the changes of `more`; a flag `needed` already sets keeps its state.
+fn add_needed_changes(needed: &mut NeededUseChanges, more: &NeededUseChanges) {
+    for (cp, flags) in more {
+        let known = needed.entry(cp.clone()).or_default();
+        for (flag, on) in flags {
+            known.entry(flag.clone()).or_insert(*on);
+        }
+    }
+}
 
 /// Build the replay and fold needed USE changes into later passes.
 fn prepare_replay(
@@ -707,12 +681,7 @@ fn prepare_replay(
     // The walk over this pass with the USE changes it needs; a flip
     // contradicting one already needed fails the pass into one clean pass.
     let mut needed_init = params.autounmask_use_config.clone();
-    for (cp, flags) in replay_needed.iter() {
-        let m = needed_init.entry(cp.clone()).or_default();
-        for (f, on) in flags {
-            m.entry(f.clone()).or_insert(*on);
-        }
-    }
+    add_needed_changes(&mut needed_init, replay_needed);
     // With `--autounmask-backtrack` off only the first pass carrying an
     // autounmask change is replayed.
     let replay = (params.autounmask_suggest_use
@@ -725,105 +694,33 @@ fn prepare_replay(
     if ctx.autounmask_backtrack_enabled
         && let Some(r) = replay.as_ref()
     {
-        for (cp, flags) in &r.needed {
-            let m = replay_needed.entry(cp.clone()).or_default();
-            for (f, on) in flags {
-                m.entry(f.clone()).or_insert(*on);
-            }
-        }
+        add_needed_changes(replay_needed, &r.needed);
     }
     (needed_init, replay)
 }
 
-/// Assemble the report for a pass stopped by the slot-conflict handler.
-fn handler_stopped_result(
+/// Whether the search ends here because `--autounmask-backtrack` is off and
+/// this pass needs a USE change: the replay that found it.
+///
+/// The change must come before the pass's own stop. The replay records only
+/// what its fail-fast walk reached, so a change it found came before a missing
+/// dependency; a slot conflict comes after the whole walk.
+fn replay_stops_search<'a>(
     ctx: &ResolveCtx<'_>,
-    decision: PassDecision,
-    pass: PassResult,
-    config: &Config,
-    restarts: u64,
-) -> GraphResult {
-    let grown: BacktrackParams = match decision {
-        PassDecision::Settle { params } | PassDecision::DeadEnd { params } => *params,
-        PassDecision::Feedback(
-            BacktrackFeedback::Config { params }
-            | BacktrackFeedback::RevDep { params }
-            | BacktrackFeedback::Circular { params },
-        ) => *params,
-        PassDecision::Feedback(
-            BacktrackFeedback::SlotConflict { base, .. }
-            | BacktrackFeedback::MissingDep { base, .. },
-        ) => *base,
-    };
-    let mut result = assemble_result(ctx, &grown, pass, config, restarts);
-    result.settled_with_backtracking = ctx.backtrack_max > 0;
-    result
-}
-
-/// The values of the autounmask-backtrack stop check.
-struct ReplayStopArgs<'a> {
-    ctx: &'a ResolveCtx<'a>,
-    params: &'a BacktrackParams,
-    pass: PassResult,
-    decision: PassDecision,
-    config: &'a Config,
-    restarts: u64,
+    decision: &PassDecision,
     replay: Option<&'a merge_order::WalkReplay>,
-    needed_init: &'a HashMap<(String, String), HashMap<String, bool>>,
-}
-
-/// Apply the two identical autounmask-backtrack stop arms.
-fn finish_replay_stop(
-    args: ReplayStopArgs<'_>,
-) -> Result<Box<GraphResult>, Box<(PassDecision, PassResult)>> {
-    let ReplayStopArgs {
-        ctx,
-        params,
-        pass,
-        decision,
-        config,
-        restarts,
-        replay,
-        needed_init,
-    } = args;
-    match decision {
-        PassDecision::Feedback(BacktrackFeedback::SlotConflict { base, .. })
-            if ctx.backtrack_max > 0
-                && !ctx.autounmask_backtrack_enabled
-                && let Some(r) = replay
-                && r.failure.is_none()
-                && r.needed != *needed_init =>
-        {
-            Ok(Box::new(replay_stop_result(ReplayStopResultArgs {
-                ctx,
-                params,
-                pass,
-                base,
-                config,
-                restarts,
-                replay: r,
-                needed_init,
-            })))
-        }
-        PassDecision::Feedback(BacktrackFeedback::MissingDep { base, .. })
-            if ctx.backtrack_max > 0
-                && !ctx.autounmask_backtrack_enabled
-                && let Some(r) = replay
-                && r.needed != *needed_init =>
-        {
-            Ok(Box::new(replay_stop_result(ReplayStopResultArgs {
-                ctx,
-                params,
-                pass,
-                base,
-                config,
-                restarts,
-                replay: r,
-                needed_init,
-            })))
-        }
-        decision => Err(Box::new((decision, pass))),
+    needed_init: &NeededUseChanges,
+) -> Option<&'a merge_order::WalkReplay> {
+    if ctx.backtrack_max == 0 || ctx.autounmask_backtrack_enabled {
+        return None;
     }
+    let replay = replay.filter(|r| r.needed != *needed_init)?;
+    let reached = match decision {
+        PassDecision::Feedback(BacktrackFeedback::SlotConflict { .. }) => replay.failure.is_none(),
+        PassDecision::Feedback(BacktrackFeedback::MissingDep { .. }) => true,
+        _ => false,
+    };
+    reached.then_some(replay)
 }
 
 /// The values of one autounmask-backtrack stop report.
@@ -831,7 +728,7 @@ struct ReplayStopResultArgs<'a> {
     ctx: &'a ResolveCtx<'a>,
     params: &'a BacktrackParams,
     pass: PassResult,
-    base: Box<BacktrackParams>,
+    base: BacktrackParams,
     config: &'a Config,
     restarts: u64,
     replay: &'a merge_order::WalkReplay,
@@ -843,14 +740,13 @@ fn replay_stop_result(args: ReplayStopResultArgs<'_>) -> GraphResult {
     let ReplayStopResultArgs {
         ctx,
         params,
-        pass,
+        mut pass,
         base,
         config,
         restarts,
         replay: r,
         needed_init,
     } = args;
-    let mut pass = pass;
     apply_replay_flips(
         ctx,
         &mut pass.entries,
@@ -879,7 +775,7 @@ struct SettleArmArgs<'a, 'b> {
     from_feed: bool,
     bt: &'b mut Backtracker,
     explore: &'b mut Option<Explore>,
-    needed_init: &'a HashMap<(String, String), HashMap<String, bool>>,
+    needed_init: &'a NeededUseChanges,
 }
 
 /// Run the settled-pass arm.
@@ -898,7 +794,7 @@ fn run_settle_arm(args: SettleArmArgs<'_, '_>) -> SearchFlow {
     } = args;
 
     let settled = params.clone();
-    let result = assemble_result(ctx, &params, pass, config, *restarts);
+    let mut result = assemble_result(ctx, &params, pass, config, *restarts);
     // A retry pass that dropped a set member and still reports a
     // slot conflict is a failed iteration; a drop on a
     // conflict-free pass settles.
@@ -909,14 +805,10 @@ fn run_settle_arm(args: SettleArmArgs<'_, '_>) -> SearchFlow {
     {
         bt.adopt_current(*settled);
         if !bt.unexplored.is_empty() {
-            *restarts += 1;
-            if let Some(progress) = &ctx.progress {
-                progress.set_restarts(*restarts);
-            }
+            count_restart(ctx, restarts);
         }
         return SearchFlow::Continue;
     }
-    let mut result = result;
     fail_fast_truncate_final(ctx, &mut result, walk_flips(&params, needed_init));
     if let Some(x) = explore.as_mut() {
         if x.settle(bt, result) {
@@ -925,30 +817,6 @@ fn run_settle_arm(args: SettleArmArgs<'_, '_>) -> SearchFlow {
         return SearchFlow::Continue;
     }
     SearchFlow::Return(Box::new(result))
-}
-
-/// Run the dead-end pass arm.
-fn run_dead_end_arm(
-    ctx: &ResolveCtx<'_>,
-    params: Box<BacktrackParams>,
-    bt: &mut Backtracker,
-    restarts: &mut u64,
-) -> SearchFlow {
-    // The node is consumed but keeps the pass's merged accumulators
-    // for the best-run re-pass below.
-    bt.adopt_current(*params);
-    // Same cap as the failed-iteration arm above; a dead end with
-    // nodes left counts like any other failed pass.
-    if *restarts >= u64::from(ctx.backtrack_max) {
-        return SearchFlow::Break;
-    }
-    if !bt.unexplored.is_empty() {
-        *restarts += 1;
-        if let Some(progress) = &ctx.progress {
-            progress.set_restarts(*restarts);
-        }
-    }
-    SearchFlow::Continue
 }
 
 /// The values of the feedback pass arm.
@@ -962,7 +830,7 @@ struct FeedbackArmArgs<'a, 'b> {
     bt: &'b mut Backtracker,
     restart_causes: &'b mut RestartCauseCounter,
     feed_params: &'b mut Option<BacktrackParams>,
-    needed_init: &'a HashMap<(String, String), HashMap<String, bool>>,
+    needed_init: &'a NeededUseChanges,
     replay: Option<&'a merge_order::WalkReplay>,
 }
 
@@ -992,13 +860,7 @@ fn run_feedback_arm(args: FeedbackArmArgs<'_, '_>) -> SearchFlow {
                 return SearchFlow::Continue;
             }
             kind => {
-                let grown: BacktrackParams = match kind {
-                    BacktrackFeedback::Config { params }
-                    | BacktrackFeedback::RevDep { params }
-                    | BacktrackFeedback::Circular { params } => *params,
-                    BacktrackFeedback::SlotConflict { base, .. } => *base,
-                    BacktrackFeedback::MissingDep { base, .. } => *base,
-                };
+                let grown = kind.into_params();
                 let mut result = assemble_result(ctx, &grown, pass, config, *restarts);
                 fail_fast_truncate_final(ctx, &mut result, walk_flips(&params, needed_init));
                 return SearchFlow::Return(Box::new(result));
@@ -1029,10 +891,7 @@ fn run_feedback_arm(args: FeedbackArmArgs<'_, '_>) -> SearchFlow {
     }
     bt.feedback(kind);
     if counts {
-        *restarts += 1;
-        if let Some(progress) = &ctx.progress {
-            progress.set_restarts(*restarts);
-        }
+        count_restart(ctx, restarts);
     }
 
     SearchFlow::Continue

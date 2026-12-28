@@ -454,6 +454,19 @@ pub(crate) enum BacktrackFeedback {
     },
 }
 
+impl BacktrackFeedback {
+    /// The working copy the pass grew, without the change it asks for.
+    pub(crate) fn into_params(self) -> BacktrackParams {
+        match self {
+            BacktrackFeedback::Config { params }
+            | BacktrackFeedback::RevDep { params }
+            | BacktrackFeedback::Circular { params } => *params,
+            BacktrackFeedback::SlotConflict { base, .. }
+            | BacktrackFeedback::MissingDep { base, .. } => *base,
+        }
+    }
+}
+
 /// Settle (report this pass with its merged working copy), feed one outcome
 /// back into the search, or abandon this node. `DeadEnd` is a pass Portage
 /// would not retry from (an unsatisfiable dependency no feedback covers);
@@ -464,6 +477,16 @@ pub(crate) enum PassDecision {
     Settle { params: Box<BacktrackParams> },
     Feedback(BacktrackFeedback),
     DeadEnd { params: Box<BacktrackParams> },
+}
+
+impl PassDecision {
+    /// The working copy the pass grew, whatever was decided about it.
+    pub(crate) fn into_params(self) -> BacktrackParams {
+        match self {
+            PassDecision::Settle { params } | PassDecision::DeadEnd { params } => *params,
+            PassDecision::Feedback(kind) => kind.into_params(),
+        }
+    }
 }
 
 /// The cross-pass accumulators, cloned per search node (hence `Clone`).
