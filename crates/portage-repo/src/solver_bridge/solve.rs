@@ -763,6 +763,10 @@ pub(crate) fn resolve_pubgrub_at(
     };
     let mut result =
         graph_result_from_order(req, &lazy.repos, &lazy, &order, &parents, Some(&kept));
+    if breaks_installed_use(req, &lazy, &installed, &kept, &result.entries) {
+        let walk = super::backtracking_resolve(req).map_err(|e| e.to_string())?;
+        return Ok((walk, Vec::new(), HolderFix::default()));
+    }
     // A planned binary bound to an older sub-slot is masked before validation
     // rewrites the provider rows: validation replaces one with a miss.
     let stale = stale_built_binaries(req, &lazy, &result.entries);

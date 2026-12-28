@@ -577,6 +577,210 @@ pub(crate) fn bridge_validate_aborts(
     Ok(Some(validation))
 }
 
+/// Whether a solved plan replaces a package whose installed instance is
+/// still required by an installed package of the required set.
+pub(crate) fn breaks_installed_use(
+    req: &ResolveRequest,
+    lazy: &LazyRepo,
+    installed: &[super::InstalledPackage],
+    kept: &KeptInstalled,
+    entries: &[GraphEntry],
+) -> bool {
+    let mut seeds = req.config.blocker_retry_seed_atoms.clone();
+    seeds.extend(req.atoms.iter().cloned());
+    seeds.sort();
+    seeds.dedup();
+    let reachable =
+        super::required_set_reachable_cps(&req.root, &seeds, &req.config.system_packages);
+    let ctx = InstalledUseCtx {
+        req,
+        lazy,
+        installed,
+        kept,
+        entries,
+    };
+    let parent_use = super::ParentUse {
+        gate: lazy.gate(),
+        config: &req.config,
+        root: &req.root,
+        entries,
+    };
+    installed.iter().any(|consumer| {
+        let cp = (consumer.category.clone(), consumer.package.clone());
+        reachable.contains(&cp)
+            && !is_merge_bound(entries, &cp)
+            && consumer_breaks_installed_use(ctx, parent_use, consumer)
+    })
+}
+
+#[derive(Clone, Copy)]
+struct InstalledUseCtx<'a> {
+    req: &'a ResolveRequest,
+    lazy: &'a LazyRepo,
+    installed: &'a [super::InstalledPackage],
+    kept: &'a KeptInstalled,
+    entries: &'a [GraphEntry],
+}
+
+fn is_merge_bound(entries: &[GraphEntry], cp: &(String, String)) -> bool {
+    entries.iter().any(|e| {
+        e.category == cp.0 && e.package == cp.1 && super::merge_bound_version(&e.outcome).is_some()
+    })
+}
+
+fn consumer_breaks_installed_use(
+    ctx: InstalledUseCtx<'_>,
+    parent_use: super::ParentUse<'_>,
+    consumer: &super::InstalledPackage,
+) -> bool {
+    let strings =
+        ctx.lazy
+            .installed_dep_strings(&consumer.category, &consumer.package, &consumer.version);
+    let use_set = installed_pkg_iuse_and_use(
+        &ctx.req.root,
+        &consumer.category,
+        &consumer.package,
+        &consumer.version,
+    )
+    .1;
+    let keys: &[usize] = if ctx.req.with_bdeps {
+        &[1, 4, 3, 0, 2]
+    } else {
+        &[1, 4, 3]
+    };
+    keys.iter().any(|&key| {
+        let parsed = super::parse_deps(&strings[key], &ctx.lazy.config);
+        let mut atoms = Vec::new();
+        collect_active_atoms(&parsed, &use_set, &mut atoms);
+        atoms
+            .iter()
+            .any(|text| installed_consumer_conflicts(ctx, parent_use, consumer, text))
+    })
+}
+
+fn collect_active_atoms(
+    entries: &[portage_solver::DepEntry],
+    use_set: &HashSet<String>,
+    out: &mut Vec<String>,
+) {
+    use portage_solver::DepEntry;
+    for entry in entries {
+        match entry {
+            DepEntry::Atom(dep) if dep.blocker.is_none() => out.push(dep.to_string()),
+            DepEntry::UseConditional {
+                flag,
+                negate,
+                children,
+            } => {
+                if use_set.contains(flag.as_str()) != *negate {
+                    collect_active_atoms(children, use_set, out);
+                }
+            }
+            DepEntry::AllOf(children)
+            | DepEntry::AnyOf(children)
+            | DepEntry::ExactlyOneOf(children)
+            | DepEntry::AtMostOneOf(children) => {
+                collect_active_atoms(children, use_set, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn installed_consumer_conflicts(
+    ctx: InstalledUseCtx<'_>,
+    parent_use: super::ParentUse<'_>,
+    consumer: &super::InstalledPackage,
+    atom_text: &str,
+) -> bool {
+    let Some(atom) = parse_dep_atom(atom_text, "solver_bridge_installed_use") else {
+        return false;
+    };
+    if atom.blocker != portage_dep::Blocker::None {
+        return false;
+    }
+    let Some(target) = installed_target_matches(ctx, &atom, atom_text) else {
+        return false;
+    };
+    let parent = (
+        consumer.category.as_str(),
+        consumer.package.as_str(),
+        consumer.version.as_str(),
+    );
+    let use_deps = parent_use.use_deps(parent, atom_text);
+    planned_breaks_atom(ctx, &atom, atom_text, target, &use_deps)
+}
+
+fn installed_target_matches<'a>(
+    ctx: InstalledUseCtx<'a>,
+    atom: &portage_dep::Atom,
+    atom_text: &str,
+) -> Option<&'a super::InstalledPackage> {
+    let key = (atom.category.clone(), atom.package.clone());
+    ctx.installed.iter().find(|inst| {
+        inst.category == atom.category
+            && inst.package == atom.package
+            && super::installed_instance_accepts(InstalledInstanceAcceptsArgs {
+                root: &ctx.req.root,
+                config: &ctx.req.config,
+                key: &key,
+                version: &inst.version,
+                slot: &inst.slot,
+                atom_text,
+                atom,
+            })
+    })
+}
+
+fn planned_breaks_atom(
+    ctx: InstalledUseCtx<'_>,
+    atom: &portage_dep::Atom,
+    atom_text: &str,
+    target: &super::InstalledPackage,
+    use_deps: &[portage_dep::UseDep],
+) -> bool {
+    let Some(entry) = ctx.entries.iter().find(|e| {
+        e.category == atom.category
+            && e.package == atom.package
+            && e.slot.as_deref() == Some(target.slot.as_str())
+            && super::merge_bound_version(&e.outcome).is_some()
+    }) else {
+        return false;
+    };
+    let Some(version) = super::merge_bound_version(&entry.outcome) else {
+        return false;
+    };
+    let cp = format!("{}/{}", atom.category, atom.package);
+    let Some(record) = ctx.lazy.record(&cp, version) else {
+        return false;
+    };
+    let planned = format!(
+        // match-str-ok: solver graph entry (Option fields), not a Candidate
+        "{}/{}-{}:{}/{}::{}",
+        entry.category,
+        entry.package,
+        version,
+        entry.slot.as_deref().unwrap_or_default(),
+        entry.sub_slot.as_deref().unwrap_or_default(),
+        entry.repo_name.as_deref().unwrap_or_default(),
+    );
+    if portage_dep::match_from_list(atom_text, &[planned.as_str()]).is_none_or(|m| m.is_empty()) {
+        return false;
+    }
+    let mut use_set = ctx.lazy.use_of(&record).as_ref().clone();
+    let cpv = format!("{cp}-{version}");
+    if let Some(flips) = ctx.kept.autounmask_use.get(&cpv) {
+        apply_use_flips(&mut use_set, flips);
+    }
+    let iuse: HashSet<String> = parse_iuse(&record.iuse).into_iter().collect();
+    !portage_dep::use_deps_satisfied_union(
+        use_deps,
+        &iuse,
+        &[&ctx.req.config.iuse_effective],
+        &use_set,
+    )
+}
+
 /// What [`parent_flip_rescue`] reads.
 pub(crate) struct ParentFlipRescueArgs<'a> {
     pub(crate) req: &'a ResolveRequest,
