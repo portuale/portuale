@@ -74,3 +74,6 @@ Installed packages that a plan's blocker removals leave unmet (backlog #844).
 
 ## fn older_owner_plan_ok
 - #1252: a second attempt that failed (`result_failed`) never replaces the refused plan. Before, an aborted one did when the missing package was the blocker owner, and the report named the mask portuale had set itself.
+
+## fn kept_at_end (#1472)
+2026-12-28: the one definition of "needed" for both solvers (`BrokenPackages`, `drop_abandoned_pins`, `holder_fix`, `tree_refusal_fix`). It is the depclean walk `orphans_of_removals` already used (`plan_end` + `depclean_kept`), seeded with the sets, the requested atoms and `merge_bound_dep_atoms`; uninstalled rows keep nothing either. An unreadable dependency string makes every package count as kept.

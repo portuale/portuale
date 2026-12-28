@@ -135,28 +135,7 @@ fn orphans_of_removals(
             Some(format!("{cat}/{pkg}-{version}:{slot}/{sub}"))
         })
         .collect();
-    // The end state of the plan: an installed package it replaces no longer keeps
-    // its dependencies, and one its walk keeps is a root.
-    let replaced: HashSet<String> = args
-        .entries
-        .iter()
-        .filter_map(|e| match &e.outcome {
-            PretendOutcome::Upgrade { from, .. } | PretendOutcome::Downgrade { from, .. } => {
-                Some(format!("{}/{}-{from}", e.category, e.package))
-            }
-            _ => None,
-        })
-        .collect();
-    let needed: HashSet<String> = args
-        .entries
-        .iter()
-        .filter_map(|e| match &e.outcome {
-            PretendOutcome::AlreadyInstalled { version } => {
-                Some(format!("{}/{}-{version}", e.category, e.package))
-            }
-            _ => None,
-        })
-        .collect();
+    let (replaced, needed) = plan_end(args.entries);
     orphans_core(
         PlanRemovals {
             replaced,
@@ -172,6 +151,59 @@ fn orphans_of_removals(
             removed,
         },
         installed,
+    )
+}
+
+/// The end state of a plan as a depclean reads it: the installed packages it
+/// replaces no longer keep their dependencies, and those its walk keeps are roots.
+fn plan_end(entries: &[GraphEntry]) -> (HashSet<String>, HashSet<String>) {
+    let replaced = entries
+        .iter()
+        .filter_map(|e| match &e.outcome {
+            PretendOutcome::Upgrade { from, .. } | PretendOutcome::Downgrade { from, .. } => {
+                Some(format!("{}/{}-{from}", e.category, e.package))
+            }
+            _ => None,
+        })
+        .collect();
+    let needed = entries
+        .iter()
+        .filter_map(|e| match &e.outcome {
+            PretendOutcome::AlreadyInstalled { version } => {
+                Some(format!("{}/{}-{version}", e.category, e.package))
+            }
+            _ => None,
+        })
+        .collect();
+    (replaced, needed)
+}
+
+/// The installed `cat/pkg-ver`s a depclean keeps once `args.entries`, the rows of
+/// one root, are merged. `args.seeds` are that root's sets and the requested atoms;
+/// what the merged packages need is added to them.
+pub(crate) fn kept_at_end(args: RemovalOrphansArgs<'_>) -> HashSet<String> {
+    let mut seeds = args.seeds.to_vec();
+    seeds.extend(merge_bound_dep_atoms(args.entries));
+    seeds.sort();
+    seeds.dedup();
+    let (mut replaced, needed) = plan_end(args.entries);
+    replaced.extend(args.entries.iter().filter_map(|e| match &e.outcome {
+        PretendOutcome::Uninstall { version } => {
+            Some(format!("{}/{}-{version}", e.category, e.package))
+        }
+        _ => None,
+    }));
+    depclean_kept(
+        args.root,
+        args.config,
+        args.repos,
+        args.dynamic_deps,
+        args.ignore_built_slot_operator_deps,
+        &seeds,
+        &DepcleanPlanEnd {
+            replaced: &replaced,
+            needed: &needed,
+        },
     )
 }
 

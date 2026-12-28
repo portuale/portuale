@@ -5,7 +5,7 @@ Split out of `co_upgrade.rs`. Older sections below name `pin_hold_request`: it i
 
 ## struct BrokenPackages / fn InstalledCheck::breaking_moves (#1457)
 Looks at every installed package of the target root that stays. A move breaks a consumer when the installed versions met its recorded `RDEPEND`/`PDEPEND`/`IDEPEND` and the versions left at the end do not; what was unmet already is not the plan's fault. All slots left at the end count, and a `||` group is judged as a tree. A stale `:=` binding counts when `--rebuild-if-new-slot` is on, `--ignore-built-slot-operator-deps` is off and the consumer still has a visible ebuild; without one it only gets a NOTE (owner, #768, #778).
-Two fates. `protected` packages must keep working. `orphaned` ones (`ResolveCtx::dropped_slot_op_consumers`: the required sets reached them only through a package the plan replaces) do not hold an update back, as decided for `@world` in #490, #1068 and #1071 (one `kwin-x11` nobody needed blocked the whole desktop update); `note_orphaned` names them in the stale-binding NOTE, so the user can unmerge them.
+Which of them must keep working: see the 2026-12-28 note below (#1472); it replaces the older "reached only through a replaced package" split, decided for `@world` in #490, #1068 and #1071.
 
 ## fn PinHold::extend (#1457)
 Called again on the plan of each held walk: what is done for one package may break the next (`b-2` follows `d-2`, and an installed `a` needs `<b-2`). The walks are bounded by `PIN_HOLD_WALKS` in `driver.rs`.
@@ -19,6 +19,7 @@ The refusal when following and holding both failed. A refusal is better than rc 
 - Owner rules (2026-11-28): the end state of a plan must be consistent, inconsistency only inside one run. So no request atom (versioned or not) disables the hold, and no package the plan installs does either: on root `pull` the walk plans the older `p569pull-1` with the provider kept at 5.42. There is no "plan requires the move" guard (the earlier plan's step 5/6 and the D1 follower exception were dropped with that decision). pubgrub and the fast plan still keep the old exception: backlog #840 and #841; pubgrub's `named` clause is #836.
 - `--backtrack=0` used to file no refusal (the settle-tail scan was skipped), so no hold started there. #839 fixed in `step_unsatisfied_dead_end`: the scan runs for its refusals at every budget.
 - `complete_seed_atoms` empty (no world): nobody is protected, no hold, as `co_upgrade_request`.
+- Corrected 2026-12-28 (#1472): "outside the world" alone no longer makes a consumer protected. Only a consumer a depclean keeps at the end of the plan is held for; one listed in no set and needed by nothing is named. The roots above that have such a consumer (`pull`, `a10pin`, ...) now move the provider.
 
 ## fn hold_is_clean (#826)
 - Belt over the held walk: its skipped-update rows must be rows of the first result or rows of a held provider (review D3 compared by category, package, slot and atom). There is deliberately no slot-conflict clause: `emerge =dev-libs/p569prov-5.44` on a held root ends in the slot-conflict abort, which is the hold working (owner Q1).
@@ -38,3 +39,15 @@ The refusal when following and holding both failed. A refusal is better than rc 
 ## fn pin_hold_request (#844)
 - Supersedes the "NOT fixed here" paragraph of #838 about blocker removals: the prototype that only refused is replaced by `removal_orphans` (owner decision 2026-11-29 (A)): a consumer a depclean removes is unmerged in the same run, one it keeps refuses after the older owner version is tried. The ~40 pinned tests that moved are re-pinned in pmtest (docstrings cite the owner rule). See `removal_orphans.md`.
 
+
+## struct BrokenPackages (#1472)
+2026-12-28, charter property 1, "An abandoned package never holds anything" (owner). `protected` = a depclean keeps it once the plan is done (`kept_at_end`); the rest is `abandoned` (before this plan already) or `dropped` (`dropped_slot_op_consumers`: this plan's replacements abandon it). Both are only named by `note_orphaned`. Without any set (`--ignore-world`, empty world and no system set) nobody can say what a depclean removes, so everything stays protected, as before. The walk of the whole installed tree runs only when something is broken.
+
+## fn BrokenPackages::of_running_root (#1472)
+The same rule with the running root's sets (`running_seed_atoms`) plus what the builds need there (`build_atoms`). The system and profile atoms passed to the depclean walk are the target's (`ctx.config`); the running ones are already in the seeds, so this can only keep more, never less.
+
+## fn PinHold::abandoned / fn follow_abandoned (#1472)
+Following is kept as a bonus for a package abandoned before the plan (an out-of-set consumer with a newer version or a rebuild that accepts the new provider). One extra walk; its plan is taken only when `costs_nothing` and it is sound, else the first plan stands and the package is named. All followers of that walk go together: one costly follower drops them all. The new plan goes through `settle_plan` like any other: pubgrub's caller had settled only its own plan, so a blocker's removals lost the consumers unmerged with them (`user` stayed without `gone`).
+
+## fn unrebuildable (#1472)
+A slot-operator rebuild of an abandoned consumer whose tree ebuild still pins the old provider put that pin into the graph and held the provider back (root `a10`, `p573virt-1` with only `:0/5.42=` recorded). Such a consumer is left out of the scans, like a dropped one. A consumer a rebuild of the installed version mends stays in them.

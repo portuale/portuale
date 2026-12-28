@@ -132,7 +132,7 @@ record is append-only (`LLM/recurring-issues.md` §2). Before treating a
   The default solver stops matching Portage's `R` plus skipped-update block here:
   log it in `LLM/portage-quirks.md`, review pins and corpus (owner, 2026-11-10).
 - **The end state is consistent; a conflict means a hold** (charter, property 1).
-  A note naming the broken consumer does not excuse it.
+  A note excuses it only for what `--depclean` would remove.
 
 ## Parameter plumbing
 

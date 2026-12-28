@@ -5,6 +5,7 @@
 //! stays where it is, or the plan is refused.
 
 use super::co_upgrade::{can_merge, refusal_text};
+use super::running_plan::build_atoms;
 use super::*;
 
 /// A provider the plan moves and its new version (`cat/pkg-ver:slot/sub`).
@@ -14,39 +15,82 @@ type ProviderMove = ((String, String), String);
 type Broken = (InstalledPackage, Vec<ProviderMove>);
 
 /// The installed packages a plan leaves without what they need.
+#[derive(Default)]
 pub(super) struct BrokenPackages {
-    /// The plan must keep these working.
+    /// A depclean keeps these: the plan must keep them working.
     protected: Vec<Broken>,
-    /// Only packages the plan replaces needed these. They do not hold an
-    /// update back; the user is told and can unmerge them.
-    orphaned: Vec<Broken>,
+    /// Nothing needs these, before this plan already.
+    abandoned: Vec<Broken>,
+    /// Nothing needs these once the packages the plan replaces are gone.
+    dropped: Vec<Broken>,
 }
 
 impl BrokenPackages {
     /// Those of the target root.
     fn of(ctx: &ResolveCtx<'_>, entries: &[GraphEntry]) -> Self {
         let broken = InstalledCheck::new(ctx, entries, false).broken();
-        let dropped = if broken.is_empty() {
-            HashSet::new()
-        } else {
-            ctx.dropped_slot_op_consumers(entries)
-        };
-        let (orphaned, protected) = broken
+        let mut sets = ctx.config.complete_seed_atoms.clone();
+        sets.extend(ctx.config.blocker_retry_seed_atoms.iter().cloned());
+        // Without a world nobody can tell what a depclean would remove.
+        if broken.is_empty() || sets.is_empty() {
+            return Self {
+                protected: broken,
+                ..Self::default()
+            };
+        }
+        sets.extend(ctx.atoms.iter().cloned());
+        let rows = entries_of_root(ctx, entries, false);
+        let mut found = Self::split(ctx, ctx.root, &sets, &rows, broken);
+        let dropped = ctx.dropped_slot_op_consumers(entries);
+        (found.dropped, found.abandoned) = found
+            .abandoned
             .into_iter()
             .partition(|(i, _)| dropped.contains(&(i.category.clone(), i.package.clone())));
+        found
+    }
+
+    /// Parts `broken` into what a depclean keeps at the end of `rows` and the rest.
+    fn split(
+        ctx: &ResolveCtx<'_>,
+        root: &Path,
+        sets: &[String],
+        rows: &[GraphEntry],
+        broken: Vec<Broken>,
+    ) -> Self {
+        let kept = kept_at_end(RemovalOrphansArgs {
+            root,
+            config: ctx.config,
+            repos: &ctx.repos,
+            dynamic_deps: ctx.dynamic_deps,
+            ignore_built_slot_operator_deps: ctx.ignore_built_slot_operator_deps,
+            seeds: sets,
+            entries: rows,
+        });
+        let (protected, abandoned) = broken
+            .into_iter()
+            .partition(|(i, _)| kept.contains(&i.cpv()));
         Self {
             protected,
-            orphaned,
+            abandoned,
+            dropped: Vec::new(),
         }
     }
 
-    /// Those of a separate running root: all protected, unless it has no sets.
+    /// Those of a separate running root, judged by that root's sets and by what
+    /// the builds need there. All protected when it has no sets.
     pub(super) fn of_running_root(ctx: &ResolveCtx<'_>, entries: &[GraphEntry]) -> Option<Self> {
-        ctx.cross_root()?;
-        (!ctx.config.running_seed_atoms.is_empty()).then(|| Self {
-            protected: InstalledCheck::new(ctx, entries, true).broken(),
-            orphaned: Vec::new(),
-        })
+        let running = ctx.cross_root()?;
+        let mut sets = ctx.config.running_seed_atoms.clone();
+        if sets.is_empty() {
+            return None;
+        }
+        let broken = InstalledCheck::new(ctx, entries, true).broken();
+        if broken.is_empty() {
+            return None;
+        }
+        sets.extend(build_atoms(ctx, entries));
+        let rows = entries_of_root(ctx, entries, true);
+        Some(Self::split(ctx, running, &sets, &rows, broken))
     }
 
     /// The message that refuses the plan for its first broken package; `place`
@@ -64,6 +108,23 @@ impl BrokenPackages {
     }
 }
 
+/// The consumers no slot-operator scan may rebuild: those only replaced packages
+/// reached, and those a depclean removes that no rebuild of theirs would mend.
+pub(crate) fn unrebuildable(
+    ctx: &ResolveCtx<'_>,
+    entries: &[GraphEntry],
+) -> HashSet<(String, String)> {
+    let mut out = ctx.dropped_slot_op_consumers(entries);
+    for (consumer, moves) in BrokenPackages::of(ctx, entries).abandoned {
+        let mends = follow_routes(ctx, &consumer, &moves)
+            .is_some_and(|routes| routes.iter().all(|r| r.version == consumer.version));
+        if !mends {
+            out.insert((consumer.category, consumer.package));
+        }
+    }
+    out
+}
+
 /// Whether the plan breaks an installed package it must keep working.
 pub(crate) fn breaks_installed(ctx: &ResolveCtx<'_>, result: &GraphResult) -> bool {
     !BrokenPackages::of(ctx, &result.entries)
@@ -71,10 +132,16 @@ pub(crate) fn breaks_installed(ctx: &ResolveCtx<'_>, result: &GraphResult) -> bo
         .is_empty()
 }
 
-/// Names in the plan's notes the orphaned packages it leaves broken.
+/// Names in the plan's notes the abandoned packages it leaves broken.
 pub(crate) fn note_orphaned(ctx: &ResolveCtx<'_>, result: &mut GraphResult) {
-    for (consumer, moves) in BrokenPackages::of(ctx, &result.entries).orphaned {
-        let (texts, use_flags) = recorded_runtime(ctx.root, &consumer);
+    let target = BrokenPackages::of(ctx, &result.entries);
+    let running = BrokenPackages::of_running_root(ctx, &result.entries).unwrap_or_default();
+    let found = target.abandoned.into_iter().chain(target.dropped);
+    let rows = found.map(|broken| (ctx.root, broken));
+    let running_root = ctx.node_root(true);
+    let rows = rows.chain(running.abandoned.into_iter().map(|b| (running_root, b)));
+    for (root, (consumer, moves)) in rows {
+        let (texts, use_flags) = recorded_runtime(root, &consumer);
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         for (provider, new) in moves {
             let atoms = provider_atoms(&texts, &use_flags, &provider);
@@ -388,6 +455,30 @@ impl PinHold {
             .then_some(hold)
     }
 
+    /// Asks the packages nothing needed already before `result` to follow it.
+    /// `None` when none of them can, or without a world.
+    pub(crate) fn abandoned(
+        ctx: &ResolveCtx<'_>,
+        req: &ResolveRequest,
+        result: &GraphResult,
+    ) -> Option<Self> {
+        if ctx.config.complete_seed_atoms.is_empty() {
+            return None;
+        }
+        let mut hold = Self {
+            request: req.clone(),
+            providers: Vec::new(),
+            pins: Vec::new(),
+            followers: Vec::new(),
+        };
+        for (consumer, moves) in BrokenPackages::of(ctx, &result.entries).abandoned {
+            if let Some(routes) = follow_routes(ctx, &consumer, &moves) {
+                hold.follow(&consumer, moves, routes);
+            }
+        }
+        (!hold.followers.is_empty()).then_some(hold)
+    }
+
     /// Adds the packages `result` breaks; false when it breaks none. With
     /// `follow`, a package with a version for the new provider is asked to move
     /// along. Any other becomes a root of the complete graph (as a world member
@@ -488,6 +579,24 @@ fn seed_consumer(request: &mut ResolveRequest, consumer: &InstalledPackage) {
     if !request.config.complete_seed_atoms.contains(&seed) {
         request.config.complete_seed_atoms.push(seed);
     }
+}
+
+/// Whether `again` does everything `plan` does and holds, skips and unmerges
+/// nothing more.
+pub(crate) fn costs_nothing(plan: &GraphResult, again: &GraphResult) -> bool {
+    let has = |r: &GraphResult, e: &GraphEntry| {
+        r.entries.iter().any(|other| {
+            (&other.category, &other.package) == (&e.category, &e.package)
+                && merge_bound_version(&other.outcome) == merge_bound_version(&e.outcome)
+        })
+    };
+    let unmerges = |e: &&GraphEntry| matches!(e.outcome, PretendOutcome::Uninstall { .. });
+    let merges = |e: &&GraphEntry| merge_bound_version(&e.outcome).is_some();
+    plan.entries.iter().filter(merges).all(|e| has(again, e))
+        && again.entries.iter().filter(unmerges).count()
+            <= plan.entries.iter().filter(unmerges).count()
+        && again.slot_conflicts.len() <= plan.slot_conflicts.len()
+        && hold_is_clean(plan, again, &[])
 }
 
 /// The refusal when no walk found a plan that keeps every installed package working.

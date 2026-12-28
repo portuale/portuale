@@ -45,6 +45,8 @@ PubGrub solve driver: autounmask relaxation, stale-binary masking, holder/tree-p
 - Backlog numbers removed from the comment (original text): A holder the plan moves is judged by the version it moves to (its tree dependencies), a kept one by what the vdb recorded. A rebuild the bridge synthesised for the new sub-slot is at the installed version only because nothing chose another: it counts as kept, so its recorded pin is judged and the holder may move to a newer version (#728).
 - Backlog numbers removed from the comment (original text): A holder cannot follow, or nothing asks for or requires the provider's move (#727, #781): the provider stays where it is.
 
+- 2026-12-28 (#1472): only a holder a depclean keeps may withhold a move (`kept_after_contains`, computed for the first broken holder only). Another reached holder follows when it has a route and more than the replaced packages reached it; it never withholds. `tree_refusal_fix` likewise withholds only for a kept consumer. This corrects the older lines here and under `tree_refusal_fix` that hold a provider for a consumer outside the world (`a10pin`, `pull`).
+
 ## fn solve_scanned_rebuilds
 - Backlog numbers removed from the comment (original text): A rebuild the slot-operator scan added after the solve has no dependencies in the plan: past a `--deep=N` bound its package was a kept leaf, so what the rebuilt package needs (a `||` arm that only the new provider selects) was never solved. Ask for it as a rebuild member, so the next round expands its dependencies (#811), and carry its `(provider, consumer)` display pair, which only the scan files.
 

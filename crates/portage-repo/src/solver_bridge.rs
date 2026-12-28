@@ -132,6 +132,7 @@ pub(crate) use super::holder_has_route;
 pub(crate) use super::holder_routes;
 pub(crate) use super::insert_orphan_removals;
 pub(crate) use super::is_built_slot_op;
+pub(crate) use super::kept_at_end;
 pub(crate) use super::keyword_mask_marker;
 pub(crate) use super::mark_cross_edges;
 pub(crate) use super::merge_bound_cpv;

@@ -84,6 +84,41 @@ pub(crate) fn resolve_pubgrub_unstale(
     crate::sound_or_default(req, result).map_err(|e| e.to_string())
 }
 
+/// Whether a depclean keeps `cpv` once the target root's rows are merged. `kept`
+/// caches the walk, done for the first broken package only. Without a world
+/// everything counts as kept.
+fn kept_after_contains(
+    kept: &std::cell::OnceCell<HashSet<String>>,
+    req: &ResolveRequest,
+    repos: &[RepoConfig],
+    entries: &[GraphEntry],
+    cpv: &str,
+) -> bool {
+    let mut seeds = req.config.complete_seed_atoms.clone();
+    seeds.extend(req.config.blocker_retry_seed_atoms.iter().cloned());
+    if seeds.is_empty() {
+        return true;
+    }
+    kept.get_or_init(|| {
+        seeds.extend(req.atoms.iter().cloned());
+        let target: Vec<GraphEntry> = entries
+            .iter()
+            .filter(|e| !e.targets_running_root)
+            .cloned()
+            .collect();
+        super::kept_at_end(super::RemovalOrphansArgs {
+            root: &req.root,
+            config: &req.config,
+            repos,
+            dynamic_deps: req.dynamic_deps,
+            ignore_built_slot_operator_deps: req.ignore_built_slot_operator_deps,
+            seeds: &seeds,
+            entries: &target,
+        })
+    })
+    .contains(cpv)
+}
+
 /// The end of a plan must be consistent: an installed package that a blocker
 /// removal leaves without a runtime dependency is unmerged in the same run when
 /// a `--depclean` would remove it, else the plan is refused.
@@ -848,8 +883,21 @@ pub(crate) fn holder_fix(
     seeds.extend(super::merge_bound_dep_atoms(entries));
     seeds.sort();
     seeds.dedup();
-    let reachable = crate::slot_operator::InstalledReachability::for_run(&req.root, req.with_bdeps)
-        .reachable(&seeds, &[]);
+    let graph = crate::slot_operator::InstalledReachability::for_run(&req.root, req.with_bdeps);
+    let reachable = graph.reachable(&seeds, &[]);
+    // And only a holder a depclean keeps may withhold a move. Another one may
+    // follow, unless the packages the plan replaces were all that reached it.
+    let replaced = entries
+        .iter()
+        .filter(|e| bound(e).is_some())
+        .map(|e| (e.category.clone(), e.package.clone()))
+        .collect();
+    let live = std::cell::OnceCell::new();
+    let is_live = |c: &str, p: &str| {
+        live.get_or_init(|| graph.reachable_without(&seeds, &[], &replaced))
+            .contains(&(c.to_string(), p.to_string()))
+    };
+    let kept = std::cell::OnceCell::new();
     for e in entries {
         let Some(new_ver) = bound(e) else { continue };
         let provider = (e.category.clone(), e.package.clone());
@@ -937,6 +985,31 @@ pub(crate) fn holder_fix(
         if broken.is_empty() {
             continue;
         }
+        // Whether a holder the plan must keep working is among them.
+        let mut needed = false;
+        broken.retain(|(holder, _)| {
+            let (c, p, v) = holder;
+            let holds = entries
+                .iter()
+                .any(|h| (&h.category, &h.package) == (c, p) && bound(h).is_some())
+                || kept_after_contains(&kept, req, &lazy.repos, entries, &format!("{c}/{p}-{v}"));
+            needed |= holds;
+            holds
+                || (is_live(c, p)
+                    && super::holder_has_route(super::HolderRouteArgs {
+                        gate: lazy.gate(),
+                        config: &req.config,
+                        root: &req.root,
+                        holder,
+                        provider: &provider,
+                        new_provider: std::slice::from_ref(&new),
+                        with_bdeps: req.with_bdeps,
+                    })
+                    .is_some())
+        });
+        if broken.is_empty() {
+            continue;
+        }
         let (routes, note) = super::holder_routes(super::WithheldProvider {
             gate: lazy.gate(),
             config: &req.config,
@@ -962,6 +1035,9 @@ pub(crate) fn holder_fix(
         {
             // A holder cannot follow, or nothing asks for or requires the provider's
             // move: the provider stays where it is.
+            if !needed {
+                continue;
+            }
             fix.no_route.extend(note);
             fix.withheld.push(provider.clone());
             fix.atoms
@@ -1102,6 +1178,7 @@ pub(crate) fn tree_refusal_fix(
         entries,
         keys,
     } = *plan;
+    let kept = std::cell::OnceCell::new();
     // Per withheld provider: the note under construction.
     let mut withheld: Vec<super::HeldBackNoRoute> = Vec::new();
     for r in refusals.iter().filter(|r| !r.no_ebuild) {
@@ -1171,6 +1248,10 @@ pub(crate) fn tree_refusal_fix(
                 ));
                 fix.atoms.extend(arm);
             }
+            continue;
+        }
+        // A consumer a depclean removes is only named.
+        if !kept_after_contains(&kept, req, &lazy.repos, entries, &r.consumer) {
             continue;
         }
         let holder = (

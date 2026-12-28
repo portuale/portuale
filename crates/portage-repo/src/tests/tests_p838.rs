@@ -28,6 +28,7 @@ fn request(root: &Path, world: &[&str], solver: SolverKind) -> ResolveRequest {
     req.deep = Deep::Unlimited;
     req.set_args = world.iter().map(|w| (*w).to_string()).collect();
     req.config.complete_seed_atoms = world.iter().map(|w| (*w).to_string()).collect();
+    super::tests_p698::keep_consumers(root, &mut req);
     if solver == SolverKind::PubGrub {
         req.solver = solver;
         req.rebuild_if_new_slot = true;

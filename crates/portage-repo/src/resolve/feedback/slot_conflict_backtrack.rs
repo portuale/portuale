@@ -89,7 +89,7 @@ pub(crate) fn fold_rebuild_scan(
     let top_atoms: HashSet<String> = ctx.top_level.iter().map(|s| (*s).to_string()).collect();
     let scan_scope = ctx.scan_reachable(&entries);
     let live_reachable = ctx.live_slot_op_reachable(&entries);
-    let dropped = ctx.dropped_slot_op_consumers(&entries);
+    let dropped = unrebuildable(ctx, &entries);
     let scan = slot_operator_rebuild_scan(SlotOperatorRebuildScanArgs {
         effective: Some(ctx.effective_deps()),
         root: ctx.root,

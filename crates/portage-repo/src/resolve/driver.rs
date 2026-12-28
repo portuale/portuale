@@ -55,7 +55,10 @@ fn resolve_once(req: &ResolveRequest) -> Result<GraphResult, Error> {
         return Ok(held);
     }
     result.breaks_installed = breaks_installed(&ctx, &result);
-    settle_plan(&ctx, req, result)
+    match follow_abandoned(&ctx, req, &result) {
+        Some(followed) => Ok(followed),
+        None => settle_plan(&ctx, req, result),
+    }
 }
 
 /// The plan of the other solver when it holds, else the default search's own
@@ -71,8 +74,38 @@ pub(crate) fn sound_or_default(
     if breaks_installed(&ctx, &result) || unsound_plan(&ctx, &result).is_some() {
         return backtracking_resolve(req);
     }
+    if let Some(followed) = follow_abandoned(&ctx, req, &result) {
+        return Ok(followed);
+    }
     note_orphaned(&ctx, &mut result);
     Ok(result)
+}
+
+/// `plan` with the packages nothing needs following it, settled. `None` when
+/// none can, or when that costs something or leaves an unsound plan: they are
+/// then only named.
+fn follow_abandoned(
+    ctx: &ResolveCtx<'_>,
+    req: &ResolveRequest,
+    plan: &GraphResult,
+) -> Option<GraphResult> {
+    if result_failed(plan) {
+        return None;
+    }
+    let bonus = PinHold::abandoned(ctx, req, plan)?;
+    let request = bonus.request;
+    let ctx_again = ResolveCtx::new(&request).ok()?;
+    let mut again = resolve_and_co_upgrade(&ctx_again, &request).ok()?;
+    if result_failed(&again)
+        || has_autounmask_changes(&again)
+        || !costs_nothing(plan, &again)
+        || breaks_installed(&ctx_again, &again)
+        || unsound_plan(&ctx_again, &again).is_some()
+    {
+        return None;
+    }
+    name_followed_providers(&mut again.entries, &bonus.followers);
+    settle_plan(ctx, req, again).ok()
 }
 
 /// The refusal for a plan that leaves a package without what it needs. A plan
@@ -165,15 +198,19 @@ fn finish_held_plan(
     ctx: &ResolveCtx<'_>,
     req: &ResolveRequest,
     first: &GraphResult,
-    mut held: GraphResult,
+    held: GraphResult,
     hold: PinHold,
 ) -> Result<GraphResult, Error> {
     if let Some(message) = hold_refusal(req, first, &held, &hold) {
         return Err(Error::Detail(message));
     }
+    let mut held = match follow_abandoned(ctx, &hold.request, &held) {
+        Some(followed) => followed,
+        None => settle_plan(ctx, req, held)?,
+    };
     name_followed_providers(&mut held.entries, &hold.followers);
     held.pin_holds = hold.pins;
-    settle_plan(ctx, req, held)
+    Ok(held)
 }
 
 /// The end of a plan must be consistent: an installed package that a blocker

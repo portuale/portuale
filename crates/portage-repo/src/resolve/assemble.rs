@@ -254,7 +254,7 @@ fn assemble_slot_operator_rebuilds(
                 ctx.top_level.iter().map(|s| (*s).to_string()).collect();
             let scan_scope = ctx.scan_reachable(&entries);
             let live_reachable = ctx.live_slot_op_reachable(&entries);
-            let dropped = ctx.dropped_slot_op_consumers(&entries);
+            let dropped = crate::resolve::feedback::unrebuildable(ctx, &entries);
             // Portage files the walked-consumer rebuild only while it may backtrack.
             // Portage: depgraph.py, _slot_conflict_backtrack_abi (_allow_backtracking)
             let walked = match ctx.backtrack_max {

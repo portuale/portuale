@@ -35,7 +35,8 @@ pub(crate) use missing_dep::*;
 pub(crate) use missing_dep_similar::*;
 pub(crate) use no_leaf_restart::*;
 pub(crate) use pin_hold::{
-    PinHold, breaks_installed, hold_is_clean, hold_refusal, no_sound_plan, note_orphaned,
+    PinHold, breaks_installed, costs_nothing, hold_is_clean, hold_refusal, no_sound_plan,
+    note_orphaned, unrebuildable,
 };
 pub(crate) use rebuild_if_restart::*;
 pub use removal_orphans::{
@@ -44,7 +45,7 @@ pub use removal_orphans::{
 };
 pub(crate) use removal_orphans::{
     RemovalOrphansArgs, alternative_owner_plan_ok, alternative_owner_request, blocked_orphans,
-    insert_orphan_removals, older_owner_plan_ok, older_owner_request, orphans_refusal,
+    insert_orphan_removals, kept_at_end, older_owner_plan_ok, older_owner_request, orphans_refusal,
     removal_orphans, removal_owners,
 };
 pub(crate) use reverse_dep_pins::*;

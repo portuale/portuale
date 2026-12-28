@@ -1630,5 +1630,7 @@ that breaks a dependency, and L0, L1, L2, L3 and L31 have no unexplained
 difference (`LLM/evidence/merge-gate-backlog-atlas-1225-review.md`). Of 234
 portage-atlas rows 215 no longer differ; the 12 that do are decisions or checks
 that match a looser text, and in 7 the run is now refused, as intended. Left
-open: #1462, #1463, #1464. Not reached: the plan's aim of a smaller main;
+open: #1462, #1463, #1464, #1469, #1471, #1473, #1474. Not reached: the plan's aim of a smaller main;
 production code grew by about 12,000 lines.
+
+**#1472 (2026-12-28).** `test_1472_abandoned_packages_hold_nothing.py`, both solvers: a package that a depclean would remove at the end of the plan does not hold an update and is named; one that `@world`, `@system`, `@profile` or the request needs still holds. `test_plan_world.py` keeps the hold cases with the consumer in `@world`.

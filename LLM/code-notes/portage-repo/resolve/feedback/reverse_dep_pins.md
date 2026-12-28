@@ -109,3 +109,6 @@ Backlog #490. Portage's `_complete_graph` pulls in an installed package only thr
 
 ## fn slot_scoped_pin_atom (#1459)
 The slot was appended to the whole atom, so `<c/p-2:=` became `<c/p-2:=:0` and `c/p[f]` became `c/p[f]:0`: both unparsable, so the pin was silently lost. `with_slot` puts the slot before the repository and the flags.
+
+## fn drop_abandoned_pins (#1472)
+2026-12-28: `live_reachable_consumers` follows every `||` arm, so a package that is only the unused second arm of a needed package's group pinned its provider. The depclean walk (`kept_at_end`) runs only when some enforced, holder-open or dropped pin rejects a version the pass merges.

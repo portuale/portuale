@@ -104,6 +104,7 @@ pub(crate) fn scan_reverse_dependencies(ctx: &ResolveCtx<'_>, pass: &PassResult)
         .retain(|p| !pin_is_build_time_only(ctx.root, p));
     scan.dropped
         .retain(|p| !pin_is_build_time_only(ctx.root, p));
+    drop_abandoned_pins(ctx, &entries, &mut scan);
     // Without a search nothing chooses between two conflict packages: the
     // merge version stays and the conflict is reported, like a dropped pin.
     if ctx.backtrack_max == 0 {
@@ -118,6 +119,52 @@ pub(crate) fn scan_reverse_dependencies(ctx: &ResolveCtx<'_>, pass: &PassResult)
         scan.dropped.extend(split);
     }
     scan
+}
+
+/// Drops the pins of consumers a depclean removes: they hold nothing. The closure
+/// the scan reads follows every `||` arm, so it names such consumers too.
+fn drop_abandoned_pins(ctx: &ResolveCtx<'_>, entries: &[GraphEntry], scan: &mut ReverseScan) {
+    let mut sets = ctx.config.complete_seed_atoms.clone();
+    sets.extend(ctx.config.blocker_retry_seed_atoms.iter().cloned());
+    // Whether the pin rejects a version the pass merges.
+    let holds = |pin: &RevDepPin| {
+        entries.iter().any(|e| {
+            (&e.category, &e.package) == (&pin.cp.0, &pin.cp.1)
+                && merge_bound_version(&e.outcome).is_some_and(|version| {
+                    let slot = e.slot.as_deref().unwrap_or("0");
+                    let sub = e.sub_slot.as_deref().unwrap_or(slot);
+                    let (cat, pkg) = &pin.cp;
+                    // match-str-ok: merge-list entry (Option slot/sub-slot), not a Candidate
+                    let new = format!("{cat}/{pkg}-{version}:{slot}/{sub}");
+                    !provider_atoms_accept(std::slice::from_ref(&pin.atom), &new)
+                })
+        })
+    };
+    let mut pins = scan
+        .enforced
+        .iter()
+        .chain(&scan.holder_open)
+        .chain(&scan.dropped);
+    if sets.is_empty() || !pins.any(holds) {
+        return;
+    }
+    sets.extend(ctx.atoms.iter().cloned());
+    let kept = kept_at_end(RemovalOrphansArgs {
+        root: ctx.root,
+        config: ctx.config,
+        repos: &ctx.repos,
+        dynamic_deps: ctx.dynamic_deps,
+        ignore_built_slot_operator_deps: ctx.ignore_built_slot_operator_deps,
+        seeds: &sets,
+        entries,
+    });
+    let stays = |pin: &RevDepPin| {
+        let (cat, pkg, version) = &pin.consumer;
+        kept.contains(&format!("{cat}/{pkg}-{version}")) || !holds(pin)
+    };
+    scan.enforced.retain(stays);
+    scan.holder_open.retain(stays);
+    scan.dropped.retain(stays);
 }
 
 fn scan_reverse_dependencies_inner(

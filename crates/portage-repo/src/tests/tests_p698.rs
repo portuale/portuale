@@ -51,6 +51,18 @@ pub(super) fn p698_root_without_virt(world: &[&str]) -> TempDir {
     base
 }
 
+/// Puts the holders a root has but no world package needs into the profile
+/// set, so a depclean keeps them and the pins they record still count. The
+/// walk does not start from them.
+pub(super) fn keep_consumers(root: &Path, req: &mut ResolveRequest) {
+    for name in ["p573virt", "p838dual"] {
+        if root.join(format!("var/db/pkg/dev-libs/{name}-1")).exists() {
+            let atom = format!("dev-libs/{name}");
+            req.config.profile_packages.push(atom);
+        }
+    }
+}
+
 /// `(cat/pkg-version)` of every merge-bound entry, sorted.
 pub(super) fn merged(result: &GraphResult) -> Vec<String> {
     let mut out: Vec<String> = result
@@ -77,6 +89,7 @@ fn resolve_with(kind: SolverKind, root: &Path, world: &[&str]) -> GraphResult {
     req.solver = kind;
     req.selective = false;
     req.config.complete_seed_atoms = world.iter().map(|w| (*w).to_string()).collect();
+    keep_consumers(root, &mut req);
     active_resolver_for(kind)
         .resolve(&req)
         .expect("the #698 request resolves")
@@ -248,6 +261,7 @@ fn p727_resolve(kind: SolverKind, root: &Path, atoms: &[&str], update: bool) -> 
         req.deep = Deep::Unlimited;
     }
     req.config.complete_seed_atoms = world.iter().map(|w| (*w).to_string()).collect();
+    keep_consumers(root, &mut req);
     active_resolver_for(kind)
         .resolve(&req)
         .expect("the #727 request resolves")

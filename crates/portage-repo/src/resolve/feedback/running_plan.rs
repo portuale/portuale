@@ -64,7 +64,7 @@ pub(crate) fn running_refusal(ctx: &ResolveCtx<'_>, result: &GraphResult) -> Opt
 }
 
 /// What the packages built for the target root need in the running root.
-fn build_atoms(ctx: &ResolveCtx<'_>, entries: &[GraphEntry]) -> Vec<String> {
+pub(super) fn build_atoms(ctx: &ResolveCtx<'_>, entries: &[GraphEntry]) -> Vec<String> {
     let mut atoms: Vec<String> = target_entries(ctx, entries)
         .iter()
         .filter(|e| merge_bound_version(&e.outcome).is_some())
