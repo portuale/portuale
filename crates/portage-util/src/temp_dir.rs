@@ -10,6 +10,7 @@
 
 use std::fs;
 use std::ops::Deref;
+use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -36,7 +37,7 @@ impl TempDir {
         stale_sweep_once(parent);
         static SEQ: AtomicU64 = AtomicU64::new(0);
         fs::create_dir_all(parent).expect("create test temp dir parent");
-        // Exclusive `create_dir`: an existing directory is never adopted, so
+        // Exclusive creation: an existing directory is never adopted, so
         // two guards can never share (and then delete) one scratch root.
         loop {
             let path = parent.join(format!(
@@ -45,7 +46,8 @@ impl TempDir {
                 std::process::id(),
                 nanos()
             ));
-            match fs::create_dir(&path) {
+            // 0700, as `mkdtemp`: some hold a client's `/etc/portage`.
+            match fs::DirBuilder::new().mode(0o700).create(&path) {
                 Ok(()) => return Self { path },
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => panic!("create test temp dir {path:?}: {e}"),
@@ -196,6 +198,14 @@ mod tests {
         let path = tmp.keep();
         assert!(path.is_dir(), "{path:?} survives keep()");
         let _ = fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn temp_dir_is_private_whatever_the_umask() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new("mode-probe");
+        let mode = fs::metadata(tmp.path()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 
     #[test]

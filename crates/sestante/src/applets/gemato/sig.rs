@@ -117,6 +117,7 @@ impl Env {
         };
         let home = tempfile::Builder::new()
             .prefix("gemato-")
+            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .tempdir()
             .map_err(|e| format!("temporary directory: {e}"))?;
         let env = Env {

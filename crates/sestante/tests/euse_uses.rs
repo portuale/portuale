@@ -639,3 +639,29 @@ fn euse_clean_package_use_leaves_an_escaping_link() {
         "the escaping link stays"
     );
 }
+
+/// The applets that write system state ignore a strict caller umask, as
+/// Portage's tools do (`os.umask(0o22)`), so a new `package.use` stays readable.
+#[test]
+fn a_new_package_use_is_readable_under_umask_077() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = world("euse-umask");
+    let out = std::process::Command::new("sh")
+        .args(["-c", "umask 077; exec \"$@\"", "sh"])
+        .arg(env!("CARGO_BIN_EXE_sestante"))
+        .args(["euse", "--root"])
+        .arg(&root)
+        .args(["-E", "-p", "app-misc/foo", "nls"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mode = fs::metadata(root.join("etc/portage/package.use"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o644);
+}

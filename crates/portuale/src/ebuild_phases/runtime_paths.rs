@@ -207,9 +207,10 @@ pub(crate) fn exec_scratch_base() -> PathBuf {
     pick_scratch_base(&candidates, |d| d.is_dir() && !is_noexec(d))
 }
 
-/// A new directory of mode 0700 with an unguessable name, where files may be
-/// executed; removed at process exit. Phases run what is in it as root, so no
-/// other user may have made it.
+/// A new directory with an unguessable name, where files may be executed;
+/// removed at process exit. Phases run what is in it as root, so no other user
+/// may have made it or write in it. Others may read it: a demoted phase runs
+/// the helpers as the build user.
 fn private_exec_dir(prefix: &str) -> std::io::Result<PathBuf> {
     let dir = tempfile::Builder::new()
         .prefix(prefix)

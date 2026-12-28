@@ -1361,3 +1361,19 @@ fn a_typed_ctrl_c_before_the_command_has_the_terminal_is_not_lost() {
     let info = runner.wait(&job.job).unwrap();
     assert_eq!(info.state, JobState::Failed, "{info:?}");
 }
+
+/// A job's files hold its command line and everything it printed, so only the
+/// agent's user may read them, whatever its umask.
+#[test]
+fn job_files_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TestDir::new("agent-private-jobs");
+    let jobs = dir.path().join("jobs");
+    let runner = Runner::with_executable(&jobs, env!("CARGO_BIN_EXE_portuale-agent")).unwrap();
+    let job = runner.submit(sh("exit 0")).unwrap().job;
+    wait_for_state(&runner, &job, JobState::Done);
+    for path in [jobs.clone(), runner.job_dir(&job)] {
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{}", path.display());
+    }
+}

@@ -38,3 +38,4 @@ Where the phase runtime (`bin/`, `pym/`) and the repository live; the embedded r
 
 ## fn private_exec_dir
 2026-12-28 security review: `portuale-rt.<pid>` and `portuale-bin.<pid>` were removed and made again with `create_dir_all` in the shared `/tmp`. Another user who made the directory between the two calls owned the helpers that phases run as root. `tempfile` makes a new directory (0700, random name) or fails. The same change: the passphrase file of `qmanifest` (it was readable until the chmod), the keyrings of `gemato` and `emaint sync`, the scratch of `eix-update`, the downloaded `Packages` files, and the `vdb mount --rw` scratch, which is now beside the database.
+- #1471 correction: `tempfile` makes *files* 0600 but *directories* `0777 & umask`, so this directory is 0755, not 0700. That is wanted here (a demoted phase runs the helpers); what matters is that no other user can write it.

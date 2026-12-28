@@ -225,6 +225,14 @@ fn exit_quietly_on_broken_pipe() {
     }));
 }
 
+/// What this run newly creates (the database, `/etc` files) is readable by
+/// every user, whatever the caller's umask. Private files ask for their mode.
+// Portage: lib/_emerge/main.py, emerge_main
+fn set_default_umask() {
+    // SAFETY: `umask(2)` cannot fail.
+    unsafe { libc::umask(0o022) };
+}
+
 /// Runs the multicall binary: dispatch on `argv[0]` or the first argument.
 pub fn run() -> ExitCode {
     // First statement: take the progress descriptor before any thread exists,
@@ -237,6 +245,9 @@ pub fn run() -> ExitCode {
     if argv_os.get(1).is_some_and(|s| s == "__helper") {
         return ExitCode::from(helpers::run(&argv_os[2..]) as u8);
     }
+    // After the helper entry: a helper keeps its phase's umask. Before any
+    // thread exists, because the umask is process-wide.
+    set_default_umask();
     // Pin the binary's path before any phase can run, so a file replaced
     // mid-run never surfaces as `<path> (deleted)`.
     self_exe::self_exe();

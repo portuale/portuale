@@ -139,6 +139,10 @@ pub(crate) fn local_client_bash() -> std::process::Command {
     cmd
 }
 
+/// What a script creates on the client (the database, `/etc` files) is
+/// readable by every user, whatever the client's login umask.
+const SCRIPT_UMASK: &str = "umask 022\n";
+
 /// Run `bash -s` with `script` on stdin; stdout/stderr captured
 /// separately (machine log vs. human log). Over ssh, or as a local
 /// subprocess when the transport is `local` (same driver, no network).
@@ -174,7 +178,7 @@ pub(crate) fn run_script_stdin(
         .stdin
         .take()
         .ok_or_else(|| "mrg: child stdin unavailable".to_string())?
-        .write_all(script.as_bytes())
+        .write_all(format!("{SCRIPT_UMASK}{script}").as_bytes())
     {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
             return Err(format!("mrg: writing to child stdin: {e}"));
@@ -403,7 +407,10 @@ pub(crate) fn send_bytes(
             let mut argv = ssh_argv(ctx, control);
             argv.push("sh".to_string());
             argv.push("-c".to_string());
-            argv.push(format!("cat > {}", sh_quote(dest)));
+            // ssh joins the words for the login shell: quote the script once
+            // more, so that `sh` gets all of it.
+            let script = format!("{SCRIPT_UMASK}cat > {}", sh_quote(dest));
+            argv.push(sh_quote(&script));
             let mut child = std::process::Command::new(&argv[0])
                 .args(&argv[1..])
                 .stdin(std::process::Stdio::piped())

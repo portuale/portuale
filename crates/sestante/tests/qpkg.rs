@@ -615,3 +615,39 @@ fn nothing_matched_is_rc_1_and_writes_nothing() {
     assert_eq!(rc, 1, "{err}");
     assert!(err.contains("no match for 'zzz'"), "{err}");
 }
+
+/// Runs the binary under `umask 077`, as a user with a strict umask would.
+fn under_umask_077(root: &Path, args: &[&str]) {
+    let out = Command::new("sh")
+        .args(["-c", "umask 077; exec \"$@\"", "sh"])
+        .arg(env!("CARGO_BIN_EXE_sestante"))
+        .arg(args[0])
+        .arg("--root")
+        .arg(root)
+        .args(&args[1..])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// `qpkg` keeps the caller's umask, as portage-utils' does: a package holds
+/// the installed files, so a strict caller keeps what it makes private.
+#[test]
+fn qpkg_keeps_the_callers_umask() {
+    let root = build_root("umask-qpkg", "/pk");
+    let contents = obj(&root, "/usr/bin/hello", b"hello\n");
+    installed(&root, "app-misc", "a-1", &contents);
+    let dir = root.join("pk");
+    under_umask_077(&root, &["qpkg", "-P", dir.to_str().unwrap(), "app-misc/a"]);
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(mode(&dir.join("Packages")), 0o600);
+}

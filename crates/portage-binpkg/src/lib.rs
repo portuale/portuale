@@ -141,13 +141,29 @@ impl ScratchDir {
         Self::make(parent, &format!(".portuale-{tag}-"))
     }
     fn make(parent: &Path, prefix: &str) -> Result<Self, String> {
+        use std::os::unix::fs::PermissionsExt as _;
         tempfile::Builder::new()
             .prefix(prefix)
+            .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in(parent)
             .map(Self)
             .map_err(|e| format!("{}: {e}", parent.display()))
     }
     fn path(&self) -> &Path {
         self.0.path()
+    }
+}
+
+#[cfg(test)]
+mod scratch_dir_tests {
+    use super::*;
+
+    /// The scratch holds a package's files, so no other user may enter it.
+    #[test]
+    fn a_scratch_dir_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = ScratchDir::new("mode-probe").unwrap();
+        let mode = fs::metadata(dir.path()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 }

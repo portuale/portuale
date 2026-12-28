@@ -15,9 +15,13 @@ The ssh transport: argv, control sockets, running scripts, copying files.
 
 ## fn send_bytes
 - Carries bytes the server never wrote to disk: old-hook envs staged for the merge driver (backlog #171).
+- #1471: the script starts with `SCRIPT_UMASK` and is quoted once more. ssh joins the words for the login shell, so an unquoted `;` or newline would leave `cat` outside `sh`, under the login umask.
 
 ## static PULL_DIR_CALLS (test-only)
 - Counts `pull_dir` spawns so the listing test proves the client tree crosses the connection exactly once (test-only counter, compiled out of release builds).
 
 ## fn client_files
 - #1134: asks the client which preserved-library paths are still files; the list goes on stdin with the script, so its length is not bounded by argv.
+
+## const SCRIPT_UMASK
+- #1471: the client's merge scripts write its database and `/etc`, under the login shell's umask unless the script sets one. `run_raw_command` needs none: its commands (`tar -c`, `mktemp`, `mv`) create nothing whose mode matters (`mktemp` is 0600 whatever the umask).

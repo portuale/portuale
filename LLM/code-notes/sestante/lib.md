@@ -11,3 +11,4 @@ The multicall front end: choose the applet, take off the shared options and the 
 - `--host` is taken off by `host::strip` before the shared options; when present, `host::run` sends the whole remaining command line to the remote `sestante` and returns its status (`host.md`). The shared options are not parsed locally in that case.
 - Otherwise `common::split` removes `--vdb`, `--host`, `--json` and `--root`, and the applet's `run` gets `Common` plus the rest (`common.md`).
 - The symlink case is pinned by `crates/sestante/tests/applets.rs::a_symlink_name_selects_the_applet`; the split and read-only paths by the same file's backend and missing-database tests.
+- #1471: `run` sets umask 022 for every applet but `qpkg`, as Portage's tools do; portage-utils' `qpkg` leaves the umask alone, and a strict caller keeps the package directory and index private. `run_with` does not set it: tests call it from threads and the umask is process-wide.

@@ -901,6 +901,7 @@ fn fetch_remote_index_text(uri: &str, if_modified_since: Option<i64>) -> Fetched
     };
     let dir = tempfile::Builder::new()
         .prefix("portuale-binhost-")
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
         .tempdir()
         .map_err(|e| vec![failed(format!("temporary directory: {e}"))])?;
     let mut extra_args: Vec<String> = vec!["--server-response".to_string()];

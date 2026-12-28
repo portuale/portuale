@@ -219,7 +219,7 @@ impl Environment {
 
 /// Creates the build directory, closed to others from the start: some callers
 /// never reach [`set_workdir_mode`]. An existing one keeps its mode.
-fn create_builddir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn create_builddir(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt as _;
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent)?;

@@ -1634,3 +1634,12 @@ open: #1462, #1463, #1464, #1469, #1471, #1473, #1474. Not reached: the plan's a
 production code grew by about 12,000 lines.
 
 **#1472 (2026-12-28).** `test_1472_abandoned_packages_hold_nothing.py`, both solvers: a package that a depclean would remove at the end of the plan does not hold an update and is named; one that `@world`, `@system`, `@profile` or the request needs still holds. `test_plan_world.py` keeps the hold cases with the consumer in `@world`.
+
+## A strict caller umask no longer hides the installed system (#1471, 2026-12-28)
+
+`test_1471_merged_state_is_readable.py`: a merge run under `umask 077` leaves
+the database entry, `world` and a new `/etc` readable, and a remote merge does
+the same on a client whose shell has `umask 077`. Unit tests in `sestante`,
+`portuale-agent`, `portage-util` and `portage-binpkg` pin that what must stay
+private asks for its own mode. Not proved here: the glibc and bash test merge
+and the container beds, left for the end of the batch; a real ssh client.

@@ -407,6 +407,7 @@ impl Keyring {
         let keys = fs::read(key).map_err(|e| format!("{}: {e}", key.display()))?;
         let home = tempfile::Builder::new()
             .prefix("sestante-sync-")
+            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .tempdir()
             .map_err(|e| format!("temporary directory: {e}"))?;
         let gpg = program("SESTANTE_SYNC_GPG", "gpg");

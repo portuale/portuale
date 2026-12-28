@@ -30,3 +30,6 @@ The `$PKGDIR` directory-scan fallback: per-format binpkg readers and shared help
 
 ## struct ScratchDir
 - Made by `tempfile` (random name, exclusive creation, mode 0700). The name was pid plus nanoseconds and `create_dir_all` adopted an existing directory: on 2026-12-28 two threads of the unit tests got the same `portuale-xpak-image-*` directory and one `tar` failed; with `--jobs` two packages could have shared one image, and in `/tmp` another user's directory would have been accepted.
+
+## struct ScratchDir (mode)
+- #1471 correction: `tempfile` directories are `0777 & umask`, not 0700, unless `permissions` is given. It is given now; `emaint sync` and `gemato` keyrings, the `eix-update` scratch and the binhost index download ask the same way.

@@ -20,6 +20,7 @@ A scratch directory that removes itself, plus a process-level stale sweep.
   keeps removed after use, and four remote-path keeps with explicit cleanup
   (guard-equivalent `Drop`, remove-on-every-exit, documented forensics).
   `temp_dir_keep_scan` (portage-util integration test) enforces the list.
+- #1471: 0700, as Python's `mkdtemp`. The remote path keeps a client's `/etc/portage` and database in these. `pkg_nofetch`, the one phase run under such a directory, is never demoted.
 
 ## tests: only_allowlisted_calls_may_keep_a_scratch_guard
 - Source scan over `crates/`: any `.keep()` outside the allowlist fails. The

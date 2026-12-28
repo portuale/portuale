@@ -37,7 +37,11 @@ pub fn fill(
         );
         return;
     };
-    let dir = match tempfile::Builder::new().prefix("sestante-eix-").tempdir() {
+    let dir = match tempfile::Builder::new()
+        .prefix("sestante-eix-")
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir()
+    {
         Ok(dir) => dir,
         Err(e) => {
             let _ = writeln!(warn, "eix-update: warning: temporary directory: {e}");

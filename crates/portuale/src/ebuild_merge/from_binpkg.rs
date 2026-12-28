@@ -513,6 +513,8 @@ fn extract_binpkg_image(
         Some(&builddir.display().to_string()),
         Some(&task_log_file.display().to_string()),
     );
+    crate::ebuild_phases::create_builddir(&builddir)
+        .map_err(|e| format!("{}: {e}", builddir.display()))?;
     let image = builddir.join("image");
     let build_info = builddir.join("build-info");
     crate::binpkg::extract_binpkg(

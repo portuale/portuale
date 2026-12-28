@@ -495,7 +495,7 @@ impl Runner {
         retention: Option<Retention>,
     ) -> Result<Self> {
         let jobs_dir = jobs_dir.into();
-        fs::create_dir_all(&jobs_dir)?;
+        create_private_dir(&jobs_dir)?;
         let shared = Arc::new(Shared {
             jobs_dir: jobs_dir.clone(),
             executable: executable.into(),
@@ -641,7 +641,7 @@ impl Runner {
         let added = options::add_default_options(&mut request.argv, &mut request.user_extra);
         let job = new_job_id();
         let dir = self.job_dir(&job);
-        fs::create_dir_all(&dir)?;
+        create_private_dir(&dir)?;
         File::create(dir.join(meta::PTY_FILE))?;
         File::create(dir.join(meta::LINES_FILE))?;
         File::create(dir.join(meta::LINES_INDEX_FILE))?;
@@ -1103,6 +1103,16 @@ impl Shared {
             state,
         });
     }
+}
+
+/// Creates `dir` and what is missing above it for the agent's user alone: a
+/// job's files hold its command line and everything it printed.
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
 }
 
 /// The error for a command that did not take the terminal over in time.

@@ -61,3 +61,6 @@ The FIFO job runner: one job at a time, each in its own PTY.
 - `try_send` never blocks the pump. A full queue (256 chunks) or a closed receiver drops the sender and sets the feed's dropped flag; the receiver drains what it has and then reports `Dropped` once. Each chunk is at most one 64 KiB read, and its base64 fits one frame.
 - `End(state)` is sent by the worker's cleanup in `dispatch`, not by `attempt`, because only there is the record final (`finish` runs in `run_job`). The pump has joined by then, so the end is queued after every data chunk.
 - `Runner::attach` on a job that is not running returns an `Attachment` with an `End` already queued and no screen; `is_attached` then says false and the server answers `attach_end` alone. A finished job has no emulator left (only `screen.dat`), which `view` serves.
+
+## fn create_private_dir
+- #1471: the unit runs under systemd's default umask 022, so `create_dir_all` made the jobs directory 0755 and every job's output readable by any user. An existing jobs directory keeps its mode; each new job directory is 0700 anyway.

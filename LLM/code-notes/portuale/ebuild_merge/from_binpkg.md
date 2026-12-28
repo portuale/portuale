@@ -78,3 +78,6 @@ Merging a binary package.
 
 ## fn check_binpkg_holds
 #1468. Called with the plan's cpv before a binary entry's `pkg_pretend` and before its merge. A local `$PKGDIR` was already safe: `local_index.rs` compares the embedded `PF` with the file name. The signature does not cover the index, only the file.
+
+## fn extract_binpkg_image (build directory)
+- #1471: the directory is made 0700 before the image lands in it, as a source build's is; the image holds the package's private and set-id files.
