@@ -147,3 +147,6 @@ Network fetch of a package's distfiles via `wget` (locking, mirrors, resume, dig
 - `assemble_candidates_orders_plain_uri_after_the_mirror_lists`: Portage `fetch.py:1112-1192` order for a plain URI: local mirrors, public `GENTOO_MIRRORS`, then the literal URI itself last (no `mirror://` expansions, no third-party tail).
 - `fetch_src_uri_returns_a_multiply_sourced_file_once`: Portage `A` lists a distfile once however many `SRC_URI` entries name it.
 - #1392 (`test_1392_unknown_mirror_warns.py`): `expand_mirror_entries` prints `!!! No known mirror by the name: <name>` for an unknown `mirror://` name; a listed mirror is silent and fetches.
+
+## fn fetch_all: complete leftover partial
+A `.__download__` that already verifies (run killed before the rename) is renamed into place before `discard_bad_distfile_state` can move it aside as a full wrong one. Extends #1381.

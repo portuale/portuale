@@ -48,3 +48,6 @@
 - `place_removals` puts each recomputed removal right after the last merge row its `required_by` names (the blocker owner or the blocked merge row), else at the end.
 - `planned_removals` writes the original plan's removals into `resume["planned_removals"]` (`cpv`, `reason` blocker or orphan, `by`, `by_version`). It is DIAGNOSTIC DATA ONLY: no code executes or replays it. A resume computes its removals afresh (`portage_repo::resume_blocker_removals`) and `planned_removals_notice` only compares the two for a stderr notice, in both directions, silent when they agree. An absent key (older file, or Portage's own re-save, which rebuilds `resume` from scratch) reads as no record; an empty list is a record of "no removal". A planned removal whose package is already gone is not reported (an earlier run did it).
 - Portage reads only `mergelist`, `myopts`, `favorites`, `binpkgs` and `cycle_break` from `resume` (`actions.py` validation, `depgraph._loadResumeCommand`) and rebuilds the whole object in `_save_resume_list`, so the unknown key is ignored and dropped by Portage's next save.
+
+## fn row_dependencies
+The five dependency variables a resumed row waits for, shared by `row_before_indices` and `resumed_row_blockers`. `--exclude` matching uses `portage_repo::matches_cli_option_atom`, the matcher of every other `--exclude`-like option.

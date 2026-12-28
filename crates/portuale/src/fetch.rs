@@ -676,6 +676,14 @@ pub fn fetch_src_uri(
         let mut already_verified = dest.is_file() && verify_digests(&dest, &checked).is_ok();
         let partial = download_path(&dest);
 
+        // A run that stopped after the last byte left a complete partial.
+        if !already_verified
+            && distdir_writable(&options.distdir)
+            && verify_digests(&partial, &checked).is_ok()
+        {
+            already_verified = std::fs::rename(&partial, &dest).is_ok();
+        }
+
         // A final distfile that does not verify is wrong, not a partial;
         // a leftover partial resumes only while shorter than the distfile.
         if !already_verified && distdir_writable(&options.distdir) {

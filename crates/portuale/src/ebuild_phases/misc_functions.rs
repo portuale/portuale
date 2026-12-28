@@ -337,6 +337,7 @@ pub(crate) fn run_misc_function(args: RunMiscFunctionArgs<'_>) -> Result<i32, St
     runtime.block_on(async {
         let env = compute_environment(ebuild_path, portage_tmpdir)?;
         create_directories(&env)?;
+        set_workdir_mode(&env, extra_env)?;
         // Portage: _emerge/EbuildBinpkg.py -- the misc-functions child's
         // stdout and stderr share the phase logging pipe, so `__vecho`'s
         // stderr lines reach stdout.

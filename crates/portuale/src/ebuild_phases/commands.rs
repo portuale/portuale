@@ -236,6 +236,7 @@ pub(crate) async fn run_commands_async(args: RunCommandsAsyncArgs<'_>) -> Result
             }
         }
         create_directories(&env)?;
+        set_workdir_mode(&env, build_env)?;
         if let Some(value) = build_inputs_marker.take() {
             write_build_inputs_marker(&env, &value)?;
         }

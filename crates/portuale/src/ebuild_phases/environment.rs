@@ -303,7 +303,6 @@ pub(crate) fn prepare_fake_distdir(
 }
 
 pub(crate) fn create_directories(env: &Environment) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
     // `WORKDIR` is created up front like the rest: Portage's
     // `prepare_build_dirs` (`_prepare_workdir`) brings it to life for every
     // build-dir phase, which is what lets a later `unpack` notice it
@@ -330,11 +329,26 @@ pub(crate) fn create_directories(env: &Environment) -> Result<(), String> {
         }
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    // Portage's `_prepare_workdir` forces the workdir mode (default 0700) on
-    // both directories, whatever the caller's umask or an earlier run left.
-    // Portage: prepare_build_dirs.py, _prepare_workdir
+    Ok(())
+}
+
+/// Gives the build directory and `WORKDIR` the mode `PORTAGE_WORKDIR_MODE` of
+/// `vars` asks for, whatever the umask or an earlier run left. 0700 when it is
+/// not set or no octal number: others may not read an unfinished build.
+// Portage: prepare_build_dirs.py, _prepare_workdir
+pub(crate) fn set_workdir_mode(env: &Environment, vars: &[(String, String)]) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let wanted = vars.iter().rev().find(|(k, _)| k == "PORTAGE_WORKDIR_MODE");
+    let mode = match wanted.map(|(_, value)| (value, u32::from_str_radix(value.trim(), 8))) {
+        None => 0o700,
+        Some((_, Ok(mode))) if mode & !0o7777 == 0 => mode,
+        Some((value, _)) => {
+            eprintln!("!!! PORTAGE_WORKDIR_MODE=\"{value}\" is no file mode: using 0700.");
+            0o700
+        }
+    };
     for dir in [env.portage_builddir().to_path_buf(), env.workdir()] {
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode))
             .map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     Ok(())

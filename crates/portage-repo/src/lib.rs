@@ -128,6 +128,7 @@ pub use buildpkg_proactive::BuildpkgProactive;
 pub(crate) use buildpkg_proactive::{ProactiveRebuildArgs, proactive_rebuild_wanted};
 pub use candidates::*;
 pub use categories::*;
+pub use config_match::matches_cli_option_atom;
 pub(crate) use config_match::*;
 pub(crate) use dep_chain::*;
 pub(crate) use dep_validate::*;

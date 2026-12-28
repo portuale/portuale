@@ -711,19 +711,6 @@ enum DroppedReason {
     Requires(Vec<String>),
 }
 
-/// `--exclude` matching, with the category-less retry to `*/atom`.
-// Portage: _sets/base.py, WildcardPackageSet._implicitWildcarding
-fn matches_exclude(atom: &str, candidate_str: &str) -> bool {
-    if portage_dep::match_from_list(atom, &[candidate_str]).is_some_and(|m| !m.is_empty()) {
-        return true;
-    }
-    if atom.split(':').next().unwrap_or(atom).contains('/') {
-        return false;
-    }
-    let prefixed = format!("*/{atom}");
-    portage_dep::match_from_list(&prefixed, &[candidate_str]).is_some_and(|m| !m.is_empty())
-}
-
 fn row_excluded(args: &RevalidateArgs<'_>, row: &crate::mtimedb::ResumeCpv) -> bool {
     if args.excluded.is_empty() {
         return false;
@@ -733,7 +720,7 @@ fn row_excluded(args: &RevalidateArgs<'_>, row: &crate::mtimedb::ResumeCpv) -> b
         .unwrap_or_else(|| format!("{}/{}-{}", row.1, row.2, row.3));
     args.excluded
         .iter()
-        .any(|atom| matches_exclude(atom, &candidate_str))
+        .any(|atom| portage_repo::matches_cli_option_atom(atom, &candidate_str))
 }
 
 /// Removes every row of `mergelist` that can no longer be merged, is excluded,
@@ -905,6 +892,18 @@ fn collect_ordered_needs(args: &NeedOrderArgs<'_>, need: &Need, out: &mut Vec<us
     }
 }
 
+/// The dependency strings that matter for merging one row, as tokens: a binary
+/// row needs nothing for building.
+fn row_dependencies(metadata: &HashMap<String, String>, source: bool) -> Vec<Vec<String>> {
+    let build: &[&str] = if source { &["DEPEND", "BDEPEND"] } else { &[] };
+    build
+        .iter()
+        .chain(&["RDEPEND", "IDEPEND", "PDEPEND"])
+        .filter_map(|key| metadata.get(*key))
+        .map(|raw| raw.split_whitespace().map(String::from).collect())
+        .collect()
+}
+
 fn row_before_indices(
     args: &RevalidateArgs<'_>,
     rows: &RowIndex,
@@ -917,20 +916,7 @@ fn row_before_indices(
     let cpv = format!("{}/{}-{}", mergelist[i].1, mergelist[i].2, mergelist[i].3);
     let source = mergelist[i].0 == crate::mtimedb::ResumeEntryKind::Ebuild;
     let mut before = Vec::new();
-    for (key, build_only) in [
-        ("DEPEND", true),
-        ("BDEPEND", true),
-        ("RDEPEND", false),
-        ("IDEPEND", false),
-        ("PDEPEND", false),
-    ] {
-        if build_only && !source {
-            continue;
-        }
-        let Some(raw) = metadata.get(key) else {
-            continue;
-        };
-        let tokens: Vec<String> = raw.split_whitespace().map(String::from).collect();
+    for tokens in row_dependencies(&metadata, source) {
         let Ok(reduced) = portage_use_reduce::use_reduce_structured(
             &tokens,
             &use_flags,
@@ -962,20 +948,7 @@ fn resumed_row_blockers(
     };
     let source = row.0 == crate::mtimedb::ResumeEntryKind::Ebuild;
     let mut out = Vec::new();
-    for (key, build_only) in [
-        ("DEPEND", true),
-        ("BDEPEND", true),
-        ("RDEPEND", false),
-        ("IDEPEND", false),
-        ("PDEPEND", false),
-    ] {
-        if build_only && !source {
-            continue;
-        }
-        let Some(raw) = metadata.get(key) else {
-            continue;
-        };
-        let tokens: Vec<String> = raw.split_whitespace().map(String::from).collect();
+    for tokens in row_dependencies(&metadata, source) {
         let Ok(flat) = portage_use_reduce::use_reduce_flat(
             &tokens,
             &use_flags,

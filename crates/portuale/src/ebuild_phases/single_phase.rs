@@ -117,6 +117,7 @@ fn run_single_phase_inner(
             phase,
         })?;
         create_directories(&env)?;
+        set_workdir_mode(&env, build_env)?;
         // Every caller of this entry point is a source-merge hook or a
         // direct `ebuild <file> <phase>` run (both `EMERGE_FROM=ebuild`):
         // default `MERGE_TYPE=source` unless the caller threaded one.
@@ -313,6 +314,7 @@ pub(crate) fn run_instprep(args: RunInstprepArgs<'_>) -> Result<i32, String> {
     runtime.block_on(async {
         let env = compute_environment(ebuild_path, portage_tmpdir)?;
         create_directories(&env)?;
+        set_workdir_mode(&env, build_env)?;
         let mut extra_env = build_env.to_vec();
         if let Some(saved) = saved_env_bz2 {
             if seed {
@@ -423,6 +425,7 @@ pub(crate) fn run_phase_from_saved_env(args: RunPhaseFromSavedEnvArgs<'_>) -> Re
             phase,
         })?;
         create_directories(&env)?;
+        set_workdir_mode(&env, build_env)?;
         if seed {
             seed_saved_environment(&env, saved_env_bz2)?;
         }

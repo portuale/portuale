@@ -1861,7 +1861,7 @@ fn resolve_binpkg(
             })?;
             // The pass fetched and verified this file already (or an
             // earlier run left it): reuse it instead of downloading again.
-            let filter = checksum_filter_from_config(config);
+            let filter = crate::fetch::checksum_filter_from_config(Some(config));
             let verified = target.dest.is_file()
                 && crate::binpkg::index_has_size_and_checksum(&target.record)
                 && crate::binpkg::verify_binpkg_against_index(
@@ -2020,7 +2020,7 @@ fn verify_and_announce_binpkg(args: VerifyBinpkgArgs<'_>) -> Result<(), String> 
         && let Err(mismatch) = crate::binpkg::verify_binpkg_against_index(
             binpkg_path,
             record,
-            checksum_filter_from_config(config).as_deref(),
+            crate::fetch::checksum_filter_from_config(Some(config)).as_deref(),
         )
     {
         let renamed = crate::binpkg::checksum_failure_rename(binpkg_path)
@@ -2045,7 +2045,7 @@ fn verify_and_announce_binpkg(args: VerifyBinpkgArgs<'_>) -> Result<(), String> 
     // Portage: _emerge/BinpkgVerifier.py, _display_success; _emerge/Binpkg.py
     if !display.mode.background {
         if let Some(names) = local_record.as_ref().and_then(|record| {
-            let filter = checksum_filter_from_config(config);
+            let filter = crate::fetch::checksum_filter_from_config(Some(config));
             verified_digest_names_filtered(record, filter.as_deref())
         }) {
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -2393,11 +2393,6 @@ pub(crate) struct DownloadAndVerifyArgs<'a> {
     pub(crate) config: &'a portage_profile::Config,
 }
 
-/// `PORTAGE_CHECKSUM_FILTER`: process env first, then `config.other_vars`.
-pub(crate) fn checksum_filter_from_config(config: &portage_profile::Config) -> Option<String> {
-    crate::fetch::checksum_filter_from_config(Some(config))
-}
-
 /// Arguments of [`print_user_patch_table`].
 pub(crate) struct PrintUserPatchTableArgs<'a> {
     pub(crate) binpkg_path: &'a Path,
@@ -2631,7 +2626,7 @@ pub(crate) fn download_and_verify(
     });
     let final_dest = args.pkgdir.join(&dest_rel);
     let cpv = format!("{}/{}-{}", args.category, args.package, args.version);
-    let filter = checksum_filter_from_config(args.config);
+    let filter = crate::fetch::checksum_filter_from_config(Some(args.config));
     // The lock file lives beside the destination, so its directory must
     // exist before the lock is taken.
     if let Some(parent) = final_dest.parent() {
@@ -2804,7 +2799,7 @@ pub(crate) fn allocated_download_rel(args: DownloadRelArgs<'_>) -> String {
     if config.pkgdir.is_empty() || dest_dir != Path::new(&config.pkgdir) {
         return rel;
     }
-    let filter = checksum_filter_from_config(config);
+    let filter = crate::fetch::checksum_filter_from_config(Some(config));
     let holds_the_bytes = |rel: &str| {
         let file = dest_dir.join(rel);
         crate::binpkg::index_has_size_and_checksum(record)
@@ -3092,7 +3087,7 @@ pub(crate) fn fetch_remote_binpkg_for_pretend(
             return failed(output);
         }
     };
-    let filter = checksum_filter_from_config(config);
+    let filter = crate::fetch::checksum_filter_from_config(Some(config));
     // The lock file lives beside the destination, so its directory must
     // exist before the lock is taken.
     if let Some(parent) = target.dest.parent() {

@@ -494,12 +494,14 @@ pub fn filter_distfile_digests(
     let Some(filter_str) = filter_str else {
         return digests.clone();
     };
-    let known: Vec<String> = digests
+    let mut known: Vec<String> = digests
         .hashes
         .keys()
         .filter(|name| canonical_manifest_hash(name).is_some())
         .cloned()
         .collect();
+    // One hash always survives the filter: the same one on every run.
+    known.sort();
     let kept = apply_checksum_filter(known.clone(), Some(filter_str));
     if kept.len() == known.len() {
         return digests.clone();
