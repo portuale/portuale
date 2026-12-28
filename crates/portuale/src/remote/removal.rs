@@ -181,7 +181,11 @@ pub(crate) fn remove_on_client(args: RemoveOnClientArgs<'_>) -> ExitCode {
     let noinfo = crate::pretend::config_features_string(config)
         .split_whitespace()
         .any(|t| t == "noinfo");
-    let removed = unmerge_all(&ctx, removal_list, keep_libs, &env_exports);
+    let hooks = HookSource {
+        config,
+        config_root: &portage_repo::config_root_from_env(),
+    };
+    let removed = unmerge_all(&ctx, removal_list, keep_libs, &env_exports, hooks);
     // Also after a failure: the packages before it are gone.
     let finished = run_unmerge_post_stage(&ctx, noinfo);
     match removed.and(finished) {
@@ -238,6 +242,7 @@ fn unmerge_all(
     removal_list: &[(String, String, String)],
     keep_libs: bool,
     env_exports: &str,
+    hooks: HookSource<'_>,
 ) -> Result<(), String> {
     let control_dir = control_dir();
     let control = control_dir.as_deref();
@@ -257,6 +262,7 @@ fn unmerge_all(
             pf: &pf,
             keep_libs,
             env_exports,
+            hooks,
         })
         .and_then(|unmerged| {
             deselect_on_client(ctx, control, category, package)?;
@@ -320,6 +326,7 @@ pub(crate) fn run_remote_unmerge_helper(argv: &[std::ffi::OsString]) -> i32 {
     let features = std::env::var("FEATURES").unwrap_or_default();
     let shell = crate::ebuild_phases::ShellBackend::default();
     let mut options = crate::ebuild_merge::MergeOptions::from_env(shell, false);
+    options.resolved_config = shipped_hook_config().map(std::sync::Arc::new);
     options.config_protect = std::env::var("CONFIG_PROTECT").unwrap_or_default();
     options.config_protect_mask = std::env::var("CONFIG_PROTECT_MASK").unwrap_or_default();
     options.set_resolved_features(&features);

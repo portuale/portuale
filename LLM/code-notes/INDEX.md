@@ -616,6 +616,7 @@
 - [crates/portuale/src/remote/binpkg_flow.rs](portuale/remote/binpkg_flow.md) — Checking the binary plan and running the binpkg flow: bundle, stream, unpack, phases, merge, postinst.
 - [crates/portuale/src/remote/client_binary.rs](portuale/remote/client_binary.md) — Finding, checking and installing portuale on the client.
 - [crates/portuale/src/remote/config_place.rs](portuale/remote/config_place.md) — Placing the client's config root on the server for resolve runs.
+- [crates/portuale/src/remote/hooks.rs](portuale/remote/hooks.md) — 
 - [crates/portuale/src/remote/host_keys.rs](portuale/remote/host_keys.md) — Known-hosts lookups and host-key fingerprints for the ssh transport.
 - [crates/portuale/src/remote/ledger.rs](portuale/remote/ledger.md) — The server/client merge ledger: per-host provenance lines on both sides.
 - [portuale/remote/merge_flow](portuale/remote/merge_flow.md) — 

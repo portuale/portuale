@@ -83,6 +83,7 @@ run_old_hook() {
   export SANDBOX_LOG="$OTMP/temp/sandbox.log"
   export EBUILD_PHASE="$phase" EMERGE_FROM=binary
   export PATH="$UNITBIN/ebuild-helpers:$PATH"
+  hook_env "$UNIT/old-hooks/$pf"
   bash "$UNITBIN/ebuild.sh" "$phase"
   rc=$?
   echo "OLDHOOK_$phase=$rc"

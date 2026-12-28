@@ -287,6 +287,7 @@ pub(crate) struct RunBinpkgFlowArgs<'a> {
     pub(crate) install_mask_prunes_usr_share: bool,
     pub(crate) regen_features: Option<&'a str>,
     pub(crate) regen_bzip2: Option<&'a str>,
+    pub(crate) hooks: HookSource<'a>,
 }
 
 /// One binpkg end to end (bundle, stream, unpack, phases, merge,
@@ -306,6 +307,7 @@ pub(crate) fn run_binpkg_flow(args: RunBinpkgFlowArgs<'_>) -> Result<bool, Strin
         install_mask_prunes_usr_share,
         regen_features,
         regen_bzip2,
+        hooks,
     } = args;
     let staging = TempDir::new("portuale-remote-bundle").keep();
     if let Err(message) = std::fs::create_dir_all(&staging) {
@@ -318,6 +320,7 @@ pub(crate) fn run_binpkg_flow(args: RunBinpkgFlowArgs<'_>) -> Result<bool, Strin
         gpg: &crate::binpkg::GpgVerify::from_env(),
         install_mask,
         install_mask_prunes_usr_share,
+        hooks: Some(hooks),
     }) {
         Ok(staged) => staged,
         Err(message) => {
@@ -428,6 +431,7 @@ pub(crate) fn run_binpkg_flow(args: RunBinpkgFlowArgs<'_>) -> Result<bool, Strin
             pn: &staged.pn,
             new_pf: &staged.pf,
             new_mainslot: mainslot,
+            hooks,
         });
         for pf in &shipment.shipped {
             println!(
@@ -653,6 +657,10 @@ pub(crate) fn run_bundle_stage(
         install_mask_prunes_usr_share,
         regen_features: Some(&regen_features),
         regen_bzip2: Some(&regen_bzip2),
+        hooks: HookSource {
+            config: &config,
+            config_root: &config_dir,
+        },
     }) {
         Ok(_) => ExitCode::from(0),
         Err(message) => {

@@ -199,9 +199,15 @@ if [ -n "$OLD_PF" ]; then
     # vdb ebuild -- a symlink won't do, the CLI canonicalizes.
     OLDEBUILD="$UNIT/old-ebuild/$CAT/$PKG/$OLD_PF.ebuild"
     if mkdir -p "${OLDEBUILD%/*}" && cp "$OLDVDB/$OLD_PF.ebuild" "$OLDEBUILD" && \
-        ROOT="$ROOT" PORTAGE_TMPDIR="$WORKDIR" \
-        CONFIG_PROTECT="$PROTECT" CONFIG_PROTECT_MASK="$MASK" \
-        "$PORTUALE_BIN" ebuild "$OLDEBUILD" unmerge; then
+        (
+          if [ -d "$UNIT/old-hooks/$OLD_PF" ]; then
+            hook_env "$UNIT/old-hooks/$OLD_PF"
+            export PORTAGE_CONFIGROOT="$UNIT/old-hooks/$OLD_PF"
+          fi
+          ROOT="$ROOT" PORTAGE_TMPDIR="$WORKDIR" \
+          CONFIG_PROTECT="$PROTECT" CONFIG_PROTECT_MASK="$MASK" \
+          "$PORTUALE_BIN" ebuild "$OLDEBUILD" unmerge
+        ); then
       echo "MERGE_PRERM=ok $OLD_PF"
       echo "MERGE_REMOVE=ok $OLD_PF"
       echo "MERGE_POSTRM=ok $OLD_PF"

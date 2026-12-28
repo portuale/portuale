@@ -141,6 +141,7 @@ pub(crate) fn phase_script(args: PhaseScriptArgs<'_>) -> String {
     // through it, so no shim falls back to `PATH`.
     format!(
         concat!(
+            "{hook_env}",
             "UNIT={unit}\n",
             "UNITBIN=\"$UNIT/bin\"\n",
             "T=\"$UNIT/temp\"\n",
@@ -148,12 +149,14 @@ pub(crate) fn phase_script(args: PhaseScriptArgs<'_>) -> String {
             "cp \"$UNIT/environment\" \"$T/environment\"\n",
             ": > \"$T/environment.raw\"\n",
             "{exports}",
+            "hook_env \"$UNIT/hooks\"\n",
             "export PATH=\"$UNIT/bin/ebuild-helpers:$PATH\"\n",
             "bash \"$UNIT/bin/ebuild.sh\" {phase}\n",
             "rc=$?\n",
             "echo \"PHASE_{phase}=$rc\"\n",
             "exit $rc\n",
         ),
+        hook_env = HOOK_ENV_SH,
         unit = sh_quote(unit_dir),
         exports = phase_exports(PhaseExportsArgs {
             ebuild: &format!("{unit_dir}/build-info/{}.ebuild", staged.pf),
@@ -347,6 +350,7 @@ pub(crate) fn postinst_regen_script(args: PostinstRegenScriptArgs<'_>) -> String
     }
     format!(
         concat!(
+            "{hook_env}",
             "UNIT={unit}\n",
             "UNITBIN=\"$UNIT/bin\"\n",
             "T=\"$UNIT/temp\"\n",
@@ -359,6 +363,7 @@ pub(crate) fn postinst_regen_script(args: PostinstRegenScriptArgs<'_>) -> String
             "cp \"$UNIT/environment\" \"$T/environment\"\n",
             ": > \"$T/environment.raw\"\n",
             "{exports}",
+            "hook_env \"$UNIT/hooks\"\n",
             "{extra}",
             "export PATH=\"$UNIT/bin/ebuild-helpers:$PATH\"\n",
             "bash \"$UNIT/bin/ebuild.sh\" postinst\n",
@@ -367,6 +372,7 @@ pub(crate) fn postinst_regen_script(args: PostinstRegenScriptArgs<'_>) -> String
             "if [ -s \"$UNIT/environment.regen\" ]; then echo \"REGEN_ENV=ok\"; else echo \"REGEN_ENV=missing\"; fi\n",
             "exit $rc\n",
         ),
+        hook_env = HOOK_ENV_SH,
         unit = sh_quote(unit_dir),
         pf = staged.pf,
         exports = phase_exports(PhaseExportsArgs {
@@ -449,6 +455,7 @@ pub(crate) fn merge_script(args: MergeScriptArgs<'_>) -> Result<String, String> 
     }
     Ok(format!(
         concat!(
+            "{hook_env}",
             "UNIT={unit}\n",
             "IMAGE=\"$UNIT/image\"\n",
             "VDB={vdb}\n",
@@ -479,6 +486,7 @@ pub(crate) fn merge_script(args: MergeScriptArgs<'_>) -> Result<String, String> 
             "{helpers}",
             "{flow}",
         ),
+        hook_env = HOOK_ENV_SH,
         unit = sh_quote(unit_dir),
         root = sh_quote(root),
         vdb = sh_quote(vdb),

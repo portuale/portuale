@@ -455,6 +455,7 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
     // configured compressor.
     let regen_bzip2 = crate::pretend::config_bzip2_command(config);
     let unmerge_env = unmerge_env_exports(config);
+    let config_root = portage_repo::config_root_from_env();
     // Client-binary install (a client mutation, so after the read-only
     // stages): one stage per invocation, only when at least one unit
     // ships. `--pretend` never reaches here.
@@ -491,6 +492,10 @@ pub(crate) fn run_remote_plan(args: RunRemotePlanArgs<'_>) -> Result<(), String>
                 pf: &pf,
                 keep_libs: false,
                 env_exports: &unmerge_env,
+                hooks: HookSource {
+                    config,
+                    config_root: &config_root,
+                },
             }) {
                 Ok(unmerged) => {
                     if unmerged {
@@ -751,6 +756,10 @@ pub(crate) fn run_one_remote_unit(args: RunOneRemoteUnitArgs<'_>) -> Result<(), 
         install_mask_prunes_usr_share,
         regen_features,
         regen_bzip2,
+        hooks: HookSource {
+            config,
+            config_root: &portage_repo::config_root_from_env(),
+        },
     })?;
     // As locally, a failed `pkg_postinst` records no world entry.
     if postinst_ok {
