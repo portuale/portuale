@@ -402,18 +402,6 @@ pub(crate) fn run_global_updates(args: RunGlobalUpdatesArgs<'_>) -> Result<bool,
         case_insensitive: args.settings.case_insensitive,
         on_progress: Some(&|| printer.progress('p', 1)),
     })?;
-    if !scanned.timestamps.is_empty() {
-        // `prev_mtimes.update(timestamps)`: the record accumulates, so
-        // files unchanged by this run keep their entries.
-        let mut merged = prev_mtimes;
-        merged.extend(scanned.timestamps);
-        if let Err(e) = crate::mtimedb::write_updates_mtimes(args.root, &merged) {
-            eprintln!(
-                "\n!!! {e}\n!!! An error occurred while recording global updates: '{}'",
-                crate::mtimedb::mtimedb_path(args.root).display()
-            );
-        }
-    }
     let vdb_step = |maxval, curval| printer.vdb_step(maxval, curval);
     update_ents(UpdateEntsArgs {
         root: args.root,
@@ -432,6 +420,19 @@ pub(crate) fn run_global_updates(args: RunGlobalUpdatesArgs<'_>) -> Result<bool,
         compress_index: args.settings.compress_index,
         on_update: Some(&|maxval, curval| printer.binpkg_step(maxval, curval)),
     })?;
+    if !scanned.timestamps.is_empty() {
+        // `prev_mtimes.update(timestamps)`: the record accumulates, so
+        // files unchanged by this run keep their entries. Written last, so a
+        // failed pass is tried again by the next run.
+        let mut merged = prev_mtimes;
+        merged.extend(scanned.timestamps);
+        if let Err(e) = crate::mtimedb::write_updates_mtimes(args.root, &merged) {
+            eprintln!(
+                "\n!!! {e}\n!!! An error occurred while recording global updates: '{}'",
+                crate::mtimedb::mtimedb_path(args.root).display()
+            );
+        }
+    }
     printer.finish();
     Ok(true)
 }
@@ -532,6 +533,55 @@ mod tests {
         assert!(
             text.contains("\"ldpath\": {\n\t\t\"/lib\": 1700000001\n\t}"),
             "foreign keys survive verbatim: {text}"
+        );
+    }
+
+    /// A failed dependency-string pass leaves the updates unrecorded, so the
+    /// next run retries them.
+    #[test]
+    fn failed_dep_string_pass_does_not_record_the_updates() {
+        let scratch = portage_util::TempDir::new("global_updates_depfail");
+        let root = scratch.join("root");
+        let repo = scratch.join("repo");
+        copy_fixture(&root, &repo);
+        let bad = root.join("var/db/pkg/dev-libs/bad-1");
+        std::fs::create_dir_all(&bad).unwrap();
+        std::fs::write(bad.join("repository"), "gutest\n").unwrap();
+        std::fs::write(bad.join("RDEPEND"), "dev-libs/oldpkg\n").unwrap();
+        set_mode(&bad.join("RDEPEND"), 0);
+        let first = run_global_updates(RunGlobalUpdatesArgs {
+            root: &root,
+            repos: &gutest_repos(&repo),
+            settings: &fixture_settings(&root),
+            privileged: crate::privileges::is_privileged(&root),
+            sandboxed: false,
+            quiet: false,
+            out: &mut Vec::new(),
+        });
+        assert!(
+            first.is_err(),
+            "the unreadable repository must fail the pass"
+        );
+        assert!(
+            !crate::mtimedb::mtimedb_path(&root).exists(),
+            "a failed pass must not record the updates"
+        );
+        set_mode(&bad.join("RDEPEND"), 0o644);
+        std::fs::remove_dir_all(&bad).unwrap();
+        let mut out = Vec::new();
+        let second = run_global_updates(RunGlobalUpdatesArgs {
+            root: &root,
+            repos: &gutest_repos(&repo),
+            settings: &fixture_settings(&root),
+            privileged: crate::privileges::is_privileged(&root),
+            sandboxed: false,
+            quiet: false,
+            out: &mut out,
+        });
+        assert!(second.is_ok(), "the retry applies");
+        assert!(
+            !crate::mtimedb::read_updates_mtimes(&root).is_empty(),
+            "the retry records the applied updates"
         );
     }
 

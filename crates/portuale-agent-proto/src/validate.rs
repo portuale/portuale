@@ -1022,8 +1022,15 @@ fn validate_mrg(args: &[String], user_extra: &[usize]) -> Result<Validated, Inva
             reason: REASON_HOSTNAME.to_owned(),
         });
     }
+    let class = if unmerge {
+        JobClass::Unmerge
+    } else if depclean {
+        JobClass::Depclean
+    } else {
+        JobClass::Mrg
+    };
     Ok(Validated {
-        class: JobClass::Mrg,
+        class,
         positionals,
         options,
     })

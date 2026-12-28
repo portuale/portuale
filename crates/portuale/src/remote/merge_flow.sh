@@ -94,10 +94,13 @@ while read -r line; do
       rm -f "$tmp"
       # A later name of a hard-linked image file links to what this merge
       # already wrote for it; a failed link (another filesystem) copies.
+      # Each candidate is kept only while its inode is still the written one:
+      # another image path may replace it through a directory symlink.
       links=""
       if [ "$(stat -c %h "$src")" -gt 1 ]; then links="$UNIT/links.$(stat -c %d-%i "$src")"; fi
       if [ -n "$links" ] && [ -f "$links" ]; then
-        while IFS= read -r first; do
+        while IFS=$'\t' read -r first first_id; do
+          [ "$(stat -c %d-%i "$first" 2>/dev/null)" = "$first_id" ] || continue
           ln "$first" "$tmp" 2>/dev/null && break
         done < "$links"
       fi
@@ -109,7 +112,7 @@ while read -r line; do
       # `mv` refuses two names of one file.
       if [ "$tmp" -ef "$dest" ]; then rm -f "$tmp"
       else mv -f "$tmp" "$dest" || { rm -f "$tmp"; mfail copy "$apath"; }; fi
-      if [ -n "$links" ]; then printf '%s\n' "$dest" >> "$links"; fi
+      if [ -n "$links" ]; then printf '%s\t%s\n' "$dest" "$(stat -c %d-%i "$dest")" >> "$links"; fi
       echo "obj $apath $md5 $mtime" >> "$NEWCONTENTS"
       ;;
     sym)

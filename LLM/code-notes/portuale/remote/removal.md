@@ -3,7 +3,8 @@ Remote `--unmerge` and `--depclean` (#1167).
 
 ## module
 - Owner, 2026-12-23: ponte (the web front end) must manage a machine as portuale does; `--unmerge` first (ponte P64), `--depclean` added the same day. `--prune`, `--rage-clean` and sets stay out.
-- No removal logic of its own: selection is `run_unmerge_pretend` / `run_depclean_pretend` on the client stand-in (`place_client_root`), execution is the `[uninstall]` row stage (`run_unmerge_stage`). The hand-off is in `run_unmerge_pretend` (`take_remote_exec`), so a published remote exec never reaches `execute_unmerge`.
+- No removal logic of its own: selection is `run_unmerge_pretend` / `run_depclean_pretend` on the client stand-in (`place_client_root`), execution is `run_unmerge_stage` (`__helper remote-unmerge`, which calls the shared `unmerge_one_installed`) plus `run_unmerge_post_stage` (`__helper remote-unmerge-post`: info-dir regeneration and the preserved-libs notice). The hand-off is in `run_unmerge_pretend` (`take_remote_exec`), so a published remote exec never reaches `execute_unmerge`.
+- `remove_on_client` passes the resolved client config values the helper needs (`FEATURES`, `PKGDIR`, binpkg/compression , `UNINSTALL_IGNORE` and the log variables); `FEATURES=unmerge-backup` makes the helper build the backup binpkg before removal.
 
 ## fn run_remote_removal
 - The argv handed to `pretend::run` is built here, not by `to_emerge_argv`: `--root`, `--config-root` and friends must not move the selection off the client stand-in.
@@ -18,6 +19,6 @@ Remote `--unmerge` and `--depclean` (#1167).
 - A remote merge records in the client's world (see `world.md`); a removal drops the atom with the same `deselect_from_world` the local unmerge uses, run on the client.
 
 ## Residues
-- `unmerge-backup`, elog modules, the info-dir regen and the preserved-libs notice of a local unmerge are not run on the server side of a remote removal; the client's `ebuild unmerge` does what it does for an `[uninstall]` row.
+- Unmerge hooks' elog is flushed by the helper; the info-dir regeneration and preserved-libs notice run once after the last package.
 - `--depclean --exclude` and `--with-bdeps` are not admitted: the local depclean does not read them.
 - `--dynamic-deps` reads the server's repositories, as a remote resolve does.

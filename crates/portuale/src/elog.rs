@@ -310,6 +310,20 @@ fn set_configured_logdir(root: &Path, config_logdir: Option<&str>) {
     let _ = CONFIGURED_LOGDIR.set(dir);
 }
 
+/// Names of the variables that choose the log directory.
+const LOGDIR_VARS: [&str; 3] = ["PORTUALE_LOGDIR", "PORTAGE_LOGDIR", "PORT_LOGDIR"];
+
+/// For a run without a loaded configuration: logs go below `root` unless the
+/// environment names a directory.
+pub(crate) fn log_below(root: &Path) {
+    if LOGDIR_VARS
+        .iter()
+        .all(|name| std::env::var_os(name).is_none())
+    {
+        set_configured_logdir(root, None);
+    }
+}
+
 /// The log directory when it is known without a root: the one the loaded
 /// configuration chose, else the first of `PORTUALE_LOGDIR`, `PORTAGE_LOGDIR`
 /// and `PORT_LOGDIR` set in the environment; `None` when none is set or the
@@ -318,7 +332,7 @@ pub(crate) fn known_logdir() -> Option<PathBuf> {
     if let Some(configured) = CONFIGURED_LOGDIR.get() {
         return configured.clone();
     }
-    ["PORTUALE_LOGDIR", "PORTAGE_LOGDIR", "PORT_LOGDIR"]
+    LOGDIR_VARS
         .iter()
         .find_map(std::env::var_os)
         .map(PathBuf::from)

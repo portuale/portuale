@@ -1545,7 +1545,8 @@ pub fn run(args: &[String]) -> ExitCode {
                     // The ledger listing refuses `--pretend` itself.
                     Some(ctx)
                         if matches.get_flag("pretend")
-                            && !matches.get_flag("remote_list_ledger") =>
+                            && !matches.get_flag("remote_list_ledger")
+                            && !matches.get_flag("remote_list_installed") =>
                     {
                         let argv = to_emerge_argv(&matches);
                         crate::remote::run_remote_resolve(&matches, ctx, argv)

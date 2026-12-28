@@ -35,3 +35,6 @@ Checking the binary plan and running the binpkg flow: bundle, stream, unpack, ph
 - Read-only installed listing: one row per live entry off the already-placed database (`entries` listing order, then sorted by `category/package-version`), raw `SLOT` text with any `/subslot` (`"0"` when missing), `repository` as `None` when missing, `BUILD_TIME` parsed to `u64` (`None` when missing or unparseable). Reads via `read_file`, not `aux_get`: the listing keeps the raw slot text, which `aux_get` would collapse. Field semantics from Portage `lib/portage/dbapi/vartree.py:79-105` (the served field set) and `lib/portage/package/ebuild/doebuild.py:2762-2768` (the `BUILD_TIME` writer).
 - `load_installed_list` mirrors `load_vdb_shadow`'s placement arms (direct read for `server:`, one `pull_dir` for `client:`), so the listing costs one round trip on the default placement and zero on a server tree.
 - `installed_list_json` always renders the array (`serde_json` is a main dependency for this printer).
+
+## run_bundle_stage package moves
+- Computes pending moves from the client's pulled mtimedb and applies them before the bundle flow (`carry_out_moves`).

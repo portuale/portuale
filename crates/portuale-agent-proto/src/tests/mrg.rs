@@ -4,7 +4,7 @@
 //! owner's decision. Portage has no remote mode; the oracle is
 //! `docs/portuale-agent-network.md` and the `mrg.rs` OPTIONS table.
 
-use crate::{InvalidArg, Validated, rule_options, validate_argv};
+use crate::{InvalidArg, Validated, rule_name, rule_options, validate_argv};
 
 fn argv(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
@@ -1093,4 +1093,17 @@ fn mrg_accepts_depclean_only_with_a_hostname() {
     }
     let words = ["--depclean", "--remote-hostname", "h"];
     assert_eq!(refuses(&words, &[0]).reason, "changes the command");
+}
+
+/// Remote removals belong to the emerge removal rules in an allowlist file.
+#[test]
+fn mrg_removals_use_the_emerge_removal_rule_names() {
+    let unmerge = accepts(&["--unmerge", "--remote-hostname", "h", "dev-libs/a"]);
+    assert_eq!(rule_name(unmerge.class), "emerge unmerge");
+    let depclean = accepts(&["--depclean", "--remote-hostname", "h"]);
+    assert_eq!(rule_name(depclean.class), "emerge depclean");
+    assert_eq!(
+        rule_name(accepts(&["--getbinpkgonly", "--remote-hostname", "h"]).class),
+        "mrg"
+    );
 }

@@ -177,7 +177,14 @@ pub(crate) fn remove_on_client(args: RemoveOnClientArgs<'_>) -> ExitCode {
     crate::pretend::clean_delay_countdown(Some(config));
     protect_from_config(&mut ctx, config);
     let keep_libs = crate::pretend::config_has_preserve_libs(config);
-    match unmerge_all(&ctx, removal_list, keep_libs) {
+    let env_exports = unmerge_env_exports(config);
+    let noinfo = crate::pretend::config_features_string(config)
+        .split_whitespace()
+        .any(|t| t == "noinfo");
+    let removed = unmerge_all(&ctx, removal_list, keep_libs, &env_exports);
+    // Also after a failure: the packages before it are gone.
+    let finished = run_unmerge_post_stage(&ctx, noinfo);
+    match removed.and(finished) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             crate::events::remote_error(crate::events::classify_remote_error(&message), &message);
@@ -185,6 +192,34 @@ pub(crate) fn remove_on_client(args: RemoveOnClientArgs<'_>) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// The resolved client config values the client removal helper reads.
+pub(crate) fn unmerge_env_exports(config: &portage_profile::Config) -> String {
+    let mut out = format!(
+        "export FEATURES={}\n",
+        sh_quote(&crate::pretend::config_features_string(config))
+    );
+    for key in [
+        "PKGDIR",
+        "DISTDIR",
+        "BINPKG_FORMAT",
+        "BINPKG_COMPRESS",
+        "BINPKG_COMPRESS_FLAGS",
+        "PORTAGE_BZIP2_COMMAND",
+        "MAKEOPTS",
+        "UNINSTALL_IGNORE",
+        "PORTAGE_LOGDIR",
+        "PORTAGE_ELOG_SYSTEM",
+        "PORTAGE_ELOG_CLASSES",
+    ] {
+        if let Some(value) = portage_profile::env_over_config_scalar(config, key)
+            && !value.is_empty()
+        {
+            out.push_str(&format!("export {key}={}\n", sh_quote(&value)));
+        }
+    }
+    out
 }
 
 /// The preview lines of a remote removal, one per package and then a count.
@@ -199,13 +234,14 @@ fn unmerge_all(
     ctx: &RemoteContext,
     removal_list: &[(String, String, String)],
     keep_libs: bool,
+    env_exports: &str,
 ) -> Result<(), String> {
     let control_dir = control_dir();
     let control = control_dir.as_deref();
     ensure_client_binary(ctx, control)?;
     // The selection was made on the moved state: move the client first.
     if let Some(moves) = &ctx.moves {
-        ship_moves(ctx, control, moves)?;
+        carry_out_moves(ctx, control, moves)?;
     }
     for (category, package, version) in removal_list {
         let pf = format!("{package}-{version}");
@@ -217,6 +253,7 @@ fn unmerge_all(
             package,
             pf: &pf,
             keep_libs,
+            env_exports,
         })
         .and_then(|unmerged| {
             deselect_on_client(ctx, control, category, package)?;
@@ -237,6 +274,109 @@ fn unmerge_all(
         }
     }
     Ok(())
+}
+
+/// Runs the after-removal info-dir regeneration and preserved-libs notice on
+/// the client.
+fn run_unmerge_post_stage(ctx: &RemoteContext, noinfo: bool) -> Result<(), String> {
+    let control_dir = control_dir();
+    let control = control_dir.as_deref();
+    let script = format!(
+        "{} __helper remote-unmerge-post {} {}\n",
+        sh_quote(client_bin_abs(ctx)?),
+        sh_quote(&ctx.root),
+        if noinfo { "1" } else { "0" },
+    );
+    let output = run_script_stdin(ctx, control, &script)?;
+    print!("{}", String::from_utf8_lossy(&output.stdout));
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "mrg: the removal post-step on {} failed (exit {})",
+            ctx.hostname,
+            output.status.code().unwrap_or(-1)
+        ))
+    }
+}
+
+/// `__helper remote-unmerge <root> <category> <package> <pf> <keep-libs>`,
+/// run on the client. Returns the exit code.
+pub(crate) fn run_remote_unmerge_helper(argv: &[std::ffi::OsString]) -> i32 {
+    let words: Vec<String> = argv
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let [root, category, package, pf, keep_libs] = words.as_slice() else {
+        eprintln!("portuale: remote-unmerge: missing arguments");
+        return 2;
+    };
+    let root = Path::new(root);
+    crate::elog::log_below(root);
+    let features = std::env::var("FEATURES").unwrap_or_default();
+    let shell = crate::ebuild_phases::ShellBackend::default();
+    let mut options = crate::ebuild_merge::MergeOptions::from_env(shell, false);
+    options.config_protect = std::env::var("CONFIG_PROTECT").unwrap_or_default();
+    options.config_protect_mask = std::env::var("CONFIG_PROTECT_MASK").unwrap_or_default();
+    options.set_resolved_features(&features);
+    options.preserve_libs = keep_libs == "1";
+    let backup = features
+        .split_whitespace()
+        .any(|t| t == "unmerge-backup")
+        .then(|| crate::pretend::package_options_from_env(shell, false, Some(&features), None));
+    let portage_tmpdir = std::env::var_os("PORTAGE_TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| root.join("var/tmp"));
+    let scratch = portage_tmpdir.join("portage").join("_unmerge_src");
+    let result =
+        crate::ebuild_merge::unmerge_one_installed(crate::ebuild_merge::UnmergeOneInstalledArgs {
+            root,
+            category,
+            package,
+            pf,
+            also_keep: &[],
+            scratch_dir: &scratch,
+            portage_tmpdir: &portage_tmpdir,
+            options: &options,
+            backup: backup.as_ref(),
+            is_replacement: false,
+            replaced_by_version: None,
+            replacement_preserved: &std::collections::BTreeMap::new(),
+            replacement_needed: &[],
+            deferred_delete: None,
+        });
+    match result {
+        Ok(()) => {
+            crate::elog::flush_echo_summary(&Colorizer::new(false));
+            0
+        }
+        Err(e) => {
+            eprintln!("portuale: remote-unmerge: {e}");
+            1
+        }
+    }
+}
+
+/// `__helper remote-unmerge-post <root> <noinfo>`, run on the client.
+/// Returns the exit code.
+pub(crate) fn run_remote_unmerge_post_helper(argv: &[std::ffi::OsString]) -> i32 {
+    let words: Vec<String> = argv
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let [root, noinfo] = words.as_slice() else {
+        eprintln!("portuale: remote-unmerge-post: missing arguments");
+        return 2;
+    };
+    let root = Path::new(root);
+    let color = Colorizer::new(false);
+    if let Err(e) = crate::info_files::post_merge_info_update(root, &color, false, noinfo == "1") {
+        eprintln!("emerge: {e}");
+        return 1;
+    }
+    crate::preserved_libs::show_preserved_libs_notice(root, &color, false, false);
+    0
 }
 
 /// Drops the removed package from the client's world file.

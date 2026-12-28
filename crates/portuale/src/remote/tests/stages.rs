@@ -1093,14 +1093,16 @@ fn unmerge_script_runs_the_shipped_binary_on_the_vdb_ebuild() {
         mask_list: "",
         portuale_bin: "/w/portuale",
         keep_libs: false,
+        env_exports: "export FEATURES='-sandbox'\n",
     });
     assert!(
         script.contains("OLDVDB='/r/var/db/pkg'/\"$CAT\"/\"$PF\""),
         "{script}"
     );
     assert!(
-        script.contains("'/w/portuale' ebuild \"$OLDEBUILD\" unmerge"),
+        script.contains("'/w/portuale' __helper remote-unmerge"),
         "{script}"
     );
+    assert!(script.contains("export FEATURES='-sandbox'"), "{script}");
     assert!(script.contains("UNMERGE=gone"), "{script}");
 }

@@ -610,11 +610,19 @@ pub(crate) fn run_bundle_stage(
             return ExitCode::from(1);
         }
     };
-    let (_repos, config) = match crate::pretend::load_repos_and_config(&config_dir, env_root.path())
+    let (repos, config) = match crate::pretend::load_repos_and_config(&config_dir, env_root.path())
     {
         Ok(loaded) => loaded,
         Err(message) => {
             eprintln!("mrg: --remote-binpkg: cannot resolve the client config: {message}");
+            return ExitCode::from(1);
+        }
+    };
+    let case_insensitive = crate::global_updates::settings_for(&config).case_insensitive;
+    let moves = match client_pending_moves(ctx, control, &repos, case_insensitive) {
+        Ok(moves) => moves,
+        Err(message) => {
+            eprintln!("mrg: --remote-binpkg: package moves: {message}");
             return ExitCode::from(1);
         }
     };
@@ -626,6 +634,12 @@ pub(crate) fn run_bundle_stage(
     // here (never under `--pretend`, which never reaches this executor).
     if let Err(message) = ensure_client_binary(ctx, control) {
         eprintln!("{message}");
+        return ExitCode::from(1);
+    }
+    if let Some(moves) = &moves
+        && let Err(message) = carry_out_moves(ctx, control, moves)
+    {
+        eprintln!("mrg: --remote-binpkg: package moves: {message}");
         return ExitCode::from(1);
     }
     match run_binpkg_flow(RunBinpkgFlowArgs {
