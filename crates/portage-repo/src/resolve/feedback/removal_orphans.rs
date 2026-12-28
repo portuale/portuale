@@ -193,16 +193,48 @@ pub(crate) fn kept_at_end(args: RemovalOrphansArgs<'_>) -> HashSet<String> {
         }
         _ => None,
     }));
+    kept_at_end_of(PlanEndFacts {
+        root: args.root,
+        config: args.config,
+        repos: args.repos,
+        dynamic_deps: args.dynamic_deps,
+        ignore_built_slot_operator_deps: args.ignore_built_slot_operator_deps,
+        seeds: &seeds,
+        replaced: &replaced,
+        needed: &needed,
+    })
+}
+
+/// What [`kept_at_end_of`] reads: the end of a plan given as facts.
+pub struct PlanEndFacts<'a> {
+    pub root: &'a Path,
+    pub config: &'a portage_profile::Config,
+    pub repos: &'a [RepoConfig],
+    /// `--dynamic-deps`: installed `*DEPEND` is read through the live ebuild.
+    pub dynamic_deps: bool,
+    pub ignore_built_slot_operator_deps: bool,
+    /// The sets, the requested atoms and what the merged packages need.
+    pub seeds: &'a [String],
+    /// Installed `cat/pkg-ver`s the plan replaces or unmerges.
+    pub replaced: &'a HashSet<String>,
+    /// Installed `cat/pkg-ver`s the plan keeps because its walk needs them.
+    pub needed: &'a HashSet<String>,
+}
+
+/// The installed `cat/pkg-ver`s a `--depclean` keeps once the plan is done.
+/// Any other installed package is abandoned.
+#[must_use]
+pub fn kept_at_end_of(end: PlanEndFacts<'_>) -> HashSet<String> {
     depclean_kept(
-        args.root,
-        args.config,
-        args.repos,
-        args.dynamic_deps,
-        args.ignore_built_slot_operator_deps,
-        &seeds,
+        end.root,
+        end.config,
+        end.repos,
+        end.dynamic_deps,
+        end.ignore_built_slot_operator_deps,
+        end.seeds,
         &DepcleanPlanEnd {
-            replaced: &replaced,
-            needed: &needed,
+            replaced: end.replaced,
+            needed: end.needed,
         },
     )
 }
@@ -657,42 +689,6 @@ pub fn installed_blockers(root: &Path, pkg: &InstalledPackage) -> Vec<String> {
         })
         .flatten()
         .filter(|tok| tok.starts_with('!'))
-        .collect()
-}
-
-/// The installed packages among `packages` that a `--depclean` keeps: the plan
-/// cannot unmerge them. `seeds` are the world atoms. Reads installed
-/// `*DEPEND` through the same live overlay `--depclean` uses when
-/// `dynamic_deps` holds, so the keeps-check and `emerge --depclean` agree.
-// Six inputs ride an explicit allow instead of a one-use args struct.
-#[allow(clippy::too_many_arguments)]
-#[must_use]
-pub fn kept_by_depclean(
-    root: &Path,
-    config: &portage_profile::Config,
-    repos: &[RepoConfig],
-    dynamic_deps: bool,
-    ignore_built_slot_operator_deps: bool,
-    seeds: &[String],
-    packages: &[InstalledPackage],
-) -> Vec<InstalledPackage> {
-    let none = HashSet::new();
-    let keeps = depclean_kept(
-        root,
-        config,
-        repos,
-        dynamic_deps,
-        ignore_built_slot_operator_deps,
-        seeds,
-        &DepcleanPlanEnd {
-            replaced: &none,
-            needed: &none,
-        },
-    );
-    packages
-        .iter()
-        .filter(|p| keeps.contains(&p.cpv()))
-        .cloned()
         .collect()
 }
 

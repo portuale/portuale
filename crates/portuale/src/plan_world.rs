@@ -135,6 +135,11 @@ pub(crate) fn run(matches: &ArgMatches) -> ExitCode {
     if !world.refused.is_empty() {
         eprintln!("{}", refused_line(&world));
     }
+    for consumer in &world.abandoned {
+        eprintln!(
+            "plan-world: nothing needs {consumer}, so it holds nothing back; emerge --depclean removes it"
+        );
+    }
     for held in world.held_by_rebuilds() {
         eprintln!("{}", held_line(&held));
         if let Some(line) = unmerge_line(&held) {

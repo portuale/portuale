@@ -28,3 +28,9 @@ rebuilds over the kept set.
 
 ## fn Scan::judge, recorded pins outside the walk (#1460)
 - 2026-12-28: the waiver of #769 holds for every kept consumer, not only a walked one. A recorded pin the tree ebuild lets go makes a rebuild (it re-records the dependencies), also when the tree no longer names the provider at all. Before, such a consumer outside the walk was only named and stayed broken (`outpin`). Charter property 1; the default solver does the same.
+
+## fn Scan::abandoned, fn World::end (#1473)
+- 2026-12-28, charter property 1: a kept consumer a depclean removes at the end of the plan holds nothing in the fast plan either. The definition is the solvers' one, `portage_repo::kept_at_end_of` (the facts form of `kept_at_end`); `World::end` only says what the fast plan's end state is: the seeds (sets plus the dependency atoms of the merged slots the walk from the sets reached), the replaced installed versions and the walked ones kept. A rebuild the walk did not reach adds no seed, else an abandoned consumer built again would keep the next one. No set at all: nobody can tell, everything stays protected.
+- An abandoned consumer is built again only when its tree ebuild accepts every version the plan chooses (`held_back` over `tree_reduced_atoms`), so its rebuild cannot bring a pin that holds a provider (root `a10`). Otherwise it is refused without a `Hold`. Refused abandoned consumers are listed in `World::abandoned`, which `plan_world` prints with `emerge --depclean`.
+- `blockers.rs` judges by the same end state (before: the installed state, so a consumer this plan abandons could still refuse it).
+- Limit: the fast plan judges only consumers with a stale `:=` binding, so a consumer that records a plain pin only is neither held nor named (older than #1473).

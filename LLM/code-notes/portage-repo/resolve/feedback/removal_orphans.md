@@ -77,3 +77,6 @@ Installed packages that a plan's blocker removals leave unmet (backlog #844).
 
 ## fn kept_at_end (#1472)
 2026-12-28: the one definition of "needed" for both solvers (`BrokenPackages`, `drop_abandoned_pins`, `holder_fix`, `tree_refusal_fix`). It is the depclean walk `orphans_of_removals` already used (`plan_end` + `depclean_kept`), seeded with the sets, the requested atoms and `merge_bound_dep_atoms`; uninstalled rows keep nothing either. An unreadable dependency string makes every package count as kept.
+
+## fn kept_at_end_of (#1473)
+- The facts form of `kept_at_end`, for a plan that is not a list of graph rows (`portage-world`). It replaces `kept_by_depclean`, which judged the installed state without the plan's end.

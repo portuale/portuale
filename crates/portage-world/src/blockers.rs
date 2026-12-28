@@ -2,7 +2,7 @@
 //! leaves unmet (owner rule 2026-11-29: the end state of a plan is consistent).
 
 use crate::{DEP_KEYS, Options, Order, World, analyse_banned, load_config, seeds};
-use portage_repo::{InstalledPackage, PlanRemovals};
+use portage_repo::{InstalledPackage, PlanEndFacts, PlanRemovals};
 use portage_use_reduce::{MatchMode, use_reduce_flat};
 use std::collections::{BTreeSet, HashSet};
 
@@ -134,16 +134,19 @@ pub fn analyse_with_blockers(opts: &Options) -> Result<BlockerPlan, String> {
         // No `--dynamic-deps` flag reaches this crate, so the keeps-check
         // uses the dispatch default (on): the live overlay, as `--depclean`.
         let (dynamic_deps, ignore_built_slot_operator_deps) = (true, false);
-        if let Some(kept) = portage_repo::kept_by_depclean(
-            &opts.root,
-            &config,
-            &repos,
+        // What a depclean keeps once this plan is done: it alone holds a plan.
+        let end = world.end();
+        let kept_at_end = portage_repo::kept_at_end_of(PlanEndFacts {
+            root: &opts.root,
+            config: &config,
+            repos: &repos,
             dynamic_deps,
             ignore_built_slot_operator_deps,
-            &seeds,
-            &holders,
-        )
-        .first()
+            seeds: &end.seeds,
+            replaced: &end.replaced,
+            needed: &end.needed,
+        });
+        if let Some(kept) = holders.iter().find(|h| kept_at_end.contains(&h.cpv()))
             && let Some(row) = blocked
                 .iter()
                 .find(|b| b.held && b.target.cpv() == kept.cpv())
@@ -164,12 +167,12 @@ pub fn analyse_with_blockers(opts: &Options) -> Result<BlockerPlan, String> {
             repos: &repos,
             dynamic_deps,
             ignore_built_slot_operator_deps,
-            seeds: &seeds,
+            seeds: &end.seeds,
             merged: &merged,
             walked: &walked,
             removed: targets.clone(),
-            replaced: HashSet::new(),
-            needed: HashSet::new(),
+            replaced: end.replaced.clone(),
+            needed: end.needed.clone(),
         });
         let removal_owners: BTreeSet<&str> = blocked
             .iter()
@@ -193,16 +196,7 @@ pub fn analyse_with_blockers(opts: &Options) -> Result<BlockerPlan, String> {
                 .filter(|b| !b.held)
                 .map(|b| b.target.clone())
                 .collect();
-            if let Some(kept) = portage_repo::kept_by_depclean(
-                &opts.root,
-                &config,
-                &repos,
-                dynamic_deps,
-                ignore_built_slot_operator_deps,
-                &seeds,
-                &targets_only,
-            )
-            .first()
+            if let Some(kept) = targets_only.iter().find(|t| kept_at_end.contains(&t.cpv()))
                 && let Some(row) = blocked
                     .iter()
                     .find(|b| !b.held && b.target.cpv() == kept.cpv())

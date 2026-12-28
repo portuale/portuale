@@ -559,6 +559,8 @@ impl Options {
 
 /// The outcome of [`analyse`]: every package slot with its versions in final order.
 pub struct World {
+    /// The atoms the walk started from: `@world` and the extra sets.
+    pub(crate) sets: Vec<String>,
     /// How many distinct atoms were followed.
     pub atoms: usize,
     pub slots: Vec<SlotSet>,
@@ -585,6 +587,9 @@ pub struct World {
     /// The stale slot-operator bindings the plan does not repair
     /// ([`RefusedBinding`]): kept consumers the scan refused, each named once.
     pub refused: Vec<RefusedBinding>,
+    /// The consumers of `refused` that a depclean removes (`cat/pkg`): they
+    /// hold nothing back.
+    pub abandoned: BTreeSet<String>,
     /// The consumers outside the walk that the plan keeps as they are, whose
     /// recorded pins hold a provider where it is ([`Hold`]).
     pub holds: Vec<Hold>,
@@ -888,6 +893,7 @@ fn analyse_with(
         }
         world.rebuilds = rebuilds;
         world.refused = stale.refused;
+        world.abandoned = stale.abandoned;
         world.holdable = stale.holdable;
         world.bootstrap = bootstrap::select(&world, ctx.1);
         return Ok(world);
@@ -907,6 +913,7 @@ fn judge(
             rebuild: rebuild::every_kept(world, &opts.root),
             refused: Vec::new(),
             holdable: Vec::new(),
+            abandoned: BTreeSet::new(),
         }
     } else {
         let memos = Memos::new(
@@ -952,6 +959,7 @@ fn walk(
             .or_default()
             .insert("@world".into());
     }
+    let sets: Vec<String> = seeds.iter().cloned().collect();
     let mut frontier: Vec<String> = seeds.into_iter().collect();
     // A package the plan builds again is followed even when the world does
     // not reach it; it asks for itself.
@@ -1033,12 +1041,12 @@ fn walk(
         memo: &memo,
         unique: opts.unique,
     };
-    let sets: Vec<Vec<reorder::SlotSet>> =
+    let reordered: Vec<Vec<reorder::SlotSet>> =
         parallel_map(&jobs, opts.threads, |((cat, pkg), atoms)| {
             reorder::reorder(cat, pkg, atoms, &ctx)
         });
 
-    let slots: Vec<SlotSet> = sets.into_iter().flatten().collect();
+    let slots: Vec<SlotSet> = reordered.into_iter().flatten().collect();
     let unmatched = unmatched
         .into_iter()
         .map(|atom| {
@@ -1065,6 +1073,7 @@ fn walk(
         }
     }
     Ok(World {
+        sets,
         atoms: done.len(),
         slots,
         unmatched,
@@ -1074,6 +1083,7 @@ fn walk(
         walked: BTreeSet::new(),
         rebuilds: BTreeSet::new(),
         refused: Vec::new(),
+        abandoned: BTreeSet::new(),
         holds: Vec::new(),
         holdable: Vec::new(),
         hold_refusals: Vec::new(),
@@ -1927,8 +1937,28 @@ mod tests {
 
     /// One scratch world for the consumer-outside-the-walk tests: `ebuilds`
     /// are added to a copy of the fixture tree, `installed` to the VDB, and
-    /// `recorded` writes `(cpf, key, text)` into the installed entries.
+    /// `recorded` writes `(cpf, key, text)` into the installed entries. A
+    /// depclean keeps every installed package: the world also holds a package
+    /// with no ebuild left that needs them all.
     fn outside_world(
+        world_atoms: &[&str],
+        ebuilds: &[TestEbuild],
+        installed: &[(&str, &str)],
+        recorded: &[(&str, &str, &str)],
+    ) -> World {
+        let needed: Vec<String> = installed
+            .iter()
+            .map(|(cpf, _)| cpf.rsplit_once('-').unwrap().0.to_string())
+            .collect();
+        let needed = needed.join(" ");
+        let world_atoms = [world_atoms, &["dev-libs/wkeeper"]].concat();
+        let installed = [installed, &[("dev-libs/wkeeper-1", "0")]].concat();
+        let recorded = [recorded, &[("wkeeper-1", "RDEPEND", needed.as_str())]].concat();
+        unkept_world(&world_atoms, ebuilds, &installed, &recorded)
+    }
+
+    /// [`outside_world`] with nothing but `world_atoms` keeping a package.
+    fn unkept_world(
         world_atoms: &[&str],
         ebuilds: &[TestEbuild],
         installed: &[(&str, &str)],
@@ -2114,6 +2144,34 @@ mod tests {
             "{:?}",
             world.slots.iter().map(|s| &s.cp).collect::<Vec<_>>()
         );
+    }
+
+    /// Charter property 1: a consumer a depclean removes holds nothing. The
+    /// provider moves, the consumer is not built again and is listed.
+    #[test]
+    fn an_abandoned_consumer_holds_nothing() {
+        let world = unkept_world(
+            &["dev-libs/w827prov"],
+            &[
+                ("dev-libs/w827prov-1", "0/1", &[]),
+                ("dev-libs/w827prov-2", "0/2", &[]),
+                (
+                    "dev-libs/w827user-1",
+                    "0",
+                    &[("RDEPEND", "=dev-libs/w827prov-1*")],
+                ),
+            ],
+            &[("dev-libs/w827prov-1", "0/1"), ("dev-libs/w827user-1", "0")],
+            &[("w827user-1", "RDEPEND", "dev-libs/w827prov:0/1=")],
+        );
+        assert!(world.holds.is_empty(), "{:?}", world.holds);
+        assert!(world.rebuilds.is_empty(), "{:?}", world.rebuilds);
+        assert_eq!(
+            world.abandoned.iter().collect::<Vec<_>>(),
+            ["dev-libs/w827user"]
+        );
+        let prov = world.slots.iter().find(|s| s.cp == "dev-libs/w827prov");
+        assert!(prov.and_then(|s| s.change()).is_some());
     }
 
     /// The same, when no version of the package accepts the held provider:

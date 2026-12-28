@@ -40,8 +40,8 @@ pub(crate) use pin_hold::{
 };
 pub(crate) use rebuild_if_restart::*;
 pub use removal_orphans::{
-    Orphan, PlanRemovals, RemovalOrphans, blocker_refusal, installed_blockers, kept_by_depclean,
-    plan_removal_orphans, removal_order,
+    Orphan, PlanEndFacts, PlanRemovals, RemovalOrphans, blocker_refusal, installed_blockers,
+    kept_at_end_of, plan_removal_orphans, removal_order,
 };
 pub(crate) use removal_orphans::{
     RemovalOrphansArgs, alternative_owner_plan_ok, alternative_owner_request, blocked_orphans,

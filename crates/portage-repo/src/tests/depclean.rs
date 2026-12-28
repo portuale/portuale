@@ -1379,7 +1379,7 @@ fn depclean_cleanlist_dynamic_deps_sees_a_no_revbump_rdepend_addition() {
 /// Same live shape as
 /// `depclean_cleanlist_dynamic_deps_sees_a_no_revbump_rdepend_addition`
 /// above (Portage `FakeVartree._apply_dynamic_deps`), judged
-/// through `kept_by_depclean` instead of the cleanlist.
+/// through `kept_at_end_of` instead of the cleanlist.
 #[test]
 fn depclean_kept_sees_a_no_revbump_rdepend_addition() {
     use md5::Digest as _;
@@ -1439,30 +1439,25 @@ fn depclean_kept_sees_a_no_revbump_rdepend_addition() {
         eclass_overrides: Vec::new(),
     }];
     let seeds = vec!["dev-libs/kcworld".to_string()];
-    let installed = all_installed_packages(&root);
     let kept = |dynamic_deps: bool| {
-        kept_by_depclean(
-            &root,
-            &test_config(),
-            &repos,
+        let none = HashSet::new();
+        kept_at_end_of(PlanEndFacts {
+            root: &root,
+            config: &test_config(),
+            repos: &repos,
             dynamic_deps,
-            false,
-            &seeds,
-            &installed,
-        )
+            ignore_built_slot_operator_deps: false,
+            seeds: &seeds,
+            replaced: &none,
+            needed: &none,
+        })
     };
     // The snapshot stands: `kcdep2` looks removable.
-    let stale: Vec<String> = kept(false).iter().map(InstalledPackage::cpv).collect();
-    assert!(
-        !stale.contains(&"dev-libs/kcdep2-1.0".to_string()),
-        "{stale:?}"
-    );
+    let stale = kept(false);
+    assert!(!stale.contains("dev-libs/kcdep2-1.0"), "{stale:?}");
     // The overlay keeps it, as `--depclean` does.
-    let live: Vec<String> = kept(true).iter().map(InstalledPackage::cpv).collect();
-    assert!(
-        live.contains(&"dev-libs/kcdep2-1.0".to_string()),
-        "{live:?}"
-    );
+    let live = kept(true);
+    assert!(live.contains("dev-libs/kcdep2-1.0"), "{live:?}");
     std::fs::remove_dir_all(&root).ok();
 }
 

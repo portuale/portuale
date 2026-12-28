@@ -1,5 +1,6 @@
 //! Installed packages a plan keeps but must build again.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -53,6 +54,60 @@ impl World {
     }
 }
 
+/// The end of a plan as a depclean reads it.
+pub(crate) struct PlanEnd {
+    /// The sets and what the merged packages the sets reach need.
+    pub(crate) seeds: Vec<String>,
+    /// Installed `cat/pkg-ver`s the plan replaces with another version.
+    pub(crate) replaced: HashSet<String>,
+    /// Installed `cat/pkg-ver`s the walk from the sets keeps.
+    pub(crate) needed: HashSet<String>,
+}
+
+impl World {
+    /// The [`PlanEnd`] of this plan.
+    pub(crate) fn end(&self) -> PlanEnd {
+        let merged: Vec<&crate::SlotSet> = self
+            .slots
+            .iter()
+            .filter(|s| self.change(s).is_some())
+            .collect();
+        let merged_cps: HashSet<&str> = merged.iter().map(|s| s.cp.as_str()).collect();
+        let mut seeds = self.sets.clone();
+        seeds.extend(
+            merged
+                .iter()
+                .filter(|s| self.walked.contains(&s.node()))
+                .filter_map(|s| self.node_atoms.get(&s.node()))
+                .flat_map(|atoms| atoms.keys())
+                .filter(|a| {
+                    portage_dep::parse_atom(a).is_some_and(|a| {
+                        !merged_cps.contains(format!("{}/{}", a.category, a.package).as_str())
+                    })
+                })
+                .cloned(),
+        );
+        let replaced = merged
+            .iter()
+            .filter_map(|s| {
+                let have = s.installed.as_ref()?;
+                (s.chosen()?.version != *have).then(|| format!("{}-{have}", s.cp))
+            })
+            .collect();
+        let needed = self
+            .slots
+            .iter()
+            .filter(|s| self.walked.contains(&s.node()) && self.change(s).is_none())
+            .filter_map(|s| Some(format!("{}-{}", s.cp, s.installed.as_ref()?)))
+            .collect();
+        PlanEnd {
+            seeds,
+            replaced,
+            needed,
+        }
+    }
+}
+
 /// A stale slot-operator binding the plan does not repair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefusedBinding {
@@ -100,6 +155,8 @@ pub(crate) struct StaleBindings {
     pub(crate) rebuild: BTreeSet<String>,
     pub(crate) refused: Vec<RefusedBinding>,
     pub(crate) holdable: Vec<Hold>,
+    /// The consumers of `refused` that a depclean removes.
+    pub(crate) abandoned: BTreeSet<String>,
 }
 
 /// The recorded `USE` of the installed `key`, `+`/`-` markers stripped.
@@ -249,6 +306,8 @@ struct Scan<'a> {
     config: &'a Config,
     config_root: &'a std::path::Path,
     root: &'a std::path::Path,
+    /// What a depclean keeps at the end of the plan, read when first asked.
+    kept: OnceCell<HashSet<String>>,
 }
 
 /// The refusal of `atom` for the kept `installed` consumer.
@@ -273,6 +332,29 @@ struct HoldBack {
 }
 
 impl Scan<'_> {
+    /// Whether a depclean removes `installed`, at `node`, once the plan is
+    /// done (charter property 1). Without any set nobody can tell.
+    fn abandoned(&self, node: &str, installed: &portage_repo::InstalledPackage) -> bool {
+        if self.world.sets.is_empty() || self.world.walked.contains(node) {
+            return false;
+        }
+        let kept = self.kept.get_or_init(|| {
+            let end = self.world.end();
+            portage_repo::kept_at_end_of(portage_repo::PlanEndFacts {
+                root: self.root,
+                config: self.config,
+                repos: self.memos.repos,
+                // No `--dynamic-deps` flag reaches this crate: the default.
+                dynamic_deps: true,
+                ignore_built_slot_operator_deps: false,
+                seeds: &end.seeds,
+                replaced: &end.replaced,
+                needed: &end.needed,
+            })
+        });
+        !kept.contains(&installed.cpv())
+    }
+
     /// The sub-slot and `cat/pkg-ver` of the provider version the plan leaves
     /// behind in `(category, package, slot)`: the chosen version when the
     /// plan changes the slot, else the installed one. `None` when neither
@@ -523,6 +605,26 @@ impl Scan<'_> {
         // ebuild accepts the new provider: building it again drops the pin.
         let hits = self.held_back(installed, &reduced);
         let pinned = !hits.is_empty();
+        // An abandoned consumer holds nothing: it is built again only when
+        // its tree accepts every version the plan chooses.
+        if self.abandoned(node, installed) {
+            let free = tree_reduced_atoms(tree_args, keys)
+                .is_some_and(|atoms| self.held_back(installed, &atoms).is_empty());
+            if free {
+                return Ok(pinned || tree_names_provider(tree_args));
+            }
+            return Err(match hits.into_iter().next() {
+                Some(hit) => hit.refusal.into(),
+                None => {
+                    let provider = portage_repo::parse_dep_atom(first, "rebuild_stale")
+                        .and_then(|a| {
+                            self.final_provider((&a.category, &a.package, a.slot.as_deref()?))
+                        })
+                        .map(|(_, cpv)| cpv);
+                    refuse(installed, first, provider).into()
+                }
+            });
+        }
         if pinned {
             let tree = tree_reduced_atoms(tree_args, keys);
             let hold = (!walked).then(|| self.hold_of(installed, &hits)).flatten();
@@ -584,7 +686,9 @@ pub(crate) fn slot_operator(
         config,
         config_root,
         root,
+        kept: OnceCell::new(),
     };
+    let mut abandoned = BTreeSet::new();
     let mut rebuild = BTreeSet::new();
     let mut refused: Vec<RefusedBinding> = Vec::new();
     let mut holdable: Vec<Hold> = Vec::new();
@@ -595,6 +699,9 @@ pub(crate) fn slot_operator(
             }
             Ok(false) => {}
             Err(refusal) => {
+                if scan.abandoned(&node, &installed) {
+                    abandoned.insert(refusal.binding.consumer.clone());
+                }
                 holdable.extend(refusal.hold.map(|h| *h));
                 refused.push(refusal.binding);
             }
@@ -606,6 +713,7 @@ pub(crate) fn slot_operator(
         rebuild,
         refused,
         holdable,
+        abandoned,
     }
 }
 
