@@ -1643,3 +1643,11 @@ the same on a client whose shell has `umask 077`. Unit tests in `sestante`,
 `portuale-agent`, `portage-util` and `portage-binpkg` pin that what must stay
 private asks for its own mode. Not proved here: the glibc and bash test merge
 and the container beds, left for the end of the batch; a real ssh client.
+
+**#1469 (2026-12-28).** The agent publishes a job's final state after its last event lines, waiting at most two seconds because a process the job leaves behind keeps the pipe open. `cargo test --release -p portuale-agent --test runner -- done_comes held_open` covers both.
+
+**#1473 (2026-12-28).** `test_plan_world.py` (`test_1473_*`, `test_773_*`, `test_838_*`): `mrg --plan-world` holds nothing for a package a depclean would remove, takes the new provider and names the consumer; it still holds for one a depclean keeps.
+
+**#1474 (2026-12-28).** `test_pubgrub_holds_the_provider_for_a_consumer_in_the_world`: `--solver=pubgrub` names the consumer it holds a provider for, once, and prints no note on roots where nothing is held.
+
+**#1463, not closed (2026-12-28).** The duplicate dependency copy of the pubgrub engine is 8 % of its heap, not the main cost; profile and patch in `LLM/evidence/02.1463/`.
