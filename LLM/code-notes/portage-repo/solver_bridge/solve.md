@@ -47,6 +47,10 @@ PubGrub solve driver: autounmask relaxation, stale-binary masking, holder/tree-p
 
 - 2026-12-28 (#1472): only a holder a depclean keeps may withhold a move (`kept_after_contains`, computed for the first broken holder only). Another reached holder follows when it has a route and more than the replaced packages reached it; it never withholds. `tree_refusal_fix` likewise withholds only for a kept consumer. This corrects the older lines here and under `tree_refusal_fix` that hold a provider for a consumer outside the world (`a10pin`, `pull`).
 
+## fn kept_back_updates
+
+- 2026-12-28 (#1474): under `--update --deep` an installed consumer is expanded in the solve, so its recorded pin keeps the provider and no move reaches `holder_fix`: the hold had no note. These providers (update requested, reached, nothing bound for the slot) are judged with their newest visible version and only file the `holder_routes` note; they add no pin or rebuild request. A provider with no route-less kept holder gets no note. A provider withheld in an earlier round is found again here, so `add_hold_notes` names each `(category, package, slot)` once. That also removes the doubled block of root `a10` under a plain `--update`, where two rounds filed the same note.
+
 ## fn solve_scanned_rebuilds
 - Backlog numbers removed from the comment (original text): A rebuild the slot-operator scan added after the solve has no dependencies in the plan: past a `--deep=N` bound its package was a kept leaf, so what the rebuilt package needs (a `||` arm that only the new provider selects) was never solved. Ask for it as a rebuild member, so the next round expands its dependencies (#811), and carry its `(provider, consumer)` display pair, which only the scan files.
 

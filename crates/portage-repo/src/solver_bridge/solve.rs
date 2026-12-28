@@ -371,7 +371,7 @@ pub(crate) fn resolve_pubgrub_rounds(
             }
             Err(_) if last.is_some() => {
                 let (mut result, atoms) = last.take().expect("checked");
-                result.held_back_no_route = seen.no_route;
+                add_hold_notes(&mut result, seen.no_route);
                 name_holder_parents(&mut result, &seen.parents, &seen.rebuilt);
                 drop_unrequired_pins(&mut result, &req.atoms, &atoms);
                 return Ok(result);
@@ -397,7 +397,7 @@ pub(crate) fn resolve_pubgrub_rounds(
         let asks_more_use = (req.usepkg || req.usepkgonly) && note_asked_use(&result, &mut opts);
         if stale.is_empty() && fresh_rebuild.is_empty() && fresh_atoms.is_empty() && !asks_more_use
         {
-            result.held_back_no_route = seen.no_route;
+            add_hold_notes(&mut result, seen.no_route);
             name_holder_parents(&mut result, &seen.parents, &seen.rebuilt);
             drop_unrequired_pins(&mut result, &req.atoms, &opts.extra_atoms);
             return Ok(result);
@@ -408,11 +408,20 @@ pub(crate) fn resolve_pubgrub_rounds(
         opts.extra_atoms.extend(fresh_atoms);
     }
     resolve_pubgrub_at(req, &opts).map(|(mut result, _, _)| {
-        result.held_back_no_route = seen.no_route;
+        add_hold_notes(&mut result, seen.no_route);
         name_holder_parents(&mut result, &seen.parents, &seen.rebuilt);
         drop_unrequired_pins(&mut result, &req.atoms, &opts.extra_atoms);
         result
     })
+}
+
+/// Put the notes of every round before the ones the final solve itself found,
+/// naming each held provider once.
+fn add_hold_notes(result: &mut GraphResult, mut notes: Vec<super::HeldBackNoRoute>) {
+    notes.append(&mut result.held_back_no_route);
+    let mut named = HashSet::new();
+    notes.retain(|n| named.insert((n.category.clone(), n.package.clone(), n.slot.clone())));
+    result.held_back_no_route = notes;
 }
 
 /// The refusal for a held provider the plan cannot keep: the world or requested
@@ -834,6 +843,7 @@ pub(crate) fn resolve_pubgrub_at(
     if matches!(req.deep, Deep::Bounded(_)) {
         solve_scanned_rebuilds(&result.entries, &result.abi_rebuilds, &mut fix);
     }
+    result.held_back_no_route = std::mem::take(&mut fix.kept_notes);
     Ok((result, stale, fix))
 }
 
@@ -844,6 +854,8 @@ pub(crate) struct HolderFix {
     pub(crate) atoms: Vec<String>,
     /// Withheld moves with a route-less holder, for the note.
     pub(crate) no_route: Vec<super::HeldBackNoRoute>,
+    /// Notes for providers the solve itself kept for a route-less holder.
+    pub(crate) kept_notes: Vec<super::HeldBackNoRoute>,
     /// `(holder, provider)` as `(category, package)`: why a holder joins the plan.
     pub(crate) parents: Vec<super::Followers>,
     /// `(provider_cpv, holder_cpv)` of each holder the plan rebuilds because its provider
@@ -898,20 +910,43 @@ pub(crate) fn holder_fix(
             .contains(&(c.to_string(), p.to_string()))
     };
     let kept = std::cell::OnceCell::new();
-    for e in entries {
-        let Some(new_ver) = bound(e) else { continue };
-        let provider = (e.category.clone(), e.package.clone());
-        let slot = e.slot.as_deref().unwrap_or("0");
+    let planned = entries.iter().filter_map(|e| {
+        Some(ProviderStep {
+            category: e.category.clone(),
+            package: e.package.clone(),
+            slot: e.slot.clone().unwrap_or_else(|| "0".to_string()),
+            sub_slot: e.sub_slot.clone(),
+            version: bound(e)?,
+            planned: true,
+        })
+    });
+    let solved = PlanView {
+        req,
+        lazy,
+        installed,
+        entries,
+        keys,
+    };
+    let kept_back = kept_back_updates(&solved, asked, &reachable);
+    for step in planned.chain(kept_back) {
+        let ProviderStep {
+            category,
+            package,
+            slot,
+            sub_slot,
+            version: new_ver,
+            planned: in_plan,
+        } = step;
+        let provider = (category.clone(), package.clone());
+        let slot = slot.as_str();
         let new = format!(
             // match-str-ok: merge-list entry (Option slot/sub-slot), not a Candidate
-            "{}/{}-{new_ver}:{slot}/{}",
-            e.category,
-            e.package,
-            e.sub_slot.as_deref().unwrap_or(slot)
+            "{category}/{package}-{new_ver}:{slot}/{}",
+            sub_slot.as_deref().unwrap_or(slot)
         );
         let Some(old) = installed
             .iter()
-            .find(|i| i.category == e.category && i.package == e.package && i.slot == slot)
+            .find(|i| i.category == category && i.package == package && i.slot == slot)
         else {
             continue;
         };
@@ -919,7 +954,7 @@ pub(crate) fn holder_fix(
         let mut broken: Vec<((String, String, String), String)> = Vec::new();
         for holder in installed {
             if !reachable.contains(&(holder.category.clone(), holder.package.clone()))
-                || (holder.category == e.category && holder.package == e.package)
+                || (holder.category == category && holder.package == package)
             {
                 continue;
             }
@@ -1022,14 +1057,14 @@ pub(crate) fn holder_fix(
             skipped_version: &new_ver,
             holders: &broken,
         });
-        let plan = PlanView {
-            req,
-            lazy,
-            installed,
-            entries,
-            keys,
-        };
-        let required = || plan_requires_move(&plan, &provider, &old_str);
+        if !in_plan {
+            // The solve already keeps it: nothing to ask for, only the holder to name.
+            if needed {
+                fix.kept_notes.extend(note);
+            }
+            continue;
+        }
+        let required = || plan_requires_move(&solved, &provider, &old_str);
         if note.is_some()
             || !(super::request_updates(asked, req.update, &req.deep, &provider) || required())
         {
@@ -1041,7 +1076,7 @@ pub(crate) fn holder_fix(
             fix.no_route.extend(note);
             fix.withheld.push(provider.clone());
             fix.atoms
-                .push(format!("={}/{}-{}", e.category, e.package, old.version));
+                .push(format!("={category}/{package}-{}", old.version));
         } else {
             for (((c, p, v), _), route) in broken.iter().zip(routes) {
                 fix.parents.push(((c.clone(), p.clone()), provider.clone()));
@@ -1050,7 +1085,7 @@ pub(crate) fn holder_fix(
                 let target = route.version;
                 let request = if target == *v {
                     fix.rebuilt.push((
-                        format!("{}/{}-{new_ver}", e.category, e.package),
+                        format!("{category}/{package}-{new_ver}"),
                         format!("{c}/{p}-{v}"),
                     ));
                     let cpv = format!("{c}/{p}-{v}");
@@ -1066,6 +1101,74 @@ pub(crate) fn holder_fix(
         }
     }
     fix
+}
+
+/// One provider the holder pass judges: a version the plan moves it to, or
+/// the newest one the solve left behind.
+struct ProviderStep {
+    category: String,
+    package: String,
+    slot: String,
+    sub_slot: Option<String>,
+    version: String,
+    planned: bool,
+}
+
+/// Installed packages the request wants updated that the solve left where they
+/// are, each with the newest visible version of its slot. An installed holder
+/// in the solve can keep a provider back before any move is proposed.
+fn kept_back_updates(
+    plan: &PlanView<'_>,
+    asked: &[String],
+    reachable: &HashSet<(String, String)>,
+) -> Vec<ProviderStep> {
+    let PlanView {
+        req,
+        lazy,
+        installed,
+        entries,
+        ..
+    } = *plan;
+    let mut out = Vec::new();
+    for inst in installed {
+        let provider = (inst.category.clone(), inst.package.clone());
+        let touched = |e: &GraphEntry| {
+            (&e.category, &e.package) == (&provider.0, &provider.1)
+                && (matches!(e.outcome, PretendOutcome::Uninstall { .. })
+                    || (super::merge_bound_version(&e.outcome).is_some()
+                        && e.slot.as_deref().unwrap_or("0") == inst.slot))
+        };
+        if !reachable.contains(&provider)
+            || entries.iter().any(touched)
+            || !super::request_updates(asked, req.update, &req.deep, &provider)
+        {
+            continue;
+        }
+        let Ok(records) = lazy.load_versions(&format!("{}/{}", provider.0, provider.1)) else {
+            continue;
+        };
+        let parse = |v: &str| portage_solver::Version::parse(v).ok();
+        let Some(installed_version) = parse(&inst.version) else {
+            continue;
+        };
+        let newest = records
+            .iter()
+            .filter(|r| r.slot == inst.slot)
+            .filter_map(|r| Some((parse(&r.version)?, r)))
+            .filter(|(v, _)| *v > installed_version)
+            .max_by(|a, b| a.0.cmp(&b.0));
+        if let Some((_, record)) = newest {
+            out.push(ProviderStep {
+                category: provider.0,
+                package: provider.1,
+                slot: inst.slot.clone(),
+                sub_slot: Some(record.sub_slot.clone()),
+                version: record.version.clone(),
+                planned: false,
+            });
+        }
+    }
+    out
 }
 
 /// A rebuild the slot-operator scan added after the solve has no dependencies in the
