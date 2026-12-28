@@ -19,6 +19,7 @@ Alternate `--solver=` backend: PubGrub over the same repo facts.
 - `collect_bridge_blockers_selected` files blockers only from the ranked chosen `||` arm: a blocker in an unchosen arm never applies; a ghost `--onlydeps` target row's blockers are not collected (the target is not merged).
 - `apply_overlap_dnf` flattens one-branch `||` groups to conjunctions, calls the shared `overlap_dnf_specs` on the rest, dedupes atoms inside each alternative and orders alternatives by distinct package count (`minimize_slots`'s fewer-new-slots bias). `join_same_package_atoms` also joins slot-pinned sibling atoms and recurses into `||` branches, so a DNF conjunction like `b b:1` pins `b` to the one joint slot. The installed-consumer DNF gap in `resolve/or_preference.rs::installed_consumer_or_selection` is outside solver_bridge and stays open.
 - Post-solve validation checks a bare `virtual/*` atom's `[use]` deps: the edge is deferred (`disjunctive`) for ordering but has the `u32::MAX` alt sentinel, so only real `||` branches stay skipped.
+- Under `--update --deep=N`, `KeptInstalled::update_allowed` holds the cps within the update reach (min depth `<= N`); installed packages beyond it are registered `InstalledPolicy::Lock`, so `prefer_update` does not move them.
 
 ## fn resolve_resolvo (deleted in #755 with the `Resolvo` backend)
 - Removal record: USE resolved per version (memoized, so each ran once). Per-version USE rode in each `PackageMetadata::use_flags`; the provider-level config stayed default (no globally-forced flags).

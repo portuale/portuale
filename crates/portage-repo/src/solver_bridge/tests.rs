@@ -3344,6 +3344,7 @@ fn s6_kept(installed: &[&str], rebuild: &[&str], deep: bool) -> super::KeptInsta
         deep,
         offers_installed_only: deep,
         deep_allowed: None,
+        update_allowed: None,
         with_bdeps: false,
     }
 }

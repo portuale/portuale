@@ -432,8 +432,13 @@ pub(crate) fn pubgrub_provider(
         };
         let (iuse_set, use_set) =
             installed_pkg_iuse_and_use(&req.root, &inst.category, &inst.package, &inst.version);
+        let beyond_update = kept.update_allowed.as_ref().is_some_and(|allowed| {
+            !allowed.contains(&format!("{}/{}", inst.category, inst.package))
+        });
         let policy = if kept.rebuild.contains(&inst.cpv()) {
             InstalledPolicy::Rebuild
+        } else if beyond_update {
+            InstalledPolicy::Lock
         } else {
             InstalledPolicy::Favor
         };
