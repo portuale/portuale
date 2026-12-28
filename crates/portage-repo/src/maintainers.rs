@@ -67,16 +67,6 @@ pub fn maintainer_emails(xml: &str) -> Vec<String> {
         .collect()
 }
 
-/// The `<herd>` names of `xml` in document order. Portage's query matcher
-/// reads `<maintainer>` e-mails only; herds ride along for completeness.
-pub fn herds(xml: &str) -> Vec<String> {
-    blocks(xml, "herd")
-        .into_iter()
-        .map(|(_, text)| text.trim().to_string())
-        .filter(|h| !h.is_empty())
-        .collect()
-}
-
 /// `xml` with its `<upstream>...</upstream>` blocks removed, for the
 /// package-maintainer view (`equery meta` keeps upstream entries separate).
 pub fn without_upstream(xml: &str) -> String {
@@ -193,7 +183,6 @@ mod tests {
         assert_eq!(all[0].line(true), "alice@example.com (Alice) - Lead");
         assert_eq!(all[0].line(false), "alice@example.com");
         assert_eq!(maintainer_emails(xml), ["alice@example.com", "u@v"]);
-        assert_eq!(herds(xml), ["testherd"]);
         let pkg = maintainers(&without_upstream(xml));
         assert_eq!(pkg, [all[0].clone()]);
     }

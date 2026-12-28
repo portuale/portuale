@@ -24,9 +24,12 @@ fn news_item_format_and_valid_gate_the_1x_vs_2x_atom_split() {
         "dev-libs/foo[bar]",
         "dev-libs/foo[bar(+)]",
     ] {
-        assert!(news_item_valid(&item("2.0", a)), "2.x {a} valid");
+        assert!(
+            news_item_invalid_lines(&item("2.0", a)).is_empty(),
+            "2.x {a} valid"
+        );
     }
-    assert!(news_item_valid(&item("1.0", "dev-libs/foo")));
+    assert!(news_item_invalid_lines(&item("1.0", "dev-libs/foo")).is_empty());
     for a in [
         "dev-libs/foo:2",
         "dev-libs/foo:2/3",
@@ -35,10 +38,13 @@ fn news_item_format_and_valid_gate_the_1x_vs_2x_atom_split() {
         "dev-libs/foo[bar]",
         "dev-libs/foo[bar(+)]",
     ] {
-        assert!(!news_item_valid(&item("1.0", a)), "1.x {a} invalid");
+        assert!(
+            !news_item_invalid_lines(&item("1.0", a)).is_empty(),
+            "1.x {a} invalid"
+        );
     }
-    assert!(!news_item_valid(&item("2.0", "dev-libs/foo[[bad")));
-    assert!(!news_item_valid("Display-If-Installed: dev-libs/foo\n"));
+    assert!(!news_item_invalid_lines(&item("2.0", "dev-libs/foo[[bad")).is_empty());
+    assert!(!news_item_invalid_lines("Display-If-Installed: dev-libs/foo\n").is_empty());
 }
 
 #[test]
@@ -148,18 +154,13 @@ fn news_profile_and_keyword_restrictions_match_like_portage() {
         &no_profile
     ));
     // A 1.x `*` anywhere but a trailing `/*` fails the whole item; a 2.x one never does.
-    assert!(news_item_valid(&item(
-        "1.0",
-        "Display-If-Profile: default/*"
-    )));
-    assert!(!news_item_valid(&item(
-        "1.0",
-        "Display-If-Profile: default/*/amd64"
-    )));
-    assert!(news_item_valid(&item(
-        "2.0",
-        "Display-If-Profile: default/*/amd64"
-    )));
+    assert!(news_item_invalid_lines(&item("1.0", "Display-If-Profile: default/*")).is_empty());
+    assert!(
+        !news_item_invalid_lines(&item("1.0", "Display-If-Profile: default/*/amd64")).is_empty()
+    );
+    assert!(
+        news_item_invalid_lines(&item("2.0", "Display-If-Profile: default/*/amd64")).is_empty()
+    );
 }
 
 #[test]

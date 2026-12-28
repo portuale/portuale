@@ -734,40 +734,7 @@ pub(crate) fn all_masked_report(
     render_all_masked_block(xinfo, masked, &notes, set_member_of, false)
 }
 
-/// Binary-only twin of [`all_masked_report`] for `--usepkgonly`, where
-/// ebuilds are ineligible rather than masked: when every version-matching
-/// binary is masked, the block lists the binary rows (Portage's
-/// `_show_unsatisfied_dep` over the binary pool). `None` when no binary
-/// matches by version, or when some match is actually visible (then the
-/// resolve proceeds, or the ebuild-side paths below report).
-// Portage: S0 cell `F-binary-rewritten` (`emerge -pv --usepkgonly=y
-// app-misc/t341-good` against the rewritten `RDEPEND`).
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn all_binary_masked_report(
-    binaries: &[Candidate],
-    atom_str: &str,
-    config: &portage_profile::Config,
-    xinfo: &str,
-) -> Option<String> {
-    all_binary_masked_report_with_respect_use(AllBinaryMaskedReportArgs {
-        binaries,
-        atom_str,
-        config,
-        xinfo,
-        gate: BinaryGate {
-            respect_use: false,
-            newuse: false,
-            changed_use: false,
-            user_patches: false,
-            ebuilds: &[],
-            changed_deps: None,
-            ebuild_required: None,
-        },
-        binary_header: true,
-    })
-}
-
-/// [`all_binary_masked_report`] with the respect-use gate threaded through:
+/// Binary-only twin of [`all_masked_report`]. With the respect-use gate,
 /// a binary selection rejected for its USE still reports
 /// `use flag configuration mismatch` instead of vanishing into the plain
 /// `no binary packages` miss, and one rejected for stale baked deps reports
@@ -1051,7 +1018,7 @@ fn render_all_masked_block(
 }
 
 /// Whether `msg` is the top-level "all masked" abort block built by
-/// [`all_masked_report`]/[`all_binary_masked_report`]: the only resolver
+/// [`all_masked_report`]/[`all_binary_masked_report_with_respect_use`]: the only resolver
 /// `Err` raised after resolution started, so the only one whose exit path
 /// prints the resolution notice (351-ABORT). The dependency-path masked
 /// disclosures share the sentence but never travel as `Err`.

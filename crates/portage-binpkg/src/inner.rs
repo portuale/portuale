@@ -56,9 +56,7 @@ pub struct InnerEntry {
 #[derive(Debug)]
 pub struct InnerMetadata {
     pub entries: Vec<InnerEntry>,
-    /// Refused on the merge path (the read path above is last-wins);
-    /// read only by the merge path and the unit tests until then.
-    #[allow(dead_code)]
+    /// Refused on the merge path (the read path above is last-wins).
     pub duplicate_keys: Vec<String>,
 }
 

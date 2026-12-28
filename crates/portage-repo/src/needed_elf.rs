@@ -8,7 +8,6 @@
 //! merge/unmerge's control flow (a separate task, so `dead_code` stays
 //! allowed until the next slice needs it).
 // Portage: NeededEntry.py, NeededEntry; LinkageMapELF.py, rebuild/findConsumers; vartree.py, _find_libs_to_preserve
-#![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

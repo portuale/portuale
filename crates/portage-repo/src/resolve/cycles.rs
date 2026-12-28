@@ -706,25 +706,6 @@ pub struct CircularSuggestion {
     pub followup: bool,
 }
 
-/// [`circular_dep_search`] with the default search limit, suggestions only.
-pub fn circular_dep_solutions(
-    cycle: &[String],
-    repos: &[RepoConfig],
-    config: &portage_profile::Config,
-    autounmask_use_changes: &[AutounmaskChange],
-    entries: &[GraphEntry],
-) -> Vec<CircularSuggestion> {
-    circular_dep_search(CircularDepSearchArgs {
-        cycle,
-        repos,
-        config,
-        autounmask_use_changes,
-        entries,
-        max_affecting_use: CIRCULAR_MAX_USE_FLAGS_DEFAULT,
-    })
-    .suggestions
-}
-
 /// Arguments of [`circular_dep_search`].
 pub struct CircularDepSearchArgs<'a> {
     pub cycle: &'a [String],

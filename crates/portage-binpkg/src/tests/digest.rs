@@ -28,7 +28,7 @@ fn read_gpkg_metadata_rejects_a_non_gpkg_tar() {
     let flat = scratch.path().join("plain.tar");
     run_tar(&["-cf", &lossy(&flat), "-C", &lossy(scratch.path()), "a.txt"]).unwrap();
     let err = read_gpkg_metadata(&flat).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(
         err.message().contains("gpkg file structure mismatch"),
         "{err}"
@@ -38,7 +38,7 @@ fn read_gpkg_metadata_rejects_a_non_gpkg_tar() {
     // inner-tar lookup guard.
     let (_guard, g) = build_gpkg("foo-1.0", &[("metadata.tar", b"x")], None);
     let err = read_gpkg_metadata(&g).unwrap_err();
-    assert!(err.is_invalid(), "{err:?}");
+    assert!(matches!(err, crate::BinpkgError::Invalid(_)), "{err:?}");
     assert!(err.message().contains("gpkg-1"), "{err}");
 }
 

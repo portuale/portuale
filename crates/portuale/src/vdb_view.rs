@@ -332,9 +332,6 @@ enum Handle {
         listing: Arc<Vec<DirEnt>>,
     },
     File {
-        /// The generation the handle opened on; only the tests ask.
-        #[cfg_attr(not(test), allow(dead_code))]
-        generation: u64,
         attr: Attr,
         key: EntryKey,
         name: String,
@@ -752,7 +749,6 @@ impl View {
             )
         };
         Ok(self.new_fh(Handle::File {
-            generation: gn.generation,
             attr,
             key,
             name,
@@ -804,15 +800,6 @@ impl View {
     /// `release` / `releasedir`; an unknown handle is ignored.
     pub fn release(&self, fh: u64) {
         lock(&self.handles).remove(&fh);
-    }
-
-    /// The generation a file handle was opened on.
-    #[cfg(test)]
-    pub fn handle_generation(&self, fh: u64) -> Option<u64> {
-        match lock(&self.handles).get(&fh) {
-            Some(Handle::File { generation, .. }) => Some(*generation),
-            _ => None,
-        }
     }
 
     /// Whether a file handle serves pinned bytes (`false`: `read_file_at`).
@@ -1324,7 +1311,7 @@ mod tests {
             let fh_small = v.open(contents.ino, false).unwrap();
             let fh_big = v.open(big.ino, false).unwrap();
             let fh_dir = v.opendir(cat).unwrap();
-            let g0 = v.handle_generation(fh_small).unwrap();
+            let g0 = env.db.generation().unwrap();
             let listing0 = v.readdir(fh_dir).unwrap();
             assert!(v.handle_is_bytes(fh_small) && !v.handle_is_bytes(fh_big));
 

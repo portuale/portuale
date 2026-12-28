@@ -3939,3 +3939,47 @@ mod use_unsat;
 mod user_patches;
 mod visibility;
 mod withhold;
+
+/// The masked report of a binary pool without the USE gate.
+pub(crate) fn all_binary_masked_report(
+    binaries: &[Candidate],
+    atom_str: &str,
+    config: &portage_profile::Config,
+    xinfo: &str,
+) -> Option<String> {
+    all_binary_masked_report_with_respect_use(AllBinaryMaskedReportArgs {
+        binaries,
+        atom_str,
+        config,
+        xinfo,
+        gate: BinaryGate {
+            respect_use: false,
+            newuse: false,
+            changed_use: false,
+            user_patches: false,
+            ebuilds: &[],
+            changed_deps: None,
+            ebuild_required: None,
+        },
+        binary_header: true,
+    })
+}
+
+/// The suggestions of a cycle search with the default limit.
+pub(crate) fn circular_dep_solutions(
+    cycle: &[String],
+    repos: &[RepoConfig],
+    config: &portage_profile::Config,
+    autounmask_use_changes: &[AutounmaskChange],
+    entries: &[GraphEntry],
+) -> Vec<CircularSuggestion> {
+    circular_dep_search(CircularDepSearchArgs {
+        cycle,
+        repos,
+        config,
+        autounmask_use_changes,
+        entries,
+        max_affecting_use: CIRCULAR_MAX_USE_FLAGS_DEFAULT,
+    })
+    .suggestions
+}

@@ -139,7 +139,7 @@ fn find_smallest_cycle_pins_the_ladder_and_smallest_pick() {
     let mut frontier = SerializeFrontier::build(&g);
     let (sub, ig) = find_smallest_cycle(FindSmallestCycleArgs {
         g: &g,
-        frontier: Some(&mut frontier),
+        frontier: &mut frontier,
         entries: &entries,
         range: &NORMAL,
         asap: &[],
@@ -276,7 +276,7 @@ fn find_smallest_cycle_keeps_the_first_of_two_equal_rings() {
     let mut frontier = SerializeFrontier::build(&g);
     let (sub, _) = find_smallest_cycle(FindSmallestCycleArgs {
         g: &g,
-        frontier: Some(&mut frontier),
+        frontier: &mut frontier,
         entries: &entries,
         range: &NORMAL,
         asap: &[],
@@ -356,7 +356,7 @@ fn find_smallest_cycle_ignores_input_order_with_a_versionless_entry() {
         let mut frontier = SerializeFrontier::build(&g);
         let (sub, _) = find_smallest_cycle(FindSmallestCycleArgs {
             g: &g,
-            frontier: Some(&mut frontier),
+            frontier: &mut frontier,
             entries: &entries,
             range: &NORMAL,
             asap: &asap,

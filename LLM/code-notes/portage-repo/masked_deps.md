@@ -62,7 +62,7 @@ Masked-dependency reports.
 - S4 (#341) split of `masked_candidates_for_atom`'s match/visible/rows body so the `--usepkgonly` binary pool reuses it: same version/slot filter, same all-masked-or-None gate, same descending-version cpv-deduped rows.
 - S9 (#341): the match runs per candidate via `parse_match_atom` + `match_atom_matches_candidate` (not per string) because binpkg-multi-instance builds share one candidate string — only the equal-build-id instance may report an `=`+build-id atom.
 
-## fn all_binary_masked_report
+## fn all_binary_masked_report_with_respect_use
 - S4 (#341): binary-only twin of `all_masked_report` for `--usepkgonly`, where ebuilds are ineligible rather than masked. When every version-matching binary is masked the block lists the binary rows (Portage's `_show_unsatisfied_dep` over the binary pool; S0 cell `F-binary-rewritten` shows the binary row under the same "All ebuilds" header). `None` when no binary matches or some match is visible. Wired only at the top-level unsatisfied step; `--usepkg` (ebuild fallback alive) keeps the ebuild-side report. Remote-binrepo rows are not included (no S0 cell).
 - #402: now a no-gate convenience over `all_binary_masked_report_with_respect_use` (inactive gate: byte-identical rows); kept because the `masked_deps` tests pin the no-gate shape directly.
 

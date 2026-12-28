@@ -970,27 +970,19 @@ pub fn download_via_wget_with_progress(
     })
 }
 
-/// The quiet `make.globals` default transport: [`download_via_wget`]'s
-/// own command line, but output-captured ([`download_with_commands_quiet`])
-/// -- for callers that shape the failure themselves (a binhost index
-/// refresh prints Portage's `!!! [repo] ...` lines, never wget's raw
-/// transcript).
-pub fn download_via_wget_quiet(uri: &str, dest: &Path) -> Result<String, QuietFetchError> {
-    download_via_wget_quiet_with(uri, dest, &[])
-}
-
-/// [`download_via_wget_quiet`] with `extra_args` appended to the wget command
+/// [`download_via_wget`] with its output captured, for callers that shape the
+/// failure themselves; `extra_args` are appended to the wget command
 /// line (a binhost index refresh passes `--header=If-Modified-Since: ...`).
-pub fn download_via_wget_quiet_with(
+pub fn download_via_wget_quiet(
     uri: &str,
     dest: &Path,
     extra_args: &[String],
 ) -> Result<String, QuietFetchError> {
-    download_via_wget_quiet_with_progress(uri, dest, extra_args, None)
+    download_via_wget_quiet_progress(uri, dest, extra_args, None)
 }
 
-/// [`download_via_wget_quiet_with`] reporting the destination's final size.
-pub fn download_via_wget_quiet_with_progress(
+/// [`download_via_wget_quiet`] reporting the destination's final size.
+pub fn download_via_wget_quiet_progress(
     uri: &str,
     dest: &Path,
     extra_args: &[String],
