@@ -60,6 +60,10 @@ const IDLE_GRACE: Duration = Duration::from_millis(100);
 /// leaked descriptor keeps producing output.
 const DRAIN_CAP: Duration = Duration::from_millis(500);
 
+/// The longest a job's end waits for its last event lines, because a process
+/// the job left behind keeps the event pipe open.
+const EVENT_GRACE: Duration = Duration::from_secs(2);
+
 /// How long a reattached job waits for its wrapper's `status.json` after the
 /// PTY closes, so a wrapper still writing it is not mistaken for a crash.
 const STATUS_GRACE: Duration = Duration::from_secs(5);
@@ -1204,6 +1208,8 @@ fn event_pipe() -> Result<(File, File)> {
 struct EventFeed {
     publishers: Arc<Publishers>,
     job: JobId,
+    /// Dropped with the feed, which tells the runner the reading has ended.
+    _ended: std::sync::mpsc::Sender<()>,
 }
 
 /// Forward the job's event lines to the subscribers and the merge watch until
@@ -1897,11 +1903,13 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
     // A watcher that cannot start must not fail the job: without a reader the
     // job's write would raise SIGPIPE, so the pipe is dropped whole and the
     // merge state stays unknown.
+    let (ended, events_ended) = std::sync::mpsc::channel();
     let event_write = {
         let watch = Arc::clone(&watch);
         let feed = EventFeed {
             publishers: Arc::clone(&shared.publishers),
             job: job.clone(),
+            _ended: ended,
         };
         match std::thread::Builder::new()
             .name("job-events".to_owned())
@@ -2017,6 +2025,8 @@ fn attempt(shared: &Shared, job: &JobId, dir: &Path, record: &mut JobMeta) -> Re
     let note = reader
         .join()
         .unwrap_or_else(|_| Some("the output thread panicked".to_owned()));
+    // The last event lines reach the subscribers before the final state does.
+    let _ = events_ended.recv_timeout(EVENT_GRACE);
     let wrapper_end = wrapper_end?;
     let status = JobStatus::load(dir).unwrap_or_else(|_| JobStatus {
         error: Some(format!(

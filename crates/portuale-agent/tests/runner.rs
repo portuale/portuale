@@ -1058,6 +1058,50 @@ fn subscriber_sees_the_jobs_event_lines() {
     assert_eq!(raw, lines, "the lines arrived changed or out of order");
 }
 
+/// Run `script` and return the event lines a subscriber got before `Done`.
+fn lines_before_done(dir: &TestDir, script: &str) -> Vec<String> {
+    let runner = start_runner(dir);
+    let mut events = runner.subscribe(None);
+    runner.submit(sh(script)).unwrap();
+    let mut lines = Vec::new();
+    loop {
+        match events.blocking_recv() {
+            Some(JobEvent::Raw { line, .. }) => lines.push(line),
+            Some(JobEvent::State {
+                state: JobState::Done,
+                ..
+            }) => return lines,
+            Some(JobEvent::State { .. }) => {}
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn done_comes_after_the_last_event_line() {
+    let dir = TestDir::new("events-before-done");
+    // A process the job leaves behind writes after the wrapper has exited and
+    // then closes the pipe. The hangup at that exit must not stop it.
+    let script = event_script(
+        &[],
+        "trap '' HUP\n(sleep 0.3; printf '%s\\n' '{\"ev\":\"late\"}' >&3) &\n",
+    );
+    assert_eq!(lines_before_done(&dir, &script), [r#"{"ev":"late"}"#]);
+}
+
+#[test]
+fn a_held_open_event_pipe_does_not_hold_back_done() {
+    let dir = TestDir::new("events-held-open");
+    let script = event_script(&[r#"{"ev":"phase"}"#], "trap '' HUP\nsleep 30 &\n");
+    let started = Instant::now();
+    assert_eq!(lines_before_done(&dir, &script), [r#"{"ev":"phase"}"#]);
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "Done waited for the held-open pipe: {:?}",
+        started.elapsed()
+    );
+}
+
 #[test]
 fn a_raw_flood_cuts_a_slow_subscriber() {
     let dir = TestDir::new("events-raw-flood");
@@ -1068,20 +1112,9 @@ fn a_raw_flood_cuts_a_slow_subscriber() {
         .map(|n| format!(r#"{{"ev":"phase","n":{n}}}"#))
         .collect();
     let refs: Vec<&str> = flood.iter().map(String::as_str).collect();
-    // The last lines may be forwarded after the job is done, so a second
-    // subscriber says when all of them were offered.
-    let mut witness = runner.subscribe(None);
-    runner.submit(sh(&event_script(&refs, "true"))).unwrap();
-    let mut offered = 0;
-    while offered < flood.len() {
-        match witness.blocking_recv() {
-            Some(JobEvent::Raw { .. }) => offered += 1,
-            Some(JobEvent::State { .. }) => {}
-            // Cut as well: its queue overflowed, so the other one did too.
-            Some(JobEvent::Lagged) => break,
-            None => panic!("the witness stream ended early"),
-        }
-    }
+    let job = runner.submit(sh(&event_script(&refs, "true"))).unwrap();
+    // Every line has been offered by the time the job is finished.
+    runner.wait(&job.job).unwrap();
     while let Some(event) = events.blocking_recv() {
         if event == JobEvent::Lagged {
             return;
