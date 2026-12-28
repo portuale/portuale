@@ -19,17 +19,9 @@ fn seed_entry(root: &Path, pf: &str, slot: &str, env: Option<&[u8]>) {
 }
 
 fn phases(root: &Path, pf: &str, options: &MergeOptions) -> Vec<String> {
-    let (package, version) = portage_repo::split_pf(pf).unwrap();
-    unmerge_phases_to_run(UnmergePhasesToRunArgs {
-        root,
-        category: "dev-libs",
-        package: &package,
-        version: &version,
-        pf,
-        options,
-    })
-    .into_iter()
-    .collect()
+    unmerge_phases_to_run(root, "dev-libs", pf, options)
+        .into_iter()
+        .collect()
 }
 
 #[test]

@@ -431,17 +431,19 @@ pub fn build_bundle(args: BuildBundleArgs<'_>) -> Result<StagedBundle, String> {
     }
 
     let ebuild_file = build_info.join(format!("{pf}.ebuild"));
-    let defined = std::fs::read_to_string(build_info.join("DEFINED_PHASES")).unwrap_or_default();
-    let phases = select_phases(&defined, ebuild_file.is_file(), has_environment);
-    let postinst_defined = has_environment
-        && ebuild_file.is_file()
-        && defined.split_whitespace().any(|word| word == "postinst");
-
+    let mut defined =
+        std::fs::read_to_string(build_info.join("DEFINED_PHASES")).unwrap_or_default();
     if let Some(source) = hooks {
+        let package = source.package(&category, &pf, &slot);
+        defined = crate::ebuild_phases::defined_or_hooked(&defined, package);
         source
             .files_for(&category, &pf, &slot)?
             .write(&unit.join("hooks"))?;
     }
+    let phases = select_phases(&defined, ebuild_file.is_file(), has_environment);
+    let postinst_defined = has_environment
+        && ebuild_file.is_file()
+        && defined.split_whitespace().any(|word| word == "postinst");
 
     // Per-file type/hash/mtime for the client's merge.
     let filemeta = render_filemeta(&collect_filemeta(&image)?)?;

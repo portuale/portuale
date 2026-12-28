@@ -26,3 +26,6 @@ Hook files `ebuild.sh` sources, and the phases that can run code for a package.
 - Called by `ebuild_merge::unmerge_phases_to_run` for `prerm`/`postrm`; the
   function is generic in `phases` so a future EbuildPhase ebuild-locks check can
   reuse it.
+
+## fn package_hook_files / fn defined_or_hooked (#1461)
+One rule for the unmerge, the merge of a binary package and the files shipped to a client. `DEFINED_PHASES` alone hid a user's `post_pkg_postinst` in `/etc/portage/bashrc` from every binary package whose ebuild lacks the phase, while the same package built from source ran it. `pretend` is left out: its pass decides from the index before the package is fetched.

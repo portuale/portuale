@@ -257,9 +257,18 @@ pub fn merge_binpkg(
         .map_err(|e| format!("{}: {e}", build_info.join("BINPKGMD5").display()))?;
 
     // Hooks run from the extracted `<pf>.ebuild` + `environment.bz2`,
-    // gated on `DEFINED_PHASES` so a binpkg defining neither spawns no
-    // shell. Both files must be present (older binpkgs get no hooks).
-    let defined_phases = meta_get("DEFINED_PHASES").unwrap_or_default();
+    // for the phases the package or a user's hook file defines, so the
+    // others spawn no shell. Older binpkgs lack the files and get no hooks.
+    let defined_phases = ebuild_phases::defined_or_hooked(
+        &meta_get("DEFINED_PHASES").unwrap_or_default(),
+        ebuild_phases::PackageHookFilesArgs {
+            config: options.resolved_config.as_deref(),
+            config_root: Path::new(&ebuild_phases::config_root_with_slash(&options.config_root)),
+            category: &category,
+            pf: &pf,
+            full_slot: &full_slot,
+        },
+    );
     let saved_env = build_info.join("environment.bz2");
     let extracted_ebuild = {
         let src = build_info.join(format!("{pf}.ebuild"));

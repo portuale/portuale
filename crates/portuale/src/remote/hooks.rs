@@ -1,6 +1,7 @@
 //! The user's hook files (`/etc/portage/bashrc`, `/etc/portage/env/`, profile
 //! bashrcs) for the phases that run on the client.
 
+use crate::ebuild_phases::{PackageHookFilesArgs, package_hook_files};
 use crate::remote::*;
 use std::path::Path;
 
@@ -23,6 +24,21 @@ impl HookSource<'_> {
             || etc.join("env").exists()
     }
 
+    pub(crate) fn package<'a>(
+        &'a self,
+        category: &'a str,
+        pf: &'a str,
+        full_slot: &'a str,
+    ) -> PackageHookFilesArgs<'a> {
+        PackageHookFilesArgs {
+            config: Some(self.config),
+            config_root: self.config_root,
+            category,
+            pf,
+            full_slot,
+        }
+    }
+
     /// The hook files one package would source in a local run.
     ///
     /// # Errors
@@ -34,31 +50,17 @@ impl HookSource<'_> {
         pf: &str,
         full_slot: &str,
     ) -> Result<HookFiles, String> {
-        let (pn, version) =
-            portage_repo::split_pf(pf).ok_or_else(|| format!("{pf}: not a package version"))?;
-        let (pv, _) = crate::remote_bundle::split_pvr(&version);
         let etc = self.config_root.join("etc/portage");
-        let profile = self
-            .config
-            .bashrc_files_for(&format!("{category}/{pf}:{full_slot}"));
-        let paths =
-            crate::ebuild_phases::phase_hook_files(crate::ebuild_phases::PhaseHookFilesArgs {
-                profile_bashrc: &profile,
-                portage_bashrc: Some(&etc.join("bashrc")),
-                hook_dir: Some(&etc.join("env")),
-                category,
-                pn: &pn,
-                pv: &pv,
-                pf,
-                slot: full_slot.split('/').next().unwrap_or(full_slot),
-            });
+        let cpv_slot = format!("{category}/{pf}:{full_slot}");
+        let profile_files = self.config.bashrc_files_for(&cpv_slot).len();
+        let paths = package_hook_files(self.package(category, pf, full_slot));
         let mut files = Vec::new();
         for (i, path) in paths.iter().enumerate() {
             if !path.is_file() {
                 continue;
             }
             // Profile files keep their order by name.
-            let name = if i < profile.len() {
+            let name = if i < profile_files {
                 format!("profile/{i:04}")
             } else {
                 let rest = path.strip_prefix(&etc).unwrap_or(path);

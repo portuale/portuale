@@ -821,17 +821,9 @@ fn unmerge_one_installed_impl(args: UnmergeOneInstalledArgs<'_>) -> Result<(), S
         }
     }
 
-    let version = pf.strip_prefix(&format!("{package}-")).unwrap_or(pf);
     let has_ebuild = entry_file_is_regular(root, category, pf, &format!("{pf}.ebuild"));
     let run_phases: BTreeSet<String> = if has_ebuild {
-        unmerge_phases_to_run(UnmergePhasesToRunArgs {
-            root,
-            category,
-            package,
-            version,
-            pf,
-            options,
-        })
+        unmerge_phases_to_run(root, category, pf, options)
     } else {
         BTreeSet::new()
     };
